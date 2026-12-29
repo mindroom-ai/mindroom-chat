@@ -6,9 +6,10 @@ import type { JoinRule } from 'matrix-js-sdk';
 import { KitButton } from '../../ui/kit/Button';
 import { RoomAvatar } from '../../avatars/RoomAvatar';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import { RoomAccessControl } from '../RoomAccessControl';
+import { useRoomAccess } from '../RoomAccessControl';
 import { JoinFailure } from '../JoinFailure';
 import { nameInitials } from '../../lib/common';
+import { Membership } from '../../matrix/types/room';
 import { isRoomId } from '../../matrix/matrix';
 import * as dialogCss from '../../ui/DialogChrome.css';
 import * as css from './JoinRoom.css';
@@ -39,7 +40,11 @@ type JoinRoomRowProps = RoomListing & {
  * into Open once the user is in. Clicking the name opens the room, or its preview when the user
  * is not in it yet.
  */
-export function JoinRoomRow({
+export function JoinRoomRow(props: JoinRoomRowProps) {
+  return <RoomRow key={props.roomId ?? props.roomIdOrAlias} {...props} />;
+}
+
+function RoomRow({
   roomIdOrAlias,
   roomId,
   viaServers,
@@ -56,6 +61,23 @@ export function JoinRoomRow({
   const verifiedRoomId = roomId ?? (isRoomId(roomIdOrAlias) ? roomIdOrAlias : undefined);
   const joined = verifiedRoomId !== undefined && allRooms.includes(verifiedRoomId);
   const target = verifiedRoomId ?? roomIdOrAlias;
+
+  const { membership, access, requestDialog } = useRoomAccess({
+    roomIdOrAlias,
+    roomId,
+    joinRule,
+    viaServers,
+    disabled: joined,
+  });
+  const joining = !joined && !!(access?.succeeded || (access?.kind === 'join' && access.loading));
+
+  const actionLabel = () => {
+    if (joining) return 'sharedUi.roomCard.joining';
+    if (access?.loading) return 'sharedUi.roomCard.sendingRequest';
+    if (access?.requested) return 'sharedUi.roomCard.requestSent';
+    if (access?.kind === 'knock') return 'sharedUi.roomCard.requestToJoin';
+    return 'sharedUi.roomCard.join';
+  };
 
   // Join swaps its button for Open when the join lands; focus moves to the new button, unless the
   // user has moved it somewhere else meanwhile.
@@ -93,7 +115,13 @@ export function JoinRoomRow({
   return (
     <li className={css.Row} data-join-room={target} onBlur={releaseFocus}>
       {/* eslint-disable-next-line mindroom/no-raw-button -- The avatar and name open the room outside the tab sequence beside explicit actions. */}
-      <button type="button" tabIndex={-1} className={css.RowBody} onClick={() => onOpen(target)}>
+      <button
+        type="button"
+        tabIndex={-1}
+        className={css.RowBody}
+        disabled={joining || (!joined && membership === Membership.Join)}
+        onClick={() => onOpen(target)}
+      >
         <Avatar size="300" radii="300">
           <RoomAvatar
             roomId={target}
@@ -115,74 +143,48 @@ export function JoinRoomRow({
       </button>
       {joined ? (
         openButton
+      ) : access ? (
+        <>
+          <KitButton
+            {...actionProps}
+            className={classNames(css.RowAction, !access.requested && dialogCss.SheetRowActionIdle)}
+            tone={access.requested ? 'neutral' : 'primary'}
+            fill={access.requested ? 'Soft' : 'None'}
+            pill={access.requested}
+            // Keep focus while waiting for sync to make Open safe.
+            aria-disabled={joining || access.loading || access.requested}
+            disabled={access.requested}
+            onClick={(event: MouseEvent<HTMLButtonElement>) => {
+              holdFocus(event);
+              access.activate();
+            }}
+            before={
+              joining || access.loading ? (
+                <Spinner size="100" variant="Secondary" fill="Soft" />
+              ) : undefined
+            }
+          >
+            <Text as="span" size="B300">
+              {t(actionLabel())}
+            </Text>
+          </KitButton>
+          {access.joinError !== undefined && (
+            <JoinFailure error={access.joinError} className={css.RowError} />
+          )}
+          {requestDialog(shownName)}
+        </>
+      ) : membership === Membership.Join || membership === Membership.Ban ? null : retry ? (
+        <KitButton {...actionProps} onClick={retry}>
+          {t('sharedUi.roomCard.retryRoomInfo')}
+        </KitButton>
+      ) : joinRule === undefined ? (
+        <KitButton className={css.RowAction} disabled>
+          <Spinner variant="Secondary" fill="Soft" size="100" />
+        </KitButton>
       ) : (
-        <RoomAccessControl
-          roomIdOrAlias={roomIdOrAlias}
-          roomId={roomId}
-          roomName={shownName}
-          joinRule={joinRule}
-          viaServers={viaServers}
-          fallback={
-            retry ? (
-              <KitButton {...actionProps} onClick={retry}>
-                {t('sharedUi.roomCard.retryRoomInfo')}
-              </KitButton>
-            ) : joinRule === undefined ? (
-              <KitButton className={css.RowAction} disabled>
-                <Spinner variant="Secondary" fill="Soft" size="100" />
-              </KitButton>
-            ) : (
-              <Text size="T200" priority="300">
-                {t('sharedUi.roomCard.accessUnavailable')}
-              </Text>
-            )
-          }
-        >
-          {(access) => {
-            if (access.succeeded) return openButton;
-            let label = t('sharedUi.roomCard.join');
-            if (access.loading) {
-              label =
-                access.kind === 'knock'
-                  ? t('sharedUi.roomCard.sendingRequest')
-                  : t('sharedUi.roomCard.joining');
-            } else if (access.requested) label = t('sharedUi.roomCard.requestSent');
-            else if (access.kind === 'knock') label = t('sharedUi.roomCard.requestToJoin');
-            const failure = access.joinError;
-            return (
-              <>
-                <KitButton
-                  {...actionProps}
-                  className={classNames(
-                    css.RowAction,
-                    !access.requested && dialogCss.SheetRowActionIdle
-                  )}
-                  tone={access.requested ? 'neutral' : 'primary'}
-                  fill={access.requested ? 'Soft' : 'None'}
-                  pill={access.requested}
-                  // A busy button keeps focus (a disabled one would drop it); a second press
-                  // does nothing while the join runs.
-                  aria-disabled={access.loading || access.requested}
-                  disabled={access.requested}
-                  onClick={(event: MouseEvent<HTMLButtonElement>) => {
-                    holdFocus(event);
-                    access.activate();
-                  }}
-                  before={
-                    access.loading ? (
-                      <Spinner size="100" variant="Secondary" fill="Soft" />
-                    ) : undefined
-                  }
-                >
-                  <Text as="span" size="B300">
-                    {label}
-                  </Text>
-                </KitButton>
-                {failure !== undefined && <JoinFailure error={failure} className={css.RowError} />}
-              </>
-            );
-          }}
-        </RoomAccessControl>
+        <Text size="T200" priority="300">
+          {t('sharedUi.roomCard.accessUnavailable')}
+        </Text>
       )}
     </li>
   );

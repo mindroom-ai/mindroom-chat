@@ -47,6 +47,7 @@ import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import { NoticeSlot, drawerNoticeSlotAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
 import { MobileFriendlyPageNav } from './MobileFriendly';
 import { PhoneNavDrawer } from './PhoneNavDrawer';
+import { RoomRouteVisitContext } from '../navigation/roomAliasVisit';
 import { PHONE_NAV_DRAWER_ID } from './PhoneTopBar';
 import { HomeTab } from './rail/HomeTab';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
@@ -104,6 +105,22 @@ const renderPhoneDrawerRoute = (store: ReturnType<typeof createStore>, children:
 function HomeSectionRoot() {
   useMarkPhoneSectionRoot();
   return null;
+}
+
+function DrawerDuringAliasReplacement() {
+  const { pathname } = useLocation();
+  return (
+    <RoomRouteVisitContext
+      value={{
+        aliases: new Map(),
+        settlingAlias: pathname.includes('%23'),
+        joined: () => undefined,
+        cancelJoin: () => undefined,
+      }}
+    >
+      <PhoneNavDrawer nav={null} />
+    </RoomRouteVisitContext>
+  );
 }
 
 describe('PhoneNavDrawer', () => {
@@ -287,7 +304,7 @@ describe('PhoneNavDrawer', () => {
 
   it('stays out through a space alias while the address turns into the space ID', async () => {
     const store = createStore();
-    const router = createMemoryRouter([{ path: '*', element: <PhoneNavDrawer nav={null} /> }], {
+    const router = createMemoryRouter([{ path: '*', element: <DrawerDuringAliasReplacement /> }], {
       initialEntries: ['/!garden:example.org/'],
     });
     let renderer: ReturnType<typeof create> | undefined;
@@ -315,7 +332,7 @@ describe('PhoneNavDrawer', () => {
 
   it('goes away when a room picked by its alias opens over another room', async () => {
     const store = createStore();
-    const router = createMemoryRouter([{ path: '*', element: <PhoneNavDrawer nav={null} /> }], {
+    const router = createMemoryRouter([{ path: '*', element: <DrawerDuringAliasReplacement /> }], {
       initialEntries: ['/home/!alder:example.org/'],
     });
     let renderer: ReturnType<typeof create> | undefined;

@@ -34,7 +34,7 @@ import {
 } from '../../routes/pathUtils';
 import { NavToActivePathProvider } from '../../routes/useNavToActivePath';
 import { pendingRoomExitAtom } from '../../navigation/useRoomExit';
-import { RoomJoinHandoff } from '../../navigation/RoomJoinHandoff';
+import { ClientLayout } from '../../shell/ClientLayout';
 import { ForgetRoomNotice, forgetRoomIssueAtom } from '../ForgetRoomNotice';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -102,6 +102,8 @@ async function waitForButton(view: ReactTestRenderer, label: string) {
 
 it.each([
   { label: 'Home event', pathname: homeEvent, landing: homeEvent },
+  { label: 'cancel in place', pathname: homeEvent, landing: homeEvent, cancelled: true },
+  { label: 'cancel after redirect', pathname: canonical, landing: homeEvent, cancelled: true },
   { label: 'Home alias event', pathname: aliasEvent, landing: aliasEvent },
   { label: 'stale cached alias', pathname: aliasEvent, landing: aliasEvent, cached: true },
   { label: 'Space threads', pathname: spaceThreads, landing: spaceThreads },
@@ -161,6 +163,7 @@ it.each([
     offline,
     space = label === 'Space threads',
     cached,
+    cancelled,
   }) => {
     const store = createStore();
     const queryClient = makeQueryClient();
@@ -254,9 +257,9 @@ it.each([
       [
         {
           element: (
-            <RoomJoinHandoff>
+            <ClientLayout nav={null}>
               <Outlet />
-            </RoomJoinHandoff>
+            </ClientLayout>
           ),
           children: routes,
         },
@@ -346,6 +349,15 @@ it.each([
       expect(joinRoom).toHaveBeenCalledExactlyOnceWith(joinedId, { viaServers: servers });
       expect(knockRoom).not.toHaveBeenCalled();
       expect(view.root.findAllByType('output')).toHaveLength(0);
+      if (cancelled) {
+        await act(async () => {
+          events.emit(RoomEvent.MyMembership, room, 'leave');
+        });
+        await waitForButton(view, 'Join');
+        expect(view.root.findAll((node) => node.children.includes('Joining'))).toHaveLength(0);
+        expect(router.state.location).toBe(handoff);
+        return;
+      }
       await act(async () => {
         membership = 'join';
         events.emit(RoomEvent.MyMembership, room, 'join');

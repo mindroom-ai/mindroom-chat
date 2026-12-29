@@ -1,11 +1,4 @@
-import {
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useState } from 'react';
 import { Avatar, Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -41,9 +34,8 @@ import { getHomePath } from '../../routes/pathUtils';
 import { previousHistoryOrigin, showsRoom } from '../../routes/historyStack';
 import { sectionPathOf, useForgetRoom, usePendingRoomExit } from '../../navigation/useRoomExit';
 import { routeSegment } from '../../navigation/useRoomRouteParams';
-import { RoomAliasVisitContext, useRoomAliasVisit } from '../../navigation/roomAliasVisit';
+import { RoomRouteVisitContext, roomAliasVisit } from '../../navigation/roomAliasVisit';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
-import { RoomJoinHandoffContext } from '../../navigation/RoomJoinHandoff';
 import { useSelectedSpace } from '../../navigation/useSelectedSpace';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { declineInvite } from '../../notifications/inbox/declineInvite';
@@ -58,12 +50,7 @@ type JoinBeforeNavigateProps = {
   joinedPath?: (roomId: string, isSpace: boolean) => string | undefined;
 };
 
-type SummaryData = Omit<Partial<RoomSummary>, 'join_rule'> & {
-  room_id: string;
-  canonical_alias?: string;
-  join_rule?: string;
-  membership?: string;
-};
+type SummaryData = Partial<RoomSummary> & { room_id: string; canonical_alias?: string };
 
 /** Who invited this account, above the way in, when the room's invite is pending. */
 function InvitedBy({ room }: { room: Room }) {
@@ -540,33 +527,28 @@ function JoinPage({
   const pendingExit = !!pending && pending.roomId === roomId;
   const [busy, setBusy] = useState(false);
   // The session follows this room even when the preview changes from local to server data.
-  const { room, membership, access, requestDialog, observedMembership } = useRoomAccess({
+  const visit = useContext(RoomRouteVisitContext);
+  const { room, membership, confirmedMembership, access, requestDialog } = useRoomAccess({
     roomIdOrAlias,
     roomId,
-    joinRule: summary && ((summary.join_rule as JoinRule | undefined) ?? JoinRule.Public),
+    joinRule: summary && (summary.join_rule ?? JoinRule.Public),
     membership: summary?.membership,
     viaServers,
-    disabled: busy || pendingExit,
+    disabled: busy || pendingExit || awaitingSync,
+    onJoin:
+      visit && roomId
+        ? () => {
+            const isSpace =
+              summary?.room_type === RoomType.Space || mx.getRoom(roomId)?.isSpaceRoom?.() === true;
+            visit.joined(roomId, joinedPath?.(roomId, isSpace));
+          }
+        : undefined,
+    onJoinInterrupted: visit && roomId ? () => visit.cancelJoin(roomId) : undefined,
   });
-  const joined = access?.succeeded;
-  const isSpace = summary?.room_type === RoomType.Space || room?.isSpaceRoom?.() === true;
-  const nextPath = joined && roomId ? joinedPath?.(roomId, isSpace) : undefined;
-  const handoff = useContext(RoomJoinHandoffContext);
-  const { replace, clear } = handoff ?? {};
-  const interrupted =
-    membership === Membership.Ban ||
-    observedMembership === Membership.Leave ||
-    observedMembership === Membership.Knock;
-  useEffect(() => {
-    if (nextPath && roomId) replace?.(roomId, nextPath);
-  }, [replace, nextPath, roomId]);
-  useLayoutEffect(() => {
-    if (interrupted && awaitingSync) clear?.();
-  }, [awaitingSync, clear, interrupted]);
-  const awaitingJoin = joined || (awaitingSync && !interrupted);
+  const awaitingJoin = awaitingSync || access?.succeeded;
   const actions = useKnownRoomActions(
     room,
-    membership,
+    confirmedMembership,
     roomIdOrAlias,
     busy,
     setBusy,
@@ -672,28 +654,27 @@ function JoinPage({
  */
 export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
   const { roomIdOrAlias, viaServers } = props;
-  const aliasVisit = useRoomAliasVisit();
-  const awaitingSync = useContext(RoomJoinHandoffContext)?.waitingRoomId === roomIdOrAlias;
-  const localId = useContext(RoomAliasVisitContext)?.local.get(roomIdOrAlias);
+  const aliasVisit = roomAliasVisit(useLocation(), useMatrixClient());
+  const waitingRoomId = useContext(RoomRouteVisitContext)?.pendingJoin;
+  const awaitingSync = waitingRoomId !== undefined && waitingRoomId === roomIdOrAlias;
 
   return (
     <RoomSummaryLoader
-      roomIdOrAlias={localId ?? roomIdOrAlias}
+      roomIdOrAlias={roomIdOrAlias}
       aliasVisit={aliasVisit}
       waitingForJoinedSync={awaitingSync}
       viaServers={viaServers}
     >
       {(state, retry, resolvedViaServers, directoryId) => {
-        const summary =
-          state.status === AsyncStatus.Success ? (state.data as SummaryData) : undefined;
-        const roomId = localId ?? (isRoomId(roomIdOrAlias) ? roomIdOrAlias : directoryId);
+        const summary = state.status === AsyncStatus.Success ? state.data : undefined;
+        const roomId = isRoomId(roomIdOrAlias) ? roomIdOrAlias : directoryId;
         return (
           <JoinPage
             key={`${aliasVisit}:${roomId ?? ''}`}
             {...props}
             viaServers={resolvedViaServers ?? viaServers}
             state={state}
-            awaitingSync={awaitingSync}
+            awaitingSync={!!roomId && waitingRoomId === roomId}
             retry={retry}
             roomId={roomId}
             summary={summary?.room_id === roomId ? summary : undefined}

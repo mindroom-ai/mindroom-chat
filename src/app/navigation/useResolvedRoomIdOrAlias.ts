@@ -3,7 +3,8 @@ import { useRoomAliasDirectory } from '../matrix/hooks/useRoomAliasDirectory';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasRoomId, isRoomAlias } from '../matrix/matrix';
 import { isJoinedRoom } from './routeVisibility';
-import { RoomAliasVisitContext, useRoomAliasVisit } from './roomAliasVisit';
+import { useLocation } from 'react-router-dom';
+import { aliasRoomId, RoomRouteVisitContext, roomAliasVisit } from './roomAliasVisit';
 
 /** Synced aliases can skip the directory only for rooms the account has joined. */
 export const resolveJoinedAlias = (mx: ReturnType<typeof useMatrixClient>, alias: string) => {
@@ -14,17 +15,19 @@ export const resolveJoinedAlias = (mx: ReturnType<typeof useMatrixClient>, alias
 export const useResolvedRoomIdOrAlias = (roomIdOrAlias: string | undefined) => {
   const mx = useMatrixClient();
   const alias = isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined;
-  const visit = useContext(RoomAliasVisitContext);
-  // Outside the signed-in shell, a standalone route and its preview share the same lookup.
-  const standaloneAlias = visit ? undefined : alias;
-  const local = standaloneAlias ? resolveJoinedAlias(mx, standaloneAlias) : undefined;
-  const directory = useRoomAliasDirectory(standaloneAlias, useRoomAliasVisit(), !local);
-  if (visit && alias) {
+  const location = useLocation();
+  const visit = useContext(RoomRouteVisitContext);
+  const owned = alias ? visit?.aliases.get(alias) : undefined;
+  // Standalone routes and their previews still share a lookup without the signed-in shell.
+  const fallback = owned ? undefined : alias;
+  const local = fallback ? resolveJoinedAlias(mx, fallback) : undefined;
+  const directory = useRoomAliasDirectory(fallback, roomAliasVisit(location, mx), !local);
+  if (owned) {
     return {
-      roomId: visit.resolved.get(alias),
-      serverRoomId: visit.local.has(alias) ? undefined : visit.resolved.get(alias),
+      roomId: aliasRoomId(owned),
+      serverRoomId: owned.directory?.data?.answer?.room_id,
       isResolvingAlias: false,
-      aliasPaused: visit.paused.has(alias),
+      aliasPaused: !!owned.directory?.isPaused && !owned.directory.data,
     };
   }
   const serverRoomId = directory.data?.answer?.room_id;

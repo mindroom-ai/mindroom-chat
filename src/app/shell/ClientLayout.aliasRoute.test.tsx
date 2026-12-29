@@ -27,6 +27,8 @@ import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { useMentionClickHandler } from '../messages/useMentionClickHandler';
 import { RoomRoute } from '../room/RoomRoute';
 import { SpaceRouteProvider } from '../sidebar/space/Space';
+import { PhoneNavDrawer } from '../sidebar/PhoneNavDrawer';
+import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { ClientLayout } from './ClientLayout';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import {
@@ -390,11 +392,13 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       prepare,
       destinations = false,
       rail,
+      phone = false,
     }: {
       roomPage?: React.ReactElement;
       prepare?: (store: ReturnType<typeof createStore>) => void;
       destinations?: boolean;
       rail?: React.ReactNode;
+      phone?: boolean;
     } = {}
   ) => {
     const queryClient = new QueryClient({
@@ -418,39 +422,45 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
             <ClientStartupProvider hasCompletedInitialSync>
               <MemoryRouter initialEntries={[initialEntry]}>
                 <ClientConfigProvider value={{}}>
-                  <DestinationScope>
-                    <ClientLayout
-                      nav={rail}
-                      wrap={(frame) => (
-                        <>
-                          {beside}
-                          {frame}
-                        </>
-                      )}
-                    >
-                      <Routes>
-                        <Route path={HOME_ROOM_PATH} element={<RoomRoute>{roomPage}</RoomRoute>} />
-                        <Route
-                          path={ROOM_LINK_PATH}
-                          element={<RoomRoute redirectToCanonical>{roomPage}</RoomRoute>}
-                        />
-                        <Route
-                          path={SPACE_PATH}
-                          element={
-                            <SpaceRouteProvider>
-                              <Outlet />
-                            </SpaceRouteProvider>
-                          }
-                        >
-                          <Route path={SPACE_THREADS_PATH} element={roomPage} />
+                  <ScreenSizeProvider value={phone ? ScreenSize.Mobile : ScreenSize.Desktop}>
+                    <DestinationScope>
+                      <ClientLayout
+                        nav={rail}
+                        phoneNavDrawer={phone && <PhoneNavDrawer nav={rail} />}
+                        wrap={(frame) => (
+                          <>
+                            {beside}
+                            {frame}
+                          </>
+                        )}
+                      >
+                        <Routes>
                           <Route
-                            path={SPACE_ROOM_PATH}
+                            path={HOME_ROOM_PATH}
                             element={<RoomRoute>{roomPage}</RoomRoute>}
                           />
-                        </Route>
-                      </Routes>
-                    </ClientLayout>
-                  </DestinationScope>
+                          <Route
+                            path={ROOM_LINK_PATH}
+                            element={<RoomRoute redirectToCanonical>{roomPage}</RoomRoute>}
+                          />
+                          <Route
+                            path={SPACE_PATH}
+                            element={
+                              <SpaceRouteProvider>
+                                <Outlet />
+                              </SpaceRouteProvider>
+                            }
+                          >
+                            <Route path={SPACE_THREADS_PATH} element={roomPage} />
+                            <Route
+                              path={SPACE_ROOM_PATH}
+                              element={<RoomRoute>{roomPage}</RoomRoute>}
+                            />
+                          </Route>
+                        </Routes>
+                      </ClientLayout>
+                    </DestinationScope>
+                  </ScreenSizeProvider>
                 </ClientConfigProvider>
               </MemoryRouter>
             </ClientStartupProvider>
@@ -738,6 +748,33 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     queryClient.clear();
   });
 
+  it('closes the phone drawer when an alias lookup releases a preview without replacing', async () => {
+    signIn();
+    let finish!: (error: HTTPError) => void;
+    getRoomIdForAlias.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          finish = reject;
+        })
+    );
+    let navigate!: ReturnType<typeof useNavigate>;
+    function Probe() {
+      navigate = useNavigate();
+      return null;
+    }
+    const { renderer, queryClient, store } = await renderWithRoomRoute('/home/', <Probe />, {
+      phone: true,
+    });
+    await act(async () => store.set(phoneNavDrawerOpenAtom, true));
+    await act(async () => void navigate(getHomeRoomPath('#missing:example.org')));
+    expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
+    await act(async () => finish(new HTTPError('Directory unavailable', 503)));
+    await waitForButton(renderer, 'Retry room info');
+    expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
+    act(() => renderer.unmount());
+    queryClient.clear();
+  });
+
   it.each(['room event', 'space threads'] as const)(
     'selects the directory-only %s after Retry and joined sync',
     async (target) => {
@@ -789,6 +826,9 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         await flush();
       });
       await click('Retry room info');
+      await waitForButton(renderer, 'Join');
+      expect(location.pathname).toBe(path(alias).replace(/\/$/, ''));
+      expect(getActiveSession()?.lastKnownPath).toBe(`${location.pathname}${search}`);
       await click('Join');
       expect(mockClientState.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, {
         viaServers: ['relay.example.org'],

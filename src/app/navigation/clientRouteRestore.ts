@@ -68,9 +68,6 @@ export const routeAliases = (pathname: string): string[] => [
   ),
 ];
 
-export const pathnameContainsAliasRoute = (pathname: string): boolean =>
-  routeAliases(pathname).length > 0;
-
 /** Replace only the aliases with answers from this visit; leave the remaining segments intact. */
 export const canonicalizeSessionPathname = (
   pathname: string,

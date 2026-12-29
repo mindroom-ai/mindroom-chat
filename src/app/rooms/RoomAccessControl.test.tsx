@@ -365,7 +365,6 @@ describe('RoomAccessControl request dialog', () => {
       getJoinRule: () => JoinRule.Invite,
     } as Room;
     vi.mocked(mx.getRoom).mockReturnValue(room);
-    vi.mocked(mx.on).mockClear();
 
     act(() => {
       root.render(
@@ -399,7 +398,6 @@ describe('RoomAccessControl request dialog', () => {
       getJoinRule: () => undefined,
     } as unknown as Room;
     vi.mocked(mx.getRoom).mockReturnValue(room);
-    vi.mocked(mx.on).mockClear();
 
     act(() => {
       root.render(
@@ -506,11 +504,9 @@ describe('RoomAccessControl request dialog', () => {
 
   it("does not trust live membership from a room's self-claimed alias", () => {
     const roomAlias = '#trusted:example.org';
-    const room = {
-      roomId: '!private:example.org',
-      getCanonicalAlias: () => roomAlias,
-      getAltAliases: () => [],
-    } as unknown as Room;
+    vi.mocked(mx.getRooms).mockReturnValue([
+      { roomId: '!private:example.org', getCanonicalAlias: () => roomAlias } as Room,
+    ]);
     vi.mocked(mx.getRoom).mockReturnValue(null);
     vi.mocked(mx.on).mockClear();
 
@@ -537,13 +533,8 @@ describe('RoomAccessControl request dialog', () => {
     });
 
     expect(getButton(container, 'Access unavailable')).toBeDefined();
-    const membershipListener = findMembershipListener();
-
-    act(() => membershipListener(room, Membership.Invite, Membership.Leave));
-    expect(getButton(container, 'Access unavailable')).toBeDefined();
-
-    act(() => membershipListener(room, Membership.Knock, Membership.Leave));
-    expect(getButton(container, 'Access unavailable')).toBeDefined();
+    // Without a server-confirmed target there is nothing to subscribe to.
+    expect(mx.on).not.toHaveBeenCalled();
   });
 
   it.each([

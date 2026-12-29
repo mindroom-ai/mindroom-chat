@@ -39,3 +39,8 @@ export const useRoomAliasDirectory = (
     enabled: enabled && !!alias,
   });
 };
+
+export type RoomAliasDirectory = Pick<
+  ReturnType<typeof useRoomAliasDirectory>,
+  'data' | 'isPaused' | 'refetch'
+>;

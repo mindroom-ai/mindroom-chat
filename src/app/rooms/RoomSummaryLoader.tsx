@@ -1,4 +1,4 @@
-import { ReactNode, useCallback } from 'react';
+import { ReactNode, useCallback, useContext } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import {
   HTTPError,
@@ -13,6 +13,7 @@ import { useRoomAliasDirectory } from '../matrix/hooks/useRoomAliasDirectory';
 import { AsyncState, AsyncStatus } from '../lib/hooks/useAsyncCallback';
 import { type LocalRoomSummary, useLocalRoomSummary } from './useLocalRoomSummary';
 import { isRoomAlias } from '../matrix/matrix';
+import { aliasRoomId, RoomRouteVisitContext } from '../navigation/roomAliasVisit';
 import { getDirectoryViaServers } from '../matrix/directoryViaServers';
 
 export type RoomSummaryState = AsyncState<RoomSummary> | { status: 'paused' };
@@ -101,11 +102,14 @@ export function RoomSummaryLoader({
 }: RoomSummaryLoaderProps) {
   const mx = useMatrixClient();
   const alias = isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined;
-  const directory = useRoomAliasDirectory(alias, aliasVisit);
-  const roomId = alias ? directory.data?.answer?.room_id : roomIdOrAlias;
+  const visit = useContext(RoomRouteVisitContext);
+  const owned = alias && aliasVisit ? visit?.aliases.get(alias) : undefined;
+  const fallback = useRoomAliasDirectory(owned ? undefined : alias, aliasVisit);
+  const directory = owned ? owned.directory : fallback;
+  const roomId = alias ? aliasRoomId(owned ?? { directory }) : roomIdOrAlias;
   const given = viaServers && viaServers.length > 0 ? viaServers : undefined;
   const servers =
-    given ?? (alias ? directory.data?.answer?.servers : getDirectoryViaServers(mx, roomIdOrAlias));
+    given ?? (alias ? directory?.data?.answer?.servers : getDirectoryViaServers(mx, roomIdOrAlias));
 
   const summaryQuery = useQuery({
     queryKey: ['room-summary', roomId, servers],
@@ -115,23 +119,23 @@ export function RoomSummaryLoader({
       roomId && !waitingForJoinedSync ? () => fetchRoomSummary(mx, roomId, servers) : skipToken,
   });
 
-  const { refetch: refetchDirectory } = directory;
+  const refetchDirectory = directory?.refetch;
   const { refetch: refetchSummary } = summaryQuery;
   const retry = useCallback(() => {
-    if (alias && !roomId) void refetchDirectory({ cancelRefetch: false });
+    if (alias && !roomId) void refetchDirectory?.({ cancelRefetch: false });
     else void refetchSummary();
   }, [alias, roomId, refetchDirectory, refetchSummary]);
 
   let state: RoomSummaryState;
   if (waitingForJoinedSync) {
     state = { status: AsyncStatus.Loading };
-  } else if (directory.data && 'error' in directory.data) {
+  } else if (directory?.data && 'error' in directory.data) {
     state = { status: AsyncStatus.Error, error: directory.data.error };
   } else if (summaryQuery.isError) {
     state = { status: AsyncStatus.Error, error: summaryQuery.error };
   } else if (summaryQuery.isSuccess) {
     state = { status: AsyncStatus.Success, data: summaryQuery.data };
-  } else if (directory.isPaused || summaryQuery.isPaused) {
+  } else if (directory?.isPaused || summaryQuery.isPaused) {
     state = { status: 'paused' };
   } else {
     state = { status: AsyncStatus.Loading };

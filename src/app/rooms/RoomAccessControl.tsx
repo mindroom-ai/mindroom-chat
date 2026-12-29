@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useReducer,
   useRef,
   useState,
 } from 'react';
@@ -29,6 +30,8 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { JoinRule as RoomJoinRule, Membership } from '../matrix/types/room';
 import { isRoomId } from '../matrix/matrix';
 import { matchesEnum } from '../lib/matchesEnum';
+import { useAlive } from '../lib/hooks/useAlive';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { describeKnownError } from '../lib/describeError';
 import { ErrorDetail } from '../ui/ErrorDetail';
 
@@ -52,7 +55,6 @@ export type RoomAccess = {
 };
 
 type Attempt = {
-  id: number;
   kind: RoomAccessKind;
   status: 'loading' | 'succeeded' | 'failed';
   error?: unknown;
@@ -69,6 +71,9 @@ type RoomAccessOptions = {
   viaServers?: string[];
   /** A room exit is in progress; do not allow access actions to race it. */
   disabled?: boolean;
+  /** Routed previews lift a successful HTTP Join to their route visit. */
+  onJoin?: () => void;
+  onJoinInterrupted?: () => void;
 };
 
 type RoomAccessControlProps = RoomAccessOptions & {
@@ -101,28 +106,23 @@ export function useRoomAccess({
   membership: summaryMembership,
   viaServers,
   disabled,
+  onJoin,
+  onJoinInterrupted,
 }: RoomAccessOptions) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const targetRoomId = roomId ?? (isRoomId(roomIdOrAlias) ? roomIdOrAlias : undefined);
   const room = targetRoomId ? mx.getRoom(targetRoomId) : null;
-  const cachedMembership = room?.getMyMembership();
-  // A verified target's synced invite outranks a stale leave or knock summary, not a ban.
-  // Once mounted, new self-membership from sync outranks every summary.
-  const [live, setLive] = useState<{ membership?: string; observed?: boolean }>(() => ({
-    membership:
-      cachedMembership === Membership.Ban ||
-      (cachedMembership === Membership.Invite && summaryMembership !== Membership.Ban)
-        ? cachedMembership
-        : undefined,
-  }));
+  const [observed, setObserved] = useState<string>();
+  const [, roomStored] = useReducer((n: number) => n + 1, 0);
   const [attempt, setAttemptState] = useState<Attempt>();
   const [dialogOpen, setDialogOpen] = useState(false);
   useEffect(() => {
     if (disabled) setDialogOpen(false);
   }, [disabled]);
   const attemptRef = useRef<Attempt>(undefined);
-  const attemptIdRef = useRef(0);
+  const alive = useAlive();
+  const interrupted = useLatestRef(onJoinInterrupted);
 
   const setAttempt = useCallback((next: Attempt | undefined) => {
     attemptRef.current = next;
@@ -132,40 +132,39 @@ export function useRoomAccess({
   const settleMembership = useCallback(
     (next: string) => {
       const current = attemptRef.current;
-      if (matchesEnum(next, Membership.Join)) {
-        setAttempt(undefined);
-        setDialogOpen(false);
-        return;
-      }
-      if (matchesEnum(next, Membership.Knock)) {
-        if (current?.kind === 'knock') setAttempt({ ...current, status: 'succeeded' });
-        setDialogOpen(false);
-        if (current?.kind !== 'join') return;
-      }
-      const invited = matchesEnum(next, Membership.Invite);
-      if (invited || matchesEnum(next, Membership.Ban)) setDialogOpen(false);
-      // A repeated invite leaves an accepted invite pending; anything else ends the attempt.
-      if (current && !(current.kind === 'join' && invited)) {
+      if (matchesEnum(next, Membership.Knock) && current?.kind === 'knock') {
+        setAttempt({ ...current, status: 'succeeded' });
+      } else if (current && !(matchesEnum(next, Membership.Invite) && current.kind === 'join')) {
         setAttempt(undefined);
       }
+      if (!matchesEnum(next, Membership.Leave)) setDialogOpen(false);
     },
     [setAttempt]
   );
 
-  const syncedMembership =
-    live.observed || summaryMembership !== Membership.Ban ? live.membership : undefined;
   const summaryRef = useRef(summaryMembership);
   useEffect(() => {
     if (summaryRef.current === summaryMembership) return;
     summaryRef.current = summaryMembership;
-    if (!syncedMembership && summaryMembership) settleMembership(summaryMembership);
-  }, [settleMembership, summaryMembership, syncedMembership]);
+    if (!observed && summaryMembership) {
+      settleMembership(summaryMembership);
+      if (matchesEnum(summaryMembership, Membership.Ban)) interrupted.current?.();
+    }
+  }, [interrupted, observed, settleMembership, summaryMembership]);
 
   useEffect(() => {
-    const isTarget = (roomId: string | undefined) => !!targetRoomId && roomId === targetRoomId;
+    if (!targetRoomId) return undefined;
+    const isTarget = (roomId: string | undefined) => roomId === targetRoomId;
     const signal = (membership: string) => {
-      setLive({ membership, observed: true });
+      setObserved(membership);
       settleMembership(membership);
+      if (
+        matchesEnum(membership, Membership.Leave) ||
+        matchesEnum(membership, Membership.Knock) ||
+        matchesEnum(membership, Membership.Ban)
+      ) {
+        interrupted.current?.();
+      }
     };
     // Both our own member state event and the membership event report a change in the target.
     const onMemberState = (event: MatrixEvent) => {
@@ -180,13 +179,7 @@ export function useRoomAccess({
       if (isTarget(changed.roomId)) signal(membership);
     };
     const onRoom = (stored: Room) => {
-      // The SDK can announce membership before it stores the room. Re-read the room without
-      // replacing an observed membership with the cached copy.
-      if (isTarget(stored.roomId)) {
-        setLive((current) =>
-          current.membership ? current : { membership: stored.getMyMembership() }
-        );
-      }
+      if (isTarget(stored.roomId)) roomStored();
     };
     const onDelete = (deletedId: string) => {
       if (isTarget(deletedId)) signal(Membership.Leave);
@@ -202,49 +195,53 @@ export function useRoomAccess({
       mx.removeListener(RoomStateEvent.Events, onMemberState);
       mx.removeListener(RoomEvent.MyMembership, onMyMembership);
     };
-  }, [mx, room, settleMembership, targetRoomId]);
+  }, [interrupted, mx, settleMembership, targetRoomId]);
 
-  const membership = syncedMembership ?? summaryMembership ?? cachedMembership;
+  const synced = observed ?? room?.getMyMembership();
+  // A verified cached invite overrides an older leave/knock answer, never a ban or join.
+  // Conversely a summary alone cannot show an invite as pending after sync reports departure.
+  const useSynced =
+    synced === Membership.Ban ||
+    (synced === Membership.Invite &&
+      (!summaryMembership ||
+        matchesEnum(summaryMembership, Membership.Leave) ||
+        matchesEnum(summaryMembership, Membership.Knock))) ||
+    (matchesEnum(summaryMembership, Membership.Invite) && synced === Membership.Leave);
+  const membership = observed ?? (useSynced ? synced : (summaryMembership ?? synced));
+  const confirmedMembership = membership === synced ? synced : undefined;
   const rule = joinRule ?? room?.getJoinRule?.();
   const joinable = !!rule && JOINABLE_RULES.has(rule);
   const knockable = !!rule && KNOCKABLE_RULES.has(rule);
   const requested =
     !joinable &&
-    membership !== Membership.Invite &&
-    (membership === Membership.Knock ||
+    !matchesEnum(membership, Membership.Invite) &&
+    (matchesEnum(membership, Membership.Knock) ||
       (attempt?.kind === 'knock' && attempt.status === 'succeeded'));
 
   let kind: RoomAccessKind | undefined;
-  if (membership === Membership.Invite || joinable) kind = 'join';
+  if (matchesEnum(membership, Membership.Invite) || joinable) kind = 'join';
   else if (knockable || requested) kind = 'knock';
 
   const joinTarget = targetRoomId ?? roomIdOrAlias;
 
-  const startAttempt = (attemptKind: RoomAccessKind): Attempt => {
-    attemptIdRef.current += 1;
-    const next: Attempt = { id: attemptIdRef.current, kind: attemptKind, status: 'loading' };
-    setAttempt(next);
-    return next;
-  };
-
-  const settle = (started: Attempt, status: 'succeeded' | 'failed', error?: unknown) => {
-    const current = attemptRef.current;
-    // Sync already answered this attempt, or a newer one replaced it.
-    if (current?.id !== started.id || current.status !== 'loading') return;
-    setAttempt({ ...current, status, error });
-    if (status === 'succeeded' && started.kind === 'knock') setDialogOpen(false);
-  };
-
-  /** Awaits the request, so a client that answers without a promise settles the attempt too. */
-  const runAttempt = async (attemptKind: RoomAccessKind, request: () => unknown) => {
-    const started = startAttempt(attemptKind);
+  const runAttempt = async (kind: RoomAccessKind, request: () => unknown) => {
+    const started: Attempt = { kind, status: 'loading' };
+    setAttempt(started);
     try {
       await request();
     } catch (error) {
-      settle(started, 'failed', error);
+      if (alive() && attemptRef.current === started) setAttempt({ kind, status: 'failed', error });
       return;
     }
-    settle(started, 'succeeded');
+    // Sync already answered this attempt, or the preview was replaced before HTTP came back.
+    if (!alive() || attemptRef.current !== started) return;
+    if (kind === 'join' && onJoin) {
+      onJoin();
+      setAttempt(undefined);
+    } else {
+      setAttempt({ kind, status: 'succeeded' });
+      if (kind === 'knock') setDialogOpen(false);
+    }
   };
 
   const join = () => {
@@ -260,10 +257,14 @@ export function useRoomAccess({
   const loading = attempt?.status === 'loading';
   const knockLoading = loading && attempt?.kind === 'knock';
 
+  const blocked =
+    matchesEnum(membership, Membership.Join) || matchesEnum(membership, Membership.Ban);
+  const enabled = useLatestRef(!disabled && !blocked);
   const activate = () => {
     const current = attemptRef.current;
     if (
-      disabled ||
+      !alive() ||
+      !enabled.current ||
       current?.status === 'loading' ||
       (current?.kind === 'join' && current.status === 'succeeded')
     )
@@ -280,7 +281,6 @@ export function useRoomAccess({
     }
   }, [setAttempt]);
 
-  const blocked = membership === Membership.Join || membership === Membership.Ban;
   const access: RoomAccess | undefined =
     !blocked && kind
       ? {
@@ -312,7 +312,7 @@ export function useRoomAccess({
     membership,
     access,
     requestDialog,
-    observedMembership: live.observed ? live.membership : undefined,
+    confirmedMembership,
   };
 }
 
@@ -422,7 +422,8 @@ function RoomAccessRequestDialog({
 
 function RoomAccessSession({ roomName, fallback, children, ...options }: RoomAccessControlProps) {
   const { membership, access, requestDialog } = useRoomAccess(options);
-  if (membership === Membership.Join || membership === Membership.Ban) return null;
+  if (matchesEnum(membership, Membership.Join) || matchesEnum(membership, Membership.Ban))
+    return null;
   return access ? (
     <>
       {children(access)}

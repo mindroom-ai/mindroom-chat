@@ -275,8 +275,13 @@ describe('JoinBeforeNavigate names the room it knows', () => {
       });
       expect(hasText(renderer, 'Checking access')).toBe(true);
       act(() => {
-        cached = true;
         events.emit(RoomEvent.MyMembership, invitedRoom, 'invite');
+      });
+      expect(hasText(renderer, 'Decline')).toBe(false);
+      // The SDK can emit membership before it stores the room for the first time.
+      act(() => {
+        cached = true;
+        events.emit(ClientEvent.Room, invitedRoom);
       });
       expect(hasText(renderer, 'Join')).toBe(true);
       expect(hasText(renderer, 'Decline')).toBe(true);
@@ -353,6 +358,31 @@ describe('JoinBeforeNavigate names the room it knows', () => {
       expect(hasText(renderer, 'You are banned from this room.')).toBe(membership === 'ban');
       expect(hasText(renderer, 'Request to join')).toBe(false);
       expect(hasText(renderer, 'Request sent')).toBe(false);
+      act(() => renderer.unmount());
+    }
+  );
+
+  it.each(['join', 'invite'] as const)(
+    'does not authorize a stale invitation when the summary says %s',
+    (membership) => {
+      summaryLoaderMock.state = {
+        status: AsyncStatus.Success,
+        data: {
+          room_id: invitedRoom.roomId,
+          name: 'Planning room',
+          join_rule: JoinRule.Invite,
+          membership,
+        },
+      };
+      const room =
+        membership === 'join' ? invitedRoom : { ...invitedRoom, getMyMembership: () => 'leave' };
+      const renderer = renderPage(invitedRoom.roomId, {
+        ...roomClient,
+        getRoom: () => room,
+      } as unknown as MatrixClient);
+      expect(hasText(renderer, 'Join')).toBe(false);
+      expect(hasText(renderer, 'Decline')).toBe(false);
+      expect(hasText(renderer, 'Forget Room')).toBe(membership === 'invite');
       act(() => renderer.unmount());
     }
   );

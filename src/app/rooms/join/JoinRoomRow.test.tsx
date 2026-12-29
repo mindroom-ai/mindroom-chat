@@ -37,7 +37,7 @@ const renderRow = (
   props: Partial<React.ComponentProps<typeof JoinRoomRow>> = {}
 ) => {
   const onOpen = vi.fn();
-  render(
+  const tree = (allRooms: string[]) => (
     <MatrixClientProvider value={client}>
       <ul>
         <JoinRoomRow
@@ -47,14 +47,15 @@ const renderRow = (
           topic="Coffee and chat"
           memberCount={12}
           joinRule={JoinRule.Public}
-          allRooms={[]}
           onOpen={onOpen}
           {...props}
+          allRooms={allRooms}
         />
       </ul>
     </MatrixClientProvider>
   );
-  return onOpen;
+  const view = render(tree(props.allRooms ?? []));
+  return { onOpen, confirmJoined: () => view.rerender(tree([ROOM_ID])) };
 };
 
 afterEach(cleanup);
@@ -62,7 +63,7 @@ afterEach(cleanup);
 describe('JoinRoomRow', () => {
   it('shows the name, member count and topic, and opens a joined room', () => {
     const { client } = fakeClient();
-    const onOpen = renderRow(client, { allRooms: [ROOM_ID] });
+    const { onOpen } = renderRow(client, { allRooms: [ROOM_ID] });
 
     expect(screen.getByText('Lounge')).toBeTruthy();
     expect(screen.getByText('12 Members · Coffee and chat')).toBeTruthy();
@@ -71,9 +72,9 @@ describe('JoinRoomRow', () => {
     expect(onOpen).toHaveBeenCalledWith(ROOM_ID);
   });
 
-  it('joins, shows Joining while the server answers, then Open', async () => {
+  it('waits for joined sync before enabling Open, including the room name', async () => {
     const { client, joinRoom, resolve } = fakeClient();
-    const onOpen = renderRow(client);
+    const { onOpen, confirmJoined } = renderRow(client);
 
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     expect(joinRoom).toHaveBeenCalledWith(ROOM_ID, { viaServers: undefined });
@@ -84,6 +85,14 @@ describe('JoinRoomRow', () => {
     expect(joinRoom).toHaveBeenCalledTimes(1);
 
     await act(async () => resolve());
+    expect(screen.getByRole('button', { name: 'Joining' }).getAttribute('aria-disabled')).toBe(
+      'true'
+    );
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
+    fireEvent.click(screen.getByText('Lounge'));
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(joinRoom).toHaveBeenCalledOnce();
+    confirmJoined();
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(onOpen).toHaveBeenCalledWith(ROOM_ID);
   });
@@ -109,7 +118,7 @@ describe('JoinRoomRow', () => {
 
   it('opens the room, or its preview, from the name', () => {
     const { client, joinRoom } = fakeClient();
-    const onOpen = renderRow(client);
+    const { onOpen } = renderRow(client);
     fireEvent.click(screen.getByText('Lounge'));
     expect(onOpen).toHaveBeenCalledWith(ROOM_ID);
     expect(joinRoom).not.toHaveBeenCalled();
