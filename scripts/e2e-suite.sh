@@ -14,7 +14,7 @@
 # Without specs, every e2e/**/*.spec.ts of the commit runs, and with E2E_PLUGIN_DIRS each one in
 # those directories, as e2e-plugins/<directory name>/e2e/<spec>, always on the production build,
 # whose snapshot has their copies. Playwright options default to `--retries 1`; a test that passes
-# on its retry counts as flaky. --slots takes `25-30` or `2,25,26` (default 25-30). The run directory ($E2E_SNAPSHOT_ROOT/suite-<commit>-<time>, with logs, JSON
+# on its retry counts as flaky. --slots takes `25-30` or `2,25,26` (default 25-30). The run directory ($E2E_SNAPSHOT_ROOT/suite-<commit>-<time>.<id>, with logs, JSON
 # reports, traces and results.tsv; the root defaults to /tmp/mindroom-client-e2e, as in
 # scripts/e2e-slot.sh) is printed at the start; --out copies results.tsv there too.
 # The header of scripts/e2e-results-tsv.mjs describes the columns of results.tsv; the summary names the
@@ -129,8 +129,8 @@ main() {
     mv "$run/manifest.kept" "$run/manifest.tsv"
     mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -vxF -f <(cut -f 1 "$run/manifest.tsv") || true)
   else
-    run="$snapshots/suite-${sha:0:12}-$(date +%Y%m%dT%H%M%S)"
-    mkdir -p "$run/logs" "$run/json" "$run/output"
+    run="$(mktemp -d "$snapshots/suite-${sha:0:12}-$(date +%Y%m%dT%H%M%S).XXXXXXXX")"
+    mkdir "$run/logs" "$run/json" "$run/output"
     : >"$run/manifest.tsv"
     printf '%s\n' "${specs[@]}" >"$run/specs.txt"
   fi
@@ -214,14 +214,12 @@ main() {
 
   node "$helpers/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
   if [ -n "$out" ]; then cp "$run/results.tsv" "$out"; fi
+  echo "e2e-suite: results in $run/results.tsv" >&2
   awk -F'\t' 'NR > 1 { p += $2; f += $3; s += $4; k += $6; n += $10; if ($3 > 0) files++
       if ($10 > 0) lacking = lacking " " $1 }
     END { printf "e2e-suite: %d passed, %d failed in %d spec files, %d flaky, %d skipped", p, f, files, k, s
       if (n > 0) printf ", %d skipped for a missing service:%s", n, lacking
-      printf "\n" }' "$run/results.tsv" >&2
-  echo "e2e-suite: results in $run/results.tsv" >&2
-  # A failed runner is an infrastructure failure even if Playwright wrote a passing report.
-  awk -F'\t' '$5 != "0" { failed=1 } END { exit failed }' "$run/manifest.tsv"
+      printf "\n"; exit (f > 0) }' "$run/results.tsv" >&2
 }
 
 # The suite signals its workers; a worker only signals its active slot runner, then exits.

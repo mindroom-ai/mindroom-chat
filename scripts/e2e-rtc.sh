@@ -54,13 +54,17 @@ try:
         raise StackError(f"refusing unknown PID file {pid_file}")
     if pid_file.is_file():
         pid = int(pid_file.read_text().strip())
+        stdout = None
         owned = process_matches(pid, marker)
-        if owned is None or (owned is False and process_matches(pid, "e2e/rtc/authorization-service.mjs") is not False):
+        if owned is False:
+            marker, stdout = "e2e/rtc/authorization-service.mjs", Path(state) / "auth.log"
+            owned = process_matches(pid, marker, stdout=stdout)
+        if owned is None:
             raise StackError(f"cannot verify RTC authorization PID {pid}; inspect and stop it before retrying")
         if action == "preflight" and owned:
             raise StackError(f"RTC authorization service already exists (PID {pid})")
         if action == "down" and owned:
-            stop_process(pid, marker, group=False)
+            stop_process(pid, marker, group=False, stdout=stdout)
     with socket.socket() as probe:
         probe.settimeout(0.5)
         if probe.connect_ex(("127.0.0.1", int(port))) != errno.ECONNREFUSED:

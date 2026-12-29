@@ -227,18 +227,19 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   If cleanup fails, the runner exits nonzero and reports the claim, agent root, and appropriate recovery commands; use them only after verifying any remaining services belong to that run.
   Keep the claim in place during recovery and unlink the two reported paths only after cleanup succeeds and their inodes still match.
   If ownership cannot be confirmed or the paths no longer match, leave the reservation alone and use another slot.
+  For older RTC launchers without a slot marker, shutdown requires a verified match to the slot's authorization log; where process descriptors cannot be inspected, stop the verified service manually and retry `down`.
 
 ### Multi-slot suite and TSV reports (`scripts/e2e-suite.sh`, `scripts/e2e-results-tsv.mjs`)
 
 ```bash
 just e2e-suite --rev HEAD --slots 25-30 --out results.tsv [specs...] [-- <playwright options>]
-just e2e-suite --resume /tmp/mindroom-client-e2e/suite-<sha>-<ts> --slots 25-28
+just e2e-suite --resume /tmp/mindroom-client-e2e/suite-<sha>-<ts>.<id> --slots 25-28
 ```
 
 - Runs each spec in its own `e2e-slot --snapshot=<rev>` run, adding `--preview` by default (specs importing `/src/` use the dev server, and `--dev` switches non-plugin specs to the dev server; excludes `e2e/electron/` by default; call specs automatically add `--rtc`). Playwright options default to `--retries 1`.
 - Records the 1-minute load average at each spec start via `node:os` `loadavg()` (note: `e2e-suite.sh` and `e2e-slot.sh` require `flock` and Bash 4.4+ for `mapfile -d`, standard on Linux).
 - `scripts/e2e-results-tsv.mjs` (`--manifest <manifest.tsv>` or `<report.json>...`) emits columns: `spec`, `passed`, `failed`, `skipped`, `first error`, `flaky`, `seconds`, `server`, `load`, `skipped (no service)`. Skips caused by a missing service, fixture, account, or setting are broken out into `skipped (no service)` rather than `skipped`.
-- A nonzero slot runner status fails the suite, and adds a failure to the TSV if the row recorded none, even when Playwright wrote a passing report.
+- The suite exits nonzero when the TSV contains failures, including a nonzero slot runner status even when Playwright wrote a passing report.
 
 ### Homeserver and RTC helpers
 

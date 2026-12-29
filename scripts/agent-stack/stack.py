@@ -520,8 +520,10 @@ def check_plugin_dirs(venv_bin: Path, directories: list[Path]) -> list[dict]:
 # Processes
 
 
-def process_matches(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None) -> bool | None:
-    """Match a process by its slot path, or return None when inspection is inconclusive."""
+def process_matches(
+    pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None, stdout: Path | None = None,
+) -> bool | None:
+    """Match a process by its slot path or legacy RTC log, or return None when inspection is inconclusive."""
     if process is not None:
         return process.poll() is None
     if not markers or type(pid) is not int or not 0 < pid <= 2**31 - 1:
@@ -545,22 +547,41 @@ def process_matches(pid: int | None, *markers: str, process: subprocess.Popen[by
     except OSError:
         return None
     paths = "|".join(map(re.escape, markers))
-    return bool(re.search(rf"(?<!\S)(?:{paths})(?=/|\s|$)", cmdline)) if cmdline.strip() else None
+    if not cmdline.strip():
+        return None
+    if not re.search(rf"(?<!\S)(?:{paths})(?=/|\s|$)", cmdline):
+        return False
+    if stdout is not None:
+        # Legacy RTC has no slot argument. Match its owner's actual redirected log, not its name.
+        try:
+            log_info = stdout.lstat()
+            if (
+                proc.stat().st_uid != os.geteuid()
+                or log_info.st_uid != os.geteuid()
+                or not stat.S_ISREG(log_info.st_mode)
+                or not os.path.samestat(log_info, (proc / "fd/1").stat())
+            ):
+                return None
+        except OSError:
+            return None  # No /proc (macOS), or identity cannot be checked now.
+    return True
 
 
 def alive(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None) -> bool:
     return process_matches(pid, *markers, process=process) is True
 
 
-def stop_process(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None,
-                 group: bool = True) -> None:
+def stop_process(
+    pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None,
+    group: bool = True, stdout: Path | None = None,
+) -> None:
     """Stop a process group this script started; a PID that now names another program is left alone."""
     pid = process.pid if process is not None else pid
     if pid is None:
         return
     send = os.killpg if group else os.kill
     for sig, seconds in ((signal.SIGTERM, 20), (signal.SIGKILL, 2)):
-        owned = process_matches(pid, *markers, process=process)
+        owned = process_matches(pid, *markers, process=process, stdout=stdout)
         if owned is False:
             return
         if owned is None:
@@ -569,7 +590,7 @@ def stop_process(pid: int | None, *markers: str, process: subprocess.Popen[bytes
             send(pid, sig)
         deadline = time.monotonic() + seconds
         while True:
-            if process_matches(pid, *markers, process=process) is False:
+            if process_matches(pid, *markers, process=process, stdout=stdout) is False:
                 return
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1103,6 +1124,8 @@ THREAD_TAGS_REVIEW = '''def check(tool_name, arguments, agent_name):
 
 # Commands
 
+PREPARING = {"startup": "preparing"}
+
 
 def read_state(slot_dir: Path) -> dict | None:
     try:
@@ -1140,6 +1163,8 @@ def vacant(slot_dir: Path, slot: int) -> bool:
     except FileNotFoundError:
         return True
     state = read_state(slot_dir)
+    if state == PREPARING:
+        return True
     pids = state.get("pids") if isinstance(state, dict) else None
     if not isinstance(pids, dict) or state.get("ready") is not True or "backend" not in pids:
         return False
@@ -1181,6 +1206,8 @@ def stop(slot_dir: Path) -> None:
     state = read_state(slot_dir)
     if state is None and slot_dir.exists() and any(slot_dir.iterdir()):
         raise StackError(f"cannot read {slot_dir}/state.json; leaving slot state in place")
+    if state and state.get("startup") == "launching":
+        raise StackError(f"process launch was not recorded in {slot_dir}; leaving slot state in place")
     if state:
         markers = slot_markers(slot_dir, state)
         for name in ("backend", "stub", "runner"):
@@ -1514,6 +1541,8 @@ def start(
     real = args.model in ("real", "live")
     agents = {**AGENTS[args.model], **worker_names(args.agents)}
     slot_dir.mkdir(parents=True)
+    state_path = slot_dir / "state.json"
+    state_path.write_text(json.dumps(PREPARING))
     namespace = "t" + secrets.token_hex(4)
     tester = f"tester_{namespace}"
     password = secrets.token_hex(16)
@@ -1636,8 +1665,17 @@ def start(
         "pids": {},
     }
 
+    def launch(name: str, command: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.Popen[bytes]:
+        # A hard interruption between spawning and writing the PID is not proof of absence.
+        state_path.write_text(json.dumps({**state, "startup": "launching"}, indent=1))
+        process = processes[name] = start_process(command, cwd=cwd, env=env, log_path=slot_dir / f"{name}.log")
+        state["pids"][name] = process.pid
+        state_path.write_text(json.dumps(state, indent=1))
+        return process
+
     if not real:
-        processes["stub"] = start_process(
+        launch(
+            "stub",
             [
                 str(venv_bin / "python"),
                 str(REPOSITORY / "scripts/agent-stack/stub_model.py"),
@@ -1657,10 +1695,7 @@ def start(
             ],
             cwd=slot_dir,
             env=env,
-            log_path=slot_dir / "stub.log",
         )
-        state["pids"]["stub"] = processes["stub"].pid
-        (slot_dir / "state.json").write_text(json.dumps(state, indent=1))
         wait_until("the stub model", lambda: http_json("GET", f"{stub_url}/models")[0] == 200, 60, 0.5)
 
     if runner_token:
@@ -1673,15 +1708,12 @@ def start(
             "MINDROOM_SANDBOX_PROXY_TOKEN": runner_token,
             "MINDROOM_STORAGE_PATH": str(slot_dir / "storage"),
         }
-        runner = start_process(
+        runner = launch(
+            "runner",
             [str(venv_bin / "python"), "-P", "-s", "-c", SANDBOX_RUNNER, str(port["runner"]), str(slot_dir)],
             cwd=slot_dir / "runner",
             env=runner_env_vars,
-            log_path=slot_dir / "runner.log",
         )
-        processes["runner"] = runner
-        state["pids"]["runner"] = runner.pid
-        (slot_dir / "state.json").write_text(json.dumps(state, indent=1))
         runner_url = f"http://127.0.0.1:{port['runner']}/healthz"
 
         def runner_ready() -> bool:
@@ -1696,7 +1728,8 @@ def start(
 
     voice = f", calls on {calls['model']}" if calls else ""
     log(f"starting MindRoom {sha[:12]} (namespace {namespace}, {args.model} model{voice}) on {api_url}")
-    backend = start_process(
+    backend = launch(
+        "backend",
         [
             str(venv_bin / "mindroom"),
             "run",
@@ -1712,11 +1745,7 @@ def start(
         ],
         cwd=slot_dir,
         env=backend_env,
-        log_path=slot_dir / "backend.log",
     )
-    processes["backend"] = backend
-    state["pids"]["backend"] = backend.pid
-    (slot_dir / "state.json").write_text(json.dumps(state, indent=1))
 
     def backend_log_tail() -> str:
         try:
@@ -1822,7 +1851,7 @@ def start(
             "ready": True,
         }
     )
-    (slot_dir / "state.json").write_text(json.dumps(state, indent=1))
+    state_path.write_text(json.dumps(state, indent=1))
     log(f"ready: {tester_id} in lobby {lobby}")
     return state
 

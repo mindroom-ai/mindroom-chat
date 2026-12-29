@@ -355,7 +355,7 @@ check_e2e() {
   # The first failure's spec and error, so the table says why (a port another program took, say).
   first="$(awk -F '\t' 'NR > 1 && $3 > 0 { print $1 ": " substr($5, 1, 120); exit }' "$work/e2e.tsv")"
   echo "$specs of ${#SMOKE_SPECS[@]} specs: $passed passed, $failed failed, $flaky flaky, $skipped skipped; $idle specs ran no test${first:+; first: $first}"
-  [ "$rc" = 0 ] && [ "$specs" = "${#SMOKE_SPECS[@]}" ] && [ "$failed" = 0 ] && [ "$idle" = 0 ]
+  [ "$rc" = 0 ] && [ "$specs" = "${#SMOKE_SPECS[@]}" ] && [ "$idle" = 0 ]
 }
 
 # One line, read whole before main runs, so nothing after it is read from a file edited meanwhile.

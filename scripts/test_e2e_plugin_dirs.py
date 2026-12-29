@@ -26,6 +26,7 @@ printf '%s\\n' "${MINDROOM_CLIENT_PLUGINS:-}" > "$out/plugins"
 FAKE_SLOT = """#!/bin/sh
 [ "$2" != preflight ] || exit 0
 printf '%s\\n' "$*" >> "$SLOT_LOG"
+printf '%s\\n' '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[]}]}]}]}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 """
 
 # The run's command: writes what it sees, one line each.

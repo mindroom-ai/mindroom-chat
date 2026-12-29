@@ -10,6 +10,7 @@ import pty
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import time
 import unittest
@@ -22,6 +23,7 @@ SUITE = "scripts/e2e-suite.sh"
 GATE = "scripts/push-gate.sh"
 MATRIX = "scripts/perf/real-work/matrix.sh"
 WAIT_FOR_RELEASE = 'while [ ! -f "$READY.finish" ]; do sleep .02; done'
+requires_flock = unittest.skipUnless(shutil.which("flock"), "flock is not installed")
 
 
 class SlotOwnershipTests(PluginDirTestCase):
@@ -138,6 +140,7 @@ time.sleep(12)
     def journal(self) -> list[str]:
         return self.events.read_text().replace(":mindroom-client-e2e-1", "").splitlines() if self.events.exists() else []
 
+    @requires_flock
     def test_gate_build_cancellation_uses_no_slot(self) -> None:
         sibling = self.reserve(2)
         run = self.start(GATE, ".", "--base", "HEAD", "--slot", "1-2", BLOCK="vite")
@@ -149,18 +152,22 @@ time.sleep(12)
         self.assertFalse((self.snapshots / "slot-1").exists())
 
     def test_busy_ports_block_gate_and_fresh_runner(self) -> None:
+        has_flock = shutil.which("flock") is not None
         cases = (("1", "28101"), ("0", "4200"), ("0", "28008"))
         for n, port in cases:
             with self.subTest(slot=n, port=port):
-                self.assertIn(f"port {port}", self.done(self.start(
-                    SUITE, "--slots", n, "e2e/shell/smoke.live.spec.ts", BUSY_PORT=port), 2))
+                if has_flock:
+                    self.assertIn(f"port {port}", self.done(self.start(
+                        SUITE, "--slots", n, "e2e/shell/smoke.live.spec.ts", BUSY_PORT=port), 2))
                 self.done(self.start(SLOT, n, "--fresh", "true", BUSY_PORT=port), 2)
-        self.assertEqual(self.ports_log.read_text().splitlines(), ["1 4301 28101"] * 2 + ["0 4200 28008"] * 4)
-        gate = self.start(GATE, ".", "--base", "HEAD", "--slot", "1", BUSY_PORT="28101")
-        self.done(gate, 1)
-        log, = (self.tmp / "gate").glob("*/logs/e2e.log")
-        self.assertIn("port 28101", log.read_text())
-        self.assertTrue((self.snapshots / "builds" / self.sha / ".complete").is_file())
+        calls = 2 if has_flock else 1
+        self.assertEqual(self.ports_log.read_text().splitlines(), ["1 4301 28101"] * calls + ["0 4200 28008"] * (2 * calls))
+        if has_flock:
+            gate = self.start(GATE, ".", "--base", "HEAD", "--slot", "1", BUSY_PORT="28101")
+            self.done(gate, 1)
+            log, = (self.tmp / "gate").glob("*/logs/e2e.log")
+            self.assertIn("port 28101", log.read_text())
+            self.assertTrue((self.snapshots / "builds" / self.sha / ".complete").is_file())
         self.done(self.start(SLOT, "1", "true", BUSY_PORT="28101"))  # Non-fresh reuse still works.
         self.assertEqual(self.journal(), [])
         self.assertEqual(list(self.slots.iterdir()), [])
@@ -176,6 +183,7 @@ time.sleep(12)
         self.assertEqual((self.tmp / "projects").read_text().splitlines(),
                          ["mindroom-client-e2e"] * 7 + ["mindroom-client-e2e-1"])
 
+    @requires_flock
     def test_gate_uses_its_own_orchestrators_for_older_checkout(self) -> None:
         # These stand in for old helpers without the build or preflight subcommands.
         target = self.repo / "older"
@@ -227,7 +235,12 @@ time.sleep(12)
                 claim.unlink()
                 private.unlink()
 
+    @requires_flock
     def test_passing_playwright_report_does_not_hide_suite_or_gate_stop_failure(self) -> None:
+        # Both invocations must be independent even when they start in the same second.
+        date = self.tmp / "bin/date"
+        date.write_text("#!/bin/sh\necho 20261228T213212\n")
+        date.chmod(0o755)
         npx = self.tmp / "bin/npx"
         npx.write_text('''#!/bin/sh
 if [ "$1" = playwright ]; then
@@ -243,6 +256,26 @@ fi
             claim.unlink()  # The fixture intercepts all mutations and has no services to recover.
         out = self.done(self.start(GATE, ".", "--base", "HEAD", "--slot", "1", MATRIX_STOP_FAIL="1"), 1, timeout=90)
         self.assertRegex(out, r"(?m)^e2e\s+FAIL.*1 passed, [1-9]\d* failed")
+        self.assertEqual(len(list(self.snapshots.glob("suite-*-20261228T213212*"))), 2)
+
+    @requires_flock
+    def test_suite_resumes_the_named_run_without_a_report(self) -> None:
+        spec = "e2e/shell/smoke.live.spec.ts"
+        npx = self.tmp / "bin/npx"
+        npx.write_text('''#!/bin/sh
+if [ "$1" = playwright ]; then
+    [ "${WRITE_REPORT:-}" = 1 ] || exit 7
+    printf '%s\n' '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[]}]}]}]}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+    exit 0
+fi
+''' + FAKE_NPX.split("\n", 1)[1])
+        self.done(self.start(SUITE, "--slots", "1", spec), 1)
+        run, = self.snapshots.glob("suite-*")
+        self.assertFalse(list((run / "json").iterdir()))
+        self.done(self.start(SUITE, "--resume", str(run), "--slots", "1", WRITE_REPORT="1"))
+        self.assertEqual(list(self.snapshots.glob("suite-*")), [run])
+        row, = (run / "results.tsv").read_text().splitlines()[1:]
+        self.assertEqual(row.split("\t")[1:3], ["1", "0"])
 
     def test_fresh_refuses_existing_rtc(self) -> None:
         rtc = Path(self.env["RTC_STATE"])
@@ -258,7 +291,8 @@ fi
     def test_rtc_down_distinguishes_absence_from_a_failed_probe_or_removal(self) -> None:
         rtc = self.repo / "scripts/e2e-rtc.sh"
         rtc.write_text((REPOSITORY / "scripts/e2e-rtc.sh").read_text().replace(
-            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"'))
+            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
+            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
         shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
         (self.tmp / "bin/docker").write_text('''#!/bin/sh
 case "$1" in
@@ -269,12 +303,44 @@ case "$1" in
 esac
 ''')
         state = Path(self.env["RTC_STATE"])
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.env["FIXTURE_AUTH_PORT"] = str(probe.getsockname()[1])
+        (self.tmp / "bin/python3").unlink()  # Run RTC authorization PID and port checks, not the slot's stub.
         for mode in ("probe-failed", "stop-failed", "absent"):
             with self.subTest(mode=mode):
                 state.mkdir(exist_ok=True)
                 (state / "auth.log").touch()
                 self.done(self.start("scripts/e2e-rtc.sh", "1", "down", RTC_DOCKER=mode), int(mode != "absent"))
                 self.assertEqual(state.exists(), mode != "absent")
+
+        # Same script name and uid are not enough: the stdout inode identifies the private slot log.
+        state.mkdir()
+        script = self.repo / "e2e/rtc/authorization-service.mjs"
+        script.parent.mkdir(parents=True)
+        script.write_text('import { createServer } from "node:net";\n'
+                          'createServer().listen(0, "127.0.0.1", function () { console.log(this.address().port); });\n')
+        for owned in (False, True):
+            log = state / "auth.log" if owned else self.tmp / "other-slot.log"
+            with log.open("w") as out, subprocess.Popen(["node", str(script.relative_to(self.repo))],
+                    cwd=self.repo, stdout=out, stderr=out) as process:
+                try:
+                    deadline = time.monotonic() + 5
+                    while not log.stat().st_size and time.monotonic() < deadline:
+                        time.sleep(.02)
+                    self.assertTrue(log.stat().st_size)
+                    (state / "auth.pid").write_text(str(process.pid))
+                    self.env["FIXTURE_AUTH_PORT"] = log.read_text().strip()
+                    verified = owned and Path("/proc/self/fd").is_dir()
+                    self.done(self.start("scripts/e2e-rtc.sh", "1", "down"), int(not verified))
+                    if verified:
+                        self.assertEqual(process.wait(timeout=3), -signal.SIGTERM)
+                    else:
+                        self.assertIsNone(process.poll())
+                    self.assertEqual(state.exists(), not verified)
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
 
     def test_terminal_reads_input_and_ctrl_c_releases_the_slot(self) -> None:
         pid, terminal = pty.fork()
@@ -349,6 +415,7 @@ esac
                 for path in (claim, self.ready, self.release):
                     path.unlink()
 
+    @requires_flock
     def test_gate_waits_for_real_npm_and_its_child_before_teardown(self) -> None:
         sibling = self.reserve(2)
         run = self.start(GATE, ".", "--base", "HEAD", "--slot", "1")
@@ -380,6 +447,7 @@ esac
             self.assertEqual(self.journal()[-2:], ["matrix-down", "agent-down"])
             self.ready.unlink()
 
+    @requires_flock
     def test_duplicate_real_work_launch_cannot_teardown_the_winner(self) -> None:
         remote = self.tmp / "remote"
         remote.write_text('''#!/bin/bash
@@ -470,6 +538,7 @@ fi
         self.assertEqual(self.journal()[-4:], ["matrix-down", "matrix-up", "matrix-down", "agent-down"])
         self.assertEqual((results / "score.json").read_text(), "fixture")
 
+    @requires_flock
     def test_historical_perf_uses_pinned_workload_but_not_historical_teardown(self) -> None:
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
         for relative, content in {

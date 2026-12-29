@@ -840,6 +840,32 @@ class CommandLineTests(unittest.TestCase):
         for name in ("state.json", ".env", "config.yaml"):
             self.assertEqual(self.mode(self.slot_dir / name), 0o600, name)
 
+    def test_registration_failure_and_nonempty_pre_spawn_failure_are_retryable(self) -> None:
+        with self.starting(), mock.patch.object(stack, "register", side_effect=RuntimeError("registration failed")):
+            self.assertEqual(self.main("7", "up"), 1)
+            self.start_process.assert_not_called()
+        self.assertEqual(self.main("7", "preflight"), 0)
+        with self.starting(), mock.patch.object(stack, "commit_mentions", side_effect=stack.StackError("source probe failed")):
+            self.assertEqual(self.main("7", "up"), 1)
+            self.start_process.assert_not_called()
+        self.assertTrue((self.slot_dir / "approval_scripts/shell_review.py").exists())
+        self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
+        with self.starting():
+            self.assertEqual(self.main("7", "up"), 0, self.stderr.getvalue())
+
+    def test_down_keeps_unrecorded_spawn_and_legacy_missing_state(self) -> None:
+        self.slot_dir.mkdir()
+        (self.slot_dir / "backend.log").touch()
+        for state in (None, {"pids": {}, "startup": "launching"}):
+            with self.subTest(state=state):
+                if state:
+                    (self.slot_dir / "state.json").write_text(json.dumps(state))
+                with mock.patch.object(stack, "stop_process") as stop_process:
+                    self.assertEqual(self.main("7", "preflight"), 2)
+                    self.assertEqual(self.main("7", "down"), 1)
+                    stop_process.assert_not_called()
+                self.assertTrue((self.slot_dir / "backend.log").exists())
+
     def started_env_and_state(self, *plugin_dirs: dict) -> tuple[dict[str, str], dict]:
         """The backend's .env settings and the state of a start with these checked plugin directories."""
         with (
