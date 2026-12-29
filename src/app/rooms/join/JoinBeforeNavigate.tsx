@@ -577,7 +577,7 @@ function JoinPage({
           tone={knock ? 'neutral' : 'primary'}
           fill="Solid"
           size="lg"
-          disabled={busy || pendingExit || access.loading || access.requested}
+          disabled={!access.canActivate}
           onClick={access.activate}
         >
           <Text as="span" size="B400" truncate>
