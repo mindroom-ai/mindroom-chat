@@ -2544,20 +2544,23 @@ it.each([
 
 it('updates the ranked quick title from newer server evidence before sync', async () => {
   const old = { ...historyTitle(1, 'Roadmap draft'), onSelect: vi.fn() };
-  const props = { source: { ...FIXTURE_SOURCE, threads: [old] } };
+  const room = { ...FIXTURE_SOURCE.rooms[0]!, name: 'Roadmap' };
+  const props = { source: { ...FIXTURE_SOURCE, threads: [old], rooms: [room] } };
   const view = renderPalette(props);
   await type(view, 'roadmap');
   expect(sectionOptionIds(view, 'threads')).toEqual([old.id]);
   expect(JSON.stringify(view.toJSON())).toContain('draft');
+  const ranked = [room.id, old.id];
+  expect(optionIds(view).filter((id) => ranked.includes(id))).toEqual(ranked);
   setMessages({
     status: 'done',
-    items: [{ ...messageHit(1), id: old.id, snippet: 'Roadmaps approved' }],
-    titles: new Map([[old.id, 'Roadmaps approved']]),
+    items: [{ ...messageHit(1), id: old.id, snippet: 'Roadmap' }],
+    titles: new Map([[old.id, 'Roadmap']]),
   });
   await act(async () => view.update(paletteElement(props)));
   expect(sectionOptionIds(view, 'threads')).toEqual([old.id]);
   expect(optionIds(view).filter((id) => id === old.id)).toHaveLength(1);
-  expect(JSON.stringify(view.toJSON())).toContain('approved');
+  expect(optionIds(view).filter((id) => ranked.includes(id))).toEqual(ranked);
   expect(JSON.stringify(view.toJSON())).not.toContain('draft');
 });
 

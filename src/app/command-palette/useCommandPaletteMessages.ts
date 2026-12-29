@@ -224,6 +224,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     const highlights = page?.highlights ?? [];
     const hits = syncHits.flatMap(({ roomId, room, event, sync, fetchIdx, original }) => {
       const place = (fetchIdx === undefined ? undefined : editData[fetchIdx]) ?? sync;
+      if (place === false) return [];
       const hit = projectSearchHit(event, room, sessionId, place, original);
       return hit ? [{ ...hit, roomId, room }] : [];
     });
@@ -233,10 +234,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       hits,
       sessionId,
       (roomId) => client.getRoom(roomId),
-      (roomId, rootId) => [
-        entryFor(roomId, rootId)?.threadRecord.presentation.summaryInfo,
-        (summaryMaps.get(roomId) ?? getThreadSummaryStateSnapshot(sessionId, roomId)).get(rootId),
-      ]
+      (roomId, rootId) => [entryFor(roomId, rootId)?.threadRecord.presentation.summaryInfo]
     );
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
     const titles = new Map<string, string>();

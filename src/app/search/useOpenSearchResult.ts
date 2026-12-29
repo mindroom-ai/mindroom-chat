@@ -28,7 +28,7 @@ export const useOpenSearchResult = () => {
         options?.knownTarget || target.threadRootId
           ? undefined
           : await fetchSearchHitThread(client, roomId, id).catch(() => null);
-      if (options?.authorize && !options.authorize(fetched)) return false;
+      if (fetched === false || (options?.authorize && !options.authorize(fetched))) return false;
       const resolved = fetched ?? target;
       if (resolved?.threadRootId) {
         navigateRoomThread(

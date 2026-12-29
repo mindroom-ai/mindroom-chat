@@ -339,22 +339,17 @@ export function CommandPalette({
   const ready = waited || (settled && recall?.ready !== false);
   const complete = settled && ready;
   const frozen = snapshot.settled || complete;
-  const localSections = useMemo(() => {
-    if (pageId) return [];
-    const threads = messages.titles?.size
-      ? source.threads.map((row) => {
-          const title = messages.titles?.get(row.id);
-          return title && title !== row.summaryText
-            ? { ...row, summaryText: title, isFallbackSummary: false }
-            : row;
-        })
-      : source.threads;
-    return getCommandPaletteLocalSections({
-      source: threads === source.threads ? source : { ...source, threads },
-      tab,
-      query: parsed,
-    });
-  }, [pageId, source, tab, parsed, messages.titles]);
+  const localSections = useMemo(
+    () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed })),
+    [pageId, source, tab, parsed]
+  );
+  const mergeTitle = (row: ExecutableCommandPaletteItem): ExecutableCommandPaletteItem => {
+    if (row.kind !== 'thread') return row;
+    const title = messages.titles?.get(row.id);
+    return title && title !== row.summaryText
+      ? { ...row, summaryText: title, isFallbackSummary: false }
+      : row;
+  };
   const orders: Snapshot['orders'] = {};
   let ordersChanged = false;
   const hold = (
@@ -405,9 +400,26 @@ export function CommandPalette({
         directory = answer;
         if (!separate) return [];
       }
+      // Merge by the canonical title key, after local section grading and before deduplication.
+      const marks = new Map(section.marks);
+      const items = section.items.flatMap((row) => {
+        const updated = mergeTitle(row);
+        if (updated === row || updated.kind !== 'thread') return [row];
+        const [match] = matchCommandPaletteSection({
+          items: [updated],
+          query: parsed,
+          config: commandPaletteSearchConfig.threads,
+        });
+        if (!match) return [];
+        marks.set(row.id, match.marks);
+        return [updated];
+      });
+      if (!items.length && section.id !== 'users') return [];
       return [
         {
           ...section,
+          items,
+          marks,
           title: t(TAB_LABEL_KEYS[section.id]),
           busy: section.id === 'users' && people.status === 'loading',
           recentVisits: getSectionRecentVisits(section, searchText, tab, t),
@@ -417,11 +429,11 @@ export function CommandPalette({
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
     const extra = (recall?.items ?? []).flatMap((row) => {
       if (listed.has(row.id)) return [];
-      const title = messages.titles?.get(row.id);
-      if (row.kind !== 'thread' || !title || title === row.summaryText || !row.recallRank)
-        return [row];
-      const tier = recallTextTier(parsed, title, true);
-      return tier ? [{ ...row, summaryText: title, recallRank: { ...row.recallRank, tier } }] : [];
+      const updated = mergeTitle(row);
+      if (updated === row || updated.kind !== 'thread' || !row.recallRank || row.related)
+        return [updated];
+      const tier = recallTextTier(parsed, updated.summaryText, true);
+      return tier ? [{ ...updated, recallRank: { ...row.recallRank, tier } }] : [];
     });
     if (tab === 'threads') {
       const rows = hold('threads', extra, 20);

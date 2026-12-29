@@ -176,11 +176,13 @@ describe('search hit thread resolution', () => {
 
     fetchRoomEvent.mockResolvedValueOnce(ev('$reply', THREAD_REL));
     expect(await run('$reply')).toEqual({ threadRootId: ROOT });
-    fetchRoomEvent.mockResolvedValueOnce(ev('$title', titleOf('Plan')));
+    const notice = ev('$title', titleOf('Plan'));
+    fetchRoomEvent.mockResolvedValueOnce(notice);
     expect(await run('$title')).toEqual({
       threadRootId: ROOT,
       threadTitle: true,
       titleSender: BASE.sender,
+      notice: expect.objectContaining({ eventId: '$title', summaryText: 'Plan' }),
     });
     fetchRoomEvent.mockResolvedValueOnce(ev(ROOT, {}, bundled('$t2', 'Bundled', 5000)));
     expect(await run(ROOT, 's1')).toEqual({ threadRootId: ROOT });

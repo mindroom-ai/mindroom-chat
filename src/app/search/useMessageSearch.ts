@@ -170,7 +170,7 @@ export const collapseThreadTitleHits = (
     })
   );
   const getSummary = searchThreadTitles(projected.flat(), sessionId, getRoom, (roomId, rootId) => [
-    titles.get(roomId)?.get(rootId),
+    sessionId ? undefined : titles.get(roomId)?.get(rootId),
   ]);
   const listed = new Set<string>();
   return pages.map((page, index) => {
@@ -218,37 +218,45 @@ export const matchRankedSearchHits = <T extends PlacedHit>(
     const tier = searchHitTier(query, hit, title, surface);
     if (tier === undefined) return [];
     if (key) listed.add(key);
-    const authorize: SearchHitAuthorization = (resolved) => hit.authorize(resolved, title);
+    const authorize: SearchHitAuthorization = (resolved) => {
+      if (!hit.authorize(title)) return false;
+      const current =
+        root || resolved?.threadTitle ? hit.withPlacement(resolved ?? undefined) : hit;
+      if (!current) return false;
+      const rootId = current.target.threadTitle && current.target.threadRootId;
+      if (!rootId) return true;
+      const winner = getSummary(event.room_id, rootId, [current.summary, current.notice]);
+      return searchHitTier(query, current, winner, surface) !== undefined;
+    };
     return [{ hit, title, tier, authorize }];
   });
 
 /** Undefined hides the hit; zero is still a valid unquoted server result. */
 const searchHitTier = (
   query: RecallQuery,
-  { event, target, content, original }: PlacedHit,
+  { event, target, content, original, summary, stripped }: Omit<PlacedHit, 'withPlacement'>,
   title: ThreadSummaryInfo | undefined,
   surface: 'page' | 'palette'
 ) => {
   const words = splitSearchTerms(query.text);
   const latest = title?.summaryText;
-  const replacesThisNotice = title?.eventId === target.mainEventId && !!title.replacingEventId;
-  const before = replacesThisNotice
-    ? (original?.content ?? (!editTarget(event) ? event.content : undefined))
-    : !editTarget(event) && getSameSenderBundledEdit(event)
-      ? event.content
-      : undefined;
   const body = trimReplyFromBody(bodyOf(content));
-  const editedAway =
-    before &&
-    findFirstHighlight(bodyOf(before), words) >= 0 &&
-    findFirstHighlight(replacesThisNotice ? (latest ?? body) : body, words) < 0;
   const tier = recallTextTier(query, latest ?? body, !!target.threadTitle);
-  if (
-    editedAway &&
-    (!latest || (surface === 'page' && !query.strict && findFirstHighlight(latest, words) < 0))
-  )
-    return undefined;
-  return (query.strict || (editedAway && surface === 'palette')) && !tier ? undefined : tier;
+  if (query.strict) return tier || undefined;
+  const matches = (text: string) => findFirstHighlight(text, words) >= 0;
+  const sameNoticeEdit = title?.eventId === target.mainEventId && title.replacingEventId;
+  const revisedNotice =
+    sameNoticeEdit &&
+    (title.replacingEventId !== summary?.replacingEventId || matches(bodyOf(original?.content)));
+  // Ordinary servers may find stems. Only re-match when there is contrary revision evidence.
+  const editedAway =
+    !editTarget(event) &&
+    getSameSenderBundledEdit(event) &&
+    matches(bodyOf(event.content)) &&
+    !matches(body);
+  if (!(stripped || revisedNotice || editedAway)) return tier;
+  if (surface === 'palette' && target.threadTitle) return tier || undefined;
+  return matches(latest ?? body) ? tier : undefined;
 };
 
 export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>

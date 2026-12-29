@@ -432,7 +432,13 @@ describe('useCommandPaletteMessages', () => {
           getWireContent: () => notice.result.content,
           getSender: () => notice.result.sender,
         });
-      const { result } = await searchHits(responseOf(notice, reply, edit));
+      const { result } = await searchHits(
+        fetched ? responseOf(reply, edit) : responseOf(notice, reply, edit)
+      );
+      if (fetched)
+        await waitFor(() =>
+          expect(client.fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(ROOM, '$notice')
+        );
       await waitFor(() => expect(result.current.status).toBe('done'));
       const expected = same ? 'Walrus updated' : 'Walrus plan';
       await waitFor(() =>

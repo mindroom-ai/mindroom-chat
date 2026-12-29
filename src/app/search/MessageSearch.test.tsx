@@ -21,6 +21,11 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { MessageSearch } from './MessageSearch';
 
+const openRoom = vi.hoisted(() => ({ room: vi.fn(), thread: vi.fn() }));
+vi.mock('../navigation/useRoomNavigate', () => ({
+  useRoomNavigate: () => ({ navigateRoom: openRoom.room, navigateRoomThread: openRoom.thread }),
+}));
+
 const viewport = vi.hoisted(() => ({ indices: [] as number[] }));
 
 // JSDOM has no layout, so feed the consumer the virtual rows a measurement would produce.
@@ -120,6 +125,8 @@ const submit = (term = 'orbit') => {
 
 afterEach(() => {
   cleanup();
+  openRoom.room.mockClear();
+  openRoom.thread.mockClear();
   viewport.indices = [];
   vi.restoreAllMocks();
 });
@@ -339,4 +346,148 @@ it.each([
   }
   expect(search).toHaveBeenCalledTimes(1);
   expect(fetchRoomEvent).not.toHaveBeenCalled();
+});
+
+it.each(['new title', 'new edit', 'loaded edit', 'removed', 'eligible', 'unavailable'] as const)(
+  'checks an unresolved edit again at Open (%s)',
+  async (outcome) => {
+    const { rooms, search, fetchRoomEvent } = mount();
+    const room = rooms[0]!;
+    const roomId = room.roomId;
+    const rootId = `$open-root-${outcome}`;
+    const original = hit(`$open-notice-${outcome}`, roomId, 'Old plan', 1, {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': true,
+      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+    });
+    const edit = hit('$open-edit', roomId, '* Blue spark', 2, {
+      'm.new_content': { ...original.result.content, body: 'Blue spark' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
+    });
+    const lookup = deferred<typeof original.result>();
+    fetchRoomEvent.mockReturnValue(lookup.promise);
+    search.mockResolvedValueOnce(response([edit]));
+    submit('"blue spark"');
+    const open = await screen.findByRole('button', { name: 'Open' });
+    expect(fetchRoomEvent).not.toHaveBeenCalled();
+    if (outcome === 'loaded edit') {
+      const notice = new MatrixEvent(original.result);
+      notice.makeReplaced(
+        new MatrixEvent(
+          hit('$synced-new-edit', roomId, '* Blue glass', 3, {
+            'm.new_content': { ...original.result.content, body: 'Blue glass' },
+            'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
+          }).result
+        )
+      );
+      vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+        id === original.result.event_id ? notice : undefined
+      );
+    }
+    fireEvent.click(open);
+    if (outcome === 'loaded edit') expect(fetchRoomEvent).not.toHaveBeenCalled();
+    else expect(fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(roomId, original.result.event_id);
+    await act(async () => {
+      if (outcome === 'new title')
+        storeThreadSummaryInState(SESSION, roomId, rootId, {
+          eventId: '$open-later',
+          eventTs: 3,
+          summaryText: 'Blue glass',
+        });
+      if (outcome === 'new edit')
+        original.result.unsigned = {
+          'm.relations': {
+            'm.replace': {
+              event_id: '$open-newer-edit',
+              sender: USER,
+              origin_server_ts: 3,
+              content: { 'm.new_content': { ...original.result.content, body: 'Blue glass' } },
+            },
+          },
+        };
+      if (outcome === 'removed') {
+        original.result.content = {};
+        original.result.unsigned = {
+          redacted_because: {
+            ...hit('$redaction', roomId, '', 3).result,
+            type: 'm.room.redaction',
+            unsigned: {},
+          },
+        };
+      }
+      if (outcome === 'unavailable') lookup.reject(new Error('Event unavailable'));
+      else lookup.resolve(original.result);
+    });
+    if (outcome === 'eligible')
+      expect(openRoom.thread).toHaveBeenCalledExactlyOnceWith(
+        roomId,
+        rootId,
+        undefined,
+        expect.anything()
+      );
+    else expect(openRoom.thread).not.toHaveBeenCalled();
+    if (outcome === 'unavailable')
+      expect(openRoom.room).toHaveBeenCalledExactlyOnceWith(
+        roomId,
+        original.result.event_id,
+        expect.anything()
+      );
+    else expect(openRoom.room).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['Blue spark pending', 'Original plan'])(
+  're-matches %s after a bundled ordinary edit is redacted',
+  async (body) => {
+    const { roomIds, search } = mount();
+    const roomId = roomIds[0]!;
+    const original = hit(`$ordinary-${body}`, roomId, body, 1);
+    original.result.unsigned = {
+      'm.relations': {
+        'm.replace': {
+          event_id: `$ordinary-edit-${body}`,
+          sender: USER,
+          origin_server_ts: 2,
+          content: { 'm.new_content': { body: 'Blue spark approved', msgtype: 'm.text' } },
+        },
+      },
+    };
+    search.mockResolvedValueOnce(response([original]));
+    submit('"blue spark"');
+    await screen.findByRole('button', { name: 'Open' });
+    act(() =>
+      recordAllThreadsRemovals(
+        captureCacheStoreWriteLease(SESSION, roomId),
+        new Set([`$ordinary-edit-${body}`])
+      )
+    );
+    expect(screen.queryByText(/approved/)).toBeNull();
+    if (body.startsWith('Blue')) expect(screen.getByText(/pending/)).toBeTruthy();
+    else expect(screen.getByText(/No results found/)).toBeTruthy();
+  }
+);
+
+it('rejects a word found only in an intermediate edit of the winning notice', async () => {
+  const { roomIds, search } = mount();
+  const roomId = roomIds[0]!;
+  const rootId = '$intermediate-root';
+  const original = hit('$intermediate-notice', roomId, 'Project plan', 1, {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': true,
+    'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+  });
+  const edit = hit('$middle-edit', roomId, '* Roadmap draft', 2, {
+    'm.new_content': { ...original.result.content, body: 'Roadmap draft' },
+    'm.relates_to': { rel_type: 'm.replace', event_id: original.result.event_id },
+  });
+  storeThreadSummaryInState(SESSION, roomId, rootId, {
+    eventId: original.result.event_id,
+    replacingEventId: '$newest-edit',
+    eventTs: 3,
+    summaryText: 'Budget approved',
+  });
+  search.mockResolvedValueOnce(response([edit, original]));
+  submit('roadmap');
+  expect(await screen.findByText(/No results found/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
 });
