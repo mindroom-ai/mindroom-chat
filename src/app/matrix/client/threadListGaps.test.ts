@@ -536,7 +536,7 @@ describe('relistThreadsAfterGaps', () => {
     }
   });
 
-  it('reads more than ten pages until it reaches the confirmed sync floor', async () => {
+  it('reads more than ten pages and continues past an unchanged page at the sync floor', async () => {
     const since = 600;
     const pages = Array.from({ length: 11 }, (_, page) => ({
       chunk: Array.from({ length: 30 }, (_, i) => {
@@ -547,7 +547,11 @@ describe('relistThreadsAfterGaps', () => {
     }));
     const atFloor = listedRoot('$at-floor', since);
     const { room, gap, requests, listedIds, ready, stop } = setup(
-      [...pages, { chunk: [atFloor], end: 'older' }],
+      [
+        ...pages,
+        { chunk: [atFloor], end: 'older' },
+        { chunk: [listedRoot('$older', since - 1)], end: 'oldest' },
+      ],
       since
     );
     const known = {
@@ -559,7 +563,7 @@ describe('relistThreadsAfterGaps', () => {
     try {
       gap();
       await settle();
-      expect(requests).toEqual([null, ...pages.map(({ end }) => end)]);
+      expect(requests).toEqual([null, ...pages.map(({ end }) => end), 'older']);
       expect(listedIds()).toEqual(Array.from({ length: 330 }, (_, i) => `$root-${i}`));
       expect(appJotaiStore.get(ready)).toBe(true);
     } finally {
@@ -1033,7 +1037,10 @@ describe('relistThreadsAfterGaps', () => {
       }),
     };
     room.getThreads.mockReturnValue([newer, loaded]);
-    room.getThread.mockImplementation((id) => (id === '$newer' ? newer : loaded));
+    room.getThread.mockImplementation((id) => {
+      if (id === '$newer') return newer;
+      return id === '$loaded' ? loaded : undefined;
+    });
     room.processListedThreadRoots.mockImplementation((_roots, _toStart, wire) => {
       const root = wire.find(({ event_id }) => event_id === '$newer');
       if (root) newer.serverThreadSummary = wireBundle(root);
