@@ -736,11 +736,10 @@ export function ThreadActionsMenu({
             returnFocusOnDeactivate: false,
             clickOutsideDeactivates: closeMenu,
             escapeDeactivates: (event) => {
+              if (!stopPropagation(event)) return false;
               if (!editingMenuTagsRef.current) return closeMenu();
-              if (stopPropagation(event)) {
-                event.preventDefault();
-                leaveTags();
-              }
+              event.preventDefault();
+              leaveTags();
               return false;
             },
           }}

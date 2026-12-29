@@ -25,9 +25,8 @@ vi.mock('./tags/useThreadTags', () => ({
   useThreadTags: () => ({ displayTags: [], availableTags: [], canEdit: false, isResolved: false }),
 }));
 vi.mock('./tags/useMutateThreadTags', () => ({ useMutateThreadTags: () => ({ updating: false }) }));
-vi.mock('../event-store/threads/useThreadPinning', () => ({
-  useThreadPinning: () => ({ pinnedEventIds: [], canPin: false, updating: false }),
-}));
+const pinning = vi.hoisted(() => ({ pinnedEventIds: [], canPin: false, updating: false }));
+vi.mock('../event-store/threads/useThreadPinning', () => ({ useThreadPinning: () => pinning }));
 vi.mock('./summary/threadSummaryActions', () => ({
   getThreadSummaryActionError: () => 'unavailable',
   requestThreadSummary: vi.fn(),
@@ -73,6 +72,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  pinning.updating = false;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -84,36 +84,47 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('closes on Escape only after its focus trap lets go, so focus can go back to the trigger', async () => {
-  const trigger = document.createElement('button');
-  document.body.append(trigger);
-  const onClose = vi.fn(() => trigger.focus());
-  act(() =>
-    root.render(
-      <ThreadActionsMenu
-        room={room}
-        rootId="$root"
-        anchor={{ x: 0, y: 0, width: 0, height: 0 }}
-        onClose={onClose}
-        onOpenThread={() => undefined}
-      />
-    )
-  );
-  const item = host.querySelector<HTMLElement>('[data-thread-action="open"]')!;
-  act(() => item.focus());
-  expect(document.activeElement).toBe(item);
+it.each([{ saving: false }, { saving: true }])(
+  'owns Escape and returns focus only when the menu can close (saving: $saving)',
+  async ({ saving }) => {
+    pinning.updating = saving;
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    const onClose = vi.fn(() => trigger.focus());
+    const windowKeydown = vi.fn();
+    window.addEventListener('keydown', windowKeydown);
+    try {
+      act(() =>
+        root.render(
+          <ThreadActionsMenu
+            room={room}
+            rootId="$root"
+            anchor={{ x: 0, y: 0, width: 0, height: 0 }}
+            onClose={onClose}
+            onOpenThread={() => undefined}
+          />
+        )
+      );
+      const item = host.querySelector<HTMLElement>('[data-thread-action="open"]')!;
+      act(() => item.focus());
+      expect(document.activeElement).toBe(item);
 
-  await act(async () => {
-    document.activeElement!.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-    );
-    await Promise.resolve();
-  });
+      await act(async () => {
+        item.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+        await Promise.resolve();
+      });
 
-  expect(onClose).toHaveBeenCalledTimes(1);
-  expect(document.activeElement).toBe(trigger);
-  trigger.remove();
-});
+      expect(windowKeydown).not.toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalledTimes(saving ? 0 : 1);
+      expect(document.activeElement).toBe(saving ? item : trigger);
+    } finally {
+      window.removeEventListener('keydown', windowKeydown);
+      trigger.remove();
+    }
+  }
+);
 
 it('returns focus to the trigger when a thread detail calls onClose', async () => {
   const trigger = document.createElement('button');

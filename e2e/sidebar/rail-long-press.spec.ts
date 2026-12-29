@@ -287,8 +287,12 @@ const checkOpeningPageShortcut = async (page: Page, spaceId: string) => {
   const drawer = page.locator('#phone-nav-drawer');
   await expect(drawer).toBeVisible();
   await touch(button, [{ type: 'start' }, { type: 'wait', ms: HOLD_MS }, { type: 'end' }]);
+  // The drag sensor suppresses clicks for 50 ms after lift; this tap is a separate gesture.
+  await page.waitForTimeout(100);
   const menu = spaceMenu(page);
-  await menu.getByRole('menuitem', { name: /^Open space to/ }).tap();
+  const opening = menu.getByRole('menuitem', { name: /^Open space to/ });
+  await opening.tap();
+  await expect(opening).toHaveAttribute('aria-expanded', 'true');
   const threads = menu.getByRole('menuitemradio', { name: 'All threads', exact: true });
   const before = page.url();
   await threads.tap();
