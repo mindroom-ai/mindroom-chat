@@ -95,7 +95,11 @@ import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentM
 import { useRoomMindroomCommands } from './commands/useRoomMindroomCommands';
 import { refreshRoomCommands } from './commands/commandCatalogController';
 import { ThreadModelPicker } from '../models/ModelPicker';
-import { getModelController, getPendingThreadModelChange } from '../models/modelController';
+import {
+  getModelController,
+  getPendingThreadModelChange,
+  isConfirmedModelSendTarget,
+} from '../models/modelController';
 import { getReplyThreadRootId } from '../matrix/send/composeMessageRelation';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { hasExplicitThreadContext, hasMatchingReplyDraft } from './roomInputSendSession';
@@ -1282,10 +1286,11 @@ export function RoomInput({
             composerContext,
             beforeSend: modelChange
               ? (sentTo, actualThread) => {
-                  modelNotConfirmed =
-                    !modelChange.isApplied() ||
-                    sentTo.roomId !== roomId ||
-                    actualThread !== sendThreadId;
+                  modelNotConfirmed = !isConfirmedModelSendTarget(
+                    modelChange,
+                    { roomId, threadId: sendThreadId },
+                    { roomId: sentTo.roomId, threadId: actualThread }
+                  );
                   return !modelNotConfirmed && beforeSend(sentTo);
                 }
               : beforeSend,
