@@ -19,9 +19,10 @@ import { PollCard } from './PollCard';
 
 it('shows and tallies the latest readable options even after the first authorized close', async () => {
   // Mirrors the backend's test_closed_poll_uses_only_edits_before_first_authorized_end.
+  // The backend keeps Pizza as the winner; Chat shows the late options and tallies zero votes.
   const { mx, room } = setupPoll();
   vi.spyOn(mx, 'getRoom').mockReturnValue(room);
-  const type = M_POLL_START.altName;
+  const type = M_POLL_START.name;
   const pizza = { id: 'a', text: 'Pizza' };
   const tacos = { id: 'b', text: 'Tacos' };
   const draft: PollDraft = {

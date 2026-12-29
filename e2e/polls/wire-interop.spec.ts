@@ -85,6 +85,8 @@ test('renders a stable m.poll.start event alongside unstable polls', async ({ pa
   );
   await page.reload();
   await expect(stable.getByText('Poll closed')).toBeVisible();
+  // A cached close can render before hydration, which shows a status while loading or on failure.
+  await expect(stable.getByRole('status')).toHaveCount(0);
   await expect(first).toHaveAccessibleDescription('0 votes · 0%');
   await expect(second).toHaveAccessibleDescription('0 votes · 0%');
   const voters = stable.getByRole('button', { name: 'View voters' });
