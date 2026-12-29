@@ -28,16 +28,15 @@ enum PushedEvent {
         let trust = RoomTrust.of(roomId, userId: userId, cached: ResolvedCache.get(userId: userId, roomId: roomId))
         let trustRead = Task { await trust.refresh { await roomState(client, roomId: roomId) } }
         var read = try? await room.loadOrFetchEventJsonWithRelations(eventId: pushedId)
-        // A room's newer keys reach the watch only through sync, which runs while the app is in front: when
-        // the event does not decrypt, sync for a few seconds and read it again.
+        // When the event does not decrypt, keep sync running while waiting for the room's keys.
         let locked = { (jsons: [String]?) in jsons?.first.flatMap(parse)?["type"] as? String == "m.room.encrypted" }
         if locked(read) {
-            await session.setActive(true)
-            for _ in 0..<5 where locked(read) {
-                try? await Task.sleep(for: .seconds(1))
-                read = try? await room.loadOrFetchEventJsonWithRelations(eventId: pushedId)
+            await session.withTemporarySync(for: client) {
+                for _ in 0..<5 where locked(read) {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    read = try? await room.loadOrFetchEventJsonWithRelations(eventId: pushedId)
+                }
             }
-            if WKApplication.shared().applicationState != .active { await session.setActive(false) }
         }
         guard var jsons = read, var event = jsons.first.flatMap(parse) else { return nil }
         // A finished agent reply is pushed as the edit that finished it: the push is about the reply.

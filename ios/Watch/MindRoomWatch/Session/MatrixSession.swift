@@ -30,8 +30,7 @@ final class MatrixSession: ObservableObject {
     private(set) var syncService: SyncService?
     private var credential: Session?
     private var handles: [TaskHandle] = []
-    private var syncPaused = false
-    private var syncChange = 0
+    private var sync: WatchSync?
     private var callIsActive = false
     private var callObserver: AnyCancellable?
     private var callRevalidation: (id: UUID, task: Task<Void, Never>)?
@@ -90,7 +89,7 @@ final class MatrixSession: ObservableObject {
     func sceneChanged(inFront: Bool) async {
         self.inFront = inFront
         updateCallRevalidation()
-        await setActive(inFront)
+        await sync?.setForeground(inFront)
         if self.inFront, !waiting.isEmpty { await serially { await self.connectWaiting() } }
     }
 
@@ -258,28 +257,16 @@ final class MatrixSession: ObservableObject {
         }
     }
 
-    /// Starts or stops sync as the app comes forward or goes to the background.
-    func setActive(_ active: Bool) async {
-        guard let syncService, let client else { return }
-        syncChange += 1
-        let change = syncChange
-        if active {
-            syncPaused = false
-            updateCallRevalidation()
-            await syncService.start()
-            if syncChange == change, self.client === client { await client.enableAllSendQueues(enable: true) }
-        } else {
-            await syncService.stop()
-            // A newer scene change or a temporary background sync can supersede this pause.
-            guard syncChange == change, self.client === client else { return }
-            syncPaused = true
-            updateCallRevalidation()
-        }
+    func withTemporarySync(for client: Client, _ work: @MainActor () async -> Void) async {
+        guard self.client === client else { return }
+        await sync?.withTemporarySync(work)
     }
+
+    func retrySync() async { await sync?.retry() }
 
     /// The call's audio keeps the app running when the wrist is down, but Matrix sync is paused.
     private func updateCallRevalidation() {
-        guard !inFront, syncPaused, callIsActive, let credential else {
+        guard !inFront, sync?.isPaused == true, callIsActive, let credential else {
             cancelCallRevalidation()
             return
         }
@@ -337,18 +324,23 @@ final class MatrixSession: ObservableObject {
         handles.append(syncService.state(listener: SyncStateListener { [weak self] state in
             log.notice("sync \(String(describing: state), privacy: .public)")
             Task { @MainActor in
-                guard let self, self.credential?.deviceId == deviceId else { return }
+                guard let self, self.client === client else { return }
                 self.syncState = state
                 // A send that failed for want of a network stops the room's queue until it is turned on again.
-                if state == .running { await client.enableAllSendQueues(enable: true) }
+                if state == .running, self.sync?.wantsSync == true { await client.enableAllSendQueues(enable: true) }
             }
         }))
+        let sync = WatchSync(start: { await syncService.start() }, stop: { await syncService.stop() },
+                             recoverSendQueues: { await client.enableAllSendQueues(enable: true) },
+                             pauseChanged: { [weak self] _ in self?.updateCallRevalidation() })
+        self.sync = sync
         self.syncService = syncService
         credential = session
         self.serverConfig = serverConfig
         state = .signedIn(client)
         log.notice("signed in as device \(session.deviceId, privacy: .public)")
-        await syncService.start()
+        // Cold background restores wait for a consumer rather than starting sync outside the coordinator.
+        await sync.setForeground(inFront)
     }
 
     /// The server no longer knows the token (signed out elsewhere, device deleted).
@@ -369,7 +361,8 @@ final class MatrixSession: ObservableObject {
         handles.forEach { $0.cancel() }
         handles = []
         syncService = nil
-        syncPaused = false
+        sync?.invalidate()
+        sync = nil
         syncState = .idle
     }
 }

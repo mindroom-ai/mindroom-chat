@@ -18,14 +18,13 @@ enum BackgroundRefresh {
         await session.restore()
         guard let client = session.client, let userId = try? client.userId(),
               let roomId = DefaultRoom.get(userId: userId), let room = try? client.getRoom(roomId: roomId) else { return }
-        await session.setActive(true)
-        // Room state and threads arrive with the first sync; give it a few seconds.
-        try? await Task.sleep(nanoseconds: 8_000_000_000)
-        let model = RoomModel(room: room, userId: userId, client: client)
-        await model.refreshInBackground()
-        model.stop()
-        // The person may have opened the app meanwhile: its sync stays on.
-        if WKApplication.shared().applicationState != .active { await session.setActive(false) }
+        await session.withTemporarySync(for: client) {
+            // Room state and threads arrive with the first sync; give it a few seconds.
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            let model = RoomModel(room: room, userId: userId, client: client)
+            await model.refreshInBackground()
+            model.stop()
+        }
     }
 }
 
