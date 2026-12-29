@@ -37,14 +37,6 @@ const makeRoomFor = (panels: readonly RoomPanel[], id: string, mode: PanelMode) 
     if (panel.id !== id && !panel.yieldsTo?.includes(id)) panel.close(mode);
   });
 
-/** Makes room across a conversation change without closing the outgoing conversation's panel. */
-export const makeRoomAmongRoomWidePanels = (panels: readonly RoomPanel[], id: string) =>
-  makeRoomFor(
-    panels.filter((panel) => panel.layout === undefined),
-    id,
-    'local'
-  );
-
 /**
  * The rule of a room's side panels: one shows at a time, the first open one in the order of
  * `panels`. `request(id, show)` opens one: it closes every other panel that does not yield to it,

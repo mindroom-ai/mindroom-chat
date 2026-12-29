@@ -60,6 +60,7 @@ const { mx, room, state } = vi.hoisted(() => {
       ...route,
       members,
       pathname: '/home/!r',
+      entryKey: undefined as string | undefined,
       config: {},
       thread: undefined as string | undefined,
       view: undefined as RoomViewProps | undefined,
@@ -120,7 +121,7 @@ vi.mock('react-router-dom', async (original) => ({
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'POP',
   useLocation: () => ({
-    key: state.pathname,
+    key: state.entryKey ?? state.pathname,
     pathname: state.pathname.split('?')[0],
     search: state.thread ? `?threadId=${state.thread}` : (state.pathname.match(/\?.*$/)?.[0] ?? ''),
     state: state.origin,
@@ -293,7 +294,7 @@ vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
 }));
 vi.mock('../matrix/hooks/useRoom', async (original) => ({
   ...(await original<typeof import('../matrix/hooks/useRoom')>()),
-  useRoom: () => room,
+  useRoom: () => (state.pathname === '/home/!other' ? otherRoom : room),
 }));
 const otherRoom = { ...room, roomId: '!other' };
 const makeClient = () => ({
@@ -468,6 +469,7 @@ beforeEach(() => {
   activeClient = makeClient();
   state.origin = undefined;
   state.pathname = '/home/!r';
+  state.entryKey = undefined;
   state.second = undefined;
   state.readOnly = false;
   state.focusComposer.mockClear();
@@ -577,6 +579,7 @@ describe('the second thread beside the open one', () => {
         exitPath: overviewPath,
         returnToOrigin: true,
       });
+    state.entryKey = 'thread-entry';
     state.thread = '$a';
     await rerenderRoom?.();
     expect(state.view?.shownPanel).toBeUndefined();
@@ -585,6 +588,7 @@ describe('the second thread beside the open one', () => {
     const outgoingPanel = getDefaultStore().get(conversationPanelsAtom)[outgoing];
     const exit = vi.fn(() => {
       state.thread = undefined;
+      state.entryKey = 'exit-entry';
       if (overview) state.pathname = overviewPath;
     });
     await act(async () =>
@@ -592,6 +596,7 @@ describe('the second thread beside the open one', () => {
     );
     expect(exit).toHaveBeenCalledOnce();
     expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(storedPick('$a')));
+    if (!overview) await rerenderRoom?.();
     expect(JSON.parse(localStorage.getItem(remembered) ?? '[]')).toEqual(
       overview
         ? [
@@ -604,7 +609,6 @@ describe('the second thread beside the open one', () => {
     if (overview) {
       expect(timelinePanel()).toBe(originalPanel);
     } else {
-      await rerenderRoom?.();
       expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
       expect(state.view?.shownPanel).toBe('thread');
       expect(timelinePanel()).toBeNull();
@@ -618,6 +622,7 @@ describe('the second thread beside the open one', () => {
   });
 
   it('replaces room-wide Sub-agents with the kept thread when returning to its room', async () => {
+    state.entryKey = 'thread-entry';
     await renderRoom('$a');
     await act(async () => state.view?.onPanelToggle?.('subagents'));
     expect(state.view?.shownPanel).toBe('subagents');
@@ -626,6 +631,7 @@ describe('the second thread beside the open one', () => {
       state.view?.onKeepThread?.(
         () => {
           state.thread = undefined;
+          state.entryKey = 'timeline-entry';
         },
         { roomId: room.roomId }
       )
@@ -659,10 +665,12 @@ describe('the second thread beside the open one', () => {
     expect(state.view?.shownPanel).toBe('test-board/threads');
 
     state.thread = '$b';
+    state.entryKey = 'linked-entry';
     state.origin = destinationVisitState('room', 'return');
     await rerenderRoom?.();
     const back = () => {
       state.thread = '$a';
+      state.entryKey = 'source-entry';
       state.origin = undefined;
     };
     await act(async () =>
@@ -693,10 +701,58 @@ describe('the second thread beside the open one', () => {
       state.view?.onKeepThread?.(exit, { roomId: otherRoom.roomId, threadId: '$a' })
     );
     expect(exit).toHaveBeenCalledOnce();
+    expect(getDefaultStore().get(conversationPanelsAtom)[elsewhere]).toBe(theirs);
+    state.pathname = '/home/!other';
+    state.thread = '$a';
+    await rerenderRoom?.();
     expect(getDefaultStore().get(conversationPanelsAtom)[elsewhere]).toBeNull();
     expect(getDefaultStore().get(conversationPanelsAtom)[unrelated]).toBe(theirs);
     expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(storedPick('$b')));
   });
+
+  it.each(['$a', '$c'])(
+    'only replaces Sub-agents at the intended cross-room return (%s)',
+    async (returnThread) => {
+      const store = getDefaultStore();
+      state.pathname = '/home/!other';
+      state.entryKey = 'return-entry';
+      await renderRoom('$a');
+      await act(async () => state.view?.onPanelToggle?.('subagents'));
+      expect(state.view?.shownPanel).toBe('subagents');
+
+      state.pathname = '/home/!r';
+      state.entryKey = 'linked-entry';
+      state.thread = '$b';
+      state.origin = destinationVisitState('room', 'return');
+      await rerenderRoom?.();
+      expect(state.view?.shownPanel).toBeUndefined();
+
+      const back = vi.fn();
+      await act(async () =>
+        state.view?.onKeepThread?.(back, { roomId: otherRoom.roomId, threadId: '$a' })
+      );
+      expect(back).toHaveBeenCalledOnce();
+      expect(store.get(subagentsPanelAtom)?.roomId).toBe(otherRoom.roomId);
+      state.pathname = '/home/!other';
+      state.entryKey = 'return-entry';
+      state.thread = returnThread;
+      state.origin = undefined;
+      await rerenderRoom?.();
+
+      expect(state.view?.threadId).toBe(returnThread);
+      if (returnThread === '$a') {
+        expect(state.view?.shownPanel).toBe('thread');
+        expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+        expect(store.get(subagentsPanelAtom)).toBeUndefined();
+      } else {
+        state.entryKey = 'later-entry';
+        state.thread = '$a';
+        await rerenderRoom?.();
+        expect(state.view?.shownPanel).toBe('subagents');
+        expect(store.get(subagentsPanelAtom)?.roomId).toBe(otherRoom.roomId);
+      }
+    }
+  );
 
   it('closes the incoming thread’s remembered panel when swapping the two columns', async () => {
     putSession({
@@ -724,6 +780,7 @@ describe('the second thread beside the open one', () => {
       expect.anything()
     );
     state.thread = '$c';
+    state.entryKey = 'swap-entry';
     await rerenderRoom?.();
     expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
     expect(state.view?.shownPanel).toBe('thread');

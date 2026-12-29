@@ -35,6 +35,7 @@ import { useInert } from '../lib/hooks/useInert';
 import { canvasesEnabled } from '../config/canvases';
 import { useClientConfig } from '../config/useClientConfig';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import type { ViewedPlace } from '../navigation/viewedPlace';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
@@ -83,12 +84,7 @@ import {
 } from '../ui/panels/ResizablePanel';
 import { layoutParentOf, usePanelSlot } from '../ui/panels/panelPresence';
 import { type PanelFrame, PanelFrameProvider } from '../ui/panels/panelFrameContext';
-import {
-  makeRoomAmongRoomWidePanels,
-  type PanelMode,
-  type RoomPanel,
-  useRoomPanels,
-} from '../ui/panels/roomPanels';
+import { type PanelMode, type RoomPanel, useRoomPanels } from '../ui/panels/roomPanels';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { registeredPlugins } from '../plugins/registry';
 import {
@@ -153,7 +149,6 @@ import {
 import { subagentsPanelAtom, useSubagentsPanel } from '../navigation/subagentsPanel';
 import { SubagentsPanelPart } from '../subagents/SubagentsPanelPart';
 import {
-  closeConversationPanel,
   conversationKey,
   moveConversationPanel,
   useConversationPanel,
@@ -450,6 +445,7 @@ function RoomContent() {
     mx: client,
     main,
     locationKey: entryKey,
+    onMoveArrival: showMovedSecond,
     enabled: !mobile && !panePaused,
   });
   const { thread: kept, room: secondRoom, close: closeSecond } = second;
@@ -977,13 +973,19 @@ function RoomContent() {
       }),
     [clearMembersForSecond, request]
   );
+  function showMovedSecond(to: ViewedPlace) {
+    if (
+      to.roomId === roomId &&
+      (to.threadId === routedThreadId || (threadId !== undefined && to.threadId === threadId))
+    )
+      requestSecond('thread', () => undefined);
+  }
   const secondThread = useSecondThreadControl(second, roomId, requestSecond);
   const liveMain = main && routeReady && second.canMove(main) ? main : undefined;
   const promoteKept = (swapFrom?: typeof liveMain) => {
     if (!kept || !second.allows(kept)) return;
     if (swapFrom) {
-      if (!second.move(swapFrom)) return;
-      closeConversationPanel(store, ownUserId, conversationKey(kept.roomId, kept.rootId));
+      if (!second.move(swapFrom, { roomId: kept.roomId, threadId: kept.rootId })) return;
     } else saveThreadReadingPlace(client, store, kept);
     navigateRoomThread(kept.roomId, kept.rootId, undefined, {
       replace: !!threadId || isForkDraft,
@@ -996,17 +998,7 @@ function RoomContent() {
   const keepMain: RoomViewProps['onKeepThread'] =
     liveMain && !second.occupied
       ? (exit, target) => {
-          if (!second.move(liveMain)) return;
-          if (target.roomId === roomId) {
-            makeRoomAmongRoomWidePanels(panels, 'thread');
-            clearMembersForSecond.current();
-          }
-          if (target.roomId)
-            closeConversationPanel(
-              store,
-              ownUserId,
-              conversationKey(target.roomId, target.threadId)
-            );
+          if (!second.move(liveMain, target.roomId ? target : undefined)) return;
           exit();
         }
       : undefined;

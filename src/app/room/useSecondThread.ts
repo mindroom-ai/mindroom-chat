@@ -8,6 +8,7 @@ import {
   resolveCanonicalThreadRootId,
 } from '../event-store/threads/threadRouteUtils';
 import { hasOpenOverlay } from '../lib/openOverlay';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { setLocalStorageItem } from '../lib/state/atomWithLocalStorage';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
@@ -21,6 +22,7 @@ import {
   type ThreadDragData,
 } from '../navigation/secondThread';
 import { resolveOverviewOrigin } from '../navigation/threadNavigation';
+import type { ViewedPlace } from '../navigation/viewedPlace';
 import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
@@ -71,17 +73,20 @@ export const useSecondThread = ({
   mx,
   main,
   locationKey,
+  onMoveArrival,
   enabled = true,
 }: {
   mx: MatrixClient;
   main?: ThreadDragData;
   locationKey: string;
+  onMoveArrival?: (to: ViewedPlace) => void;
   enabled?: boolean;
 }) => {
   const key = secondThreadStorageKey(mx.getSafeUserId());
   const store = useStore();
   const pickAtom = secondThreadPick(mx, key);
   const picked = useAtomValue(pickAtom);
+  const arrival = useLatestRef(onMoveArrival);
   const selected = picked?.thread;
   const joined = useJoinedRoom(mx, enabled ? selected?.roomId : undefined);
   const persist = useCallback(
@@ -94,7 +99,6 @@ export const useSecondThread = ({
     clearSecondThread(store, pickAtom, key);
   }, [key, pickAtom, selected, store]);
   const isMain = sameThread(main, selected);
-  const inTransit = picked?.movingFrom === locationKey;
   const rootId = selected?.rootId;
   const sourceRoomId = selected?.roomId;
   useThreadRootEvent(joined, rootId);
@@ -109,10 +113,14 @@ export const useSecondThread = ({
   useLayoutEffect(() => {
     if (!enabled || !picked || store.get(pickAtom) !== picked) return;
     if (invalid) close();
-    else if ((picked.focus && verified) || (picked.movingFrom !== undefined && !inTransit)) {
+    else if (picked.move && picked.move.fromKey !== locationKey) {
+      // Only the first active host after the move can make room for the pin.
+      store.set(pickAtom, { thread: picked.thread });
+      if (thread && picked.move.to) arrival.current?.(picked.move.to);
+    } else if (picked.focus && verified) {
       store.set(pickAtom, { thread: picked.thread });
     }
-  }, [close, enabled, inTransit, invalid, pickAtom, picked, store, verified]);
+  }, [arrival, close, enabled, invalid, locationKey, pickAtom, picked, store, thread, verified]);
 
   useLayoutEffect(() => {
     if (enabled && !invalid && verified && store.get(pickAtom)?.thread === selected) {
@@ -159,12 +167,12 @@ export const useSecondThread = ({
     },
     [offers, persist, pickAtom, store]
   );
-  const move = (target: ThreadDragData) => {
+  const move = (target: ThreadDragData, to?: ViewedPlace) => {
     if (!canMove(target)) return false;
     persist(target);
     saveThreadReadingPlace(mx, store, target);
     if (thread) saveThreadReadingPlace(mx, store, thread);
-    store.set(pickAtom, { thread: target, movingFrom: locationKey, previous: thread });
+    store.set(pickAtom, { thread: target, move: { fromKey: locationKey, to }, previous: thread });
     return true;
   };
   return {

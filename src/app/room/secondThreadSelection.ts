@@ -6,6 +6,7 @@ import { getLocalStorageItem, setLocalStorageItem } from '../lib/state/atomWithL
 import { onClientDeactivate } from '../matrix/client/closeClient';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import type { ThreadDragData } from '../navigation/secondThread';
+import type { ViewedPlace } from '../navigation/viewedPlace';
 import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 
 type Store = ReturnType<typeof useStore>;
@@ -13,7 +14,7 @@ type Store = ReturnType<typeof useStore>;
 type Picked = {
   thread: ThreadDragData;
   focus?: boolean;
-  movingFrom?: string;
+  move?: { fromKey: string; to?: ViewedPlace };
   previous?: ThreadDragData;
 };
 export const validSecondThreadRootId = (id: unknown): id is string =>
