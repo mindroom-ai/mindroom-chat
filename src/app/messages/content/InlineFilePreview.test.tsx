@@ -179,7 +179,7 @@ it('only opens HTML in the full viewer, even with auto-load enabled', async () =
 it('docks small HTML in Raw using its actual size despite a larger advertised size', async () => {
   const text = '<p>Report</p>';
   provideFile(text);
-  const dock = vi.fn();
+  const dock = vi.fn(() => true);
   render(
     <AttachmentDockContext value={{ roomId: '!room:example.org', dock }}>
       {htmlCard(12 * 1024 * 1024)}
@@ -641,24 +641,29 @@ it('renders five bidi-safe CSV rows and opens the complete viewer from the foote
   expect(download).toHaveBeenCalledOnce();
 });
 
-it('docks the CSV in its selected mode from the full viewer header', async () => {
-  provideFile('name,amount\nSample,12');
-  const dock = vi.fn();
-  render(
-    <AttachmentDockContext value={{ roomId: peekOwner.roomId, dock }}>
-      {peekCard()}
-    </AttachmentDockContext>
-  );
-  click('Open report.csv');
-  const dialog = await screen.findByRole('dialog', { name: 'report.csv' });
-  fireEvent.click(await within(dialog).findByRole('tab', { name: 'Raw' }));
-  const copy = within(dialog).getByRole('button', { name: 'Copy All' });
-  const openInPanel = within(dialog).getByRole('button', { name: 'Open in side panel' });
-  expect(openInPanel.closest('header')).toBe(copy.closest('header'));
-  fireEvent.click(openInPanel);
-  expect(dock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'csv' }), 'raw');
-  expect(screen.queryByRole('dialog', { name: 'report.csv' })).toBeNull();
-});
+it.each([false, true])(
+  'honors dock acceptance (%s) from the full CSV viewer header',
+  async (accepted) => {
+    provideFile('name,amount\nSample,12');
+    const dock = vi.fn(() => accepted);
+    render(
+      <AttachmentDockContext value={{ roomId: peekOwner.roomId, dock }}>
+        {peekCard()}
+      </AttachmentDockContext>
+    );
+    click('Open report.csv');
+    const dialog = await screen.findByRole('dialog', { name: 'report.csv' });
+    fireEvent.click(await within(dialog).findByRole('tab', { name: 'Raw' }));
+    const copy = within(dialog).getByRole('button', { name: 'Copy All' });
+    const openInPanel = within(dialog).getByRole('button', { name: 'Open in side panel' });
+    expect(openInPanel.closest('header')).toBe(copy.closest('header'));
+    openInPanel.focus();
+    fireEvent.click(openInPanel);
+    expect(dock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'csv' }), 'raw');
+    expect(screen.queryByRole('dialog', { name: 'report.csv' })).toBe(accepted ? null : dialog);
+    if (!accepted) expect(document.activeElement).toBe(openInPanel);
+  }
+);
 
 it('keeps a labelled Dock button when a popped-out text preview cannot load', async () => {
   download.mockRejectedValueOnce(new Error('Preview unavailable'));
@@ -667,7 +672,7 @@ it('keeps a labelled Dock button when a popped-out text preview cannot load', as
     'csv',
     'report.csv'
   );
-  const dock = vi.fn();
+  const dock = vi.fn(() => true);
   const close = vi.fn();
   render(
     <MatrixClientProvider value={client}>

@@ -4339,6 +4339,83 @@ it.each(['evict', 'leave'] as const)('does not write retained facts back after %
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.has(ORCHARD)).toBe(false);
 });
 
+it.each([false, true])(
+  'does not restore a cleared room from an in-flight warm All checkpoint (republished: %s)',
+  async (republished) => {
+    await save(ORCHARD, 'Old orchard bench');
+    await save(GARDEN, 'Old garden gate');
+    await saveLocation({
+      scrollTop: 20,
+      anchors: [ORCHARD, GARDEN].map((roomId) => ({ roomId, rootId: '$root', offset: 0 })),
+    });
+    const { page, frames, entry, localBodies, roomById } = setup();
+    const first = render(page(false));
+    await screen.findByText('Old orchard bench,Old garden gate');
+    first.unmount();
+    await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [
+      fact('$new-gate', 'New garden gate'),
+    ]);
+    const cached = root();
+    const edit = reply('$edit', 300, '* Cached edit', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': { msgtype: 'm.text', body: 'Cached edit' },
+    });
+    cached.setUnsigned({ 'm.relations': { 'm.replace': edit.event } });
+    await saveRoomEventsToCache(SESSION, ORCHARD, [cached.event]);
+    await saveRoomEventsToCache(SESSION, GARDEN, [
+      { ...root().event, room_id: GARDEN, content: { msgtype: 'm.text', body: 'Old garden gate' } },
+    ]);
+
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const read = eventRepository.loadCachedEventsAcrossRoomScopes;
+    vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+      async (...args) => {
+        if (args[1] === (republished ? GARDEN : ORCHARD)) {
+          started.resolve();
+          await release.promise;
+        }
+        return read(...args);
+      }
+    );
+    const decrypt = vi.spyOn(eventRepository, 'decryptDetachedEvents');
+    const warm = render(page(false));
+    try {
+      await started.promise;
+      if (republished) {
+        await waitFor(() =>
+          expect(
+            decrypt.mock.calls.some(([, events]) =>
+              events.some((event) => event.getContent().body === 'Cached edit')
+            )
+          ).toBe(true)
+        );
+      }
+      expect(screen.getByRole('status').textContent).toBe('Old orchard bench,Old garden gate');
+      await act(() => clearRoomCachedContent(SESSION, ORCHARD));
+      expect(screen.getByRole('status').textContent).toBe('Old garden gate');
+      if (republished) {
+        const room = roomById.get(ORCHARD)!;
+        const original = root();
+        room.getUnfilteredTimelineSet().addLiveEvent(original, { addToState: false });
+        warm.rerender(page(false, [liveEntry(room, original)]));
+        expect(entry(ORCHARD)?.rootPreviewText).toBe('Plant the lavender');
+      }
+      frames.length = 0;
+      await act(async () => release.resolve());
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent).toContain('New garden gate')
+      );
+      expect(localBodies.at(-1)).toContain('Old garden gate');
+      expect(frames.join('\n')).not.toContain('Old orchard bench');
+      expect(entry(ORCHARD)?.rootPreviewText).toBe(republished ? 'Plant the lavender' : undefined);
+    } finally {
+      release.resolve();
+      warm.unmount();
+    }
+  }
+);
+
 it.each([false, true])('drops forgotten room checkpoints (immediate stop: %s)', async (stop) => {
   const { mx } = setup();
   const engine = createSyncEngine({ mx });

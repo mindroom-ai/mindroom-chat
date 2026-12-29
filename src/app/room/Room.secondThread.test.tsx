@@ -7,6 +7,7 @@ import { ThreadEvent, type MatrixClient, type Room as MatrixRoom } from 'matrix-
 import { BackgroundJobsBar } from '../background-jobs/BackgroundJobsBar';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
+import { openTranscriptPanel, transcriptPanelAtom } from '../calls/transcription/transcriptPanel';
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
 import { conversationKey, conversationPanelsAtom } from '../navigation/conversationPanels';
@@ -301,7 +302,7 @@ vi.mock('../calls/CallPanel', () => ({ CallPanel: () => null }));
 vi.mock('../calls/transcription/LiveTranscriptPanel', () => ({ LiveTranscriptPanel: () => null }));
 vi.mock('../subagents/SubagentsPanelPart', () => ({ SubagentsPanelPart: () => null }));
 vi.mock('../subagents/workflow/WorkflowPanelPart', () => ({
-  WorkflowPanelPart: ({ run, threadId }: { run: string; threadId?: string }) => (
+  WorkflowPanelPart: ({ run, threadId }: { run: string; threadId?: string | null }) => (
     <div data-testid="workflow-panel" data-run={run} data-thread={threadId} />
   ),
 }));
@@ -520,6 +521,7 @@ afterEach(() => {
   store.set(pendingRoomDestinationAtom, undefined);
   store.set(destinationNoticeAtom, undefined);
   store.set(roomTriggersDialogAtom, undefined);
+  store.set(transcriptPanelAtom, undefined);
   store.set(conversationPanelsAtom, {});
   store.set(phoneDrawerOpenAtom, {});
   store.set(phoneSheetSlotAtom, null);
@@ -1343,12 +1345,100 @@ describe('the second thread beside the open one', () => {
     await renderRoom('$a');
     await openBeside('$b');
     expect(panel()).not.toBeNull();
+    const store = getDefaultStore();
+    store.set(destinationNoticeAtom, 'unavailable');
     await act(async () => state.view?.onPanelToggle?.('members'));
     expect(state.view?.shownPanel).toBe('members');
     expect(panel()).toBeNull();
     expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(storedPick('$b')));
+    expect(store.get(destinationNoticeAtom)).toBe('unavailable');
     fireEvent.click(screen.getByRole('button', { name: 'Close Members' }));
     expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
+  });
+
+  describe('with an inline edit in progress in B', () => {
+    // As the timeline does for a message being edited, in whichever column renders it.
+    function InlineEdit({ cancel }: { cancel: string }) {
+      const [editing, setEditing] = useState(true);
+      useReportUnsavedAnswer(editing);
+      return (
+        editing && (
+          <button type="button" onClick={() => setEditing(false)}>
+            {cancel}
+          </button>
+        )
+      );
+    }
+    const store = getDefaultStore();
+    const editing = () => screen.queryByRole('button', { name: 'Cancel side edit' });
+    const shownThread = (rootId: string) =>
+      panel()?.querySelector(`[data-thread-view="${rootId}"]`) ?? null;
+
+    it.each(['members', 'workflow', 'thread'] as const)(
+      'denies %s in Classic until the kept edit ends, then accepts a retry',
+      async (target) => {
+        state.viewMode = 'classic';
+        state.inView = <InlineEdit cancel="Cancel main edit" />;
+        state.inSecond = <InlineEdit cancel="Cancel side edit" />;
+        await renderRoom();
+        await openBeside('$b');
+        const control = state.second;
+        const panels = store.get(conversationPanelsAtom);
+        const ask = () =>
+          act(async () => {
+            if (target === 'members') state.view?.onPanelToggle?.('members');
+            // A different message's Graph button requests the kept thread's run locally.
+            else if (target === 'workflow')
+              openJobPanel(store, 'workflow', room.roomId, '$b', 'wf-run');
+            else control?.open(room.roomId, '$c');
+          });
+        expect(state.view?.viewOverride?.viewMode).toBe('classic');
+        expect(state.view?.threadId).toBeUndefined();
+        await ask();
+        expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+        expect(state.view?.shownPanel).toBe('thread');
+        expect(shownThread('$b')).not.toBeNull();
+        expect(editing()).not.toBeNull();
+        expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(storedPick('$b')));
+        expect(store.get(settingsAtom).isPeopleDrawer).toBe(false);
+        expect(store.get(conversationPanelsAtom)).toBe(panels);
+        expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+        await rerenderRoom?.();
+        expect(state.second).toBe(control);
+
+        await act(async () => editing()?.click());
+        expect(shownThread('$b')).not.toBeNull();
+        await ask();
+        expect(state.view?.shownPanel).toBe(target);
+        expect(shownThread('$b')).toBeNull();
+        if (target === 'thread') expect(shownThread('$c')).not.toBeNull();
+        if (target === 'workflow') {
+          expect(screen.getByTestId('workflow-panel').dataset).toMatchObject({
+            run: 'wf-run',
+            thread: '$b',
+          });
+          expect(state.navigateRoomThread).not.toHaveBeenCalled();
+        }
+        expect(store.get(destinationNoticeAtom)).toBeUndefined();
+        expect(screen.queryByRole('button', { name: 'Cancel main edit' })).not.toBeNull();
+      }
+    );
+
+    it('still lets its Close button and a transcript opened elsewhere take its place', async () => {
+      state.inSecond = <InlineEdit cancel="Cancel side edit" />;
+      await renderRoom('$a');
+      await openBeside('$b');
+      expect(editing()).not.toBeNull();
+      await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
+      expect(panel()).toBeNull();
+
+      await openBeside('$c');
+      expect(editing()).not.toBeNull();
+      await act(async () => openTranscriptPanel(store, room.roomId));
+      expect(state.view?.shownPanel).toBe('transcript');
+      expect(panel()).toBeNull();
+      expect(store.get(destinationNoticeAtom)).toBeUndefined();
+    });
   });
 
   it('suppresses the duplicate while B is the page thread and reveals it on leaving', async () => {
