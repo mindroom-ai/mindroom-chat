@@ -38,7 +38,10 @@ vi.mock('../matrix/hooks/useMatrixClient', async () => {
   vi.spyOn(mx, 'getSafeUserId').mockReturnValue('@me:test');
   return { useMatrixClient: () => mx };
 });
-vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevels: () => ({}) }));
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
+  usePowerLevels: () => ({}),
+}));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({
   useRoomMembers: () => [{ userId: '@mindroom_helper:test', name: 'Helper', membership: 'join' }],

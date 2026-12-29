@@ -46,7 +46,10 @@ vi.mock('../matrix/hooks/useMatrixClient', async () => {
   vi.spyOn(mx, 'getSafeUserId').mockReturnValue('@me:test');
   return { useMatrixClient: () => mx };
 });
-vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevels: () => ({}) }));
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
+  usePowerLevels: () => ({}),
+}));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({
   useRoomMembers: () => [
@@ -95,6 +98,17 @@ const rootEvent = new MatrixEvent({
   origin_server_ts: 1,
   content: { msgtype: 'm.text', body: 'Thread root' },
 });
+const roomState = {
+  getStateEvents: (type: string) =>
+    type === 'm.room.power_levels'
+      ? new MatrixEvent({
+          type,
+          state_key: '',
+          content: { events_default: state.canSend ? 0 : 50, users_default: 0 },
+        })
+      : null,
+  maySendEvent: () => state.canSend,
+};
 const renderMenu = (overrides: Partial<ThreadActionsMenuProps> = {}) => (
   <ThreadActionsMenu
     room={
@@ -104,7 +118,8 @@ const renderMenu = (overrides: Partial<ThreadActionsMenuProps> = {}) => (
         getMyMembership: () => 'join',
         getThread: () => undefined,
         findEventById: (id: string) => (state.rootLoaded && id === '$root' ? rootEvent : undefined),
-        currentState: { getStateEvents: () => [], maySendEvent: () => state.canSend },
+        getLiveTimeline: () => ({ getState: () => roomState }),
+        currentState: roomState,
       } as never
     }
     rootId="$root"
