@@ -991,6 +991,7 @@ function RoomContent() {
       replace: !!threadId || isForkDraft,
       preserveOverviewOrigin: true,
       preserveRoomOrigin: true,
+      promoteKeptThread: true,
     });
   };
   const navigateKept = () => promoteKept();
