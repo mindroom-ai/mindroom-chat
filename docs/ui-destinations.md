@@ -21,6 +21,9 @@ See [remembered panels](client-plugins.md#remembered-panels) for how destination
 
 Add a one-line description for each new page or surface and a guide for each new everyday feature in `src/app/destinations/agentGuides.ts`.
 Use `t(...)` for button names and other UI labels so they match the app.
+The menu coverage test requires a guide or an explicit reason in `menuGuideExclusions.ts` for each menu action it finds.
+Review standalone buttons as well, since the test cannot discover every control.
+For actions that move between the header, toolbar, and menu, describe where to look and when the action is available.
 
 After changing the declarations, guides, or their English labels, run `node scripts/export-ui-destinations-catalog.mjs` and commit the generated snapshot with the change.
 Use `node scripts/export-ui-destinations-catalog.mjs --check` to check freshness and `--out <path>` to publish a copy for the backend package.

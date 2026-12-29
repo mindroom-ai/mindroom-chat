@@ -56,14 +56,14 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     reply: [
       'reply-in-thread',
       'How do I reply in a thread?',
-      'Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it.',
+      `Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it. To reply to a specific sent message, open its ${messageMenu} menu and choose “${t('mindroomUi.messages.mindroomMessage.reply')}”; the composer shows the message you’re replying to. On a room message that offers “${t('mindroomUi.messages.mindroomMessage.replyInThread')}”, choose that instead to continue in a thread.`,
       ['respond', 'continue'],
     ],
     title: [
       'thread-titles',
       'How do thread titles work?',
-      `A thread uses the start of its first message as the title until it has a summary. To name it yourself, choose “${t('threadActions.editSummary')}” in ${threadMenu} when offered.`,
-      ['rename', 'heading'],
+      `A thread uses the start of its first message as the title until it has a summary. To name it yourself, choose “${t('threadActions.editSummary')}” in ${threadMenu} when offered. To ask an agent for a new title, choose “${t('threadActions.regenerate')}” in that menu when offered, select an agent, and choose “${t('threadActions.sendRequest')}”. The agent needs the thread summary tool.`,
+      ['regenerate title', 'rename', 'heading'],
     ],
     order: [
       'thread-order',
@@ -92,19 +92,19 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     snooze: [
       'snooze-thread',
       'Can I hide a thread until tomorrow morning?',
-      `For tomorrow morning, choose “${t('threadSnooze.tomorrow')}” under ${threadMenu} → “${t('thread.snooze')}”. Pinned or resolved threads cannot be snoozed.`,
+      `For tomorrow morning, choose “${t('threadSnooze.tomorrow')}” under ${threadMenu} → “${t('thread.snooze')}”. Pinned or resolved threads cannot be snoozed. To lift an existing snooze early, choose “${t('thread.unsnooze')}” when offered.`,
       ['later', 'postpone', 'wake'],
     ],
     pinAndTag: [
       'pin-and-tag-thread',
       'How do I pin or tag a thread?',
-      `When you can pin a thread, choose “${t('threadNav.pin')}” in ${threadMenu} to keep it at the top of its list or section. To label a thread you can edit, use “${t('threadActions.tags')}” or the tag controls in that menu, then use the tag filter to find labeled threads.`,
+      `When you can pin a thread, choose “${t('threadNav.pin')}” in ${threadMenu} to keep it at the top of its list or section. To label a thread you can edit, use “${t('threadActions.tags')}” or the tag controls in that menu, then use the tag filter to find labeled threads. When tags are read-only, look for “${t('thread.stats.tags')}”. To undo a thread pin, choose “${t('threadNav.unpin')}”.`,
       ['label', 'categorize', 'prioritize'],
     ],
     views: [
       'compact-view',
       'What does the Compact view switch do?',
-      `Use “${t('mindroomUi.threads.mindroomRoomViewHeader.compactView')}” in the room header or the ${roomMenu} when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages.`,
+      `Use “${t('mindroomUi.threads.mindroomRoomViewHeader.compactView')}” in the room header or the ${roomMenu} when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault')}” in the menu when offered to clear your personal choice.`,
       ['layout', 'toggle', 'timeline'],
     ],
     activity: [
@@ -180,14 +180,14 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'share-link',
       'How do I share a link to a room, thread, or message?',
-      `For a room, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.copyLink')}” in the ${roomMenu}. For a thread, use “${t('threadActions.copy')}” in ${threadMenu}; for a sent message, choose “${t('mindroomUi.messages.messageCopyActions.copyLink')}” in its ${messageMenu} menu. Paste the copied link where you want to share it.`,
+      `For a room, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.copyLink')}” in the ${roomMenu}. For a thread, use “${t('threadActions.copy')}” in ${threadMenu}; for a sent message, choose “${t('mindroomUi.messages.messageCopyActions.copyLink')}” in its ${messageMenu} menu. For a space, use “${t('sharedUi.space.copyLink')}” in the space’s menu. Paste the copied link where you want to share it. To connect two threads without copying messages, use “${t('threadLinks.choose')}” in the thread menu when offered and pick a different thread or paste its link.`,
       ['permalink', 'clipboard', 'url']
     ),
     guide(
       'mark-as-read',
       'How do I mark one room or all rooms as read?',
       `For one room and its threads, choose “${t('mindroomUi.notifications.mindroomMarkRoomReadMenuItem.markAsRead')}” in the ${roomMenu}. To mark the rooms listed across Home as read, choose “${t('mindroomUi.notifications.mindroomMarkRoomsReadMenuItem.markAsRead')}” in “${t('featureUi.homeNav.options')}” (⋮). Chat also marks an open conversation as read when you are at its latest messages and the app is in focus.`,
-      ['unread', 'clear badge', 'read receipt']
+      ['unread', 'clear badge']
     ),
     guide(
       'direct-message',
@@ -206,7 +206,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'fork-thread',
       'How do I branch a thread from an earlier message?',
-      `When offered in an open thread, “${t('threadFork.forkThread')}” under “${t('threadActions.more')}” (⋮) branches from the latest message. To branch from an earlier sent message, look for “${t('threadFork.forkFromHere')}” in its ${messageMenu} menu. Send the draft’s first message to create a separate thread without changing the original.`,
+      `When offered in an open thread, “${t('threadFork.forkThread')}” under “${t('threadActions.more')}” (⋮) branches from the latest message. To branch from an earlier sent message, look for “${t('threadFork.forkFromHere')}” in its ${messageMenu} menu. To branch into another room, choose “${t('threadFork.forkToRoom')}” in either menu when offered and select the destination room. Send the draft’s first message to create a separate thread without changing the original.`,
       ['split', 'alternate', 'copy', 'direction']
     ),
     guide(
@@ -249,7 +249,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'thread-model',
       'How do I use another model in just one thread instead of changing the room default?',
-      `In an agent thread that offers model selection, open “${t('mindroomUi.models.modelPicker.chooseModel')}”, the provider icon next to the composer, and pick a model there. To change the room default instead, use ${t('mindroomUi.threads.mindroomRoomViewHeader.roomSettings')} → ${t('featureUi.roomSettings.navigation.mindroom')} → ${t('featureUi.roomSettings.mindroom.model.label')} if you can edit room settings.`,
+      `In an agent thread that offers model selection, open “${t('mindroomUi.models.modelPicker.chooseModel')}”, the provider icon next to the composer, and pick a model there. To change the room default instead, use “${t('mindroomUi.threads.mindroomRoomViewHeader.mindroomSettings')}” in the ${roomMenu} when present, or ${t('mindroomUi.threads.mindroomRoomViewHeader.roomSettings')} → ${t('featureUi.roomSettings.navigation.mindroom')}, then ${t('featureUi.roomSettings.mindroom.model.label')} if you can edit room settings.`,
       ['switch', 'override', 'reasoning'],
       link('room/settings/mindroom', t('featureUi.roomSettings.navigation.mindroom'), {
         setting: 'model',
@@ -305,7 +305,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'save-or-remind-message',
       'How do I save a message for later or set a reminder?',
-      `On a sent message, open ${messageMenu} and choose “${t('featureUi.savedMessages.save')}” or, if reminders are available, “${t('featureUi.reminders.create')}” and pick a time. Find them in ${t('activity.title')} under ${t('featureUi.savedMessages.tab')} or ${t('featureUi.reminders.tab')}.`,
+      `On a sent message, open ${messageMenu} and choose “${t('featureUi.savedMessages.save')}” or, if reminders are available, “${t('featureUi.reminders.create')}” and pick a time. Use “${t('featureUi.savedMessages.unsave')}” on a saved message to remove it from the list. Find them in ${t('activity.title')} under ${t('featureUi.savedMessages.tab')} or ${t('featureUi.reminders.tab')}.`,
       ['bookmark', 'nudge', 'remember'],
       link('page/activity', t('featureUi.savedMessages.tab'), { tab: 'saved' }),
       link('page/activity', t('featureUi.reminders.tab'), { tab: 'reminders' })
@@ -327,13 +327,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'edit-delete-message',
       'How do I edit or delete a message?',
-      `Open the message’s ${messageMenu} and choose “${t('mindroomUi.messages.mindroomMessage.editMessage')}” on your own editable message. Choose “${t('mindroomUi.messages.messageModerationActions.delete')}” when you are allowed to remove the message, and confirm.`,
-      ['correct', 'typo', 'redact']
+      `Open the message’s ${messageMenu} and choose “${t('mindroomUi.messages.mindroomMessage.editMessage')}” on your own editable message. Choose “${t('mindroomUi.messages.messageModerationActions.delete')}” when you are allowed to remove the message, and confirm. To flag someone else’s sent message to the server’s moderators, choose “${t('mindroomUi.messages.messageModerationActions.reportMessage')}”, enter a reason and confirm.`,
+      ['correct', 'typo', 'redact', 'report message', 'moderators']
     ),
     guide(
       'pin-message',
       'What is the difference between pinning a message and pinning a thread?',
-      `If you have permission, choose “${t('mindroomUi.messages.messageModerationActions.pinMessage')}” in the message’s ${messageMenu} to add it to “${t('mindroomUi.messages.mindroomRoomPinMenu.pinnedMessages')}” in the room header or ${roomMenu}. “${t('threadNav.pin')}” in ${threadMenu} instead keeps the whole thread at the top of its list or section, and adds its first message to the pinned messages.`,
+      `If you have permission, choose “${t('mindroomUi.messages.messageModerationActions.pinMessage')}” in the message’s ${messageMenu} to add it to “${t('mindroomUi.threads.mindroomRoomViewHeader.pinnedMessages')}” in the room header or ${roomMenu}. To remove the pin, choose “${t('mindroomUi.messages.messageModerationActions.unpinMessage')}” in the message menu. “${t('threadNav.pin')}” in ${threadMenu} instead keeps the whole thread at the top of its list or section, and adds its first message to the pinned messages.`,
       ['stick', 'bookmark', 'highlight'],
       link('room/dialog/pins', t('mindroomUi.messages.mindroomRoomPinMenu.pinnedMessages'))
     ),
@@ -356,7 +356,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'invite-to-room',
       'How do I invite a person or an agent to a room?',
-      `If you have permission to invite, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.invite')}” in the ${roomMenu}. Search by name or Matrix ID, use ${t('sharedUi.inviteUserPrompt.filterPeople')} or ${t('sharedUi.inviteUserPrompt.filterAgents')} to narrow the list, and choose “${t('featureUi.room.membersDrawer.invite')}” beside the result.`,
+      `If you have permission to invite, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.invite')}” in the ${roomMenu}. Search by name or Matrix ID, use ${t('sharedUi.inviteUserPrompt.filterPeople')} or ${t('sharedUi.inviteUserPrompt.filterAgents')} to narrow the list, and choose “${t('featureUi.room.membersDrawer.invite')}” beside the result. For a space, choose “${t('sharedUi.space.invite')}” in its menu; in a space overview, the header menu has “${t('featureUi.lobby.lobbyHeader.invite')}” and an individual room’s menu has “${t('featureUi.lobby.hierarchyItemMenu.invite')}” if you can invite there. Find the room’s member list with “${t('mindroomUi.threads.mindroomRoomViewHeader.showMembers')}” in its header or room menu.`,
       ['add', 'coworker', 'bot', 'member'],
       link('room/dialog/invite', t('mindroomUi.threads.mindroomRoomViewHeader.invite'))
     ),
@@ -382,7 +382,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'voice-call',
       'How do I start a voice call?',
-      `Use the phone icon in the room header, shown when calls are available. If it is labeled “${t('featureUi.calls.header.startCall')}”, it opens the call panel, and “${t('featureUi.call.prescreenControls.join')}” there starts the call. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one.`,
+      `Use the phone icon in the room header, shown when calls are available. If it is labeled “${t('featureUi.calls.header.startCall')}”, it opens the call panel, and “${t('featureUi.call.prescreenControls.join')}” there starts the call. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the ${roomMenu} can offer “${t('featureUi.calls.meeting.start')}”; confirm the recording in the Mac prompt.`,
       ['talk', 'ring', 'meeting', 'phone', 'agent']
     ),
     guide(
@@ -408,7 +408,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'computer-panel',
       'Where can I watch an agent use its computer?',
-      `In a room with a computer-enabled agent, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.showComputer')}” in the ${roomMenu}, or use the monitor button in the header if it is already there.`,
+      `In a room with a computer-enabled agent, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.showComputer')}” in the ${roomMenu}, or use the monitor button in the header if it is already there. Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.hideComputer')}” to close it.`,
       ['screen', 'desktop', 'remote'],
       link('room/panel/computer', t('mindroomUi.threads.mindroomRoomViewHeader.showComputer'))
     ),
@@ -422,14 +422,14 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'give-mac-access',
       'How do I give an agent access to my Mac?',
-      `With a supported Mac and an eligible agent, use “${t('featureUi.desktopAccess.roomHeader.giveAccess')}” in the room header or ${roomMenu}, or “${t('featureUi.desktopAccess.roomHeader.manageAccess')}” if access is already active. In the Mac app, choose the agent, then “${t('featureUi.desktopAccess.actions.chooseLimits')}” to set limits or “${t('featureUi.desktopAccess.actions.allowFullAccess')}” to allow full access.`,
+      `With a supported Mac and an eligible agent, use “${t('featureUi.desktopAccess.roomHeader.giveAccess')}” in the room header or ${roomMenu}, or “${t('featureUi.desktopAccess.roomHeader.manageAccess')}” if access is already active. In the native app, “/desktop” by itself also opens the dialog when access is available. In the Mac app, choose the agent, then “${t('featureUi.desktopAccess.actions.chooseLimits')}” to set limits or “${t('featureUi.desktopAccess.actions.allowFullAccess')}” to allow full access.`,
       ['pair', 'control', 'permissions', 'local computer'],
       link('dialog/desktop-access', t('featureUi.desktopAccess.roomHeader.giveAccess'))
     ),
     guide(
       'create-room-or-space',
       'How do I create a room, a sub-room, or a space?',
-      `Open the command palette with ${keys('palette')} or “${t('commandPalette.findAnything')}”, then choose “${t('commandPalette.actions.createRoom')}” or “${t('commandPalette.actions.createSpace')}” if offered. In a room that supports sub-rooms, open the ${roomMenu} and choose “${t('featureUi.subRooms.newSubRoom')}” if you have permission.`,
+      `Open the command palette with ${keys('palette')} or “${t('commandPalette.findAnything')}”, then choose “${t('commandPalette.actions.createRoom')}” or “${t('commandPalette.actions.createSpace')}” if offered. On Home, the plus by “${t('featureUi.homeNav.outsideSpaces')}” can also offer “${t('featureUi.createSpace.createSpaceModal.newSpace')}”. In a room that supports sub-rooms, open the ${roomMenu} and choose “${t('featureUi.subRooms.newSubRoom')}” if you have permission.`,
       ['new chat', 'group', 'organization', 'nested'],
       link('dialog/create-room', t('nav.createRoom')),
       link('dialog/create-space', t('nav.createSpace')),
@@ -438,7 +438,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'sidebar-buttons',
       'How do I choose which buttons show in the sidebar?',
-      `Open ${t('settings.title')} → ${t('featureUi.settings.sidebar.title')} and toggle the buttons you want to see. On desktop you can also open a sidebar button’s context menu and use the switches under “${t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}”.`,
+      `Open ${t('settings.title')} → ${t('featureUi.settings.sidebar.title')} and toggle the buttons you want to see. On desktop you can also open a sidebar button’s context menu and use the switches under “${t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}” or choose “${t('mindroomUi.sidebar.visibilityMenu.sidebarSettings')}”. To keep a space or thread in the sidebar, use “${t('featureUi.lobby.hierarchyItemMenu.pinToSidebar')}” in its menu; use “${t('featureUi.lobby.hierarchyItemMenu.unpinFromSidebar')}” to remove just that shortcut.`,
       ['rail', 'customize', 'layout', 'navigation'],
       link('settings/sidebar', t('featureUi.settings.sidebar.title'))
     ),
@@ -459,6 +459,51 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'How do I report a problem with a message or a reply?',
       `In the message’s ${messageMenu}, choose “${t('mindroomUi.messages.bugReport.report')}” if your server accepts bug reports. Otherwise, when developer tools are on, “${t('mindroomUi.messages.bugReport.download')}” saves a local report instead.`,
       ['broken', 'feedback', 'error', 'diagnostics']
+    ),
+    guide(
+      'create-poll',
+      'How do I create a poll?',
+      `In the room or thread where people should vote, open the plus menu (“${t('composer.moreActions')}”) next to the composer and choose “${t('featureUi.polls.createTitle')}”. If available, the command palette also offers “${t('featureUi.polls.createTitle')}”, or enter “/poll” in the composer and submit it to open the editor. Enter a question and at least two answers, choose single or multiple selections and whether to show results before the poll closes, then press “${t('featureUi.polls.createTitle')}”. Poll creation is not offered in a fork draft or a thread whose first message hasn’t been confirmed by the server yet.`,
+      ['ballot', 'questionnaire', 'survey', 'vote']
+    ),
+    guide(
+      'message-reactions',
+      'How do I react to a message or see who reacted?',
+      `In the message’s ${messageMenu} menu, pick a quick emoji or use “${t('mindroomUi.messages.mindroomMessage.addReaction')}” for the emoji picker. Select your own reaction again to remove it. When the message has reactions, choose “${t('mindroomUi.messages.messageReactionActions.viewReactions')}” in the same menu to see who sent each one.`,
+      ['emoji reaction', 'reacted']
+    ),
+    guide(
+      'message-read-receipts',
+      'How do I see who read a message?',
+      `Open the sent message’s ${messageMenu} menu and choose “${t('sharedUi.eventReaders.readBy')}” when it is offered. It lists people whose shared read receipt has reached that message; it can’t tell you who read it without sharing a receipt.`,
+      ['read receipt', 'seen by']
+    ),
+    guide(
+      'copy-or-forward-message',
+      'How do I copy a message without its link or forward it?',
+      `Open the message’s ${messageMenu} menu and choose “${t('mindroomUi.messages.messageCopyActions.copyText')}” to copy the text, not a link. For replies with tool calls, “${t('mindroomUi.messages.messageCopyActions.copyTextWithToolCalls')}” may be a terminal icon beside it instead of a separate row. For a message that offers “${t('featureUi.forwardMessage.action')}”, use that to pick where to forward it instead.`,
+      ['copy contents', 'forwarded']
+    ),
+    guide(
+      'join-room-or-space',
+      'How do I join a public space or a room someone sent me?',
+      `In ${t('nav.home')}, open the plus menu by “${t('featureUi.homeNav.outsideSpaces')}” and choose “${t('sharedUi.joinAddressPrompt.joinARoom')}” to search or paste a Matrix address or link. You can also browse public rooms and spaces in “${t('nav.exploreCommunity')}” and open a result to join or request access if offered. For an invite, go to ${t('activity.title')} and open the invite there.`,
+      ['room address', 'space invite'],
+      link('page/join-room', t('sharedUi.joinAddressPrompt.joinARoom')),
+      link('page/explore', t('nav.exploreCommunity')),
+      link('page/activity/invites', t('activity.title'))
+    ),
+    guide(
+      'space-contents',
+      'How do I add an existing room or create a subspace inside a space?',
+      `If you can manage what’s in the space, open its menu and expand “${t('featureUi.spaceNav.addToSpaceMenu')}”, or use the “${t('featureUi.spaceNav.add')}” chip by an editable subspace in the overview. Choose “${t('featureUi.spaceNav.addExistingRoom')}” or “${t('featureUi.spaceNav.addExistingSubspace')}” to link one you already have, or “${t('featureUi.spaceNav.newRoom')}” or “${t('featureUi.spaceNav.newSubspace')}” to make one there. If you can edit the space, “${t('featureUi.lobby.hierarchyItemMenu.remove')}” in a room’s overview row menu only unlinks it; it does not make you leave the room.`,
+      ['space hierarchy', 'nest subspace']
+    ),
+    guide(
+      'thread-beside',
+      'How do I open a thread beside another thread?',
+      `On a wide screen, open a thread card’s ${threadMenu} menu and choose “${t('threadActions.openBeside')}” when offered, or use ${keys('openThreadBeside')} on the focused card. If a thread is filling the room, use “${t('thread.showBeside')}” in the open thread’s menu when there’s room for a column, or “${t('thread.showFull')}” to fill the room again.`,
+      ['second column', 'split view']
     ),
     guide(
       'app-language',
