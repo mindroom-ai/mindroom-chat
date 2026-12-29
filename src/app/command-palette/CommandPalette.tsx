@@ -463,21 +463,30 @@ export function CommandPalette({
       }
     }
     const rankedRows = [...ranked.values()].sort(compareHits);
+    const relatedCandidates = complete
+      ? extra.filter((item) => isRelated(item) && !listed.has(item.id))
+      : [];
+    const availableRelated = tab !== 'all' || people.status !== 'loading' ? relatedCandidates : [];
+    const showDirectory = frozen || complete;
+    // A pinned cursor can outlive its matches; refill only if there is nothing left to hold.
+    const noSurvivingMatches =
+      !listed.size &&
+      !(showDirectory && directory?.items.length) &&
+      !snapshot.orders.messages?.some((id) => ranked.has(id)) &&
+      !availableRelated.some(({ id }) => snapshot.orders.related?.includes(id));
     const items = hold(
       'messages',
       rankedRows,
       getCommandPaletteSectionLimit('messages', tab),
       offline ||
         !cursor.interacted ||
+        noSurvivingMatches ||
         (!snapshot.settled && !(messagesFirst && orders.threads?.length))
     );
     for (const { id } of items) listed.add(id);
-    const relatedCandidates = complete
-      ? extra.filter((item) => isRelated(item) && !listed.has(item.id))
-      : [];
     const related = hold(
       'related',
-      tab !== 'all' || people.status !== 'loading' ? relatedCandidates : [],
+      availableRelated.filter(({ id }) => !listed.has(id)),
       tab === 'all' ? 3 : 20
     );
     for (const { id } of related) listed.add(id);
@@ -508,7 +517,7 @@ export function CommandPalette({
     };
     if (messagesFirst) sections.unshift(messageSection);
     else sections.push(messageSection);
-    if (directory && (frozen || complete)) sections.push(directory);
+    if (directory && showDirectory) sections.push(directory);
     if (related.length)
       sections.push({ id: 'related', title: t('recall.related'), items: related });
     return sections;

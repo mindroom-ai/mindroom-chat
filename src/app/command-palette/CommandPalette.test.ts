@@ -914,22 +914,32 @@ describe('CommandPalette', () => {
     }
   );
 
-  it.each([false, true])('pins See all results only when chosen (%s)', async (chosen) => {
-    const reply = downloadedHit(1);
-    let items: (typeof reply)[] = [];
-    const props = { initialTab: 'messages' as const, useRecall: () => ({ items }) };
-    setMessages({ status: 'done' });
-    const renderer = renderPalette(props);
-    await type(renderer, 'walrus');
-    expect(selectedId(renderer)).toBe('search-page');
-    if (chosen) await press(renderer, 'ArrowDown');
-    items = [reply];
-    await act(async () => renderer.update(paletteElement(props)));
-    expect(selectedId(renderer)).toBe(chosen ? 'search-page' : reply.id);
-    await press(renderer, 'Enter');
-    if (chosen) expect(messageState.current.openSearchPage).toHaveBeenCalledWith('walrus');
-    else expect(reply.openRecall).toHaveBeenCalledOnce();
-  });
+  it.each([
+    ['all', true],
+    ['messages', true],
+    ['messages', false],
+  ] as const)(
+    'fills the first match on %s and pins See all results only when chosen (%s)',
+    async (initialTab, chosen) => {
+      const reply = downloadedHit(1);
+      let items: (typeof reply)[] = [];
+      const props = { initialTab, useRecall: () => ({ items }) };
+      setMessages({ status: 'done' });
+      const renderer = renderPalette(props);
+      await type(renderer, 'walrus');
+      expect(optionIds(renderer)).toEqual(['search-page']);
+      expect(selectedId(renderer)).toBe('search-page');
+      if (chosen) await press(renderer, 'ArrowDown');
+      items = [reply];
+      await act(async () => renderer.update(paletteElement(props)));
+      expect(optionIds(renderer)).toEqual([reply.id, 'search-page']);
+      expect(textOf(renderer.root.findByProps({ role: 'status' }))).toBe('1 result');
+      expect(selectedId(renderer)).toBe(chosen ? 'search-page' : reply.id);
+      await press(renderer, 'Enter');
+      if (chosen) expect(messageState.current.openSearchPage).toHaveBeenCalledWith('walrus');
+      else expect(reply.openRecall).toHaveBeenCalledOnce();
+    }
+  );
 
   it.each([false, true])(
     'gives Related Enter unless See all results was chosen (%s)',
@@ -2130,6 +2140,16 @@ it('shows server rows before recall answers, accepts a late phrase, and clears a
   expect(other.openRecall).not.toHaveBeenCalled();
   await press(view, 'ArrowDown');
   expect(selectedId(view)).toBe(other.id);
+
+  const replacement = rank(4, 2);
+  setMessages({ items: [replacement] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(optionIds(view)).toEqual([replacement.id, 'search-page']);
+  expect(textOf(view.root.findByProps({ role: 'status' }))).toBe('1 result');
+  expect(selectedId(view)).toBeUndefined();
+  await press(view, 'Enter');
+  expect(replacement.openRecall).not.toHaveBeenCalled();
+  expect(messageState.current.openSearchPage).not.toHaveBeenCalled();
 });
 
 it.each(['done', 'error'] as const)(
