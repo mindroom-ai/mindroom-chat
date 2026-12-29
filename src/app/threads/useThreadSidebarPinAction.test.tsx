@@ -14,25 +14,27 @@ import {
 import { makeThreadSidebarPreferencesAtom } from './cross-room/threadSidebarPreferences';
 import { useThreadSidebarPinAction } from './useThreadSidebarPinAction';
 
-const runtime = vi.hoisted(() => ({ trigger: false, watching: vi.fn() }));
-vi.mock('../triggers/useRoomTriggers', () => ({
-  useRoomTriggers: (room: Room, watch: boolean) => {
-    runtime.watching(watch);
-    return {
-      triggers:
-        watch && runtime.trigger
-          ? [
-              {
-                enabled: true,
-                targetRoomId: room.roomId,
-                targetThreadId: '$root',
-                relation: 'target',
-                threadMode: 'thread',
-                expiresAt: null,
-              },
-            ]
-          : [],
-    };
+const runtime = vi.hoisted(() => ({ triggerTarget: '', watching: vi.fn() }));
+vi.mock('../triggers/useClientTriggers', () => ({
+  useAllRoomTriggers: (enabled: boolean, roomIds: readonly string[]) => {
+    runtime.watching(enabled, roomIds);
+    if (!enabled || !runtime.triggerTarget) return new Map();
+    const [roomId] = roomIds;
+    return new Map([
+      [
+        roomId,
+        [
+          {
+            enabled: true,
+            targetRoomId: roomId,
+            targetThreadId: runtime.triggerTarget,
+            relation: 'target',
+            threadMode: 'thread',
+            expiresAt: null,
+          },
+        ],
+      ],
+    ]);
   },
 }));
 
@@ -45,7 +47,7 @@ afterEach(() => {
 it.each<{
   label: string;
   indexed?: boolean;
-  trigger?: boolean;
+  triggerTarget?: string;
   waiting?: boolean;
   status?: Partial<ThreadStatusSnapshot>;
   isResolved?: boolean;
@@ -78,18 +80,34 @@ it.each<{
     status: { snoozedUntilTs: Number.MAX_SAFE_INTEGER },
     expected: 'pin',
   },
-  { label: 'a resting trigger thread', trigger: true, expected: 'none' },
-  { label: 'an unread trigger thread', trigger: true, status: { isUnread: true }, expected: 'pin' },
+  { label: 'a resting trigger thread', triggerTarget: '$root', expected: 'none' },
+  {
+    label: 'an indexed trigger when background data is missing',
+    status: { activeTriggerCount: 1 },
+    expected: 'none',
+  },
+  {
+    label: 'an indexed trigger absent from the current room data',
+    status: { activeTriggerCount: 1 },
+    triggerTarget: '$other-thread',
+    expected: 'pin',
+  },
+  {
+    label: 'an unread trigger thread',
+    triggerTarget: '$root',
+    status: { isUnread: true },
+    expected: 'pin',
+  },
   {
     label: 'a resting trigger thread with an old pin',
-    trigger: true,
+    triggerTarget: '$root',
     pinned: true,
     expected: 'unpin',
   },
   {
     label: 'a thread waiting on a question after optimistic reopen',
     status: { isResolved: true },
-    trigger: true,
+    triggerTarget: '$root',
     waiting: true,
     expected: 'pin',
   },
@@ -99,7 +117,7 @@ it.each<{
   'offers $expected for $label in a visible ordinary room',
   ({
     indexed = true,
-    trigger = false,
+    triggerTarget = '',
     waiting = false,
     status,
     isResolved = false,
@@ -109,7 +127,7 @@ it.each<{
     ignoresSender,
     expected,
   }) => {
-    runtime.trigger = trigger;
+    runtime.triggerTarget = triggerTarget;
     const userId = '@me:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room('!work:example.org', mx, userId);
@@ -189,9 +207,8 @@ it.each<{
         ),
       }
     );
-    expect(runtime.watching).toHaveBeenLastCalledWith(
-      indexed && !pinned && !isResolved && !ignored && !ignoresSender
-    );
+    const eligible = indexed && !pinned && !isResolved && !ignored && !ignoresSender;
+    expect(runtime.watching).toHaveBeenLastCalledWith(eligible, eligible ? [room.roomId] : []);
     const action = result.current;
     expect(action ? (action.pinned ? 'unpin' : 'pin') : 'none').toBe(expected);
     if (action) {

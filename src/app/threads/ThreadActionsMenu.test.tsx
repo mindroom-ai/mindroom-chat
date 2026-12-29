@@ -6,7 +6,7 @@ import { ThreadActionsMenu } from './ThreadActionsMenu';
 import type { ThreadActionsMenuProps } from './ThreadActionsMenu';
 import { Select, type SelectProps } from '../ui/kit/Select';
 
-vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
+vi.mock('../triggers/useClientTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({

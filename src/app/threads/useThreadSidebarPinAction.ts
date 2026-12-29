@@ -11,7 +11,7 @@ import {
   overlayCrossRoomTriggers,
 } from '../event-store/threads/threadWorkflowOverlay';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
-import { useRoomTriggers } from '../triggers/useRoomTriggers';
+import { useAllRoomTriggers } from '../triggers/useClientTriggers';
 import { navigationRoomsAtom } from '../matrix/state/archivedRooms';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import type { ThreadSidebarPinAction } from './ThreadActionsMenuContent';
@@ -69,17 +69,15 @@ export function useThreadSidebarPinAction(
       ignoredUserIds,
       () => ignored
     );
-  const { triggers } = useRoomTriggers(room, eligible);
+  const roomIds = useMemo(() => (eligible ? [room.roomId] : []), [eligible, room.roomId]);
+  const triggers = useAllRoomTriggers(eligible, roomIds);
+  const rows = triggers.get(room.roomId) ?? [];
   const wakeNow = useSnoozeNow(
-    eligible
-      ? [snoozedUntilTs, ...activeThreadTriggerExpiryTimes(triggers, room.roomId, rootId)]
-      : []
+    eligible ? [snoozedUntilTs, ...activeThreadTriggerExpiryTimes(rows, room.roomId, rootId)] : []
   );
   const now = Math.max(Date.now(), wakeNow);
   const [projected] =
-    eligible && effective
-      ? overlayCrossRoomTriggers([effective], new Map([[room.roomId, triggers]]), now)
-      : [];
+    eligible && effective ? overlayCrossRoomTriggers([effective], triggers, now) : [];
   let watchesWaiting = false;
   const projection =
     projected &&
@@ -90,7 +88,6 @@ export function useThreadSidebarPinAction(
         return getThreadSignalsReader(room.client).read(room, entry, room.myUserId, now);
       },
     });
-  const roomIds = useMemo(() => [room.roomId], [room.roomId]);
   const { refresh } = useRoomSignalsVersion(room.client, roomIds, { enabled: watchesWaiting });
   useWorkflowDeadline(refresh, projection?.waitsUntil);
   // A new pin revives Quiet. An existing pin stays removable even without Live eligibility.

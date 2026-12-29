@@ -244,18 +244,20 @@ test('Live and Recent edit full summaries and restore More focus', async ({ page
     rootBody: 'Maintenance',
     replyBody: 'The plan is ready.',
   });
-  await sendRoomMessage(HOMESERVER, accessToken, roomId, {
-    msgtype: 'm.notice',
-    body: summary,
-    'io.mindroom.thread_summary': {
-      version: 1,
-      summary,
-      model: 'manual',
-      pinned: true,
-      generated_at: new Date().toISOString(),
-    },
-    'm.relates_to': inThread(rootId, summary)['m.relates_to'],
-  });
+  const publishSummary = (text: string) =>
+    sendRoomMessage(HOMESERVER, accessToken, roomId, {
+      msgtype: 'm.notice',
+      body: text,
+      'io.mindroom.thread_summary': {
+        version: 1,
+        summary: text,
+        model: 'manual',
+        pinned: true,
+        generated_at: new Date().toISOString(),
+      },
+      'm.relates_to': inThread(rootId, text)['m.relates_to'],
+    });
+  await publishSummary(summary);
   await signIn(page, username);
   await page.goto('/home/');
   await openThreadsCategory(page);
@@ -267,7 +269,7 @@ test('Live and Recent edit full summaries and restore More focus', async ({ page
   const row = (category: typeof live) => category.locator(`[data-scroll-anchor$="${rootId}"]`);
   const menu = page.getByRole('menu', { name: 'Thread options' });
   const edit = page.getByRole('dialog', { name: 'Edit summary' });
-  const editSummary = async (entry: typeof live, previous: string, next: string) => {
+  const editSummary = async (entry: typeof live, current: string, next: string) => {
     const open = entry.getByRole('button', { name: /^Open thread:/ });
     const more = entry.getByRole('button', {
       name: 'Thread options',
@@ -295,9 +297,13 @@ test('Live and Recent edit full summaries and restore More focus', async ({ page
     await expect(menu).toBeHidden();
     await expect(more).toBeFocused();
     await page.keyboard.press('Enter');
+    await expect(menu).toBeVisible();
+    // A second Matrix client changes the title while this menu stays open.
+    await publishSummary(current);
+    await expect(open).toHaveAccessibleName(new RegExp(`^Open thread: ${current.split(':')[0]}:`));
     await menu.getByRole('menuitem', { name: 'Edit summary' }).click();
     const text = edit.getByRole('textbox', { name: 'Summary', exact: true });
-    await expect(text).toHaveValue(previous);
+    await expect(text).toHaveValue(current);
     await text.fill(next);
     const save = page.waitForResponse(
       (response) =>
@@ -313,7 +319,7 @@ test('Live and Recent edit full summaries and restore More focus', async ({ page
   const liveRow = row(live);
   await expect(liveRow).toBeVisible({ timeout: 60_000 });
   const revised = `${summary} Revised from Live.`;
-  await editSummary(liveRow, summary, revised);
+  await editSummary(liveRow, `Updated in Live: ${summary}`, revised);
   await liveRow.getByRole('button', { name: /^Open thread:/ }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(rootId);
   await page
@@ -323,7 +329,7 @@ test('Live and Recent edit full summaries and restore More focus', async ({ page
   const category = page.locator('button[data-category-id="mindroom|recently-opened"]');
   if (!(await page.getByTestId('recently-opened-nav-list').isVisible())) await category.click();
   const recentRow = row(recent);
-  await editSummary(recentRow, revised, `${revised} Revised from Recent.`);
+  await editSummary(recentRow, `Updated in Recent: ${revised}`, `${revised} Revised from Recent.`);
   const recentMore = recentRow.getByRole('button', {
     name: 'Thread options',
     exact: true,

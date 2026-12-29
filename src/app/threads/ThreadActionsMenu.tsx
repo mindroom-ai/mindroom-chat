@@ -8,6 +8,7 @@ import {
   useState,
   type FormEvent,
 } from 'react';
+import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import type { Room } from 'matrix-js-sdk';
@@ -20,6 +21,8 @@ import {
   saveThreadSummary,
   SUMMARY_MAX_LENGTH,
 } from './summary/threadSummaryActions';
+import { resolveThreadSummaryInfo } from '../event-store/threads/threadPresentation';
+import { getThreadSummaryStateSnapshot } from '../event-store/threads/threadSummaryState';
 import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
@@ -48,6 +51,7 @@ import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { canSendMessageInRoom } from '../matrix/room';
 import { isJoinedRoom } from '../navigation/routeVisibility';
+import { getActiveSession } from '../matrix/session/sessions';
 import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
 import {
   buildThreadActionMenuGroups,
@@ -80,6 +84,10 @@ import { canWriteThreadLink } from './links/threadLinkActions';
 import { ThreadLinkPicker } from './links/ThreadLinkPicker';
 import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
+import {
+  crossRoomThreadIndexAtom,
+  getCrossRoomThreadIndexKey,
+} from './cross-room/crossRoomThreadIndex';
 import { useThreadSidebarPinAction } from './useThreadSidebarPinAction';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 
@@ -88,7 +96,7 @@ export type ThreadActionsMenuProps = ThreadMoveActions & {
   rootId: string;
   threadRecord?: ThreadRecord | undefined;
   plugins?: readonly RegisteredPlugin[];
-  /** Current thread title, the starting text of Edit summary. */
+  /** Fallback title when Edit summary has no current summary evidence. */
   summaryText?: string;
   anchor: RectCords;
   /** An ignore action reports its next state before the list updates, so it can transfer focus. */
@@ -140,6 +148,7 @@ export function ThreadActionsMenu({
 }: ThreadActionsMenuProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const store = useStore();
   const tags = useThreadTags(room, rootId);
   const mutations = useMutateThreadTags(room);
   const pinning = useThreadPinning(room);
@@ -173,7 +182,7 @@ export function ThreadActionsMenu({
   }, [closing, onCloseRef, toggleIgnore]);
   const closeFromDetail = useCallback(() => setClosing('close'), []);
   const [dialog, setDialog] = useState<OpenDialog | undefined>(initialDialog);
-  const [draft, setDraft] = useState(summaryText ?? '');
+  const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [requestError, setRequestError] = useState<{ error: unknown }>();
   // A regeneration request was sent: the dialog says so until Done.
@@ -225,7 +234,19 @@ export function ThreadActionsMenu({
   const openDialog = (next: OpenDialog) => {
     setRequestError(undefined);
     setRequested(false);
-    if (next === 'editSummary') setDraft(summaryText ?? '');
+    if (next === 'editSummary') {
+      const sessionId = getActiveSession()?.sessionId;
+      const key = getCrossRoomThreadIndexKey(room.roomId, rootId);
+      const indexed = store.get(crossRoomThreadIndexAtom).entries.get(key);
+      const current = resolveThreadSummaryInfo({
+        room,
+        thread: room.getThread(rootId),
+        preferredSummaryInfo: getThreadSummaryStateSnapshot(sessionId, room.roomId).get(rootId),
+        fallbackSummaryInfo:
+          indexed?.threadRecord.presentation.summaryInfo ?? threadRecord?.presentation.summaryInfo,
+      });
+      setDraft(current?.summaryText ?? summaryText ?? '');
+    }
     setDialog(next);
   };
 

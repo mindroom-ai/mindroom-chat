@@ -9,7 +9,7 @@ import { ThreadActionsMenu } from './ThreadActionsMenu';
 // A phone's thread menu holds the tags at its top. A tag write there does not hold the menu open,
 // and removing a tag with its focused ✕ leaves the focus on the tags section.
 
-vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
+vi.mock('../triggers/useClientTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({

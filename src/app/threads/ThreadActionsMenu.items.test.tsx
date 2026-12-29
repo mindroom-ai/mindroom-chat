@@ -29,7 +29,7 @@ import { makeSpaceThreadEntry } from './all/allThreads.test.shared';
 vi.unmock('../ui/glass/GlassPrimitives');
 
 const startFork = vi.hoisted(() => vi.fn());
-vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
+vi.mock('../triggers/useClientTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
 vi.mock('./fork/ForkToRoomDialog', () => ({
   ForkToRoomDialog: ({
