@@ -8,6 +8,7 @@ import { CommandPalette } from './CommandPalette';
 import { CommandPaletteList, type CommandPaletteListSection } from './CommandPaletteList';
 import {
   COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS,
+  isPaletteServerOnline,
   type CommandPaletteMessages,
   useSettledText,
 } from './useCommandPaletteMessages';
@@ -315,7 +316,12 @@ const hit = (n: number) => ({
   highlights: ['walrus'],
   timestamp: 1_700_000_000_000 + n,
 });
-const messageHit = (n: number) => ({ ...hit(n), onSelect: vi.fn() });
+const messageHit = (n: number) => ({
+  ...hit(n),
+  openRecall: vi.fn<CommandPaletteMessages['items'][number]['openRecall']>(async () =>
+    isPaletteServerOnline()
+  ),
+});
 const downloadedHit = (n: number) => ({ ...hit(n), openRecall: vi.fn(async () => true) });
 
 // What the user directory reports, changed the same way.
@@ -669,7 +675,41 @@ describe('CommandPalette', () => {
     await act(async () => renderer.update(paletteElement(props)));
     expect(selectedId(renderer)).toBe('message:!general:example.org:$hit1');
     await press(renderer, 'Enter');
-    expect(messageState.current.items[0]?.onSelect).toHaveBeenCalledOnce();
+    expect(messageState.current.items[0]?.openRecall).toHaveBeenCalledOnce();
+    expect(requestClose).toHaveBeenCalledOnce();
+  });
+
+  it('closes only for the current successful server open', async () => {
+    const requestClose = vi.fn();
+    const row = messageHit(1);
+    let finish!: (opened: boolean) => void;
+    row.openRecall.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    setMessages({ status: 'done', items: [row] });
+    const view = renderPalette({ initialTab: 'messages', requestClose });
+    await type(view, 'walrus');
+    await press(view, 'Enter');
+    await press(view, 'Enter', { repeat: true });
+    expect(row.openRecall).toHaveBeenCalledOnce();
+    expect(requestClose).not.toHaveBeenCalled();
+    await act(async () => finish(false));
+    expect(requestClose).not.toHaveBeenCalled();
+    expect(selectedId(view)).toBe(row.id);
+    expect(getInput(view).props.value).toBe('walrus');
+
+    await press(view, 'Enter');
+    const isCurrent = row.openRecall.mock.lastCall?.[0];
+    expect(isCurrent?.()).toBe(true);
+    await type(view, 'otter');
+    expect(isCurrent?.()).toBe(false);
+    await act(async () => finish(true));
+    expect(requestClose).not.toHaveBeenCalled();
+    await press(view, 'Enter');
+    await act(async () => finish(true));
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
@@ -721,7 +761,7 @@ describe('CommandPalette', () => {
     expect(selectedId(renderer)).toBe(reply.id);
     await press(renderer, 'ArrowDown');
     await press(renderer, 'Enter');
-    expect(other.onSelect).toHaveBeenCalledOnce();
+    expect(other.openRecall).toHaveBeenCalledOnce();
     expect(requestClose).toHaveBeenCalledOnce();
   });
 
@@ -780,7 +820,7 @@ describe('CommandPalette', () => {
     const { snippet, recallRank } = fromServer ? server : local;
     expect(row).toMatchObject({ snippet, recallRank });
     await press(view, 'Enter');
-    expect(server.onSelect).toHaveBeenCalledTimes(fromServer ? 1 : 0);
+    expect(server.openRecall).toHaveBeenCalledTimes(fromServer ? 1 : 0);
     expect(local.openRecall).toHaveBeenCalledTimes(fromServer ? 0 : 1);
   });
 
@@ -826,7 +866,7 @@ describe('CommandPalette', () => {
       await type(renderer, 'blue spark');
       expect(optionIds(renderer)[0]).toBe(phrase.id);
       await press(renderer, 'Enter');
-      expect(phrase.onSelect).toHaveBeenCalledOnce();
+      expect(phrase.openRecall).toHaveBeenCalledOnce();
     }
   );
 
@@ -1011,6 +1051,9 @@ describe('CommandPalette', () => {
         .findAll((node) => typeof node.type === 'string' && node.props['data-note'])
         .map(textOf)
     ).toEqual(["Couldn't reach the server. Check your connection and try again."]);
+    expect(textOf(renderer.root.findByProps({ role: 'status' }))).toBe(
+      "Couldn't reach the server. Check your connection and try again."
+    );
   });
 
   it('says that encrypted rooms are not searched only when the user is in some', async () => {
@@ -1516,6 +1559,7 @@ describe('CommandPalette people from the server', () => {
 
   it('starts one chat even when Enter is pressed again while it starts', async () => {
     const requestClose = vi.fn();
+    const focus = vi.fn();
     let finish = () => {};
     const quentin = serverPerson('Quentin', {
       startChat: vi.fn(
@@ -1525,12 +1569,21 @@ describe('CommandPalette people from the server', () => {
           })
       ),
     });
-    const renderer = renderPalette({ initialTab: 'users', requestClose });
+    const renderer = renderPalette(
+      { initialTab: 'users', requestClose },
+      { createNodeMock: ({ type }) => (type === 'input' ? { focus } : null) }
+    );
     setPeople({ status: 'done', items: [quentin] });
     await type(renderer, 'quentin');
     await press(renderer, 'Enter');
     await press(renderer, 'Enter');
     await press(renderer, 'Enter');
+    focus.mockClear();
+    const shiftTab = await press(renderer, 'Tab', { shiftKey: true });
+    expect(shiftTab.preventDefault).toHaveBeenCalled();
+    expect(shiftTab.stopPropagation).toHaveBeenCalled();
+    expect(selectedTab(renderer)).toBe('users');
+    expect(focus).toHaveBeenCalledOnce();
     await press(renderer, 'Escape');
     expect(quentin.startChat).toHaveBeenCalledOnce();
     expect(optionIds(renderer)).toEqual(['start-chat:@quentin:example.org']);
@@ -2078,7 +2131,7 @@ it('shows server rows before recall answers, accepts a late phrase, and clears a
   await act(async () => view.update(paletteElement(props)));
   expect(selectedId(view)).toBeUndefined();
   await press(view, 'Enter');
-  expect(other.onSelect).not.toHaveBeenCalled();
+  expect(other.openRecall).not.toHaveBeenCalled();
   await press(view, 'ArrowDown');
   expect(selectedId(view)).toBe(other.id);
 });
@@ -2401,12 +2454,11 @@ it('fills vacated preview slots offline without retargeting Enter and keeps Show
   vi.stubGlobal('navigator', { onLine: false });
   try {
     await press(view, 'Enter');
-    expect(server.onSelect).not.toHaveBeenCalled();
     const option = view.root.findByProps({ role: 'option', 'data-item-id': server.id });
     await act(async () =>
       option.props.onClick({ detail: 1, nativeEvent: { pointerType: 'mouse' } })
     );
-    expect(server.onSelect).not.toHaveBeenCalled();
+    expect(server.openRecall).toHaveBeenCalledTimes(2);
     expect(requestClose).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
@@ -2420,7 +2472,7 @@ it('fills vacated preview slots offline without retargeting Enter and keeps Show
   );
   expect(selectedId(view)).toBeUndefined();
   await press(view, 'Enter');
-  expect(server.onSelect).not.toHaveBeenCalled();
+  expect(server.openRecall).toHaveBeenCalledTimes(2);
   expect(requestClose).not.toHaveBeenCalled();
 
   await chooseHistoryRow(view, more, 'arrow');
@@ -2431,9 +2483,13 @@ it('fills vacated preview slots offline without retargeting Enter and keeps Show
   await press(view, 'Enter');
   expect(rows[0]?.openRecall).toHaveBeenCalledOnce();
 
-  setMessages({ status: 'done', items: [server] });
+  setMessages({ status: 'done', refreshing: true, items: [server] });
   await act(async () => view.update(paletteElement(props)));
   expect(sectionOptionIds(view, 'messages')).toEqual([...ids, server.id, 'search-page']);
+  const fresh = messageHit(8);
+  setMessages({ refreshing: false, items: [fresh] });
+  await act(async () => view.update(paletteElement(props)));
+  expect(sectionOptionIds(view, 'messages')).toEqual([...ids, fresh.id, 'search-page']);
   expect(selectedId(view)).toBe(ids[5]);
 });
 
@@ -2484,7 +2540,7 @@ it.each([
         ? messageState.current.openSearchPage
         : first === 'download'
           ? exact.openRecall
-          : prefixes.at(-1)?.onSelect;
+          : prefixes.at(-1)?.openRecall;
     expect(action).toHaveBeenCalledOnce();
   }
 );
@@ -2619,7 +2675,7 @@ it('shows a promoted history title before a server phrase without stealing Enter
   expect(sectionOptionIds(view, 'threads')).toEqual([title.id]);
   await press(view, 'Enter');
   expect(title.openRecall).toHaveBeenCalledOnce();
-  expect(reply.onSelect).not.toHaveBeenCalled();
+  expect(reply.openRecall).not.toHaveBeenCalled();
 });
 
 it.each(['arrow', 'hover'] as const)(

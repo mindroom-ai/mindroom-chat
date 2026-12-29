@@ -25,6 +25,7 @@ import {
   recordAllThreadsRemovals,
 } from '../event-store/cache/eventRepository';
 import { recallTargetKey } from '../search/recallSources';
+import { revealHomeRoomOptions } from '../routes/roomNavigateState';
 import {
   COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS,
   hasEncryptedRooms,
@@ -38,6 +39,7 @@ type PendingSearch = {
   reject: (error: Error) => void;
 };
 
+const openHit = vi.hoisted(() => vi.fn());
 const { accountData, client, navigate, openResult, pending, roomEvents, rooms } = vi.hoisted(() => {
   const searches: PendingSearch[] = [];
   const loaded = new Map<string, unknown>();
@@ -101,7 +103,22 @@ vi.mock('../event-store/cache/db', () => ({
   saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
   saveCachedThreadSummary: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../search/useOpenSearchResult', () => ({ useOpenSearchResult: () => openResult }));
+vi.mock('../navigation/useRoomNavigate', () => ({
+  useRoomNavigate: () => ({ navigateRoom: openHit, navigateRoomThread: openHit }),
+}));
+vi.mock('../search/useOpenSearchResult', async (importOriginal) => {
+  const { useOpenSearchResult } =
+    await importOriginal<typeof import('../search/useOpenSearchResult')>();
+  return {
+    useOpenSearchResult: () => {
+      const open = useOpenSearchResult();
+      return (...args: Parameters<typeof open>) => {
+        openResult(...args);
+        return open(...args);
+      };
+    },
+  };
+});
 
 const ROOM = '!ops:example.org';
 const hitOf = (
@@ -193,6 +210,7 @@ afterEach(() => {
   client.fetchRoomEvent.mockReset();
   navigate.mockClear();
   openResult.mockClear();
+  openHit.mockClear();
 });
 
 describe('useCommandPaletteMessages', () => {
@@ -235,7 +253,7 @@ describe('useCommandPaletteMessages', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const online = await searchHits(responseWith('$cached', 'Walrus on the beach'), queryClient);
     await waitFor(() => expect(online.result.current.items).toHaveLength(1));
-    online.result.current.items[0]!.onSelect();
+    void online.result.current.items[0]!.openRecall();
     const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
     expect(authorize()).toBe(true);
 
@@ -256,12 +274,12 @@ describe('useCommandPaletteMessages', () => {
     await notifyConnectivity(true);
     await waitFor(() => expect(pending).toHaveLength(1));
     expect(pending[0]?.term).toBe('walrus');
+    const ids = () => offline.result.current.items.map(({ id }) => id);
+    expect(offline.result.current).toMatchObject({ status: 'done', refreshing: true });
+    expect(ids()).toEqual([recallTargetKey('message', ROOM, '$cached')]);
     await act(async () => pending.shift()?.resolve(responseWith('$fresh', 'Walrus at the pier')));
-    await waitFor(() =>
-      expect(offline.result.current.items.map(({ id }) => id)).toEqual([
-        recallTargetKey('message', ROOM, '$fresh'),
-      ])
-    );
+    await waitFor(() => expect(ids()).toEqual([recallTargetKey('message', ROOM, '$fresh')]));
+    expect(offline.result.current).toMatchObject({ status: 'done', refreshing: false });
   });
 
   it('aborts an outstanding query when offline and ignores its late response', async () => {
@@ -528,7 +546,7 @@ describe('useCommandPaletteMessages', () => {
         query === 'New harbor' ? [query] : []
       );
       if (query === 'New harbor') {
-        result.current.items[0]?.onSelect();
+        void result.current.items[0]?.openRecall();
         expect(openResult).toHaveBeenCalledWith(
           ROOM,
           { mainEventId: '$notice', threadRootId: '$root', threadTitle: true },
@@ -567,12 +585,13 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(client.fetchRoomEvent).toHaveBeenCalledTimes(2));
     const names = (h: typeof first) => h.result.current.items.map((i) => i.threadName);
     expect(names(first)).toEqual(['Loaded', 'Indexed', undefined, undefined]);
-    first.result.current.items[0]?.onSelect();
+    await expect(first.result.current.items[0]?.openRecall()).resolves.toBe(true);
     expect(openResult).toHaveBeenCalledWith(
       ROOM,
       { mainEventId: '$repA', threadRootId: '$rA' },
       { authorize: expect.any(Function) }
     );
+    expect(openHit).toHaveBeenCalledExactlyOnceWith(ROOM, '$rA', '$repA', revealHomeRoomOptions);
     first.unmount();
 
     client.fetchRoomEvent.mockResolvedValueOnce({
@@ -591,7 +610,7 @@ describe('useCommandPaletteMessages', () => {
     );
     await waitFor(() => expect(result.current.items).toHaveLength(2));
     expect(result.current.items.map((i) => i.threadName)).toEqual(['Harbor roadmap', '']);
-    result.current.items[1]?.onSelect();
+    void result.current.items[1]?.openRecall();
     expect(openResult).toHaveBeenCalledWith(
       ROOM,
       { mainEventId: '$rU', threadRootId: '$rU' },
@@ -771,7 +790,7 @@ it('withdraws and revokes a server title, but not a reply, when its root is reda
   const ids = () => result.current.items.map(({ id }) => id);
   await waitFor(() => expect(ids()).toEqual([titleId, replyId]));
   const checks = result.current.items.map((row) => {
-    row.onSelect();
+    void row.openRecall();
     return openResult.mock.lastCall?.[2].authorize as () => boolean;
   });
   expect(checks.map((authorize) => authorize())).toEqual([true, true]);
@@ -780,19 +799,24 @@ it('withdraws and revokes a server title, but not a reply, when its root is reda
   expect(checks.map((authorize) => authorize())).toEqual([false, true]);
 });
 
-it('starts opening a server hit without waiting for the event fetch', async () => {
-  openResult.mockReturnValueOnce(new Promise<boolean>(() => {}));
+it('starts opening immediately but does not navigate if disconnected before the thread lookup ends', async () => {
+  let finish!: (event: unknown) => void;
+  client.fetchRoomEvent.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
   const { result } = await searchHits(responseWith('$slow', 'Walrus reply'));
   await waitFor(() => expect(result.current.items).toHaveLength(1));
-  const row = result.current.items[0]!;
-  expect(row).toMatchObject({ onSelect: expect.any(Function) });
-  expect(row).not.toHaveProperty('openRecall');
-  expect(row.onSelect()).toBeUndefined();
-  expect(openResult).toHaveBeenCalledWith(
-    ROOM,
-    { mainEventId: '$slow' },
-    { authorize: expect.any(Function) }
-  );
+  const opened = result.current.items[0]!.openRecall();
+  expect(client.fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(ROOM, '$slow');
+
+  setOnline(false);
+  await notifyConnectivity(false);
+  finish({ content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } } });
+  await expect(opened).resolves.toBe(false);
+  expect(openHit).not.toHaveBeenCalled();
 });
 
 it('withdraws the text of a bundled edit when the edit is redacted', async () => {
