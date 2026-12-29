@@ -7,6 +7,7 @@ import {
 import {
   fetchSearchHitThread,
   getSearchResultOpenTarget,
+  projectSearchHit,
   searchThreadTitles,
   resolveSyncSearchHitThread,
 } from './searchResultOpenTarget';
@@ -147,7 +148,7 @@ describe('search hit thread resolution', () => {
     ev('$e', { 'm.relates_to': { rel_type: RelationType.Replace, event_id: target } });
 
   it('resolveSyncSearchHitThread resolves replies, roots, loaded edits, and unloaded edits', () => {
-    expect(sync(ev('$r', THREAD_REL))).toEqual({ threadRootId: ROOT, isThreadTitle: undefined });
+    expect(sync(ev('$r', THREAD_REL))).toEqual({ threadRootId: ROOT, threadTitle: undefined });
     expect(sync(ev(ROOT, {}, bundled('$t1', 'Title', 2000)))).toEqual({ threadRootId: ROOT });
     expect(sync(ev('$plain'))).toEqual({});
     expect(sync(ev('$plain'), null, true)).toEqual({ threadRootId: '$plain' });
@@ -155,7 +156,11 @@ describe('search hit thread resolution', () => {
       $title: new MatrixEvent(ev('$title', titleOf('Title'))),
       $plain: new MatrixEvent(ev('$plain')),
     });
-    expect(sync(edit('$title'), room)).toEqual({ threadRootId: ROOT, isThreadTitle: true });
+    expect(sync(edit('$title'), room)).toEqual({
+      threadRootId: ROOT,
+      threadTitle: true,
+      titleSender: BASE.sender,
+    });
     expect(sync(edit('$plain'), room)).toEqual({});
     expect(sync(edit('$missing'), room)).toEqual({ needsFetch: true });
     expect(sync(edit('$missing'), room, true)).toEqual({ threadRootId: '$missing' });
@@ -172,7 +177,11 @@ describe('search hit thread resolution', () => {
     fetchRoomEvent.mockResolvedValueOnce(ev('$reply', THREAD_REL));
     expect(await run('$reply')).toEqual({ threadRootId: ROOT });
     fetchRoomEvent.mockResolvedValueOnce(ev('$title', titleOf('Plan')));
-    expect(await run('$title')).toEqual({ threadRootId: ROOT, threadTitle: true });
+    expect(await run('$title')).toEqual({
+      threadRootId: ROOT,
+      threadTitle: true,
+      titleSender: BASE.sender,
+    });
     fetchRoomEvent.mockResolvedValueOnce(ev(ROOT, {}, bundled('$t2', 'Bundled', 5000)));
     expect(await run(ROOT, 's1')).toEqual({ threadRootId: ROOT });
     expect(getThreadSummaryStateSnapshot('s1', ROOM).get(ROOT)?.summaryText).toBe('Bundled');
@@ -187,7 +196,7 @@ describe('search hit thread resolution', () => {
     const cache = { summaryText: 'Older cache', eventTs: 2000 };
     const resolve = (ts: number, text: string, index?: typeof cache) =>
       searchThreadTitles(
-        [{ event: hit, target: getSearchResultOpenTarget(hit) }],
+        [projectSearchHit(hit, getSearchResultOpenTarget(hit), mkRoom())],
         undefined,
         () => mkRoom({ [ROOT]: new MatrixEvent(ev(ROOT, {}, bundled('$loc', text, ts))) }),
         () => [index, cache]

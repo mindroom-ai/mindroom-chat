@@ -28,18 +28,16 @@ import { findFirstHighlight } from '../search/highlightRegex';
 import {
   fetchSearchHitThread,
   getSearchResultOpenTarget,
-  isSearchHitRemoved,
+  projectSearchHit,
   searchThreadTitles,
   resolveSyncSearchHitThread,
-  type SearchResultOpenTarget,
 } from '../search/searchResultOpenTarget';
 import {
   getSearchResultBodySnippet,
-  getSearchResultRevision,
   getSearchResultPreviewText,
 } from '../search/searchResultPreview';
 import {
-  matchesEditedSearchTitle,
+  matchesWholeSearchTitle,
   useMessageSearch,
   useSearchRemovalRevision,
 } from '../search/useMessageSearch';
@@ -181,40 +179,19 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         let fetchIdx: number | undefined;
         if (sync.needsFetch) {
           const [rev] = getCrossRoomThreadRootsForEvent(threadIndex, roomId, id);
-          if (rev) sync = { threadRootId: rev, isThreadTitle: summaries.get(rev)?.eventId === id };
+          const indexedTitle = rev && summaries.get(rev)?.eventId === id;
+          if (rev && !indexedTitle) sync = { threadRootId: rev };
           else {
             fetchIdx = seen.get(editKey) ?? fetches.push([roomId, id]) - 1;
             seen.set(editKey, fetchIdx);
+            if (rev) sync = { threadRootId: rev, threadTitle: true };
           }
         }
-        const { content } = getSearchResultRevision(event);
-        let cached: { title?: string; tier: number; snippet: string } | undefined;
-        const preview = (title?: string) => {
-          if (cached && cached.title === title) return cached;
-          const body = typeof content?.body === 'string' ? trimReplyFromBody(content.body) : '';
-          const tier = recallTextTier(query, title || body, title !== undefined);
-          const anchors =
-            findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : page.highlights;
-          const snippet =
-            title ||
-            (tier || !query.strict ? getPlainSnippet(event, content, body, anchors, t) : '');
-          cached = { title, tier, snippet };
-          return cached;
-        };
-        return {
-          roomId,
-          room,
-          event,
-          target,
-          sync,
-          fetchIdx,
-          editedAway,
-          preview,
-        };
+        return { roomId, room, event, target, sync, fetchIdx, editedAway };
       });
     });
     return { syncHits: hits, editFetches: fetches };
-  }, [client, page, query, sessionId, summaryMaps, t, threadIndex]);
+  }, [client, page, sessionId, summaryMaps, threadIndex]);
 
   const editData = useQueries({
     queries: editFetches.map(([roomId, eventId]) => ({
@@ -230,23 +207,22 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   useSearchRemovalRevision(sessionId, pageRoomIds);
   const items = (() => {
     const highlights = page?.highlights ?? [];
-    const hits = syncHits.flatMap(({ roomId, room, event, target, sync, fetchIdx, ...hit }) => {
+    const hits = syncHits.flatMap(({ roomId, room, event, target, sync, fetchIdx, editedAway }) => {
       if (!room || !roomIds.includes(roomId) || ignored.includes(event.sender)) return [];
-      const placement = fetchIdx === undefined ? undefined : editData[fetchIdx];
-      const rootId = sync.threadRootId ?? placement?.threadRootId;
-      const isTitle = Boolean(sync.isThreadTitle || placement?.threadTitle);
-      const openTarget: SearchResultOpenTarget = rootId
-        ? {
-            mainEventId: target.mainEventId,
-            threadRootId: rootId,
-            ...(isTitle ? { threadTitle: true } : {}),
-          }
-        : target;
+      const place = (fetchIdx === undefined ? undefined : editData[fetchIdx]) ?? sync;
+      const { titleSender, threadRootId, threadTitle } = place;
+      const hit = projectSearchHit(
+        event,
+        threadRootId ? { ...target, threadRootId, ...(threadTitle && { threadTitle }) } : target,
+        room,
+        sessionId,
+        titleSender
+      );
+      if (!hit) return [];
       const authorize = () =>
-        recallRoomVisible(client, room) &&
-        !client.isUserIgnored(event.sender) &&
-        !isSearchHitRemoved(room, sessionId, event, openTarget);
-      return authorize() ? [{ ...hit, roomId, room, event, target: openTarget, authorize }] : [];
+        recallRoomVisible(client, room) && !client.isUserIgnored(event.sender) && !hit.isRemoved();
+      if (!authorize()) return [];
+      return [{ ...hit, roomId, room, editedAway: hit.event === event && editedAway, authorize }];
     });
     const entryFor = (roomId: string, rootId: string) =>
       threadIndex.entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
@@ -260,17 +236,25 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       ]
     );
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
-    for (const { roomId, room, event, target, editedAway, preview, authorize } of hits) {
+    for (const { roomId, room, event, target, content, editedAway, authorize } of hits) {
       const { mainEventId: id, threadRootId: rootId, threadTitle: isTitle } = target;
       const title = rootId ? getSummary(roomId, rootId)?.summaryText : undefined;
-      if (editedAway && (!isTitle || !matchesEditedSearchTitle(query, title))) continue;
+      const titleText = isTitle ? title : undefined;
+      if (
+        editedAway &&
+        (!titleText || (!query.strict && !matchesWholeSearchTitle(term, titleText)))
+      )
+        continue;
       const rowId =
         isTitle && rootId
           ? recallTargetKey('title', roomId, rootId)
           : recallTargetKey('message', roomId, id);
       if (candidates.has(rowId)) continue;
-      const { tier, snippet } = preview(isTitle ? (title ?? '') : undefined);
+      const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
+      const tier = recallTextTier(query, titleText ?? body, !!isTitle);
       if (query.strict && !tier) continue;
+      const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
+      const snippet = titleText ?? getPlainSnippet(event, content, body, anchors, t);
       candidates.set(rowId, {
         id: rowId,
         kind: 'message',

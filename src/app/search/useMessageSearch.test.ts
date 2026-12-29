@@ -429,24 +429,6 @@ describe('collapseThreadTitleHits', () => {
     ]);
   });
 
-  it.each([0, 2])(
-    'compares a title hit with the local snapshot at %s before matching quotes',
-    (eventTs) => {
-      const hit = title('$notice', '$root', undefined, 'Blue spark');
-      const latest = new Map([
-        [hit.event.room_id, new Map([['$root', { summaryText: 'Blue glass', eventTs }]])],
-      ]);
-      const [shown] = collapseThreadTitleHits(
-        [page([hit])],
-        parseRecallQuery('"blue spark"'),
-        latest
-      );
-      expect(shown?.groups[0]?.items[0]?.threadSummary?.summaryText).toBe(
-        eventTs === 0 ? 'Blue spark' : undefined
-      );
-    }
-  );
-
   it.each([false, true])(
     'uses newer evidence without moving a ranked row (next page: %s)',
     (later) => {
@@ -479,36 +461,34 @@ describe('collapseThreadTitleHits', () => {
     }
   );
 
-  it.each([undefined, 'Still roadmap', 'Roadmaps'])(
-    'checks a stale edited hit against %s',
-    (summaryText) => {
-      const hit = title('$notice', '$root', undefined, 'Roadmap draft');
-      hit.event.unsigned = {
+  it.each([
+    ['roadmap', 'Roadmap draft', 'Budget approved', undefined, undefined],
+    ['roadmap', 'Roadmap draft', 'Budget approved', 'Still roadmap', 'Still roadmap'],
+    ['roadmap', 'Roadmap draft', 'Budget approved', 'Roadmaps', undefined],
+    ['研究', '研究計画', '予算承認', '研究成果', '研究成果'],
+    ['"resume"', 'Resume', 'Résumé', undefined, 'Résumé'],
+  ])(
+    'checks %s against an edited-away title and current snapshot (%s → %s; %s)',
+    (term, original, edit, snapshot, expected) => {
+      const { event, rank, context } = title('$notice', '$root', undefined, original);
+      event.unsigned = {
         'm.relations': {
           'm.replace': {
             event_id: '$edit',
-            sender: hit.event.sender,
+            sender: event.sender,
             origin_server_ts: 3,
-            content: {
-              'm.new_content': title('$edit', '$root', undefined, 'Budget approved').event.content,
-            },
+            content: { 'm.new_content': title('$edit', '$root', undefined, edit).event.content },
           },
         },
       };
-      const query = parseRecallQuery('roadmap');
-      const input = projectMessageSearchPage(
-        { results: [{ ...hit, result: hit.event }] },
-        query.text
-      );
+      const input = projectMessageSearchPage({ results: [{ result: event, rank, context }] }, term);
       expect(input.groups[0]?.items[0]?.editedAway).toBe(true);
-      const titles = new Map([
-        [hit.event.room_id, new Map([['$root', { summaryText, eventTs: 4 }]])],
-      ]);
-      const [shown] = collapseThreadTitleHits([input], query, titles);
-      expect(shown?.groups[0]?.items[0]?.threadSummary?.summaryText).toBe(
-        summaryText === 'Still roadmap' ? summaryText : undefined
-      );
-      expect(shown?.hidden).toBe(summaryText === 'Still roadmap' ? 0 : 1);
+      const titles = snapshot
+        ? new Map([[event.room_id, new Map([['$root', { summaryText: snapshot, eventTs: 4 }]])]])
+        : new Map();
+      const [shown] = collapseThreadTitleHits([input], parseRecallQuery(term), titles);
+      expect(shown?.groups[0]?.items[0]?.threadSummary?.summaryText).toBe(expected);
+      expect(shown?.hidden).toBe(expected ? 0 : 1);
     }
   );
 

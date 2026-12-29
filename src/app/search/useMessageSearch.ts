@@ -23,7 +23,7 @@ import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { findFirstHighlight } from './highlightRegex';
 import {
   getSearchResultOpenTarget,
-  isSearchHitRemoved,
+  projectSearchHit,
   searchThreadKey,
   searchThreadTitles,
 } from './searchResultOpenTarget';
@@ -117,10 +117,13 @@ const bodyOf = (content: unknown): string => {
   return typeof body === 'string' ? body : '';
 };
 
-const searchHitText = (event: IEventWithRoomId): string =>
-  event.unsigned?.redacted_because
-    ? ''
-    : trimReplyFromBody(bodyOf(getSearchResultEffectiveContent(event)));
+const searchHitText = ({
+  event,
+  content,
+}: {
+  event: IEventWithRoomId;
+  content: IEventWithRoomId['content'];
+}): string => (event.unsigned?.redacted_because ? '' : trimReplyFromBody(bodyOf(content)));
 
 // Servers can index a message's first text even after an edit changes it.
 const wasEditedAway = (result: ISearchResult, words: string[]) => {
@@ -180,38 +183,44 @@ export const collapseThreadTitleHits = (
   pages: readonly MessageSearchPage[],
   query: RecallQuery,
   titles: ThreadSummaryStateMaps,
-  getRoom?: (roomId: string) => Room | null,
+  getRoom: (roomId: string) => Room | null = () => null,
   sessionId?: string
 ): MessageSearchPage[] => {
-  const targetOf = ({ event }: ResultItem) => ({ event, target: getSearchResultOpenTarget(event) });
-  const getSummary = searchThreadTitles(
-    pages.flatMap((page) => page.groups.flatMap(({ items }) => items.map(targetOf))),
-    sessionId,
-    (roomId) => getRoom?.(roomId),
-    (roomId, rootId) => [titles.get(roomId)?.get(rootId)]
-  );
+  const itemsOn = (page: MessageSearchPage) => page.groups.flatMap(({ items }) => items);
+  const place = (item: ResultItem) => {
+    const { event } = item;
+    return projectSearchHit(
+      event,
+      getSearchResultOpenTarget(event),
+      getRoom(event.room_id),
+      sessionId
+    );
+  };
+  const placed = new Map(pages.flatMap(itemsOn).map((item) => [item, place(item)]));
+  const getSummary = searchThreadTitles(placed.values(), sessionId, getRoom, (roomId, rootId) => [
+    titles.get(roomId)?.get(rootId),
+  ]);
   const listed = new Set<string>();
   return pages.map((page) => {
-    const items = page.groups.flatMap((group) => group.items);
+    const items = itemsOn(page);
     const kept = items.flatMap((item) => {
-      const { event, target } = targetOf(item);
-      const roomId = event.room_id;
-      const rootId = target.threadTitle ? target.threadRootId : undefined;
-      const key = rootId && searchThreadKey(roomId, rootId);
-      if (
-        key &&
-        (listed.has(key) || isSearchHitRemoved(getRoom?.(roomId), sessionId, event, target))
-      )
-        return [];
-      const threadSummary = rootId ? getSummary(roomId, rootId) : undefined;
+      const hit = placed.get(item);
+      if (!hit) return [];
+      const { event, target } = hit;
+      const root = target.threadTitle ? target.threadRootId : undefined;
+      const key = root && searchThreadKey(event.room_id, root);
+      if (key && listed.has(key)) return [];
+      const threadSummary = root ? getSummary(event.room_id, root) : undefined;
       const title = threadSummary?.summaryText;
+      const editedAway = event === item.event && item.editedAway;
       if (
-        (item.editedAway && !matchesEditedSearchTitle(query, title)) ||
-        (query.strict && !recallTextTier(query, title ?? searchHitText(event)))
+        query.strict
+          ? !recallTextTier(query, title ?? (editedAway ? '' : searchHitText(hit)))
+          : editedAway && !matchesWholeSearchTitle(query.text, title)
       )
         return [];
       if (key) listed.add(key);
-      return [threadSummary ? { ...item, threadSummary } : item];
+      return [threadSummary || event !== item.event ? { ...item, event, threadSummary } : item];
     });
     const dropped = items.length - kept.length;
     return dropped || kept.some((item, index) => item !== items[index])
@@ -220,9 +229,9 @@ export const collapseThreadTitleHits = (
   });
 };
 
-/** An edited-away hit needs a positive match in the resolved title, even without quotes. */
-export const matchesEditedSearchTitle = (query: RecallQuery, title?: string) =>
-  !!title && findFirstHighlight(title, splitSearchTerms(query.text)) >= 0;
+/** Edited-away unquoted hits require a whole-word or unspaced match, not a ranking prefix. */
+export const matchesWholeSearchTitle = (text: string, title?: string) =>
+  !!title && findFirstHighlight(title, splitSearchTerms(text)) >= 0;
 
 export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>
   useSyncExternalStore(

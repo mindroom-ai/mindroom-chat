@@ -34,10 +34,11 @@ vi.mock('folds', async (original) => ({
 
 vi.mock('../matrix/session/useSessionStore', async (original) => ({
   ...(await original<typeof import('../matrix/session/useSessionStore')>()),
-  useActiveSession: () => ({ sessionId: 'message-search-test' }),
+  useActiveSession: () => ({ sessionId: SESSION }),
 }));
 
 const USER = '@alice:example.org';
+const SESSION = 'message-search-test';
 const response = (results: ISearchResult[] = [], next?: string): ISearchResponse => ({
   search_categories: {
     room_events: { count: results.length, highlights: ['orbit'], results, next_batch: next },
@@ -179,7 +180,7 @@ it.each(['notice', 'edit', 'root', 'fallback'] as const)(
           kind === 'fallback' ? { version: 1, generated_at: '+010000-01-01' } : true,
         'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
       });
-    const last = title(`$notice-${kind}`, 'Orbit checklist', 2);
+    const last = title(`$notice-${kind}`, kind === 'edit' ? 'Orbit plan' : 'Orbit checklist', 2);
     if (kind === 'edit')
       last.result.unsigned = {
         'm.relations': {
@@ -193,22 +194,23 @@ it.each(['notice', 'edit', 'root', 'fallback'] as const)(
       };
     const freshText = kind === 'edit' ? 'updated' : 'checklist';
     search.mockResolvedValueOnce(
-      response(kind === 'fallback' ? [last] : [last, title(`$old-${kind}`, 'Orbit plan', 1)])
+      response(kind === 'notice' ? [last, title(`$old-${kind}`, 'Orbit plan', 1)] : [last])
     );
     submit();
     expect(await screen.findByText(freshText, { exact: false })).toBeTruthy();
 
     const removed = kind === 'root' ? rootId : kind === 'edit' ? '$edit' : last.result.event_id;
     act(() =>
-      recordAllThreadsRemovals(
-        captureCacheStoreWriteLease('message-search-test', roomId),
-        new Set([removed])
-      )
+      recordAllThreadsRemovals(captureCacheStoreWriteLease(SESSION, roomId), new Set([removed]))
     );
     expect(screen.queryByText(freshText, { exact: false })).toBeNull();
     if (kind === 'root' || kind === 'fallback')
       expect(screen.getByText(/No results found/)).toBeTruthy();
-    else expect(screen.getByText('plan', { exact: false })).toBeTruthy();
+    else {
+      expect(screen.getByText('plan', { exact: false })).toBeTruthy();
+      const id = kind === 'edit' ? '$notice-edit' : '$old-notice';
+      expect(screen.getByRole('button', { name: 'Open' }).getAttribute('data-event-id')).toBe(id);
+    }
     expect(search).toHaveBeenCalledTimes(1);
   }
 );

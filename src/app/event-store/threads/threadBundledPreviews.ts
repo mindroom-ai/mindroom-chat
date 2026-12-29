@@ -46,7 +46,8 @@ export type ThreadBundleEvidence = {
 export const getBundledThreadPreviews = (
   room: Room,
   root: MatrixEvent | undefined,
-  evidence?: ThreadBundleEvidence
+  evidence?: ThreadBundleEvidence,
+  isRemoved?: (id: string) => boolean
 ): {
   title?: MatrixEvent;
   /** Another valid title whose notice or edit has a distinct redaction identity. */
@@ -89,7 +90,12 @@ export const getBundledThreadPreviews = (
     // title, every other thread event a reply. A marker added only by an edit makes no title.
     if (isThreadSummaryContent(raw.content) !== title) return undefined;
     const known = room.getThread?.(rootId)?.findEventById(raw.event_id);
-    if (known?.isRedacted() || isKnownRedactedEventId(room, raw.event_id)) return undefined;
+    if (
+      known?.isRedacted() ||
+      isKnownRedactedEventId(room, raw.event_id) ||
+      isRemoved?.(raw.event_id)
+    )
+      return undefined;
     const rawUnsigned = object(raw.unsigned) ? raw.unsigned : undefined;
     const rawRelations =
       rawUnsigned && object(rawUnsigned['m.relations']) ? rawUnsigned['m.relations'] : undefined;
@@ -98,7 +104,7 @@ export const getBundledThreadPreviews = (
     const redactedEdit =
       object(replacement) &&
       typeof replacement.event_id === 'string' &&
-      isKnownRedactedEventId(room, replacement.event_id);
+      (isKnownRedactedEventId(room, replacement.event_id) || !!isRemoved?.(replacement.event_id));
     const redactedBecause = rawUnsigned?.redacted_because;
     const cached = bundledEventCache.get(raw);
     if (

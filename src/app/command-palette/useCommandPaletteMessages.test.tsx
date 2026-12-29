@@ -118,6 +118,14 @@ const hitOf = (
     ...(unsigned ? { unsigned } : {}),
   },
 });
+const threadRelation = (rootId = '$root') => ({ rel_type: 'm.thread', event_id: rootId });
+const titleContent = (summary: string, rootId = '$root') => ({
+  msgtype: 'm.notice',
+  body: summary,
+  'io.mindroom.thread_summary': { version: 1, summary },
+  'm.relates_to': threadRelation(rootId),
+});
+const titleHit = (id: string, body: string) => hitOf(id, body, titleContent(body));
 const responseOf = (...results: ReturnType<typeof hitOf>[]) =>
   ({
     search_categories: { room_events: { highlights: ['walrus'], count: results.length, results } },
@@ -161,8 +169,8 @@ const renderMessages = (
   );
 };
 
-const searchHits = async (res: ISearchResponse, qc?: QueryClient) => {
-  const hook = renderMessages('walrus', true, qc);
+const searchHits = async (res: ISearchResponse, qc?: QueryClient, text = 'walrus') => {
+  const hook = renderMessages(text, true, qc);
   await waitFor(() => expect(pending).toHaveLength(1));
   await act(async () => pending.shift()?.resolve(res));
   return hook;
@@ -361,34 +369,14 @@ describe('useCommandPaletteMessages', () => {
   });
 
   it('lists a retitled thread once, by its current title, beside what was said in it', async () => {
-    const entry = makeEntry('$root', 'Walrus launch plan');
-    setIndex([entry]);
-    const { result } = renderMessages('walrus');
-    await waitFor(() => expect(pending).toHaveLength(1));
-    const response = responseWith('$said', 'walrus sighting');
-    const [said] = response.search_categories.room_events.results ?? [];
-    if (!said) throw new Error('no hit');
-    const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } };
-    const title = (eventId: string, body: string) => ({
-      ...said,
-      result: {
-        ...said.result,
-        event_id: eventId,
-        content: {
-          msgtype: 'm.notice',
-          body,
-          'io.mindroom.thread_summary': { version: 1 },
-          ...relation,
-        },
-      },
+    setIndex([makeEntry('$root', 'Walrus launch plan')]);
+    const newest = titleHit('$new', 'Walrus plan');
+    const reply = hitOf('$said', 'walrus sighting', {
+      'm.relates_to': threadRelation(),
     });
-    said.result.content = { ...said.result.content, ...relation };
-    response.search_categories.room_events.results = [
-      title('$new', 'Walrus plan'),
-      said,
-      title('$old', 'Walrus sketch'),
-    ];
-    await act(async () => pending[0]?.resolve(response));
+    const { result } = await searchHits(
+      responseOf(newest, reply, titleHit('$old', 'Walrus sketch'))
+    );
     await waitFor(() => expect(result.current.status).toBe('done'));
 
     expect(result.current.items).toMatchObject([
@@ -402,36 +390,68 @@ describe('useCommandPaletteMessages', () => {
   });
 
   it('selects the newest of two eligible title hits without local summary evidence', async () => {
-    const { result } = renderMessages('"blue spark"');
-    const notice = (id: string, body: string) =>
-      hitOf(id, body, {
-        msgtype: 'm.notice',
-        'io.mindroom.thread_summary': { version: 1 },
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-      });
-    const old = notice('$old', 'Blue spark draft');
-    const newest = notice('$new', 'Blue spark approved');
+    const old = titleHit('$old', 'Blue spark draft');
+    const newest = titleHit('$new', 'Blue spark approved');
     newest.result.origin_server_ts++;
-    await waitFor(() => expect(pending).toHaveLength(1));
-    await act(async () => pending.shift()?.resolve(responseOf(old, newest)));
+    const { result } = await searchHits(responseOf(old, newest), undefined, '"blue spark"');
     await waitFor(() => expect(result.current.status).toBe('done'));
     expect(result.current.items.map(({ snippet, timestamp }) => [snippet, timestamp])).toEqual([
       ['Blue spark approved', old.result.origin_server_ts],
     ]);
   });
 
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ])(
+    'shares standalone title edits only from the original sender (%s; fetched: %s)',
+    async (same, fetched) => {
+      const notice = titleHit('$notice', 'Walrus plan');
+      const reply = hitOf('$reply', 'Walrus reply', {
+        'm.relates_to': threadRelation(),
+      });
+      const edit = hitOf('$edit', '* Walrus updated', {
+        'm.new_content': titleContent('Walrus updated'),
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+      });
+      edit.result.origin_server_ts++;
+      if (!same) edit.result.sender = '@bob:example.org';
+      if (fetched) {
+        setIndex([makeEntry('$root')], [['$notice', '$root']]);
+        storeThreadSummaryInState('test-session', ROOM, '$root', {
+          summaryText: 'Walrus plan',
+          eventId: '$notice',
+          eventTs: notice.result.origin_server_ts,
+        });
+        client.fetchRoomEvent.mockResolvedValueOnce(notice.result);
+      } else
+        roomEvents.set(`${ROOM}:$notice`, {
+          getWireContent: () => notice.result.content,
+          getSender: () => notice.result.sender,
+        });
+      const { result } = await searchHits(responseOf(notice, reply, edit));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      const expected = same ? 'Walrus updated' : 'Walrus plan';
+      await waitFor(() =>
+        expect(
+          result.current.items.find(({ id }) => id === recallTargetKey('title', ROOM, '$root'))
+            ?.snippet
+        ).toBe(expected)
+      );
+      expect(
+        result.current.items.find(({ id }) => id === recallTargetKey('message', ROOM, '$reply'))
+          ?.threadName
+      ).toBe(expected);
+    }
+  );
+
   it.each(['blue spark', 'blue sparkle'])(
     'matches and ranks a title now named %s',
     async (name) => {
       setIndex([makeEntry('$root', name)]);
-      const { result } = renderMessages('"blue spark"');
-      await waitFor(() => expect(pending).toHaveLength(1));
-      const title = hitOf('$old', name === 'blue spark' ? 'Blue glass' : 'Blue spark', {
-        msgtype: 'm.notice',
-        'io.mindroom.thread_summary': { version: 1 },
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-      });
-      await act(async () => pending[0]?.resolve(responseOf(title)));
+      const title = titleHit('$old', name === 'blue spark' ? 'Blue glass' : 'Blue spark');
+      const { result } = await searchHits(responseOf(title), undefined, '"blue spark"');
       await waitFor(() => expect(result.current.status).toBe('done'));
       expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
         name === 'blue spark' ? [name] : []
@@ -440,55 +460,45 @@ describe('useCommandPaletteMessages', () => {
   );
 
   it.each([false, true])('uses the server rename when it is newer (%s)', async (newer) => {
-    const title = hitOf('$rename', 'Blue spark', {
-      msgtype: 'm.notice',
-      'io.mindroom.thread_summary': { version: 1, summary: 'Blue spark' },
-      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-    });
+    const title = titleHit('$rename', 'Blue spark');
     storeThreadSummaryInState('test-session', ROOM, '$root', {
       summaryText: 'Blue glass',
       eventId: '$known',
       eventTs: title.result.origin_server_ts + (newer ? -1 : 1),
     });
-    const { result } = renderMessages('"blue spark"');
-    await waitFor(() => expect(pending).toHaveLength(1));
-    await act(async () => pending.shift()?.resolve(responseOf(title)));
+    const { result } = await searchHits(responseOf(title), undefined, '"blue spark"');
     await waitFor(() => expect(result.current.status).toBe('done'));
     expect(result.current.items.map(({ snippet }) => snippet)).toEqual(newer ? ['Blue spark'] : []);
   });
 
-  it.each(['Blue spark', '"Blue spark"', '"New harbor"'])(
+  it.each([
+    ['Blue spark', 'Blue spark', 'New harbor', []],
+    ['"Blue spark"', 'Blue spark', 'New harbor', []],
+    ['"New harbor"', 'Blue spark', 'New harbor', ['New harbor']],
+    ['"resume"', 'Resume', 'Résumé', ['Résumé']],
+  ] as const)(
     'matches %s against the newest title revision',
-    async (query) => {
-      const titleContent = (summary: string) => ({
-        msgtype: 'm.notice',
-        body: summary,
-        'io.mindroom.thread_summary': { version: 1, summary },
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-      });
-      const title = hitOf('$notice', 'Blue spark', titleContent('Blue spark'));
+    async (query, original, updated, expected) => {
+      const title = titleHit('$notice', original);
       storeThreadSummaryInState('test-session', ROOM, '$root', {
         summaryText: 'Old harbor',
         eventId: '$known',
         eventTs: title.result.origin_server_ts + 1,
       });
-      const edited = hitOf('$notice', 'Blue spark', title.result.content, {
+      const editId = `$edit-${updated}`;
+      const edited = hitOf('$notice', original, title.result.content, {
         'm.relations': {
           'm.replace': {
-            event_id: '$title-edit',
+            event_id: editId,
             sender: title.result.sender,
             origin_server_ts: title.result.origin_server_ts + 2,
-            content: { 'm.new_content': titleContent('New harbor') },
+            content: { 'm.new_content': titleContent(updated) },
           },
         },
       });
-      const { result } = renderMessages(query);
-      await waitFor(() => expect(pending).toHaveLength(1));
-      await act(async () => pending.shift()?.resolve(responseOf(edited)));
+      const { result } = await searchHits(responseOf(edited), undefined, query);
       await waitFor(() => expect(result.current.status).toBe('done'));
-      expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
-        query === '"New harbor"' ? ['New harbor'] : []
-      );
+      expect(result.current.items.map(({ snippet }) => snippet)).toEqual(expected);
       if (query === '"New harbor"') {
         result.current.items[0]?.onSelect();
         expect(openResult).toHaveBeenCalledWith(
@@ -498,7 +508,7 @@ describe('useCommandPaletteMessages', () => {
         );
         const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
         expect(authorize()).toBe(true);
-        act(() => recordRedaction('$title-edit'));
+        act(() => recordRedaction(editId));
         expect(authorize()).toBe(false);
       }
     }
@@ -577,40 +587,32 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(result.current.items[0]?.threadName).toBe('Plain root fallback'));
   });
 
-  it('shares a newer bundled root title with replies listed before the root on the same page', async () => {
-    storeThreadSummaryInState('test-session', ROOM, '$rB', {
-      summaryText: 'Stale cached title',
-      eventId: '$oldSum',
-      eventTs: 1000,
-    });
+  it('shares a newer root bundle and restores its title when only the edit is removed', async () => {
     const reply = hitOf('$repB', 'walrus reply', {
       'm.relates_to': { rel_type: 'm.thread', event_id: '$rB' },
     });
+    const title = hitOf('$sumB', 'Bundled title', titleContent('Bundled title', '$rB')).result;
+    const edit = hitOf('$bundleEdit', '* Updated title', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: title.event_id },
+      'm.new_content': titleContent('Updated title', '$rB'),
+    }).result;
+    edit.origin_server_ts++;
     const root = hitOf('$rB', 'walrus root', undefined, {
       'm.relations': {
         'm.thread': {
-          'io.mindroom.title': {
-            event_id: '$newSum',
-            sender: '@mindroom_helper:example.org',
-            type: 'm.room.message',
-            origin_server_ts: 5000,
-            content: {
-              msgtype: 'm.notice',
-              body: 'Fresh bundled title',
-              'io.mindroom.thread_summary': { version: 1, summary: 'Fresh bundled title' },
-              'm.relates_to': { rel_type: 'm.thread', event_id: '$rB' },
-            },
-          },
+          'io.mindroom.title': { ...title, unsigned: { 'm.relations': { 'm.replace': edit } } },
         },
       },
     });
+    storeThreadSummaryInState('test-session', ROOM, '$rB', {
+      summaryText: 'Old cached title',
+      eventTs: 1000,
+    });
     const { result } = await searchHits(responseOf(reply, root));
-    await waitFor(() =>
-      expect(result.current.items.map((i) => i.threadName)).toEqual([
-        'Fresh bundled title',
-        'Fresh bundled title',
-      ])
-    );
+    const names = () => result.current.items.map(({ threadName }) => threadName);
+    await waitFor(() => expect(names()).toEqual(['Updated title', 'Updated title']));
+    act(() => recordRedaction(edit.event_id));
+    expect(names()).toEqual(['Bundled title', 'Bundled title']);
   });
 
   it('reports a failed search as an error', async () => {
