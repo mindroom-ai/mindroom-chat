@@ -442,6 +442,13 @@ const checkKeyboard = async (page: Page, room: Case) => {
   await page.keyboard.press('Escape');
   await expect(roomMenu(page)).toHaveCount(0);
   await expect(button).toBeFocused();
+
+  const more = roomMoreOptions(page);
+  await more.press('Shift+F10');
+  await expect(roomMenu(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(roomMenu(page)).toHaveCount(0);
+  await expect(more).toBeFocused();
 };
 
 /** Entries that the header offered before work from the sidebar row too. */

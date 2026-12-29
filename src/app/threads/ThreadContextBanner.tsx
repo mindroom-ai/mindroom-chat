@@ -341,6 +341,7 @@ export function ThreadContextBanner({
   const [menu, setMenu] = useState<BannerMenuState>();
   const menuRef = useRef<BannerMenuState>(undefined);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const showDetailsRef = useRef<HTMLButtonElement | null>(null);
   const openMenu = (anchor: RectCords, trigger: HTMLElement) => {
     if (!canOpenMenu) return;
     const nextMenu = { roomId: room.roomId, threadId, rootId: threadRootId, anchor, trigger };
@@ -349,7 +350,8 @@ export function ThreadContextBanner({
   };
   const contextMenu = useObjectMenuTrigger(openMenu, {
     enabled: canOpenMenu,
-    allowControl: (control) => control === moreButtonRef.current,
+    allowControl: (control) =>
+      control === moreButtonRef.current || control === showDetailsRef.current,
   });
   const closeMenu = (selectedMenu: BannerMenuState) => {
     if (menuRef.current !== selectedMenu) return;
@@ -363,7 +365,6 @@ export function ThreadContextBanner({
   // The button that toggled the banner unmounts with it, so focus moves to the
   // control that toggles it back: Show details, or More, which offers Hide
   // (or the banner while More waits for the thread root to be confirmed).
-  const showDetailsRef = useRef<HTMLButtonElement | null>(null);
   const focusAfterToggle = useRef(false);
   const toggleCollapsed = (next: boolean) => {
     focusAfterToggle.current = true;

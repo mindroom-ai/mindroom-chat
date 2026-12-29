@@ -155,6 +155,7 @@ export type SectionActionButtonProps = {
   label: string;
   className?: string;
   'data-home-room-action'?: 'add' | 'new-space';
+  'data-space-section-menu'?: SectionMenuKind;
   /** Omit for a direct action; pass the expanded state for a menu trigger. */
   menuOpen?: boolean;
   onClick: MouseEventHandler<HTMLButtonElement>;
@@ -289,7 +290,9 @@ export function SpaceSectionHeader({
     if (!(target instanceof Element) || !currentTarget.contains(target)) return undefined;
     const button = target.closest('button');
     if (!button) return headingButtonRef.current;
-    return button === headingButtonRef.current || button.dataset.categoryId === categoryId
+    return button === headingButtonRef.current ||
+      button.dataset.categoryId === categoryId ||
+      button.dataset.spaceSectionMenu === contextKind
       ? button
       : undefined;
   };
@@ -368,6 +371,7 @@ export function SpaceSectionHeader({
                   !isRoot && css.SubspaceAddButton,
                   isEmpty && css.EmptyAddButton
                 )}
+                data-space-section-menu="add"
                 menuOpen={menu?.kind === 'add'}
                 onClick={(event) => openFromButton('add', event.currentTarget)}
               />
@@ -376,6 +380,7 @@ export function SpaceSectionHeader({
               <SectionActionButton
                 icon={Icons.VerticalDots}
                 label={optionsLabel}
+                data-space-section-menu="space"
                 menuOpen={menu?.kind === 'space'}
                 onClick={(event) => openFromButton('space', event.currentTarget)}
               />

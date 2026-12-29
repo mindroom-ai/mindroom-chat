@@ -182,7 +182,6 @@ export const CompactThreadCardRow = React.memo(
             : (trigger.querySelector<HTMLButtonElement>('[data-thread-root-id]') ?? undefined),
         }),
       {
-        enabled: confirmed,
         accept: (target) => {
           const control = target.closest('button, a[href], input, [contenteditable]');
           return !control || control.matches('[data-thread-root-id], [data-compact-thread-more]');

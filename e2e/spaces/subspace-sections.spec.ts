@@ -479,6 +479,12 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
   await page.keyboard.press('Escape');
   await expect(leaveSpaceDialog).toHaveCount(0);
 
+  const rootAdd = sectionContainer(page, rootId).getByRole('button', { name: 'Add to Rooms' });
+  await rootAdd.press('Shift+F10');
+  await expect(menuItem(page, 'New Room')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(rootAdd).toBeFocused();
+
   // 1. Space header + opens the 4-item Add menu and creates a room directly in the root space.
   await list(page)
     .getByRole('button', { name: `Add to ${PARENT}`, exact: true })
@@ -526,11 +532,16 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
   await menuItem(page, `Remove from ${DESIGN}`).click();
   await expect(designQuickRoomLink).toHaveCount(0);
 
-  // 3. Desktop sub-space ⋮ folds Add entries into the full menu.
+  // 3. The sub-space's Add button is separate, but More opens the full menu.
   await sectionButton(page, designId).hover();
-  await list(page)
-    .getByRole('button', { name: `${DESIGN} options`, exact: true })
-    .click();
+  const designAdd = list(page).getByRole('button', { name: `Add to ${DESIGN}`, exact: true });
+  await designAdd.click({ button: 'right' });
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  const designMore = list(page).getByRole('button', { name: `${DESIGN} options`, exact: true });
+  await designMore.click({ button: 'right' });
+  await expect(menuItem(page, 'Space Settings')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await designMore.press('Shift+F10');
   await expect(menuItem(page, 'New Room')).toHaveCount(0);
   await expandAdd(page);
   await expect(menuItem(page, 'Space Settings')).toBeVisible();
@@ -541,6 +552,7 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
   }
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(designMore).toBeFocused();
 
   // 4. The nested Research Group disclosure opens its menu without toggling its rooms.
   const researchDisclosure = sectionButton(page, researchId);
@@ -598,9 +610,21 @@ const checkPhone = async (browser: Browser, engine: string, language?: string) =
     await expect(
       list(page).getByRole('button', { name: `Add to ${DESIGN}`, exact: true })
     ).toBeHidden();
-    await list(page)
-      .getByRole('button', { name: `${DESIGN} options`, exact: true })
-      .tap();
+    const more = list(page).getByRole('button', { name: `${DESIGN} options`, exact: true });
+    if (engine === 'chromium') {
+      const cdp = await context.newCDPSession(page);
+      const box = (await more.boundingBox())!;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+      });
+      await expect(menuItem(page, 'Space Settings')).toBeVisible();
+      const menu = page.getByRole('menu');
+      const anchor = await menu.boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      expect(await menu.boundingBox()).toEqual(anchor);
+      await cdp.detach();
+    } else await more.tap();
     await expandAdd(page);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);

@@ -464,7 +464,11 @@ export function RoomViewHeader({
   const menuTrigger = useObjectMenuTrigger(
     (anchor, trigger) =>
       open({ anchor, trigger: trigger.tabIndex >= 0 ? trigger : (menuButton() ?? trigger) }),
-    { enabled: !passive, allowControl: (control) => control.hasAttribute('data-room-header-title') }
+    {
+      enabled: !passive,
+      allowControl: (control) =>
+        control.matches('[data-room-header-title], [data-room-more-options]'),
+    }
   );
   const [roomDialog, setRoomDialog] = useAtom(roomDestinationDialogAtom);
   const pinsHere = !passive && roomDialog?.roomId === room.roomId ? roomDialog : undefined;
