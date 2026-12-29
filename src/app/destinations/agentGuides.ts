@@ -81,7 +81,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'resolve-thread',
       'How do I resolve a thread, and what is the shortcut?',
       `For a thread you can change that isn’t pinned, choose “${t('thread.resolve')}” in ${threadMenu}. With nothing typed in the composer, use ${keys('resolveThread')} in the open thread when resolving is available. To get it back immediately, use “${t('sharedUi.imageTile.undo')}” on the notice.`,
-      ['finish', 'close', 'complete', 'done'],
+      ['finish', 'close', 'complete', 'done', 'mark'],
     ],
     filters: [
       'filter-threads',
@@ -168,7 +168,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'leave-room',
       'How do I leave a room or a space?',
-      `Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.leaveRoom')}” in the ${roomMenu} and confirm with “${t('sharedUi.leaveRoomPrompt.leave')}” (or “${t('sharedUi.leaveRoomPrompt.leaveAndForget')}” if you turned on forgetting). For a space, choose “${t('sharedUi.space.leaveSpace')}” in its menu or “${t('featureUi.lobby.lobbyHeader.leaveSpace')}” in the space overview’s header menu. An individual room’s menu in the space overview also offers “${t('featureUi.lobby.hierarchyItemMenu.leave')}” when you’re a member. If you just want to hide the room without leaving it, use “${t('archivedRooms.archive')}” instead.`,
+      `Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.leaveRoom')}” in the ${roomMenu} and confirm with “${t('sharedUi.leaveRoomPrompt.leave')}” (or “${t('sharedUi.leaveRoomPrompt.leaveAndForget')}” if you turned on forgetting). For a space, choose “${t('sharedUi.space.leaveSpace')}” in its menu, or “${t('featureUi.lobby.lobbyHeader.leaveSpace')}” in the header menu of its overview. An individual room’s menu in the space overview also offers “${t('featureUi.lobby.hierarchyItemMenu.leave')}” when you’re a member. If you just want to hide the room without leaving it, use “${t('archivedRooms.archive')}” instead.`,
       ['quit', 'exit', 'membership']
     ),
     guide(
@@ -389,7 +389,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'attach-files',
       'How do I attach files to a message?',
       `Choose “${t('composer.attach')}” from the plus menu (“${t('composer.moreActions')}”) by the composer, or press the plus directly if it is labeled “${t('composer.attach')}”. You can also drop files onto the conversation or paste them into the composer before sending.`,
-      ['upload', 'image', 'document', 'attachment']
+      ['add', 'upload', 'image', 'photo', 'document', 'attachment']
     ),
     guide(
       'connect-model-key-app',
@@ -430,7 +430,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'create-room-or-space',
       'How do I create a room, a sub-room, or a space?',
       `Open the command palette with ${keys('palette')} or “${t('commandPalette.findAnything')}”, then choose “${t('commandPalette.actions.createRoom')}” or “${t('commandPalette.actions.createSpace')}” if offered. On Home, the plus by “${t('featureUi.homeNav.outsideSpaces')}” can also offer “${t('featureUi.createSpace.createSpaceModal.newSpace')}”. In a room that supports sub-rooms, open the ${roomMenu} and choose “${t('featureUi.subRooms.newSubRoom')}” if you have permission.`,
-      ['new chat', 'group', 'organization', 'nested'],
+      ['add', 'new chat', 'group', 'organization', 'nested'],
       link('dialog/create-room', t('nav.createRoom')),
       link('dialog/create-space', t('nav.createSpace')),
       link('room/dialog/new-sub-room', t('featureUi.subRooms.newSubRoom'))
@@ -441,6 +441,15 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       `Open ${t('settings.title')} → ${t('featureUi.settings.sidebar.title')} and toggle the buttons you want to see. On desktop you can also open a sidebar button’s context menu and use the switches under “${t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}” or choose “${t('mindroomUi.sidebar.visibilityMenu.sidebarSettings')}”. Choose “${t('featureUi.lobby.hierarchyItemMenu.pinToSidebar')}” in a space’s menu or in a thread card’s menu in “${t('home.recent.allThreads')}” (global or inside a space), when offered. Use “${t('featureUi.lobby.hierarchyItemMenu.unpinFromSidebar')}” to remove just that shortcut.`,
       ['rail', 'customize', 'layout', 'navigation', 'pin'],
       link('settings/sidebar', t('featureUi.settings.sidebar.title'))
+    ),
+    guide(
+      'change-password',
+      'How do I change or reset my password?',
+      `${t('settings.title')} has no option for changing the password you log in with. The login page offers “${t('sharedUi.passwordLoginForm.forgotPassword')}” where password login is available: enter your account’s email and a new password, then open the link in the email you get. That logs out your other sessions, and it only works if your server sends these emails, so ask its admin before you log out to try it. If you log in through a provider such as Google, change the password there. The password for your encrypted messages is separate: when offered, choose “${t('sharedUi.recoveryPassword.change')}” or “${t('sharedUi.recoveryPassword.setRecoveryPassword')}” under ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → “${t('sharedUi.recoveryPassword.title')}”.`,
+      ['forgot', 'login', 'recovery password'],
+      link('settings/privacy', t('sharedUi.recoveryPassword.title'), {
+        setting: 'recoveryPassword',
+      })
     ),
     guide(
       'back-up-encryption-keys',
@@ -515,7 +524,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'block-or-remove-person',
       'How do I block someone or remove them from a room?',
       `Click or tap the person in the room’s member list to open their profile card, then choose “${t('sharedUi.userChips.blockUser')}” or “${t('sharedUi.userChips.unblockUser')}” (under “${t('sharedUi.agentCard.more')}” on an agent’s card). You can also unblock people in ${t('settings.title')} → ${t('featureUi.settings.menu.pages.privacy')} → “${t('featureUi.settings.account.ignoredUserList.blockedUsers')}”. If you have permission, use “${t('sharedUi.userModeration.kick')}”, “${t('sharedUi.userModeration.ban')}”, or “${t('sharedUi.userModeration.unban')}” on the same profile card when offered.`,
-      ['unblock', 'kick', 'ban', 'unban'],
+      ['unblock', 'kick', 'ban', 'unban', 'ignore', 'mute', 'harass'],
       link('settings/privacy', t('featureUi.settings.account.ignoredUserList.blockedUsers'), {
         setting: 'blockedUsers',
       })
@@ -524,19 +533,19 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'switch-accounts',
       'How do I add or switch accounts?',
       `Open the account menu from your avatar in the sidebar or the phone’s top bar and choose “${t('accountsRail.addAccount')}” to sign into another account. Choose a listed account to switch to it. Choose “${t('accountsRail.manageAccounts')}” in the same menu when offered.`,
-      ['account switcher', 'multiple accounts']
+      ['account switcher', 'multiple accounts', 'two', 'second', 'logged in']
     ),
     guide(
       'personal-status',
       'How do I set or clear my personal status?',
       `If your connected MindRoom supports personal status, choose “${t('featureUi.personalStatus.set')}” at the top of the account menu, or choose your current status there. Enter your status, set when it ends under “${t('featureUi.personalStatus.until')}”, and choose “${t('featureUi.personalStatus.save')}”. To remove it early, open the current status and choose “${t('featureUi.personalStatus.clear')}”.`,
-      ['status expiry']
+      ['status expiry', 'away', 'busy']
     ),
     guide(
       'sort-room-list',
       'How do I sort the room list or choose where a space opens?',
       `On Home’s “${t('nav.rooms')}” tab, use the menu by “${t('featureUi.homeNav.outsideSpaces')}” to sort those rooms when offered, or open “${t('featureUi.roomOrder.sortHeading')}” in a space’s menu; choose “${t('featureUi.roomOrder.recentActivity')}”, “${t('featureUi.roomOrder.aToZ')}”, or “${t('featureUi.roomOrder.customOrder')}”. Toggle “${t('featureUi.roomOrder.showActivityTimes')}” in the Home header menu or the space’s menu to show or hide timestamps. In the space’s menu, “${t('featureUi.spaceNav.openingPage')}” lets you choose “${t('featureUi.spaceNav.resumeOpeningPage')}”, “${t('home.recent.allThreads')}”, or “${t('featureUi.spaceNav.overview')}” for the next time you open it.`,
-      ['sort rooms', 'activity times', 'space opening page']
+      ['sort rooms', 'activity times', 'space opening page', 'active', 'alphabetical']
     ),
     guide(
       'app-language',

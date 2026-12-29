@@ -7099,8 +7099,10 @@
       "answer": "Choose “Attach files” from the plus menu (“More actions”) by the composer, or press the plus directly if it is labeled “Attach files”. You can also drop files onto the conversation or paste them into the composer before sending.",
       "id": "attach-files",
       "keywords": [
+        "add",
         "upload",
         "image",
+        "photo",
         "document",
         "attachment"
       ],
@@ -7158,7 +7160,10 @@
         "unblock",
         "kick",
         "ban",
-        "unban"
+        "unban",
+        "ignore",
+        "mute",
+        "harass"
       ],
       "links": [
         {
@@ -7170,6 +7175,25 @@
         }
       ],
       "question": "How do I block someone or remove them from a room?"
+    },
+    {
+      "answer": "Settings has no option for changing the password you log in with. The login page offers “Forgot Password?” where password login is available: enter your account’s email and a new password, then open the link in the email you get. That logs out your other sessions, and it only works if your server sends these emails, so ask its admin before you log out to try it. If you log in through a provider such as Google, change the password there. The password for your encrypted messages is separate: when offered, choose “Change” or “Set recovery password” under Settings → Privacy & security → “Recovery password”.",
+      "id": "change-password",
+      "keywords": [
+        "forgot",
+        "login",
+        "recovery password"
+      ],
+      "links": [
+        {
+          "destination": "settings/privacy",
+          "params": {
+            "setting": "recoveryPassword"
+          },
+          "title": "Recovery password"
+        }
+      ],
+      "question": "How do I change or reset my password?"
     },
     {
       "answer": "Press Ctrl+K or ⌘K or select the “Find anything” search field. Type a room or thread name, message text, a setting, or an action.",
@@ -7286,6 +7310,7 @@
       "answer": "Open the command palette with Ctrl+K or ⌘K or “Find anything”, then choose “Create Room” or “Create Space” if offered. On Home, the plus by “Outside spaces” can also offer “New Space”. In a room that supports sub-rooms, open the room menu (“More Options”, ⋮) and choose “New Sub-room” if you have permission.",
       "id": "create-room-or-space",
       "keywords": [
+        "add",
         "new chat",
         "group",
         "organization",
@@ -7465,7 +7490,7 @@
       "question": "How do I jump to messages on a certain date?"
     },
     {
-      "answer": "Choose “Leave Room” in the room menu (“More Options”, ⋮) and confirm with “Leave” (or “Leave and forget” if you turned on forgetting). For a space, choose “Leave Space” in its menu or “Leave Space” in the space overview’s header menu. An individual room’s menu in the space overview also offers “Leave” when you’re a member. If you just want to hide the room without leaving it, use “Archive Room” instead.",
+      "answer": "Choose “Leave Room” in the room menu (“More Options”, ⋮) and confirm with “Leave” (or “Leave and forget” if you turned on forgetting). For a space, choose “Leave Space” in its menu, or “Leave Space” in the header menu of its overview. An individual room’s menu in the space overview also offers “Leave” when you’re a member. If you just want to hide the room without leaving it, use “Archive Room” instead.",
       "id": "leave-room",
       "keywords": [
         "quit",
@@ -7570,7 +7595,9 @@
       "answer": "If your connected MindRoom supports personal status, choose “Set a status” at the top of the account menu, or choose your current status there. Enter your status, set when it ends under “Until”, and choose “Save”. To remove it early, open the current status and choose “Clear status”.",
       "id": "personal-status",
       "keywords": [
-        "status expiry"
+        "status expiry",
+        "away",
+        "busy"
       ],
       "links": [],
       "question": "How do I set or clear my personal status?"
@@ -7716,7 +7743,8 @@
         "finish",
         "close",
         "complete",
-        "done"
+        "done",
+        "mark"
       ],
       "links": [
         {
@@ -7984,7 +8012,9 @@
       "keywords": [
         "sort rooms",
         "activity times",
-        "space opening page"
+        "space opening page",
+        "active",
+        "alphabetical"
       ],
       "links": [],
       "question": "How do I sort the room list or choose where a space opens?"
@@ -8046,7 +8076,10 @@
       "id": "switch-accounts",
       "keywords": [
         "account switcher",
-        "multiple accounts"
+        "multiple accounts",
+        "two",
+        "second",
+        "logged in"
       ],
       "links": [],
       "question": "How do I add or switch accounts?"
