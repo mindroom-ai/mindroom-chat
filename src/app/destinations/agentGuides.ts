@@ -119,21 +119,20 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('dialog/tour', t('tour.help.showHow'), { level: 'full', step })
     );
   });
-  const shortcutGuides = [...new Set(SHORTCUT_IDS.map((id) => SHORTCUTS[id].group))].map((group) =>
-    guide(
-      `shortcuts-${group}`,
-      `What are the keyboard shortcuts for ${t(`shortcuts.groups.${group}`)}?`,
-      `${SHORTCUT_IDS.filter((id) => SHORTCUTS[id].group === group)
-        .map(
-          (id) =>
-            `${t(SHORTCUTS[id].labelKey)}: ${keys(id)}${SHORTCUTS[id].browserKey ? ' (native app only)' : ''}`
-        )
-        .join(
-          '; '
-        )}.${group === 'composer' ? ' On phones and tablets, or if your Enter setting differs, check the shortcuts dialog for the keys to send or insert a new line.' : ''}`,
-      ['keybind', 'hotkey', 'keypress'],
-      link('dialog/shortcuts', t('shortcuts.help.title'))
-    )
+  const shortcutGuides = [...new Set(SHORTCUT_IDS.map((id) => SHORTCUTS[id].group))].map(
+    (group) => {
+      const shortcuts = SHORTCUT_IDS.filter((id) => SHORTCUTS[id].group === group).map((id) => ({
+        label: t(SHORTCUTS[id].labelKey),
+        keys: `${keys(id)}${SHORTCUTS[id].browserKey ? ' (native app only)' : ''}`,
+      }));
+      return guide(
+        `shortcuts-${group}`,
+        `What are the keyboard shortcuts for ${t(`shortcuts.groups.${group}`)}?`,
+        `${shortcuts.map((shortcut) => `${shortcut.label}: ${shortcut.keys}`).join('; ')}.${group === 'composer' ? ' On phones and tablets, or if your Enter setting differs, check the shortcuts dialog for the keys to send or insert a new line.' : ''}`,
+        ['keybind', 'hotkey', 'keypress', ...shortcuts.map(({ label }) => label)],
+        link('dialog/shortcuts', t('shortcuts.help.title'))
+      );
+    }
   );
 
   return [
