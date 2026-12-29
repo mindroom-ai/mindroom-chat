@@ -97,7 +97,11 @@ describe('RoomAccessControl request dialog', () => {
             roomName="Private room"
             joinRule={JoinRule.Knock}
           >
-            {(access) => <button onClick={access.activate}>Request to join</button>}
+            {(access) => (
+              <button onClick={access.activate}>
+                {access.kind === 'join' ? 'Join' : 'Request to join'}
+              </button>
+            )}
           </RoomAccessControl>
         </MatrixClientProvider>
       );
@@ -458,6 +462,24 @@ describe('RoomAccessControl request dialog', () => {
     });
 
     expect(container.querySelector('button')).toBeNull();
+    expect(mx.knockRoom).not.toHaveBeenCalled();
+  });
+
+  it('closes an open knock prompt when a late invite arrives and lets the user join', async () => {
+    act(() => getButton(container, 'Request to join').click());
+    expect(getButton(container, 'Send request').disabled).toBe(false);
+
+    const membershipListener = findMembershipListener();
+    act(() => {
+      membershipListener({ roomId: '!private:example.org' } as Room, Membership.Invite);
+    });
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () => getButton(container, 'Join').click());
+
+    expect(mx.joinRoom).toHaveBeenCalledExactlyOnceWith('!private:example.org', {
+      viaServers: undefined,
+    });
     expect(mx.knockRoom).not.toHaveBeenCalled();
   });
 

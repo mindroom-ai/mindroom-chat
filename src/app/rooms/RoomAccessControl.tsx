@@ -124,8 +124,10 @@ function RoomAccessSession({
         setDialogOpen(false);
         return;
       }
+      const invited = matchesEnum(next, Membership.Invite);
+      if (invited) setDialogOpen(false);
       // A repeated invite leaves an accepted invite pending; anything else ends the attempt.
-      if (current && !(current.kind === 'join' && matchesEnum(next, Membership.Invite))) {
+      if (current && !(current.kind === 'join' && invited)) {
         setAttempt(undefined);
       }
     },
