@@ -95,10 +95,10 @@ type Cursor = { id?: string; index: number; interacted?: boolean };
 type Snapshot = {
   cursor: Cursor;
   orders: Partial<Record<'messages' | 'related' | 'threads', string[]>>;
-  settled?: boolean;
+  phase: 'pending' | 'backfilling' | 'frozen';
   messagesFirst?: boolean;
 };
-const emptySnapshot: Snapshot = { cursor: { index: 0 }, orders: {} };
+const emptySnapshot: Snapshot = { cursor: { index: 0 }, orders: {}, phase: 'pending' };
 type OpenPage = { id: CommandPalettePageId; query: string; cursor: Cursor };
 const PAGE_LIMIT = 50;
 
@@ -352,8 +352,13 @@ export function CommandPalette({
   const ready = waited || (settled && recall?.ready !== false);
   const complete = settled && ready;
   const finalized = complete && !messages.refreshing;
-  // Cached results can fill the preview before a reconnect refetch, but must not freeze it.
-  const frozen = !offline && (snapshot.settled || finalized);
+  // Once the directory can show, keep it eligible while messages backfill on reconnect.
+  const phase =
+    !offline && (snapshot.phase === 'frozen' || finalized)
+      ? 'frozen'
+      : complete || snapshot.phase !== 'pending'
+        ? 'backfilling'
+        : 'pending';
   const localSections = useMemo(
     () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed })),
     [pageId, source, tab, parsed]
@@ -467,7 +472,7 @@ export function CommandPalette({
       ? extra.filter((item) => isRelated(item) && !listed.has(item.id))
       : [];
     const availableRelated = tab !== 'all' || people.status !== 'loading' ? relatedCandidates : [];
-    const showDirectory = frozen || complete;
+    const showDirectory = phase !== 'pending';
     // A pinned cursor can outlive its matches; refill only if there is nothing left to hold.
     const noSurvivingMatches =
       !listed.size &&
@@ -481,7 +486,7 @@ export function CommandPalette({
       offline ||
         !cursor.interacted ||
         noSurvivingMatches ||
-        (!snapshot.settled && !(messagesFirst && orders.threads?.length))
+        (snapshot.phase !== 'frozen' && !(messagesFirst && orders.threads?.length))
     );
     for (const { id } of items) listed.add(id);
     const related = hold(
@@ -551,13 +556,13 @@ export function CommandPalette({
     (ordersChanged ||
       target !== cursor.id ||
       index !== cursor.index ||
-      frozen !== snapshot.settled ||
+      phase !== snapshot.phase ||
       messagesFirst !== snapshot.messagesFirst)
   )
     setSnapshot({
       cursor: { ...cursor, id: target, index },
       orders,
-      settled: frozen,
+      phase,
       messagesFirst,
     });
   const chooseRow = (id: string | undefined, at: number) =>
@@ -746,7 +751,7 @@ export function CommandPalette({
     if (event.key === 'Enter') {
       if (!selectedItem) return;
       event.preventDefault();
-      handleSelect(selectedItem);
+      if (!event.repeat) handleSelect(selectedItem);
       return;
     }
 

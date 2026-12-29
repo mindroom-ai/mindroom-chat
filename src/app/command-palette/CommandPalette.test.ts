@@ -1261,6 +1261,29 @@ describe('CommandPalette people from the server', () => {
     }
   );
 
+  it('keeps the selected directory answer on All while messages refill after reconnect', async () => {
+    const person = serverPerson('Quentin');
+    const reply = { ...messageHit(1), snippet: 'A message about Quentin' };
+    setPeople({ status: 'done', items: [person] });
+    setMessages({ status: 'error' });
+    const view = renderPalette();
+    await type(view, 'quentin');
+    expect(optionIds(view)).toEqual(['search-page', person.id]);
+    await chooseHistoryRow(view, person.id, 'hover');
+
+    for (const status of ['offline', 'loading'] as const) {
+      setMessages({ status });
+      await act(async () => view.update(paletteElement()));
+      expect(optionIds(view)).toEqual([person.id]);
+      expect(selectedId(view)).toBe(person.id);
+    }
+
+    setMessages({ status: 'done', items: [reply] });
+    await act(async () => view.update(paletteElement()));
+    expect(optionIds(view)).toEqual([reply.id, 'search-page', person.id]);
+    expect(selectedId(view)).toBe(person.id);
+  });
+
   it('caps the separate directory section on All, plus a Matrix ID typed in full', async () => {
     const renderer = renderPalette();
     setMessages({ status: 'done' });
@@ -2438,6 +2461,13 @@ it.each([
   expect(requestClose).not.toHaveBeenCalled();
   expect(messageState.current.openSearchPage).not.toHaveBeenCalled();
   expect(sectionOptionIds(view, 'messages')).toEqual([...preview, hidden.id, ...fullSearch]);
+  if (method === 'keyboard') {
+    expect(selectedId(view)).toBe(preview[0]);
+    const repeat = await press(view, 'Enter', { repeat: true });
+    expect(repeat.preventDefault).toHaveBeenCalledOnce();
+    expect(rows.at(-1)?.openRecall).not.toHaveBeenCalled();
+    expect(requestClose).not.toHaveBeenCalled();
+  }
   await chooseHistoryRow(view, hidden.id, 'arrow');
   await press(view, 'Enter');
   expect(hidden.openRecall).toHaveBeenCalledOnce();
