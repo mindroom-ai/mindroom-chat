@@ -44,6 +44,8 @@ function PackImagePreview({
 type ImageEditFormProps = {
   shortcode: string;
   image: PackImage;
+  disabled: boolean;
+  isSaving: () => boolean;
   /** Whether another image already has the shortcode. */
   isTaken: (shortcode: string) => boolean;
   onSave: (changes: PackImageChanges) => void;
@@ -51,7 +53,15 @@ type ImageEditFormProps = {
 };
 
 /** Shortcode, description and usage of one image; Save puts them into the pending edits. */
-function ImageEditForm({ shortcode, image, isTaken, onSave, onCancel }: ImageEditFormProps) {
+function ImageEditForm({
+  shortcode,
+  image,
+  disabled,
+  isSaving,
+  isTaken,
+  onSave,
+  onCancel,
+}: ImageEditFormProps) {
   const { t } = useTranslation();
   const [nextShortcode, setNextShortcode] = useState(shortcode);
   const [body, setBody] = useState(image.body ?? '');
@@ -67,7 +77,7 @@ function ImageEditForm({ shortcode, image, isTaken, onSave, onCancel }: ImageEdi
 
   const submit = (evt: FormEvent<HTMLFormElement>) => {
     evt.preventDefault();
-    if (problem) return;
+    if (disabled || problem) return;
     onSave({
       shortcode: trimmed,
       body,
@@ -94,6 +104,7 @@ function ImageEditForm({ shortcode, image, isTaken, onSave, onCancel }: ImageEdi
             value={nextShortcode}
             onChange={(evt) => setNextShortcode(evt.currentTarget.value)}
             size="sm"
+            disabled={disabled}
             autoFocus
             aria-invalid={!!problem}
           />
@@ -112,20 +123,28 @@ function ImageEditForm({ shortcode, image, isTaken, onSave, onCancel }: ImageEdi
             value={body}
             onChange={(evt) => setBody(evt.currentTarget.value)}
             size="sm"
+            disabled={disabled}
           />
         </Box>
         <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">
           <Box alignItems="Center" gap="200">
             <Text size="L400">{t('sharedUi.imageTile.usage')}</Text>
-            <UsageSelector value={usage} options={IMAGE_USAGE_OPTIONS} onChange={setUsage} />
+            <UsageSelector
+              value={usage}
+              options={IMAGE_USAGE_OPTIONS}
+              disabled={disabled}
+              onChange={(value) => {
+                if (!isSaving()) setUsage(value);
+              }}
+            />
           </Box>
           <Box gap="200">
-            <KitButton type="button" onClick={onCancel}>
+            <KitButton type="button" disabled={disabled} onClick={onCancel}>
               <Text as="span" size="B300">
                 {t('sharedUi.imageTile.cancel')}
               </Text>
             </KitButton>
-            <KitButton fill="Solid" type="submit" tone="success" disabled={!!problem}>
+            <KitButton fill="Solid" type="submit" tone="success" disabled={disabled || !!problem}>
               <Text as="span" size="B300">
                 {t('sharedUi.imageTile.save')}
               </Text>
@@ -141,6 +160,8 @@ type PackImageRowProps = {
   shortcode: string;
   image: PackImage;
   canEdit: boolean;
+  disabled: boolean;
+  isSaving: () => boolean;
   /** Marked for removal: shown faded with Undo until the changes are applied or reset. */
   removed: boolean;
   editing: boolean;
@@ -154,13 +175,15 @@ type PackImageRowProps = {
 
 /** One image of the pack: its picture, `:shortcode:` and description, with Edit and Remove. */
 export function PackImageRow(props: PackImageRowProps) {
-  const { shortcode, image, canEdit, removed, editing, isTaken } = props;
+  const { shortcode, image, canEdit, disabled, removed, editing, isTaken } = props;
   const { t } = useTranslation();
   if (editing) {
     return (
       <ImageEditForm
         shortcode={shortcode}
         image={image}
+        disabled={disabled || !canEdit}
+        isSaving={props.isSaving}
         isTaken={isTaken}
         onSave={props.onSave}
         onCancel={props.onCancelEdit}
@@ -210,6 +233,7 @@ export function PackImageRow(props: PackImageRowProps) {
       {canEdit && removed && (
         <KitButton
           type="button"
+          disabled={disabled}
           aria-label={t('sharedUi.imageTile.keepImage', { shortcode })}
           onClick={props.onUndo}
           style={{
@@ -229,6 +253,7 @@ export function PackImageRow(props: PackImageRowProps) {
           <IconButton
             size="300"
             radii="300"
+            disabled={disabled}
             onClick={props.onEdit}
             aria-label={t('sharedUi.imageTile.editImage', { shortcode })}
             title={t('sharedUi.imageTile.edit')}
@@ -239,6 +264,7 @@ export function PackImageRow(props: PackImageRowProps) {
             size="300"
             radii="300"
             variant="Critical"
+            disabled={disabled}
             onClick={props.onRemove}
             aria-label={t('sharedUi.imageTile.removeImage', { shortcode })}
             title={t('sharedUi.imageTile.remove')}

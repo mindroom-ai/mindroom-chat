@@ -7,6 +7,7 @@ import {
   isValidShortcode,
   optionToUsage,
   packContentEqual,
+  packMetaFields,
   removePackImages,
   usageToOption,
 } from './packDraft';
@@ -92,9 +93,14 @@ describe('removePackImages', () => {
 describe('changePackMeta', () => {
   it('sets name, attribution and avatar and keeps the usage and unknown fields', () => {
     const next = changePackMeta(pack, {
-      name: ' Launch ',
+      display_name: ' Launch ',
       attribution: 'By us',
-      avatarUrl: 'mxc://x/a',
+      avatar_url: 'mxc://x/a',
+    });
+    expect(packMetaFields(next)).toStrictEqual({
+      display_name: 'Launch',
+      attribution: 'By us',
+      avatar_url: 'mxc://x/a',
     });
     expect(next.pack).toEqual({
       display_name: 'Launch',
@@ -107,7 +113,10 @@ describe('changePackMeta', () => {
   });
 
   it('removes fields that were cleared', () => {
-    const next = changePackMeta(pack, { name: '', attribution: '', avatarUrl: undefined });
-    expect(next.pack).toEqual({ usage: ['emoticon'], 'org.example.extra': 1 });
+    const next = changePackMeta(
+      { ...pack, pack: { ...pack.pack, attribution: 'By us', avatar_url: 'mxc://x/a' } },
+      { display_name: '', attribution: ' ', avatar_url: undefined }
+    );
+    expect(next.pack).toStrictEqual({ usage: ['emoticon'], 'org.example.extra': 1 });
   });
 });

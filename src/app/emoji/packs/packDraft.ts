@@ -124,30 +124,27 @@ export const removePackImages = (pack: PackContent, shortcodes: Iterable<string>
   return next ? { ...pack, images: next } : pack;
 };
 
-/** What the pack details form changes; an empty string removes the field. */
-export type PackMetaChanges = {
-  name: string;
-  attribution: string;
-  avatarUrl: string | undefined;
-};
+const PACK_META_FIELDS = [
+  'display_name',
+  'attribution',
+  'avatar_url',
+] as const satisfies readonly (keyof PackMeta)[];
+type EditableMetaField = (typeof PACK_META_FIELDS)[number];
+
+/** The form submits every editable field, including cleared ones. */
+export type PackMetaChanges = Record<EditableMetaField, string | undefined>;
 
 /** Only the fields that the metadata form submits. */
-export const packMetaFields = ({ pack }: PackContent): PackMeta => ({
-  display_name: pack?.display_name,
-  attribution: pack?.attribution,
-  avatar_url: pack?.avatar_url,
-});
+export const packMetaFields = ({ pack }: PackContent): PackMetaChanges =>
+  Object.fromEntries(PACK_META_FIELDS.map((field) => [field, pack?.[field]])) as PackMetaChanges;
 
 /** The pack with its name, attribution and avatar set; its usage and other fields stay. */
 export const changePackMeta = (pack: PackContent, changes: PackMetaChanges): PackContent => {
   const meta: PackMeta = { ...pack.pack };
-  delete meta.display_name;
-  delete meta.avatar_url;
-  delete meta.attribution;
-  const name = changes.name.trim();
-  const attribution = changes.attribution.trim();
-  if (name) meta.display_name = name;
-  if (changes.avatarUrl) meta.avatar_url = changes.avatarUrl;
-  if (attribution) meta.attribution = attribution;
+  for (const field of PACK_META_FIELDS) {
+    const value = field === 'avatar_url' ? changes[field] : changes[field]?.trim();
+    if (value) meta[field] = value;
+    else delete meta[field];
+  }
   return { ...pack, pack: meta };
 };

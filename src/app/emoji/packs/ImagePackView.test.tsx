@@ -95,21 +95,28 @@ const bird = { url: 'mxc://example.org/bird', body: 'Bird', info: { w: 32, h: 32
 
 function deferred<T>() {
   let finish!: (value: T) => void;
-  const promise = new Promise<T>((resolve) => {
+  let fail!: (reason: Error) => void;
+  const promise = new Promise<T>((resolve, reject) => {
     finish = resolve;
+    fail = reject;
   });
-  return { finish, promise };
+  return { fail, finish, promise };
 }
 
-async function beginUpload(client: ReturnType<typeof createClient>) {
-  const file = new File(['image'], 'bird.png', { type: 'image/png' });
-  vi.spyOn(dom, 'selectFile').mockResolvedValueOnce([file]);
-  const { finish, promise } = deferred<{ content_uri: string }>();
-  vi.spyOn(client, 'uploadContent').mockReturnValue(promise);
+const birdFile = () => new File(['image'], 'bird.png', { type: 'image/png' });
+function mockMedia(client: ReturnType<typeof createClient>) {
+  const upload = deferred<{ content_uri: string }>();
+  vi.spyOn(client, 'uploadContent').mockReturnValue(upload.promise);
   vi.spyOn(imagePackUpload, 'readImagePackUpload').mockResolvedValue({
     shortcode: 'bird',
     ...bird,
   });
+  return upload;
+}
+
+async function beginUpload(client: ReturnType<typeof createClient>) {
+  vi.spyOn(dom, 'selectFile').mockResolvedValueOnce([birdFile()]);
+  const { finish } = mockMedia(client);
   await act(async () => click('Select'));
   return () => act(async () => finish({ content_uri: bird.url }));
 }
@@ -418,3 +425,168 @@ it.each(['personal', 'room'])('can upload the first image in an empty %s pack', 
   await apply();
   expectWrite({ images: { bird } });
 });
+
+it.each(['personal', 'room'])(
+  'blocks %s Apply from picker start through media upload',
+  async (kind) => {
+    const { client, write, expectWrite } = openPack(kind, base);
+    const picker = deferred<File[]>();
+    vi.spyOn(dom, 'selectFile').mockReturnValue(picker.promise);
+    const media = mockMedia(client);
+    editBody('First label');
+    await act(async () => {
+      click('Select');
+      click('Apply Changes');
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Apply Changes' })).toHaveProperty('disabled', true);
+    await act(async () => picker.finish([birdFile()]));
+    expect(client.uploadContent).toHaveBeenCalledTimes(1);
+    editBody('Final label');
+    await apply();
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => media.finish({ content_uri: bird.url }));
+    await apply();
+    expect(write).toHaveBeenCalledTimes(1);
+    expectWrite({ ...base, images: { cat: { ...cat, body: 'Final label' }, bird } });
+  }
+);
+
+it.each(['personal', 'room'])('blocks %s picker and open forms during Apply', async (kind) => {
+  const { set, send, sync, write, expectWrite } = openPack(kind, {
+    ...added,
+    images: { ...added.images, bird },
+  });
+  const pending = deferred<{ event_id: string }>();
+  set.mockReturnValueOnce(pending.promise.then(() => ({})));
+  send.mockReturnValueOnce(pending.promise);
+  const select = vi.spyOn(dom, 'selectFile').mockResolvedValue([]);
+  editBody('First label');
+  click('Edit');
+  click('Edit :cat:');
+  click('Remove :bird:');
+  formField('Name', 'New name');
+  formField('Body:', 'Second label');
+  const nameForm = screen.getByLabelText('Name').closest('form')!;
+  const rowForm = screen.getByLabelText('Body:').closest('form')!;
+  const first = { ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } };
+  await act(async () => {
+    click('Apply Changes');
+    click('Apply Changes');
+    click('Select');
+    click('Upload');
+    fireEvent.submit(nameForm);
+    fireEvent.submit(rowForm);
+    click('Remove :dog:');
+    click('Keep :bird:');
+    click('Reset');
+  });
+  expect(write).toHaveBeenCalledTimes(1);
+  expectWrite(first);
+  expect(select).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Keep :bird:' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Remove :dog:' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Both' })).toHaveProperty('disabled', true);
+  for (const form of [nameForm, rowForm]) {
+    expect(within(form).getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    fireEvent.submit(form);
+  }
+  expect(screen.getByLabelText('Name')).toHaveProperty('value', 'New name');
+  expect(screen.getByLabelText('Body:')).toHaveProperty('value', 'Second label');
+  act(() => sync(first, '$first'));
+  await act(async () => pending.finish({ event_id: '$first' }));
+  expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull();
+  expect(screen.queryByText(':bird:')).toBeNull();
+  fireEvent.submit(nameForm);
+  fireEvent.submit(rowForm);
+  await apply();
+  expect(write).toHaveBeenCalledTimes(2);
+  expectWrite({
+    pack: { display_name: 'New name' },
+    images: { cat: { ...cat, body: 'Second label' }, dog },
+  });
+});
+
+it.each(['cancel', 'picker error', 'media error'])(
+  'releases Apply on upload %s',
+  async (outcome) => {
+    const { client, write, expectWrite } = openPack('personal', base);
+    const picker = deferred<File[]>();
+    vi.spyOn(dom, 'selectFile').mockReturnValue(picker.promise);
+    const media = mockMedia(client);
+    editBody('Draft label');
+    await act(async () => click('Select'));
+    await apply();
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => {
+      if (outcome === 'picker error') picker.fail(new Error(outcome));
+      else picker.finish(outcome === 'cancel' ? [] : [birdFile()]);
+    });
+    if (outcome === 'media error') await act(async () => media.fail(new Error(outcome)));
+    await apply();
+    expect(write).toHaveBeenCalledTimes(1);
+    expectWrite({ ...base, images: { cat: { ...cat, body: 'Draft label' } } });
+  }
+);
+
+it('serializes an avatar upload without closing the metadata editor', async () => {
+  const { client, write, expectWrite } = openPack('personal', base);
+  const picker = deferred<File | undefined>();
+  vi.spyOn(dom, 'selectFile').mockReturnValue(picker.promise);
+  const media = mockMedia(client);
+  editBody('Draft label');
+  click('Edit');
+  formField('Name', 'Draft name');
+  await act(async () => {
+    click('Upload');
+    click('Apply Changes');
+    click('Save');
+  });
+  expect(write).not.toHaveBeenCalled();
+  await act(async () => picker.finish(birdFile()));
+  await act(async () => media.finish({ content_uri: bird.url }));
+  expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
+  click('Save');
+  await apply();
+  expectWrite({
+    pack: { display_name: 'Draft name', avatar_url: bird.url },
+    images: { cat: { ...cat, body: 'Draft label' } },
+  });
+});
+
+it.each([false, true])(
+  'unlocks a failed Apply and rereads on retry (new sync=%s)',
+  async (remote) => {
+    const { set, sync, expectWrite } = openPack('personal', added);
+    const pending = deferred<Record<string, never>>();
+    set.mockReturnValueOnce(pending.promise);
+    editBody('Draft label');
+    click('Edit');
+    formField('Name', 'Draft name');
+    await apply();
+    const form = screen.getByLabelText('Name').closest('form')!;
+    fireEvent.submit(form);
+    await act(async () => pending.fail(new Error('write rejected')));
+    expect(screen.getByText('Draft label')).toBeTruthy();
+    expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Draft name');
+    expect(within(form).getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false);
+    fireEvent.submit(form);
+    await act(async () => {
+      if (remote) sync({ ...added, images: { ...added.images, bird } });
+      click('Apply Changes');
+    });
+    expect(set).toHaveBeenCalledTimes(remote ? 1 : 2);
+    if (remote)
+      expect(
+        screen
+          .getAllByRole('alert')
+          .map((node) => node.textContent)
+          .join(' ')
+      ).toContain('Reset');
+    else
+      expectWrite({
+        pack: { display_name: 'Draft name' },
+        images: { cat: { ...cat, body: 'Draft label' }, dog },
+      });
+  }
+);

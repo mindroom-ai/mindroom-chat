@@ -6,7 +6,6 @@ import { Avatar, AvatarFallback, AvatarImage, Box, Icon, Icons, Spinner, Text, c
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useAlive } from '../../lib/hooks/useAlive';
-import type { PackMeta } from '../custom/types';
 import { useAvatarImage } from '../../avatars/useAvatarImage';
 import { mxcUrlToHttp } from '../../matrix/matrix';
 import { selectFile } from '../../lib/dom';
@@ -44,7 +43,12 @@ export function PackAvatar({
 }
 
 type PackMetaEditorProps = {
-  meta: PackMeta;
+  meta: PackMetaChanges;
+  disabled: boolean;
+  isSaving: () => boolean;
+  avatarUploading: boolean;
+  uploadDisabled: boolean;
+  runUpload: (work: () => Promise<void>) => Promise<void>;
   onSave: (changes: PackMetaChanges) => void;
   onCancel: () => void;
 };
@@ -53,37 +57,47 @@ type PackMetaEditorProps = {
  * Edits the pack's name, attribution and avatar. Save puts the changes into the pending edits,
  * which Apply Changes then sends with the rest.
  */
-export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) {
+export function PackMetaEditor({
+  meta,
+  disabled,
+  isSaving,
+  avatarUploading,
+  uploadDisabled,
+  runUpload,
+  onSave,
+  onCancel,
+}: PackMetaEditorProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const alive = useAlive();
   const [name, setName] = useState(meta.display_name ?? '');
   const [attribution, setAttribution] = useState(meta.attribution ?? '');
   const [avatarUrl, setAvatarUrl] = useState(meta.avatar_url);
-  const [uploading, setUploading] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const uploadAvatar = async () => {
-    const file = await selectFile('image/*');
-    if (!file) return;
-    setUploading(true);
-    setFailed(false);
-    try {
-      const { content_uri: mxc } = await client.uploadContent(file, {
-        name: file.name,
-        type: file.type,
-      });
-      if (alive()) setAvatarUrl(mxc);
-    } catch {
-      if (alive()) setFailed(true);
-    } finally {
-      if (alive()) setUploading(false);
-    }
+  const uploadAvatar = () =>
+    runUpload(async () => {
+      setFailed(false);
+      try {
+        const file = await selectFile('image/*');
+        if (!file || !alive()) return;
+        const { content_uri: mxc } = await client.uploadContent(file, {
+          name: file.name,
+          type: file.type,
+        });
+        if (alive()) setAvatarUrl(mxc);
+      } catch {
+        if (alive()) setFailed(true);
+      }
+    });
+
+  const changeAvatar = (mxc: string | undefined) => {
+    if (!isSaving()) setAvatarUrl(mxc);
   };
 
   const submit = (evt: FormEvent<HTMLFormElement>) => {
     evt.preventDefault();
-    onSave({ name, attribution, avatarUrl });
+    onSave({ display_name: name, attribution, avatar_url: avatarUrl });
   };
 
   return (
@@ -95,8 +109,8 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
           <Box gap="200" wrap="Wrap">
             <KitButton
               type="button"
-              disabled={uploading}
-              before={uploading ? <Spinner size="100" variant="Secondary" /> : undefined}
+              disabled={uploadDisabled}
+              before={avatarUploading ? <Spinner size="100" variant="Secondary" /> : undefined}
               onClick={() => void uploadAvatar()}
             >
               <Text as="span" size="B300">
@@ -104,7 +118,12 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
               </Text>
             </KitButton>
             {avatarUrl !== meta.avatar_url && (
-              <KitButton type="button" fill="None" onClick={() => setAvatarUrl(meta.avatar_url)}>
+              <KitButton
+                type="button"
+                fill="None"
+                disabled={disabled}
+                onClick={() => changeAvatar(meta.avatar_url)}
+              >
                 <Text as="span" size="B300">
                   {t('sharedUi.packMeta.reset')}
                 </Text>
@@ -115,7 +134,8 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
                 type="button"
                 tone="critical"
                 fill="None"
-                onClick={() => setAvatarUrl(undefined)}
+                disabled={disabled}
+                onClick={() => changeAvatar(undefined)}
               >
                 <Text as="span" size="B300">
                   {t('sharedUi.packMeta.remove')}
@@ -137,6 +157,7 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
         <TextField
           id="image-pack-name"
           value={name}
+          disabled={disabled}
           onChange={(evt) => setName(evt.currentTarget.value)}
           autoFocus
         />
@@ -148,16 +169,17 @@ export function PackMetaEditor({ meta, onSave, onCancel }: PackMetaEditorProps) 
         <TextField
           id="image-pack-attribution"
           value={attribution}
+          disabled={disabled}
           onChange={(evt) => setAttribution(evt.currentTarget.value)}
         />
       </Box>
       <Box gap="200" justifyContent="End">
-        <KitButton type="button" onClick={onCancel}>
+        <KitButton type="button" disabled={disabled} onClick={onCancel}>
           <Text as="span" size="B300">
             {t('sharedUi.packMeta.cancel')}
           </Text>
         </KitButton>
-        <KitButton fill="Solid" type="submit" tone="success" disabled={uploading}>
+        <KitButton fill="Solid" type="submit" tone="success" disabled={disabled || avatarUploading}>
           <Text as="span" size="B300">
             {t('sharedUi.packMeta.save')}
           </Text>
