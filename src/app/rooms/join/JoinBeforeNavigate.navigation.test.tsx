@@ -249,7 +249,7 @@ it.each([
       finishDirectory = () => resolve(directoryReply);
     });
     const getRoomIdForAlias = vi.fn(async () => {
-      if (!directoryAvailable) throw new HTTPError('Directory unavailable', 503);
+      if (!directoryAvailable) throw new HTTPError('Directory rejected the request', 403);
       return retry ? directory : directoryReply;
     });
     const getRoomSummary = vi.fn(async () => ({
@@ -268,6 +268,7 @@ it.each([
       getRoomIdForAlias,
       getRoomSummary,
       getSafeUserId: () => '@me:example.org',
+      getSyncState: () => SyncState.Syncing,
       joinRoom,
       knockRoom,
       on: events.on.bind(events),

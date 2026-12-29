@@ -10,6 +10,7 @@ import {
   HTTPError,
   JoinRule,
   KnownMembership,
+  MatrixError,
   SyncState,
   type Room,
 } from 'matrix-js-sdk';
@@ -30,6 +31,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
+import { markClientDeactivated } from '../matrix/client/closeClient';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { useMentionClickHandler } from '../messages/useMentionClickHandler';
@@ -144,7 +147,7 @@ const makeClientStub = (sync = new EventEmitter()) => ({
   getHomeserverUrl: () => 'https://matrix.example.org',
   getAccessToken: () => null,
   getSafeUserId: () => '@alice:example.org',
-  getSyncState: () => 'SYNCING',
+  getSyncState: (): SyncState => SyncState.Syncing,
   on: (event: ClientEvent, listener: (...args: unknown[]) => void) => {
     if (event === ClientEvent.Sync) sync.on(event, listener);
   },
@@ -796,59 +799,102 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     await act(async () => store.set(phoneNavDrawerOpenAtom, true));
     await act(async () => void navigate(getHomeRoomPath('#missing:example.org')));
     expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
-    await act(async () => finish(new HTTPError('Directory unavailable', 503)));
+    await act(async () => finish(new HTTPError('Directory rejected the request', 403)));
     await waitForButton(renderer, 'Retry room info');
     expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
     act(() => renderer.unmount());
     queryClient.clear();
   });
 
-  it.each(['startup', 'reconnect'] as const)(
-    'recovers a routed directory failure once on %s without pressing Retry',
-    async (scenario) => {
+  const recoveryCases = [
+    ['startup', 'early'],
+    ['startup', 'late'],
+    ['reconnect', 'early'],
+    ['reconnect', 'late'],
+    ['reconnect', 'manual'],
+    ['warm startup', 'early'],
+    ['startup', 'hopeless'],
+  ] as const;
+  it.each(recoveryCases)(
+    'recovers an initial routed 503 once on %s (%s)',
+    async (scenario, outcome) => {
       signIn();
       const sync = new EventEmitter();
-      clientStub = makeClientStub(sync);
+      const startup = scenario === 'startup';
+      const late = outcome === 'late' || outcome === 'hopeless';
+      let syncState = scenario === 'reconnect' ? SyncState.Error : SyncState.Prepared;
+      clientStub = { ...makeClientStub(sync), getSyncState: () => syncState };
       const alias = '#recover:example.org';
       const roomId = '!recover:example.org';
       const answer = { room_id: roomId, servers: ['relay.example.org'] };
-      let finishRetry!: (value: typeof answer) => void;
-      const retry = new Promise<typeof answer>((resolve) => {
-        finishRetry = resolve;
-      });
+      const unavailable = startup
+        ? new MatrixError({ errcode: 'M_UNKNOWN', error: 'Unavailable' }, 503)
+        : new HTTPError('Directory unavailable', 503);
+      let failFirst!: (error: HTTPError) => void;
+      let finishRetry!: (value: typeof answer | Promise<never>) => void;
       getRoomIdForAlias
-        .mockRejectedValueOnce(new HTTPError('Directory unavailable', 503))
-        .mockReturnValueOnce(retry);
+        .mockImplementationOnce(() =>
+          late
+            ? new Promise((_, reject) => {
+                failFirst = reject;
+              })
+            : Promise.reject(unavailable)
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishRetry = resolve;
+            })
+        )
+        .mockResolvedValueOnce(answer);
       mockClientState.getRoomSummary.mockResolvedValue({
         room_id: roomId,
         name: 'Recovered room',
         join_rule: JoinRule.Public,
       });
-      const startup = scenario === 'startup';
       const { renderer, queryClient, completeStartup } = await renderWithRoomRoute(
         getHomeRoomPath(alias),
         undefined,
         { initialSync: !startup }
       );
-      if (startup) expect(findButton(renderer, 'Retry room info')).toBeUndefined();
+      if (startup || late) expect(findButton(renderer, 'Retry room info')).toBeUndefined();
       else await waitForButton(renderer, 'Retry room info');
       expect(getRoomIdForAlias.mock.calls).toEqual([[alias]]);
       expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
 
-      const reconnect = () => {
-        sync.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
+      const emitSync = (previous: SyncState) => {
+        syncState = SyncState.Syncing;
+        sync.emit(ClientEvent.Sync, SyncState.Syncing, previous);
       };
+      const reconnect = () => emitSync(SyncState.Error);
+      if (outcome === 'manual') {
+        const retry = await waitForButton(renderer, 'Retry room info');
+        await act(async () => (retry.props.onClick as () => void)());
+      }
       await act(async () => {
+        emitSync(syncState);
         if (startup) completeStartup();
-        else reconnect();
       });
+      if (late) {
+        expect(getRoomIdForAlias.mock.calls).toEqual([[alias]]);
+        await act(async () => failFirst(unavailable));
+      }
       await vi.waitFor(() => expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]));
       await act(async () => reconnect());
       expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]);
-      await act(async () => finishRetry(answer));
+      if (outcome === 'hopeless') {
+        await act(async () => finishRetry(Promise.reject(unavailable)));
+        const retry = await waitForButton(renderer, 'Retry room info');
+        await act(async () => reconnect());
+        expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]);
+        expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
+        await act(async () => (retry.props.onClick as () => void)());
+      } else {
+        await act(async () => finishRetry(answer));
+      }
       await waitForButton(renderer, 'Join');
       await act(async () => reconnect());
-      expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]);
+      expect(getRoomIdForAlias).toHaveBeenCalledTimes(outcome === 'hopeless' ? 3 : 2);
       expect(mockClientState.getRoomSummary).toHaveBeenCalledExactlyOnceWith(
         roomId,
         answer.servers
@@ -859,16 +905,63 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     }
   );
 
-  it('offers summary Retry for a mismatched ID without rediscovering the verified address', async () => {
+  it.each(['forbidden', 'left', 'deactivated'] as const)(
+    'does not automatically retry a %s directory lookup',
+    async (scenario) => {
+      signIn();
+      const alias = '#no-recovery:example.org';
+      let finish!: (error: HTTPError) => void;
+      getRoomIdForAlias.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            finish = reject;
+          })
+      );
+      const sync = new EventEmitter();
+      clientStub = makeClientStub(sync);
+      let navigate!: ReturnType<typeof useNavigate>;
+      let deactivate = () => {};
+      function Probe() {
+        navigate = useNavigate();
+        const mx = useMatrixClient();
+        deactivate = () => markClientDeactivated(mx);
+        return null;
+      }
+      const { renderer, queryClient, completeStartup } = await renderWithRoomRoute(
+        getHomeRoomPath(alias),
+        <Probe />,
+        { initialSync: false }
+      );
+      if (scenario === 'left') await act(async () => void navigate('/home/'));
+      if (scenario === 'deactivated') deactivate();
+      await act(async () => completeStartup());
+      await act(async () =>
+        finish(new HTTPError('Directory failed', scenario === 'forbidden' ? 403 : 503))
+      );
+      await act(async () => {
+        sync.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
+        await flush();
+      });
+      expect(getRoomIdForAlias.mock.calls).toEqual([[alias]]);
+      expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
+      if (scenario === 'forbidden') await waitForButton(renderer, 'Retry room info');
+      act(() => renderer.unmount());
+      queryClient.clear();
+    }
+  );
+
+  it.each(['wrong ID', 'null'])('retries a %s summary on the verified ID', async (bad) => {
     signIn();
     const alias = '#summary:example.org';
     const roomId = '!summary:example.org';
     const servers = ['relay.example.org'];
     getRoomIdForAlias
-      .mockRejectedValueOnce(new HTTPError('Directory unavailable', 503))
+      .mockRejectedValueOnce(new HTTPError('Directory rejected the request', 403))
       .mockResolvedValueOnce({ room_id: roomId, servers });
     mockClientState.getRoomSummary
-      .mockResolvedValueOnce({ room_id: '!other:example.org', name: 'Wrong room' })
+      .mockResolvedValueOnce(
+        bad === 'null' ? null : { room_id: '!other:example.org', name: 'Wrong room' }
+      )
       .mockResolvedValueOnce({
         room_id: roomId,
         name: 'Verified room',
@@ -951,7 +1044,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       ] as Room[];
       let answerRetry!: (value: { room_id: string; servers: string[] }) => void;
       getRoomIdForAlias
-        .mockRejectedValueOnce(new HTTPError('Directory unavailable', 503))
+        .mockRejectedValueOnce(new HTTPError('Directory rejected the request', 403))
         .mockImplementationOnce(
           () =>
             new Promise((resolve) => {
@@ -1017,7 +1110,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       const hash = '#here';
       const state = { openedFrom: 'link' };
       getRoomIdForAlias
-        .mockRejectedValueOnce(new HTTPError('Directory unavailable', 503))
+        .mockRejectedValueOnce(new HTTPError('Directory rejected the request', 403))
         .mockResolvedValueOnce({ room_id: roomId, servers: ['directory.example.org'] })
         .mockRejectedValue(new HTTPError('No more lookups', 503));
       mockClientState.getRoomSummary.mockResolvedValue({
@@ -1102,7 +1195,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       const path = `/${mode === 'Back' ? 'home' : 'room'}/${encodeURIComponent(alias)}/%24reply?threadId=%24root&focusEvent=1#here`;
       const firstAnswer = { room_id: first, servers: ['old.example.org'] };
       const nextAnswer = { room_id: next, servers: ['new.example.org'] };
-      getRoomIdForAlias.mockRejectedValue(new HTTPError('Directory unavailable', 503));
+      getRoomIdForAlias.mockRejectedValue(new HTTPError('Directory rejected the request', 403));
       mockClientState.getRoomSummary.mockImplementation(async (id: string) => ({
         room_id: id,
         name: id === first ? 'First Wharf' : 'Next Wharf',
@@ -1197,7 +1290,13 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     }
   );
 
-  it.each(['unverified alias', 'verified ID', 'verified alias'] as const)(
+  const inviteCases = [
+    'unverified alias',
+    'verified ID',
+    'verified ID with null summary',
+    'verified alias',
+  ] as const;
+  it.each(inviteCases)(
     'preserves invite controls only for a verified address: %s',
     async (type) => {
       signIn();
@@ -1230,9 +1329,12 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       if (type === 'verified alias') {
         getRoomIdForAlias.mockResolvedValue({ room_id: invitedRoom.roomId });
       } else {
-        getRoomIdForAlias.mockRejectedValue(new HTTPError('Directory unavailable', 503));
+        getRoomIdForAlias.mockRejectedValue(new HTTPError('Directory rejected the request', 403));
       }
-      if (type === 'verified ID') {
+      const verifiedId = type === 'verified ID' || type === 'verified ID with null summary';
+      if (type === 'verified ID with null summary') {
+        mockClientState.getRoomSummary.mockResolvedValue(null);
+      } else if (type === 'verified ID') {
         mockClientState.getRoomSummary.mockResolvedValue({
           room_id: '!mismatched:example.org',
           name: 'Wrong invite room',
@@ -1240,7 +1342,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       } else {
         mockClientState.getRoomSummary.mockRejectedValue(new Error('M_FORBIDDEN'));
       }
-      const address = type === 'verified ID' ? invitedRoom.roomId : '#stale-alt:example.org';
+      const address = verifiedId ? invitedRoom.roomId : '#stale-alt:example.org';
       const { renderer, queryClient } = await renderWithRoomRoute(
         `/home/${encodeURIComponent(address)}`
       );
@@ -1256,7 +1358,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         expect(buttonLabels).not.toContain('Retry room info');
         expect(textOf(renderer.root)).not.toContain('Wrong invite room');
       }
-      expect(getRoomIdForAlias.mock.calls).toEqual(type === 'verified ID' ? [] : [[address]]);
+      expect(getRoomIdForAlias.mock.calls).toEqual(verifiedId ? [] : [[address]]);
       act(() => renderer.unmount());
       queryClient.clear();
     }
@@ -1329,7 +1431,8 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       const remembered = '/!space%3Aone.example/%23room%3Atwo.example?threadId=%24root';
       let available = false;
       getRoomIdForAlias.mockImplementation(async (address: string) => {
-        if (address === alias && !available) throw new HTTPError('Directory unavailable', 503);
+        if (address === alias && !available)
+          throw new HTTPError('Directory rejected the request', 403);
         return directory[address];
       });
       function SpaceProbe({ place }: { place: 'global' | 'rail' }) {
@@ -1390,7 +1493,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         finishRetry = resolve;
       });
       getRoomIdForAlias
-        .mockRejectedValueOnce(new HTTPError('Directory unavailable', 503))
+        .mockRejectedValueOnce(new HTTPError('Directory rejected the request', 403))
         .mockResolvedValueOnce(defined(directory[childAlias], 'child directory answer'))
         .mockReturnValueOnce(retryResponse);
       let location!: Location;

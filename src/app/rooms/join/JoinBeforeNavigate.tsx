@@ -672,7 +672,7 @@ export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
       {(state, retry, resolvedViaServers, directoryId) => {
         const roomId = isRoomId(roomIdOrAlias) ? roomIdOrAlias : directoryId;
         const verified: RoomSummaryState =
-          state.status === AsyncStatus.Success && state.data.room_id !== roomId
+          state.status === AsyncStatus.Success && (!roomId || state.data?.room_id !== roomId)
             ? { status: AsyncStatus.Error, error: new Error('Summary does not match the room ID') }
             : state;
         return (

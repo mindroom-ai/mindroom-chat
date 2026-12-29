@@ -1,12 +1,4 @@
-import {
-  Fragment,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentType, PropsWithChildren, ReactNode } from 'react';
 import { Box } from 'folds';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
@@ -20,12 +12,11 @@ import {
   useNavigationType,
 } from 'react-router-dom';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { SyncState } from 'matrix-js-sdk';
+import { ClientEvent, HTTPError, SyncState } from 'matrix-js-sdk';
 import {
   roomAliasDirectoryQuery,
   roomAliasDirectoryVisitKey,
 } from '../matrix/hooks/useRoomAliasDirectory';
-import { useSyncState } from '../matrix/hooks/useSyncState';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import {
   resolveJoinedAlias,
@@ -150,37 +141,37 @@ export function ClientLayout({
     visit.failed || results.some(({ data, isPaused }) => isPaused || (data && 'error' in data));
   if (current !== visit || failed !== visit.failed) setVisit({ ...visit, failed });
 
-  const retryFailedAliases = useCallback(() => {
-    if (isClientDeactivated(mx) || (router && router.state.location.key !== key)) return;
-    // Read the cache at the recovery event, not the observer's possibly older render.
-    void queryClient.refetchQueries(
-      {
-        queryKey: roomAliasDirectoryVisitKey(scope),
-        type: 'active',
-        predicate: ({ queryKey: [, , alias], state: { data, fetchStatus } }) =>
-          fetchStatus === 'idle' &&
-          isRecord(data) &&
-          'error' in data &&
-          typeof alias === 'string' &&
-          !resolveJoinedAlias(mx, alias),
-      },
-      { cancelRefetch: false }
-    );
-  }, [key, mx, queryClient, router, scope]);
-  const wasReady = useRef(hasCompletedInitialSync);
   useEffect(() => {
-    if (hasCompletedInitialSync && !wasReady.current) retryFailedAliases();
-    wasReady.current = hasCompletedInitialSync;
-  }, [hasCompletedInitialSync, retryFailedAliases]);
-  useSyncState(
-    hasCompletedInitialSync && lookups.length > 0 ? mx : undefined,
-    useCallback(
-      (state, previous) => {
-        if (state === SyncState.Syncing && previous !== SyncState.Syncing) retryFailedAliases();
-      },
-      [retryFailedAliases]
-    )
-  );
+    if (!hasCompletedInitialSync || !results.length) return undefined;
+    const retry = () => {
+      if (isClientDeactivated(mx) || (router && router.state.location.key !== key)) return;
+      void queryClient.refetchQueries(
+        {
+          queryKey: roomAliasDirectoryVisitKey(scope),
+          type: 'active',
+          // Failures are query data, so the first settled answer gets at most one retry.
+          predicate: ({ queryKey: [, , alias], state: { data, dataUpdateCount, fetchStatus } }) =>
+            dataUpdateCount === 1 &&
+            fetchStatus === 'idle' &&
+            isRecord(data) &&
+            data.error instanceof HTTPError &&
+            data.error.httpStatus === 503 &&
+            typeof alias === 'string' &&
+            !resolveJoinedAlias(mx, alias),
+        },
+        { cancelRefetch: false }
+      );
+    };
+    const onSync = (state: SyncState, previous: SyncState | null) => {
+      if (state === SyncState.Syncing && previous !== state) retry();
+    };
+    mx.on(ClientEvent.Sync, onSync);
+    // Either the first live sync or the directory failure can arrive last.
+    if (mx.getSyncState() === SyncState.Syncing) retry();
+    return () => {
+      mx.removeListener(ClientEvent.Sync, onSync);
+    };
+  }, [hasCompletedInitialSync, key, mx, queryClient, results, router, scope]);
 
   let lookup = 0;
   const joinedAliases = new Map<string, string>();
