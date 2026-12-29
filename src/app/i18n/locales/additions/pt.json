@@ -226,6 +226,7 @@
       "privacyNote": "Só aparecem pessoas com um recibo de leitura público para esta mensagem ou para uma posterior. Quem mantém os recibos de leitura privados ou os desativou não aparece na lista. Um recibo não garante que a pessoa tenha lido o conteúdo ou tomado conhecimento dele."
     },
     "imagePackContent": {
+      "staleDraft": "Este pacote foi alterado em outro lugar. Selecione «Repor» para ver a versão mais recente e descartar suas alterações.",
       "uploadFailed": "Não foi possível carregar as imagens. Tente novamente.",
       "noImages": "Ainda não há imagens."
     },

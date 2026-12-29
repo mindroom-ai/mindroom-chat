@@ -221,6 +221,7 @@
       "privacyNote": "Only shows people whose public read receipt reached this message or later. People with private or disabled read receipts aren't listed, and a receipt doesn't guarantee they read or acknowledged the content."
     },
     "imagePackContent": {
+      "staleDraft": "This pack changed elsewhere. Select Reset to see the latest version and discard your edits.",
       "uploadFailed": "Couldn't upload the images. Try again.",
       "noImages": "No images yet."
     },

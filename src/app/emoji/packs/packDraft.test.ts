@@ -6,6 +6,7 @@ import {
   freeShortcode,
   isValidShortcode,
   optionToUsage,
+  packContentEqual,
   removePackImages,
   usageToOption,
 } from './packDraft';
@@ -18,6 +19,12 @@ const pack = {
     three: { url: 'mxc://x/3' },
   },
 };
+
+it('compares all pack JSON, ignoring object key order but not array order', () => {
+  const a = { ...pack, extra: { one: true, two: [1, 2] } };
+  expect(packContentEqual(a, { extra: { two: [1, 2], one: true }, ...pack })).toBe(true);
+  expect(packContentEqual(a, { ...pack, extra: { one: true, two: [2, 1] } })).toBe(false);
+});
 
 describe('usage options', () => {
   it('reads a usage list as one option and back', () => {

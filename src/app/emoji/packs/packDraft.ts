@@ -9,6 +9,21 @@ import {
 // Edits to an image pack before they are applied. Every function returns new content and keeps
 // the fields it does not touch, including ones this client does not know.
 
+const packJson = (pack: PackContent): string =>
+  JSON.stringify(pack, (_key, value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    const fields = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(fields)
+        .sort()
+        .map((key) => [key, fields[key]])
+    );
+  });
+
+/** Compare the full JSON content, including unknown fields, regardless of object key order. */
+export const packContentEqual = (a: PackContent, b: PackContent): boolean =>
+  a === b || packJson(a) === packJson(b);
+
 /** How images of a pack (or one image) are used; `both` is also what no `usage` means. */
 export type UsageOption = 'emoticon' | 'sticker' | 'both';
 

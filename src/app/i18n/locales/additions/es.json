@@ -226,6 +226,7 @@
       "privacyNote": "Solo se muestra a quienes tienen una confirmación de lectura pública para este mensaje o uno posterior. No aparecen quienes las mantienen privadas o las han desactivado. Una confirmación no garantiza que la persona haya leído el contenido o se haya dado por enterada."
     },
     "imagePackContent": {
+      "staleDraft": "Este paquete cambió en otro lugar. Selecciona «Restablecer» para ver la versión más reciente y descartar tus cambios.",
       "uploadFailed": "No se pudieron subir las imágenes. Inténtalo de nuevo.",
       "noImages": "Aún no hay imágenes."
     },
