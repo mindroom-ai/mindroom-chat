@@ -42,7 +42,14 @@ test.beforeEach(async () => {
 });
 
 /** What one frame shows between the thread's header and the composer, from top to bottom. */
-type Frame = { t: number; shown: string[]; newestTop?: number };
+type Frame = {
+  t: number;
+  shown: string[];
+  newestTop?: number;
+  latestText?: { y: number; below: number };
+  overflow?: number;
+  gap?: number;
+};
 
 const sampleFrames = (sampleMs: number) => {
   const win = window as unknown as { gapFrames: Frame[] };
@@ -57,9 +64,13 @@ const sampleFrames = (sampleMs: number) => {
   channel.port1.onmessage = () => {
     const rows = document.querySelector('[data-thread-header-scroller] [data-thread-count]');
     const scroller = rows?.closest('[data-thread-header-scroller]');
+    const frame: Frame = { t: Math.round(performance.now() - start), shown: [] };
     if (rows && scroller && getComputedStyle(rows).visibility !== 'hidden') {
       const box = scroller.getBoundingClientRect();
       const composer = document.querySelector('[contenteditable="true"]')?.getBoundingClientRect();
+      const banner = scroller.querySelector('[data-thread-header-banner]')?.getBoundingClientRect();
+      const readableTop = banner?.bottom ?? box.top;
+      const readableBottom = Math.min(composer?.top ?? box.bottom, box.bottom);
       const inView = [...rows.querySelectorAll<HTMLElement>('[data-message-id], button')].flatMap(
         (element) => {
           const { top, bottom, height } = element.getBoundingClientRect();
@@ -68,15 +79,28 @@ const sampleFrames = (sampleMs: number) => {
           const name = element.dataset.messageId
             ? /Topic|Cached \d+|Missed \d+|Newest/.exec(text)?.[0]
             : /Load Older|Loading/.exec(text) && 'line';
-          return name ? [{ name, top: Math.round(top) }] : [];
+          return name ? [{ name, top: Math.round(top), element }] : [];
         }
       );
-      win.gapFrames.push({
-        t: Math.round(performance.now() - start),
-        shown: inView.map(({ name }) => name),
-        newestTop: inView.find(({ name }) => name === 'Newest')?.top,
-      });
+      frame.shown = inView.map(({ name }) => name);
+      frame.overflow = scroller.scrollHeight - scroller.clientHeight;
+      frame.gap = frame.overflow - scroller.scrollTop;
+      const newest = inView.find(({ name }) => name === 'Newest');
+      if (newest) {
+        frame.newestTop = newest.top;
+        const text = document.createTreeWalker(newest.element, NodeFilter.SHOW_TEXT);
+        for (let node = text.nextNode(); node; node = text.nextNode()) {
+          if (!node.textContent?.includes('Newest:')) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const { top, bottom, height } = range.getBoundingClientRect();
+          if (height && top >= readableTop && bottom <= readableBottom)
+            frame.latestText = { y: top, below: readableBottom - bottom };
+          break;
+        }
+      }
     }
+    win.gapFrames.push(frame);
     if (performance.now() - start < sampleMs) next();
   };
   next();
@@ -221,9 +245,30 @@ for (const reload of [true, false]) {
   });
 }
 
-test('a short thread that missed nothing keeps its newest reply in place', async ({ page }) => {
-  const frames = await openAcrossGap(page, true, 2, 0);
-  const view = changes(frames).join('\n');
-  expect(frames[0]!.t, view).toBeLessThan(DELAY_MS);
-  expect(new Set(frames.map(({ newestTop }) => newestTop)).size, view).toBe(1);
-});
+for (const { mode, missed } of [
+  { mode: 'complete', missed: 0 },
+  { mode: 'still fits', missed: 2 },
+  { mode: 'overflows', missed: 12 },
+]) {
+  test(`short Latest stays in place as history ${mode}`, async ({ page }) => {
+    const frames = await openAcrossGap(page, true, 2, missed);
+    const first = frames[0]!;
+    const last = frames.at(-1)!;
+    const missing = frames.filter(({ latestText }) => !latestText).length;
+    const shift = Math.max(
+      ...frames.map(({ latestText }) => Math.abs((latestText?.y ?? 0) - (last.latestText?.y ?? 0)))
+    );
+    const geometry = JSON.stringify({ first, last, missing, shift });
+    console.info(`${mode}: ${geometry}`);
+    expect(first.t, geometry).toBeLessThan(DELAY_MS);
+    expect(first.overflow, geometry).toBeLessThanOrEqual(2);
+    expect(first.shown.includes('line'), geometry).toBe(missed > 0);
+    expect(last.shown, geometry).not.toContain('line');
+    if (mode === 'overflows') expect(last.overflow, geometry).toBeGreaterThan(200);
+    else expect(last.overflow, geometry).toBeLessThanOrEqual(2);
+    expect(missing, geometry).toBe(0);
+    expect(shift, geometry).toBeLessThanOrEqual(2);
+    // The complete control should still start near the header, leaving slack below the rows.
+    expect(last.latestText!.below, geometry)[missed ? 'toBeLessThan' : 'toBeGreaterThan'](100);
+  });
+}
