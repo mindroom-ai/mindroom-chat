@@ -10,6 +10,9 @@ import type { DestinationParams } from './destinationUrl';
 
 type Translate = (key: ParseKeys) => string;
 
+const stopReplyJobs = (t: Translate) =>
+  `“${t('mindroomUi.messages.stopReply.label')}” can leave jobs running but denies their pending and future approvals.`;
+
 export const agentGuideGroups = (t: Translate) =>
   [
     {
@@ -35,7 +38,7 @@ export const agentGuideGroups = (t: Translate) =>
     {
       id: 'agent-replies',
       title: 'Agent replies & models',
-      summary: `“${t('mindroomUi.models.modelPicker.chooseModel')}” in a thread leaves the room default unchanged. “${t('composer.midTurn.steer')}” redirects a reply; “${t('composer.midTurn.queue')}” sends after it; “${t('mindroomUi.messages.stopReply.label')}” leaves separate jobs running.`,
+      summary: `“${t('mindroomUi.models.modelPicker.chooseModel')}” in a thread leaves the room default unchanged. “${t('composer.midTurn.steer')}” redirects a reply; “${t('composer.midTurn.queue')}” sends after it. ${stopReplyJobs(t)}`,
     },
     {
       id: 'automation',
@@ -262,6 +265,15 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'How do I share a link to a room, thread, message, or person?',
       `For a room, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.copyLink')}” in the ${roomMenu}. For a thread, use “${t('threadActions.copy')}” in ${threadMenu}; for a sent message, choose “${t('mindroomUi.messages.messageCopyActions.copyLink')}” in its ${messageMenu} menu. For a space, use “${t('sharedUi.space.copyLink')}” in the space’s menu. For a person, open their profile card (then “${t('sharedUi.agentCard.more')}” if it’s an agent), press “${t('sharedUi.userChips.share')}”, and choose “${t('sharedUi.userChips.copyUserLink')}”; “${t('sharedUi.userChips.copyUserId')}” copies their Matrix ID instead. Paste the copied link where you want to share it. To connect threads without copying messages, use “${t('threadLinks.choose')}” in the thread menu when offered and pick a different thread or paste its link, then choose “${t('threadLinks.link')}”.`,
       ['permalink', 'clipboard', 'url']
+    ),
+    guide(
+      'website-icons',
+      'messages',
+      'How do I show website icons beside links?',
+      `Go to ${t('settings.title')} → ${t('nav.chats')} → ${t('settings.general.messages.sectionTitle')} and turn “${t('settings.general.messages.urlPreview')}” on and “${t('settings.general.messages.disableMediaAutoLoad')}” off. ` +
+        'If your Chat administrator hasn’t turned them off, icons appear automatically beside visible links eligible for previews in unencrypted rooms when your homeserver can supply a supported icon.',
+      ['favicon', 'site icon', 'link icon', 'link preview'],
+      link('settings/chats', t('settings.general.messages.urlPreview'), { setting: 'urlPreview' })
     ),
     guide(
       'mark-as-read',
@@ -563,7 +575,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'background-jobs',
       'automation',
       'Where are sub-agents and background jobs, and how do I stop them?',
-      `Use “${t('mindroomUi.subagents.show')}” in the header or ${roomMenu} when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“${t('mindroomUi.backgroundJobs.stopTask')}”), or “${t('mindroomUi.backgroundJobs.stopAll')}” in the bar when offered; stopping a reply does not stop its separate jobs.`,
+      `Use “${t('mindroomUi.subagents.show')}” in the header or ${roomMenu} when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“${t('mindroomUi.backgroundJobs.stopTask')}”), or “${t('mindroomUi.backgroundJobs.stopAll')}” in the bar when offered. ${stopReplyJobs(t)}`,
       ['worker', 'delegate', 'cancel'],
       link('room/panel/subagents', t('mindroomUi.subagents.show'))
     ),

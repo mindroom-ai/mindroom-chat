@@ -6,6 +6,7 @@ import { getDefaultStore, useAtomValue } from 'jotai';
 import { ThreadEvent, type MatrixClient, type Room as MatrixRoom } from 'matrix-js-sdk';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
+import { openTranscriptPanel, transcriptPanelAtom } from '../calls/transcription/transcriptPanel';
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { appThreadDraftsAtom, composerReplyDraftAtom } from '../composer/roomInputDrafts';
 import { conversationKey, conversationPanelsAtom } from '../navigation/conversationPanels';
@@ -38,9 +39,12 @@ import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut, useShortcut } from '../shortcuts/useShortcut';
 import { panelExit } from '../ui/panels/panelPresence.css';
 import {
+  destinationNoticeAtom,
+  openJobPanel,
   pendingRoomDestinationAtom,
   useDestinationNavigator,
 } from '../navigation/destinationContext';
+import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { resolveDestination } from '../destinations/destinationRegistry';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
@@ -63,9 +67,11 @@ const { mx, room, state } = vi.hoisted(() => {
       pathname: '/home/!r',
       config: {},
       thread: undefined as string | undefined,
+      classic: false,
       view: undefined as RoomViewProps | undefined,
       inView: undefined as React.ReactNode,
       inMembers: undefined as React.ReactNode,
+      inSecond: undefined as React.ReactNode,
       readOnly: false,
       trackSideDraft: false,
       reportUnavailable: undefined as (() => void) | undefined,
@@ -228,6 +234,7 @@ vi.mock('./ThreadView', () => ({
       <div data-thread-view={threadId} data-auto-focus={String(focusOnMount)}>
         {header}
         {state.trackSideDraft && !loadingRoot && <SideDraftProbe threadId={threadId} />}
+        {state.inSecond}
         {!loadingRoot && (
           <div
             ref={composer}
@@ -282,6 +289,11 @@ vi.mock('../computer/ComputerPanel', () => ({ ComputerPanel: () => null }));
 vi.mock('../canvas/RoomCanvasPanel', () => ({ RoomCanvasPanel: () => null }));
 vi.mock('../calls/CallPanel', () => ({ CallPanel: () => null }));
 vi.mock('../calls/transcription/LiveTranscriptPanel', () => ({ LiveTranscriptPanel: () => null }));
+vi.mock('../subagents/workflow/WorkflowPanelPart', () => ({
+  WorkflowPanelPart: ({ run, threadId }: { run: string; threadId?: string | null }) => (
+    <p>{`Graph of ${run} in ${threadId ?? 'the timeline'}`}</p>
+  ),
+}));
 vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../canvas/canvasIndex')>()),
   useConversationCanvases: () => [],
@@ -323,7 +335,10 @@ vi.mock('../computer/useAgentServers', () => ({
   useBindsOpenIdTokens: () => false,
 }));
 vi.mock('../navigation/useRoomViewMode', () => ({
-  useRoomViewMode: () => ({ viewMode: 'threaded', setViewMode: () => undefined }),
+  useRoomViewMode: () => ({
+    viewMode: state.classic ? 'classic' : 'threaded',
+    setViewMode: () => undefined,
+  }),
 }));
 vi.mock('../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({
@@ -465,6 +480,7 @@ beforeEach(() => {
   activeClient = makeClient();
   state.origin = undefined;
   state.pathname = '/home/!r';
+  state.classic = false;
   state.second = undefined;
   state.readOnly = false;
   state.focusComposer.mockClear();
@@ -475,6 +491,8 @@ afterEach(() => {
   const store = getDefaultStore();
   store.set(callPanelRoomAtom, undefined);
   store.set(pendingRoomDestinationAtom, undefined);
+  store.set(destinationNoticeAtom, undefined);
+  store.set(transcriptPanelAtom, undefined);
   store.set(conversationPanelsAtom, {});
   store.set(phoneDrawerOpenAtom, {});
   store.set(phoneSheetSlotAtom, null);
@@ -483,6 +501,7 @@ afterEach(() => {
   store.set(conversationCoveredAtom, false);
   state.inView = undefined;
   state.inMembers = undefined;
+  state.inSecond = undefined;
   if (state.trackSideDraft) {
     for (const draft of store.get(appThreadDraftsAtom).values()) {
       if (Object.is(draft.client, activeClient)) draft.dispose();
@@ -1135,9 +1154,94 @@ describe('the second thread beside the open one', () => {
     await renderRoom('$a');
     await openBeside('$b');
     expect(panel()).not.toBeNull();
+    const store = getDefaultStore();
+    store.set(destinationNoticeAtom, 'unavailable');
     await act(async () => state.view?.onPanelToggle?.('members'));
     expect(panel()).toBeNull();
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
+    expect(store.get(destinationNoticeAtom)).toBe('unavailable');
+  });
+
+  describe('with an inline edit in progress in B', () => {
+    // As the timeline does for a message being edited, in whichever column renders it.
+    function InlineEdit({ cancel }: { cancel: string }) {
+      const [editing, setEditing] = useState(true);
+      useReportUnsavedAnswer(editing);
+      return (
+        editing && (
+          <button type="button" onClick={() => setEditing(false)}>
+            {cancel}
+          </button>
+        )
+      );
+    }
+    const store = getDefaultStore();
+    const editing = () => screen.queryByRole('button', { name: 'Cancel side edit' });
+    const shownThread = (rootId: string) =>
+      panel()?.querySelector(`[data-thread-view="${rootId}"]`) ?? null;
+
+    it.each(['members', 'workflow', 'thread'] as const)(
+      'denies %s in Classic until the kept edit ends, then accepts a retry',
+      async (target) => {
+        state.classic = true;
+        state.inView = <InlineEdit cancel="Cancel main edit" />;
+        state.inSecond = <InlineEdit cancel="Cancel side edit" />;
+        await renderRoom();
+        await openBeside('$b');
+        const control = state.second;
+        const panels = store.get(conversationPanelsAtom);
+        const ask = () =>
+          act(async () => {
+            if (target === 'members') state.view?.onPanelToggle?.('members');
+            // A different message's Graph button requests the kept thread's run locally.
+            else if (target === 'workflow')
+              openJobPanel(store, 'workflow', room.roomId, '$b', 'wf-run');
+            else control?.open(room.roomId, '$c');
+          });
+        expect(state.view?.viewOverride?.viewMode).toBe('classic');
+        expect(state.view?.threadId).toBeUndefined();
+        await ask();
+        expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+        expect(state.view?.shownPanel).toBe('thread');
+        expect(shownThread('$b')).not.toBeNull();
+        expect(editing()).not.toBeNull();
+        expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$b' });
+        expect(store.get(settingsAtom).isPeopleDrawer).toBe(false);
+        expect(store.get(conversationPanelsAtom)).toBe(panels);
+        expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
+        await rerenderRoom?.();
+        expect(state.second).toBe(control);
+
+        await act(async () => editing()?.click());
+        expect(shownThread('$b')).not.toBeNull();
+        await ask();
+        expect(state.view?.shownPanel).toBe(target);
+        expect(shownThread('$b')).toBeNull();
+        if (target === 'thread') expect(shownThread('$c')).not.toBeNull();
+        if (target === 'workflow') {
+          expect(screen.getByText('Graph of wf-run in $b')).toBeTruthy();
+          expect(state.navigateRoomThread).not.toHaveBeenCalled();
+        }
+        expect(store.get(destinationNoticeAtom)).toBeUndefined();
+        expect(screen.queryByRole('button', { name: 'Cancel main edit' })).not.toBeNull();
+      }
+    );
+
+    it('still lets its Close button and a transcript opened elsewhere take its place', async () => {
+      state.inSecond = <InlineEdit cancel="Cancel side edit" />;
+      await renderRoom('$a');
+      await openBeside('$b');
+      expect(editing()).not.toBeNull();
+      await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
+      expect(panel()).toBeNull();
+
+      await openBeside('$c');
+      expect(editing()).not.toBeNull();
+      await act(async () => openTranscriptPanel(store, room.roomId));
+      expect(state.view?.shownPanel).toBe('transcript');
+      expect(panel()).toBeNull();
+      expect(store.get(destinationNoticeAtom)).toBeUndefined();
+    });
   });
 
   it('B that becomes the page thread closes', async () => {

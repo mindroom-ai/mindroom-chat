@@ -929,7 +929,12 @@ function RoomContent() {
   ];
   const savePanelChoice = (choice?: { id: string; request?: unknown }) =>
     saveRememberedPanel(ownUserId, conversation, routedConversation, choice);
-  const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels, {
+  const {
+    shown,
+    layout,
+    setLayout,
+    request: requestPanel,
+  } = useRoomPanels(roomId, panels, {
     save: (id, payload) => {
       savePanelChoice(
         pluginPanels.some((plugin) => plugin.id === id && plugin.remember)
@@ -950,6 +955,21 @@ function RoomContent() {
         });
     },
   });
+  const unsavedWork = useUnsavedAnswers();
+  // A panel asked for here takes the second thread's place, so an edit in progress there holds it.
+  const request = useCallback(
+    (...asked: Parameters<typeof requestPanel>) => {
+      if (hasTransientWork(store.get(unsavedWork), (owner) => owner.panel === 'thread')) {
+        store.set(destinationNoticeAtom, 'unfinishedWork');
+        return false;
+      }
+      requestPanel(...asked);
+      if (store.get(destinationNoticeAtom) === 'unfinishedWork')
+        store.set(destinationNoticeAtom, undefined);
+      return true;
+    },
+    [requestPanel, store, unsavedWork]
+  );
   const requestPluginPanel = (id: string, payload: unknown, mode?: PanelMode) =>
     request(
       id,
@@ -1015,19 +1035,19 @@ function RoomContent() {
     const takeRequest = () => {
       if (!isHere() || store.get(callPanelRequestAtom)?.roomId !== roomId) return;
       store.set(callPanelRequestAtom, undefined);
-      if (store.get(callPanelRoomAtom) === roomId) request('call', () => undefined);
+      if (store.get(callPanelRoomAtom) === roomId) requestPanel('call', () => undefined);
     };
     // Returning from another room sets the request before this room is shown.
     takeRequest();
     return store.sub(callPanelRequestAtom, takeRequest);
-  }, [isHere, request, roomId, store]);
+  }, [isHere, requestPanel, roomId, store]);
   useEffect(
     () =>
       store.sub(transcriptPanelAtom, () => {
         if (isHere() && store.get(transcriptPanelAtom)?.roomId === roomId)
-          request('transcript', () => undefined);
+          requestPanel('transcript', () => undefined);
       }),
-    [isHere, request, roomId, store]
+    [isHere, requestPanel, roomId, store]
   );
   const folded = layout === 'folded';
   // Plugin callbacks belong to the conversation that supplied them.
@@ -1059,8 +1079,8 @@ function RoomContent() {
         owner.redacted ||
         !isJoinedRoom(room)
       )
-        return;
-      request('attachments', (layout) => dock(descriptor, mode, layout));
+        return false;
+      return request('attachments', (layout) => dock(descriptor, mode, layout));
     },
     [dock, isHere, now, request, room, roomId]
   );
@@ -1320,7 +1340,6 @@ function RoomContent() {
     },
     [navigateRoom, navigateRoomThread, roomId]
   );
-  const unsavedWork = useUnsavedAnswers();
   const blockDeparture = useCallback(() => {
     if (!hasTransientWork(store.get(unsavedWork))) return false;
     store.set(destinationNoticeAtom, 'unfinishedWork');

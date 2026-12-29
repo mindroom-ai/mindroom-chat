@@ -153,6 +153,16 @@ it.each([
   expect(guide_groups.find((group) => group.id === id)?.summary).toContain(path);
 });
 
+it('distinguishes stopping a reply from stopping its already running jobs', () => {
+  const { guide_groups, guides } = buildDestinationsCatalog();
+  const summary = guide_groups.find(({ id }) => id === 'agent-replies')?.summary;
+  const answer = guides.find(({ id }) => id === 'background-jobs')?.answer;
+  for (const text of [summary, answer]) {
+    expect(text).toContain('can leave jobs running');
+    expect(text).toContain('denies their pending and future approvals');
+  }
+});
+
 it('uses only translations still referenced by the app', { timeout: 16_000 }, () => {
   const guideKeys = new Set<string>();
   const recordKey = (key: string) => {
