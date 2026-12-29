@@ -51,7 +51,6 @@ import { clearAllThreadsLastDestinationStore } from '../../threads/all/allThread
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
-  normalizeThreadSearchText,
   type CrossRoomThreadIndexEntry,
 } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
@@ -187,7 +186,6 @@ const makeEntry = (
     rootSenderId,
     replyCount,
     isForUser: true,
-    searchableText: normalizeThreadSearchText(summaryText),
   });
 
 const makeIgnoredAccountDataEvent = (userIds: string[]) => ({

@@ -20,7 +20,7 @@ import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { captureLive, liveEntry, reply, root, saved, setup } from './test-utils/checkpointFixtures';
 import { AllThreadCardRow } from './AllThreadCardRow';
-import { makeSpaceThreadEntry } from './allThreads.test.shared';
+import { entrySearchText, makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 
 vi.mock('../../plugins/pluginEntries', () => ({
@@ -310,7 +310,7 @@ it('does not render a plugin preview from an SDK reply superseded by a saved cle
     },
     liveEntry(room)
   );
-  expect(row.entry?.searchableText).not.toContain('old answer');
+  expect(entrySearchText(row.entry!)).not.toContain('old answer');
   render(card(row.entry!, {}, row.local));
   expect(
     screen.getByRole('button', { name: /Open thread:/ }).getAttribute('aria-label')
@@ -336,7 +336,7 @@ it('discards a detached root edit on removal, including the plugin and search in
   expect(before.entry?.rootPreviewText).toBe('Stale');
   room.redactedBundledEdits.add('$removed');
   const live = liveEntry(room, event);
-  expect(live.searchableText).not.toContain('stale');
+  expect(entrySearchText(live)).not.toContain('stale');
   const row = read(
     {
       ...saved,
@@ -346,7 +346,7 @@ it('discards a detached root edit on removal, including the plugin and search in
     live,
     { root: event }
   );
-  expect(row.entry?.searchableText).not.toContain('stale');
+  expect(entrySearchText(row.entry!)).not.toContain('stale');
   expect(row.next?.fact.rootEdit).toBeUndefined();
   render(card(row.entry!, {}, row.local));
   expect(screen.queryByText(/Stale/)).toBeNull();

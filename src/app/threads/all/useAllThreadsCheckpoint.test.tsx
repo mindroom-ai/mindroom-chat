@@ -149,6 +149,7 @@ import * as allThreadsModel from './allThreadsModel';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { entrySearchText } from './allThreads.test.shared';
 import {
   createDefaultThreadFilterState,
   hasActiveThreadFilters,
@@ -579,7 +580,7 @@ it('updates an offscreen folded caption from sync without replacing its answer',
       preview: 'Bring a spade',
     });
     expect.soft(entry(ORCHARD)?.summaryText).toBe('Rosemary');
-    expect.soft(entry(ORCHARD)?.searchableText).not.toContain('lavender');
+    expect.soft(entrySearchText(entry(ORCHARD)!)).not.toContain('lavender');
     view.unmount();
     expect(await savedRow()).toMatchObject({
       replyId: '$answer',
@@ -623,8 +624,8 @@ it.each(['latest_event', 'io.mindroom.latest_reply'])(
     };
     const check = (entry: CrossRoomThreadIndexEntry) => {
       expect(entry.summaryText).toBe('Rosemary');
-      expect(entry.searchableText).toContain('rosemary');
-      expect(entry.searchableText).not.toContain('lavender');
+      expect(entrySearchText(entry)).toContain('rosemary');
+      expect(entrySearchText(entry)).not.toContain('lavender');
       expect(entry.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
       expect(displayThreadReplyCount(entry.threadRecord)).toBe(0);
     };
@@ -741,7 +742,7 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
     ]);
     const after = cold(await savedRow()).entry!;
     expect.soft(after.summaryText).not.toContain('Lavender');
-    expect.soft(after.searchableText).not.toContain('lavender');
+    expect.soft(entrySearchText(after)).not.toContain('lavender');
     expect(after.threadRecord.presentation.latestReplyPreviewText).toBe('Bring a spade');
     const raw = edited ? 2 : 1;
     expect(counts(after)).toEqual({ rawMessages: raw, rawReplies: raw, card: 1, badge: 1 });
@@ -2849,7 +2850,7 @@ it('keeps a cleared plaintext reply preview over the original after sync is gone
   const read = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
   const row = read(saved, undefined, { reply: new MatrixEvent(original.event) }).entry!;
   expect.soft(row.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
-  expect.soft(row.searchableText).not.toContain('clay pot');
+  expect.soft(entrySearchText(row)).not.toContain('clay pot');
   expect(row.isForUser).toBe(false);
 });
 
@@ -2872,7 +2873,7 @@ it('captures the revision of a reply cleared by a detached copy, not its older l
   expect(winner.text).toBeUndefined();
   expect(next?.fact.replyEdit).toEqual(winner.edit);
   expect(next?.fact.replyTs).toBe(200);
-  expect(read(next!.fact, live).entry?.searchableText).not.toContain('clay pot');
+  expect(entrySearchText(read(next!.fact, live).entry!)).not.toContain('clay pot');
   expect(original.replacingEvent()).toBeFalsy();
 });
 
@@ -6235,7 +6236,7 @@ it('refreshes a standalone learned off-timeline by Compact on Back without repro
   const projected = trackCheckpointProjections();
   const back = multi('all');
   expect.soft(entry(back)?.threadRecord.presentation.rootPreviewText).toBe(after);
-  expect.soft(entry(back)?.searchableText).toContain('grow the sage');
+  expect.soft(entrySearchText(entry(back)!)).toContain('grow the sage');
   expect(back.result.current.checkpoint.entries).toHaveLength(2);
   expect(new Set(projected)).toEqual(new Set(['$root']));
 });
@@ -6319,7 +6320,7 @@ it('drops a placed reply preview on warm Back after cached history redacts it in
 
     const back = open();
     expect.soft(preview()?.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
-    expect.soft(preview()?.searchableText).not.toContain('water the lavender');
+    expect.soft(entrySearchText(preview()!)).not.toContain('water the lavender');
     expect.soft(back.getByRole('status').dataset.count).toBe('0');
     expect(new Set(projected)).toEqual(new Set(['$root']));
   } finally {
