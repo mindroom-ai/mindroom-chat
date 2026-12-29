@@ -135,6 +135,7 @@ export function buildCommandPaletteThreadItems({
       roomId: entry.roomId,
       threadId: entry.threadRootId,
       summaryText: titleInfo?.summaryText ?? threadTitleText(entry, t),
+      untitledSummaryText: threadTitleText(entry, t, { untitled: true }),
       titleInfo,
       isFallbackSummary: !entry.summaryText,
       roomName: entry.roomName,
@@ -168,16 +169,17 @@ export function buildCommandPaletteThreadItems({
               fallbackSummaryText: visit.summaryText,
             }) ?? ''
           );
+    const untitledSummaryText =
+      indexed?.untitledSummaryText ??
+      getRecentThreadFallbackSummary(room, revealDirectionControls(room.name), t);
     items.set(id, {
       ...indexed,
       id,
       kind: 'thread',
       roomId,
       threadId,
-      summaryText:
-        title ||
-        (indexed?.summaryText ??
-          getRecentThreadFallbackSummary(room, revealDirectionControls(room.name), t)),
+      summaryText: title || (indexed?.summaryText ?? untitledSummaryText),
+      untitledSummaryText,
       isFallbackSummary: !title,
       roomName: indexed?.roomName ?? room.name,
       onSelect: () => onOpenRecentThread(roomId, threadId),

@@ -112,6 +112,8 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   roomId: string;
   threadId: string;
   summaryText: string;
+  /** Existing root or room label, independent of any saved title. */
+  untitledSummaryText?: string;
   titleInfo?: ThreadSummaryInfo;
   isFallbackSummary?: boolean;
   roomName: string;

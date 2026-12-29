@@ -2895,6 +2895,54 @@ it.each([
   }
 );
 
+it.each(['room', 'tag', 'participant', 'title only'])(
+  'rematches a withdrawn quick title against its %s match',
+  async (field) => {
+    const stale = historyTitle(1, 'Invoices plan');
+    const quick = {
+      ...stale,
+      openRecall: undefined,
+      titleInfo: { eventId: '$notice', eventTs: 2, summaryText: stale.summaryText },
+      untitledSummaryText: 'Plan the harbor exhibit.',
+      roomName: field === 'room' ? 'Invoices workshop' : 'Studio',
+      tags: field === 'tag' ? ['invoices'] : [],
+      participantNames: field === 'participant' ? ['Invoices team'] : [],
+      recentVisitRank: 0,
+      onSelect: vi.fn(),
+    };
+    const control = { ...historyTitle(2, 'Budget discussion'), roomName: 'Invoices workshop' };
+    const props = { source: { ...FIXTURE_SOURCE, threads: [quick, control] } };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, 'invoices');
+    expect(sectionOptionIds(view, 'threads')).toEqual([quick.id, control.id]);
+    await chooseHistoryRow(view, quick.id, 'arrow');
+
+    setMessages({
+      status: 'done',
+      items: [{ ...messageHit(1), snippet: 'Invoices are ready', threadTitleKey: quick.id }],
+      titleRevisions: new Map([
+        [quick.id, [{ eventId: '$notice', replacingEventId: '$ordinary', eventTs: 3 }]],
+      ]),
+    });
+    await act(async () => view.update(paletteElement(props)));
+    if (field === 'title only') {
+      expect(sectionOptionIds(view, 'threads')).toEqual([control.id]);
+      expect(optionIds(view)).not.toContain(quick.id);
+    } else {
+      expect(sectionOptionIds(view, 'threads')).toEqual([quick.id, control.id]);
+      expect(selectedId(view)).toBe(quick.id);
+      const row = view.root.findByProps({ role: 'option', 'data-item-id': quick.id });
+      const title = row.findByProps({ 'data-palette-title': true });
+      expect(textOf(title)).toBe(quick.untitledSummaryText);
+      expect(title.findAllByType('mark')).toHaveLength(0);
+      expect(row.findAllByType('mark').map(textOf)).toEqual(field === 'room' ? ['Invoices'] : []);
+      await press(view, 'Enter');
+      expect(quick.onSelect).toHaveBeenCalledOnce();
+    }
+  }
+);
+
 it.each([true, false])(
   'shares the current quick title with a distinct reply (newer server: %s)',
   async (serverNewer) => {

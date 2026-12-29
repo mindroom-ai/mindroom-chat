@@ -429,9 +429,12 @@ export function CommandPalette({
         if (row.kind !== 'thread' || row.openRecall) return [row];
         const titleInfo = displayTitles.get(row.id);
         const title = titleInfo?.summaryText;
-        if (!title) return row.titleInfo?.summaryText && displayTitles.has(row.id) ? [] : [row];
-        if (titleInfo === row.titleInfo || title === row.summaryText) return [row];
-        const updated = { ...row, titleInfo, summaryText: title, isFallbackSummary: false };
+        if (!title && (!row.titleInfo?.summaryText || !displayTitles.has(row.id))) return [row];
+        if (title && (titleInfo === row.titleInfo || title === row.summaryText)) return [row];
+        const summaryText = title ?? row.untitledSummaryText;
+        if (!summaryText) return [];
+        // An observed withdrawal is resolved, not a missing title to hydrate on display.
+        const updated = { ...row, titleInfo, summaryText, isFallbackSummary: false };
         const [match] = matchCommandPaletteSection({
           items: [updated],
           query: parsed,
