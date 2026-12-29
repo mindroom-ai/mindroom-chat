@@ -234,6 +234,7 @@ const mountFeature = async (
     room?: Room;
     forkTargetRoom?: Room;
     tilePlacement?: { start: number };
+    focusEventId?: string;
     replyCards?: TimelineMessageData['replyCards'];
     attachmentSends?: TimelineMessageData['attachmentSends'];
     pasteAttachments?: TimelineMessageData['pasteAttachments'];
@@ -293,11 +294,14 @@ const mountFeature = async (
           ignoredUsersSet: new Set(),
           showHiddenEvents: false,
           timelineSet: rows[0]!.timelineSet,
-          focusItem: undefined,
+          focusItem: options.focusEventId
+            ? { eventId: options.focusEventId, index: 1, highlight: true, scrollTo: false }
+            : undefined,
           messageData: data,
           renderEvent: feature.renderEvent,
           isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
           isQuietMarkerRow: feature.isQuietMarkerRow,
+          isScheduledPromptRow: feature.isScheduledPromptRow,
           measureElement: () => undefined,
         })
       : rows.map((row) => feature.renderEvent(row, data));
@@ -1991,6 +1995,72 @@ describe('timeline message feature', () => {
     const roomView = await mountFeature([rows[0]!]);
     expect(renderedContent(roomView.renderer)).toHaveLength(1);
     expect(roomView.renderer.root.findAllByProps({ 'data-collapsed-turn': '' })).toHaveLength(0);
+  });
+
+  it('highlights the closed scheduled row and keeps author headers and reply placement', async () => {
+    const { Message } = await import('../../messages/Message');
+    const agent = '@mindroom_helper:example.org';
+    const schedule = {
+      'com.mindroom.source_kind': 'scheduled',
+      'io.mindroom.scheduled_task_id': 'task-forecast',
+    };
+    const message = (id: string, sender: string, metadata = {}, replyTo?: string) =>
+      new MatrixEvent({
+        event_id: id,
+        type: 'm.room.message',
+        room_id: '!room:example.org',
+        sender,
+        origin_server_ts: 1_800_000_000_000,
+        content: {
+          msgtype: 'm.text',
+          body: id.slice(1),
+          ...metadata,
+          'm.relates_to': {
+            rel_type: 'm.thread',
+            event_id: '$thread',
+            ...(replyTo && { 'm.in_reply_to': { event_id: replyTo } }),
+          },
+        },
+      });
+    const events = [
+      message('$first', agent, schedule),
+      message('$second', agent, schedule),
+      message('$answer', agent, {}, '$second'),
+      message('$third', agent, schedule),
+      message('$human', '@alice:example.org', {}, '$third'),
+    ];
+    const timelineSet = {
+      findEventById: (id: string) => events.find((event) => event.getId() === id),
+    } as EventTimelineSet;
+    const { renderer } = await mountFeature(
+      events.map((event, index) => ({ ...rowFor(event, index), timelineSet })),
+      '$thread',
+      undefined,
+      { tilePlacement: { start: 0 }, focusEventId: '$second' }
+    );
+    const second = renderer.root.findByProps({
+      'data-collapsed-turn': '',
+      'data-message-id': '$second',
+    });
+    expect(second.props['data-message-highlighted']).toBe(true);
+    const answer = renderer.root
+      .findAllByType(Message)
+      .find(({ props }) => props.mEvent === events[2]);
+    expect(answer?.props.collapse).toBe(false);
+    expect(answer?.props.reply).toBeUndefined();
+    const human = renderer.root
+      .findAllByType(Message)
+      .find(({ props }) => props.mEvent === events[4]);
+    expect(human?.props.reply?.props.replyEventId).toBe('$third');
+    act(() => {
+      second.findByProps({ 'data-message-disclosure-toggle': '' }).props.onClick();
+    });
+    const expanded = renderer.root
+      .findAllByType(Message)
+      .find(({ props }) => props.mEvent === events[1]);
+    expect(expanded?.props.collapse).toBe(false);
+    expect(expanded?.props.highlight).toBe(true);
+    expect(second.props['data-message-highlighted']).toBeUndefined();
   });
 
   it('keeps a trigger health notice in a full message row rather than a quiet marker', async () => {

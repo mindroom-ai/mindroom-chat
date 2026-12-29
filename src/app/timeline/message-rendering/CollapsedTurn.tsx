@@ -29,7 +29,7 @@ export function CollapsedTurn({
   displayName: string;
   timing?: ReplyTiming;
   toolCount?: number;
-  scheduled?: { ts: number; hour24Clock: boolean };
+  scheduled?: { ts: number; hour24Clock: boolean; highlighted?: boolean };
   disclose: boolean;
   children: (hidden: boolean) => ReactNode;
 }) {
@@ -66,11 +66,14 @@ export function CollapsedTurn({
   const meta = scheduled
     ? timeHourMinute(scheduled.ts, scheduled.hour24Clock, locale)
     : [elapsed, tools].filter(Boolean).join(' · ');
+  const highlightShell = hidden && scheduled?.highlighted;
   const shellStyle = disclose ? undefined : ({ display: 'contents' } as const);
 
   return (
     <div
       style={shellStyle}
+      className={highlightShell ? css.HighlightedDisclosure : undefined}
+      data-message-highlighted={highlightShell || undefined}
       data-collapsed-turn={disclose ? '' : undefined}
       data-message-id={hidden ? eventId : undefined}
       data-message-item={hidden ? rowIndex : undefined}

@@ -717,6 +717,12 @@ export const renderTimelineTiles = (p: {
     data: TimelineMessageData,
     timelineSet: EventTimelineSet
   ) => boolean;
+  /** Scheduled prompt disclosures are ordinary messages, but own their author line. */
+  isScheduledPromptRow?: (
+    event: MatrixEvent,
+    data: TimelineMessageData,
+    timelineSet: EventTimelineSet
+  ) => boolean;
   /** Of those, whether it shows beside the quiet markers next to it, in one row. */
   joinsQuietMarkerRun?: (
     event: MatrixEvent,
@@ -788,6 +794,7 @@ export const renderTimelineTiles = (p: {
     );
   };
   const { byAnchor, anchorByTail } = messageData.attachmentSends ?? {};
+  const { isScheduledPromptRow, getRowTimelineSet } = p;
   const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
       .filter((item) => item.index >= leadingOffset)
@@ -797,9 +804,12 @@ export const renderTimelineTiles = (p: {
     continuesAfterMetadata: threadId ? p.continuesAfterMetadata : undefined,
     hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
     breaksAuthorGroup:
-      !threadId && messageData.readHistoricalActivity
-        ? (event) => messageData.readHistoricalActivity?.(event) !== undefined
-        : undefined,
+      threadId && isScheduledPromptRow
+        ? (event) =>
+            isScheduledPromptRow(event, messageData, getRowTimelineSet?.(event) ?? timelineSet)
+        : !threadId && messageData.readHistoricalActivity
+          ? (event) => messageData.readHistoricalActivity?.(event) !== undefined
+          : undefined,
     countAttachments: (event) =>
       countTimelineAttachments(
         event,

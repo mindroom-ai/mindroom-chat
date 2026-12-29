@@ -570,6 +570,7 @@ export type TimelineViewportProps = {
     | 'captureRowEvents'
     | 'isLiveExpansionCandidate'
     | 'isQuietMarkerRow'
+    | 'isScheduledPromptRow'
     | 'joinsQuietMarkerRun'
     | 'wrapExpansion'
     | 'forkToRoomDialog'
@@ -589,6 +590,7 @@ export type TimelineViewportProps = {
     | 'captureRowEvents'
     | 'isLiveExpansionCandidate'
     | 'isQuietMarkerRow'
+    | 'isScheduledPromptRow'
     | 'joinsQuietMarkerRun'
     | 'measureElement'
     | 'beginRowInteraction'
@@ -721,6 +723,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
     renderEvent: p.tiles.renderEvent ?? feature.renderEvent,
     isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
     isQuietMarkerRow: feature.isQuietMarkerRow,
+    isScheduledPromptRow: feature.isScheduledPromptRow,
     joinsQuietMarkerRun: feature.joinsQuietMarkerRun,
     measureElement: list.ledger.measureElement,
     beginRowInteraction: list.ledger.beginRowInteraction,
@@ -765,9 +768,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
               aria-hidden
               style={{ height: overlay.topInset, flexShrink: 0 }}
             />
-            <TimelineEditInProgress value={editInProgress}>
-              {p.stickyTop}
-            </TimelineEditInProgress>
+            <TimelineEditInProgress value={editInProgress}>{p.stickyTop}</TimelineEditInProgress>
           </>
         )}
         <Box

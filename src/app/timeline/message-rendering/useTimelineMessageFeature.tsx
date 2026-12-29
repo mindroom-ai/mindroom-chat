@@ -179,6 +179,40 @@ const latestConfirmedOwnMessage = (
   return latest && isConfirmedMatrixEventId(latest.getId()) ? latest : undefined;
 };
 
+/** A scheduled prompt is still a message, but has its own disclosure and author line. */
+const isScheduledPrompt = (
+  event: MatrixEvent,
+  threadId: string | undefined,
+  content: Record<string, unknown>,
+  sendStatus: EventStatus | null
+) => {
+  if (
+    !threadId ||
+    event.getId() === threadId ||
+    event.getOriginalContent()[SOURCE_KIND_KEY] !== 'scheduled' ||
+    content[SOURCE_KIND_KEY] !== 'scheduled'
+  )
+    return false;
+  const relation = event.getRelation();
+  const taskId = content['io.mindroom.scheduled_task_id'];
+  return (
+    event.getType() === 'm.room.message' &&
+    relation?.rel_type === RelationType.Thread &&
+    relation.event_id === threadId &&
+    content.msgtype === 'm.text' &&
+    typeof taskId === 'string' &&
+    taskId.trim() !== '' &&
+    typeof content.body === 'string' &&
+    content.body.trim() !== '' &&
+    sendStatus !== EventStatus.NOT_SENT &&
+    !PENDING_SEND_STATUSES.has(sendStatus) &&
+    !getLongTextMxcUri(content) &&
+    !genuineReplyEventId(event) &&
+    !readStreamStatus(content) &&
+    !getAiRunInfo(content)
+  );
+};
+
 /**
  * Whether the row quotes what it replies to: a genuine reply (not a thread fallback) to a message
  * that does not show right above it (`previousEventId`, from `foldTimelineRowContexts`). A shelf
@@ -659,6 +693,27 @@ export const useTimelineMessageFeature = ({
     [client, room, threadId, trustVersion, userId]
   );
 
+  const isScheduledPromptRow = useCallback(
+    (event: MatrixEvent, data: TimelineMessageData, rowTimelineSet: EventTimelineSet): boolean => {
+      void trustVersion;
+      const id = event.getId();
+      if (!threadId || !id || event.getOriginalContent()[SOURCE_KIND_KEY] !== 'scheduled')
+        return false;
+      const prefix = forkPrefixThreadId(event, id, data.forkPrefixEventIds);
+      const eventRoom = rowEventRoom(client, room, event, prefix);
+      if (!isTrustedMindroomAgent(event.getSender(), userId, eventRoom)) return false;
+      const set = rowEditTimelineSet(eventRoom, prefix, rowTimelineSet);
+      const edited = getEditedEvent(id, event, set);
+      return isScheduledPrompt(
+        event,
+        prefix ?? threadId,
+        getLatestMessageContent(event, edited),
+        getSendStateEvent(event, edited).status
+      );
+    },
+    [client, room, threadId, trustVersion, userId]
+  );
+
   // Rows read mutable room state (sender profiles and encryption) on the next viewport render.
   const roomState = room.currentState;
   const roomStateVersion = getRoomStateVersion(roomState);
@@ -848,7 +903,19 @@ export const useTimelineMessageFeature = ({
         </CollapsibleMessage>
       );
       const cards = data.replyCards?.byReply.get(eventId);
-      const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
+      let replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
+      const replyTargetId =
+        threadId && kind !== 'sticker' && !isAgentReply && !replyEventId
+          ? genuineReplyEventId(event)
+          : undefined;
+      // A disclosure does not show the prompt's text. Keep an explicit human reply's context
+      // without echoing the reminder as a quote in the agent's automatic answer.
+      if (replyTargetId) {
+        const target =
+          timelineSet.findEventById?.(replyTargetId) ?? eventRoom.findEventById?.(replyTargetId);
+        if (target && isScheduledPromptRow(target, data, row.timelineSet))
+          replyEventId = replyTargetId;
+      }
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -1185,26 +1252,7 @@ export const useTimelineMessageFeature = ({
         contentProps.eventType === 'm.room.message' &&
         isAgentReply
       ) {
-        // Use the event's thread relation: edits may omit it and encrypted events keep it on the wire.
-        const taskId = content['io.mindroom.scheduled_task_id'];
-        const relation =
-          threadId && content[SOURCE_KIND_KEY] === 'scheduled' ? event.getRelation() : undefined;
-        const scheduled =
-          rowThreadId !== undefined &&
-          eventId !== rowThreadId &&
-          msgType === 'm.text' &&
-          relation?.rel_type === RelationType.Thread &&
-          relation.event_id === rowThreadId &&
-          typeof taskId === 'string' &&
-          taskId.trim() !== '' &&
-          typeof content.body === 'string' &&
-          content.body.trim() !== '' &&
-          !failedSend &&
-          !pendingSend &&
-          !getLongTextMxcUri(content) &&
-          !genuineReplyEventId(event) &&
-          !readStreamStatus(content) &&
-          !getAiRunInfo(content);
+        const scheduled = isScheduledPrompt(event, rowThreadId, content, sendState.status);
         // The writer removes the live hint on settlement; keep the original message mounted.
         if (scheduled || liveDisclosure || event.getOriginalContent()[hint] === true) {
           return (
@@ -1216,7 +1264,7 @@ export const useTimelineMessageFeature = ({
               displayName={contentProps.displayName}
               timing={replyTiming}
               toolCount={liveDisclosure ? getAiRunInfo(content)?.toolCount : undefined}
-              scheduled={scheduled ? { ts: contentProps.ts, hour24Clock } : undefined}
+              scheduled={scheduled ? { ts: contentProps.ts, hour24Clock, highlighted } : undefined}
               disclose={scheduled || liveDisclosure}
             >
               {message}
@@ -1245,6 +1293,7 @@ export const useTimelineMessageFeature = ({
       hideActivity,
       hour24Clock,
       imagePackRooms,
+      isScheduledPromptRow,
       liveExpansionIds,
       liveExpansionRevision,
       matchMessageLink,
@@ -1397,6 +1446,7 @@ export const useTimelineMessageFeature = ({
     captureRowEvents,
     rowRepaintRevision: `${decryptions}:${trustVersion}`,
     isQuietMarkerRow,
+    isScheduledPromptRow,
     joinsQuietMarkerRun,
     forksByPoint,
     forkToRoomDialog,

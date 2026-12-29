@@ -1,5 +1,6 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 
 const accentLine = createVar();
 const line = color.SurfaceVariant.ContainerLine;
@@ -85,6 +86,10 @@ export const Working = style({
   display: 'inline-flex',
   verticalAlign: 'top',
   fontWeight: config.fontWeight.W600,
+});
+export const HighlightedDisclosure = style({
+  backgroundColor: color.Primary.Container,
+  borderRadius: corner.row,
 });
 export const ScheduledIcon = style({
   marginInlineEnd: config.space.S200,
