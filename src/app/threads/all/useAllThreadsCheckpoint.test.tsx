@@ -127,6 +127,10 @@ import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
+  ROOM_OVERVIEW_HEIGHT,
+  ROOM_OVERVIEW_HEIGHT_FALLBACK,
+} from '../../ui/styles/threadHeaderInset';
+import {
   applyCrossRoomThreadIndexBatch,
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -6828,6 +6832,109 @@ const stubResizeObserver = () =>
       disconnect() {}
     }
   );
+
+it.each(['all', 'space'] as const)(
+  'seeds both insets before measuring a warm %s return',
+  (kind) => {
+    const { space, wrapper } = coldVisit();
+    const page = <AllThreadsView scope={kind === 'all' ? ALL_THREADS_SCOPE : { kind, space }} />;
+    const footer = '--room-footer-height';
+    let area: HTMLElement | null = null;
+    const insets = (area: HTMLElement | null) => [
+      area?.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT) ||
+        area?.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT_FALLBACK) ||
+        '',
+      area?.style.getPropertyValue(footer) ||
+        area?.style.getPropertyValue('--all-threads-footer-height-hint') ||
+        '',
+    ];
+    let toolbarHeight = 44;
+    let dockHeight = 72;
+    let beforeMeasure: string[] | undefined;
+    let duringListLayout: string[] | undefined;
+    const observed = new Map<Element, () => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly elements: Element[] = [];
+        constructor(private readonly callback: () => void) {}
+
+        observe(element: Element) {
+          this.elements.push(element);
+          observed.set(element, this.callback);
+        }
+
+        unobserve(element: Element) {
+          observed.delete(element);
+        }
+
+        disconnect() {
+          this.elements.forEach((element) => observed.delete(element));
+        }
+      }
+    );
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.hasAttribute('data-space-composer')) return dockHeight;
+      if (!this.querySelector(':scope > [data-room-thread-overview]')) return 0;
+      area = this.parentElement;
+      beforeMeasure = insets(area);
+      return toolbarHeight;
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.hasAttribute('data-space-threads-list') && area?.contains(this)) {
+        duringListLayout = insets(area);
+      }
+      return 600;
+    });
+
+    const view = render(page, { wrapper });
+    expect(beforeMeasure).toEqual(['', '']);
+    expect(duringListLayout).toEqual(['44px', '72px']);
+
+    toolbarHeight = 56;
+    dockHeight = 92;
+    const resize = () =>
+      act(() => {
+        const toolbar = area?.querySelector('[data-room-thread-overview]')?.parentElement;
+        const dock = area?.querySelector('[data-space-composer]');
+        expect(toolbar && observed.has(toolbar)).toBe(true);
+        expect(dock && observed.has(dock)).toBe(true);
+        new Set([observed.get(toolbar!), observed.get(dock!)]).forEach((notify) => notify?.());
+      });
+    resize();
+    expect(insets(area)).toEqual(['56px', '92px']);
+
+    view.rerender(null);
+    const writes = vi.spyOn(CSSStyleDeclaration.prototype, 'setProperty');
+    view.rerender(page);
+    expect(beforeMeasure).toEqual(['56px', '92px']);
+    expect(duringListLayout).toEqual(['56px', '92px']);
+    expect(
+      writes.mock.calls.filter(
+        ([property], index) =>
+          writes.mock.contexts[index] === area?.style &&
+          (property === ROOM_OVERVIEW_HEIGHT || property === footer)
+      )
+    ).toEqual([]);
+
+    view.rerender(null);
+    toolbarHeight = 64;
+    dockHeight = 108;
+    view.rerender(page);
+    expect(beforeMeasure).toEqual(['56px', '92px']);
+    expect(duringListLayout).toEqual(['64px', '108px']);
+
+    view.rerender(
+      <AllThreadsView scope={kind === 'space' ? ALL_THREADS_SCOPE : { kind: 'space', space }} />
+    );
+    expect(beforeMeasure).toEqual(['', '']);
+    expect(duringListLayout).toEqual(['64px', '108px']);
+  }
+);
 
 it.each(['list', 'group', 'columns'] as const)(
   'offers live Space %s cards on cold entry and immediate Back without partial counts',

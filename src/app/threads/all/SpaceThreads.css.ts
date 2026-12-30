@@ -104,6 +104,7 @@ const ThreadRegion = style({
   minInlineSize: 0,
   overflow: 'hidden',
 });
+export const footerHeightHint = '--all-threads-footer-height-hint';
 export const ThreadPage = style([
   ThreadRegion,
   {
@@ -111,6 +112,7 @@ export const ThreadPage = style([
     containerName: roomArea,
     containerType: 'size',
     paddingBlockStart: overviewInset,
+    vars: { '--room-footer-height': `var(${footerHeightHint})` },
   },
 ]);
 // Scroll behind the filters while the page still gives the composer a measured top limit.
