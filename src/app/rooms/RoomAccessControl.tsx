@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import {
   ClientEvent,
   EventType,
-  JoinRule,
+  type JoinRule,
   MatrixEvent,
   Room,
   RoomEvent,
@@ -31,6 +31,7 @@ import { isRoomId } from '../matrix/matrix';
 import { matchesEnum } from '../lib/matchesEnum';
 import { describeKnownError } from '../lib/describeError';
 import { ErrorDetail } from '../ui/ErrorDetail';
+import { summaryRequiresInvite } from './summaryRequiresInvite';
 
 /** The join rules access can be decided from. */
 export type RoomAccessJoinRule = JoinRule;
@@ -201,9 +202,7 @@ function RoomAccessSession({
   const rule = joinRule ?? cachedRoom?.getJoinRule?.();
   const joinable = !!rule && JOINABLE_RULES.has(rule);
   const knockable = !!rule && KNOCKABLE_RULES.has(rule);
-  const summaryBlocksOpening =
-    summaryMembership !== Membership.Invite &&
-    (rule === JoinRule.Invite || rule === JoinRule.Private);
+  const summaryBlocksOpening = summaryRequiresInvite(rule, summaryMembership);
   const routeOnSync =
     summaryBlocksOpening || (knockable && summaryMembership !== Membership.Invite);
   const requested =

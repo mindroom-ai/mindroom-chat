@@ -21,6 +21,7 @@ import { RoomSummaryLoader, type RoomSummaryState } from '../RoomSummaryLoader';
 import { knownPreviewName, previewAlias, previewName } from '../roomPreviewName';
 import { useLocalRoomSummary } from '../useLocalRoomSummary';
 import { RoomAccessControl } from '../RoomAccessControl';
+import { summaryRequiresInvite } from '../summaryRequiresInvite';
 import { JoinFailure } from '../JoinFailure';
 import * as roomCardCss from '../RoomCard.css';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -430,7 +431,7 @@ function SummaryCard({
   // A summary without a join rule comes from a public room, as the spec's default says.
   const joinRule = (summary.join_rule as JoinRule | undefined) ?? JoinRule.Public;
   const invited = summary.membership === Membership.Invite;
-  const inviteOnly = !invited && (joinRule === JoinRule.Invite || joinRule === JoinRule.Private);
+  const inviteOnly = summaryRequiresInvite(joinRule, summary.membership);
   const unverified = inviteOnly && (!isRoomId(verifiedRoomId) || roomId !== verifiedRoomId);
   const exitBusy = useState(false);
   const unavailable = (
