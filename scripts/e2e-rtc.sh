@@ -61,6 +61,7 @@ authorization() {
 import errno
 import socket
 import sys
+import time
 from pathlib import Path
 
 from stack import StackError, process_matches, require_slot_claim, stop_process
@@ -68,6 +69,7 @@ from stack import StackError, process_matches, require_slot_claim, stop_process
 state, port, action, owner, slot = sys.argv[1:]
 pid_file = Path(state) / "auth.pid"
 marker = f"--e2e-rtc-auth={state}"
+deadline = None
 try:
     if pid_file.is_symlink() or (pid_file.exists() and not pid_file.is_file()):
         raise StackError(f"refusing unknown PID file {pid_file}")
@@ -90,10 +92,19 @@ try:
             if owner:
                 require_slot_claim(int(slot))
             stop_process(pid, marker, group=False, stdout=stdout)
-    with socket.socket() as probe:
-        probe.settimeout(0.5)
-        if probe.connect_ex(("127.0.0.1", int(port))) != errno.ECONNREFUSED:
-            raise StackError(f"RTC authorization port {port} is not confirmed free")
+            deadline = time.monotonic() + 2
+    while True:
+        remaining = 0.5 if deadline is None else deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        with socket.socket() as probe:
+            probe.settimeout(min(0.5, remaining))
+            if probe.connect_ex(("127.0.0.1", int(port))) == errno.ECONNREFUSED:
+                sys.exit(0)
+        if deadline is None or (remaining := deadline - time.monotonic()) <= 0:
+            break
+        time.sleep(min(0.05, remaining))
+    raise StackError(f"RTC authorization port {port} is not confirmed free")
 except (StackError, OSError, ValueError) as error:
     sys.exit(f"e2e-rtc: {error}")
 PY

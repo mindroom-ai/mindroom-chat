@@ -726,6 +726,88 @@ esac
                     if process.poll() is None:
                         process.terminate()
 
+    def test_rtc_waits_for_port_refusal_only_after_stopping_owned_auth(self) -> None:
+        rtc = self.install_real_rtc()
+        (self.tmp / "bin/docker").write_text('#!/bin/sh\n[ "$1" = ps ]\n')
+        # Drive the actual RTC shell and claim checks with a private, deterministic socket and clock.
+        with (self.repo / "scripts/agent-stack/stack.py").open("a") as stack:
+            stack.write('''
+mode = os.environ["PROBE_MODE"]
+clock = probes = 0
+def record(event):
+    with open(os.environ["EVENTS"], "a") as out:
+        print(event, file=out)
+
+def process_matches(pid, *markers, **kwargs):
+    assert pid == 123
+    return None if mode == "unknown" else mode != "unowned"
+
+def stop_process(pid, marker, *, group, stdout):
+    assert pid == 123 and not group and stdout is None
+    assert marker.endswith("/" + Path(os.environ["E2E_SLOT_CLAIM"]).name)
+    record("stop")
+
+def sleep(seconds):
+    global clock
+    assert seconds > 0
+    clock += seconds
+    record(f"wait {clock}")
+
+class Probe:
+    def __enter__(self): return self
+    def __exit__(self, *_): pass
+    def settimeout(self, timeout): self.timeout = timeout
+    def connect_ex(self, address):
+        global clock, probes
+        probes += 1
+        assert probes < 60 and address == ("127.0.0.1", 12345)
+        assert 0 < self.timeout <= min(0.5, 2 - clock) + 1e-9
+        if mode == "busy":
+            clock += self.timeout  # Even a slow probe must not overrun the deadline.
+        record(f"probe {clock}")
+        if mode == "lost" and probes == 2:
+            live = Path(os.environ["E2E_LIVE_SLOTS_DIR"]) / "1.live.json"
+            live.unlink()
+            live.write_text("replacement")
+        return errno.ECONNREFUSED if mode in ("transient", "lost") and probes > 1 else errno.EAGAIN
+
+socket.socket = Probe
+time.monotonic = lambda: clock
+time.sleep = sleep
+''')
+        state = Path(self.env["RTC_STATE"])
+        claim, live = self.slots / ".e2e-1.fixture", self.slots / "1.live.json"
+        claim.touch()
+        for mode, expected in (("transient", 0), ("busy", 1), ("startup", 2), ("unowned", 1), ("unknown", 1), ("lost", 2)):
+            with self.subTest(mode=mode):
+                live.unlink(missing_ok=True)
+                self.events.unlink(missing_ok=True)
+                os.link(claim, live)
+                state.mkdir(exist_ok=True)
+                (state / "auth.owner").write_text(claim.name)
+                if mode != "startup":
+                    (state / "auth.pid").write_text("123")
+                else:
+                    (state / "auth.pid").unlink(missing_ok=True)
+                command = ("preflight",) if mode == "startup" else ("down", claim.name)
+                out = self.done(self.start(rtc, "1", *command, E2E_SLOT_CLAIM=str(claim),
+                                           PROBE_MODE=mode, FIXTURE_AUTH_PORT="12345"), expected, timeout=8)
+                events = self.journal()
+                if mode in ("startup", "unowned", "unknown"):
+                    self.assertEqual(events, [] if mode == "unknown" else ["probe 0"])
+                else:
+                    self.assertEqual([event.split()[0] for event in events[:3]], ["stop", "probe", "wait"])
+                    self.assertGreaterEqual(sum(event.startswith("probe ") for event in events), 2)
+                if mode == "busy":
+                    self.assertAlmostEqual(float(events[-1].split()[1]), 2)
+                    self.assertIn("not confirmed free", out)
+                self.assertEqual(state.exists(), mode != "transient")
+                if mode == "lost":
+                    self.assertEqual(live.read_text(), "replacement")
+                    self.assertIn("lost the slot claim", out)
+                else:
+                    self.assertTrue(live.samefile(claim))
+
     def test_rtc_docker_failure_still_stops_only_owned_authorization(self) -> None:
         rtc = self.install_real_rtc()
         (self.tmp / "bin/docker").write_text('''#!/bin/sh
