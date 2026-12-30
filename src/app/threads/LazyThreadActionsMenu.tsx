@@ -1,4 +1,5 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useLayoutEffect } from 'react';
+import { stopPropagation } from '../lib/keyboard';
 import { PowerLevelsContextProvider, usePowerLevels } from '../matrix/hooks/usePowerLevels';
 import type { ThreadActionsMenuProps } from './ThreadActionsMenu';
 
@@ -6,13 +7,34 @@ const ThreadActionsMenu = lazy(() =>
   import('./ThreadActionsMenu').then((module) => ({ default: module.ThreadActionsMenu }))
 );
 
+function PendingThreadActionsMenu({ onClose }: Pick<ThreadActionsMenuProps, 'onClose'>) {
+  useLayoutEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const dismiss = () => onClose();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && stopPropagation(event)) {
+        event.preventDefault();
+        dismiss();
+      } else if (event.key === 'Tab' && !event.defaultPrevented) dismiss();
+    };
+    // A new press dismisses the pending menu, not the release that opened it.
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onClose]);
+  return null;
+}
+
 /** Open on demand; cards and sidebar entries outside the room provide the actual row's power. */
 export function LazyThreadActionsMenu({
   ownPower = false,
   ...props
 }: ThreadActionsMenuProps & { ownPower?: boolean }) {
   const menu = (
-    <Suspense fallback={null}>
+    <Suspense fallback={<PendingThreadActionsMenu onClose={props.onClose} />}>
       <ThreadActionsMenu {...props} />
     </Suspense>
   );
