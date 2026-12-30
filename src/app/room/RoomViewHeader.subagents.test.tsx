@@ -1192,6 +1192,28 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     }
   });
 
+  it('closes More Options when the beside thread changes without replacing its button', () => {
+    const props = { openThreadId: THREAD };
+    const { host, rerender, unmount } = renderDomHeader(props);
+    try {
+      const more = host.querySelector<HTMLButtonElement>('[data-room-more-options]')!;
+      actInDom(() => more.click());
+      expect(more.getAttribute('aria-expanded')).toBe('true');
+      const leave = Array.from(host.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Leave Room'
+      )!;
+      expect(leave.isConnected).toBe(true);
+
+      props.openThreadId = '$other:example.org';
+      rerender();
+      expect(host.querySelector('[data-room-more-options]')).toBe(more);
+      expect(more.getAttribute('aria-expanded')).toBe('false');
+      expect(leave.isConnected).toBe(false);
+    } finally {
+      unmount();
+    }
+  });
+
   it.each(['move', 'pick'])(
     'keeps the notifications submenu anchored on move and does not restore More Options on pick (%s)',
     async (action) => {

@@ -453,7 +453,7 @@ export function RoomViewHeader({
   const canvasesHere = showCanvases ? canvases : [];
   const needsCanvasChooser = canvasesHere.length > 1;
   const { opening, open, close, finish, trap, layerRef } = useObjectMenuState<RoomMenuOpening>(
-    `${room.roomId}:${threadId ?? ''}:${passive}`,
+    `${room.roomId}:${conversationThreadId ?? ''}:${passive}`,
     undefined,
     focusHeader
   );
