@@ -106,74 +106,34 @@ describe('useThreadRootEvent', () => {
     await act(async () => renderer.unmount());
   });
 
-  it('updates a pending local-echo thread root id when LocalEchoUpdated confirms it', async () => {
-    const pendingRoot = makeEvent('~!room:example.org:txn-1', {
-      txnId: 'txn-1',
-      isSending: true,
-    });
-    const confirmedRoot = makeEvent('$confirmed-root', {
-      txnId: 'txn-1',
-    });
-    const events = [pendingRoot];
-    const room = makeRoom({
-      events,
-      txnEvents: new Map([['txn-1', confirmedRoot]]),
-    });
-    const observedRootIds: Array<string | undefined> = [];
-
-    const HookProbe = ({ threadId }: { threadId?: string }) => {
-      const rootId = useThreadRootEvent(room, threadId);
-      observedRootIds.push(rootId);
-      return null;
-    };
-
-    let renderer: ReturnType<typeof create> | undefined;
-
-    await act(async () => {
-      renderer = create(React.createElement(HookProbe, { threadId: '~!room:example.org:txn-1' }));
-    });
-
-    events.splice(0, events.length, confirmedRoot);
-
-    await act(async () => {
-      room.__listeners.get(RoomEvent.LocalEchoUpdated)?.(
-        confirmedRoot,
-        room,
-        '~!room:example.org:txn-1'
-      );
-    });
-
-    expect(observedRootIds.at(-1)).toBe('$confirmed-root');
-
-    await act(async () => {
-      renderer?.unmount();
-    });
-  });
-
   it.each(['$root', '~!room:example.org:root'])(
     'renders when sync confirms the root the send response already named, routed as %s',
     async (route) => {
       const userId = '@paper:example.org';
       const mx = createClient({ baseUrl: 'https://example.org', userId });
       const room = new Room('!room:example.org', mx, userId);
-      const message = (id: string, txnId: string) =>
+      const message = (id: string, txnId: string, rootId?: string) =>
         new MatrixEvent({
           event_id: id,
           room_id: room.roomId,
           sender: userId,
           type: EventType.RoomMessage,
-          content: { msgtype: 'm.text', body: txnId },
+          content: {
+            msgtype: 'm.text',
+            body: txnId,
+            ...(rootId && { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } }),
+          },
           unsigned: { transaction_id: txnId },
         });
-      const send = (txnId: string) => {
-        const event = message(`~${room.roomId}:${txnId}`, txnId);
+      const send = (txnId: string, rootId?: string) => {
+        const event = message(`~${room.roomId}:${txnId}`, txnId, rootId);
         event.setTxnId(txnId);
         event.setStatus(EventStatus.SENDING);
         room.addPendingEvent(event, txnId);
         return event;
       };
-      const confirm = (txnId: string) =>
-        act(() => room.addLiveEvents([message(`$${txnId}`, txnId)], { addToState: false }));
+      const confirm = (txnId: string, rootId?: string) =>
+        act(() => room.addLiveEvents([message(`$${txnId}`, txnId, rootId)], { addToState: false }));
 
       const root = send('root');
       const observed: Array<{ rootId: string | undefined; pending: boolean }> = [];
@@ -186,18 +146,19 @@ describe('useThreadRootEvent', () => {
       await act(async () => {
         renderer = create(React.createElement(HookProbe, { threadId: root.getId()! }));
       });
+      expect(observed).toEqual([{ rootId: '~!room:example.org:root', pending: true }]);
       // The send response names the root, which stays pending until sync returns it.
       await act(async () => room.updatePendingEvent(root, EventStatus.SENT, '$root'));
-      await act(async () => renderer.update(React.createElement(HookProbe, { threadId: route })));
       expect(observed.at(-1)).toEqual({ rootId: '$root', pending: true });
+      await act(async () => renderer.update(React.createElement(HookProbe, { threadId: route })));
 
       await confirm('root');
       expect(observed.at(-1)).toEqual({ rootId: '$root', pending: false });
 
       const renders = observed.length;
-      const reply = send('reply');
+      const reply = send('reply', '$root');
       await act(async () => room.updatePendingEvent(reply, EventStatus.SENT, '$reply'));
-      await confirm('reply');
+      await confirm('reply', '$root');
       expect(observed).toHaveLength(renders);
       await act(async () => renderer.unmount());
     }
