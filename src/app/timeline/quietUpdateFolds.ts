@@ -57,15 +57,19 @@ export type QuietUpdateRules = Parameters<typeof planFolds>[1] & {
   audits?: MembershipFoldView;
 };
 
+const isScheduleOrTriggerKind = (kind: unknown) =>
+  typeof kind === 'string' &&
+  /^(scheduled|silent_scheduled|external_trigger|reactive_trigger)$/.test(kind);
+
 const isRelay = (content: Record<string, unknown>) => {
   const kind = content[SOURCE_KIND_KEY];
-  // A todo dispatch names the person who authorized it, not a relayed human author.
+  if (kind === 'trusted_internal_relay') return true;
+  // For schedules and triggers, original_sender names the owner, not a relayed human author.
+  if (!(ORIGINAL_SENDER_KEY in content) || isScheduleOrTriggerKind(kind)) return false;
+  // Hook dispatches include authorized automation (todo pokes) and current or historical Slack relays.
+  const source = content[HOOK_SOURCE_KEY];
   return (
-    kind === 'trusted_internal_relay' ||
-    (ORIGINAL_SENDER_KEY in content &&
-      (kind !== 'hook_dispatch' ||
-        (typeof content[HOOK_SOURCE_KEY] === 'string' &&
-          content[HOOK_SOURCE_KEY].startsWith('slack/'))))
+    kind !== 'hook_dispatch' || (typeof source === 'string' && /^slack(?:-watch)?\//.test(source))
   );
 };
 const isAutomatedWake = (content: Record<string, unknown>, kind: unknown, ts: number) => {
@@ -75,10 +79,7 @@ const isAutomatedWake = (content: Record<string, unknown>, kind: unknown, ts: nu
     !readOwnStreamStatus(content) &&
     (notice
       ? notice.kind === 'todo-poke' || notice.kind === 'trigger-wake'
-      : typeof kind === 'string' &&
-        /^(scheduled|silent_scheduled|external_trigger|reactive_trigger|hook|hook_dispatch)$/.test(
-          kind
-        ))
+      : isScheduleOrTriggerKind(kind) || kind === 'hook' || kind === 'hook_dispatch')
   );
 };
 

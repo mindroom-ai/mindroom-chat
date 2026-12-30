@@ -341,7 +341,7 @@ const quietReply = (offset: number, target = '$todo', extra = {}) =>
     'm.relates_to': { 'io.mindroom.in_reply_to': { event_id: target } },
     ...extra,
   });
-const todoWake = (extra = {}) =>
+const todoWake = () =>
   event('$todo', 4, 'm.room.message', {
     msgtype: 'm.text',
     body: 'Review the sample item',
@@ -352,7 +352,6 @@ const todoWake = (extra = {}) =>
       version: 1,
       items: [{ id: 'sample', title: 'Review the sample item', priority: 'low' }],
     },
-    ...extra,
   });
 
 function QuietTimeline({
@@ -485,9 +484,66 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
     expect(shownSourceIds(container)).toEqual([ROOT, '$after']);
   });
 
+  it.each(['scheduled', 'external_trigger', 'reactive_trigger'])(
+    'pairs an owner-bearing %s wake with its explicitly linked quiet result',
+    (kind) => {
+      const { room } = fixture();
+      const prompt = event('$wake', 1, 'm.room.message', {
+        msgtype: 'm.text',
+        body: 'Run the sample check',
+        'com.mindroom.source_kind': kind,
+        'com.mindroom.original_sender': MEMBER,
+        ...(kind === 'scheduled' && { 'io.mindroom.scheduled_task_id': 'sample-check' }),
+        ...(thread && { 'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT } }),
+      });
+      // A detached trigger audit already absorbs its wake in the legacy thread projection.
+      const result =
+        !thread || kind === 'scheduled'
+          ? run('$audit', 2, { trigger_event_id: '$wake' }, thread ? reference() : {})
+          : quietReply(2, '$wake', {
+              'm.relates_to': {
+                rel_type: RelationType.Thread,
+                event_id: ROOT,
+                'm.in_reply_to': { event_id: '$wake' },
+              },
+            });
+      const rows = [event(ROOT, 0), prompt, result, event('$after', 3)];
+      const { container } = render(<QuietTimeline room={room} rows={rows} thread={thread} />);
+      expect(shownSourceIds(container)).toEqual([ROOT, '$after']);
+      fireEvent.click(screen.getByRole('button', { name: /^nothing to report$/i }));
+      expect(screen.getByText('Run the sample check')).toBeTruthy();
+    }
+  );
+
+  it.each([
+    ['hook_dispatch', 'slack/channel/1.2'],
+    ['hook_dispatch', 'slack-watch/sample-watch'],
+    ['hook', 'sample/comment'],
+    ['trusted_internal_relay', undefined],
+    ['unknown', undefined],
+    [undefined, undefined],
+  ])('keeps a human relay visible beside its quiet answer (%s, %s)', (kind, source) => {
+    const { room } = fixture();
+    const relation = thread ? { rel_type: RelationType.Thread, event_id: ROOT } : undefined;
+    const prompt = event('$relayed-prompt', 1, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Could you check this?',
+      'com.mindroom.original_sender': MEMBER,
+      ...(kind && { 'com.mindroom.source_kind': kind }),
+      ...(source && { 'com.mindroom.hook_source': source }),
+      ...(relation && { 'm.relates_to': relation }),
+    });
+    const result = quietReply(2, '$relayed-prompt', {
+      'm.relates_to': { ...relation, 'm.in_reply_to': { event_id: '$relayed-prompt' } },
+    });
+    const rows = [event(ROOT, 0), prompt, result];
+    const { container } = render(<QuietTimeline room={room} rows={rows} thread={thread} />);
+    expect(shownSourceIds(container)).toEqual([ROOT, '$relayed-prompt']);
+    expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
+  });
+
   it.each([
     'visible row',
-    'human relay',
     'untrusted wake',
     'untrusted reply',
     'fallback',
@@ -496,9 +552,7 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
     'pending tool',
   ])('keeps an unsafe pair separate: %s', (scenario) => {
     const { room } = fixture();
-    const wake = todoWake(
-      scenario === 'human relay' ? { 'com.mindroom.hook_source': 'slack/channel/1.2' } : {}
-    );
+    const wake = todoWake();
     const reply = quietReply(
       6,
       '$todo',
@@ -544,9 +598,7 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
     const { container } = render(
       <QuietTimeline room={room} rows={[event(ROOT, 0), wake, ...other, reply]} thread={thread} />
     );
-    const isFolded = ['visible row', 'human relay', 'untrusted wake', 'fallback'].includes(
-      scenario
-    );
+    const isFolded = ['visible row', 'untrusted wake', 'fallback'].includes(scenario);
     expect(shownSourceIds(container)).toEqual([
       ROOT,
       '$todo',
