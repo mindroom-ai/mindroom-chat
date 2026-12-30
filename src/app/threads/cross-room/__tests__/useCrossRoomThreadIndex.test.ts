@@ -17,6 +17,7 @@ import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import {
   createClient,
+  ReceiptType,
   RoomEvent,
   Room as SdkRoom,
   RoomStateEvent,
@@ -244,10 +245,10 @@ const makeRoom = (
 
 const makeRoomWithThreads = (
   roomId: string,
-  threadRoots: Array<{ id: string; body: string; sender?: string }>
+  threadRoots: Array<{ id: string; body: string; sender?: string; ts?: number }>
 ) => {
-  const roots = threadRoots.map(({ id, body, sender }) =>
-    makeEvent({ id, body, roomId, ...(sender && { sender }) })
+  const roots = threadRoots.map(({ id, body, sender, ts }) =>
+    makeEvent({ id, body, roomId, ...(sender && { sender }), ...(ts !== undefined && { ts }) })
   );
   const threads = roots.map((root) => makeThread(root));
   const eventMap = new Map<string, MatrixEvent>(
@@ -269,6 +270,7 @@ const makeRoomWithThreads = (
     findEventById: vi.fn((eventId: string) => eventMap.get(eventId)),
     getMember: vi.fn(() => undefined),
     getEventReadUpTo: vi.fn(() => undefined),
+    getReadReceiptForUserId: vi.fn<Room['getReadReceiptForUserId']>(() => null),
     getLiveTimeline: vi.fn(() => ({
       getState: () => ({
         getStateEvents: () => [],
@@ -1975,7 +1977,7 @@ describe('useCrossRoomThreadIndex', () => {
     expect(queriedThreadIds).toEqual(new Set(['$root-3']));
   });
 
-  it('refreshes all room threads for own unthreaded receipts, none for main-timeline ones', async () => {
+  it('refreshes all room threads for own unthreaded receipts', async () => {
     const { room } = makeRoomWithThreadReplies('!room:example.org', 3);
     const mx = makeClient(room);
     matrixClientMock.mockReturnValue(mx);
@@ -2005,8 +2007,37 @@ describe('useCrossRoomThreadIndex', () => {
     });
     await flushScheduledWork();
     expect(new Set(room.getThread.mock.calls.map(([threadId]) => threadId))).toEqual(allRootIds);
+  });
 
+  it('clears a root-only unread stripe when an own main receipt reaches it', async () => {
+    const userId = '@me:example.org';
+    const { room } = makeRoomWithThreads('!room:example.org', [
+      { id: '$covered', body: 'Read thread', ts: 100 },
+      { id: '$later', body: 'Unread thread', ts: 300 },
+    ]);
+    matrixClientMock.mockReturnValue(makeClient(room));
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    await act(async () => {
+      const view = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+      onTestFinished(() => {
+        act(() => view.unmount());
+      });
+    });
+    await flushScheduledWork();
+
+    const entry = (id: string) =>
+      store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(room.roomId, id));
+    expect(entry('$covered')?.isUnread).toBe(true);
+    const later = entry('$later');
+    expect(later?.isUnread).toBe(true);
     room.getThread.mockClear();
+    // The replies are already read. A main receipt can clear the root even when it names a
+    // later main-timeline event rather than that root.
+    const data = { ts: 200, thread_id: 'main' };
+    room.getReadReceiptForUserId.mockImplementation((_userId, _ignore, type) =>
+      type === ReceiptType.ReadPrivate ? { eventId: '$main-event', data } : null
+    );
     await act(async () => {
       room.emit(
         RoomEvent.Receipt,
@@ -2014,7 +2045,7 @@ describe('useCrossRoomThreadIndex', () => {
           id: '$receipt-main',
           eventType: 'm.receipt',
           content: {
-            '$reply-1': { 'm.read': { '@me:example.org': { ts: 300, thread_id: 'main' } } },
+            '$main-event': { [ReceiptType.ReadPrivate]: { [userId]: data } },
           },
           roomId: room.roomId,
         }),
@@ -2023,7 +2054,9 @@ describe('useCrossRoomThreadIndex', () => {
       await Promise.resolve();
     });
     await flushScheduledWork();
-    expect(room.getThread).not.toHaveBeenCalled();
+    expect(entry('$covered')?.isUnread).toBe(false);
+    expect(entry('$later')).toBe(later);
+    expect(new Set(room.getThread.mock.calls.map(([id]) => id))).toEqual(new Set(['$covered']));
   });
 
   it('clears only the locally seen root without a receipt event', async () => {

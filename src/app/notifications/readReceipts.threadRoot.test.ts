@@ -1,9 +1,19 @@
-import { createClient, MatrixEvent, ReceiptType, RelationType, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  Direction,
+  MatrixEvent,
+  NotificationCountType,
+  ReceiptType,
+  RelationType,
+  Room,
+} from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
-import { roomHaveUnread } from '../matrix/room';
-import { clearSeenThreadRoots } from '../matrix/seenThreadRoots';
+import { markClientDeactivated } from '../matrix/client/closeClient';
+import { getThreadRootReadAction, roomHaveUnread } from '../matrix/room';
+import { clearSeenThreadRoots, isSeenThreadRoot } from '../matrix/seenThreadRoots';
+import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { markThreadAsRead } from './readReceipts';
 
 // Reading a thread reads its root, which belongs to the main timeline. A main receipt reads all of
@@ -31,7 +41,7 @@ const message = (id: string, ts: number, threadId?: string) =>
  * A room the reader read up to `$older`; then Bob started two threads, each with a reply the
  * thread knows from its root's summary.
  */
-const setupRoom = async () => {
+const setupRoom = async ({ offWindow = false } = {}) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   const room = new Room(ROOM_ID, mx, USER_ID);
@@ -51,7 +61,7 @@ const setupRoom = async () => {
       },
     })
   );
-  const threads = ['$first', '$second'].map((rootId, index) => {
+  const threads = (offWindow ? ['$first'] : ['$first', '$second']).map((rootId, index) => {
     const root = message(rootId, 2000 + index * 1000);
     const reply = message(`${rootId}-reply`, 2500 + index * 1000, rootId);
     root.setUnsigned({
@@ -63,10 +73,16 @@ const setupRoom = async () => {
         },
       },
     });
-    timelineSet.addLiveEvent(root, { addToState: false });
+    if (!offWindow) timelineSet.addLiveEvent(root, { addToState: false });
     return { root, thread: room.createThread(rootId, root, [], false) };
   });
   await vi.waitFor(() => threads.forEach(({ thread }) => expect(thread.replyToEvent).toBeTruthy()));
+  if (offWindow) {
+    timelineSet.resetLiveTimeline('earlier');
+    room.getLiveTimeline().setPaginationToken('earlier', Direction.Backward);
+    room.setUnreadNotificationCount(NotificationCountType.Total, 1);
+    vi.spyOn(mx, 'getPushActionsForEvent').mockReturnValue({ notify: true, tweaks: {} });
+  }
   return { mx, room, requests, roots: threads.map(({ root }) => root) };
 };
 
@@ -89,6 +105,7 @@ describe('reading the root of an opened thread', () => {
   afterEach(() => {
     Thread.hasServerSideSupport = previousThreadSupport;
     clearSeenThreadRoots(USER_ID);
+    clearThreadReceiptTargets(USER_ID);
     vi.restoreAllMocks();
   });
 
@@ -117,6 +134,7 @@ describe('reading the root of an opened thread', () => {
       ]);
       expect(isMainTimelineMessageUnread(room, first, USER_ID)).toBe(false);
       expect(roomHaveUnread(mx, room)).toBe(false);
+      expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$second')).toBe(false);
 
       // Nothing is left to read, so reading again sends nothing.
       requests.mockClear();
@@ -124,6 +142,101 @@ describe('reading the root of an opened thread', () => {
       expect(receipts(requests)).toEqual([]);
     }
   );
+
+  it.each([false, true])(
+    'reads the off-window root locally when no main target reaches it (older target: %s)',
+    async (olderTarget) => {
+      const { mx, room, requests, roots } = await setupRoom({ offWindow: true });
+      const root = roots[0]!;
+      if (olderTarget) {
+        const older = new MatrixEvent({
+          ...message('$older-state', 1750).event,
+          type: 'm.room.topic',
+          state_key: '',
+          content: { topic: 'Reading group' },
+        });
+        room.getUnfilteredTimelineSet().addLiveEvent(older, { addToState: false });
+      } else {
+        expect(room.getLiveTimeline().getEvents()).toEqual([]);
+      }
+      expect(room.getThread('$first')?.rootEvent).toBe(root);
+      expect(getThreadRootReadAction(mx, room, root)).toBe('receipt');
+
+      await markThreadAsRead(mx, ROOM_ID, '$first', false);
+
+      expect(receipts(requests)).toEqual([
+        { type: ReceiptType.Read, eventId: '$first-reply', body: { thread_id: '$first' } },
+      ]);
+      expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$first')).toBe(true);
+      expect(isMainTimelineMessageUnread(room, root, USER_ID)).toBe(false);
+    }
+  );
+
+  it('neither remembers the opened root nor forgets prior seen roots on a failed main receipt', async () => {
+    const { mx, requests } = await setupRoom();
+    await markThreadAsRead(mx, ROOM_ID, '$second', false);
+    expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$second')).toBe(true);
+    requests.mockClear();
+    requests.mockRejectedValueOnce(new Error('Main receipt failed'));
+
+    await markThreadAsRead(mx, ROOM_ID, '$first', false);
+
+    expect(receipts(requests)).toEqual([
+      { type: ReceiptType.Read, eventId: '$second', body: { thread_id: 'main' } },
+      { type: ReceiptType.Read, eventId: '$first-reply', body: { thread_id: '$first' } },
+    ]);
+    expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$first')).toBe(false);
+    expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$second')).toBe(true);
+
+    // With just the receipts the server acknowledged, the failed root read can be retried.
+    const reloaded = await setupRoom();
+    await markThreadAsRead(reloaded.mx, ROOM_ID, '$first', false);
+    expect(receipts(reloaded.requests)).toContainEqual({
+      type: ReceiptType.Read,
+      eventId: '$second',
+      body: { thread_id: 'main' },
+    });
+  });
+
+  it.each(['account', 'room'])(
+    'drops an old queued root read after %s replacement',
+    async (kind) => {
+      const { mx, requests } = await setupRoom();
+      await markThreadAsRead(mx, ROOM_ID, '$second', false);
+      requests.mockClear();
+      const read = markThreadAsRead(mx, ROOM_ID, '$first', false, undefined, []);
+      if (kind === 'account') markClientDeactivated(mx);
+      else {
+        const replacement = new Room(ROOM_ID, mx, USER_ID);
+        replacement.getUnfilteredTimelineSet().addLiveEvent(message('$replacement', 4000), {
+          addToState: false,
+        });
+        mx.store.storeRoom(replacement);
+      }
+      await read;
+
+      expect(receipts(requests)).toEqual([]);
+      expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$first')).toBe(false);
+      expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$second')).toBe(true);
+    }
+  );
+
+  it('does not read an unrelated main message that arrives while the root read is queued', async () => {
+    const { mx, room, requests } = await setupRoom();
+    await markThreadAsRead(mx, ROOM_ID, '$second', false);
+    requests.mockClear();
+
+    const read = markThreadAsRead(mx, ROOM_ID, '$first', false);
+    const newMessage = message('$unrelated', 4000);
+    room.getUnfilteredTimelineSet().addLiveEvent(newMessage, { addToState: false });
+    await read;
+
+    expect(receipts(requests)).toEqual([
+      { type: ReceiptType.Read, eventId: '$first-reply', body: { thread_id: '$first' } },
+    ]);
+    expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$first')).toBe(true);
+    expect(isMainTimelineMessageUnread(room, newMessage, USER_ID)).toBe(true);
+  });
 
   it('never sends an unthreaded receipt, which would read every thread', async () => {
     const { mx, requests } = await setupRoom();

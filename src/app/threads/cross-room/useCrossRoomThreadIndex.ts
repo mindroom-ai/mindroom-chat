@@ -16,12 +16,14 @@ import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../../matrix/protocol/background
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
+import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import { RoomEvent, RoomStateEvent, type RoomEventHandlerMap } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { onReceiptProofHydrated } from '../../matrix/receiptReadTs';
+import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
+import { onReceiptProofHydrated, ownReceipts } from '../../matrix/receiptReadTs';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -139,53 +141,20 @@ const getReplaceRelationTargetId = (event: MatrixEvent | undefined): string | un
     : undefined;
 };
 
-const MAIN_TIMELINE_RECEIPT_THREAD_ID = 'main';
-
-type OwnReceiptTargets = {
-  threadRootIds: string[];
-  hasUnthreadedReceipt: boolean;
-};
-
 /**
- * Thread unread state derives only from the current user's thread and
- * unthreaded receipts (see getThreadUnread), so receipts from other users
- * and main-timeline receipts never change an index entry. Own receipts with
- * a thread_id affect only that thread; own unthreaded receipts can affect
- * any thread in the room.
+ * The card combines unread replies and an unread main-timeline root. Own thread receipts only
+ * affect their thread, own main receipts can read roots, and unthreaded receipts can read both.
  */
-const getOwnReceiptTargets = (event: MatrixEvent, userId: string): OwnReceiptTargets => {
-  const targets: OwnReceiptTargets = { threadRootIds: [], hasUnthreadedReceipt: false };
-  const content = event.getContent?.();
-  if (!content || typeof content !== 'object' || Array.isArray(content)) return targets;
-
+const getOwnReceiptTargets = (event: MatrixEvent, userId: string) => {
   const threadRootIds = new Set<string>();
-  Object.values(content).forEach((receiptsByType) => {
-    if (!receiptsByType || typeof receiptsByType !== 'object' || Array.isArray(receiptsByType)) {
-      return;
-    }
-    Object.values(receiptsByType as Record<string, unknown>).forEach((receiptsByUser) => {
-      if (!receiptsByUser || typeof receiptsByUser !== 'object' || Array.isArray(receiptsByUser)) {
-        return;
-      }
-      if (!(userId in (receiptsByUser as Record<string, unknown>))) return;
-
-      const ownReceipt = (receiptsByUser as Record<string, unknown>)[userId];
-      const threadId =
-        ownReceipt && typeof ownReceipt === 'object' && !Array.isArray(ownReceipt)
-          ? (ownReceipt as { thread_id?: unknown }).thread_id
-          : undefined;
-      if (threadId === MAIN_TIMELINE_RECEIPT_THREAD_ID) return;
-      if (typeof threadId === 'string') {
-        threadRootIds.add(threadId);
-        return;
-      }
-
-      targets.hasUnthreadedReceipt = true;
-    });
-  });
-
-  targets.threadRootIds = Array.from(threadRootIds);
-  return targets;
+  let hasMainReceipt = false;
+  let hasUnthreadedReceipt = false;
+  for (const { data } of ownReceipts(event, userId)) {
+    if (data.thread_id === MAIN_ROOM_TIMELINE) hasMainReceipt = true;
+    else if (typeof data.thread_id === 'string') threadRootIds.add(data.thread_id);
+    else hasUnthreadedReceipt = true;
+  }
+  return { threadRootIds, hasMainReceipt, hasUnthreadedReceipt };
 };
 
 const isPendingThreadRootEvent = (event: MatrixEvent | undefined): boolean => {
@@ -511,15 +480,33 @@ export const useCrossRoomThreadIndex = () => {
       };
       const handleReceipt = (event: MatrixEvent) => {
         const currentUserId = userIdRef.current;
-        if (!currentUserId) return;
+        if (!currentUserId || !isEffectCurrent() || mx.getRoom(room.roomId) !== room) return;
 
-        const { threadRootIds, hasUnthreadedReceipt } = getOwnReceiptTargets(event, currentUserId);
+        const { threadRootIds, hasMainReceipt, hasUnthreadedReceipt } = getOwnReceiptTargets(
+          event,
+          currentUserId
+        );
         if (hasUnthreadedReceipt) {
           enqueueRoomThreads(room);
           return;
         }
 
         threadRootIds.forEach((threadRootId) => enqueueThread(room.roomId, threadRootId));
+        if (!hasMainReceipt) return;
+
+        // The target can be a later main message, not the root of an unread card.
+        const readTs = getMainTimelineReadTs(room, currentUserId);
+        store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
+          if (
+            entry.roomId === room.roomId &&
+            entry.isUnread &&
+            entry.rootTs !== undefined &&
+            entry.rootTs <= readTs &&
+            entry.rootSenderId !== currentUserId
+          ) {
+            enqueueThread(room.roomId, entry.threadRootId);
+          }
+        });
       };
       const handleTimeline = (event: MatrixEvent) => {
         const threadRootId = getThreadRelationRootId(event);

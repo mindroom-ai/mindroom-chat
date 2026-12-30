@@ -21,7 +21,7 @@ import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtil
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { untilAborted } from '../lib/mindroomRequestError';
-import { isClientClosed } from '../matrix/client/closeClient';
+import { isClientClosed, isClientDeactivated } from '../matrix/client/closeClient';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
@@ -159,42 +159,96 @@ const nextTask = (): Promise<void> =>
     setTimeout(resolve, 0);
   });
 
-const readMainTimeline = async (
-  mx: MatrixClient,
-  roomId: string,
-  hideActivity: boolean
-): Promise<void> => {
-  const room = mx.getRoom(roomId);
-  const events = room?.getLiveTimeline().getEvents() ?? [];
-  // An edit or reaction belongs where its target does: one whose target is a thread reply, or is
-  // not loaded and may be one, would make the server refuse a main receipt.
-  const byId = new Map(events.map((event) => [event.getId(), event]));
-  const relatesToMain = (event: MatrixEvent) => {
-    const targetId = event.relationEventId;
-    if (!targetId) return true;
-    const relatedTo = byId.get(targetId);
-    return !!relatedTo && inMainTimelineForReceipt(relatedTo);
-  };
-  const target = events.findLast(
-    (event) => isConfirmed(event) && inMainTimelineForReceipt(event) && relatesToMain(event)
-  );
-  if (!room || !target) return;
-  const userId = mx.getUserId();
-  // A receipt never moves back: none on an event at or before the reader's receipt, nor, while
-  // the receipt's event is not loaded (a reload restores the room in steps), on one sent before
-  // the receipt was.
-  const readUpTo = userId ? room.getEventReadUpTo(userId) : null;
-  const readIndex = readUpTo ? events.findIndex((event) => event.getId() === readUpTo) : -1;
-  if (readIndex >= events.indexOf(target)) return;
-  if (readIndex === -1 && userId && target.getTs() <= getMainTimelineReadTs(room, userId)) return;
-  await send(
-    sendOwnReceipt(() =>
-      mx.sendReceipt(target, receiptTypeFor(hideActivity), { thread_id: MAIN_ROOM_TIMELINE })
-    )
-  );
-};
+const queuedMainReads = new WeakMap<
+  Room,
+  { wholeTimeline: boolean; roots: Set<MatrixEvent>; read: Promise<void> }
+>();
 
-const queuedMainReads = new WeakMap<MatrixClient, Map<string, Promise<void>>>();
+const queueMainTimelineRead = (
+  mx: MatrixClient,
+  room: Room,
+  hideActivity: boolean,
+  openedRoot?: MatrixEvent
+) => {
+  const waiting = queuedMainReads.get(room);
+  if (waiting) {
+    if (openedRoot) waiting.roots.add(openedRoot);
+    else waiting.wholeTimeline = true;
+    return waiting.read;
+  }
+  const { roomId } = room;
+  const userId = mx.getUserId();
+  const isCurrent = () =>
+    !isClientDeactivated(mx) && mx.getRoom(roomId) === room && mx.getUserId() === userId;
+  const read = nextTask().then(async () => {
+    queuedMainReads.delete(room);
+    if (!isCurrent()) return;
+
+    const readTs = userId ? getMainTimelineReadTs(room, userId) : -Infinity;
+    const receiptRoots: MatrixEvent[] = [];
+    if (userId) {
+      for (const root of batch.roots) {
+        const action = getThreadRootReadAction(mx, room, root);
+        if (action === 'seen') rememberSeenThreadRoot(userId, roomId, root, readTs);
+        else if (action === 'receipt') receiptRoots.push(root);
+      }
+    }
+    if (!batch.wholeTimeline && !receiptRoots.length) return;
+
+    const events = room.getLiveTimeline().getEvents();
+    // An edit or reaction belongs where its target does: one whose target is a thread reply, or
+    // is not loaded and may be one, would make the server refuse a main receipt.
+    const positions = new Map(events.map((event, index) => [event.getId(), index]));
+    const targetIndex = events.findLastIndex((event) => {
+      if (!isConfirmed(event) || !inMainTimelineForReceipt(event)) return false;
+      const targetId = event.relationEventId;
+      const relatedTo = targetId && events[positions.get(targetId) ?? -1];
+      return !targetId || (!!relatedTo && inMainTimelineForReceipt(relatedTo));
+    });
+    const readUpTo = userId ? room.getEventReadUpTo(userId) : null;
+    const readIndex = readUpTo ? (positions.get(readUpTo) ?? -1) : -1;
+    // Never move backwards, even when the reader's receipt names an unloaded event.
+    const candidate = events[targetIndex];
+    const target =
+      candidate && readIndex < targetIndex && (readIndex >= 0 || candidate.getTs() > readTs)
+        ? candidate
+        : undefined;
+    let readsRoot = false;
+    if (userId) {
+      for (const root of receiptRoots) {
+        const rootIndex = positions.get(root.getId());
+        // If the root is out of the window, only a strictly newer target can prove coverage.
+        if (
+          target &&
+          (rootIndex === undefined
+            ? target.getTs() > root.getTs()
+            : targetIndex >= rootIndex && target.getTs() >= root.getTs())
+        ) {
+          readsRoot = true;
+        } else {
+          rememberSeenThreadRoot(userId, roomId, root, readTs);
+        }
+      }
+    }
+    if (!target || (!batch.wholeTimeline && !readsRoot)) return;
+    try {
+      await sendOwnReceipt(() =>
+        mx.sendReceipt(target, receiptTypeFor(hideActivity), { thread_id: MAIN_ROOM_TIMELINE })
+      );
+    } catch {
+      // Even on failure the SDK echoes the receipt. Do not persist or prune root proof for it.
+      return;
+    }
+    if (userId && readsRoot && isCurrent()) forgetReadThreadRoots(userId, roomId, target.getTs());
+  });
+  const batch = {
+    wholeTimeline: !openedRoot,
+    roots: new Set(openedRoot ? [openedRoot] : []),
+    read,
+  };
+  queuedMainReads.set(room, batch);
+  return read;
+};
 
 /**
  * Reads the room's main timeline: a `main` receipt on its newest event outside threads, unless
@@ -206,16 +260,8 @@ export const markMainTimelineAsRead = (
   roomId: string,
   hideActivity: boolean
 ): Promise<void> => {
-  const queued = queuedMainReads.get(mx) ?? new Map<string, Promise<void>>();
-  queuedMainReads.set(mx, queued);
-  const waiting = queued.get(roomId);
-  if (waiting) return waiting;
-  const read = nextTask().then(() => {
-    queued.delete(roomId);
-    return readMainTimeline(mx, roomId, hideActivity);
-  });
-  queued.set(roomId, read);
-  return read;
+  const room = mx.getRoom(roomId);
+  return room ? queueMainTimelineRead(mx, room, hideActivity) : Promise.resolve();
 };
 
 const fetchNewestRelation = async (
@@ -399,26 +445,18 @@ export const markThreadFinishAsRead = async (
 
 /**
  * Reads the root of an opened thread, which belongs to the main timeline: a main receipt once
- * nothing else there is unread, else a record on this device (see `getThreadRootReadAction`).
+ * a loaded target reaches it and nothing else there is unread, else a record on this device.
  * Never an unthreaded receipt, which would read every thread.
  */
-const markThreadRootAsRead = async (
+const markThreadRootAsRead = (
   mx: MatrixClient,
   room: Room,
   rootId: string,
   hideActivity: boolean
-): Promise<void> => {
-  const userId = mx.getUserId();
+) => {
   const root = room.findEventById(rootId) ?? room.getThread(rootId)?.rootEvent;
-  if (!userId || !isConfirmed(root)) return;
-  const action = getThreadRootReadAction(mx, room, root);
-  if (action === 'seen') {
-    rememberSeenThreadRoot(userId, room.roomId, root, getMainTimelineReadTs(room, userId));
-  } else if (action === 'receipt') {
-    await markMainTimelineAsRead(mx, room.roomId, hideActivity);
-    // The receipt's local echo moved the read time past the roots seen before.
-    forgetReadThreadRoots(userId, room.roomId, getMainTimelineReadTs(room, userId));
-  }
+  if (isConfirmed(root)) return queueMainTimelineRead(mx, room, hideActivity, root);
+  return undefined;
 };
 
 /**
@@ -475,6 +513,7 @@ export const markThreadAsRead = async (
   if (!isConfirmedMatrixEventId(rootId)) return;
   const room = mx.getRoom(roomId);
   if (!room) return;
+  const userId = mx.getUserId();
   // What the reader has seen is taken now: an edit that arrives while the root is read was not.
   const thread = room.getThread(rootId);
   const sdkTail = thread && !shown ? latestThreadReply(thread) : undefined;
@@ -483,6 +522,7 @@ export const markThreadAsRead = async (
   const shownTarget = shown ? reachedReply(shown, thread, room) : undefined;
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
+  if (isClientDeactivated(mx) || mx.getRoom(roomId) !== room || mx.getUserId() !== userId) return;
   const fetched = !shown && !known ? await fetchThreadTail(mx, roomId, rootId) : undefined;
   const target = shown
     ? shownTarget
@@ -500,7 +540,7 @@ export const markThreadAsRead = async (
     shown?.find((event) => event.getId() === target.relationEventId) ??
     (target === tail?.target ? tail.parent : undefined) ??
     sdkTail;
-  if (current && threadReceiptReads(room, current, mx.getUserId(), target, parent)) return;
+  if (current && threadReceiptReads(room, current, userId, target, parent)) return;
   const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
   // Keep the click target, but avoid clearing counts for activity that arrived while it sent.
   const liveTail = !shown && current ? wholeThreadTail(room, current).target : undefined;
