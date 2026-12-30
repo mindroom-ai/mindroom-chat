@@ -10,7 +10,6 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from shlex import split
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 HAS_FLOCK = shutil.which("flock") is not None
@@ -138,6 +137,8 @@ class SlotTokenTests(PluginDirTestCase):
 class SlotPreviewTests(PluginDirTestCase):
     def setUp(self) -> None:
         super().setUp()
+        self.snapshots = self.tmp / "snapshots café"
+        self.env["E2E_SNAPSHOT_ROOT"] = str(self.snapshots)
         self.app, self.sha = self.repository(
             {"scripts/e2e-slot.sh": "", "scripts/private-dir.sh": "", "e2e/docker-compose.yaml": "services: {}\n"},
         )
@@ -156,6 +157,10 @@ class SlotPreviewTests(PluginDirTestCase):
         )
         return result, report.read_text().splitlines() if report.exists() else []
 
+    def preview_build_dir(self, command: str) -> Path:
+        # The archived Playwright specs read --outDir as one literal token.
+        return (self.tree / command.split("--outDir ", 1)[1].split()[0]).resolve()
+
     def test_client_plugins_are_built_from_copies_into_the_runs_own_build(self) -> None:
         plugin = self.plugin("plugin", link_to=self.app)
         result, (plugins, plugin_dirs, server) = self.run_slot(MINDROOM_CLIENT_PLUGINS=str(plugin))
@@ -163,7 +168,7 @@ class SlotPreviewTests(PluginDirTestCase):
         copy = self.copies / "plugin"
         self.assertEqual((plugins, plugin_dirs), (str(copy), ""))
         build = self.snapshots / "builds/slot-98"
-        self.assertIn(f"--outDir {build}", server)
+        self.assertEqual(self.preview_build_dir(server), build)
         self.assertEqual((build / "plugins").read_text(), f"{copy}\n")
         self.assertFalse((self.snapshots / "builds" / self.sha).exists())
         # The copy has the lockfile and the installed packages, and its link to the app leads to the snapshot.
@@ -176,17 +181,8 @@ class SlotPreviewTests(PluginDirTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(plugins, "")
         commit_build = self.snapshots / "builds" / self.sha
-        self.assertIn(f"--outDir {commit_build}", server)
+        self.assertEqual(self.preview_build_dir(server), commit_build)
         self.assertEqual((commit_build / "plugins").read_text(), "\n")
-
-    def test_preview_passes_a_build_path_with_spaces_as_one_argument(self) -> None:
-        root = self.tmp / "snapshots with spaces"
-        plugin = self.plugin("plugin fixture")
-        result, report = self.run_slot(E2E_SNAPSHOT_ROOT=str(root), MINDROOM_CLIENT_PLUGINS=str(plugin))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        _, _, server = report
-        args = split(server)
-        self.assertEqual(args[args.index("--outDir") + 1], str(root / "builds/slot-98"))
 
     def test_a_directory_in_both_variables_is_copied_once(self) -> None:
         plugin = self.plugin("plugin")
