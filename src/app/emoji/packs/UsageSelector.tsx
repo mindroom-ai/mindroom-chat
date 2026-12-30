@@ -30,6 +30,7 @@ export function UsageSelector<T extends UsageChoice>({
 }: UsageSelectorProps<T>) {
   const { t } = useTranslation();
   const [anchor, setAnchor] = useState<RectCords>();
+  if (disabled && anchor) setAnchor(undefined);
   const labels: Record<UsageChoice, string> = {
     inherit: t('sharedUi.imageUsageOption.pack'),
     emoticon: t('sharedUi.imageUsage.emoji'),
@@ -42,7 +43,7 @@ export function UsageSelector<T extends UsageChoice>({
   const closeMenu = () => setAnchor(undefined);
   const select = (option: T) => {
     closeMenu();
-    onChange(option);
+    if (!disabled) onChange(option);
   };
   const trapOptions = {
     clickOutsideDeactivates: true,

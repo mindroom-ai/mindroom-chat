@@ -4,15 +4,15 @@ Operational reference for the performance tools under `scripts/perf/` and the te
 
 ## Performance scripts (`scripts/perf/`)
 
-| Script / directory                                                                                                   | Purpose                                                                                                                     |
-| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/perf/bundle-report.mjs`, `bundle-budget.json`                                                               | Measure initial/on-demand JS and CSS sizes (raw/gzip/brotli), attribute bytes via source maps, and enforce CI's gzip budget |
-| `scripts/perf/replay/` (`capture.mjs`, `multiplier.mjs`, `server.mjs`, `replay.test.mjs`, `sdk-integration.test.ts`) | Capture real Matrix/MindRoom activity read-only and replay it locally with `K`x threads, `R`x rooms, and `S`x speed         |
-| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`)            | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits    |
-| `scripts/perf/cpuprofile-summary.mjs`                                                                                | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                          |
-| `scripts/perf/trace-summary.mjs`                                                                                     | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                       |
-| `scripts/perf/seed-large-room.py`                                                                                    | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                   |
-| `scripts/perf/webkit-insert-probe.mjs`                                                                               | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver          |
+| Script / directory                                                                                                   | Purpose                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/perf/bundle-report.mjs`                                                                                     | Measure and attribute JS and CSS sizes (raw/gzip/brotli) and check the [gzip budgets](#bundle-size-and-other-perf-tools). |
+| `scripts/perf/replay/` (`capture.mjs`, `multiplier.mjs`, `server.mjs`, `replay.test.mjs`, `sdk-integration.test.ts`) | Capture real Matrix/MindRoom activity read-only and replay it locally with `K`x threads, `R`x rooms, and `S`x speed       |
+| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`)            | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits  |
+| `scripts/perf/cpuprofile-summary.mjs`                                                                                | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                        |
+| `scripts/perf/trace-summary.mjs`                                                                                     | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                     |
+| `scripts/perf/seed-large-room.py`                                                                                    | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                 |
+| `scripts/perf/webkit-insert-probe.mjs`                                                                               | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver        |
 
 ### Real-activity replay harness (`scripts/perf/replay/`)
 
@@ -131,13 +131,27 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
 
 ### Bundle size and other perf tools
 
-- **Bundle size (`scripts/perf/bundle-report.mjs`, `bundle-budget.json`)**:
+- **Bundle size (`scripts/perf/bundle-report.mjs`)**:
+  CI enforces independent gzip limits on initial JS, entry JS, and initial CSS for both the bare and shipped default-plugin builds.
+  Run each block separately from the repository root to reproduce its CI check.
+
+  **Bare build (used for CI smoke specs):**
+
   ```bash
-  just bundle-report                                       # default dist/
-  just bundle-report dist [--json <file>] [--sources]      # pass dist before flags
-  node scripts/perf/bundle-report.mjs [dist] [--json <file>] [--sources] [--budget scripts/perf/bundle-budget.json]
+  MINDROOM_CLIENT_PLUGINS= npx vite build &&
+    MINDROOM_CLIENT_PLUGINS= just bundle-report  # dist/ and scripts/perf/bundle-budget.json
   ```
-  Checks initial JS, entry JS, and initial CSS gzip bytes against `bundle-budget.json` (exit `1` when over). Build with `npx vite build --manifest` for stable source-module chunk names that diff cleanly between builds, and `npx vite build --sourcemap` to enable `--sources` attribution (and per-plugin sizes when `MINDROOM_CLIENT_PLUGINS` is set). Tested by `scripts/perf/bundle-report.test.mjs` (`just script-tests`).
+
+  **Shipped default-plugin build (separate output directory):**
+
+  ```bash
+  env -u MINDROOM_CLIENT_PLUGINS bash scripts/build.sh --outDir build/bundled-web &&
+    env -u MINDROOM_CLIENT_PLUGINS node scripts/perf/bundle-report.mjs build/bundled-web --budget scripts/perf/bundle-budget-bundled.json
+  ```
+
+  The reporter exits `1` if any limit is exceeded and `--json <file>` records exact byte counts.
+  Pass `--manifest` to the build for stable source-module chunk names that diff cleanly between builds, or build with `--sourcemap` to enable the reporter's `--sources` attribution (and per-plugin sizes when the reporter receives the same `MINDROOM_CLIENT_PLUGINS` as the build).
+
 - **Large-room seeding (`scripts/perf/seed-large-room.py`)**: seeds `<threads>` roots (default `300`), `<replies>` replies each (default `5`), and `<edits>` edits per reply (default `2`) on a slot and writes the manifest read via `PERF_STRESS_MANIFEST` by `e2e/timeline/perf-large-room-streaming.live.spec.ts` (pass the printed `E2E_USERNAME`/`E2E_PASSWORD` and slot `E2E_HOMESERVER`):
   ```bash
   scripts/e2e-slot.sh <n> python3 scripts/perf/seed-large-room.py /tmp/large-room.json [threads] [replies] [edits]

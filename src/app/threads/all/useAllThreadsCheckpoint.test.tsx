@@ -3316,7 +3316,7 @@ const holdNextCheckpointRead = () => {
   return { read, release };
 };
 
-const encryptedParticipationVisit = async () => {
+const encryptedParticipationVisit = async (hasDetail = true) => {
   const visit = coldVisit([ORCHARD, GARDEN]);
   const { room } = visit;
   const mx = room.client;
@@ -3325,7 +3325,10 @@ const encryptedParticipationVisit = async () => {
   const event = decrypted(root());
   const raw = reply('$detail', 300, 'Grow mint here', { 'm.mentions': { user_ids: [ME] } }).event;
   const detail = decrypted(new MatrixEvent({ ...raw, sender: alice }));
-  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, detail.event]);
+  await saveRoomEventsToCache(SESSION, ORCHARD, [
+    event.event,
+    ...(hasDetail ? [detail.event] : []),
+  ]);
   await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
     {
       id: '$root',
@@ -3344,8 +3347,103 @@ const encryptedParticipationVisit = async () => {
       clearEvent: { type: source.getType(), content: source.getContent() },
     });
   };
-  return { ...visit, alice, mx, giveKey };
+  return { ...visit, alice, mx, giveKey, detail };
 };
+
+it.each(['same wire', 'new unsigned', 'bundled edit', 'missing key', 'missing ciphertext'])(
+  'refreshes the retained encrypted search while the warm catalogue waits (%s)',
+  async (mode) => {
+    const {
+      store,
+      wrapper: Wrapper,
+      alice,
+      mx,
+      giveKey,
+      detail,
+    } = await encryptedParticipationVisit(mode !== 'missing ciphertext');
+    const missing = mode === 'missing key' || mode === 'missing ciphertext';
+    if (mode === 'new unsigned')
+      await saveRoomEventsToCache(SESSION, ORCHARD, [{ ...detail.event, unsigned: { age: 0 } }]);
+    store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+      ...createDefaultThreadFilterState(),
+      people: [alice],
+    });
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+      if (mode !== 'missing key' || event.getId() !== '$detail') giveKey(event);
+    });
+    let paused = false;
+    const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+      wrapper: ({ children }) => (
+        <Wrapper>
+          <PaneCollapsedContext.Provider value={paused}>{children}</PaneCollapsedContext.Provider>
+        </Wrapper>
+      ),
+    });
+    const current = () => view.result.current;
+    const preview = () =>
+      current().checkpoint.entries[0]?.threadRecord.presentation.latestReplyPreviewText;
+    await waitFor(() => expect(current().checkpoint.restored).toBe(true));
+    if (mode === 'bundled edit') expect(preview()).toBe('Grow mint here');
+    expect(current().displayKeys).toHaveLength(missing ? 0 : 1);
+    paused = true;
+    view.rerender();
+    const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+    const edit = decrypted(
+      new MatrixEvent({
+        ...reply('$new-edit', 400, '* New text', {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$detail' },
+          'm.new_content': { msgtype: 'm.text', body: 'New text' },
+        }).event,
+        sender: alice,
+      })
+    );
+    if (mode === 'new unsigned' || mode === 'bundled edit' || mode === 'missing ciphertext') {
+      await saveRoomEventsToCache(SESSION, ORCHARD, [
+        {
+          ...detail.event,
+          unsigned:
+            mode === 'bundled edit' ? { 'm.relations': { 'm.replace': edit.event } } : { age: 500 },
+        },
+      ]);
+    }
+    decrypt.mockClear().mockImplementation(async (event) => {
+      if (event.getId() === '$new-edit') {
+        event['setClearData']({ clearEvent: { type: edit.getType(), content: edit.getContent() } });
+      } else giveKey(event);
+    });
+    const readWindow = windowReader.readCheckpointWindow;
+    const background = deferred<ReturnType<typeof readWindow>>();
+    vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation((...args) => {
+      const result = readWindow(...args);
+      if (args[5]?.includeOffscreenSignals === false) background.resolve(result);
+      return result;
+    });
+    const { read: catalogue, release } = holdNextCheckpointRead();
+    try {
+      paused = false;
+      view.rerender();
+      expect(catalogue).toHaveBeenCalledOnce();
+      const readCount = () => read.mock.calls.filter(([, , , lane]) => lane === 'background');
+      await waitFor(() => expect(readCount()).toHaveLength(1));
+      await act(async () => {
+        await background.promise;
+      });
+      expect(readCount()[0]?.[2]).toEqual(['$root', '$detail']);
+      expect(current().displayKeys).toHaveLength(1);
+      if (mode === 'bundled edit') expect(preview()).toBe('New text');
+      expect(decrypt.mock.calls.map(([event]) => event.getId()).sort()).toEqual(
+        mode === 'same wire' ? [] : mode === 'bundled edit' ? ['$detail', '$new-edit'] : ['$detail']
+      );
+      release();
+      await waitFor(() =>
+        expect(read).toHaveBeenCalledWith(SESSION, ORCHARD, ['$root', '$detail'], 'interactive')
+      );
+    } finally {
+      release();
+      view.unmount();
+    }
+  }
+);
 
 it.each([
   'people',

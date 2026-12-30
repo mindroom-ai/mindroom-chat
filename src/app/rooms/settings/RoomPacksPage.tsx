@@ -3,23 +3,21 @@ import { CriticalButtonSpinner } from '../../ui/kit/CriticalButtonSpinner';
 import { FieldCompanionButton, SquareButton } from '../../ui/kit/Button.css';
 import { FieldCompanion } from '../../ui/kit/Fields.css';
 import { TextField } from '../../ui/kit/TextField';
-import React, { type FormEvent, useMemo, useState } from 'react';
+import React, { type FormEvent, useMemo, useState, useSyncExternalStore } from 'react';
 import { Box, Icon, Icons, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { ImagePackView } from '../../emoji/packs/ImagePackView';
 import { PackAvatar } from '../../emoji/packs/PackMetaEditor';
+import { getPackSubmission } from '../../emoji/custom/packSubmission';
 import { SettingTile } from '../../ui/SettingTile';
 import { useAlive } from '../../lib/hooks/useAlive';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomImagePacks } from '../../emoji/useImagePacks';
-import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
-import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
-import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
 import { ImageUsage, type PackAddress } from '../../emoji/custom/types';
-import { type ImagePack } from '../../emoji/custom/ImagePack';
+import { isDeletedPack, type ImagePack } from '../../emoji/custom/ImagePack';
 import { nextPackStateKey } from '../../emoji/custom/utils';
-import { StateEvent } from '../../matrix/types/room';
 import { SettingsCard } from '../../ui/settings/SettingsCard';
 import { SettingsPageFrame } from '../../ui/settings/SettingsPageFrame';
 
@@ -56,18 +54,20 @@ function NewPackForm({
     const stateKey = newPackStateKey(liveKeys);
     setCreating(true);
     setFailed(false);
-    client
-      .sendStateEvent(
-        room.roomId,
-        StateEvent.PoniesRoomEmotes as never,
-        { pack: { display_name: trimmed }, images: {} } as never,
-        stateKey
+    const address = { roomId: room.roomId, stateKey };
+    getPackSubmission(client, address)
+      .submit((fresh) =>
+        isDeletedPack(fresh) ? { pack: { display_name: trimmed }, images: {} } : undefined
       )
       .then(
-        () => {
+        (applied) => {
           if (!alive()) return;
+          if (!applied) {
+            setFailed(true);
+            return;
+          }
           setName('');
-          onCreated({ roomId: room.roomId, stateKey });
+          onCreated(address);
         },
         () => alive() && setFailed(true)
       )
@@ -84,6 +84,7 @@ function NewPackForm({
           <TextField
             className={FieldCompanion}
             value={name}
+            readOnly={creating}
             onChange={(evt) => setName(evt.currentTarget.value)}
             aria-label={t(`${PACKS}.name`)}
             placeholder={t(`${PACKS}.name`)}
@@ -114,12 +115,13 @@ type PackTileProps = {
   pack: ImagePack;
   canEdit: boolean;
   marked: boolean;
+  submitted: boolean;
   onView: () => void;
   onToggleMark: () => void;
 };
 
 /** One pack: avatar, name and image count, View, and for editors a way to mark it for deletion. */
-function PackTile({ pack, canEdit, marked, onView, onToggleMark }: PackTileProps) {
+function PackTile({ pack, canEdit, marked, submitted, onView, onToggleMark }: PackTileProps) {
   const { t } = useTranslation();
   const name = pack.meta.name ?? t(`${PACKS}.unknown`);
   const avatar = pack.getAvatarUrl(ImageUsage.Emoticon) ?? pack.getAvatarUrl(ImageUsage.Sticker);
@@ -140,9 +142,13 @@ function PackTile({ pack, canEdit, marked, onView, onToggleMark }: PackTileProps
               </Text>
             </KitButton>
           )}
-          {canEdit &&
+          {(canEdit || marked) &&
             (marked ? (
-              <KitButton className={FieldCompanionButton} onClick={onToggleMark}>
+              <KitButton
+                className={FieldCompanionButton}
+                disabled={submitted}
+                onClick={onToggleMark}
+              >
                 <Text as="span" size="B300">
                   {t('sharedUi.imageTile.undo')}
                 </Text>
@@ -182,12 +188,14 @@ const confirmBarStyle = (): React.CSSProperties => {
 /** The bar that asks to confirm deleting the marked packs. */
 function DeletePacksBar({
   count,
+  canEdit,
   deleting,
   failed,
   onCancel,
   onDelete,
 }: {
   count: number;
+  canEdit: boolean;
   deleting: boolean;
   failed: boolean;
   onCancel: () => void;
@@ -209,7 +217,7 @@ function DeletePacksBar({
           <KitButton
             fill="Solid"
             tone="critical"
-            disabled={deleting}
+            disabled={deleting || !canEdit}
             before={deleting ? <CriticalButtonSpinner size="100" /> : undefined}
             onClick={onDelete}
           >
@@ -236,50 +244,64 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
   const { t } = useTranslation();
   const client = useMatrixClient();
   const alive = useAlive();
-  const me = client.getSafeUserId();
   const packs = useRoomImagePacks(room);
-  const may = useRoomPermissions(useRoomCreators(room), usePowerLevels(room));
-  const canEdit = may.stateEvent(StateEvent.PoniesRoomEmotes, me);
+  // Permission is room-wide; observe it through the same writer as the first pack.
+  const writer = getPackSubmission(client, { roomId: room.roomId, stateKey: '' });
+  const canEdit = useSyncExternalStore(writer.subscribe, writer.mayEdit);
   const [viewing, setViewing] = useState<PackAddress>();
-  const [marked, setMarked] = useState<ReadonlySet<string>>(() => new Set());
-  const [deleting, setDeleting] = useState(false);
-  const [deleteFailed, setDeleteFailed] = useState(false);
+  const [marked, setMarked] = useState<ReadonlyMap<string, 'marked' | 'failed'>>(() => new Map());
+  const [submitted, setSubmitted] = useState<ReadonlySet<string>>();
   const live = useMemo(() => packs.filter((pack) => !pack.deleted), [packs]);
   const liveKeys = useMemo(() => live.map((pack) => pack.address?.stateKey ?? ''), [live]);
   const title = t('featureUi.roomSettings.navigation.emojisStickers');
-  // Marks of packs that are gone (deleted elsewhere) no longer count.
-  const markedKeys = liveKeys.filter((key) => marked.has(key));
+  // A mark names a state event, not whichever pack next occupies its key.
+  const markedPacks = live.filter((pack) => pack.id && marked.has(pack.id));
+  if (markedPacks.length < marked.size)
+    setMarked(new Map(markedPacks.map(({ id }) => [id, marked.get(id)!])));
 
   if (viewing) {
     return <ImagePackView address={viewing} requestClose={() => setViewing(undefined)} />;
   }
 
-  const toggleMark = (stateKey: string) =>
+  const toggleMark = (id: string) => {
+    if (submitted?.has(id)) return;
     setMarked((previous) => {
-      const next = new Set(previous);
-      if (next.has(stateKey)) next.delete(stateKey);
-      else next.add(stateKey);
+      const next = new Map(previous);
+      if (next.has(id)) next.delete(id);
+      else next.set(id, 'marked');
       return next;
     });
+  };
 
   const deleteMarked = () => {
-    setDeleting(true);
-    setDeleteFailed(false);
-    Promise.all(
-      markedKeys.map((stateKey) =>
-        client.sendStateEvent(
-          room.roomId,
-          StateEvent.PoniesRoomEmotes as never,
-          {} as never,
-          stateKey
-        )
-      )
-    )
-      .then(
-        () => alive() && setMarked(new Set()),
-        () => alive() && setDeleteFailed(true)
-      )
-      .finally(() => alive() && setDeleting(false));
+    if (submitted || !writer.mayEdit()) return;
+    setSubmitted(new Set(markedPacks.map(({ id }) => id)));
+    void Promise.allSettled(
+      markedPacks.map(async ({ address, id, content }) => {
+        const submission = getPackSubmission(client, address);
+        const selected = () => submission.event()?.getId() === id;
+        return (
+          selected() &&
+          submission.submit((fresh) => {
+            if (!selected()) return undefined;
+            if (isDeletedPack(fresh)) return true;
+            return arePlainValuesEqual(fresh, content) ? {} : undefined;
+          })
+        );
+      })
+    ).then((results) => {
+      if (!alive()) return;
+      setMarked((previous) => {
+        const next = new Map(previous);
+        markedPacks.forEach(({ id }, index) => {
+          const result = results[index];
+          if (result?.status === 'fulfilled' && result.value) next.delete(id);
+          else if (next.has(id)) next.set(id, 'failed');
+        });
+        return next;
+      });
+      setSubmitted(undefined);
+    });
   };
 
   return (
@@ -294,12 +316,15 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
           {t(`${PACKS}.packs`)}
         </Text>
         <Box direction="Column" gap="200">
-          {markedKeys.length > 0 && (
+          {markedPacks.length > 0 && (
             <DeletePacksBar
-              count={markedKeys.length}
-              deleting={deleting}
-              failed={deleteFailed}
-              onCancel={() => setMarked(new Set())}
+              count={markedPacks.length}
+              canEdit={canEdit}
+              deleting={!!submitted}
+              failed={markedPacks.some(
+                ({ id }) => marked.get(id) === 'failed' && !submitted?.has(id)
+              )}
+              onCancel={() => setMarked(new Map())}
               onDelete={deleteMarked}
             />
           )}
@@ -316,10 +341,11 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
                   <PackTile
                     key={stateKey}
                     pack={pack}
-                    canEdit={canEdit}
-                    marked={marked.has(stateKey)}
+                    canEdit={canEdit && !!pack.id}
+                    marked={marked.has(pack.id)}
+                    submitted={!!submitted?.has(pack.id)}
                     onView={() => setViewing({ roomId: room.roomId, stateKey })}
-                    onToggleMark={() => toggleMark(stateKey)}
+                    onToggleMark={() => toggleMark(pack.id)}
                   />
                 );
               })

@@ -3,7 +3,7 @@ import { TextField } from '../../../ui/kit/TextField';
 import { ChangeEventHandler, FormEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Spinner, Text, color } from 'folds';
-import { MatrixError, Method, type MatrixClient, type Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../../lib/hooks/useAlive';
 import { useObjectURL } from '../../../lib/hooks/useObjectURL';
@@ -14,7 +14,7 @@ import {
   EmojiImageTooLargeError,
   prepareEmojiImage,
 } from '../../custom/prepareEmojiImage';
-import { type PackContent } from '../../custom/types';
+import { getPackSubmission } from '../../custom/packSubmission';
 import {
   addEmoticonToPackContent,
   ShortcodeTakenError,
@@ -22,7 +22,6 @@ import {
   getUserImagePack,
   packsHaveShortcode,
 } from '../../custom/utils';
-import { AccountDataEvent } from '../../../matrix/types/accountData';
 import { loadImageElement } from '../../../lib/dom';
 import { getFileNameWithoutExt } from '../../../lib/mimeTypes';
 import { getMxIdServer } from '../../../matrix/matrix';
@@ -31,19 +30,6 @@ import * as css from './styles.css';
 
 /** A shortcode from what the user typed: no spaces or colons. */
 const toShortcode = (name: string): string => name.trim().replace(/:/g, '').replace(/\s+/g, '-');
-
-const readFreshPersonalPack = async (client: MatrixClient): Promise<PackContent | undefined> => {
-  try {
-    // The SDK's getAccountDataFromServer can return cached sync data.
-    return await client.http.authedRequest<PackContent>(
-      Method.Get,
-      `/user/${encodeURIComponent(client.getSafeUserId())}/account_data/${AccountDataEvent.PoniesUserEmotes}`
-    );
-  } catch (error) {
-    if (error instanceof MatrixError && error.errcode === 'M_NOT_FOUND') return undefined;
-    throw error;
-  }
-};
 
 /** Whether the pack the emoji would go to (the server room's packs, or the personal pack) has the name. */
 const isShortcodeTaken = (
@@ -129,14 +115,16 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
       if (target) {
         await addToServerPack(client, target, shortcode, image);
       } else {
-        if (isShortcodeTaken(client, undefined, shortcode))
-          throw new ShortcodeTakenError(shortcode);
-        const fresh = await readFreshPersonalPack(client);
-        // Sync may have brought in a claim while the GET was in flight.
-        if (isShortcodeTaken(client, undefined, shortcode))
-          throw new ShortcodeTakenError(shortcode);
-        const pack = addEmoticonToPackContent(fresh, shortcode, image);
-        await client.setAccountData(AccountDataEvent.PoniesUserEmotes as never, pack as never);
+        const assertNameAvailable = () => {
+          if (isShortcodeTaken(client, undefined, shortcode))
+            throw new ShortcodeTakenError(shortcode);
+        };
+        assertNameAvailable();
+        const added = await getPackSubmission(client).submit((fresh) => {
+          assertNameAvailable();
+          return addEmoticonToPackContent(fresh, shortcode, image);
+        });
+        if (!added) throw new Error('Personal pack changed');
       }
       if (!alive()) return;
       setBusy(false);
@@ -155,18 +143,14 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
   };
 
   let message: string | undefined;
-  let critical = false;
   if (gifTooLarge) {
     message = t('sharedUi.emojiBoard.addCustomEmojiTooLarge', {
       limit: `${MAX_ANIMATED_EMOJI_BYTES / 1024} KB`,
     });
-    critical = true;
   } else if (taken) {
     message = t('sharedUi.emojiBoard.addCustomEmojiNameTaken');
-    critical = true;
   } else if (failed) {
     message = t('sharedUi.emojiBoard.addCustomEmojiFailed');
-    critical = true;
   }
 
   return (
@@ -207,11 +191,7 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
           }
         />
         {message && (
-          <Text
-            size="T200"
-            role={critical ? 'alert' : undefined}
-            style={{ color: critical ? color.Critical.Main : undefined }}
-          >
+          <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
             {message}
           </Text>
         )}

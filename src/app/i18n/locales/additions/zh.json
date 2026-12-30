@@ -216,6 +216,8 @@
       "privacyNote": "这里只列出对这条消息或之后的消息发送过公开已读回执的人。将已读回执设为私密或关闭已读回执的人不会列出。有已读回执并不代表对方确实阅读或确认了消息内容。"
     },
     "imagePackContent": {
+      "staleDraft": "此表情包已在其他地方更改。选择“重置”可查看最新版本并放弃你的编辑。",
+      "staleForm": "此表情包已在其他地方更改。请在编辑器中选择“取消”，以保留尚未应用的表情包更改。",
       "uploadFailed": "无法上传图片，请重试。",
       "noImages": "还没有图片。"
     },
@@ -933,7 +935,7 @@
     },
     "spaceNav": {
       "openingPage": "打开空间时显示",
-      "resumeOpeningPage": "继续上次浏览",
+      "resumeOpeningPage": "上次视图",
       "toggleSpaceRooms": "展开或折叠 {{name}} 中的房间",
       "allThreadsIn": "{{name}} 中的所有话题",
       "overview": "概览",
@@ -3659,6 +3661,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "打开计划任务：{{schedules}}",
     "thisThread": "此讨论串",
     "elsewhereInRoom": "此房间中的其他位置",
     "filterAll": "全部",

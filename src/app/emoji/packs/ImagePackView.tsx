@@ -1,13 +1,6 @@
-import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { CSSProperties, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { useImagePackTranslation } from './useImagePackTranslation';
 import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
-import {
-  ClientEvent,
-  EventTimeline,
-  type MatrixClient,
-  type MatrixEvent,
-  RoomStateEvent,
-} from 'matrix-js-sdk';
 import { KitButton } from '../../ui/kit/Button';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
@@ -21,12 +14,14 @@ import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize'
 import { isMobileTouchPlatform } from '../../native/nativeSso';
 import { SWIPE_PRIORITY } from '../../navigation/interactiveSwipe';
 import { useEdgeSwipe } from '../../navigation/useEdgeSwipe';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { readImagePackUpload } from './imagePackUpload';
 import {
   addPackImages,
   changePackImage,
   changePackMeta,
   optionToUsage,
+  packMetaFields,
   removePackImages,
   type UsageOption,
   usageToOption,
@@ -36,87 +31,46 @@ import { PackImageRow } from './PackImageRow';
 import { PACK_USAGE_OPTIONS, UsageSelector } from './UsageSelector';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAlive } from '../../lib/hooks/useAlive';
-import { PackMetaReader } from '../custom/ImagePack';
-import type { PackAddress, PackContent } from '../custom/types';
+import { isDeletedPack, PackMetaReader } from '../custom/ImagePack';
+import { roomPackKey, type PackAddress, type PackContent, type PackImage } from '../custom/types';
 import { UploadStatus } from '../../matrix/state/upload';
-import { AccountDataEvent } from '../../matrix/types/accountData';
-import { StateEvent } from '../../matrix/types/room';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { selectFile } from '../../lib/dom';
-import { getAccountData, getStateEvent } from '../../matrix/room';
-import { matchesEnum } from '../../lib/matchesEnum';
+import { getPackSubmission } from '../custom/packSubmission';
 
-/** Where a room pack lives: the room and the state key of its `im.ponies.room_emotes` event. */
-type ImagePackAddress = PackAddress;
+type PackEdit = { base: PackContent; content: PackContent };
+type PackLifetime = ReturnType<ReturnType<typeof getPackSubmission>['tombstone']>;
+type OpenForms = {
+  image?: { shortcode: string; occupant: PackImage };
+  meta?: ReturnType<typeof packMetaFields>;
+};
+type PendingEdits = OpenForms & {
+  draft?: PackEdit;
+  removed?: ReadonlyMap<string, PackImage>;
+  tombstone?: PackLifetime;
+};
+type Operation = 'apply' | 'images' | 'avatar';
+type OperationToken = { kind: Operation; tombstone: PackLifetime };
+const editLifetime = (pending: PendingEdits, current: PackLifetime, token?: OperationToken) =>
+  pending.draft || pending.image || pending.meta || pending.removed?.size
+    ? pending.tombstone
+    : token?.kind === 'images'
+      ? token.tombstone
+      : current;
+const NO_REMOVALS: ReadonlyMap<string, PackImage> = new Map();
 
-const readPack = (mx: MatrixClient, address: ImagePackAddress | undefined): PackContent => {
-  if (!address) {
-    return (
-      (getAccountData(mx, AccountDataEvent.PoniesUserEmotes)?.getContent() as PackContent) ?? {}
-    );
-  }
-  const room = mx.getRoom(address.roomId);
-  if (!room) return {};
-  return (
-    getStateEvent(room, StateEvent.PoniesRoomEmotes, address.stateKey)?.getContent<PackContent>() ??
-    {}
-  );
+const formConflict = ({ image, meta }: OpenForms, pack: PackContent): boolean => {
+  if (image && !arePlainValuesEqual(image.occupant, ownImage(pack, image.shortcode))) return true;
+  return !!meta && !arePlainValuesEqual(meta, packMetaFields(pack));
 };
 
-const canEditPack = (mx: MatrixClient, address: ImagePackAddress | undefined): boolean => {
-  if (!address) return true;
-  const state = mx.getRoom(address.roomId)?.getLiveTimeline().getState(EventTimeline.FORWARDS);
-  return !!state?.maySendStateEvent(StateEvent.PoniesRoomEmotes, mx.getSafeUserId());
-};
-
-/** Calls `onChange` when the event that holds the pack changes; returns how to stop listening. */
-const watchPack = (
-  client: MatrixClient,
-  address: ImagePackAddress | undefined,
-  onChange: () => void
-): (() => void) | undefined => {
-  if (!address) {
-    const onAccountData = (event: MatrixEvent) => {
-      if (matchesEnum(event.getType(), AccountDataEvent.PoniesUserEmotes)) onChange();
-    };
-    client.on(ClientEvent.AccountData, onAccountData);
-    return () => {
-      client.off(ClientEvent.AccountData, onAccountData);
-    };
-  }
-
-  const state = client.getRoom(address.roomId)?.getLiveTimeline().getState(EventTimeline.FORWARDS);
-  if (!state) return undefined;
-  const onStateEvent = (event: MatrixEvent) => {
-    const isThisPack =
-      matchesEnum(event.getType(), StateEvent.PoniesRoomEmotes) &&
-      event.getStateKey() === address.stateKey;
-    if (isThisPack) onChange();
-  };
-  state.on(RoomStateEvent.Events, onStateEvent);
-  return () => {
-    state.off(RoomStateEvent.Events, onStateEvent);
-  };
-};
-
-/**
- * The pack as the client has it now. It reads again whenever sync brings a new version of the
- * personal pack (account data) or of this room pack (state event), so applied edits and edits
- * from other devices show up.
- */
-const useSavedPack = (mx: MatrixClient, address: ImagePackAddress | undefined): PackContent => {
-  const [version, setVersion] = useState(0);
-
-  useEffect(() => watchPack(mx, address, () => setVersion((count) => count + 1)), [mx, address]);
-
-  return useMemo(() => {
-    void version;
-    return readPack(mx, address);
-  }, [mx, address, version]);
-};
+const ownImage = (pack: PackContent, shortcode: string): PackImage | undefined =>
+  pack.images && Object.hasOwn(pack.images, shortcode) ? pack.images[shortcode] : undefined;
 
 type ImagePackViewProps = {
   /** A room pack, or undefined for the user's personal pack. */
-  address: ImagePackAddress | undefined;
+  address: PackAddress | undefined;
+  createIfMissing?: boolean;
   /** Leaves the pack, back to the list it was opened from. */
   requestClose: () => void;
 };
@@ -146,9 +100,14 @@ const CARD_STYLE = { padding: config.space.S300 };
  * usage, uploads images, and edits or removes each image; the changes wait in a bar until
  * applied, so they go out as one event.
  */
-export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
+export function ImagePackView(props: ImagePackViewProps) {
+  const { address } = props;
+  return <PackEditor key={address && roomPackKey(address)} {...props} />;
+}
+
+function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewProps) {
   const client = useMatrixClient();
-  const { t } = useTranslation();
+  const { t, packText } = useImagePackTranslation();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const rootRef = useRef<HTMLDivElement>(null);
   // This nested view registers after the settings stage, so its Back wins at the same priority.
@@ -161,27 +120,88 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     priority: SWIPE_PRIORITY.OVERLAY,
     onSwipe: requestClose,
   });
-  const canEdit = canEditPack(client, address);
-  const saved = useSavedPack(client, address);
   const alive = useAlive();
-  const [draft, setDraft] = useState<PackContent>();
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
-  // An applied pack shows until sync brings the saved one back, so the view never reverts.
-  const [applied, setApplied] = useState<PackContent>();
-  const [editingImage, setEditingImage] = useState<string>();
-  const [editingMeta, setEditingMeta] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState<PendingEdits>({});
+  const { draft, image: imageForm, meta: metaForm, removed = NO_REMOVALS } = pending;
+  const submission = getPackSubmission(client, address);
+  useSyncExternalStore(submission.subscribe, submission.version);
+  const { content: readLatest, mayEditPreview: mayEdit } = submission;
+  const base = readLatest();
+  const tombstone = submission.tombstone();
+  const active = useRef<OperationToken>(undefined);
+  const lifetime = editLifetime(pending, tombstone, active.current);
+  const sameLifetime = () => lifetime === submission.tombstone();
+  const [placeholder, setPlaceholder] = useState(() =>
+    createIfMissing ? { event: submission.event() } : undefined
+  );
+  if (placeholder && (!isDeletedPack(base) || placeholder.event !== submission.event()))
+    setPlaceholder(undefined);
+  const deleted = (pack: PackContent) =>
+    !!address && isDeletedPack(pack) && (!placeholder || placeholder.event !== submission.event());
+  const missing = deleted(base);
+  const canEdit = mayEdit() && !missing && sameLifetime();
+  const busy = submission.busy();
+  const waiting = submission.waiting();
+  const [, refresh] = useReducer((version: number) => version + 1, 0);
+  const operation = active.current?.kind;
+  const saving = operation === 'apply';
+  const isSaving = () => active.current?.kind === 'apply';
+  const uploading = operation === 'images';
+  const staleUpload = uploading && !sameLifetime();
+  const [error, setError] = useState<Operation>();
+  const release = () => {
+    active.current = undefined;
+    if (alive()) refresh();
+  };
+  const abandonAvatar = () => {
+    if (active.current?.kind === 'avatar') release();
+    setError((previous) => (previous === 'avatar' ? undefined : previous));
+  };
+  const run = async (
+    kind: Operation,
+    work: (isCurrent: () => boolean) => Promise<void>,
+    { updateError = true } = {}
+  ) => {
+    if (active.current || isClientDeactivated(client)) return;
+    const token = { kind, tombstone };
+    active.current = token;
+    refresh();
+    const current = () => active.current === token && alive() && !isClientDeactivated(client);
+    if (updateError) setError(undefined);
+    try {
+      await work(current);
+    } catch {
+      if (updateError && current()) setError(kind);
+    } finally {
+      if (active.current === token) release();
+    }
+  };
 
-  useEffect(() => {
-    setApplied(undefined);
-  }, [saved]);
-
-  const base = applied ?? saved;
-  const current = draft ?? base;
-  const images = Object.entries(current.images ?? {});
   const changed = draft !== undefined || removed.size > 0;
+  const conflicts = (latest: PackContent) => {
+    if ((changed && !sameLifetime()) || (draft && !arePlainValuesEqual(draft.base, latest)))
+      return true;
+    const images = (draft?.content ?? latest).images;
+    for (const [shortcode, image] of removed) {
+      if (!images || !Object.hasOwn(images, shortcode)) continue;
+      const occupant = images[shortcode];
+      if (!occupant || !arePlainValuesEqual(occupant, image)) return true;
+    }
+    return false;
+  };
+  const stale = staleUpload || conflicts(base);
+  const current = draft?.content ?? base;
+  const openForms = { image: imageForm, meta: metaForm };
+  const editorStale =
+    ((missing || !sameLifetime()) && !!(imageForm || metaForm)) || formConflict(openForms, current);
+  const conflict = stale ? packText('staleDraft') : editorStale ? packText('staleForm') : undefined;
+  const status =
+    conflict ?? (busy || waiting ? t('featureUi.settings.storage.waitingForSync') : undefined);
+  const images = Object.entries(current.images ?? {});
+  const rows =
+    imageForm && !ownImage(current, imageForm.shortcode)
+      ? [...images, [imageForm.shortcode, imageForm.occupant] as const]
+      : images;
   const meta = current.pack ?? {};
   // An unnamed personal pack is the Personal Pack, as the emoji board calls it.
   const packName =
@@ -190,39 +210,87 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
   // Like the board's rail: the pack's avatar, else its first image.
   const avatarMxc = meta.avatar_url ?? images.find(([, image]) => image.url)?.[1].url;
 
-  const edit = useCallback(
-    (change: (pack: PackContent) => PackContent) =>
-      setDraft((previous) => change(previous ?? base)),
-    [base]
-  );
+  const openForm = (form: OpenForms) => {
+    if (!isSaving() && (canEdit || (!form.image && !form.meta)))
+      setPending((previous) => ({
+        ...previous,
+        ...form,
+        tombstone: editLifetime(previous, tombstone, active.current),
+      }));
+  };
+  const cancelForm = (form: keyof OpenForms) => {
+    if (isSaving()) return;
+    if (form === 'meta') abandonAvatar();
+    openForm({ [form]: undefined });
+  };
+
+  const stage = (
+    change: (pack: PackContent) => PackContent | undefined,
+    form?: keyof OpenForms,
+    upload?: { base: PackContent; tombstone: PackLifetime }
+  ) => {
+    if (isSaving() || (form === 'meta' && active.current?.kind === 'avatar')) return;
+    const latest = readLatest();
+    // Preserve an in-flight upload as a stale draft if its room pack was deleted.
+    const observed = submission.tombstone();
+    const interrupted = upload && upload.tombstone !== observed;
+    const from = deleted(latest) || interrupted ? upload?.base : latest;
+    setPending((previous) => {
+      const target = editLifetime(previous, upload ? upload.tombstone : tombstone, active.current);
+      if (
+        !from ||
+        (upload ? target !== upload.tombstone : !mayEdit() || target !== submission.tombstone())
+      )
+        return previous;
+      const snapshot = previous.draft?.base ?? from;
+      const currentPack = previous.draft?.content ?? snapshot;
+      if (form && (!previous[form] || formConflict({ [form]: previous[form] }, currentPack)))
+        return previous;
+      const content = change(currentPack);
+      return content
+        ? {
+            ...previous,
+            ...(form && { [form]: undefined }),
+            draft: { base: snapshot, content },
+            tombstone: target,
+          }
+        : previous;
+    });
+  };
 
   const reset = () => {
-    setDraft(undefined);
-    setRemoved(new Set());
-    setEditingImage(undefined);
-    setEditingMeta(false);
+    if (isSaving()) return;
+    if (active.current) release();
+    setPending({});
+    setError(undefined);
   };
 
   const setPackUsage = (option: UsageOption) =>
-    edit((pack) => ({ ...pack, pack: { ...pack.pack, usage: optionToUsage(option) } }));
+    stage((pack) => ({ ...pack, pack: { ...pack.pack, usage: optionToUsage(option) } }));
 
-  const markRemoved = (shortcode: string, remove: boolean) =>
-    setRemoved((previous) => {
-      const next = new Set(previous);
-      if (remove) next.add(shortcode);
+  const markRemoved = (shortcode: string, image?: PackImage) => {
+    if (isSaving() || (image && !canEdit)) return;
+    setPending((previous) => {
+      const next = new Map(previous.removed);
+      if (image) next.set(shortcode, image);
       else next.delete(shortcode);
-      return next;
+      return {
+        ...previous,
+        removed: next,
+        tombstone: editLifetime(previous, tombstone, active.current),
+      };
     });
+  };
 
-  const isTaken = (shortcode: string) =>
-    Object.prototype.hasOwnProperty.call(current.images ?? {}, shortcode);
+  const isTaken = (shortcode: string) => Object.hasOwn(current.images ?? {}, shortcode);
 
-  const handleUpload = async () => {
-    const files = await selectFile('image/*', true);
-    if (files.length === 0) return;
-    setUploading(true);
-    setError(undefined);
-    try {
+  const handleUpload = () =>
+    run('images', async (isCurrent) => {
+      const start = readLatest();
+      if (!canEdit || !mayEdit() || deleted(start)) return;
+      if (!sameLifetime()) return;
+      const files = await selectFile('image/*', true);
+      if (!files.length || !isCurrent()) return;
       const uploaded = await Promise.all(
         files.map(async (file) => {
           const { content_uri: mxc } = await client.uploadContent(file, {
@@ -232,54 +300,47 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
           return readImagePackUpload({ file, mxc, status: UploadStatus.Success });
         })
       );
-      if (!alive()) return;
-      edit((pack) =>
-        addPackImages(
-          pack,
-          uploaded.flatMap((image) =>
-            image
-              ? [
-                  {
-                    shortcode: image.shortcode,
-                    image: { url: image.url, body: image.body, info: image.info },
-                  },
-                ]
-              : []
-          )
-        )
-      );
-    } catch {
-      if (alive()) setError(t('sharedUi.imagePackContent.uploadFailed'));
-    } finally {
-      if (alive()) setUploading(false);
-    }
-  };
-
-  const handleApply = async () => {
-    if (!changed) return;
-    const content = removePackImages(current, removed);
-    setSaving(true);
-    setError(undefined);
-    try {
-      if (address) {
-        await client.sendStateEvent(
-          address.roomId,
-          StateEvent.PoniesRoomEmotes as never,
-          content as never,
-          address.stateKey
+      if (isCurrent())
+        stage(
+          (pack) =>
+            addPackImages(
+              pack,
+              uploaded.flatMap((image) => {
+                if (!image) return [];
+                const { shortcode, ...content } = image;
+                return [{ shortcode, image: content }];
+              })
+            ),
+          undefined,
+          { base: start, tombstone }
         );
-      } else {
-        await client.setAccountData(AccountDataEvent.PoniesUserEmotes as never, content as never);
+    });
+
+  const canApply = (latest: PackContent) =>
+    mayEdit() &&
+    !deleted(latest) &&
+    !conflicts(latest) &&
+    !formConflict(openForms, draft?.content ?? latest);
+
+  const handleApply = () =>
+    run('apply', async (isCurrent) => {
+      const latest = readLatest();
+      if (!changed || !canApply(latest)) return;
+      const content = removePackImages(draft?.content ?? latest, removed.keys());
+      if (draft || content !== latest) {
+        // Back releases the editor, not the validated write intent.
+        const applied = await submission.submit((fresh) => {
+          if (!sameLifetime()) return undefined;
+          return arePlainValuesEqual(fresh, latest) && !deleted(fresh) ? content : false;
+        });
+        if (!isCurrent()) return;
+        if (!applied) {
+          if (canApply(readLatest())) setError('apply');
+          return;
+        }
       }
-      if (!alive()) return;
-      setApplied(content);
-      reset();
-    } catch {
-      if (alive()) setError(t('sharedUi.imagePackContent.failedToApplyChangesPleaseTryAgain'));
-    } finally {
-      if (alive()) setSaving(false);
-    }
-  };
+      setPending((previous) => ({ ...previous, draft: undefined, removed: undefined }));
+    });
 
   // Back leads to the settings page the pack opened from; phones use their pages' chevron.
   const backLabel = t('sharedUi.imagePackView.back');
@@ -303,57 +364,90 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
     <Page ref={rootRef}>
       <PageScroll header={header}>
         <PageContent style={CONTENT_INSET}>
-          <Box direction="Column" gap="500">
-            {changed && (
+          <Box
+            as="fieldset"
+            disabled={saving}
+            direction="Column"
+            gap="500"
+            style={{ border: 0, padding: 0, margin: 0, minInlineSize: 0 }}
+          >
+            {(changed || status) && (
               <div style={PENDING_BAR_STYLE}>
                 <Box alignItems="Center" gap="200" wrap="Wrap">
                   <Box grow="Yes">
-                    <Text size="T300">
-                      {t('sharedUi.imagePackContent.changesSavedApplyWhenReady')}
+                    <Text size="T300" role={status && (!error || conflict) ? 'alert' : undefined}>
+                      {status ?? packText('changesSavedApplyWhenReady')}
                     </Text>
                   </Box>
                   <Box gap="200">
-                    <KitButton type="button" tone="warning" disabled={saving} onClick={reset}>
-                      <Text as="span" size="B300">
-                        {t('sharedUi.imagePackContent.reset')}
-                      </Text>
-                    </KitButton>
+                    {waiting && (
+                      <KitButton
+                        type="button"
+                        disabled={busy || (!!operation && !staleUpload)}
+                        onClick={() =>
+                          void (staleUpload
+                            ? submission.confirm()
+                            : run('apply', submission.confirm, { updateError: false }))
+                        }
+                      >
+                        <Text as="span" size="B300">
+                          {t('sharedUi.partUnavailable.retry')}
+                        </Text>
+                      </KitButton>
+                    )}
+                    {(changed || imageForm || metaForm || uploading) && (
+                      <KitButton type="button" tone="warning" onClick={reset}>
+                        <Text as="span" size="B300">
+                          {packText('reset')}
+                        </Text>
+                      </KitButton>
+                    )}
                     <KitButton
                       fill="Solid"
                       type="button"
                       tone="success"
-                      disabled={saving}
+                      disabled={!!operation || !changed || busy || !canEdit || stale || editorStale}
                       onClick={() => void handleApply()}
                       before={
                         saving ? <Spinner size="100" variant="Success" fill="Solid" /> : undefined
                       }
                     >
                       <Text as="span" size="B300">
-                        {t('sharedUi.imagePackContent.applyChanges')}
+                        {packText('applyChanges')}
                       </Text>
                     </KitButton>
                   </Box>
                 </Box>
               </div>
             )}
-            {error && (
+            {missing && (
+              <Text size="T300" role={status || error ? undefined : 'alert'}>
+                {t('featureUi.commonSettings.emojisStickers.roomPacks.noPacks')}
+              </Text>
+            )}
+            {error && (!conflict || error !== 'apply') && (
               <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>
-                {error}
+                {packText(
+                  error === 'apply' ? 'failedToApplyChangesPleaseTryAgain' : 'uploadFailed'
+                )}
               </Text>
             )}
             <Box direction="Column" gap="100">
               <Text size="L400" data-settings-heading="">
-                {t('sharedUi.imagePackContent.pack')}
+                {packText('pack')}
               </Text>
               <SequenceCard direction="Column" gap="400" style={CARD_STYLE}>
-                {editingMeta ? (
+                {metaForm ? (
                   <PackMetaEditor
-                    meta={meta}
-                    onCancel={() => setEditingMeta(false)}
-                    onSave={(changes) => {
-                      edit((pack) => changePackMeta(pack, changes));
-                      setEditingMeta(false);
-                    }}
+                    meta={metaForm}
+                    canEdit={canEdit}
+                    isSaving={isSaving}
+                    avatarUploading={operation === 'avatar'}
+                    uploadDisabled={!!operation}
+                    runUpload={(work) => run('avatar', work)}
+                    abandonUpload={abandonAvatar}
+                    onCancel={() => cancelForm('meta')}
+                    onSave={(changes) => stage((pack) => changePackMeta(pack, changes), 'meta')}
                   />
                 ) : (
                   <Box alignItems="Center" gap="300">
@@ -369,7 +463,10 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                       )}
                     </Box>
                     {canEdit && (
-                      <KitButton type="button" onClick={() => setEditingMeta(true)}>
+                      <KitButton
+                        type="button"
+                        onClick={() => openForm({ meta: packMetaFields(current) })}
+                      >
                         <Text as="span" size="B300">
                           {t('sharedUi.packMeta.edit')}
                         </Text>
@@ -378,34 +475,30 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
                   </Box>
                 )}
                 <SettingTile
-                  title={t('sharedUi.imagePackContent.imagesUsage')}
-                  description={t(
-                    'sharedUi.imagePackContent.selectHowTheImagesAreBeingUsedAsEmojisAsStickersOr'
-                  )}
+                  title={packText('imagesUsage')}
+                  description={packText('selectHowTheImagesAreBeingUsedAsEmojisAsStickersOr')}
                   after={
                     <UsageSelector
                       value={usageToOption(meta.usage)}
                       options={PACK_USAGE_OPTIONS}
-                      disabled={!canEdit}
+                      disabled={saving || !canEdit}
                       onChange={setPackUsage}
                     />
                   }
                 />
                 {canEdit && (
                   <SettingTile
-                    title={t('sharedUi.imagePackContent.uploadImages')}
-                    description={t(
-                      'sharedUi.imagePackContent.selectImagesFromYourStorageToUploadThemInPack'
-                    )}
+                    title={packText('uploadImages')}
+                    description={packText('selectImagesFromYourStorageToUploadThemInPack')}
                     after={
                       <KitButton
                         type="button"
-                        disabled={uploading}
+                        disabled={!!operation}
                         onClick={() => void handleUpload()}
                         before={uploading ? <Spinner size="100" variant="Secondary" /> : undefined}
                       >
                         <Text as="span" size="B300">
-                          {t('sharedUi.imagePackContent.select')}
+                          {packText('select')}
                         </Text>
                       </KitButton>
                     }
@@ -415,33 +508,31 @@ export function ImagePackView({ address, requestClose }: ImagePackViewProps) {
             </Box>
             <Box direction="Column" gap="100">
               <Text size="L400" data-settings-heading="">
-                {t('sharedUi.imagePackContent.images')}
+                {packText('images')}
               </Text>
               <SequenceCard direction="Column" gap="100" style={CARD_STYLE}>
-                {images.length === 0 && (
+                {rows.length === 0 && (
                   <Text size="T300" priority="300">
-                    {t('sharedUi.imagePackContent.noImages')}
+                    {packText('noImages')}
                   </Text>
                 )}
-                {images.map(([shortcode, image]) => (
+                {rows.map(([shortcode, image]) => (
                   <PackImageRow
                     key={shortcode}
                     shortcode={shortcode}
-                    image={image}
+                    image={imageForm?.shortcode === shortcode ? imageForm.occupant : image}
                     canEdit={canEdit}
+                    isSaving={isSaving}
                     removed={removed.has(shortcode)}
-                    editing={editingImage === shortcode}
+                    editing={imageForm?.shortcode === shortcode}
                     isTaken={isTaken}
-                    onEdit={() => setEditingImage(shortcode)}
-                    onCancelEdit={() => setEditingImage(undefined)}
-                    onSave={(changes) => {
-                      const next = changePackImage(current, shortcode, changes);
-                      if (!next) return;
-                      setDraft(next);
-                      setEditingImage(undefined);
-                    }}
-                    onRemove={() => markRemoved(shortcode, true)}
-                    onUndo={() => markRemoved(shortcode, false)}
+                    onEdit={() => openForm({ image: { shortcode, occupant: image } })}
+                    onCancelEdit={() => cancelForm('image')}
+                    onSave={(changes) =>
+                      stage((pack) => changePackImage(pack, shortcode, changes), 'image')
+                    }
+                    onRemove={() => markRemoved(shortcode, image)}
+                    onUndo={() => markRemoved(shortcode)}
                   />
                 ))}
               </SequenceCard>

@@ -8,7 +8,15 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EventType, JoinRule, MatrixEvent, Room, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  EventType,
+  type JoinRule,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+} from 'matrix-js-sdk';
 import { Box, Spinner, Text, color, config } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
@@ -23,6 +31,7 @@ import { isRoomId } from '../matrix/matrix';
 import { matchesEnum } from '../lib/matchesEnum';
 import { describeKnownError } from '../lib/describeError';
 import { ErrorDetail } from '../ui/ErrorDetail';
+import { summaryRequiresInvite } from './summaryRequiresInvite';
 
 /** The join rules access can be decided from. */
 export type RoomAccessJoinRule = JoinRule;
@@ -39,6 +48,8 @@ type RoomAccess = {
   requested: boolean;
   /** The join went through (sync may not have caught up yet). */
   succeeded: boolean;
+  routeOnSync?: boolean;
+  disabled: boolean;
   /** Why the last join failed; cleared by the next attempt. */
   joinError?: unknown;
 };
@@ -48,6 +59,8 @@ type Attempt = {
   kind: RoomAccessKind;
   status: 'loading' | 'succeeded' | 'failed';
   error?: unknown;
+  routeOnSync: boolean;
+  syncJoinVisit?: string;
 };
 
 type RoomAccessControlProps = {
@@ -62,6 +75,10 @@ type RoomAccessControlProps = {
   viaServers?: string[];
   /** Shown when there is no verified way in. */
   fallback?: ReactNode;
+  disabled?: boolean;
+  /** A visit that can handle a join itself if the route cannot identify the room. */
+  syncJoinVisit?: string;
+  after?: (busy: boolean, joinedOnVisit: boolean) => ReactNode;
   children: (access: RoomAccess) => ReactNode;
 };
 
@@ -89,6 +106,9 @@ function RoomAccessSession({
   membership: summaryMembership,
   viaServers,
   fallback,
+  disabled,
+  syncJoinVisit,
+  after,
   children,
 }: RoomAccessControlProps) {
   const { t } = useTranslation();
@@ -99,6 +119,7 @@ function RoomAccessSession({
   const [liveMembership, setLiveMembership] = useState<string>();
   const [attempt, setAttemptState] = useState<Attempt>();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [syncedJoin, setSyncedJoin] = useState<Attempt>();
   const attemptRef = useRef<Attempt>(undefined);
   const attemptIdRef = useRef(0);
   const targetRef = useRef(targetRoomId);
@@ -111,19 +132,26 @@ function RoomAccessSession({
 
   /** A membership reported by sync or by a newer summary; it settles any attempt it answers. */
   const signal = useCallback(
-    (next: string) => {
+    (next: string, fromSync = false) => {
       setLiveMembership(next);
       const current = attemptRef.current;
       if (matchesEnum(next, Membership.Join)) {
+        if (current?.kind === 'join' && current.status !== 'failed') {
+          // Keep Join busy until the SDK catches up, even if the summary knows we joined.
+          if (!fromSync) return;
+          if (current.syncJoinVisit !== undefined) setSyncedJoin(current);
+        }
         setAttempt(undefined);
         setDialogOpen(false);
         return;
       }
+      if (fromSync) setSyncedJoin(undefined);
       if (matchesEnum(next, Membership.Knock)) {
         if (current?.kind === 'knock') setAttempt({ ...current, status: 'succeeded' });
         setDialogOpen(false);
         return;
       }
+      if (matchesEnum(next, Membership.Invite)) setDialogOpen(false);
       // A repeated invite leaves an accepted invite pending; anything else ends the attempt.
       if (current && !(current.kind === 'join' && matchesEnum(next, Membership.Invite))) {
         setAttempt(undefined);
@@ -149,15 +177,22 @@ function RoomAccessSession({
         event.getStateKey() === mx.getUserId();
       if (!ownMemberEvent || !isTarget(event.getRoomId())) return;
       const membership: unknown = event.getContent().membership;
-      if (typeof membership === 'string') signal(membership);
+      if (typeof membership === 'string') signal(membership, true);
     };
     const onMyMembership = (room: Room, membership: string) => {
-      if (isTarget(room.roomId)) signal(membership);
+      if (isTarget(room.roomId)) signal(membership, true);
     };
 
+    // Forget can remove an invite without any corresponding membership event.
+    const onDeleteRoom = (roomId: string) => {
+      if (isTarget(roomId)) signal(Membership.Leave, true);
+    };
+
+    mx.on(ClientEvent.DeleteRoom, onDeleteRoom);
     mx.on(RoomStateEvent.Events, onMemberState);
     mx.on(RoomEvent.MyMembership, onMyMembership);
     return () => {
+      mx.removeListener(ClientEvent.DeleteRoom, onDeleteRoom);
       mx.removeListener(RoomStateEvent.Events, onMemberState);
       mx.removeListener(RoomEvent.MyMembership, onMyMembership);
     };
@@ -167,8 +202,12 @@ function RoomAccessSession({
   const rule = joinRule ?? cachedRoom?.getJoinRule?.();
   const joinable = !!rule && JOINABLE_RULES.has(rule);
   const knockable = !!rule && KNOCKABLE_RULES.has(rule);
+  const summaryBlocksOpening = summaryRequiresInvite(rule, summaryMembership);
+  const routeOnSync =
+    summaryBlocksOpening || (knockable && summaryMembership !== Membership.Invite);
   const requested =
     !joinable &&
+    membership !== Membership.Invite &&
     (membership === Membership.Knock ||
       (attempt?.kind === 'knock' && attempt.status === 'succeeded'));
 
@@ -180,7 +219,14 @@ function RoomAccessSession({
 
   const startAttempt = (attemptKind: RoomAccessKind): Attempt => {
     attemptIdRef.current += 1;
-    const next: Attempt = { id: attemptIdRef.current, kind: attemptKind, status: 'loading' };
+    const next: Attempt = {
+      id: attemptIdRef.current,
+      kind: attemptKind,
+      status: 'loading',
+      // A newly enabled invite-only action must not open a second preview before sync.
+      routeOnSync: summaryBlocksOpening,
+      syncJoinVisit,
+    };
     setAttempt(next);
     return next;
   };
@@ -210,16 +256,21 @@ function RoomAccessSession({
   };
 
   const knock = (reason: string | undefined) => {
+    if (disabled || kind !== 'knock' || requested || attemptRef.current?.status === 'loading')
+      return;
     void runAttempt('knock', () => mx.knockRoom(joinTarget, { reason, viaServers }));
   };
 
   const loading = attempt?.status === 'loading';
   const knockLoading = loading && attempt?.kind === 'knock';
+  const succeeded = attempt?.kind === 'join' && attempt.status === 'succeeded';
+  const busy = loading || succeeded;
+  const inactive = !!disabled || busy || requested;
 
   const activate = () => {
-    if (loading || !kind) return;
+    if (inactive || !kind || attemptRef.current?.status === 'loading') return;
     if (kind === 'join') join();
-    else if (!requested) setDialogOpen(true);
+    else setDialogOpen(true);
   };
 
   const closeDialog = useCallback(() => {
@@ -230,21 +281,25 @@ function RoomAccessSession({
     }
   }, [setAttempt]);
 
-  if (membership === Membership.Join || membership === Membership.Ban) return null;
-  if (!kind) return <>{fallback ?? null}</>;
+  const visible = membership !== Membership.Join && membership !== Membership.Ban;
 
   return (
     <>
-      {children({
-        kind,
-        activate,
-        loading,
-        requested,
-        succeeded: attempt?.kind === 'join' && attempt.status === 'succeeded',
-        joinError:
-          attempt?.kind === 'join' && attempt.status === 'failed' ? attempt.error : undefined,
-      })}
-      {dialogOpen && (
+      {visible &&
+        (kind
+          ? children({
+              kind,
+              activate,
+              loading,
+              requested,
+              succeeded,
+              routeOnSync: attempt?.routeOnSync || routeOnSync,
+              disabled: inactive,
+              joinError:
+                attempt?.kind === 'join' && attempt.status === 'failed' ? attempt.error : undefined,
+            })
+          : fallback)}
+      {visible && kind === 'knock' && dialogOpen && !disabled && (
         <RoomAccessRequestDialog
           roomName={roomName}
           loading={knockLoading}
@@ -255,6 +310,12 @@ function RoomAccessSession({
           requestClose={closeDialog}
           fallbackErrorMessage={t('sharedUi.roomAccessControl.failedToSendRequest')}
         />
+      )}
+      {after?.(
+        busy,
+        syncedJoin !== undefined &&
+          syncedJoin.syncJoinVisit === syncJoinVisit &&
+          (syncedJoin.routeOnSync || routeOnSync)
       )}
     </>
   );

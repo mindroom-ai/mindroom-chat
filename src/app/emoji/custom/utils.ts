@@ -64,12 +64,15 @@ export const nextPackStateKey = (stateKeys: string[]): string => {
   return String(next);
 };
 
+/** Whether raw pack content has an own entry for the shortcode. */
+export const packContentHasShortcode = (content: PackContent, shortcode: string): boolean =>
+  isRecord(content.images) && hasOwn(content.images, shortcode);
+
 /** Whether any of the packs has an image under the shortcode. */
 export const packsHaveShortcode = (packs: ImagePack[], shortcode: string): boolean =>
   packs.some(
     (pack) =>
-      pack.images.collection.has(shortcode) ||
-      (isRecord(pack.content.images) && hasOwn(pack.content.images, shortcode))
+      pack.images.collection.has(shortcode) || packContentHasShortcode(pack.content, shortcode)
   );
 
 const roomPackEvents = (room: Room): MatrixEvent[] =>
