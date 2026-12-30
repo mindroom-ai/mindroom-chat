@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import type { IEvent } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   buildMetaKey,
   captureCacheStoreWriteLease,
@@ -605,6 +605,8 @@ describe('room chunk batching', () => {
     expect(await saveRoomChunkToCacheCommitted(chunk)).toBe(true);
     const { roomEventPuts, threadEventPuts } = getCacheProbeSnapshot();
     const eventPuts = watchEventPuts();
+    const notify = vi.fn();
+    onTestFinished(subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notify));
 
     const repeated = await saveRoomChunkToCacheCommitted({
       ...chunk,
@@ -642,6 +644,12 @@ describe('room chunk batching', () => {
     expect(await requestResult(refs.get(key))).toMatchObject({ revisionTs: file.origin_server_ts });
     expect(eventPuts()).toEqual([]);
     expect(getCacheProbeSnapshot()).toMatchObject({ roomEventPuts, threadEventPuts });
+
+    const repeatNotices = notify.mock.calls.length;
+    await saveThreadEventsToCache(SESSION_ID, ROOM_ID, '$thread', [
+      { ...reply, content: { body: 'changed' } },
+    ]);
+    expect([repeatNotices, notify.mock.calls]).toEqual([0, [['$thread']]]);
   });
 
   it('writes changed, new and newly redacted events', async () => {
