@@ -3348,11 +3348,103 @@ const encryptedParticipationVisit = async () => {
   return { ...visit, alice, mx, giveKey };
 };
 
-it.each(['full page', 'retained extra', 'failed catalogue', 'failed hydration', 'unreadable'])(
+const filteredGlobalVisit = ({
+  store,
+  wrapper: Wrapper,
+  alice,
+}: Awaited<ReturnType<typeof encryptedParticipationVisit>>) => {
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  let paused = false;
+  const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+    wrapper: ({ children }) => (
+      <Wrapper>
+        <PaneCollapsedContext.Provider value={paused}>{children}</PaneCollapsedContext.Provider>
+      </Wrapper>
+    ),
+  });
+  return {
+    current: () => view.result.current,
+    pause: (next: boolean) => {
+      paused = next;
+      view.rerender();
+    },
+    unmount: view.unmount,
+  };
+};
+
+it.each(['only incomplete room', 'alongside a completed room'])(
+  'retries incomplete encrypted search before the warm catalogue is ready (%s)',
+  async (scope) => {
+    const visit = await encryptedParticipationVisit();
+    const { mx, giveKey, alice } = visit;
+    const mixed = scope === 'alongside a completed room';
+    if (mixed) {
+      enableEncryption(mx.getRoom(GARDEN)!);
+      const event = decrypted(
+        new MatrixEvent({ ...root().event, room_id: GARDEN, event_id: '$garden', sender: alice })
+      );
+      await saveRoomEventsToCache(SESSION, GARDEN, [event.event]);
+      await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [
+        { ...fact('$garden', 'Garden gate'), senderId: alice, indexed: true, activity: 100 },
+      ]);
+    }
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+      if (event.getId() !== '$detail') giveKey(event);
+    });
+    const { current, pause, unmount } = filteredGlobalVisit(visit);
+    const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+    await waitFor(() => expect(current().checkpoint.restored).toBe(true));
+    expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
+    expect(current().displayKeys).not.toContain(key);
+    pause(true);
+    decrypt.mockImplementation(async (event) => giveKey(event));
+    const { read: catalogue, release } = holdNextCheckpointRead();
+    const readEvents = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+    try {
+      pause(false);
+      expect(catalogue).toHaveBeenCalledOnce();
+      await waitFor(() => expect(current().displayKeys).toContain(key));
+      expect(readEvents.mock.calls.map(([, id, , lane]) => [id, lane])).toEqual([
+        [ORCHARD, 'background'],
+      ]);
+      release();
+      if (mixed) {
+        await waitFor(() =>
+          expect(readEvents).toHaveBeenCalledWith(
+            SESSION,
+            ORCHARD,
+            ['$root', '$detail'],
+            'interactive'
+          )
+        );
+        expect(
+          readEvents.mock.calls.filter(([, id, , lane]) => id === GARDEN && lane === 'background')
+        ).toEqual([]);
+      }
+    } finally {
+      release();
+      unmount();
+    }
+  }
+);
+
+it.each([
+  'full page',
+  'retained extra',
+  'changed pointer',
+  'failed catalogue',
+  'failed hydration',
+  'unreadable',
+])(
   'hydrates the encrypted checkpoint once when the warm global catalogue is revealed (%s)',
   async (mode) => {
-    const { store, wrapper: Wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
+    const visit = await encryptedParticipationVisit();
+    const { alice, mx, giveKey } = visit;
     const extra = mode === 'retained extra';
+    const changed = mode === 'changed pointer';
     const fallback =
       mode === 'failed catalogue' || mode === 'failed hydration' || mode === 'unreadable';
     if (extra) {
@@ -3370,28 +3462,22 @@ it.each(['full page', 'retained extra', 'failed catalogue', 'failed hydration', 
         },
       ]);
     }
-    store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
-      ...createDefaultThreadFilterState(),
-      people: [alice],
+    const edit = reply('$new-edit', 400, '* Fresh preview', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$detail' },
+      'm.new_content': { msgtype: 'm.text', body: 'Fresh preview' },
     });
+    edit.event.sender = alice;
+    if (changed) await saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(edit).event]);
     const decrypt = vi
       .spyOn(mx, 'decryptEventIfNeeded')
       .mockImplementation(async (event) => giveKey(event));
-    let paused = false;
-    const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
-      wrapper: ({ children }) => (
-        <Wrapper>
-          <PaneCollapsedContext.Provider value={paused}>{children}</PaneCollapsedContext.Provider>
-        </Wrapper>
-      ),
-    });
-    const current = () => view.result.current;
+    const { current, pause, unmount } = filteredGlobalVisit(visit);
     const count = extra ? 2 : 1;
     await waitFor(() => expect(current().displayKeys).toHaveLength(count));
-    paused = true;
-    view.rerender();
+    pause(true);
     decrypt.mockClear();
     const { release } = holdNextCheckpointRead(extra ? 1 : undefined, mode === 'failed catalogue');
+    const stopEdits = changed ? keepSyncedEdits(mx) : undefined;
     const readEvents = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
     if (mode === 'failed hydration') readEvents.mockRejectedValueOnce(new Error('offline'));
     if (mode === 'unreadable') decrypt.mockImplementationOnce(async () => {});
@@ -3405,14 +3491,18 @@ it.each(['full page', 'retained extra', 'failed catalogue', 'failed hydration', 
     const expected = [
       ...(mode === 'failed catalogue' ? [] : [['interactive', '$root', '$detail']]),
       ...(extra ? [['background', '$extra']] : []),
+      ...(changed ? [['background', '$root', '$detail', '$new-edit']] : []),
       ...(fallback ? [['background', '$root', '$detail']] : []),
     ];
     try {
       const { metaVersion } = current();
-      paused = false;
-      view.rerender();
+      pause(false);
       await waitFor(() => expect(current().metaVersion).toBeGreaterThan(metaVersion));
       expect(current().displayKeys).toHaveLength(count);
+      if (changed)
+        act(() => {
+          mx.emit(ClientEvent.Event, decrypted(edit));
+        });
       release();
       await waitFor(() => expect(readEvents).toHaveBeenCalledTimes(expected.length));
       await act(async () => {
@@ -3430,7 +3520,8 @@ it.each(['full page', 'retained extra', 'failed catalogue', 'failed hydration', 
       expect(current().displayKeys).toHaveLength(count);
     } finally {
       release();
-      view.unmount();
+      stopEdits?.();
+      unmount();
     }
   }
 );

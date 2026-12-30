@@ -270,17 +270,21 @@ export function useAllThreadsCheckpoint({
     const current = () =>
       !work.signal.aborted && engine.isStarted() && isCacheStoreWriteLeaseCurrent(locationLease);
     const read = readCheckpointWindow.bind(undefined, mx, sessionId, roomById);
-    const options = () => ({
+    const options = (searchRoomIds = visit.searchRooms) => ({
       reads: opened.reads,
-      searchRoomIds: visit.searchRooms,
+      searchRoomIds,
       signal: work.signal,
     });
     let warmSearch:
-      { rooms: ReadonlySet<string>; deferred?: true; covered?: RestoreCoverage } | undefined;
-    const searchRetained = (covered?: RestoreCoverage) => {
-      work.abort();
-      work = new AbortController();
-      if (!visit.placement || !visit.searchRooms?.size) return;
+      | {
+          rooms: ReadonlySet<string>;
+          retryRooms: ReadonlySet<string>;
+          deferred?: ReadonlySet<string>;
+          covered?: RestoreCoverage;
+        }
+      | undefined;
+    const searchRetained = (searchRoomIds = visit.searchRooms, covered?: RestoreCoverage) => {
+      if (!visit.placement || !searchRoomIds?.size) return;
       const { signal } = work;
       const owners = new Map<string, RoomSnapshot>();
       const retainedFacts = (id: string) => {
@@ -302,14 +306,21 @@ export function useAllThreadsCheckpoint({
         });
       };
       const owns = (held: RoomSnapshot) => owners.get(held.room.roomId) === held && held.current();
-      void read([], retainedFacts, { ...options(), includeOffscreenSignals: false })
+      void read([], retainedFacts, { ...options(searchRoomIds), includeOffscreenSignals: false })
         .then(({ events, searched }) => {
           if (!current() || signal.aborted) return;
           searched?.forEach((id) => {
             const held = visit.rooms.get(id);
             if (!held || !owns(held)) searched.delete(id);
           });
-          visit.completedSearchRooms = searched;
+          const already = visit.completedSearchRooms;
+          visit.completedSearchRooms =
+            searchRoomIds === visit.searchRooms || !already
+              ? searched
+              : new Set([
+                  ...[...already].filter((id) => !searchRoomIds.has(id)),
+                  ...(searched ?? []),
+                ]);
           if (storeWindow(visit, events, owns)) refreshWindow();
         })
         .catch(() => {});
@@ -323,10 +334,16 @@ export function useAllThreadsCheckpoint({
         rooms?.size === pending.rooms.size &&
         (rooms === pending.rooms || [...rooms].every((id) => pending.rooms.has(id)))
       ) {
-        pending.deferred = true;
+        if (pending.deferred) return;
+        const retry = pending.retryRooms;
+        pending.deferred = retry.size ? new Set([...rooms].filter((id) => !retry.has(id))) : rooms;
+        // A retained match can gain its key while the page is still waiting for saves.
+        searchRetained(retry);
         return;
       }
       warmSearch = undefined;
+      work.abort();
+      work = new AbortController();
       searchRetained();
     };
     const restore = async (after?: ThreadFactCursor) => {
@@ -392,7 +409,13 @@ export function useAllThreadsCheckpoint({
       // Empty snapshots still project SDK listings. Without placement they cannot write.
       if (!page) return refreshWindow();
       const complete = !!hydrated && !revoked.size;
-      if (!after) visit.completedSearchRooms = complete ? hydrated?.searched : undefined;
+      if (!after) {
+        // After an early retry, the page cannot certify retained rows it did not read.
+        if (warmSearch?.deferred && hydrated?.searched)
+          for (const id of warmSearch.retryRooms)
+            if (!visit.completedSearchRooms?.has(id)) hydrated.searched.delete(id);
+        visit.completedSearchRooms = complete ? hydrated?.searched : undefined;
+      }
       // A live update may have repopulated a room after its restored copies lost their lease.
       if (hydrated) storeWindow(visit, hydrated.events, ({ room }) => !revoked.has(room.roomId));
       visit.next = global ? undefined : page.next;
@@ -421,7 +444,7 @@ export function useAllThreadsCheckpoint({
         if (after) forgetSpaceVisit(mx, space, visit);
         else if (first && complete) retainSpaceVisit(mx, space, visit, roomById);
       }
-      if (warmSearch && complete && hydrated?.searched)
+      if (warmSearch?.deferred && complete && hydrated?.searched)
         warmSearch.covered = { facts: page.facts, searched: hydrated.searched };
       refreshWindow();
     };
@@ -429,13 +452,26 @@ export function useAllThreadsCheckpoint({
       more.current = undefined;
       opened.loading = true;
       const rooms = visit.searchRooms;
-      if (!after && global && visit.placement && rooms?.size) warmSearch = { rooms };
+      if (!after && global && visit.placement && rooms?.size)
+        warmSearch = {
+          rooms,
+          retryRooms: new Set(
+            [...rooms].filter((id) => {
+              const room = roomById.get(id);
+              const held = visit.rooms.get(id);
+              return (
+                room?.hasEncryptionStateEvent() &&
+                (!visit.completedSearchRooms?.has(id) || held?.room !== room || !held.current())
+              );
+            })
+          ),
+        };
       return restore(after).finally(() => {
         const deferred = warmSearch;
         warmSearch = undefined;
         if (!after && space && !work.signal.aborted) finishFirstRead(opened);
         if (!current()) return;
-        if (deferred?.deferred) searchRetained(deferred.covered);
+        if (deferred?.deferred) searchRetained(deferred.deferred, deferred.covered);
         opened.loading = false;
         opened.wake?.();
         if (visit.next) more.current = () => load(visit.next);
