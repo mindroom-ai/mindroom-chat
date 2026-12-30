@@ -136,12 +136,13 @@ export const summarizeMembershipRun = (events: readonly MatrixEvent[]): Membersh
 
 /**
  * Groups consecutive matching visible rows, across dates and rowless or skipped events.
- * A structural break ends the current run before reading the row; a pin leaves it out entirely.
+ * A structural break or a change of visible context ends the run; a pin leaves the row out.
  */
 export type FoldRules = {
   isSkipped: MembershipFoldRules['isSkipped'];
   pinnedIds?: ReadonlySet<string>;
   breakBefore?: (event: MatrixEvent, index: number) => boolean;
+  contextFor?: (event: MatrixEvent) => string | undefined;
 };
 
 export const planFolds = <T>(
@@ -184,17 +185,21 @@ export const planFolds = <T>(
     }
     previous = next;
   };
+  const { contextFor } = rules;
+  const endRun = () => {
+    consume(-1);
+    flush();
+  };
   for (const [index, event] of events.entries()) {
     const id = event.getId();
     const pinned = !!id && rules.pinnedIds?.has(id);
-    if (pinned || rules.breakBefore?.(event, index)) {
-      consume(-1);
-      flush();
-    }
-    if (id && !pinned && !isRowlessTimelineEvent(event) && !rules.isSkipped(event)) consume(index);
+    if (pinned || rules.breakBefore?.(event, index)) endRun();
+    if (!id || pinned || isRowlessTimelineEvent(event) || rules.isSkipped(event)) continue;
+    if (previous >= 0 && contextFor && contextFor(events[previous]!) !== contextFor(event))
+      endRun();
+    consume(index);
   }
-  consume(-1);
-  flush();
+  endRun();
   return folds;
 };
 

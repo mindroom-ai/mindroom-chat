@@ -412,7 +412,7 @@ function QuietTimeline({
     <>
       {renderTimelineTiles({
         virtualItems: (thread ? events : membership.rows.rows).map((event, index) =>
-          virtualItem(index, event.getId()!)
+          virtualItem(index, event.getId())
         ),
         ...(thread
           ? { threadId: ROOT, threadEvents: events, silentRuns: audits?.view, turnFolds }
@@ -572,6 +572,15 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
         },
       },
     },
+    {
+      name: 'conflicting reply targets',
+      reply: {
+        'm.relates_to': {
+          'm.in_reply_to': { event_id: '$todo' },
+          'io.mindroom.in_reply_to': { event_id: '$elsewhere' },
+        },
+      },
+    },
     { name: 'tool error', reply: trace('tool_call_completed', true), folded: false },
     {
       name: 'HTML finding',
@@ -685,15 +694,22 @@ it('puts the room unread divider after a read quiet reply followed by an audit',
   expect(fold.compareDocumentPosition(divider)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
-it('keeps a visible thread answer out of the earlier-messages fold', () => {
-  const { room } = fixture();
-  const root = event(ROOT, 0);
-  root.event.sender = MEMBER;
-  const rows = [root, event('$draft', 1), event('$answer-visible', 2), quietReply(3)];
-  const { container } = render(<QuietTimeline room={room} rows={rows} thread />);
-  expect(shownSourceIds(container)).toEqual([ROOT, '$draft', '$answer-visible']);
-  expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
-});
+it.each([true, false])(
+  'keeps ordinary prose visible with a quiet result first=%s',
+  (quietFirst) => {
+    const { room } = fixture();
+    const root = event(ROOT, 0);
+    root.event.sender = MEMBER;
+    const prose = ['$draft', '$detail', '$answer-visible'].map((id, i) => event(id, i + 2));
+    const reply = quietReply(quietFirst ? 1 : 5, {
+      'io.mindroom.ai_run': { version: 1, status: 'completed' },
+    });
+    const rows = [root, ...(quietFirst ? [reply, ...prose] : [...prose, reply])];
+    const { container } = render(<QuietTimeline room={room} rows={rows} thread />);
+    expect(shownSourceIds(container)).toEqual([ROOT, ...ids(prose)]);
+    expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
+  }
+);
 
 describe('silent scheduled audits', () => {
   it('validates the version, required fields and timestamps; routes either thread marker out of Classic', () => {

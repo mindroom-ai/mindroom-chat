@@ -192,7 +192,6 @@ export const useThreadTurnFolds = ({
     const quietIds = new Set(quietFolds.flatMap((fold) => fold.eventIds));
     const inQuietFold = (event: MatrixEvent) => quietIds.has(event.getId() ?? '');
     const isAnswer = (event: MatrixEvent) =>
-      !inQuietFold(event) &&
       isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event));
     const turns = planThreadTurnFolds(events, {
       scheduled: scheduled && {
@@ -203,7 +202,6 @@ export const useThreadTurnFolds = ({
       keepsRow: (event) => {
         const targetId = genuineReplyEventId(event);
         return (
-          inQuietFold(event) ||
           (!!targetId && !knownNonPersonIds.has(targetId) && isAnswer(event)) ||
           isTurnCard(event, getContent(event), config, viewerId, roomFor(event))
         );
@@ -212,7 +210,9 @@ export const useThreadTurnFolds = ({
       isAnswer,
       answerRank: (event) => turnAnswerRank(event, getContent),
       isQuietMarker,
+      // Quiet disclosure owns the turn’s quiet rows without moving its ordinary answer boundary.
       holdsTurn: (event) =>
+        inQuietFold(event) ||
         turnRowWaits(event, { room, timelineSet, getContent, pendingApprovalIds, viewerId, now }),
       pinnedIds,
       lastTurnBusy,

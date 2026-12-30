@@ -62,15 +62,19 @@ vi.mock('../../messages/pins/PinHistoryCard', () => ({
 }));
 
 const AGENT = '@mindroom_fixture:example.org';
-const quietReply = (ts: number, targetId: string, id = '$quiet') =>
+const quietReply = (ts: number, targetId: string, id = '$quiet', threadRootId?: string) =>
   makeEvent(id, {
     ts,
     sender: AGENT,
+    threadRootId,
     content: {
       msgtype: 'm.text',
       body: 'NO_REPLY',
       'io.mindroom.stream_status': 'completed',
-      'm.relates_to': { 'm.in_reply_to': { event_id: targetId } },
+      'm.relates_to': {
+        ...(threadRootId && { rel_type: 'm.thread', event_id: threadRootId }),
+        'm.in_reply_to': { event_id: targetId },
+      },
     },
   });
 const viewerRoom = (liveEvents: ReturnType<typeof makeEvent>[]) =>
@@ -198,6 +202,52 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       act(() => renderer.unmount());
     }
   });
+
+  it.each([true, false])(
+    'groups adjacent Classic updates only within the same context (%s)',
+    async (sameRoot) => {
+      const roots = ['$root-a', '$root-b'].map((id, i) =>
+        makeEvent(id, { ts: i + 1, isThreadRoot: true })
+      );
+      const wake = makeEvent('$wake', {
+        ts: 3,
+        sender: AGENT,
+        threadRootId: '$root-a',
+        content: {
+          msgtype: 'm.text',
+          body: 'Check the sample',
+          'com.mindroom.source_kind': 'scheduled',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root-a' },
+        },
+      });
+      const room = viewerRoom([
+        ...roots,
+        wake,
+        quietReply(4, '$wake', '$quiet', sameRoot ? '$root-a' : '$root-b'),
+        quietReply(5, '$wake', '$quiet2', '$root-a'),
+      ]);
+      const renderer = await renderThreadedView(false, undefined, { room, viewMode: 'classic' });
+      try {
+        const disclosures = renderer.root.findAllByProps({ 'data-message-disclosure-toggle': '' });
+        expect(getRenderedEventIds(renderer)).toEqual([
+          '$root-a',
+          '$root-b',
+          ...(sameRoot ? [] : ['$wake']),
+        ]);
+        expect(disclosures).toHaveLength(sameRoot ? 1 : 2);
+        act(() => (disclosures[0]!.props.onClick as () => void)());
+        expect(getRenderedEventIds(renderer)).toEqual([
+          '$root-a',
+          '$root-b',
+          '$wake',
+          '$quiet',
+          ...(sameRoot ? ['$quiet2'] : []),
+        ]);
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
 
   it.each([
     ['compact', 'natural', 'desc', '', -4, ['$wake']],

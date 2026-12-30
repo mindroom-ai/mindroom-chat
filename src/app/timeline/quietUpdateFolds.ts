@@ -6,7 +6,6 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { isRecord } from '../lib/isRecord';
 import { isEventOrderedAfter } from '../matrix/editEvent';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { readAgentNotice } from '../matrix/protocol/agentNotices';
@@ -23,6 +22,7 @@ import {
 } from '../matrix/protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY, readReplyCompactions } from '../matrix/protocol/compactions';
 import { BORROWED_AI_RUN_KEY } from '../matrix/protocol/editMetadata';
+import { readExplicitReplyEventId } from '../matrix/protocol/explicitReply';
 import { readInteractiveQuestion } from '../matrix/protocol/interactiveQuestion';
 import { hasLongTextMetadata } from '../matrix/protocol/longText';
 import { ORIGINAL_SENDER_KEY } from '../matrix/protocol/originalSender';
@@ -116,16 +116,10 @@ const isQuietReply = (content: Record<string, unknown>, ts: number): boolean => 
   );
 };
 
-const replyTarget = (event: MatrixEvent) => {
-  const relation: unknown =
-    event.getWireContent?.()?.['m.relates_to'] ?? event.getOriginalContent?.()?.['m.relates_to'];
-  if (!isRecord(relation) || relation.is_falling_back) return undefined;
-  const id = (value: unknown) =>
-    isRecord(value) && typeof value.event_id === 'string' ? value.event_id : undefined;
-  const quoted = id(relation['m.in_reply_to']);
-  const unquoted = id(relation['io.mindroom.in_reply_to']);
-  return quoted && unquoted && quoted !== unquoted ? undefined : (quoted ?? unquoted);
-};
+const replyTarget = (event: MatrixEvent) =>
+  readExplicitReplyEventId(
+    event.getWireContent?.()?.['m.relates_to'] ?? event.getOriginalContent?.()?.['m.relates_to']
+  );
 
 /** Classify source neighbors before any quiet rows are removed. A prompt adds no outcome. */
 const planQuietUpdates = (

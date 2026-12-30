@@ -548,9 +548,10 @@ export function RoomRowsTimeline({
       isSkipped: isHiddenOrShelved,
       // In overview order or a filtered list, only individual replies can fold.
       breakBefore: () => !chronological,
+      contextFor: showThreadRepliesInRoom ? (event: MatrixEvent) => event.threadRootId : undefined,
       protects: (event: MatrixEvent, id: string) => keepsGroupedSourceRow(groupRows, event, id),
     }),
-    [chronological, groupRows, isHiddenOrShelved, room]
+    [chronological, groupRows, isHiddenOrShelved, room, showThreadRepliesInRoom]
   );
   const membershipFolds = useMembershipFolds({
     mx,
@@ -828,7 +829,6 @@ export function RoomRowsTimeline({
     showToolCalls,
     threadIndex.threadRecordMap,
     threadRecordMapRef,
-    workflowRunShelves,
     wrapChars,
   ]);
   const anchorBelowLatestEnd = useCallback(() => {
