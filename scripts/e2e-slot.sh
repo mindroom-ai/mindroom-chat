@@ -53,9 +53,11 @@ set -euo pipefail
 main() {
   slot="${1:?slot number}"
   shift
-  cd "$(dirname "$0")/.."
+  runner="$(CDPATH= cd "$(dirname "$0")" && pwd)"
+  cd "${_E2E_GATE_CHECKOUT:-$runner/..}"
+  unset _E2E_GATE_CHECKOUT
   repo="$PWD"
-  . "$repo/scripts/private-dir.sh"
+  . "$runner/private-dir.sh"
   trap interrupt_slot INT TERM
   if [ "$slot" = build ]; then
     setup_snapshots
@@ -106,14 +108,14 @@ main() {
   compose_file="$repo/e2e/docker-compose.yaml"
   compose() { docker compose -f "$compose_file" "$@"; }
 
-  agent_stack_down() { python3 "$repo/scripts/agent-stack/stack.py" "$slot" down; }
+  agent_stack_down() { python3 "$runner/agent-stack/stack.py" "$slot" down; }
 
   if [ "$1" = down ]; then
     # Each part is tried; the exit status says whether all stopped.
     status=0
     compose down --volumes --remove-orphans || status=1
     agent_stack_down || status=1
-    bash "$repo/scripts/e2e-rtc.sh" "$slot" down || status=1
+    bash "$runner/e2e-rtc.sh" "$slot" down || status=1
     exit "$status"
   fi
   if [ "$1" = up ]; then
@@ -184,7 +186,8 @@ main() {
   export E2E_MATRIX_COMPOSE_FILE="${E2E_MATRIX_COMPOSE_FILE:-$compose_file}"
   # The call service of the run's own tree; its variables (E2E_LIVEKIT_SERVICE_URL, read by
   # e2e/docker-compose.yaml) must be set before the homeserver starts.
-  rtc_script="$PWD/scripts/e2e-rtc.sh"
+  rtc_script="$runner/e2e-rtc.sh"
+  if [ -n "$snapshot_rev" ]; then rtc_script="$tree/scripts/e2e-rtc.sh"; fi
   if [ "$rtc" = 1 ]; then
     require_slot
     [ -f "$rtc_script" ] || {
@@ -284,14 +287,14 @@ import sys
 import time
 
 slot, *ports = sys.argv[1:]
-wait = ports[0] == "--wait"
+wait = {"--wait": 2, "--wait-matrix": 10}.get(ports[0], 0)
 if wait:
     ports.pop(0)
 for value in dict.fromkeys(ports):
     if not (value.isascii() and value.isdecimal() and len(value) <= 5 and 0 < int(value) < 65536):
         sys.exit(f"e2e-slot {slot}: invalid TCP port {value!r}")
     port = int(value)
-    deadline = time.monotonic() + (2 if wait else 0)
+    deadline = time.monotonic() + wait
     while True:
         with socket.socket() as probe:
             probe.settimeout(0.2)
@@ -350,7 +353,8 @@ stop_owned() {
   if [ "${cleanup_matrix:-0}" = 1 ]; then
     if [ "$fresh" = 1 ]; then
       step compose down --volumes --remove-orphans
-      step check_ports --wait "$E2E_MATRIX_PORT"
+      # The host port forwarder can outlive Compose (e.g. on Colima).
+      step check_ports --wait-matrix "$E2E_MATRIX_PORT"
     elif [ "$rtc" = 1 ]; then
       # The persistent homeserver stops advertising the removed call service.
       E2E_LIVEKIT_SERVICE_URL='' step compose --progress quiet up -d --wait

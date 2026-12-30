@@ -27,7 +27,9 @@ set -euo pipefail
 # Everything runs from main, which bash reads whole before it starts: editing this file while a
 # run is in progress (a shared checkout) cannot change what that run executes next.
 main() {
-  cd "$(dirname "$0")/.."
+  runner="$(CDPATH= cd "$(dirname "$0")" && pwd)"
+  cd "${_E2E_GATE_CHECKOUT:-$runner/..}"
+  unset _E2E_GATE_CHECKOUT
   repo="$PWD"
 
   rev=HEAD
@@ -88,7 +90,7 @@ main() {
 
   # The same default as scripts/e2e-slot.sh, whatever $TMPDIR says.
   snapshots="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}"
-  . "$repo/scripts/private-dir.sh"
+  . "$runner/private-dir.sh"
   private_dir "$snapshots"
   if [ -n "$resume" ]; then
     [ -f "$resume/manifest.tsv" ] || {
@@ -231,7 +233,7 @@ main() {
   set +m
   for worker in "${workers[@]}"; do wait "$worker" || failed=1; done
 
-  node "$repo/scripts/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
+  node "$runner/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
   if [ -n "$out" ]; then cp "$run/results.tsv" "$out"; fi
   awk -F'\t' 'NR > 1 { p += $2; f += $3; s += $4; k += $6; n += $10; if ($3 > 0) files++
       if ($10 > 0) lacking = lacking " " $1 }
@@ -245,7 +247,7 @@ main() {
 # Run preflights and specs the same way so stop_jobs can forward TERM during the wait.
 run_slot() {
   set -m
-  bash "$repo/scripts/e2e-slot.sh" "$@" </dev/null &
+  _E2E_GATE_CHECKOUT="$repo" bash "$runner/e2e-slot.sh" "$@" </dev/null &
   set +m
   wait "$!"
 }

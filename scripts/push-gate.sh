@@ -56,8 +56,9 @@ SMOKE_SPECS=(
 # Everything runs from main, which bash reads whole before it starts: editing this file while a
 # gate runs (a shared checkout) cannot change what that run executes next.
 main() {
-  local args=("$@") script
+  local args=("$@") script runner
   script="$(readlink -f "${BASH_SOURCE[0]}")"
+  runner="$(dirname "$script")"
   [ $# -gt 0 ] || {
     sed -n '3,4p' "$script" >&2
     exit 2
@@ -93,7 +94,7 @@ main() {
   [ -d "$modules" ] || die "$checkout has no node_modules"
 
   local root="${PUSH_GATE_ROOT:-/tmp/mindroom-client-push-gate}"
-  . "$(dirname "$script")/private-dir.sh"
+  . "$runner/private-dir.sh"
   private_dir "$root"
   # Logs of gates nobody looked at for two days go.
   find "$root" -mindepth 1 -maxdepth 1 -type d -mtime +2 -exec rm -rf {} +
@@ -196,7 +197,7 @@ check_build() {
   local rc=0
   # Forward cancellation while waiting for the build or its bundle reporter.
   trap cancel_build INT TERM
-  bash "$checkout/scripts/e2e-slot.sh" build "$sha" >"$logs/build.log" 2>&1 &
+  _E2E_GATE_CHECKOUT="$checkout" bash "$runner/e2e-slot.sh" build "$sha" >"$logs/build.log" 2>&1 &
   wait "$!" || rc=$?
   if [ "$rc" != 0 ]; then
     echo "exit $rc"
@@ -357,7 +358,7 @@ check_e2e() {
   local cancelled=0
   trap 'cancelled=1' INT TERM
   set -m # Do not pass ignored SIGINT into the suite's runners.
-  bash "$checkout/scripts/e2e-suite.sh" --rev "$sha" --slots "$slot" --out "$work/e2e.tsv" \
+  _E2E_GATE_CHECKOUT="$checkout" bash "$runner/e2e-suite.sh" --rev "$sha" --slots "$slot" --out "$work/e2e.tsv" \
     "${SMOKE_SPECS[@]}" >"$logs/e2e.log" 2>&1 &
   e2e_pid=$!
   set +m

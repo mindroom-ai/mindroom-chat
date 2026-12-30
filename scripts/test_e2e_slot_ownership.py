@@ -125,9 +125,9 @@ class SlotOwnershipTests(PluginDirTestCase):
     def command(self, script: str, *args: str) -> list[str]:
         return ["bash", str(self.app / "scripts" / f"{script}.sh"), *args]
 
-    def run_slot(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    def run_slot(self, *args: str, timeout: int = 15, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(self.command("e2e-slot", *args), env={**self.env, **env},
-                              capture_output=True, text=True, timeout=15)
+                              capture_output=True, text=True, timeout=timeout)
 
     @contextmanager
     def running(self, *command: str) -> Iterator[subprocess.Popen[str]]:
@@ -388,6 +388,9 @@ printf '%s\\n' '{PASS_REPORT}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
             self.wait_for_files(suite, "ports/matrix-draining")
             self.assertTrue((self.live / "98.live.json").exists(), "claim was released while the Matrix port was busy")
             self.assertEqual(self.log.read_text().count("down --volumes"), 2)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                suite.wait(timeout=3.1)
+            self.assertTrue((self.live / "98.live.json").exists())
             (ports / "busy-28198").unlink()
             _, stderr = suite.communicate(timeout=10)
             self.assertEqual(suite.returncode, 0, stderr)
@@ -397,7 +400,7 @@ printf '%s\\n' '{PASS_REPORT}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
         self.assertEqual(list(self.live.iterdir()), [])
 
     def test_fresh_keeps_claim_when_matrix_port_stays_busy_after_down(self) -> None:
-        result = self.run_slot("98", "--fresh", "bash", "-c", 'touch "$PYTHONPATH/busy-$E2E_MATRIX_PORT"')
+        result = self.run_slot("98", "--fresh", "bash", "-c", 'touch "$PYTHONPATH/busy-$E2E_MATRIX_PORT"', timeout=20)
         self.assertEqual(result.returncode, 125, result.stderr)
         self.assertIn("port 28198", result.stderr)
         self.assertIn("manual recovery", result.stderr)
@@ -513,6 +516,55 @@ esac
         self.cancel_gate("98")
         self.assertEqual(self.log.read_text().count("down --volumes"), 2)
         self.assertFalse((self.tmp / "down-too-soon").exists())
+
+    def test_gate_uses_its_runners_with_an_older_target_checkout(self) -> None:
+        target = self.tmp / "older checkout"
+        subprocess.run(["git", "clone", "-q", str(self.app), str(target)], check=True, timeout=10)
+        scripts = target / "scripts"
+        for name in ("e2e-slot.sh", "e2e-suite.sh", "private-dir.sh"):
+            (scripts / name).write_text('#!/bin/sh\ntouch "$STATE/old-runner"\nexit 42\n')
+        (scripts / "agent-stack/stack.py").write_text('raise SystemExit("target lifecycle helper ran")\n')
+        (scripts / "e2e-results-tsv.mjs").write_text('throw new Error("target suite helper ran");\n')
+        (target / "fixture.txt").write_text("selected\n")
+        git = ["git", "-C", str(target), "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "add", "."], check=True, timeout=10)
+        subprocess.run([*git, "commit", "-qm", "selected fixtures"], check=True, timeout=10)
+        selected = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True, timeout=10).strip()
+        (target / "fixture.txt").write_text("dirty checkout\n")
+        (target / "node_modules").mkdir()
+        (target / "node_modules/fixture.txt").write_text("target deps\n")
+
+        gate = self.app / "scripts/push-gate.sh"
+        gate.write_text(re.sub(r"(?ms)^SMOKE_SPECS=\(\n.*?^\)$", "SMOKE_SPECS=(e2e/a.spec.ts)", gate.read_text()))
+        key = self.tmp / "synthetic-key"
+        key.write_text("FIXTURE=not-a-real-key\n")
+        node = shutil.which("node")
+        assert node is not None
+        self.env.update(E2E_SNAPSHOT_ROOT="relative cache", PUSH_GATE_ROOT=str(self.tmp / "gate"),
+                        PUSH_GATE_KEY_FILE=str(key), SLOT_REAL_NODE=node)
+        self.install("node", '''#!/bin/sh
+case "$1" in
+  */bundle-report.mjs) test -f "$2/.complete" ;;
+  */e2e-results-tsv.mjs) exec "$SLOT_REAL_NODE" "$@" ;;
+esac
+''')
+        self.install("npx", FAKE_NPX.replace("out=", f'''case "$1" in vite|playwright) ;; *) exit 0 ;; esac
+[ "$(cat fixture.txt)" = selected ] && [ "$(cat node_modules/fixture.txt)" = 'target deps' ] || exit 43
+if [ "$1" = playwright ]; then
+  printf '%s\\n' '{PASS_REPORT}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+  exit 0
+fi
+out=''', 1))
+        result = subprocess.run(self.command("push-gate", str(target), "--slot", "98", "--base", self.sha, "--rev", selected),
+                                cwd=self.app, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.tmp / "old-runner").exists())
+        root = target / "relative cache"
+        self.assertTrue((root / "builds" / selected / ".complete").exists())
+        [run] = root.glob("suite-*")
+        self.assertEqual((run / "commit").read_text().strip(), selected)
+        self.assertTrue((run / "json/a.spec.ts.json").exists())
+        self.assertFalse((self.app / "relative cache").exists())
 
     def install_benchmark_runner(self) -> None:
         # Run the actual remote payload in this fixture, with private roots and runner artifacts.
