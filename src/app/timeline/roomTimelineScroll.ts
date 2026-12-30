@@ -119,7 +119,10 @@ export type RoomRowsPlace = ThreadReadingPlace & { roomId: string };
 export const QUIET_FOLD_ATTRIBUTE = 'data-quiet-fold-id';
 const QUIET_FOLD_SELECTOR = `[${QUIET_FOLD_ATTRIBUTE}]`;
 const MESSAGE_ANCHOR_SELECTOR = '[data-message-id]';
-const READING_ANCHOR_SELECTOR = `${MESSAGE_ANCHOR_SELECTOR}, ${QUIET_FOLD_SELECTOR}`;
+// A tile can start with a detached audit, which cannot restore an ordinary reading place.
+const QUIET_READING_ATTRIBUTE = 'data-quiet-reading-id';
+const QUIET_READING_SELECTOR = `[${QUIET_READING_ATTRIBUTE}]`;
+const READING_ANCHOR_SELECTOR = `${MESSAGE_ANCHOR_SELECTOR}, ${QUIET_READING_SELECTOR}`;
 
 export const getQuietFoldElement = (area: HTMLElement | null, eventId: string) => {
   for (const row of area?.querySelectorAll<HTMLElement>(QUIET_FOLD_SELECTOR) ?? []) {
@@ -129,9 +132,9 @@ export const getQuietFoldElement = (area: HTMLElement | null, eventId: string) =
 };
 
 const readRowAnchor = (row: HTMLElement) => {
-  const foldId = row.getAttribute(QUIET_FOLD_ATTRIBUTE);
-  const eventId = foldId ?? row.getAttribute('data-message-id');
-  return eventId ? { eventId, ...(foldId && { preserveFold: true }) } : undefined;
+  const replyId = row.getAttribute(QUIET_READING_ATTRIBUTE);
+  const eventId = replyId ?? row.getAttribute('data-message-id');
+  return eventId ? { eventId, ...(replyId && { preserveFold: true }) } : undefined;
 };
 
 /**
@@ -147,7 +150,7 @@ const readRoomRowsPlace = (
   let place: RoomRowsPlace | undefined;
   scrollElement
     .querySelectorAll<HTMLElement>(
-      `[data-room-row-index] ${MESSAGE_ANCHOR_SELECTOR}, [data-room-row-index]${QUIET_FOLD_SELECTOR}`
+      `[data-room-row-index] ${MESSAGE_ANCHOR_SELECTOR}, [data-room-row-index]${QUIET_READING_SELECTOR}`
     )
     .forEach((row) => {
       const { top, bottom } = row.getBoundingClientRect();

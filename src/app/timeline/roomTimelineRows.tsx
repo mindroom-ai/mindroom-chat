@@ -702,6 +702,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     <div
       data-room-row-index={p.roomRowIndex}
       data-quiet-fold-id={p.silentRunFold ? p.eventId : undefined}
+      data-quiet-reading-id={p.silentRunFold?.runs.find(({ taskId }) => taskId === undefined)?.id}
     >
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />

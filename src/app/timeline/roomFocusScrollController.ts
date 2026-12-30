@@ -212,6 +212,16 @@ const useUnreadMarkerOpening = (o: Options) => {
   }, []);
 };
 
+const getTargetRow = (
+  area: HTMLElement | null,
+  eventId: string,
+  rows: MatrixEvent[],
+  index: number | undefined,
+  preserveFold?: boolean
+) =>
+  (preserveFold && getQuietFoldElement(area, rows[index ?? -1]?.getId() ?? eventId)) ||
+  getEventElementById(area, eventId);
+
 /**
  * Waits for the row of `eventId` to show up in `scrollArea`, checking at every change of its
  * subtree. Gives up when `stillWanted` turns false at a change, or after ROW_WAIT_MS. Returns what
@@ -397,16 +407,16 @@ const useRoomFocusJump = ({
 
     const { eventId } = focus;
     const scrollArea = scrollRef.current;
-    const findRow = () => {
-      if (!eventId) return null;
-      if (!focus.preserveFold) return getEventElementById(scrollArea, eventId);
-      const index = foldedRowsRef.current?.get(eventId);
-      return getQuietFoldElement(
-        scrollArea,
-        (index === undefined ? undefined : threadFilteredEventsRef.current[index]?.getId()) ??
-          eventId
-      );
-    };
+    const findRow = () =>
+      eventId
+        ? getTargetRow(
+            scrollArea,
+            eventId,
+            threadFilteredEventsRef.current,
+            foldedRowsRef.current?.get(eventId),
+            focus.preserveFold
+          )
+        : null;
     const mountedRow = findRow();
     if (mountedRow) {
       landOn(mountedRow);
@@ -483,12 +493,13 @@ const useThreadJumpTarget = (o: Options) => {
     if (index !== undefined && !target.preserveFold) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
-    const row = target.preserveFold
-      ? getQuietFoldElement(
-          scrollRef.current,
-          (index === undefined ? undefined : threadFilteredEvents[index]?.getId()) ?? eventId
-        )
-      : getEventElementById(scrollRef.current, eventId);
+    const row = getTargetRow(
+      scrollRef.current,
+      eventId,
+      threadFilteredEvents,
+      index,
+      target.preserveFold
+    );
     if (row) {
       cancelThreadBottomSettle?.();
       scrollToElement(row, {

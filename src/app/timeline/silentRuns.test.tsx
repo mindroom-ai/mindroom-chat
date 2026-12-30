@@ -812,7 +812,7 @@ describe('silent scheduled audits', () => {
   it.each([0, 2])('folds a live todo wake and its edited quiet reply with %i audits', async (n) => {
     const root = event(ROOT, 0);
     root.event.sender = MEMBER;
-    const { add, renderThread } = await liveThread(root);
+    const { room, add, renderThread } = await liveThread(root);
     const { result } = renderThread();
     const relation = { rel_type: RelationType.Thread, event_id: ROOT };
     const todo = event('$todo', 30, 'm.room.message', {
@@ -868,7 +868,10 @@ describe('silent scheduled audits', () => {
         'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
       });
     await act(() => add(edit('$quiet', 50, answer)));
-    const { threadEvents, threadEventIndexMap, quietProjection } = result.current;
+    const { threadEvents, threadEventIndexMap, quietProjection, getThreadRenderEvents } =
+      result.current;
+    expect(ids(getThreadRenderEvents(ROOT))).toContain('$answer');
+    if (n) expect(ids(getThreadRenderEvents(ROOT))).not.toContain('$audit-0');
     expect(ids(threadEvents.filter((row) => !isRowlessTimelineEvent(row)))).toEqual([
       ROOT,
       checks[0]?.getId() ?? '$answer',
@@ -879,12 +882,21 @@ describe('silent scheduled audits', () => {
     const fold = [...quietProjection!.view.breaks.values()][0]!.fold;
     expect('runs' in fold && fold.runs).toHaveLength(n + 1);
     if (!('runs' in fold)) throw new Error('Expected a quiet fold');
-    render(<SilentRunBreak runs={fold.runs} viewerId={ME} />);
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: new RegExp(`Checked ${n + 1} updates? · nothing to report`, 'i'),
-      })
+    renderProjectedRoom(
+      room,
+      { entries: [], projection: quietProjection!, view: quietProjection!.view },
+      {
+        indexes: [1],
+        overrides: { threadId: ROOT, threadEvents, silentRuns: quietProjection!.view },
+      }
     );
+    const pill = screen.getByRole('button', {
+      name: new RegExp(`Checked ${n + 1} updates? · nothing to report`, 'i'),
+    });
+    expect(pill.closest('[data-quiet-reading-id]')?.getAttribute('data-quiet-reading-id')).toBe(
+      '$answer'
+    );
+    fireEvent.click(pill);
     fireEvent.click(screen.getByRole('button', { name: /1 todo ready/i }));
     expect(screen.getByText('Check the sample task')).toBeTruthy();
     expect(screen.getByText('todo-sample')).toBeTruthy();
@@ -1659,6 +1671,7 @@ describe('silent scheduled audits', () => {
       const foldAnchor = pill.closest('[data-quiet-fold-id="$solo"]');
       expect(foldAnchor?.contains(screen.getByText('Inspect the sample sensor'))).toBe(true);
       expect(foldAnchor?.querySelector('[data-message-id]')).toBeNull();
+      expect(foldAnchor?.hasAttribute('data-quiet-reading-id')).toBe(false);
       expect(screen.getByText('Some details were truncated.')).toBeTruthy();
       expect(screen.getByText('No reply')).toBeTruthy();
       expect(screen.getByText('fixture-$solo')).toBeTruthy();
