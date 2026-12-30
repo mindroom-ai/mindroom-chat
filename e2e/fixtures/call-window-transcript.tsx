@@ -6,7 +6,9 @@ import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
 import '../../src/app/i18n/i18n';
-import { LightTheme } from '../../src/app/theme/useTheme';
+import { DarkTheme, LightTheme } from '../../src/app/theme/useTheme';
+import { usePageZoom } from '../../src/app/theme/usePageZoom';
+import { getSettings, setSettings } from '../../src/app/preferences/settings';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
@@ -36,7 +38,13 @@ import { callWindowStorageKey } from '../../src/app/calls/window/callWindowState
 // window's size in px (400 by 480 by default, the size it first opens at).
 
 const params = new URLSearchParams(window.location.search);
-applyThemeToDom(LightTheme);
+applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
+if (params.has('zoom')) setSettings({ ...getSettings(), pageZoom: Number(params.get('zoom')) });
+
+function FixturePageZoom() {
+  usePageZoom();
+  return null;
+}
 
 const ROOM_ID = '!standup-call:matrix.localhost';
 const ME = '@robin:matrix.localhost';
@@ -57,6 +65,10 @@ const NAMES: Record<string, string> = {
     '@arden:matrix.localhost': 'Arden Zuri',
     '@kit:matrix.localhost': 'Kit Amari',
     '@quinn:matrix.localhost': 'Quinn Ellis',
+    ...(params.get('crowded') === 'true' &&
+      Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [`@guest${i + 1}:matrix.localhost`, `Guest ${i + 1}`])
+      )),
   }),
 };
 
@@ -111,7 +123,7 @@ const participant = (userId: string, local: boolean): CallParticipant => ({
   video: params.get('video') === 'true' && userId === MEMBER ? fixtureVideo : undefined,
 });
 
-const state: CallState = {
+let state: CallState = {
   phase: 'connected',
   microphone: true,
   camera: false,
@@ -125,9 +137,20 @@ const state: CallState = {
 };
 
 const ignore = async () => undefined;
+const listeners = new Set<() => void>();
 const call = {
   room,
-  subscribe: () => () => undefined,
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+  dismissStoppedInput(kind: Parameters<RoomCall['dismissStoppedInput']>[0]) {
+    const flag = kind === 'microphone' ? 'microphoneStopped' : 'cameraStopped';
+    state = { ...state, [flag]: false };
+    listeners.forEach((listener) => listener());
+  },
   getState: () => state,
   setMicrophone: ignore,
   setCamera: ignore,
@@ -205,6 +228,7 @@ localStorage.setItem(
 
 createRoot(document.getElementById('root')!).render(
   <Provider store={store}>
+    <FixturePageZoom />
     <ClientConfigProvider value={{}}>
       <MatrixClientProvider value={client}>
         <SpecVersionsProvider value={{ versions: ['v1.10'] }}>

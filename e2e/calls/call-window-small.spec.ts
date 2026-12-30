@@ -207,6 +207,19 @@ test('the compact stage and subtitle remain keyboard reachable below stacked cal
   await expect(avatar(callWindow)).toBeInViewport({ ratio: 1 });
 });
 
+test('dismissing a stopped input leaves the other call notices alone', async ({ page }) => {
+  await page.goto('/e2e/fixtures/call-window-transcript.html?width=340&height=320&notices=true');
+  const callWindow = page.getByTestId('call-window');
+  const stopped = callWindow.getByRole('button', { name: 'Dismiss notice' });
+  await expect(stopped).toHaveCount(2);
+  await stopped.first().click();
+  await expect(callWindow.getByText('Your microphone stopped.')).toHaveCount(0);
+  await expect(callWindow.getByText('Your camera stopped.')).toBeVisible();
+  await stopped.click();
+  await expect(stopped).toHaveCount(0);
+  await expect(callWindow.getByRole('button', { name: 'Play sound' })).toBeVisible();
+});
+
 test('a roomier window keeps overlay room for the face even with stacked notices', async ({
   page,
 }) => {
@@ -313,6 +326,32 @@ classicScrollbarTest(
     await expect(last).toBeInViewport({ ratio: 1, timeout: 1500 });
   }
 );
+
+classicScrollbarTest('the full native thumb stays draggable at 75% page zoom', async ({ page }) => {
+  await page.goto(
+    '/e2e/fixtures/call-window-transcript.html?width=340&height=220&group=true&crowded=true&notices=true&subtitle=two&zoom=75&theme=dark'
+  );
+  await expect(page.locator('html')).toHaveCSS('font-size', '12px');
+  const callWindow = page.getByTestId('call-window');
+  const list = callWindow.getByRole('list', { name: 'People in the call' });
+  const last = list.getByRole('listitem', { name: 'Guest 12' });
+  const stage = callWindow.locator('[data-call-stage="voice"]');
+  // Scroll the body past the notices without programmatically scrolling the stage itself.
+  const stageTop = (await boxOf(stage)).y;
+  await bodyOf(callWindow).evaluate((body, top) => {
+    body.scrollTop += top - body.getBoundingClientRect().top;
+  }, stageTop);
+  await expect(last).not.toBeInViewport();
+  const rail = await scrollbar(list);
+  expect(rail.thickness).toBe(8);
+  const y = rail.y + rail.thickness / 2 - 1;
+  await page.mouse.move(rail.x, y);
+  await page.mouse.down();
+  expect(await list.evaluate((row) => row.scrollLeft)).toBe(0);
+  await page.mouse.move(rail.x + rail.travel * 1.25, y, { steps: 12 });
+  await page.mouse.up();
+  await expect(last).toBeInViewport({ ratio: 1, timeout: 1500 });
+});
 
 /** The call view's code: its chunk in the production build, its module on the dev server. */
 const CALL_PANEL_CODE = /\/(assets\/CallPanel-[^/]*\.js|src\/app\/calls\/CallPanel\.tsx)(\?|$)/;

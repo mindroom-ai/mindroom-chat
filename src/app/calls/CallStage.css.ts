@@ -32,10 +32,11 @@ const FACE_MIN = 24;
  */
 export const STAGE_MIN_HEIGHT = toRem(FACE_MIN + 2 * STAGE_PADDING);
 const ROW_PADDING = 2;
-const ROW_SCROLLBAR = 8;
-const ROW_CHROME = 2 * ROW_PADDING + ROW_SCROLLBAR;
+// The classic track in index.css stays eight CSS pixels at every Page zoom.
+const ROW_SCROLLBAR = '8px';
+const ROW_CHROME = `calc(${toRem(2 * ROW_PADDING)} + ${ROW_SCROLLBAR})`;
 export const TIGHT_VOICE_STAGE_MIN = toRem(FACE_MIN + 2 * ROW_PADDING);
-export const TIGHT_VOICE_GROUP_MIN = toRem(FACE_MIN + ROW_CHROME);
+export const TIGHT_VOICE_GROUP_MIN = `calc(${toRem(FACE_MIN)} + ${ROW_CHROME})`;
 /** Speaker view's faces sit inside the tile in focus as far as that tile sits inside the stage. */
 const FACE_EDGE = toRem(STAGE_PADDING);
 /** The inset is measured from the stage, so twice as far: inside the tile in focus by as much. */
@@ -247,7 +248,7 @@ export const VoiceAvatar = styleVariants({
     faceSize(48),
     {
       '@container': {
-        [HIDES_NAMES]: faceSize(48, `calc(100cqh + 2 * ${blockPadding} - ${toRem(ROW_CHROME)})`),
+        [HIDES_NAMES]: faceSize(48, `calc(100cqh + 2 * ${blockPadding} - ${ROW_CHROME})`),
       },
     },
   ],
