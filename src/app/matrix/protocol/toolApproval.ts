@@ -85,6 +85,7 @@ export interface ToolApprovalData {
   requesterId: string | null;
   approverUserId: string | null;
   approvable: boolean;
+  explicitConfirmation?: true;
   status: ToolApprovalStatus;
   requestedAt: string;
   expiresAt: string;
@@ -233,6 +234,7 @@ const immutableRequestFields = new Set([
   'requester_id',
   'approver_user_id',
   'approvable',
+  'explicit_confirmation',
   'auto_approve_options',
   'requested_at',
   'created_at',
@@ -513,6 +515,9 @@ export const parseToolApprovalContent = (
     requesterId: requesterId ?? null,
     approverUserId: approverUserId ?? null,
     approvable,
+    ...(pickCandidateValue(content, 'explicit_confirmation') === true && {
+      explicitConfirmation: true,
+    }),
     status,
     requestedAt,
     expiresAt,
