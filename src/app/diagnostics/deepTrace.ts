@@ -5,6 +5,7 @@ import { APP_BUILD_VERSION } from '../config/appVersion';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
 import { isTextEditor } from '../lib/textEditor';
 import { LOAF_INVOKER_TYPES, startLongAnimationFrameCapture } from './deepTraceLoaf';
+import { REACT_DEPTH_EVENT, startReactDepthCapture } from './deepTraceReact';
 import { SCHEDULER_WAKEUP_REPLACED_EVENT } from './schedulerWakeup';
 import { THREAD_TRACE_PHASES } from './threadTraceSchema';
 import {
@@ -205,6 +206,7 @@ type Runtime = {
   starting: boolean;
   loopTimer?: number;
   loafObserver?: PerformanceObserver;
+  reactDepth?: ReturnType<typeof startReactDepthCapture>;
   lastLoopTick: number;
   lastRoute?: string;
   lastFailure: DeepTraceFailure | null;
@@ -331,6 +333,9 @@ export const readKeyboardTraceSnapshot = (doc: Document) => ({
   editor_focused: isTextEditor(doc.activeElement),
 });
 
+// Keep the synchronous V8 probe out of web and mobile bundles.
+const TRACE_REACT =
+  import.meta.env.VITE_MINDROOM_DESKTOP === '1' || import.meta.env.MODE === 'test';
 const STATIC_EVENT_NAMES = new Set([
   'calls.agent_camera.interrupted',
   'calls.agent_camera.recovered',
@@ -381,6 +386,7 @@ const STATIC_EVENT_NAMES = new Set([
   'trace.session.stop',
   'voice.capture.stop_timeout',
 ]);
+if (TRACE_REACT) STATIC_EVENT_NAMES.add(REACT_DEPTH_EVENT);
 
 // Exact values only: DOM attributes, including test IDs, can come from message or plugin HTML.
 const SURFACE_HIT_TEST_IDS = new Set([
@@ -431,6 +437,14 @@ const safeEventName = (value: string): string | undefined => {
 const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData | undefined => {
   if (!value) return undefined;
 
+  if (TRACE_REACT && name === REACT_DEPTH_EVENT) {
+    // Only the depth, build discriminator and twelve script/line/column triples.
+    const fields = Object.entries(value).filter(
+      ([key, item]) =>
+        /^(depth|build|(script|line|column)_([0-9]|1[01]))$/.test(key) && Number.isSafeInteger(item)
+    );
+    return fields.length ? Object.fromEntries(fields) : undefined;
+  }
   const entries = Object.entries(value)
     .filter(([key, item]) => {
       if (!/^[a-z][a-z0-9_]{0,39}$/.test(key)) return false;
@@ -1365,6 +1379,11 @@ const start = (target: Runtime): void => {
   target.lastRoute = undefined;
   startGlobalCapture(target);
   startPerformanceCapture(target);
+  if (TRACE_REACT) {
+    target.reactDepth = startReactDepthCapture((data, flush) => {
+      captureEvent(target, REACT_DEPTH_EVENT, data, flush);
+    });
+  }
   recordDeepTraceEvent('trace.session.start', undefined, { flush: true });
   recordDeepTraceEvent(`trace.build.${APP_BUILD_VERSION === 'unknown' ? 'unknown' : 'known'}`);
 };
@@ -1420,6 +1439,10 @@ const stopCapture = (target: Runtime): void => {
   target.loopTimer = undefined;
   target.loafObserver?.disconnect();
   target.loafObserver = undefined;
+  if (TRACE_REACT) {
+    target.reactDepth?.stop();
+    target.reactDepth = undefined;
+  }
 };
 
 const releaseDatabase = (opening = databaseOpening): void => {
@@ -1913,6 +1936,7 @@ export const clearDeepTrace = async (): Promise<void> => {
   if (target) {
     // Clearing affects the memory tail at invocation. Events arriving while
     // persistent deletion waits are new evidence and must survive it.
+    if (TRACE_REACT) target.reactDepth?.clear();
     target.memory.clear();
     target.memoryBytes = 0;
     target.droppedMemoryEvents = 0;
