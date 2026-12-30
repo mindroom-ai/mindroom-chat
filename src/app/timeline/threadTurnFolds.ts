@@ -122,7 +122,7 @@ const MIN_FOLDED_MESSAGES = 2;
  * A turn runs from a person's message or a wake-up to the next.
  * Its answer is the last agent message of the best `answerRank`, and everything after it stays visible.
  * Before the answer, visible anchors split the rows into groups that fold if they have at least two messages.
- * A quiet update is such an anchor; before a non-run answer, it also caps the foldable range.
+ * Quiet updates split groups and cap folding at the last strong real answer within the ordinary range.
  * Unfinished turns and turns that would hide a pinned row stay unfolded.
  * Edits and reactions take no part.
  * Skipped rows can hold the turn but cannot be grouped.
@@ -153,21 +153,25 @@ export const planThreadTurnFolds = (
     }
     let answerAt = -1;
     let answerRank = Infinity;
-    let hasQuietUpdate = false;
     rows.forEach((event, index) => {
-      if (rules.isQuietUpdate?.(event)) {
-        hasQuietUpdate = true;
-        return;
-      }
       if (!rules.isAnswer(event)) return;
       const rank = rules.answerRank(event);
       if (rank > answerRank) return;
       answerAt = index;
       answerRank = rank;
     });
-    const answer = rows[answerAt];
-    const answerIsRun = answerRank === 0;
-    if (!answer || (hasQuietUpdate && !answerIsRun && !rules.keepsRow(answer))) return;
+    const { isQuietUpdate } = rules;
+    const foldUntil =
+      isQuietUpdate && rows.some(isQuietUpdate)
+        ? rows.findLastIndex(
+            (event, index) =>
+              index <= answerAt &&
+              !isQuietUpdate(event) &&
+              rules.isAnswer(event) &&
+              (rules.answerRank(event) === 0 || rules.keepsRow(event))
+          )
+        : answerAt;
+    if (foldUntil < 0) return;
     const groups: ThreadTurnFold[] = [];
     let group: MatrixEvent[] = [];
     const finishGroup = () => {
@@ -187,10 +191,8 @@ export const planThreadTurnFolds = (
       return true;
     };
     for (const [index, event] of rows.entries()) {
-      if (index === answerAt) break;
-      const quietUpdate = rules.isQuietUpdate?.(event);
-      if (quietUpdate && !answerIsRun) break;
-      if (!quietUpdate && !rules.keepsRow(event)) group.push(event);
+      if (index === foldUntil) break;
+      if (!isQuietUpdate?.(event) && !rules.keepsRow(event)) group.push(event);
       else if (!finishGroup()) return;
     }
     // A pin in any foldable group keeps the whole turn open.

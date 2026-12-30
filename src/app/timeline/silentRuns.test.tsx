@@ -754,13 +754,21 @@ it.each([true, false])(
   }
 );
 
-it.each<[number, boolean]>([
-  [1, true],
-  [3, true],
-  [7, true],
-  [1, false],
-  [7, false],
-])('keeps the real answer (quiet at %i, run=%s)', (quietAt, hasRun) => {
+it.each([
+  { name: 'early quiet run', quietAt: 1, answerRun: true, folded: true },
+  { name: 'quiet between progress rows', quietAt: 3, answerRun: true, folded: false },
+  { name: 'quiet after a run answer', quietAt: 7, answerRun: true, folded: true },
+  { name: 'quiet run wins before any real answer', quietAt: 1, folded: false },
+  { name: 'quiet run after a direct answer', quietAt: 7, folded: true },
+  { name: 'early quiet without run metadata', quietAt: 1, quietRun: false, folded: true },
+  {
+    name: 'quiet run after a direct answer and follow-up',
+    quietAt: 8,
+    followup: true,
+    folded: true,
+  },
+])('keeps the real answer: $name', (scenario) => {
+  const { quietAt, answerRun, quietRun = true, followup, folded } = scenario;
   const { room } = fixture();
   const root = event(ROOT, 0);
   root.event.sender = MEMBER;
@@ -777,17 +785,24 @@ it.each<[number, boolean]>([
   const progress = [event('$progress1', 2), event('$progress2', 4)];
   const answer = event('$finished', 6, 'm.room.message', {
     ...completedReply,
-    ...(hasRun && runMetadata),
+    ...(answerRun && runMetadata),
     body: 'Finished the requested work',
   });
-  const quiet = quietReply(quietAt, { ...completedReply, ...runMetadata });
+  const tail = followup
+    ? [event('$followup', 7, 'm.room.message', { msgtype: 'm.text', body: 'A follow-up note' })]
+    : [];
+  const quiet = quietReply(quietAt, { ...completedReply, ...(quietRun && runMetadata) });
   quiet.event.sender = ROSTER_AGENT;
   setKnownMindroomAgents(ME, new Set([answer.getSender()!, ROSTER_AGENT]));
-  const rows = [root, ...progress, answer, quiet].sort((a, b) => a.getTs() - b.getTs());
+  const rows = [root, ...progress, answer, ...tail, quiet].sort((a, b) => a.getTs() - b.getTs());
   const { container } = render(<QuietTimeline room={room} rows={rows} thread />);
   expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
-  const folded = quietAt === 7 || (hasRun && quietAt === 1);
-  expect(shownSourceIds(container)).toEqual([ROOT, ...(folded ? [] : ids(progress)), '$finished']);
+  expect(shownSourceIds(container)).toEqual([
+    ROOT,
+    ...(folded ? [] : ids(progress)),
+    '$finished',
+    ...ids(tail),
+  ]);
   expect(!!screen.queryByRole('button', { name: /2 earlier messages/ })).toBe(folded);
 });
 
