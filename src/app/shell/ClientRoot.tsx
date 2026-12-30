@@ -128,6 +128,8 @@ const noteStoreRestored = (known: SyncProgress, hasRooms: boolean): SyncProgress
 type RecoveryAction =
   'reload' | 'logout' | 'remove-account' | 'clear-cache' | 'sign-in-again' | 'cancel-connection';
 
+type DeferWhileRecovering = (resume: () => void) => boolean;
+
 /**
  * The ways out of a start that hangs or fails: sign out (with a client), clear the cache, remove
  * the account, sign in again as a new device, or reload. One runs at a time, across startup
@@ -137,22 +139,33 @@ function useRecoveryActions(
   session: StoredSession,
   mx: MatrixClient | undefined,
   takeClientForRecovery: () => MatrixClient | undefined,
-  resumeStartup: (canResume: () => boolean) => void
+  resumeStartup: (deferWhileRecovering: DeferWhileRecovering) => void
 ) {
   const { t } = useTranslation();
-  const runningRef = useRef(false);
+  const lockRef = useRef<{ running: boolean; resume?: () => void }>({ running: false });
   const [running, setRunning] = useState<RecoveryAction>();
+  const deferWhileRecovering = useCallback<DeferWhileRecovering>((resume) => {
+    const lock = lockRef.current;
+    if (!lock.running) return false;
+    lock.resume = resume;
+    return true;
+  }, []);
 
   const run = (
     action: RecoveryAction,
     perform: (take: () => MatrixClient | undefined) => Promise<void>
   ) => {
-    if (runningRef.current) return;
-    runningRef.current = true;
+    const lock = lockRef.current;
+    if (lock.running) return;
+    lock.running = true;
     setRunning(action);
     const release = () => {
-      runningRef.current = false;
+      // Rollback can become ready during another action, even one that refuses before take.
+      const resume = lock.resume;
+      lock.resume = undefined;
+      lock.running = false;
       setRunning(undefined);
+      if (resume && !deferWhileRecovering(resume)) resume();
     };
     let accepted = false;
     const take = () => {
@@ -161,13 +174,14 @@ function useRecoveryActions(
     };
     void perform(take).then(action === 'reload' ? release : undefined, () => {
       release();
-      if (accepted) resumeStartup(() => !runningRef.current);
+      if (accepted) resumeStartup(deferWhileRecovering);
     });
   };
 
   const clearing = running === 'clear-cache';
   return {
     busy: running !== undefined,
+    deferWhileRecovering,
     clearing,
     cancelling: running === 'cancel-connection',
     signingInAgain: running === 'sign-in-again',
@@ -551,17 +565,25 @@ function ClientSession({ session, children }: ClientSessionProps) {
     retireOpening(session.sessionId, current);
     return undefined;
   };
-  const resumeStartup = (canResume: () => boolean) => {
+  const resumeStartup = (deferWhileRecovering: DeferWhileRecovering) => {
     const current = opening.current;
     if (!current || (startup.status === 'error' && startupReload(startup.error))) return;
+    if (!current.revoked && !(current.client && isClientDeactivated(current.client))) return;
     const resume = (failure?: StartupError) => {
-      if (opening.current !== current || !canResume()) return;
-      if (current.revoked) opening.current = undefined;
-      if (failure) setStartup(failure);
-      else setAttempt((count) => count + 1);
+      if (opening.current !== current) return;
+      const apply = () => {
+        if (opening.current !== current) return;
+        if (current.revoked || !failure) opening.current = undefined;
+        if (failure) {
+          setStartup(failure);
+        } else {
+          if (!current.revoked) retireOpening(session.sessionId, current);
+          setAttempt((count) => count + 1);
+        }
+      };
+      if (!deferWhileRecovering(apply)) apply();
     };
-    if (current.revoked) void current.settled?.then(resume, () => resume());
-    else if (current.client && isClientDeactivated(current.client)) resume();
+    void current.settled?.then(resume, () => resume());
   };
   const keysLost = startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
   const recovery = useRecoveryActions(
@@ -570,6 +592,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
     takeClientForRecovery,
     resumeStartup
   );
+  const { deferWhileRecovering } = recovery;
 
   // Account teardown: keys unlocked for this account and its cached queries go with it. What its
   // pages kept in the app-wide store goes when they unmount (`ClientBindAtoms`, `accountState.ts`).
@@ -603,7 +626,13 @@ function ClientSession({ session, children }: ClientSessionProps) {
     setSync(NO_SYNC_YET);
     const markStartup = claimClientStartup(isCurrent);
     const closing = closingSessions.get(session.sessionId);
-    const open = () => initClient(latestSession.current, markStartup);
+    const open = () => {
+      // A later action can acquire the lock before React runs a scheduled replacement.
+      const deferred = deferWhileRecovering(() => {
+        if (isCurrent()) setAttempt((count) => count + 1);
+      });
+      return deferred ? Promise.resolve(undefined) : initClient(latestSession.current, markStartup);
+    };
     const pending = closing ? closing.then(() => (isCurrent() ? open() : undefined)) : open();
     current.settled = pending.then(
       (client) => {
@@ -647,7 +676,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       opening.current = undefined;
       retireOpening(session.sessionId, current);
     };
-  }, [session.sessionId, attempt]);
+  }, [session.sessionId, attempt, deferWhileRecovering]);
 
   // The effects below are declared in the order they must subscribe: the engine
   // first, then the startup listeners, and only then the sync loop starts.
@@ -714,18 +743,24 @@ function ClientSession({ session, children }: ClientSessionProps) {
   useEffect(() => observeUserInteraction(), []);
 
   useEffect(() => {
-    if (!mx || isClientDeactivated(mx)) return undefined;
+    const current = opening.current;
+    if (!mx || current?.client !== mx || isClientDeactivated(mx)) return undefined;
     let abandoned = false;
-    startClient(mx, isNavigationMotionActive, isInteractionActive).then(
+    // Deactivation suppresses stale UI, not the reload-only outcome needed by rollback.
+    current.settled = startClient(mx, isNavigationMotionActive, isInteractionActive).then(
       () => {
-        if (abandoned || isClientDeactivated(mx)) return;
+        if (abandoned || isClientDeactivated(mx)) return undefined;
         clientStartupMarks.get(mx)?.('sync.started');
         const hasRooms = hasCachedClientShell(mx);
         setSync((known) => noteStoreRestored(known, hasRooms));
         setStartup({ status: 'started', mx });
+        return undefined;
       },
-      (error: unknown) => {
-        if (!abandoned && !isClientDeactivated(mx)) setStartup({ status: 'error', mx, error });
+      (error: unknown): StartupError | undefined => {
+        if (abandoned) return undefined;
+        const failure: StartupError = { status: 'error', mx, error };
+        if (!isClientDeactivated(mx)) setStartup(failure);
+        return startupReload(error) ? failure : undefined;
       }
     );
     return () => {
