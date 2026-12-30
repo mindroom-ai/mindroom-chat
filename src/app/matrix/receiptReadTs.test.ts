@@ -11,6 +11,7 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { SAVED_RECEIPT_EVENT_TS_KEY } from './client/savedSyncReceipts';
+import { getMainTimelineReadTs, getProvenMainTimelineReadTs } from './mainTimelineRead';
 import { clearThreadReceiptTargets, getRoomReceiptTargetTs } from './threadReceiptTargets';
 import {
   contextReceiptReadTs,
@@ -335,59 +336,83 @@ describe('receiptEventsVersion', () => {
 
   it('resolves saved receipt event timestamps, prefers held events, and preserves them across unstamped repeats', async () => {
     mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
-    const stop = keepUnthreadedReceiptEvents(mx);
-    try {
-      const saved = {
+    const saved = {
+      type: 'm.receipt',
+      room_id: room.roomId,
+      content: {
+        '$trimmed-main': {
+          'm.read': {
+            '@me:server': { ts: 5000, thread_id: 'main', [SAVED_RECEIPT_EVENT_TS_KEY]: 1300 },
+          },
+        },
+        '$trimmed-unthreaded': {
+          'm.read': {
+            '@me:server': { ts: 4900, [SAVED_RECEIPT_EVENT_TS_KEY]: 1200 },
+          },
+        },
+      },
+    };
+    room.addReceipt(new MatrixEvent(saved));
+
+    const lookup: RoomReceiptLookup = { room, targets: new Map() };
+    expect(receiptReadTs(room, room, '$trimmed-main', 5000, lookup)).toBe(1300);
+    expect(receiptReadTs(room, room, '$trimmed-main', 5100, lookup)).toBe(1300);
+    expect(contextReceiptReadTs(room, '@me:server')).toBe(1300);
+    expect(unthreadedReceiptReadTs(room, '@me:server', room)).toBe(1200);
+
+    // A server repeat omits the local saved key; the preserved event timestamp stays intact.
+    room.addReceipt(
+      new MatrixEvent({
         type: 'm.receipt',
         room_id: room.roomId,
         content: {
           '$trimmed-main': {
-            'm.read': {
-              '@me:server': { ts: 5000, thread_id: 'main', [SAVED_RECEIPT_EVENT_TS_KEY]: 1300 },
-            },
+            'm.read': { '@me:server': { ts: 5100, thread_id: 'main' } },
           },
           '$trimmed-unthreaded': {
-            'm.read': {
-              '@me:server': { ts: 4900, [SAVED_RECEIPT_EVENT_TS_KEY]: 1200 },
-            },
+            'm.read': { '@me:server': { ts: 5050 } },
           },
         },
-      };
-      room.addReceipt(new MatrixEvent(saved));
+      })
+    );
 
-      const lookup: RoomReceiptLookup = { room, targets: new Map() };
-      expect(receiptReadTs(room, room, '$trimmed-main', 5000, lookup)).toBe(1300);
-      expect(receiptReadTs(room, room, '$trimmed-main', 5100, lookup)).toBe(1300);
-      expect(contextReceiptReadTs(room, '@me:server')).toBe(1300);
-      expect(unthreadedReceiptReadTs(room, '@me:server', room)).toBe(1200);
+    expect(receiptReadTs(room, room, '$trimmed-main', 5100)).toBe(1300);
+    expect(contextReceiptReadTs(room, '@me:server')).toBe(1300);
+    expect(unthreadedReceiptReadTs(room, '@me:server', room)).toBe(1200);
 
-      // A server repeat omits the local saved key; the preserved event timestamp stays intact.
+    // Once the named event is held in the room, its live timestamp takes precedence.
+    await room.addLiveEvents([message('$trimmed-main', 1350)], { addToState: false });
+    const freshLookup: RoomReceiptLookup = { room, targets: new Map() };
+    expect(receiptReadTs(room, room, '$trimmed-main', 5100, freshLookup)).toBe(1350);
+    expect(contextReceiptReadTs(room, '@me:server')).toBe(1350);
+  });
+
+  it.each(['main', undefined])(
+    'uses saved public proof despite a higher private estimate (%s)',
+    (scope) => {
+      mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+      const userId = room.myUserId;
       room.addReceipt(
         new MatrixEvent({
           type: 'm.receipt',
           room_id: room.roomId,
           content: {
-            '$trimmed-main': {
-              'm.read': { '@me:server': { ts: 5100, thread_id: 'main' } },
+            $saved: {
+              'm.read': {
+                [userId]: {
+                  ts: 200,
+                  ...(scope && { thread_id: scope }),
+                  [SAVED_RECEIPT_EVENT_TS_KEY]: 100,
+                },
+              },
             },
-            '$trimmed-unthreaded': {
-              'm.read': { '@me:server': { ts: 5050 } },
-            },
+            $missing: { 'm.read.private': { [userId]: { ts: 500, thread_id: 'main' } } },
           },
         })
       );
 
-      expect(receiptReadTs(room, room, '$trimmed-main', 5100)).toBe(1300);
-      expect(contextReceiptReadTs(room, '@me:server')).toBe(1300);
-      expect(unthreadedReceiptReadTs(room, '@me:server', room)).toBe(1200);
-
-      // Once the named event is held in the room, its live timestamp takes precedence.
-      await room.addLiveEvents([message('$trimmed-main', 1350)], { addToState: false });
-      const freshLookup: RoomReceiptLookup = { room, targets: new Map() };
-      expect(receiptReadTs(room, room, '$trimmed-main', 5100, freshLookup)).toBe(1350);
-      expect(contextReceiptReadTs(room, '@me:server')).toBe(1350);
-    } finally {
-      stop();
+      expect(getMainTimelineReadTs(room, userId)).toBe(500);
+      expect(getProvenMainTimelineReadTs(room, userId)).toBe(100);
     }
-  });
+  );
 });

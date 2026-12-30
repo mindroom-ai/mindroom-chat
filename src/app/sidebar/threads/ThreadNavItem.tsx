@@ -4,12 +4,12 @@ import { IconActivity, IconMessageCircle } from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { MatrixEvent, RoomStateEvent, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { NavigateOptions } from 'react-router-dom';
 import { Box, Icon, Icons, Text, Tooltip } from 'folds';
 import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { useRoomMemberPresentationVersion } from '../../matrix/hooks/useRoomMemberPresentationVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSyncEngine } from '../../event-store/engine/engineContext';
 import {
@@ -119,12 +119,7 @@ export const useThreadEntryRow = (
   }, [request]);
   const preview = cached && cached.request === request ? cached.preview : undefined;
   // Titles and participants show member names, which the index entry does not hold.
-  const [memberVersion, refreshMembers] = useForceUpdate();
-  useEffect(() => {
-    if (typeof room?.on !== 'function') return undefined;
-    room.on(RoomStateEvent.Members, refreshMembers);
-    return () => void room.removeListener(RoomStateEvent.Members, refreshMembers);
-  }, [room, refreshMembers]);
+  const memberVersion = useRoomMemberPresentationVersion(room);
   const viewModel = useMemo(() => {
     void memberVersion;
     if (!room) return undefined;

@@ -26,7 +26,8 @@ import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
-import { RoomStateEvent, type RoomState } from 'matrix-js-sdk/lib/models/room-state';
+import type { RoomState } from 'matrix-js-sdk/lib/models/room-state';
+import { useRoomMemberPresentationVersion } from '../../matrix/hooks/useRoomMemberPresentationVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
@@ -81,18 +82,6 @@ const formatLastActivity = (ts: number | undefined, locale?: string) => {
     minute: 'numeric',
     second: 'numeric',
   }).format(ts);
-};
-
-const memberVersions = new WeakMap<RoomState, number>();
-const getMemberVersion = (state: RoomState | undefined) => {
-  if (!state?.on) return undefined;
-  const version = memberVersions.get(state);
-  if (version !== undefined) return version;
-  // Subscribe once per state. The emitter holds only itself, not a room view or a React callback.
-  const bump = () => memberVersions.set(state, memberVersions.get(state)! + 1);
-  memberVersions.set(state, 0);
-  state.on(RoomStateEvent.Members, bump);
-  return 0;
 };
 
 type MemberSnapshot = [userId: string, rawDisplayName: string, avatarMxc: string | undefined][];
@@ -450,7 +439,7 @@ export const useCompactThreadCardViewModels = ({
   const entries = useAtomValue(room ? roomEntriesAtom(room.roomId) : noEntriesAtom);
   const [deadlineVersion, refreshWaiting] = useForceUpdate();
   const roomState = room?.currentState;
-  const memberVersion = getMemberVersion(roomState);
+  const memberVersion = useRoomMemberPresentationVersion(room);
   const now = useSnoozeNow(
     room ? threadRootIds.map((id) => threadRecordMap.get(id)?.status.snoozedUntilTs) : []
   );
