@@ -17,7 +17,7 @@ import {
   useCallState,
   type ActiveCall,
 } from './callStore';
-import { queuePanelFocusHandOff } from './window/callWindowState';
+import { queuePanelFocusHandOff } from './window/panelFocusHandOff';
 
 /** What the rail and phone shortcuts show, and how they return to the call panel. */
 export function useActiveCallShortcut(active: ActiveCall) {

@@ -23,12 +23,8 @@ import { callPanelRoomAtom, type CallOrigin } from './callStore';
 import { CallMemberAvatar, useCallMemberProfile } from './CallTile';
 import { byPerson } from './stageLayout';
 import { useCallWindowFrame } from './window/callWindowFrame';
-import {
-  focusHandOffAtom,
-  queuePanelFocusHandOff,
-  useCallWindowMode,
-  useFocusHandOff,
-} from './window/callWindowState';
+import { focusHandOffAtom, useCallWindowMode, useFocusHandOff } from './window/callWindowState';
+import { queuePanelFocusHandOff } from './window/panelFocusHandOff';
 import { DockIcon, FloatIcon } from './window/windowIcons';
 import * as css from './CallPanel.css';
 
