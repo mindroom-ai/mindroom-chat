@@ -109,15 +109,6 @@ const DESKTOP_BRIDGE_SYNTAX = [
   },
 ];
 
-const RAW_CONVERSATION_RADIUS = {
-  selector: [
-    "MemberExpression:matches([computed=false][property.name='R400'], [computed=true][property.value='R400'])",
-    ":matches([object.name='radii'], [object.object.name='config'][object.computed=false][object.property.name='radii'], [object.object.name='config'][object.computed=true][object.property.value='radii'])",
-  ].join(''),
-  message:
-    'Use a Quiet Glass corner role from src/app/ui/styles/corners.ts: corner.composer for outer conversation bars, corner.control for 8px insets.',
-};
-
 // Domain layers, lowest first (docs/architecture.md "Layers"). A domain imports only domains of a
 // lower layer: static, type-only and dynamic imports and re-exports count (the rule does not see an
 // inline `import('...')` type), while the folders inside one domain import each other freely.
@@ -303,19 +294,6 @@ export default [
     controls: {
       message: 'Use Quiet Glass controls from src/app/ui/kit or a shared dialog layer.',
     },
-    styleFileOverrides: [
-      {
-        name: 'mindroom/conversation-bar-corners',
-        files: [
-          'app/{composer,editor,background-jobs,timeline/typing}/**/*.css.ts',
-          'app/approvals/ThreadApprovals.css.ts',
-          'app/calls/transcription/MeetingCaptureStatus.css.ts',
-          'app/threads/ThreadContextBanner.css.ts',
-          'app/room/RoomViewHeader*.css.ts',
-        ],
-        selectors: [RAW_CONVERSATION_RADIUS],
-      },
-    ],
   }),
   {
     // Domain layers (LAYERS above). Zones resolve from this directory, so the
