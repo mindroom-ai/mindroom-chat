@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
+  CHROMIUM_WITH_SCROLLBARS,
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
@@ -17,7 +18,10 @@ import { defined } from '../../src/test/utils/defined';
 // code could not load keeps the window's title bar, which moves the window, and its minimized line
 // with Expand and Close (against the disposable homeserver, with the call view's code dropped).
 
-test.use({ viewport: { width: 1280, height: 800 } });
+test.use({
+  viewport: { width: 1280, height: 800 },
+  launchOptions: CHROMIUM_WITH_SCROLLBARS,
+});
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -30,10 +34,11 @@ const openVoiceCall = async (
   width: number,
   height: number,
   transcript: boolean,
-  group = false
+  group = false,
+  subtitleLines?: 'one' | 'two'
 ) => {
   await page.goto(
-    `/e2e/fixtures/call-window-transcript.html?width=${width}&height=${height}&group=${group}`
+    `/e2e/fixtures/call-window-transcript.html?width=${width}&height=${height}&group=${group}&subtitle=${subtitleLines ?? ''}`
   );
   await page.locator('body[data-fixture-ready]').waitFor({ state: 'attached' });
   const callWindow = page.getByTestId('call-window');
@@ -76,6 +81,32 @@ const faceLayout = (callWindow: Locator) =>
     };
   });
 
+const subtitleLayout = (callWindow: Locator) =>
+  callWindow.locator('[data-call-window-subtitle]').evaluate((subtitle) => {
+    const body = subtitle.closest('[data-testid="call-panel"] > div');
+    const text = subtitle.lastElementChild;
+    if (!body || !text) throw new Error('no body or subtitle text');
+    const split = subtitle.closest('[data-call-transcript-layout]');
+    const scroller = split && getComputedStyle(split).overflowY === 'auto' ? split : body;
+    const bodyBox = scroller.getBoundingClientRect();
+    const subtitleBox = subtitle.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const lines = [...range.getClientRects()];
+    return {
+      lines: new Set(lines.map((line) => line.top)).size,
+      clipped: lines.some(
+        ({ top, bottom }) =>
+          top < Math.max(subtitleBox.top, bodyBox.top) ||
+          bottom > Math.min(subtitleBox.bottom, bodyBox.bottom)
+      ),
+      scrolls: scroller.scrollHeight > scroller.clientHeight,
+    };
+  });
+
+const avatar = (callWindow: Locator) =>
+  callWindow.locator('[data-call-stage] [data-call-tile="@avery:matrix.localhost"] > span').first();
+
 const expectWholeFace = async (callWindow: Locator, size: { min: number; max: number }) => {
   const layout = await faceLayout(callWindow);
   expect(layout.overTop).toBeLessThanOrEqual(0.5);
@@ -106,17 +137,57 @@ test.describe("a voice call's face in a short window", () => {
     await expectWholeFace(callWindow, { min: 64, max: 64 });
   });
 
-  // The subtitle leaves the stage no room above it here; the face keeps its smallest size.
-  test("is never smaller than 24 px, even under the subtitle's room", async ({ page }) => {
-    const callWindow = await openVoiceCall(page, 340, 260, true);
-    expect((await faceLayout(callWindow)).size).toBe(24);
+  for (const group of [false, true]) {
+    for (const lines of ['one', 'two'] as const) {
+      test(`fits the whole ${group ? 'group' : 'solo'} face and the ${lines}-line subtitle at 340×260`, async ({
+        page,
+      }) => {
+        const callWindow = await openVoiceCall(page, 340, 260, true, group, lines);
+        const face = avatar(callWindow);
+        const subtitle = callWindow.locator('[data-call-window-subtitle]');
+        await expect(face).toBeInViewport({ ratio: 1 });
+        await expect(subtitle).toBeInViewport({ ratio: 1 });
+        expect(await subtitleLayout(callWindow)).toEqual({
+          clipped: false,
+          lines: lines === 'one' ? 1 : 2,
+          scrolls: false,
+        });
+        const faceBox = await boxOf(face);
+        expect(faceBox.height).toBeGreaterThanOrEqual(24);
+        expect(faceBox.y + faceBox.height).toBeLessThanOrEqual((await boxOf(subtitle)).y);
+        const initials = face.getByText('A', { exact: true });
+        await expect(initials).toBeInViewport({ ratio: 1 });
+        expect((await boxOf(initials)).height).toBeGreaterThanOrEqual(12);
+      });
+    }
+  }
+
+  test('Tab reaches the overflowing body and End reveals the whole latest subtitle', async ({
+    page,
+  }) => {
+    const callWindow = await openVoiceCall(page, 340, 240, true, false, 'two');
+    expect((await subtitleLayout(callWindow)).clipped).toBe(true);
+    await callWindow.getByRole('button', { name: 'Close call view' }).focus();
+    await page.keyboard.press('Tab');
+    const body = callWindow.locator('[data-call-transcript-layout="subtitle"]');
+    await expect(body).toBeFocused();
+    await page.keyboard.press('End');
+    await expect
+      .poll(() => subtitleLayout(callWindow))
+      .toEqual({
+        clipped: false,
+        lines: 2,
+        scrolls: true,
+      });
+    await page.keyboard.press('Home');
+    await expect(avatar(callWindow)).toBeInViewport({ ratio: 1 });
   });
 });
 
 test('a short group stage fits one row and lets the keyboard reach the remaining faces', async ({
   page,
 }) => {
-  const callWindow = await openVoiceCall(page, 340, 260, true, true);
+  const callWindow = await openVoiceCall(page, 340, 259, true, true);
   const list = callWindow.getByRole('list', { name: 'People in the call' });
   const first = list.getByRole('listitem', { name: 'Avery Quinn' });
   const last = list.getByRole('listitem', { name: 'Quinn Ellis' });

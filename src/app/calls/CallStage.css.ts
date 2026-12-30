@@ -31,6 +31,9 @@ const FACE_MIN = 24;
  * leaves the stage the smallest face's height.
  */
 export const STAGE_MIN_HEIGHT = toRem(FACE_MIN + 2 * STAGE_PADDING);
+const TIGHT_VOICE_PADDING = 4;
+export const TIGHT_VOICE_STAGE_PADDING = toRem(TIGHT_VOICE_PADDING);
+export const TIGHT_VOICE_STAGE_MIN_HEIGHT = toRem(FACE_MIN + 2 * TIGHT_VOICE_PADDING);
 /** Speaker view's faces sit inside the tile in focus as far as that tile sits inside the stage. */
 const FACE_EDGE = toRem(STAGE_PADDING);
 /** The inset is measured from the stage, so twice as far: inside the tile in focus by as much. */

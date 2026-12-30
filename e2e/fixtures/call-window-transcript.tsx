@@ -14,7 +14,12 @@ import { SpecVersionsProvider } from '../../src/app/matrix/hooks/useSpecVersions
 import { PowerLevelsContextProvider } from '../../src/app/matrix/hooks/usePowerLevels';
 import { CallPanel } from '../../src/app/calls/CallPanel';
 import { activeCallAtom } from '../../src/app/calls/callStore';
-import type { CallParticipant, CallState, RoomCall } from '../../src/app/calls/RoomCall';
+import type {
+  CallParticipant,
+  CallState,
+  CallVideoTrack,
+  RoomCall,
+} from '../../src/app/calls/RoomCall';
 import type { TranscriptLine } from '../../src/app/calls/transcription/api';
 import {
   callTranscriptionAtom,
@@ -82,6 +87,18 @@ room.currentState.setStateEvents([
 room.recalculate();
 client.store.storeRoom(room);
 
+// Represents a video tile without a MediaStream, device or call service.
+const fixtureVideo = {
+  attach(element: HTMLVideoElement) {
+    element.poster = `data:image/svg+xml,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><path fill="#304d62" d="M0 0h160v90H0z"/><path fill="#7a9fac" d="M0 90l60-54 38 39 21-23 41 38z"/></svg>'
+    )}`;
+  },
+  detach(element: HTMLVideoElement) {
+    element.removeAttribute('poster');
+  },
+} as CallVideoTrack;
+
 const participant = (userId: string, local: boolean): CallParticipant => ({
   key: `${userId}:DEVICE`,
   userId,
@@ -90,6 +107,7 @@ const participant = (userId: string, local: boolean): CallParticipant => ({
   connected: true,
   speaking: false,
   microphone: true,
+  video: params.get('video') === 'true' && userId === MEMBER ? fixtureVideo : undefined,
 });
 
 const state: CallState = {
@@ -139,7 +157,12 @@ const lines: TranscriptLine[] = Array.from({ length: LINE_COUNT }, (_, index) =>
   saidAt: new Date(Date.UTC(2026, 10, 8, 9, 30, index)).toISOString(),
   seconds: 2,
   kind: 'speech',
-  text: `Line ${index + 1}: ${index % 3 === 0 ? LONG_TEXT : 'noted.'}`,
+  text:
+    index === LINE_COUNT - 1 && params.get('subtitle') === 'one'
+      ? 'The print is ready.'
+      : index === LINE_COUNT - 1 && params.get('subtitle') === 'two'
+        ? 'The poster is ready. Bring the proofs tomorrow.'
+        : `Line ${index + 1}: ${index % 3 === 0 ? LONG_TEXT : 'noted.'}`,
 }));
 
 const store = createStore();

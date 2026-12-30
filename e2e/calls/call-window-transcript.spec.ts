@@ -19,8 +19,10 @@ const boxOf = async (locator: Locator): Promise<Box> =>
   defined(await locator.boundingBox(), 'a box on the page');
 
 /** The fixture's window at `width` by `height` px, and its parts. */
-const openWindow = async (page: Page, width: number, height: number) => {
-  await page.goto(`/e2e/fixtures/call-window-transcript.html?width=${width}&height=${height}`);
+const openWindow = async (page: Page, width: number, height: number, video = false) => {
+  await page.goto(
+    `/e2e/fixtures/call-window-transcript.html?width=${width}&height=${height}&video=${video}`
+  );
   await page.locator('body[data-fixture-ready]').waitFor({ state: 'attached' });
   const callWindow = page.getByTestId('call-window');
   const split = callWindow.locator('[data-call-transcript-layout]');
@@ -133,9 +135,8 @@ test.describe('the layout by the window size', () => {
         expect(paneBox.height).toBeLessThanOrEqual(1);
         await expect(subtitle).toHaveText(/^Avery Quinn Line 40: the release notes/);
         await expect(subtitle).toBeInViewport({ ratio: 1 });
-        // The stage keeps the subtitle's room free at its end (its content box ends above it), and
-        // the subtitle sits in that room, inside the stage from side to side. (A voice stage's
-        // face still runs into it in a window 239 px tall.)
+        // The stage leaves room for the subtitle, either overlaid at its end or on its own row
+        // in the two shortest voice cases.
         const stageContentEnd = await callWindow
           .locator('[data-call-stage]')
           .evaluate(
@@ -151,9 +152,13 @@ test.describe('the layout by the window size', () => {
         );
         expect(subtitleBox.height).toBeGreaterThan(2 * lineHeight);
         expect(subtitleBox.y).toBeGreaterThanOrEqual(stageContentEnd);
-        expect(subtitleBox.y + subtitleBox.height).toBeLessThanOrEqual(
-          stageBox.y + stageBox.height
-        );
+        if (height === 239) {
+          expect(subtitleBox.y).toBeGreaterThanOrEqual(stageBox.y + stageBox.height);
+        } else {
+          expect(subtitleBox.y + subtitleBox.height).toBeLessThanOrEqual(
+            stageBox.y + stageBox.height
+          );
+        }
         expect(subtitleBox.x).toBeGreaterThanOrEqual(stageBox.x);
         expect(subtitleBox.x + subtitleBox.width).toBeLessThanOrEqual(stageBox.x + stageBox.width);
         return;
@@ -191,6 +196,17 @@ test.describe('the layout by the window size', () => {
 // The stage keeps at least 40 px for a small face and padding.
 // Use a taller window so the divider tests have room for the stage and transcript at every share.
 const TALL = { width: 400, height: 640 };
+
+test('a short video window keeps its subtitle over the stage', async ({ page }) => {
+  const { stage, subtitle } = await openWindow(page, 340, 300, true);
+  await expect(stage.locator('[data-call-stage="video"]')).toBeVisible();
+  await expect(subtitle).toHaveCSS('position', 'absolute');
+  await expect(subtitle).toBeInViewport({ ratio: 1 });
+  const panel = await boxOf(stage);
+  const caption = await boxOf(subtitle);
+  expect(caption.y).toBeGreaterThanOrEqual(panel.y);
+  expect(caption.y + caption.height).toBeLessThanOrEqual(panel.y + panel.height);
+});
 
 test('the divider follows the pointer, also off the window, and keeps where it was let go', async ({
   page,
