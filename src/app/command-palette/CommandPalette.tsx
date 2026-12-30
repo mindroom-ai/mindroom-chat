@@ -433,10 +433,10 @@ export function CommandPalette({
       }
       // Merge by the canonical title key, after local section grading and before deduplication.
       const marks = new Map(section.marks);
-      const items = section.items.flatMap((row) => {
-        if (row.kind !== 'thread' || row.openRecall) return [row];
+      const rematch = (row: ExecutableCommandPaletteItem) => {
+        if (row.kind !== 'thread' || row.openRecall) return row;
         const rootRemoved = !usable(row.id);
-        if (rootRemoved && !messages.canKeepUntitledThread?.(row)) return [];
+        if (rootRemoved && !messages.canKeepUntitledThread?.(row)) return;
         const titleInfo = rootRemoved ? undefined : displayTitles.get(row.id);
         const title = titleInfo?.summaryText;
         if (
@@ -445,11 +445,11 @@ export function CommandPalette({
           (!row.titleInfo?.summaryText ||
             (!displayTitles.has(row.id) && usable(row.id, row.titleInfo)))
         )
-          return [row];
-        if (title && (titleInfo === row.titleInfo || title === row.summaryText)) return [row];
+          return row;
+        if (title && (titleInfo === row.titleInfo || title === row.summaryText)) return row;
         // A redacted root's generic label is presentation, not a new searchable name.
         const summaryText = rootRemoved ? '' : (title ?? row.untitledSummaryText ?? '');
-        if (!rootRemoved && !summaryText) return [];
+        if (!rootRemoved && !summaryText) return;
         // An observed withdrawal is resolved, not a missing title to hydrate on display.
         const updated = { ...row, titleInfo, summaryText, isFallbackSummary: false };
         const [match] = matchCommandPaletteSection({
@@ -457,14 +457,23 @@ export function CommandPalette({
           query: parsed,
           config: commandPaletteSearchConfig.threads,
         });
-        if (!match) return [];
+        if (!match) return;
         marks.set(row.id, match.marks);
-        return [
-          rootRemoved
-            ? { ...updated, summaryText: t('commandPalette.messageSearch.thread') }
-            : updated,
-        ];
-      });
+        return rootRemoved
+          ? { ...updated, summaryText: t('commandPalette.messageSearch.thread') }
+          : updated;
+      };
+      const items = section.items.map(rematch).filter((row) => row !== undefined);
+      const limit = getCommandPaletteSectionLimit(section.id, tab);
+      if (items.length < limit && section.overflow) {
+        for (const match of section.overflow()) {
+          const row = rematch(match.item);
+          if (!row) continue;
+          if (!marks.has(row.id)) marks.set(row.id, match.marks);
+          items.push(row);
+          if (items.length === limit) break;
+        }
+      }
       if (!items.length && section.id !== 'users') return [];
       return [
         {
