@@ -27,6 +27,7 @@ import { LightTheme, MidnightTheme } from '../../theme/useTheme';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { BORROWED_AI_RUN_KEY } from '../../matrix/protocol/editMetadata';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { sanitizeText } from '../../rich-text/sanitize';
 import {
@@ -1014,24 +1015,25 @@ describe('unavailable Mermaid diagrams', () => {
     expect(screen.getByText('Requested')).toBeTruthy();
   });
 
-  it.each(['synced edit', 'new synced edit', 'new thread edit', 'redacted edit'])(
+  it.each(['stream-only synced edit', 'new synced edit', 'new thread edit', 'redacted edit'])(
     'checks the displayed revision against %s before sending',
     async (change) => {
       failSyntax();
       const fixture = actionFixture();
-      const reply = (source: string, status = 'completed') => ({
+      const streamOnly = change === 'stream-only synced edit';
+      const reply = (source: string, status = 'completed', stream = streamOnly) => ({
         msgtype: 'm.text',
         body: source,
         format: 'org.matrix.custom.html',
         formatted_body: block(source),
-        ...(change === 'synced edit'
+        ...(stream
           ? { 'io.mindroom.stream_status': status }
           : { 'io.mindroom.ai_run': { version: 1, status } }),
       });
       const synced = change.endsWith('synced edit');
       const event = fixture.makeEvent(reply('initial', synced ? 'running' : 'completed'));
       fixture.setEvent(event);
-      const edit = (id: string, ts: number, source: string) =>
+      const edit = (id: string, ts: number, content: ReturnType<typeof reply>) =>
         new MatrixEvent({
           type: 'm.room.message',
           event_id: id,
@@ -1039,13 +1041,15 @@ describe('unavailable Mermaid diagrams', () => {
           room_id: ROOM,
           sender: AGENT,
           content: {
-            ...reply(source),
-            'm.new_content': reply(source),
+            ...content,
+            'm.new_content': content,
             'm.relates_to': { rel_type: 'm.replace', event_id: EVENT },
           },
         });
-      const shown = edit('$first-edit', 10, basicSource);
-      const relations: MatrixEvent[] = [];
+      const shown = edit('$first-edit', 10, reply(basicSource));
+      const relations = streamOnly
+        ? [edit('$running-edit', 5, reply('partial', 'running', false))]
+        : [];
       const timelineSet = {
         relations: { getChildEventsForEvent: () => ({ getRelations: () => relations }) },
       } as unknown as Pick<EventTimelineSet, 'relations'>;
@@ -1056,6 +1060,13 @@ describe('unavailable Mermaid diagrams', () => {
         expect(event.replacingEvent()).toBeNull();
         const editedEvent = getEditedEvent(EVENT, event, timelineSet);
         expect(editedEvent).toBe(shown);
+        if (streamOnly) {
+          expect(getLatestMessageContent(event, editedEvent)).toMatchObject({
+            [BORROWED_AI_RUN_KEY]: true,
+            'io.mindroom.ai_run': { status: 'running' },
+            'io.mindroom.stream_status': 'completed',
+          });
+        }
         render(
           <ClientConfigProvider value={{}}>
             <MatrixClientProvider value={fixture.client}>
@@ -1081,12 +1092,13 @@ describe('unavailable Mermaid diagrams', () => {
         await folded();
         vi.useFakeTimers();
         fireEvent.click(ask());
-        if (change === 'new thread edit') relations.push(edit('$second-edit', 20, 'new source'));
+        if (change === 'new thread edit')
+          relations.push(edit('$second-edit', 20, reply('new source')));
         if (change === 'new synced edit')
-          fixture.emitter.emit(ClientEvent.Event, edit('$second-edit', 20, 'new source'));
+          fixture.emitter.emit(ClientEvent.Event, edit('$second-edit', 20, reply('new source')));
         if (change === 'redacted edit') fixture.redactedEdits.add('$first-edit');
         await advance(2500);
-        expect(fixture.sendMessage).toHaveBeenCalledTimes(change === 'synced edit' ? 1 : 0);
+        expect(fixture.sendMessage).toHaveBeenCalledTimes(streamOnly ? 1 : 0);
       } finally {
         keep();
         keepSyncedEdits(fixture.client)();
