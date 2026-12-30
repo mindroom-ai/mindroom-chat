@@ -6,6 +6,7 @@ import { globalIgnores } from 'eslint/config';
 import {
   DIRECTIONAL_COMPONENTS,
   LINTED_FILES,
+  LOGICAL_SIDES_IN_STYLE_FILES,
   RAW_FOLDS_SURFACES,
   RAW_FOLDS_CONTROLS,
   RAW_FOLDS_OVERLAYS,
@@ -108,6 +109,15 @@ const DESKTOP_BRIDGE_SYNTAX = [
     message: DESKTOP_BRIDGE_MESSAGE,
   },
 ];
+
+const RAW_CONVERSATION_RADIUS = {
+  selector: [
+    "MemberExpression:matches([computed=false][property.name='R400'], [computed=true][property.value='R400'])",
+    ":matches([object.name='radii'], [object.object.name='config'][object.computed=false][object.property.name='radii'], [object.object.name='config'][object.computed=true][object.property.value='radii'])",
+  ].join(''),
+  message:
+    'Use a Quiet Glass corner role from src/app/ui/styles/corners.ts: corner.composer for outer conversation bars, corner.control for 8px insets.',
+};
 
 // Domain layers, lowest first (docs/architecture.md "Layers"). A domain imports only domains of a
 // lower layer: static, type-only and dynamic imports and re-exports count (the rule does not see an
@@ -295,6 +305,25 @@ export default [
       message: 'Use Quiet Glass controls from src/app/ui/kit or a shared dialog layer.',
     },
   }),
+  {
+    name: 'mindroom/conversation-bar-corners',
+    files: [
+      'src/app/{composer,editor,background-jobs,timeline/typing}/**/*.css.ts',
+      'src/app/calls/transcription/MeetingCaptureStatus.css.ts',
+      'src/app/threads/ThreadContextBanner.css.ts',
+      'src/app/room/RoomViewHeader*.css.ts',
+    ],
+    ignores: TESTS,
+    rules: {
+      // Flat config replaces the whole selector list, so keep both existing syntax checks.
+      'no-restricted-syntax': [
+        'error',
+        ...DESKTOP_BRIDGE_SYNTAX,
+        ...LOGICAL_SIDES_IN_STYLE_FILES,
+        RAW_CONVERSATION_RADIUS,
+      ],
+    },
+  },
   {
     // Domain layers (LAYERS above). Zones resolve from this directory, so the
     // rule does not depend on the directory ESLint runs in.

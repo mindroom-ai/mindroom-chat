@@ -31,7 +31,9 @@ Import individual app modules rather than a barrel.
 
 ### Corner roles and insets
 
-Use the rem-based `ui/styles/corners.ts` roles for new surfaces: at 100% Page Zoom, small controls are about 8px, inset rows 8–10px, fields and cards 12px, the composer 16px, and roomy panels and dialogs 18–20px. Keep intentional pills (switches, tags, and badges), identity and media shapes, and square edges where a surface meets the window or another pane.
+Use the rem-based `ui/styles/corners.ts` roles for new surfaces: at 100% Page Zoom, small controls are about 8px, inset rows 8–10px, fields and cards 12px, and roomy panels and dialogs 18–20px.
+Use `corner.composer` for the shared 16px outer corners of the editor, its stacked panels, and conversation strips such as meeting capture.
+Keep intentional pills (switches, tags, and badges), identity and media shapes, and square edges where a surface meets the window or another pane.
 
 Where controls visibly nest in a surface, the outside radius should include the inset between their edges. The floating thread filter bar has 8px buttons and a nominal 9px inset (8px padding and a 1px border), giving it a 17px corner. Compact menus keep their 14px shell and 10px rows. Keep one shape across the surface, its glass rim, and any matching swipe or split-control edges.
 
