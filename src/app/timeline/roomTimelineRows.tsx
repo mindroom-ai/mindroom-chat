@@ -37,7 +37,6 @@ import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature'
 import type { ThreadRecord } from '../event-store/threads/types';
 import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';
 import type { AttachmentSendRows } from './attachmentSendRows';
-import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import { getRoomRowEntries } from './roomTimelineClassicRows';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import {
@@ -70,6 +69,7 @@ import { TurnBreak } from './TurnBreak';
 import {
   heldFoldHeight,
   type RenderedRoomRows,
+  type RoomProjectedEntry,
   type MembershipFold,
   type MembershipFoldView,
   type SilentRunFold,
@@ -388,7 +388,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
             : prior?.event
         )
       : 0;
-    const unread = id === o.threadUnreadId && rowOwnsUnread(row, o.threadUnreadId);
+    const unread = rowOwnsUnread(row) && id === o.threadUnreadId;
     const chromePx = tilePx + dayPx + (unread ? UNREAD_DIVIDER_ESTIMATE_PX : 0);
     if (!hasMessage) return chromePx;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
@@ -759,7 +759,7 @@ export const renderTimelineTiles = (p: {
   /** Real state notices and view-only annotations that stay inside their owning tile. */
   renderAfterRoomRow?: (eventId: string) => ReactNode;
   hasContentAfterRoomRow?: (event: MatrixEvent) => boolean;
-  roomRowEntries?: TimelineEventEntry[];
+  roomRowEntries?: RoomProjectedEntry[];
   windowStart?: number;
   readUptoAbsoluteIndex?: number;
   ignoredUsersSet: Set<string>;
@@ -833,18 +833,28 @@ export const renderTimelineTiles = (p: {
   };
   const getRow = (event: MatrixEvent) => timelineRow(event, mountedProjection);
   const scheduledPlacement = threadId ? { turnFolds: turnView, getRow } : undefined;
-  const getRoomAbsoluteIndex = (index: number): number | undefined => {
-    for (let position = (p.windowStart ?? 0) + index; position >= 0; position -= 1) {
+  const windowStart = p.windowStart ?? 0;
+  const getRoomAbsoluteIndex = (index: number) => {
+    let furthest: number | undefined;
+    for (let position = windowStart + index; position >= 0; position -= 1) {
       const entry = p.roomRowEntries?.[position];
-      if (!entry) break;
-      const { fold } = timelineRow(entry.event, projection);
-      // An audit skipped by folding can still have a loaded entry.
-      if (fold ? fold.unread : !isSilentScheduledEvent(entry.event, timelineSet.room ?? undefined))
-        return entry.absoluteIndex;
-      // Only the seed above the room window looks past rows without an unread position.
-      if (index >= 0) break;
+      if (!entry || (furthest !== undefined && entry.absoluteIndex <= furthest)) break;
+      const row =
+        position >= windowStart ? getRow(entry.event) : timelineRow(entry.event, projection);
+      // A bare audit skipped by folding can still have a loaded entry.
+      if (
+        !rowOwnsUnread(row) ||
+        (!row.fold && isSilentScheduledEvent(entry.event, timelineSet.room ?? undefined))
+      ) {
+        if (index >= 0 && furthest === undefined) break;
+        continue;
+      }
+      const represented = entry.unreadAbsoluteIndex ?? entry.absoluteIndex;
+      furthest = Math.max(furthest ?? represented, represented);
+      // A quiet fold may point back past another visible row that already owns the divider.
+      if (furthest >= entry.absoluteIndex) break;
     }
-    return undefined;
+    return furthest;
   };
   const { byAnchor, anchorByTail } = messageData.attachmentSends ?? {};
   const rowContexts = foldMountedTimelineRowContexts({
@@ -875,7 +885,8 @@ export const renderTimelineTiles = (p: {
             getRow,
             rowOwnsDate
           )?.event,
-    getAbsoluteIndex: threadId ? undefined : getRoomAbsoluteIndex,
+    getAbsoluteIndex:
+      threadId || p.readUptoAbsoluteIndex === undefined ? undefined : getRoomAbsoluteIndex,
     readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
     threadUnreadId: p.threadUnreadId,
     groupStartIndex: p.forkDivider?.index,

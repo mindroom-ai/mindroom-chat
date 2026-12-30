@@ -1118,7 +1118,10 @@ export function RoomRowsTimeline({
       chronologicalRoom,
       sanitizeOptions,
       canvasTitlesFor,
-      getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
+      getAbsoluteIndex: (index) => {
+        const entry = roomProjection.entries[index];
+        return entry?.unreadAbsoluteIndex ?? entry?.absoluteIndex;
+      },
       readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
     });
   }, [

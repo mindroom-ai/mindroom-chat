@@ -147,8 +147,8 @@ const showsRow = (row: ContextRow): boolean => participates(row) && !row.rowless
 export const rowOwnsDate = (row: ContextRow): boolean =>
   showsRow(row) && (!row.fold || !!row.fold.dated);
 
-export const rowOwnsUnread = (row: ContextRow, threadUnreadId?: string): boolean =>
-  showsRow(row) && (!row.fold || !!row.fold.unread || row.id === threadUnreadId);
+export const rowOwnsUnread = (row: ContextRow): boolean =>
+  showsRow(row) && (!row.fold || !!row.fold.unread);
 
 export const startsTimelineDay = (
   event: MatrixEvent,
@@ -424,7 +424,7 @@ export const foldTimelineRowContexts = ({
   // the nearest earlier row with a position; the walk below replays any rows after `before`.
   if (getAbsoluteIndex) {
     for (let i = before; i >= 0 && lastRowAbsoluteIndex === undefined;) {
-      const prior = previousTimelineRow(getEvent, i, getRow, (row) => rowOwnsUnread(row));
+      const prior = previousTimelineRow(getEvent, i, getRow, rowOwnsUnread);
       i = prior?.index ?? -1;
       lastRowAbsoluteIndex = absoluteIndexAt(i, prior?.row.fold);
     }
@@ -488,9 +488,11 @@ export const foldTimelineRowContexts = ({
       contexts.set(index, {
         collapse: false,
         dayDivider: !!fold.dated && startsTimelineDay(event, dateAbove, showFirstDate),
-        unreadDivider: rowOwnsUnread(facts, threadUnreadId) && unreadAt(event, absoluteIndex),
+        unreadDivider: rowOwnsUnread(facts) && unreadAt(event, absoluteIndex),
       });
-      if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
+      // An absorbed wake can precede a row already visited in this walk.
+      if (absoluteIndex !== undefined)
+        lastRowAbsoluteIndex = Math.max(lastRowAbsoluteIndex ?? absoluteIndex, absoluteIndex);
       if (fold.dated) {
         dateAbove = event;
         above = event;

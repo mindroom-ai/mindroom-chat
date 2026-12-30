@@ -1833,6 +1833,99 @@ describe('silent scheduled audits', () => {
     }
   );
 
+  const scheduledPrompt = () =>
+    event('$trigger', 20, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Check the sample',
+      'com.mindroom.source_kind': 'scheduled',
+      'io.mindroom.scheduled_task_id': 'sample-task',
+    });
+
+  it.each([false, true])(
+    'places room unread on an audit holding an unread scheduled prompt (later message=%s)',
+    (later) => {
+      const { room } = fixture();
+      const rows = [
+        event('$read', 10),
+        scheduledPrompt(),
+        run('$audit', 40, { task_id: 'sample-task' }),
+        ...(later ? [event('$later', 50)] : []),
+      ];
+      const view = viewMembershipFolds(
+        [],
+        () => false,
+        planSilentRunFolds(rows, () => false, { room })
+      );
+      const projection = projectRoomRows(
+        rows,
+        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
+        view
+      );
+      expect(ids(projection.rows)).toEqual(['$read', '$audit', ...(later ? ['$later'] : [])]);
+      renderProjectedRoom(
+        room,
+        projection,
+        view,
+        projection.rows.map((_, index) => index),
+        0,
+        0
+      );
+      expect(
+        screen
+          .getByText('New Messages')
+          .closest('[data-room-row-index]')
+          ?.querySelector('[data-silent-run-break]')
+      ).toBeTruthy();
+    }
+  );
+
+  it.each([0, 2])(
+    'seeds room unread past a fold whose prompt precedes an unread message (window start=%s)',
+    (windowStart) => {
+      const { room } = fixture();
+      const rows = [
+        scheduledPrompt(),
+        event('$unread', 30),
+        run('$audit', 40, { task_id: 'sample-task' }),
+        event('$later', 50),
+      ];
+      const view = viewMembershipFolds(
+        [],
+        () => false,
+        planSilentRunFolds(rows, () => false, { room })
+      );
+      const projection = projectRoomRows(
+        rows,
+        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
+        view
+      );
+      expect(ids(projection.rows)).toEqual(['$unread', '$audit', '$later']);
+      renderProjectedRoom(room, projection, view, [2 - windowStart], windowStart, 0);
+      expect(screen.getByText('$later')).toBeTruthy();
+      expect(screen.queryByText('New Messages')).toBeNull();
+    }
+  );
+
+  it('does not advance room unread past an already-read reply with a bare audit in its fold', () => {
+    const { room } = fixture();
+    const rows = [quietAnswer(), run('$audit', 40), event('$later', 50)];
+    const view = viewMembershipFolds(
+      [],
+      () => false,
+      planSilentRunFolds(rows, () => false, { room })
+    );
+    const projection = projectRoomRows(
+      rows,
+      rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
+      view
+    );
+    expect(ids(projection.rows)).toEqual(['$answer', '$later']);
+    renderProjectedRoom(room, projection, view, [0, 1], 0, 0);
+    expect(
+      screen.getByText('New Messages').closest('[data-room-row-index]')?.textContent
+    ).toContain('$later');
+  });
+
   it('folds the window as a unit and shows the newest ten runs before the full list and inline sub-disclosure', () => {
     const { room } = fixture();
     const rows = Array.from({ length: 12 }, (_, index) =>

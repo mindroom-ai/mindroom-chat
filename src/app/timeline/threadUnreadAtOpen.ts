@@ -41,8 +41,8 @@ export const projectThreadUnreadAtOpen = (
     if (!atOpen && !foldedUnread) continue;
     if (isHidden(row, id)) continue;
     const anchor = foldedRowAnchor(quietProjection, id);
-    // Evidence belongs to the visible reply (or prompt), not the audit representing it.
-    if (anchor) return { candidateId: id, covered, dividerId: anchor };
+    if (anchor && quietProjection?.view.breaks.get(anchor)?.row?.unread)
+      return { candidateId: id, covered, dividerId: anchor };
     const closed = closedTurnRow(folds, id);
     if (!closed) return { candidateId: id, covered };
     if (closed.row?.unread) return { candidateId: id, covered, dividerId: closed.anchorId };

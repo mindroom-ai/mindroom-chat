@@ -285,7 +285,7 @@ export const viewMembershipFolds = (
     breaks.set(fold.key, open ? { fold, open } : { fold, open, row: MEMBERSHIP_BREAK });
   }
   for (const fold of silentFolds) {
-    const row = fold.runs.some(({ taskId }) => taskId === undefined)
+    const row = fold.runs.some(({ taskId, wake }) => taskId === undefined || wake)
       ? QUIET_REPLY_BREAK
       : AUDIT_BREAK;
     breaks.set(fold.key, { fold, open: false, row });
@@ -298,14 +298,18 @@ export const viewMembershipFolds = (
  * The virtual list and jumps count projected rows, so they cannot land inside a closed fold.
  * The timeline resolves its message anchors in loaded-row order before projecting the window.
  */
+export type RoomProjectedEntry = TimelineEventEntry & {
+  /** For a quiet fold, the newest visible prompt or reply that it stands for. */
+  unreadAbsoluteIndex?: number;
+};
+
 export type RoomRowProjection = {
   /** A closed fold's row holds the fold's first event. */
   rows: MatrixEvent[];
   /**
-   * The rows' places in the loaded timeline. A closed fold's row stands at its last event: a
-   * read marker anywhere before that one leaves part of the fold unread.
+   * The rows' places in the loaded timeline. A closed fold's row stands at the end of its span.
    */
-  entries: TimelineEventEntry[];
+  entries: RoomProjectedEntry[];
   /** How many loaded rows the rows stand for. */
   loadedCount: number;
   /** Each row's first loaded row. Without a closed fold the rows are the loaded rows: undefined. */
@@ -330,10 +334,20 @@ export const projectRoomRows = (
 ): RoomRowProjection => {
   let closed = false;
   const wakes = new Set<MatrixEvent>();
+  const unreadPositions = new Map<string, number>();
   view.breaks.forEach(({ open, fold }) => {
     if (open) return;
     closed = true;
-    if ('runs' in fold) for (const { wake } of fold.runs) if (wake) wakes.add(wake.event);
+    if ('runs' in fold) {
+      for (const { id, taskId, wake } of fold.runs) {
+        if (taskId === undefined) unreadPositions.set(id, -1);
+        if (wake) {
+          wakes.add(wake.event);
+          const wakeId = wake.event.getId();
+          if (wakeId) unreadPositions.set(wakeId, -1);
+        }
+      }
+    }
   });
   if (!closed) {
     return { rows: events, entries, loadedCount: events.length, foldedRows: NO_FOLDED_ROWS };
@@ -341,7 +355,13 @@ export const projectRoomRows = (
   // As where the rows are read by their index: the entries pair with the events.
   const paired = entries.length === events.length;
   const rows: MatrixEvent[] = [];
-  const rowEntries: TimelineEventEntry[] = [];
+  if (paired && unreadPositions.size) {
+    for (const { event, absoluteIndex } of entries) {
+      const id = event.getId();
+      if (id && unreadPositions.has(id)) unreadPositions.set(id, absoluteIndex);
+    }
+  }
+  const rowEntries: RoomProjectedEntry[] = [];
   const loadedStarts: number[] = [];
   const foldedRows = new Map<string, number>();
   for (let index = 0; index < events.length; index += 1) {
@@ -350,6 +370,7 @@ export const projectRoomRows = (
     const state = view.breaks.get(event.getId() ?? '');
     const lastId = state && !state.open ? state.fold.eventIds.at(-1) : undefined;
     let last = index;
+    let unreadAbsoluteIndex = -1;
     if (state && lastId) {
       while (last < events.length && events[last]?.getId() !== lastId) last += 1;
       // A fold of other rows than these: its first event is a row of its own.
@@ -360,9 +381,17 @@ export const projectRoomRows = (
           if (heldId) foldedRows.set(heldId, rows.length);
         }
         if ('runs' in state.fold) {
-          for (const { wake } of state.fold.runs) {
+          for (const { id, taskId, wake } of state.fold.runs) {
+            if (taskId === undefined)
+              unreadAbsoluteIndex = Math.max(unreadAbsoluteIndex, unreadPositions.get(id) ?? -1);
             const wakeId = wake?.event.getId();
-            if (wakeId) foldedRows.set(wakeId, rows.length);
+            if (wakeId) {
+              foldedRows.set(wakeId, rows.length);
+              unreadAbsoluteIndex = Math.max(
+                unreadAbsoluteIndex,
+                unreadPositions.get(wakeId) ?? -1
+              );
+            }
           }
         }
       }
@@ -372,7 +401,13 @@ export const projectRoomRows = (
     const entry = entries[index];
     const lastEntry = entries[last];
     if (paired && entry && lastEntry) {
-      rowEntries.push(last === index ? entry : { event, absoluteIndex: lastEntry.absoluteIndex });
+      rowEntries.push(
+        unreadAbsoluteIndex >= 0
+          ? { event, absoluteIndex: lastEntry.absoluteIndex, unreadAbsoluteIndex }
+          : last === index
+            ? entry
+            : { event, absoluteIndex: lastEntry.absoluteIndex }
+      );
     }
     index = last;
   }
