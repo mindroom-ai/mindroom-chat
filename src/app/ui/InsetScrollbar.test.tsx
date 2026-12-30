@@ -322,6 +322,39 @@ describe('InsetScrollbar', () => {
     expect(scroll.scrollTop).toBe(maximum);
   });
 
+  it.each(['pointerup', 'pagehide'])('paints the projected drag request until %s', (end) => {
+    mountBar(undefined, vi.fn());
+    capturePointer();
+    contentHeight = 1400;
+    resize();
+    flush();
+    pointerAt('pointerdown', 20, thumb);
+    pointerAt('pointermove', 120);
+    flush();
+    const requestedPaint = 'translateY(100px)';
+    // The pointer command can paint without a native scroll event.
+    expect.soft(thumb.style.transform).toBe(requestedPaint);
+
+    for (const height of [1700, 1100]) {
+      contentHeight = height;
+      resize();
+      flush();
+      expect(scroll.scrollTop).toBe(400);
+      expect(track.getAttribute('aria-valuemax')).toBe(String(height - viewportHeight));
+      expect(track.getAttribute('aria-valuenow')).toBe('400');
+      expect.soft(thumb.style.transform).toBe(requestedPaint);
+    }
+
+    if (end === 'pagehide') window.dispatchEvent(new Event(end));
+    else pointerAt(end, 120);
+    flush();
+    expect(scroll.scrollTop).toBe(400);
+    expect(thumb.style.height).toBe('100px');
+    expect(Number.parseFloat(thumb.style.transform.slice('translateY('.length))).toBeCloseTo(
+      (400 / 600) * 200
+    );
+  });
+
   it('keeps an opted-in thumb draggable when its track shrinks mid-drag', () => {
     const beforeDragEnd = vi.fn();
     mountBar(undefined, beforeDragEnd);

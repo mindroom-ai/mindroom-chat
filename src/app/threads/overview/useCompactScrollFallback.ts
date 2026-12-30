@@ -10,11 +10,12 @@ import {
 } from 'react';
 import { SWIPE_LOCK_SLOP_PX } from '../../navigation/interactiveSwipeMath';
 
-/** The topmost anchor rows, their tops excluding layout padding, the scroll offset and the order. */
+/** Nearby rows and the viewport bottom in the same padding-adjusted coordinates. */
 type RowsInView = {
   anchors: { id: string; top: number }[];
   scrollTop: number;
   viewTop: number;
+  anchorLimit: number;
   order: readonly string[];
   low: number;
   prevBottom: number;
@@ -55,7 +56,7 @@ const anchorKey = (
 const rowsInView = (
   view: HTMLElement,
   { elements, paddingTop, scrollPaddingTop }: AnchorLayout,
-  viewTop: number,
+  { top: viewTop, bottom: viewBottom }: DOMRect,
   order: readonly string[],
   sectionRowKey?: SectionRowKey,
   getRowId?: (row: Element) => string | undefined,
@@ -86,7 +87,16 @@ const rowsInView = (
     if (id) anchors.push({ id, top: rect.top - paddingTop });
   }
   return anchors.length > 0
-    ? { anchors, scrollTop: view.scrollTop, viewTop, order, low, prevBottom, firstBottom }
+    ? {
+        anchors,
+        scrollTop: view.scrollTop,
+        viewTop,
+        anchorLimit: viewBottom - paddingTop,
+        order,
+        low,
+        prevBottom,
+        firstBottom,
+      }
     : undefined;
 };
 
@@ -161,8 +171,9 @@ export const useCompactScrollFallback = (
     if (before && view.scrollTop === before.scrollTop) {
       const stationary =
         before.order === rows ? undefined : stationaryRows(before.order, rows, sectionOfRow);
+      // Cache neighbors for in-card scrolls, but only anchor rows that were actually visible.
       const anchor = before.anchors
-        .filter(({ id }) => stationary?.has(id) ?? true)
+        .filter(({ id, top }) => top < before.anchorLimit && (stationary?.has(id) ?? true))
         .map(({ id, top }) => ({
           top,
           element: elements.find((element) => anchorKey(element, sectionRowKey, getRowId) === id),
@@ -181,7 +192,7 @@ export const useCompactScrollFallback = (
         ? rowsInView(
             view,
             layoutRef.current,
-            view.getBoundingClientRect().top,
+            view.getBoundingClientRect(),
             rows,
             sectionRowKey,
             getRowId
@@ -202,11 +213,12 @@ export const useCompactScrollFallback = (
       const usable =
         cached && view.scrollHeight === cached.scrollHeight && cached.elements[0]?.isConnected;
       const layout = usable ? cached : readAnchorLayout(view);
-      const viewTop = view.getBoundingClientRect().top;
+      const viewRect = view.getBoundingClientRect();
       // Unlike the card shells, section headers can themselves glide between commits.
       const moving = layout.sections.some(({ style }) => style.translate || style.scale);
       const before = usable && !moving ? rowsInViewRef.current : undefined;
       if (before) {
+        const { top: viewTop, bottom: viewBottom } = viewRect;
         const anchorLine = viewTop + layout.scrollPaddingTop;
         // A sibling can move the view without a list commit; the rows move with it.
         const shift = viewTop - before.viewTop - (scrollTop - before.scrollTop);
@@ -214,6 +226,7 @@ export const useCompactScrollFallback = (
           for (const anchor of before.anchors) anchor.top += shift;
           before.scrollTop = scrollTop;
           before.viewTop = viewTop;
+          before.anchorLimit = viewBottom - layout.paddingTop;
           before.prevBottom += shift;
           before.firstBottom += shift;
           return;
@@ -223,7 +236,7 @@ export const useCompactScrollFallback = (
       rowsInViewRef.current = rowsInView(
         view,
         layout,
-        viewTop,
+        viewRect,
         latestRowsRef.current,
         sectionRowKey,
         getRowId,

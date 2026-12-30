@@ -37,8 +37,8 @@ describe('useCompactScrollFallback', () => {
           const row = document.createElement('div');
           const section = sectionOfRow(id);
           if (section) row.setAttribute('data-compact-section', section);
-          else row.setAttribute('data-scroll-anchor', id);
-          const height = section ? SECTION_HEADER : CARD;
+          else if (id !== 'spacer') row.setAttribute('data-scroll-anchor', id);
+          const height = id === 'spacer' ? 330 : section ? SECTION_HEADER : CARD;
           const start = rowTop;
           rowTop += height;
           row.getBoundingClientRect = () => {
@@ -121,6 +121,43 @@ describe('useCompactScrollFallback', () => {
     rerender({ live: prepended });
     expect(view.scrollTop).toBe(270);
   });
+
+  it.each([
+    { row: '#later', start: 520, shift: 0, writes: [] },
+    { row: '$retained', start: 550, shift: -30, writes: [] },
+    { row: '$retained', start: 520, shift: 30, writes: [450] },
+  ])(
+    'only anchors $row when previously visible (scroll shift $shift)',
+    ({ row, start, shift, writes: expected }) => {
+      const order = ['$above', '$first', row, '$last'];
+      const { view, show, writes, scrollBy } = list(
+        ['$above', '$first', 'spacer', row, '$last'],
+        start,
+        400
+      );
+      const { rerender } = renderHook(
+        ({ rows }) =>
+          useCompactScrollFallback(rows, { current: view }, sectionOfRow, sectionRowKey),
+        { initialProps: { rows: order } }
+      );
+      if (shift) {
+        const query = vi.spyOn(view, 'querySelectorAll');
+        const viewRect = vi.spyOn(view, 'getBoundingClientRect');
+        const rowRects = Array.from(view.children, (element) =>
+          vi.spyOn(element, 'getBoundingClientRect')
+        );
+        scrollBy(shift);
+        view.dispatchEvent(new Event('scroll'));
+        expect(query).not.toHaveBeenCalled();
+        expect(viewRect).toHaveBeenCalledTimes(1);
+        for (const rect of rowRects) expect(rect).not.toHaveBeenCalled();
+      }
+      // The visible first card moves; the stationary row is across an unmounted spacer.
+      show(['$above', 'spacer', row, '$last', '$first']);
+      rerender({ rows: ['$above', row, '$last', '$first'] });
+      expect(writes).toEqual(expected);
+    }
+  );
 
   it("does not undo the reader's scroll that a render sees before its scroll event", () => {
     const ids = ['$a', '$b', '$c', '$d', '$e', '$f'];
@@ -298,10 +335,12 @@ describe('useCompactScrollFallback', () => {
     );
     const top = doneTop();
     // The same refresh adds a card below the header too. It must not affect the scroll offset.
-    const rows = ['#needsYou', '$new', '$a', '#done', '$resolved', '$b', '$c', '$d', '$e'];
+    const arrived = ['$new1', '$new2', '$new3', '$new4', '$new5'];
+    const rows = ['#needsYou', ...arrived, '$a', '#done', '$resolved', '$b', '$c', '$d', '$e'];
     show(rows);
+    expect(doneTop()).toBeGreaterThan(view.getBoundingClientRect().bottom);
     rerender({ rows });
-    expect(view.scrollTop).toBe(SECTION_HEADER + 2 * CARD + 10);
+    expect(view.scrollTop).toBe(SECTION_HEADER + (arrived.length + 1) * CARD + 10);
     expect(doneTop()).toBe(top);
   });
 

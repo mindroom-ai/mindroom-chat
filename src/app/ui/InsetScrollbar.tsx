@@ -50,6 +50,7 @@ export function InsetScrollbar({
           pointerId: number;
           grabOffset: number;
           thumbFraction?: number;
+          requestedFraction?: number;
           unblock: () => void;
           preparedEnd?: boolean;
         }
@@ -85,7 +86,8 @@ export function InsetScrollbar({
       const { maximum, thumbHeight, travel, position } = geometry();
       const overflow = maximum > 0 && travel > 0;
       const roundedPosition = Math.round(position);
-      const thumbY = maximum ? (position / maximum) * travel : 0;
+      // Paint the pointer request, while ARIA continues to report the live scroll position.
+      const thumbY = (drag?.requestedFraction ?? (maximum ? position / maximum : 0)) * travel;
       if (last?.overflow !== overflow) track.dataset.overflow = String(overflow);
       if (last?.maximum !== maximum) track.setAttribute('aria-valuemax', String(maximum));
       if (last?.roundedPosition !== roundedPosition)
@@ -129,6 +131,10 @@ export function InsetScrollbar({
         extent = geometry().maximum;
       }
       scroll.scrollTop = fraction * extent;
+      if (held.thumbFraction !== undefined) {
+        held.requestedFraction = fraction;
+        schedule();
+      }
     };
     const onPointerDown = (event: PointerEvent) => {
       if (drag || !event.isPrimary || event.button !== 0) return;
