@@ -160,6 +160,14 @@ time.sleep(12)
     def journal(self) -> list[str]:
         return self.events.read_text().replace(":mindroom-client-e2e-1", "").splitlines() if self.events.exists() else []
 
+    def install_real_rtc(self) -> str:
+        rtc = "scripts/e2e-rtc.sh"
+        (self.repo / rtc).write_text((REPOSITORY / rtc).read_text().replace(
+            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
+            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
+        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        return rtc
+
     @requires_flock
     def test_gate_build_cancellation_uses_no_slot(self) -> None:
         sibling = self.reserve(2)
@@ -289,11 +297,7 @@ time.sleep(12)
         fi
         [ "$3" != --quiet ] || exit 0
 '''))
-        rtc = "scripts/e2e-rtc.sh"
-        (self.repo / rtc).write_text((REPOSITORY / rtc).read_text().replace(
-            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
-            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
-        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        self.install_real_rtc()
         for probe, options in (("compose", ("--fresh",)), ("rtc", ("--rtc",))):
             with self.subTest(probe=probe):
                 self.ready.unlink(missing_ok=True)
@@ -575,11 +579,7 @@ assert.deepEqual(calls, [down, down]);
         self.assertEqual(list(self.slots.iterdir()), [])
 
     def test_rtc_revalidates_the_claim_after_blocking_docker_calls(self) -> None:
-        rtc = "scripts/e2e-rtc.sh"
-        (self.repo / rtc).write_text((REPOSITORY / rtc).read_text().replace(
-            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
-            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
-        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        rtc = self.install_real_rtc()
         (self.tmp / "bin/docker").write_text(f'''#!/bin/sh
 if [ "$1" = "$BLOCK" ]; then touch "$READY"; {WAIT_FOR_RELEASE}; fi
 case "$1" in ps) ;; run) echo kit-start >> "$EVENTS" ;; *) exit 99 ;; esac
@@ -608,12 +608,8 @@ case "$1" in ps) ;; run) echo kit-start >> "$EVENTS" ;; *) exit 99 ;; esac
                 self.assertEqual(self.journal(), ["kit-start"] if block == "run" else [])
 
     def test_rtc_explicit_up_reuses_components_but_auto_run_never_adopts_them(self) -> None:
-        rtc = "scripts/e2e-rtc.sh"
         state = Path(self.env["RTC_STATE"])
-        (self.repo / rtc).write_text((REPOSITORY / rtc).read_text().replace(
-            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
-            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
-        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        rtc = self.install_real_rtc()
         (self.tmp / "bin/docker").write_text('''#!/bin/sh
 action=$1
 shift
@@ -681,11 +677,7 @@ esac
                 process.terminate()
 
     def test_rtc_down_distinguishes_absence_from_a_failed_probe_or_removal(self) -> None:
-        rtc = self.repo / "scripts/e2e-rtc.sh"
-        rtc.write_text((REPOSITORY / "scripts/e2e-rtc.sh").read_text().replace(
-            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
-            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
-        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        self.install_real_rtc()
         (self.tmp / "bin/docker").write_text('''#!/bin/sh
 case "$1" in
     ps) [ "${RTC_DOCKER:-}" != probe-failed ] || exit 7
@@ -735,11 +727,7 @@ esac
                         process.terminate()
 
     def test_rtc_docker_failure_still_stops_only_owned_authorization(self) -> None:
-        rtc = "scripts/e2e-rtc.sh"
-        (self.repo / rtc).write_text((REPOSITORY / rtc).read_text().replace(
-            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
-            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
-        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        rtc = self.install_real_rtc()
         (self.tmp / "bin/docker").write_text('''#!/bin/sh
 case "$1" in
     ps) case "$RTC_DOCKER" in

@@ -451,6 +451,12 @@ class CommandLineTests(unittest.TestCase):
             except SystemExit as exit_:
                 return exit_.code
 
+    def claimed_slot(self) -> tuple[Path, Path]:
+        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
+        claim.touch()
+        os.link(claim, live)
+        return claim, live
+
     def test_preflight_probes_only_the_fixed_agent_service_ports(self) -> None:
         self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
         connect = self.port_probe.return_value.__enter__.return_value.connect_ex
@@ -907,7 +913,13 @@ class CommandLineTests(unittest.TestCase):
                 self.assertNotEqual(state.get("startup"), "launching")
                 with mock.patch.object(stack, "stop_process") as stop:
                     if after_stub:
-                        self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
+                        # PID 123 is fictional; do not inspect a process on the host for this preflight.
+                        lookup = stack.process_matches
+                        with mock.patch.object(
+                            stack, "process_matches",
+                            side_effect=lambda pid, *markers: False if pid == stub.pid else lookup(pid, *markers),
+                        ):
+                            self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
                         self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
                         self.assertIn(mock.call(123, str(self.slot_dir)), stop.call_args_list)
                         self.assertFalse(self.slot_dir.exists())
@@ -935,9 +947,7 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(self.main("7", "down"), 1)
 
     def test_managed_up_rechecks_claim_before_restarting_the_stack(self) -> None:
-        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
-        claim.touch()
-        os.link(claim, live)
+        claim, live = self.claimed_slot()
         with self.starting():
             self.assertEqual(self.main("7", "up"), 0)
         state = (self.slot_dir / "state.json").read_bytes()
@@ -976,9 +986,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual((self.slot_dir / "state.json").read_bytes(), state)
 
     def test_managed_up_does_not_launch_after_registration_loses_the_claim(self) -> None:
-        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
-        claim.touch()
-        os.link(claim, live)
+        claim, live = self.claimed_slot()
         with self.starting(), mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}):
             self.register.side_effect = lambda *_: live.unlink() or self.register.return_value
             self.assertEqual(self.main("7", "up"), 2, self.stderr.getvalue())
@@ -1098,9 +1106,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertFalse(self.slot_dir.exists())
 
     def test_managed_legacy_stack_requires_a_successful_empty_worker_list(self) -> None:
-        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
-        claim.touch()
-        os.link(claim, live)
+        claim, _ = self.claimed_slot()
         self.slot_dir.mkdir()
         state = self.slot_dir / "state.json"
         state.write_text(json.dumps({"slot": 7, "ready": True, "pids": {"backend": 123}, "computers": {"image": "legacy"}}))
@@ -1118,9 +1124,7 @@ class CommandLineTests(unittest.TestCase):
                     self.assertEqual(state.is_file(), down != 0)
 
     def test_managed_down_rechecks_claim_after_listing_its_workers(self) -> None:
-        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
-        claim.touch()
-        os.link(claim, live)
+        claim, live = self.claimed_slot()
         self.slot_dir.mkdir()
         path = self.slot_dir / "state.json"
         path.write_text(json.dumps({"slot": 7, "workerScope": "tdeadbeef", "computers": {"image": "worker:given"}}))
