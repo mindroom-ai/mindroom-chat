@@ -236,7 +236,7 @@ function SilentRunAuditCard({
           )}
         </div>
       )}
-      {run.prompt && (
+      {run.prompt && (!run.wake || run.wake.notice) && (
         <div dir="auto" className={css.AuditPrompt}>
           {run.prompt}
         </div>

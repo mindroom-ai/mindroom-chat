@@ -1781,22 +1781,39 @@ describe('silent scheduled audits', () => {
   });
 
   it('folds a new-thread scheduled prompt with its standalone quiet audit', () => {
-    const { room } = fixture();
+    const { mx, room } = fixture();
+    const body = 'Check the sample report';
     const root = event(ROOT, 0, 'm.room.message', {
       msgtype: 'm.text',
-      body: 'Check the sample report',
+      body,
       'com.mindroom.source_kind': 'scheduled',
       'com.mindroom.per_fire_thread_root': true,
     });
-    const metadata = { task_id: ROOT, trigger_event_id: ROOT, thread_id: ROOT };
+    const metadata = {
+      task_id: ROOT,
+      trigger_event_id: ROOT,
+      thread_id: ROOT,
+      prompt_preview: body.slice(0, 200),
+    };
     const audit = run('$audit', 40, metadata, reference());
     const wrongReference = run('$audit-other-thread', 40, metadata, reference('$other-thread'));
 
     const project = (response: MatrixEvent) =>
       projectThreadSilentRuns([root], [response], ROOT, undefined, new Set(), room);
-    expect(project(audit).rows).toEqual([audit]);
-    expect(project(audit).foldedRows.get(ROOT)).toBe(0);
+    const projected = project(audit);
+    expect(projected.rows).toEqual([audit]);
+    expect(projected.foldedRows.get(ROOT)).toBe(0);
     expect(project(wrongReference).rows).toContain(root);
+    const fold = projected.view.breaks.get('$audit')?.fold;
+    if (!fold || !('runs' in fold)) throw new Error('Expected a quiet fold');
+    render(
+      <MatrixClientProvider value={mx}>
+        <SilentRunBreak runs={fold.runs} />
+      </MatrixClientProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /checked once/i }));
+    fireEvent.click(screen.getByRole('button', { name: /sample check/i, expanded: false }));
+    expect(screen.getAllByText(body)).toHaveLength(1);
   });
 
   it.each([
