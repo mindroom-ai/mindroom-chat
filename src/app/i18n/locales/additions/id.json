@@ -3840,7 +3840,6 @@
     "diagramUnavailable": "Diagram tidak tersedia",
     "askToFix": "Minta perbaikan",
     "diagramSyntax": "Diagram ini memiliki kesalahan sintaks.",
-    "diagramSyntaxLine": "Diagram ini memiliki kesalahan sintaks pada baris {{line}}.",
     "diagramRenderFailed": "Diagram ini tidak dapat ditampilkan.",
     "fixSending": "Mengirim…",
     "fixRequested": "Permintaan terkirim",

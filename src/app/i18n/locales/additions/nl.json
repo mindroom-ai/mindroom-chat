@@ -3966,7 +3966,6 @@
     "diagramUnavailable": "Diagram niet beschikbaar",
     "askToFix": "Vraag om correctie",
     "diagramSyntax": "Dit diagram bevat een syntaxisfout.",
-    "diagramSyntaxLine": "Dit diagram bevat een syntaxisfout op regel {{line}}.",
     "diagramRenderFailed": "Dit diagram kon niet worden weergegeven.",
     "fixSending": "Bezig met verzenden…",
     "fixRequested": "Verzoek verstuurd",

@@ -3966,7 +3966,6 @@
     "diagramUnavailable": "Diyagram kullanılamıyor",
     "askToFix": "Düzeltmesini iste",
     "diagramSyntax": "Bu diyagramda bir sözdizimi hatası var.",
-    "diagramSyntaxLine": "Bu diyagramın {{line}}. satırında bir sözdizimi hatası var.",
     "diagramRenderFailed": "Bu diyagram görüntülenemedi.",
     "fixSending": "Gönderiliyor…",
     "fixRequested": "İstek gönderildi",

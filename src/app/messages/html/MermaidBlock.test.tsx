@@ -24,6 +24,7 @@ import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAppTheme } from '../../theme/appliedTheme';
 import { LightTheme, MidnightTheme } from '../../theme/useTheme';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -688,7 +689,7 @@ describe('MermaidBlock', () => {
   });
 });
 
-const syntax = { error: 'Parse error on line 2:\nExpected a node', errorLine: 2 };
+const syntax = { error: 'Parse error on line 2:\nExpected a node' };
 const failSyntax = () => sandboxRenderMock.mockRejectedValue(syntax);
 const AGENT = '@mindroom_diagrams:example.org';
 const VIEWER = '@viewer:example.org';
@@ -783,21 +784,17 @@ const actionFixture = () => {
 
 describe('unavailable Mermaid diagrams', () => {
   it.each([
-    [{ ...syntax, errorLine: 1 }, 'syntax', 2],
-    [{ error: 'Lexical error on line 4. Unrecognized text.' }, 'syntax', 4],
-    [
-      { error: 'Parsing failed: unexpected token', errorName: 'MermaidParseError', errorLine: 3 },
-      'syntax',
-      3,
-    ],
-    [{ error: 'Parse error', errorName: 'TypeError' }, 'render', undefined],
-    [{ error: 'Too many edges' }, 'render', undefined],
-  ])('classifies a sandbox reply %j as %s', async (reply, kind, line) => {
+    [syntax, 'syntax'],
+    [{ error: 'Lexical error on line 4. Unrecognized text.' }, 'syntax'],
+    [{ error: 'Parsing failed: unexpected token', errorName: 'MermaidParseError' }, 'syntax'],
+    [{ error: 'Parsing failed:\nLexer error on line 3: unexpected token' }, 'syntax'],
+    [{ ...syntax, errorName: 'TypeError' }, 'render'],
+    [{ error: 'Too many edges' }, 'render'],
+  ])('classifies a sandbox reply %j as %s', async (reply, kind) => {
     sandboxRenderMock.mockRejectedValue(reply);
     const render = renderMermaidDiagram('graph TD', readMermaidTheme());
     if (kind === 'syntax') {
       await expect(render).rejects.toBeInstanceOf(MermaidSyntaxError);
-      await expect(render).rejects.toMatchObject({ line });
     } else {
       await expect(render).rejects.not.toBeInstanceOf(MermaidSyntaxError);
     }
@@ -826,15 +823,16 @@ describe('unavailable Mermaid diagrams', () => {
     }
   );
 
-  it('folds the exact source and lets Timeline Find reveal its range, not the error chrome', async () => {
+  it('keeps preprocessed parser lines in Technical details and lets Find reveal the exact source', async () => {
+    const source = 'graph TD\n%% stripped before parsing\n  broken -->';
     failSyntax();
     const { container } = renderMessageHtml(
-      `<div data-message-id="${EVENT}"><div data-find-searchable="body">${block(basicSource)}</div></div>`
+      `<div data-message-id="${EVENT}"><div data-find-searchable="body">${block(source)}</div></div>`
     );
     const toggle = await folded();
     const drawer = document.getElementById(toggle.getAttribute('aria-controls')!);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(drawer?.querySelector('code')?.textContent).toBe(basicSource);
+    expect(drawer?.querySelector('code')?.textContent).toBe(source);
     expect((drawer as HTMLDetailsElement | null)?.open).toBe(false);
     for (const chrome of ['Diagram unavailable', 'mermaid']) {
       expect(collectPaneFindRanges(container, chrome, undefined).all).toEqual([]);
@@ -847,10 +845,10 @@ describe('unavailable Mermaid diagrams', () => {
     });
     act(() => revealActiveRangeDetails(activeRange));
     await waitFor(() => expect(toggle.getAttribute('aria-expanded')).toBe('true'));
-    expect(screen.getByText(/syntax.*line 2/i)).toBeTruthy();
+    expect(screen.getByText('This diagram has a syntax error.')).toBeTruthy();
     const tech = screen.getByText('Technical details').closest('details');
     expect(tech?.open).toBe(false);
-    expect(tech?.textContent).toContain(syntax.error);
+    expect(tech?.querySelector('pre')?.textContent).toBe(syntax.error);
     expect(collectPaneFindRanges(container, 'Expected a node', undefined).all).toEqual([]);
     const wrap = screen.getByRole('button', { name: 'Wrap lines' });
     const wasWrapped = wrap.getAttribute('aria-pressed') === 'true';
@@ -858,7 +856,7 @@ describe('unavailable Mermaid diagrams', () => {
     expect(wrap.getAttribute('aria-pressed')).toBe(String(!wasWrapped));
     clipboardMocks.copyToClipboard.mockResolvedValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Copy code' }));
-    await waitFor(() => expect(clipboardMocks.copyToClipboard).toHaveBeenCalledWith(basicSource));
+    await waitFor(() => expect(clipboardMocks.copyToClipboard).toHaveBeenCalledWith(source));
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
@@ -906,9 +904,10 @@ describe('unavailable Mermaid diagrams', () => {
     'eligibility change',
     'live redaction',
     'live permission change',
+    'client deactivated',
   ])('does not send after %s', async (reason) => {
     failSyntax();
-    const { makeTree, sendMessage, live } = actionFixture();
+    const { makeTree, sendMessage, live, client } = actionFixture();
     const view = render(makeTree());
     await folded();
     vi.useFakeTimers();
@@ -926,6 +925,7 @@ describe('unavailable Mermaid diagrams', () => {
     if (reason === 'eligibility change') view.rerender(makeTree(basicSource, { readOnly: true }));
     if (reason === 'live redaction') live.redacted = true;
     if (reason === 'live permission change') live.canSend = false;
+    if (reason === 'client deactivated') markClientDeactivated(client);
     await advance(1);
     expect(sendMessage).not.toHaveBeenCalled();
   });

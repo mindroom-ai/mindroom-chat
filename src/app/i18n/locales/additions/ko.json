@@ -3840,7 +3840,6 @@
     "diagramUnavailable": "다이어그램을 표시할 수 없음",
     "askToFix": "수정 요청",
     "diagramSyntax": "이 다이어그램에 구문 오류가 있습니다.",
-    "diagramSyntaxLine": "이 다이어그램의 {{line}}번째 줄에 구문 오류가 있습니다.",
     "diagramRenderFailed": "이 다이어그램을 렌더링하지 못했습니다.",
     "fixSending": "보내는 중…",
     "fixRequested": "요청함",

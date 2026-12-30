@@ -3966,7 +3966,6 @@
     "diagramUnavailable": "Diagram unavailable",
     "askToFix": "Ask to fix",
     "diagramSyntax": "This diagram has a syntax error.",
-    "diagramSyntaxLine": "This diagram has a syntax error on line {{line}}.",
     "diagramRenderFailed": "This diagram could not be rendered.",
     "fixSending": "Sending…",
     "fixRequested": "Requested",

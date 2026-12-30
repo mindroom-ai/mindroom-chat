@@ -4470,7 +4470,6 @@
     "diagramUnavailable": "الرسم التخطيطي غير متاح",
     "askToFix": "اطلب الإصلاح",
     "diagramSyntax": "يوجد خطأ في صياغة هذا الرسم التخطيطي.",
-    "diagramSyntaxLine": "يوجد خطأ في صياغة الرسم التخطيطي في السطر ⁨{{line}}⁩.",
     "diagramRenderFailed": "تعذر عرض هذا الرسم التخطيطي.",
     "fixSending": "جارٍ الإرسال…",
     "fixRequested": "تم الطلب",

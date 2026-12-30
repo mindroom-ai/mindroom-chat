@@ -4092,7 +4092,6 @@
     "diagramUnavailable": "Diagramma non disponibile",
     "askToFix": "Chiedi di correggere",
     "diagramSyntax": "Questo diagramma contiene un errore di sintassi.",
-    "diagramSyntaxLine": "Questo diagramma contiene un errore di sintassi alla riga {{line}}.",
     "diagramRenderFailed": "Non è stato possibile visualizzare questo diagramma.",
     "fixSending": "Invio…",
     "fixRequested": "Richiesta inviata",

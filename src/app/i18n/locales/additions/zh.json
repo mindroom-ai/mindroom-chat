@@ -3840,7 +3840,6 @@
     "diagramUnavailable": "图表不可用",
     "askToFix": "请求修复",
     "diagramSyntax": "此图表存在语法错误。",
-    "diagramSyntaxLine": "此图表第 {{line}} 行存在语法错误。",
     "diagramRenderFailed": "无法渲染此图表。",
     "fixSending": "正在发送…",
     "fixRequested": "已请求",

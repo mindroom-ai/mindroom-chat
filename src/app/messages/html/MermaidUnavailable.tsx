@@ -12,6 +12,7 @@ import { Icon, Icons } from 'folds';
 import { IconArrowBackUp, IconSitemap } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { type MatrixClient } from 'matrix-js-sdk';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -38,6 +39,7 @@ import * as css from './MermaidBlock.css';
 function liveTarget(mx: MatrixClient, message: ToolCallMessage) {
   const { roomId, eventId, sender, threadId, editedEvent, editTimelineSet } = message;
   if (
+    isClientDeactivated(mx) ||
     !roomId ||
     !eventId?.startsWith('$') ||
     !sender ||
@@ -207,13 +209,6 @@ export function MermaidUnavailable({
   const armReveal = useRevealOnOpen(open, toggleRef, drawerRef);
   const syntax = error instanceof MermaidSyntaxError ? error : undefined;
   const rawDetail = error instanceof Error ? error.message.slice(0, MAX_ERROR_DETAIL) : undefined;
-  // The renderer trims leading whitespace; the shown and sent source does not.
-  const line =
-    syntax?.line === undefined
-      ? undefined
-      : syntax.line +
-        source.slice(0, source.length - source.trimStart().length).split('\n').length -
-        1;
   const readTarget = () => (syntax && mx && message ? liveTarget(mx, message) : undefined);
   const target = readTarget();
   return (
@@ -266,9 +261,7 @@ export function MermaidUnavailable({
         <div className={css.FailedBody}>
           <p data-find-ignore="true">
             {syntax
-              ? line === undefined
-                ? t('messageCodeBlock.diagramSyntax')
-                : t('messageCodeBlock.diagramSyntaxLine', { line })
+              ? t('messageCodeBlock.diagramSyntax')
               : t('messageCodeBlock.diagramRenderFailed')}
           </p>
           {children}
