@@ -18,19 +18,19 @@ export const overviewInsetStyle = (height: number | string) =>
  */
 export function FilterBarSlot({
   onHeight,
-  retainInset = false,
+  parentOwnsInset = false,
   children,
 }: {
   onHeight: (height: number) => void;
-  /** The local owner clears the inset on hide, but keeps it while the list saves its position. */
-  retainInset?: boolean;
+  /** Publish measured heights on the parent, leaving it to clear the inset after the list saves. */
+  parentOwnsInset?: boolean;
   children: ReactNode;
 }) {
   const slotRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const slot = slotRef.current;
     if (!slot) return undefined;
-    const owner = retainInset
+    const owner = parentOwnsInset
       ? slot.parentElement
       : (slot.closest<HTMLElement>(`[${ROOM_AREA_ATTRIBUTE}]`) ?? slot.parentElement);
     let lastHeight: number | undefined;
@@ -43,17 +43,17 @@ export function FilterBarSlot({
       if (owner && owner.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT) !== value) {
         owner.style.setProperty(ROOM_OVERVIEW_HEIGHT, value);
       }
-      // Only a slot with layout updates the React measurement or warm cache.
+      // A zero-height measurement can update live CSS, but not the fallback or warm hint.
       if (next > 0) onHeight(next);
     };
     report();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(report);
-    observer?.observe(slot, retainInset ? { box: 'border-box' } : undefined);
+    observer?.observe(slot, parentOwnsInset ? { box: 'border-box' } : undefined);
     return () => {
       observer?.disconnect();
-      if (!retainInset) owner?.style.removeProperty(ROOM_OVERVIEW_HEIGHT);
+      if (!parentOwnsInset) owner?.style.removeProperty(ROOM_OVERVIEW_HEIGHT);
     };
-  }, [onHeight, retainInset]);
+  }, [onHeight, parentOwnsInset]);
   return (
     <div ref={slotRef} className={Overview}>
       {children}

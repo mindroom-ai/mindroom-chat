@@ -64,7 +64,7 @@ import {
   getCompactRoomSectionsAtom,
 } from '../overview/compactRoomSections';
 import * as compactColumnsAvailable from '../overview/useCompactColumnsAvailable';
-import { stubColumnLayout } from '../overview/compactBlocks.test.shared';
+import { stubColumnLayout, stubCompactLayout } from '../overview/compactBlocks.test.shared';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
 import {
   clearRoomThreadFiltersStore,
@@ -6832,197 +6832,95 @@ const stubResizeObserver = () =>
 
 it.each(['all', 'space'] as const)(
   'seeds both insets before measuring a warm %s return',
-  (kind) => {
-    const { space, store, wrapper } = coldVisit();
+  async (kind) => {
+    const { room, space, store, wrapper } = coldVisit();
+    const live = liveBench(room, '$bench', 'Orchard bench', Date.now());
+    store.set(crossRoomThreadIndexAtom, (snapshot) => ({
+      ...snapshot,
+      entries: new Map([[live.key, live]]),
+    }));
     const scope = kind === 'all' ? ALL_THREADS_SCOPE : { kind, space };
     const page = <AllThreadsView scope={scope} />;
+    const listAttr = 'data-space-threads-list';
+    const listLayout = stubCompactLayout({ viewAttr: listAttr });
     const footer = '--room-footer-height';
+    const readInsets = (owner: HTMLElement | null) =>
+      [ROOM_OVERVIEW_HEIGHT, footer].map((property) => owner?.style.getPropertyValue(property));
+    const writes = vi.spyOn(CSSStyleDeclaration.prototype, 'setProperty');
     let area: HTMLElement | null = null;
-    const insets = (area: HTMLElement | null) => [
-      area?.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT) ?? '',
-      area?.style.getPropertyValue(footer) ?? '',
-    ];
-    let toolbarHeight = 44;
-    let dockHeight = 72;
-    let beforeMeasure: string[] | undefined;
-    let measurementStarted = false;
-    let duringListLayout: string[] | undefined;
-    const observed = new Map<Element, () => void>();
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        private readonly elements: Element[] = [];
-        constructor(private readonly callback: () => void) {}
-
-        observe(element: Element) {
-          this.elements.push(element);
-          observed.set(element, this.callback);
-        }
-
-        unobserve(element: Element) {
-          observed.delete(element);
-        }
-
-        disconnect() {
-          this.elements.forEach((element) => observed.delete(element));
-        }
-      }
-    );
+    let heights: [number, number] = [44, 72];
+    let beforeToolbar: ReturnType<typeof readInsets> | undefined;
+    let beforeDock: ReturnType<typeof readInsets> | undefined;
+    let atListLayout: ReturnType<typeof readInsets> | undefined;
+    let atListDeparture: ReturnType<typeof readInsets> | undefined;
+    let departing = false;
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
       this: HTMLElement
     ) {
-      if (this.hasAttribute('data-space-composer')) return dockHeight;
+      if (this.hasAttribute('data-space-composer')) {
+        beforeDock = readInsets(this.parentElement);
+        return heights[1];
+      }
       if (!this.querySelector(':scope > [data-room-thread-overview]')) return 0;
       area = this.parentElement;
-      beforeMeasure = insets(area);
-      measurementStarted = true;
-      return toolbarHeight;
+      beforeToolbar = readInsets(area);
+      writes.mockClear();
+      return heights[0];
     });
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
+    const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement
     ) {
-      if (this.hasAttribute('data-space-threads-list') && area?.contains(this)) {
-        duringListLayout = insets(area);
-      }
-      return 600;
+      if (this.hasAttribute(listAttr)) atListLayout = readInsets(area);
+      if (departing && this.hasAttribute('data-scroll-anchor')) atListDeparture = readInsets(area);
+      return rect.call(this);
     });
 
     const view = render(page, { wrapper });
-    expect(beforeMeasure).toEqual(['', '']);
-    expect(duringListLayout).toEqual(['44px', '72px']);
+    expect(beforeToolbar).toEqual(['', '']);
+    expect(beforeDock).toEqual(['44px', '']);
+    expect(atListLayout).toEqual(['44px', '72px']);
+    await screen.findByText('Orchard bench');
 
-    toolbarHeight = 56;
-    dockHeight = 92;
-    const resize = () =>
-      act(() => {
-        const toolbar = area?.querySelector('[data-room-thread-overview]')?.parentElement;
-        const dock = area?.querySelector('[data-space-composer]');
-        if (toolbar) observed.get(toolbar)?.();
-        if (dock) observed.get(dock)?.();
-      });
-    resize();
-    expect(insets(area)).toEqual(['56px', '92px']);
-
+    heights = [56, 92];
+    act(listLayout.resize);
+    expect(readInsets(area)).toEqual(['56px', '92px']);
+    const list = () => view.container.querySelector<HTMLElement>(`[${listAttr}]`)!;
+    list().scrollTop = 35;
+    departing = true;
     view.rerender(null);
-    const correctiveWrites: string[] = [];
-    const setProperty = CSSStyleDeclaration.prototype.setProperty;
-    vi.spyOn(CSSStyleDeclaration.prototype, 'setProperty').mockImplementation(function (
-      this: CSSStyleDeclaration,
-      name,
-      value,
-      priority
-    ) {
-      if (
-        measurementStarted &&
-        this === area?.style &&
-        (name === ROOM_OVERVIEW_HEIGHT || name === footer)
-      ) {
-        correctiveWrites.push(name);
-      }
-      setProperty.call(this, name, value, priority);
-    });
-    measurementStarted = false;
+    departing = false;
     view.rerender(page);
-    expect(beforeMeasure).toEqual(['56px', '92px']);
-    expect(duringListLayout).toEqual(['56px', '92px']);
-    expect(correctiveWrites).toEqual([]);
+    expect(beforeToolbar).toEqual(['56px', '92px']);
+    expect(atListDeparture).toEqual(['56px', '92px']);
+    expect(atListLayout).toEqual(['56px', '92px']);
+    const insetWrites = writes.mock.calls.filter((_, i) => writes.mock.contexts[i] === area?.style);
+    expect(insetWrites).toEqual([]);
+    await waitFor(() => expect(list().scrollTop).toBe(35));
 
-    toolbarHeight = 60;
-    dockHeight = 100;
-    resize();
+    heights = [60, 100];
+    act(listLayout.resize);
     view.rerender(<AllThreadsView scope={scope} />);
-    expect(insets(area)).toEqual(['60px', '100px']);
-
+    expect(readInsets(area)).toEqual(['60px', '100px']);
     const roomIds = store.get(allRoomsAtom);
     act(() => store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [] }));
-    expect(insets(area)).toEqual(['', '']);
+    expect(readInsets(area)).toEqual(['', '']);
     act(() => store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds }));
-    expect(insets(area)).toEqual(['60px', '100px']);
+    expect(readInsets(area)).toEqual(['60px', '100px']);
 
     view.rerender(null);
-    toolbarHeight = 64;
-    dockHeight = 108;
+    heights = [64, 108];
     view.rerender(page);
-    expect(beforeMeasure).toEqual(['60px', '100px']);
-    expect(duringListLayout).toEqual(['64px', '108px']);
-
+    expect(beforeToolbar).toEqual(['60px', '100px']);
+    expect(beforeDock).toEqual(['64px', '100px']);
+    expect(atListLayout).toEqual(['64px', '108px']);
     view.rerender(
       <AllThreadsView scope={kind === 'space' ? ALL_THREADS_SCOPE : { kind: 'space', space }} />
     );
-    expect(beforeMeasure).toEqual(['', '']);
-    expect(duringListLayout).toEqual(['64px', '108px']);
+    expect(beforeToolbar).toEqual(['', '']);
+    expect(atListLayout).toEqual(['64px', '108px']);
   }
 );
-
-it('offers Columns on the first warm vertical commit, then trusts measured width and zoom', () => {
-  stubResizeObserver();
-  const { room, space, store, wrapper } = coldVisit();
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      type: StateEvent.RoomMember,
-      room_id: ORCHARD,
-      sender: '@mindroom_gardener:example.org',
-      state_key: '@mindroom_gardener:example.org',
-      content: { membership: KnownMembership.Join },
-    }),
-  ]);
-  onTestFinished(stubColumnLayout());
-  const live = liveBench(room);
-  store.set(crossRoomThreadIndexAtom, (snapshot) => ({
-    ...snapshot,
-    entries: new Map([[live.key, live]]),
-  }));
-  const sections = getCompactRoomSectionsAtom(ME);
-  store.set(sections, { type: 'SET_LAYOUT', layout: 'group' });
-  const page = <AllThreadsView scope={{ kind: 'space', space }} />;
-  const offer = '[data-layout-option="columns"]';
-  const board = '[data-compact-columns-board]';
-  let beforeWidthRead: { offer: boolean; board: boolean } | undefined;
-  let width = 1100;
-  onTestFinished(() => {
-    document.documentElement.style.fontSize = '';
-  });
-  document.documentElement.style.fontSize = '16px';
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
-    this: HTMLElement
-  ) {
-    if (!this.hasAttribute('data-space-threads-page')) return 0;
-    beforeWidthRead ??= { offer: !!this.querySelector(offer), board: !!this.querySelector(board) };
-    return width;
-  });
-  const view = render(page, { wrapper });
-  expect(beforeWidthRead).toEqual({ offer: false, board: false });
-  expect(view.container.querySelector(offer)).not.toBeNull();
-  const remount = () => {
-    view.rerender(null);
-    beforeWidthRead = undefined;
-    view.rerender(page);
-  };
-  remount();
-  expect(beforeWidthRead).toEqual({ offer: true, board: false });
-  expect(view.container.querySelector(offer)).not.toBeNull();
-
-  document.documentElement.style.fontSize = '24px';
-  remount();
-  expect(beforeWidthRead).toEqual({ offer: true, board: false });
-  expect(view.container.querySelector(offer)).toBeNull();
-
-  document.documentElement.style.fontSize = '16px';
-  remount();
-  expect(beforeWidthRead).toEqual({ offer: false, board: false });
-  expect(view.container.querySelector(offer)).not.toBeNull();
-
-  view.rerender(null);
-  store.set(sections, { type: 'SET_LAYOUT', layout: 'columns' });
-  width = 400;
-  remount();
-  expect(beforeWidthRead).toEqual({ offer: false, board: false });
-  expect(view.container.querySelector(board)).toBeNull();
-  width = 1100;
-  remount();
-  expect(beforeWidthRead).toEqual({ offer: false, board: false });
-  expect(view.container.querySelector(board)).not.toBeNull();
-});
 
 it.each(['list', 'group', 'columns'] as const)(
   'offers live Space %s cards on cold entry and immediate Back without partial counts',
