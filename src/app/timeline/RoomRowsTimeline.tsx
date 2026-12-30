@@ -1,6 +1,6 @@
 import { useImportHistory, usePinHistoryRows, hiddenRoomHistoryIds } from './usePinHistoryRows';
 import { requestBottomPin } from './bottomFollowOwner';
-import { useHistoricalActivity } from '../plugins/historicalActivity';
+import { historicalActivityBoundary, useHistoricalActivity } from '../plugins/historicalActivity';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
@@ -474,9 +474,7 @@ export function RoomRowsTimeline({
       viewerId,
       timelineSetFor: timelineSetForRow,
       isHidden: isHiddenBeforeFolding,
-      isGroupingBoundary: readHistoricalActivity
-        ? (event: MatrixEvent) => readHistoricalActivity(event) !== undefined
-        : undefined,
+      isGroupingBoundary: historicalActivityBoundary(readHistoricalActivity),
       pinnedIds: membershipPinnedIds,
       findResultId,
       hasThreadReplies: (id: string) =>

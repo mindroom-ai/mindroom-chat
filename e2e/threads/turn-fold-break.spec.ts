@@ -296,6 +296,12 @@ const tileGeometry = (row: Locator) =>
     };
   });
 
+const openThread = async (page: Page, reader: DisposableUser, roomId: string, rootId: string) => {
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+};
+
 const check = async (
   browser: Browser,
   options: BrowserContextOptions,
@@ -306,13 +312,7 @@ const check = async (
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   const page = await context.newPage();
   try {
-    await loginWithPassword(page, {
-      homeserver: HOMESERVER,
-      username: reader.username,
-      password: PASSWORD,
-    });
-    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-    await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+    await openThread(page, reader, roomId, rootId);
 
     const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
     const answer = row(answerId);
@@ -409,9 +409,7 @@ const checkScheduled = async (
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   try {
     const page = await context.newPage();
-    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-    await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+    await openThread(page, reader, roomId, rootId);
     const timeline = scrollBox(page);
     const row = (id: string) => timeline.locator(`[data-message-id="${id}"]`);
     const pill = timeline.locator('[data-scheduled-run-break]').getByRole('button');
@@ -457,13 +455,7 @@ const checkAttachments = async (
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   const page = await context.newPage();
   try {
-    await loginWithPassword(page, {
-      homeserver: HOMESERVER,
-      username: reader.username,
-      password: PASSWORD,
-    });
-    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-    await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+    await openThread(page, reader, roomId, rootId);
 
     const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
     await expect(row(rootId)).toContainText(REQUEST, { timeout: 60_000 });
@@ -493,13 +485,7 @@ const checkCards = async (
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   const page = await context.newPage();
   try {
-    await loginWithPassword(page, {
-      homeserver: HOMESERVER,
-      username: reader.username,
-      password: PASSWORD,
-    });
-    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-    await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+    await openThread(page, reader, roomId, rootId);
 
     const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
     await expect(row(rootId)).toContainText(PLAN_REQUEST, { timeout: 60_000 });

@@ -76,7 +76,7 @@ export type FoldBreakRow = {
 };
 
 type TimelineRowProjection = {
-  turnFolds?: Pick<ThreadTurnFoldView, 'breaks'> & Partial<Pick<ThreadTurnFoldView, 'hiddenIds'>>;
+  turnFolds?: ThreadTurnFoldView;
   membershipFolds?: MembershipFoldView;
   isMessageHidden?: (event: MatrixEvent, id: string) => boolean;
 };
@@ -123,15 +123,17 @@ export const timelineRow = (
 
 type ContextRow = Pick<ReturnType<typeof timelineRow>, 'id' | 'fold' | 'rowless' | 'skipsContext'>;
 type ReadContextRow = (event: MatrixEvent) => ContextRow;
+const participates = (row: ContextRow): boolean => !!row.id && !row.skipsContext;
 
 /** Look back only as far as the next row that can supply the requested context. */
 export const previousTimelineRow = <T extends ContextRow>(
   getEvent: FoldOptions['getEvent'],
   index: number,
   read: (event: MatrixEvent) => T,
-  accepts: (row: T, event: MatrixEvent) => boolean
+  accepts: (row: T, event: MatrixEvent) => boolean = participates,
+  start = 0
 ) => {
-  for (let i = index - 1; i >= 0; i -= 1) {
+  for (let i = index - 1; i >= start; i -= 1) {
     const event = getEvent(i);
     if (!event) continue;
     const row = read(event);
@@ -140,7 +142,7 @@ export const previousTimelineRow = <T extends ContextRow>(
   return undefined;
 };
 
-const showsRow = (row: ContextRow): boolean => !!row.id && !row.skipsContext && !row.rowless;
+const showsRow = (row: ContextRow): boolean => participates(row) && !row.rowless;
 
 export const rowOwnsDate = (row: ContextRow): boolean =>
   showsRow(row) && (!row.fold || !!row.fold.dated);
@@ -283,25 +285,37 @@ type FoldOptions = {
   showFirstDate?: boolean;
 };
 
-type AuthorOptions = Pick<
-  FoldOptions,
-  'groupStartIndex' | 'breaksAuthorGroup' | 'hasContentAfter' | 'continuesAfterMetadata'
->;
+type AuthorOptions = Pick<FoldOptions, 'groupStartIndex' | 'breaksAuthorGroup' | 'hasContentAfter'>;
+
+const authorGroupRow = (index: number, event: MatrixEvent, hasRow: boolean, o: AuthorOptions) => {
+  const canGroup = hasRow && !o.breaksAuthorGroup?.(event);
+  const insertsAfter = hasRow && !!o.hasContentAfter?.(event);
+  return {
+    index,
+    event,
+    insertsAfter,
+    joinsPrevious: canGroup && index !== o.groupStartIndex,
+    joinsNext: canGroup && !insertsAfter,
+  };
+};
+type AuthorRow = ReturnType<typeof authorGroupRow>;
+const joinsAuthorGroup = (above: AuthorRow | undefined, row: AuthorRow) =>
+  !!above?.joinsNext && row.joinsPrevious && continuesGroup(above.event, row.event);
 
 /** Both rows must be messages; callers pass no predecessor at a fold or rowless event. */
 export const continuesTimelineAuthor = (
-  above: MatrixEvent | undefined,
+  above: Pick<AuthorRow, 'index' | 'event'> | undefined,
   event: MatrixEvent,
   index: number,
-  opts: AuthorOptions
-): boolean =>
-  index !== opts.groupStartIndex &&
-  !opts.breaksAuthorGroup?.(event) &&
-  ((!!above &&
-    !opts.breaksAuthorGroup?.(above) &&
-    !opts.hasContentAfter?.(above) &&
-    continuesGroup(above, event)) ||
-    !!opts.continuesAfterMetadata?.(index, event));
+  opts: AuthorOptions & Pick<FoldOptions, 'continuesAfterMetadata'>
+): boolean => {
+  const row = authorGroupRow(index, event, true, opts);
+  return (
+    row.joinsPrevious &&
+    ((!!above && joinsAuthorGroup(authorGroupRow(above.index, above.event, true, opts), row)) ||
+      !!opts.continuesAfterMetadata?.(index, event))
+  );
+};
 
 /**
  * Walks the rows of a virtual window in order and decides, for each, whether it groups with the
@@ -397,7 +411,7 @@ export const foldTimelineRowContexts = ({
   // the nearest earlier row with a position; the walk below replays any rows after `before`.
   if (getAbsoluteIndex) {
     for (let i = before; i >= 0 && lastRowAbsoluteIndex === undefined;) {
-      const prior = previousTimelineRow(getEvent, i, getRow, showsRow);
+      const prior = previousTimelineRow(getEvent, i, getRow, rowOwnsUnread);
       i = prior?.index ?? -1;
       lastRowAbsoluteIndex = absoluteIndexAt(i, prior?.row.fold);
     }
@@ -428,28 +442,21 @@ export const foldTimelineRowContexts = ({
   };
 
   const authorOptions = { breaksAuthorGroup, groupStartIndex, hasContentAfter };
-  const headerOptions = { ...authorOptions, continuesAfterMetadata };
-  let authorAbove: MatrixEvent | undefined;
+  let authorAbove: AuthorRow | undefined;
 
   // Read past the window edges, but ignore the unread line. It repeats the author heading
   // without changing which previews open automatically.
-  const hasAttachmentNeighbor = (startIndex: number, start: MatrixEvent, step: -1 | 1): boolean => {
+  const hasAttachmentNeighbor = (start: AuthorRow, step: -1 | 1): boolean => {
     let current = start;
-    let currentIndex = startIndex;
-    for (let index = startIndex + step; index >= 0; index += step) {
+    for (let index = start.index + step; index >= 0; index += step) {
       const event = getEvent(index);
       if (!event) break;
       const { id, skipsContext, rowless, fold } = getRow(event);
       if (!id || skipsContext) continue;
-      if (fold || rowless) break;
-      const joins =
-        step < 0
-          ? continuesTimelineAuthor(event, current, currentIndex, authorOptions)
-          : continuesTimelineAuthor(current, event, index, authorOptions);
-      if (!joins) break;
+      const next = authorGroupRow(index, event, !fold && !rowless, authorOptions);
+      if (!(step < 0 ? joinsAuthorGroup(next, current) : joinsAuthorGroup(current, next))) break;
       if (countAttachments(event) > 0) return true;
-      current = event;
-      currentIndex = index;
+      current = next;
     }
     return false;
   };
@@ -464,14 +471,10 @@ export const foldTimelineRowContexts = ({
     const absoluteIndex = absoluteIndexAt(index, fold);
     if (fold) {
       endQuietRun();
-      const previous = fold.dated
-        ? showFirstDate
-          ? dateAbove
-          : previousDatedRow(index)
-        : undefined;
+      if (fold.dated && !showFirstDate) dateAbove ??= previousDatedRow(index);
       contexts.set(index, {
         collapse: false,
-        dayDivider: !!fold.dated && startsTimelineDay(event, previous, showFirstDate),
+        dayDivider: !!fold.dated && startsTimelineDay(event, dateAbove, showFirstDate),
         unreadDivider: rowOwnsUnread(facts) && unreadAt(event, absoluteIndex),
       });
       if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
@@ -485,13 +488,14 @@ export const foldTimelineRowContexts = ({
     } else {
       if (above && !inSameDay(above.getTs(), event.getTs())) dayChanged = true;
       const hasRow = !rowless;
+      const row = authorGroupRow(index, event, hasRow, authorOptions);
+      const groupsWithAbove =
+        !dayChanged &&
+        (joinsAuthorGroup(authorAbove, row) ||
+          (row.joinsPrevious && !!continuesAfterMetadata?.(index, event)));
       const unreadDivider = rowOwnsUnread(facts) && unreadAt(event, absoluteIndex);
       const context: TimelineRowContext = {
-        collapse:
-          hasRow &&
-          !dayChanged &&
-          !unreadDivider &&
-          continuesTimelineAuthor(authorAbove, event, index, headerOptions),
+        collapse: groupsWithAbove && !unreadDivider,
         inPlaceReplyEventId: hasRow
           ? inPlaceReplyEventId(replyRun, event, resolveReplyTarget)
           : undefined,
@@ -504,9 +508,7 @@ export const foldTimelineRowContexts = ({
         const count = countAttachments(event);
         if (
           count > 0 &&
-          (count > 1 ||
-            hasAttachmentNeighbor(index, event, -1) ||
-            hasAttachmentNeighbor(index, event, 1))
+          (count > 1 || hasAttachmentNeighbor(row, -1) || hasAttachmentNeighbor(row, 1))
         ) {
           context.multiAttachmentGroup = true;
         }
@@ -522,7 +524,7 @@ export const foldTimelineRowContexts = ({
         if (marker) quietRun.push(index);
         dayChanged = false;
         if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
-        if (hasContentAfter(event)) {
+        if (row.insertsAfter) {
           endQuietRun();
           replyRun = {};
         } else {
@@ -532,7 +534,7 @@ export const foldTimelineRowContexts = ({
         }
       }
       above = event;
-      authorAbove = hasRow ? event : undefined;
+      authorAbove = row;
     }
   }
   endQuietRun();

@@ -1,5 +1,6 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import {
+  historicalActivityBoundary,
   historicalActivityText,
   type HistoricalActivityReader,
 } from '../../plugins/historicalActivity';
@@ -70,9 +71,7 @@ export function timelineFindEntries({
     getRow: (event) => timelineRow(event, projection),
     continuesAfterMetadata,
     hasContentAfter,
-    breaksAuthorGroup:
-      breaksAuthorGroup ??
-      (readHistoricalActivity && ((event) => readHistoricalActivity(event) !== undefined)),
+    breaksAuthorGroup: breaksAuthorGroup ?? historicalActivityBoundary(readHistoricalActivity),
     isQuietMarker,
     groupStartIndex,
     getAbsoluteIndex,

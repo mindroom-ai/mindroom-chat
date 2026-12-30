@@ -11,7 +11,7 @@ import {
 import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
 import { countTimelineAttachments, visibleSendAttachments } from './timelineAttachmentCount';
-import { historicalActivityText } from '../plugins/historicalActivity';
+import { historicalActivityBoundary, historicalActivityText } from '../plugins/historicalActivity';
 import {
   InlineSecretRequestsContext,
   SecretRequestRowScopeContext,
@@ -196,8 +196,6 @@ const disclosureMin = (o: SharedRowSizingOptions) =>
   o.disclosureMinPx ?? (o.coarsePointer ? dividerCss.disclosure.touch : dividerCss.disclosure.fine);
 const isMessageHidden = (o: SharedRowSizingOptions) => (event: MatrixEvent, id: string) =>
   !!o.hiddenIds?.has(id) || !!o.isHiddenForContext?.(event);
-const historicalBreak = (read: TimelineMessageData['readHistoricalActivity']) =>
-  read && ((event: MatrixEvent) => read(event) !== undefined);
 
 const sharedEstimateOptions = (o: SharedRowSizingOptions) => ({
   wrapChars: o.wrapChars,
@@ -259,15 +257,15 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
       isMessageHidden: isHidden,
     });
   const authorOptions = {
-    breaksAuthorGroup: historicalBreak(o.readHistoricalActivity),
+    breaksAuthorGroup: historicalActivityBoundary(o.readHistoricalActivity),
     hasContentAfter: o.hasContentAfter,
   };
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
-    const rowIndex = index === undefined ? undefined : index - leadingOffset;
     const windowStart = o.activeRangeRef?.current.start ?? 0;
-    const event = rowIndex === undefined ? undefined : getEvent(windowStart + rowIndex);
-    if (!event || rowIndex === undefined) {
+    const position = index === undefined ? undefined : windowStart + index - leadingOffset;
+    const event = position === undefined ? undefined : getEvent(position);
+    if (!event || position === undefined) {
       return o.compactLayout
         ? ROOM_ROW_ESTIMATE_PX.compact
         : ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
@@ -277,7 +275,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     const dayPx = () =>
       estimateDayDivider(
         event,
-        previousTimelineRow(getEvent, windowStart + rowIndex, getRow, rowOwnsDate)?.event,
+        previousTimelineRow(getEvent, position, getRow, rowOwnsDate)?.event,
         o.chronologicalRoom
       );
     if (membership?.open === false) {
@@ -293,22 +291,15 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     if (!hasMessage) return ROOM_ROW_UNMEASURED_PX;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx =
-      (membershipDisclosure ? disclosureMin(o) : 0) +
-      pastePx +
-      (o.chronologicalRoom && rowOwnsDate(row) ? dayPx() : 0);
+      (membershipDisclosure ? disclosureMin(o) : 0) + pastePx + (o.chronologicalRoom ? dayPx() : 0);
     const historicalActivityBody = historicalActivityText(o.readHistoricalActivity?.(event));
     if (o.compactLayout && !historicalActivityBody) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
     // Only date context may reach back before the room's active slice.
-    const prior = previousTimelineRow(
-      (i) => getEvent(windowStart + i),
-      rowIndex,
-      getRow,
-      (row) => !row.skipsContext
-    );
+    const prior = previousTimelineRow(getEvent, position, getRow, undefined, windowStart);
     const collapse = continuesTimelineAuthor(
-      prior?.row.hasMessage ? prior.event : undefined,
+      prior?.row.hasMessage ? prior : undefined,
       event,
-      rowIndex,
+      position,
       authorOptions
     );
     const threadBadge =
@@ -342,8 +333,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     compactRhythm: true,
   };
   const projection = {
-    // The caller already includes folded tails in hiddenIds, alongside its other hidden rows.
-    turnFolds: o.turnFolds && { breaks: o.turnFolds.breaks },
+    turnFolds: o.turnFolds,
     membershipFolds: o.silentRuns,
     isMessageHidden: isMessageHidden(o),
   };
@@ -365,13 +355,10 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     }
     const row = getRow(event);
     const { id, turn, silent, hasMessage } = row;
-    const loadOlder = eventIndex === o.threadLoadOlderAt;
-    const breakPx = turn ? disclosureMin(o) : 0;
-    const tilePx = breakPx + (loadOlder ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0);
-    if (!hasMessage && !row.fold) return tilePx;
-    const prior = hasMessage
-      ? previousTimelineRow(getEvent, eventIndex, getRow, (row) => !row.skipsContext)
-      : undefined;
+    const tilePx =
+      (turn ? disclosureMin(o) : 0) +
+      (eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0);
+    const prior = hasMessage ? previousTimelineRow(getEvent, eventIndex, getRow) : undefined;
     const dayPx = rowOwnsDate(row)
       ? estimateDayDivider(
           event,
@@ -381,15 +368,15 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         )
       : 0;
     const unread = rowOwnsUnread(row) && id === o.threadUnreadId;
-    if (silent) return tilePx + SILENT_BREAK_ESTIMATE_PX + dayPx;
     const chromePx = tilePx + dayPx + (unread ? UNREAD_DIVIDER_ESTIMATE_PX : 0);
+    if (silent) return chromePx + SILENT_BREAK_ESTIMATE_PX;
     if (!hasMessage) return chromePx;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
     const collapse =
       !unread &&
       !dayPx &&
       continuesTimelineAuthor(
-        prior?.row.hasMessage ? prior.event : undefined,
+        prior?.row.hasMessage ? prior : undefined,
         event,
         eventIndex,
         authorOptions
@@ -407,7 +394,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
   const getItemKey = (index: number): string | number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;
     const eventIndex = index - leadingOffset;
-    return o.threadEvents[eventIndex]?.getId() ?? eventIndex;
+    return getEvent(eventIndex)?.getId() ?? eventIndex;
   };
   return { estimateSize, getItemKey };
 };
@@ -833,7 +820,7 @@ export const renderTimelineTiles = (p: {
     hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
     breaksAuthorGroup: threadId
       ? messageData.isScheduledPromptRow
-      : historicalBreak(messageData.readHistoricalActivity),
+      : historicalActivityBoundary(messageData.readHistoricalActivity),
     countAttachments: (event) =>
       countTimelineAttachments(
         event,
