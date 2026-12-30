@@ -457,6 +457,7 @@ describe('thread predecessor scan and rowless grouping parity', () => {
         compactRhythm: true,
       })
     );
+    expect(firstIdSpy).not.toHaveBeenCalled();
 
     const renderedCollapse = new Map<string, boolean>();
     const tiles = renderTimelineTiles({

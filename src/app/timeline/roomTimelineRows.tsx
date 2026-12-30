@@ -377,12 +377,13 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       (turn || silent ? disclosureMin(o) : 0) +
       (eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0);
     const prior = hasMessage ? previousTimelineRow(getEvent, eventIndex, getRow) : undefined;
+    // Cold messages use the nearest predecessor; dated disclosures need the exact date context.
     const dayPx = rowOwnsDate(row)
       ? estimateDayDivider(
           event,
-          prior && rowOwnsDate(prior.row)
-            ? prior.event
-            : previousTimelineRow(getEvent, prior?.index ?? eventIndex, getRow, rowOwnsDate)?.event
+          !hasMessage || (turn?.fold.scheduled && prior && !rowOwnsDate(prior.row))
+            ? previousTimelineRow(getEvent, prior?.index ?? eventIndex, getRow, rowOwnsDate)?.event
+            : prior?.event
         )
       : 0;
     const unread = rowOwnsUnread(row) && id === o.threadUnreadId;
