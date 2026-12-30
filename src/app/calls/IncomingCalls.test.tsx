@@ -17,6 +17,7 @@ import {
   type StartCallResult,
 } from './callStore';
 import { IncomingCalls } from './IncomingCalls';
+import type { CallPhase } from './RoomCall';
 
 const ROOM_ID = '!direct:calls.test';
 const ME = '@me:calls.test';
@@ -233,9 +234,10 @@ describe('IncomingCalls handling', () => {
     vi.setSystemTime(1_000_000);
     const store = createStore();
     const renderer = mountAndRing(store);
+    const state = { phase: 'connected' };
     act(() => {
       store.set(activeCallAtom, {
-        call: { room: { roomId: ROOM_ID }, getState: () => ({ phase: 'connected' }) },
+        call: { room: { roomId: ROOM_ID }, getState: () => state },
         kind: 'room',
       } as ActiveCall);
     });
@@ -244,54 +246,75 @@ describe('IncomingCalls handling', () => {
     act(() => renderer.unmount());
   });
 
-  it('rings after reload for a callback received behind a failed outgoing call', async () => {
-    const actual = await vi.importActual<typeof callRings>('./callRings');
-    vi.spyOn(callRings, 'watchRings').mockImplementation(actual.watchRings);
-    calls.rememberHandledRing.mockImplementation(actual.rememberHandledRing);
-    const store = createStore();
-    store.set(activeCallAtom, {
-      call: { room: { roomId: ROOM_ID }, getState: () => ({ phase: 'failed' }) },
-      kind: 'room',
-    } as ActiveCall);
-    store.set(callPanelRoomAtom, ROOM_ID);
+  it.each(['failed', 'connected'] as const)(
+    'replays the callback after reload only if setup fails (phase: %s)',
+    async (phase) => {
+      const actual = await vi.importActual<typeof callRings>('./callRings');
+      vi.spyOn(callRings, 'watchRings').mockImplementation(actual.watchRings);
+      calls.rememberHandledRing.mockImplementation(actual.rememberHandledRing);
+      const store = createStore();
+      const changes = new EventEmitter();
+      let state: { phase: CallPhase } = { phase: 'connecting' };
+      const call = {
+        room: { roomId: ROOM_ID },
+        getState: () => state,
+        subscribe: (listener: () => void) => {
+          changes.on('change', listener);
+          return () => {
+            changes.off('change', listener);
+          };
+        },
+      };
+      store.set(activeCallAtom, { call, kind: 'room' } as unknown as ActiveCall);
+      store.set(callPanelRoomAtom, ROOM_ID);
 
-    const callback = new MatrixEvent({
-      type: EventType.RTCNotification,
-      event_id: '$callback',
-      room_id: ROOM_ID,
-      sender: '@maya:calls.test',
-      origin_server_ts: Date.now(),
-      content: { notification_type: 'ring', 'm.mentions': { user_ids: [ME] } },
-    });
-    const deliver = () =>
-      act(async () => {
-        client.emit(RoomEvent.Timeline, callback, undefined, false, false, { liveEvent: true });
+      const callback = new MatrixEvent({
+        type: EventType.RTCNotification,
+        event_id: '$callback',
+        room_id: ROOM_ID,
+        sender: '@maya:calls.test',
+        origin_server_ts: Date.now(),
+        content: { notification_type: 'ring', 'm.mentions': { user_ids: [ME] } },
       });
+      const deliver = () =>
+        act(async () => {
+          client.emit(RoomEvent.Timeline, callback, undefined, false, false, { liveEvent: true });
+        });
 
-    const first = mountIncomingCalls(store);
-    try {
-      await deliver();
-      expect(first.toJSON()).toBeNull();
-      act(() => {
-        store.set(activeCallAtom, undefined);
-        store.set(callPanelRoomAtom, undefined);
-      });
-      expect(first.toJSON()).toBeNull();
-    } finally {
-      act(() => first.unmount());
-    }
+      const first = mountIncomingCalls(store);
+      let handlingDuringSetup: number;
+      try {
+        await deliver();
+        expect(first.toJSON()).toBeNull();
+        handlingDuringSetup = calls.rememberHandledRing.mock.calls.length;
+        act(() => {
+          state = { phase };
+          changes.emit('change');
+        });
+        expect(first.toJSON()).toBeNull();
+        act(() => {
+          store.set(activeCallAtom, undefined);
+          store.set(callPanelRoomAtom, undefined);
+        });
+        expect(first.toJSON()).toBeNull();
+      } finally {
+        act(() => first.unmount());
+      }
 
-    // The failed panel does not survive reload, but the tab's session storage does.
-    const reloaded = mountIncomingCalls(createStore());
-    try {
-      await deliver();
-      expect(
-        reloaded.root.findAllByProps({ children: 'sharedUi.callEmbedProvider.answer' })
-      ).not.toHaveLength(0);
-    } finally {
-      act(() => reloaded.unmount());
+      // The call panel does not survive reload, but the tab's session storage does.
+      const reloaded = mountIncomingCalls(createStore());
+      try {
+        await deliver();
+        const answers = reloaded.root.findAllByProps({
+          children: 'sharedUi.callEmbedProvider.answer',
+        });
+        expect(answers.length > 0).toBe(phase === 'failed');
+        expect(handlingDuringSetup).toBe(0);
+      } finally {
+        act(() => reloaded.unmount());
+      }
     }
-  });
+  );
 
   it('keeps Answer while another device remains, then clears without remembering an empty roster', () => {
     vi.useFakeTimers();

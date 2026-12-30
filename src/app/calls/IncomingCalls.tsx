@@ -30,10 +30,10 @@ import { isNativeAndroid, isNativeIOS } from '../native/nativeSso';
 import { startRingtone } from './ringtone';
 import {
   callPanelRoomAtom,
-  isLiveCallPhase,
   noteCallStart,
   useActiveCall,
   useCallActions,
+  useCallState,
 } from './callStore';
 import { CallMemberAvatar } from './CallTile';
 import * as css from './IncomingCalls.css';
@@ -255,6 +255,10 @@ export function IncomingCalls() {
   const { startCall } = useCallActions(mx);
   const { navigateRoom } = useRoomNavigate();
   const [ring, setRing] = useState<IncomingRing>();
+  const matchingCall = ring && active?.call.room.roomId === ring.roomId ? active.call : undefined;
+  const { phase } = useCallState(matchingCall);
+  const connected = !!matchingCall && phase === 'connected';
+  const finished = !!matchingCall && (phase === 'failed' || phase === 'ended');
   const clear = useCallback((eventId: string) => {
     setRing((current) => (current?.eventId === eventId ? undefined : current));
   }, []);
@@ -275,8 +279,7 @@ export function IncomingCalls() {
     [clear, mx]
   );
 
-  // Stops ringing when the ring expires, the call it rang for has nobody left in it, or this
-  // account answered on another device.
+  // A matching call hides the card during setup, but only joining handles the ring.
   useEffect(() => {
     if (!ring) return undefined;
     const room = mx.getRoom(ring.roomId);
@@ -286,18 +289,19 @@ export function IncomingCalls() {
         return;
       }
       const members = activeMemberships(mx.matrixRTC.getRoomSession(room));
-      if (members.some((member) => member.userId === mx.getSafeUserId())) dismiss(ring);
-      else if (!members.length) clear(ring.eventId);
+      if (connected || members.some((member) => member.userId === mx.getSafeUserId())) {
+        dismiss(ring);
+      } else if (finished || !members.length) {
+        clear(ring.eventId);
+      }
     };
+    if (connected || finished) {
+      check();
+      return undefined;
+    }
     const timer = window.setInterval(check, 1000);
     return () => window.clearInterval(timer);
-  }, [clear, dismiss, mx, ring]);
-
-  useEffect(() => {
-    if (!ring || active?.call.room.roomId !== ring.roomId) return;
-    if (isLiveCallPhase(active.call.getState().phase)) dismiss(ring);
-    else clear(ring.eventId);
-  }, [active, clear, dismiss, ring]);
+  }, [clear, connected, dismiss, finished, mx, ring]);
 
   const room = ring ? mx.getRoom(ring.roomId) : undefined;
   if (!ring || !room || active) return null;
