@@ -82,6 +82,70 @@ it.each(['re-paste', 'retry'] as const)(
   }
 );
 
+it.each(['wrong ID', 'null', 'failed'] as const)(
+  'treats a %s summary as no preview for a verified pasted alias',
+  async (scenario) => {
+    const alias = '#verified:example.org';
+    const roomId = '!verified:example.org';
+    const servers = ['relay.example'];
+    const getRoomIdForAlias = vi.fn().mockResolvedValue({ room_id: roomId, servers });
+    const getRoomSummary = vi.fn();
+    if (scenario === 'failed') getRoomSummary.mockRejectedValue(new HTTPError('Unavailable', 403));
+    else
+      getRoomSummary.mockResolvedValue(
+        scenario === 'null'
+          ? null
+          : {
+              room_id: '!other:example.org',
+              name: 'Other room name',
+              topic: 'Other room topic',
+              avatar_url: 'mxc://example.org/other-avatar',
+              join_rule: JoinRule.Knock,
+            }
+      );
+    const mxcUrlToHttp = vi.fn(() => null);
+    const joinRoom = vi.fn().mockResolvedValue({});
+    const client = {
+      getRoomIdForAlias,
+      getRoomSummary,
+      getHomeserverUrl: () => 'https://example.org',
+      mxcUrlToHttp,
+      joinRoom,
+      getUserId: () => '@viewer:example.org',
+      getDomain: () => 'example.org',
+      getRoom: () => null,
+      publicRooms: async () => ({ chunk: [] }),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    } as unknown as MatrixClient;
+    const queryClient = new QueryClient();
+    const { unmount } = render(
+      <QueryClientProvider client={queryClient}>
+        <MatrixClientProvider value={client}>
+          <MemoryRouter>
+            <JoinRoomPanel onOpen={vi.fn()} />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      </QueryClientProvider>
+    );
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: alias } });
+    const join = await screen.findByRole('button', { name: 'Join' });
+    expect(screen.getByText(alias)).toBeTruthy();
+    expect(screen.queryByText('Other room name')).toBeNull();
+    expect(screen.queryByText('Other room topic')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Request to join' })).toBeNull();
+    expect(mxcUrlToHttp).not.toHaveBeenCalled();
+    fireEvent.click(join);
+    await waitFor(() =>
+      expect(joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers: servers })
+    );
+    expect(getRoomIdForAlias).toHaveBeenCalledExactlyOnceWith(alias);
+    expect(getRoomSummary).toHaveBeenCalledExactlyOnceWith(roomId, servers);
+    unmount();
+    queryClient.clear();
+  }
+);
+
 const offlineRoomId = '!offline:example.org';
 
 it.each([offlineRoomId, `https://matrix.to/#/${offlineRoomId}/$event`])(

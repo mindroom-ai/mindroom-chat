@@ -115,7 +115,13 @@ export function RoomSummaryLoader({
     // A failed summary is a result the card shows (with its own retry), not a request to repeat.
     retry: false,
     queryFn:
-      roomId && !waitingForJoinedSync ? () => fetchRoomSummary(mx, roomId, servers) : skipToken,
+      roomId && !waitingForJoinedSync
+        ? async () => {
+            const summary = await fetchRoomSummary(mx, roomId, servers);
+            if (summary?.room_id !== roomId) throw new Error('Summary does not match the room ID');
+            return summary;
+          }
+        : skipToken,
   });
 
   const refetchDirectory = directory?.refetch;
