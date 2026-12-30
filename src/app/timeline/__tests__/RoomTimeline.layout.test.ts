@@ -108,9 +108,14 @@ describe('RoomTimeline layout', () => {
     }
   );
 
-  it.each(['server summary', 'root bundle'])(
-    'chooses End for a delayed partial page after revealing a root with a %s',
-    async (countSource) => {
+  it.each([
+    { countSource: 'server summary', initialCursor: 'initial' },
+    { countSource: 'server summary', initialCursor: null },
+    { countSource: 'root bundle', initialCursor: 'initial' },
+    { countSource: 'root bundle', initialCursor: null },
+  ])(
+    'chooses End for a delayed partial page after revealing a root with a $countSource and initial cursor $initialCursor',
+    async ({ countSource, initialCursor }) => {
       const { RoomTimeline } = await import('../RoomTimeline');
       const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
       const latest = makeEvent('$latest', {
@@ -132,7 +137,7 @@ describe('RoomTimeline layout', () => {
       const room = makeRoom({ liveEvents: [root], threads: [thread] });
       Object.assign(thread, { room });
       const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
-      live.setPaginationToken('initial', Direction.Backward);
+      live.setPaginationToken(initialCursor, Direction.Backward);
       threadRenderStateMock.threadEvents = [root];
       threadRenderStateMock.loadedReplyCount = 0;
       const timeline = React.createElement(Harness, { room, threadId: '$root' });

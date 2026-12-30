@@ -50,11 +50,7 @@ const expectedOlderHistoryReplyCount = (o: ThreadOlderHistoryCheck): number | un
   });
   return resolveExpectedThreadReplyCount(
     knownReplyCount,
-    o.history.confirmedSdkReplyCount ??
-      resolveExpectedThreadReplyCount(
-        reconcileThreadReplyCount(o.thread)?.count,
-        confirmedSdkThreadReplyCount(o.thread)
-      )
+    o.history.confirmedSdkReplyCount ?? confirmedSdkThreadReplyCount(o.thread)
   );
 };
 
@@ -71,12 +67,20 @@ const hasMissingOlderThreadSlice = (
     targetedOpen: o.targetedOpen,
   });
 
-/** Known older replies, not merely an unconfirmed transport cursor on a new thread. */
-export const hasKnownOlderThreadReplies = (o: ThreadOlderHistoryCheck): boolean =>
-  !o.history.backwardBoundaryConfirmed &&
-  (o.history.hasOlderCachedPages ||
-    // An initial SDK page can be partial, so its arrival alone does not settle alignment.
-    hasMissingOlderThreadSlice(o, expectedOlderHistoryReplyCount(o), false));
+/** Count-, cache-, or sync-gap-proven older replies, independent of an unconfirmed transport cursor. */
+export const hasKnownOlderThreadReplies = (o: ThreadOlderHistoryCheck): boolean => {
+  if (o.history.backwardBoundaryConfirmed) return false;
+  if (o.history.hasOlderCachedPages) return true;
+  const serverSummaryReplyCount = o.thread?.room
+    ? reconcileThreadReplyCount(o.thread)?.count
+    : o.thread?.serverThreadSummary?.count;
+  const expectedReplyCount = resolveExpectedThreadReplyCount(
+    expectedOlderHistoryReplyCount(o),
+    serverSummaryReplyCount
+  );
+  // An initial SDK page can be partial, so its arrival alone does not settle alignment.
+  return hasMissingOlderThreadSlice(o, expectedReplyCount, false);
+};
 
 /** Transport cursors and a count-proven missing slice are independent reasons to paginate. */
 export const showThreadLoadOlderMessages = (o: ThreadOlderHistoryCheck): boolean => {
