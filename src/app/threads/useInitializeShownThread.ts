@@ -23,7 +23,13 @@ import {
 export const SHOWN_THREAD_DWELL_MS = 500;
 
 const MAX_SPECULATIVE_INITS = 2;
-type ShownInit = { thread: Thread; syncCount: number; engine?: SyncEngine };
+type ListTravel = { blockedUntil: number };
+type ShownInit = {
+  thread: Thread;
+  syncCount: number;
+  engine?: SyncEngine;
+  travel?: ListTravel | undefined;
+};
 const shownInits = new Set<ShownInit>();
 let activeInits = 0;
 let retryInits: ReturnType<typeof setTimeout> | undefined;
@@ -69,14 +75,24 @@ const persistShownThreadPage = async (
   );
 };
 
-const startShownInits = () => {
+const clearInitRetry = () => {
   clearTimeout(retryInits);
   retryInits = undefined;
+};
+
+const startShownInits = () => {
+  clearInitRetry();
+  let retryAfter = Infinity;
   for (const attempt of shownInits) {
     if (activeInits >= MAX_SPECULATIVE_INITS) return;
     if (isNavigationMotionActive()) {
-      retryInits = setTimeout(startShownInits, INTERACTION_IDLE_POLL_MS);
-      return;
+      retryAfter = INTERACTION_IDLE_POLL_MS;
+      break;
+    }
+    const blockedFor = attempt.travel ? attempt.travel.blockedUntil - performance.now() : 0;
+    if (blockedFor > 0) {
+      retryAfter = Math.min(retryAfter, blockedFor);
+      continue;
     }
     shownInits.delete(attempt);
     const { engine, thread } = attempt;
@@ -95,6 +111,7 @@ const startShownInits = () => {
         void persistShownThreadPage(engine, thread, roomPersist).catch(() => undefined);
     }, release);
   }
+  if (retryAfter < Infinity) retryInits = setTimeout(startShownInits, retryAfter);
 };
 
 type LiveSync = { count: number; listeners: Set<() => void> };
@@ -171,21 +188,43 @@ const observeVisibility = (
   };
 };
 
-type ListScroll = { scrolled: boolean; listeners: Set<() => void> };
+type ListScroll = { scrolled: boolean; listeners: Set<() => void>; travel: ListTravel | undefined };
 const listScrolls = new WeakMap<Element, ListScroll>();
 
 /** Whether the list has scrolled since it was first shown, and who to tell when it does. */
 const getListScroll = (list: Element): ListScroll => {
   let state = listScrolls.get(list);
   if (!state) {
-    const created: ListScroll = { scrolled: false, listeners: new Set() };
+    const travel = list.hasAttribute?.('data-defer-fast-thread-inits')
+      ? { blockedUntil: -Infinity }
+      : undefined;
+    const created: ListScroll = { scrolled: false, listeners: new Set(), travel };
+    let top = travel ? list.scrollTop : 0;
     list.addEventListener(
       'scroll',
       () => {
+        if (travel) {
+          const next = list.scrollTop;
+          if (next !== top) {
+            const height = list.clientHeight;
+            if (height > 0) {
+              // Travel spends one dwell per viewport in either direction, and time earns it back.
+              // Keep at most one dwell of lead or debt so a large jump cannot starve warming.
+              const now = performance.now();
+              travel.blockedUntil = Math.min(
+                now + SHOWN_THREAD_DWELL_MS,
+                Math.max(now - SHOWN_THREAD_DWELL_MS, travel.blockedUntil) +
+                  (Math.abs(next - top) / height) * SHOWN_THREAD_DWELL_MS
+              );
+            }
+            top = next;
+          }
+        }
+        if (created.scrolled) return;
         created.scrolled = true;
         created.listeners.forEach((listener) => listener());
       },
-      { once: true, passive: true }
+      { once: !travel, passive: true }
     );
     listScrolls.set(list, created);
     state = created;
@@ -199,6 +238,7 @@ type ShownCard = {
   element?: Element | null;
   list?: Element | null;
   listScrolled?: boolean;
+  travel?: ListTravel | undefined;
   visible?: boolean;
   near?: boolean;
   unobserveViewport?: (() => void) | undefined;
@@ -212,7 +252,7 @@ type ShownCard = {
 const cancelDwell = (card: ShownCard) => {
   clearTimeout(card.timer);
   card.timer = undefined;
-  if (card.armed) shownInits.delete(card.armed);
+  if (card.armed && shownInits.delete(card.armed) && shownInits.size === 0) clearInitRetry();
   card.armed = undefined;
 };
 
@@ -230,7 +270,7 @@ const syncDwell = (card: ShownCard) => {
   )
     return;
   cancelDwell(card);
-  const attempt = { thread, syncCount, engine };
+  const attempt = { thread, syncCount, engine, travel: card.travel };
   card.armed = attempt;
   card.timer = setTimeout(() => {
     card.timer = undefined;
@@ -293,6 +333,7 @@ export const useInitializeShownThread = (
     card.list = scrollRoot?.current ?? null;
     const scroll = card.list && getListScroll(card.list);
     card.listScrolled = scroll?.scrolled ?? false;
+    card.travel = scroll?.travel;
     const onScrolled = () => {
       card.listScrolled = true;
       observeCard(card);
@@ -305,6 +346,7 @@ export const useInitializeShownThread = (
       unobserveCard(card);
       card.list = null;
       card.listScrolled = false;
+      card.travel = undefined;
     };
   }, [scrollRoot]);
 

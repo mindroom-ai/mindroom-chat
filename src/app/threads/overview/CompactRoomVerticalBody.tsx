@@ -236,6 +236,7 @@ export function CompactRoomVerticalBody({
       className={variant === 'room' ? css.View : css.ViewPage}
       data-compact-room-view={variant === 'room' ? 'true' : undefined}
       data-space-threads-list={variant === 'page' ? 'true' : undefined}
+      data-defer-fast-thread-inits={estimateCardHeight === undefined ? undefined : ''}
       // For e2e: the cards the list has, which is more than it mounts.
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentSized || undefined}
