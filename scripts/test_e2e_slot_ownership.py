@@ -381,6 +381,34 @@ time.sleep(12)
                 private.unlink()
 
     @requires_flock
+    def test_managing_stack_owns_the_default_agent_root_including_recovery(self) -> None:
+        (self.repo / "scripts/agent-stack/stack.py").write_text('''import os, sys
+with open(os.environ["EVENTS"], "a") as events:
+    print(f"root-{sys.argv[2]}:" + os.environ["E2E_AGENT_STACK_ROOT"], file=events)
+''')
+        self.env.pop("E2E_AGENT_STACK_ROOT")
+        absolute = str(self.tmp / "absolute agents")
+        for requested, root in ((None, ""), ("", ""), ("agents with space", str(self.repo / "agents with space")),
+                                (absolute, absolute)):
+            with self.subTest(requested=requested):
+                self.ready.unlink(missing_ok=True)
+                self.events.unlink(missing_ok=True)
+                override = {} if requested is None else {"E2E_AGENT_STACK_ROOT": requested}
+                try:
+                    out = self.done(self.start(SLOT, "1", "--snapshot", "sh", "-uc",
+                                               'printf "root-child:%s\\n" "$E2E_AGENT_STACK_ROOT" >> "$EVENTS"; touch "$READY"',
+                                               STOP_FAIL="compose", **override), 1)
+                    seen = [entry for entry in self.journal() if entry.startswith("root-")]
+                    self.assertEqual(seen, [f"root-preflight:{root}", f"root-preflight:{root}",
+                                            f"root-child:{root}", f"root-down:{root}"])
+                    self.assertIn(f"agent root: {root or 'stack.py default'}", out)
+                    commands = [line.strip() for line in out.splitlines() if line.startswith("  ")]
+                    self.done(self.start("-c", "set -e\n" + "\n".join(commands), E2E_AGENT_STACK_ROOT=absolute))
+                    self.assertEqual(self.journal()[-1], f"root-down:{root}")
+                finally:
+                    for claim in self.slots.iterdir():
+                        claim.unlink()
+
     def test_passing_playwright_report_does_not_hide_suite_or_gate_stop_failure(self) -> None:
         # Both invocations must be independent even when they start in the same second.
         date = self.tmp / "bin/date"

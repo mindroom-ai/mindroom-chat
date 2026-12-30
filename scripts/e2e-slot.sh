@@ -103,8 +103,8 @@ main() {
   live_dir="${E2E_LIVE_SLOTS_DIR:-/tmp/mindroom-slots}"
   [[ "$live_dir" = /* ]] || live_dir="$repo/$live_dir"
   live="$live_dir/$slot.live.json"
-  agent_root="${E2E_AGENT_STACK_ROOT:-/tmp/mindroom-client-agents}"
-  [[ "$agent_root" = /* ]] || agent_root="$repo/$agent_root"
+  agent_root="${E2E_AGENT_STACK_ROOT:-}"
+  [[ -z "$agent_root" || "$agent_root" = /* ]] || agent_root="$repo/$agent_root"
   export E2E_AGENT_STACK_ROOT="$agent_root"
   rtc_service() { E2E_CHECKOUT="$PWD" bash "$helpers/e2e-rtc.sh" "$slot" "$@"; }
   compose_file="$repo/e2e/docker-compose.yaml"
@@ -402,7 +402,7 @@ cleanup_slot() {
     return "$status"
   fi
   if owns_slot; then
-    echo "e2e-slot $slot: teardown failed; slot is still reserved ($live); agent root: $agent_root" >&2
+    echo "e2e-slot $slot: teardown failed; slot is still reserved ($live); agent root: ${agent_root:-stack.py default}" >&2
     echo 'Wait for the old runner and its commands to exit; verify ownership of any surviving services. Keep the claim in place during recovery.' >&2
     printf 'Before each command, confirm %q and %q are still non-symlinks to the same inode.\n' "$live" "$claim" >&2
     stop_slot recovery >&2
@@ -410,7 +410,7 @@ cleanup_slot() {
   else
     if [ -n "$vite_permit" ]; then rm -f -- "$vite_permit"; fi
     unlink "$claim"
-    echo "e2e-slot $slot: lost the slot claim ($live); leaving its replacement untouched; agent root: $agent_root" >&2
+    echo "e2e-slot $slot: lost the slot claim ($live); leaving its replacement untouched; agent root: ${agent_root:-stack.py default}" >&2
   fi
   [ "$status" != 0 ] || status=1
   exit "$status"
