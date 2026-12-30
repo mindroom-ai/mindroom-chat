@@ -933,7 +933,7 @@
     },
     "spaceNav": {
       "openingPage": "Saat membuka ruang",
-      "resumeOpeningPage": "Lanjutkan dari tempat terakhir",
+      "resumeOpeningPage": "Tampilan terakhir",
       "toggleSpaceRooms": "Tampilkan atau sembunyikan ruang di {{name}}",
       "allThreadsIn": "Semua utas di {{name}}",
       "overview": "Ikhtisar",

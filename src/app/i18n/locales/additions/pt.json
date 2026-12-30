@@ -965,7 +965,7 @@
     },
     "spaceNav": {
       "openingPage": "Abrir o espaço em",
-      "resumeOpeningPage": "Continuar de onde parei",
+      "resumeOpeningPage": "Última visualização",
       "toggleSpaceRooms": "Mostrar ou ocultar as salas de {{name}}",
       "allThreadsIn": "Todas as conversas em {{name}}",
       "overview": "Visão geral",
