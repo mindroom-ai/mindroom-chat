@@ -168,7 +168,11 @@ import {
   useTrustedRoomAccounts,
 } from './TimelineViewport';
 import type { RoomTimelineProps } from './RoomTimeline';
-import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
+import {
+  canWriteScroll,
+  deferVirtualizerResizeBatch,
+  readVirtualizerHoldOffset,
+} from './virtualizerPort';
 
 let loadedCostModule: typeof import('../threads/loadFullThreadConversationCost') | undefined;
 
@@ -1416,6 +1420,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       eventId && focusEventId === eventId
         ? {
             unreadId: threadUnreadId,
+            commitTileSize: (tile) => {
+              // This layout effect schedules the commit instead of core's resize notification.
+              deferVirtualizerResizeBatch(
+                virtualizer,
+                { sync: false },
+                () => virtualizer.resizeItem(virtualizer.indexFromElement(tile), tile.offsetHeight),
+                () => undefined
+              );
+              forceLayoutRender();
+            },
             canPreserve: () => {
               const token = focusToken.current;
               return (

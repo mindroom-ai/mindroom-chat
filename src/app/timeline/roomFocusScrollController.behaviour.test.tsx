@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act as actInDom, StrictMode, useState, type JSX } from 'react';
+import { act as actInDom, StrictMode, useLayoutEffect, useState, type JSX } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Virtualizer } from '@tanstack/react-virtual';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -174,9 +174,17 @@ afterEach(() => {
 });
 
 describe('thread focus divider', () => {
-  it.each(['stationary', 'reader scrolled', 'scroll held', 'superseded'])(
+  const scenarios = [
+    ['stationary', true],
+    ['near the end', true],
+    ['oversized message', true],
+    ['reader scrolled', false],
+    ['scroll held', false],
+    ['superseded', false],
+  ] as const;
+  it.each(scenarios)(
     'only corrects the in-tile offset of the same visible highlight (%s)',
-    (state) => {
+    (state, preserves) => {
       const target = '$search-hit';
       const area = makeScrollArea(target);
       const row = firstRow(area);
@@ -186,16 +194,23 @@ describe('thread focus divider', () => {
       area.append(tile);
       let tileTop = 570;
       let messageInset = 10;
-      area.scrollTop = 340;
+      const messageHeight = state === 'oversized message' ? 740 : 64;
+      const tileHeight = () => messageInset + messageHeight + 26;
+      const oldTileHeight = tileHeight();
+      vi.spyOn(tile, 'offsetHeight', 'get').mockImplementation(tileHeight);
+      const nearEnd = state === 'near the end';
+      const sizes = { clientHeight: 700, scrollHeight: nearEnd ? 1050 : 1700 };
+      stubScrollGeometry(area, sizes, 340);
       vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 700));
       vi.spyOn(tile, 'getBoundingClientRect').mockImplementation(
-        () => new DOMRect(0, tileTop - area.scrollTop, 800, 100)
+        () => new DOMRect(0, tileTop - area.scrollTop, 800, tileHeight())
       );
       vi.spyOn(row, 'getBoundingClientRect').mockImplementation(
-        () => new DOMRect(0, tileTop - area.scrollTop + messageInset, 800, 64)
+        () => new DOMRect(0, tileTop - area.scrollTop + messageInset, 800, messageHeight)
       );
       const scrollBy = vi.fn((options?: ScrollToOptions | number, y = 0) => {
-        area.scrollTop += typeof options === 'number' ? y : (options?.top ?? 0);
+        const delta = typeof options === 'number' ? y : (options?.top ?? 0);
+        area.scrollTop = Math.min(area.scrollTop + delta, area.scrollHeight - area.clientHeight);
       });
       area.scrollBy = scrollBy;
 
@@ -203,14 +218,24 @@ describe('thread focus divider', () => {
       const { options } = setup(area, { threadId: '$thread', focusItem: focus });
       let generation = 0;
       let held = false;
-      const input = (unreadId?: string) => ({
-        ...options,
-        threadFocusDivider: {
-          unreadId,
-          canPreserve: () => generation === 0 && !held,
-        },
-      });
-      const renderer = render(<Harness options={input()} />);
+      const measureTile = vi.fn((node: HTMLElement) => node.offsetHeight);
+      function SizedHarness({ unreadId }: { unreadId?: string }) {
+        const [height, setHeight] = useState(sizes.scrollHeight);
+        // Scroll range changes only when the virtual list's new height commits.
+        useLayoutEffect(() => {
+          sizes.scrollHeight = height;
+        }, [height]);
+        useRoomFocusScrollController({
+          ...options,
+          threadFocusDivider: {
+            unreadId,
+            canPreserve: () => generation === 0 && !held,
+            commitTileSize: (node) => setHeight(height + measureTile(node) - oldTileHeight),
+          },
+        });
+        return null;
+      }
+      const renderer = render(<SizedHarness />);
       if (state === 'reader scrolled') {
         generation += 1;
         area.scrollTop += 60;
@@ -219,16 +244,18 @@ describe('thread focus divider', () => {
       if (state === 'superseded') options.focusItem = { ...focus };
       const before = row.getBoundingClientRect().top;
       // The virtualizer will correct the growth above the tile separately.
-      tileTop += 19;
+      const growthAbove = nearEnd ? 0 : 19;
+      tileTop += growthAbove;
       messageInset += 37;
-      act(() => renderer.update(<Harness options={input(target)} />));
-      area.scrollTop += 19;
-      expect(row.getBoundingClientRect().top).toBe(before + (state === 'stationary' ? 0 : 37));
+      act(() => renderer.update(<SizedHarness unreadId={target} />));
+      area.scrollTop += growthAbove;
+      expect(row.getBoundingClientRect().top).toBe(before + (preserves ? 0 : 37));
+      expect(measureTile).toHaveBeenCalledTimes(nearEnd ? 1 : 0);
 
       held = false;
       messageInset += 7;
-      act(() => renderer.update(<Harness options={input(target)} />));
-      expect(scrollBy).toHaveBeenCalledTimes(state === 'stationary' ? 1 : 0);
+      act(() => renderer.update(<SizedHarness unreadId={target} />));
+      expect(scrollBy).toHaveBeenCalledTimes(preserves ? 1 : 0);
     }
   );
 });

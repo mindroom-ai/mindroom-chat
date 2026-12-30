@@ -93,6 +93,7 @@ export interface RoomFocusScrollControllerOptions {
   threadFocusDivider?: {
     unreadId: string | undefined;
     canPreserve: () => boolean;
+    commitTileSize: (tile: HTMLElement) => void;
   };
   threadUserScrolled?: boolean;
   timelineAtLiveEnd: boolean;
@@ -507,7 +508,12 @@ const useThreadJumpTarget = (o: Options) => {
 
 /** Account only for the new divider inside an already visible focus tile. */
 const useThreadFocusDivider = (o: Options) => {
-  const anchor = useRef<{ focus: RoomTimelineFocusItem; tile: Element; offset: number }>(undefined);
+  const anchor = useRef<{
+    focus: RoomTimelineFocusItem;
+    tile: HTMLElement;
+    offset: number;
+    remeasured?: true;
+  }>(undefined);
   useLayoutEffect(
     () => () => {
       anchor.current = undefined;
@@ -536,21 +542,31 @@ const useThreadFocusDivider = (o: Options) => {
     const inserted = threadFocusDivider.unreadId === eventId;
     if (inserted && previous?.focus !== focusItem) return;
     const row = getEventElementById(scroller, eventId);
-    const tile = row?.closest('[data-index]');
+    const tile = row?.closest<HTMLElement>('[data-index]');
     if (!row || !tile) return;
     const rect = row.getBoundingClientRect();
     // The virtualizer already accounts for changes above the tile.
     const offset = rect.top - tile.getBoundingClientRect().top;
     if (inserted) {
-      if (previous?.tile === tile && offset > previous.offset)
-        scroller.scrollBy({ top: offset - previous.offset, behavior: 'instant' });
+      if (previous?.tile !== tile) return;
+      const delta = offset - previous.offset;
+      if (delta <= 0) return;
+      const roomBelow = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+      if (!previous.remeasured && delta > roomBelow) {
+        // The tile grew, but later tiles can keep the old scroll range in place.
+        // Commit the measured list height before paint instead of waiting for the row observer.
+        anchor.current = { ...previous, remeasured: true };
+        threadFocusDivider.commitTileSize(tile);
+        return;
+      }
+      scroller.scrollBy({ top: delta, behavior: 'instant' });
       return;
     }
     const view = readableScrollBounds(scroller);
     if (
       rect.height > 0 &&
       rect.top >= view.top &&
-      rect.bottom <= view.bottom &&
+      rect.top < view.bottom &&
       getComputedStyle(row).visibility !== 'hidden'
     )
       anchor.current = { focus: focusItem, tile, offset };
