@@ -754,6 +754,36 @@ it.each([true, false])(
   }
 );
 
+it.each([1, 3, 7])('keeps the real answer beside a quiet reply at offset %i', (quietAt) => {
+  const { room } = fixture();
+  const root = event(ROOT, 0);
+  root.event.sender = MEMBER;
+  const completedReply = {
+    msgtype: 'm.text',
+    'io.mindroom.ai_run': { version: 1, status: 'completed' },
+    'm.relates_to': {
+      rel_type: RelationType.Thread,
+      event_id: ROOT,
+      'm.in_reply_to': { event_id: ROOT },
+    },
+  };
+  const progress = [event('$progress1', 2), event('$progress2', 4)];
+  const answer = event('$finished', 6, 'm.room.message', {
+    ...completedReply,
+    body: 'Finished the requested work',
+  });
+  const quiet = quietReply(quietAt, completedReply);
+  quiet.event.sender = ROSTER_AGENT;
+  setKnownMindroomAgents(ME, new Set([answer.getSender()!, ROSTER_AGENT]));
+  const rows = [root, ...progress, answer, quiet].sort((a, b) => a.getTs() - b.getTs());
+  const { container } = render(<QuietTimeline room={room} rows={rows} thread />);
+  expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
+  // The disclosure itself separates progress rows when it falls between them.
+  const split = quietAt === 3;
+  expect(shownSourceIds(container)).toEqual([ROOT, ...(split ? ids(progress) : []), '$finished']);
+  expect(!!screen.queryByRole('button', { name: /2 earlier messages/ })).toBe(!split);
+});
+
 describe('silent scheduled audits', () => {
   it('validates the version, required fields and timestamps; routes either thread marker out of Classic', () => {
     const { room } = fixture();
