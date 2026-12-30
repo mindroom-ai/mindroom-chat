@@ -429,18 +429,21 @@ export function CommandPalette({
       const marks = new Map(section.marks);
       const items = section.items.flatMap((row) => {
         if (row.kind !== 'thread' || row.openRecall) return [row];
-        if (!usable(row.id)) return [];
-        const titleInfo = displayTitles.get(row.id);
+        const rootRemoved = !usable(row.id);
+        if (rootRemoved && !messages.canOpenRedactedThread?.(row.roomId, row.threadId)) return [];
+        const titleInfo = rootRemoved ? undefined : displayTitles.get(row.id);
         const title = titleInfo?.summaryText;
         if (
+          !rootRemoved &&
           !title &&
           (!row.titleInfo?.summaryText ||
             (!displayTitles.has(row.id) && usable(row.id, row.titleInfo)))
         )
           return [row];
         if (title && (titleInfo === row.titleInfo || title === row.summaryText)) return [row];
-        const summaryText = title ?? row.untitledSummaryText;
-        if (!summaryText) return [];
+        // A redacted root's generic label is presentation, not a new searchable name.
+        const summaryText = rootRemoved ? '' : (title ?? row.untitledSummaryText ?? '');
+        if (!rootRemoved && !summaryText) return [];
         // An observed withdrawal is resolved, not a missing title to hydrate on display.
         const updated = { ...row, titleInfo, summaryText, isFallbackSummary: false };
         const [match] = matchCommandPaletteSection({
@@ -450,7 +453,11 @@ export function CommandPalette({
         });
         if (!match) return [];
         marks.set(row.id, match.marks);
-        return [updated];
+        return [
+          rootRemoved
+            ? { ...updated, summaryText: t('commandPalette.messageSearch.thread') }
+            : updated,
+        ];
       });
       if (!items.length && section.id !== 'users') return [];
       return [

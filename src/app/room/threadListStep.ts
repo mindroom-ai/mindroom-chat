@@ -1,6 +1,6 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { isAllThreadsEventRemoved } from '../event-store/cache/eventRepository';
-import { hasCompactThreadActivity } from '../event-store/threads/compactThreadRootData';
+import { hasRedactedThreadDiscussion } from '../event-store/threads/compactThreadRootData';
 import { getThreadRootCandidate } from '../event-store/threads/threadUtils';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import {
@@ -28,7 +28,7 @@ export const threadListNeighbor = (
     const root = getThreadRootCandidate(room, threadId, thread);
     // A redacted root may still have a discussion; an unloaded root is not a deletion.
     const canOpen = root?.isRedacted()
-      ? thread && hasCompactThreadActivity(thread, root)
+      ? hasRedactedThreadDiscussion(thread, root)
       : !isAllThreadsEventRemoved(sessionId, roomId, threadId);
     if (canOpen) return entry;
   }

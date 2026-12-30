@@ -143,6 +143,12 @@ export const hasCompactThreadActivity = (
   return linkedReplyState ? !linkedReplyState.historyComplete : false;
 };
 
+/** A loaded, redacted root can still have an accessible discussion. */
+export const hasRedactedThreadDiscussion = (
+  thread: Thread | null | undefined,
+  root?: MatrixEvent
+) => !!root?.isRedacted() && !!thread && hasCompactThreadActivity(thread, root);
+
 /** Only for deciding whether to request missing edits, not for card presentation. */
 export const getCompactThreadRootBodyPreviewText = (
   event: MatrixEvent | undefined,

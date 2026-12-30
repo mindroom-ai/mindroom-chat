@@ -69,12 +69,12 @@ const hasBundledThread = (unsigned: unknown): boolean => {
   return isRecord(rels) && Boolean(rels[RelationType.Thread] ?? rels[LEGACY_THREAD_REL]);
 };
 
-const getBundledTitle = (
+const getBundledTitleRevisions = (
   room: MaybeRoom,
   root: MatrixEvent | null | undefined,
   removed?: (id: string) => boolean
 ) => {
-  if (typeof room?.getThread !== 'function' || typeof root?.getId !== 'function') return undefined;
+  if (typeof room?.getThread !== 'function' || typeof root?.getId !== 'function') return [];
   const ids = new Set(
     root instanceof MatrixEvent
       ? [...collectEmbeddedRelationEventIds([root.event])].filter((id) => removed?.(id))
@@ -83,8 +83,17 @@ const getBundledTitle = (
   const visible = ids.size
     ? new MatrixEvent(stripRedactedRelationsFromRawEvent(root.event, ids))
     : root;
-  const title = getBundledThreadPreviews(room, visible).title;
-  return title ? getThreadSummaryEventInfo(title) : undefined;
+  const { title, fallbackTitle } = getBundledThreadPreviews(room, visible);
+  return [title, fallbackTitle].flatMap((event) => {
+    const id = event?.getId();
+    if (!id || !event) return [];
+    const view = resolveThreadRevision(room, id, [event], undefined, undefined, {
+      isRemoved: removed,
+    });
+    const info =
+      view?.content && searchNoticeInfo(id, event.getTs(), view.content, view.source.edit);
+    return info ? [info] : [];
+  });
 };
 
 const threadRelId = (rel: unknown) =>
@@ -389,15 +398,16 @@ export const projectSearchHit = (
         ? raw
         : original || undefined
       : undefined;
-  const summary = notice
-    ? searchNoticeInfo(id, notice.ts, content, notice.revision)
+  const summary = notice && searchNoticeInfo(id, notice.ts, content, notice.revision);
+  const titleRevisions = summary
+    ? [summary]
     : root && hasBundledThread(root.unsigned)
-      ? getBundledTitle(
+      ? getBundledTitleRevisions(
           room,
           new MatrixEvent({ ...root, event_id: id, room_id: raw.room_id }),
           removed
         )
-      : undefined;
+      : [];
   const target: SearchResultOpenTarget = {
     mainEventId: id,
     threadRootId,
@@ -417,7 +427,7 @@ export const projectSearchHit = (
     ...view,
     target,
     content,
-    summary,
+    titleRevisions,
     authorize,
     original,
     revised,
@@ -451,9 +461,10 @@ export const searchThreadTitles = (
   localTitle: (roomId: string, rootId: string) => ThreadSummaryInfo | undefined
 ) => {
   const evidence = new Map<string, ThreadSummaryInfo[]>();
-  for (const { event, target, summary } of hits)
-    if (target.threadRootId && summary)
-      add(evidence, searchThreadKey(event.room_id, target.threadRootId), summary);
+  for (const { event, target, titleRevisions } of hits)
+    if (target.threadRootId)
+      for (const info of titleRevisions)
+        add(evidence, searchThreadKey(event.room_id, target.threadRootId), info);
   const selected = new Map<string, { title?: ThreadSummaryInfo; revisions: ThreadSummaryInfo[] }>();
   return (roomId: string, rootId: string) => {
     const key = searchThreadKey(roomId, rootId);
@@ -467,7 +478,11 @@ export const searchThreadTitles = (
       localTitle(roomId, rootId),
       getThreadSummaryStateSnapshot(sessionId, roomId).get(rootId),
       resolveThreadSummaryInfo({ thread }),
-      getBundledTitle(room, thread?.rootEvent ?? room?.findEventById?.(rootId), removed),
+      ...getBundledTitleRevisions(
+        room,
+        thread?.rootEvent ?? room?.findEventById?.(rootId),
+        removed
+      ),
     ].filter(
       (info): info is ThreadSummaryInfo =>
         !!info && canUseSearchTitle(room, sessionId, roomId, rootId, info)

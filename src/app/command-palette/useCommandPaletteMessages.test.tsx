@@ -10,6 +10,7 @@ import {
   MatrixEvent,
   Room,
   SearchOrderBy,
+  type Thread,
   type ISearchResponse,
 } from 'matrix-js-sdk';
 import { Provider, createStore } from 'jotai';
@@ -66,7 +67,7 @@ const { accountData, client, navigate, openResult, pending, roomEvents, rooms } 
       if (event instanceof MatrixEvent) return event;
       return event ? { isRedacted: () => false, ...event } : undefined;
     },
-    getThread: () => undefined,
+    getThread: (_id: string): Thread | undefined => undefined,
   });
   const rooms = new Map<string, ReturnType<typeof makeRoom>>();
   return {
@@ -937,22 +938,31 @@ it('withdraws and revokes a server title, but not a reply, when its root is reda
 });
 
 it.each([
-  ['all', 'root'],
-  ['messages', 'root'],
-  ['messages', 'notice'],
-  ['messages', 'edit'],
+  ['all', 'root', 'title only'],
+  ['all', 'root', 'room match'],
+  ['all', 'root', 'title only with replies'],
+  ['all', 'root', 'recent'],
+  ['messages', 'root', 'title only'],
+  ['messages', 'notice', 'title only'],
+  ['messages', 'edit', 'title only'],
 ] as const)(
-  'keeps the rendered %s reply without resurrecting its indexed title after removing %s',
-  async (tab, removed) => {
-    const rootId = `$indexed-root-${tab}-${removed}`;
-    const noticeId = `$indexed-notice-${tab}-${removed}`;
-    const editId = `$indexed-edit-${tab}-${removed}`;
+  'keeps the rendered %s reply without resurrecting its indexed title after removing %s (%s)',
+  async (tab, removed, match) => {
+    const rootId = `$indexed-root-${tab}-${removed}-${match.replace(' ', '-')}`;
+    const noticeId = `${rootId}-notice`;
+    const editId = `${rootId}-edit`;
     const room = new Room(
       ROOM,
       createClient({ baseUrl: 'https://example.org' }),
       '@me:example.org'
     );
     const title = 'Walrus indexed title';
+    const hasReplies = match !== 'title only';
+    const survive = match === 'room match' || match === 'recent';
+    room.updateMyMembership('join');
+    const query = match === 'recent' ? '' : 'walrus';
+    const callback = vi.fn();
+    if (match === 'room match') room.name = 'Walrus workshop';
     const entry = buildCrossRoomThreadIndexEntry({
       room,
       threadRootId: rootId,
@@ -963,11 +973,11 @@ it.each([
     setIndex([entry]);
     const threads = buildCommandPaletteThreadItems({
       index: new Map([[entry.key, entry]]),
-      visits: [],
+      visits: match === 'recent' ? [{ roomId: ROOM, threadId: rootId, openedAt: 1 }] : [],
       getRoom: () => room,
       isVisible: () => true,
-      onOpenThread: vi.fn(),
-      onOpenRecentThread: vi.fn(),
+      onOpenThread: callback,
+      onOpenRecentThread: callback,
       t: ((text: string) => text) as Parameters<typeof buildCommandPaletteThreadItems>[0]['t'],
     });
     expect(threads[0]?.summaryText).toBe(title);
@@ -987,13 +997,13 @@ it.each([
       value: vi.fn(),
     });
     try {
-      const view = render(
+      const renderPalette = () => (
         <Provider store={store}>
           <QueryClientProvider client={queryClient}>
             <DestinationTestProvider navigate={navigate}>
               <CommandPalette
                 initialTab={tab}
-                initialQuery="walrus"
+                initialQuery={query}
                 requestClose={vi.fn()}
                 source={source}
                 useMessages={useCommandPaletteMessages}
@@ -1003,16 +1013,53 @@ it.each([
           </QueryClientProvider>
         </Provider>
       );
-      await waitFor(() => expect(pending).toHaveLength(1));
+      const view = render(renderPalette());
       const reply = hitOf('$reply', 'Walrus ordinary reply', {
         'm.relates_to': threadRelation(rootId),
       });
-      await act(async () => pending.shift()?.resolve(responseOf(reply)));
-      const option = await view.findByRole('option', { name: /Walrus ordinary reply/ });
-      expect(option.textContent).toContain(title);
+      const option =
+        query &&
+        (await (async () => {
+          await waitFor(() => expect(pending).toHaveLength(1));
+          await act(async () => pending.shift()?.resolve(responseOf(reply)));
+          return view.findByRole('option', { name: /Walrus ordinary reply/ });
+        })());
+      if (option) expect(option.textContent).toContain(title);
       if (tab === 'all')
         expect(view.getByRole('option', { name: /^Walrus indexed title/ })).toBeTruthy();
-      act(() => recordRedaction({ root: rootId, notice: noticeId, edit: editId }[removed]));
+      act(() => {
+        if (hasReplies) {
+          const root = new MatrixEvent({
+            ...hitOf(rootId, '').result,
+            unsigned: {
+              redacted_because: {
+                ...hitOf('$root-redaction', '').result,
+                type: 'm.room.redaction',
+                unsigned: {},
+              },
+            },
+          });
+          const threadReply = new MatrixEvent(reply.result);
+          threadReply.setThreadId(rootId);
+          roomEvents.set(`${ROOM}:${rootId}`, root);
+          vi.spyOn(client.getRoom(ROOM), 'getThread').mockReturnValue({
+            rootEvent: root,
+            room,
+            events: [threadReply],
+            length: 1,
+          } as Thread);
+        }
+        recordRedaction({ root: rootId, notice: noticeId, edit: editId }[removed]);
+      });
+      if (!query) view.rerender(renderPalette());
+      if (survive) {
+        const quick = view.getByRole('option', { name: /^Thread/ });
+        expect(quick.textContent).not.toContain('Cached original context');
+        expect(quick.textContent).not.toContain(title);
+        fireEvent.click(quick);
+        expect(callback).toHaveBeenCalledExactlyOnceWith(ROOM, rootId);
+      } else expect(view.queryByRole('option', { name: /^Thread/ })).toBeNull();
+      if (!option) return;
       expect(option.textContent).not.toContain(title);
       if (removed === 'root') {
         expect(option.textContent).not.toContain('Cached original context');
@@ -1020,13 +1067,15 @@ it.each([
         expect(view.queryByRole('option', { name: /^Walrus indexed title/ })).toBeNull();
       } else expect(option.textContent).toContain('Cached original context');
       expect(option.textContent).toContain('Walrus ordinary reply');
-      fireEvent.click(option);
-      expect(openResult).toHaveBeenCalledExactlyOnceWith(
-        ROOM,
-        { mainEventId: '$reply', threadRootId: rootId },
-        { authorize: expect.any(Function) }
-      );
-      expect((openResult.mock.lastCall?.[2].authorize as () => boolean)()).toBe(true);
+      if (!survive) {
+        fireEvent.click(option);
+        expect(openResult).toHaveBeenCalledExactlyOnceWith(
+          ROOM,
+          { mainEventId: '$reply', threadRootId: rootId },
+          { authorize: expect.any(Function) }
+        );
+        expect((openResult.mock.lastCall?.[2].authorize as () => boolean)()).toBe(true);
+      }
       expect(client.fetchRoomEvent).not.toHaveBeenCalled();
     } finally {
       if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor);
@@ -1035,59 +1084,112 @@ it.each([
   }
 );
 
-it('refreshes a retained reply breadcrumb when a detached title is edited on sync', async () => {
-  const mx = createClient({ baseUrl: 'https://example.org', userId: client.getUserId() });
-  const room = new Room(ROOM, mx, client.getUserId());
-  vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
-  vi.spyOn(room, 'membersLoaded').mockReturnValue(true);
-  const search = vi.spyOn(mx, 'search').mockImplementation(client.search);
-  const fetch = vi
-    .spyOn(mx, 'fetchRoomEvent')
-    .mockRejectedValue(new Error('Unexpected event fetch'));
-  mx.store.storeRoom(room);
-  matrix.override = mx;
-  const stop = keepSyncedEdits(mx);
-  try {
-    const root = '$breadcrumb-sync-root';
-    const title = hitOf(
-      '$breadcrumb-sync-title',
-      'Purple lantern draft',
-      titleContent('Purple lantern draft', root)
-    );
-    const reply = hitOf('$breadcrumb-sync-reply', 'Purple lantern checklist', {
-      'm.relates_to': threadRelation(root),
-    });
-    const edit = hitOf('$breadcrumb-sync-edit', '* Budget approved', {
-      'm.new_content': titleContent('Budget approved', root),
-      'm.relates_to': { rel_type: 'm.replace', event_id: title.result.event_id },
-    });
-    edit.result.origin_server_ts += 1;
-    const { result } = await searchHits(responseOf(title, reply), undefined, '"purple lantern"');
-    const id = recallTargetKey('message', ROOM, reply.result.event_id);
-    const breadcrumb = () => result.current.items.find((row) => row.id === id);
-    await waitFor(() => expect(result.current.items).toHaveLength(2));
-    expect(breadcrumb()?.threadName).toBe('Purple lantern draft');
-    expect(room.findEventById(title.result.event_id)).toBeUndefined();
+it.each(['direct', 'old phrase', 'new phrase', 'withdrawn'] as const)(
+  'refreshes the mounted search evidence and reply after a synced title edit (%s)',
+  async (kind) => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: client.getUserId() });
+    const room = new Room(ROOM, mx, client.getUserId());
+    vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+    vi.spyOn(room, 'membersLoaded').mockReturnValue(true);
+    const search = vi.spyOn(mx, 'search').mockImplementation(client.search);
+    const fetch = vi
+      .spyOn(mx, 'fetchRoomEvent')
+      .mockRejectedValue(new Error('Unexpected event fetch'));
+    mx.store.storeRoom(room);
+    matrix.override = mx;
+    const stop = keepSyncedEdits(mx);
+    try {
+      const root = `$breadcrumb-sync-root-${kind}`;
+      const phrase = kind === 'new phrase' ? 'Budget approved' : 'Purple lantern';
+      const title = hitOf(
+        '$breadcrumb-sync-title',
+        'Purple lantern draft',
+        titleContent('Purple lantern draft', root)
+      );
+      const reply = hitOf('$breadcrumb-sync-reply', `${phrase} checklist`, {
+        'm.relates_to': threadRelation(root),
+      });
+      const edit = hitOf('$breadcrumb-sync-edit', '* Budget approved', {
+        'm.new_content':
+          kind === 'withdrawn'
+            ? { msgtype: 'm.text', body: 'Budget approved' }
+            : titleContent('Budget approved', root),
+        'm.relates_to': { rel_type: 'm.replace', event_id: title.result.event_id },
+      });
+      edit.result.origin_server_ts += 1;
+      const rootHit = hitOf(
+        root,
+        `${phrase} original context`,
+        {},
+        {
+          'm.relations': { 'm.thread': { 'io.mindroom.title': title.result } },
+        }
+      );
+      const titleKey = recallTargetKey('title', ROOM, root);
+      if (kind === 'withdrawn')
+        storeThreadSummaryInState('test-session', ROOM, root, {
+          eventId: '$earlier-bundled-alt',
+          eventTs: 1,
+          summaryText: 'Earlier plan',
+        });
+      const earlier = hitOf(
+        '$earlier-bundled-hit',
+        'Purple lantern plan',
+        titleContent('Purple lantern plan', root)
+      );
+      earlier.result.origin_server_ts -= 1;
+      const results =
+        kind === 'direct'
+          ? [title, reply]
+          : kind === 'withdrawn'
+            ? [rootHit, reply]
+            : [rootHit, reply, earlier];
+      const { result } = await searchHits(
+        responseOf(...results),
+        undefined,
+        `"${phrase.toLowerCase()}"`
+      );
+      const id = recallTargetKey('message', ROOM, reply.result.event_id);
+      const breadcrumb = () => result.current.items.find((row) => row.id === id);
+      await waitFor(() => expect(result.current.items).toHaveLength(kind === 'old phrase' ? 3 : 2));
+      expect(breadcrumb()?.threadName).toBe('Purple lantern draft');
+      expect(room.findEventById(title.result.event_id)).toBeUndefined();
 
-    act(() => {
-      mx.emit(ClientEvent.Event, new MatrixEvent(edit.result));
-    });
+      act(() => {
+        mx.emit(ClientEvent.Event, new MatrixEvent(edit.result));
+      });
 
-    expect(result.current.items.map((row) => row.id)).toEqual([id]);
-    expect(breadcrumb()?.threadName).toBe('Budget approved');
-    expect(breadcrumb()?.snippet).toBe('Purple lantern checklist');
-    breadcrumb()?.onSelect();
-    expect(openResult).toHaveBeenCalledExactlyOnceWith(
-      ROOM,
-      { mainEventId: reply.result.event_id, threadRootId: root },
-      { authorize: expect.any(Function) }
-    );
-    expect(search).toHaveBeenCalledOnce();
-    expect(fetch).not.toHaveBeenCalled();
-  } finally {
-    stop();
+      expect(result.current.items.map((row) => row.id)).toEqual(
+        kind === 'direct'
+          ? [id]
+          : [
+              recallTargetKey('message', ROOM, root),
+              id,
+              ...(kind === 'new phrase' ? [titleKey] : []),
+            ]
+      );
+      const currentTitle = kind === 'withdrawn' ? 'Earlier plan' : 'Budget approved';
+      expect(breadcrumb()?.threadName).toBe(currentTitle);
+      if (kind !== 'direct')
+        expect(result.current.titles?.get(titleKey)?.summaryText).toBe(currentTitle);
+      expect(breadcrumb()?.snippet).toBe(`${phrase} checklist`);
+      if (kind === 'withdrawn') {
+        act(() => recordRedaction(edit.result.event_id));
+        expect(breadcrumb()?.threadName).toBe('Purple lantern draft');
+      }
+      breadcrumb()?.onSelect();
+      expect(openResult).toHaveBeenCalledExactlyOnceWith(
+        ROOM,
+        { mainEventId: reply.result.event_id, threadRootId: root },
+        { authorize: expect.any(Function) }
+      );
+      expect(search).toHaveBeenCalledOnce();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   }
-});
+);
 
 it('shares a pending original lookup when the cold edit is selected', async () => {
   client.fetchRoomEvent.mockReturnValueOnce(new Promise<never>(() => {}));

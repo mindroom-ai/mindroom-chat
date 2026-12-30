@@ -18,7 +18,11 @@ import {
   getThreadSummaryStateSnapshot,
   useThreadSummaryStateMaps,
 } from '../event-store/threads/threadSummaryState';
-import { getVisibleThreadEventBodyPreviewText } from '../event-store/threads/threadUtils';
+import {
+  getThreadRootCandidate,
+  getVisibleThreadEventBodyPreviewText,
+} from '../event-store/threads/threadUtils';
+import { hasRedactedThreadDiscussion } from '../event-store/threads/compactThreadRootData';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -118,6 +122,7 @@ export type CommandPaletteMessages = {
   titleRevisions?: ReadonlyMap<string, readonly ThreadSummaryInfo[]>;
   /** Whether this canonical root and optional title revision are still available. */
   canUseTitle?: (key: string, info?: ThreadSummaryInfo) => boolean;
+  canOpenRedactedThread?: (roomId: string, rootId: string) => boolean;
   /** Opens the full message search page for `term`. */
   openSearchPage: (term: string) => void;
 };
@@ -370,6 +375,15 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       if (!key.startsWith('["title",')) return true;
       const [, roomId, rootId] = JSON.parse(key) as ['title', string, string];
       return canUseSearchTitle(client.getRoom(roomId), sessionId, roomId, rootId, info);
+    },
+    canOpenRedactedThread: (roomId, rootId) => {
+      const room = client.getRoom(roomId);
+      const thread = room?.getThread?.(rootId);
+      return (
+        !!room &&
+        !!thread &&
+        hasRedactedThreadDiscussion(thread, getThreadRootCandidate(room, rootId, thread))
+      );
     },
     encryptedRooms,
     openSearchPage: (searchTerm) =>
