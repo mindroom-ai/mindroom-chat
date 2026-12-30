@@ -350,6 +350,7 @@ stop_owned() {
   if [ "${cleanup_matrix:-0}" = 1 ]; then
     if [ "$fresh" = 1 ]; then
       step compose down --volumes --remove-orphans
+      step check_ports --wait "$E2E_MATRIX_PORT"
     elif [ "$rtc" = 1 ]; then
       # The persistent homeserver stops advertising the removed call service.
       E2E_LIVEKIT_SERVICE_URL='' step compose --progress quiet up -d --wait

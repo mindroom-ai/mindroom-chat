@@ -368,6 +368,42 @@ touch "$STATE/fail-down"
         self.assertEqual(results.read_text().splitlines()[1], ordinary)
         self.assertEqual(results.read_text().splitlines()[2].split("\t")[:3], ["b.spec.ts", "0", "1"])
 
+    def test_suite_waits_for_matrix_port_to_close_before_the_next_spec(self) -> None:
+        ports = Path(self.env["PYTHONPATH"])
+        probe = ports / "sitecustomize.py"
+        # Observe the first busy probe, rather than guessing when Docker's port starts draining.
+        probe.write_text(probe.read_text().replace(
+            "            return 0 if busy.exists() else errno.ECONNREFUSED",
+            '            if busy.name == "busy-28198" and busy.exists(): busy.with_name("matrix-draining").touch()\n'
+            "            return 0 if busy.exists() else errno.ECONNREFUSED",
+        ))
+        self.install("npx", f"""#!/bin/sh
+if [ "$3" = e2e/a.spec.ts ]; then
+  touch "$PYTHONPATH/busy-$E2E_MATRIX_PORT"
+  exit 19
+fi
+printf '%s\\n' '{PASS_REPORT}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+""")
+        with self.running(*self.command("e2e-suite", "--dev", "--slots", "98", "e2e/a.spec.ts", "e2e/b.spec.ts")) as suite:
+            self.wait_for_files(suite, "ports/matrix-draining")
+            self.assertTrue((self.live / "98.live.json").exists(), "claim was released while the Matrix port was busy")
+            self.assertEqual(self.log.read_text().count("down --volumes"), 2)
+            (ports / "busy-28198").unlink()
+            _, stderr = suite.communicate(timeout=10)
+            self.assertEqual(suite.returncode, 0, stderr)
+        [run] = self.snapshots.glob("suite-*")
+        manifest = [line.split("\t") for line in (run / "manifest.tsv").read_text().splitlines()]
+        self.assertEqual([(row[0], row[4]) for row in manifest], [("e2e/a.spec.ts", "19"), ("e2e/b.spec.ts", "0")])
+        self.assertEqual(list(self.live.iterdir()), [])
+
+    def test_fresh_keeps_claim_when_matrix_port_stays_busy_after_down(self) -> None:
+        result = self.run_slot("98", "--fresh", "bash", "-c", 'touch "$PYTHONPATH/busy-$E2E_MATRIX_PORT"')
+        self.assertEqual(result.returncode, 125, result.stderr)
+        self.assertIn("port 28198", result.stderr)
+        self.assertIn("manual recovery", result.stderr)
+        self.assertEqual(self.log.read_text().count("down --volumes"), 2)
+        self.assertTrue((self.live / "98.live.json").exists())
+
     def test_suite_waits_for_both_owned_cleanups(self) -> None:
         projects = [f"mindroom-client-e2e-{slot}" for slot in (98, 99)]
         self.install("npx", "#!/bin/sh\n" + WAIT.replace("command-running", "running-$COMPOSE_PROJECT_NAME"))
