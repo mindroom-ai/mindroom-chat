@@ -409,12 +409,14 @@ describe('AllThreadsList', () => {
   );
 
   it.each([
-    { prepend: false, scroll: false },
-    { prepend: true, scroll: false },
-    { prepend: true, scroll: true },
+    { change: 'none', scroll: false },
+    { change: 'none', scroll: true },
+    { change: 'prepend', scroll: false },
+    { change: 'prepend', scroll: true },
+    { change: 'reply', scroll: false },
   ])(
-    'restores a late Back name (prepend: $prepend, reader scroll: $scroll)',
-    ({ prepend, scroll }) => {
+    'keeps the reader in place before a late Back name ($change, reader scroll: $scroll)',
+    ({ change, scroll }) => {
       vi.useFakeTimers();
       const layout = stubCompactLayout({
         viewAttr: 'data-space-threads-list',
@@ -443,19 +445,25 @@ describe('AllThreadsList', () => {
       expect(back.shellOf(ROOM_A, '$96')).toBeNull();
       expect(top('$97')).toBe(offset);
 
-      const prefix = prepend ? [makeEntry(ROOM_A, '$new', 'New thread', NOW + 1)] : [];
+      const replied = change === 'reply' ? entries[100] : undefined;
+      const prefix = replied
+        ? [{ ...replied, lastActivityTs: NOW + 1 }]
+        : change === 'prepend'
+          ? [makeEntry(ROOM_A, '$new', 'New thread', NOW + 1)]
+          : [];
       const show = (shown: typeof entries) => {
-        const live = [...prefix, ...shown];
+        const live = [...prefix, ...shown.filter(({ key }) => key !== replied?.key)];
         back.rerenderProps({
           entryKeys: live.map(({ key }) => key),
           entryByKey: new Map(live.map((entry) => [entry.key, entry])),
         });
-        act(() => layout.resize());
+        // Moving a row to the front need not change the content size or deliver a resize.
+        if (!replied) act(() => layout.resize());
         tickFrames(8);
       };
-      if (prepend) {
+      if (prefix.length) {
         show(initial);
-        expect(top('$97')).toBe(offset);
+        expect.soft(top('$97')).toBe(offset);
       }
       if (scroll) {
         const view = back.container.querySelector<HTMLElement>('[data-space-threads-list]')!;
@@ -465,8 +473,11 @@ describe('AllThreadsList', () => {
       }
 
       show(entries);
-      if (scroll) expect(top('$97')).toBe(offset - 20);
-      else expect(top('$96')).toBe(offset);
+      if (scroll || replied) {
+        const readerOffset = offset - (scroll ? 20 : 0);
+        expect(top('$97')).toBe(readerOffset);
+        expect(top('$96')).toBe(readerOffset - 96);
+      } else expect(top('$96')).toBe(offset);
     }
   );
 

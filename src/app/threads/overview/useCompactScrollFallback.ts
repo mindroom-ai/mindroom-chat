@@ -151,7 +151,7 @@ export const useCompactScrollFallback = (
   sectionOfRow?: SectionOfRow,
   sectionRowKey?: SectionRowKey,
   getRowId?: (row: Element) => string | undefined,
-  restoreOwnsViewport?: () => boolean
+  onCompensate?: (before: number, after: number) => void
 ): void => {
   // The scroll listener needs the latest committed rows. This ref does not decide their order.
   const latestRowsRef = useRef(rows);
@@ -169,7 +169,7 @@ export const useCompactScrollFallback = (
     const layout = readAnchorLayout(view);
     const { elements, paddingTop } = layout;
     const before = rowsInViewRef.current;
-    if (before && view.scrollTop === before.scrollTop && !restoreOwnsViewport?.()) {
+    if (before && view.scrollTop === before.scrollTop) {
       const stationary =
         before.order === rows ? undefined : stationaryRows(before.order, rows, sectionOfRow);
       // Cache neighbors for in-card scrolls, but only anchor rows that were actually visible.
@@ -185,7 +185,10 @@ export const useCompactScrollFallback = (
       const moved = anchor?.element
         ? anchor.element.getBoundingClientRect().top - paddingTop - anchor.top
         : 0;
-      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
+      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) {
+        view.scrollTop = before.scrollTop + moved;
+        onCompensate?.(before.scrollTop, view.scrollTop);
+      }
     }
     layoutRef.current = layout;
     rowsInViewRef.current =

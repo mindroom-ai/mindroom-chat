@@ -111,14 +111,16 @@ export function CompactRoomVerticalBody({
   const contentRef = useRef<HTMLDivElement>(null);
   const passivePeek = usePassivePeek();
 
-  // Read ownership in layout, before the virtual window measures the corrected position.
+  // Compensate before the virtual window measures, then tell Back what this write moved.
   useCompactScrollFallback(
     shownRows,
     viewRef,
     sectionOfRow,
     sectionRowKey,
     getRowId,
-    () => blocks.progress.placed && !blocks.progress.left && !!blocks.progress.ordinalFallback
+    estimateCardHeight === undefined
+      ? undefined
+      : (before, after) => acceptCompensation(before, after)
   );
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
@@ -171,7 +173,7 @@ export function CompactRoomVerticalBody({
 
   // Replies can sort above the saved rows even if Back interrupts the forward
   // slide before Activity hides the overview.
-  const placeList = useScrollAnchorMemory({
+  const { place: placeList, acceptCompensation } = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
     ready: hasRenderedCards && blocks.placeReady,
     passive: variant === 'room' || onViewport ? passivePeek : undefined,

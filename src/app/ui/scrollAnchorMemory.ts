@@ -260,8 +260,8 @@ type ScrollAnchorMemoryOptions = {
  * the rows in view; the next mount scrolls so those rows sit where they were,
  * even if rows above them were added, removed, or reordered meanwhile.
  * Until the reader scrolls or the rows move apart or change order, it keeps
- * them there as late layout resizes the list. It returns a function that puts
- * the mounted list at a place of its own in the same way.
+ * them there as late layout resizes the list. The place command puts the
+ * mounted list at a place of its own in the same way.
  */
 export function useScrollAnchorMemory({
   memory,
@@ -276,7 +276,7 @@ export function useScrollAnchorMemory({
   namedAfterFallback,
   onViewport,
   viewportRevision,
-}: ScrollAnchorMemoryOptions): (place: ScrollAnchorSnapshot) => void {
+}: ScrollAnchorMemoryOptions) {
   const restoreRef = useRef<RestoreState>(undefined);
   const [restarts, setRestarts] = useState(0);
   const readyRef = useRef(ready);
@@ -382,7 +382,7 @@ export function useScrollAnchorMemory({
     scrollRef,
   ]);
 
-  // An ordinal placement owns compensation until a saved row arrives or the reader takes over.
+  // Keep following the ordinal placement, or retire it if the rows changed order.
   // A list commit can change the placed rows without changing the size ResizeObserver sees.
   useLayoutEffect(() => {
     if (progress?.placed && !progress.left && progress.ordinalFallback)
@@ -454,13 +454,13 @@ export function useScrollAnchorMemory({
     };
   }, [saveAndReset, scrollRef]);
 
-  return useCallback(
-    (place: ScrollAnchorSnapshot) => {
+  const place = useCallback(
+    (snapshot: ScrollAnchorSnapshot) => {
       if (progressRef.current) progressRef.current.ordinalFallback = undefined;
       const lastAppliedScrollTop = scrollRef.current?.scrollTop ?? 0;
       restoreRef.current = {
         memoryKey,
-        snapshot: place,
+        snapshot,
         placedRows: [],
         rowOrder: [],
         lastAppliedScrollTop,
@@ -469,4 +469,23 @@ export function useScrollAnchorMemory({
     },
     [memoryKey, scrollRef]
   );
+
+  // Attribute only the list's synchronous compensation, never an earlier scroll by the reader.
+  const acceptCompensation = useCallback(
+    (before: number, after: number) => {
+      const state = restoreRef.current;
+      if (
+        before !== after &&
+        state?.memoryKey === memoryKey &&
+        state.snapshot &&
+        state.lastAppliedScrollTop === before &&
+        progress?.placed &&
+        !progress.left &&
+        progress.ordinalFallback
+      )
+        state.lastAppliedScrollTop = after;
+    },
+    [memoryKey, progress]
+  );
+  return { place, acceptCompensation };
 }

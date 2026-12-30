@@ -29,7 +29,8 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
       : undefined;
   const blocks = useCompactBlocks({ ...options, target: target ?? pending?.id });
   const { ids } = blocks;
-  const prepareEnd = options.estimateHeight === undefined ? undefined : blocks.prepareEnd;
+  const prepareEnd =
+    options.estimateHeight !== undefined && blocks.extentSized ? blocks.prepareEnd : undefined;
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
