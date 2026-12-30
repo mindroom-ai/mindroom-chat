@@ -23,10 +23,14 @@ import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { untilAborted } from '../lib/mindroomRequestError';
 import { isClientClosed, isClientDeactivated } from '../matrix/client/closeClient';
-import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
+import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
-import { exactThreadReceiptState, setThreadReceiptFailed } from '../matrix/receiptReadTs';
+import {
+  exactThreadReceiptState,
+  receiptReadTs,
+  setThreadReceiptFailed,
+} from '../matrix/receiptReadTs';
 import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
 import { getThreadRootReadAction } from '../matrix/room';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
@@ -160,15 +164,20 @@ const nextTask = (): Promise<void> =>
     setTimeout(resolve, 0);
   });
 
+const isReadContextCurrent = (mx: MatrixClient, room: Room, userId: string) =>
+  !isClientDeactivated(mx) && mx.getRoom(room.roomId) === room && mx.getUserId() === userId;
+
 const queuedMainReads = new WeakMap<
   Room,
   { wholeTimeline: boolean; roots: Set<MatrixEvent>; read: Promise<void> }
 >();
-const pendingMainReceipts = new WeakMap<Room, { eventId: string; sent: Promise<void> }>();
+type PendingMainReceipt = { eventId: string; sent: Promise<void>; pruneSeenRoots: boolean };
+const pendingMainReceipts = new WeakMap<Room, PendingMainReceipt>();
 
 const queueMainTimelineRead = (
   mx: MatrixClient,
   room: Room,
+  userId: string,
   hideActivity: boolean,
   openedRoot?: MatrixEvent
 ) => {
@@ -179,21 +188,16 @@ const queueMainTimelineRead = (
     return waiting.read;
   }
   const { roomId } = room;
-  const userId = mx.getUserId();
-  const isCurrent = () =>
-    !isClientDeactivated(mx) && mx.getRoom(roomId) === room && mx.getUserId() === userId;
   const read = nextTask().then(async () => {
     queuedMainReads.delete(room);
-    if (!isCurrent()) return;
+    if (!isReadContextCurrent(mx, room, userId)) return;
 
-    const readTs = userId ? getMainTimelineReadTs(room, userId) : -Infinity;
+    const readTs = getMainTimelineReadTs(room, userId);
     const receiptRoots: MatrixEvent[] = [];
-    if (userId) {
-      for (const root of batch.roots) {
-        const action = getThreadRootReadAction(mx, room, root);
-        if (action === 'seen') rememberSeenThreadRoot(userId, roomId, root, readTs);
-        else if (action === 'receipt') receiptRoots.push(root);
-      }
+    for (const root of batch.roots) {
+      const action = getThreadRootReadAction(mx, room, root, readTs);
+      if (action === 'seen') rememberSeenThreadRoot(userId, roomId, root, readTs);
+      else if (action === 'receipt') receiptRoots.push(root);
     }
     if (!batch.wholeTimeline && !receiptRoots.length) return;
 
@@ -207,7 +211,7 @@ const queueMainTimelineRead = (
       const relatedTo = targetId && events[positions.get(targetId) ?? -1];
       return !targetId || (!!relatedTo && inMainTimelineForReceipt(relatedTo));
     });
-    const readUpTo = userId ? room.getEventReadUpTo(userId) : null;
+    const readUpTo = room.getEventReadUpTo(userId);
     const readIndex = readUpTo ? (positions.get(readUpTo) ?? -1) : -1;
     // Never move backwards, even when the reader's receipt names an unloaded event.
     const candidate = events[targetIndex];
@@ -216,52 +220,53 @@ const queueMainTimelineRead = (
         ? candidate
         : undefined;
     let readsRoot = false;
-    if (userId) {
-      for (const root of receiptRoots) {
-        const rootIndex = positions.get(root.getId());
-        // If the root is out of the window, only a strictly newer target can prove coverage.
-        if (
-          target &&
-          (rootIndex === undefined
-            ? target.getTs() > root.getTs()
-            : targetIndex >= rootIndex && target.getTs() >= root.getTs())
-        ) {
-          readsRoot = true;
-        } else {
-          rememberSeenThreadRoot(userId, roomId, root, readTs);
-        }
+    for (const root of receiptRoots) {
+      const rootIndex = positions.get(root.getId());
+      // If the root is out of the window, only a strictly newer target can prove coverage.
+      if (
+        target &&
+        (rootIndex === undefined
+          ? target.getTs() > root.getTs()
+          : targetIndex >= rootIndex && target.getTs() >= root.getTs())
+      ) {
+        readsRoot = true;
+      } else {
+        rememberSeenThreadRoot(userId, roomId, root, readTs);
       }
     }
     const eventId = target?.getId();
     if (!target || !eventId || (!batch.wholeTimeline && !readsRoot) || mx.isGuest()) return;
 
-    let receipt = pendingMainReceipts.get(room);
-    if (receipt?.eventId !== eventId) {
-      const type = receiptTypeFor(hideActivity);
-      const path = `/rooms/${encodeURIComponent(roomId)}/receipt/${type}/${encodeURIComponent(eventId)}`;
-      const tail = events.at(-1);
-      // The SDK's sendReceipt echoes before the POST succeeds and cannot undo a failed echo.
-      const sent = mx.http
+    const pending = pendingMainReceipts.get(room);
+    if (pending?.eventId === eventId) {
+      pending.pruneSeenRoots ||= readsRoot;
+      return send(pending.sent);
+    }
+    const type = receiptTypeFor(hideActivity);
+    const path = `/rooms/${encodeURIComponent(roomId)}/receipt/${type}/${encodeURIComponent(eventId)}`;
+    const tail = events.at(-1);
+    // The SDK's sendReceipt echoes before the POST succeeds and cannot undo a failed echo.
+    const receipt: PendingMainReceipt = {
+      eventId,
+      pruneSeenRoots: readsRoot,
+      sent: mx.http
         .authedRequest(Method.Post, path, undefined, { thread_id: MAIN_ROOM_TIMELINE })
         .then(() => {
-          if (!userId || !isCurrent()) return;
+          if (!isReadContextCurrent(mx, room, userId)) return;
           const echo = () => room.addLocalEchoReceipt(userId, target, type);
           // Do not clear fresh counts if the timeline advanced while the request was in flight.
           if (room.getLiveTimeline().getEvents().at(-1) === tail) sendOwnReceipt(echo);
           else echo();
+          if (receipt.pruneSeenRoots && isReadContextCurrent(mx, room, userId)) {
+            forgetReadThreadRoots(userId, roomId, target.getTs());
+          }
         })
         .finally(() => {
-          if (pendingMainReceipts.get(room)?.sent === sent) pendingMainReceipts.delete(room);
-        });
-      receipt = { eventId, sent };
-      pendingMainReceipts.set(room, receipt);
-    }
-    try {
-      await receipt.sent;
-    } catch {
-      return; // The root stays unread and retryable; a network failure is not local read proof.
-    }
-    if (userId && readsRoot && isCurrent()) forgetReadThreadRoots(userId, roomId, target.getTs());
+          if (pendingMainReceipts.get(room) === receipt) pendingMainReceipts.delete(room);
+        }),
+    };
+    pendingMainReceipts.set(room, receipt);
+    return send(receipt.sent);
   });
   const batch = {
     wholeTimeline: !openedRoot,
@@ -282,8 +287,9 @@ export const markMainTimelineAsRead = (
   roomId: string,
   hideActivity: boolean
 ): Promise<void> => {
+  const userId = mx.getUserId();
   const room = mx.getRoom(roomId);
-  return room ? queueMainTimelineRead(mx, room, hideActivity) : Promise.resolve();
+  return room && userId ? queueMainTimelineRead(mx, room, userId, hideActivity) : Promise.resolve();
 };
 
 const fetchNewestRelation = async (
@@ -473,13 +479,15 @@ export const markThreadFinishAsRead = async (
 const markThreadRootAsRead = (
   mx: MatrixClient,
   room: Room,
-  rootId: string,
+  userId: string,
+  root: MatrixEvent | undefined,
   hideActivity: boolean
 ) => {
-  const root = room.findEventById(rootId) ?? room.getThread(rootId)?.rootEvent;
-  // The reader's own root is already read; only the replies need a receipt.
-  if (!isConfirmed(root) || root.getSender() === mx.getUserId()) return undefined;
-  return queueMainTimelineRead(mx, room, hideActivity, root);
+  if (!isConfirmed(root) || !isMainTimelineMessageUnread(room, root, userId, -Infinity)) return;
+  // Don't wait a task for an already-read root, but a receipt time estimate can retreat.
+  const readId = room.getEventReadUpTo(userId) ?? undefined;
+  if (root.getTs() <= receiptReadTs(room, room, readId, -Infinity, undefined, userId)) return;
+  return queueMainTimelineRead(mx, room, userId, hideActivity, root);
 };
 
 /**
@@ -534,9 +542,10 @@ export const markThreadAsRead = async (
 ): Promise<void> => {
   // A thread still being created has nothing the server could acknowledge.
   if (!isConfirmedMatrixEventId(rootId)) return;
-  const room = mx.getRoom(roomId);
-  if (!room) return;
   const userId = mx.getUserId();
+  if (!userId) return;
+  const room = mx.getRoom(roomId);
+  if (!room || isClientDeactivated(mx)) return;
   // What the reader has seen is taken now: an edit that arrives while the root is read was not.
   const thread = room.getThread(rootId);
   const sdkTail = thread && !shown ? latestThreadReply(thread) : undefined;
@@ -544,9 +553,19 @@ export const markThreadAsRead = async (
   const known = newer(tail?.target, isConfirmed(seen) ? seen : undefined);
   const shownTarget = shown ? reachedReply(shown, thread, room) : undefined;
   // The root first, so views that update on the thread receipt find the root read too.
-  await markThreadRootAsRead(mx, room, rootId, hideActivity);
-  if (isClientDeactivated(mx) || mx.getRoom(roomId) !== room || mx.getUserId() !== userId) return;
-  const fetched = !shown && !known ? await fetchThreadTail(mx, roomId, rootId) : undefined;
+  await markThreadRootAsRead(
+    mx,
+    room,
+    userId,
+    room.findEventById(rootId) ?? thread?.rootEvent,
+    hideActivity
+  );
+  if (!isReadContextCurrent(mx, room, userId)) return;
+  let fetched: Awaited<ReturnType<typeof fetchThreadTail>>;
+  if (!shown && !known) {
+    fetched = await fetchThreadTail(mx, roomId, rootId);
+    if (!isReadContextCurrent(mx, room, userId)) return;
+  }
   const target = shown
     ? shownTarget
     : (known ??

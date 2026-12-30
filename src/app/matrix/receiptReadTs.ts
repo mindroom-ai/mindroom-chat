@@ -11,7 +11,7 @@ import {
 import { MAIN_ROOM_TIMELINE, ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../lib/isRecord';
-import { isClientClosed, onClientClose } from './client/closeClient';
+import { isClientClosed, isClientDeactivated, onClientClose } from './client/closeClient';
 import { readSavedReceiptEventTs } from './client/savedSyncReceipts';
 import { findReceiptKnownEvent, isDisplayOnlyKnownEvent } from './scopedKnownEvent';
 import {
@@ -57,6 +57,7 @@ const rememberReceipts = (
   synthetic: boolean
 ) => {
   const targets: Parameters<typeof rememberThreadReceiptTargets>[2] = [];
+  let replacedMainGuess = -Infinity;
   for (const { eventId, type, data } of ownReceipts(receiptEvent, userId)) {
     if (data.thread_id === undefined) unthreadedReceiptEvents.set(data, eventId);
     // Only acknowledged receipts can replace the receipts we keep following as events hydrate.
@@ -76,6 +77,15 @@ const rememberReceipts = (
     const ts = typeof data.ts === 'number' ? data.ts : 0;
     if (previous && previous.ts > ts) continue;
     const held = findReceiptKnownEvent(room, eventId);
+    if (
+      threadId === MAIN_ROOM_TIMELINE &&
+      previous &&
+      previous.eventId !== eventId &&
+      previous.ts > (held?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId) ?? ts) &&
+      receiptReadTs(room, room, previous.eventId, -Infinity, undefined, userId) === -Infinity
+    ) {
+      replacedMainGuess = Math.max(replacedMainGuess, previous.ts);
+    }
     if (threadId.startsWith('$')) {
       const thread = room.getThread?.(threadId);
       const find = threadTargetLookup(thread, (id) =>
@@ -102,6 +112,7 @@ const rememberReceipts = (
     if (held) kept.held.add(eventId);
   }
   if (targets.length) rememberThreadReceiptTargets(userId, room.roomId, targets);
+  if (replacedMainGuess > -Infinity) notifyMainReceiptTarget(room, -Infinity, replacedMainGuess);
 };
 
 /** Capture before receipt and hydration listeners update their views. */
@@ -109,7 +120,8 @@ export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
   const userId = mx.getUserId();
   if (!userId || isClientClosed(mx)) return () => undefined;
   const onReceipt = (event: MatrixEvent, room: Room, synthetic?: boolean) => {
-    if (!isClientClosed(mx)) rememberReceipts(event, room, userId, synthetic === true);
+    if (!isClientClosed(mx) && mx.getUserId() === userId)
+      rememberReceipts(event, room, userId, synthetic === true);
   };
   const observe = (event: MatrixEvent) => {
     const room = mx.getRoom(event.getRoomId());
@@ -144,6 +156,37 @@ export const seenReceipt = (room: Room, userId: string, type: ReceiptType, threa
 
 /** Invalidates cached boundaries when hydration or a reset changes named events. */
 export const receiptEventsVersion = (room: Room): number => namedEvents.get(room)?.version ?? 0;
+
+type MainTargetListener = (room: Room, targetTs: number, previousGuessTs: number) => void;
+const mainTargetListeners = new WeakMap<MatrixClient, Set<MainTargetListener>>();
+
+/** Only newly held targets and corrections of an unresolved main receipt's time estimate. */
+export const onMainReceiptTargetChanged = (mx: MatrixClient, notify: MainTargetListener) => {
+  const listeners = mainTargetListeners.get(mx) ?? new Set<MainTargetListener>();
+  mainTargetListeners.set(mx, listeners);
+  listeners.add(notify);
+  const unsubscribe = () => {
+    listeners.delete(notify);
+  };
+  const unbindClose = onClientClose(mx, unsubscribe);
+  return () => {
+    unbindClose();
+    unsubscribe();
+  };
+};
+
+const notifyMainReceiptTarget = (room: Room, targetTs: number, previousGuessTs: number) => {
+  const mx = room.client;
+  const listeners = mainTargetListeners.get(mx);
+  if (
+    !listeners?.size ||
+    isClientDeactivated(mx) ||
+    mx.getUserId() !== room.myUserId ||
+    mx.getRoom(room.roomId) !== room
+  )
+    return;
+  listeners.forEach((notify) => notify(room, targetTs, previousGuessTs));
+};
 
 const proofHydrated = new WeakMap<MatrixClient, Set<(roomId: string) => void>>();
 
@@ -218,17 +261,27 @@ const namedEventsOf = (room: Room): NamedEvents => {
   const kept: NamedEvents = { seen: new Map(), asked: new Map(), held: new Set(), version: 0 };
   namedEvents.set(room, kept);
   if (typeof room.prependListener !== 'function') return kept;
-  const countNamed = (eventId: string | undefined) => {
-    if (!eventId || !kept.asked.has(eventId)) return;
+  const countNamed = (eventId: string | undefined, removed = false) => {
+    const receipts = eventId ? kept.asked.get(eventId) : undefined;
+    if (!eventId || !receipts) return;
     kept.version += 1;
     const event = findReceiptKnownEvent(room, eventId);
-    if (event) kept.held.add(eventId);
-    else kept.held.delete(eventId);
+    if (!event) kept.held.delete(eventId);
+    else if (!kept.held.has(eventId)) {
+      kept.held.add(eventId);
+      if (!removed) {
+        let guessTs = -Infinity;
+        for (const receipt of receipts) {
+          if (receipt.threadId === MAIN_ROOM_TIMELINE) guessTs = Math.max(guessTs, receipt.ts);
+        }
+        if (guessTs > -Infinity) notifyMainReceiptTarget(room, event.getTs(), guessTs);
+      }
+    }
     return event;
   };
-  room.prependListener(RoomEvent.Timeline, (event, _room, _toStart, _removed, data) => {
+  room.prependListener(RoomEvent.Timeline, (event, _room, _toStart, removed, data) => {
     captureReceiptTargets(room, event);
-    if (holdsEvents(room, data.timeline.getTimelineSet())) countNamed(event.getId());
+    if (holdsEvents(room, data.timeline.getTimelineSet())) countNamed(event.getId(), removed);
   });
   room.prependListener(RoomEvent.LocalEchoUpdated, (event) => {
     captureReceiptTargets(room, event);

@@ -946,11 +946,12 @@ export type ThreadRootReadAction = 'receipt' | 'seen';
 export const getThreadRootReadAction = (
   mx: MatrixClient,
   room: Room,
-  root: MatrixEvent
+  root: MatrixEvent,
+  readTs?: number
 ): ThreadRootReadAction | undefined => {
   const selfId = mx.getUserId();
   if (!selfId) return undefined;
-  const readTs = getMainTimelineReadTs(room, selfId);
+  readTs ??= getMainTimelineReadTs(room, selfId);
   if (!isMainTimelineMessageUnread(room, root, selfId, readTs)) return undefined;
   const readUpToId = room.getEventReadUpTo(selfId);
   const timeline = room.getLiveTimeline();

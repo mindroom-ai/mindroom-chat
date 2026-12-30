@@ -21,15 +21,16 @@ import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/eve
 import { RoomEvent, RoomStateEvent, type RoomEventHandlerMap } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
 import {
+  onMainReceiptTargetChanged,
   onReceiptProofHydrated,
   ownReceipts,
-  readTypes,
   receiptReadTs,
-  seenReceipt,
 } from '../../matrix/receiptReadTs';
-import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
+import { isSeenThreadRoot, onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { makeRecentThreadsAtom } from '../../event-store/threads/recentThreads';
@@ -259,7 +260,7 @@ export const useCrossRoomThreadIndex = () => {
         room,
         threadRootId,
         summaryInfo: summaryMap.get(threadRootId),
-        currentUserId: userIdRef.current,
+        currentUserId: effectUserId,
         ...snapshot(threadRootId),
       });
       return entry && !rootEvent && thread && cachedOwnRoots.has(thread)
@@ -315,6 +316,25 @@ export const useCrossRoomThreadIndex = () => {
 
     const enqueueRoomThreads = (room: Room) => {
       getRoomThreads(room).forEach((thread) => enqueueThread(room.roomId, getThreadRootId(thread)));
+    };
+
+    const enqueueMainReceiptRoots = (room: Room, targetTs: number, previousGuessTs = targetTs) => {
+      if (!isEffectCurrent() || roomDisposers.get(room.roomId)?.room !== room) return;
+      // Only the loss of a time estimate can reopen a card. Another receipt may still cover it.
+      const readTs =
+        previousGuessTs > targetTs ? getMainTimelineReadTs(room, effectUserId) : targetTs;
+      if (targetTs === -Infinity && readTs >= previousGuessTs) return;
+      store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
+        if (entry.roomId !== room.roomId || entry.rootSenderId === effectUserId) return;
+        const ts = entry.rootTs;
+        if (ts === undefined) return;
+        if (
+          (entry.isUnread ? ts <= targetTs : ts > readTs && ts <= previousGuessTs) &&
+          !isSeenThreadRoot(effectUserId, room.roomId, entry.threadRootId)
+        ) {
+          enqueueThread(room.roomId, entry.threadRootId);
+        }
+      });
     };
 
     const enqueueTrackedEntriesContainingEventId = (room: Room, eventId: string | undefined) => {
@@ -483,26 +503,13 @@ export const useCrossRoomThreadIndex = () => {
           return removeCrossRoomThreadIndexEntry(current, room.roomId, threadRootId);
         });
       };
-      const enqueueMainReceiptRoots = (userId: string, readTs: number, guessedTs = readTs) => {
-        store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
-          if (entry.roomId !== room.roomId || entry.rootSenderId === userId) return;
-          const ts = entry.rootTs;
-          if (ts === undefined) return;
-          if (entry.isUnread ? ts <= readTs : ts > readTs && ts <= guessedTs) {
-            enqueueThread(room.roomId, entry.threadRootId);
-          }
-        });
-      };
-      // A receipt's send time does not prove that it reads a root. Use the named event.
-      const mainTargetTs = (id: string, userId: string) =>
-        receiptReadTs(room, room, id, -Infinity, undefined, userId);
       const handleReceipt = (event: MatrixEvent) => {
-        const userId = userIdRef.current;
-        if (!userId || !isEffectCurrent() || mx.getRoom(room.roomId) !== room) return;
+        if (!isEffectCurrent() || isClientDeactivated(mx) || mx.getRoom(room.roomId) !== room)
+          return;
 
         const { threadRootIds, mainEventIds, hasUnthreadedReceipt } = getOwnReceiptTargets(
           event,
-          userId
+          effectUserId
         );
         if (hasUnthreadedReceipt) {
           enqueueRoomThreads(room);
@@ -511,22 +518,13 @@ export const useCrossRoomThreadIndex = () => {
 
         threadRootIds.forEach((threadRootId) => enqueueThread(room.roomId, threadRootId));
         if (!mainEventIds.length) return;
-        const readTs = Math.max(...mainEventIds.map((id) => mainTargetTs(id, userId)));
-        if (readTs > -Infinity) enqueueMainReceiptRoots(userId, readTs);
-      };
-      const handleMainReceiptTarget = (eventId: string | undefined) => {
-        const userId = userIdRef.current;
-        if (!eventId || !userId || !isEffectCurrent() || mx.getRoom(room.roomId) !== room) return;
-        for (const type of readTypes) {
-          const receipt = seenReceipt(room, userId, type, MAIN_ROOM_TIMELINE);
-          if (receipt?.eventId !== eventId) continue;
-          const readTs = mainTargetTs(eventId, userId);
-          // A card rebuilt for another reason may already reflect the timestamp fallback.
-          if (readTs > -Infinity) enqueueMainReceiptRoots(userId, readTs, receipt.ts);
-        }
-      };
-      const handleKnownEvents = (_room: Room, eventIds: readonly string[]) => {
-        eventIds.forEach(handleMainReceiptTarget);
+        // Send time does not prove that a receipt reads a root. Use its named event instead.
+        const readTs = Math.max(
+          ...mainEventIds.map((id) =>
+            receiptReadTs(room, room, id, -Infinity, undefined, effectUserId)
+          )
+        );
+        if (readTs > -Infinity) enqueueMainReceiptRoots(room, readTs);
       };
       const handleTimeline = (event: MatrixEvent) => {
         const threadRootId = getThreadRelationRootId(event);
@@ -563,7 +561,6 @@ export const useCrossRoomThreadIndex = () => {
       ) => {
         if (mx.getRoom(room.roomId) !== room) return;
         if (!older && !removed && data?.liveEvent) observePendingThreadTagEcho(room, event, true);
-        if (!removed) handleMainReceiptTarget(event.getId());
         handleTimeline(event);
       };
 
@@ -633,7 +630,6 @@ export const useCrossRoomThreadIndex = () => {
       room.on(RoomEvent.Redaction, handleActiveRunsRoomChange);
       room.on(RoomEvent.Receipt, handleReceipt);
       room.on(RoomEvent.Timeline, handleTimelineEvent);
-      room.on(RoomEvent.KnownEventsChanged, handleKnownEvents);
       room.on(RoomEvent.LocalEchoUpdated, handleTimeline);
       room.on(ThreadEvent.New, handleThread);
       room.on(ThreadEvent.Update, handleThread);
@@ -680,7 +676,6 @@ export const useCrossRoomThreadIndex = () => {
           room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
           room.removeListener(RoomEvent.Receipt, handleReceipt);
           room.removeListener(RoomEvent.Timeline, handleTimelineEvent);
-          room.removeListener(RoomEvent.KnownEventsChanged, handleKnownEvents);
           room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
           room.removeListener(ThreadEvent.New, handleThread);
           room.removeListener(ThreadEvent.Update, handleThread);
@@ -777,9 +772,12 @@ export const useCrossRoomThreadIndex = () => {
       const room = mx.getRoom(roomId);
       if (room) enqueueRoomThreads(room);
     });
+    const unsubscribeMainReceiptTarget = onMainReceiptTargetChanged(mx, enqueueMainReceiptRoots);
     // The card is unread if either the root or its replies are unread. A locally seen root
     // can change after the reply receipt, with no SDK event to refresh the live entry.
-    const unsubscribeSeenRoots = onSeenThreadRootsChange((roomId, rootId) => {
+    const unsubscribeSeenRoots = onSeenThreadRootsChange((roomId, rootId, reason) => {
+      // The receipt already refreshed the roots covered by a local prune.
+      if (reason === 'forget') return;
       const room = roomDisposers.get(roomId)?.room;
       if (!room) return;
       if (rootId) enqueueThread(roomId, rootId);
@@ -919,6 +917,7 @@ export const useCrossRoomThreadIndex = () => {
       unsubscribePendingPins();
       unsubscribePendingTags();
       unsubscribeReceiptProof();
+      unsubscribeMainReceiptTarget();
       unsubscribeSeenRoots();
       unsubscribeTrust();
       stopWaitingForActiveRuns();

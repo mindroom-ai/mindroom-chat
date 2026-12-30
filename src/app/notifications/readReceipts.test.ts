@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { markClientDeactivated } from '../matrix/client/closeClient';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
@@ -85,7 +86,7 @@ const makeClient = (room: unknown) => ({
     () => (rawEvent: ConstructorParameters<typeof MatrixEvent>[0]) => new MatrixEvent(rawEvent)
   ),
   getRoom: vi.fn(() => room),
-  getUserId: vi.fn(() => USER_ID),
+  getUserId: vi.fn((): string | null => USER_ID),
   isGuest: vi.fn(() => false),
   http: { authedRequest: vi.fn().mockResolvedValue({}) },
   sendReadReceipt: vi.fn(),
@@ -225,6 +226,17 @@ describe('markThreadFinishAsRead', () => {
 });
 
 describe('markThreadAsRead', () => {
+  it('does not look up a thread to read without a user', async () => {
+    const mx = makeClient(makeRoom([]));
+    mx.getUserId.mockReturnValue(null);
+
+    await markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false);
+
+    expect(mx.getRoom).not.toHaveBeenCalled();
+    expect(mx.fetchRelations).not.toHaveBeenCalled();
+    expect(mx.sendReceipt).not.toHaveBeenCalled();
+  });
+
   it('sends a receipt on a loaded reply despite a later unresolved room receipt time', async () => {
     const reply = makeThreadReplyEvent('$reply', 2000);
     const room = makeRoom([]);
@@ -430,6 +442,22 @@ describe('markThreadAsRead', () => {
     };
     mx.emit(RoomEvent.Receipt, new MatrixEvent({ type: 'm.receipt', content }), room as never);
     expect(exactThreadReceiptState(room as never, USER_ID, THREAD_ID).readUpToTs).toBe(4);
+  });
+
+  it.each(['account', 'room'])('drops a pending thread tail after %s replacement', async (kind) => {
+    const reply = makeThreadReplyEvent('$remote-reply');
+    const mx = makeClient(makeRoom([]));
+    const tail = deferred<{ chunk: (typeof reply.event)[] }>();
+    mx.fetchRelations.mockReturnValueOnce(tail.promise).mockResolvedValue({ chunk: [] });
+    const read = markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false);
+    await vi.waitFor(() => expect(mx.fetchRelations).toHaveBeenCalledTimes(1));
+
+    if (kind === 'account') markClientDeactivated(mx as never);
+    else mx.getRoom.mockReturnValue(makeRoom([]));
+    tail.resolve({ chunk: [reply.event] });
+    await read;
+
+    expect(mx.sendReceipt).not.toHaveBeenCalled();
   });
 
   it('fetches the authoritative thread tail when the SDK thread model is unavailable', async () => {
