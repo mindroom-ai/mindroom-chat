@@ -240,7 +240,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         !client.isUserIgnored(event.sender) &&
         !hit.isRemoved();
       if (!authorize()) return [];
-      return [{ ...hit, roomId, room, editedAway: !hit.strippedEdit && editedAway, authorize }];
+      return [{ ...hit, roomId, room, editedAway, authorize }];
     });
     const entryFor = (roomId: string, rootId: string) =>
       threadIndex.entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
@@ -254,17 +254,8 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       ]
     );
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
-    for (const {
-      roomId,
-      room,
-      event,
-      target,
-      content,
-      editedAway,
-      strippedEdit,
-      withdrawal,
-      authorize,
-    } of hits) {
+    for (const hit of hits) {
+      const { roomId, room, event, target, content, editedAway, authorize } = hit;
       const { mainEventId: id, threadRootId: rootId, threadTitle: isTitle } = target;
       const title = rootId ? getSummary(roomId, rootId)?.summaryText : undefined;
       const titleText = isTitle ? title : undefined;
@@ -274,8 +265,8 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
           ? recallTargetKey('title', roomId, rootId)
           : recallTargetKey('message', roomId, id);
       if (candidates.has(rowId)) continue;
-      const tier = searchHitTextTier(query, titleText, body, editedAway);
-      if (!tier && (query.strict || editedAway || strippedEdit || withdrawal)) continue;
+      const tier = searchHitTextTier(query, hit, titleText, editedAway, body);
+      if (tier === undefined) continue;
       const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
       const snippet = titleText ?? getPlainSnippet(event, content, body, anchors, t);
       candidates.set(rowId, {

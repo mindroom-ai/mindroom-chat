@@ -444,6 +444,11 @@ describe('collapseThreadTitleHits', () => {
     expect(shown('"launch plan"')).toEqual(['$old']);
     expect(shown('"roadmap sketch"', new Map())).toEqual([]);
     expect(shown('"launch"', new Map())).toEqual(['$old']);
+    const older = new Map([
+      [room, new Map([['$root', { summaryText: 'Roadmap sketch', eventTs: 1 }]])],
+    ]);
+    expect(shown('"roadmap sketch"', older)).toEqual([]);
+    expect(shown('"launch"', older)).toEqual(['$old']);
   });
 
   const editedTitlePage = (

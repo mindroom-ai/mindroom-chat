@@ -208,17 +208,12 @@ export const collapseThreadTitleHits = (
     const kept = items.flatMap((item) => {
       const hit = placed.get(item);
       if (!hit) return [];
-      const { event, target, strippedEdit, withdrawal } = hit;
+      const { event, target, withdrawal } = hit;
       const root = target.threadTitle ? target.threadRootId : undefined;
       const key = root && searchThreadKey(event.room_id, root);
       if (key && listed.has(key)) return [];
       const threadSummary = root ? getSummary(event.room_id, root) : undefined;
-      const title = threadSummary?.summaryText;
-      const editedAway = !strippedEdit && item.editedAway;
-      if (
-        (query.strict || editedAway || strippedEdit || withdrawal) &&
-        !searchHitTextTier(query, title, searchHitText(hit), editedAway)
-      )
+      if (searchHitTextTier(query, hit, threadSummary?.summaryText, item.editedAway) === undefined)
         return [];
       if (key) listed.add(key);
       if (withdrawal) return [{ ...item, event, openTarget: target }];
@@ -231,13 +226,21 @@ export const collapseThreadTitleHits = (
   });
 };
 
-/** Only resolved title text can use title prefixes to match and rank a hit. */
+/** Undefined rejects a hit; a supplied body also scores hits that need ranking but not rechecking. */
 export const searchHitTextTier = (
   query: RecallQuery,
+  hit: NonNullable<ReturnType<typeof projectSearchHit>>,
   title: string | undefined,
-  body: string,
-  editedAway?: boolean
-) => recallTextTier(query, title ?? (editedAway ? '' : body), title !== undefined);
+  wasEditedAway?: boolean,
+  body?: string
+): number | undefined => {
+  const editedAway = wasEditedAway && !hit.strippedEdit;
+  const mustMatch = query.strict || editedAway || hit.strippedEdit || hit.withdrawal;
+  if (!mustMatch && body === undefined) return 0;
+  const text = title ?? (editedAway ? '' : (body ?? searchHitText(hit)));
+  const tier = recallTextTier(query, text, title !== undefined);
+  return tier || !mustMatch ? tier : undefined;
+};
 
 export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>
   useSyncExternalStore(

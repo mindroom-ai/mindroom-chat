@@ -372,6 +372,7 @@ describe('useCommandPaletteMessages', () => {
       early,
       '请稍等片刻再看',
     ]);
+    expect(result.current.items.at(-1)?.recallRank?.tier).toBe(0);
   });
 
   it('leads to the first whole-word match, not to the word inside a longer one', async () => {
