@@ -15,7 +15,6 @@ import {
   type MembershipFold,
 } from './membershipFolds';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import { estimateRoomRowHeight } from './timelineRowEstimate';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 
@@ -109,7 +108,6 @@ const windowTiles = (
     focusItem: undefined,
     messageData,
     isHiddenByPlugin: () => false,
-    isHiddenByPluginId: () => false,
     renderEvent: ({ eventId }: TimelineMessageRow) => <p data-row="true">{eventId}</p>,
     isQuietMarkerRow: () => false,
     membershipFolds: { view, toggle },
@@ -163,6 +161,19 @@ describe('the tiles of a folded membership run', () => {
       ['$m1', ['break']],
       ['$msg2', ['day', '$msg2']],
     ]);
+  });
+
+  it('prices the new day after an undated membership break on that day', () => {
+    const loaded = [...events.slice(0, -1), msgEvent('$next', DAY_1 + DAY_MS + 120_000)];
+    const { projection, view } = windowTiles(loaded);
+    const { estimateSize } = roomTimelineRowSizing({
+      replyPolicy: {},
+      compactLayout: false,
+      roomRowsRef: { current: projection.rows },
+      membershipFoldsRef: { current: view },
+    });
+    expect(mounted(loaded).at(-1)).toEqual(['$next', ['day', '$next']]);
+    expect(estimateSize(2)).toBe(102.5);
   });
 
   it('gives every row of the window an element the paginator finds, a closed fold of 35 too', () => {
@@ -406,6 +417,7 @@ describe('roomTimelineRowSizing with membership folds', () => {
       view
     );
     const { estimateSize, getItemKey } = roomTimelineRowSizing({
+      replyPolicy: {},
       compactLayout,
       showThreadRepliesInRoom: false,
       roomWindowRows: rows,
@@ -425,29 +437,17 @@ describe('roomTimelineRowSizing with membership folds', () => {
 
   it("prices a closed fold as its break alone and an open fold's first row with its break", () => {
     const closed = sizing(false, false);
-    const plain = (rows: MatrixEvent[]) =>
-      rows.map(
-        (row, index) => estimateRoomRowHeight(row, rows[index - 1], { threadBadge: false }) + 0.5
-      );
-    // No row of the list is priced at nothing.
-    expect(closed.estimates).toEqual([plain(closed.rows)[0], 42.5, plain(closed.rows)[2]]);
+    expect(closed.estimates).toEqual([68.5, 34.5, 102.5]);
     const open = sizing(false, true);
-    const openPlain = plain(open.rows);
-    expect(open.estimates).toEqual([
-      openPlain[0],
-      openPlain[1]! + 42,
-      openPlain[2],
-      openPlain[3],
-      openPlain[4],
-    ]);
+    expect(open.estimates).toEqual([68.5, 62.5, 28.5, 28.5, 68.5]);
     // The fold's row keeps its key, the tile and the focus of its break, open or closed.
     expect(closed.keys[1]).toBe('$m1');
     expect(open.keys[1]).toBe('$m1');
   });
 
   it('prices them in the Compact layout', () => {
-    expect(sizing(true, false).estimates).toEqual([96, 42.5, 96]);
-    expect(sizing(true, true).estimates).toEqual([96, 96 + 42, 96, 96, 96]);
+    expect(sizing(true, false).estimates).toEqual([96, 34.5, 96]);
+    expect(sizing(true, true).estimates).toEqual([96, 96 + 34, 96, 96, 96]);
   });
 
   it('starts a fold at the height of the rows of the last render that it holds', () => {

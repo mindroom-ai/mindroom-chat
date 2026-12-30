@@ -4,6 +4,8 @@ import {
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
 import { isTrustedAgentSender } from '../matrix/protocol/untrustedContent';
+import { planFolds } from './membershipFolds';
+import type { FoldBreakRow } from './timelineRowFold';
 import { isTrustedMindroomAgent, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
 
 /**
@@ -30,17 +32,23 @@ export const threadRowAuthor = (
   return fromAgent ? 'agent' : 'person';
 };
 
-/**
- * A consecutive group of rows folded behind a break (`TurnBreak`) in a finished thread turn.
- */
+/** A finished turn's intermediate rows or a run of scheduled prompts. */
 export type ThreadTurnFold = {
   /** The group's rows in order; the first draws the break. */
   hiddenIds: readonly string[];
   /** How many of them are messages, not quiet markers: what the break counts. */
   count: number;
+  scheduled?: { firstTs: number; lastTs: number };
+};
+
+export type ScheduledTurnRules = {
+  qualifies: (event: MatrixEvent) => boolean;
+  isSkipped: (event: MatrixEvent) => boolean;
+  breakBefore?: (event: MatrixEvent, index: number) => boolean;
 };
 
 export type ThreadTurnRules = {
+  scheduled?: ScheduledTurnRules;
   /** A row that ends the turn before it and starts its own: a person's message, a wake-up. */
   startsTurn: (event: MatrixEvent) => boolean;
   /** A visible anchor, such as a direct reply or card, which separates foldable groups. */
@@ -73,12 +81,22 @@ const MIN_FOLDED_MESSAGES = 2;
  * Before the answer, visible anchors split the rows into groups that fold if they have at least two messages.
  * Unfinished turns and turns that would hide a pinned row stay unfolded.
  * Edits, reactions and rows other plans hide take no part.
+ * Scheduled prompts fold separately, even if their turns have not finished.
  */
 export const planThreadTurnFolds = (
   events: readonly MatrixEvent[],
   rules: ThreadTurnRules
 ): ThreadTurnFold[] => {
-  const folds: ThreadTurnFold[] = [];
+  const { scheduled } = rules;
+  const folds: ThreadTurnFold[] = scheduled
+    ? planFolds(events, scheduled, 1, (event) =>
+        scheduled.qualifies(event) ? event : undefined
+      ).map(({ eventIds, values }) => ({
+        hiddenIds: eventIds,
+        count: eventIds.length,
+        scheduled: { firstTs: values[0]!.getTs(), lastTs: values.at(-1)!.getTs() },
+      }))
+    : [];
   const foldTurn = (start: number, end: number, lastTurn: boolean) => {
     if (!events[start]?.getId() || (lastTurn && rules.lastTurnBusy)) return;
     const rows: MatrixEvent[] = [];
@@ -126,6 +144,7 @@ export const planThreadTurnFolds = (
   };
   let turnStart: number | undefined;
   events.forEach((event, index) => {
+    // A scheduled prompt already starts an ordinary turn, so it cannot be in both folds.
     if (!rules.startsTurn(event)) return;
     if (turnStart !== undefined) foldTurn(turnStart, index, false);
     turnStart = index;
@@ -134,15 +153,35 @@ export const planThreadTurnFolds = (
   return folds;
 };
 
+type ThreadTurnBreak = {
+  fold: ThreadTurnFold;
+  open: boolean;
+  /** Only a scheduled break takes part in the row context walk. */
+  row?: FoldBreakRow & { lastTs: number };
+};
+
 /** What the open thread shows of its fold groups, with the reader's choice for each. */
 export type ThreadTurnFoldView = {
   /** Rows of closed groups sized as nothing: all but the first, which draws the break. */
   hiddenIds: ReadonlySet<string>;
   /** Each group's break, under the ID of its first row. */
-  breaks: ReadonlyMap<string, { fold: ThreadTurnFold; open: boolean }>;
+  breaks: ReadonlyMap<string, ThreadTurnBreak>;
+  closedBreakKeys: ReadonlySet<string>;
+  /** The break representing each closed member, including the first. */
+  closedAnchorById: ReadonlyMap<string, string>;
 };
 
-export const EMPTY_TURN_FOLD_VIEW: ThreadTurnFoldView = { hiddenIds: new Set(), breaks: new Map() };
+export const EMPTY_TURN_FOLD_VIEW: ThreadTurnFoldView = {
+  hiddenIds: new Set(),
+  breaks: new Map(),
+  closedBreakKeys: new Set(),
+  closedAnchorById: new Map(),
+};
+
+export const closedTurnRow = (view: ThreadTurnFoldView | undefined, id: string) => {
+  const anchorId = view?.closedAnchorById.get(id);
+  return anchorId ? { anchorId, row: view?.breaks.get(anchorId)?.row } : undefined;
+};
 
 /** The rows `folds` hide and their breaks, a group open where `isOpen` says so. */
 export const viewThreadTurnFolds = (
@@ -151,12 +190,29 @@ export const viewThreadTurnFolds = (
 ): ThreadTurnFoldView => {
   if (folds.length === 0) return EMPTY_TURN_FOLD_VIEW;
   const hiddenIds = new Set<string>();
-  const breaks = new Map<string, { fold: ThreadTurnFold; open: boolean }>();
-  folds.forEach((fold) => {
-    const open = isOpen(fold);
-    if (!open) fold.hiddenIds.slice(1).forEach((id) => hiddenIds.add(id));
+  const breaks = new Map<string, ThreadTurnBreak>();
+  const closedBreakKeys = new Set<string>();
+  const closedAnchorById = new Map<string, string>();
+  for (const fold of folds) {
     const breakRowId = fold.hiddenIds[0];
-    if (breakRowId) breaks.set(breakRowId, { fold, open });
-  });
-  return { hiddenIds, breaks };
+    if (!breakRowId) continue;
+    const open = isOpen(fold);
+    const state: ThreadTurnBreak = { fold, open };
+    breaks.set(breakRowId, state);
+    if (open) continue;
+    closedBreakKeys.add(breakRowId);
+    for (const id of fold.hiddenIds) {
+      closedAnchorById.set(id, breakRowId);
+      if (id !== breakRowId) hiddenIds.add(id);
+    }
+    if (fold.scheduled) {
+      state.row = {
+        dated: true,
+        unread: true,
+        replyAnchorId: fold.hiddenIds.at(-1) ?? breakRowId,
+        lastTs: fold.scheduled.lastTs,
+      };
+    }
+  }
+  return { hiddenIds, breaks, closedBreakKeys, closedAnchorById };
 };

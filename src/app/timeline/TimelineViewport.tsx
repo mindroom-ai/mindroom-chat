@@ -111,6 +111,7 @@ import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { useRoomTimelineNavigationController } from './roomTimelineNavigationController';
 import { useTimelineReadReceiptController } from './timelineReadReceiptController';
 import { renderTimelineTiles } from './roomTimelineRows';
+import type { TimelineReplyPolicy } from './timelineReply';
 import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
 import { InlineCanvasOwners } from '../messages/canvas/InlineCanvasFrame';
 import type { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
@@ -143,7 +144,7 @@ export const useTimelineEnvironment = () => {
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const zoomSetting = useSettingValue(settingsAtom, 'pageZoom');
   const pageZoom = Number.isFinite(zoomSetting) && zoomSetting > 0 ? zoomSetting : 100;
-  const foldedBodyPx = useMemo(() => {
+  const rootFontPx = useMemo(() => {
     const root = typeof document === 'undefined' ? undefined : document.documentElement;
     const computed = root && getComputedStyle(root).fontSize;
     const inlineSize = root?.style.fontSize;
@@ -151,7 +152,7 @@ export const useTimelineEnvironment = () => {
     // the previous setting until usePageZoom's effect runs.
     const appliedZoom = (inlineSize?.endsWith('%') && parseFloat(inlineSize)) || 100;
     const pxPerPercent = computed?.endsWith('px') ? parseFloat(computed) / appliedZoom : 16 / 100;
-    return MESSAGE_COLLAPSED_MAX_HEIGHT_EM * pxPerPercent * pageZoom;
+    return pxPerPercent * pageZoom;
   }, [pageZoom]);
   const settings = {
     hideActivity: !!useSettingValue(settingsAtom, 'hideActivity'),
@@ -179,7 +180,8 @@ export const useTimelineEnvironment = () => {
     navigateRoomThread,
     ignoredUsersSet,
     settings,
-    foldedBodyPx,
+    rootFontPx,
+    foldedBodyPx: MESSAGE_COLLAPSED_MAX_HEIGHT_EM * rootFontPx,
     compactLayout: settings.messageLayout === MessageLayout.Compact,
     filters,
   };
@@ -596,11 +598,9 @@ export type TimelineViewportProps = {
     | 'messageData'
   > & {
     renderEvent?: Parameters<typeof renderTimelineTiles>[0]['renderEvent'];
-    messageData: Pick<
-      TimelineMessageData,
-      'approvalTimeline' | 'voiceTranscripts' | 'handleOpenReply'
-    > &
-      Partial<TimelineMessageData>;
+    replyPolicy: TimelineReplyPolicy & Pick<TimelineMessageData, 'voiceTranscripts'>;
+    messageData: Pick<TimelineMessageData, 'approvalTimeline' | 'handleOpenReply'> &
+      Partial<Omit<TimelineMessageData, keyof TimelineReplyPolicy>>;
   };
 };
 
@@ -703,8 +703,8 @@ export function TimelineViewport(p: TimelineViewportProps) {
   const { virtualItems } = list.heldLayout;
   const { captureRowEvents } = feature;
   const mergedMessageData = useMemo(
-    () => ({ ...EMPTY_MESSAGE_DATA, ...p.tiles.messageData }),
-    [p.tiles.messageData]
+    () => ({ ...EMPTY_MESSAGE_DATA, ...p.tiles.messageData, ...p.tiles.replyPolicy }),
+    [p.tiles.messageData, p.tiles.replyPolicy]
   );
   // Rows call captureRowEvents.run() during render. Commit and prune their buckets here
   // before the parent useDecryptionRepaint effect reconciles its event subscriptions.
