@@ -1200,11 +1200,7 @@ const startGlobalCapture = (target: Runtime): void => {
       primary: event.isPrimary,
       pointer_count: event.pointerType === 'touch' ? 1 : 0,
     });
-    if (
-      action.surface === 'timeline' &&
-      event.target instanceof Element &&
-      isDeepTraceRecording()
-    ) {
+    if (action.surface === 'timeline' && event.target instanceof Element) {
       const contact = readFinishedWorkContact(event.target);
       if (contact) recordDeepTraceEvent(FINISHED_WORK_CONTACT_EVENT, contact);
     }
