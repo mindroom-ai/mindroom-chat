@@ -362,6 +362,7 @@ type FakeMediaRoom = EventEmitter & {
     setTrackSubscriptionPermissions: Mock;
   };
   switchActiveDevice: Mock;
+  startAudio: Mock;
 };
 
 const mediaRooms = () => fakes.rooms as FakeMediaRoom[];
@@ -1789,6 +1790,43 @@ describe("RoomCall members' media", () => {
     remoteDevice(onlyMediaRoom(), OTHER_IDENTITY).subscribe();
 
     expect(playing()).toBe(1);
+  });
+
+  it('keeps playback detached through unlock, new speakers, and membership updates while Sound is Off', async () => {
+    const { call, session } = setup();
+    const members = [membership(OTHER, OTHER_DEVICE), membership(CAROL, CAROL_DEVICE)];
+    session.memberships = members;
+    await call.join();
+    const media = onlyMediaRoom();
+    const permissions = media.localParticipant.setTrackSubscriptionPermissions;
+    const first = remoteDevice(media, OTHER_IDENTITY);
+    first.subscribe();
+    expect(playing()).toBe(1);
+    const permissionCalls = permissions.mock.calls.length;
+
+    call.setSound(false);
+    expect(playing()).toBe(0);
+    expect(first.track.attachedElements).toEqual([]);
+    expect(permissions).toHaveBeenCalledTimes(permissionCalls);
+
+    await call.resumeAudio();
+    expect(media.startAudio).toHaveBeenCalledOnce();
+    expect(first.track.attachedElements).toEqual([]);
+    const late = remoteDevice(media, CAROL_IDENTITY);
+    const outsider = remoteDevice(media, '@outsider:calls.test:OUTSIDER');
+    late.subscribe();
+    outsider.subscribe();
+    const attachments = () => [first, late, outsider].map(({ track }) => track.attachedElements);
+    expect(playing()).toBe(0);
+    expect(attachments()).toEqual([[], [], []]);
+    session.setMemberships(members);
+    expect(playing()).toBe(0);
+    expect(attachments()).toEqual([[], [], []]);
+
+    call.setSound(true);
+    call.setSound(true);
+    expect(playing()).toBe(2);
+    expect(attachments().map((elements) => elements.length)).toEqual([1, 1, 0]);
   });
 
   it('removes only the element of a track LiveKit detached before reporting it unsubscribed', async () => {
