@@ -88,7 +88,7 @@ export const useThreadGapRecovery = ({
         },
         threadId
       );
-    const appendInLoadedSpan = (events: MatrixEvent[], adopt?: AdoptRepairEvent) => {
+    const appendInLoadedSpan = (events: MatrixEvent[], ...handoff: [adopt?: AdoptRepairEvent]) => {
       if (!active) return;
       const latest = latestRef.current;
       const recoveredEvents = keepRecoveredEventsInLoadedSpan(
@@ -96,7 +96,7 @@ export const useThreadGapRecovery = ({
         events,
         latest.getLoadedEvents?.() ?? []
       );
-      if (recoveredEvents.length) latest.append(threadId, recoveredEvents, adopt);
+      if (recoveredEvents.length) latest.append(threadId, recoveredEvents, ...handoff);
     };
     const refresh = async () => {
       dirty = true;
@@ -157,7 +157,7 @@ export const useThreadGapRecovery = ({
             threadId,
             cachedPage,
             debugTraceId: latestRef.current.debugTraceId,
-            onRepaired: (events, adopt) => appendInLoadedSpan([...events], adopt),
+            onRepaired: (events, ...handoff) => appendInLoadedSpan([...events], ...handoff),
           }).catch((error: unknown) => {
             // eslint-disable-next-line no-console
             console.warn('[thread-gap-recovery] reconcile rejected', error);

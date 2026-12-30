@@ -107,20 +107,8 @@ export type ScheduleReconcileArgs = {
    * targets and fetched events that may not have entered the SDK timeline.
    * Pass `adopt` to the render sink so it can transfer accepted instances.
    *
-   * Why the batch is handed to the callback (P5-GATE-FIX v3): the
-   * complete-coverage cache-first path skips SDK bootstrap by design;
-   * `useThreadRenderState.buildThreadEvents` reads the SDK-populated
-   * `thread.events` AND the component-owned
-   * `fallbackThreadEventsState.events`. SDK-only injection leaves the
-   * fallback state stale on that path. The component-side callback
-   * routes this batch through `setSupplementalThreadEvents(threadId,
-   * batch)`, whose internal `mergeThreadRenderEvents` dedups by event
-   * id — so re-passing a live-known event is a no-op. Keeping this
-   * boundary out of the engine preserves the P3.3 render-only
-   * invariant (engine does NOT import `setSupplementalThreadEvents`).
-   *
-   * The intent remains a single batched render tick — the caller does
-   * not need to distinguish which repair changed what.
+   * Cache-first renderers may hold events outside the SDK, so they need the
+   * repaired batch even when some events already entered the SDK timeline.
    */
   readonly onRepaired?: (repairedEvents: readonly MatrixEvent[], adopt?: AdoptRepairEvent) => void;
   /**
@@ -379,13 +367,22 @@ const addFetchedEventsToThread = (
     newestElsewhereTs = Math.max(newestElsewhereTs, timeline.getNewestEventTs() ?? -Infinity);
   });
   const liveEvents = events.filter((event) => event.getTs() > newestElsewhereTs);
-  liveEvents.forEach((event) => {
-    if (!timelineSet.eventIdToTimeline(event.getId()!)) adopt(event);
-  });
+  const offeredIds = new Set<string>();
+  const prepareForInsertion = (batch: MatrixEvent[]) => {
+    // The SDK keeps the first unplaced copy of each ID in insertion order.
+    // Transfer only that copy, before the SDK compares local timestamps.
+    for (const event of batch) {
+      const id = event.getId();
+      if (!id || offeredIds.has(id) || timelineSet.eventIdToTimeline(id)) continue;
+      offeredIds.add(id);
+      adopt(event);
+    }
+    return batch;
+  };
   const [earliest] = thread.events;
   // A window that starts at the root already reaches the thread's start.
   if (earliest !== undefined && earliest.getId() === thread.id) {
-    thread.addEventsAsHistory(liveEvents);
+    thread.addEventsAsHistory(prepareForInsertion(liveEvents));
     return;
   }
   const newerIndex = earliest
@@ -393,8 +390,12 @@ const addFetchedEventsToThread = (
     : -1;
   const backfillCount = newerIndex === -1 ? liveEvents.length : newerIndex;
   // Backfill is prepended one event at a time, so it goes in newest first.
-  if (backfillCount > 0) thread.addEvents(liveEvents.slice(0, backfillCount).reverse(), true);
-  if (backfillCount < liveEvents.length) thread.addEventsAsHistory(liveEvents.slice(backfillCount));
+  if (backfillCount > 0) {
+    thread.addEvents(prepareForInsertion(liveEvents.slice(0, backfillCount).reverse()), true);
+  }
+  if (backfillCount < liveEvents.length) {
+    thread.addEventsAsHistory(prepareForInsertion(liveEvents.slice(backfillCount)));
+  }
 };
 
 /**

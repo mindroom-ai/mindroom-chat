@@ -14,7 +14,7 @@ export const releaseDetachedDecryptionsOnAbort = (
   copies: readonly MatrixEvent[],
   signal: AbortSignal
 ) => {
-  // SDK 45.2 has no public cancellation API. Its remover uses MatrixEvent identity, not ID.
+  // SDK 45.4.0 has no public cancellation API. Its remover uses MatrixEvent identity, not ID.
   const queue = getPendingKeyQueue(mx);
   if (!queue?.getEventsPendingRoomKey || !queue.removeEventFromPendingList) return;
 

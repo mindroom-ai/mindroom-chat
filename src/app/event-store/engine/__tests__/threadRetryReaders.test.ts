@@ -18,18 +18,23 @@ import {
   Room,
   type IEvent,
 } from 'matrix-js-sdk';
+import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import 'fake-indexeddb/auto';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import type { HydratedThreadCachePage } from '../../threads/types';
+import { deferred } from '../../../threads/open/test-utils/deferred';
 import { hydrateThreadFromCache } from '../../../threads/open/threadOpenCacheController';
 import { runThreadOpenCacheFirst } from '../../../threads/open/threadOpenCacheFirst';
 import { keepRecoveredEventsInLoadedSpan } from '../../../threads/open/useThreadGapRecovery';
 import { useThreadTimelineState } from '../../../timeline/useThreadTimelineState';
 import {
+  beginThreadReconcileContinuation,
   captureCacheStoreWriteLease,
+  loadThreadReconcileContinuation,
   readCachedThreadSnapshot,
   saveThreadEventsToCacheCommitted,
 } from '../../cache/db';
@@ -43,7 +48,7 @@ import { aggregateCachedRelationEvents } from '../../cache/eventCacheEditUtils';
 import { deleteCacheStoreDb } from '../../cache/db/cacheStoreDb';
 import { buildThreadCacheCoverage } from '../../cache/threadCacheCoverage';
 import { getThreadOpenSeedSnapshot } from '../../cache/threadOpenSeedCache';
-import { createBackfillScheduler } from '../backfillScheduler';
+import { createInitializedThreadForRoot } from '../../sdk/threadBootstrapSdk';
 import { scheduleReconcile, type ScheduleReconcileArgs } from '../reconciler';
 import { createSyncEngine } from '../syncEngine';
 import { enqueueThreadApprovalBackfill } from '../threadApprovalBackfill';
@@ -54,14 +59,6 @@ const REPLY = '$retry-reply';
 const SENDER = '@retry-sender:example.org';
 const VIEWER = '@retry-viewer:example.org';
 const RELATION = { rel_type: 'm.thread', event_id: ROOT };
-
-const gate = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
 
 const fixture = async () => {
   await initAsync();
@@ -118,6 +115,7 @@ const fixture = async () => {
           next_batch: path.endsWith(ROOT) ? 'older' : undefined,
         });
       }
+      if (path.endsWith(`/rooms/${ROOM}/event/${ROOT}`)) return Response.json(root);
       if (path.endsWith('/keys/upload')) return Response.json({ one_time_key_counts: {} });
       if (path.endsWith('/keys/query')) return Response.json({ device_keys: {} });
       if (path.endsWith('/room_keys/version')) {
@@ -142,9 +140,8 @@ const fixture = async () => {
     return room;
   };
   const room = installedRoom();
-  const scheduler = createBackfillScheduler({ mx });
   const engine = createSyncEngine({ mx });
-  const { sessionId } = engine;
+  const { sessionId, scheduler } = engine;
   await mx.initRustCrypto({ useIndexedDB: false });
   const crypto = mx.getCrypto();
   if (!crypto) throw new Error('Missing fixture crypto');
@@ -153,7 +150,7 @@ const fixture = async () => {
   };
   const pending = () => eventDecryptor.getEventsPendingRoomKey(ROOM, keySession);
   const holdAttempt = () => {
-    const hold = gate();
+    const hold = deferred<void>();
     const backend = crypto as unknown as CryptoBackend;
     const decryptEvent = backend.decryptEvent.bind(backend);
     const spy = vi.spyOn(backend, 'decryptEvent').mockImplementation(async (event) => {
@@ -232,6 +229,7 @@ const fixture = async () => {
   return {
     mx,
     room,
+    root,
     reply,
     replies,
     olderReplies,
@@ -255,7 +253,6 @@ const fixture = async () => {
     },
     close: async () => {
       scheduler.abortAll();
-      engine.stop();
       mx.stopClient();
       sender.close();
       roomId.free();
@@ -294,7 +291,9 @@ it.each(['cache', 'approval', 'reconcile'] as const)(
       const retried = vi.fn();
       waiter.on(MatrixEventEvent.Decrypted, retried);
       for (const age of [55, 99]) {
-        f.replies[0] = { ...f.reply, unsigned: { ...f.reply.unsigned, age } };
+        // The cache rereads the same stored wire; server responses carry a newer age.
+        if (reader !== 'cache')
+          f.replies[0] = { ...f.reply, unsigned: { ...f.reply.unsigned, age } };
         await read();
         const pending = await f.settle();
         expect(pending).toHaveLength(1);
@@ -484,8 +483,8 @@ it('keeps unused reconciliation retries across Back and gap filtering until rend
     const waiter = warm[1]!;
     const originalTimestamp = waiter.localTimestamp;
     const holdRelations = () => {
-      const requested = gate();
-      const release = gate();
+      const requested = deferred<void>();
+      const release = deferred<void>();
       f.deferRelations(async () => {
         requested.resolve();
         await release.promise;
@@ -501,7 +500,9 @@ it('keeps unused reconciliation retries across Back and gap filtering until rend
     expect(aborted).toBe(true);
     expect(await cancelled).toMatchObject({ aborted: true, repaired: false });
     expect(await f.read(f.room, () => false)).toBeUndefined();
-    expect((await f.settle()).every((event, index) => event === warm[index])).toBe(true);
+    const stillPending = await f.settle();
+    expect(stillPending).toHaveLength(2);
+    expect(stillPending.every((event, index) => event === warm[index])).toBe(true);
     expect(f.onRepaired).not.toHaveBeenCalled();
 
     const age = 7000;
@@ -575,7 +576,9 @@ it('keeps unused reconciliation retries across Back and gap filtering until rend
     const adoptedTimestamp = waiter.localTimestamp;
     expect(adoptedTimestamp).toBeGreaterThanOrEqual(before - age);
     expect(adoptedTimestamp).toBeLessThanOrEqual(Date.now() - age);
-    expect(waiter.getAge()).toBe(f.reply.unsigned.age);
+    expect(waiter.getAge(), 'restamping uses server age without rewriting the original wire').toBe(
+      f.reply.unsigned.age
+    );
     expect(canPersistDecryptedEvent(waiter, f.sessionId)).toBe(false);
 
     f.replies.shift();
@@ -592,6 +595,121 @@ it('keeps unused reconciliation retries across Back and gap filtering until rend
     await f.close();
   }
 });
+
+it.each(['backfill', 'forward'] as const)(
+  'keeps the skipped copy reusable after SDK %s and a full gap reset',
+  async (direction) => {
+    const f = await fixture();
+    const supportsThreads = vi.spyOn(f.mx, 'supportsThreads').mockReturnValue(true);
+    const previousSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    try {
+      f.mx.canSupport.set(Feature.RelationsRecursion, ServerSupport.Stable);
+      const thread = createInitializedThreadForRoot(f.room, new MatrixEvent(f.root));
+      const backfill = direction === 'backfill';
+      const anchor = {
+        ...f.root,
+        event_id: '$loaded-anchor',
+        origin_server_ts: f.reply.origin_server_ts + (backfill ? 1 : -1),
+        content: { msgtype: 'm.text', body: 'loaded', 'm.relates_to': RELATION },
+      };
+      thread.addEvents([new MatrixEvent(anchor)], false);
+      expect(
+        await saveThreadEventsToCacheCommitted(f.sessionId, ROOM, ROOT, [anchor], f.root, 'older')
+      ).toBe(true);
+      await beginThreadReconcileContinuation(f.sessionId, ROOM, ROOT, {
+        generation: 'scan',
+        startedAt: Date.now(),
+        overlapEventIds: [anchor.event_id],
+        nextToken: 'older',
+      });
+
+      const unbundled = { ...f.reply, unsigned: { age: 5000 } };
+      const reference = {
+        ...anchor,
+        event_id: '$reference',
+        origin_server_ts: f.reply.origin_server_ts + 2,
+        type: 'io.mindroom.reference',
+        content: { 'm.relates_to': { rel_type: 'm.reference', event_id: REPLY } },
+      };
+      // A reference was added (backfill) or redacted (forward) before head validation.
+      const bundled = {
+        ...unbundled,
+        unsigned: {
+          ...unbundled.unsigned,
+          'm.relations': { 'm.reference': { chunk: [{ event_id: reference.event_id }] } },
+        },
+      };
+      f.olderReplies.push(backfill ? unbundled : bundled);
+      f.replies.splice(0, 1, ...(backfill ? [reference, anchor, bundled] : [unbundled, anchor]));
+      const head = deferred<void>();
+      const release = deferred<void>();
+      f.deferRelations(async () => {
+        if (f.fetches() === 2) {
+          head.resolve();
+          await release.promise;
+        }
+      });
+      let current = true;
+      let repair!: ReturnType<typeof f.reconcile>;
+      const append = vi.fn();
+      await runThreadOpenCacheFirst({
+        debugTraceId: undefined,
+        notifyEventsChanged: vi.fn(),
+        onCacheHydrated: vi.fn(),
+        hydrateThreadFromCache: () => f.read(),
+        isCurrentThreadOpen: () => current,
+        scheduleReconcile: ({ cachedPage, onRepaired }) =>
+          (repair = f.reconcile(cachedPage, onRepaired)),
+        room: f.room,
+        threadId: ROOT,
+        setSupplementalThreadEvents: append,
+        shouldScrollToLatestOnOpen: true,
+      });
+      await head.promise;
+      current = false;
+      release.resolve();
+      expect(await repair).toMatchObject({ repaired: true, durable: true, iterations: 2 });
+      expect(await loadThreadReconcileContinuation(f.sessionId, ROOM, ROOT)).toBeUndefined();
+      expect(append).not.toHaveBeenCalled();
+      const placed = thread.findEventById(REPLY)!;
+      expect(placed.getUnsigned()['m.relations']).toEqual(bundled.unsigned['m.relations']);
+      const initial = await f.settle();
+      expect(initial).toHaveLength(2);
+      const losing = initial.find((event) => event !== placed)!;
+      expect(losing.getUnsigned()['m.relations']).toBeUndefined();
+      expect(thread.events.includes(losing)).toBe(false);
+
+      // After the reference is redacted the server once again returns the unbundled reply.
+      f.olderReplies.length = 0;
+      f.replies.splice(0, f.replies.length, unbundled);
+      const reread = async () => {
+        const snapshot = await readCachedThreadSnapshot(f.sessionId, ROOM, ROOT);
+        return f.reconcile({
+          ...snapshot,
+          cacheCoverage: buildThreadCacheCoverage({
+            ...snapshot,
+            eventCount: snapshot.events.length,
+          }),
+        });
+      };
+      expect(await reread()).toMatchObject({ fetchedCount: 1, aborted: false });
+      expect(await f.settle()).toHaveLength(2);
+      // Gap recovery can discard the entire old window, including the duplicate lookup.
+      await thread.resetLiveTimeline();
+      expect(f.room.findEventById(REPLY)).toBeUndefined();
+      expect(await reread()).toMatchObject({ fetchedCount: 1, aborted: false });
+      expect.soft(await f.settle(), 'the skipped original should still be offered').toHaveLength(2);
+      await f.lateKey();
+      expect(losing.getContent().body).toBe('invented reply');
+      expect(placed.getContent().body).toBe('invented reply');
+    } finally {
+      Thread.hasServerSideSupport = previousSupport;
+      supportsThreads.mockRestore();
+      await f.close();
+    }
+  }
+);
 
 it('keeps one in-flight cache retry and one SDK decryption listener per relation owner across render mounts', async () => {
   const f = await fixture();
