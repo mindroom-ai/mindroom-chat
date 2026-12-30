@@ -333,6 +333,10 @@
     "voiceBundleBlocked": "L'envoi d'une autre pièce jointe est toujours en cours ou nécessite votre attention. Attendez, réessayez ou supprimez les pièces jointes en échec, puis renvoyez ce message."
   },
   "threadActions": {
+    "pinInRoom": "Épingler dans le salon",
+    "unpinInRoom": "Désépingler du salon",
+    "pinToMySidebar": "Épingler dans ma barre latérale",
+    "unpinFromMySidebar": "Désépingler de ma barre latérale",
     "more": "Options du fil",
     "open": "Ouvrir le fil",
     "tags": "Modifier les étiquettes",
@@ -1701,10 +1705,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Supprimer",
-        "invite": "Inviter",
-        "settings": "Paramètres",
-        "leave": "Quitter",
         "pinToSidebar": "Épingler dans la barre latérale",
         "setSuggested": "Définir comme suggéré",
         "unpinFromSidebar": "Désépingler de la barre latérale",

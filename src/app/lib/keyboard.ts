@@ -33,6 +33,19 @@ type ComposingEventLike = Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>
 export const isComposingKey = (event: ComposingEventLike): boolean =>
   !!(event.nativeEvent ?? event).isComposing || event.keyCode === 229;
 
+export const isContextMenuKey = (
+  event: Omit<KeyEventLike, 'preventDefault'> &
+    Pick<KeyboardEvent, 'repeat' | 'defaultPrevented'> &
+    ComposingEventLike
+): boolean =>
+  (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) &&
+  !event.defaultPrevented &&
+  !event.repeat &&
+  !event.altKey &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !isComposingKey(event);
+
 type EscapeEventLike = ComposingEventLike &
   Pick<Event, 'stopPropagation'> &
   Partial<Pick<Event, 'defaultPrevented'>>;

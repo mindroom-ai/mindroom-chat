@@ -1,4 +1,9 @@
 import { style } from '@vanilla-extract/css';
+import { MIN_TARGET } from './styles/touchTarget';
+
+export const SwitchTarget = style({
+  '@media': { '(pointer: coarse)': { minBlockSize: MIN_TARGET } },
+});
 
 export const Label = style({});
 

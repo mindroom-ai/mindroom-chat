@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -8,6 +9,7 @@ import '../../src/index.css';
 import i18n from '../../src/app/i18n/i18n';
 import { DarkTheme } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
+import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { AllThreadsList } from '../../src/app/threads/all/AllThreadsList';
 import * as css from '../../src/app/threads/all/SpaceThreads.css';
@@ -67,10 +69,12 @@ const roomsById = new Map<string, SpaceRoomItem>();
 const mx = {
   getSafeUserId: () => '@morgan:example.org',
   getUserId: () => '@morgan:example.org',
+  getAccountData: () => undefined,
   getHomeserverUrl: () => 'https://example.org',
   getRoom: (id: string) => roomsById.get(id)?.room ?? null,
   getSyncState: () => SyncState.Syncing,
   on: () => undefined,
+  off: () => undefined,
   removeListener: () => undefined,
   mxcUrlToHttp: (mxcUrl: string) => avatarUrls.get(mxcUrl) ?? null,
 } as unknown as MatrixClient;
@@ -82,6 +86,7 @@ const ROOMS: readonly SpaceRoomItem[] = ['backend-api', 'web-client'].map((name)
     room: {
       roomId,
       name,
+      myUserId: mx.getSafeUserId(),
       client: mx,
       getMyMembership: () => 'join',
       isSpaceRoom: () => false,
@@ -95,14 +100,22 @@ const ROOMS: readonly SpaceRoomItem[] = ['backend-api', 'web-client'].map((name)
       getThread: (id: string) => {
         const rootEvent = rootEventsByRoom.get(roomId)?.get(id);
         return rootEvent
-          ? { rootEvent, findEventById: () => rootEvent, initialize: () => Promise.resolve() }
+          ? {
+              rootEvent,
+              events: [],
+              findEventById: () => rootEvent,
+              initialize: () => Promise.resolve(),
+              getUnfilteredTimelineSet: () => ({
+                getLiveTimeline: () => ({ getNeighbouringTimeline: () => null }),
+              }),
+            }
           : undefined;
       },
       findEventById: (id: string) => rootEventsByRoom.get(roomId)?.get(id),
       getOldestThreadedReceiptTs: () => Infinity,
       getThreadUnreadNotificationCount: () => 0,
       getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
-      getLiveTimeline: () => ({ getState: () => roomState }),
+      getLiveTimeline: () => ({ getState: () => roomState, getEvents: () => [] }),
       currentState: roomState,
       on: () => undefined,
       off: () => undefined,
@@ -196,38 +209,44 @@ const sections: readonly CompactThreadSection[] = [
   { id: 'quiet', rootIds: quietEntries.map((e) => e.key) },
 ];
 
+const queryClient = new QueryClient();
+
 function Fixture() {
   const [folded, setFolded] = useState<readonly CompactThreadSectionId[]>(['quiet']);
   const [scrollMemory] = useState<ScrollAnchorMemory>(() => new Map());
   return (
-    <MemoryRouter initialEntries={['/!space:example.org/threads']}>
-      <MatrixClientProvider value={mx}>
-        <div className={css.ThreadListHost} style={{ width: 1100, height: 680 }}>
-          <AllThreadsList
-            entryKeys={allEntries.map((e) => e.key)}
-            entryByKey={entryByKey}
-            sections={isFlat ? undefined : sections}
-            needsYouActivityTs={isFlat ? undefined : needsYouActivityTs}
-            foldedSections={folded}
-            onReorderSections={() => undefined}
-            onToggleSectionFold={(id) =>
-              setFolded((prev) =>
-                prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-              )
-            }
-            roomsById={roomsById}
-            showRoomBadge
-            snoozeNow={NOW}
-            metaVersion={1}
-            isSettled
-            showLoading={false}
-            scrollMemory={scrollMemory}
-            scrollMemoryKey="!space:example.org"
-            onOpenThread={() => undefined}
-          />
-        </div>
-      </MatrixClientProvider>
-    </MemoryRouter>
+    <ClientConfigProvider value={{}}>
+      <MemoryRouter initialEntries={['/!space:example.org/threads']}>
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={mx}>
+            <div className={css.ThreadListHost} style={{ width: 1100, height: 680 }}>
+              <AllThreadsList
+                entryKeys={allEntries.map((e) => e.key)}
+                entryByKey={entryByKey}
+                sections={isFlat ? undefined : sections}
+                needsYouActivityTs={isFlat ? undefined : needsYouActivityTs}
+                foldedSections={folded}
+                onReorderSections={() => undefined}
+                onToggleSectionFold={(id) =>
+                  setFolded((prev) =>
+                    prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+                  )
+                }
+                roomsById={roomsById}
+                showRoomBadge
+                snoozeNow={NOW}
+                metaVersion={1}
+                isSettled
+                showLoading={false}
+                scrollMemory={scrollMemory}
+                scrollMemoryKey="!space:example.org"
+                onOpenThread={() => undefined}
+              />
+            </div>
+          </MatrixClientProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    </ClientConfigProvider>
   );
 }
 

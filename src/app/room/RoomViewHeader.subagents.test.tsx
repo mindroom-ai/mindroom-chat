@@ -551,7 +551,9 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     expect(badgeOf(toggle())).toBe('1');
     expect(menuDots()).toHaveLength(0);
     openMenu();
-    const actionGroup = renderer?.root.findAllByType(MenuGroup)[0];
+    const actionGroup = renderer?.root
+      .findAllByType(MenuGroup)
+      .find((group) => group.props.label === 'View');
     expect(actionGroup?.findAllByType(MenuEntry).map((entry) => entry.props.label)).toEqual([
       'Compact view',
       'Thread filters',
@@ -1185,6 +1187,28 @@ describe("the Sub-agents panel's toggle in the room header", () => {
       pressEscape(leave);
       expect(more.getAttribute('aria-expanded')).toBe('false');
       await vi.waitFor(() => expect(document.activeElement).toBe(more));
+    } finally {
+      unmount();
+    }
+  });
+
+  it('closes More Options when the beside thread changes without replacing its button', () => {
+    const props = { openThreadId: THREAD };
+    const { host, rerender, unmount } = renderDomHeader(props);
+    try {
+      const more = host.querySelector<HTMLButtonElement>('[data-room-more-options]')!;
+      actInDom(() => more.click());
+      expect(more.getAttribute('aria-expanded')).toBe('true');
+      const leave = Array.from(host.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Leave Room'
+      )!;
+      expect(leave.isConnected).toBe(true);
+
+      props.openThreadId = '$other:example.org';
+      rerender();
+      expect(host.querySelector('[data-room-more-options]')).toBe(more);
+      expect(more.getAttribute('aria-expanded')).toBe('false');
+      expect(leave.isConnected).toBe(false);
     } finally {
       unmount();
     }

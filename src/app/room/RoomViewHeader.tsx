@@ -23,6 +23,9 @@ import classNames from 'classnames';
 import { Avatar, Badge, Box, Icons, Text, config, toRem } from 'folds';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { useAnchoredHeaderPopup, RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
+import { useObjectMenuState, type ObjectMenuOpening } from '../ui/useObjectMenuState';
+import { useObjectMenuTrigger } from '../ui/useObjectMenuTrigger';
+import { useLiveAnchor } from '../ui/useAnchoredCard';
 import { PageHeader } from '../ui/page/Page';
 import { RoomTopicViewer } from './RoomTopicViewer';
 import { RoomAvatar, RoomIcon } from '../avatars/RoomAvatar';
@@ -197,6 +200,9 @@ const cornerDot = (marker: `data-${string}`, variant: 'Primary' | 'Success' = 'P
 );
 
 // Menu entries use More Options as their popup's opener, not the row shortcut.
+type RoomMenuOpening = ObjectMenuOpening &
+  ({ fromButton: true; trigger: HTMLButtonElement } | { fromButton?: false });
+
 const openedFromRow = (opener?: HTMLButtonElement) =>
   opener?.isConnected === true && !opener.hasAttribute('data-room-more-options');
 
@@ -412,26 +418,31 @@ export function RoomViewHeader({
     ? t('mindroomUi.subagents.hide')
     : t('mindroomUi.subagents.show');
 
+  const menuButton = useCallback(
+    () =>
+      headerRef.current?.querySelector<HTMLButtonElement>('[data-room-more-options]') ?? undefined,
+    [headerRef]
+  );
   // Dismissal or an opener disappearing returns lost focus to the opener or this header’s ⋮.
   const headerFocusTarget = useCallback(
-    (opener?: HTMLElement) =>
-      opener?.isConnected
-        ? opener
-        : (headerRef.current?.querySelector<HTMLButtonElement>('[data-room-more-options]') ??
-          false),
-    [headerRef]
+    (opener?: HTMLElement) => (opener?.isConnected ? opener : (menuButton() ?? false)),
+    [menuButton]
+  );
+  const focusHeader = useCallback(
+    (opener?: HTMLElement) => {
+      const target = headerFocusTarget(opener);
+      if (!target || target.getClientRects().length === 0) return;
+      const { activeElement, body } = target.ownerDocument;
+      if (!activeElement || activeElement === body) target.focus({ preventScroll: true });
+    },
+    [headerFocusTarget]
   );
   const restoreFocusAfterDismiss = useCallback(
     (opener?: HTMLElement) => {
       // Run after the trap has let go, unless another control already received focus.
-      requestAnimationFrame(() => {
-        const target = headerFocusTarget(opener);
-        if (!target || target.getClientRects().length === 0) return;
-        const { activeElement, body } = target.ownerDocument;
-        if (!activeElement || activeElement === body) target.focus({ preventScroll: true });
-      });
+      requestAnimationFrame(() => focusHeader(opener));
     },
-    [headerFocusTarget]
+    [focusHeader]
   );
   const restoreOverlayFocus = (opener: HTMLElement | undefined, dismissed?: boolean) => {
     if (dismissed || (dismissed === false && !opener?.isConnected)) {
@@ -439,9 +450,32 @@ export function RoomViewHeader({
     }
   };
 
-  const canvasesHere = showCanvases && canvases ? canvases : [];
+  const canvasesHere = showCanvases ? canvases : [];
   const needsCanvasChooser = canvasesHere.length > 1;
-  const menu = useHeaderPopup(restoreFocusAfterDismiss);
+  const { opening, open, close, finish, trap, layerRef } = useObjectMenuState<RoomMenuOpening>(
+    `${room.roomId}:${conversationThreadId ?? ''}:${passive}`,
+    undefined,
+    focusHeader
+  );
+  const button = opening?.fromButton ? opening.trigger : undefined;
+  const onMenuButtonGone = useCallback(() => {
+    // Return to More Options, not to the opener whose anchor is no longer visible.
+    if (opening) close(opening, true, true);
+  }, [opening, close]);
+  const buttonAnchor = useLiveAnchor(button, onMenuButtonGone);
+  const menuOpener = button ?? menuButton();
+  const openMenuFromButton = (trigger?: HTMLButtonElement) => {
+    if (trigger) open({ anchor: trigger.getBoundingClientRect(), trigger, fromButton: true });
+  };
+  const menuTrigger = useObjectMenuTrigger(
+    (anchor, trigger) =>
+      open({ anchor, trigger: trigger.tabIndex >= 0 ? trigger : (menuButton() ?? trigger) }),
+    {
+      enabled: !passive,
+      allowControl: (control) =>
+        control.matches('[data-room-header-title], [data-room-more-options]'),
+    }
+  );
   const [roomDialog, setRoomDialog] = useAtom(roomDestinationDialogAtom);
   const pinsHere = !passive && roomDialog?.roomId === room.roomId ? roomDialog : undefined;
   const closePins = useCallback(() => {
@@ -479,9 +513,9 @@ export function RoomViewHeader({
   const fromMenu =
     (act: (menuButton: HTMLButtonElement | undefined) => void, overflowToggle = false) =>
     () => {
-      menu.close();
-      act(menu.opener);
-      if (!mobile && overflowToggle) restoreFocusAfterDismiss(menu.opener);
+      finish();
+      act(menuOpener);
+      if (!mobile && overflowToggle) restoreFocusAfterDismiss(menuOpener);
     };
   const canvasShownHere = canvasesHere.some((canvas) => canvas.canvasId === openCanvasId);
   const toggleCanvas = (canvasId: string) => {
@@ -795,10 +829,8 @@ export function RoomViewHeader({
     ) : (
       <Fragment key={entry.id}>{entry.row}</Fragment>
     );
-  const menuEntries = entries.filter(
-    ({ placement, id }) => placement !== 'row' && (mobile || !promoted.has(id))
-  );
-  // What only works in the open room, before the room's own actions in the menu.
+  const menuEntries = entries.filter(({ placement }) => placement !== 'row');
+  // What only works in the open room remains reachable alongside promoted shortcuts.
   const roomEntries =
     menuEntries.length > 0 &&
     menuEntries.map((entry) =>
@@ -819,8 +851,8 @@ export function RoomViewHeader({
         label: t('mindroomUi.threads.mindroomRoomViewHeader.moreOptions'),
         icon: Icons.VerticalDots,
         popup: 'menu',
-        expanded: !!menu.opener,
-        run: menu.open,
+        expanded: !!opening,
+        run: openMenuFromButton,
         marker: 'data-room-more-options',
         // A promoted button already shows its own badge.
         badge:
@@ -843,6 +875,7 @@ export function RoomViewHeader({
         if (currentTarget.contains(target)) focusedAction.current = target;
       }}
       onBlur={forgetActionFocus}
+      {...menuTrigger}
     >
       {/* On phones the name leads: the top bar's menu button above it reaches the list. */}
       <Box grow="Yes" alignItems="Center" gap="300" style={{ minWidth: 0 }}>
@@ -866,9 +899,15 @@ export function RoomViewHeader({
           </Avatar>
         )}
         <Box direction="Column" style={{ minWidth: 0 }}>
-          <Text as="h1" size="H5" truncate={!linkRoomName} {...ownDirectionLine}>
+          <Text
+            as="h1"
+            size="H5"
+            tabIndex={linkRoomName ? undefined : 0}
+            truncate={!linkRoomName}
+            {...ownDirectionLine}
+          >
             {linkRoomName ? (
-              <Link className={HeaderRoomLink} to={roomPath(room.roomId)}>
+              <Link className={HeaderRoomLink} to={roomPath(room.roomId)} data-room-header-title>
                 <Text as="span" size="Inherit" truncate style={{ display: 'block' }}>
                   {roomName}
                 </Text>
@@ -925,19 +964,20 @@ export function RoomViewHeader({
       />
       {pinsHere && !pinsHere.opener && <RoomPinMenu room={room} requestClose={closePins} modal />}
       <PopOut
-        anchor={menu.anchor}
+        anchor={buttonAnchor && button ? buttonAnchor : opening?.anchor}
         position="Bottom"
         align="End"
         offset={4}
         content={
-          <FocusTrap focusTrapOptions={menu.trap}>
+          <FocusTrap focusTrapOptions={trap}>
             <RoomActionsMenu
+              ref={layerRef}
               room={room}
               spaceId={space?.roomId}
               threadId={threadId}
-              opener={menu.opener}
+              opener={menuOpener}
               submenuSide="Left"
-              close={menu.close}
+              close={finish}
               showDialog={showDialog}
               roomEntries={roomEntries}
             />

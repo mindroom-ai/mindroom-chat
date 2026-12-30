@@ -4,10 +4,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { FocusTrap } from 'focus-trap-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeSpaceThreadEntry } from '../../threads/all/allThreads.test.shared';
-import {
-  makeFakeListClient,
-  makeFakeListRoom,
-} from '../../threads/all/test-utils/fakeListRoom';
+import { makeFakeListClient, makeFakeListRoom } from '../../threads/all/test-utils/fakeListRoom';
 import { renderAllThreadsList } from '../../threads/all/test-utils/renderAllThreadsList';
 
 // Render PopOut content inline and bypass jsdom zero-layout visibility check on FocusTrap,
@@ -40,7 +37,10 @@ describe('AllThreadsList real ThreadActionsMenu integration', () => {
   it('opens the real ThreadActionsMenu with each card room power levels and restores focus on Escape', async () => {
     const rooms = [
       makeFakeListRoom(ROOM_MOD, 'Engineering', { knownRootIds: ['$mod-root'] }),
-      makeFakeListRoom(ROOM_READONLY, 'Announcements', { userLevel: 0, knownRootIds: ['$ro-root'] }),
+      makeFakeListRoom(ROOM_READONLY, 'Announcements', {
+        userLevel: 0,
+        knownRootIds: ['$ro-root'],
+      }),
     ];
 
     const modEntry = makeSpaceThreadEntry({
@@ -70,7 +70,7 @@ describe('AllThreadsList real ThreadActionsMenu integration', () => {
     const modMenu = await screen.findByRole('menu', {}, { timeout: 4000 });
     expect(within(modMenu).getByRole('menuitem', { name: 'Open thread' })).toBeTruthy();
     expect(within(modMenu).getByRole('menuitem', { name: 'Resolve' })).toBeTruthy();
-    expect(within(modMenu).getByRole('menuitem', { name: /Pin thread/i })).toBeTruthy();
+    expect(within(modMenu).getByRole('menuitem', { name: /Pin in room/i })).toBeTruthy();
     expect(within(modMenu).getByRole('menuitem', { name: /Edit tags/i })).toBeTruthy();
     expect(within(modMenu).getByRole('menuitem', { name: 'Copy thread link' })).toBeTruthy();
 
@@ -94,7 +94,7 @@ describe('AllThreadsList real ThreadActionsMenu integration', () => {
     expect(within(roMenu).getByRole('menuitem', { name: 'Open thread' })).toBeTruthy();
     expect(within(roMenu).getByRole('menuitem', { name: 'Copy thread link' })).toBeTruthy();
     expect(within(roMenu).queryByRole('menuitem', { name: 'Resolve' })).toBeNull();
-    expect(within(roMenu).queryByRole('menuitem', { name: /Pin thread/i })).toBeNull();
+    expect(within(roMenu).queryByRole('menuitem', { name: /Pin in room/i })).toBeNull();
     expect(within(roMenu).queryByRole('menuitem', { name: /Edit tags/i })).toBeNull();
 
     const roOpenItem = within(roMenu).getByRole('menuitem', { name: 'Open thread' });

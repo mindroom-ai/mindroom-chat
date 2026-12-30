@@ -7049,7 +7049,7 @@
     },
     {
       "id": "threads",
-      "summary": "“Resolve” marks a thread done for the room; “Not for me” hides it only for you until you reply or are mentioned. “Snooze” defers only unpinned, unresolved threads. “Fork thread” branches; “Pin thread” keeps it atop the list and pins its first message; “Keep on the side” keeps it open beside another.",
+      "summary": "“Resolve” marks a thread done for the room; “Not for me” hides it only for you until you reply or are mentioned. “Snooze” defers only unpinned, unresolved threads. “Fork thread” branches; “Pin in room” keeps it atop the room’s list and pins its first message; “Pin to my sidebar” is only for you; “Keep on the side” keeps it open beside another.",
       "title": "Threads"
     },
     {
@@ -7059,7 +7059,7 @@
     },
     {
       "id": "rooms-and-spaces",
-      "summary": "Spaces group rooms. “Archive Room” hides a room without leaving; “Leave Room” ends membership. In the room menu, Notifications → Mute silences alerts.",
+      "summary": "Find “More Options” on a room’s sidebar row, its header, or its card in a space overview. “Archive Room” hides a room without leaving; “Leave Room” ends membership. In the room menu, Notifications → Mute silences alerts.",
       "title": "Rooms & spaces"
     },
     {
@@ -7579,7 +7579,7 @@
       "question": "How do I filter or sort threads in a room?"
     },
     {
-      "answer": "When offered in an open thread, “Fork thread” under “Thread options” (⋮) branches from the latest message. To branch from an earlier sent message, look for “Fork from here” in its “More Options” (⋮) menu. To branch into another room, choose “Fork to room…” in either menu when offered and select the destination room. Send the draft’s first message to create a separate thread without changing the original.",
+      "answer": "Choose “Fork thread” in “Thread options” (⋯ or ⋮) on a list row, card, or open thread to branch from the latest eligible message. A list hides the fork actions if it can’t verify the latest messages. To branch from an earlier sent message, choose “Fork from here” in its “More Options” (⋮) menu. To branch into another room, choose “Fork to room…” when offered and select a room you can post threads in; encrypted threads can only go to encrypted rooms. Write the draft’s first message and press “Send message” to create the fork without changing the original.",
       "group": "threads",
       "id": "fork-thread",
       "keywords": [
@@ -7589,7 +7589,7 @@
         "direction"
       ],
       "links": [],
-      "question": "How do I branch a thread from an earlier message?"
+      "question": "How do I fork a thread or branch from an earlier message?"
     },
     {
       "answer": "With a supported Mac and an eligible agent, use “Give Mac Access” in the room header or room menu (“More Options”, ⋮), or “Mac Access” if access is already active. In the native app, “/desktop” by itself also opens the dialog when access is available. In the Mac app, choose the agent, then “Allow Full Access” to allow everything, or “Choose limits...” to set limits and confirm with “Allow with limits”. Screen control and shell approval are set per agent, but the allowed apps, folders, and shell switch are shared by all agents paired with your account. If this agent already has access, choose “Edit limits...” and “Save limits” to change it, or “Disconnect” (beside this Mac if several computers are listed) to end it. Screen control also needs macOS Accessibility and Screen Recording permission for MindRoom.",
@@ -7657,7 +7657,7 @@
       "question": "How do I stop following a thread or make it show up again?"
     },
     {
-      "answer": "If you have permission to invite, choose “Invite” in the room menu (“More Options”, ⋮). Search by name or Matrix ID, use People or Agents to narrow the list, and choose “Invite” beside the result. For a space, choose “Invite” in its menu; in a space overview, the header menu has “Invite” and an individual room’s menu has “Invite” if you can invite there. Find the room’s member list with “Show Members” in its header or room menu.",
+      "answer": "If you have permission to invite, choose “Invite” in the room menu (“More Options”, ⋮). Search by name or Matrix ID, use People or Agents to narrow the list, and choose “Invite” beside the result. For a space, choose “Invite” in its menu; in a space overview, the header menu has “Invite” and a joined room’s card menu has the same room “Invite” action if you can invite there. Find the room’s member list with “Show Members” in its header or room menu.",
       "group": "rooms-and-spaces",
       "id": "invite-to-room",
       "keywords": [
@@ -7721,7 +7721,7 @@
       "question": "How do I jump to messages on a certain date?"
     },
     {
-      "answer": "Choose “Leave Room” in the room menu (“More Options”, ⋮) and confirm with “Leave” (or “Leave and forget” if you turned on forgetting). For a space, choose “Leave Space” in its menu, or “Leave Space” in the header menu of its overview, then confirm with “Leave”. An individual room’s menu in the space overview also offers “Leave” when you’re a member. If you just want to hide the room without leaving it, use “Archive Room” instead.",
+      "answer": "Choose “Leave Room” in the room menu (“More Options”, ⋮) and confirm with “Leave” (or “Leave and forget” if you turned on forgetting). For a space, choose “Leave Space” in its menu, or “Leave Space” in the header menu of its overview, then confirm with “Leave”. You can also leave a joined room from its card menu in the space overview. If you just want to hide the room without leaving it, use “Archive Room” instead.",
       "group": "rooms-and-spaces",
       "id": "leave-room",
       "keywords": [
@@ -7746,7 +7746,7 @@
       "question": "How do I log out of Chat?"
     },
     {
-      "answer": "For one room and its threads, choose “Mark as Read” in the room menu (“More Options”, ⋮). To mark the rooms listed across Home as read, choose “Mark as Read” in “Home Options” (⋮). Chat also marks an open conversation as read when you are at its latest messages and the app is in focus.",
+      "answer": "For one room and its threads, choose “Mark as Read” in the room menu (“More Options”, ⋮). To mark the rooms listed across Home as read, choose “Mark as Read” in Home’s “Home Options” (⋮), or right-click or hold the “Home” rail button to open the same menu. Chat also marks an open conversation as read when you are at its latest messages and the app is in focus.",
       "group": "navigation",
       "id": "mark-as-read",
       "keywords": [
@@ -7844,7 +7844,7 @@
       "question": "How do I set or clear my personal status?"
     },
     {
-      "answer": "When you can pin a thread, choose “Pin thread” in “Thread options” (⋯ or ⋮) to keep it at the top of its list or section. To label a thread you can edit, use “Edit tags” or the tag controls in that menu, then use the tag filter to find labeled threads. When tags are read-only, look for “Tags”. To undo a thread pin, choose “Unpin thread”.",
+      "answer": "If you can pin for the room, choose “Pin in room” in “Thread options” (⋯ or ⋮), or use the card’s “Pin thread” button. To undo it, choose “Unpin from room” or “Unpin thread”. To label a thread you can edit, open “Edit tags” or use the tag controls in that menu, then select a tag. When tags are read-only, look for “Tags”.",
       "group": "threads",
       "id": "pin-and-tag-thread",
       "keywords": [
@@ -7866,7 +7866,7 @@
       "question": "How do I pin or tag a thread?"
     },
     {
-      "answer": "If you have permission, choose “Pin Message” in the message’s “More Options” (⋮) to add it to “Pinned Messages” in the room header or room menu (“More Options”, ⋮). To remove the pin, choose “Unpin Message” in the message menu. “Pin thread” in “Thread options” (⋯ or ⋮) instead keeps the whole thread at the top of its list or section, and adds its first message to the pinned messages.",
+      "answer": "If you have permission, choose “Pin Message” in the message’s “More Options” (⋮) to add it to “Pinned Messages” in the room header or room menu (“More Options”, ⋮). To remove the pin, choose “Unpin Message” in the message menu. “Pin in room” in “Thread options” (⋯ or ⋮) keeps the thread at the top of its room list or section and pins its first message. A personal sidebar pin doesn’t add anything to the room’s pinned messages.",
       "group": "messages",
       "id": "pin-message",
       "keywords": [
@@ -8242,7 +8242,7 @@
       "question": "How do I show or hide tool calls in one thread, one room, or everywhere?"
     },
     {
-      "answer": "Open Settings → Sidebar and toggle the buttons you want to see. On desktop you can also open a sidebar button’s context menu and use the switches under “Show in sidebar” or choose “Sidebar settings…”. Choose “Pin to Sidebar” in a space’s menu or in a thread card’s menu in “All threads” (global or inside a space), when offered. Use “Unpin from Sidebar” to remove just that shortcut.",
+      "answer": "Open Settings → Sidebar and toggle the buttons you want to see. On desktop you can also open a sidebar button’s context menu and use the switches under “Show in sidebar” or choose “Sidebar settings…”. In a space menu, choose “Pin to Sidebar” or “Unpin from Sidebar”. For a thread that qualifies for “Live threads”, choose “Pin to my sidebar” in “Thread options” (⋯ or ⋮) when offered. It doesn’t need room pin permission; choose “Unpin from my sidebar” to remove only your pin.",
       "group": "navigation",
       "id": "sidebar-buttons",
       "keywords": [
@@ -8284,7 +8284,7 @@
       "question": "Can I hide a thread until tomorrow morning?"
     },
     {
-      "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header menu or the space’s menu to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Resume where I left off”, “All threads”, or “Overview” for the next time you open it.",
+      "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Resume where I left off”, “All threads”, or “Overview” for the next time you open it.",
       "group": "rooms-and-spaces",
       "id": "sort-room-list",
       "keywords": [
@@ -8298,7 +8298,7 @@
       "question": "How do I sort the room list or choose where a space opens?"
     },
     {
-      "answer": "If you can manage what’s in the space, open its menu and expand “Add to space”, or use the “Add” chip by an editable subspace in the overview. Choose “Add Existing Room” or “Add Existing Sub-space” to link one you already have: tick it and press “Apply Changes”. Choose “New Room” or “New Sub-space” to make one there, enter a name, and press “Create”. If you can edit the space, “Remove” in a room’s overview row menu only unlinks it; it does not make you leave the room. To take a sub-room off its parent room, open the sub-room’s room menu (“More Options”, ⋮), select the removal entry that names the parent, when offered, then confirm with “Remove”; this removes the listing without deleting the room. If you can edit the space, use “Set Suggested” in a room’s overview row menu to show a “Suggested” badge, or “Unset Suggested” to take it off.",
+      "answer": "If you can manage what’s in the space, open its menu and expand “Add to space”, or choose “Space overview” in the space menu and use the “Add” chip by an editable subspace. Choose “Add Existing Room” or “Add Existing Sub-space” to link one you already have: tick it and press “Apply Changes”. Choose “New Room” or “New Sub-space” to make one there, enter a name, and press “Create”. If you can edit the space, choose the removal entry that names the space in the card’s menu to unlink the listing without leaving the room. To take a sub-room off its parent room, open the sub-room’s room menu (“More Options”, ⋮), select the removal entry that names the parent, when offered, then confirm with “Remove”; this removes the listing without deleting the room. If you can edit the space, use “Set Suggested” in a room’s overview row menu to show a “Suggested” badge, or “Unset Suggested” to take it off.",
       "group": "rooms-and-spaces",
       "id": "space-contents",
       "keywords": [

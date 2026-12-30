@@ -243,6 +243,7 @@ const oddRows = (menu: Locator) =>
     return rows
       .filter((row) => {
         const { height } = row.getBoundingClientRect();
+        if (row.getAttribute('role') === 'menuitemcheckbox') return height < 44;
         return row.hasAttribute('aria-describedby')
           ? height < rowHeight - 0.5
           : Math.abs(height - rowHeight) > 0.5;
@@ -389,20 +390,28 @@ const checkSame = (room: Case, { seen, problems }: Read, tag: string) => {
   );
   expect(seen['row-button'], `${where}: row menu entries`).toEqual(expected);
   const { header } = seen;
-  const extra = header.slice(0, Math.max(0, header.length - expected.length));
-  expect(header.slice(extra.length), `${where}: header menu ends with the shared entries`).toEqual(
-    expected
+  const exit = expected.findIndex(
+    ({ name }) =>
+      name.startsWith('Remove from ') || name === 'Archive Room' || name === 'Leave Room'
   );
+  const beforeExit = expected.slice(0, exit);
+  const atExit = expected.slice(exit);
+  const extra = header.slice(beforeExit.length, header.length - atExit.length);
+  expect(
+    header.slice(0, beforeExit.length),
+    `${where}: header starts with the shared reading, room and preferences entries`
+  ).toEqual(beforeExit);
+  expect(header.slice(-atExit.length), `${where}: exit stays at the bottom`).toEqual(atExit);
   const unknown = extra.filter(({ name }) => !IN_ROOM.some((pattern) => pattern.test(name)));
   expect(unknown, `${where}: header-only entries depend on the open room`).toEqual([]);
   expect(
     problems,
-    `${where}: rows shorter than their text, rows not ${MENU_ROW} px tall on a touch screen, menus Escape left open`
+    `${where}: rows shorter than their text, ordinary rows not ${MENU_ROW} px or switches below 44 px on a touch screen, menus Escape left open`
   ).toEqual([]);
 };
 
 /** A keyboard reaches the disabled Invite, hears why, and cannot start it. */
-const checkKeyboard = async (page: Page, room: Case) => {
+const checkKeyboard = async (page: Page, room: Case, engine: Engine) => {
   await page.goto(room.room);
   const link = sidebarLink(page, room.roomId);
   // Focus in the row shows its button; Tab reaches it, except in WebKit on macOS, where Tab
@@ -433,6 +442,43 @@ const checkKeyboard = async (page: Page, room: Case) => {
   await page.keyboard.press('Escape');
   await expect(roomMenu(page)).toHaveCount(0);
   await expect(button).toBeFocused();
+
+  const heading = page.getByRole('heading', { name: 'Vendor Updates', exact: true });
+  if (engine === 'chromium') {
+    await expect(heading).toBeVisible();
+    const word = await heading.evaluate((element) => {
+      const range = new Range();
+      range.setStart(element.firstChild!, 0);
+      range.setEnd(element.firstChild!, 'Vendor'.length);
+      const { x, y, width, height } = range.getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    });
+    await page.mouse.dblclick(word.x, word.y);
+    await expect(heading).toBeFocused();
+    const selection = () => page.evaluate(() => document.getSelection()?.toString());
+    expect(await selection()).toBe('Vendor');
+    await page.keyboard.press('Shift+F10');
+    await expect(roomMenu(page)).toHaveCount(0);
+    expect(await selection()).toBe('Vendor');
+    await page.keyboard.press('ContextMenu');
+    await expect(roomMenu(page)).toHaveCount(0);
+    expect(await selection()).toBe('Vendor');
+  }
+
+  const more = roomMoreOptions(page);
+  await more.press('Shift+F10');
+  await expect(roomMenu(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(roomMenu(page)).toHaveCount(0);
+  await expect(more).toBeFocused();
+
+  if (engine === 'chromium') {
+    await page.evaluate(() => document.getSelection()?.removeAllRanges());
+    await heading.press('Shift+F10');
+    await expect(roomMenu(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(roomMenu(page)).toHaveCount(0);
+  }
 };
 
 /** Entries that the header offered before work from the sidebar row too. */
@@ -508,7 +554,7 @@ for (const engine of ENGINES) {
         if (!phone) {
           const member = data.cases.find((room) => room.key === 'member-encrypted');
           const admin = data.cases.find((room) => room.key === 'admin');
-          if (member) await checkKeyboard(page, member);
+          if (member) await checkKeyboard(page, member, engine);
           if (admin) await checkSidebarActions(page, admin);
         }
       } finally {
