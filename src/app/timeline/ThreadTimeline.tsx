@@ -1484,7 +1484,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
-    cancelThreadBottomSettle,
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,

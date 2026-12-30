@@ -30,6 +30,7 @@ import { useVirtualPaginator } from './useVirtualPaginator';
 import type { PendingThreadTarget, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { useThreadPrependViewport } from './useThreadPrependViewport';
 import { applyVirtualizerScrollAdjustment, readVirtualizerHoldOffset } from './virtualizerPort';
 
 type Options = RoomFocusScrollControllerOptions;
@@ -1017,30 +1018,88 @@ describe('jump target in an open thread', () => {
     attempts: 0,
   };
 
-  it('cancels the opening pin, then centres the mounted row and completes the target', () => {
-    const area = makeScrollArea('$reply-3');
-    const threadTargets = makeTargets(target);
-    const cancelThreadBottomSettle = vi.fn();
-    const { options, mocks } = setup(area, {
-      threadId: '$thread',
-      threadTargets,
-      cancelThreadBottomSettle,
-      threadEventIndexMapRef: { current: new Map([['$reply-3', 3]]) },
+  it('centres the mounted reply instead of applying a stale opening pin, then allows a fresh pin', () => {
+    const area = makeScrollArea(target.eventId);
+    const threadTargets = makeTargets();
+    threadTargets.complete.mockImplementation(() => {
+      threadTargets.getPending.mockReturnValue(undefined);
     });
-    render(<Harness options={options} />);
+    const pins = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    const scrollThreadToEnd = vi.fn();
+    const { options, mocks } = setup(area, {
+      threadId: target.threadId,
+      threadTargets,
+      bottomFollow,
+      scrollToBottomRef: pins,
+      scrollThreadToEnd,
+      threadEventIndexMapRef: { current: new Map([[target.eventId, 3]]) },
+    });
+    bottomFollow.commitThreadVisit(target.threadId, true);
+    const view = render(<Harness options={options} />);
+    requestBottomPin(pins);
+    const staleCount = pins.current.count;
+    const beforeJump = bottomFollow.readRevision();
+    mocks.scrollToElement.mockImplementation(() => {
+      expect(bottomFollow.isOpeningThread(target.threadId)).toBe(false);
+      expect(bottomFollow.shouldApply(staleCount)).toBe(false);
+      return true;
+    });
+    threadTargets.getPending.mockReturnValue(target);
+    const jumped = { ...options, pendingThreadOpenTick: 1 };
+    act(() => view.update(<Harness options={jumped} />));
 
     expect(mocks.setFocusItem).toHaveBeenCalledWith({
-      eventId: '$reply-3',
+      eventId: target.eventId,
       index: 3,
       scrollTo: false,
       highlight: true,
     });
-    const centredUnlessShown = { align: 'center', behavior: 'instant', stopInView: true };
-    expect(mocks.scrollToElement).toHaveBeenCalledWith(firstRow(area), centredUnlessShown);
-    expect(threadTargets.complete).toHaveBeenCalledWith(5, true);
-    expect(cancelThreadBottomSettle).toHaveBeenCalledBefore(mocks.scrollToElement);
+    expect(mocks.scrollToElement).toHaveBeenCalledExactlyOnceWith(firstRow(area), {
+      align: 'center',
+      behavior: 'instant',
+      stopInView: true,
+    });
+    expect(threadTargets.complete).toHaveBeenCalledExactlyOnceWith(target.requestId, true);
     expect(mocks.scrollToElement).toHaveBeenCalledBefore(threadTargets.complete);
     expect(threadTargets.advanceAttempt).not.toHaveBeenCalled();
+    expect(scrollThreadToEnd).not.toHaveBeenCalled();
+
+    bottomFollow.arm();
+    requestBottomPin(pins, true);
+    act(() => view.update(<Harness options={jumped} />));
+    expect(scrollThreadToEnd).toHaveBeenCalledExactlyOnceWith(true);
+    expect(bottomFollow.readRevision()).toBe(beforeJump + 1);
+  });
+
+  it('lets an accepted prepend independently take over from a queued opening pin', () => {
+    const area = makeScrollArea(target.eventId);
+    const { options: base, mocks } = setup(area, { threadId: target.threadId });
+    const pins = base.scrollToBottomRef;
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    const scrollThreadToEnd = vi.fn();
+    const virtualizer = { cancelScroll: vi.fn() };
+    const options = { ...base, bottomFollow, scrollThreadToEnd };
+    function Prepend({ accepted }: { accepted: boolean }) {
+      const viewport = useThreadPrependViewport({
+        scrollRef: options.scrollRef,
+        bottomFollow,
+        virtualizer,
+      });
+      useLayoutEffect(() => {
+        if (accepted) viewport.onAccepted();
+      }, [accepted, viewport]);
+      useRoomFocusScrollController(options);
+      return null;
+    }
+    bottomFollow.commitThreadVisit(target.threadId, true);
+    const view = render(<Prepend accepted={false} />);
+    requestBottomPin(pins);
+    act(() => view.update(<Prepend accepted />));
+    expect(bottomFollow.isOpeningThread(target.threadId)).toBe(false);
+    expect(virtualizer.cancelScroll).toHaveBeenCalledOnce();
+    expect(scrollThreadToEnd).not.toHaveBeenCalled();
+    expect(mocks.scrollToElement).not.toHaveBeenCalled();
   });
 
   it.each([true, false])('only hides rows during the virtual restore jump (lands: %s)', (lands) => {
@@ -1049,9 +1108,15 @@ describe('jump target in an open thread', () => {
     const pending = { ...target, highlight: false, restoreOffset: -250 };
     const threadTargets = makeTargets();
     const coarseJump = vi.fn(() => true);
+    const pins = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    const scrollThreadToEnd = vi.fn();
     const { options, mocks } = setup(area, {
       threadId: target.threadId,
       threadTargets,
+      bottomFollow,
+      scrollToBottomRef: pins,
+      scrollThreadToEnd,
       scrollThreadEventIntoView: coarseJump,
       threadEventIndexMapRef: { current: new Map([[target.eventId, 3]]) },
     });
@@ -1062,12 +1127,16 @@ describe('jump target in an open thread', () => {
       });
       return <div hidden={placingThreadRestore} />;
     }
+    bottomFollow.commitThreadVisit(target.threadId, true);
     const view = render(<Restore tick={0} />);
     const hidden = () => view.root.findByType('div').props.hidden;
     expect(hidden()).toBe(false);
+    requestBottomPin(pins);
     threadTargets.getPending.mockReturnValue(pending);
     act(() => view.update(<Restore tick={1} />));
     expect(coarseJump).toHaveBeenCalledWith(target.eventId, 'start');
+    expect(bottomFollow.isOpeningThread(target.threadId)).toBe(false);
+    expect(scrollThreadToEnd).not.toHaveBeenCalled();
     expect(hidden()).toBe(true);
     threadTargets.getPending.mockReturnValue({ ...pending, attempts: 3 });
     if (lands) {
