@@ -512,9 +512,7 @@ test('space shortcuts use the opening page chosen in either space menu', async (
     const openingPage = menu.getByRole('menuitem', { name: /^Open space to/ });
     await openingPage.click();
     await openingPage.press('ArrowDown');
-    await expect(
-      menu.getByRole('menuitemradio', { name: 'Resume where I left off' })
-    ).toBeFocused();
+    await expect(menu.getByRole('menuitemradio', { name: 'Last view' })).toBeFocused();
     await expect(menu.getByRole('menuitemradio', { name: current, checked: true })).toBeVisible();
     const choice = menu.getByRole('menuitemradio', { name, exact: true });
     const before = page.url();
@@ -523,7 +521,7 @@ test('space shortcuts use the opening page chosen in either space menu', async (
     await expect(choice).toHaveAttribute('aria-checked', 'true');
     await expect(page).toHaveURL(before);
     // Arrow keys leave the open choices in menu order. Expanding Sort keeps focus on that row.
-    const openingChoices = ['Resume where I left off', 'All threads', 'Overview'];
+    const openingChoices = ['Last view', 'All threads', 'Overview'];
     for (const next of openingChoices.slice(openingChoices.indexOf(name) + 1)) {
       await page.keyboard.press('ArrowDown');
       await expect(menu.getByRole('menuitemradio', { name: next, exact: true })).toBeFocused();
@@ -540,7 +538,7 @@ test('space shortcuts use the opening page chosen in either space menu', async (
     await expect(menu).toHaveCount(0);
   };
   await tab(garden).click({ button: 'right' });
-  await choose('All threads', 'Resume where I left off');
+  await choose('All threads', 'Last view');
   await tab(garden).click();
   await expect(page).toHaveURL(path(garden, '/threads'));
   await tab(meadow).click();
@@ -566,7 +564,7 @@ test('space shortcuts use the opening page chosen in either space menu', async (
   await tab(garden).click();
   await expect(page).toHaveURL(path(garden, '/lobby'));
   await options.click();
-  await choose('Resume where I left off', 'Overview');
+  await choose('Last view', 'Overview');
   await nav.getByRole('link', { name: 'Garden notes', exact: true }).click();
   await home.click();
   await tab(garden).click();
