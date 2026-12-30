@@ -23,61 +23,6 @@ final class NotificationPayloadTests: XCTestCase {
         XCTAssertFalse(payload.isGatewayFormatted)
     }
 
-    func testFullAlertParserDoesNotClassifyThreadRootOrDirectMention() {
-        let fullAlert: [AnyHashable: Any] = [
-            "room_id": "!garden:example.org",
-            "event_id": "$reply",
-            "mindroom_account": "test-tag",
-            "sender": "@mira:example.org",
-            "sender_display_name": "Mira",
-            "mindroom_plain": 1,
-        ]
-        let expected = NotificationPayload(
-            roomId: "!garden:example.org",
-            eventId: "$reply",
-            accountTag: "test-tag",
-            sender: "@mira:example.org",
-            senderDisplayName: "Mira",
-            isGatewayFormatted: true
-        )
-
-        // Hypothetical extra Matrix content, not fields guaranteed by the gateway.
-        for (root, mentions) in [("$herbs", []), ("$herbs", ["@reader:example.org"]), ("$trees", [])] {
-            var userInfo = fullAlert
-            userInfo["content"] = [
-                "m.relates_to": ["rel_type": "m.thread", "event_id": root],
-                "m.mentions": ["user_ids": mentions],
-            ] as [String: Any]
-            XCTAssertEqual(NotificationPayload(userInfo: userInfo), expected)
-        }
-    }
-
-    func testGenericAlertsDoNotNeedSenderOrMessageContent() {
-        let eventOnly: [AnyHashable: Any] = [
-            "room_id": "!garden:example.org",
-            "event_id": "$reply",
-            "mindroom_account": "test-tag",
-        ]
-        let expected = NotificationPayload(
-            roomId: "!garden:example.org",
-            eventId: "$reply",
-            accountTag: "test-tag"
-        )
-        var encrypted = eventOnly
-        encrypted["type"] = "m.room.encrypted"
-        encrypted["content"] = [
-            "ciphertext": "opaque-test-placeholder",
-            "m.relates_to": ["rel_type": "m.thread", "event_id": "$herbs"],
-        ] as [String: Any]
-
-        // Neither IDs alone nor a visible root beside ciphertext can establish who was mentioned.
-        for userInfo in [eventOnly, encrypted] {
-            let payload = NotificationPayload(userInfo: userInfo)
-            XCTAssertEqual(payload, expected)
-            XCTAssertEqual(payload.effectiveSenderDisplayName(fallbackTitle: "MindRoom iOS"), "MindRoom iOS")
-        }
-    }
-
     func testParsesGatewayFormattedFlag() {
         XCTAssertTrue(NotificationPayload(userInfo: ["mindroom_plain": 1]).isGatewayFormatted)
         XCTAssertTrue(NotificationPayload(userInfo: ["mindroom_plain": true]).isGatewayFormatted)

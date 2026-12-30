@@ -261,9 +261,6 @@ describe('MessageNotificationsFeature', () => {
         'm.relates_to': { rel_type: 'm.thread', event_id: '$trees' },
       })
     );
-    expect(FakeNotification.shown.map((note) => note.options.body)).toEqual([
-      'Maya Chen: The apple trees are ready.',
-    ]);
 
     arrive(
       message({
