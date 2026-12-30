@@ -3659,6 +3659,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "スケジュールされたタスクを開く：{{schedules}}",
     "thisThread": "このスレッド",
     "elsewhereInRoom": "このルーム内の別の場所",
     "filterAll": "すべて",

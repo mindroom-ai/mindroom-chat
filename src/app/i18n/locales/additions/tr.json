@@ -3783,6 +3783,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Zamanlanmış görevleri aç: {{schedules}}",
     "thisThread": "Bu konu",
     "elsewhereInRoom": "Bu odanın başka yerlerinde",
     "filterAll": "Tümü",

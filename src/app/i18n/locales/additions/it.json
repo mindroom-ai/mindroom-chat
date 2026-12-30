@@ -3907,6 +3907,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Apri le attività pianificate: {{schedules}}",
     "thisThread": "Questo thread",
     "elsewhereInRoom": "Altrove in questa stanza",
     "filterAll": "Tutte",

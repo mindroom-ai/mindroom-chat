@@ -4031,6 +4031,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Открыть запланированные задачи: {{schedules}}",
     "thisThread": "Эта ветка",
     "elsewhereInRoom": "В других местах этой комнаты",
     "filterAll": "Все",

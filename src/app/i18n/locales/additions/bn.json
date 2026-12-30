@@ -3783,6 +3783,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "নির্ধারিত কাজ খুলুন: {{schedules}}",
     "thisThread": "এই থ্রেড",
     "elsewhereInRoom": "এই রুমের অন্য কোথাও",
     "filterAll": "সব",

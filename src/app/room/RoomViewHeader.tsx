@@ -308,7 +308,9 @@ export function RoomViewHeader({
   const [schedules, setSchedules] = useAtom(roomSchedulesDialogAtom);
   const scheduleHere =
     schedules?.roomId === room.roomId && schedules.threadId === conversationThreadId;
-  const schedulesOpen = !passive && !!hasMindroomAgents && scheduleHere;
+  const pendingSchedules = usePendingRoomSchedules(room);
+  const canShowSchedules = !!hasMindroomAgents || pendingSchedules.length > 0;
+  const schedulesOpen = !passive && canShowSchedules && scheduleHere;
   const openSchedules = (opener?: HTMLButtonElement) =>
     openRoomDestinationDialog(
       store,
@@ -317,15 +319,14 @@ export function RoomViewHeader({
       opener,
       conversationThreadId
     );
-  const pendingSchedules = usePendingRoomSchedules(room);
   const displayedScheduleCount = getRoomScheduleCount(
     pendingSchedules,
     mobile ? conversationThreadId : undefined
   );
   useEffect(() => {
-    if (!passive && scheduleHere && !hasMindroomAgents)
+    if (!passive && scheduleHere && !canShowSchedules)
       setSchedules((current) => (current === schedules ? undefined : current));
-  }, [hasMindroomAgents, passive, scheduleHere, schedules, setSchedules]);
+  }, [canShowSchedules, passive, scheduleHere, schedules, setSchedules]);
   const roomTriggers = useRoomTriggers(room);
   const { refetch: refetchRoomTriggers } = roomTriggers;
   const triggersDialog = useAtomValue(roomTriggersDialogAtom);
@@ -1001,7 +1002,7 @@ export function RoomViewHeader({
           roomId={room.roomId}
           headerRef={headerRef}
           tasks={pendingSchedules}
-          openThreadId={conversationThreadId}
+          openThreadId={schedules?.openThreadId ?? conversationThreadId}
           onClose={(dismissed) => {
             setSchedules((current) => (current === schedules ? undefined : current));
             restoreOverlayFocus(schedules?.opener, dismissed);

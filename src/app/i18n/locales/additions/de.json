@@ -3783,6 +3783,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Geplante Aufgaben öffnen: {{schedules}}",
     "thisThread": "Dieser Thread",
     "elsewhereInRoom": "An anderer Stelle in diesem Raum",
     "filterAll": "Alle",

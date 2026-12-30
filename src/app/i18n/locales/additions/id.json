@@ -3659,6 +3659,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Buka tugas terjadwal: {{schedules}}",
     "thisThread": "Utas ini",
     "elsewhereInRoom": "Di bagian lain ruang ini",
     "filterAll": "Semua",

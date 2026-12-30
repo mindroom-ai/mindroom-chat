@@ -3,6 +3,7 @@ import { config, color, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
+import { touchTarget } from '../ui/styles/touchTarget';
 import { roomArea } from '../ui/styles/roomArea.css';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
@@ -426,22 +427,30 @@ globalStyle(
   }
 );
 
-export const TriggerChip = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  minWidth: 0,
-  maxWidth: '14rem',
-  gap: config.space.S100,
-  padding: `0 ${config.space.S100}`,
-  borderRadius: corner.control,
-  border: 'none',
-  background: 'none',
-  color: 'inherit',
-  font: 'inherit',
-  cursor: 'pointer',
-  ':hover': { backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)' },
-  ':focus-visible': { outline: `2px solid currentColor`, outlineOffset: '2px' },
-});
+export const MetadataChip = style([
+  // Reach halfway into the subtitle gap; never cover the title or a neighboring chip.
+  touchTarget('0px', '', { blockReach: `calc(0.5 * ${config.space.S100})` }),
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    minWidth: 0,
+    maxWidth: '14rem',
+    gap: config.space.S100,
+    padding: `0 ${config.space.S100}`,
+    borderRadius: corner.control,
+    border: 'none',
+    background: 'none',
+    color: 'inherit',
+    font: 'inherit',
+    cursor: 'pointer',
+    ':hover': { backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)' },
+    '@media': {
+      '(pointer: coarse)': { minBlockSize: '40px' },
+      [shortViewport]: { minBlockSize: '28px' },
+    },
+    ':focus-visible': { outline: `2px solid currentColor`, outlineOffset: '2px' },
+  },
+]);
 
 // Unsent fork drafts share the Warning glass surface with a dashed edge in place of the solid rim.
 export const BannerForkDraft = style([

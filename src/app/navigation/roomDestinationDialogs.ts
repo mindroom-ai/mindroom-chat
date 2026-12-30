@@ -6,7 +6,8 @@ export const roomTriggersDialogAtom = atom<
 >(undefined);
 
 export const roomSchedulesDialogAtom = atom<
-  { roomId: string; threadId?: string; opener?: HTMLButtonElement } | undefined
+  | { roomId: string; threadId?: string; openThreadId?: string; opener?: HTMLButtonElement }
+  | undefined
 >(undefined);
 
 export const roomDestinationDialogAtom = atom<
@@ -19,14 +20,15 @@ export function openRoomDestinationDialog(
   roomId: string,
   { id, params }: Pick<ResolvedDestination, 'id' | 'params'>,
   opener?: HTMLButtonElement,
-  threadId?: string
+  threadId?: string,
+  openThreadId?: string
 ): boolean {
   switch (id) {
     case 'room/dialog/triggers':
       store.set(roomTriggersDialogAtom, { roomId, triggerId: params.triggerId, opener });
       return true;
     case 'room/dialog/schedules':
-      store.set(roomSchedulesDialogAtom, { roomId, threadId, opener });
+      store.set(roomSchedulesDialogAtom, { roomId, threadId, openThreadId, opener });
       return true;
     case 'room/dialog/pins':
       store.set(roomDestinationDialogAtom, { roomId, opener });

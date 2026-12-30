@@ -45,8 +45,12 @@ import {
   openJobPanel,
   pendingRoomDestinationAtom,
   useDestinationNavigator,
+  useLocalRoomAction,
 } from '../navigation/destinationContext';
-import { roomTriggersDialogAtom } from '../navigation/roomDestinationDialogs';
+import {
+  roomSchedulesDialogAtom,
+  roomTriggersDialogAtom,
+} from '../navigation/roomDestinationDialogs';
 import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { resolveDestination } from '../destinations/destinationRegistry';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
@@ -534,6 +538,7 @@ afterEach(() => {
   store.set(pendingRoomDestinationAtom, undefined);
   store.set(destinationNoticeAtom, undefined);
   store.set(roomTriggersDialogAtom, undefined);
+  store.set(roomSchedulesDialogAtom, undefined);
   store.set(transcriptPanelAtom, undefined);
   store.set(conversationPanelsAtom, {});
   store.set(phoneDrawerOpenAtom, {});
@@ -1700,15 +1705,42 @@ describe('the second thread beside the open one', () => {
     expect(localStorage.getItem(storageKey)).toBe(pin);
   });
 
-  it.each(['/home/!other', '/threads/', '/home/!r'])(
-    'hands off an exact historical trigger from %s without leaking its dialog',
-    async (source) => {
+  it.each(
+    ['/home/!other', '/threads/', '/home/!r'].flatMap((source) =>
+      (['triggers', 'schedules'] as const).map((id) => ({ source, id }))
+    )
+  )(
+    'opens $id from a side thread at $source without leaking its dialog',
+    async ({ source, id }) => {
       const { Room } = await import('./Room');
       const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
       const { TriggerHealthNotice } = await import('../messages/TriggerHealthNotice');
       const store = getDefaultStore();
       const triggerId = 'deleted-trigger';
-      state.inSecond = (
+      const isSchedule = id === 'schedules';
+      const readDialog = () =>
+        isSchedule ? store.get(roomSchedulesDialogAtom) : store.get(roomTriggersDialogAtom);
+      function ScheduleChip() {
+        const open = useLocalRoomAction();
+        return (
+          <button
+            type="button"
+            onClick={(e) =>
+              open({
+                id: 'schedules',
+                roomId: room.roomId,
+                threadId: '$b',
+                opener: e.currentTarget,
+              })
+            }
+          >
+            Open scheduled tasks
+          </button>
+        );
+      }
+      state.inSecond = isSchedule ? (
+        <ScheduleChip />
+      ) : (
         <TriggerHealthNotice
           health={{ triggerId, status: 'failed', rawBody: '' }}
           roomId={room.roomId}
@@ -1731,27 +1763,34 @@ describe('the second thread beside the open one', () => {
         </ScreenSizeProvider>
       );
       const { rerender } = await act(async () => render(ui()));
-      const opener = screen.getByRole('button', { name: `View trigger ${triggerId}` });
+      const opener = screen.getByRole('button', {
+        name: isSchedule ? 'Open scheduled tasks' : `View trigger ${triggerId}`,
+      });
       fireEvent.click(opener);
       if (source === '/home/!r') {
         expect(state.navigateRoomThread).not.toHaveBeenCalled();
-        expect(store.get(roomTriggersDialogAtom)).toEqual({
+        expect(readDialog()).toMatchObject({
           roomId: room.roomId,
-          triggerId,
-          opener,
+          ...(isSchedule ? { threadId: '$a', openThreadId: '$b' } : { triggerId }),
         });
+        expect(readDialog()?.opener).toBe(opener);
         return;
       }
-      expect(store.get(roomTriggersDialogAtom)).toBeUndefined();
+      expect(readDialog()).toBeUndefined();
       expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
       expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
       expect(state.navigateRoomThread).not.toHaveBeenCalled();
       editing = false;
       await act(async () => rerender(ui()));
       fireEvent.click(opener);
-      expect(store.get(roomTriggersDialogAtom)).toBeUndefined();
+      expect(readDialog()).toBeUndefined();
       const pending = store.get(pendingRoomDestinationAtom);
-      expect(pending).toMatchObject({ roomId: room.roomId, threadId: '$b', request: triggerId });
+      expect(pending).toMatchObject({
+        id,
+        roomId: room.roomId,
+        threadId: '$b',
+        request: isSchedule ? undefined : triggerId,
+      });
       const visitId = pending && 'visitId' in pending ? pending.visitId : undefined;
       expect(visitId).toBeTruthy();
       expect(state.navigateRoomThread).toHaveBeenCalledExactlyOnceWith(
@@ -1768,7 +1807,10 @@ describe('the second thread beside the open one', () => {
       state.origin = destinationVisitState('room', 'return', visitId);
       await act(async () => rerender(ui()));
       expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
-      expect(store.get(roomTriggersDialogAtom)).toMatchObject({ roomId: room.roomId, triggerId });
+      expect(readDialog()).toMatchObject({
+        roomId: room.roomId,
+        ...(isSchedule ? { threadId: '$b' } : { triggerId }),
+      });
     }
   );
 

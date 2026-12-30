@@ -8110,7 +8110,7 @@
       "question": "How do I save a message for later or set a reminder?"
     },
     {
-      "answer": "Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “Scheduled tasks” and its count in the room header or room menu (“More Options”, ⋮) to see scheduled tasks.",
+      "answer": "Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “Scheduled tasks” and its count in the room header or room menu (“More Options”, ⋮) to see scheduled tasks. Click the schedule in a thread’s header to find its tasks directly.",
       "group": "automation",
       "id": "scheduled-tasks",
       "keywords": [
