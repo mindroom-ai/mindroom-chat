@@ -538,33 +538,45 @@ it.each([
   expectWrite({ ...accepted, images: { cat: accepted.images.cat } });
 });
 
-it('edits a created room pack before Create reaches sync', async () => {
-  const { client, send, showRoomPacks } = openPack('room', added);
-  showRoomPacks();
-  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
-    target: { value: 'New pack' },
-  });
-  await act(async () => click('Create'));
-  const created = { pack: { display_name: 'New pack' }, images: {} };
-  expect(send).toHaveBeenLastCalledWith(
-    '!room:example.org',
-    StateEvent.PoniesRoomEmotes,
-    created,
-    ''
-  );
-  expect(screen.getByText('New pack')).toBeTruthy();
-  vi.mocked(client.getStateEvent).mockResolvedValueOnce(created);
-  const finish = await beginUpload(client);
-  await finish();
-  await apply();
-  expect(send).toHaveBeenCalledTimes(2);
-  expect(send).toHaveBeenLastCalledWith(
-    '!room:example.org',
-    StateEvent.PoniesRoomEmotes,
-    { ...created, images: { bird } },
-    ''
-  );
-});
+it.each(['missing', 'old tombstone', 'tombstone during GET'])(
+  'edits a created room pack before Create reaches sync (%s)',
+  async (initial) => {
+    const key = initial === 'missing' ? '' : '2';
+    const { client, send, showRoomPacks, sync, read } = openPack('room', added, key ? '' : 'party');
+    if (key) act(() => sync({}, '$old-tombstone', key));
+    showRoomPacks();
+    const checked = deferred<PackContent>();
+    if (initial === 'tombstone during GET') read.mockReturnValueOnce(checked.promise);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'New pack' },
+    });
+    await act(async () => click('Create'));
+    if (initial === 'tombstone during GET') {
+      expect(send).not.toHaveBeenCalled();
+      act(() => sync({}, '$new-tombstone', key));
+      await act(async () => checked.finish({}));
+    }
+    const created = { pack: { display_name: 'New pack' }, images: {} };
+    expect(send).toHaveBeenLastCalledWith(
+      '!room:example.org',
+      StateEvent.PoniesRoomEmotes,
+      created,
+      key
+    );
+    expect(screen.getByText('New pack')).toBeTruthy();
+    vi.mocked(client.getStateEvent).mockResolvedValueOnce(created);
+    const finish = await beginUpload(client);
+    await finish();
+    await apply();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(
+      '!room:example.org',
+      StateEvent.PoniesRoomEmotes,
+      { ...created, images: { bird } },
+      key
+    );
+  }
+);
 
 it('refuses to create over a room pack that has not synced', async () => {
   const { client, send, showRoomPacks } = openPack('room', added);
@@ -863,6 +875,32 @@ it('does not offer a no-op Reset when only an accepted write is waiting', async 
   expect(screen.getByText('First label')).toBeTruthy();
   expect(screen.getByRole('alert').textContent).toContain('Waiting for sync');
   expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
+});
+
+it('observes room deletion and replacement after Back during an Apply PUT', async () => {
+  const { showRoomPacks, read, send, sync } = openPack('room', base);
+  showRoomPacks();
+  click('View');
+  const response = deferred<{ event_id: string }>();
+  send.mockReturnValueOnce(response.promise);
+  editBody('Accepted label');
+  await apply();
+  expect(send).toHaveBeenCalledOnce();
+  click('Back');
+
+  const replacement = { ...base, pack: { display_name: 'Replacement' } };
+  act(() => {
+    sync({}, '$deleted');
+    sync(replacement, '$replacement');
+  });
+  read.mockRejectedValueOnce(new Error('Confirmation offline'));
+  await act(async () => response.finish({ event_id: '$accepted' }));
+  click('View');
+  expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+  await act(async () => click('Retry'));
+  expect(screen.getByText('Replacement')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Select' }).matches(':disabled')).toBe(false);
+  expect(send).toHaveBeenCalledOnce();
 });
 
 it('keeps a contradicted room Apply preview read-only until its replacement is confirmed', async () => {

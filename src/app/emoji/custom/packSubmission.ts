@@ -92,7 +92,7 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
     if (preview) await read().catch(() => undefined);
   }
   function refresh() {
-    if (!listeners.size && !preview) return;
+    if (!busy && !listeners.size && !preview) return;
     const synced = event();
     if (address && synced && isDeletedPack(contentOf(synced))) tombstone = synced;
     if (preview) {
@@ -109,7 +109,7 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
     const base = content();
     busy = true;
     watch();
-    publish();
+    refresh();
     try {
       const { fresh, after, matchesSync, stale } = await read();
       if (!mayEdit() || stale) return false;
