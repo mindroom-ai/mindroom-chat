@@ -38,12 +38,21 @@ import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { selectFile } from '../../lib/dom';
 import { getPackSubmission } from '../custom/packSubmission';
 
-type PackEdit = { base: PackContent; content: PackContent; uploadInterrupted?: boolean };
+type PackEdit = { base: PackContent; content: PackContent };
+type PackLifetime = ReturnType<ReturnType<typeof getPackSubmission>['tombstone']>;
 type OpenForms = {
   image?: { shortcode: string; occupant: PackImage };
   meta?: ReturnType<typeof packMetaFields>;
 };
-type PendingEdits = OpenForms & { draft?: PackEdit; removed?: ReadonlyMap<string, PackImage> };
+type PendingEdits = OpenForms & {
+  draft?: PackEdit;
+  removed?: ReadonlyMap<string, PackImage>;
+  tombstone?: PackLifetime;
+};
+const editLifetime = (pending: PendingEdits, current: PackLifetime) =>
+  pending.draft || pending.image || pending.meta || pending.removed?.size
+    ? pending.tombstone
+    : current;
 type Operation = 'apply' | 'images' | 'avatar';
 const NO_REMOVALS: ReadonlyMap<string, PackImage> = new Map();
 
@@ -109,12 +118,14 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
     onSwipe: requestClose,
   });
   const alive = useAlive();
-  const [{ draft, image: imageForm, meta: metaForm, removed = NO_REMOVALS }, setPending] =
-    useState<PendingEdits>({});
+  const [pending, setPending] = useState<PendingEdits>({});
+  const { draft, image: imageForm, meta: metaForm, removed = NO_REMOVALS } = pending;
   const submission = getPackSubmission(client, address);
   useSyncExternalStore(submission.subscribe, submission.version);
   const { content: readLatest, mayEditPreview: mayEdit } = submission;
   const base = readLatest();
+  const tombstone = submission.tombstone();
+  const sameLifetime = () => pending.tombstone === submission.tombstone();
   const [placeholder, setPlaceholder] = useState(() =>
     createIfMissing ? { event: submission.event() } : undefined
   );
@@ -161,8 +172,10 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
     }
   };
 
+  const changed = draft !== undefined || removed.size > 0;
   const conflicts = (latest: PackContent) => {
-    if (draft && (draft.uploadInterrupted || !arePlainValuesEqual(draft.base, latest))) return true;
+    if ((changed && !sameLifetime()) || (draft && !arePlainValuesEqual(draft.base, latest)))
+      return true;
     const images = (draft?.content ?? latest).images;
     for (const [shortcode, image] of removed) {
       if (!images || !Object.hasOwn(images, shortcode)) continue;
@@ -174,7 +187,8 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
   const stale = conflicts(base);
   const current = draft?.content ?? base;
   const openForms = { image: imageForm, meta: metaForm };
-  const editorStale = (missing && !!(imageForm || metaForm)) || formConflict(openForms, current);
+  const editorStale =
+    ((missing || !sameLifetime()) && !!(imageForm || metaForm)) || formConflict(openForms, current);
   const conflict = stale ? packText('staleDraft') : editorStale ? packText('staleForm') : undefined;
   const status =
     conflict ?? (busy || waiting ? t('featureUi.settings.storage.waitingForSync') : undefined);
@@ -183,7 +197,6 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
     imageForm && !ownImage(current, imageForm.shortcode)
       ? [...images, [imageForm.shortcode, imageForm.occupant] as const]
       : images;
-  const changed = draft !== undefined || removed.size > 0;
   const meta = current.pack ?? {};
   // An unnamed personal pack is the Personal Pack, as the emoji board calls it.
   const packName =
@@ -193,7 +206,12 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
   const avatarMxc = meta.avatar_url ?? images.find(([, image]) => image.url)?.[1].url;
 
   const openForm = (form: OpenForms) => {
-    if (!isSaving()) setPending((previous) => ({ ...previous, ...form }));
+    if (!isSaving())
+      setPending((previous) => ({
+        ...previous,
+        ...form,
+        tombstone: editLifetime(previous, tombstone),
+      }));
   };
   const cancelForm = (form: keyof OpenForms) => {
     if (isSaving()) return;
@@ -204,14 +222,18 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
   const stage = (
     change: (pack: PackContent) => PackContent | undefined,
     form?: keyof OpenForms,
-    upload?: { base: PackContent; interrupted: boolean }
+    upload?: { base: PackContent; tombstone: PackLifetime }
   ) => {
     if (isSaving() || (form === 'meta' && active.current?.kind === 'avatar')) return;
     const latest = readLatest();
     // Preserve an in-flight upload as a stale draft if its room pack was deleted.
-    const from = deleted(latest) || upload?.interrupted ? upload?.base : latest;
+    const observed = submission.tombstone();
+    const interrupted = upload && upload.tombstone !== observed;
+    const from = deleted(latest) || interrupted ? upload?.base : latest;
     setPending((previous) => {
-      if (!from || (!upload && !mayEdit())) return previous;
+      const lifetime = interrupted ? upload.tombstone : editLifetime(previous, tombstone);
+      if (!from || (!upload && (!mayEdit() || lifetime !== submission.tombstone())))
+        return previous;
       const snapshot = previous.draft?.base ?? from;
       const currentPack = previous.draft?.content ?? snapshot;
       if (form && (!previous[form] || formConflict({ [form]: previous[form] }, currentPack)))
@@ -221,11 +243,8 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
         ? {
             ...previous,
             ...(form && { [form]: undefined }),
-            draft: {
-              base: snapshot,
-              content,
-              uploadInterrupted: previous.draft?.uploadInterrupted || upload?.interrupted,
-            },
+            draft: { base: snapshot, content },
+            tombstone: lifetime,
           }
         : previous;
     });
@@ -247,7 +266,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
       const next = new Map(previous.removed);
       if (image) next.set(shortcode, image);
       else next.delete(shortcode);
-      return { ...previous, removed: next };
+      return { ...previous, removed: next, tombstone: editLifetime(previous, tombstone) };
     });
   };
 
@@ -257,7 +276,8 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
     run('images', async (isCurrent) => {
       const start = readLatest();
       if (!mayEdit() || deleted(start)) return;
-      const tombstone = submission.tombstone();
+      const startedAt = submission.tombstone();
+      if (startedAt !== tombstone) return;
       const files = await selectFile('image/*', true);
       if (!files.length || !isCurrent()) return;
       const uploaded = await Promise.all(
@@ -281,7 +301,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
               })
             ),
           undefined,
-          { base: start, interrupted: tombstone !== submission.tombstone() }
+          { base: start, tombstone: startedAt }
         );
     });
 
@@ -298,9 +318,10 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
       const content = removePackImages(draft?.content ?? latest, removed.keys());
       if (draft || content !== latest) {
         // Back releases the editor, not the validated write intent.
-        const applied = await submission.submit((fresh) =>
-          arePlainValuesEqual(fresh, latest) && !deleted(fresh) ? content : false
-        );
+        const applied = await submission.submit((fresh) => {
+          if (!sameLifetime()) return undefined;
+          return arePlainValuesEqual(fresh, latest) && !deleted(fresh) ? content : false;
+        });
         if (!isCurrent()) return;
         if (!applied) {
           if (canApply(readLatest())) setError('apply');

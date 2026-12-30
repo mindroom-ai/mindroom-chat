@@ -1315,6 +1315,46 @@ it('keeps an open row after remote deletion and a fresh upload', async () => {
   expectWrite({ ...remote, images: { dog, bird } });
 });
 
+it.each(['addition', 'open form', 'saved draft', 'validation'])(
+  'binds room metadata edits to the pack lifetime (%s)',
+  async (phase) => {
+    const original = { images: { cat } };
+    const { sync, read, write, expectWrite } = openPack('room', original);
+    click('Edit');
+    const form = formField('Name', 'Name for original');
+    const beforeSave = phase === 'open form' || phase === 'addition';
+    if (!beforeSave) fireEvent.click(form.getByRole('button', { name: 'Save' }));
+    const checked = deferred<PackContent>();
+    if (phase === 'validation') {
+      read.mockReturnValueOnce(checked.promise);
+      await apply();
+      expect(write).not.toHaveBeenCalled();
+    }
+    const replacement = phase === 'open form' ? { images: { dog } } : original;
+    act(() => {
+      if (phase === 'addition') sync({ images: { cat, dog } });
+      else {
+        sync({}, '$tombstone');
+        sync(replacement, '$replacement');
+      }
+    });
+    if (phase === 'validation') await act(async () => checked.finish(original));
+    if (beforeSave) fireEvent.click(form.getByRole('button', { name: 'Save' }));
+    if (screen.queryByRole('button', { name: 'Apply Changes' })) await apply();
+
+    if (phase === 'addition') {
+      expect(write).toHaveBeenCalledOnce();
+      expectWrite({ pack: { display_name: 'Name for original' }, images: { cat, dog } });
+    } else {
+      expect(write).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert').textContent).toMatch(/Pack changed/);
+      click(phase === 'open form' ? 'Cancel' : 'Reset');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByText('Name for original')).toBeNull();
+    }
+  }
+);
+
 it.each(['personal', 'room'])('adds uploads to the latest live %s pack', async (kind) => {
   const { client, sync, expectWrite } = openPack(kind, base);
   const finish = await beginUpload(client);
