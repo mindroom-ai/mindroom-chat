@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createRef } from 'react';
+import { Activity, act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InsetScrollbar } from './InsetScrollbar';
@@ -17,19 +17,21 @@ describe('InsetScrollbar', () => {
   let scrollRef = createRef<HTMLDivElement>();
   let contentRef = createRef<HTMLDivElement>();
   const disconnect = vi.fn();
-  const mountBar = (beforeEnd?: () => void) =>
+  const mountBar = (beforeEnd?: () => void, mode: 'visible' | 'hidden' = 'visible') =>
     act(() =>
       root.render(
-        <div ref={scrollRef}>
-          <div ref={contentRef} />
-          <InsetScrollbar
-            scrollRef={scrollRef}
-            contentRef={contentRef}
-            label="Messages"
-            className="placement"
-            beforeEnd={beforeEnd}
-          />
-        </div>
+        <Activity mode={mode}>
+          <div ref={scrollRef}>
+            <div ref={contentRef} />
+            <InsetScrollbar
+              scrollRef={scrollRef}
+              contentRef={contentRef}
+              label="Messages"
+              className="placement"
+              beforeEnd={beforeEnd}
+            />
+          </div>
+        </Activity>
       )
     );
 
@@ -125,6 +127,20 @@ describe('InsetScrollbar', () => {
     flush();
     expect(track.getAttribute('aria-valuenow')).toBe('1000');
     vi.advanceTimersByTime(900);
+    expect(track.dataset.active).toBe('false');
+  });
+
+  it('does not keep the revealed thumb active when React Activity hides and restores the scrollbar', () => {
+    key('Home');
+    expect(scroll.scrollTop).toBe(0);
+    expect(track.dataset.active).toBe('true');
+
+    mountBar(undefined, 'hidden');
+    vi.advanceTimersByTime(900);
+    mountBar();
+
+    expect(host.querySelector('[role="scrollbar"]')).toBe(track);
+    expect(scroll.scrollTop).toBe(0);
     expect(track.dataset.active).toBe('false');
   });
 
