@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+test.use({ locale: 'en-US' });
+
 test('thinking artwork keeps host DOM small', async ({ page }) => {
   await page.goto('/e2e/fixtures/thinking-marker.html');
   await expect(page.getByRole('status')).toHaveCount(2);
