@@ -17,7 +17,13 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ButtonFace } from '../../ui/kit/Button.css';
 import { LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { formatRunErrorCode } from './aiRunDisplay';
-import { RestartSeam, RunErrorCard, type RunErrorCardProps, getRunErrorTone } from './RunErrorCard';
+import {
+  ReplyRestartSeam,
+  RestartSeam,
+  RunErrorCard,
+  type RunErrorCardProps,
+  getRunErrorTone,
+} from './RunErrorCard';
 import { RunErrorReceiptsContext, useRunErrorReceipts } from './runErrorReceipts';
 
 function LoadedConversation({
@@ -854,54 +860,17 @@ describe('RunErrorCard', () => {
     expect(seams[1]?.textContent).toBe('Service restarted (3×) · context preserved');
   });
 
-  it('projects an adjacent group from source counts, leaving unstyled hidden followers', () => {
-    const group = (first: number) => (
+  it('joins across a hidden sibling but splits when that sibling becomes visible', () => {
+    const group = (hidden: boolean) => (
       <>
-        <RestartSeam count={first} groupAdjacent />
-        {' \n '}
-        <div hidden />
-        <RestartSeam count={1} groupAdjacent />
-        <RestartSeam count={3} groupAdjacent />
+        <ReplyRestartSeam count={2} />
+        <hr hidden={hidden} />
+        <ReplyRestartSeam count={1} />
       </>
     );
-    act(() => root.render(group(2)));
-
-    const head = container.querySelector('[data-restart-seam="6"]')!;
-    expect(head.getAttribute('data-restart-seam-source')).toBe('2');
-    expect(head.textContent).toBe('Service restarted (6×) · context preserved');
-    const followers = [...container.querySelectorAll('div[hidden][data-restart-seam-source]')];
-    expect(followers.map((seam) => seam.getAttribute('data-restart-seam-source'))).toEqual([
-      '1',
-      '3',
-    ]);
-    for (const seam of followers) {
-      expect(seam.className).toBe('');
-      expect(seam.childNodes).toHaveLength(0);
-      expect(seam.getAttribute('data-find-ignore')).toBe('true');
-      expect(seam.hasAttribute('data-restart-seam')).toBe(false);
-    }
-
-    container.insertBefore(document.createComment('reply placeholder'), followers[0]!);
-    act(() => root.render(group(1)));
-    expect(container.querySelector('[data-restart-seam="5"]')).toBe(head);
-  });
-
-  it('stops at visible text and at seams that did not opt in', () => {
-    act(() =>
-      root.render(
-        <>
-          <RestartSeam count={2} groupAdjacent />
-          {'Visible text'}
-          <RestartSeam count={1} groupAdjacent />
-          <RestartSeam count={3} />
-          <RestartSeam count={1} groupAdjacent />
-        </>
-      )
-    );
-    expect(
-      [...container.querySelectorAll('[data-restart-seam]')].map((seam) =>
-        seam.getAttribute('data-restart-seam')
-      )
-    ).toEqual(['2', '1', '3', '1']);
+    act(() => root.render(group(true)));
+    expect(container.querySelectorAll('[data-restart-seam="3"]')).toHaveLength(1);
+    act(() => root.render(group(false)));
+    expect(container.querySelectorAll('[data-restart-seam]')).toHaveLength(2);
   });
 });

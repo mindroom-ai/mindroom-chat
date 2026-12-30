@@ -1,12 +1,4 @@
-import {
-  Fragment,
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type Ref,
-} from 'react';
+import { Fragment, useContext, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Icon, Icons, Text } from 'folds';
@@ -434,87 +426,74 @@ export function RunErrorCard({
   );
 }
 
-const parseRestartSeamSource = (node: Node): number | undefined => {
+// A hidden follower is still a source; other hidden nodes and whitespace are transparent.
+const restartSiblingCount = (node: Node): number => {
   const count = node instanceof Element ? Number(node.getAttribute('data-restart-seam-source')) : 0;
-  return Number.isSafeInteger(count) && count > 0 ? count : undefined;
+  if (Number.isSafeInteger(count) && count > 0) return count;
+  if (
+    (node instanceof HTMLElement && node.hidden === true) ||
+    node.nodeType === Node.COMMENT_NODE ||
+    (node.nodeType === Node.TEXT_NODE && !node.textContent?.trim())
+  )
+    return 0;
+  return -1;
 };
 
-const isIgnoredRestartSibling = (node: Node): boolean =>
-  node.nodeType === Node.COMMENT_NODE ||
-  (node.nodeType === Node.TEXT_NODE && !node.textContent?.trim()) ||
-  (node instanceof HTMLElement && node.hidden === true);
-
-function computeGroupedRestartCount(node: HTMLDivElement, sourceCount: number): number {
-  // Check the source first, since a hidden follower still belongs to the run.
+function groupedRestartCount(node: HTMLDivElement, count: number): number {
   for (let prev = node.previousSibling; prev; prev = prev.previousSibling) {
-    if (parseRestartSeamSource(prev) !== undefined) return 0;
-    if (!isIgnoredRestartSibling(prev)) break;
+    const source = restartSiblingCount(prev);
+    if (source > 0) return 0;
+    if (source < 0) break;
   }
-  let total = sourceCount;
+  let total = count;
   for (let next = node.nextSibling; next; next = next.nextSibling) {
-    const count = parseRestartSeamSource(next);
-    if (count !== undefined) total += count;
-    else if (!isIgnoredRestartSibling(next)) break;
+    const source = restartSiblingCount(next);
+    if (source < 0) break;
+    total += source;
   }
   return total;
 }
 
-function GroupedRestartSeam({ count }: { count: number }) {
+export function ReplyRestartSeam({ count }: { count: number }) {
   const message = useContext(ToolCallMessageContext);
-  // Tool runs and reasoning can change visibility without re-rendering the memoized body.
+  // Settings, the cog and reasoning can update siblings without re-rendering the memoized body.
   useToolCallsShown(message?.roomId, message?.threadId);
   useContext(ToolCallsFoldContext);
   useContext(ReasoningSegmentsContext);
   const ref = useRef<HTMLDivElement>(null);
-  const [groupedCount, setGroupedCount] = useState<number>();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- Re-read committed siblings on every render, with a guarded update.
+  const [grouped, setGrouped] = useState<number>();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Read committed siblings after every render; update only if the projection changed.
   useLayoutEffect(() => {
     if (!ref.current) return;
-    const next = computeGroupedRestartCount(ref.current, count);
-    const nextState = next === count ? undefined : next;
-    setGroupedCount((prev) => (prev === nextState ? prev : nextState));
+    const total = groupedRestartCount(ref.current, count);
+    const next = total === count ? undefined : total;
+    if (next !== grouped) setGrouped(next);
   });
-
-  const effectiveCount = groupedCount ?? count;
-  if (effectiveCount === 0) {
-    return <div ref={ref} hidden data-restart-seam-source={count} data-find-ignore="true" />;
-  }
-  return <RestartSeamLine ref={ref} count={effectiveCount} sourceCount={count} />;
+  return <RestartSeam count={count} group={{ count: grouped ?? count, ref }} />;
 }
 
 /** Quiet horizontal seam replacing repeated or standalone service-restart interruption lines. */
 export function RestartSeam({
   count,
-  groupAdjacent = false,
+  group,
 }: {
   count: number;
-  groupAdjacent?: boolean;
-}) {
-  return groupAdjacent ? <GroupedRestartSeam count={count} /> : <RestartSeamLine count={count} />;
-}
-
-function RestartSeamLine({
-  count,
-  sourceCount,
-  ref,
-}: {
-  count: number;
-  sourceCount?: number;
-  ref?: Ref<HTMLDivElement>;
+  group?: { count: number; ref: { current: HTMLDivElement | null } };
 }) {
   const { t } = useTranslation();
+  const sourceProps = {
+    ref: group?.ref,
+    'data-restart-seam-source': group ? count : undefined,
+    'data-find-ignore': 'true',
+  };
+  const visibleCount = group?.count ?? count;
+  if (group?.count === 0) return <div {...sourceProps} hidden />;
   const label =
-    count > 1
-      ? t('mindroomUi.messages.runError.restartSeamRepeated', { times: count })
+    visibleCount > 1
+      ? t('mindroomUi.messages.runError.restartSeamRepeated', { times: visibleCount })
       : t('mindroomUi.messages.runError.restartSeam');
   return (
-    <div
-      ref={ref}
-      className={css.RestartSeam}
-      data-restart-seam={count}
-      data-restart-seam-source={sourceCount}
-      data-find-ignore="true"
-    >
+    <div {...sourceProps} className={css.RestartSeam} data-restart-seam={visibleCount}>
       <span className={css.RestartRuleStart} aria-hidden />
       <span className={css.RestartLabel}>{label}</span>
       <span className={css.RestartRuleEnd} aria-hidden />
