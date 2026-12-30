@@ -428,17 +428,21 @@ export function RoomViewHeader({
     (opener?: HTMLElement) => (opener?.isConnected ? opener : (menuButton() ?? false)),
     [menuButton]
   );
+  const focusHeader = useCallback(
+    (opener?: HTMLElement) => {
+      const target = headerFocusTarget(opener);
+      if (!target || target.getClientRects().length === 0) return;
+      const { activeElement, body } = target.ownerDocument;
+      if (!activeElement || activeElement === body) target.focus({ preventScroll: true });
+    },
+    [headerFocusTarget]
+  );
   const restoreFocusAfterDismiss = useCallback(
     (opener?: HTMLElement) => {
       // Run after the trap has let go, unless another control already received focus.
-      requestAnimationFrame(() => {
-        const target = headerFocusTarget(opener);
-        if (!target || target.getClientRects().length === 0) return;
-        const { activeElement, body } = target.ownerDocument;
-        if (!activeElement || activeElement === body) target.focus({ preventScroll: true });
-      });
+      requestAnimationFrame(() => focusHeader(opener));
     },
-    [headerFocusTarget]
+    [focusHeader]
   );
   const restoreOverlayFocus = (opener: HTMLElement | undefined, dismissed?: boolean) => {
     if (dismissed || (dismissed === false && !opener?.isConnected)) {
@@ -451,12 +455,13 @@ export function RoomViewHeader({
   const { opening, open, close, finish, trap } = useObjectMenuState<RoomMenuOpening>(
     `${room.roomId}:${threadId ?? ''}:${passive}`,
     undefined,
-    restoreFocusAfterDismiss
+    focusHeader
   );
   const button = opening?.fromButton ? opening.trigger : undefined;
   const onMenuButtonGone = useCallback(() => {
-    if (opening && close(opening)) restoreFocusAfterDismiss();
-  }, [opening, close, restoreFocusAfterDismiss]);
+    // Return to More Options, not to the opener whose anchor is no longer visible.
+    if (opening) close(opening, true, true);
+  }, [opening, close]);
   const buttonAnchor = useLiveAnchor(button, onMenuButtonGone);
   const menuOpener = button ?? menuButton();
   const openMenuFromButton = (trigger?: HTMLButtonElement) => {

@@ -9,37 +9,50 @@ export type ObjectMenuOpening = { anchor: RectCords; trigger: HTMLElement };
 export function useObjectMenuState<Opening extends ObjectMenuOpening = ObjectMenuOpening>(
   scope?: string,
   fallbackFocus?: () => void,
-  restoreFocus?: (trigger: HTMLElement) => void
+  restoreFocus?: (trigger?: HTMLElement) => void
 ) {
-  const [opening, setOpening] = useState<Opening>();
+  const [stored, setOpening] = useState<{ scope?: string; value?: Opening }>({ scope });
+  const opening = stored.scope === scope ? stored.value : undefined;
   const current = useRef<Opening>(undefined);
+  const focusFrame = useRef<number>(undefined);
+  const cancelFocus = useCallback(() => {
+    if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = undefined;
+  }, []);
   useLayoutEffect(() => {
-    setOpening(undefined);
+    setOpening((state) => (state.scope === scope && !state.value ? state : { scope }));
     return () => {
       current.current = undefined;
+      cancelFocus();
     };
-  }, [scope]);
-  const open = useCallback((next: Opening) => {
-    current.current = next;
-    setOpening(next);
-  }, []);
+  }, [scope, cancelFocus]);
+  const open = useCallback(
+    (next: Opening) => {
+      cancelFocus();
+      current.current = next;
+      setOpening(({ scope }) => ({ scope, value: next }));
+    },
+    [cancelFocus]
+  );
   const close = useCallback(
-    (selected: Opening, restore?: boolean, leavingRow?: boolean) => {
+    (selected: Opening, restore?: boolean, skipTrigger?: boolean) => {
       if (current.current !== selected) return false;
       current.current = undefined;
-      setOpening(undefined);
+      setOpening(({ scope }) => ({ scope }));
       if (restore)
-        requestAnimationFrame(() => {
+        focusFrame.current = requestAnimationFrame(() => {
+          focusFrame.current = undefined;
           const { trigger } = selected;
+          if (restoreFocus) return restoreFocus(skipTrigger ? undefined : trigger);
           const doc = trigger.ownerDocument;
           if (!current.current && doc.activeElement === doc.body) {
-            if (trigger.isConnected && !leavingRow) trigger.focus({ preventScroll: true });
+            if (trigger.isConnected && !skipTrigger) trigger.focus({ preventScroll: true });
             if (doc.activeElement === doc.body) fallbackFocus?.();
           }
         });
       return true;
     },
-    [fallbackFocus]
+    [fallbackFocus, restoreFocus]
   );
   const finish = () => {
     if (opening) close(opening);
@@ -48,14 +61,12 @@ export function useObjectMenuState<Opening extends ObjectMenuOpening = ObjectMen
   const dismiss = useRef<(restore?: boolean) => void>(undefined);
   useLayoutEffect(() => {
     dismiss.current = (restore) => {
-      if (opening && close(opening, restore && !restoreFocus) && restore) {
-        restoreFocus?.(opening.trigger);
-      }
+      if (opening) close(opening, restore);
     };
     return () => {
       dismiss.current = undefined;
     };
-  }, [opening, close, restoreFocus]);
+  }, [opening, close]);
   const trap = headerDismissTrap((restore) => dismiss.current?.(restore));
   return { opening, open, close, finish, trap };
 }
