@@ -117,8 +117,9 @@ const collapse = { collapse: true };
 const continuedH = (e: MatrixEvent, o: ThreadOpts = { compact: false }) =>
   estimateThreadRowHeight(e, undefined, { ...o, ...collapse });
 const threadH = (e: MatrixEvent, a?: MatrixEvent, o: ThreadOpts = { compact: false }) =>
-  estimateThreadRowHeight(e, a, o);
-const roomH = (e: MatrixEvent, a?: MatrixEvent, o?: RoomOpts) => estimateRoomRowHeight(e, a, o);
+  estimateThreadRowHeight(e, a?.getId(), o);
+const roomH = (e: MatrixEvent, a?: MatrixEvent, o?: RoomOpts) =>
+  estimateRoomRowHeight(e, a?.getId(), o);
 
 const relSet = (targetId: string, relType: string, eventType: string, list: MatrixEvent[]) => {
   const bucket = { getRelations: () => list };
@@ -922,7 +923,7 @@ describe('resolveTimelineLayoutMetrics', () => {
 describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
   const first = ev({ id: '$first' });
 
-  it('applies author headers, coarse SenderLine, ModelBadge floor, compact mode, day dividers, and badges', () => {
+  it('applies author headers, coarse SenderLine, ModelBadge floor, compact mode, and badges', () => {
     expect(threadH(first, undefined, FINE)).toBe(68);
     expect(threadH(first, undefined, COARSE)).toBe(90);
     expect(threadH(first, undefined, { compact: true, coarsePointer: true })).toBe(6 + 22);
@@ -936,11 +937,6 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
     expect(threadH(agentShort, first, COARSE)).toBe(114);
     expect(threadH(agentShort, first, { ...COARSE, compactRhythm: true })).toBe(102);
 
-    const nextDay = ev({ id: '$next-day', ts: BASE_TS + 24 * 60 * MIN });
-    expect(threadH(nextDay, first, COARSE)).toBe(90 + 34);
-    expect(threadH(nextDay, first, { ...COARSE, compactRhythm: true })).toBe(78 + 34);
-    expect(threadH(nextDay, first, { compact: true, coarsePointer: true })).toBe(6 + 22 + 34);
-    expect(roomH(nextDay, first)).toBe(68 + 34);
     expect(roomH(first, undefined, { chronologicalRoom: true })).toBe(60);
     expect(roomH(first, undefined, { threadBadge: true })).toBe(68 + 31);
   });

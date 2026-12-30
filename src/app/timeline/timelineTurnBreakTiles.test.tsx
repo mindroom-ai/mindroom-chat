@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
-import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type EventTimelineSet } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { renderTimelineTiles, threadTimelineRowSizing } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { viewThreadTurnFolds, type ThreadTurnFold } from './threadTurnFolds';
 import { estimateThreadRowHeight, resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
+import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 
 // A folded turn's rows mount no tile once sized as nothing; its first row draws the break, alone
@@ -292,43 +293,66 @@ describe('the estimates of a folded turn', () => {
     }
   );
 
-  it('includes a quote for a human reply to the last member of a closed scheduled run', () => {
-    const [root, first, last] = events;
-    const scheduled = { firstTs: first!.getTs(), lastTs: last!.getTs() };
-    const human = new MatrixEvent({ ...event('$a3', 3).event, sender: root!.getSender()! });
-    const reply = new MatrixEvent({
-      ...human.event,
-      content: {
-        ...human.getContent(),
-        'm.relates_to': {
-          rel_type: 'm.thread',
-          event_id: ROOT,
-          is_falling_back: false,
-          'm.in_reply_to': { event_id: '$a2' },
+  it.each([
+    ['human to first', '@sam:x', '$a1', 2, 24],
+    ['human to last', '@sam:x', '$a2', 2, 24],
+    ['trusted agent to singleton', '@mindroom_ops:x', '$a1', 1, 0],
+    ['trusted agent to last', '@mindroom_ops:x', '$a2', 2, 0],
+    ['trusted agent to earlier', '@mindroom_ops:x', '$a1', 2, 24],
+    ['remote lookalike to last', '@mindroom_ops:remote', '$a2', 2, 24],
+  ] as const)('prices a closed scheduled reply from %s', (_, sender, target, count, quotePx) => {
+    const viewerId = '@sam:x';
+    const client = createClient({ baseUrl: 'https://x.test', userId: viewerId });
+    const room = new Room('!room:x', client, viewerId);
+    const unregister = registerTrustClient(client);
+    try {
+      const before = events.slice(0, count + 1);
+      const turnFolds = viewThreadTurnFolds(
+        [
+          {
+            count,
+            hiddenIds: fold.hiddenIds.slice(0, count),
+            scheduled: { firstTs: before[1]!.getTs(), lastTs: before.at(-1)!.getTs() },
+          },
+        ],
+        () => false
+      );
+      const plain = new MatrixEvent({ ...event('$a3', 3).event, sender });
+      const reply = new MatrixEvent({
+        ...plain.event,
+        content: {
+          ...plain.getContent(),
+          'm.relates_to': {
+            rel_type: 'm.thread',
+            event_id: ROOT,
+            is_falling_back: false,
+            'm.in_reply_to': { event_id: target },
+          },
         },
-      },
-    });
-    const turnFolds = viewThreadTurnFolds([{ ...fold, scheduled }], () => false);
-    const size = (after: MatrixEvent) =>
-      threadTimelineRowSizing({
-        compactLayout: false,
-        threadEvents: [root!, first!, last!, after],
-        turnFolds,
-        hiddenIds: turnFolds.hiddenIds,
-      }).estimateSize(3);
-
-    expect(size(reply) - size(human)).toBe(24);
+      });
+      const size = (after: MatrixEvent) =>
+        threadTimelineRowSizing({
+          compactLayout: false,
+          threadEvents: [...before, after],
+          turnFolds,
+          hiddenIds: turnFolds.hiddenIds,
+          getRowTimelineSet: () => room.getUnfilteredTimelineSet(),
+        }).estimateSize(before.length);
+      expect(size(reply) - size(plain)).toBe(quotePx);
+    } finally {
+      unregister();
+    }
   });
 
   it('price the break alone while folded and above its row once open', () => {
     const [root, first, second, answer] = events;
     const options = { compact: false, compactRhythm: true };
     const rootPx = estimateThreadRowHeight(root!, undefined, options);
-    const firstPx = estimateThreadRowHeight(first!, root, options);
+    const firstPx = estimateThreadRowHeight(first!, root?.getId(), options);
     const grouped = { ...options, collapse: true };
-    const secondOpenPx = estimateThreadRowHeight(second!, first, grouped);
-    const answerOpenPx = estimateThreadRowHeight(answer!, second, grouped);
-    const answerClosedPx = estimateThreadRowHeight(answer!, root, options);
+    const secondOpenPx = estimateThreadRowHeight(second!, first?.getId(), grouped);
+    const answerOpenPx = estimateThreadRowHeight(answer!, second?.getId(), grouped);
+    const answerClosedPx = estimateThreadRowHeight(answer!, root?.getId(), options);
     expect(estimates(false)).toEqual([rootPx, 34, 0, answerClosedPx]);
     expect(estimates(true)).toEqual([rootPx, firstPx + 34, secondOpenPx, answerOpenPx]);
   });
@@ -403,7 +427,7 @@ describe('thread predecessor scan and rowless grouping parity', () => {
     const followUpIdx = threadEvents.length - 1;
     expect(estimateSize(followUpIdx)).toBe(56);
     expect(estimateSize(followUpIdx)).toBe(
-      estimateThreadRowHeight(second, relationRun[relationRun.length - 1], {
+      estimateThreadRowHeight(second, undefined, {
         compact: false,
         compactRhythm: true,
       })

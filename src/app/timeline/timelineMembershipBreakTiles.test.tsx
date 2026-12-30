@@ -15,7 +15,6 @@ import {
   type MembershipFold,
 } from './membershipFolds';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import { estimateRoomRowHeight } from './timelineRowEstimate';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 
@@ -425,21 +424,9 @@ describe('roomTimelineRowSizing with membership folds', () => {
 
   it("prices a closed fold as its break alone and an open fold's first row with its break", () => {
     const closed = sizing(false, false);
-    const plain = (rows: MatrixEvent[]) =>
-      rows.map(
-        (row, index) => estimateRoomRowHeight(row, rows[index - 1], { threadBadge: false }) + 0.5
-      );
-    // No row of the list is priced at nothing.
-    expect(closed.estimates).toEqual([plain(closed.rows)[0], 34.5, plain(closed.rows)[2]]);
+    expect(closed.estimates).toEqual([68.5, 34.5, 102.5]);
     const open = sizing(false, true);
-    const openPlain = plain(open.rows);
-    expect(open.estimates).toEqual([
-      openPlain[0],
-      openPlain[1]! + 34,
-      openPlain[2],
-      openPlain[3],
-      openPlain[4],
-    ]);
+    expect(open.estimates).toEqual([68.5, 62.5, 28.5, 28.5, 68.5]);
     // The fold's row keeps its key, the tile and the focus of its break, open or closed.
     expect(closed.keys[1]).toBe('$m1');
     expect(open.keys[1]).toBe('$m1');

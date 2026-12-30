@@ -100,11 +100,11 @@ const setDisplayName = (session: MatrixSession, displayName: string) =>
     body: JSON.stringify({ displayname: displayName }),
   });
 
-const inThread = (rootId: string, previousId: string) => ({
+const inThread = (rootId: string, previousId: string, isFallback = true) => ({
   'm.relates_to': {
     rel_type: 'm.thread',
     event_id: rootId,
-    is_falling_back: true,
+    is_falling_back: isFallback,
     'm.in_reply_to': { event_id: previousId },
   },
 });
@@ -337,6 +337,8 @@ const check = async (
         capsuleBorder: getComputedStyle(capsule).borderBlockStart,
         rails: [before.borderBlockStart, after.borderBlockStart],
         columnGap: getComputedStyle(divider).columnGap,
+        paddingInline: getComputedStyle(divider).paddingInline,
+        rootFontSize: getComputedStyle(document.documentElement).fontSize,
         capsuleHeight: capsule.getBoundingClientRect().height,
         targetHeight: button.getBoundingClientRect().height,
       };
@@ -347,6 +349,7 @@ const check = async (
       expect.stringMatching(/^1px solid /),
     ]);
     expect(['normal', '0px']).toContain(geometry.columnGap);
+    expect(geometry.paddingInline).toBe(geometry.rootFontSize);
     expect(geometry.targetHeight).toBeGreaterThan(geometry.capsuleHeight);
     const breakHeight = options.hasTouch ? 44 : 34;
     expect(geometry.targetHeight).toBe(breakHeight);
@@ -401,7 +404,7 @@ const checkScheduled = async (
   await wait(5);
   const second = await schedule(first);
   await wait(5);
-  const after = await send(agent, { msgtype: 'm.text', body, ...inThread(rootId, second) });
+  const after = await send(agent, { msgtype: 'm.text', body, ...inThread(rootId, second, false) });
   await postReadReceipt(HOMESERVER, reader.accessToken, roomId, after, rootId);
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   try {
@@ -420,12 +423,15 @@ const checkScheduled = async (
       .toEqual({ estimate: breakHeight, height: breakHeight });
     await expect(row(second)).toHaveCount(0);
     await expect(row(after).locator('[data-message-sender-line]')).toBeVisible();
+    const quote = row(after).locator(`[data-event-id="${second}"]`);
+    await expect(quote).toHaveCount(0);
     const followingClosed = await tileGeometry(row(after));
 
     await pill.click();
     for (const id of [first, second, after]) {
       await expect(row(id).locator('[data-message-sender-line]')).toBeVisible();
     }
+    await expect(quote).toHaveCount(0);
     const followingOpen = await tileGeometry(row(after));
     const laterMember = await tileGeometry(row(second));
     const firstMember = await tileGeometry(row(first));

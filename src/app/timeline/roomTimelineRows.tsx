@@ -305,26 +305,26 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
       getRow,
       (row) => !row.skipsContext
     );
-    const above = prior?.event;
     const collapse = continuesTimelineAuthor(
-      prior?.row.hasMessage ? above : undefined,
+      prior?.row.hasMessage ? prior.event : undefined,
       event,
       rowIndex,
       authorOptions
     );
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
-    return (
-      estimateRoomRowHeight(event, above, {
-        historicalActivityBody,
-        collapse,
-        ...estimateOpts,
-        ...contentOpts,
-        threadBadge,
-      }) +
-      ROOM_ROW_UNMEASURED_PX +
-      extraPx
-    );
+    const bodyPx = estimateRoomRowHeight(event, prior?.row.id, {
+      historicalActivityBody,
+      collapse,
+      ...estimateOpts,
+      ...contentOpts,
+      threadBadge,
+    });
+    const rowDayPx =
+      !o.chronologicalRoom && bodyPx > 0 && event.getStateKey() === undefined
+        ? estimateDayDivider(event, prior?.event)
+        : 0;
+    return bodyPx + ROOM_ROW_UNMEASURED_PX + extraPx + rowDayPx;
   };
   const getItemKey = (index: number): string | number => {
     if (leadingOffset && index === 0) return ROOM_INTRO_KEY;
@@ -340,7 +340,6 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     ...sharedEstimateOptions(o),
     compact: o.compactLayout,
     compactRhythm: true,
-    dayDivider: false,
   };
   const projection = {
     // The caller already includes folded tails in hiddenIds, alongside its other hidden rows.
@@ -370,13 +369,17 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     const breakPx = turn ? disclosureMin(o) : 0;
     const tilePx = breakPx + (loadOlder ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0);
     if (!hasMessage && !row.fold) return tilePx;
-    const prior = previousTimelineRow(getEvent, eventIndex, getRow, (row) => !row.skipsContext);
-    const dateAbove =
-      prior &&
-      (rowOwnsDate(prior.row)
-        ? prior
-        : previousTimelineRow(getEvent, prior.index, getRow, rowOwnsDate));
-    const dayPx = rowOwnsDate(row) ? estimateDayDivider(event, dateAbove?.event) : 0;
+    const prior = hasMessage
+      ? previousTimelineRow(getEvent, eventIndex, getRow, (row) => !row.skipsContext)
+      : undefined;
+    const dayPx = rowOwnsDate(row)
+      ? estimateDayDivider(
+          event,
+          prior && rowOwnsDate(prior.row)
+            ? prior.event
+            : previousTimelineRow(getEvent, prior?.index ?? eventIndex, getRow, rowOwnsDate)?.event
+        )
+      : 0;
     const unread = rowOwnsUnread(row) && id === o.threadUnreadId;
     if (silent) return tilePx + SILENT_BREAK_ESTIMATE_PX + dayPx;
     const chromePx = tilePx + dayPx + (unread ? UNREAD_DIVIDER_ESTIMATE_PX : 0);
@@ -394,7 +397,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     return (
       chromePx +
       pastePx +
-      estimateThreadRowHeight(event, prior?.row.fold ? undefined : prior?.event, {
+      estimateThreadRowHeight(event, prior?.row.fold ?? prior?.row.id, {
         ...estimateOpts,
         ...contentOpts,
         collapse,

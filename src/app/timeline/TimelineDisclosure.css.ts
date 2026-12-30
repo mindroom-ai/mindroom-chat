@@ -6,7 +6,7 @@ export const disclosure = {
   touch: 44,
   narrow: 520,
   capsuleMinRem: 1.75,
-  railPaddingRem: 1, // Folds config.space.S400.
+  railPaddingRem: 1,
 } as const;
 export const coarseDisclosureQuery = '(pointer: coarse)';
 
@@ -19,7 +19,7 @@ export const Divider = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(6px, 1fr) minmax(0, auto) minmax(6px, 1fr)',
   alignItems: 'center',
-  paddingInline: config.space.S400,
+  paddingInline: `${disclosure.railPaddingRem}rem`,
   containerType: 'inline-size',
   color: `color-mix(in srgb, ${color.Surface.OnContainer} 86%, transparent)`,
   selectors: {
