@@ -1,12 +1,4 @@
-import React, {
-  ReactNode,
-  Suspense,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import React, { ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Box, Icon, Icons, Spinner, Text, config, toRem, type RectCords } from 'folds';
 import { KitButton } from '../ui/kit/Button';
 import { PopOut } from '../ui/directional';
@@ -38,11 +30,7 @@ import {
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
-import {
-  closeClientAndWait,
-  isClientDeactivated,
-  onClientDeactivate,
-} from '../matrix/client/closeClient';
+import { closeClientAndWait, isClientDeactivated } from '../matrix/client/closeClient';
 import { registerThreadSeedMemoryGauge } from '../event-store/cache/threadOpenSeedCache';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
@@ -98,8 +86,9 @@ type StartupError = {
   keysLost?: boolean;
 };
 
-type StartupState =
-  { status: 'loading'; mx?: MatrixClient } | { status: 'started'; mx: MatrixClient } | StartupError;
+type StartupState = (
+  { status: 'loading'; mx?: MatrixClient } | { status: 'started'; mx: MatrixClient } | StartupError
+) & { cacheClearCommitted?: true };
 
 // The SDK keeps one WASM instance per page, so only a reload brings a new one.
 const isWasmTrap = (error: unknown): boolean =>
@@ -158,7 +147,8 @@ function useRecoveryActions(
   mx: MatrixClient | undefined,
   takeClientForRecovery: (publishedOnly?: boolean) => MatrixClient | undefined,
   resumeStartup: (deferWhileRecovering: DeferWhileRecovering) => void,
-  reportDeviceExitFailure: (error: unknown) => void
+  reportDeviceExitFailure: (error: unknown) => void,
+  markCacheClearCommitted: (client: MatrixClient) => void
 ) {
   const { t } = useTranslation();
   const lockRef = useRef<{ running: boolean; deviceEnding?: true; resume?: () => void }>({
@@ -235,7 +225,8 @@ function useRecoveryActions(
       (() => {
         if (takeClientForRecovery(true) === mx) run('logout', () => logoutClient(mx));
       }),
-    clearCache: () => run('clear-cache', clearAllCacheAndReload),
+    clearCache: () =>
+      run('clear-cache', (take) => clearAllCacheAndReload(take, markCacheClearCommitted)),
     removeAccount: () => run('remove-account', (take) => removeSessionAndReload(session, take())),
     cancelConnection: (loginHref: string) =>
       run('cancel-connection', (take) => cancelConnectingSession(session, loginHref, take())),
@@ -658,7 +649,9 @@ function ClientSession({ session, children }: ClientSessionProps) {
     keysLost ? undefined : mx,
     takeClientForRecovery,
     resumeStartup,
-    reportDeviceExitFailure
+    reportDeviceExitFailure,
+    (client) =>
+      setStartup((known) => (known.mx === client ? { ...known, cacheClearCommitted: true } : known))
   );
   const { deferWhileRecovering, beginDeviceExit, startupAllowed } = recovery;
 
@@ -843,14 +836,8 @@ function ClientSession({ session, children }: ClientSessionProps) {
     setAttempt((count) => count + 1);
   }, []);
 
-  // Keep the client for recovery, but never publish providers after it deactivates.
-  const shellClient = useSyncExternalStore(
-    useCallback(
-      (notify: () => void) => (mx ? onClientDeactivate(mx, notify) : () => undefined),
-      [mx]
-    ),
-    () => (mx && !isClientDeactivated(mx) ? mx : undefined)
-  );
+  // Startup Clear owns this splash; direct logout still owns its signed-in error dialog.
+  const shellClient = startup.cacheClearCommitted ? undefined : mx;
 
   if (!recovery.cancelling && startup.status === 'error') {
     if (keysLost) {

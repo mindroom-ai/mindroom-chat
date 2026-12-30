@@ -5,9 +5,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
 import { ClientEvent, createClient, MatrixError, SyncState } from 'matrix-js-sdk';
 import { ClientRoot } from './ClientRoot';
+import { LogoutDialog } from '../account/LogoutDialog';
 import { specVersions, type SpecVersions as ServerVersions } from '../matrix/cs-api';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
-import type { StoredSession } from '../matrix/session/sessions';
+import { createSessionId, SESSION_STORE_KEY, type StoredSession } from '../matrix/session/sessions';
 import {
   DeviceIdentityVerificationError,
   MissingCryptoStoreError,
@@ -75,7 +76,8 @@ vi.mock('../account/lifecycle/initMatrix', () => ({
   initClient: vi.fn(),
   logoutSessionWithoutStores: vi.fn(),
 }));
-vi.mock('../account/lifecycle/sessionLifecycle', () => ({
+vi.mock('../account/lifecycle/sessionLifecycle', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../account/lifecycle/sessionLifecycle')>()),
   clearAllCacheAndReload: vi.fn(),
   logoutClient: vi.fn(),
   removeCurrentClientSessionAndReload: vi.fn(),
@@ -162,14 +164,12 @@ describe('ClientRoot when an account cannot start', () => {
     vi.clearAllMocks();
   });
 
-  const mount = async (strict = false) => {
+  const mount = async (strict = false, children: React.ReactNode = <div>pages</div>) => {
     const store = createStore();
     const tree = () => (
       <Provider store={store}>
         <MemoryRouter>
-          <ClientRoot>
-            <div>pages</div>
-          </ClientRoot>
+          <ClientRoot>{children}</ClientRoot>
         </MemoryRouter>
       </Provider>
     );
@@ -412,26 +412,73 @@ describe('ClientRoot when an account cannot start', () => {
     }
   );
 
+  it('keeps the signed-in Logout dialog open when the registry refuses the write', async () => {
+    const session = { ...SESSION, sessionId: createSessionId(SESSION.baseUrl, SESSION.userId) };
+    const registry = JSON.stringify({
+      version: 1,
+      sessions: [session],
+      activeSessionId: session.sessionId,
+    });
+    const refuseRegistryWrite = vi.fn(() => {
+      throw new Error('Registry write refused');
+    });
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => (key === SESSION_STORE_KEY ? registry : null),
+      setItem: (key: string) => {
+        if (key === SESSION_STORE_KEY) refuseRegistryWrite();
+      },
+    });
+    vi.mocked(useActiveSession).mockReturnValue(session);
+    const mx = createClient({
+      baseUrl: session.baseUrl,
+      userId: session.userId,
+      deviceId: session.deviceId,
+    });
+    const serverLogout = vi.spyOn(mx, 'logout').mockResolvedValue({});
+    const lifecycle = await vi.importActual<typeof import('../account/lifecycle/sessionLifecycle')>(
+      '../account/lifecycle/sessionLifecycle'
+    );
+    vi.mocked(logoutClient).mockImplementationOnce(lifecycle.logoutClient);
+    vi.mocked(initClient).mockResolvedValueOnce(mx);
+
+    const dismiss = vi.fn();
+    await mount(false, <LogoutDialog handleClose={dismiss} />);
+    await act(async () => void mx.emit(ClientEvent.Sync, SyncState.Prepared, null));
+    await clickButton('Logout');
+
+    expect(serverLogout).toHaveBeenCalledExactlyOnceWith(true);
+    expect(refuseRegistryWrite).toHaveBeenCalledOnce();
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(textOf(renderer!.root.findByProps({ role: 'alert' }))).toContain('Failed to logout!');
+    expect(actionsDisabled()).toEqual([false, false]);
+    expect(initClient).toHaveBeenCalledOnce();
+  });
+
   it.each([
-    { reveal: 'Continue', preflight: 'already accepted' },
-    { reveal: 'Retry', preflight: 'already accepted' },
-    { reveal: 'Continue', preflight: 'accepts later' },
-    { reveal: 'Continue', preflight: 'refuses later' },
+    { reveal: 'Continue', preflight: 'already accepted', failsCleanup: true },
+    { reveal: 'Retry', preflight: 'already accepted', failsCleanup: false },
+    { reveal: 'Continue', preflight: 'accepts later', failsCleanup: false },
+    { reveal: 'Continue', preflight: 'refuses later', failsCleanup: false },
   ])(
     'only shows pages on an active client via $reveal (Clear preflight $preflight)',
-    async ({ reveal, preflight }) => {
+    async ({ reveal, preflight, failsCleanup }) => {
       const mx = createClient({ baseUrl: SESSION.baseUrl });
+      const replacement = createClient({ baseUrl: SESSION.baseUrl });
       const meetingCheck = deferred<void>();
       const cleanup = deferred<void>();
       const probe = deferred<ServerVersions>();
       vi.mocked(initClient).mockResolvedValueOnce(mx);
+      if (failsCleanup) vi.mocked(initClient).mockResolvedValueOnce(replacement);
       vi.mocked(specVersions).mockReturnValueOnce(probe.promise);
       const acceptedWith = vi.fn();
-      vi.mocked(clearAllCacheAndReload).mockImplementationOnce(async (take) => {
+      vi.mocked(clearAllCacheAndReload).mockImplementationOnce(async (take, onCommitted) => {
         await meetingCheck.promise;
         const client = typeof take === 'function' ? take() : take;
         acceptedWith(client);
-        if (client) markClientDeactivated(client);
+        if (client) {
+          onCommitted?.(client);
+          markClientDeactivated(client);
+        }
         return cleanup.promise;
       });
       await mount();
@@ -455,9 +502,16 @@ describe('ClientRoot when an account cannot start', () => {
         expect(acceptedWith).toHaveBeenCalledExactlyOnceWith(mx);
         expect(shown()).toBe(false);
         expect(menuButton().props.disabled).toBe(true);
-        await act(async () => cleanup.resolve());
+        if (failsCleanup) {
+          await act(async () => cleanup.reject(new Error('Cleanup failed')));
+          expect(shown()).toBe(false);
+          await act(async () => void replacement.emit(ClientEvent.Sync, SyncState.Prepared, null));
+          expect(shown()).toBe(true);
+        } else {
+          await act(async () => cleanup.resolve());
+        }
       }
-      expect(initClient).toHaveBeenCalledOnce();
+      expect(initClient).toHaveBeenCalledTimes(failsCleanup ? 2 : 1);
     }
   );
 
