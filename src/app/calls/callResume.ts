@@ -229,14 +229,15 @@ export const withdrawOwnMemberships = async (mx: MatrixClient, rooms: Room[]): P
  */
 export const withdrawLeftoverMemberships = async (
   mx: MatrixClient,
-  keepRoomId?: () => string | undefined
+  ownedRoomId?: () => string | undefined,
+  rememberedRoomId?: string
 ): Promise<void> => {
   if (!mx.getDeviceId() || (await deviceInCallElsewhere(mx))) return;
   // A call can announce its membership while the lock manager is answering.
-  const roomToKeep = keepRoomId?.();
+  const owned = ownedRoomId?.();
   const rooms = mx
     .getRooms()
-    .filter((room) => room.roomId !== roomToKeep)
+    .filter((room) => room.roomId !== owned && room.roomId !== rememberedRoomId)
     .filter((room) => matchesEnum(room.getMyMembership(), KnownMembership.Join));
   await withdrawOwnMemberships(mx, rooms);
 };

@@ -122,25 +122,28 @@ function CallResume() {
     };
     const unsubscribe = store.sub(activeCallAtom, supersedeWithActiveCall);
     supersedeWithActiveCall();
-    const ownedRoomId = () => {
+    const liveCall = () => {
       const call = store.get(activeCallAtom)?.call;
       // A pending leave keeps its live phase and still owns the membership withdrawal.
-      return call?.hasAnnouncedMembership && isLiveCallPhase(call.getState().phase)
-        ? call.room.roomId
-        : undefined;
+      return call && isLiveCallPhase(call.getState().phase) ? call : undefined;
+    };
+    const ownedRoomId = () => {
+      const call = liveCall();
+      return call?.hasAnnouncedMembership ? call.room.roomId : undefined;
     };
     void (async () => {
       await whenServerSynced(mx);
       if (cancelled) return;
       // Read only now: a shell that went away before acting leaves the record to the next one.
       const record = takeCallResume(mx);
-      await withdrawLeftoverMemberships(mx, () => ownedRoomId() ?? record?.roomId);
+      await withdrawLeftoverMemberships(mx, ownedRoomId, record?.roomId);
       // Each step waits; an account that signed out or switched meanwhile gets nothing more.
       if (cancelled || !record) return;
       // A newer call wins even if it already ended while the leftover memberships went away.
       if (!superseded) await resumeCall(mx, startCall, record).catch(() => undefined);
       if (cancelled) return;
-      if (ownedRoomId() === record.roomId) return;
+      // A manual join in the remembered room handles its leftover before announcing itself.
+      if (liveCall()?.room.roomId === record.roomId) return;
       // A call that could not be taken up again leaves no membership behind either.
       const room = mx.getRoom(record.roomId);
       if (room) await withdrawOwnMemberships(mx, [room]);

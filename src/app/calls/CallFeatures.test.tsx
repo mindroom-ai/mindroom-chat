@@ -4,10 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { ClientBindAtoms } from '../shell/ClientBindAtoms';
 import { CallFeatures } from './CallFeatures';
 import type { CallPhase } from './RoomCall';
-import { withdrawLeftoverMemberships } from './callResume';
+import { withdrawLeftoverMemberships, withdrawOwnMemberships } from './callResume';
 import { activeCallAtom, callPanelRoomAtom, type ActiveCall } from './callStore';
 import { getCallWindowSettingsAtom } from './window/callWindowState';
 import { CallTranscription } from './transcription/CallTranscription';
@@ -26,6 +27,7 @@ const client = vi.hoisted(() => ({
   getSafeUserId: () => '@me:calls.test',
   getUserId: () => '@me:calls.test',
   getDeviceId: () => 'TABDEVICE',
+  sendStateEvent: vi.fn(async () => undefined),
   rooms: new Map<string, unknown>(),
   getRoom(roomId: string): unknown {
     return this.rooms.get(roomId);
@@ -130,6 +132,7 @@ const rememberAgentCall = () => {
       savedAt: Date.now(),
     })
   );
+  return roomId;
 };
 
 afterEach(() => {
@@ -341,6 +344,55 @@ describe('CallFeatures', () => {
       }
     }
   );
+
+  it('leaves stale membership withdrawal to a manual join in the remembered room', async () => {
+    const roomId = rememberAgentCall();
+    const memberKey = '_@me:calls.test_TABDEVICE_m.call';
+    const room = {
+      roomId,
+      getLiveTimeline: () => ({
+        getState: () => ({
+          getStateEvents: () => [
+            {
+              getSender: client.getUserId,
+              getStateKey: () => memberKey,
+              getContent: () => ({ device_id: client.getDeviceId() }),
+            },
+          ],
+        }),
+      }),
+    } as unknown as Room;
+    client.rooms.set(roomId, room);
+    client.sendStateEvent.mockClear();
+    client.syncState = 'SYNCING';
+    let withdrawn!: () => void;
+    leftovers.withdrawn = new Promise<void>((resolve) => {
+      withdrawn = resolve;
+    });
+    const store = createStore();
+    const unmount = mount(store);
+    try {
+      await vi.waitFor(() => expect(sessionStorage.getItem(RESUME_KEY)).toBeNull());
+      const { active } = runningCall(undefined, true, 'connecting', false);
+      Object.assign(active.call.room, { roomId });
+      await act(async () => {
+        store.set(activeCallAtom, active);
+        // The manual join has sent its withdrawal but has not seen it in sync yet.
+        await withdrawOwnMemberships(client as unknown as MatrixClient, [room]);
+        withdrawn();
+        await leftovers.withdrawn;
+      });
+      expect(client.sendStateEvent).toHaveBeenCalledExactlyOnceWith(
+        roomId,
+        'org.matrix.msc3401.call.member',
+        {},
+        memberKey
+      );
+    } finally {
+      unmount();
+      withdrawn();
+    }
+  });
 
   it('takes an agent call up again without restoring its old camera', async () => {
     rememberAgentCall();
