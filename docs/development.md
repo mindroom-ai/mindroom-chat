@@ -152,6 +152,17 @@ On a spare Mac with a disposable clipboard, open a room or thread reply composer
 2. Copy two terminal lines with indentation (for example, `if true; then` followed by `  echo paste-probe`). Switch back and paste. Expect a fenced code block that preserves indentation.
 3. Copy `echo paste-probe` from TextEdit, switch back, and paste. Expect plain text.
 
+### Desktop IndexedDB storage
+
+Desktop profiles use Chromium’s SQLite IndexedDB, which holds local data including encryption keys.
+Existing LevelDB profiles migrate before the main window opens, only if MindRoom can record the profile owner and has enough free disk for migration and a full safety copy.
+On Linux the safety copy requires filesystem reflinks, while on macOS the system copy can fall back to copying the files normally.
+Startup restores any published `indexeddb-safety-copy`, even if SQLite appears complete.
+A successful move syncs SQLite to disk before atomically retiring the copy. Failed attempts stay on LevelDB until the next app version.
+Startup shows a native error if it cannot recover a published copy or if the previous default profile owner is still closing after 15 seconds.
+Do not set `IdbSqliteOnDiskRollout` manually while a safety copy exists; remove the override and restart to let the app recover it.
+Never downgrade below Electron 46 after this feature ships: older Chromium deletes SQLite IndexedDB data.
+
 ## README screenshots
 
 The images in `docs/screenshots/` show the reference seed (`scripts/reference/seed.py`, the Launch War Room) in this client, signed in as Priya Raman with no stored settings besides the theme: 1440x900 at device scale 1 for the desktop, and 390x844 at device scale 3 for the phone, whose images are then scaled to half size. To retake them, start a fresh slot and register a throwaway account first (a fresh homeserver makes its first account the admin, which cannot leave the admin room), then seed it with an underscore suffix so the agent accounts are named like MindRoom's (`scripts/e2e-slot.sh <n> python3 scripts/reference/seed.py _demo`, with `E2E_SEED_AGENT_AVATARS` and `E2E_SEED_PEOPLE_AVATARS` naming the avatar folders that `seed.py` describes), and capture each view with Playwright.

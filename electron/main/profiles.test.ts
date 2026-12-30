@@ -344,19 +344,16 @@ it('consumes a restart record once, merging it with open-on-launch profiles', as
   };
   await autoLaunchProfiles({ ...options, isPrimary: false });
   expect(fs.existsSync(pending)).toBe(true);
-  const launch = () => {
-    const reopenAfterUpdate = registry.takeReopenAfterUpdate();
-    expect(fs.existsSync(pending)).toBe(false);
-    return autoLaunchProfiles({ ...options, reopenAfterUpdate });
-  };
-  await launch();
+  await autoLaunchProfiles(options);
+  expect(fs.existsSync(pending)).toBe(false);
   expect(open.mock.calls).toEqual([['work'], ['automatic']]);
   open.mockClear();
-  await launch();
+  await autoLaunchProfiles(options);
   expect(open).toHaveBeenCalledExactlyOnceWith('automatic');
   open.mockClear();
   fs.writeFileSync(pending, 'invalid JSON');
-  await launch();
+  await autoLaunchProfiles(options);
+  expect(fs.existsSync(pending)).toBe(false);
   expect(open.mock.calls).toEqual([['automatic']]);
 });
 

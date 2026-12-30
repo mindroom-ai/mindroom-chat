@@ -166,6 +166,16 @@ export function createProfileRegistry(primaryDir: string) {
   };
   const runningProfilePid = (id: string) => readProfileOwner(runningFile(id));
   const isProfileRunning = (id: string) => runningProfilePid(id) !== undefined;
+  const waitForPreviousPrimary = (): boolean => {
+    const deadline = performance.now() + 15_000;
+    for (;;) {
+      const owner = runningProfilePid(PRIMARY_PROFILE);
+      if (owner === undefined || owner === process.pid) return true;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return owner === null;
+      Atomics.wait(waitCell, 0, 0, Math.min(200, remaining));
+    }
+  };
   const markRunning = (id: string): void => {
     const marker = runningFile(id);
     checkDirectory(ownersDir);
@@ -335,6 +345,7 @@ export function createProfileRegistry(primaryDir: string) {
     runningFile,
     markRunning,
     runningProfilePid,
+    waitForPreviousPrimary,
     isProfileRunning,
     runningSecondaries,
     saveReopenAfterUpdate,
@@ -393,14 +404,15 @@ export async function autoLaunchProfiles(options: {
   testOrHeadless: boolean;
   optIn: boolean;
   registry: ProfileRegistry;
-  reopenAfterUpdate?: ReadonlySet<unknown>;
   open: (id: string) => Promise<boolean>;
   isQuitting: () => boolean;
 }): Promise<void> {
   if (!options.isPrimary || (options.testOrHeadless && !options.optIn)) return;
-  for (const { id, openOnLaunch } of options.registry.read().profiles) {
+  const { profiles } = options.registry.read();
+  const reopenAfterUpdate = options.registry.takeReopenAfterUpdate();
+  for (const { id, openOnLaunch } of profiles) {
     if (options.isQuitting()) return;
-    const shouldOpen = openOnLaunch || options.reopenAfterUpdate?.has(id);
+    const shouldOpen = openOnLaunch || reopenAfterUpdate.has(id);
     if (id === PRIMARY_PROFILE || !shouldOpen || options.registry.isProfileRunning(id)) continue;
     try {
       await options.open(id);

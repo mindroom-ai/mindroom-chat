@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MEETING_CAPTURE_PENDING_EVENT } from '../../src/app/lib/meetingCaptureTypes';
 import { MeetingCaptureManager, type createMeetingCapture } from './meetingCapture';
-import { createProfileRegistry } from './profiles';
+import { createProfileRegistry, processStartId } from './profiles';
 
 const spies = vi.hoisted(() => ({
   available: vi.fn(() => true),
@@ -113,15 +113,17 @@ function fixture(
     setDesktopName: vi.fn(),
     setBadgeCount: vi.fn(),
     getAppPath: () => root,
+    getVersion: () => '0.1.0',
     setPath: (name: keyof typeof paths, value: string) => {
       paths[name] = value;
     },
     getPath: (name: keyof typeof paths) => paths[name],
     requestSingleInstanceLock: lock,
-    whenReady: async () => undefined,
+    whenReady: vi.fn(async (): Promise<void> => undefined),
     isReady: () => true,
     exit: vi.fn(),
     quit: vi.fn(),
+    relaunch: vi.fn(),
     focus: vi.fn(),
     commandLine: {
       hasSwitch: (name: string) => realMainWindow && name === 'headless',
@@ -132,11 +134,15 @@ function fixture(
   const showMessageBox = vi.fn(
     async (): Promise<Electron.MessageBoxReturnValue | undefined> => undefined
   );
+  const showErrorBox = vi.fn<(title: string, content: string) => void>();
   const buildFromTemplate = vi.fn();
   const sendActionToFirstResponder = vi.fn();
   const page = new EventTarget();
   const contents = Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
+    executeJavaScript: vi.fn(async () => {
+      throw new Error('Storage page failed');
+    }),
     mainFrame: {
       origin: 'capacitor://localhost',
       url: 'capacitor://localhost/',
@@ -173,7 +179,7 @@ function fixture(
     app,
     BrowserWindow,
     screen: { getAllDisplays: () => [], getDisplayMatching: () => ({ id: 1 }) },
-    dialog: { showMessageBox },
+    dialog: { showMessageBox, showErrorBox },
     autoUpdater: { on: spies.nativeUpdateEvent },
     powerMonitor: { on: spies.power },
     globalShortcut: { register: spies.shortcut, unregisterAll: vi.fn() },
@@ -183,7 +189,7 @@ function fixture(
   }));
   const close = () => {
     try {
-      spies.available.mockReturnValueOnce(false);
+      spies.available.mockReturnValue(false);
       app.emit('will-quit', { preventDefault: vi.fn() });
     } finally {
       spies.available.mockReset().mockReturnValue(true);
@@ -197,6 +203,7 @@ function fixture(
     app,
     lock,
     showMessageBox,
+    showErrorBox,
     buildFromTemplate,
     sendActionToFirstResponder,
     contents,
@@ -408,6 +415,72 @@ it.each([false, true])(
   }
 );
 
+it.each(['dead', 'exits', 'live copy', 'live LevelDB', 'live SQLite', 'unreadable'])(
+  'checks the previous primary before touching storage: %s',
+  async (state) => {
+    const { app, registry, profileDir, showErrorBox, close } = fixture(true);
+    const backup = path.join(profileDir, 'indexeddb-safety-copy');
+    const sqlite = path.join(profileDir, 'IndexedDB', 'capacitor_localhost_0');
+    const marker = registry.runningFile('default');
+    const old =
+      state === 'unreadable'
+        ? 'bad JSON'
+        : JSON.stringify({ pid: process.ppid, startId: processStartId(process.ppid) });
+    const gone = JSON.stringify({ pid: 2_147_483_647, startId: 'old' });
+    const sqliteOnly = state === 'dead' || state === 'live SQLite';
+    const hasCopy = !sqliteOnly && state !== 'live LevelDB';
+    const blocked = state.startsWith('live');
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const wait = vi.spyOn(Atomics, 'wait').mockImplementation(() => {
+      expect(fs.readFileSync(marker, 'utf8')).toBe(old);
+      expect(fs.existsSync(backup)).toBe(hasCopy);
+      now += state === 'exits' ? 200 : 15_000;
+      if (state === 'exits') fs.writeFileSync(marker, gone);
+      return 'timed-out';
+    });
+    try {
+      vi.stubEnv('DISPLAY', ':0');
+      vi.stubEnv('MINDROOM_DESKTOP_TEST', '0');
+      registry.markRunning('default');
+      fs.writeFileSync(marker, state === 'dead' ? gone : old);
+      if (hasCopy) fs.mkdirSync(backup);
+      if (sqliteOnly) fs.mkdirSync(sqlite, { recursive: true });
+      else if (!hasCopy || state === 'unreadable') {
+        fs.mkdirSync(`${sqlite}.indexeddb.leveldb`, { recursive: true });
+        fs.writeFileSync(path.join(profileDir, 'indexeddb-move-version'), app.getVersion());
+      }
+      await import('./index');
+      await setImmediate();
+      expect(wait).toHaveBeenCalledTimes(state === 'dead' ? 0 : 1);
+      expect(fs.existsSync(backup)).toBe(blocked && hasCopy);
+      expect(spies.show).toHaveBeenCalledTimes(blocked ? 0 : 1);
+      if (blocked) {
+        expect(showErrorBox).toHaveBeenCalledWith(
+          'MindRoom',
+          expect.stringContaining('still closing')
+        );
+        expect(app.exit).toHaveBeenCalledExactlyOnceWith(1);
+        expect(fs.readFileSync(marker, 'utf8')).toBe(old);
+      } else {
+        expect(registry.runningProfilePid('default')).toBe(process.pid);
+        if (state === 'unreadable') {
+          wait.mockClear();
+          vi.resetModules();
+          await import('./index');
+          await setImmediate();
+          expect(wait).not.toHaveBeenCalled();
+          expect(spies.show).toHaveBeenCalledTimes(2);
+        }
+      }
+    } finally {
+      clock.mockRestore();
+      wait.mockRestore();
+      close();
+    }
+  }
+);
+
 it.each([false, true])(
   'does not apply a quit approval to a later session (already draining: %s)',
   async (draining) => {
@@ -473,6 +546,54 @@ it.each([
       ]);
     } finally {
       Object.defineProperty(process, 'platform', { value: original });
+      close();
+    }
+  }
+);
+
+it.each(['dialog', 'test', 'no display'])(
+  'blocks startup with a pending safety copy (%s)',
+  async (mode) => {
+    const { app, profileDir, showErrorBox, close } = fixture(true, {
+      switches: { 'disable-features': 'IdbSqliteOnDiskRollout' },
+    });
+    const backup = path.join(profileDir, 'indexeddb-safety-copy');
+    fs.mkdirSync(backup);
+    const original = process.platform;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let ready!: () => void;
+    app.whenReady.mockReturnValue(
+      new Promise<void>((resolve) => {
+        ready = resolve;
+      })
+    );
+    try {
+      Object.defineProperty(process, 'platform', { value: 'linux' });
+      vi.stubEnv('MINDROOM_DESKTOP_TEST', mode === 'test' ? '1' : '0');
+      vi.stubEnv('DISPLAY', mode === 'no display' ? undefined : ':0');
+      vi.stubEnv('WAYLAND_DISPLAY', undefined);
+      await import('./index');
+      expect(showErrorBox).not.toHaveBeenCalled();
+      if (mode === 'dialog') expect(app.exit).not.toHaveBeenCalled();
+      else expect(app.exit).toHaveBeenCalledExactlyOnceWith(1);
+      ready();
+      await setImmediate();
+      if (mode === 'dialog') {
+        expect(showErrorBox).toHaveBeenCalledExactlyOnceWith(
+          'MindRoom',
+          expect.stringContaining(backup)
+        );
+        expect(showErrorBox.mock.calls[0]?.[1]).toContain(
+          'Restart without the IndexedDB feature override.'
+        );
+        expect(showErrorBox).toHaveBeenCalledBefore(app.exit);
+      } else expect(showErrorBox).not.toHaveBeenCalled();
+      expect(app.exit).toHaveBeenCalledExactlyOnceWith(1);
+      expect(spies.show).not.toHaveBeenCalled();
+      expect(fs.existsSync(backup)).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: original });
+      warn.mockRestore();
       close();
     }
   }
@@ -551,25 +672,36 @@ it.each([false, true])('isolates paths and machine-wide services (primary=%s)', 
 });
 
 it.runIf(process.platform !== 'win32' && process.getuid?.() !== 0)(
-  'opens Default and reports it running when the profile owners directory is read-only',
+  'opens Default after restoring storage, without starting a move, if the owner cannot be written',
   async () => {
-    const { registry, app, lock, close } = fixture(true);
+    const { registry, app, lock, profileDir, close } = fixture(true);
     const marker = registry.runningFile('default');
     const owners = path.dirname(marker);
+    const backup = path.join(profileDir, 'indexeddb-safety-copy');
+    const saved = path.join(backup, 'capacitor_localhost_0.indexeddb.leveldb');
+    const statfs = vi.spyOn(fs, 'statfsSync');
     fs.mkdirSync(owners, { mode: 0o500 });
     try {
+      fs.mkdirSync(saved, { recursive: true });
+      fs.writeFileSync(path.join(saved, 'data'), 'saved');
       await import('./index');
 
       expect(lock).toHaveBeenCalledOnce();
       expect(app.exit).not.toHaveBeenCalled();
       expect(spies.show).toHaveBeenCalledOnce();
       expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.existsSync(backup)).toBe(false);
+      expect(
+        fs.readFileSync(path.join(profileDir, 'IndexedDB', path.basename(saved), 'data'), 'utf8')
+      ).toBe('saved');
+      expect(statfs).not.toHaveBeenCalled();
       const list = spies.ipc.mock.calls.find(([channel]) => channel === 'desktop:profiles-list')!;
       await expect(list[3]()).resolves.toMatchObject({
         ok: true,
         value: { profiles: [{ id: 'default', running: true }] },
       });
     } finally {
+      statfs.mockRestore();
       fs.chmodSync(owners, 0o700);
       close();
     }
@@ -600,7 +732,9 @@ it.each(['malformed JSON', '{"version":2}', null])(
         expect.anything(),
         expect.objectContaining({ type: 'warning', detail: expect.stringContaining(registry.file) })
       );
-      expect(fs.readdirSync(registry.dir)).toEqual(['profiles.json']);
+      expect(fs.readFileSync(path.join(registry.dir, '.reopen-after-update.json'), 'utf8')).toBe(
+        '["work"]'
+      );
       if (contents === null) expect(fs.statSync(registry.file).isDirectory()).toBe(true);
       else expect(fs.readFileSync(registry.file, 'utf8')).toBe(contents);
 
@@ -713,6 +847,32 @@ function registerWork(registry: ReturnType<typeof createProfileRegistry>) {
     );
   return { stopWork, pending: path.join(registry.dir, '.reopen-after-update.json') };
 }
+
+it('preserves the update restart record when the storage move fails', async () => {
+  const { app, close, profileDir, registry } = fixture(true);
+  const { pending } = registerWork(registry);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const move = { leveldb: '', sqlite: '', backup: path.join(profileDir, 'indexeddb-safety-copy') };
+  vi.doMock('./desktopStorage', async (original) => ({
+    ...(await original<typeof import('./desktopStorage')>()),
+    prepareDesktopStorage: () => move,
+  }));
+  try {
+    fs.mkdirSync(move.backup);
+    fs.writeFileSync(pending, '["work"]');
+    await import('./index');
+    await setImmediate();
+    expect(app.relaunch).toHaveBeenCalledOnce();
+    expect(app.exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(spies.show).not.toHaveBeenCalled();
+    expect(fs.existsSync(move.backup)).toBe(true);
+    expect(fs.readFileSync(pending, 'utf8')).toBe('["work"]');
+  } finally {
+    vi.doUnmock('./desktopStorage');
+    warn.mockRestore();
+    close();
+  }
+});
 
 it.each([true, false])(
   'only the primary lock holder consumes a restart record (locked=%s)',

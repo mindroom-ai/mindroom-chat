@@ -22,6 +22,7 @@ import {
   triggerPlainPaste,
 } from './clipboardSource';
 import { createDesktopProfiles } from './desktopProfiles';
+import { moveDesktopStorage, prepareDesktopStorage, type StorageMove } from './desktopStorage';
 import { handle, handleSync, registerDebugModeHandler } from './ipc';
 import { createLinuxProfileLauncher, linuxProfileDesktopName } from './linuxProfileLauncher';
 import {
@@ -59,23 +60,29 @@ import {
 } from './security';
 import { setTrackpadSwipeRecorder, type TrackpadSwipePhase } from './trackpadSwipe';
 
+function exitWithStartupError(message: string, silent = false): false {
+  console.error(message);
+  const noDisplay =
+    process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+  if (silent || noDisplay || app.commandLine.hasSwitch('headless')) app.exit(1);
+  else
+    void app.whenReady().then(() => {
+      try {
+        dialog.showErrorBox('MindRoom', message);
+      } finally {
+        app.exit(1);
+      }
+    });
+  return false;
+}
+
 const refusedUnsandboxed = shouldRefuseUnsandboxedAppImage({
   isPackaged: app.isPackaged,
   platform: process.platform,
   appImageEnv: process.env.APPIMAGE,
   hasNoSandboxSwitch: app.commandLine.hasSwitch('no-sandbox'),
 });
-if (refusedUnsandboxed) {
-  console.error(UNSANDBOXED_APPIMAGE_ERROR);
-  if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) {
-    void app.whenReady().then(() => {
-      dialog.showErrorBox('MindRoom', UNSANDBOXED_APPIMAGE_ERROR);
-      app.exit(1);
-    });
-  } else {
-    app.exit(1);
-  }
-}
+if (refusedUnsandboxed) exitWithStartupError(UNSANDBOXED_APPIMAGE_ERROR);
 
 if (!refusedUnsandboxed) {
   const enabledFeatures = app.commandLine.getSwitchValue('enable-features');
@@ -105,7 +112,9 @@ if (!refusedUnsandboxed) {
 const unpackaged = !app.isPackaged;
 const isTest = unpackaged && process.env.MINDROOM_DESKTOP_TEST === '1';
 if (unpackaged && process.env.MINDROOM_DESKTOP_USER_DATA) {
-  app.setPath('userData', path.resolve(process.env.MINDROOM_DESKTOP_USER_DATA));
+  const dir = path.resolve(process.env.MINDROOM_DESKTOP_USER_DATA);
+  app.setPath('userData', dir);
+  app.setPath('sessionData', dir);
 }
 const primaryUserDataDir = app.getPath('userData');
 const registry = createProfileRegistry(primaryUserDataDir);
@@ -121,6 +130,7 @@ const activeProfileId = (() => {
   }
 })();
 const isPrimaryProfile = activeProfileId === PRIMARY_PROFILE;
+let allowMove = true;
 const gotLock = (() => {
   if (!activeProfileId) return false;
   const lock = (): boolean => {
@@ -134,20 +144,27 @@ const gotLock = (() => {
       app.setPath('sessionData', dir);
     }
     if (!app.requestSingleInstanceLock()) return false;
-    if (!coldQuit) {
-      try {
-        registry.markRunning(activeProfileId);
-      } catch (error) {
-        if (!isPrimaryProfile) throw error;
-        console.warn('[desktop profiles] Could not record primary running state:', error);
-      }
-    }
+    if (!coldQuit && !isPrimaryProfile) registry.markRunning(activeProfileId);
     return true;
   };
   try {
     const acquired = isPrimaryProfile ? lock() : registry.locked(lock);
     if (coldQuit && acquired) app.exit(0);
     else if (!acquired) app.quit();
+    else if (isPrimaryProfile) {
+      // Electron can release the instance lock before Chromium finishes flushing storage.
+      if (!registry.waitForPreviousPrimary())
+        return exitWithStartupError(
+          'The previous MindRoom is still closing. Wait a moment and open MindRoom again.',
+          isTest
+        );
+      try {
+        registry.markRunning(PRIMARY_PROFILE);
+      } catch (error) {
+        console.warn('[desktop profiles] Could not record primary running state:', error);
+        allowMove = false;
+      }
+    }
     return acquired && !coldQuit;
   } catch (error) {
     console.error('[desktop profiles]', error);
@@ -155,8 +172,17 @@ const gotLock = (() => {
     return false;
   }
 })();
-const reopenAfterUpdate =
-  gotLock && isPrimaryProfile ? registry.takeReopenAfterUpdate() : undefined;
+// Playwright replaces --disable-features before loading the app.
+if (gotLock && isTest && process.env.MINDROOM_DESKTOP_TEST_DISABLE_FEATURES) {
+  const disabled = app.commandLine.getSwitchValue('disable-features');
+  app.commandLine.appendSwitch(
+    'disable-features',
+    [disabled, process.env.MINDROOM_DESKTOP_TEST_DISABLE_FEATURES].filter(Boolean).join(',')
+  );
+}
+const storageMove = gotLock
+  ? prepareDesktopStorage(app.getPath('sessionData'), app.getVersion(), app.commandLine, allowMove)
+  : undefined;
 if (gotLock && activeProfileId && process.platform === 'linux') {
   // Electron uses this ID both for the native window and LauncherEntry badge updates.
   app.setDesktopName(linuxProfileDesktopName(activeProfileId));
@@ -198,7 +224,9 @@ if (telemetry) {
   });
 }
 
+let appInitialized = false;
 const focusMainWindow = (): void => {
+  if (!appInitialized || isQuitting()) return;
   const win = showMainWindow();
   if (win.isMinimized()) win.restore();
   app.focus({ steal: true });
@@ -238,7 +266,6 @@ const notifyAppUrl = (): void => getMainWindow()?.webContents.send('desktop:app-
 const authCallback = createAuthCallback(notifyAppUrl, focusMainWindow);
 let primaryServices: ReturnType<typeof createPrimaryServices> | undefined;
 let desktopProfiles: ReturnType<typeof createDesktopProfiles> | undefined;
-let appInitialized = false;
 let linuxProfileLauncher: ReturnType<typeof createLinuxProfileLauncher> | undefined;
 
 const prepareForQuit = (): void => {
@@ -334,7 +361,7 @@ const registerWindowHandlers = (screenShare: boolean): void => {
   });
 };
 
-const initializeApp = (): void => {
+const initializeApp = async (storageMove: StorageMove | undefined): Promise<void> => {
   if (!activeProfileId || isQuitting()) return;
   if (isTest && process.env.MINDROOM_DESKTOP_OFFLINE === '1') {
     session.defaultSession.enableNetworkEmulation({ offline: true });
@@ -348,6 +375,16 @@ const initializeApp = (): void => {
     app.exit(1);
     return;
   }
+
+  const appImage = process.platform === 'linux' && process.env.APPIMAGE;
+  const closeStorageProgress = storageMove
+    ? await moveDesktopStorage(
+        storageMove,
+        isQuitting,
+        appImage ? profileCommand(profileLaunchOptions(), activeProfileId, false)[0] : undefined
+      )
+    : undefined;
+  if (closeStorageProgress === false || isQuitting()) return;
 
   const systemVersion =
     typeof process.getSystemVersion === 'function' ? process.getSystemVersion() : '';
@@ -516,6 +553,7 @@ const initializeApp = (): void => {
   desktopProfiles = profiles;
   appInitialized = true;
   const win = showMainWindow();
+  closeStorageProgress?.();
   void activeDesktopAccess?.start();
   if (!profiles) {
     void dialog
@@ -530,7 +568,6 @@ const initializeApp = (): void => {
   }
   void autoLaunchProfiles({
     registry,
-    reopenAfterUpdate,
     isPrimary: isPrimaryProfile,
     testOrHeadless:
       isTest ||
@@ -542,10 +579,22 @@ const initializeApp = (): void => {
   }).catch((error: unknown) => console.error('[desktop profiles]', error));
 };
 
-if (gotLock) {
+if (storageMove && 'blocked' in storageMove) {
+  exitWithStartupError(
+    [
+      'MindRoom could not restore its local storage after an interrupted update.',
+      `Your saved data is still in the safety copy folder:\n${storageMove.backup}`,
+      'Free up disk space or check the folder permissions, then open MindRoom again.',
+      ...(storageMove.blocked === 'override'
+        ? ['Restart without the IndexedDB feature override.']
+        : []),
+    ].join('\n\n'),
+    isTest
+  );
+} else if (gotLock) {
   app.on('second-instance', (_event, argv) => {
     if (argv.includes(QUIT_PROFILE)) app.quit();
-    else if (appInitialized && app.isReady() && !isQuitting()) focusMainWindow();
+    else focusMainWindow();
   });
 
   app.on('before-quit', (event) => {
@@ -560,7 +609,7 @@ if (gotLock) {
       app.quit();
     });
   });
-  void app.whenReady().then(initializeApp);
+  void app.whenReady().then(() => initializeApp(storageMove));
   app.on('will-quit', (event) => {
     meeting.release();
     if (primaryServices?.holdQuit(event)) return;
@@ -583,6 +632,6 @@ if (gotLock) {
     primaryServices?.updates?.check();
   });
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (appInitialized && process.platform !== 'darwin') app.quit();
   });
 }

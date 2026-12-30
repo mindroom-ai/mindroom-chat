@@ -73,6 +73,10 @@ fs.copyFileSync(
 );
 
 fs.writeFileSync(path.join(distDir, 'canvas-frame.html'), CANVAS_FRAME_HTML, 'utf8');
+fs.copyFileSync(
+  path.join(root, 'electron/storage-progress.html'),
+  path.join(distDir, '_capacitor_desktop_storage.html')
+);
 
 if (process.platform === 'darwin') {
   /**

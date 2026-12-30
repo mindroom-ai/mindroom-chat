@@ -13,6 +13,8 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 export type LaunchDesktopOptions = {
   dist?: string;
+  disabledFeatures?: string;
+  appWindow?: (app: ElectronApplication) => Promise<Page>;
   userData?: string;
   profile?: string;
   offline?: boolean;
@@ -83,7 +85,8 @@ export const launchDesktop = async (options?: LaunchDesktopOptions): Promise<Des
       key !== 'ELECTRON_RUN_AS_NODE' &&
       key !== 'MINDROOM_DESKTOP_HELPER_BIN' &&
       key !== 'MINDROOM_DESKTOP_STORAGE_PATH' &&
-      key !== 'MINDROOM_DESKTOP_CONFIG_PATH'
+      key !== 'MINDROOM_DESKTOP_CONFIG_PATH' &&
+      key !== 'MINDROOM_DESKTOP_TEST_DISABLE_FEATURES'
     ) {
       env[key] = value;
     }
@@ -91,6 +94,8 @@ export const launchDesktop = async (options?: LaunchDesktopOptions): Promise<Des
   env.MINDROOM_DESKTOP_TEST = '1';
   env.MINDROOM_DESKTOP_USER_DATA = userData;
   if (options?.dist) env.MINDROOM_DESKTOP_DIST = options.dist;
+  if (options?.disabledFeatures)
+    env.MINDROOM_DESKTOP_TEST_DISABLE_FEATURES = options.disabledFeatures;
   if (options?.offline) env.MINDROOM_DESKTOP_OFFLINE = '1';
   if (options?.helper) env.MINDROOM_DESKTOP_HELPER = options.helper;
   if (options?.desktopHelperBin) env.MINDROOM_DESKTOP_HELPER_BIN = options.desktopHelperBin;
@@ -109,7 +114,12 @@ export const launchDesktop = async (options?: LaunchDesktopOptions): Promise<Des
   }
 
   const app = await electron.launch({ args, env });
-  const page = await app.firstWindow();
+  const page = await (options?.appWindow ? options.appWindow(app) : app.firstWindow()).catch(
+    async (error: unknown) => {
+      await app.close();
+      throw error;
+    }
+  );
 
   const violations: string[] = [];
   let expectedBucket: string[] | null = null;
