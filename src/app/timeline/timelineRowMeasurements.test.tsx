@@ -82,7 +82,13 @@ describe('useTimelineRowMeasurementResets', () => {
   it('keeps the Load Older height when its inline thread root is hidden', () => {
     const threadEvents = [new MatrixEvent({ event_id: '$root', type: 'm.room.message' })];
     const hiddenIds = new Set(['$root']);
-    const options = { threadEvents, hiddenIds, coarsePointer: true, compactLayout: false };
+    const options = {
+      replyPolicy: {},
+      threadEvents,
+      hiddenIds,
+      coarsePointer: true,
+      compactLayout: false,
+    };
     const { estimateSize } = threadTimelineRowSizing({ ...options, threadLoadOlderAt: 0 });
     const standalone = threadTimelineRowSizing({ ...options, threadLoadOlderAt: -1 });
     const loadOlderHeight = standalone.estimateSize(0);

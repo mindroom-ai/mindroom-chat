@@ -20,9 +20,15 @@ import {
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { markClientClosed, markClientDeactivated } from '../matrix/client/closeClient';
 import type { TUploadContent } from '../matrix/matrix';
+import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
 import type { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
 import { disposeModelController, getModelController } from '../models/modelController';
-import { MODEL_RESPONSE, MODEL_RESULT, MODEL_TIMEOUT } from '../models/modelProtocol';
+import {
+  MODEL_CONFIRMATION_TIMEOUT,
+  MODEL_DISCOVERY_TIMEOUT,
+  MODEL_RESPONSE,
+  MODEL_RESULT,
+} from '../models/modelProtocol';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import {
   isUploadItemReady,
@@ -593,7 +599,7 @@ const setupModelChange = async (...otherThreads: string[]) => {
   }));
   const controller = getModelController(mx);
   for (const thread of [modelThread, ...otherThreads]) controller.subscribe(room, thread, () => {});
-  await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+  await vi.advanceTimersByTimeAsync(MODEL_DISCOVERY_TIMEOUT);
   expect(controller.getSnapshot(room, modelThread).canMutate).toBe(true);
   const ack = (changes: object = {}, threadId = modelThread): void => {
     mx.emit(
@@ -679,8 +685,11 @@ describe('sending after a thread model pick', () => {
     expect(state.resetEditor).toHaveBeenCalledTimes(1);
     if (delay === 'preflight') await finishPreflight();
     await act(async () => {
+      // The acknowledgement arrives 14 seconds after the pick, including preflight.
+      if (delay === 'ack') await vi.advanceTimersByTimeAsync(10_000);
       ack({ command_event_id: '$another-command' });
     });
+    expect(pendingRows()).toHaveLength(1);
     expect(send).toHaveBeenCalledTimes(1);
     await act(async () => {
       ack();
@@ -698,6 +707,68 @@ describe('sending after a thread model pick', () => {
       expect.any(String)
     );
   });
+
+  it.each(['matching', 'other room', 'other thread', 'superseded'])(
+    'checks a %s model send at sidecar dispatch',
+    async (target) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      const store = createStore();
+      const relation = { rel_type: RelationType.Thread, event_id: modelThread };
+      store.set(roomIdToReplyDraftAtomFamily(room.roomId), {
+        userId: modelRouter,
+        eventId: '$reply',
+        body: 'Earlier reply',
+        relation,
+      });
+      const text = `${modelFollowUp} `.repeat(2_000);
+      state.plainText = text;
+      const editor = createDraftEditor([{ type: 'paragraph', children: [{ text }] }]);
+      let finishUpload!: (response: UploadResponse) => void;
+      const sidecar = new Promise<UploadResponse>((resolve) => {
+        finishUpload = resolve;
+      });
+      const preparation = await vi.importActual<
+        typeof import('../matrix/send/roomInputUploadPreparation')
+      >('../matrix/send/roomInputUploadPreparation');
+      vi.mocked(createRoomUploadItems).mockImplementationOnce(preparation.createRoomUploadItems);
+      const upload = vi.spyOn(state.client!, 'uploadContent').mockReturnValueOnce(sidecar);
+      const roomId = room.roomId;
+      await mountComposer(undefined, { editor, room, store });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      const change = controller.pendingThreadChange(roomId, modelThread)!;
+      await pressEnter();
+      if (target === 'other thread') relation.event_id = '$other';
+      await act(async () => ack());
+      expect(change.isApplied()).toBe(true);
+      expect(upload).toHaveBeenCalledOnce();
+      expect(send).toHaveBeenCalledTimes(1);
+      if (target === 'superseded') controller.resetToRoomDefault(room, modelThread);
+      if (target === 'matching') leaveComposer();
+      try {
+        if (target === 'other room') Object.assign(room, { roomId: '!other:example.org' });
+        await act(async () => finishUpload({ content_uri: 'mxc://example.org/long-text' }));
+      } finally {
+        if (target === 'other room') Object.assign(room, { roomId });
+      }
+      expect(send).toHaveBeenCalledTimes(target === 'matching' || target === 'superseded' ? 2 : 1);
+      if (target === 'matching') {
+        expect(send).toHaveBeenLastCalledWith(
+          roomId,
+          expect.objectContaining({
+            'm.relates_to': expect.objectContaining({ event_id: modelThread }),
+          }),
+          expect.any(String)
+        );
+        expect(Editor.string(editor, [])).toBe('');
+      } else {
+        if (target === 'superseded') expect(send.mock.lastCall?.[1]).toBe(modelThread);
+        expect(Editor.string(editor, [])).toBe(text);
+        expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+          'wasn’t confirmed'
+        );
+      }
+    }
+  );
 
   it.each(['unmount', 'same composer on another thread'])(
     'sends once to the original thread after %s',
@@ -826,7 +897,7 @@ describe('sending after a thread model pick', () => {
       leaveComposer();
       await act(async () => {
         if (failure === 'rejection') ack({ status: 'rejected', override: undefined });
-        else await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+        else await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
         ack();
       });
       expect(send).toHaveBeenCalledTimes(1);
@@ -950,7 +1021,7 @@ describe('sending after a thread model pick', () => {
       await act(async () => {
         if (failure === 'rejection') ack({ status: 'rejected', override: undefined });
         else if (failure === 'disposal') disposeModelController(state.client!);
-        else await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+        else await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
       });
       expect(send).toHaveBeenCalledTimes(1);
       expect(Editor.string(editor, [])).toBe(modelFollowUp);
@@ -1227,7 +1298,7 @@ describe('sending after a thread model pick', () => {
       } else if (outcome === 'rejection') {
         ack({ status: 'rejected', override: undefined });
       } else {
-        await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+        await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
       }
     });
     expect(send).toHaveBeenCalledTimes(1);

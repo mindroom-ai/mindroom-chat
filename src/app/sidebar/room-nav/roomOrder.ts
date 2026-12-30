@@ -6,12 +6,15 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 
 /**
  * Sidebar sort modes and hand-ordered room lists, plus a global activity time preference, in
- * `io.mindroom.room_order`: `{ lists, modes, showTimes?: boolean }`. A list is `home` or a space's
- * room ID. Legacy accounts with only `lists` resolve saved lists to `'manual'`.
+ * `io.mindroom.room_order`: `{ lists, modes, showTimes?: boolean }`. Room list keys are `home`
+ * or a space's room ID. Legacy room lists without `modes` resolve to `'manual'`.
+ * The focused Space sidebar also saves `subspaces:<displayed parent ID>` lists without modes.
  */
 
 /** The list of the Home page's Rooms section; a space's list is the space's room ID. */
 export const HOME_ROOM_LIST = 'home';
+
+export const subspaceOrderKey = (parentId: string): string => `subspaces:${parentId}`;
 
 export type RoomSortMode = 'recent' | 'name' | 'manual';
 /** Stored mode value; `'inherit'` lets a sub-space with a saved list inherit from its parent. */
@@ -141,6 +144,7 @@ export type RoomOrders = {
   showTimes: boolean;
   hasSavedOrder: (listId: string) => boolean;
   save: (listId: string, order: string[]) => void;
+  saveSubspaces: (listId: string, visibleOrder: string[]) => void;
   setMode: (
     listId: string,
     mode: RoomSortMode,
@@ -270,6 +274,15 @@ export const useRoomOrders = (): RoomOrders => {
       showTimes,
       hasSavedOrder,
       save: (id, order) => write({ lists: { [id]: order }, modes: { [id]: 'manual' } }),
+      saveSubspaces: (id, order) => {
+        const visible = new Set(order);
+        const remaining = order.values();
+        // Leave hidden subspaces in their saved slots, replacing only visible entries.
+        const merged = (lists[id] ?? []).map((spaceId) =>
+          visible.has(spaceId) ? (remaining.next().value ?? spaceId) : spaceId
+        );
+        write({ lists: { [id]: [...merged, ...remaining] } });
+      },
       setMode: (id, mode, currentOrder, sections) => {
         const lists: Record<string, readonly string[]> = {};
         const modes: Record<string, StoredRoomSortMode> = { [id]: mode };

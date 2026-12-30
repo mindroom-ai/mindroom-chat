@@ -703,6 +703,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Thème de l’espace de travail",
+        "glassBlur": "Flou du verre",
+        "resetGlassBlur": "Réinitialiser",
         "conversations": "Conversations",
         "applyThemeToConversations": "Appliquer le thème aux conversations",
         "applyThemeDescription": "Utiliser les couleurs de l’espace de travail dans toute l’application, y compris dans les conversations.",
@@ -830,6 +832,7 @@
       "keywords": {
         "theme": "mode sombre, mode clair, mode nuit, couleurs",
         "zoom": "taille du texte, taille de police, échelle, plus grand, plus petit",
+        "glassBlur": "verre dépoli, translucidité, transparence, arrière-plan, menus",
         "layout": "bulles, compact, moderne, densité",
         "language": "traduction, paramètres régionaux",
         "time": "horloge, AM, PM, date, heure",
@@ -3268,6 +3271,7 @@
       "hint": "Saisissez du texte pour rechercher les messages de toutes vos salles.",
       "encrypted": "Le serveur ne peut pas rechercher dans les salles chiffrées.",
       "seeAll": "Voir tous les résultats",
+      "showMore": "Afficher plus de messages",
       "seeAllDescription": "Ouvrir la recherche de messages avec ses filtres",
       "thread": "Fil"
     },
@@ -3695,7 +3699,7 @@
       },
       "pinAndTag": {
         "title": "Épingler et étiqueter",
-        "text": "Appuyez sur l’épingle d’une carte, ou sur Épingler le fil dans Options du fil (⋯), pour garder un fil en haut. Modifier les étiquettes, dans Options du fil, ajoute des étiquettes à un fil, et vous pouvez filtrer par étiquette."
+        "text": "Appuyez sur l’épingle d’une carte, ou sur Épingler dans le salon dans Options du fil (⋯), pour garder un fil en haut. Modifier les étiquettes, dans Options du fil, ajoute des étiquettes à un fil, et vous pouvez filtrer par étiquette."
       },
       "filters": {
         "title": "Les filtres masquent les fils résolus",

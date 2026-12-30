@@ -4,6 +4,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as deepTrace from '../diagnostics/deepTrace';
 import * as timelineDebug from '../diagnostics/timelineDebug';
+import { viewThreadTurnFolds } from './threadTurnFolds';
 import { createThreadViewportTrace, type ThreadViewportTrace } from './threadViewportTrace';
 import { THREAD_REVEAL_AFTER_MS, useThreadOpeningReveal } from './useThreadOpeningReveal';
 
@@ -38,6 +39,8 @@ type Props = {
   viewKey?: string;
   opensAtLatest?: boolean;
   rows?: MatrixEvent[];
+  hiddenIds?: ReadonlySet<string>;
+  loadOlderAt?: number;
   geometry: Geometry;
   tookOver?: boolean;
   beforeReveal?: () => void;
@@ -50,6 +53,8 @@ function Harness({
   viewKey = '!room|$thread',
   opensAtLatest = true,
   rows = messages(21),
+  hiddenIds,
+  loadOlderAt,
   geometry,
   tookOver = false,
   beforeReveal,
@@ -59,6 +64,8 @@ function Harness({
     trace,
     opensAtLatest,
     rows,
+    hiddenIds,
+    loadOlderAt,
     scrollRef: { current: scrollArea(geometry) },
     readerTookOver: () => tookOver,
     beforeReveal,
@@ -169,6 +176,22 @@ describe('useThreadOpeningReveal', () => {
 
     render({ geometry: { ...AT_END, mounted: [18, 19, 20] }, rows });
     expect(shown.hidden).toBe(false);
+  });
+
+  it('reveals immediately with the last scheduled break mounted and no tiles for its tails', () => {
+    const rows = messages(23);
+    const { hiddenIds } = viewThreadTurnFolds(
+      [{ hiddenIds: ['$20', '$21', '$22'], count: 3, scheduled: { firstTs: 100, lastTs: 120 } }],
+      () => false
+    );
+    const beforeReveal = vi.fn();
+    render({ geometry: AT_END, rows, hiddenIds, loadOlderAt: 22, beforeReveal });
+    expect(shown.hidden).toBe(true); // The tail still carries the inline history control.
+    expect(beforeReveal).not.toHaveBeenCalled();
+
+    render({ geometry: AT_END, rows, hiddenIds, beforeReveal });
+    expect(shown.hidden).toBe(false);
+    expect(beforeReveal).toHaveBeenCalledOnce();
   });
 
   it('reveals without logging when deep trace recording is disabled', () => {

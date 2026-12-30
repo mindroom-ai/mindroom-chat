@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
@@ -33,6 +33,7 @@ import {
   planThreadTurnFolds,
   threadRowAuthor,
   viewThreadTurnFolds,
+  type ScheduledTurnRules,
   type ThreadTurnFold,
   type ThreadTurnFoldView,
 } from './threadTurnFolds';
@@ -187,6 +188,8 @@ type UseThreadTurnFoldsOptions = {
   /** The thread's live background jobs, which work on its newest turn (`threadBackgroundJobs`). */
   backgroundState: ThreadBackgroundState | undefined;
   readingMemory?: ThreadReadingMemory;
+  scheduled?: ScheduledTurnRules;
+  revealTarget?: { eventId?: string };
 };
 
 /**
@@ -205,6 +208,8 @@ export const useThreadTurnFolds = ({
   pinnedIds,
   backgroundState,
   readingMemory,
+  scheduled,
+  revealTarget,
 }: UseThreadTurnFoldsOptions): {
   view: ThreadTurnFoldView;
   toggle: (fold: ThreadTurnFold) => void;
@@ -236,6 +241,7 @@ export const useThreadTurnFolds = ({
     const isAnswer = (event: MatrixEvent) =>
       isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event));
     return planThreadTurnFolds(events, {
+      scheduled,
       startsTurn: (event) => startsTurn(event, viewerId, roomFor(event)),
       keepsRow: (event) => {
         const targetId = genuineReplyEventId(event);
@@ -263,6 +269,7 @@ export const useThreadTurnFolds = ({
     pendingApprovalIds,
     pinnedIds,
     room,
+    scheduled,
     threadId,
     timelineSet,
     trustVersion,
@@ -299,5 +306,14 @@ export const useThreadTurnFolds = ({
     },
     [folds]
   );
+  // Reuse the jump token, not a sticky pin: clicking a target again opens it, but it can reclose.
+  const lastReveal = useRef<typeof revealTarget>(undefined);
+  useLayoutEffect(() => {
+    const id = revealTarget?.eventId;
+    if (!id || revealTarget === lastReveal.current) return;
+    if (!folds.some((fold) => fold.scheduled && fold.hiddenIds.includes(id))) return;
+    lastReveal.current = revealTarget;
+    openForEvent(id);
+  }, [folds, openForEvent, revealTarget]);
   return { view, toggle, openForEvent, foldIntent: openEventIds };
 };

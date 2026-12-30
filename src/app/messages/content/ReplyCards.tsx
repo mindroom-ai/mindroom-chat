@@ -1,6 +1,7 @@
 import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text, type IconSrc } from 'folds';
+import { CanvasIcon } from '../../ui/CanvasIcon';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import type { ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
 import {
@@ -40,7 +41,7 @@ export function ReplyCards({ cards }: { cards: readonly ReplyCard[] }) {
     const detail = actions.unavailable(action) ?? t('mindroomUi.uiActions.canvasCard');
     const { title } = action.canvas;
     const open = () => actions.activate(action.event);
-    return [{ key: action.eventId, icon: Icons.Category, title, detail, open }];
+    return [{ key: action.eventId, icon: CanvasIcon, title, detail, open }];
   });
   if (drawn.length === 0) return null;
   return (

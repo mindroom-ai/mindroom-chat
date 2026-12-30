@@ -5,7 +5,8 @@ const HIGHLIGHT_ATTRIBUTE = 'data-settings-highlight';
 
 // Controls that take focus without opening a phone's keyboard.
 // Keep focusable aria-disabled switches discoverable.
-const CONTROL = ':is(button, [role="switch"], input[type="checkbox"]):not(:disabled)';
+const CONTROL =
+  ':is(button, [role="switch"], input[type="checkbox"], input[type="range"]):not(:disabled)';
 
 /**
  * Scrolls the setting `id` inside `container` into view, highlights it for a moment and moves

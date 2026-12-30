@@ -1,10 +1,51 @@
 import CoreAudio
 import Foundation
 
-enum MeetingSpeakerRoute {
-    static func isLoudspeaker(transport: UInt32?, sources: [UInt32]?, streamCount: Int?) -> Bool {
-        // Require exactly one selected output data source: 'ispk', not 'hdpn'.
-        transport == kAudioDeviceTransportTypeBuiltIn && sources == [0x6973706b] && streamCount == 1
+struct MeetingPlaybackRoute: Equatable {
+    struct Output: Equatable {
+        let id: AudioObjectID
+        let transport: UInt32
+        let sources: [UInt32]?
+        let streams: [AudioObjectID]
+        let jack: UInt32?
+
+        init(id: AudioObjectID, transport: UInt32, sources: [UInt32]?, streams: [AudioObjectID], jack: UInt32? = nil) {
+            self.id = id
+            self.transport = transport
+            self.sources = sources?.sorted()
+            self.streams = streams.sorted()
+            self.jack = jack
+        }
+    }
+
+    private let outputs: [Output]
+
+    var confirmedSpeaker: Bool {
+        // Mixed routes and unidentified connectors need acoustic evidence, not guesses.
+        guard outputs.count == 1, let output = outputs.first, output.jack != 1,
+              output.sources == [0x6973706b], output.streams.count == 1 else { return false } // 'ispk'
+        switch output.transport {
+        case kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: return true
+        default: return false
+        }
+    }
+
+    var builtInSpeaker: Bool { outputs.first?.transport == kAudioDeviceTransportTypeBuiltIn && confirmedSpeaker }
+
+    init?(scope: [AudioObjectID], read: (AudioObjectID) -> [AudioObjectID]?, describe: (AudioObjectID) -> Output?) {
+        var ids = Set<AudioObjectID>()
+        for process in scope {
+            guard let devices = read(process) else { return nil }
+            ids.formUnion(devices)
+        }
+        guard !ids.isEmpty, !ids.contains(0) else { return nil }
+        var outputs = [Output]()
+        for id in ids.sorted() {
+            guard let output = describe(id), output.id == id, output.transport != 0,
+                  !output.streams.isEmpty, !output.streams.contains(0) else { return nil }
+            outputs.append(output)
+        }
+        self.outputs = outputs
     }
 }
 
@@ -25,16 +66,18 @@ final class MeetingBleedGate {
     private var remoteEnd: Double?
     private var written = 0
     private var micEnd: Double?
-    private var route: (output: AudioObjectID, activatedAt: Double)?
+    private var route: (outputs: MeetingPlaybackRoute, activatedAt: Double)?
     private var lag = 0, gain = 0.0, hits = 0
     private var lastMatch = 0.0
+    private(set) var couplingConfirmed = false
     private var lowMic = [Double](repeating: 0, count: bins)
     private var lowRef = [Double](repeating: 0, count: bins + maxLag / step)
     private var scores = [Double](repeating: 0, count: 1 + maxLag / step)
 
-    func setRoute(_ next: AudioObjectID?, confirmedAt hostTime: Double) {
-        guard route?.output != next else { return }
+    func setRoute(_ next: MeetingPlaybackRoute?, confirmedAt hostTime: Double) {
+        guard route?.outputs != next else { return }
         route = next.map { ($0, hostTime) }
+        couplingConfirmed = false
         resetReference()
     }
 
@@ -106,7 +149,7 @@ final class MeetingBleedGate {
         return shallowest + (last - best) * Self.step
     }
 
-    private func match(_ mic: [Int16], at index: Int, near center: Int, lags: ClosedRange<Int>) -> (delay: Int, gain: Double)? {
+    private func match(_ mic: [Int16], at index: Int, near center: Int, lags: ClosedRange<Int>, observing: Bool) -> (delay: Int, gain: Double)? {
         var best = Moments(), correlation = 0.0, delay = center
         for candidate in max(lags.lowerBound, center - Self.step)...min(lags.upperBound, center + Self.step) {
             var stats = Moments()
@@ -117,10 +160,14 @@ final class MeetingBleedGate {
                 best = stats; correlation = score; delay = candidate
             }
         }
-        guard correlation >= 0.90, best.rr >= Double(Self.size * Self.refEnergy) else { return nil }
+        guard correlation >= (observing ? 0.82 : 0.90), best.rr >= Double(Self.size * Self.refEnergy) else { return nil }
         let coupling = best.mr / best.rr
-        guard (0.015...2).contains(coupling), best.mm - coupling * best.mr <= 0.05 * best.mm,
-              hits == 0 || (abs(delay - lag) <= Self.step && abs(coupling - gain) <= 0.15 * gain) else { return nil }
+        guard (0.015...2).contains(coupling),
+              hits == 0 || (abs(delay - lag) <= Self.step && abs(coupling - gain) <= (observing ? 0.4 : 0.15) * gain) else { return nil }
+        // A repeatable correlation can establish a coupled output even with reflections or near speech.
+        // It is not strong enough to suppress samples; observed routes always pass exact PCM here.
+        if observing { return (delay, coupling) }
+        guard best.mm - coupling * best.mr <= 0.05 * best.mm else { return nil }
         // Absolute veto below the speech floor, also over short windows to catch a quiet onset.
         var error = 0.0
         for i in 0..<Self.size {
@@ -150,7 +197,7 @@ final class MeetingBleedGate {
         return max(micEnergy, echoEnergy) < limit && error < limit / 4
     }
 
-    func classify(_ mic: [Int16], at hostTime: Double?) -> MeetingStretcher.FrameDisposition {
+    func classify(_ mic: [Int16], at hostTime: Double?, observing: Bool = false) -> MeetingStretcher.FrameDisposition {
         guard let route else { return .pass }
         guard let hostTime, hostTime.isFinite, hostTime > 0, hostTime >= route.activatedAt else {
             micEnd = nil; hits = 0
@@ -183,12 +230,16 @@ final class MeetingBleedGate {
             return .pass
         }
         if let center = locked ? lag : coarsePeak(at: index, lags: lags),
-           let match = match(mic, at: index, near: center, lags: lags),
+           let match = match(mic, at: index, near: center, lags: lags, observing: observing),
            !periodic(),
            (!locked || coarsePeak(at: index, lags: lags, tracking: match.delay) != nil) {
             if hits == 0 { gain = match.gain; lag = match.delay }
             if locked { lag = match.delay } else { hits += 1 }
             lastMatch = hostTime
+            if observing {
+                if hits >= Self.lockFrames { couplingConfirmed = true }
+                return .pass
+            }
             // One clean match is evidence against a self-lane voice vote, not permission to zero PCM.
             return hits >= Self.lockFrames ? .suppress : .echoCandidate
         }

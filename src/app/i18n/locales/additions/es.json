@@ -703,6 +703,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Tema del espacio de trabajo",
+        "glassBlur": "Desenfoque del vidrio",
+        "resetGlassBlur": "Restablecer",
         "conversations": "Conversaciones",
         "applyThemeToConversations": "Aplicar el tema a las conversaciones",
         "applyThemeDescription": "Usa los colores del espacio de trabajo en toda la aplicación, incluidas las conversaciones.",
@@ -830,6 +832,7 @@
       "keywords": {
         "theme": "modo oscuro, modo claro, modo noche, colores",
         "zoom": "tamaño del texto, tamaño de letra, escala, más grande, más pequeño",
+        "glassBlur": "difuminado, vidrio esmerilado, transparencia, fondo, menús",
         "layout": "burbujas, compacto, moderno, densidad",
         "language": "traducción, configuración regional",
         "time": "reloj, AM, PM, fecha, hora",
@@ -3268,6 +3271,7 @@
       "hint": "Escribe para buscar mensajes en todas tus salas.",
       "encrypted": "El servidor no puede buscar en salas cifradas.",
       "seeAll": "Ver todos los resultados",
+      "showMore": "Mostrar más mensajes",
       "seeAllDescription": "Abrir la búsqueda de mensajes con filtros",
       "thread": "Hilo"
     },
@@ -3695,7 +3699,7 @@
       },
       "pinAndTag": {
         "title": "Fijar y etiquetar",
-        "text": "Pulsa la chincheta en una tarjeta, o «Fijar hilo» en «Opciones del hilo» (⋯), para mantener un hilo arriba. «Editar etiquetas», en «Opciones del hilo», etiqueta un hilo, y puedes filtrar por etiqueta."
+        "text": "Pulsa la chincheta en una tarjeta, o «Fijar en la sala» en «Opciones del hilo» (⋯), para mantener un hilo arriba. «Editar etiquetas», en «Opciones del hilo», etiqueta un hilo, y puedes filtrar por etiqueta."
       },
       "filters": {
         "title": "Los filtros ocultan los hilos resueltos",

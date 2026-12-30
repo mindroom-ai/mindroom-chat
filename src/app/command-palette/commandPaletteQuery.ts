@@ -25,7 +25,7 @@ const ALL_TAB_SECTION_LIMITS: Readonly<Record<CommandPaletteSectionId, number>> 
   threads: 5,
   users: 3,
   actions: 3,
-  messages: 3,
+  messages: 5,
 };
 
 const OWN_TAB_SECTION_LIMIT = 50;

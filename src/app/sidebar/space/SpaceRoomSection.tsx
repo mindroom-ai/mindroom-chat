@@ -5,11 +5,12 @@ import type { Room } from 'matrix-js-sdk';
 import { NavCategory } from '../../ui/nav/NavItem';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
-import { useRoomOrders } from '../room-nav/roomOrder';
+import { subspaceOrderKey, useRoomOrders } from '../room-nav/roomOrder';
 import { type ActivityTrackedSection, useRoomActivityListener } from '../room-nav/roomActivity';
 import {
   SortableRoomList,
   SortableRoomRow,
+  SortableSubspaceList,
   useRoomSectionDrop,
 } from '../room-nav/SortableRoomList';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
@@ -165,7 +166,28 @@ export function useSpaceRoomSections(
     selectedRoomId,
   ]);
 
-  const sectionTree = useMemo(() => buildSpaceSectionTree(sections), [sections]);
+  const sectionTree = useMemo(() => {
+    type Node = SpaceSectionTreeNode<RenderedSpaceRoomSection>;
+    // Order the visual siblings only after the graph walk and attachment have assigned ownership.
+    const orderSiblings = (nodes: Node[], parentId: string): Node[] => {
+      const roots = nodes.filter((node) => node.section.isRoot);
+      const byId = new Map(
+        nodes.filter((node) => !node.section.isRoot).map((node) => [node.section.spaceId, node])
+      );
+      const ids = roomOrders.orderOf(subspaceOrderKey(parentId), [...byId.keys()]);
+      return [
+        ...roots,
+        ...ids.map((id) => {
+          const node = byId.get(id)!;
+          // Hidden children still determine the retained room's owner in attachment order.
+          return node.section.closed
+            ? node
+            : { ...node, children: orderSiblings(node.children, id) };
+        }),
+      ];
+    };
+    return orderSiblings(buildSpaceSectionTree(sections), spaceId);
+  }, [sections, spaceId, roomOrders]);
 
   const trackedSections = useMemo<ActivityTrackedSection[]>(
     () => sections.map(toActivityTrackedSection),
@@ -206,6 +228,7 @@ export function useSpaceRoomSections(
     closedCategories,
     onCategoryClick,
     onReorder: roomOrders.save,
+    onReorderSubspaces: roomOrders.saveSubspaces,
     canMoveRoom,
     onMoveRoom,
   };
@@ -348,23 +371,28 @@ export function SpaceRoomSection({
         : hasNestedBody && (
             <div className={css.NestedChildren}>
               {hasRoomRows && roomRows}
-              {visibleChildren.map((child) => (
-                <SpaceRoomSection
-                  key={child.section.categoryId}
-                  section={child.section}
-                  childNodes={child.children}
-                  subtreeShownRoomIds={child.subtreeShownRoomIds}
-                  depth={depth + 1}
-                  spaceId={roomPath ? child.section.spaceId : spaceId}
-                  spaceIdOrAlias={roomPath ? child.section.spaceId : spaceIdOrAlias}
-                  selectedRoomId={selectedRoomId}
-                  closedCategories={closedCategories}
-                  onCategoryClick={onCategoryClick}
-                  onReorder={onReorder}
-                  roomPath={roomPath}
-                  quietUnread={quietUnread}
-                />
-              ))}
+              <SortableSubspaceList
+                parentId={section.spaceId}
+                spaceIds={visibleChildren.map((child) => child.section.spaceId)}
+              >
+                {visibleChildren.map((child) => (
+                  <SpaceRoomSection
+                    key={child.section.categoryId}
+                    section={child.section}
+                    childNodes={child.children}
+                    subtreeShownRoomIds={child.subtreeShownRoomIds}
+                    depth={depth + 1}
+                    spaceId={roomPath ? child.section.spaceId : spaceId}
+                    spaceIdOrAlias={roomPath ? child.section.spaceId : spaceIdOrAlias}
+                    selectedRoomId={selectedRoomId}
+                    closedCategories={closedCategories}
+                    onCategoryClick={onCategoryClick}
+                    onReorder={onReorder}
+                    roomPath={roomPath}
+                    quietUnread={quietUnread}
+                  />
+                ))}
+              </SortableSubspaceList>
             </div>
           )}
     </NavCategory>

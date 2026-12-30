@@ -1,3 +1,4 @@
+import type { MeetingMicRequest } from '../meetingMicWire';
 import { isRecord } from '../../src/app/lib/isRecord';
 import type {
   ActiveMeetingSession,
@@ -25,6 +26,31 @@ export const meetingPid = (value: unknown): value is number =>
 
 const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(value);
+
+// Private helper and capture document wire. Never forward this through chat IPC.
+export const meetingMicRequest = (
+  frame: Record<string, unknown>
+): MeetingMicRequest | undefined => {
+  const { sessionId, routeId, generation, names } = frame;
+  if (
+    !meetingId(sessionId) ||
+    !uuid(routeId) ||
+    !uuid(generation) ||
+    !Array.isArray(names) ||
+    names.length < 1 ||
+    names.length > 4
+  )
+    return undefined;
+  const labels = (names as unknown[]).filter(
+    (name): name is string => meetingId(name) && name.trim() !== ''
+  );
+  if (
+    labels.length !== names.length ||
+    new Set(labels.map((name) => name.normalize('NFC'))).size !== labels.length
+  )
+    return undefined;
+  return { sessionId, routeId, generation, names: labels };
+};
 
 export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undefined => {
   if (

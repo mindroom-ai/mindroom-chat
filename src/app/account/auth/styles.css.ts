@@ -4,6 +4,7 @@ import { DARK_THEMES } from '../../preferences/themeNames';
 import { ButtonFace } from '../../ui/kit/Button.css';
 import { MIN_TARGET } from '../../ui/styles/touchTarget';
 import { corner } from '../../ui/styles/corners';
+import { scaledBackdropBlur } from '../../ui/styles/glassBlur';
 
 const coarse = '(pointer: coarse)';
 const signInHeight = toRem(44);
@@ -59,8 +60,7 @@ export const AuthLayout = style({
       pointerEvents: 'none',
       // Soften light-theme particles most around the card, leaving more texture at the edges.
       background: `radial-gradient(ellipse at center, ${mist(52)}, transparent 80%), linear-gradient(${mist(66)}, ${mist(74)})`,
-      backdropFilter: 'blur(4px)',
-      WebkitBackdropFilter: 'blur(4px)',
+      ...scaledBackdropBlur('4px'),
     },
     [`${DARK_THEMES} &::after`]: { display: 'none' },
   },

@@ -544,6 +544,47 @@ describe('opt-in deep diagnostic trace', () => {
     expect(JSON.stringify(errors)).not.toContain('Example');
   });
 
+  it('keeps only the event location when a cached V8 message imitates it', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const filename = `${window.location.origin}/assets/initial-Canary01.js`;
+    const thrown = new TypeError(
+      `example before rethrow\n    at ${filename}:4:5\n    at ${filename}:803:804`
+    );
+    // Cache the native stack before shortening the message; neither fake frame is the throw site.
+    expect(thrown.stack).toContain(`    at ${filename}:803:804`);
+    thrown.message = 'example before rethrow';
+
+    window.dispatchEvent(new ErrorEvent('error', { error: thrown, filename, lineno: 4, colno: 5 }));
+
+    expect(
+      (await readDeepTraceSnapshot()).events.find(({ name }) => name === 'error.global')?.data
+    ).toEqual({ error_code: 7, source_code: 1, line: 4, column: 5 });
+  });
+
+  it('does not read reported stacks while off or for synthetic errors while on', async () => {
+    const readStack = vi.fn(() => `@${window.location.origin}/assets/initial-Canary01.js:40:2`);
+    const thrown = Object.defineProperty(new TypeError(), 'stack', { get: readStack });
+    const event = new ErrorEvent('error', { error: thrown, cancelable: true });
+    // Keep Vitest from forwarding the synthetic error while the recorder is off.
+    const ignore = () => undefined;
+    window.addEventListener('error', ignore);
+    try {
+      expect(window.dispatchEvent(event)).toBe(true);
+    } finally {
+      window.removeEventListener('error', ignore);
+    }
+    expect(readStack).not.toHaveBeenCalled();
+    expect((await readDeepTraceSnapshot()).events).toEqual([]);
+
+    await setDeepTraceEnabled(true, storage);
+    expect(window.dispatchEvent(event)).toBe(true);
+    expect(getDeepTraceHealthSnapshot().flushing).toBe(true);
+    expect(readStack).not.toHaveBeenCalled();
+    expect(
+      (await readDeepTraceSnapshot()).events.find(({ name }) => name === 'error.global')?.data
+    ).toEqual({ error_code: 7, source_code: 0, line: 0, column: 0 });
+  });
+
   it('captures allowlisted keyboard evidence exactly once per event while enabled', async () => {
     const editor = document.body.appendChild(document.createElement('textarea'));
     editor.value = 'fixture editor text';

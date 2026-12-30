@@ -176,7 +176,7 @@ test('an applied thread model change shows as one line, and a refused one stays 
   await shot(page, 'model-change-phone');
 
   // After a reload the lines are read from the thread again, and the set's line names the model
-  // once the picker has discovered the thread's catalog (MODEL_TIMEOUT, 12 s), its key until then.
+  // once the picker has discovered the thread's catalog (MODEL_DISCOVERY_TIMEOUT, 12 s), its key until then.
   await page.setViewportSize(DESKTOP);
   await openThread(page, stack, rootId);
   await expect(messageRow(page, set.reply.event_id)).toHaveText(`Model set${second.displayName}`, {

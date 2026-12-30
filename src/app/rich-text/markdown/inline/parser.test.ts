@@ -9,6 +9,19 @@ import { INLINE_MD_RULES } from './rules';
 import { escapeMarkdownInlineSequences, unescapeMarkdownInlineSequences } from '../utils';
 import { cpuNow } from '../../../../test/utils/cpuNow';
 
+describe('default inline Markdown rendering', () => {
+  it.each([
+    '',
+    'Café 😀: &lt;note&gt; &amp; &quot;details&quot; (see https://example.org).',
+    'Unmatched closers ]) and plain punctuation #+-.!',
+    '$x^2$',
+    String.raw`A literal period\.`,
+    '`x` and **bold _em_** ~~done~~ ||hidden|| [link](https://example.org) and $y$',
+  ])('matches the full parser for %j', (text) => {
+    expect(parseInlineMD(text)).toBe(parseInlineMDWithRules(text, INLINE_MD_RULES));
+  });
+});
+
 describe('inline Markdown containing code', () => {
   it('handles long control-character input without repeated delimiter searches', () => {
     const prefix = '\u0000'.repeat(262144);

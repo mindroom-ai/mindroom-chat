@@ -15,10 +15,11 @@ import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { formatCallDuration } from '../../lib/time';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
+import { useAllowKeptThreadReplacement } from '../../navigation/unsavedMessageAnswers';
 import { callPanelRoomAtom, isActiveCallShownIn, useActiveCall } from '../callStore';
 import { CallMemberAvatar } from '../CallTile';
 import { useCallViewFloats, useExpandCallWindow } from '../window/callWindowState';
-import { openTranscriptPanel, useCallTranscript } from './transcriptPanel';
+import { openTranscriptPanel, transcriptRoomId, useCallTranscript } from './transcriptPanel';
 import { useExternalCallTitle } from './useExternalCallTitle';
 import { useLiveTranscript } from './useLiveTranscript';
 import { InlineAction } from '../../ui/kit/InlineAction';
@@ -75,6 +76,7 @@ function LiveCallRow({ room, row }: RowProps) {
   const store = useStore();
   const selectedRoomId = useSelectedRoom();
   const navigation = useRoomNavigate();
+  const allowKeptThreadReplacement = useAllowKeptThreadReplacement();
 
   const external = row.source === 'external';
   const externalTitle = useExternalCallTitle(row);
@@ -135,6 +137,8 @@ function LiveCallRow({ room, row }: RowProps) {
             fill="Solid"
             before={<Icon size="100" src={Icons.Phone} />}
             onClick={() => {
+              if (!floats && selectedRoomId === room.roomId && !allowKeptThreadReplacement())
+                return;
               showRoom();
               store.set(callPanelRoomAtom, room.roomId);
               // A window already on this room's prescreen, minimized to its bar, has no Join.
@@ -150,6 +154,13 @@ function LiveCallRow({ room, row }: RowProps) {
           <KitButton
             pill
             onClick={() => {
+              const target = external ? room.roomId : transcriptRoomId(store, room.roomId);
+              if (
+                (external || !transcript.inWindow) &&
+                target === selectedRoomId &&
+                !allowKeptThreadReplacement()
+              )
+                return;
               if (external) {
                 showRoom();
                 openTranscriptPanel(store, room.roomId, floats, row.callId);

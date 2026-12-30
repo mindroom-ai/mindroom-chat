@@ -102,6 +102,12 @@ final class MeetingSession {
         return menu.inputs.first { tokens[$0.uid] == id }
     }
 
+    func browserMicBinding(_ inventory: MeetingInputInventory?) -> MeetingMicBinding? {
+        guard !paused, let audio, audio.browser != nil, let input = audio.boundInput, input.pin == pin,
+              inventory?.resolve(pin)?.object == input.object, let names = inventory?.browserBinding(pin) else { return nil }
+        return MeetingMicBinding(route: audio.id, names: names)
+    }
+
     var deviceFields: [String: Any]? {
         guard let live else { return nil }
         return ["sessionId": id, "revision": revision, "running": live.route != nil && live.selected != nil,
@@ -134,6 +140,11 @@ final class MeetingSession {
         return .reconnecting
     }
 
+    func repairDeadline(micPipe: MeetingMicPipe?) -> TimeInterval? {
+        guard !paused, audio == nil, micPipe?.released != false else { return nil }
+        return recoverBy
+    }
+
     func clearRepair() {
         recoverBy = nil
         wakeUntil = nil
@@ -156,21 +167,23 @@ final class MeetingSession {
 
     @discardableResult
     func closeAudio(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                    final: ((String, MeetingStretch) -> Void)? = nil, afterSealing: () -> Void = {}) -> Bool {
+                    final: ((String, MeetingStretch) -> Void)? = nil, discardMic: Bool = false, browserBinding: () -> MeetingMicBinding? = { nil },
+                    waitForMicTail: Bool = false, afterSealing: () -> Void = {}) -> Bool {
         clock.setRecording(false, now: now)
         guard let audio else {
             afterSealing()
             return false
         }
-        let discardedSpeech = audio.close(final: paused ? nil : final, afterSealing: afterSealing)
+        let discardedSpeech = audio.close(final: paused ? nil : final, discardMic: discardMic, browserBinding: browserBinding,
+                                         waitForMicTail: waitForMicTail, afterSealing: afterSealing)
         self.audio = nil
         return discardedSpeech
     }
 
     func rebuildRoute(now: TimeInterval, waitingForScope: Bool = false,
-                      final: ((String, MeetingStretch) -> Void)?) {
+                      final: ((String, MeetingStretch) -> Void)?, discardMic: Bool = false, browserBinding: () -> MeetingMicBinding? = { nil }) {
         // Seal and flush the previous scoped route before a new capture graph may deliver buffers.
-        if closeAudio(now: now, final: final) { discardedDuringRepair = true }
+        if closeAudio(now: now, final: final, discardMic: discardMic, browserBinding: browserBinding) { discardedDuringRepair = true }
         guard !paused, !waitingForScope, recoverBy == nil else { return }
         recoverBy = wakeUntil ?? now + 3
     }

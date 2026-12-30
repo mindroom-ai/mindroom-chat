@@ -15,6 +15,18 @@ import { isInSpace } from '../../matrix/state/spaceAncestors';
 export const isLiveThreadRoom = (room: Room | null, directRoomIds: ReadonlySet<string>): boolean =>
   !!room && !directRoomIds.has(room.roomId) && !isSpace(room) && !isEmojiRoom(room);
 
+/** Screen out threads that no Live workflow bucket could show. */
+export const isLiveThreadCandidate = (
+  entry: CrossRoomThreadIndexEntry,
+  liveRoom: boolean,
+  ignoredUsers: ReadonlySet<string>,
+  isIgnored: () => boolean
+): boolean =>
+  liveRoom &&
+  !entry.threadRecord.status.isResolved &&
+  !(entry.rootSenderId && ignoredUsers.has(entry.rootSenderId)) &&
+  !isIgnored();
+
 export const isLiveThreadBucket = (bucket: ThreadWorkflowBucket | 'quiet'): boolean =>
   bucket === 'needsYou' || bucket === 'working';
 

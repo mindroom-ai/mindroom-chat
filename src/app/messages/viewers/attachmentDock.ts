@@ -26,7 +26,8 @@ export const describeAttachment = (
 
 export const AttachmentDockContext = createContext<
   | {
-      dock: (descriptor: AttachmentDescriptor, initialMode?: AttachmentMode) => void;
+      /** True if the attachment was accepted into the side panel. */
+      dock: (descriptor: AttachmentDescriptor, initialMode?: AttachmentMode) => boolean;
       roomId: string;
     }
   | undefined

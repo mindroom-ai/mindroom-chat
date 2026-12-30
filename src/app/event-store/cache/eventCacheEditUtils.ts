@@ -24,7 +24,7 @@ export type RedactedRelationTarget = {
 const setSerializedReplacement = (
   targetRawEvent: Partial<IEvent>,
   replacementRawEvent: Partial<IEvent>,
-  clone = true
+  clone: boolean
 ): Partial<IEvent> => {
   const unsigned =
     targetRawEvent.unsigned && typeof targetRawEvent.unsigned === 'object'
@@ -35,14 +35,15 @@ const setSerializedReplacement = (
       ? { ...(unsigned['m.relations'] as Record<string, unknown>) }
       : {};
 
-  aggregatedRelations[RelationType.Replace] = clone
-    ? cloneRawEvent(replacementRawEvent)
-    : replacementRawEvent;
+  // Do not clone the old bundle we are about to overwrite. Keep separate copies
+  // of the base and edit: the SDK may share nested metadata between them.
+  aggregatedRelations[RelationType.Replace] = clone ? null : replacementRawEvent;
   unsigned['m.relations'] = aggregatedRelations;
-  return {
-    ...targetRawEvent,
-    unsigned: unsigned,
-  };
+  const rawEvent = { ...targetRawEvent, unsigned };
+  if (!clone) return rawEvent;
+  const snapshot = cloneRawEvent(rawEvent);
+  snapshot.unsigned['m.relations']![RelationType.Replace] = cloneRawEvent(replacementRawEvent);
+  return snapshot;
 };
 
 const getTargetEventId = (mEvent: MatrixEvent): string | undefined =>
@@ -435,22 +436,15 @@ export const serializeEventsForCache = (
 
     if (isStandaloneSameSenderReplace(mEvent, eventById)) return;
 
-    serializedEvents.set(eventId, clone ? cloneRawEvent(rawEvent) : rawEvent);
+    serializedEvents.set(eventId, rawEvent);
   });
 
-  eventById.forEach((mEvent, eventId) => {
-    const replacingEvent = mEvent.replacingEvent();
-    if (!replacingEvent || replacingEvent.getSender() !== mEvent.getSender()) return;
-
-    const targetRawEvent = serializedEvents.get(eventId);
-    const replacementRawEvent = replacingEvent.event as Partial<IEvent> | undefined;
-    if (!targetRawEvent || !replacementRawEvent) return;
-
-    serializedEvents.set(
-      eventId,
-      setSerializedReplacement(targetRawEvent, replacementRawEvent, clone)
-    );
+  return Array.from(serializedEvents, ([eventId, rawEvent]) => {
+    const mEvent = eventById.get(eventId);
+    const replacement = mEvent?.replacingEvent();
+    if (replacement?.event && replacement.getSender() === mEvent?.getSender()) {
+      return setSerializedReplacement(rawEvent, replacement.event, clone);
+    }
+    return clone ? cloneRawEvent(rawEvent) : rawEvent;
   });
-
-  return Array.from(serializedEvents.values());
 };

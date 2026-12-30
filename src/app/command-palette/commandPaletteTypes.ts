@@ -27,13 +27,16 @@ type CommandPaletteBaseItem = {
 
 export type CommandPalettePageId = 'theme' | 'message-layout' | 'language';
 
+/** Reports whether navigation happened. Async lookups recheck the current activation. */
+export type OpenRecall = (isCurrent?: () => boolean) => Promise<boolean>;
+
 /**
  * A row together with what choosing it does. `preview` shows what choosing it would do while the
  * row is highlighted in its page, and returns what takes that back.
  */
 export type Executable<T> = T & {
   onSelect?: () => void;
-  openRecall?: () => Promise<boolean>;
+  openRecall?: OpenRecall;
   preview?: () => () => void;
 };
 
@@ -141,6 +144,11 @@ export type CommandPaletteSearchPageItem = CommandPaletteBaseItem & {
   term: string;
 };
 
+/** Opens the Messages tab with the current query. */
+export type CommandPaletteMoreMessagesItem = CommandPaletteBaseItem & {
+  kind: 'more-messages';
+};
+
 export type CommandPaletteItem =
   | CommandPaletteActionItem
   | CommandPaletteRoomItem
@@ -148,4 +156,8 @@ export type CommandPaletteItem =
   | CommandPaletteStartChatItem
   | CommandPaletteThreadItem
   | CommandPaletteMessageItem
-  | CommandPaletteSearchPageItem;
+  | CommandPaletteSearchPageItem
+  | CommandPaletteMoreMessagesItem;
+
+export const isMessageSearchAction = ({ kind }: CommandPaletteItem): boolean =>
+  kind === 'search-page' || kind === 'more-messages';

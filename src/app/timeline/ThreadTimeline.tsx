@@ -144,7 +144,12 @@ import {
   usePluginGroupPlan,
 } from './pluginMessageGroups';
 import { isTurnAnswer, useThreadTurnFolds } from './useThreadTurnFolds';
-import { isTimelineRowHidden, pasteFileOwnsRow, threadTimelineRowSizing } from './roomTimelineRows';
+import {
+  isTimelineRowHidden,
+  pasteFileOwnsRow,
+  plannedHiddenTimelineRowIds,
+  threadTimelineRowSizing,
+} from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import { showThreadLoadOlderMessages } from './roomTimelineWindowController';
@@ -472,6 +477,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkTargetRoom: crossRoomForkTarget,
     editor: props.editor,
     threadId,
+    ownThreadEvents,
     showThreadRepliesInRoom: false,
     onStartEdit,
     messageLayout: settings.messageLayout,
@@ -585,6 +591,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     },
     [forkPrefixEventIds, mx, room, rowTimelineSet]
   );
+  const { isScheduledPromptRow: readsScheduledPrompt } = feature;
+  const isScheduledPromptRow = useCallback(
+    (event: MatrixEvent) =>
+      readsScheduledPrompt(
+        event,
+        forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds),
+        timelineSetForRow(event)
+      ),
+    [forkPrefixEventIds, readsScheduledPrompt, timelineSetForRow]
+  );
   const getRowContent = useMemo(() => {
     void rowDataRevision;
     void threadEvents; // SDK replacements and timeline resets also rebuild the rows.
@@ -693,10 +709,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     focusId: focusEventId,
   });
   const drawnSecretRequestIds = useDrawnSecretRequestIds(secretRequestPlan);
-  const secretRequestTimeline = useMemo(
-    () => ({ hiddenEventIds: drawnSecretRequestIds }),
-    [drawnSecretRequestIds]
-  );
   const foldPlanBase = useMemo(() => {
     void membershipRevision;
     return {
@@ -759,23 +771,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ),
     membershipRevision
   );
+  const baseRowPlans = useMemo(
+    () => ({ approvalTimeline, voiceTranscripts, replyCards, modelChanges }),
+    [approvalTimeline, voiceTranscripts, replyCards, modelChanges]
+  );
   const isHiddenWithoutPastes = useCallback(
     (event: MatrixEvent) =>
       isTimelineRowHidden(event, {
-        messageData: { approvalTimeline, voiceTranscripts, replyCards, modelChanges },
+        messageData: baseRowPlans,
         ignoredUsersSet,
         showHiddenEvents: settings.showHiddenEvents,
         isHiddenByPlugin,
       }),
-    [
-      approvalTimeline,
-      voiceTranscripts,
-      replyCards,
-      modelChanges,
-      ignoredUsersSet,
-      settings.showHiddenEvents,
-      isHiddenByPlugin,
-    ]
+    [baseRowPlans, ignoredUsersSet, settings.showHiddenEvents, isHiddenByPlugin]
   );
   const roomPins = usePinnedEventIds(room);
   const forkStartId = forkPrefix.parent ? ownThreadRows[0]?.getId() : undefined;
@@ -918,7 +926,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       splitGroupBefore: openingUnread?.splitGroupBefore,
       isHidden: (event: MatrixEvent) =>
         threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
-        secretRequestTimeline.hiddenEventIds.has(event.getId() ?? '') ||
+        drawnSecretRequestIds.has(event.getId() ?? '') ||
         isHiddenBeforeFolding(event),
     };
   }, [
@@ -935,7 +943,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     shownForkPoint,
     openingUnread?.splitGroupBefore,
     threadSummaryTimeline.hiddenEventIds,
-    secretRequestTimeline.hiddenEventIds,
+    drawnSecretRequestIds,
     isHiddenBeforeFolding,
   ]);
   const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
@@ -979,31 +987,27 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     useMemo(
       () => ({
         ...shelfRows,
+        ...baseRowPlans,
         threadId,
-        approvalTimeline,
-        voiceTranscripts,
         pasteAttachments,
         attachmentSends,
-        replyCards,
         secretRequestPlan,
         workflowRunShelves,
         editingEventId: feature.editingEventId,
         isQuietMarker: isTurnQuietMarker,
         isFoldBreak: (id: string) => {
           // Even an inlined secret request can own a closed TurnBreak.
-          return silentRuns?.breaks.has(id) || secretRequestTimeline.hiddenEventIds.has(id);
+          return silentRuns?.breaks.has(id) || drawnSecretRequestIds.has(id);
         },
         hasThreadReplies: (id: string) => (room.getThread(id)?.length ?? 0) > 0,
       }),
       [
-        secretRequestTimeline.hiddenEventIds,
+        drawnSecretRequestIds,
         shelfRows,
+        baseRowPlans,
         threadId,
-        approvalTimeline,
-        voiceTranscripts,
         pasteAttachments,
         attachmentSends,
-        replyCards,
         secretRequestPlan,
         workflowRunShelves,
         feature.editingEventId,
@@ -1049,6 +1053,35 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => indexThreadBackgroundJobs(backgroundJobs).get(threadId),
     [backgroundJobs, threadId]
   );
+  const scheduledTurns = useMemo(
+    () => ({
+      qualifies: isScheduledPromptRow,
+      isSkipped: (event: MatrixEvent) => {
+        const id = event.getId() ?? '';
+        return (
+          isHiddenBeforeTurnFolds(event) ||
+          !!groupedTailIds?.has(id) ||
+          drawnSecretRequestIds.has(id)
+        );
+      },
+      breakBefore: (event: MatrixEvent, index: number) => {
+        if (index - 1 === threadLoadOlderAt) return true;
+        const id = event.getId();
+        return id === forkStartId || id === shownForkPoint || !!silentRuns?.breaks.has(id ?? '');
+      },
+    }),
+    [
+      isScheduledPromptRow,
+      threadLoadOlderAt,
+      isHiddenBeforeTurnFolds,
+      groupedTailIds,
+      drawnSecretRequestIds,
+      forkStartId,
+      shownForkPoint,
+      silentRuns,
+    ]
+  );
+  const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
   const turnFolds = useThreadTurnFolds({
     room,
     threadId,
@@ -1061,11 +1094,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pinnedIds: pinnedRowIds,
     backgroundState,
     readingMemory: threadReadingMemory,
+    scheduled: scheduledTurns,
+    revealTarget: focusToken.current ?? routeFoldTarget,
   });
-  const closedBreakKeys = useMemo(
-    () => new Set([...turnFolds.view.breaks].flatMap(([key, { open }]) => (open ? [] : [key]))),
-    [turnFolds.view.breaks]
-  );
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
     threadId,
     liveTimelineLinked: true,
@@ -1076,55 +1107,39 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
   useThreadReadingPlace(threadReadingMemory, scrollElement, restoring, atLiveEndRef);
   const itemCount = threadEvents.length + threadLeadingOffset;
+  // Decryption can change the caption matches without changing which file rows are hidden.
+  const hiddenPasteIds = pasteAttachments.hiddenEventIds;
+  const rowHidingPlans = useMemo(
+    () => ({
+      ...baseRowPlans,
+      pasteAttachments: { hiddenEventIds: hiddenPasteIds },
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
+    }),
+    [baseRowPlans, hiddenPasteIds, attachmentSends, workflowRunShelves, pluginGroups]
+  );
   const [threadHiddenIds, nonTurnHiddenIds] = useMemo(() => {
-    const extra = [
-      voiceTranscripts.hiddenEventIds,
-      attachmentSends.hiddenEventIds,
-      attachmentSends.byAnchor.size
-        ? new Set(
-            [...pasteAttachments.hiddenEventIds].filter((id) => !attachmentSends.byAnchor.has(id))
-          )
-        : pasteAttachments.hiddenEventIds,
-      replyCards.hiddenEventIds,
-      modelChanges.hiddenEventIds,
-      pluginHiddenThreadIds,
-      workflowRunShelves.hiddenEventIds,
-      groupedTailIds ?? EMPTY_IDS,
-    ];
-    let ids = approvalTimeline.hiddenEventIds;
-    if (secretRequestTimeline.hiddenEventIds.size || extra.some((set) => set.size)) {
-      const combined = new Set(ids);
-      secretRequestTimeline.hiddenEventIds.forEach((id) => {
-        if (!turnFolds.view.breaks.has(id)) combined.add(id);
-      });
-      extra.forEach((set) => set.forEach((id) => combined.add(id)));
-      ids = combined;
+    const planned = plannedHiddenTimelineRowIds(rowHidingPlans);
+    let extra: Set<string> | undefined;
+    for (const id of pluginHiddenThreadIds) (extra ??= new Set(planned)).add(id);
+    for (const id of drawnSecretRequestIds) {
+      if (!turnFolds.view.breaks.has(id)) (extra ??= new Set(planned)).add(id);
     }
+    const ids = extra ?? planned;
     const folded = turnFolds.view.hiddenIds;
     return [folded.size ? new Set([...ids, ...folded]) : ids, ids] as const;
-  }, [
-    approvalTimeline.hiddenEventIds,
-    secretRequestTimeline.hiddenEventIds,
-    voiceTranscripts.hiddenEventIds,
-    pasteAttachments.hiddenEventIds,
-    attachmentSends,
-    replyCards.hiddenEventIds,
-    modelChanges.hiddenEventIds,
-    pluginHiddenThreadIds,
-    workflowRunShelves.hiddenEventIds,
-    groupedTailIds,
-    turnFolds.view,
-  ]);
+  }, [rowHidingPlans, pluginHiddenThreadIds, drawnSecretRequestIds, turnFolds.view]);
   useLayoutEffect(() => {
     if (secretRequestPlan.byReply.size === 0 || drawnSecretRequestIds.size === 0) return;
     const staleCardIds: string[] = [];
     for (const [replyId, calls] of secretRequestPlan.byReply) {
-      if (threadHiddenIds.has(replyId) || turnFolds.view.breaks.get(replyId)?.open === false) {
+      if (threadHiddenIds.has(replyId) || turnFolds.view.closedBreakKeys.has(replyId)) {
         calls.forEach(({ eventId: id }) => staleCardIds.push(id));
       }
     }
     secretRequestPlan.drawn.reconcile(staleCardIds);
-  }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
+  }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.closedBreakKeys]);
 
   const isCanvasRowHidden = useCallback(
     (event: MatrixEvent) =>
@@ -1138,11 +1153,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       const id = event.getId() ?? '';
       return (
         isCanvasRowHidden(event) ||
-        turnFolds.view.breaks.get(id)?.open === false ||
+        turnFolds.view.closedBreakKeys.has(id) ||
         feature.editingEventId === id
       );
     },
-    [feature.editingEventId, forkAt, isCanvasRowHidden, turnFolds.view.breaks]
+    [feature.editingEventId, forkAt, isCanvasRowHidden, turnFolds.view.closedBreakKeys]
   );
   const {
     placement: canvasPlacement,
@@ -1167,10 +1182,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [threadHiddenIds, hiddenCanvasIds]
   );
 
-  const isClosedTurnRow = useCallback(
-    (id: string) => closedBreakKeys.has(id) || turnFolds.view.hiddenIds.has(id),
-    [closedBreakKeys, turnFolds.view.hiddenIds]
-  );
   const isHiddenOutsideTurn = useCallback(
     (event: MatrixEvent, id: string) =>
       nonTurnHiddenIds.has(id) ||
@@ -1181,8 +1192,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
   const isOpeningReplyHidden = useCallback(
-    (event: MatrixEvent, id: string) => isClosedTurnRow(id) || isHiddenOutsideTurn(event, id),
-    [isClosedTurnRow, isHiddenOutsideTurn]
+    (event: MatrixEvent, id: string) =>
+      turnFolds.view.closedAnchorById.has(id) || isHiddenOutsideTurn(event, id),
+    [turnFolds.view.closedAnchorById, isHiddenOutsideTurn]
   );
   const committedAlignment =
     openingAlignment.current?.visit === visit ? openingAlignment.current.startAligned : undefined;
@@ -1209,10 +1221,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     !ownThreadEvents.some((event) => event.getId() === threadId);
   const startAligned = committedAlignment ?? !(missingOpeningReplies || missingOpeningRoot);
   const unreadAtOpen = useMemo(
-    () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, isClosedTurnRow),
-    [openingUnread, isHiddenOutsideTurn, isClosedTurnRow]
+    () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, turnFolds.view),
+    [openingUnread, isHiddenOutsideTurn, turnFolds.view]
   );
-  const threadUnreadId = unreadAtOpen?.covered ? unreadAtOpen.candidateId : undefined;
+  const unreadMarkerRef = useRef<HTMLDivElement>(null);
+  const threadUnreadId = unreadAtOpen?.covered
+    ? (unreadAtOpen.dividerId ?? unreadAtOpen.candidateId)
+    : undefined;
 
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
   const openCanvasId = useContext(ChatUiActionContext)?.openCanvasId;
@@ -1268,21 +1283,47 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const readingLayout = usePhoneReadingLayout(settings.messageLayout);
-  const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
+  const { coarsePointer, disclosureMinPx, wrapChars } = resolveTimelineLayoutMetrics(
     scrollElement?.clientWidth,
     phone,
-    { readingLayout }
+    { readingLayout, rootFontPx: env.rootFontPx }
+  );
+  const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');
+  const groupStartIndex = forkPrefix.parent ? ownStartIndex : undefined;
+  const replyPolicy = useMemo(
+    () => ({
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
+      threadEventMap: threadState.threadEventMap,
+      isScheduledPromptRow,
+      isHiddenByPluginId,
+    }),
+    [
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
+      threadState.threadEventMap,
+      isScheduledPromptRow,
+      isHiddenByPluginId,
+    ]
   );
   const { estimateSize, getItemKey } = useMemo(() => {
     void rowDataRevision; // SDK events and relations can change in place.
     return threadTimelineRowSizing({
-      attachmentSendsByAnchor: attachmentSends.byAnchor,
-      pasteAttachments,
       compactLayout: env.compactLayout,
       threadEvents,
       threadLoadOlderAt,
       threadUnreadId,
       continuesAfterMetadata,
+      replyPolicy,
+      groupStartIndex,
+      disclosureMinPx,
+      isHiddenForContext: isHiddenBeforeTurnFolds,
       turnFolds: turnFolds.view,
       silentRuns,
       hiddenIds: rowHiddenIds,
@@ -1300,14 +1341,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [
     coarsePointer,
     continuesAfterMetadata,
+    disclosureMinPx,
+    groupStartIndex,
+    isHiddenBeforeTurnFolds,
+    replyPolicy,
     env.compactLayout,
     env.foldedBodyPx,
     feature.manualExpansionState,
     feature.matchMessageLink,
     feature.showUrlPreview,
     mx,
-    attachmentSends.byAnchor,
-    pasteAttachments,
     readingLayout,
     threadLoadOlderAt,
     threadUnreadId,
@@ -1334,7 +1377,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       : feature.editingEventId,
     suspendThreadHistoryAnchor: !!focusItem?.scrollTo || !!session.targets.getPending(),
     foldedRowKeys: rowHiddenIds,
-    closedBreakKeys,
+    closedBreakKeys: turnFolds.view.closedBreakKeys,
     explicitFoldIntent: turnFolds.foldIntent,
     inlineBoundaryKey:
       threadLoadOlderAt === undefined ? undefined : threadEvents[threadLoadOlderAt]?.getId(),
@@ -1457,6 +1500,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewKey,
     opensAtLatest: openingAtLatest,
     rows: threadEvents,
+    hiddenIds: turnFolds.view.hiddenIds,
+    loadOlderAt: threadLoadOlderAt,
     indexOffset: threadLeadingOffset,
     scrollRef,
     readerTookOver,
@@ -1489,16 +1534,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   useLayoutEffect(() => {
     if (!hideOpeningThreadRows) commitOpeningAlignment();
   }, [commitOpeningAlignment, hideOpeningThreadRows]);
-  const isReplyAboveRowHidden = useCallback(
+  const isHiddenForDiscovery = useCallback(
     (event: MatrixEvent) => {
       const id = event.getId() ?? '';
       return (
-        isHiddenBeforeTurnFolds(event) ||
-        secretRequestTimeline.hiddenEventIds.has(id) ||
-        hiddenCanvasIds.has(id)
+        isHiddenBeforeTurnFolds(event) || drawnSecretRequestIds.has(id) || hiddenCanvasIds.has(id)
       );
     },
-    [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds, hiddenCanvasIds]
+    [isHiddenBeforeTurnFolds, drawnSecretRequestIds, hiddenCanvasIds]
   );
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
@@ -1523,7 +1566,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     thread: threadState.thread ?? undefined,
     timelineSet: rowTimelineSet,
     indexOffset: threadLeadingOffset,
-    isHidden: isReplyAboveRowHidden,
+    isHidden: isHiddenForDiscovery,
     folds: turnFolds.view,
     runningAgents,
     displayOnlyEvent,
@@ -1628,10 +1671,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (!findSearching) return [];
     return timelineFindEntries({
       events: threadEvents,
-      isSkipped: isReplyAboveRowHidden,
+      isSkipped: isHiddenForDiscovery,
       continuesAfterMetadata,
-      isFoldBreak: (event) => silentRuns?.breaks.has(event.getId() ?? '') === true,
+      membershipFolds: silentRuns,
       isQuietMarker: isTurnQuietMarker,
+      breaksAuthorGroup: isScheduledPromptRow,
       roomFor: (event) =>
         rowEventRoom(
           mx,
@@ -1643,24 +1687,23 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       voiceEchoes: voiceTranscripts.byVoiceId,
       canvasTitlesFor,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
-      groupStartIndex: forkPrefix.parent ? threadEventIndexMap.get(forkStartId ?? '') : undefined,
+      groupStartIndex,
     });
   }, [
     canvasTitlesFor,
     continuesAfterMetadata,
     findSearching,
     timelineSetForRow,
-    forkPrefix.parent,
     forkPrefixEventIds,
-    forkStartId,
+    groupStartIndex,
+    isScheduledPromptRow,
     isTurnQuietMarker,
-    isReplyAboveRowHidden,
+    isHiddenForDiscovery,
     membershipRevision,
     mx,
     room,
     rowDataRevision,
     silentRuns,
-    threadEventIndexMap,
     threadEvents,
     settings.messageLayout,
     voiceTranscripts.byVoiceId,
@@ -1707,6 +1750,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     bare: visitOpensAtLatest && !forkAt,
     active: !hideOpeningThreadRows && threadTailLoaded && !find.open,
     unread: unreadAtOpen,
+    unreadMarkerRef,
     scrollElement,
     range: virtualizer.range,
     indexOf: (id) => (threadEventIndexMap.get(id) ?? -Infinity) + threadLeadingOffset,
@@ -1799,7 +1843,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
 
   const { parent: forkParent } = forkPrefix;
-  const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');
   const isCrossRoomFork = Boolean(forkParent?.roomId && forkParent.roomId !== room.roomId);
   const forkParentRoomId = forkParent?.roomId ?? room.roomId;
   const forkDivider =
@@ -1839,29 +1882,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const messageData = useMemo(
     () => ({
       approvalTimeline,
-      threadSummaryTimeline,
-      secretRequestTimeline,
-      voiceTranscripts,
-      pasteAttachments,
-      attachmentSends,
       replyCards,
       modelChanges,
-      workflowRunShelves,
-      pluginGroups,
+      threadSummaryTimeline,
+      secretRequestTimeline: { hiddenEventIds: drawnSecretRequestIds },
       handleOpenReply,
       forkPrefixEventIds,
     }),
     [
       approvalTimeline,
-      threadSummaryTimeline,
-      secretRequestTimeline,
-      voiceTranscripts,
-      pasteAttachments,
-      attachmentSends,
       replyCards,
       modelChanges,
-      workflowRunShelves,
-      pluginGroups,
+      threadSummaryTimeline,
+      drawnSecretRequestIds,
       handleOpenReply,
       forkPrefixEventIds,
     ]
@@ -1941,6 +1974,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadEvents,
         threadLoadOlderAt,
         threadUnreadId,
+        unreadMarkerRef,
         continuesAfterMetadata,
         threadLoadOlderNode: showThreadLoadOlder ? (
           <ThreadLoadOlderLine
@@ -1954,7 +1988,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         messageData,
         rowDataRevision,
         isHiddenByPlugin,
-        isHiddenByPluginId,
+        replyPolicy,
         forkDivider,
         forkingDivider,
         forkDraftPrefixClassName: forkAt ? ForkDraftPrefixRow : undefined,

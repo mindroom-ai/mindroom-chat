@@ -220,8 +220,8 @@ test("an emoji one user adds is in everyone's picker without setup", async ({ br
 
     // The custom emoji is now among the secondary user's quick reactions in the message menu.
     const row = secondaryPage.locator(`[data-message-id="${messageId}"]`);
-    await row.hover();
-    await row.getByRole('button', { name: 'More Options', exact: true }).click();
+    // A read receipt can move the row out from under the pointer.
+    await row.press('Shift+F10');
     const quickReaction = secondaryPage.getByRole('menuitem', {
       name: 'party-parrot',
       exact: true,

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState, type RefObject } from 'react';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
@@ -12,6 +12,7 @@ export const useThreadJumpToUnread = (options: {
   bare: boolean;
   active: boolean;
   unread: ThreadUnreadAtOpen | undefined;
+  unreadMarkerRef?: RefObject<HTMLDivElement | null>;
   scrollElement: HTMLElement | null;
   range: { startIndex: number; endIndex: number } | null;
   indexOf: (id: string) => number;
@@ -35,8 +36,10 @@ export const useThreadJumpToUnread = (options: {
   const refresh = useLatestRef(() => {
     if (!active || !id || marker.dismissed || marker.jumping || !scrollElement?.clientHeight)
       return;
-    const row = getEventElementById(scrollElement, id);
-    const index = options.indexOf(id);
+    const row =
+      (unread.dividerId && options.unreadMarkerRef?.current) ||
+      getEventElementById(scrollElement, id);
+    const index = options.indexOf(unread.dividerId ?? id);
     const above = row
       ? row.getBoundingClientRect().top < readableScrollBounds(scrollElement).top - 1
       : range && index >= 0 && index < range.startIndex;

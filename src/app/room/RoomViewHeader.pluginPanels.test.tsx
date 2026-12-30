@@ -142,7 +142,7 @@ describe("a plugin's side panel's toggle in the room header", () => {
       });
       expect(onPanelToggle).toHaveBeenCalledWith('notes/board');
       openMenu();
-      expect(menuEntry('Board')).toBeUndefined();
+      expect(Boolean(menuEntry('Board'))).toBe(placement === 'auto');
 
       renderHeader({ pluginPanels: [panel], shownPanel: 'notes/board', onPanelToggle });
       expect(rowButton('Board')?.props).toMatchObject({ 'aria-pressed': true, variant: 'Primary' });

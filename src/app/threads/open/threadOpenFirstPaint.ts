@@ -221,6 +221,7 @@ export const createThreadContentWarmup = (
 /**
  * Holds an open's first paint until the tail `readTail` gives, read again after each load, has
  * no long text left that is neither cached nor tried, or until the cap has passed since the open.
+ * The cap releases the view; only closing the gate cancels its downloads.
  * A gate made without `held` is open from the start.
  */
 export const createThreadFirstPaintGate = ({
@@ -235,7 +236,7 @@ export const createThreadFirstPaintGate = ({
   onRelease: () => void;
 }) => {
   let open = !held;
-  let loading = false;
+  let tailLoad: AbortController | undefined;
   const tried = new Set<string>();
   const release = () => {
     if (open) return;
@@ -244,7 +245,7 @@ export const createThreadFirstPaintGate = ({
     onRelease();
   };
   const timer = held ? setTimeout(release, THREAD_FIRST_PAINT_CAP_MS) : undefined;
-  const loadTail = async () => {
+  const loadTail = async (signal: AbortSignal) => {
     while (!open) {
       const cold = readTail().filter((source) => {
         const key = getLongTextSourceIdentity(source);
@@ -254,7 +255,7 @@ export const createThreadFirstPaintGate = ({
       });
       if (cold.length === 0) return;
       // eslint-disable-next-line no-await-in-loop
-      await Promise.all(cold.map((source) => hydrateCachedLongText(mx, source)));
+      await Promise.all(cold.map((source) => hydrateCachedLongText(mx, source, signal)));
     }
   };
   return {
@@ -262,13 +263,14 @@ export const createThreadFirstPaintGate = ({
     isOpen: () => open,
     /** The view has every reply: load its tail, then paint. A call while loading reads it again. */
     ready: () => {
-      if (open || loading) return;
-      loading = true;
-      void loadTail().then(release, release);
+      if (open || tailLoad) return;
+      tailLoad = new AbortController();
+      void loadTail(tailLoad.signal).then(release, release);
     },
     cancel: () => {
       open = true;
       clearTimeout(timer);
+      tailLoad?.abort();
     },
   };
 };

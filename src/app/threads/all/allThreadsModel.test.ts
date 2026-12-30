@@ -21,7 +21,7 @@ import {
   type ThreadTimeFilter,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ThreadSearchRoom } from './crossRoomThreadMatch';
-import { makeSpaceThreadEntry } from './allThreads.test.shared';
+import { entrySearchText, makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 
 it('does not turn an undecrypted room audit into a zero-reply thread in All Threads', () => {
@@ -356,8 +356,8 @@ it('lifts List exclusions in groups without changing the stored visibility or Ti
 
 it('matches free text in the room and thread before reading waiting signals', () => {
   const roomId = '!sketches:example.org';
-  const hit = makeSpaceThreadEntry({ roomId, threadRootId: '$hit', searchableText: 'release' });
-  const miss = makeSpaceThreadEntry({ roomId, threadRootId: '$miss', searchableText: 'draft' });
+  const hit = makeSpaceThreadEntry({ roomId, threadRootId: '$hit', summaryText: 'release' });
+  const miss = makeSpaceThreadEntry({ roomId, threadRootId: '$miss', summaryText: 'draft' });
   const signalsOf = vi.fn(() => undefined);
   const result = filterAndSortMultiRoomThreads({
     entries: [hit, miss],
@@ -573,7 +573,7 @@ it('searches newly hydrated names in previews without rebuilding the thread inde
     threadRootId: '$root',
     threadRootEvent: root,
   })!;
-  expect(entry.searchableText).toContain(mentioned);
+  expect(entrySearchText(entry)).toContain(mentioned);
   expect(entry.threadRecord.presentation.peopleIds).not.toContain(mentioned);
 
   const search = (freeText: string) =>

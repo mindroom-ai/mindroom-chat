@@ -12,6 +12,9 @@ const empty = {
 
 export const useRoomTriggers = () => empty;
 
+const emptyRoomTriggers = new Map();
+export const useAllRoomTriggers = () => emptyRoomTriggers;
+
 export const triggerRowJson = (overrides: Record<string, unknown> = {}) => ({
   trigger_id: 'tr_123',
   kind: 'room_message',
