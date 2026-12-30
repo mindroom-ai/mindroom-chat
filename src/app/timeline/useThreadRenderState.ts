@@ -44,6 +44,8 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
+import type { QuietReplyContext } from './quietReply';
+import { useQuietFoldRevision } from './useQuietFoldRevision';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
@@ -66,6 +68,7 @@ type UseThreadRenderStateOpts = {
   ignoredUsersSet?: ReadonlySet<string>;
   showHiddenEvents?: boolean;
   keepIds?: ReadonlySet<string>;
+  quietConfig?: QuietReplyContext['config'];
 };
 
 type ThreadRelationState = {
@@ -220,6 +223,7 @@ export const useThreadRenderState = ({
   ignoredUsersSet = NO_IGNORED_USERS,
   showHiddenEvents = false,
   keepIds,
+  quietConfig,
 }: UseThreadRenderStateOpts): {
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   /** Visible own history, indexed without the fork prefix or display-only rows. */
@@ -529,33 +533,39 @@ export const useThreadRenderState = ({
   ]);
   const runs = useThreadSilentRuns(room, threadId);
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];
-  const audits = useMemo(
-    () =>
-      events.length > 0 && runs.length > 0
-        ? projectThreadSilentRuns(
-            events,
-            runs,
-            threadId,
-            forkEnd,
-            ignoredUsersSet,
-            room,
-            showHiddenEvents,
-            prefixLength,
-            keepIds
-          )
-        : undefined,
-    [
+  const quietRevision = useQuietFoldRevision(room.client, room.roomId, events);
+  const audits = useMemo(() => {
+    void [quietRevision, trustVersion];
+    if (events.length === 0) return undefined;
+    const projection = projectThreadSilentRuns(
       events,
+      runs,
+      threadId,
       forkEnd,
       ignoredUsersSet,
-      keepIds,
-      prefixLength,
       room,
-      runs,
       showHiddenEvents,
-      threadId,
-    ]
-  );
+      prefixLength,
+      keepIds,
+      { timelineSet: threadTimelineSet ?? roomTimelineSet, config: quietConfig }
+    );
+    return projection.rows !== events || projection.view.breaks.size ? projection : undefined;
+  }, [
+    events,
+    forkEnd,
+    ignoredUsersSet,
+    keepIds,
+    prefixLength,
+    quietConfig,
+    quietRevision,
+    room,
+    roomTimelineSet,
+    runs,
+    showHiddenEvents,
+    threadId,
+    threadTimelineSet,
+    trustVersion,
+  ]);
   const threadEvents = audits?.rows ?? events;
   const threadEventIndexMap = useMemo(
     () =>
@@ -581,10 +591,11 @@ export const useThreadRenderState = ({
 
   useThreadEventRefresh(
     thread ?? undefined,
-    threadEvents,
+    events, // Track replies even while their rows are folded away.
     refreshThreadEvents,
     handleThreadNewReply,
-    false // The SDK timeline subscription already checks for arrivals before mount.
+    false, // The SDK timeline subscription already checks for arrivals before mount.
+    true
   );
 
   useEffect(() => {

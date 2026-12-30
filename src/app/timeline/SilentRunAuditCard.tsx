@@ -11,6 +11,7 @@ import { getAiRunInfo } from '../matrix/protocol/aiRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import { Time } from '../messages/Time';
+import { readAgentNoticeMarker } from '../messages/agentNoticeMarker';
 import { TriggerWakeDetails, triggerWakeNameKey } from '../messages/TriggerWakeMarker';
 import { settingsAtom } from '../preferences/settings';
 import { useHour24Clock } from '../preferences/useHour24Clock';
@@ -41,9 +42,10 @@ import * as css from './SilentRunAuditCard.css';
 
 const KEY = 'mindroomUi.messages.silentRun';
 const DEFAULT_RUNS = 10;
-const isTriggerCheck = ({ content, wake }: FoldedSilentRun) => {
+const isTriggerCheck = ({ content, wake, taskId }: FoldedSilentRun) => {
   const source = content[SOURCE_KIND_KEY];
   return (
+    taskId === undefined ||
     source === 'reactive_trigger' ||
     source === 'external_trigger' ||
     (source === undefined && !!wake)
@@ -102,9 +104,12 @@ const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
 };
 type Audit = ReturnType<typeof summarizeAudit>;
 const started = (run: FoldedSilentRun, locale: string) =>
-  new Date(run.startedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  new Date(run.startedAt ?? run.endedAt).toLocaleString(locale, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
 const duration = (run: FoldedSilentRun, locale: string) =>
-  formatWorkDuration(run.endedAt - run.startedAt, locale);
+  run.startedAt === undefined ? undefined : formatWorkDuration(run.endedAt - run.startedAt, locale);
 const MIDDOT = ' · ';
 const Dot = () => <span aria-hidden>·</span>;
 
@@ -123,6 +128,7 @@ function SilentRunAuditCard({
   const locale = useAppLanguageCode();
   const info = getAiRunInfo(run.content);
   const tokens = info && getAiRunTokenParts(info)?.total;
+  const taskId = run.taskId ?? run.wake?.content['io.mindroom.scheduled_task_id'];
   const metadata = [
     !embedded && started(run, locale),
     !embedded && duration(run, locale),
@@ -136,7 +142,7 @@ function SilentRunAuditCard({
       data-silent-run-card=""
     >
       <div className={css.AuditLine}>
-        {!embedded && (
+        {!embedded && (title || run.taskId) && (
           <strong>
             <bdi>{title ?? t('roomTriggers.kind.unknown')}</bdi>
           </strong>
@@ -150,20 +156,22 @@ function SilentRunAuditCard({
           )}
         </span>
       </div>
-      <div className={css.AuditMeta}>
-        {metadata.length > 0 && (
-          <>
-            <bdi>{metadata.join(MIDDOT)}</bdi>
-            <Dot />
-          </>
-        )}
-        <span className={css.AuditId}>
-          <bdi>
-            <code>{run.taskId}</code>
-          </bdi>
-          <StepCopyButton text={run.taskId} copyLabel={t('roomSchedules.copyId')} />
-        </span>
-      </div>
+      {(metadata.length > 0 || typeof taskId === 'string') && (
+        <div className={css.AuditMeta}>
+          {metadata.length > 0 && <bdi>{metadata.join(MIDDOT)}</bdi>}
+          {typeof taskId === 'string' && (
+            <>
+              {metadata.length > 0 && <Dot />}
+              <span className={css.AuditId}>
+                <bdi>
+                  <code>{taskId}</code>
+                </bdi>
+                <StepCopyButton text={taskId} copyLabel={t('roomSchedules.copyId')} />
+              </span>
+            </>
+          )}
+        </div>
+      )}
       {run.prompt && (
         <div dir="auto" className={css.AuditPrompt}>
           {run.prompt}
@@ -214,7 +222,12 @@ function AuditRunRow({
   const name = nameKey
     ? t(nameKey)
     : revealDirectionControls(
-        run.description ?? wake?.info.kind ?? title ?? t('roomTriggers.kind.unknown')
+        run.description ??
+          wake?.info?.kind ??
+          title ??
+          (wake?.content[SOURCE_KIND_KEY] === undefined
+            ? t(run.taskId ? 'roomTriggers.kind.unknown' : `${KEY}.noReport`)
+            : String(wake.content[SOURCE_KIND_KEY]).replaceAll('_', ' '))
       );
   const locale = useAppLanguageCode();
   const [open, setOpen] = usePersistedDisclosure(`${DISCLOSURE_KEY_PREFIX}silent-card:${run.id}`);
@@ -258,13 +271,27 @@ function AuditRunRow({
       </button>
       {open && (
         <>
-          {wake && (
-            <TriggerWakeDetails
-              wake={wake.info}
-              roomId={wake.event.getRoomId()}
-              event={wake.event}
-            />
-          )}
+          {wake &&
+            (wake.info ? (
+              <TriggerWakeDetails
+                wake={wake.info}
+                roomId={wake.event.getRoomId()}
+                event={wake.event}
+              />
+            ) : (
+              (readAgentNoticeMarker(
+                wake.content,
+                wake.event.getTs(),
+                wake.event.getRoomId(),
+                undefined,
+                wake.event.getSender()
+              ) ??
+              (typeof wake.content.body === 'string' && (
+                <div dir="auto" className={css.AuditPrompt}>
+                  {wake.content.body}
+                </div>
+              )))
+            ))}
           <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />
         </>
       )}

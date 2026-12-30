@@ -15,6 +15,9 @@ import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import { sameRange, type TimelineRange } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import type { QuietReplyContext } from './quietReply';
+import { useQuietFoldRevision } from './useQuietFoldRevision';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
   foldFormedOverRows,
@@ -42,6 +45,8 @@ type UseMembershipFoldsOptions = {
   isSkipped: (event: MatrixEvent) => boolean;
   /** Event IDs that must remain visible (route or jump targets). */
   pinnedIds: ReadonlySet<string>;
+  quietContext?: QuietReplyContext;
+  rowDataRevision?: unknown;
   /** Persistent expanded-fold anchors shared across surface switches (e.g. RoomSurface ↔ Compact). */
   openState?: [ReadonlySet<string>, Dispatch<SetStateAction<ReadonlySet<string>>>];
 };
@@ -59,6 +64,8 @@ export const useMembershipFolds = ({
   entries,
   isSkipped,
   pinnedIds,
+  quietContext,
+  rowDataRevision,
   openState,
 }: UseMembershipFoldsOptions): {
   view: MembershipFoldView;
@@ -88,10 +95,12 @@ export const useMembershipFolds = ({
     return enabled ? planMembershipFolds(events, { isSkipped, pinnedIds }) : [];
   }, [decryptions, enabled, events, isSkipped, pinnedIds]);
 
+  const trustVersion = useAgentTrustVersion(roomId);
+  const quietRevision = useQuietFoldRevision(mx, roomId, events, !!quietContext);
   const silentFolds = useMemo(() => {
-    void decryptions;
-    return planSilentRunFolds(events, isSkipped);
-  }, [decryptions, events, isSkipped]);
+    void [decryptions, quietRevision, rowDataRevision, trustVersion];
+    return planSilentRunFolds(events, isSkipped, quietContext);
+  }, [decryptions, events, isSkipped, quietContext, quietRevision, rowDataRevision, trustVersion]);
 
   const internalOpenState = useState<ReadonlySet<string>>(() => new Set());
   const [openAnchorIds, setOpenAnchorIds] = openState ?? internalOpenState;

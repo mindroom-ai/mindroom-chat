@@ -224,7 +224,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const threadIdRef = useLatestRef<string | undefined>(threadId);
   const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
   const [dataRevision, forceDataRender] = useReducer((v: number) => v + 1, 0);
-  const groupRenderersEnabledRef = useLatestRef(hasGroupRenderers(usePluginClientConfig()));
+  const pluginConfig = usePluginClientConfig();
+  const groupRenderersEnabledRef = useLatestRef(hasGroupRenderers(pluginConfig));
   const [silentWakeRevision, refreshSilentWakes] = useReducer((v: number) => v + 1, 0);
   const supplementalSilentWakesRef = useRef<{
     room: Room;
@@ -374,6 +375,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ignoredUsersSet,
     showHiddenEvents: settings.showHiddenEvents,
     keepIds,
+    quietConfig: pluginConfig,
   });
   threadStateRef.current = threadState;
   const {
@@ -1188,10 +1190,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
-  const unreadAtOpen = useMemo(
-    () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, turnFolds.view),
-    [openingUnread, isHiddenOutsideTurn, turnFolds.view]
-  );
+  const unreadAtOpen = useMemo(() => {
+    const unread = projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, turnFolds.view);
+    if (!unread?.candidateId || unread.dividerId) return unread;
+    const anchor = threadEvents[threadEventIndexMap.get(unread.candidateId) ?? -1]?.getId();
+    return anchor && anchor !== unread.candidateId ? { ...unread, dividerId: anchor } : unread;
+  }, [openingUnread, isHiddenOutsideTurn, threadEventIndexMap, threadEvents, turnFolds.view]);
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const threadUnreadId = unreadAtOpen?.covered
     ? (unreadAtOpen.dividerId ?? unreadAtOpen.candidateId)

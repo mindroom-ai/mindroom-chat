@@ -669,7 +669,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   // MessageRowBoundary calls render in its child, not while we build its JSX.
   const content = p.silentRunFold ? (
     <>
-      {dayDivider}
+      {p.roomRowIndex === undefined ? threadDividers : dayDivider}
       <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
     </>
   ) : row ? (
@@ -685,9 +685,8 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   );
   return (
     <div data-room-row-index={p.roomRowIndex}>
-      {p.membershipFoldOpen === false && p.unreadDivider && (
-        <UnreadDivider separatorRef={p.unreadMarkerRef} />
-      )}
+      {(p.membershipFoldOpen === false || (p.silentRunFold && p.roomRowIndex !== undefined)) &&
+        p.unreadDivider && <UnreadDivider separatorRef={p.unreadMarkerRef} />}
       {scheduledBreak && threadDividers}
       {turnBreakFold ? (
         <TurnBreak

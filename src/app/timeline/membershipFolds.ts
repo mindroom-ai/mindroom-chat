@@ -3,8 +3,14 @@ import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
-import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
-import type { FoldBreakRow } from './timelineRowFold';
+import { genuineReplyEventId, type FoldBreakRow } from './timelineRowFold';
+import {
+  readQuietReply,
+  readQuietWake,
+  trustedInRoom,
+  type FoldedWake,
+  type QuietReplyContext,
+} from './quietReply';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -35,7 +41,15 @@ type FoldSpan = {
 };
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
-export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
+export type FoldedSilentRun = (
+  | SilentRun
+  | (NonNullable<ReturnType<typeof readQuietReply>> & {
+      taskId?: undefined;
+      agent?: undefined;
+      description?: undefined;
+      prompt?: undefined;
+    })
+) & { wake?: FoldedWake };
 export type SilentRunFold = FoldSpan & { runs: readonly FoldedSilentRun[] };
 
 export type MembershipFoldRules = {
@@ -53,6 +67,7 @@ type MembershipFoldState = {
 
 const MEMBERSHIP_BREAK: FoldBreakRow = { unread: true };
 const AUDIT_BREAK: FoldBreakRow = { dated: true };
+const QUIET_REPLY_BREAK: FoldBreakRow = { dated: true, unread: true };
 
 /** Timeline folds keyed by their first event. Audit folds always project to one row. */
 export type MembershipFoldView = {
@@ -199,14 +214,63 @@ export const planMembershipFolds = (events: readonly MatrixEvent[], rules: Membe
     summary: summarizeMembershipRun(values),
   }));
 
-const MIN_FOLDED = 1;
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
-  isSkipped: MembershipFoldRules['isSkipped']
-) =>
-  planFolds(events, { isSkipped }, MIN_FOLDED, readSilentRun).map(
-    ({ values, ...span }): SilentRunFold => ({ ...span, runs: values })
-  );
+  isSkipped: MembershipFoldRules['isSkipped'],
+  context?: QuietReplyContext
+) => {
+  const runs = new Map<string, FoldedSilentRun>();
+  const byId = new Map<string, MatrixEvent>();
+  const responses = new Map<string, MatrixEvent | null>();
+  const initiators = new Map<string, string>();
+  const absorbed = new Set<MatrixEvent>();
+  for (const event of events) {
+    const id = event.getId();
+    if (!id || isRowlessTimelineEvent(event)) continue;
+    byId.set(id, event);
+    const audit = readSilentRun(event);
+    const target = audit?.triggerEventId ?? genuineReplyEventId(event);
+    // A second response keeps its prompt visible, even if that response has its own fold.
+    if (target && !event.isRedacted()) responses.set(target, responses.has(target) ? null : event);
+    if (isSkipped(event)) continue;
+    const run = audit ?? (context && readQuietReply(event, context));
+    if (!run) continue;
+    runs.set(id, run);
+    if (target && context && trustedInRoom(event, context.room)) initiators.set(id, target);
+  }
+  if (context) {
+    for (const [id, target] of initiators) {
+      const trigger = byId.get(target);
+      if (
+        !trigger ||
+        responses.get(target) !== byId.get(id) ||
+        runs.has(target) ||
+        isSkipped(trigger)
+      )
+        continue;
+      const wake = readQuietWake(trigger, context);
+      if (wake) {
+        absorbed.add(trigger);
+        runs.get(id)!.wake = wake;
+      }
+    }
+  }
+  return planFolds(
+    events,
+    { isSkipped: (event) => absorbed.has(event) || isSkipped(event) },
+    1,
+    (event) => runs.get(event.getId() ?? '')
+  ).map(({ values, ...span }): SilentRunFold => {
+    // An absorbed wake can sit outside the contiguous span of answers; ordinary rows between
+    // the wake and its answer still own their own geometry and keep their timeline positions.
+    const wakes = values.flatMap(({ wake }) => (wake ? [wake.event.getId()!] : []));
+    return {
+      ...span,
+      spanIds: wakes.length ? [...new Set([...span.spanIds, ...wakes])] : span.spanIds,
+      runs: values,
+    };
+  });
+};
 
 export const viewMembershipFolds = (
   folds: readonly MembershipFold[],
@@ -219,7 +283,12 @@ export const viewMembershipFolds = (
     const open = isOpen(fold);
     breaks.set(fold.key, open ? { fold, open } : { fold, open, row: MEMBERSHIP_BREAK });
   }
-  for (const fold of silentFolds) breaks.set(fold.key, { fold, open: false, row: AUDIT_BREAK });
+  for (const fold of silentFolds) {
+    const row = fold.runs.some(({ taskId }) => taskId === undefined)
+      ? QUIET_REPLY_BREAK
+      : AUDIT_BREAK;
+    breaks.set(fold.key, { fold, open: false, row });
+  }
   return { breaks };
 };
 
@@ -259,8 +328,11 @@ export const projectRoomRows = (
   view: MembershipFoldView
 ): RoomRowProjection => {
   let closed = false;
-  view.breaks.forEach(({ open }) => {
-    if (!open) closed = true;
+  const wakes = new Set<MatrixEvent>();
+  view.breaks.forEach(({ open, fold }) => {
+    if (open) return;
+    closed = true;
+    if ('runs' in fold) for (const { wake } of fold.runs) if (wake) wakes.add(wake.event);
   });
   if (!closed) {
     return { rows: events, entries, loadedCount: events.length, foldedRows: NO_FOLDED_ROWS };
@@ -273,7 +345,7 @@ export const projectRoomRows = (
   const foldedRows = new Map<string, number>();
   for (let index = 0; index < events.length; index += 1) {
     const event = events[index];
-    if (!event) continue;
+    if (!event || wakes.has(event)) continue;
     const state = view.breaks.get(event.getId() ?? '');
     const lastId = state && !state.open ? state.fold.eventIds.at(-1) : undefined;
     let last = index;

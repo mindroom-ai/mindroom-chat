@@ -505,6 +505,15 @@ export function RoomRowsTimeline({
     readUptoAbsoluteIndex,
   ]);
   const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
+  const quietContext = useMemo(
+    () => ({
+      room,
+      timelineSet: rowTimelineSet,
+      config: pluginConfig,
+      keepIds: membershipPinnedIds,
+    }),
+    [membershipPinnedIds, pluginConfig, room, rowTimelineSet]
+  );
   const membershipFolds = useMembershipFolds({
     mx,
     roomId: room.roomId,
@@ -514,6 +523,8 @@ export function RoomRowsTimeline({
     isSkipped: isHiddenBeforeFolding,
     pinnedIds: membershipPinnedIds,
     openState: state.membershipOpenState,
+    quietContext,
+    rowDataRevision,
   });
   const { loadedWindowRows } = state;
   const collectBreakBeforeEventIds = useCallback(() => {

@@ -63,7 +63,7 @@ export function timelineFindEntries({
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
 }: Options): TimelineFindEntry[] {
-  // A silent audit is not searchable, but its break ends the preceding author group.
+  // Quiet folds end the preceding author group, but their absorbed prompts are still searchable.
   const projection = { membershipFolds, isMessageHidden: isSkipped };
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
@@ -80,6 +80,23 @@ export function timelineFindEntries({
   return events.flatMap<TimelineFindEntry>((event, index) => {
     const id = event.getId();
     const context = contexts.get(index);
+    const fold = id ? membershipFolds?.breaks.get(id)?.fold : undefined;
+    if (fold && 'runs' in fold) {
+      return fold.runs.flatMap(({ wake }) => {
+        if (!wake) return [];
+        const sender = wake.event.getSender() ?? '';
+        return [
+          {
+            event: wake.event,
+            timelineSet: timelineSetFor(wake.event),
+            senderName:
+              getMemberDisplayName(roomFor(wake.event), sender) ?? getMxIdLocalPart(sender),
+            chronologicalRoom,
+            sanitizeOptions,
+          },
+        ];
+      });
+    }
     if (
       !id ||
       !context ||

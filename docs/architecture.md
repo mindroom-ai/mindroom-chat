@@ -500,3 +500,8 @@ trusts joined accounts whose exact Matrix IDs appear as strings in the `accounts
 `io.mindroom.accounts` at the bound account's user ID, only when the bound account sent that
 state. An ignored account is not trusted; without a valid, unignored bound account, neither kind
 of message folds. The `mindroom_` prefix alone does not establish this trust.
+
+In rooms and threads, Chat presents a trusted agent's finished standalone `NO_REPLY` response in the same expandable Nothing to report row as silent audits.
+The fold uses the latest readable content and stays open as a regular message while a newer edit is still encrypted.
+Chat pairs a trusted automated prompt with its quiet answer only when the audit or original reply explicitly identifies that prompt and no other loaded response needs it.
+Human prompts, controls, and findings stay visible; the fold does not change event admission, notifications, or read state.

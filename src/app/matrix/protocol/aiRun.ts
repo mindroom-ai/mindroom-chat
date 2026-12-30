@@ -425,7 +425,7 @@ const readOwnAiRunStatus = (content: Record<string, unknown>): string | undefine
     : readAiRunStatus(content);
 };
 
-const readAiRunStatus = (content: Record<string, unknown>): string | undefined =>
+export const readAiRunStatus = (content: Record<string, unknown>): string | undefined =>
   asString(getAiRunMetadata(content)?.status)?.toLowerCase();
 
 export type ReplyPhase = 'live' | 'paused' | 'ended';

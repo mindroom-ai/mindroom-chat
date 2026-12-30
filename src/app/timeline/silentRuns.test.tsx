@@ -87,6 +87,8 @@ import { SilentRunBreak } from './SilentRunAuditCard';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
 import { useThreadRenderState } from './useThreadRenderState';
+import { useMembershipFolds } from './useMembershipFolds';
+import { timelineFindEntries } from './find/timelineFindEntries';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
 
@@ -129,6 +131,16 @@ const run = (id: string, offset: number, metadata = {}, extra = {}) =>
     },
     ...extra,
   });
+const completion = {
+  msgtype: 'm.text',
+  body: 'NO_REPLY',
+  'io.mindroom.stream_status': 'completed',
+};
+const toolCall = { type: 'tool_call_completed', tool_name: 'sample_lookup', result_preview: 'OK' };
+const replyTo = (id: string) => ({ 'm.in_reply_to': { event_id: id } });
+const quietAnswer = (extra: Record<string, unknown> = {}) =>
+  event('$answer', 30, 'm.room.message', { ...completion, ...extra });
+
 const wake = (id: string, offset: number, root = ROOT) =>
   event(id, offset, 'm.room.message', {
     msgtype: 'm.notice',
@@ -753,6 +765,286 @@ describe('silent scheduled audits', () => {
       }
     }
   );
+
+  it.each([0, 2])('folds a live todo wake and its edited quiet reply with %i audits', async (n) => {
+    const { mx, room } = fixture();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
+    const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
+    const root = event(ROOT, 0);
+    root.event.sender = MEMBER;
+    await add(root);
+    const thread = room.createThread(ROOT, root, [], false);
+    thread.initialEventsFetched = true;
+    const { result } = renderHook(() =>
+      useThreadRenderState({
+        room,
+        roomTimelineSet: room.getUnfilteredTimelineSet(),
+        threadId: ROOT,
+        thread,
+        threadInitialCacheHydrated: true,
+      })
+    );
+    const relation = { rel_type: RelationType.Thread, event_id: ROOT };
+    const todo = event('$todo', 30, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Check the sample task',
+      'com.mindroom.source_kind': 'hook_dispatch',
+      'com.mindroom.hook_source': 'todo_poke',
+      'io.mindroom.todo_poke': {
+        version: 1,
+        assigned_agent: 'fixture',
+        items: [{ id: 'todo-sample', title: 'Check the sample task', priority: 'high' }],
+        total_count: 1,
+      },
+      'com.mindroom.original_sender': MEMBER,
+      'm.relates_to': relation,
+    });
+    const reply = event('$answer', 40, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Thinking...',
+      'io.mindroom.stream_status': 'pending',
+      'm.relates_to': { ...relation, 'm.in_reply_to': { event_id: '$todo' } },
+    });
+    const checks = Array.from({ length: n }, (_, i) =>
+      run(
+        `$audit-${i}`,
+        10 + i,
+        {},
+        { ...reference(), 'com.mindroom.source_kind': 'reactive_trigger' }
+      )
+    );
+    await act(() => add(...checks, todo, reply));
+    expect(ids(result.current.threadEvents)).toContain('$todo');
+    expect(ids(result.current.threadEvents)).toContain('$answer');
+    const answer = {
+      msgtype: 'm.text',
+      body: '  no_reply  ',
+      'io.mindroom.stream_status': 'completed',
+      'io.mindroom.ai_run': {
+        version: 1,
+        status: 'completed',
+        model: { display_name: 'Sample Model' },
+      },
+      'io.mindroom.tool_trace': {
+        version: 3,
+        events: [toolCall],
+      },
+    };
+    const edit = (id: string, ts: number, content: typeof answer) =>
+      event(id, ts, 'm.room.message', {
+        msgtype: 'm.text',
+        body: `* ${content.body}`,
+        'm.new_content': content,
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
+      });
+    await act(() => add(edit('$quiet', 50, answer)));
+    const { threadEvents, threadEventIndexMap, silentRuns } = result.current;
+    expect(ids(threadEvents.filter((row) => !isRowlessTimelineEvent(row)))).toEqual([
+      ROOT,
+      checks[0]?.getId() ?? '$answer',
+    ]);
+    for (const id of [...ids(checks), '$todo', '$answer']) {
+      expect(threadEventIndexMap.get(id!)).toBe(1);
+    }
+    const fold = [...silentRuns!.breaks.values()][0]!.fold;
+    expect('runs' in fold && fold.runs).toHaveLength(n + 1);
+    if (!('runs' in fold)) throw new Error('Expected a quiet fold');
+    render(<SilentRunBreak runs={fold.runs} viewerId={ME} />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: new RegExp(`Checked ${n + 1} updates? · nothing to report`, 'i'),
+      })
+    );
+    fireEvent.click(screen.getByRole('button', { name: /hook dispatch/i }));
+    expect(screen.getByText('Check the sample task')).toBeTruthy();
+    expect(screen.getByText('todo-sample')).toBeTruthy();
+    expect(screen.getByText('sample_lookup')).toBeTruthy();
+    expect(screen.getByText('Sample Model')).toBeTruthy();
+    expect(screen.queryByText('fixture-$answer')).toBeNull();
+    await act(() => add(edit('$findings', 60, { ...answer, body: 'A real finding' })));
+    expect(ids(result.current.threadEvents)).toContain('$todo');
+    expect(ids(result.current.threadEvents)).toContain('$answer');
+  });
+
+  it('keeps the human room prompt, and unfolds when a newer encrypted edit is pending', async () => {
+    const { mx, room } = fixture();
+    const prompt = event('$human', 10, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Check the sample',
+      'com.mindroom.source_kind': 'hook_dispatch',
+    });
+    prompt.event.sender = MEMBER;
+    const answer = quietAnswer({ 'm.relates_to': replyTo('$human') });
+    const timelineSet = room.getUnfilteredTimelineSet();
+    const events = [prompt, answer];
+    const { result } = renderHook(() =>
+      useMembershipFolds({
+        mx,
+        roomId: ROOM,
+        enabled: true,
+        events,
+        entries: [],
+        isSkipped: () => false,
+        pinnedIds: new Set(),
+        quietContext: { room, timelineSet },
+      })
+    );
+    expect(result.current.view.breaks.has('$answer')).toBe(true);
+    expect(result.current.rows.rows).toContain(prompt);
+    const relation = { rel_type: RelationType.Replace, event_id: '$answer' };
+    const edit = event('$pending-edit', 40, 'm.room.encrypted', { 'm.relates_to': relation });
+    act(() => {
+      answer.makeReplaced(edit);
+      mx.emit(MatrixEventEvent.Replaced, answer);
+    });
+    expect(result.current.view.breaks.has('$answer')).toBe(false);
+    await act(async () => {
+      await edit.attemptDecryption({
+        decryptEvent: async () => ({
+          clearEvent: {
+            type: 'm.room.message',
+            content: { ...completion, 'm.new_content': completion, 'm.relates_to': relation },
+          },
+        }),
+      } as never);
+      mx.emit(MatrixEventEvent.Decrypted, edit);
+    });
+    expect(result.current.view.breaks.has('$answer')).toBe(true);
+  });
+
+  it.each([
+    ['a live stream', { 'io.mindroom.stream_status': 'streaming' }],
+    ['an interrupted stream', { 'io.mindroom.stream_status': 'interrupted' }],
+    ['an errored run', { 'io.mindroom.ai_run': { version: 1, status: 'error' } }],
+    [
+      'a failed tool',
+      { 'io.mindroom.tool_trace': { version: 2, events: [{ ...toolCall, is_error: true }] } },
+    ],
+    ['an approval', { 'io.mindroom.stream_status': 'approval_pending' }],
+    [
+      'a notice control',
+      { msgtype: 'm.notice', 'io.mindroom.ui_action': { type: 'open_settings' } },
+    ],
+    ['no finish evidence', { 'io.mindroom.stream_status': undefined }],
+    ['real prose', { body: 'NO_REPLY because of a finding' }],
+    ['real formatted prose', { formatted_body: '<p>Finding</p>' }],
+    ['an unverified marker', { body: '🔧 `sample_lookup` [1]\nNO_REPLY' }],
+  ])('keeps %s visible in the room', (_label, content) => {
+    const { room } = fixture();
+    expect(planSilentRunFolds([quietAnswer(content)], () => false, { room })).toEqual([]);
+  });
+
+  it('reprojects an unchanged reply when room-aware trust changes', () => {
+    const { mx, room } = fixture();
+    const answer = quietAnswer();
+    answer.event.sender = ROSTER_AGENT;
+    const events = [answer];
+    const { result } = renderHook(() =>
+      useMembershipFolds({
+        mx,
+        roomId: ROOM,
+        enabled: true,
+        events,
+        entries: [],
+        isSkipped: () => false,
+        pinnedIds: new Set(),
+        quietContext: { room },
+      })
+    );
+    expect(result.current.view.breaks.has('$answer')).toBe(false);
+    act(() => setKnownMindroomAgents(ME, new Set([ROSTER_AGENT])));
+    expect(result.current.view.breaks.has('$answer')).toBe(true);
+  });
+
+  it('only strips tool markers verified against the body, HTML and trace', () => {
+    const { room } = fixture();
+    const answer = quietAnswer({
+      body: '🔧 `sample_lookup` [1]\n\nNO_REPLY',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>🔧 <code>sample_lookup</code> [1]</p><p>NO_REPLY</p>',
+      'io.mindroom.tool_trace': { version: 2, events: [toolCall] },
+    });
+    expect(planSilentRunFolds([answer], () => false, { room })).toMatchObject([
+      { eventIds: ['$answer'] },
+    ]);
+    answer.event.content!.formatted_body =
+      '<blockquote>🔧 <code>sample_lookup</code> [1]</blockquote><p>NO_REPLY</p>';
+    expect(planSilentRunFolds([answer], () => false, { room })).toEqual([]);
+  });
+
+  it.each([
+    'spoofed reply',
+    'spoofed wake',
+    'human relay',
+    'fallback',
+    'another response',
+    'linked wake',
+    'linked reply',
+    'one answer',
+  ])('folds only the attributable rows: %s', (scenario) => {
+    const { room } = fixture();
+    const todo = event('$wake', 10, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Sample automated prompt',
+      'com.mindroom.source_kind': scenario === 'human relay' ? 'hook' : 'sample_automation',
+      'com.mindroom.original_sender': MEMBER,
+    });
+    if (scenario === 'spoofed wake') todo.event.sender = MEMBER;
+    const answer = quietAnswer({
+      'm.relates_to':
+        scenario === 'fallback'
+          ? {
+              ...replyTo('$wake'),
+              rel_type: RelationType.Thread,
+              event_id: ROOT,
+              is_falling_back: true,
+            }
+          : replyTo('$wake'),
+    });
+    if (scenario === 'spoofed reply') answer.event.sender = MEMBER;
+    const unrelated = event('$unrelated', 20, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Keep visible',
+    });
+    const finding = event('$finding', 40, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Real finding',
+      'm.relates_to': replyTo('$wake'),
+    });
+    const rows = [todo, unrelated, answer, ...(scenario === 'another response' ? [finding] : [])];
+    const keepIds = new Set(
+      scenario === 'linked wake' ? ['$wake'] : scenario === 'linked reply' ? ['$answer'] : []
+    );
+    const folds = planSilentRunFolds(rows, () => false, { room, keepIds });
+    const view = viewMembershipFolds([], () => false, folds);
+    const projection = projectRoomRows(rows, [], view);
+    const showWake = scenario !== 'one answer';
+    expect(ids(projection.rows)).toEqual([
+      ...(showWake ? ['$wake'] : []),
+      '$unrelated',
+      '$answer',
+      ...(scenario === 'another response' ? ['$finding'] : []),
+    ]);
+    expect(view.breaks.has('$answer')).toBe(!['linked reply', 'spoofed reply'].includes(scenario));
+    expect(projection.foldedRows.get('$wake')).toBe(
+      showWake ? undefined : projection.foldedRows.get('$answer')
+    );
+    if (!showWake)
+      expect(
+        ids(
+          timelineFindEntries({
+            events: projection.rows,
+            membershipFolds: view,
+            isSkipped: () => false,
+            roomFor: () => room,
+            timelineSetFor: () => undefined,
+            voiceEchoes: new Map(),
+          }).map(({ event }) => event)
+        )
+      ).toContain('$wake');
+  });
 
   it.each(['adjacent', 'visible reply', 'forged audit'])(
     'projects live checks: %s',
