@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { RectCords } from 'folds';
 
+import { setOverlayReturnGuard } from '../lib/overlayFocus';
 import { headerDismissTrap } from './useHeaderPopup';
 
 export type ObjectMenuOpening = { anchor: RectCords; trigger: HTMLElement };
@@ -11,11 +12,15 @@ export function useObjectMenuState<Opening extends ObjectMenuOpening = ObjectMen
   fallbackFocus?: () => void,
   restoreFocus?: (trigger?: HTMLElement) => void
 ) {
-  const [stored, setOpening] = useState<{ scope?: string; value?: Opening }>({ scope });
+  const [stored, setOpening] = useState<{ scope?: string; value?: Opening; version?: number }>({
+    scope,
+  });
   const opening = stored.scope === scope ? stored.value : undefined;
   const current = useRef<Opening>(undefined);
   const focusFrame = useRef<number>(undefined);
+  const focusVersion = useRef(0);
   const cancelFocus = useCallback(() => {
+    focusVersion.current += 1;
     if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current);
     focusFrame.current = undefined;
   }, []);
@@ -30,7 +35,8 @@ export function useObjectMenuState<Opening extends ObjectMenuOpening = ObjectMen
     (next: Opening) => {
       cancelFocus();
       current.current = next;
-      setOpening(({ scope }) => ({ scope, value: next }));
+      const version = focusVersion.current;
+      setOpening(({ scope }) => ({ scope, value: next, version }));
     },
     [cancelFocus]
   );
@@ -68,5 +74,13 @@ export function useObjectMenuState<Opening extends ObjectMenuOpening = ObjectMen
     };
   }, [opening, close]);
   const trap = headerDismissTrap((restore) => dismiss.current?.(restore));
-  return { opening, open, close, finish, trap };
+  const { version } = stored;
+  const layerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node && version !== undefined)
+        setOverlayReturnGuard(node, () => version === focusVersion.current);
+    },
+    [version]
+  );
+  return { opening, open, close, finish, trap, layerRef };
 }

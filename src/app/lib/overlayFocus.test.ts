@@ -19,6 +19,7 @@ import {
   observeLayerHost,
   setOverlayOpener,
   setOverlayOpenerFallback,
+  setOverlayReturnGuard,
 } from './overlayFocus';
 
 const flush = async () => {
@@ -325,24 +326,35 @@ describe('overlay focus', () => {
     expect(document.activeElement).toBe(other);
   });
 
-  it('falls back to the outer menu item opener when a submenu and its menu close together', async () => {
-    trigger.focus();
-    press(trigger, 'Enter');
-    const outer = menuLayer();
-    document.body.append(outer.layer);
-    await flush();
-    press(outer.first, 'Enter');
-    const inner = menuLayer();
-    document.body.append(inner.layer);
-    await flush();
-    expect(document.activeElement).toBe(inner.first);
+  it.each([true, false])(
+    'returns focus through a closed outer menu only while its opening is valid (%s)',
+    async (valid) => {
+      let canReturn = true;
+      const fallback = button('Fallback');
+      trigger.after(fallback);
+      trigger.focus();
+      press(trigger, 'Enter');
+      const outer = menuLayer();
+      document.body.append(outer.layer);
+      setOverlayReturnGuard(outer.first, () => canReturn);
+      setOverlayOpenerFallback(outer.first, () => fallback);
+      await flush();
+      press(outer.first, 'Enter');
+      const inner = menuLayer();
+      document.body.append(inner.layer);
+      await flush();
+      expect(document.activeElement).toBe(inner.first);
 
-    press(inner.first, 'Enter');
-    outer.layer.remove();
-    inner.layer.remove();
-    await flush();
-    expect(document.activeElement).toBe(trigger);
-  });
+      press(inner.first, 'Enter');
+      markOverlayDismissed(inner.first);
+      outer.layer.remove();
+      inner.layer.remove();
+      await Promise.resolve();
+      canReturn = valid;
+      await flush();
+      expect(document.activeElement).toBe(valid ? trigger : document.body);
+    }
+  );
 
   it.each([
     ['focus left on <body>', false],

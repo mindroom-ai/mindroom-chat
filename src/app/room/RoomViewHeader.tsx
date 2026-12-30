@@ -452,7 +452,7 @@ export function RoomViewHeader({
 
   const canvasesHere = showCanvases ? canvases : [];
   const needsCanvasChooser = canvasesHere.length > 1;
-  const { opening, open, close, finish, trap } = useObjectMenuState<RoomMenuOpening>(
+  const { opening, open, close, finish, trap, layerRef } = useObjectMenuState<RoomMenuOpening>(
     `${room.roomId}:${threadId ?? ''}:${passive}`,
     undefined,
     focusHeader
@@ -971,6 +971,7 @@ export function RoomViewHeader({
         content={
           <FocusTrap focusTrapOptions={trap}>
             <RoomActionsMenu
+              ref={layerRef}
               room={room}
               spaceId={space?.roomId}
               threadId={threadId}
