@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { joinRoom, matrixFetch, sendRoomMessage, type MatrixSession } from '../helpers/matrix';
+import {
+  joinRoom,
+  matrixFetch,
+  sendRoomMessage,
+  sendStateEvent,
+  type MatrixSession,
+} from '../helpers/matrix';
 import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -152,7 +158,7 @@ test('Mark all read in Activity clears the threads it lists, on the server too',
 test('Activity Replies retry a rejected read and keep acknowledged reads after sync and reload', async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(330_000);
   const reader = await registerAndLogin('reply_reader');
   const writer = await registerDisposableUser(`mindroom_harbor_${RUN}`, PASSWORD);
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
@@ -264,23 +270,39 @@ test('Activity Replies retry a rejected read and keep acknowledged reads after s
     .poll(() => imageReads)
     .toEqual({ dispatched: [image, image], acknowledged: [image] });
 
-  // The saved sync must actually hold both server receipts and a later wake before reloading.
+  const savedActivity = async () => {
+    const saved = await readJoinedRoomFromSavedSync(page, roomId);
+    const receipt = saved?.ephemeral.events.find((event) => event.type === 'm.receipt');
+    const content = receipt?.content;
+    return {
+      receipts: {
+        imageThread: content?.[image]?.['m.read']?.[reader.userId]?.thread_id,
+        pdfThread: content?.[finish]?.['m.read']?.[reader.userId]?.thread_id,
+      },
+      events: saved?.timeline.events,
+    };
+  };
+  const receiptThreads = { imageThread: imageRoot, pdfThread: pdfRoot };
+  // The wake must arrive after the save triggered by the receipts has already happened.
+  await expect
+    .poll(async () => (await savedActivity()).receipts, { timeout: 75_000 })
+    .toEqual(receiptThreads);
+
   const laterWake = await wake(pdfRoot);
+  // A plain reply does not request another save, but a room state change does.
+  await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'm.room.topic', '', {
+    topic: 'Harbor survey notes',
+  });
+  // The saved sync must hold both server receipts and the later wake before reloading.
   await expect
     .poll(
       async () => {
-        const saved = await readJoinedRoomFromSavedSync(page, roomId);
-        const receipt = saved?.ephemeral.events.find((event) => event.type === 'm.receipt');
-        const content = receipt?.content;
-        return {
-          imageThread: content?.[image]?.['m.read']?.[reader.userId]?.thread_id,
-          pdfThread: content?.[finish]?.['m.read']?.[reader.userId]?.thread_id,
-          wakeSynced: saved?.timeline.events.some((event) => event.event_id === laterWake),
-        };
+        const { receipts, events } = await savedActivity();
+        return { ...receipts, wakeSynced: events?.some((event) => event.event_id === laterWake) };
       },
       { timeout: 75_000 }
     )
-    .toEqual({ imageThread: imageRoot, pdfThread: pdfRoot, wakeSynced: true });
+    .toEqual({ ...receiptThreads, wakeSynced: true });
   await expect(rows).toHaveCount(0);
 
   // Prove that the next document can show the read rows before a fresh /sync can repair them.
