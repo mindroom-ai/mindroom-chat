@@ -16,7 +16,6 @@ import {
   registerThreadSilentRunsLoader,
 } from '../event-store/threads/loadedThreadSilentRuns';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
-import { parseThreadForkRef } from '../matrix/protocol/threadFork';
 import { matchesEnum } from '../lib/matchesEnum';
 import {
   isSilentScheduledEvent,
@@ -389,7 +388,7 @@ export const projectThreadSilentRuns = (
       room,
       keepIds: forkEndId ? new Set([...(keepIds ?? []), forkEndId]) : keepIds,
     },
-    parseThreadForkRef(root?.getOriginalContent()) ? undefined : root
+    root
   );
   const prefix = rows.slice(0, ownStart).filter((event) => !isSilentScheduledEvent(event, room));
   const events =

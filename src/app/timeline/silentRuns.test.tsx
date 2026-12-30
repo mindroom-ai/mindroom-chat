@@ -1771,60 +1771,92 @@ describe('silent scheduled audits', () => {
     expect(result.current.quietProjection?.foldedRows.has(ROOT)).toBe(false);
   });
 
-  it.each(['fallback', 'human', 'unloaded reply', 'reaction', 'attachment'])(
-    'leaves a thread root in place when it has %s',
-    async (reason) => {
-      const { room } = fixture();
-      const root = event(ROOT, 0, 'm.room.message', {
-        msgtype: 'm.text',
-        body: 'Sample prompt',
-        'com.mindroom.source_kind': 'hook_dispatch',
-        ...(reason === 'attachment' && {
-          [SUBMISSION_CONTENT_KEY]: {
-            id: 'report',
-            version: 2,
-            total: 2,
-            index: 1,
-            role: 'caption',
-            more: false,
-          },
-        }),
-      });
-      if (reason === 'human') root.event.sender = MEMBER;
-      if (reason === 'unloaded reply')
-        root.event.unsigned = { 'm.relations': { 'm.thread': { count: 2 } } };
-      const answer = quietAnswer({
-        'm.relates_to': {
-          ...replyTo(ROOT),
-          rel_type: RelationType.Thread,
-          event_id: ROOT,
-          is_falling_back: reason === 'fallback',
+  it.each([
+    'fallback',
+    'human',
+    'unloaded reply',
+    'reaction',
+    'attachment',
+    'fork',
+    'child fork',
+    'another response',
+    'non-native response',
+  ])('leaves a thread root in place when it has %s', async (reason) => {
+    const { room } = fixture();
+    const root = event(ROOT, 0, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Sample prompt',
+      'com.mindroom.source_kind': 'hook_dispatch',
+      ...(reason === 'fork' && {
+        'io.mindroom.fork': { thread_id: '$parent', event_id: '$point' },
+      }),
+      ...(reason === 'attachment' && {
+        [SUBMISSION_CONTENT_KEY]: {
+          id: 'report',
+          version: 2,
+          total: 2,
+          index: 1,
+          role: 'caption',
+          more: false,
         },
-      });
-      if (reason === 'reaction') {
-        const timeline = room.getUnfilteredTimelineSet();
-        await timeline.relations.aggregateChildEvent(
-          event('$reaction', 40, 'm.reaction', {
-            'm.relates_to': { rel_type: RelationType.Annotation, event_id: ROOT, key: '👍' },
-          }),
-          timeline,
-          root
-        );
-        expect(getEventReactions(timeline, ROOT)?.getRelations()).toHaveLength(1);
-      }
-      const { rows, foldedRows } = projectThreadSilentRuns(
-        [root, answer],
-        [],
-        ROOT,
-        undefined,
-        new Set(),
-        room
+      }),
+    });
+    if (reason === 'human') root.event.sender = MEMBER;
+    if (reason === 'unloaded reply')
+      root.event.unsigned = { 'm.relations': { 'm.thread': { count: 2 } } };
+    if (reason === 'non-native response')
+      root.event.unsigned = { 'm.relations': { 'm.thread': { count: 1 } } };
+    const answer = quietAnswer({
+      'm.relates_to': {
+        ...replyTo(ROOT),
+        ...(reason !== 'non-native response' && { rel_type: RelationType.Thread, event_id: ROOT }),
+        is_falling_back: reason === 'fallback',
+      },
+    });
+    if (reason === 'reaction') {
+      const timeline = room.getUnfilteredTimelineSet();
+      await timeline.relations.aggregateChildEvent(
+        event('$reaction', 40, 'm.reaction', {
+          'm.relates_to': { rel_type: RelationType.Annotation, event_id: ROOT, key: '👍' },
+        }),
+        timeline,
+        root
       );
-      expect(rows).toEqual([root, answer]);
+      expect(getEventReactions(timeline, ROOT)?.getRelations()).toHaveLength(1);
+    }
+    const events = [root, answer];
+    if (reason === 'another response')
+      events.push(
+        event('$finding', 40, 'm.room.message', {
+          msgtype: 'm.text',
+          body: 'A real finding',
+          'm.relates_to': answer.getWireContent()['m.relates_to'],
+        })
+      );
+    const forksByThread = reason === 'child fork' ? new Map([[ROOT, new Map()]]) : undefined;
+    const thread = projectThreadSilentRuns(
+      events,
+      [],
+      ROOT,
+      undefined,
+      new Set(),
+      room,
+      false,
+      0,
+      undefined,
+      { forksByThread }
+    );
+    const classic = projectRoom(events, {
+      room,
+      showThreadRepliesInRoom: true,
+      forksByThread,
+    }).projection;
+    for (const { rows, foldedRows } of [thread, classic]) {
+      expect(rows).toEqual(events);
       expect(foldedRows.has(ROOT)).toBe(false);
       expect(foldedRows.has('$answer')).toBe(true);
     }
-  );
+  });
 
   it('keeps the fork point when its audit sorts earlier at the same timestamp', () => {
     const { room } = fixture();

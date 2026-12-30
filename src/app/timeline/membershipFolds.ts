@@ -1,5 +1,5 @@
 import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
+import { buildThreadReplyCountMap } from '../event-store/threads/threadUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
@@ -8,6 +8,7 @@ import {
   readSilentRun,
   type SilentRun,
 } from '../matrix/protocol/silentScheduleRun';
+import { parseThreadForkRef } from '../matrix/protocol/threadFork';
 import { rowOwnsUnread, timelineRow, type FoldBreakRow } from './timelineRowFold';
 import {
   quietReplyTarget,
@@ -234,6 +235,12 @@ export const planSilentRunFolds = (
   const pairWakes = context && !context.keepWakes;
   const rootId = threadRoot?.getId();
   if (pairWakes && rootId && threadRoot) byId.set(rootId, threadRoot);
+  const loadedReplies =
+    pairWakes && (rootId || context.showThreadRepliesInRoom)
+      ? buildThreadReplyCountMap(
+          events.filter((event) => !event.status && event.isRelation(RelationType.Thread))
+        )
+      : undefined;
   for (const event of events) {
     const id = event.getId();
     if (!id || isRowlessTimelineEvent(event)) continue;
@@ -262,22 +269,20 @@ export const planSilentRunFolds = (
         (run.taskId !== undefined && !trustedInRoom(response, context.room))
       )
         continue;
-      const isOwnRoot = target === rootId;
+      const loadedRootReplies = loadedReplies?.get(target);
+      const isRoot =
+        target === rootId || (context.showThreadRepliesInRoom && loadedRootReplies !== undefined);
       if (
-        isOwnRoot &&
+        isRoot &&
         (run.taskId !== undefined ||
           !response.isRelation(RelationType.Thread) ||
-          response.threadRootId !== target)
+          response.threadRootId !== target ||
+          parseThreadForkRef(trigger.getOriginalContent()) ||
+          context.forksByThread?.has(target))
       )
         continue;
-      // Do not waive ownership for replies outside the loaded window, or for a room root.
-      const wake = readQuietWake(
-        trigger,
-        context,
-        isOwnRoot
-          ? getThreadReplyEventsForRoot(events, target).filter((event) => !event.status).length
-          : undefined
-      );
+      // Only native replies loaded on this surface can count toward the root's ownership.
+      const wake = readQuietWake(trigger, context, isRoot ? loadedRootReplies : undefined);
       if (!wake) continue;
       absorbed.add(target);
       run.wake = wake;

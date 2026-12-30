@@ -56,6 +56,7 @@ import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount, isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
+import { useRoomThreadForks } from '../threads/fork/useThreadForks';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
 import { useReaderScrollWait } from './useReaderScrollWait';
@@ -513,12 +514,15 @@ export function RoomRowsTimeline({
     readUptoAbsoluteIndex,
   ]);
   const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
+  const quietForks = useRoomThreadForks(room, mx, showThreadRepliesInRoom);
   const quietContext = useMemo(
     () => ({
       room,
       timelineSet: rowTimelineSet,
       config: pluginConfig,
       threadRecords: threadRecordMap,
+      showThreadRepliesInRoom,
+      forksByThread: quietForks,
       relatedAttachmentKeys: relatedAttachments?.keys,
       keepIds: membershipPinnedIds,
       keepWakeId: findResultId,
@@ -529,9 +533,11 @@ export function RoomRowsTimeline({
       findSearching,
       membershipPinnedIds,
       pluginConfig,
+      quietForks,
       relatedAttachments?.keys,
       room,
       rowTimelineSet,
+      showThreadRepliesInRoom,
       threadRecordMap,
     ]
   );

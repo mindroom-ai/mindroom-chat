@@ -16,6 +16,7 @@ import {
   ignoredUsersMock,
   makeEvent,
   makeRoom,
+  makeThread,
   reactionOrEditEventMock,
   roomThreadOverviewType,
   stateEventsByTypeMock,
@@ -152,6 +153,77 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(0);
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);
   });
+
+  it.each(['classic', 'threaded'] as const)(
+    'keeps a native automation thread entry only in the room view with badges (%s)',
+    async (viewMode) => {
+      const sender = '@mindroom_scout:example.org';
+      const rootId = '$automated-root';
+      const root = makeEvent(rootId, {
+        ts: 1,
+        sender,
+        isThreadRoot: true,
+        content: {
+          msgtype: 'm.text',
+          body: 'Check the sample',
+          'com.mindroom.source_kind': 'hook_dispatch',
+        },
+      });
+      const human = makeEvent('$human', {
+        ts: 2,
+        content: { msgtype: 'm.text', body: 'Keep this' },
+      });
+      const relation = { rel_type: 'm.thread', event_id: rootId };
+      const answer = makeEvent('$quiet', {
+        ts: 3,
+        sender,
+        threadRootId: rootId,
+        relation,
+        replyTo: rootId,
+        content: {
+          msgtype: 'm.text',
+          body: 'NO_REPLY',
+          'io.mindroom.stream_status': 'completed',
+          'm.relates_to': {
+            ...relation,
+            is_falling_back: false,
+            'm.in_reply_to': { event_id: rootId },
+          },
+        },
+      });
+      const thread = makeThread(rootId, root, [answer]);
+      const room = Object.assign(
+        makeRoom({
+          liveEvents: [root, human],
+          threads: [
+            Object.assign(thread, {
+              liveTimeline: thread.getUnfilteredTimelineSet().getLiveTimeline(),
+            }),
+          ],
+        }),
+        {
+          myUserId: '@alice:example.org',
+        }
+      );
+      const renderer = await renderThreadedView(false, undefined, { room, viewMode });
+      try {
+        const ids = getRenderedEventIds(renderer);
+        expect(ids).toContain('$human');
+        if (viewMode === 'classic') {
+          const { SilentRunBreak } = await import('../SilentRunAuditCard');
+          expect(renderer.root.findByType(SilentRunBreak).props.runs).toMatchObject([
+            { id: '$quiet', wake: { event: root } },
+          ]);
+        }
+        expect(ids.includes(rootId)).toBe(viewMode === 'threaded');
+        expect(renderer.root.findAllByProps({ 'data-quiet-fold-id': '$quiet' })).toHaveLength(
+          viewMode === 'classic' ? 1 : 0
+        );
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
 
   it.each(['threaded', 'classic', 'compact'] as const)(
     'renders historical notices and ends the sender group in %s',

@@ -57,6 +57,8 @@ export type QuietReplyContext = {
   timelineSet?: EventTimelineSet;
   config?: ClientConfig;
   threadRecords?: ReadonlyMap<string, ThreadRecord>;
+  showThreadRepliesInRoom?: boolean;
+  forksByThread?: ReadonlyMap<string, unknown>;
   relatedAttachmentKeys?: readonly string[];
   keepIds?: ReadonlySet<string>;
   keepWakes?: boolean;
