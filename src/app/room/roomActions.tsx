@@ -19,10 +19,7 @@ import {
 import { ArchiveRoomMenuItem } from '../rooms/archive/ArchiveRoomMenuItem';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { usePowerLevels } from '../matrix/hooks/usePowerLevels';
-import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
-import { useRoomName } from '../matrix/hooks/useRoomMeta';
-import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
 import { hasActiveRoomMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
@@ -47,8 +44,7 @@ import { getViaServers } from '../matrix/via-servers';
 import { copyToClipboard } from '../lib/dom';
 import { desktopBridge } from '../lib/nativeShell';
 import { matchesEnum } from '../lib/matchesEnum';
-import { revealDirectionControls } from '../ui/directional';
-import { removeSpaceChild } from '../spaces/lobby/spaceChildren';
+import { RemoveSpaceListingEntry } from '../spaces/lobby/HierarchyItemMenu';
 import { useMeetingCapture } from '../calls/transcription/meetingCaptureState';
 import { useMindroomDeploymentRoute } from '../computer/useMindroomDeploymentRoute';
 import { hasJoinedRoutingAgent } from '../computer/useRoomMindroomServer';
@@ -132,17 +128,23 @@ function NotificationsEntry({ room, close, submenuSide }: RoomActionProps) {
       {(handleOpen, opened, changing) => (
         <MenuEntry
           label={t('mindroomUi.threads.mindroomRoomViewHeader.notifications')}
-          after={
-            changing ? (
-              <Spinner size="100" variant="Secondary" />
-            ) : (
-              <Box as="span" alignItems="Center" gap="200">
+          icon={getRoomNotificationModeIcon(mode)}
+          trailing={
+            <Box as="span" alignItems="Center" gap="200">
+              {changing ? (
+                <Spinner size="100" variant="Secondary" />
+              ) : (
                 <Text id={modeId} as="span" size="T200" priority="300" aria-hidden="true">
                   {modeLabel}
                 </Text>
-                <Icon size="100" src={getRoomNotificationModeIcon(mode)} aria-hidden="true" />
-              </Box>
-            )
+              )}
+              <Icon
+                size="100"
+                src={submenuSide === 'Left' ? Icons.ChevronLeft : Icons.ChevronRight}
+                aria-hidden
+                data-directional
+              />
+            </Box>
           }
           aria-describedby={changing ? undefined : modeId}
           fill={opened ? 'Soft' : 'None'}
@@ -166,6 +168,7 @@ function ToolCallsEntry({ room }: RoomActionProps) {
   return (
     <MenuSwitchEntry
       label={t('mindroomUi.messages.showToolCalls')}
+      icon={Icons.Terminal}
       checked={showToolCalls}
       onToggle={() => setShowToolCalls(!showToolCalls)}
       data-tool-calls-toggle=""
@@ -227,34 +230,6 @@ function ListedRoomAction({ parent, ...props }: RoomActionProps & { parent: Room
   );
 }
 
-/** Removes `room` from the space section listing it when the user may edit `m.space.child` there. */
-function RemoveFromSpaceEntry({
-  room,
-  parentSpace,
-  close,
-}: {
-  room: Room;
-  parentSpace: Room;
-  close: () => void;
-}) {
-  const { t } = useTranslation();
-  const client = useMatrixClient();
-  const permissions = useRoomPermissions(useRoomCreators(parentSpace), usePowerLevels(parentSpace));
-  const parentName = useRoomName(parentSpace);
-  if (!permissions.stateEvent(StateEvent.SpaceChild, client.getSafeUserId())) return null;
-  return (
-    <MenuEntry
-      icon={Icons.Delete}
-      critical
-      label={t('featureUi.subRooms.takeOff', { name: revealDirectionControls(parentName) })}
-      onSelect={() => {
-        close();
-        void removeSpaceChild(client, parentSpace.roomId, room.roomId);
-      }}
-    />
-  );
-}
-
 const isJoinedSpaceRoom = (room: Room | null): room is Room =>
   Boolean(room && room.isSpaceRoom() && matchesEnum(room.getMyMembership(), KnownMembership.Join));
 
@@ -303,7 +278,9 @@ function TakeOffEntry(props: RoomActionProps) {
       {parentRooms.map((parent) => (
         <ListedRoomAction key={parent.roomId} {...props} parent={parent} />
       ))}
-      {parentSpace && <RemoveFromSpaceEntry room={room} parentSpace={parentSpace} close={close} />}
+      {parentSpace && (
+        <RemoveSpaceListingEntry parent={parentSpace} roomId={room.roomId} onClose={close} />
+      )}
     </>
   );
 }
@@ -492,7 +469,7 @@ function LeaveEntry({ room, close, showDialog }: RoomActionProps) {
  * Every room menu's entries, in groups that a line divides. The room's sidebar row (its More
  * Options button, and a right-click or a long press that fires one) and the open room's header
  * show these, in this order; an entry added here appears in each of them. The header's menu puts
- * what only works inside the open room in a section of its own, before these.
+ * what only works inside the open room in a section of its own after Preferences.
  */
 export const ROOM_ACTIONS: readonly RoomActionGroup[] = [
   {
@@ -500,7 +477,11 @@ export const ROOM_ACTIONS: readonly RoomActionGroup[] = [
     actions: [
       { id: 'markRead', destination: { excluded: 'mutation' }, Entry: MarkReadEntry },
       { id: 'search', destination: { id: 'page/search' }, Entry: SearchEntry },
-      { id: 'jumpToTime', destination: { id: ROOM_ACTION_DIALOGS.jumpToTime }, Entry: JumpToTimeEntry },
+      {
+        id: 'jumpToTime',
+        destination: { id: ROOM_ACTION_DIALOGS.jumpToTime },
+        Entry: JumpToTimeEntry,
+      },
     ],
   },
   {
@@ -508,7 +489,11 @@ export const ROOM_ACTIONS: readonly RoomActionGroup[] = [
     labelKey: 'featureUi.roomActions.roomSection',
     actions: [
       { id: 'invite', destination: { id: ROOM_ACTION_DIALOGS.invite }, Entry: InviteEntry },
-      { id: 'newSubRoom', destination: { id: ROOM_ACTION_DIALOGS.newSubRoom }, Entry: NewSubRoomEntry },
+      {
+        id: 'newSubRoom',
+        destination: { id: ROOM_ACTION_DIALOGS.newSubRoom },
+        Entry: NewSubRoomEntry,
+      },
       { id: 'copyLink', destination: { excluded: 'mutation' }, Entry: CopyLinkEntry },
       {
         id: 'transcribeMeeting',

@@ -58,7 +58,10 @@ const expectBackendParity = (backendPath: string, chatPath: string) => {
   );
 };
 
-type Catalog = ReturnType<typeof buildDestinationsCatalog>;
+type ChatCatalog = ReturnType<typeof buildDestinationsCatalog>;
+type Catalog = Omit<ChatCatalog, 'guide_groups' | 'guides'> & {
+  guides?: Omit<ChatCatalog['guides'][number], 'group'>[];
+};
 type Entry = Catalog['destinations'][number];
 type Pattern = Catalog['patterns'][number];
 
@@ -141,6 +144,9 @@ function expectCatalogCompatibility(backend: Catalog) {
   const chat = buildDestinationsCatalog();
   expect(backend.schema_version).toBe(chat.schema_version);
   expect(backend.scheme).toBe(chat.scheme);
+  for (const guide of backend.guides ?? []) {
+    for (const { destination, params } of guide.links) resolve(destination, params);
+  }
   expect(backend.destinations.length).toBeGreaterThan(0);
   expect(backend.patterns.length).toBeGreaterThan(0);
   const ids = [
@@ -272,6 +278,24 @@ describe('catalog compatibility gate', () => {
       ),
     }));
     expectCatalogCompatibility(backend);
+  });
+
+  it('accepts older catalogs without a feature map, but rejects a broken guide link', () => {
+    const { guides: currentGuides, guide_groups: _groups, ...backend } = buildDestinationsCatalog();
+    expectCatalogCompatibility(backend);
+    const params = { level: 'full', step: 'resolve' };
+    const guides = currentGuides
+      .filter(({ id }) => id === 'resolve-thread')
+      .map(({ group: _group, ...guide }) => ({
+        ...guide,
+        answer: 'An earlier answer.',
+        links: [{ title: 'Show how', destination: 'dialog/tour', params }],
+      }));
+    expectCatalogCompatibility({ ...backend, guides });
+    params.step = 'removed-step';
+    expect(() => expectCatalogCompatibility({ ...backend, guides })).toThrow(
+      'Cannot resolve dialog/tour'
+    );
   });
 
   it.each(['alias', 'enum', 'combination', 'plugin', 'wire'] as const)(

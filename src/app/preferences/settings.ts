@@ -61,6 +61,17 @@ export const stepPageZoom = (zoom: number, direction: 1 | -1): number =>
     ? PAGE_ZOOM_STEPS.find((step) => step > zoom)
     : PAGE_ZOOM_STEPS.findLast((step) => step < zoom)) ?? zoom;
 
+/** Multiplier for this device's glass blur, in percent. */
+export const GLASS_BLUR_MIN = 0;
+export const GLASS_BLUR_DEFAULT = 100;
+export const GLASS_BLUR_MAX = 200;
+export const GLASS_BLUR_STEP = 5;
+
+export const sanitizeGlassBlur = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(GLASS_BLUR_MIN, Math.min(GLASS_BLUR_MAX, Math.round(value)))
+    : GLASS_BLUR_DEFAULT;
+
 /** The on/off settings, in the order of the settings pages that show them. */
 const BOOLEAN_SETTING_KEYS = [
   // Appearance
@@ -113,6 +124,7 @@ export type Settings = Record<BooleanSettingKey, boolean> &
     hideThreadFilterBar?: boolean;
     /** Page zoom in percent, between `PAGE_ZOOM_MIN` and `PAGE_ZOOM_MAX`. */
     pageZoom: number;
+    glassBlur: number;
     /** dayjs format for dates in the timeline. */
     dateFormatString: string;
     /** The mode a tap on Send or Enter sends with while an agent replies in the thread. */
@@ -150,6 +162,7 @@ const DEFAULT_BOOLEANS = Object.fromEntries(
 export const DEFAULT_SETTINGS: Settings = {
   ...DEFAULT_BOOLEANS,
   pageZoom: PAGE_ZOOM_DEFAULT,
+  glassBlur: GLASS_BLUR_DEFAULT,
   messageLayout: MessageLayout.Modern,
   messageSpacing: '400',
   dateFormatString: 'D MMM YYYY',
@@ -195,6 +208,7 @@ const sanitizeSettings = (value: unknown): Settings => {
     lightThemeId: optionalString(record.lightThemeId),
     darkThemeId: optionalString(record.darkThemeId),
     pageZoom: sanitizeZoom(record.pageZoom),
+    glassBlur: sanitizeGlassBlur(record.glassBlur),
     messageLayout: isMessageLayout(record.messageLayout)
       ? record.messageLayout
       : DEFAULT_SETTINGS.messageLayout,

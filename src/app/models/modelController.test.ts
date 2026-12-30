@@ -22,7 +22,9 @@ import {
   getModelController,
   getPassiveModelController,
   disposeModelController,
+  isConfirmedModelSendTarget,
 } from './modelController';
+import { MODEL_CONFIRMATION_TIMEOUT } from './modelProtocol';
 import { THREAD_MODEL_KEY } from '../matrix/protocol/threadModel';
 import { AI_RUN_METADATA_KEY } from '../matrix/protocol/aiRun';
 import { resolveCompactThreadParticipantModels } from '../threads/overview/compactThreadParticipantModel';
@@ -2653,6 +2655,28 @@ describe('shared model discovery', () => {
 });
 
 describe('model mutation acknowledgement', () => {
+  it('admits only the confirmed thread until the next selection', async () => {
+    const h = setup();
+    await h.discover();
+    const target = { roomId: h.room.roomId, threadId: '$root' };
+    const roomOnly = { roomId: target.roomId };
+    h.controller.selectModel(h.room, target.threadId, 'fast');
+    const change = h.controller.pendingThreadChange(target.roomId, target.threadId)!;
+    await flush();
+    h.ack();
+    await change.settled;
+    expect(isConfirmedModelSendTarget(change, target, target)).toBe(true);
+    expect(isConfirmedModelSendTarget(change, target, { ...target, roomId: '!other:test' })).toBe(
+      false
+    );
+    expect(isConfirmedModelSendTarget(change, target, { ...target, threadId: '$other' })).toBe(
+      false
+    );
+    expect(isConfirmedModelSendTarget(change, roomOnly, roomOnly)).toBe(false);
+    h.controller.resetToRoomDefault(h.room, target.threadId);
+    expect(isConfirmedModelSendTarget(change, target, target)).toBe(false);
+  });
+
   describe.each(['catalog', 'room offer'])('late picker acknowledgement (%s)', (source) => {
     it.each(['shown', 'away after recovery', 'away during recovery'])(
       'asks again after a timed-out command applies while %s',
@@ -2680,7 +2704,7 @@ describe('model mutation acknowledgement', () => {
           close();
           h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
         }
-        await vi.advanceTimersByTimeAsync(12000);
+        await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
         await confirmation.settled;
         expect(confirmation.isApplied()).toBe(false);
         expect(h.snapshot()).toMatchObject({ pending: false, error: expect.any(String) });
@@ -2718,7 +2742,7 @@ describe('model mutation acknowledgement', () => {
     for (let i = 0; i < 4; i += 1) h.message(viewer, '!model fast', `$typed-${i}`);
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
-    await vi.advanceTimersByTimeAsync(12000);
+    await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
     const recovery = h.request();
     h.ack({ command_event_id: '$typed-0' }, { event_id: '$oldAnswer' });
     await flush();
@@ -2738,7 +2762,7 @@ describe('model mutation acknowledgement', () => {
     await flush();
     expect(h.send).toHaveBeenCalledTimes(1);
     expect(h.snapshot().canMutate).toBe(false);
-    await vi.advanceTimersByTimeAsync(12000);
+    await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
     expect(h.snapshot().pending).toBe(false);
     expect(h.snapshot().loading).toBe(true);
     expect(h.snapshot().canMutate).toBe(false);
@@ -2770,7 +2794,7 @@ describe('model mutation acknowledgement', () => {
     h.controller.subscribe(h.room, '$root', () => {});
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
-    await vi.advanceTimersByTimeAsync(12000);
+    await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
     const { error } = h.snapshot();
     expect(error).toContain('Model selection unconfirmed');
 
@@ -2829,7 +2853,7 @@ describe('model mutation acknowledgement', () => {
     h.controller.resetToRoomDefault(h.room, '$root');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(12000);
+    await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
     expect(h.snapshot()).toMatchObject({
       override: null,
       reasoning: null,
@@ -2851,7 +2875,7 @@ describe('model mutation acknowledgement', () => {
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
     expect(h.send).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(12000);
+    await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
     const { error } = h.snapshot();
     expect(error).toContain('Model selection unconfirmed');
     expect(h.snapshot()).toMatchObject({ pending: false, canMutate: false });
@@ -2903,7 +2927,7 @@ describe('model mutation acknowledgement', () => {
       h.controller.selectModel(h.room, '$root', 'fast');
       await flush();
       const initialRequestId = h.request().request_id;
-      if (cause === 'timeout') await vi.advanceTimersByTimeAsync(12000);
+      if (cause === 'timeout') await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
       else {
         h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
         await flush();
@@ -3666,7 +3690,7 @@ describe('model mutation acknowledgement', () => {
     expect(h.snapshot().override).toBe('fast');
     h.controller.resetToRoomDefault(h.room, '$root');
     await flush();
-    await vi.advanceTimersByTimeAsync(12000);
+    await vi.advanceTimersByTimeAsync(MODEL_CONFIRMATION_TIMEOUT);
     expect(h.snapshot().override).toBe('fast');
     expect(h.snapshot().pending).toBe(false);
     expect(h.snapshot().error).toBeDefined();

@@ -1,7 +1,5 @@
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import React, {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -85,9 +83,8 @@ import { getThreadRootTitle, ThreadRootTitle } from './ThreadRootTitle';
 import { InlineThreadTitleEditor, useInlineThreadTitleEdit } from './InlineThreadTitleEditor';
 import { ThreadHeaderSlot } from './ThreadHeaderSlot';
 
-const ThreadActionsMenu = lazy(() =>
-  import('./ThreadActionsMenu').then((module) => ({ default: module.ThreadActionsMenu }))
-);
+import { LazyThreadActionsMenu } from './LazyThreadActionsMenu';
+import { useObjectMenuTrigger } from '../ui/useObjectMenuTrigger';
 
 type BannerMenuState = {
   roomId: string;
@@ -344,12 +341,18 @@ export function ThreadContextBanner({
   const [menu, setMenu] = useState<BannerMenuState>();
   const menuRef = useRef<BannerMenuState>(undefined);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const showDetailsRef = useRef<HTMLButtonElement | null>(null);
   const openMenu = (anchor: RectCords, trigger: HTMLElement) => {
     if (!canOpenMenu) return;
     const nextMenu = { roomId: room.roomId, threadId, rootId: threadRootId, anchor, trigger };
     menuRef.current = nextMenu;
     setMenu(nextMenu);
   };
+  const contextMenu = useObjectMenuTrigger(openMenu, {
+    enabled: canOpenMenu,
+    allowControl: (control) =>
+      control === moreButtonRef.current || control === showDetailsRef.current,
+  });
   const closeMenu = (selectedMenu: BannerMenuState) => {
     if (menuRef.current !== selectedMenu) return;
     menuRef.current = undefined;
@@ -362,7 +365,6 @@ export function ThreadContextBanner({
   // The button that toggled the banner unmounts with it, so focus moves to the
   // control that toggles it back: Show details, or More, which offers Hide
   // (or the banner while More waits for the thread root to be confirmed).
-  const showDetailsRef = useRef<HTMLButtonElement | null>(null);
   const focusAfterToggle = useRef(false);
   const toggleCollapsed = (next: boolean) => {
     focusAfterToggle.current = true;
@@ -624,22 +626,7 @@ export function ThreadContextBanner({
           } else if (onKeepOnSide) event.preventDefault();
         }}
         tabIndex={-1}
-        onContextMenu={(event) => {
-          if (!canOpenMenu || !event.currentTarget.contains(event.target as Node)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          openMenu(
-            { x: event.clientX, y: event.clientY, width: 0, height: 0 },
-            event.currentTarget
-          );
-        }}
-        onKeyDown={(event) => {
-          if (!canOpenMenu || !event.currentTarget.contains(event.target as Node)) return;
-          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-          event.preventDefault();
-          event.stopPropagation();
-          openMenu(event.currentTarget.getBoundingClientRect(), event.target as HTMLElement);
-        }}
+        {...contextMenu}
       >
         {collapsed ? (
           // Collapsed to back and Show details; the tint still says resolved or snoozed, and
@@ -923,23 +910,22 @@ export function ThreadContextBanner({
         )}
       </div>
       {activeMenu && (
-        <Suspense fallback={null}>
-          <ThreadActionsMenu
-            key={`${room.roomId}:${threadRootId}`}
-            room={room}
-            rootId={threadRootId}
-            threadRecord={headerRecord}
-            summaryText={headerModel.summaryText}
-            onHideDetails={collapsed ? undefined : () => toggleCollapsed(true)}
-            onShowBeside={onShowBeside}
-            onShowFull={onShowFull}
-            {...{ onKeepOnSide, onSwap, onExpand }}
-            shortcutless={!!onClose}
-            tagsAtTop={compact}
-            anchor={activeMenu.anchor}
-            onClose={() => closeMenu(activeMenu)}
-          />
-        </Suspense>
+        <LazyThreadActionsMenu
+          key={`${room.roomId}:${threadRootId}`}
+          room={room}
+          rootId={threadRootId}
+          threadRecord={headerRecord}
+          summaryText={headerModel.summaryText}
+          onHideDetails={collapsed ? undefined : () => toggleCollapsed(true)}
+          onShowBeside={onShowBeside}
+          onShowFull={onShowFull}
+          {...{ onKeepOnSide, onSwap, onExpand }}
+          shortcutless={!!onClose}
+          tagsAtTop={compact}
+          anchor={activeMenu.anchor}
+          opener={activeMenu.trigger}
+          onClose={() => closeMenu(activeMenu)}
+        />
       )}
     </>
   );

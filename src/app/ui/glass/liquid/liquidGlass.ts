@@ -2,6 +2,7 @@ import { type CornerRadii, createDisplacementMap } from './displacement';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const RESIZE_SETTLE_MS = 150;
+const LIQUID_GLASS_BASE_BLUR = 3;
 const PREFERENCE_QUERIES = [
   '(prefers-reduced-transparency: reduce)',
   '(prefers-contrast: more)',
@@ -10,11 +11,26 @@ const PREFERENCE_QUERIES = [
 ] as const;
 const mapCache = new Map<string, { url: string; scale: number }>();
 const roots = new WeakMap<Document, SVGSVGElement>();
+const blurScales = new WeakMap<Document, number>();
 const preferenceWatchers = new WeakMap<
   Window,
   { queries: MediaQueryList[]; listeners: Set<() => void>; onChange: () => void }
 >();
 let nextId = 0;
+
+/** Update the live blur primitive without touching the displacement maps. */
+export const setLiquidGlassBlurScale = (document: Document, scale: number): void => {
+  const next = Number.isFinite(scale) ? Math.max(0, scale) : 1;
+  if (next === (blurScales.get(document) ?? 1)) return;
+  blurScales.set(document, next);
+  const deviation = String(LIQUID_GLASS_BASE_BLUR * next);
+  roots
+    .get(document)
+    ?.querySelectorAll('feGaussianBlur')
+    .forEach((blur) => {
+      blur.setAttribute('stdDeviation', deviation);
+    });
+};
 
 const watchPreferences = (view: Window, listener: () => void) => {
   let watcher = preferenceWatchers.get(view);
@@ -128,7 +144,7 @@ const createFilter = (document: Document, width: number, height: number, radii: 
   filter.append(
     svgElement(document, 'feGaussianBlur', {
       in: 'SourceGraphic',
-      stdDeviation: '3',
+      stdDeviation: String(LIQUID_GLASS_BASE_BLUR * (blurScales.get(document) ?? 1)),
       edgeMode: 'duplicate',
       result: 'softened',
     }),

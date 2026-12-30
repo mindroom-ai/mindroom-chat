@@ -24,6 +24,11 @@ import type { CallRowContent } from '../../matrix/protocol/callRow';
 import type { CallPhase } from '../RoomCall';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { putSession, SESSION_STORE_KEY } from '../../matrix/session/sessions';
+import { destinationNoticeAtom } from '../../navigation/destinationContext';
+import {
+  createUnsavedAnswers,
+  UnsavedAnswersContext,
+} from '../../navigation/unsavedMessageAnswers';
 import type { LiveCall, TranscriptCall, TranscriptLine } from './api';
 import type { pollLiveCall } from './liveCallPoll';
 
@@ -196,13 +201,16 @@ const faces = () =>
 
 let container: HTMLDivElement;
 let root: Root;
+const unsavedAnswers = createUnsavedAnswers();
 
 const render = (row: CallRowContent, store = createStore(), size: ScreenSize = 'Desktop') => {
   act(() => {
     root.render(
       <Provider store={store}>
         <ScreenSizeProvider value={size}>
-          <CallRow mEvent={ROW} row={row} />
+          <UnsavedAnswersContext value={unsavedAnswers}>
+            <CallRow mEvent={ROW} row={row} />
+          </UnsavedAnswersContext>
         </ScreenSizeProvider>
       </Provider>
     );
@@ -487,9 +495,84 @@ describe('CallRow', () => {
 
   it('opens its room for Join and Transcript from elsewhere, such as search', () => {
     state.selectedRoom = undefined;
-    render(LIVE);
-    act(() => button('Transcript')?.click());
-    expect(state.navigateRoom).toHaveBeenCalledWith(ROOM_ID);
+    const store = createStore();
+    store.set(settings(), { mode: 'docked' });
+    store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
+    render(LIVE, store);
+    press(button('Transcript'));
+    expect(store.get(transcriptPanelAtom)?.roomId).toBe(ROOM_ID);
+    press(button('Join'));
+    expect(store.get(callPanelRoomAtom)).toBe(ROOM_ID);
+    expect(state.navigateRoom.mock.calls).toEqual([[ROOM_ID], [ROOM_ID]]);
+  });
+
+  it.each([LIVE, EXTERNAL_ROW])(
+    'keeps a side reply edit instead of showing the side transcript for $callId',
+    (row) => {
+      const store = render(row);
+      store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
+      press(button('Transcript'));
+      expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+      expect(store.get(transcriptPanelAtom)).toBeUndefined();
+      expect(store.get(callPanelRoomAtom)).toBeUndefined();
+
+      store.set(unsavedAnswers, []);
+      expect(store.get(transcriptPanelAtom)).toBeUndefined();
+      press(button('Transcript'));
+      expect(store.get(transcriptPanelAtom)).toMatchObject({
+        roomId: ROOM_ID,
+        externalCallId: row.source === 'external' ? row.callId : undefined,
+      });
+      expect(store.get(destinationNoticeAtom)).toBeUndefined();
+    }
+  );
+
+  it('checks the transcript panel room, not the room that posted the native row', () => {
+    const originRoomId = '!origin:example.org';
+    state.selectedRoom = originRoomId;
+    const store = createStore();
+    store.set(activeCallAtom, {
+      ...ownCall(),
+      kind: 'agent',
+      origin: { roomId: originRoomId },
+    });
+    store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
+    render(LIVE, store);
+
+    press(button('Transcript'));
+    expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+    expect(store.get(transcriptPanelAtom)).toBeUndefined();
+    expect(state.navigateRoom).not.toHaveBeenCalled();
+
+    store.set(unsavedAnswers, []);
+    press(button('Transcript'));
+    expect(store.get(transcriptPanelAtom)?.roomId).toBe(originRoomId);
+  });
+
+  it('keeps a side reply edit on docked Join, but can still open the floating prescreen', () => {
+    const store = createStore();
+    store.set(settings(), { mode: 'docked' });
+    store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
+    render(LIVE, store);
+
+    press(button('Join'));
+    expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+    expect(store.get(callPanelRoomAtom)).toBeUndefined();
+
+    store.set(unsavedAnswers, []);
+    expect(store.get(callPanelRoomAtom)).toBeUndefined();
+    press(button('Join'));
+    expect(store.get(callPanelRoomAtom)).toBe(ROOM_ID);
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
+
+    act(() => {
+      store.set(callPanelRoomAtom, undefined);
+      store.set(settings(), { mode: 'floating' });
+      store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
+    });
+    press(button('Join'));
+    expect(store.get(callPanelRoomAtom)).toBe(ROOM_ID);
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
   });
 
   it('offers no Join for the call this device is in', () => {
@@ -501,8 +584,8 @@ describe('CallRow', () => {
   });
 
   it("opens the live transcript of this device's call inside the floating window, from anywhere", () => {
-    state.selectedRoom = undefined;
     const store = inCall();
+    store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
     // The window was closed, and minimized to its bar before that.
     const rect = { x: 600, y: 200, width: 400, height: 480 };
     store.set(
@@ -521,9 +604,12 @@ describe('CallRow', () => {
     // The window floats over every page, so the person stays where they are.
     expect(state.navigateRoom).not.toHaveBeenCalled();
 
-    // Pressed again, it keeps the transcript open.
+    // Pressed from elsewhere, it keeps the transcript open without navigating.
+    state.selectedRoom = undefined;
+    render(LIVE, store);
     act(() => button('Transcript')?.click());
     expect(store.get(settings()).transcript).toBe(true);
+    expect(state.navigateRoom).not.toHaveBeenCalled();
   });
 
   it('keeps the selected external transcript when opening the floating call transcript', () => {

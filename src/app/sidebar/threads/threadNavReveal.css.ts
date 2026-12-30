@@ -6,4 +6,7 @@ import { Entry, EntryActions } from './threadNav.css';
 // sliding in from the row's end, and leave the same way instead of vanishing at once.
 const actions = `${EntryActions}${EntryActions}`;
 globalStyle(actions, rowControlsHidden);
-globalStyle(`${Entry}:hover ${actions}, ${Entry}:focus-within ${actions}`, rowControlsShown);
+globalStyle(
+  `${Entry}:hover ${actions}, ${Entry}:focus-within ${actions}, ${actions}[data-shown=true]`,
+  rowControlsShown
+);

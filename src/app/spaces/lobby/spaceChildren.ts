@@ -17,19 +17,9 @@ const sendState = (client: MatrixClient): UntypedStateSender =>
 
 const liveState = (room: Room) => room.getLiveTimeline().getState(EventTimeline.FORWARDS);
 
-/** What the signed-in user may do in `room`, from its current power levels and creators. */
-export const getMyRoomPermissions = (client: MatrixClient, room: Room) => {
-  const api = getRoomStatePermissions(room);
-  const me = client.getSafeUserId();
-  return {
-    stateEvent: (eventType: string) => api.stateEvent(eventType, me),
-    invite: () => api.action('invite', me),
-  };
-};
-
 /** Whether the signed-in user may send state of `eventType` in `room`. */
 export const canSendState = (client: MatrixClient, room: Room, eventType: string): boolean =>
-  getMyRoomPermissions(client, room).stateEvent(eventType);
+  getRoomStatePermissions(room).stateEvent(eventType, client.getSafeUserId());
 
 /** Servers that can route to `room`; the user's own server when the room names none. */
 const viaFor = (client: MatrixClient, room: Room | null | undefined): string[] => {

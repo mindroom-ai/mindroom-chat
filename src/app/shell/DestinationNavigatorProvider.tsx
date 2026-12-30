@@ -78,7 +78,7 @@ export function DestinationNavigatorProvider({
     const pending = store.get(pendingRoomDestinationAtom);
     if (
       pending &&
-      ('destination' in pending
+      (pending.visitId !== undefined
         ? action === NavigationType.Pop ||
           pending.visitId !== readDestinationVisit(location.state)?.visitId
         : !isRoomIdOrAliasSegment(

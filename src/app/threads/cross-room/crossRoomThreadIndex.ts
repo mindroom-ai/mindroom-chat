@@ -1,12 +1,10 @@
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { THREAD_CATALOGUE_LIMIT } from '../../event-store/cache/eventRepository';
-import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
 import {
   getRoomThreadSchedules,
   getThreadScheduledStatus,
   type ThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
-import { getMemberDisplayName } from '../../matrix/room';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import {
   roomThreadBackgroundJobs,
@@ -73,7 +71,6 @@ export type CrossRoomThreadIndexEntry = {
   cachedOwnRoot?: boolean;
   summaryText: string;
   rootPreviewText: string;
-  searchableText: string;
   tags: string[];
   generation: number;
 };
@@ -472,9 +469,6 @@ export const buildCrossRoomThreadIndexEntry = ({
     isForUser: involvement.isForUser || evidence?.involved === true || evidence?.forUser === true,
     summaryText,
     rootPreviewText,
-    searchableText: normalizeThreadSearchText(
-      threadRecordSearchText(threadRecord, (id) => getMemberDisplayName(room, id))
-    ),
     tags: threadRecord.status.tags,
     generation: 0,
   };

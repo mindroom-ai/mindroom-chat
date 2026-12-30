@@ -13,6 +13,7 @@ import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
 import { createThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { entrySearchText } from './allThreads.test.shared';
 import {
   ME,
   WRITER,
@@ -411,7 +412,7 @@ it.each([false, true])(
       expect.soft(saved.presentation?.replyParticipation?.eventId).toBe(now ? '$reply' : undefined);
       for (const row of [fresh, createCheckpointRoomReader(setup(), ME)(saved)]) {
         expect(row.entry?.threadRecord.presentation.latestReplyPreviewText).toBe('Rosemary');
-        expect(row.entry?.searchableText).toContain('rosemary');
+        expect(entrySearchText(row.entry!)).toContain('rosemary');
         expect.soft(row.entry).toMatchObject({ isInvolved: now, isForUser: now });
       }
     } finally {

@@ -9,6 +9,7 @@ import { createClient, MemoryStore, type MatrixClient } from 'matrix-js-sdk';
 import type { SyncCryptoChanges } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { RustCrypto } from 'matrix-js-sdk/lib/rust-crypto/rust-crypto';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { skipEmptyCryptoSyncs } from './skipEmptyCryptoSyncs';
 
 // The SDK hands each /sync to the Rust crypto machine in one call (matrix-js-sdk #5503): the
 // to-device messages, the device list changes and the one-time key counts together. These tests
@@ -54,7 +55,10 @@ const makeServer = (machine: OlmMachine) => {
     }
     throw new Error('the machine kept sending requests');
   };
-  return { flush, uploads, keysHeld: () => keysHeld };
+  const claimKey = () => {
+    keysHeld -= 1;
+  };
+  return { flush, uploads, keysHeld: () => keysHeld, claimKey };
 };
 
 /** The SDK's Rust crypto backend around the machine, with only the members these calls read. */
@@ -123,6 +127,29 @@ describe('one-time key counts in the SDK hand-over to the Rust crypto machine', 
     expect(server.uploads.slice(uploadsAtStart)).toEqual([]);
     expect(server.keysHeld()).toBe(50);
     machine.free();
+  });
+
+  it('refills on a repeated count of 49 after the server acknowledged the first refill', async () => {
+    const { machine, server, crypto, uploadsAtStart } = await deviceWithKeysOnServer();
+    skipEmptyCryptoSyncs(crypto);
+    const changes = {
+      toDeviceEvents: [],
+      oneTimeKeysCounts: { signed_curve25519: 49 },
+      unusedFallbackKeys: ['signed_curve25519'],
+    };
+    try {
+      server.claimKey();
+      await crypto.processSyncChanges(changes);
+      await server.flush();
+      expect(server.keysHeld()).toBe(50);
+
+      server.claimKey();
+      await crypto.processSyncChanges(changes);
+      await server.flush();
+      expect(server.uploads.slice(uploadsAtStart)).toEqual([1, 1]);
+    } finally {
+      machine.free();
+    }
   });
 
   it('still refills the server when a sync leaves the counts out, which means none are left', async () => {

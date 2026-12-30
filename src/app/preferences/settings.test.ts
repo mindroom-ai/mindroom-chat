@@ -193,6 +193,29 @@ describe('getSettings', () => {
     storageValue = null;
   });
 
+  it.each([
+    [undefined, 100],
+    [0, 0],
+    [75, 75],
+    [126.6, 127],
+    [-25, 0],
+    [210, 200],
+    ['150', 100],
+    [null, 100],
+  ])('sanitizes and round-trips stored glass blur %s as %s', async (raw, expected) => {
+    const { getSettings, setSettings } = await import('./settings');
+    storageValue = JSON.stringify({ glassBlur: raw });
+    const settings = getSettings();
+    expect(settings.glassBlur).toBe(expected);
+    expect(setSettings(settings)).toBe(true);
+    expect(JSON.parse(storageValue ?? '{}')).toHaveProperty('glassBlur', expected);
+  });
+
+  it('rejects non-finite glass blur values', async () => {
+    const { sanitizeGlassBlur } = await import('./settings');
+    for (const value of [NaN, Infinity, -Infinity]) expect(sanitizeGlassBlur(value)).toBe(100);
+  });
+
   it('hydrates only fields owned by the generic settings model', async () => {
     const { getSettings } = await import('./settings');
     storageValue = JSON.stringify({

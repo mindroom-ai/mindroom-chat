@@ -387,7 +387,7 @@ describe('viewMembershipFolds', () => {
 
   it('names each fold by its first event, open or closed', () => {
     expect([...viewMembershipFolds([fold], () => false).breaks]).toEqual([
-      ['$m1', { fold, open: false }],
+      ['$m1', { fold, open: false, row: { unread: true } }],
     ]);
     expect([...viewMembershipFolds([fold], () => true).breaks]).toEqual([
       ['$m1', { fold, open: true }],

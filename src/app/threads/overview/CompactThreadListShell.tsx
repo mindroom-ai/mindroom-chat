@@ -33,11 +33,8 @@ import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
 import * as css from './CompactRoomView.css';
 import { holdCompactRowOrder, sectionRowKey, step } from './compactShownOrder';
-import {
-  CompactThreadActionsMenu,
-  type ThreadActionsMenuState,
-  useThreadActionsMenu,
-} from './CompactThreadActionsMenu';
+import { type ThreadActionsMenuState, useThreadActionsMenu } from './useThreadActionsMenu';
+import { LazyThreadActionsMenu } from '../LazyThreadActionsMenu';
 import {
   COMPACT_THREAD_SECTION_ORDER,
   type CompactThreadSection,
@@ -518,14 +515,15 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         disabled={passive}
       />
       {menu && menuTarget && menuKey !== undefined && (
-        <CompactThreadActionsMenu
+        <LazyThreadActionsMenu
           key={`${menuKey}:${menu.initialDialog ?? ''}`}
           room={menuTarget}
           rootId={menu.rootId}
-          crossRoom={variant === 'page'}
+          ownPower={!singleRoom}
           threadRecord={menuRecord}
           summaryText={getMenuSummaryText(menu, singleRoom, menuRecord)}
           anchor={menu.anchor}
+          opener={menu.trigger}
           initialDialog={menu.initialDialog}
           onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
           onOpenThread={() => {

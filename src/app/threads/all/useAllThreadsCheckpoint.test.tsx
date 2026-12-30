@@ -149,6 +149,7 @@ import * as allThreadsModel from './allThreadsModel';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { entrySearchText } from './allThreads.test.shared';
 import {
   createDefaultThreadFilterState,
   hasActiveThreadFilters,
@@ -579,7 +580,7 @@ it('updates an offscreen folded caption from sync without replacing its answer',
       preview: 'Bring a spade',
     });
     expect.soft(entry(ORCHARD)?.summaryText).toBe('Rosemary');
-    expect.soft(entry(ORCHARD)?.searchableText).not.toContain('lavender');
+    expect.soft(entrySearchText(entry(ORCHARD)!)).not.toContain('lavender');
     view.unmount();
     expect(await savedRow()).toMatchObject({
       replyId: '$answer',
@@ -623,8 +624,8 @@ it.each(['latest_event', 'io.mindroom.latest_reply'])(
     };
     const check = (entry: CrossRoomThreadIndexEntry) => {
       expect(entry.summaryText).toBe('Rosemary');
-      expect(entry.searchableText).toContain('rosemary');
-      expect(entry.searchableText).not.toContain('lavender');
+      expect(entrySearchText(entry)).toContain('rosemary');
+      expect(entrySearchText(entry)).not.toContain('lavender');
       expect(entry.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
       expect(displayThreadReplyCount(entry.threadRecord)).toBe(0);
     };
@@ -741,7 +742,7 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
     ]);
     const after = cold(await savedRow()).entry!;
     expect.soft(after.summaryText).not.toContain('Lavender');
-    expect.soft(after.searchableText).not.toContain('lavender');
+    expect.soft(entrySearchText(after)).not.toContain('lavender');
     expect(after.threadRecord.presentation.latestReplyPreviewText).toBe('Bring a spade');
     const raw = edited ? 2 : 1;
     expect(counts(after)).toEqual({ rawMessages: raw, rawReplies: raw, card: 1, badge: 1 });
@@ -2849,7 +2850,7 @@ it('keeps a cleared plaintext reply preview over the original after sync is gone
   const read = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
   const row = read(saved, undefined, { reply: new MatrixEvent(original.event) }).entry!;
   expect.soft(row.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
-  expect.soft(row.searchableText).not.toContain('clay pot');
+  expect.soft(entrySearchText(row)).not.toContain('clay pot');
   expect(row.isForUser).toBe(false);
 });
 
@@ -2872,7 +2873,7 @@ it('captures the revision of a reply cleared by a detached copy, not its older l
   expect(winner.text).toBeUndefined();
   expect(next?.fact.replyEdit).toEqual(winner.edit);
   expect(next?.fact.replyTs).toBe(200);
-  expect(read(next!.fact, live).entry?.searchableText).not.toContain('clay pot');
+  expect(entrySearchText(read(next!.fact, live).entry!)).not.toContain('clay pot');
   expect(original.replacingEvent()).toBeFalsy();
 });
 
@@ -4338,6 +4339,83 @@ it.each(['evict', 'leave'] as const)('does not write retained facts back after %
   unmount();
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.has(ORCHARD)).toBe(false);
 });
+
+it.each([false, true])(
+  'does not restore a cleared room from an in-flight warm All checkpoint (republished: %s)',
+  async (republished) => {
+    await save(ORCHARD, 'Old orchard bench');
+    await save(GARDEN, 'Old garden gate');
+    await saveLocation({
+      scrollTop: 20,
+      anchors: [ORCHARD, GARDEN].map((roomId) => ({ roomId, rootId: '$root', offset: 0 })),
+    });
+    const { page, frames, entry, localBodies, roomById } = setup();
+    const first = render(page(false));
+    await screen.findByText('Old orchard bench,Old garden gate');
+    first.unmount();
+    await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [
+      fact('$new-gate', 'New garden gate'),
+    ]);
+    const cached = root();
+    const edit = reply('$edit', 300, '* Cached edit', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': { msgtype: 'm.text', body: 'Cached edit' },
+    });
+    cached.setUnsigned({ 'm.relations': { 'm.replace': edit.event } });
+    await saveRoomEventsToCache(SESSION, ORCHARD, [cached.event]);
+    await saveRoomEventsToCache(SESSION, GARDEN, [
+      { ...root().event, room_id: GARDEN, content: { msgtype: 'm.text', body: 'Old garden gate' } },
+    ]);
+
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const read = eventRepository.loadCachedEventsAcrossRoomScopes;
+    vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+      async (...args) => {
+        if (args[1] === (republished ? GARDEN : ORCHARD)) {
+          started.resolve();
+          await release.promise;
+        }
+        return read(...args);
+      }
+    );
+    const decrypt = vi.spyOn(eventRepository, 'decryptDetachedEvents');
+    const warm = render(page(false));
+    try {
+      await started.promise;
+      if (republished) {
+        await waitFor(() =>
+          expect(
+            decrypt.mock.calls.some(([, events]) =>
+              events.some((event) => event.getContent().body === 'Cached edit')
+            )
+          ).toBe(true)
+        );
+      }
+      expect(screen.getByRole('status').textContent).toBe('Old orchard bench,Old garden gate');
+      await act(() => clearRoomCachedContent(SESSION, ORCHARD));
+      expect(screen.getByRole('status').textContent).toBe('Old garden gate');
+      if (republished) {
+        const room = roomById.get(ORCHARD)!;
+        const original = root();
+        room.getUnfilteredTimelineSet().addLiveEvent(original, { addToState: false });
+        warm.rerender(page(false, [liveEntry(room, original)]));
+        expect(entry(ORCHARD)?.rootPreviewText).toBe('Plant the lavender');
+      }
+      frames.length = 0;
+      await act(async () => release.resolve());
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent).toContain('New garden gate')
+      );
+      expect(localBodies.at(-1)).toContain('Old garden gate');
+      expect(frames.join('\n')).not.toContain('Old orchard bench');
+      expect(entry(ORCHARD)?.rootPreviewText).toBe(republished ? 'Plant the lavender' : undefined);
+    } finally {
+      release.resolve();
+      warm.unmount();
+    }
+  }
+);
 
 it.each([false, true])('drops forgotten room checkpoints (immediate stop: %s)', async (stop) => {
   const { mx } = setup();
@@ -6235,7 +6313,7 @@ it('refreshes a standalone learned off-timeline by Compact on Back without repro
   const projected = trackCheckpointProjections();
   const back = multi('all');
   expect.soft(entry(back)?.threadRecord.presentation.rootPreviewText).toBe(after);
-  expect.soft(entry(back)?.searchableText).toContain('grow the sage');
+  expect.soft(entrySearchText(entry(back)!)).toContain('grow the sage');
   expect(back.result.current.checkpoint.entries).toHaveLength(2);
   expect(new Set(projected)).toEqual(new Set(['$root']));
 });
@@ -6319,7 +6397,7 @@ it('drops a placed reply preview on warm Back after cached history redacts it in
 
     const back = open();
     expect.soft(preview()?.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
-    expect.soft(preview()?.searchableText).not.toContain('water the lavender');
+    expect.soft(entrySearchText(preview()!)).not.toContain('water the lavender');
     expect.soft(back.getByRole('status').dataset.count).toBe('0');
     expect(new Set(projected)).toEqual(new Set(['$root']));
   } finally {

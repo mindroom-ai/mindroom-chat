@@ -1,7 +1,8 @@
 import { useOpenDestination } from '../../navigation/destinationContext';
 import { RefCallback, useMemo } from 'react';
-import { Icon, Icons } from 'folds';
+import { Icon } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { CanvasIcon } from '../../ui/CanvasIcon';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../../ui/sidebar/SidebarItem';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
@@ -41,7 +42,7 @@ export function CanvasesTab() {
       onClick={() => openDestination({ destination: 'page/canvases' })}
       {...railMenuProps}
     >
-      <Icon filled={active} src={Icons.Category} />
+      <Icon filled={active} src={CanvasIcon} />
     </SidebarAvatar>
   );
 

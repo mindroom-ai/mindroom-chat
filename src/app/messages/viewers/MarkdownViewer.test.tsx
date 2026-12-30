@@ -263,7 +263,11 @@ it('sanitizes untrusted HTML and does not mount attachment images or site icons'
     '',
     '[Guide](https://example.org/guide) or https://example.org/notes',
   ].join('\n');
-  const { container } = render(<LinkFaviconContext value>{view(source)}</LinkFaviconContext>);
+  const { container } = render(
+    <LinkFaviconContext value={() => <img alt="Unexpected site icon" />}>
+      {view(source)}
+    </LinkFaviconContext>
+  );
 
   expect(container.querySelector('script, img, [onerror]')).toBeNull();
   expect(container.innerHTML).not.toContain('draft-only comment');

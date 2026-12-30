@@ -226,6 +226,13 @@ for (const viewport of [
         await expect(menu).toBeHidden();
         const show = banner.getByRole('button', { name: 'Show thread details' });
         await expect(show).toBeFocused();
+        if (!viewport.touch) {
+          await page.keyboard.press('Shift+F10');
+          await expect(menu).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(menu).toBeHidden();
+          await expect(show).toBeFocused();
+        }
         await expect(banner.getByRole('button')).toHaveCount(2);
         await expect(banner.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
         await expect(banner.locator('[data-thread-context-summary]')).toHaveCount(0);
@@ -277,7 +284,10 @@ for (const viewport of [
           const beside = Math.abs(a.cy - b.cy) < 2 && b.left >= a.right;
           const under = viewport.compact && Math.abs(a.cx - b.cx) < 2 && b.top >= a.bottom;
           expect(beside || under, diagnostic).toBe(true);
-          expect(hits.every(({ own, peer }) => own && !peer), diagnostic).toBe(true);
+          expect(
+            hits.every(({ own, peer }) => own && !peer),
+            diagnostic
+          ).toBe(true);
           // The byline must be visible after paint; its arrival never gates the hit checks.
           if (index === 2) expect(by && by.width > 0 && by.height > 0, diagnostic).toBe(true);
           if (by && viewport.bylineBelow) {

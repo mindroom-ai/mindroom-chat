@@ -138,15 +138,10 @@ export const splitFinishedWorkDom = (
       [...placeReasoningSegments(foldableCompactions, toolCallIndexes).keys()].some(
         (anchor) => anchor === 0 || indexes.includes(anchor)
       ));
-  // Restarts and questions do not make an answer on their own, but a Canvas does.
+  // A question or Canvas can be the whole answer; a restart seam alone cannot.
   const canFoldCompactionsAbove = (answer: ChildNode[]) =>
     hasFoldableCompactions &&
-    hasVisibleWork(
-      answer.filter((node) => {
-        const slot = getReplySlot(node);
-        return !slot || slot.kind === 'canvas';
-      })
-    );
+    hasVisibleWork(answer.filter((node) => getReplySlot(node)?.kind !== 'restartSeam'));
   if (lastNode < 0) {
     return canFoldCompactionsAbove(nodes)
       ? { toolCallIndexes, split: { work: [], answer: nodes } }
@@ -164,6 +159,8 @@ export const splitFinishedWorkDom = (
   if (!cut) return { toolCallIndexes };
   const work = cloneDomNodes([...nodes.slice(0, end - 1), ...cut[0]]);
   const answer = cloneDomNodes([...cut[1], ...nodes.slice(end)]);
+  // A placed question must stay visible even if the reply draws a later tool call.
+  if (work.some((node) => getReplySlot(node)?.kind === 'questionCard')) return { toolCallIndexes };
   if (hasCrossHalfFootnote(work, answer)) return { toolCallIndexes };
   const canSplit =
     (hasVisibleWork(work, drawn) && hasVisibleWork(answer)) || canFoldCompactionsAbove(answer);

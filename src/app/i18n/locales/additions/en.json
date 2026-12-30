@@ -689,6 +689,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Workspace theme",
+        "glassBlur": "Glass blur",
+        "resetGlassBlur": "Reset",
         "conversations": "Conversations",
         "applyThemeToConversations": "Apply theme to conversations",
         "applyThemeDescription": "Use the workspace palette throughout the app, including conversations.",
@@ -814,6 +816,7 @@
       "keywords": {
         "theme": "dark mode, light mode, night mode, colors",
         "zoom": "text size, font size, scale, bigger, smaller",
+        "glassBlur": "frosted, translucency, transparency, backdrop, menus, dialogs",
         "layout": "bubbles, compact, modern, density",
         "language": "translation, locale",
         "time": "clock, AM, PM, date, time",
@@ -3588,7 +3591,7 @@
       },
       "pinAndTag": {
         "title": "Pin and tag",
-        "text": "Press the pin on a card, or Pin thread in Thread options (⋯), to keep a thread at the top. Edit tags in Thread options labels a thread, and you can filter by tag."
+        "text": "Press the pin on a card, or Pin in room in Thread options (⋯), to keep a thread at the top. Edit tags in Thread options labels a thread, and you can filter by tag."
       },
       "filters": {
         "title": "Filters hide resolved threads",

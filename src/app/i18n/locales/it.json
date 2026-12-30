@@ -333,6 +333,10 @@
     "voiceBundleBlocked": "L'invio di un altro allegato è ancora in corso o richiede attenzione. Attendi, riprova o rimuovi gli allegati non riusciti, quindi invia di nuovo questo messaggio."
   },
   "threadActions": {
+    "pinInRoom": "Fissa nella stanza",
+    "unpinInRoom": "Rimuovi il pin dalla stanza",
+    "pinToMySidebar": "Fissa nella mia barra laterale",
+    "unpinFromMySidebar": "Rimuovi il pin dalla mia barra laterale",
     "more": "Opzioni del thread",
     "open": "Apri thread",
     "tags": "Modifica tag",
@@ -1701,10 +1705,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Rimuovi",
-        "invite": "Invita",
-        "settings": "Impostazioni",
-        "leave": "Esci",
         "pinToSidebar": "Fissa alla barra laterale",
         "setSuggested": "Imposta come suggerito",
         "unpinFromSidebar": "Rimuovi dalla barra laterale",

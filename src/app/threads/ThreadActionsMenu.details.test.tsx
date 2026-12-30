@@ -10,6 +10,7 @@ import type { RegisteredPlugin } from '../plugins/registry';
 import type { ThreadDetailProps } from '../plugins/threadDetails';
 import { popOutPx } from '../../test/popOutPlacement';
 
+vi.mock('../triggers/useClientTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
   motion: { duration: { Normal: '0ms', Fast: '0ms' }, easing: { Standard: 'linear' } },
@@ -34,7 +35,11 @@ vi.mock('./summary/threadSummaryActions', () => ({
   saveThreadSummary: vi.fn(),
   SUMMARY_MAX_LENGTH: 300,
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => ({}) }));
+vi.mock('../matrix/hooks/useMatrixClient', async () => {
+  const { createClient } = await import('matrix-js-sdk');
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  return { useMatrixClient: () => mx };
+});
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => [] }));
 vi.mock('../bug-reports/error-reporting/errorReporting', async (importOriginal) => ({
   ...(await importOriginal<object>()),

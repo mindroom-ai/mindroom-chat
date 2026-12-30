@@ -1165,6 +1165,47 @@ describe('SDK thread bootstrap requests', () => {
     ]);
   });
 
+  it('keeps overlapping live replies in first-page order', async () => {
+    const rootId = rootIdAt(1);
+    const root = summarizedRoot(rootId, 2);
+    const f = server({ roots: [root] });
+    const room = roomFor(f.client);
+    const mapper = f.client.getEventMapper();
+    room.processThreadRoots([mapper(root)], true);
+    const thread = room.getThread(rootId)!;
+    const prior = reply(rootId, 1);
+    const draft = reply(rootId, 2);
+    const approval = reply(rootId, 3);
+    const finish = reply(rootId, 4, approval.origin_server_ts - 1);
+    const tail = [reply(rootId, 5), reply(rootId, 6)];
+    f.network.relationsChunk = [finish, approval, draft, prior];
+
+    const processEvent = thread.processEvent.bind(thread);
+    let liveApproval: MatrixEvent | undefined;
+    vi.spyOn(thread, 'processEvent').mockImplementation(async (event) => {
+      // The page is already mapped when sync brings a separate copy with a bundled edit.
+      if (event?.getId() === prior.event_id) {
+        liveApproval = mapper({
+          ...approval,
+          unsigned: {
+            'm.relations': { 'm.replace': edit(approval.event_id, 'Approved', 10).event },
+          },
+        });
+        await room.addLiveEvents([liveApproval, ...tail.map(mapper)], { addToState: false });
+      }
+      await processEvent(event);
+    });
+    await thread.initialize();
+
+    expect(thread.events.map((event) => event.getId())).toEqual(
+      [prior, draft, approval, finish, ...tail].map((event) => event.event_id)
+    );
+    const shownApproval = thread.findEventById(approval.event_id);
+    expect(shownApproval).toBe(liveApproval);
+    expect(shownApproval?.getContent().body).toBe('Approved');
+    expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('older');
+  });
+
   it('asks for the latest first page after a room sync gap, and keeps the gap when it fails', async () => {
     const rootId = rootIdAt(1);
     const f = server({ roots: [summarizedRoot(rootId, 2)] });

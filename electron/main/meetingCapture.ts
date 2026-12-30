@@ -2,7 +2,7 @@ import type { EventEmitter } from 'node:events';
 import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import type { Writable } from 'node:stream';
+import { Writable } from 'node:stream';
 import type {
   ActiveMeetingSession,
   MeetingCaptureEvent,
@@ -27,6 +27,9 @@ import {
   startedSession,
   type PermissionKind,
 } from './meetingCaptureWire';
+
+import type { PrepareMeetingMic } from './meetingChromiumMic';
+import { MeetingMicTransport } from './meetingMicTransport';
 
 const emptyConfig: MeetingWatcherConfig = {
   enabled: false,
@@ -57,17 +60,19 @@ type Options = {
     kill: (signal: NodeJS.Signals) => boolean;
     stdin: Writable;
     stdout: NodeJS.ReadableStream;
+    pcm?: Writable;
   };
   openSettings: (url: string) => Promise<void>;
   focus: () => void;
   emit: (event: MeetingCaptureEvent) => void;
+  prepareMic?: PrepareMeetingMic;
 };
 type Helper = ReturnType<Options['spawn']>;
 
 export const createMeetingCapture = (
   directory: string,
   version: string,
-  options: Omit<Options, 'spawn'>,
+  options: Omit<Options, 'spawn'> & { prepareMic: PrepareMeetingMic },
   iconPath: string
 ): MeetingCaptureManager => {
   const binary = path.join(directory, 'mindroom-meeting-helper');
@@ -82,8 +87,19 @@ export const createMeetingCapture = (
   }
   return new MeetingCaptureManager(meetingUnsupportedReason(process.platform, version, exists), {
     ...options,
-    spawn: () =>
-      spawn(binary, [String(process.pid), iconPath], { stdio: ['pipe', 'pipe', 'ignore'] }),
+    spawn: () => {
+      const args = [String(process.pid), iconPath];
+      const child = spawn(binary, [...args, '--mic-pipe'], {
+        stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
+      });
+      const { stdin, stdout } = child;
+      const pcm = child.stdio[3];
+      if (!stdin || !stdout || !(pcm instanceof Writable)) {
+        child.kill();
+        throw new Error('Missing meeting helper pipes');
+      }
+      return Object.assign(child, { stdin, stdout, pcm });
+    },
   });
 };
 
@@ -102,6 +118,8 @@ export class MeetingCaptureManager {
   private completionSession?: string;
   private discarding = false;
   private stopping = false;
+  private pausePending = false;
+  private readonly mic: MeetingMicTransport;
   private liveSink?: LiveSink;
   private devices?: MeetingInputDevices;
   private revision = 0;
@@ -111,7 +129,9 @@ export class MeetingCaptureManager {
   constructor(
     private readonly reason: MeetingCaptureStatus['unsupportedReason'],
     private readonly io: Options
-  ) {}
+  ) {
+    this.mic = new MeetingMicTransport(io.prepareMic);
+  }
 
   status(): MeetingCaptureStatus {
     return {
@@ -154,6 +174,8 @@ export class MeetingCaptureManager {
 
   control(type: 'pause' | 'resume' | 'stop', sessionId: string, silentEnd?: true): void {
     if (this.active?.sessionId !== sessionId) return;
+    if (type === 'pause') this.pausePending = true;
+    if (type === 'pause' || this.discarding || silentEnd) this.mic.revoke();
     if (type === 'stop') {
       this.stopping = true;
       if (silentEnd) this.discarding = true;
@@ -176,6 +198,7 @@ export class MeetingCaptureManager {
       this.active?.sessionId === sessionId &&
       this.active.offerId === this.config.offerId &&
       !this.active.paused &&
+      !this.pausePending &&
       !this.discarding &&
       !this.stopping
     );
@@ -287,17 +310,23 @@ export class MeetingCaptureManager {
     if (wasLive) this.publishStatus();
   }
 
+  private resetSession(): void {
+    this.mic.revoke();
+    this.pausePending = false;
+    this.clearLive(true);
+    this.stopping = false;
+    this.active = null;
+    this.destination = undefined;
+    this.discarding = false;
+  }
+
   private clear(): void {
     const child = this.helper;
     this.helper = undefined; // Invalidate callbacks immediately, not when the process exits.
+    this.resetSession();
     this.config = emptyConfig;
-    this.active = null;
-    this.destination = undefined;
     this.saved.clear();
     this.completionSession = undefined;
-    this.clearLive(true);
-    this.stopping = false;
-    this.discarding = false;
     this.permissions = unknownPermissions;
     if (child) {
       const timer = setTimeout(() => child.kill('SIGKILL'), quitGraceMs).unref();
@@ -330,6 +359,10 @@ export class MeetingCaptureManager {
     child.stdout.on('data', read);
     child.stdout.on('error', fail);
     child.stdin.on('error', fail);
+    // Native also detects EOF or missing frames and repairs only the mic producer.
+    child.pcm?.on('error', () => {
+      if (this.helper === child) this.mic.revoke();
+    });
     child.once('error', fail);
     // Wait for stdout to drain; a normal exit may still have a final session-ended frame in flight.
     child.once('close', fail);
@@ -457,7 +490,15 @@ export class MeetingCaptureManager {
     }
     const active = this.active;
     if (!active || frame.sessionId !== active.sessionId) return;
-    if (frame.type === 'input-devices' || frame.type === 'telemetry') {
+    if (frame.type === 'mic-prepare' || frame.type === 'mic-open' || frame.type === 'mic-revoke') {
+      const child = this.helper;
+      this.mic.receive(
+        frame,
+        () => this.sideAllowed(active.sessionId),
+        (command) => this.helper === child && this.write(command),
+        child?.pcm
+      );
+    } else if (frame.type === 'input-devices' || frame.type === 'telemetry') {
       this.receiveLive(frame, active.sessionId);
     } else if (frame.type === 'session-stopping') {
       if (this.stopping) return;
@@ -465,7 +506,11 @@ export class MeetingCaptureManager {
       this.clearLive();
       this.io.emit({ type: 'session-stopping', sessionId: active.sessionId });
     } else if (frame.type === 'session-paused' && typeof frame.paused === 'boolean') {
-      if (frame.paused) this.clearLive();
+      this.pausePending = false;
+      if (frame.paused) {
+        this.mic.revoke();
+        this.clearLive();
+      }
       this.active = { ...active, paused: frame.paused };
       this.io.emit({
         type: 'session-paused',
@@ -495,11 +540,7 @@ export class MeetingCaptureManager {
           this.completionSession = active.sessionId;
         }
       }
-      this.clearLive(true);
-      this.stopping = false;
-      this.active = null;
-      this.destination = undefined;
-      this.discarding = false;
+      this.resetSession();
       this.io.emit({
         type: 'session-ended',
         sessionId: active.sessionId,

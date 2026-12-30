@@ -43,13 +43,16 @@ const makeRecord = (overrides: Partial<ThreadRecord> = {}): ThreadRecord => ({
 
 describe('buildRecentThreadViewModelFromRecord', () => {
   it('uses the canonical ThreadRecord recent summary before the stored snapshot', () => {
+    const record = makeRecord({
+      presentation: {
+        ...makeRecord().presentation,
+        summaryText: 'Canonical summary',
+        primarySummaryText: 'Canonical summary',
+        recentThreadSummaryText: 'Canonical summary',
+      },
+    });
     const viewModel = buildRecentThreadViewModelFromRecord({
-      record: makeRecord({
-        presentation: {
-          ...makeRecord().presentation,
-          recentThreadSummaryText: 'Canonical summary',
-        },
-      }),
+      record,
       room: makeRoom(),
       roomName: 'General',
       storedThreadId: '$old-thread-id',
@@ -66,6 +69,7 @@ describe('buildRecentThreadViewModelFromRecord', () => {
       openedAt: 123,
       roomName: 'General',
       summaryText: 'Canonical summary',
+      record,
       persistableSummaryText: 'Canonical summary',
       shouldRekey: true,
     });

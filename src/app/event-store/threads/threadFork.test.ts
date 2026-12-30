@@ -266,6 +266,15 @@ describe('latestForkPoint', () => {
     });
   });
 
+  it('forks at a visible reply after the root is redacted, but not at the redacted root itself', () => {
+    const deleted = makeEvent('$p', 1, undefined, true, { redacted: true });
+    expect(latestForkPoint(roomWith(deleted, [a, b]), '$p')).toEqual({
+      threadId: '$p',
+      eventId: '$b',
+    });
+    expect(latestForkPoint(roomWith(deleted, []), '$p')).toBeUndefined();
+  });
+
   it('is the root of a thread without replies', () => {
     expect(latestForkPoint(roomWith(root, []), '$p')).toEqual({ threadId: '$p', eventId: '$p' });
   });

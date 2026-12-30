@@ -689,6 +689,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Çalışma alanı teması",
+        "glassBlur": "Cam bulanıklığı",
+        "resetGlassBlur": "Sıfırla",
         "conversations": "Sohbetler",
         "applyThemeToConversations": "Temayı sohbetlere uygula",
         "applyThemeDescription": "Sohbetler dâhil uygulamanın tamamında çalışma alanının renklerini kullan.",
@@ -814,6 +816,7 @@
       "keywords": {
         "theme": "karanlık mod, aydınlık mod, gece modu, renkler",
         "zoom": "metin boyutu, yazı tipi boyutu, ölçek, büyüt, küçült",
+        "glassBlur": "bulanık, buzlu cam, saydamlık, arka plan, menüler",
         "layout": "baloncuk, sıkışık, modern, yoğunluk",
         "language": "çeviri, yerel ayar",
         "time": "saat, ÖÖ, ÖS, tarih, zaman",
@@ -3588,7 +3591,7 @@
       },
       "pinAndTag": {
         "title": "Sabitleyin ve etiketleyin",
-        "text": "Bir konuyu en üstte tutmak için karttaki raptiyeye basın ya da “Konu seçenekleri” (⋯) menüsünden “Konuyu sabitle” öğesini seçin. “Konu seçenekleri” menüsündeki “Etiketleri düzenle” konuya etiket ekler; etikete göre filtreleyebilirsiniz."
+        "text": "Bir konuyu en üstte tutmak için karttaki raptiyeye basın ya da “Konu seçenekleri” (⋯) menüsünden “Odada sabitle” öğesini seçin. “Konu seçenekleri” menüsündeki “Etiketleri düzenle” konuya etiket ekler; etikete göre filtreleyebilirsiniz."
       },
       "filters": {
         "title": "Filtreler çözülen konuları gizler",

@@ -54,6 +54,19 @@ describe('addPackImages', () => {
     expect(next.images?.one?.url).toBe('mxc://x/1');
     expect(next.pack).toBe(pack.pack);
   });
+
+  it('keeps both uploads with the __proto__ shortcode as own entries in JSON order', () => {
+    const first = { url: 'mxc://x/4' };
+    const second = { url: 'mxc://x/5' };
+    const next = addPackImages(pack, [
+      { shortcode: '__proto__', image: first },
+      { shortcode: '__proto__', image: second },
+    ]);
+    const expected = { ...pack.images, ['__proto__']: first, '__proto__-2': second };
+    expect(Object.entries(next.images ?? {})).toEqual(Object.entries(expected));
+    expect(JSON.stringify(next.images)).toBe(JSON.stringify(expected));
+    expect(Object.getPrototypeOf(next.images ?? {})).toBe(Object.prototype);
+  });
 });
 
 describe('changePackImage', () => {
@@ -61,6 +74,19 @@ describe('changePackImage', () => {
     const next = changePackImage(pack, 'two', { shortcode: 'deux', body: 'Two', usage: undefined });
     expect(Object.keys(next?.images ?? {})).toEqual(['one', 'deux', 'three']);
     expect(next?.images?.deux).toEqual({ url: 'mxc://x/2', body: 'Two', info: { w: 64, h: 64 } });
+  });
+
+  it('keeps the __proto__ shortcode in JSON when another description changes', () => {
+    const images = { ...pack.images, ['__proto__']: pack.images.three };
+    const next = changePackImage({ ...pack, images }, 'one', {
+      shortcode: 'one',
+      body: 'Edited',
+      usage: undefined,
+    });
+    expect(JSON.stringify(next?.images)).toBe(
+      JSON.stringify({ ...images, one: { ...images.one, body: 'Edited' } })
+    );
+    expect(Object.getPrototypeOf(next?.images ?? {})).toBe(Object.prototype);
   });
 
   it('sets an image of its own usage and drops an empty body', () => {

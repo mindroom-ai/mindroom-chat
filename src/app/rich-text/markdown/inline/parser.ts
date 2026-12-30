@@ -151,6 +151,9 @@ export const findInlineMDSpans = (
   return spans.sort((a, b) => a.start - b.start || b.end - a.end);
 };
 
+// Keep this in sync with the opening characters of code and the default rules.
+const INLINE_MD_TRIGGER = /[[\\`*_~|$]/;
+
 /** Renders the inline Markdown of a chat message: code, bold, italic, strikethrough, spoilers, links, math, escapes. */
 export const parseInlineMD: InlineMDParser = (text) =>
-  parseInlineMDWithRules(text, INLINE_MD_RULES);
+  INLINE_MD_TRIGGER.test(text) ? parseInlineMDWithRules(text, INLINE_MD_RULES) : text;
