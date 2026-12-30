@@ -487,14 +487,17 @@ describe('RoomCall leave', () => {
     await call.join();
     const withdrawal = pending<boolean>();
     session.leave.mockReturnValue(withdrawal.promise);
+    let stoppedAtNotification: boolean | undefined;
     let reentered: Promise<void> | undefined;
     const unsubscribe = call.subscribe(() => {
       unsubscribe();
+      stoppedAtNotification = call.stopped;
       reentered = call.leave();
     });
     const leaving = call.leave();
 
     try {
+      expect(stoppedAtNotification).toBe(true);
       expect(reentered).toBe(leaving);
       expect(call.getState().phase).toBe('connected');
       expect(session.leave).toHaveBeenCalledOnce();
