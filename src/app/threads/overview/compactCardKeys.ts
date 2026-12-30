@@ -1,5 +1,7 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { isComposingKey } from '../../lib/keyboard';
 import { tabbablesOf } from '../../lib/overlayFocus';
+import { usesCommandKey } from '../../shortcuts/shortcuts';
 
 /** The button of a Compact room card (room overview or Thread Board column) that opens its thread. */
 const COMPACT_ROOM_CARD_SELECTOR = '[data-compact-room-view] [data-thread-root-id]';
@@ -228,23 +230,27 @@ export const handleCardArrowKey = (event: ReactKeyboardEvent<HTMLElement>): void
 
 /** Finish a projected view's End before native scrolling can aim at an estimated extent. */
 export const handleProjectedViewEnd = (event: ReactKeyboardEvent<HTMLElement>): void => {
-  const { currentTarget: view, target } = event;
+  const { currentTarget: view, target, key, ctrlKey, metaKey } = event;
+  const plainEnd = key === 'End' && !ctrlKey && !metaKey;
+  const alias =
+    (key === 'ArrowDown' && metaKey && !ctrlKey && usesCommandKey()) ||
+    (key === 'End' && ctrlKey && !metaKey && !usesCommandKey());
   if (
     event.defaultPrevented ||
-    event.key !== 'End' ||
+    (!plainEnd && !alias) ||
     event.altKey ||
-    event.ctrlKey ||
-    event.metaKey ||
     event.shiftKey ||
+    isComposingKey(event) ||
     !(target instanceof HTMLElement) ||
     compactViewOf(target) !== view
   )
     return;
-  if (
-    target !== view &&
-    !target.matches('button[type="button"]:enabled:not([data-thread-root-id])')
-  )
-    return;
+  // Plain End stays with the existing card and track handlers.
+  const button =
+    target.matches('button[type="button"]:enabled') &&
+    (alias || !target.hasAttribute('data-thread-root-id'));
+  const track = alias && target.parentElement === view && target.matches('[role="scrollbar"]');
+  if (target !== view && !button && !track) return;
   if (
     target.closest(
       'dialog, [role="dialog"], [role="menu"], [contenteditable]:not([contenteditable="false"])'

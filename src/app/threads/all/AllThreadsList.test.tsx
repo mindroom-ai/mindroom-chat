@@ -520,64 +520,87 @@ describe('AllThreadsList', () => {
     expect(last.getBoundingClientRect().bottom).toBe(view.clientHeight);
   });
 
-  it.each(['view', 'section', 'action', 'space'] as const)(
-    'handles non-card End only on a projected list (%s)',
-    (from) => {
-      vi.useFakeTimers();
-      stubCompactLayout({
-        viewAttr: 'data-space-threads-list',
-        clampScrollTop: true,
-        clientHeight: 800,
-        rowHeight: (row) => {
-          const id = row.dataset.scrollAnchor;
-          if (!id) return Number.parseFloat(row.style.height) || 0;
-          return Number(id.slice(1)) < 28 ? 96 : 140;
-        },
-      });
-      const entries = coldBackEntries().slice(0, from === 'space' ? 12 : 104);
-      const { container, shellOf } = renderList(entries, {
-        appWide: from !== 'space',
-        sections: [{ id: 'needsYou', rootIds: entries.map(({ key }) => key) }],
-      });
-      tickFrames(8);
-      const view = container.querySelector<HTMLElement>('[data-space-threads-list]')!;
-      const toggle = view.querySelector<HTMLButtonElement>('[data-compact-section] button')!;
-      const target =
-        from === 'view'
-          ? view
-          : from === 'action'
-            ? view.querySelector<HTMLButtonElement>('[data-compact-thread-more]')!
-            : toggle;
-      act(() => target.focus());
-      if (from === 'space') {
-        expect(fireEvent.keyDown(target, { key: 'End' })).toBe(true);
-        expect(view.scrollTop).toBe(0);
-        return;
-      }
-
-      expect(shellOf(ROOM_A, '$103')).toBeNull();
-      expect(fireEvent.keyDown(target, { key: 'End', shiftKey: true })).toBe(true);
-      target.addEventListener('keydown', (event) => event.preventDefault(), { once: true });
-      expect(fireEvent.keyDown(target, { key: 'End' })).toBe(false);
-      const nested = document.createElement('div');
-      nested.innerHTML =
-        '<input><div role="menu"><button type="button">Menu action</button></div>' +
-        '<div style="overflow-y: auto"><button type="button">Nested scroll action</button></div>';
-      toggle.parentElement!.append(nested);
-      for (const control of nested.querySelectorAll<HTMLElement>('input, button')) {
-        act(() => control.focus());
-        expect(fireEvent.keyDown(control, { key: 'End' })).toBe(true);
-      }
-      nested.remove();
+  it.each([
+    ['view', 'plain'],
+    ['section', 'plain'],
+    ['action', 'plain'],
+    ['space', 'plain'],
+    ['section', 'mac'],
+    ['section', 'linux'],
+    ['card', 'mac'],
+    ['scrollbar', 'linux'],
+    ['space', 'linux'],
+  ] as const)('handles projected scroll-to-end (%s, %s)', (from, gesture) => {
+    const apple = gesture === 'mac';
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue(apple ? 'MacIntel' : 'Linux x86_64');
+    const macEnd = { key: 'ArrowDown', metaKey: true };
+    const linuxEnd = { key: 'End', ctrlKey: true };
+    const end = gesture === 'plain' ? { key: 'End' } : apple ? macEnd : linuxEnd;
+    vi.useFakeTimers();
+    stubCompactLayout({
+      viewAttr: 'data-space-threads-list',
+      clampScrollTop: true,
+      clientHeight: 800,
+      rowHeight: (row) => {
+        const id = row.dataset.scrollAnchor;
+        if (!id) return Number.parseFloat(row.style.height) || 0;
+        return Number(id.slice(1)) < 28 ? 96 : 140;
+      },
+    });
+    const entries = coldBackEntries().slice(0, from === 'space' ? 12 : 104);
+    const { container, shellOf } = renderList(entries, {
+      appWide: from !== 'space',
+      sections: [{ id: 'needsYou', rootIds: entries.map(({ key }) => key) }],
+    });
+    tickFrames(8);
+    const view = container.querySelector<HTMLElement>('[data-space-threads-list]')!;
+    const toggle = view.querySelector<HTMLButtonElement>('[data-compact-section] button')!;
+    const target = {
+      view,
+      section: toggle,
+      action: view.querySelector<HTMLButtonElement>('[data-compact-thread-more]')!,
+      card: view.querySelector<HTMLButtonElement>('button[data-thread-root-id]')!,
+      scrollbar: view.querySelector<HTMLElement>(':scope > [role="scrollbar"]')!,
+      space: toggle,
+    }[from];
+    act(() => target.focus());
+    if (from === 'space') {
+      expect(fireEvent.keyDown(target, end)).toBe(true);
       expect(view.scrollTop).toBe(0);
-
-      act(() => target.focus());
-      expect.soft(fireEvent.keyDown(target, { key: 'End' })).toBe(false);
-      expect.soft(view.scrollTop).toBe(view.scrollHeight - view.clientHeight);
-      expect(shellOf(ROOM_A, '$103')?.getBoundingClientRect().bottom).toBe(view.clientHeight);
-      expect(document.activeElement).toBe(target);
+      return;
     }
-  );
+
+    expect(shellOf(ROOM_A, '$103')).toBeNull();
+    expect(fireEvent.keyDown(target, { ...end, shiftKey: true })).toBe(true);
+    if (gesture !== 'plain') {
+      for (const keys of [
+        apple ? linuxEnd : macEnd,
+        { ...end, altKey: true },
+        { ...end, metaKey: true, ctrlKey: true },
+        { ...end, isComposing: true },
+      ])
+        expect(fireEvent.keyDown(target, keys)).toBe(true);
+    }
+    target.addEventListener('keydown', (event) => event.preventDefault(), { once: true });
+    expect(fireEvent.keyDown(target, end)).toBe(false);
+    const nested = document.createElement('div');
+    nested.innerHTML =
+      '<input><div role="menu"><button type="button">Menu action</button></div>' +
+      '<div style="overflow-y: auto"><button type="button">Nested scroll action</button></div>';
+    toggle.parentElement!.append(nested);
+    for (const control of nested.querySelectorAll<HTMLElement>('input, button')) {
+      act(() => control.focus());
+      expect(fireEvent.keyDown(control, end)).toBe(true);
+    }
+    nested.remove();
+    expect(view.scrollTop).toBe(0);
+
+    act(() => target.focus());
+    expect.soft(fireEvent.keyDown(target, end)).toBe(false);
+    expect.soft(view.scrollTop).toBe(view.scrollHeight - view.clientHeight);
+    expect(shellOf(ROOM_A, '$103')?.getBoundingClientRect().bottom).toBe(view.clientHeight);
+    expect(document.activeElement).toBe(target);
+  });
 
   it('saves the committed ordinals when reordering and departing in one commit', () => {
     vi.useFakeTimers();
