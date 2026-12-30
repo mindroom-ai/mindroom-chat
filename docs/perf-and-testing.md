@@ -133,19 +133,20 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
 
 - **Bundle size (`scripts/perf/bundle-report.mjs`)**:
   CI enforces independent gzip limits on initial JS, entry JS, and initial CSS for both the bare and shipped default-plugin builds.
-  Run these from the repository root to reproduce the two checks:
+  Run each block separately from the repository root to reproduce its CI check.
+
+  **Bare build (used for CI smoke specs):**
 
   ```bash
-  # Bare build (also used for CI smoke specs).
   MINDROOM_CLIENT_PLUGINS= npx vite build &&
     MINDROOM_CLIENT_PLUGINS= just bundle-report  # dist/ and scripts/perf/bundle-budget.json
+  ```
 
-  # Shipped default-plugin build (keep its output separate from the bare build).
-  (
-    unset MINDROOM_CLIENT_PLUGINS
-    bash scripts/build.sh --outDir build/bundled-web &&
-      node scripts/perf/bundle-report.mjs build/bundled-web --budget scripts/perf/bundle-budget-bundled.json
-  )
+  **Shipped default-plugin build (separate output directory):**
+
+  ```bash
+  env -u MINDROOM_CLIENT_PLUGINS bash scripts/build.sh --outDir build/bundled-web &&
+    env -u MINDROOM_CLIENT_PLUGINS node scripts/perf/bundle-report.mjs build/bundled-web --budget scripts/perf/bundle-budget-bundled.json
   ```
 
   The reporter exits `1` if any limit is exceeded and `--json <file>` records exact byte counts.
