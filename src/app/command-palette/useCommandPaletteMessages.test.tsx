@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import {
   createClient,
@@ -33,6 +33,9 @@ import {
   recordAllThreadsRemovals,
 } from '../event-store/cache/eventRepository';
 import { recallTargetKey } from '../search/recallSources';
+import { CommandPalette } from './CommandPalette';
+import { buildCommandPaletteThreadItems } from './commandPaletteThreadItems';
+import type { CommandPaletteSource } from './commandPaletteItems';
 import { hasEncryptedRooms, useCommandPaletteMessages } from './useCommandPaletteMessages';
 
 type PendingSearch = {
@@ -101,7 +104,8 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => clien
 vi.mock('../matrix/session/useSessionStore', () => ({
   useActiveSession: () => ({ sessionId: 'test-session' }),
 }));
-vi.mock('../event-store/cache/db', () => ({
+vi.mock('../event-store/cache/db', async (original) => ({
+  ...(await original<typeof import('../event-store/cache/db')>()),
   loadCachedThreadSummaries: vi.fn().mockResolvedValue(new Map()),
   saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
   saveCachedThreadSummary: vi.fn().mockResolvedValue(undefined),
@@ -924,6 +928,105 @@ it('withdraws and revokes a server title, but not a reply, when its root is reda
   expect(ids()).toEqual([replyId]);
   expect(checks.map((authorize) => authorize())).toEqual([false, true]);
 });
+
+it.each([
+  ['all', 'root'],
+  ['messages', 'root'],
+  ['messages', 'notice'],
+  ['messages', 'edit'],
+] as const)(
+  'keeps the rendered %s reply without resurrecting its indexed title after removing %s',
+  async (tab, removed) => {
+    const rootId = `$indexed-root-${tab}-${removed}`;
+    const noticeId = `$indexed-notice-${tab}-${removed}`;
+    const editId = `$indexed-edit-${tab}-${removed}`;
+    const room = new Room(
+      ROOM,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@me:example.org'
+    );
+    const title = 'Walrus indexed title';
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: rootId,
+      threadRootEvent: new MatrixEvent(hitOf(rootId, 'Cached original context').result),
+      evidence: {},
+      summaryInfo: { eventId: noticeId, replacingEventId: editId, eventTs: 2, summaryText: title },
+    })!;
+    setIndex([entry]);
+    const threads = buildCommandPaletteThreadItems({
+      index: new Map([[entry.key, entry]]),
+      visits: [],
+      getRoom: () => room,
+      isVisible: () => true,
+      onOpenThread: vi.fn(),
+      onOpenRecentThread: vi.fn(),
+      t: ((text: string) => text) as Parameters<typeof buildCommandPaletteThreadItems>[0]['t'],
+    });
+    expect(threads[0]?.summaryText).toBe(title);
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM] });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const source: CommandPaletteSource = {
+      actions: [],
+      commands: [],
+      rooms: [],
+      threads,
+      pages: {} as CommandPaletteSource['pages'],
+      getUsers: () => [],
+    };
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    try {
+      const view = render(
+        <Provider store={store}>
+          <QueryClientProvider client={queryClient}>
+            <DestinationTestProvider navigate={navigate}>
+              <CommandPalette
+                initialTab={tab}
+                initialQuery="walrus"
+                requestClose={vi.fn()}
+                source={source}
+                useMessages={useCommandPaletteMessages}
+                usePeople={() => ({ status: 'idle', items: [] })}
+              />
+            </DestinationTestProvider>
+          </QueryClientProvider>
+        </Provider>
+      );
+      await waitFor(() => expect(pending).toHaveLength(1));
+      const reply = hitOf('$reply', 'Walrus ordinary reply', {
+        'm.relates_to': threadRelation(rootId),
+      });
+      await act(async () => pending.shift()?.resolve(responseOf(reply)));
+      const option = await view.findByRole('option', { name: /Walrus ordinary reply/ });
+      expect(option.textContent).toContain(title);
+      if (tab === 'all')
+        expect(view.getByRole('option', { name: /^Walrus indexed title/ })).toBeTruthy();
+      act(() => recordRedaction({ root: rootId, notice: noticeId, edit: editId }[removed]));
+      expect(option.textContent).not.toContain(title);
+      if (removed === 'root') {
+        expect(option.textContent).not.toContain('Cached original context');
+        expect(option.textContent).toContain('Thread');
+        expect(view.queryByRole('option', { name: /^Walrus indexed title/ })).toBeNull();
+      } else expect(option.textContent).toContain('Cached original context');
+      expect(option.textContent).toContain('Walrus ordinary reply');
+      fireEvent.click(option);
+      expect(openResult).toHaveBeenCalledExactlyOnceWith(
+        ROOM,
+        { mainEventId: '$reply', threadRootId: rootId },
+        { authorize: expect.any(Function) }
+      );
+      expect((openResult.mock.lastCall?.[2].authorize as () => boolean)()).toBe(true);
+      expect(client.fetchRoomEvent).not.toHaveBeenCalled();
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  }
+);
 
 it('shares a pending original lookup when the cold edit is selected', async () => {
   client.fetchRoomEvent.mockReturnValueOnce(new Promise<never>(() => {}));

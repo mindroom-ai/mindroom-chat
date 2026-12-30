@@ -170,6 +170,17 @@ const isSearchEventRemoved = (
   ((!!room && isKnownRedactedEventId(room, id)) ||
     (!!sessionId && isAllThreadsEventRemoved(sessionId, roomId, id)));
 
+export const canUseSearchTitle = (
+  room: MaybeRoom,
+  sessionId: string | undefined,
+  roomId: string,
+  rootId: string,
+  info?: ThreadSummaryInfo
+) =>
+  ![rootId, info?.eventId, info?.replacingEventId].some((id) =>
+    isSearchEventRemoved(room, sessionId, roomId, id)
+  );
+
 export const searchThreadKey = (roomId: string, id: string) => `${roomId}\u0000${id}`;
 
 export type SearchOriginals = Readonly<Record<string, SearchHitOriginal | undefined>>;
@@ -277,45 +288,65 @@ export const searchNoticeRevisions = (
     if (resolved.has(key)) return resolved.get(key);
     const removed = (eventId?: string) => isSearchEventRemoved(room, sessionId, roomId, eventId);
     const live = room?.findEventById?.(id);
-    let best: NoticeRevision | undefined;
+    const copies: MatrixEvent[] = [];
     if (
-      room &&
       live instanceof MatrixEvent &&
       live.getSender() === sender &&
       isThreadSummaryContent(live.getOriginalContent())
-    ) {
-      const view = resolveThreadRevision(room, id, [live]);
-      const revision = view?.source.edit;
-      if (view?.content)
-        best = removed(revision?.eventId)
-          ? { content: live.getOriginalContent(), ts: live.getTs() }
-          : { content: view.content, ts: live.getTs(), revision };
-    }
-    for (const raw of [...sources.events(roomId, id), sources.original(roomId, id)]) {
+    )
+      copies.push(live);
+    const edits = new Set<MatrixEvent>();
+    let best: NoticeRevision | undefined;
+    for (const raw of new Set([...sources.events(roomId, id), sources.original(roomId, id)])) {
       if (
         !raw ||
         raw.sender !== sender ||
+        (raw.room_id && raw.room_id !== roomId) ||
         !raw.content ||
         removed(raw.event_id) ||
         raw.unsigned?.redacted_because
       )
         continue;
+      if (raw.event_id !== id) {
+        edits.add(new MatrixEvent(raw));
+        continue;
+      }
+      if (!isThreadSummaryContent(raw.content)) continue;
+      const type = raw.type ?? 'm.room.message';
       const view = readSearchRevision(
-        { ...raw, room_id: roomId, sender, content: raw.content },
+        { ...raw, type, room_id: roomId, sender, content: raw.content },
         removed
       );
-      const revision =
-        raw.event_id === id
-          ? getReplacementRevision(sender, view.edit)
-          : room && threadEditRevision(room, id, sender, new MatrixEvent(raw));
-      if (raw.event_id === id ? !isThreadSummaryContent(raw.content) : !revision) continue;
-      if (!best || compareReplacementRevision(revision ?? undefined, best.revision) > 0)
+      if (room) copies.push(new MatrixEvent(view.event));
+      // A search bundle can omit event type or relation metadata. Keep its wire fallback,
+      // but do not use it to bypass validation of a complete replacement.
+      const edit = view.edit;
+      const relation = edit?.content?.['m.relates_to'];
+      const wire =
+        edit &&
+        (!room || !edit.type || !relation) &&
+        (!edit.room_id || edit.room_id === roomId) &&
+        (!edit.type || edit.type === type) &&
+        (!relation || (relation.rel_type === RelationType.Replace && relation.event_id === id));
+      const revision = wire ? getReplacementRevision(sender, edit) : undefined;
+      if (!best || compareReplacementRevision(revision, best.revision) > 0)
         best = {
-          content: view.content,
+          content: !edit || wire ? view.content : raw.content,
           ts: raw.origin_server_ts ?? 0,
-          revision: revision ?? undefined,
+          revision,
         };
     }
+    const view =
+      room &&
+      resolveThreadRevision(room, id, copies, undefined, undefined, {
+        edits: new Map([[id, edits]]),
+        isRemoved: (eventId) => !!sessionId && isAllThreadsEventRemoved(sessionId, roomId, eventId),
+      });
+    if (
+      view?.content &&
+      (!best || compareReplacementRevision(view.source.edit, best.revision) >= 0)
+    )
+      best = { content: view.content, ts: view.event?.getTs() ?? 0, revision: view.source.edit };
     resolved.set(key, best);
     return best;
   };
@@ -429,7 +460,7 @@ export const searchThreadTitles = (
     if (selected.has(key)) return selected.get(key);
     const room = getRoom(roomId);
     const removed = (id?: string) => isSearchEventRemoved(room, sessionId, roomId, id);
-    if (removed(rootId)) return undefined;
+    if (!canUseSearchTitle(room, sessionId, roomId, rootId)) return undefined;
     const thread = room?.getThread?.(rootId);
     const revisions = [
       ...(evidence.get(key) ?? []),
@@ -439,7 +470,7 @@ export const searchThreadTitles = (
       getBundledTitle(room, thread?.rootEvent ?? room?.findEventById?.(rootId), removed),
     ].filter(
       (info): info is ThreadSummaryInfo =>
-        !!info && !removed(info.eventId) && !removed(info.replacingEventId)
+        !!info && canUseSearchTitle(room, sessionId, roomId, rootId, info)
     );
     const result = { title: pickSearchThreadTitle(revisions), revisions };
     selected.set(key, result);

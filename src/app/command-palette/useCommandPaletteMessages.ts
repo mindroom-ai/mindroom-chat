@@ -26,6 +26,7 @@ import {
 } from '../threads/cross-room/crossRoomThreadIndex';
 import { findFirstHighlight } from '../search/highlightRegex';
 import {
+  canUseSearchTitle,
   getSearchResultOpenTarget,
   searchSources,
   type SearchOriginals,
@@ -115,6 +116,8 @@ export type CommandPaletteMessages = {
   titles?: ReadonlyMap<string, ServerTitle>;
   /** Per-notice display evidence, including edits that withdrew a title. */
   titleRevisions?: ReadonlyMap<string, readonly ThreadSummaryInfo[]>;
+  /** Whether this canonical root and optional title revision are still available. */
+  canUseTitle?: (key: string, info?: ThreadSummaryInfo) => boolean;
   /** Opens the full message search page for `term`. */
   openSearchPage: (term: string) => void;
 };
@@ -363,6 +366,11 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     items,
     titles,
     titleRevisions,
+    canUseTitle: (key, info) => {
+      if (!key.startsWith('["title",')) return true;
+      const [, roomId, rootId] = JSON.parse(key) as ['title', string, string];
+      return canUseSearchTitle(client.getRoom(roomId), sessionId, roomId, rootId, info);
+    },
     encryptedRooms,
     openSearchPage: (searchTerm) =>
       openDestination({

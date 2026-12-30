@@ -1,4 +1,12 @@
-import { IResultContext, ISearchResult } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  IResultContext,
+  ISearchResult,
+  MatrixEvent,
+  Room,
+} from 'matrix-js-sdk';
+import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { parseRecallQuery } from './recallIndex';
@@ -498,6 +506,45 @@ describe('collapseThreadTitleHits', () => {
       const [shown] = collapseThreadTitleHits([input], parseRecallQuery(term), titles);
       expect(shown?.groups[0]?.items[0]?.threadSummary?.summaryText).toBe(expected);
       expect(shown?.hidden).toBe(expected ? 0 : 1);
+    }
+  );
+
+  it.each(['page', 'palette'] as const)(
+    'matches the synced replacement of an unloaded original notice on %s',
+    (surface) => {
+      const stale = title('$notice', '$root', undefined, 'Blue spark draft');
+      const { room_id: roomId, sender } = stale.event;
+      const client = createClient({ baseUrl: 'https://example.org' });
+      const room = new Room(roomId, client, '@me:example.org');
+      const stop = keepSyncedEdits(client);
+      const replacement = title('$edit', '$root', roomId, 'Budget approved');
+      try {
+        client.emit(
+          ClientEvent.Event,
+          new MatrixEvent({
+            ...replacement.event,
+            sender,
+            origin_server_ts: stale.event.origin_server_ts + 1,
+            content: {
+              'm.new_content': replacement.event.content,
+              'm.relates_to': { rel_type: 'm.replace', event_id: stale.event.event_id },
+            },
+          })
+        );
+        expect(room.findEventById(stale.event.event_id)).toBeUndefined();
+        const project = (term: string) =>
+          projectSearchPages([page([stale])], parseRecallQuery(term), () => room, undefined, {
+            surface,
+            localTitle: () => undefined,
+          });
+        expect(project('"blue spark"').pages[0]?.groups).toEqual([]);
+        expect(project('"budget approved"').pages[0]?.groups[0]?.items[0]).toMatchObject({
+          target: { mainEventId: stale.event.event_id, threadRootId: '$root', threadTitle: true },
+          threadSummary: { summaryText: 'Budget approved', replacingEventId: '$edit' },
+        });
+      } finally {
+        stop();
+      }
     }
   );
 

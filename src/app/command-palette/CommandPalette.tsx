@@ -392,10 +392,12 @@ export function CommandPalette({
       ];
     }
     const evidence = new Map<string, Set<ThreadSummaryInfo>>();
+    const usable = (key: string, info?: ThreadSummaryInfo) =>
+      messages.canUseTitle?.(key, info) ?? true;
     const addTitle = (info?: ThreadSummaryInfo, key?: string) => {
       if (!key) return;
       const versions = evidence.get(key) ?? new Set<ThreadSummaryInfo>();
-      if (info) versions.add(info);
+      if (info && usable(key, info)) versions.add(info);
       evidence.set(key, versions);
     };
     const addRowTitle = (row: ExecutableCommandPaletteItem) => {
@@ -427,9 +429,15 @@ export function CommandPalette({
       const marks = new Map(section.marks);
       const items = section.items.flatMap((row) => {
         if (row.kind !== 'thread' || row.openRecall) return [row];
+        if (!usable(row.id)) return [];
         const titleInfo = displayTitles.get(row.id);
         const title = titleInfo?.summaryText;
-        if (!title && (!row.titleInfo?.summaryText || !displayTitles.has(row.id))) return [row];
+        if (
+          !title &&
+          (!row.titleInfo?.summaryText ||
+            (!displayTitles.has(row.id) && usable(row.id, row.titleInfo)))
+        )
+          return [row];
         if (title && (titleInfo === row.titleInfo || title === row.summaryText)) return [row];
         const summaryText = title ?? row.untitledSummaryText;
         if (!summaryText) return [];
@@ -459,7 +467,9 @@ export function CommandPalette({
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
     const extra = (recall?.items ?? []).flatMap<ExecutableCommandPaletteItem>((row) => {
       if (listed.has(row.id)) return [];
-      if (row.kind !== 'thread' || row.related || !row.titleInfo) return [row];
+      if (row.kind !== 'thread' || row.related) return [row];
+      if (!usable(row.id)) return [];
+      if (!row.titleInfo) return [row];
       const latest = displayTitles.get(row.id);
       if (!displayTitles.has(row.id) || sameTitleRevision(latest, row.titleInfo)) return [row];
       const server = messages.titles?.get(row.id);
@@ -515,7 +525,7 @@ export function CommandPalette({
       const key = candidate.kind === 'message' && candidate.threadTitleKey;
       const title = key ? displayTitles.get(key) : undefined;
       const row =
-        candidate.kind === 'message' && key && title !== candidate.titleInfo
+        candidate.kind === 'message' && key && (title !== candidate.titleInfo || !usable(key))
           ? { ...candidate, threadName: title?.summaryText ?? '', titleInfo: title }
           : candidate;
       const previous = ranked.get(row.id);
