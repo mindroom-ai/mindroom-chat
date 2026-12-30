@@ -20,7 +20,7 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAppTheme } from '../../theme/appliedTheme';
 import { LightTheme, MidnightTheme } from '../../theme/useTheme';
@@ -36,6 +36,7 @@ import {
   revealActiveRangeDetails,
 } from '../../timeline/find/timelineFindHighlights';
 import { ToolCallMessageContext, type ToolCallMessage } from '../agent-run/toolCallStatus';
+import { AskAgentToFix } from '../AskAgentToFix';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import type { ImageOverlay } from '../content/ImageOverlay';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from './react-custom-html-parser';
@@ -102,8 +103,6 @@ vi.mock('./MermaidBlock.css', () =>
       'FailedHeader',
       'FailedToggle',
       'FailedLabel',
-      'FixAction',
-      'FixAlert',
       'FailedBody',
       'ParserDetail',
     ].map((n) => [n, n])
@@ -750,24 +749,30 @@ const actionFixture = () => {
     cancelPendingEvent,
     sendMessage,
   }) as unknown as MatrixClient;
-  const makeTree = (
-    source = basicSource,
-    options: ToolCallMessage & { highlightRegex?: RegExp } = {}
-  ) => (
+  const makeActionTree = (children: ReactNode, options: ToolCallMessage = {}) => (
     <MatrixClientProvider value={client}>
       <ToolCallMessageContext value={{ roomId: ROOM, eventId: EVENT, sender: AGENT, ...options }}>
-        {parse(
-          block(source),
-          getReactCustomHtmlParser(client, undefined, {
-            linkifyOpts: LINKIFY_OPTS,
-            highlightRegex: options.highlightRegex,
-          })
-        )}
+        {children}
       </ToolCallMessageContext>
     </MatrixClientProvider>
   );
+  const makeTree = (
+    source = basicSource,
+    options: ToolCallMessage & { highlightRegex?: RegExp } = {}
+  ) =>
+    makeActionTree(
+      parse(
+        block(source),
+        getReactCustomHtmlParser(client, undefined, {
+          linkifyOpts: LINKIFY_OPTS,
+          highlightRegex: options.highlightRegex,
+        })
+      ),
+      options
+    );
   return {
     makeTree,
+    makeActionTree,
     makeEvent,
     client,
     live,
@@ -781,6 +786,40 @@ const actionFixture = () => {
     },
   };
 };
+
+it('requests a non-Mermaid fix only for the current diagnostic', async () => {
+  const { makeActionTree, sendMessage } = actionFixture();
+  const tree = (diagnostic: string) =>
+    makeActionTree(
+      <AskAgentToFix
+        source="enabled ="
+        diagnostic={diagnostic}
+        prompt="Please fix this configuration."
+        summary="Configuration details"
+        tooLargeMessage="This configuration is too large to send."
+      />
+    );
+  vi.useFakeTimers();
+  const view = render(tree('Invalid value'));
+  fireEvent.click(ask());
+  view.rerender(tree('Missing value'));
+  await advance(2500);
+  expect(sendMessage).not.toHaveBeenCalled();
+
+  fireEvent.click(ask());
+  await advance(2500);
+  expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+    ROOM,
+    expect.objectContaining({
+      body: expect.stringContaining(`${AGENT} Please fix this configuration.`),
+      formatted_body: expect.stringContaining(
+        '<details><summary>Configuration details</summary><pre><code>enabled =</code></pre>' +
+          '<pre>Missing value</pre></details>'
+      ),
+    }),
+    'txn-1'
+  );
+});
 
 describe('unavailable Mermaid diagrams', () => {
   it.each([

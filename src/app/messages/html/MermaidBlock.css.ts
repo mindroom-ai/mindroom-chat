@@ -1,5 +1,4 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { color } from 'folds';
 import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 
 // Styles for rendered Mermaid diagrams inside CodeBlock frames.
@@ -72,34 +71,18 @@ export const FailedHeader = style({
   minInlineSize: 0,
 });
 
-const coarseTarget = { '@media': { '(pointer: coarse)': { minBlockSize: 44 } } } as const;
-
 export const FailedToggle = style([
   disclosure.Header,
-  coarseTarget,
   {
     // The shared header normally takes the whole row; leave room for its sibling action.
     flex: '1 1 10rem',
     minInlineSize: 0,
     overflowWrap: 'anywhere',
+    '@media': { '(pointer: coarse)': { minBlockSize: 44 } },
   },
 ]);
 
 export const FailedLabel = style({ flex: 1 });
-
-export const FixAction = style([
-  coarseTarget,
-  {
-    marginInline: 4,
-    maxInlineSize: '100%',
-  },
-]);
-
-export const FixAlert = style({
-  flexBasis: '100%',
-  padding: '0.375rem 0.75rem',
-  color: color.Critical.Main,
-});
 
 export const FailedBody = style([disclosure.Body, { fontSize: '0.75rem' }]);
 
