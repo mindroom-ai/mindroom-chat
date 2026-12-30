@@ -8,10 +8,10 @@ import {
   loadSearchHitOriginal,
   resolveSearchOriginalThread,
   getSearchResultOpenTarget,
-  projectSearchHit,
-  searchThreadTitles,
   resolveSyncSearchHitThread,
 } from './searchResultOpenTarget';
+import { parseRecallQuery } from './recallIndex';
+import { projectSearchPages } from './useMessageSearch';
 
 vi.mock('../event-store/cache/db', () => ({
   loadCachedThreadSummaries: vi.fn().mockResolvedValue(new Map()),
@@ -205,14 +205,16 @@ describe('search hit thread resolution', () => {
 
   it('compares index, cache, local root, and hit bundles chronologically', () => {
     const hit = ev(ROOT, {}, bundled('$s2', 'Newer hit', 5000));
+    const context = { events_before: [], events_after: [], profile_info: {} };
     const cache = { summaryText: 'Older cache', eventTs: 2000 };
     const resolve = (ts: number, text: string, index?: typeof cache) =>
-      searchThreadTitles(
-        [projectSearchHit(hit, mkRoom(), undefined, sync(hit))!],
-        undefined,
+      projectSearchPages(
+        [{ items: [{ event: hit, rank: 1, context }], highlights: [], hidden: 0 }],
+        parseRecallQuery(''),
         () => mkRoom({ [ROOT]: new MatrixEvent(ev(ROOT, {}, bundled('$loc', text, ts))) }),
-        () => index ?? cache
-      )(ROOM, ROOT)?.title?.summaryText;
+        undefined,
+        { localTitle: () => index ?? cache }
+      ).getSummary(ROOM, ROOT)?.summaryText;
     expect(resolve(1000, 'Old')).toBe('Newer hit');
     expect(resolve(9000, 'New')).toBe('New');
     expect(resolve(9000, 'New', { summaryText: 'Index latest', eventTs: 20000 })).toBe(

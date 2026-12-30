@@ -1998,6 +1998,29 @@ describe('CommandPalette recent visit sub-headers', () => {
     expect(renderer.root.findAll((node) => 'data-subgroup' in node.props)).toEqual([]);
   });
 
+  it.each([false, true])('labels only rendered recent threads (survivor: %s)', (hasSurvivor) => {
+    const removed = { ...SOURCE_WITH_RECENT.threads[0]!, recentVisitRank: 0 };
+    const ordinary = SOURCE_WITH_RECENT.threads[1]!;
+    const surviving = { ...removed, id: 'surviving-recent', recentVisitRank: 1 };
+    setMessages({ canUseTitle: (id) => id !== removed.id, canKeepUntitledThread: () => false });
+    const threads = [removed, ...(hasSurvivor ? [surviving] : []), ordinary];
+    const renderer = renderPalette({
+      source: { ...SOURCE_WITH_RECENT, threads },
+      initialTab: 'threads',
+    });
+    expect(optionIds(renderer)).toEqual(hasSurvivor ? [surviving.id, ordinary.id] : [ordinary.id]);
+    expect(getOptions(renderer).at(-1)?.props['aria-describedby']).toBeUndefined();
+    expect(sectionSubgroups(renderer, 'threads')).toEqual(
+      hasSurvivor
+        ? [
+            ['recent', 'Recently opened'],
+            ['other', 'Other threads'],
+          ]
+        : []
+    );
+    if (hasSurvivor) expect(getOptions(renderer)[0]?.props['aria-describedby']).toMatch(/-recent$/);
+  });
+
   it('hides sub-headers as soon as text is typed and restores them when cleared', async () => {
     const renderer = renderPalette({ source: SOURCE_WITH_RECENT });
     expect(sectionSubgroups(renderer, 'rooms')).toHaveLength(2);

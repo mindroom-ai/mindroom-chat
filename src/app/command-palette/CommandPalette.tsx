@@ -206,7 +206,7 @@ const buildStartChatSection = (
 });
 
 const getSectionRecentVisits = (
-  section: CommandPaletteLocalSection,
+  section: Pick<CommandPaletteLocalSection, 'id' | 'items'>,
   searchText: string,
   tab: CommandPaletteTab,
   t: TFunction
@@ -478,7 +478,7 @@ export function CommandPalette({
           marks,
           title: t(TAB_LABEL_KEYS[section.id]),
           busy: section.id === 'users' && people.status === 'loading',
-          recentVisits: getSectionRecentVisits(section, searchText, tab, t),
+          recentVisits: getSectionRecentVisits({ id: section.id, items }, searchText, tab, t),
         },
       ];
     });

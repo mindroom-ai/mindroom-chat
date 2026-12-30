@@ -166,7 +166,7 @@ export const projectSearchPages = (
     raw.flatMap(({ items }) => items),
     originals
   );
-  const noticeFor = searchNoticeRevisions(sources, sessionId);
+  const { noticeFor, bundledRevisions } = searchNoticeRevisions(sources, sessionId);
   const pages = raw.map(({ items }) =>
     items.flatMap((item) => {
       const { event } = item;
@@ -181,7 +181,13 @@ export const projectSearchPages = (
     })
   );
   const hits = pages.flat();
-  const getTitleEvidence = searchThreadTitles(hits, sessionId, getRoom, localTitle);
+  const getTitleEvidence = searchThreadTitles(
+    hits,
+    sessionId,
+    getRoom,
+    localTitle,
+    bundledRevisions
+  );
   const getSummary = (roomId: string, rootId: string) => getTitleEvidence(roomId, rootId)?.title;
   const eligible = new Map<string, (typeof hits)[number]>();
   const listed = new Set<string>();

@@ -1239,11 +1239,12 @@ it.each(['direct', 'old phrase', 'new phrase', 'withdrawn'] as const)(
   }
 );
 
-it.each(['accepted', 'different sender', 'redacted'] as const)(
+it.each(['accepted', 'different sender', 'redacted', 'only direct notice'] as const)(
   'keeps the earlier direct title and clears a stale downloaded breadcrumb only for an accepted bundled withdrawal (%s)',
   async (status) => {
     const rootId = `$bundled-withdrawal-${status}`;
-    const staleTitle = 'Budget draft';
+    const onlyDirect = status === 'only direct notice';
+    const staleTitle = onlyDirect ? 'Purple lantern draft' : 'Budget draft';
     const stale = hitOf('$bundle-stale', staleTitle, titleContent(staleTitle, rootId)).result;
     const edit = hitOf(`$bundle-withdrawal-edit-${status}`, '* Budget approved', {
       'm.relates_to': { rel_type: 'm.replace', event_id: stale.event_id },
@@ -1312,20 +1313,40 @@ it.each(['accepted', 'different sender', 'redacted'] as const)(
                 }}
                 useMessages={useCommandPaletteMessages}
                 usePeople={() => ({ status: 'idle', items: [] })}
-                useRecall={() => ({ ready: true, items: [downloaded] })}
+                useRecall={() => ({ ready: true, items: onlyDirect ? [] : [downloaded] })}
               />
             </DestinationTestProvider>
           </QueryClientProvider>
         </Provider>
       );
       await waitFor(() => expect(pending).toHaveLength(1));
-      await act(async () => pending.shift()?.resolve(responseOf(root, earlier)));
+      const ordinary = hitOf('$bundled-withdrawal-reply', downloaded.snippet, {
+        'm.relates_to': threadRelation(rootId),
+      });
+      await act(async () =>
+        pending
+          .shift()
+          ?.resolve(
+            onlyDirect
+              ? responseOf({ ...earlier, result: stale }, root, ordinary)
+              : responseOf(root, earlier)
+          )
+      );
       await view.findByRole('option', { name: /Purple lantern context/ });
       const reply = view.getByRole('option', { name: /Purple lantern checklist/ });
       const directTitle = view
         .getAllByRole('option')
         .find((row) => row.dataset.itemId === downloaded.threadTitleKey);
-      if (status === 'accepted') {
+      if (onlyDirect) {
+        expect(directTitle).toBeUndefined();
+        expect(reply.textContent).not.toContain(staleTitle);
+        fireEvent.click(reply);
+        expect(openResult).toHaveBeenCalledExactlyOnceWith(
+          ROOM,
+          { mainEventId: ordinary.result.event_id, threadRootId: rootId },
+          { authorize: expect.any(Function) }
+        );
+      } else if (status === 'accepted') {
         expect(directTitle?.textContent).toContain('Purple lantern plan');
         expect(reply.textContent).toContain('Purple lantern plan');
         expect(reply.textContent).not.toContain(staleTitle);

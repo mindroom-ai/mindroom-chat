@@ -212,6 +212,83 @@ it('keeps 24 fallback rows including headers after a page error and replaces the
   expect(rows()).toEqual(['Kitchen', ids[0]]);
 });
 
+it.each(['withdrawn', 'foreign notice', 'redacted edit', 'newer title edit'] as const)(
+  'rechecks a shown title against a withdrawal on the next page (%s)',
+  async (kind) => {
+    const { roomIds, scroll, search, fetchRoomEvent } = mount();
+    const roomId = roomIds[0]!;
+    const rootId = `$paged-bundle-${kind}`;
+    const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+    const notice = hit('$paged-notice', roomId, 'Orbit draft', 1, {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': true,
+      ...relation,
+    });
+    const editId = `$paged-withdrawal-${kind}`;
+    const edit = (id: string, ts: number, content: object) =>
+      hit(id, roomId, '* Edited', ts, {
+        'm.new_content': content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: notice.result.event_id },
+      }).result;
+    const withdrawal = edit(editId, 3, { msgtype: 'm.text', body: 'Budget approved' });
+    if (kind === 'foreign notice') withdrawal.sender = '@bob:example.org';
+    const root = hit(rootId, roomId, 'Orbit context on page two', 0);
+    root.result.unsigned = {
+      'm.relations': {
+        'm.thread': {
+          'io.mindroom.title': {
+            ...notice.result,
+            sender: withdrawal.sender,
+            unsigned: { 'm.relations': { 'm.replace': withdrawal } },
+          },
+        },
+      },
+    };
+    if (kind === 'newer title edit')
+      notice.result.unsigned = {
+        'm.relations': {
+          'm.replace': edit('$paged-newer', 4, {
+            ...notice.result.content,
+            body: 'Orbit restored',
+          }),
+        },
+      };
+    const reply = hit('$paged-reply', roomId, 'Orbit reply checklist', 2, relation);
+    search.mockResolvedValueOnce(response([notice, reply], 'next'));
+    search.mockResolvedValueOnce(response([root]));
+    Object.defineProperties(scroll, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 3200 },
+    });
+    submit('"orbit"');
+    const options = () => screen.getAllByRole('button', { name: 'Open' });
+    const rowFor = (id: string) => options().find((option) => option.dataset.eventId === id);
+    await screen.findByText('reply checklist', { exact: false });
+    expect(rowFor(notice.result.event_id)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
+    if (kind === 'redacted edit')
+      act(() =>
+        recordAllThreadsRemovals(captureCacheStoreWriteLease(SESSION, roomId), new Set([editId]))
+      );
+    scroll.scrollTop = 2800;
+    fireEvent.scroll(scroll);
+    await screen.findByText('context on page two', { exact: false });
+    expect(!!rowFor(notice.result.event_id)).toBe(kind !== 'withdrawn');
+    expect(screen.getByRole('status').textContent).toMatch(
+      kind === 'withdrawn' ? /^2 results/ : /^3 results/
+    );
+    fireEvent.click(rowFor(reply.result.event_id)!);
+    expect(openRoom.thread).toHaveBeenCalledExactlyOnceWith(
+      roomId,
+      rootId,
+      reply.result.event_id,
+      expect.anything()
+    );
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(fetchRoomEvent).not.toHaveBeenCalled();
+  }
+);
+
 it.each(['notice', 'edit', 'root', 'fallback'] as const)(
   'withdraws a detached title after cache removal of its %s',
   async (kind) => {
