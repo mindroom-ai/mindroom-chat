@@ -40,10 +40,11 @@ const { mx, room, listeners } = vi.hoisted(() => {
   };
 });
 
+const viewedPath = vi.hoisted(() => ({ pathname: '/home/' }));
 vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
   useNavigationType: () => 'POP',
-  useLocation: () => ({ pathname: '/home/', search: '', hash: '' }),
+  useLocation: () => ({ pathname: viewedPath.pathname, search: '', hash: '' }),
   useParams: () => ({}),
   useSearchParams: () => [new URLSearchParams()],
 }));
@@ -116,6 +117,7 @@ const renderRoomWithCallPanel = async (active?: ActiveCall, mode: CallWindowMode
 
 describe('the call panel when its code cannot load', () => {
   beforeEach(() => {
+    viewedPath.pathname = '/home/';
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.stubGlobal(
       'ResizeObserver',
@@ -240,6 +242,26 @@ describe('the call panel when its code cannot load', () => {
       );
     }
   );
+
+  it('leaves focus on the conversation after a background click while Dock is waiting', async () => {
+    viewedPath.pathname = `/home/${encodeURIComponent(room.roomId)}/`;
+    const { call } = liveCall(room.roomId);
+    const { showRoom } = await renderRoomWithCallPanel({ call, kind: 'room' }, 'floating');
+    const dock = screen.getByRole('button', { name: 'Dock to the side' });
+    dock.focus();
+    fireEvent.click(dock);
+    expect(navigate.navigateRoom).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('call-window')).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+    showRoom();
+
+    const panel = screen.getByTestId('resizable-call-panel');
+    await within(panel).findByRole('button', { name: /^Close$/ });
+    expect(document.activeElement).toBe(document.body);
+  });
 
   it("docks the view of an agent call's own room into the conversation the call started from", async () => {
     const { call } = liveCall(room.roomId);

@@ -97,13 +97,7 @@ function DockButton({ home }: { home: CallOrigin }) {
     const sameRoom = here.roomId === home.roomId;
     if (sameRoom && !allowKeptThreadReplacement()) return;
     const alreadyThere = sameRoom && (!home.threadId || here.threadId === home.threadId);
-    if (alreadyThere) {
-      store.set(focusHandOffAtom, {
-        to: 'panel',
-        roomId: home.roomId,
-        from: document.activeElement,
-      });
-    } else queuePanelFocusHandOff(store, document, home.roomId);
+    queuePanelFocusHandOff(store, document, home.roomId);
     setMode('docked');
     // The docked panel shows in the room whose call view is open.
     setPanelRoom(home.roomId);
