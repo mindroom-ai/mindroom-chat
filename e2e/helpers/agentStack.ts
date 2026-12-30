@@ -191,6 +191,7 @@ export const signIn = async (
   // A new browser starts without the member list; its agent replies show their tool calls, which
   // the app hides until the reader shows them, since the specs check them.
   await page.addInitScript(() => {
+    if (window !== window.top) return;
     const stored = localStorage.getItem('settings');
     const settings = stored
       ? (JSON.parse(stored) as Record<string, unknown>)
