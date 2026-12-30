@@ -705,6 +705,7 @@ vi.mock('../../messages/html/react-custom-html-parser', () => ({
 
 vi.mock('../../rich-text/CustomHtml.css', () => ({
   Code: 'Code',
+  CodeBlockActionIcon: 'CodeBlockActionIcon',
 }));
 
 vi.mock('../RoomTimeline.css', () => ({

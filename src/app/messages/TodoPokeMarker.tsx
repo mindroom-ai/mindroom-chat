@@ -19,6 +19,7 @@ import { useSettingValue } from '../preferences/useSettingValue';
 import { ownDirectionBlock, revealDirectionControls } from '../ui/directional';
 import { useRevealOnOpen } from '../ui/disclosureReveal';
 import { Time } from './Time';
+import { useFindReveal } from './findReveal';
 import * as css from './TodoPokeMarker.css';
 
 const KEY = 'mindroomUi.messages.todoPokeMarker';
@@ -26,6 +27,7 @@ const COPIED_FEEDBACK_MS = 2000;
 
 export type TodoPokeMarkerProps = {
   poke: TodoPokeInfo;
+  eventId?: string;
   ts?: number;
   senderDisplayName?: string;
   senderId?: string;
@@ -50,11 +52,18 @@ const resolveAgentName = (
  * boilerplate while keeping actionable items immediately readable, with aligned priority pills and
  * copyable short IDs.
  */
-export function TodoPokeMarker({ poke, ts, senderDisplayName, senderId }: TodoPokeMarkerProps) {
+export function TodoPokeMarker({
+  poke,
+  eventId,
+  ts,
+  senderDisplayName,
+  senderId,
+}: TodoPokeMarkerProps) {
   const { t } = useTranslation();
   const [hour24Clock] = useHour24Clock();
   const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
   const [expanded, setExpanded] = useState(true);
+  useFindReveal(eventId, 'wake', !expanded, () => setExpanded(true));
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mountedRef = useRef(true);
@@ -137,7 +146,7 @@ export function TodoPokeMarker({ poke, ts, senderDisplayName, senderId }: TodoPo
       </div>
       {expanded && (
         <div ref={bodyRef} className={css.Body} data-todo-poke-list="true">
-          <ul id={listId} className={css.List}>
+          <ul id={listId} className={css.List} data-find-searchable="body">
             {poke.items.map((item, index) => {
               const itemKey = `${index}:${item.id}`;
               const isCopied = copiedKey === itemKey;
@@ -151,7 +160,7 @@ export function TodoPokeMarker({ poke, ts, senderDisplayName, senderId }: TodoPo
                   <span className={css.ItemTitle} {...ownDirectionBlock}>
                     {revealDirectionControls(item.title)}
                   </span>
-                  <span className={css.ItemMeta}>
+                  <span className={css.ItemMeta} data-find-ignore="">
                     <span className={css.PriorityPill[item.priority]}>
                       {t(`${KEY}.priority.${item.priority}`)}
                     </span>

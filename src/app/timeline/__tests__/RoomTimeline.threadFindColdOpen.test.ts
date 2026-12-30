@@ -386,11 +386,18 @@ it('remeasures hidden paste rows only when encrypted Find changes which files ar
   }
 });
 
-it.each([false, true])(
-  'reveals and highlights an absorbed quiet prompt in Find (thread=%s)',
-  async (threadView) => {
+it.each([
+  { threadView: false, kind: 'hook' },
+  { threadView: true, kind: 'hook' },
+  { threadView: true, kind: 'todo' },
+  { threadView: true, kind: 'trigger' },
+])(
+  'reveals and highlights an absorbed quiet prompt in Find (thread=$threadView, kind=$kind)',
+  async ({ threadView, kind }) => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const { TimelineViewport } = await import('../TimelineViewport');
+    const { TodoPokeMarker } = await import('../../messages/TodoPokeMarker');
+    const { TriggerWakeDetails } = await import('../../messages/TriggerWakeMarker');
     const threadId = '$root';
     const root = makeEvent(threadId, { ts: 1, isThreadRoot: threadView });
     const relation = threadView ? { rel_type: 'm.thread', event_id: threadId } : undefined;
@@ -405,6 +412,21 @@ it.each([false, true])(
     const wake = makeAgentEvent('$wake', 2, {
       body: 'Inspect the sample dispatch',
       'com.mindroom.source_kind': 'hook_dispatch',
+      ...(kind === 'todo' && {
+        body: '@mindroom_scout:example.org **1 todo ready**:\n- Inspect the sample dispatch — medium · `demo1234`',
+        'com.mindroom.hook_source': 'todo_poke',
+        'com.mindroom.original_sender': '@alice:example.org',
+        'io.mindroom.todo_poke': {
+          version: 1,
+          assigned_agent: 'scout',
+          items: [{ id: 'demo1234', title: 'Inspect the sample dispatch', priority: 'medium' }],
+          total_count: 1,
+        },
+      }),
+      ...(kind === 'trigger' && {
+        body: 'Inspect the **sample dispatch**.\n\nReactive trigger context: trigger=demo, source=github_pr, kind=github_pr.update',
+        'com.mindroom.source_kind': 'reactive_trigger',
+      }),
       'm.relates_to': relation,
     });
     const answer = makeAgentEvent('$quiet', 3, {
@@ -470,7 +492,7 @@ it.each([false, true])(
       window.close();
     });
     messageContentMock.render = (id, props) =>
-      id === '$wake'
+      id === '$wake' && kind === 'hook'
         ? React.createElement(
             'span',
             {
@@ -499,17 +521,37 @@ it.each([false, true])(
     });
     expect(find().open).toBe(true);
     act(() => find().bar.onQueryChange('sample dispatch'));
+    expect(find().bar.matchCount).toBe(1);
     const request = find().revealRequest;
     expect(request?.eventId).toBe('$wake');
     expect(getRenderedEventIds(renderer!)).toContain('$wake');
-    const match = renderer!.root.findByProps({ 'data-find-searchable': 'body' });
+    const marker = () => {
+      // Render the selected marker body rather than the generic message harness stub. For a
+      // trigger, the details are only mounted once Find has opened the standalone marker.
+      if (kind === 'todo')
+        return React.createElement(
+          TodoPokeMarker,
+          renderer!.root.findByType(TodoPokeMarker).props as React.ComponentProps<
+            typeof TodoPokeMarker
+          >
+        );
+      if (kind === 'trigger')
+        return React.createElement(
+          TriggerWakeDetails,
+          renderer!.root.findByType(TriggerWakeDetails).props as React.ComponentProps<
+            typeof TriggerWakeDetails
+          >
+        );
+      const body = renderer!.root.findByProps({ 'data-find-searchable': 'body' });
+      return React.createElement(
+        'span',
+        { 'data-find-searchable': 'body' },
+        body.children.join('')
+      );
+    };
     const scroller = window.document.createElement('div');
     scroller.innerHTML = renderToStaticMarkup(
-      React.createElement(
-        'div',
-        { 'data-message-id': '$wake' },
-        React.createElement('span', { 'data-find-searchable': 'body' }, match.children.join(''))
-      )
+      React.createElement('div', { 'data-message-id': '$wake' }, marker())
     );
     expect(
       collectPaneFindRanges(

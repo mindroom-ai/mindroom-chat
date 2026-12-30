@@ -320,7 +320,8 @@ function AuditRunRow({
                 wake.event.getTs(),
                 wake.event.getRoomId(),
                 undefined,
-                wake.event.getSender()
+                wake.event.getSender(),
+                wake.event.getId()
               ) ?? <WakeBody wake={wake} />)
             ))}
           <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />
