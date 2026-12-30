@@ -19,8 +19,14 @@ import { ClientStartupProvider } from '../../matrix/ClientStartupContext';
 import { allRoomsAtom, useBindAllRoomsAtom } from '../../matrix/state/roomList';
 import { RoomRoute } from '../../room/RoomRoute';
 import { SpaceRouteProvider } from '../../sidebar/space/Space';
-import { HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
-import { getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
+import {
+  HOME_ROOM_PATH,
+  ROOM_LINK_PATH,
+  SPACE_PATH,
+  SPACE_ROOM_PATH,
+  THREADS_ROOM_PATH,
+} from '../../routes/paths';
+import { getHomeRoomPath, getSpaceRoomPath, getThreadsRoomPath } from '../../routes/pathUtils';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 
 const summaryLoaderMock = vi.hoisted(() => ({
@@ -383,7 +389,8 @@ describe('invite handoff in the existing room and Space routes', () => {
       | 'invite-space'
       | 'local-invite'
       | 'wrong-target'
-      | 'knock-refresh'
+      | 'knock-refresh',
+    unresolved?: 'event' | 'section' | 'space'
   ) {
     const local = scenario === 'local-invite';
     const space = scenario === 'invite-space';
@@ -434,7 +441,7 @@ describe('invite handoff in the existing room and Space routes', () => {
       getRooms: () => (cached ? [room] : []),
       getSafeUserId: () => '@me:example.org',
       getRoomIdForAlias: async () => {
-        if (local || refetch) throw new Error('Initial route lookup failed');
+        if (local || refetch || unresolved) throw new Error('Initial route lookup failed');
         return { room_id: roomId, servers: [via] };
       },
       joinRoom: vi.fn(() => result),
@@ -443,11 +450,15 @@ describe('invite handoff in the existing room and Space routes', () => {
       on: events.on.bind(events),
       removeListener: events.removeListener.bind(events),
     } as unknown as MatrixClient;
-    const sync = (next: string) => {
-      membership = next;
+    const storeRoom = () => {
       cached = true;
-      events.emit(RoomEvent.MyMembership, room, next);
       events.emit(ClientEvent.Room, room);
+    };
+    const sync = (next: string, store = true) => {
+      membership = next;
+      cached = store;
+      events.emit(RoomEvent.MyMembership, room, next);
+      if (store) storeRoom();
     };
     const landed = vi.fn();
     function Landed() {
@@ -461,11 +472,13 @@ describe('invite handoff in the existing room and Space routes', () => {
       return null;
     }
     const pathname =
-      local || knock
-        ? `/room/${encodeURIComponent(local || refetch ? alias : roomId)}/${encodeURIComponent(eventId)}`
-        : space
-          ? getSpaceRoomPath(roomId, '!leaf:example.org', eventId)
-          : getHomeRoomPath(alias);
+      local || knock || unresolved === 'event'
+        ? `/room/${encodeURIComponent(local || refetch || unresolved ? alias : roomId)}/${encodeURIComponent(eventId)}`
+        : unresolved === 'section'
+          ? getThreadsRoomPath(alias, eventId)
+          : space
+            ? getSpaceRoomPath(unresolved ? alias : roomId, '!leaf:example.org', eventId)
+            : getHomeRoomPath(alias);
     const router = createMemoryRouter(
       [
         {
@@ -478,6 +491,14 @@ describe('invite handoff in the existing room and Space routes', () => {
         },
         {
           path: HOME_ROOM_PATH,
+          element: (
+            <RoomRoute>
+              <Landed />
+            </RoomRoute>
+          ),
+        },
+        {
+          path: THREADS_ROOM_PATH,
           element: (
             <RoomRoute>
               <Landed />
@@ -524,6 +545,7 @@ describe('invite handoff in the existing room and Space routes', () => {
       pathname,
       replaces,
       router,
+      storeRoom,
       sync,
       publishInvite: () => {
         summaryLoaderMock.state = {
@@ -569,6 +591,68 @@ describe('invite handoff in the existing room and Space routes', () => {
       expect(f.replaces).toEqual(scenario === 'knock-event' ? [pathname] : []);
       expect(f.landed).toHaveBeenCalledOnce();
       f.close();
+    }
+  );
+
+  it.each([
+    ['knock-event', 'event', getHomeRoomPath(roomId, eventId)],
+    ['invite-room', 'event', getHomeRoomPath(roomId, eventId)],
+    ['invite-room', 'section', getThreadsRoomPath(roomId, eventId)],
+    ['invite-space', 'space', getSpaceRoomPath(roomId, '!leaf:example.org', eventId)],
+  ] as const)(
+    'opens a verified %s after sync when the %s route still has no ID',
+    async (scenario, route, pathname) => {
+      const f = await open(scenario, route);
+      try {
+        act(() => f.sync('invite'));
+        await act(() => f.button('Join')?.props.onClick());
+        expect(f.client.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers: [via] });
+        expect(f.client.knockRoom).not.toHaveBeenCalled();
+        if (route === 'event') {
+          await act(async () => {
+            f.finish();
+          });
+          expect(f.button('Join')?.props.disabled).toBe(true);
+          expect(f.button('Decline')?.props.disabled).toBe(true);
+        }
+        expect(f.replaces).toEqual([]);
+        // Sync can deliver membership before the SDK has stored a Room or the POST has settled.
+        act(() => f.sync('join', false));
+        expect(f.replaces).toEqual([]);
+        act(() => f.storeRoom());
+        expect(f.router.state.location).toMatchObject({ pathname, search, hash, state });
+        expect(f.replaces).toEqual([pathname]);
+        expect(f.landed).toHaveBeenCalledOnce();
+        expect(f.button('Join')).toBeUndefined();
+        expect(f.button('Decline')).toBeUndefined();
+        if (route !== 'event')
+          await act(async () => {
+            f.finish();
+          });
+        expect(f.replaces).toEqual([pathname]);
+      } finally {
+        f.close();
+      }
+    }
+  );
+
+  it.each(['unsolicited', 'new history entry'] as const)(
+    'does not use a verified alias for a %s join',
+    async (trigger) => {
+      const f = await open('invite-room', 'event');
+      try {
+        act(() => f.sync('invite'));
+        if (trigger === 'new history entry') {
+          await act(() => f.button('Join')?.props.onClick());
+          await act(() => f.router.navigate(`${f.pathname}${search}#different-visit`));
+        }
+        act(() => f.sync('join'));
+        expect(f.router.state.location.pathname).toBe(f.pathname);
+        expect(f.replaces).toEqual(trigger === 'unsolicited' ? [] : [f.pathname]);
+        expect(f.landed).not.toHaveBeenCalled();
+      } finally {
+        f.close();
+      }
     }
   );
 

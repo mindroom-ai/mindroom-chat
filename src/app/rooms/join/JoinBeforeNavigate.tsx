@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Avatar, Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { type Location, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import {
   ClientEvent,
   EventType,
@@ -29,7 +29,7 @@ import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthenticatio
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { CanonicalRoomLinkRedirect } from '../../navigation/CanonicalRoomLinkRedirect';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
-import { isRoomId } from '../../lib/matrixIds';
+import { isRoomAlias, isRoomId } from '../../lib/matrixIds';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { nameInitials } from '../../lib/common';
 import { Membership } from '../../matrix/types/room';
@@ -54,6 +54,8 @@ type JoinBeforeNavigateProps = {
   viaServers?: string[];
   /** Whether the preview came from a /room link rather than an in-app room route. */
   redirectToCanonical?: boolean;
+  /** The route segment its owner could not resolve, if any. */
+  unresolvedAlias?: { location: Location; segment: number };
 };
 
 type SummaryData = Omit<Partial<RoomSummary>, 'join_rule'> & {
@@ -404,6 +406,7 @@ function SummaryCard({
   eventId,
   threadId,
   redirectToCanonical,
+  unresolvedAlias,
 }: SummaryCardProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
@@ -438,8 +441,27 @@ function SummaryCard({
   );
   // A space reads as one: its initials on a rounded square and "Space" beside the member count.
   const isSpace = summary.room_type === RoomType.Space;
-  const { membership: keptMembership } = useMyMembership(roomId);
+  const { room, membership: keptMembership } = useMyMembership(roomId);
   const banned = summary.membership === Membership.Ban || keptMembership === Membership.Ban;
+  const canCompleteRoute =
+    unresolvedAlias !== undefined &&
+    isRoomAlias(roomIdOrAlias) &&
+    routeSegment(unresolvedAlias.location.pathname, unresolvedAlias.segment) === roomIdOrAlias &&
+    isRoomId(verifiedRoomId) &&
+    verifiedRoomId === roomId;
+  const completeRoute = () => {
+    if (!canCompleteRoute || !room || keptMembership !== Membership.Join) return null;
+    if (redirectToCanonical) {
+      return (
+        <CanonicalRoomLinkRedirect roomId={roomId} eventId={eventId} isSpace={room.isSpaceRoom()} />
+      );
+    }
+    // Keep the enclosing section or Space and the rest of the link unchanged.
+    const { pathname, search, hash, state } = unresolvedAlias.location;
+    const segments = pathname.split('/');
+    segments[unresolvedAlias.segment] = encodeURIComponent(roomId);
+    return <Navigate to={{ pathname: segments.join('/'), search, hash }} state={state} replace />;
+  };
 
   return (
     <Box
@@ -502,12 +524,16 @@ function SummaryCard({
           viaServers={viaServers}
           fallback={inviteOnly ? unavailable : undefined}
           disabled={exitBusy}
-          after={(busy) => (
-            <KnownRoomActions
-              roomId={roomId}
-              address={roomIdOrAlias}
-              controls={{ disabled: busy, setBusy: setExitBusy }}
-            />
+          syncJoinVisit={canCompleteRoute ? unresolvedAlias.location.key : undefined}
+          after={(busy, joinedOnVisit) => (
+            <>
+              {joinedOnVisit && completeRoute()}
+              <KnownRoomActions
+                roomId={roomId}
+                address={roomIdOrAlias}
+                controls={{ disabled: busy, setBusy: setExitBusy }}
+              />
+            </>
           )}
         >
           {(access) => {

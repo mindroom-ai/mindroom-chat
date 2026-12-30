@@ -51,6 +51,7 @@ type Attempt = {
   status: 'loading' | 'succeeded' | 'failed';
   error?: unknown;
   routeOnSync: boolean;
+  syncJoinVisit?: string;
 };
 
 type RoomAccessControlProps = {
@@ -66,7 +67,9 @@ type RoomAccessControlProps = {
   /** Shown when there is no verified way in. */
   fallback?: ReactNode;
   disabled?: boolean;
-  after?: (busy: boolean) => ReactNode;
+  /** A visit that can handle a join itself if the route cannot identify the room. */
+  syncJoinVisit?: string;
+  after?: (busy: boolean, joinedOnVisit: boolean) => ReactNode;
   children: (access: RoomAccess) => ReactNode;
 };
 
@@ -95,6 +98,7 @@ function RoomAccessSession({
   viaServers,
   fallback,
   disabled,
+  syncJoinVisit,
   after,
   children,
 }: RoomAccessControlProps) {
@@ -106,6 +110,7 @@ function RoomAccessSession({
   const [liveMembership, setLiveMembership] = useState<string>();
   const [attempt, setAttemptState] = useState<Attempt>();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [syncedJoin, setSyncedJoin] = useState<Attempt>();
   const attemptRef = useRef<Attempt>(undefined);
   const attemptIdRef = useRef(0);
   const targetRef = useRef(targetRoomId);
@@ -118,14 +123,23 @@ function RoomAccessSession({
 
   /** A membership reported by sync or by a newer summary; it settles any attempt it answers. */
   const signal = useCallback(
-    (next: string) => {
+    (next: string, fromSync = false) => {
       setLiveMembership(next);
       const current = attemptRef.current;
       if (matchesEnum(next, Membership.Join)) {
+        if (
+          fromSync &&
+          current?.syncJoinVisit !== undefined &&
+          current.kind === 'join' &&
+          current.status !== 'failed'
+        ) {
+          setSyncedJoin(current);
+        }
         setAttempt(undefined);
         setDialogOpen(false);
         return;
       }
+      if (fromSync) setSyncedJoin(undefined);
       if (matchesEnum(next, Membership.Knock)) {
         if (current?.kind === 'knock') setAttempt({ ...current, status: 'succeeded' });
         setDialogOpen(false);
@@ -157,10 +171,10 @@ function RoomAccessSession({
         event.getStateKey() === mx.getUserId();
       if (!ownMemberEvent || !isTarget(event.getRoomId())) return;
       const membership: unknown = event.getContent().membership;
-      if (typeof membership === 'string') signal(membership);
+      if (typeof membership === 'string') signal(membership, true);
     };
     const onMyMembership = (room: Room, membership: string) => {
-      if (isTarget(room.roomId)) signal(membership);
+      if (isTarget(room.roomId)) signal(membership, true);
     };
 
     mx.on(RoomStateEvent.Events, onMemberState);
@@ -178,6 +192,8 @@ function RoomAccessSession({
   const summaryBlocksOpening =
     summaryMembership !== Membership.Invite &&
     (rule === JoinRule.Invite || rule === JoinRule.Private);
+  const routeOnSync =
+    summaryBlocksOpening || (knockable && summaryMembership !== Membership.Invite);
   const requested =
     !joinable &&
     membership !== Membership.Invite &&
@@ -198,6 +214,7 @@ function RoomAccessSession({
       status: 'loading',
       // A newly enabled invite-only action must not open a second preview before sync.
       routeOnSync: summaryBlocksOpening,
+      syncJoinVisit,
     };
     setAttempt(next);
     return next;
@@ -265,10 +282,7 @@ function RoomAccessSession({
               loading,
               requested,
               succeeded,
-              routeOnSync:
-                attempt?.routeOnSync ||
-                summaryBlocksOpening ||
-                (knockable && summaryMembership !== Membership.Invite),
+              routeOnSync: attempt?.routeOnSync || routeOnSync,
               disabled: inactive,
               joinError:
                 attempt?.kind === 'join' && attempt.status === 'failed' ? attempt.error : undefined,
@@ -286,7 +300,12 @@ function RoomAccessSession({
           fallbackErrorMessage={t('sharedUi.roomAccessControl.failedToSendRequest')}
         />
       )}
-      {after?.(busy)}
+      {after?.(
+        busy,
+        syncedJoin !== undefined &&
+          syncedJoin.syncJoinVisit === syncJoinVisit &&
+          (syncedJoin.routeOnSync || routeOnSync)
+      )}
     </>
   );
 }
