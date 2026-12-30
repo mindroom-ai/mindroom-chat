@@ -104,6 +104,7 @@ import {
   getThreadRootCandidate,
 } from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
+import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { relatedAttachmentIdentity } from '../event-store/timeline/completeAttachmentSends';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
@@ -1211,7 +1212,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const isOpeningRowHidden = useCallback(
     (event: MatrixEvent, id: string) =>
-      turnFolds.view.closedAnchorById.has(id) || isHiddenOutsideTurn(event, id),
+      isRowlessTimelineEvent(event) ||
+      turnFolds.view.closedAnchorById.has(id) ||
+      isHiddenOutsideTurn(event, id),
     [turnFolds.view.closedAnchorById, isHiddenOutsideTurn]
   );
   const committedAlignment =

@@ -111,8 +111,9 @@ describe('RoomTimeline layout', () => {
   it.each([
     { opening: 'the root', alignment: 'Start' },
     { opening: 'a hidden reply', alignment: 'End' },
+    { opening: 'a hidden reply and its reaction', alignment: 'End' },
     { opening: 'no rows', alignment: 'End' },
-  ])('uses $alignment after a live reply when opening with $opening', async (testCase) => {
+  ] as const)('uses $alignment after a live reply when opening with $opening', async (testCase) => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
     const root = makeEvent('$root', { isThreadRoot: true });
@@ -123,9 +124,20 @@ describe('RoomTimeline layout', () => {
         relation: { rel_type: 'm.thread', event_id: '$root' },
       });
     const hidden = reply('$hidden', 1);
-    const latest = reply('$latest', 2);
+    const reaction = makeEvent('$reaction', {
+      ts: 2,
+      type: 'm.reaction',
+      threadRootId: '$root',
+      relation: { rel_type: 'm.annotation', event_id: '$hidden' },
+    });
+    const latest = reply('$latest', 3);
     const hasRoot = testCase.opening === 'the root';
-    const openingRows = hasRoot ? [root] : testCase.opening === 'a hidden reply' ? [hidden] : [];
+    const openingRows = {
+      'the root': [root],
+      'a hidden reply': [hidden],
+      'a hidden reply and its reaction': [hidden, reaction],
+      'no rows': [],
+    }[testCase.opening];
     const thread = Object.assign(makeThread('$root', hasRoot ? root : undefined, openingRows), {
       initialize: vi.fn(() => new Promise<void>(() => {})),
     });
