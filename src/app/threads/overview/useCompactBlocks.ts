@@ -152,11 +152,36 @@ export function useCompactBlocks(options: Options) {
     backSlot === undefined &&
     indexPending &&
     anchors.some(({ key }) => (index.has(key) ? hasCard?.(key) === false : !records?.has(key)));
-  const exactPixel = back && !options.deferRestore && !arriving && backSlot === undefined;
-  const estimate = exactPixel ? undefined : estimateHeight;
   // Use drawable cards, not just records, where that information is available. Otherwise a card
   // that rendered blank must be tried again if its record comes or goes.
   const drawn = hasCard ?? ((id: string) => state.blank.get(id) !== !!records?.has(id));
+  const nextDrawn = (key: string) => {
+    const start = index.get(key)!;
+    for (let slot = start; slot < blocks.length; slot += 1) {
+      const block = blocks[slot]!;
+      const first = slot === start ? block.indexOf(key) + 1 : 0;
+      for (let row = first; row < block.length; row += 1) {
+        const id = block[row]!;
+        if (drawn(id)) return id;
+      }
+    }
+    return undefined;
+  };
+  const disrupted = () => {
+    if (survivors.length < 2) return false;
+    const start = anchors.indexOf(survivors[0]!);
+    return survivors.some(
+      (anchor, i) =>
+        i > 0 && (anchors[start + i] !== anchor || nextDrawn(survivors[i - 1]!.key) !== anchor.key)
+    );
+  };
+  // A disrupted cold run can tie the anchor vote, where estimated prefixes can pick the wrong row.
+  const exactBack =
+    back &&
+    !options.deferRestore &&
+    !arriving &&
+    (backSlot === undefined || (estimateHeight !== undefined && !warm && disrupted()));
+  const estimate = exactBack ? undefined : estimateHeight;
   const sizeOf = (id: string) => {
     if (hasCard) return hasCard(id) ? (heights.get(id) ?? estimate) : undefined;
     return heights.get(id) ?? (estimate !== undefined && drawn(id) ? estimate : undefined);

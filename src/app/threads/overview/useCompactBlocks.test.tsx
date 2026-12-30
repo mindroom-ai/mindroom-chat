@@ -312,6 +312,56 @@ it('places the oldest cold Back window from saved rows, not from the old pixel i
 });
 
 it.each([
+  { disruption: 'reversed across blocks', start: 96, count: 2, move: [1], to: 48 },
+  { disruption: 'separated within a block', start: 61, count: 2, move: [0], to: 60 },
+  { disruption: 'two tied pairs in different groups', start: 96, count: 4, move: [2, 3], to: 52 },
+])(
+  'lets exact geometry decide cold Back with anchors $disruption',
+  ({ start, count, move, to }) => {
+    const history = Array.from({ length: 240 }, (_, i) => `$row${i}`);
+    const savedIds = history.slice(start, start + count);
+    const moved = move.map((i) => savedIds[i]!);
+    const reordered = history.filter((id) => !moved.includes(id));
+    reordered.splice(to, 0, ...moved);
+    const rowHeight = 40;
+    const anchorHeight = clientHeight / count;
+    layout = setupLayout({
+      gap: 0,
+      clampScrollTop: true,
+      rowHeight: (row) => {
+        const id = row.dataset.scrollAnchor;
+        if (id === undefined) return getHeight(row);
+        return savedIds.includes(id) ? anchorHeight : rowHeight;
+      },
+    });
+    const anchors = savedIds.map((key, i) => ({ key, offset: i * anchorHeight }));
+    const stationary = anchors.filter(({ key }) => !moved.includes(key));
+    const onReady = vi.fn<(snapshot: ScrollAnchorSnapshot) => void>();
+    const { view } = mount({
+      shown: [
+        { key: 'early', rootIds: reordered.slice(0, 72) },
+        { key: 'late', rootIds: reordered.slice(72) },
+      ],
+      rowGap: 0,
+      estimateHeight: 100,
+      memory: new Map([['!room', { scrollTop: start * rowHeight, anchors }]]),
+      restoreAnchors: true,
+      onReady,
+    });
+    tick(14);
+    const firstPlacement = onReady.mock.calls[0]?.[0];
+    expect(firstPlacement?.anchors).toEqual(expect.arrayContaining(stationary));
+    expect(view.dataset.sized).toBe('true');
+    expect(view.scrollHeight).toBeGreaterThan((history.length - count) * rowHeight + clientHeight);
+    expect(view.scrollTop).toBe(firstPlacement?.scrollTop);
+    layout.resize();
+    tick(3);
+    expect(view.scrollTop).toBe(firstPlacement?.scrollTop);
+    expect(captureScrollAnchors(view).anchors).toEqual(expect.arrayContaining(stationary));
+  }
+);
+
+it.each([
   { input: 'scrollbar', tailHeight: 10 },
   { input: 'scrollbar', tailHeight: 250 },
   { input: 'native', tailHeight: 10 },
