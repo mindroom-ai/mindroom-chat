@@ -555,6 +555,56 @@ describe('ThreadNavItem', () => {
     expect(getOpenButton().props['aria-label']).toContain('Ask Alicia');
   });
 
+  it('updates a warm title when backpagination supplies a departed member’s name', async () => {
+    const { buildCompactThreadCardViewModelFromRecord } = await vi.importActual<
+      typeof import('../../threads/overview/compactThreadCardViewModel')
+    >('../../threads/overview/compactThreadCardViewModel');
+    buildViewModelMock.mockImplementation(buildCompactThreadCardViewModelFromRecord);
+    const userId = '@departed:example.org';
+    const membership = {
+      type: 'm.room.member',
+      room_id: room.roomId,
+      state_key: userId,
+      sender: userId,
+    };
+    room.currentState.setStateEvents([
+      new MatrixEvent({ ...membership, event_id: '$leave', content: { membership: 'leave' } }),
+    ]);
+    const record = buildThreadRecord({ room, threadRootId: entry.threadRootId });
+    renderItem({
+      ...entry,
+      threadRecord: {
+        ...record,
+        presentation: { ...record.presentation, summaryText: `Ask ${userId}` },
+      },
+    });
+    expect(getOpenButton().props['aria-label']).toContain(`Ask ${userId}`);
+
+    const backfill = (event: MatrixEvent) =>
+      act(() => room.addEventsToTimeline([event], true, false, room.getLiveTimeline()));
+    buildViewModelMock.mockClear();
+    backfill(
+      new MatrixEvent({
+        type: 'm.room.message',
+        room_id: room.roomId,
+        event_id: '$old-message',
+        sender: userId,
+        content: { msgtype: 'm.text', body: 'Hello' },
+      })
+    );
+    expect(buildViewModelMock).not.toHaveBeenCalled();
+    backfill(
+      new MatrixEvent({
+        ...membership,
+        event_id: '$earlier-name',
+        content: { membership: 'join' },
+        unsigned: { prev_content: { displayname: 'Earlier Name' } },
+      })
+    );
+    expect(room.getMember(userId)?.membership).toBe('leave');
+    expect(getOpenButton().props['aria-label']).toContain('Ask Earlier Name');
+  });
+
   it('saves the root the SDK holds through the engine', () => {
     const rootEvent = new MatrixEvent({ event_id: entry.threadRootId, room_id: room.roomId });
     const findEventById = vi.spyOn(room, 'findEventById').mockReturnValue(rootEvent);

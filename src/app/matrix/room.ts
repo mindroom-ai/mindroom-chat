@@ -258,6 +258,17 @@ const USER_ID_SHAPE = /@.+:.+/;
 /** Memberships that end someone's place in the room. */
 const DEPARTED = [Membership.Leave, Membership.Ban];
 
+/** Whether a member's own state can leave their display name dependent on loaded history. */
+export const memberMayUseHistoricalName = (member: RoomMember): boolean => {
+  const ended = member.events.member;
+  return (
+    !!ended &&
+    DEPARTED.some((state) => matchesEnum(member.membership, state)) &&
+    shownName(member) === undefined &&
+    memberEventName(ended) === undefined
+  );
+};
+
 /** The last names found for gone members, by the member event that took their name. */
 const departedNames = new WeakMap<MatrixEvent, string>();
 

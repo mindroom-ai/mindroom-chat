@@ -1,4 +1,4 @@
-import { Activity, useMemo } from 'react';
+import { Activity, useLayoutEffect, useMemo } from 'react';
 import { createStore, Provider } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import {
@@ -82,7 +82,12 @@ const memberEvent = (room: Room, userId: string, name: string, avatar = 'mxc://s
 const setMember = (...args: Parameters<typeof memberEvent>) =>
   args[0].currentState.setStateEvents([memberEvent(...args)]);
 
-function mount(room: Room, records: ThreadRecord[], store = createStore()) {
+function mount(
+  room: Room,
+  records: ThreadRecord[],
+  store = createStore(),
+  beforeSubscribe?: () => void
+) {
   let renders = 0;
   let latest: CompactThreadCardViewModel[] = [];
   const Harness = ({ values, active }: { values: ThreadRecord[]; active: Room }) => {
@@ -93,6 +98,7 @@ function mount(room: Room, records: ThreadRecord[], store = createStore()) {
     );
     renders += 1;
     latest = useCompactThreadCardViewModels({ room: active, threadRootIds, threadRecordMap });
+    useLayoutEffect(() => beforeSubscribe?.(), [beforeSubscribe]);
     return null;
   };
   const tree = (values: ThreadRecord[], active = room, hidden = false) => (
@@ -513,8 +519,10 @@ describe('compact card formatting work', () => {
     const listeners = () => room.listenerCount(RoomStateEvent.Members);
     const initial = listeners();
     const records = [record('$a')];
-    const first = mount(room, records);
+    const first = mount(room, records, undefined, () => expect(listeners()).toBe(initial));
     const other = mount(room, records);
+    expect(first.renders).toBe(1);
+    expect(other.renders).toBe(1);
     expect(listeners()).toBe(initial + 1);
     expect(first.models[0]!.previewText).toContain('@bob:server');
     expect(other.models[0]!.previewText).toContain('@bob:server');
@@ -526,7 +534,18 @@ describe('compact card formatting work', () => {
     expect(first.models[0]!.previewText).toContain('Bob');
     expect(other.models[0]!.previewText).toContain('Bob');
     first.unmount();
+    expect(listeners()).toBe(initial + 1);
     other.unmount();
+    expect(listeners()).toBe(initial);
+  });
+
+  it('reads an out-of-band member loaded between render and the first subscription', () => {
+    const harness = mount(room, [record('$a')], undefined, () => {
+      room.currentState.markOutOfBandMembersStarted();
+      room.currentState.setOutOfBandMembers([memberEvent(room, '@bob:server', 'Bob')]);
+    });
+    onTestFinished(harness.unmount);
+    expect(harness.models[0]!.previewText).toContain('Bob');
   });
 
   it.each(['en-US', 'de-DE', 'ja-JP', 'ar-EG', 'th-TH', 'en-GB-u-hc-h12'])(
