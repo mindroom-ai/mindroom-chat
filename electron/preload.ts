@@ -107,7 +107,11 @@ const currentProfileId =
     .find((arg) => arg.startsWith('--mindroom-profile-id='))
     ?.slice('--mindroom-profile-id='.length) ?? 'default';
 
+declare const __MINDROOM_SCRIPT_TABLE__: DesktopBridge['scriptTable'];
+
 const bridge = {
+  scriptTable:
+    typeof __MINDROOM_SCRIPT_TABLE__ === 'undefined' ? undefined : __MINDROOM_SCRIPT_TABLE__,
   onShellEvent: (listener: (event: DesktopShellEvent) => void): (() => void) => {
     const handle = (_event: Electron.IpcRendererEvent, payload: DesktopShellEvent): void => {
       if (payload.type === 'desktop-access-status' && !hasDesktopAccess) return;

@@ -711,6 +711,9 @@ describe('initClient', () => {
     const sessionId = createSessionId('https://example.com', '@user:example.com');
     let resolveStartup: (() => void) | undefined;
     let resolveRustCrypto: (() => void) | undefined;
+    const processSyncChanges = vi.fn(async () => []);
+    const crypto = { ...ownCrypto(), processSyncChanges };
+    const getCrypto = vi.fn<() => typeof crypto | undefined>();
     const startup = vi.fn(
       () =>
         new Promise<void>((resolve) => {
@@ -734,7 +737,7 @@ describe('initClient', () => {
         })
     );
     vi.mocked(createMatrixClient).mockReturnValue({
-      getCrypto: ownCrypto,
+      getCrypto,
       initRustCrypto,
       http: { authedRequest: vi.fn().mockResolvedValue({ device_keys: {} }) },
       setMaxListeners: vi.fn(),
@@ -761,9 +764,11 @@ describe('initClient', () => {
     await Promise.resolve();
     expect(settled).toBe(false);
 
+    getCrypto.mockReturnValue(crypto);
     resolveRustCrypto?.();
     await initPromise;
     expect(settled).toBe(true);
+    expect(crypto.processSyncChanges).not.toBe(processSyncChanges);
   });
 
   it.each([
