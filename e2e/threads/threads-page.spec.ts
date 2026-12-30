@@ -245,7 +245,7 @@ test('Home opens Welcome and links to the full-width All Threads view', async ({
       .click({ button: 'right' });
     await expect(options).toBeVisible();
     await expect(
-      options.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })
+      options.getByRole('menuitem', { name: 'Pin to my sidebar', exact: true })
     ).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(options).toBeHidden();
@@ -322,13 +322,13 @@ test('All threads can remove a saved DM sidebar pin without offering to add it a
     .getByRole('button', { name: `Open thread: ${HUMAN_DM}` })
     .click({ button: 'right' });
   const options = page.getByRole('menu', { name: 'Thread options' });
-  const unpin = options.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true });
+  const unpin = options.getByRole('menuitem', { name: 'Unpin from my sidebar', exact: true });
   await expect(unpin).toBeVisible();
   await unpin.click();
   await expect(unpin).toHaveCount(0);
-  await expect(options.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toHaveCount(
-    0
-  );
+  await expect(
+    options.getByRole('menuitem', { name: 'Pin to my sidebar', exact: true })
+  ).toHaveCount(0);
   await expect
     .poll(() => page.evaluate((id) => localStorage.getItem(id), key))
     .toContain('"pinnedThreadKeys":[]');

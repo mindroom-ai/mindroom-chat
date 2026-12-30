@@ -145,7 +145,7 @@ test('grouped sections stack flat with 4px card gap, zero overlap, and interacti
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Open thread' })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Resolve' })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: /Pin thread/i })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /Pin in room/i })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Copy thread link' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);

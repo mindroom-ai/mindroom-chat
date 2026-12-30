@@ -1,8 +1,13 @@
-import { ReceiptType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { isSeenThreadRoot } from './seenThreadRoots';
 import { isUnmarkedNotice } from './protocol/conversationNotice';
 import { hasActiveRoomMindroomAgent } from './protocol/agentTrustStore';
-import { contextReceiptReadTs, receiptReadTs, type RoomReceiptLookup } from './receiptReadTs';
+import {
+  contextReceiptReadTs,
+  readTypes,
+  receiptReadTs,
+  type RoomReceiptLookup,
+} from './receiptReadTs';
 
 /**
  * When the user last read the room's main timeline: the newest of the events their main and
@@ -14,23 +19,35 @@ import { contextReceiptReadTs, receiptReadTs, type RoomReceiptLookup } from './r
 export const getMainTimelineReadTs = (
   room: Room,
   userId: string,
-  lookup?: RoomReceiptLookup
+  lookup?: RoomReceiptLookup,
+  includeUnresolved = true
 ): number => {
-  let readTs = contextReceiptReadTs(room, userId, lookup) ?? Number.NEGATIVE_INFINITY;
-  [ReceiptType.Read, ReceiptType.ReadPrivate].forEach((type) => {
+  let readTs = contextReceiptReadTs(room, userId, lookup, includeUnresolved) ?? -Infinity;
+  readTypes.forEach((type) => {
     [false, true].forEach((ignoreSynthesized) => {
       // Optional call: room stand-ins in tests often have no receipts.
       const receipt = room.getReadReceiptForUserId?.(userId, ignoreSynthesized, type);
       if (receipt) {
         readTs = Math.max(
           readTs,
-          receiptReadTs(room, room, receipt.eventId, receipt.data.ts, lookup, userId)
+          receiptReadTs(
+            room,
+            room,
+            receipt.eventId,
+            includeUnresolved ? receipt.data.ts : -Infinity,
+            lookup,
+            userId
+          )
         );
       }
     });
   });
   return readTs;
 };
+
+/** Root writes must not use receipt send times as read evidence. */
+export const getProvenMainTimelineReadTs = (room: Room, userId: string) =>
+  getMainTimelineReadTs(room, userId, undefined, false);
 
 /**
  * Whether the thread lists that a room with a MindRoom agent shows leave out a notice: an unmarked

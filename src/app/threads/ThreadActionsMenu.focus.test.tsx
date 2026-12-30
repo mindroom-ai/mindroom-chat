@@ -6,6 +6,7 @@ import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThreadActionsMenu } from './ThreadActionsMenu';
 
+vi.mock('../triggers/useClientTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
@@ -31,10 +32,16 @@ vi.mock('./tags/useMutateThreadTags', () => ({
 vi.mock('../event-store/threads/useThreadPinning', () => ({
   useThreadPinning: () => ({ pinnedEventIds: [], canPin: false, updating: false }),
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getSafeUserId: () => '@me:test' }),
+vi.mock('../matrix/hooks/useMatrixClient', async () => {
+  const { createClient } = await import('matrix-js-sdk');
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  vi.spyOn(mx, 'getSafeUserId').mockReturnValue('@me:test');
+  return { useMatrixClient: () => mx };
+});
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
+  usePowerLevels: () => ({}),
 }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevels: () => ({}) }));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({
   useRoomMembers: () => [{ userId: '@mindroom_helper:test', name: 'Helper', membership: 'join' }],

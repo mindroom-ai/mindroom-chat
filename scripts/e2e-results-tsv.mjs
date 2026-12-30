@@ -5,11 +5,10 @@
 // Usage:
 //   node scripts/e2e-results-tsv.mjs <report.json>...
 //   node scripts/e2e-results-tsv.mjs --manifest <manifest.tsv>
-//   node scripts/e2e-results-tsv.mjs --completed-manifest <manifest.tsv>
 //
 // A manifest (written by scripts/e2e-suite.sh) has one line per spec run: spec path, report path,
 // log path, server (preview or dev), exit code, load average at its start. A run that left no
-// report, or a nonzero runner exit with no failing tests, counts as one failure.
+// report counts as one failure whose error is the last line of its log that names an error.
 //
 // Columns: spec (relative to e2e/), passed (on the first attempt), failed (on every attempt),
 // skipped, first error (message line and spec location), flaky (passed on a retry), seconds (all
@@ -18,7 +17,7 @@
 // the run lacks something the test needs (see `lacksService`): a service such as the call service
 // or a deployment, a fixture, an account or a setting. Other skips (another browser's test, a
 // measurement that cannot work in a theme) stay in `skipped`.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 /**
  * @typedef {{ message?: string; location?: { file: string; line: number } }} ReportError
@@ -133,12 +132,13 @@ const walk = (suite, visit) => {
 
 /**
  * @param {Report} report
- * @param {(file: string) => Row} findRow
+ * @param {string | undefined} expectedSpec
+ * @param {string} server
  */
-const addReport = (report, findRow) => {
+const addReport = (report, expectedSpec, server) => {
   report.suites?.forEach((suite) =>
     walk(suite, (spec) => {
-      const row = findRow(spec.file);
+      const row = rowFor(expectedSpec ?? specName(spec.file), server);
       spec.tests.forEach((test) => {
         row.ms += test.results.reduce((sum, result) => sum + result.duration, 0);
         if (test.status === 'skipped' && skippedForService(test)) row.noService += 1;
@@ -155,11 +155,18 @@ const addReport = (report, findRow) => {
       });
     })
   );
+  // Errors outside any test: a spec that does not load, global setup, the web server.
+  const [outside] = report.errors ?? [];
+  if (outside) {
+    const row = rowFor(expectedSpec ?? '(run)', server);
+    if (row.passed + row.failed + row.flaky === 0) row.failed = 1;
+    if (!row.error) row.error = describeError(outside);
+  }
 };
 
 /** @param {string} logPath */
 const lastLogError = (logPath) => {
-  if (!logPath || !existsSync(logPath)) return 'no Playwright report and no log';
+  if (!existsSync(logPath)) return 'no Playwright report and no log';
   const lines = readFileSync(logPath, 'utf8').replace(ansi, '').split('\n');
   const line = lines.reverse().find((entry) => /error|failed|refused|timed? ?out/i.test(entry));
   return `no Playwright report: ${oneLine(line ?? lines.find((entry) => entry.trim()) ?? '')}`;
@@ -168,67 +175,40 @@ const lastLogError = (logPath) => {
 /**
  * A report a killed run cut short is not JSON; it counts as one failure instead of ending the table.
  * @param {string} reportPath
- * @param {(file: string) => Row} findRow
+ * @param {string | undefined} expectedSpec
+ * @param {string} server
  */
-const readReport = (reportPath, findRow) => {
+const readReport = (reportPath, expectedSpec, server) => {
   try {
-    /** @type {Report} */
-    const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-    const outside = report.errors?.[0];
-    addReport(report, findRow);
-    return { outside };
+    addReport(JSON.parse(readFileSync(reportPath, 'utf8')), expectedSpec, server);
   } catch (error) {
-    const row = findRow(reportPath);
+    const row = rowFor(expectedSpec ?? reportPath, server);
     row.failed += 1;
     row.error ||= `invalid Playwright report: ${oneLine(String(error))}`;
   }
 };
 
 const args = process.argv.slice(2);
-const completedOnly = args[0] === '--completed-manifest';
-// A display reader may stop early (`| head`), but resume needs the whole manifest.
-process.stdout.on('error', (error) => {
-  if (completedOnly || !('code' in error && error.code === 'EPIPE')) throw error;
-});
-if (args[0] === '--manifest' || completedOnly) {
+if (args[0] === '--manifest') {
   const manifest = readFileSync(args[1], 'utf8').split('\n').filter(Boolean);
-  const completed = manifest.filter((line) => {
+  manifest.forEach((line) => {
     const [spec, reportPath, logPath, server = '', exitCode = '', load = ''] = line.split('\t');
-    const row = completedOnly ? emptyRow(server) : rowFor(specName(spec), server);
-    const report =
-      reportPath && existsSync(reportPath) ? readReport(reportPath, () => row) : undefined;
+    const name = specName(spec);
+    if (reportPath && existsSync(reportPath)) readReport(reportPath, name, server);
+    const row = rowFor(name, server);
     row.load = load;
-    // A reported test failure is a completed result, even if the runner also failed.
-    const outside = report?.outside;
-    const noTests = row.passed + row.failed + row.flaky + row.skipped + row.noService === 0;
-    const runnerFailed = exitCode !== '' && exitCode !== '0';
-    const retryable =
-      !report || noTests || (row.failed === 0 && (outside !== undefined || runnerFailed));
-    if (!completedOnly) {
-      if (outside) row.error ||= describeError(outside);
-      if (retryable) {
-        row.failed ||= 1;
-        row.error ||=
-          runnerFailed && !noTests
-            ? `exit code ${exitCode}: ${lastLogError(logPath).replace(/^no Playwright report: /, '')}`
-            : lastLogError(logPath);
-      }
-    }
-    return !retryable;
-  });
-  if (completedOnly) {
-    // A regular file can accept a short write; resume must write every byte or fail.
-    writeFileSync(1, Buffer.from(completed.map((line) => `${line}\n`).join('')));
-  }
-} else {
-  args.forEach((reportPath) => {
-    const outside = readReport(reportPath, (file) => rowFor(specName(file), ''))?.outside;
-    if (outside) {
-      const row = rowFor('(run)', '');
+    if (row.passed + row.failed + row.flaky + row.skipped + row.noService === 0) {
       row.failed = 1;
-      row.error ||= describeError(outside);
+      row.error ||= lastLogError(logPath);
+    } else if (exitCode !== '0' && row.failed === 0 && !row.error) {
+      row.error = `exit code ${exitCode}: ${lastLogError(logPath).replace(
+        /^no Playwright report: /,
+        ''
+      )}`;
     }
   });
+} else {
+  args.forEach((reportPath) => readReport(reportPath, undefined, ''));
 }
 
 const header = [
@@ -250,4 +230,6 @@ const lines = [...rows.entries()]
       .concat(row.server, row.load, row.noService)
       .join('\t')
   );
-if (!completedOnly) process.stdout.write(`${[header.join('\t'), ...lines].join('\n')}\n`);
+// One write, so a reader that stops early (`| head`) ends the process without an EPIPE trace.
+process.stdout.on('error', () => process.exit(0));
+process.stdout.write(`${[header.join('\t'), ...lines].join('\n')}\n`);

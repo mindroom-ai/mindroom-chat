@@ -203,8 +203,11 @@ function SpaceTab({ space, selected, onSelect, drag, hint, onMove }: SpaceTabPro
                 size="400"
                 data-id={roomId}
                 onClick={handleClick}
-                onKeyDown={moveKeyHandler(onMove)}
                 {...buttonProps}
+                onKeyDown={(event) => {
+                  buttonProps.onKeyDown(event);
+                  if (!event.defaultPrevented) moveKeyHandler(onMove)(event);
+                }}
               >
                 <RoomAvatar roomId={roomId} src={avatarUrl} alt="" renderFallback={initials} />
                 <span className={css.HiddenName}>{label}</span>

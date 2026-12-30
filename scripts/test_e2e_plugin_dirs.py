@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 import select
 import shutil
 import subprocess
-import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -32,7 +29,6 @@ printf '%s\\n' "${MINDROOM_CLIENT_PLUGINS:-}" > "$out/plugins"
 FAKE_SLOT = """#!/bin/sh
 [ "$2" != preflight ] || exit 0
 printf '%s\\n' "$*" >> "$SLOT_LOG"
-printf '%s\\n' '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[]}]}]}]}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 """
 
 # The run's command: writes what it sees, one line each.
@@ -48,53 +44,24 @@ class PluginDirTestCase(unittest.TestCase):
         for name, text in {"docker": "#!/bin/sh\nexit 0\n", "curl": "#!/bin/sh\nexit 0\n", "npx": FAKE_NPX}.items():
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
-        # Run the slot's validation, replacing only its socket probes.
-        python = bin_dir / "python3"
-        python.write_text(f"""#!/bin/sh
-if [ "$#" -ge 3 ] && [ "$1" = - ]; then
-    case "$2" in
-        [0-9]|[0-9][0-9])
-            shift
-            printf '%s\\n' "$*" >> "$PORTS_LOG"
-            {{ cat <<'PYTHON'
-import errno, os, socket
-from unittest.mock import MagicMock
-
-probe = MagicMock()
-probe.__enter__.return_value = probe
-probe.connect_ex.side_effect = lambda address: (
-    0 if str(address[1]) == os.environ.get("BUSY_PORT") else errno.ECONNREFUSED
-)
-socket.socket = lambda: probe
-PYTHON
-               cat
-            }} | "{shutil.which('python3')}" - "$@"
-            exit $? ;;
-    esac
-fi
-exec "{shutil.which('python3')}" "$@"
-""")
-        python.chmod(0o755)
-        self.ports_log = self.tmp / "ports.log"
         self.snapshots = self.tmp / "e2e"
         self.env = {
             **{
                 name: value
                 for name, value in os.environ.items()
-                if name not in ("E2E_PLUGIN_DIRS", "E2E_SERVER_COMMAND", "E2E_PORT", "E2E_REUSE_EXISTING_SERVER",
-                                "MINDROOM_CLIENT_PLUGINS", "PLAYWRIGHT_WEBKIT_EXECUTABLE")
+                if name not in ("E2E_PLUGIN_DIRS", "MINDROOM_CLIENT_PLUGINS", "PLAYWRIGHT_WEBKIT_EXECUTABLE")
             },
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "E2E_SNAPSHOT_ROOT": str(self.snapshots),
-            "E2E_LIVE_SLOTS_DIR": str(self.tmp / "slots"),
+            "E2E_LIVE_SLOTS_DIR": str(self.tmp / "live"),
+            "E2E_AGENT_STACK_ROOT": str(self.tmp / "agents"),
             "E2E_MAX_CONCURRENT": "0",
-            "PORTS_LOG": str(self.ports_log),
         }
 
     def repository(self, files: dict[str, str]) -> tuple[Path, str]:
         """A Git repository with these scripts of this one (or the text given) and other files, and its commit."""
         repo = self.tmp / "app"
-        for relative, text in {"scripts/e2e_slot_claim.py": "", "scripts/e2e-vite.py": "", **files}.items():
+        for relative, text in files.items():
             target = repo / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             if text:
@@ -138,7 +105,7 @@ class SlotTokenTests(PluginDirTestCase):
         self.env["E2E_MAX_CONCURRENT"] = "1"
 
     def test_missing_flock_stops_slot_without_waiting(self) -> None:
-        path = self.path_without_flock("curl", "date")
+        path = self.path_without_flock("curl", "date", "mktemp", "unlink", "python3")
         result = subprocess.run(self.command, capture_output=True, text=True, env={**self.env, "PATH": path}, timeout=30)
         self.assertEqual(result.returncode, 2, result.stderr)
         diagnostics = [line for line in result.stderr.splitlines() if line.startswith("e2e-slot 98:")]
@@ -176,10 +143,13 @@ class SlotPreviewTests(PluginDirTestCase):
         self.snapshots = self.tmp / "snapshots café"
         self.env["E2E_SNAPSHOT_ROOT"] = str(self.snapshots)
         self.app, self.sha = self.repository(
-            {"scripts/e2e-slot.sh": "", "scripts/private-dir.sh": "", "e2e/docker-compose.yaml": "services: {}\n",
-             "scripts/agent-stack/stack.py": "pass\n"},
+            {
+                "scripts/e2e-slot.sh": "",
+                "scripts/private-dir.sh": "",
+                "scripts/agent-stack/stack.py": "pass\n",
+                "e2e/docker-compose.yaml": "services: {}\n",
+            },
         )
-        self.app = self.app.rename(self.tmp / "app checkout")
         self.tree = self.snapshots / "slot-98"
         self.copies = self.tree / "e2e-plugins"
 
@@ -206,7 +176,6 @@ class SlotPreviewTests(PluginDirTestCase):
         copy = self.copies / "plugin"
         self.assertEqual((plugins, plugin_dirs), (str(copy), ""))
         build = self.snapshots / "builds/slot-98"
-        self.assertIn(" vite preview ", server)  # Not an incidental match on the permit's filename.
         self.assertEqual(self.preview_build_dir(server), build)
         self.assertEqual((build / "plugins").read_text(), f"{copy}\n")
         self.assertFalse((self.snapshots / "builds" / self.sha).exists())
@@ -222,32 +191,6 @@ class SlotPreviewTests(PluginDirTestCase):
         commit_build = self.snapshots / "builds" / self.sha
         self.assertEqual(self.preview_build_dir(server), commit_build)
         self.assertEqual((commit_build / "plugins").read_text(), "\n")
-
-    def test_managed_server_command_executes_in_a_posix_shell_with_unicode_paths(self) -> None:
-        self.app = self.app.rename(self.tmp / "app checkout café")
-        vite = self.app / "node_modules/vite/bin/vite.js"
-        vite.parent.mkdir(parents=True)
-        vite.write_text("require('node:fs').writeFileSync(process.env.ARGV, JSON.stringify(process.argv.slice(2)));\n")
-        argv = self.tmp / "argv.json"
-        shell = shutil.which("dash") or "/bin/sh"
-        for mode, plugin in (("--fresh", ""), ("--preview", ""), ("--preview", str(self.plugin("plugin")))):
-            with self.subTest(mode=mode, plugin=bool(plugin)):
-                argv.unlink(missing_ok=True)
-                expected = ["--port", "47123", "--strictPort"]
-                child = 'export E2E_PORT=47123; exec "$1" -c "$E2E_SERVER_COMMAND"'
-                if mode == "--preview":
-                    child = 'case "$E2E_SERVER_COMMAND" in *" vite preview "*) ;; *) exit 17;; esac; ' + child
-                    expected = ["preview", "--host", "127.0.0.1", *expected, "--outDir",
-                                f"../builds/{'slot-98' if plugin else self.sha}"]
-                result = subprocess.run(
-                    ["bash", str(self.app / "scripts/e2e-slot.sh"), "98", mode, "sh", "-ec", child, "web-server", shell],
-                    env=self.env | {"LC_ALL": "C", "ARGV": str(argv), "MINDROOM_CLIENT_PLUGINS": plugin},
-                    capture_output=True, text=True, timeout=30,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(argv.read_text()), expected)
-                self.assertFalse(list((self.tmp / "slots").iterdir()))
-                self.assertFalse(list(self.snapshots.glob("*.vite")))
 
     def test_a_directory_in_both_variables_is_copied_once(self) -> None:
         plugin = self.plugin("plugin")
@@ -409,148 +352,9 @@ printf '%s\\n' "$E2E_SNAPSHOT_ROOT" > "$2/artifact"
             self.runs(E2E_PLUGIN_DIRS=f"{plugin}:\n{other}"),
         )
 
-    @unittest.skipUnless(shutil.which("flock"), "needs flock")
-    def test_resume_preserves_completed_results_on_manifest_write_failure(self) -> None:
-        limit = 5  # Stop within the spec name so a truncated manifest would make resume retry it.
-        node = self.tmp / "bin/node"
-        node.write_text(f'''#!/usr/bin/env python3
-import os, resource, signal, stat, sys
-args = [{shutil.which('node')!r}, *sys.argv[1:]]
-if args[2:3] == ["--completed-manifest"]:
-    if os.environ["MANIFEST_WRITE_ERROR"] == "ENOSPC":
-        with open("/dev/full", "wb") as full:
-            os.dup2(full.fileno(), 1)
-    else:
-        # Cap only the classifier child, writing to the suite's own temporary regular file.
-        assert stat.S_ISREG(os.fstat(1).st_mode)
-        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-        resource.setrlimit(resource.RLIMIT_FSIZE, ({limit}, {limit}))
-os.execv(args[0], args)
-''')
-        node.chmod(0o755)
-        for fault in ("ENOSPC", "EFBIG"):
-            with self.subTest(fault=fault):
-                if fault == "ENOSPC" and not Path("/dev/full").is_char_device():
-                    self.skipTest("needs /dev/full")
-                previous_runs = set(self.snapshots.glob("suite-*"))
-                self.runs("e2e/a.spec.ts")
-                run, = set(self.snapshots.glob("suite-*")) - previous_runs
-                manifest, report = run / "manifest.tsv", run / "json/a.spec.ts.json"
-                report.write_bytes(report.read_bytes() + b"\n")  # A retry would overwrite these bytes.
-                original_manifest_inode = manifest.stat().st_ino
-                before = manifest.read_bytes(), report.read_bytes()
-                self.log.unlink()
-                result = subprocess.run(
-                    ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "98", "--resume", str(run)],
-                    env={**self.env, "SLOT_LOG": str(self.log), "MANIFEST_WRITE_ERROR": fault},
-                    capture_output=True, text=True, timeout=15,
-                )
-                self.assertEqual((manifest.read_bytes(), report.read_bytes()), before, result.stderr)
-                self.assertEqual(manifest.stat().st_ino, original_manifest_inode)
-                self.assertFalse(self.log.exists(), result.stderr)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(fault, result.stderr)
-                if fault == "EFBIG" and sys.platform == "linux":
-                    self.assertEqual((run / "manifest.kept").read_bytes(), before[0][:limit])
-
     def test_without_plugin_directories_the_specs_are_given_as_named(self) -> None:
         runs = self.runs("e2e/a.spec.ts", "./e2e/a.spec.ts")
         self.assertEqual(runs, [("./e2e/a.spec.ts", True), ("e2e/a.spec.ts", True)])
-
-    @unittest.skipUnless(shutil.which("flock"), "needs flock")
-    def test_resume_publishes_partial_results_when_report_unlink_fails(self) -> None:
-        self.runs("e2e/a.spec.ts", "e2e/b.spec.ts")
-        run, = self.snapshots.glob("suite-*")
-        out = self.tmp / "partial.tsv"
-        stale = run / "json/b.spec.ts.json"
-        stale.write_text("{invalid")
-        manifest = run / "manifest.tsv"
-        completed, _ = manifest.read_text().splitlines(keepends=True)
-        # Fail only the stale report unlink, even on a host where the test runs as root.
-        unlink = self.tmp / "bin/unlink"
-        unlink.write_text(f'''#!/bin/sh
-if [ "$1" = "$BLOCKED_REPORT" ]; then echo 'unlink fixture: Permission denied' >&2; exit 1; fi
-exec "{shutil.which('unlink')}" "$@"
-''')
-        unlink.chmod(0o755)
-        self.log.unlink()
-        result = subprocess.run(
-            ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "98", "--resume", str(run), "--out", str(out)],
-            env={**self.env, "SLOT_LOG": str(self.log), "BLOCKED_REPORT": str(stale)},
-            capture_output=True, text=True, timeout=20,
-        )
-        self.assertIn("unlink fixture: Permission denied", result.stderr)
-        self.assertEqual(manifest.read_text(), completed)
-        self.assertEqual(stale.read_text(), "{invalid")
-        self.assertFalse(self.log.exists())
-        row, = (run / "results.tsv").read_text().splitlines()[1:]
-        self.assertEqual(row.split("\t")[:3], ["a.spec.ts", "1", "0"])
-        self.assertEqual(out.read_bytes(), (run / "results.tsv").read_bytes())
-        self.assertEqual(result.returncode, 1, result.stderr)
-
-    @unittest.skipUnless(shutil.which("flock"), "needs flock")
-    def test_retention_skips_aged_run_locked_by_resume(self) -> None:
-        self.runs("e2e/a.spec.ts")
-        run, = self.snapshots.glob("suite-*")
-        report = run / "json/a.spec.ts.json"
-        before = report.read_bytes()
-        idle = self.snapshots / "suite-legacy-idle"
-        refreshed = self.snapshots / "suite-refreshed"
-        past = time.time() - 3 * 86400
-        ready, release = self.tmp / "ready", self.tmp / "release"
-        find = self.tmp / "bin/find"
-        find.write_text(f'''#!/bin/sh
-if [ "$1" = "$E2E_SNAPSHOT_ROOT" ] && [ "$2" = -mindepth ] && [ -n "${{REFRESHED:-}}" ]; then
-    "{shutil.which('find')}" "$@" > "$FIND_OUTPUT" || exit $?
-    touch "$REFRESHED"
-    exec cat "$FIND_OUTPUT"
-fi
-exec "{shutil.which('find')}" "$@"
-''')
-        find.chmod(0o755)
-        node = self.tmp / "bin/node"
-        node.write_text(f'''#!/bin/sh
-if [ "$2" = --completed-manifest ]; then
-    touch "$READY"
-    until [ -e "$RELEASE" ]; do sleep .02; done
-fi
-exec "{shutil.which('node')}" "$@"
-''')
-        node.chmod(0o755)
-        env = {**self.env, "SLOT_LOG": str(self.log), "READY": str(ready), "RELEASE": str(release), "REFRESHED": ""}
-        with subprocess.Popen(
-            ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "98", "--resume", str(run)],
-            env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-        ) as owner:
-            try:
-                deadline = time.monotonic() + 12
-                while not ready.exists():
-                    self.assertTrue(owner.poll() is None and time.monotonic() < deadline)
-                    time.sleep(.02)
-                for other in (idle, refreshed):
-                    for name in ("json", "output", "logs"):
-                        target = other / name
-                        target.mkdir(parents=True)
-                        (target / "keep").touch()
-                        os.utime(target, (past, past))
-                    if other == refreshed:
-                        (other / "run.lock").touch()
-                    os.utime(other, (past, past))
-                os.utime(run, (past, past))
-                found = self.tmp / "found"
-                self.runs("e2e/a.spec.ts", FIND_OUTPUT=str(found), REFRESHED=str(refreshed))
-                self.assertIn(os.fsencode(refreshed), found.read_bytes().split(b"\0"),
-                              "refreshed run never reached the retention age recheck")
-                self.assertTrue(report.exists(), "retention deleted a locked run's report")
-                self.assertEqual(report.read_bytes(), before)
-                self.assertTrue((refreshed / "json/keep").is_file())
-                self.assertFalse((idle / "json").exists())
-                self.assertFalse((idle / "output").exists())
-                self.assertTrue((idle / "logs").is_dir())
-            finally:
-                release.touch()
-            out, _ = owner.communicate(timeout=20)
-            self.assertEqual(owner.returncode, 0, out)
 
 
 if __name__ == "__main__":

@@ -258,6 +258,17 @@ const USER_ID_SHAPE = /@.+:.+/;
 /** Memberships that end someone's place in the room. */
 const DEPARTED = [Membership.Leave, Membership.Ban];
 
+/** Whether a member's own state can leave their display name dependent on loaded history. */
+export const memberMayUseHistoricalName = (member: RoomMember): boolean => {
+  const ended = member.events.member;
+  return (
+    !!ended &&
+    DEPARTED.some((state) => matchesEnum(member.membership, state)) &&
+    shownName(member) === undefined &&
+    memberEventName(ended) === undefined
+  );
+};
+
 /** The last names found for gone members, by the member event that took their name. */
 const departedNames = new WeakMap<MatrixEvent, string>();
 
@@ -932,10 +943,11 @@ export type ThreadRootReadAction = 'receipt' | 'seen';
 /**
  * How to mark a thread's root read when the user opens the thread. The root belongs to the main
  * timeline, and the main receipt this client sends names its newest event
- * (`markMainTimelineAsRead`), so it reads all of it. So `receipt`, a main receipt, only once
- * nothing else there is unread (`isMainTimelineMessageUnread`, which counts the roots seen before
- * as read), and until then `seen`: the root counts as read on this device
- * (`rememberSeenThreadRoot`). Undefined when the root is read already.
+ * (`markMainTimelineAsRead`), so it reads all of it. `receipt` allows a main receipt only once
+ * nothing else there is unread (`isMainTimelineMessageUnread`, which counts previously seen roots
+ * as read). `seen` reads the root on this device only (`rememberSeenThreadRoot`), which is also
+ * the fallback if the queued read finds no safe loaded receipt target. Undefined means the root
+ * is already read.
  *
  * The walk goes back from the newest loaded event to the user's read position or own last
  * message. When it runs out of loaded events first, the server's count of unread main-timeline
@@ -945,12 +957,17 @@ export type ThreadRootReadAction = 'receipt' | 'seen';
 export const getThreadRootReadAction = (
   mx: MatrixClient,
   room: Room,
-  root: MatrixEvent
+  root: MatrixEvent,
+  readTs?: number,
+  estimateTs?: number
 ): ThreadRootReadAction | undefined => {
   const selfId = mx.getUserId();
   if (!selfId) return undefined;
-  const readTs = getMainTimelineReadTs(room, selfId);
+  readTs ??= getMainTimelineReadTs(room, selfId);
   if (!isMainTimelineMessageUnread(room, root, selfId, readTs)) return undefined;
+  estimateTs ??= readTs;
+  // A root behind an unresolved receipt may be remembered, but cannot justify a main receipt.
+  if (root.getTs() <= estimateTs) return 'seen';
   const readUpToId = room.getEventReadUpTo(selfId);
   const timeline = room.getLiveTimeline();
   const events = timeline.getEvents();
@@ -971,7 +988,8 @@ export const getThreadRootReadAction = (
   if (!olderNotLoaded) return 'receipt';
   const known =
     (mx.getPushActionsForEvent(root)?.notify ? 1 : 0) +
-    countSeenThreadRootsAfter(selfId, room.roomId, readTs);
+    // The server count may already exclude seen roots at or before the estimate.
+    countSeenThreadRootsAfter(selfId, room.roomId, estimateTs);
   const counted = room.getRoomUnreadNotificationCount(NotificationCountType.Total) ?? 0;
   return counted <= known ? 'receipt' : 'seen';
 };

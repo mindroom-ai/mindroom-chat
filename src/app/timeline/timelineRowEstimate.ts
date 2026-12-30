@@ -288,17 +288,16 @@ type Layout = {
 };
 
 const estimateToolWorkPx = (
-  content: ContentRecord,
   html: string | undefined,
   body: string,
-  layout: Layout
+  layout: Layout,
+  foldsFinished: boolean,
+  reasoning: boolean
 ): number | undefined => {
   const { wrapChars: wrap, coarse, showToolCalls } = layout;
-  const foldsFinished = isFinishedAgentReply(content);
-  const r = hasReasoning(content);
   const controls = (runs: number) => {
-    if (showToolCalls) return (r ? ROW.work : 0) + runs * ROW.toolRun;
-    return r ? ROW.work : PTR.toolCog[coarse ? 'coarse' : 'fine'];
+    if (showToolCalls) return (reasoning ? ROW.work : 0) + runs * ROW.toolRun;
+    return reasoning ? ROW.work : PTR.toolCog[coarse ? 'coarse' : 'fine'];
   };
   if (html?.includes(TOOL_ICON)) {
     const matches = [...html.matchAll(PRE_OR_TOOL)].filter((m) => !m[1]);
@@ -436,6 +435,16 @@ const estimatePollPx = (
   return cardPx + headPx + optionsPx + statusPx + actionsPx;
 };
 
+type MarkdownBodyPrice = {
+  readonly key: readonly unknown[];
+  readonly wrapChars: number;
+  readonly innerPx: number;
+  readonly spareWrapChars?: number;
+  readonly spareInnerPx?: number;
+};
+
+type RowPrice = Pick<RowEstimate, 'px' | 'markdownBody'>;
+
 type RowPricingFacts = {
   event: MatrixEvent;
   content: ContentRecord;
@@ -449,6 +458,7 @@ type RowPricingFacts = {
   question?: { total: number; shown: number };
   poll?: ParsedPollStart;
   pollState: PollEstimateState;
+  previousMarkdown?: MarkdownBodyPrice;
 };
 
 const priceMessageRow = ({
@@ -464,7 +474,8 @@ const priceMessageRow = ({
   question,
   poll,
   pollState,
-}: RowPricingFacts): number => {
+  previousMarkdown,
+}: RowPricingFacts): RowPrice => {
   const type = event.getType();
   const relation = event.getRelation()?.rel_type;
   if (
@@ -472,53 +483,94 @@ const priceMessageRow = ({
     relation === RelationType.Annotation ||
     isPollRelationEventType(type)
   )
-    return 0;
+    return { px: 0 };
   const { compact, wrapChars: wrap, bodyExpanded, foldedBodyPx, hasInlinePastes } = layout;
   const base = compact ? ROW.compact : ROW.base;
   if (isPollStartEventType(type)) {
-    if (event.isRedacted?.() || event.isDecryptionFailure?.()) return base + LINE_PX;
-    return base + estimatePollPx(poll, wrap, pollState);
+    if (event.isRedacted?.() || event.isDecryptionFailure?.()) return { px: base + LINE_PX };
+    return { px: base + estimatePollPx(poll, wrap, pollState) };
   }
-  if (isSummaryMarker || matchesEnum(type, EventType.RoomMessageEncrypted)) return base + LINE_PX;
-  if (isCanvasReceipt) return base + LINE_PX;
+  if (isSummaryMarker || matchesEnum(type, EventType.RoomMessageEncrypted) || isCanvasReceipt)
+    return { px: base + LINE_PX };
   const alwaysExpanded = isAgent || hasSummary;
-  const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
+  const rawBody = typeof content.body === 'string' ? content.body : '';
+  const body = trimReplyFromBody(rawBody);
   const mediaPx = estimateMediaPx(content, type);
   if (mediaPx !== undefined) {
     const captionLines = alwaysExpanded ? MAX_LINES : MEDIA_BODY_MAX_LINES;
-    return base + Math.max(plainBodyPx(body, wrap, captionLines), mediaPx);
+    return { px: base + Math.max(plainBodyPx(body, wrap, captionLines), mediaPx) };
   }
   const workflow = isAgent ? parseWorkflowRunCard(content) : null;
-  if (workflow) return isLiveWorkflowRunStatus(workflow.status) ? 140 : 52;
+  if (workflow) return { px: isLiveWorkflowRunStatus(workflow.status) ? 140 : 52 };
   const inFull = alwaysExpanded || bodyExpanded || hasInlinePastes;
   const maxLines = inFull ? MAX_LINES : FOLDED_BODY_MAX_LINES;
-  const html =
-    customHtml(content) ??
-    (alwaysExpanded && body ? formatMarkdownTextBodyAsHtml(body) || undefined : undefined);
+  const suppliedHtml = customHtml(content);
+  const reasoning = isAgent && hasReasoning(content);
+  const foldsFinished = isAgent && isFinishedAgentReply(content);
+  // Key by the resolved raw body, never by a trimmed slice or rendered HTML.
+  const markdownKey =
+    !suppliedHtml && alwaysExpanded && body
+      ? [
+          rawBody,
+          isAgent,
+          reasoning,
+          foldsFinished,
+          layout.coarse,
+          layout.showToolCalls,
+          layout.collapseParagraphBreaks,
+          question?.total,
+          question?.shown,
+        ]
+      : undefined;
+  let markdownBody =
+    markdownKey && previousMarkdown && sameItems(previousMarkdown.key, markdownKey)
+      ? previousMarkdown
+      : undefined;
   let innerPx =
-    (isAgent ? estimateToolWorkPx(content, html, body, layout) : undefined) ??
-    (isAgent && hasReasoning(content) ? ROW.work : 0) +
-      ((html && estimateRichHtmlPx(html, layout)) || plainBodyPx(body, wrap, maxLines));
+    markdownBody?.wrapChars === wrap
+      ? markdownBody.innerPx
+      : markdownBody?.spareWrapChars === wrap
+        ? markdownBody.spareInnerPx
+        : undefined;
+  if (innerPx === undefined) {
+    const html =
+      suppliedHtml ?? (markdownKey ? formatMarkdownTextBodyAsHtml(body) || undefined : undefined);
+    innerPx =
+      (isAgent ? estimateToolWorkPx(html, body, layout, foldsFinished, reasoning) : undefined) ??
+      (reasoning ? ROW.work : 0) +
+        ((html && estimateRichHtmlPx(html, layout)) || plainBodyPx(body, wrap, maxLines));
 
-  if (question) {
-    const hasFb =
-      body.includes(INTERACTIVE_INSTRUCTION_TEXT) || !!html?.includes(INTERACTIVE_INSTRUCTION_TEXT);
-    const minCard = QUESTION.chromePx + question.shown * QUESTION.optionPx;
-    innerPx = hasFb
-      ? Math.max(
-          minCard,
-          innerPx +
-            question.shown * QUESTION.fallbackDeltaPx -
-            (question.total - question.shown) * LINE_PX
-        )
-      : innerPx + minCard;
+    if (question) {
+      const hasFb =
+        body.includes(INTERACTIVE_INSTRUCTION_TEXT) ||
+        !!html?.includes(INTERACTIVE_INSTRUCTION_TEXT);
+      const minCard = QUESTION.chromePx + question.shown * QUESTION.optionPx;
+      innerPx = hasFb
+        ? Math.max(
+            minCard,
+            innerPx +
+              question.shown * QUESTION.fallbackDeltaPx -
+              (question.total - question.shown) * LINE_PX
+          )
+        : innerPx + minCard;
+    }
+    markdownBody =
+      markdownKey && html
+        ? {
+            key: markdownKey,
+            wrapChars: wrap,
+            innerPx,
+            spareWrapChars: markdownBody?.wrapChars,
+            spareInnerPx: markdownBody?.innerPx,
+          }
+        : undefined;
   }
   const cap = inFull ? MAX_LINES * LINE_PX : foldedBodyPx;
   // Sidecars and grouped captions can put their previews inside the body fold.
   if (previewsInsideFold) innerPx += previewPx;
   // Saturating the bounded line scan reaches the fold even when zoom makes it taller.
   if (!inFull && innerPx >= FOLDED_BODY_PX) innerPx = cap;
-  return base + Math.min(innerPx, cap) + (previewsInsideFold ? 0 : previewPx);
+  return { px: base + Math.min(innerPx, cap) + (previewsInsideFold ? 0 : previewPx), markdownBody };
 };
 
 type RowEstimate = PollEstimateState & {
@@ -536,6 +588,7 @@ type RowEstimate = PollEstimateState & {
   pollLanguage?: string;
   poll?: ParsedPollStart;
   px: number;
+  markdownBody?: MarkdownBodyPrice;
   ownRun: boolean;
   hasModelBadge: boolean;
   isSummaryMarker: boolean;
@@ -694,7 +747,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     foldedBodyPx,
     hasInlinePastes,
   };
-  const px = priceMessageRow({
+  const price = priceMessageRow({
     event,
     content,
     layout,
@@ -707,6 +760,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     question: qCounts,
     poll,
     pollState,
+    previousMarkdown: known?.markdownBody,
   });
   const aiRun = getAiRunInfo(content);
   const entry: RowEstimate = {
@@ -724,7 +778,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     pollLanguage: isPoll ? i18n.language : undefined,
     poll,
     ...pollState,
-    px,
+    ...price,
     ownRun: !!aiRun || (isAgent && !!getStreamStatusFromContent(content)),
     hasModelBadge: !!aiRun && !!getAiRunCompactModelLabel(aiRun),
     isSummaryMarker,

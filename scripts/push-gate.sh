@@ -58,7 +58,6 @@ SMOKE_SPECS=(
 main() {
   local args=("$@") script
   script="$(readlink -f "${BASH_SOURCE[0]}")"
-  helpers="$(dirname "$script")"
   [ $# -gt 0 ] || {
     sed -n '3,4p' "$script" >&2
     exit 2
@@ -94,8 +93,7 @@ main() {
   [ -d "$modules" ] || die "$checkout has no node_modules"
 
   local root="${PUSH_GATE_ROOT:-/tmp/mindroom-client-push-gate}"
-  [[ "$root" = /* ]] || root="$PWD/$root"
-  . "$helpers/private-dir.sh"
+  . "$(dirname "$script")/private-dir.sh"
   private_dir "$root"
   # Logs of gates nobody looked at for two days go.
   find "$root" -mindepth 1 -maxdepth 1 -type d -mtime +2 -exec rm -rf {} +
@@ -121,8 +119,14 @@ main() {
   commits="$(git -C "$checkout" rev-list --count "$base_sha..$sha")"
   echo "push-gate: ${sha:0:12}, $commits commits after ${base_sha:0:12}; logs in $logs" >&2
 
+  # Every check runs in the background, the e2e run too: `wait` returns on a signal, so an
+  # interrupted gate stops its checks at once.
+  local build_pid= e2e_pid= cancelled=0
+  trap 'cancelled=1' INT TERM
   run_check build check_build &
-  local build_pid=$!
+  build_pid=$!
+  trap interrupted INT TERM
+  if [ "$cancelled" = 1 ]; then interrupted; fi
   run_check vitest check_vitest &
   local vitest_pid=$!
   run_check tsc check_tsc &
@@ -159,7 +163,12 @@ interrupted() {
   trap '' INT TERM
   local pid
   for pid in $(jobs -p); do
-    if [ "$pid" = "${e2e_pid:-}" ]; then kill -TERM "$pid" 2>/dev/null || true; else kill_tree "$pid"; fi
+    # Slot helpers forward the signal themselves, then wait before cleaning up.
+    if [[ "$pid" = "${e2e_pid:-}" || "$pid" = "${build_pid:-}" ]]; then
+      kill -TERM "$pid" 2>/dev/null || true
+    else
+      kill_tree "$pid"
+    fi
   done
   wait || true
   exit 130
@@ -177,16 +186,19 @@ kill_tree() {
 # it took and the last line the check printed, tab-separated.
 run_check() {
   local name="$1" check="$2" started=$SECONDS detail rc=0 verdict=PASS
-  "$check" >"$logs/$name.detail" 2>>"$logs/$name.log" || rc=$?
-  detail="$(cat "$logs/$name.detail")"
+  "$check" >"$results/$name.detail" 2>>"$logs/$name.log" || rc=$?
+  detail="$(<"$results/$name.detail")"
   [ "$rc" = 0 ] || verdict=FAIL
   printf '%s\t%s\t%s\n' "$verdict" "$((SECONDS - started))" "${detail##*$'\n'}" >"$results/$name"
 }
 
 check_build() {
   local rc=0
-  E2E_CHECKOUT="$checkout" bash "$helpers/e2e-slot.sh" build "$sha" \
-    >"$logs/build.log" 2>&1 || rc=$?
+  # This check is already a background job of the gate. Forward cancellation to its build child.
+  trap cancel_build INT TERM
+  bash "$checkout/scripts/e2e-slot.sh" build "$sha" >"$logs/build.log" 2>&1 &
+  wait "$!" || rc=$?
+  trap - INT TERM
   if [ "$rc" != 0 ]; then
     echo "exit $rc"
     return "$rc"
@@ -203,6 +215,14 @@ check_build() {
     echo "over the bundle budget (scripts/perf/bundle-budget.json): $sizes; see $logs/bundle.log"
   fi
   return "$rc"
+}
+
+cancel_build() {
+  trap '' INT TERM
+  local pid
+  for pid in $(jobs -p); do kill -TERM "$pid" 2>/dev/null || true; done
+  wait || true
+  exit 130
 }
 
 check_tsc() {
@@ -333,11 +353,10 @@ check_e2e() {
     echo "not in ${sha:0:12}: ${missing[*]}"
     return 1
   fi
-  # The suite reports runner failures in its status and writes one TSV row per spec.
-  # The suite handles TERM and gives its own workers a usable SIGINT.
+  # Test counts come from the TSV, but the suite status also reports slot infrastructure failures.
   local cancelled=0
   trap 'cancelled=1' INT TERM
-  E2E_CHECKOUT="$checkout" bash "$helpers/e2e-suite.sh" --rev "$sha" --slots "$slot" --out "$work/e2e.tsv" \
+  bash "$checkout/scripts/e2e-suite.sh" --rev "$sha" --slots "$slot" --out "$work/e2e.tsv" \
     "${SMOKE_SPECS[@]}" >"$logs/e2e.log" 2>&1 &
   e2e_pid=$!
   trap interrupted INT TERM
@@ -355,7 +374,7 @@ check_e2e() {
   # The first failure's spec and error, so the table says why (a port another program took, say).
   first="$(awk -F '\t' 'NR > 1 && $3 > 0 { print $1 ": " substr($5, 1, 120); exit }' "$work/e2e.tsv")"
   echo "$specs of ${#SMOKE_SPECS[@]} specs: $passed passed, $failed failed, $flaky flaky, $skipped skipped; $idle specs ran no test${first:+; first: $first}"
-  [ "$rc" = 0 ] && [ "$specs" = "${#SMOKE_SPECS[@]}" ] && [ "$idle" = 0 ]
+  [ "$rc" = 0 ] && [ "$specs" = "${#SMOKE_SPECS[@]}" ] && [ "$failed" = 0 ] && [ "$idle" = 0 ]
 }
 
 # One line, read whole before main runs, so nothing after it is read from a file edited meanwhile.

@@ -6,6 +6,7 @@ import { ThreadActionsMenu } from './ThreadActionsMenu';
 import type { ThreadActionsMenuProps } from './ThreadActionsMenu';
 import { Select, type SelectProps } from '../ui/kit/Select';
 
+vi.mock('../triggers/useClientTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
@@ -39,10 +40,16 @@ vi.mock('./tags/useMutateThreadTags', () => ({ useMutateThreadTags: () => state.
 vi.mock('../event-store/threads/useThreadPinning', () => ({
   useThreadPinning: () => state.pinning,
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getSafeUserId: () => '@me:test' }),
+vi.mock('../matrix/hooks/useMatrixClient', async () => {
+  const { createClient } = await import('matrix-js-sdk');
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  vi.spyOn(mx, 'getSafeUserId').mockReturnValue('@me:test');
+  return { useMatrixClient: () => mx };
+});
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
+  usePowerLevels: () => ({}),
 }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevels: () => ({}) }));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({
   useRoomMembers: () => [
@@ -91,6 +98,17 @@ const rootEvent = new MatrixEvent({
   origin_server_ts: 1,
   content: { msgtype: 'm.text', body: 'Thread root' },
 });
+const roomState = {
+  getStateEvents: (type: string) =>
+    type === 'm.room.power_levels'
+      ? new MatrixEvent({
+          type,
+          state_key: '',
+          content: { events_default: state.canSend ? 0 : 50, users_default: 0 },
+        })
+      : null,
+  maySendEvent: () => state.canSend,
+};
 const renderMenu = (overrides: Partial<ThreadActionsMenuProps> = {}) => (
   <ThreadActionsMenu
     room={
@@ -100,7 +118,8 @@ const renderMenu = (overrides: Partial<ThreadActionsMenuProps> = {}) => (
         getMyMembership: () => 'join',
         getThread: () => undefined,
         findEventById: (id: string) => (state.rootLoaded && id === '$root' ? rootEvent : undefined),
-        currentState: { getStateEvents: () => [], maySendEvent: () => state.canSend },
+        getLiveTimeline: () => ({ getState: () => roomState }),
+        currentState: roomState,
       } as never
     }
     rootId="$root"
@@ -203,7 +222,7 @@ describe('ThreadActionsMenu', () => {
       .findAllByType('button')
       .map((node) => node.props['data-thread-action']);
     // Ignoring and showing tool calls change only what this reader sees.
-    expect(actions).toEqual(['open', 'ignore', 'tags', 'copy', 'toolCalls']);
+    expect(actions).toEqual(['open', 'ignore', 'tags', 'forkToRoom', 'copy', 'toolCalls']);
     renderer.unmount();
   });
 

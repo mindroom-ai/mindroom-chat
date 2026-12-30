@@ -2,7 +2,12 @@
 # Run e2e/perf/real-work.live.spec.ts for one commit on several runner hosts and slots at once, and
 # collect each run's test-results/perf/real-work/ into <out dir>/<host>-<slot>/, with the scripts
 # of the build the run served in <out dir>/<host>-<slot>/served-build/assets/: what
-# scripts/perf/cpuprofile-summary.mjs takes as --build (see docs/perf-and-testing.md for --maps).
+# scripts/perf/cpuprofile-summary.mjs takes as --build to de-minify the run's CPU profiles. Its
+# --maps is a sourcemap build of the same commit made as the slot makes the served one, in a copy
+# without .git: `git archive <commit> | tar -x -C <copy>`, node_modules linked into it, and there
+# `MINDROOM_BUILD_VERSION=<commit> npx vite build --sourcemap --outDir maps --emptyOutDir`. The
+# tool warns when a chunk of that build is not the served one (a build comes out in one of two
+# forms at random, 75 bytes apart in the main chunk: build again then).
 #
 # Usage: matrix.sh <commit> <out dir> <host>:<slot>[,<host>:<slot>...] [-- NAME=VALUE...]
 #   host   a remote-test.sh host: m5, m2, mw, dev or gce (~/repos/dev/scripts/mac-runner/remote-test.sh)
@@ -10,22 +15,33 @@
 #          two runs on one host need different slots, and a slot must not be in use by another session
 #   NAME=VALUE  environment for the spec, passed with --env: PERF_WORKLOAD, PERF_STREAMS,
 #          PERF_CPU_THROTTLE, PERF_SCENARIOS, PERF_PROFILE, ... (see the spec's header);
-#          PERF_REAL_WORK=1 is always set; slot ownership and scratch settings are managed here
+#          PERF_REAL_WORK=1 is always set; E2E_SNAPSHOT_ROOT, E2E_AGENT_STACK_ROOT and TMPDIR are
+#          the script's own and refused here
 #
 # Example:
 #   scripts/perf/real-work/matrix.sh "$(git rev-parse HEAD)" /tmp/rw gce:81,gce:82 -- \
 #     PERF_WORKLOAD=e2e/perf/workloads/real-work-smoke.json PERF_CPU_THROTTLE=1
 #   node scripts/perf/real-work/compare.mjs --base /tmp/rw/gce-81 --head /tmp/rw/gce-82
 #
-# Use gce for comparable measurements; the agent stack is not verified on M5 and skips on mw.
-# Run from the checkout that holds the commit; remote-test.sh transfers local commits to its clone.
+# The spec starts a real MindRoom agent stack, which runs on gce-dev (gce) and pc only. Agent specs
+# skip silently on macbook-work (mw), and the M5 is not verified for the stack, so use gce for
+# numbers you trust; this script only prints what failed. Never use it for the spec's external
+# (real-data) mode on gce or mw. Run it from the checkout that holds the commit (remote-test.sh
+# looks there); a commit that exists only locally is pushed to the runner's clone, never to GitHub.
 # Check a MacBook's power and load first with ~/repos/machines.sh: no jobs on battery. Start more
 # than 8 jobs on gce in waves. Matrix jobs use their own snapshot root, so they neither take nor see
 # scripts/e2e-slot.sh's E2E_MAX_CONCURRENT tokens, and each job builds the commit itself; choose
 # slot lists so the host is not overloaded while measuring.
 #
-# Each remote job makes private scratch in /tmp (gce and gce-dev: encrypted /work/tmp).
-# Multi-agent workers request guarded down; the runner owns final slot cleanup (see docs/perf-and-testing.md).
+# Every run keeps its snapshot and agent stack in a run directory of its own,
+# rw-<commit>-<host>-<slot> (the commit's first 8 characters), under /tmp, or on gce and gce-dev
+# under /work/tmp, the encrypted disk, with TMPDIR=/work/tmp for its other temporary files. A trap
+# on the host stops the run's agent stack and removes the run directory when the job's shell exits,
+# on success and on failure alike, and removes nothing whose name is not that run's. A job killed
+# with SIGKILL (a runner that kills hard on a timeout), or Ctrl-C on this script, can skip the trap
+# and leave the run directory and a running agent stack behind: stop the stack with
+# `scripts/e2e-slot.sh <slot> down` and that run's E2E_AGENT_STACK_ROOT=<run directory>/agents,
+# then remove the directory by hand.
 # Exits non-zero when any run failed or left no results, and lists which.
 set -euo pipefail
 
@@ -52,8 +68,8 @@ if [ "$#" -gt 0 ]; then
         echo "matrix: ${assignment%%=*} belongs to the spec's real-data mode; this script runs the synthetic load only (run real-data jobs on the M5 directly)" >&2
         exit 2
         ;;
-      E2E_SNAPSHOT_ROOT=* | E2E_AGENT_STACK_ROOT=* | E2E_AGENT_STACK_CHECKOUT=* | E2E_CHECKOUT=* | E2E_LIVE_SLOTS_DIR=* | TMPDIR=*)
-        echo "matrix: ${assignment%%=*} is set by this script; it cannot be given" >&2
+      E2E_SNAPSHOT_ROOT=* | E2E_AGENT_STACK_ROOT=* | TMPDIR=*)
+        echo "matrix: ${assignment%%=*} is set by this script (each run's directory, which its trap removes); it cannot be given" >&2
         exit 2
         ;;
       [A-Za-z_]*=*) env_args+=(--env "$assignment") ;;
@@ -63,15 +79,6 @@ if [ "$#" -gt 0 ]; then
 fi
 
 commit=$(git rev-parse --verify "$commit_ref^{commit}")
-# The remote helper provisions exactly one revision and its dependencies. Send only the current
-# lifecycle scripts in argv so both head and base run with those guards, not the target runner.
-helpers=$(cd "$(dirname "$0")/../.." && pwd)
-guards=$(tar -czf - -C "$helpers" e2e-slot.sh e2e-rtc.sh e2e-vite.py private-dir.sh e2e_slot_claim.py agent-stack/stack.py matrix_http.py | base64 | tr -d '\n')
-# The complete SSH command is one argv entry on the submitter. Leave room for the command and flags.
-if [ "${#guards}" -gt 90000 ]; then
-  echo 'matrix: current lifecycle bundle is too large for remote-test exec' >&2
-  exit 2
-fi
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
@@ -81,18 +88,20 @@ IFS=',' read -r -a entries <<<"$targets"
 for entry in "${entries[@]}"; do
   host=${entry%%:*}
   slot=${entry#*:}
-  [[ "$entry" =~ ^[a-z0-9][a-z0-9-]*:[0-9]{1,2}$ ]] || { echo "matrix: bad host:slot entry: $entry" >&2; exit 2; }
-  name=$host-$((10#$slot))
+  case "$slot" in '' | *[!0-9]*) echo "matrix: bad host:slot entry: $entry" >&2; exit 2 ;; esac
+  [ "$host" != "$entry" ] || { echo "matrix: bad host:slot entry: $entry" >&2; exit 2; }
+  # The host goes into paths and the run directory's name.
+  [[ "$host" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "matrix: bad host:slot entry: $entry" >&2; exit 2; }
+  name=$host-$slot
   for seen in "${names[@]:-}"; do
     [ "$seen" != "$name" ] || { echo "matrix: $name given twice" >&2; exit 2; }
   done
   names+=("$name")
 done
-logs=$(mktemp -d "$out/logs.XXXXXXXX")
 
 run_one() {
   local name=$1 host=$2 slot=$3
-  local run="rw-${commit:0:8}-$name"
+  local log="$out/$name.log" run="rw-${commit:0:8}-$name"
   local base=/tmp
   local run_env=(--env PERF_REAL_WORK=1)
   case "$host" in
@@ -101,52 +110,36 @@ run_one() {
       run_env+=(--env TMPDIR=/work/tmp)
       ;;
   esac
-  # --artifacts picks up test-results/ in the job's worktree, not in the slot snapshot.
+  run_env+=(--env "E2E_SNAPSHOT_ROOT=$base/$run/snap" --env "E2E_AGENT_STACK_ROOT=$base/$run/agents")
+  # The inner script runs on the host, in the commit's worktree. A snapshot run leaves its
+  # test-results/ in the snapshot, so it copies the perf results into the worktree's, which
+  # --artifacts brings back, and beside them the scripts of the build it served (only when there
+  # are results, so a run without any still counts as failed); the trap then stops the run's agent
+  # stack (already stopped after a run that was not killed) and removes the run's directory
+  # (snapshot, build, agent stack) on every exit path, only when it is an absolute path whose last
+  # part is this run's name, and the exit code stays Playwright's.
   local inner
-  inner='set -euo pipefail
-run_dir=$(mktemp -d "$1")
-run_dir=$(cd "$run_dir" && pwd -P)
-echo "matrix: scratch in $run_dir" >&2
-export E2E_SNAPSHOT_ROOT="$run_dir/snap" E2E_AGENT_STACK_ROOT="$run_dir/agents"
-slot=$2 commit=$3
-tree="$E2E_SNAPSHOT_ROOT/slot-$slot"
-helpers="$run_dir/scripts"
-mkdir "$helpers"
-python3 -c "import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.argv[1], validate=True))" "$4" | tar -xzf - -C "$helpers"
-[[ ! -e test-results && ! -L test-results ]] || exit 2
-dest=test-results/perf/real-work
-physical_dir() { [[ -d "$1" && $(cd "$1" && pwd -P) = "$1" ]]; }
-collect() {
-  # Require the expected directory, not a link at any level, and only copy regular result files.
-  local src=$1 out=$2 file pattern
-  shift 2
-  physical_dir "$src" || return 0
-  for pattern; do
-    for file in "$src"/$pattern; do
-      [[ -f "$file" && ! -L "$file" ]] || continue
-      mkdir -p "$out"
-      cp "$file" "$out/"
-    done
-  done
+  inner=": \"\${E2E_SNAPSHOT_ROOT:?}\" \"\${E2E_AGENT_STACK_ROOT:?}\"
+run_dir=\"\$(dirname \"\${E2E_SNAPSHOT_ROOT:?}\")\"
+finish() {
+  mkdir -p test-results/perf
+  cp -a \"\$E2E_SNAPSHOT_ROOT/slot-$slot/test-results/perf/real-work\" test-results/perf/ || true
+  if [ -d test-results/perf/real-work ]; then
+    mkdir -p test-results/perf/real-work/served-build/assets
+    cp \"\$E2E_SNAPSHOT_ROOT/builds/$commit/assets/\"*.js test-results/perf/real-work/served-build/assets/ || true
+  fi
+  python3 scripts/agent-stack/stack.py $slot down || true
+  case \"\$run_dir\" in
+    /*/$run) cd / && rm -rf \"\$run_dir\" ;;
+    *) echo \"matrix: not removing \$run_dir\" >&2 ;;
+  esac
 }
-if ! git cat-file -e "$commit:e2e/perf/real-work.live.spec.ts"; then
-  echo "matrix: $commit has no real-work spec" >&2
-  exit 2
-fi
-rc=0
-E2E_CHECKOUT="$PWD" bash "$helpers/e2e-slot.sh" "$slot" --snapshot="$commit" --preview \
-  npx playwright test e2e/perf/real-work.live.spec.ts || rc=$?
-collect "$tree/$dest" "$dest" "*.json" "*.jsonl" "*.cpuprofile"
-if [ -d "$dest" ]; then collect "$E2E_SNAPSHOT_ROOT/builds/$commit/assets" "$dest/served-build/assets" "*.js"; fi
-if [ "$rc" = 0 ]; then
-  rm -rf "$run_dir"
-else
-  echo "matrix: run failed, retaining $run_dir (see slot runner diagnostics before any recovery)" >&2
-fi
-exit "$rc"'
+trap finish EXIT
+mkdir -p \"\$E2E_SNAPSHOT_ROOT\" \"\$E2E_AGENT_STACK_ROOT\"
+scripts/e2e-slot.sh $slot --snapshot --preview npx playwright test e2e/perf/real-work.live.spec.ts"
   "$runner" --artifacts --timeout "$timeout_s" "${run_env[@]}" "${env_args[@]}" \
-    "$host" "$commit" exec bash -c "$inner" matrix "$base/$run.XXXXXXXX" "$slot" "$commit" "$guards" \
-    >"$logs/$name.log" 2>&1
+    "$host" "$commit" exec bash -c "$inner" \
+    >"$log" 2>&1
 }
 
 for name in "${names[@]}"; do
@@ -159,7 +152,7 @@ for i in "${!names[@]}"; do
   name=${names[$i]}
   rc=0
   wait "${pids[$i]}" || rc=$?
-  log="$logs/$name.log"
+  log="$out/$name.log"
   # remote-test.sh names the job's result directory in its output; copy at once (others clean it up).
   if grep -q 'running the job on macbook-m5 instead' "$log" && [ "${name%-*}" != m5 ]; then
     echo "matrix: $name ran on macbook-m5 instead (battery or low disk): marked failed, not comparable (log: $log)" >&2

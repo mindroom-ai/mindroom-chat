@@ -181,6 +181,7 @@ export function SpaceItemCard({
           {(localSummary: LocalRoomSummary) => (
             <Chip
               className={css.HeaderChip}
+              data-card-opener
               variant="Background"
               fill="None"
               radii="300"

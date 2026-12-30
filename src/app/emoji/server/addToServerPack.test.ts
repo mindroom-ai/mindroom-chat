@@ -22,6 +22,7 @@ const stateEvent = (type: string, stateKey: string, content: object, sender = '@
 const roomWith = (...events: MatrixEvent[]): Room =>
   ({
     roomId: '!emoji',
+    getMyMembership: () => 'join',
     getLiveTimeline: () => ({
       getState: () => ({
         getStateEvents: (type: string, stateKey?: string) => {
@@ -34,12 +35,21 @@ const roomWith = (...events: MatrixEvent[]): Room =>
   }) as unknown as Room;
 
 /** The room's synced packs, one per state key. */
+const roomReady = (...events: MatrixEvent[]) =>
+  roomWith(
+    stateEvent('m.room.create', '', { room_version: '10' }),
+    stateEvent('m.room.power_levels', '', { events: { [EMOTES]: 0 } }),
+    ...events
+  );
+
 const roomWithPacks = (packs: Record<string, PackContent>): Room =>
-  roomWith(...Object.entries(packs).map(([key, content]) => stateEvent(EMOTES, key, content)));
+  roomReady(...Object.entries(packs).map(([key, content]) => stateEvent(EMOTES, key, content)));
 
 /** A client whose pack reads return what the server holds; a pack it lacks is a 404. */
 const clientHolding = (serverPacks: Record<string, PackContent>) => {
   const mx = {
+    on: vi.fn(),
+    off: vi.fn(),
     getStateEvent: vi.fn(async (_roomId: string, _type: string, stateKey: string) => {
       if (!(stateKey in serverPacks)) {
         throw new MatrixError({ errcode: 'M_NOT_FOUND', error: 'Not found' }, 404);
@@ -52,6 +62,7 @@ const clientHolding = (serverPacks: Record<string, PackContent>) => {
       })
     ),
     getSafeUserId: vi.fn(() => '@alice:example.org'),
+    getRoom: vi.fn(() => roomReady()),
   };
   return { mx, client: mx as unknown as MatrixClient };
 };
@@ -89,10 +100,45 @@ describe('addToServerPack', () => {
     );
   });
 
+  it('refuses to write if the selected key changes after the room scan', async () => {
+    const first = { images: {} };
+    const newer = { images: { other: { url: 'mxc://example.org/other' } } };
+    const { mx, client } = clientHolding({ '': newer });
+    mx.getStateEvent.mockResolvedValueOnce(first);
+    await expect(
+      addToServerPack(client, roomWithPacks({ '': first }), 'party-parrot', image)
+    ).rejects.toThrow('Server emoji pack changed');
+    expect(mx.getStateEvent).toHaveBeenCalledTimes(2);
+    expect(mx.sendStateEvent).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 2])(
+    'refuses the same board destination when permission drops on read %s',
+    async (read) => {
+      const first = { images: {} };
+      const room = roomWithPacks({ '': first });
+      const denied = roomWith(
+        stateEvent('m.room.create', '', { room_version: '10' }),
+        stateEvent('m.room.power_levels', '', { state_default: 50 })
+      );
+      const { mx, client } = clientHolding({ '': first });
+      mx.getRoom.mockReturnValue(room);
+      if (read === 2) mx.getStateEvent.mockResolvedValueOnce(first);
+      mx.getStateEvent.mockImplementationOnce(async () => {
+        mx.getRoom.mockReturnValue(denied);
+        return first;
+      });
+
+      await expect(addToServerPack(client, room, 'party-parrot', image)).rejects.toThrow();
+      expect(mx.getStateEvent).toHaveBeenCalledTimes(read);
+      expect(mx.sendStateEvent).not.toHaveBeenCalled();
+    }
+  );
+
   it('starts the first pack when the room has none yet', async () => {
     const { mx, client } = clientHolding({});
 
-    await addToServerPack(client, roomWith(), 'party-parrot', image);
+    await addToServerPack(client, roomReady(), 'party-parrot', image);
 
     expect(mx.sendStateEvent).toHaveBeenCalledTimes(1);
     const [roomId, type, content, stateKey] = mx.sendStateEvent.mock.calls[0]!;
@@ -100,28 +146,35 @@ describe('addToServerPack', () => {
     expect(content.images?.['party-parrot']!.url).toBe('mxc://example.org/new');
   });
 
-  it('refuses a shortcode another pack has, before reading or writing', async () => {
+  it.each(['mxc://x/old', ''])(
+    'refuses a synced shortcode even if its URL is %j, before reading or writing',
+    async (url) => {
+      const first = { images: {} };
+      const second = { images: { 'party-parrot': { url } } };
+      const { mx, client } = clientHolding({ '': first, '2': second });
+
+      await expect(
+        addToServerPack(client, roomWithPacks({ '': first, '2': second }), 'party-parrot', image)
+      ).rejects.toBeInstanceOf(ShortcodeTakenError);
+
+      expect(mx.getStateEvent).not.toHaveBeenCalled();
+      expect(mx.sendStateEvent).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['', '2'])('refuses a shortcode fresh only on server key %j', async (key) => {
     const first = { images: {} };
-    const second = { images: { 'party-parrot': { url: 'mxc://x/old' } } };
-    const { mx, client } = clientHolding({ '': first, '2': second });
-
-    await expect(
-      addToServerPack(client, roomWithPacks({ '': first, '2': second }), 'party-parrot', image)
-    ).rejects.toBeInstanceOf(ShortcodeTakenError);
-
-    expect(mx.getStateEvent).not.toHaveBeenCalled();
-    expect(mx.sendStateEvent).not.toHaveBeenCalled();
-  });
-
-  it('refuses a shortcode the pack got on the server since the last sync', async () => {
     const { mx, client } = clientHolding({
-      '': { images: { 'party-parrot': { url: 'mxc://x/old' } } },
+      '': first,
+      '2': first,
+      [key]: { images: { 'party-parrot': { url: 'mxc://x/old' } } },
     });
 
     await expect(
-      addToServerPack(client, roomWithPacks({ '': { images: {} } }), 'party-parrot', image)
+      addToServerPack(client, roomWithPacks({ '': first, '2': first }), 'party-parrot', image)
     ).rejects.toBeInstanceOf(ShortcodeTakenError);
 
+    expect(mx.getStateEvent).toHaveBeenCalledTimes(2);
     expect(mx.sendStateEvent).not.toHaveBeenCalled();
   });
 
@@ -334,6 +387,21 @@ describe('canAddServerEmoji', () => {
       '@alice:example.org'
     );
     expect(alice(roomWith(createdByAlice, powerLevels(50)))).toBe(true);
+  });
+
+  it.each(['10', '12'])('uses version %s rules for an additional creator', (room_version) => {
+    const created = stateEvent('m.room.create', '', {
+      room_version,
+      additional_creators: ['@alice:example.org'],
+    });
+    expect(alice(roomWith(created, powerLevels(50)))).toBe(room_version === '12');
+  });
+
+  it('preserves the state default with and without the power event', () => {
+    expect(alice(roomWith(createdByOperator()))).toBe(true);
+    expect(alice(roomWith(createdByOperator(), stateEvent('m.room.power_levels', '', {})))).toBe(
+      false
+    );
   });
 
   it('is false without the create event', () => {

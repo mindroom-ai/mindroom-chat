@@ -54,16 +54,12 @@ const mixedReport = write('mixed.json', {
   ],
 });
 
-const output = (args) => {
+const run = (args) => {
   const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], {
     encoding: 'utf8',
   });
   assert.equal(status, 0, stderr);
-  return stdout;
-};
-
-const run = (args) => {
-  const [header, ...rows] = output(args).replace(/\n$/, '').split('\n');
+  const [header, ...rows] = stdout.replace(/\n$/, '').split('\n');
   return { header: header.split('\t'), rows: rows.map((row) => row.split('\t')) };
 };
 
@@ -127,31 +123,12 @@ test('a manifest row without a report, or with a cut-off report, counts as one f
   assert.deepEqual(bySpec['truncated.spec.ts'].slice(1, 3), ['0', '1']);
   assert.match(bySpec['truncated.spec.ts'][4], /^invalid Playwright report: SyntaxError/);
   assert.equal(bySpec['truncated.spec.ts'][7], 'dev');
-  assert.equal(
-    output(['--completed-manifest', manifest]),
-    `e2e/live/mixed.spec.ts\t${mixedReport}\t\tpreview\t1\t12.5\n`
-  );
 });
 
 const skippedBecause = (type, description) => ({
   status: 'skipped',
   annotations: [{ type, description }],
   results: [result('skipped', 0)],
-});
-
-test('a passing report still records a failed slot runner and can be retried', () => {
-  const report = write('passed.json', {
-    suites: [{ specs: [spec('live/pass.spec.ts', [{ status: 'expected', results: [] }])] }],
-  });
-  const log = write('cleanup.log', 'e2e-slot 3: teardown failed, slot is still reserved\n');
-  const manifest = write(
-    'cleanup.tsv',
-    ['e2e/live/pass.spec.ts', report, log, 'preview', '1'].join('\t')
-  );
-  const { rows } = run(['--manifest', manifest]);
-  assert.deepEqual(rows[0].slice(1, 3), ['1', '1']);
-  assert.match(rows[0][4], /exit code 1.*still reserved/);
-  assert.equal(output(['--completed-manifest', manifest]), '');
 });
 
 test('skips for a missing service get their own column, other skips stay in skipped', () => {

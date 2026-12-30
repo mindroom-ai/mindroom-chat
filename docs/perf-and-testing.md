@@ -123,14 +123,6 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   scripts/perf/real-work/matrix.sh <commit> <out-dir> <host>:<slot>[,<host>:<slot>...] [-- NAME=VALUE...]
   ```
   Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
-  The target commit provides the app, dependencies, Compose file, spec, driver, stub model, and workload, while the invoking checkout supplies the slot and agent lifecycle guards for both base and head.
-  The standard agent helper uses the slot runner's guarded stack entry point in disposable snapshots; older helpers gain this override without changing the archived Python module.
-  A multi-agent benchmark stops its specialized stack after each Playwright worker so retries and later projects seed a fresh lobby.
-  In a fresh slot, the stack lock and the runner's claim guard that reset, and the runner still cleans up the slot on exit if a worker cannot finish.
-  A single-agent benchmark leaves its reusable stack running unless a fresh runner cleans it up.
-  If the target lacks that fixture contract, use a compatible baseline rather than running its historical teardown manually on a shared slot.
-  Each remote invocation prints its private scratch path in the local `logs.*` directory and retains it on failure, including any teardown diagnostics and recovery command.
-  Run the real-work spec with `e2e-slot.sh --snapshot --preview` for automatic teardown in either profile.
 - **`compare.mjs`**: computes per-label, per-metric medians, percent change, and range overlap across run directories:
   ```bash
   node scripts/perf/real-work/compare.mjs --base <dir>... --head <dir>... [--json]
@@ -213,60 +205,30 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
 ```
 
 - **Ports (`slot 0-99`):** slot `n` (`1-99`) uses homeserver `28100+n` and app `4300+n`; slot `0` is `just hs-up` (`28008` / `4200`).
-  Set `E2E_PORT` before invoking the runner to override the default Playwright app port.
-  A fresh run rejects an invalid app port or one that matches the slot's homeserver port, even when app reuse is allowed.
-  Fresh runs probe the canonical app and homeserver ports, and require a distinct override to be vacant only for a new app listener (a snapshot or `E2E_REUSE_EXISTING_SERVER=0`).
-  Preflight cannot see a port set only by the child command; managed Vite uses `--strictPort` to refuse a busy port at launch.
 - **Options (before `<command>`):** `--snapshot[=<rev>]` runs in a clean archive copy (`$E2E_SNAPSHOT_ROOT/slot-<n>`, default `/tmp/mindroom-client-e2e`, implies `--fresh`); `--preview` builds and serves via `vite preview` (implies `--snapshot`; specs importing `/src/` need the dev server); `--fresh` starts an empty homeserver and deletes it on exit; `--rtc` starts/stops `scripts/e2e-rtc.sh` around the homeserver.
-- **Concurrency:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up` and `down` take none).
-- **Slot ownership:** Command runs and throwaway live deployments (`live.py` in `mindroom-ai/dev`) claim `/tmp/mindroom-slots/<n>.live.json` exclusively, independently of the snapshot root.
-  `E2E_LIVE_SLOTS_DIR` overrides that directory for isolated tests; relative paths are relative to the checkout.
-  Suite preflight checks the claim and app and homeserver ports without acquiring the slot; each fresh runner claims and checks again before startup.
-  Before resetting Matrix, fresh runs also check the exact Compose project label, even for containers on nondefault ports, and refuse any state other than absent or exited.
-  Fresh runs check the agent stack under its slot lock using the same root as the test and its cleanup.
-  They also probe the slot's fixed backend API, model stub, origin and sandbox runner ports, regardless of the agent stack root.
-  A relative `E2E_AGENT_STACK_ROOT` resolves from the checkout, not the snapshot.
-  `--rtc` refuses an existing call service rather than adopting and stopping it.
-  On interruption the suite and gate signal and wait for the runner, which cleans up its disposable services only while it still holds the claim.
-  The slot runner confirms its Vite dev or preview server has exited before releasing the claim, even if Playwright had to be killed.
-  The App Store capture wrapper keeps this guard when it replaces the slot's default dev port and flags with its own.
-  A caller-supplied dev server command or a reused server remains the caller's responsibility.
-  Direct terminal commands stay in the foreground for input and Ctrl-C; sending TERM only to the runner PID may not interrupt its foreground command.
-- **Explicit operator `up` and `down`:** These intentionally bypass the claim check so `live.py` can start and stop its own deployment while holding the reservation.
-  Do not run either, or start or stop RTC or an agent stack by hand, on another active run or deployment.
-  Before manually removing a stale empty E2E claim, confirm the old runner and its commands have stopped and stop any leftover services.
-  If cleanup fails, the runner exits nonzero and reports the claim, agent root, and appropriate recovery commands; use them only after verifying any remaining services belong to that run.
-  If the runner died before printing recovery commands, the managed Vite permit path is `<snapshot-root>/<private-claim-basename>.vite` (default snapshot root `/tmp/mindroom-client-e2e`).
-  Verify that the listener belongs to that run and that both claim paths are non-symlinks to the same inode before running `python3 -B scripts/e2e-vite.py stop <slot> <private-claim> <permit>` from the checkout.
-  Keep the claim in place during recovery and unlink the two reported paths only after cleanup succeeds and their inodes still match.
-  Managed cleanup removes only worker containers labelled for the recorded backend start.
-  An older stack without scoped worker labels is reusable only after Docker confirms no workers remain for its slot.
-  Have an operator verify ownership and stop any remaining legacy workers before reuse.
-  If ownership cannot be confirmed or the paths no longer match, leave the reservation alone and use another slot.
-  If the agent stack refuses teardown because state is missing or a launch was not recorded, keep the claim and the state directory in place while you verify processes, workers, and logs against the exact slot directory.
-  Stop only independently identified services, then have an operator reconcile the leftover state before retrying cleanup; do not invent PID or state records to make teardown proceed.
-  For older RTC launchers without a slot marker, shutdown requires a verified match to the slot's authorization log (via `/proc` on Linux or `lsof` on macOS); if the match cannot be verified, identify and stop only the slot's authorization process manually before retrying the reported RTC cleanup.
+- **Concurrency and live-slot contract:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up`, `down`, and `build` take none).
+  An ordinary run exclusively claims `/tmp/mindroom-slots/<n>.live.json`, the same path used by `live.py` in `mindroom-ai/dev`, regardless of `E2E_SNAPSHOT_ROOT`.
+  `up` and `down` are explicit operator commands and bypass claims for `live.py`; do not run them by hand on someone else's slot.
+  `scripts/e2e-slot.sh build [<rev>]` prepares the shared commit preview without a slot.
+- **Manual recovery:** If a run is killed abruptly or teardown fails, its claim stays and shows the runner PID and command in non-JSON text.
+  Check that the runner and its children have exited and confirm which surviving resources belong to the run before stopping them.
+  Only remove the claim and the matching `.e2e-<n>.*` file after cleanup, and only if they are still regular files referring to the same inode.
 
 ### Multi-slot suite and TSV reports (`scripts/e2e-suite.sh`, `scripts/e2e-results-tsv.mjs`)
 
 ```bash
 just e2e-suite --rev HEAD --slots 25-30 --out results.tsv [specs...] [-- <playwright options>]
-just e2e-suite --resume /tmp/mindroom-client-e2e/suite-<sha>-<ts>.<id> --slots 25-28
+just e2e-suite --resume /tmp/mindroom-client-e2e/suite-<sha>-<ts> --slots 25-28
 ```
 
 - Runs each spec in its own `e2e-slot --snapshot=<rev>` run, adding `--preview` by default (specs importing `/src/` use the dev server, and `--dev` switches non-plugin specs to the dev server; excludes `e2e/electron/` by default; call specs automatically add `--rtc`). Playwright options default to `--retries 1`.
 - Records the 1-minute load average at each spec start via `node:os` `loadavg()` (note: `e2e-suite.sh` and `e2e-slot.sh` require `flock` and Bash 4.4+ for `mapfile -d`, standard on Linux).
 - `scripts/e2e-results-tsv.mjs` (`--manifest <manifest.tsv>` or `<report.json>...`) emits columns: `spec`, `passed`, `failed`, `skipped`, `first error`, `flaky`, `seconds`, `server`, `load`, `skipped (no service)`. Skips caused by a missing service, fixture, account, or setting are broken out into `skipped (no service)` rather than `skipped`.
-- The suite exits nonzero when the TSV contains failures, including a nonzero slot runner status even when Playwright wrote a passing report.
-- After recovering any retained slot, `--resume` retries specs with missing or invalid reports or runner-only failures, and keeps completed test failures.
-- Only one suite may write a run directory at a time, including during teardown.
 
 ### Homeserver and RTC helpers
 
 - **`scripts/e2e-matrix-up.sh` & `scripts/e2e-matrix-down.sh`**: manage standalone Tuwunel via `e2e/docker-compose.matrix.yaml` (`E2E_MATRIX_COMPOSE_FILE` override), using the default image from `e2e/docker-compose.yaml` (override with `MINDROOM_TUWUNEL_IMAGE`) and waiting on `/_matrix/client/versions`. Use `just hs-up` / `just hs-down` instead for the default `e2e/docker-compose.yaml` workflow (`docker compose up -d --wait` and `down --volumes --remove-orphans`).
-- **`scripts/e2e-rtc.sh <slot> up|down|env|preflight`**: manages LiveKit (`livekit/livekit-server:latest`) and `e2e/rtc/authorization-service.mjs` on loopback ports `29200+n` (LiveKit signalling), `29300+n` (WebRTC TCP), `29400+n` (WebRTC UDP), and `29500+n` (auth service).
-  `env` prints `E2E_LIVEKIT_SERVICE_URL` and `E2E_LIVEKIT_URL`.
-  `preflight` checks for an existing LiveKit container or live authorization process without starting or stopping either.
+- **`scripts/e2e-rtc.sh <slot> up|down|env`**: starts LiveKit (`livekit/livekit-server:latest`) and `e2e/rtc/authorization-service.mjs` on loopback ports `29200+n` (LiveKit signalling), `29300+n` (WebRTC TCP), `29400+n` (WebRTC UDP), and `29500+n` (auth service). `env` prints `E2E_LIVEKIT_SERVICE_URL` and `E2E_LIVEKIT_URL`. Used automatically by `e2e-slot.sh --rtc`.
 
 ### MindRoom backend stack (`scripts/agent-stack/stack.py`)
 
@@ -287,10 +249,9 @@ just agent-stack <slot> status | usage | down
 scripts/push-gate.sh <checkout> --slot <n> [--rev <commit>] [--base <rev>]
 ```
 
-Runs checks against a clean archive of `--rev` (default `HEAD`, `--base` default `origin/main`; `--slot` accepts a slot or comma list like `46,47`; auto-enters `nix develop` if Node < 24).
-The gate uses sibling orchestration helpers, while `<checkout>` supplies Git objects and installed dependencies.
+Runs all checks in parallel against a clean archive of `--rev` (default `HEAD`, `--base` default `origin/main`; `--slot` accepts a single slot or comma list like `46,47`; auto-enters `nix develop` if Node < 24):
 
-- `build`: `e2e-slot.sh build <rev>` caches the production preview and fixture pages without claiming or starting a slot, then the gate checks them with `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
+- `build`: `e2e-slot --preview` production build plus `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
 - `tsc` and `strict`: `config/tsconfig.app.json` and `config/tsconfig.strict.json`.
 - `lint`: ESLint on changed files in `base...rev` (or full `npm run lint` when `eslint.config.mjs`, `scripts/eslint-shared.mjs`, `scripts/eslint-raw-folds-elements.mjs`, `tsconfig.json`, or `config/tsconfig.strict.json` changed).
 - `vitest`: full unit suite with one automatic rerun of failed test files.

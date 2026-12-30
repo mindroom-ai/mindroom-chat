@@ -23,8 +23,6 @@ export const NO_MENU_GUIDE: Readonly<Record<string, string>> = {
   'composer/ComposerMenuButton.tsx: label': 'Radio row forwards a picker option from its caller.',
   'composer/ComposerSendButton.tsx: choice.label':
     'Shared MID_TURN_CHOICES labels are covered by the stop-or-steer guide.',
-  'featureUi.lobby.hierarchyItemMenu.settings':
-    'Opens the same settings as the child room or space.',
   'featureUi.lobby.lobbyHeader.spaceSettings': 'Direct link to settings for the current space.',
   'featureUi.macApp.menu': 'Opens Mac app controls, not a task itself.',
   'featureUi.room.pendingJoinRequests.accessibleLabel':
@@ -64,14 +62,11 @@ export const NO_MENU_GUIDE: Readonly<Record<string, string>> = {
   'sharedUi.imageViewer.fit': 'Resets image zoom to fit the window.',
   'sharedUi.userChips.copyServer': 'Copies the server name shown on the profile card.',
   'sharedUi.userChips.openInBrowser': 'Opens the website of the server on the profile card.',
-  'sharedUi.space.overview': 'Direct link back to the space overview.',
   'shell/HomeAsk.tsx: face.label': 'Picker option reflects a person, agent, or conversation.',
   'sidebar/home/HiddenRailPages.tsx: <MenuEntry {...props} />':
     'HiddenPageEntry spreads a navigation row already backed by destinations.',
   'sidebar/rail/RailVisibilityMenu.tsx: label':
     'Forwards the name of a built-in rail button or a plugin tab.',
-  'spaces/lobby/HierarchyItemMenu.tsx: action.label':
-    'Forwards the checked hierarchy action objects in this file.',
   'spaces/lobby/LobbyHeader.tsx: action.label':
     'Forwards the checked lobby action objects in this file.',
   'thread.hideDetails': 'Closes the thread details panel.',

@@ -206,35 +206,6 @@ describe('RoomViewHeader schedule actions', () => {
     expect(Boolean(overlayCapture.props!.onCancelTask)).toBe(canCancel);
   });
 
-  it('does not reopen schedules when returning to the original room or thread', () => {
-    const store = createStore();
-    const show = (threadId?: string) => (
-      <Provider store={store}>
-        <DestinationTestProvider>
-          <RoomViewHeader hasMindroomAgents openThreadId={threadId} />
-        </DestinationTestProvider>
-      </Provider>
-    );
-    const overlays = () => renderer?.root.findAllByProps({ 'data-schedule-overlay': '' });
-    act(() => {
-      renderer = create(show('$original'));
-    });
-    act(() => overlayCapture.openTrigger?.());
-    expect(overlays()).toHaveLength(1);
-    act(() => renderer?.update(show('$different')));
-    expect(overlays()).toHaveLength(0);
-    act(() => renderer?.update(show('$original')));
-    expect(overlays()).toHaveLength(0);
-    act(() => overlayCapture.openTrigger?.());
-    expect(overlays()).toHaveLength(1);
-    roomState.roomId = '!other:example.org';
-    act(() => renderer?.update(show()));
-    expect(overlays()).toHaveLength(0);
-    roomState.roomId = '!room:example.org';
-    act(() => renderer?.update(show('$original')));
-    expect(overlays()).toHaveLength(0);
-  });
-
   it('opens the scheduled thread in the current room', () => {
     renderAndOpen({ threadId: '$current' });
     overlayCapture.props!.onOpenThread('$scheduled');

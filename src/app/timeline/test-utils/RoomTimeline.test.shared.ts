@@ -128,6 +128,7 @@ const {
   threadRenderStateMock: {
     threadEventIndexMapRef: { current: new Map() },
     threadEvents: [] as unknown[],
+    loadedReplyCount: undefined as number | undefined,
     // The thread's own rows without a fork's prefix; the rows themselves when left unset.
     ownThreadEvents: undefined as ReturnType<typeof makeEvent>[] | undefined,
     // In a fork draft, the row of its fork point, the last row shown.
@@ -1697,6 +1698,7 @@ beforeEach(() => {
   clearThreadOpenSeedSnapshotsForTests();
   threadRenderStateMock.threadEventIndexMapRef.current = new Map();
   threadRenderStateMock.threadEvents = [];
+  threadRenderStateMock.loadedReplyCount = undefined;
   threadRenderStateMock.ownThreadEvents = undefined;
   threadRenderStateMock.forkPointIndex = undefined;
   threadRenderStateMock.threadInitialRenderMode = 'live';

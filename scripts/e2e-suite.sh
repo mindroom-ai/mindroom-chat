@@ -14,21 +14,21 @@
 # Without specs, every e2e/**/*.spec.ts of the commit runs, and with E2E_PLUGIN_DIRS each one in
 # those directories, as e2e-plugins/<directory name>/e2e/<spec>, always on the production build,
 # whose snapshot has their copies. Playwright options default to `--retries 1`; a test that passes
-# on its retry counts as flaky. --slots takes `25-30` or `2,25,26` (default 25-30). The run directory ($E2E_SNAPSHOT_ROOT/suite-<commit>-<time>.<id>, with logs, JSON
+# on its retry counts as flaky. --slots takes `25-30` or `2,25,26` (default 25-30). The run directory ($E2E_SNAPSHOT_ROOT/suite-<commit>-<time>, with logs, JSON
 # reports, traces and results.tsv; the root defaults to /tmp/mindroom-client-e2e, as in
 # scripts/e2e-slot.sh) is printed at the start; --out copies results.tsv there too.
 # The header of scripts/e2e-results-tsv.mjs describes the columns of results.tsv; the summary names the
 # specs with tests in its last one, `skipped (no service)`.
 # Each start deletes the output/ and json/ of runs untouched for two days (logs and results stay).
 # --resume finishes an interrupted run in its directory: the same commit and spec list, every spec
-# it has no completed test result for yet, including runner-only failures (pass the Playwright
-# options again if the run had its own).
+# it has no result for yet, including runs that left no report (pass the Playwright options again
+# if the run had its own).
 set -euo pipefail
 # Everything runs from main, which bash reads whole before it starts: editing this file while a
 # run is in progress (a shared checkout) cannot change what that run executes next.
 main() {
-  helpers="$(cd "$(dirname "$0")" && pwd)"
-  cd "${E2E_CHECKOUT:-$helpers/..}"
+  cd "$(dirname "$0")/.."
+  repo="$PWD"
 
   rev=HEAD
   slot_list=25-30
@@ -74,31 +74,23 @@ main() {
   slots=()
   IFS=',' read -r -a slot_parts <<<"$slot_list"
   for part in "${slot_parts[@]}"; do
-    if [[ "$part" =~ ^([0-9]+)-([0-9]+)$ ]]; then
-      for ((n = BASH_REMATCH[1]; n <= BASH_REMATCH[2]; n++)); do slots+=("$n"); done
-    elif [[ "$part" =~ ^[0-9]+$ ]]; then
-      slots+=("$part")
+    if [[ "$part" =~ ^([0-9]{1,2})-([0-9]{1,2})$ ]] && ((10#${BASH_REMATCH[1]} <= 10#${BASH_REMATCH[2]})); then
+      for ((n = 10#${BASH_REMATCH[1]}; n <= 10#${BASH_REMATCH[2]}; n++)); do slots+=("$n"); done
+    elif [[ "$part" =~ ^[0-9]{1,2}$ ]]; then
+      slots+=("$((10#$part))")
     else
       echo "e2e-suite: bad slot list $slot_list" >&2
       exit 2
     fi
   done
-  for slot in "${slots[@]}"; do
-    bash "$helpers/e2e-slot.sh" "$slot" preflight
-  done
+  for slot in "${slots[@]}"; do bash "$repo/scripts/e2e-slot.sh" "$slot" preflight; done
 
   # The same default as scripts/e2e-slot.sh, whatever $TMPDIR says.
   snapshots="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}"
-  . "$helpers/private-dir.sh"
+  . "$repo/scripts/private-dir.sh"
   private_dir "$snapshots"
   if [ -n "$resume" ]; then
-    run="$resume"
-    [ -d "$run" ] || {
-      echo "e2e-suite: $resume is not a suite run directory" >&2
-      exit 2
-    }
-    lock_run
-    [ -f "$run/manifest.tsv" ] || {
+    [ -f "$resume/manifest.tsv" ] || {
       echo "e2e-suite: $resume is not a suite run directory" >&2
       exit 2
     }
@@ -137,16 +129,19 @@ main() {
   # Traces, videos and reports of runs untouched for two days go; their logs and results.tsv stay.
   find "$snapshots" -mindepth 1 -maxdepth 1 -type d -name 'suite-*' -mmin +2880 -print0 |
     while IFS= read -r -d '' old; do
-      if [ -z "$resume" ] || ! [ "$old" -ef "$resume" ]; then prune_run "$old"; fi
+      if [ -z "$resume" ] || ! [ "$old" -ef "$resume" ]; then rm -rf "$old/output" "$old/json"; fi
     done
   if [ -n "$resume" ]; then
-    node "$helpers/e2e-results-tsv.mjs" --completed-manifest "$run/manifest.tsv" >"$run/manifest.kept"
+    run="$resume"
+    # A run that left no Playwright report (Docker or the app server failed first) has no result.
+    while IFS= read -r line; do
+      if [ -s "$(cut -f 2 <<<"$line")" ]; then printf '%s\n' "$line"; fi
+    done <"$run/manifest.tsv" >"$run/manifest.kept"
     mv "$run/manifest.kept" "$run/manifest.tsv"
     mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -vxF -f <(cut -f 1 "$run/manifest.tsv") || true)
   else
-    run="$(mktemp -d "$snapshots/suite-${sha:0:12}-$(date +%Y%m%dT%H%M%S).XXXXXXXX")"
-    lock_run
-    mkdir "$run/logs" "$run/json" "$run/output"
+    run="$snapshots/suite-${sha:0:12}-$(date +%Y%m%dT%H%M%S)"
+    mkdir -p "$run/logs" "$run/json" "$run/output"
     : >"$run/manifest.tsv"
     printf '%s\n' "${specs[@]}" >"$run/specs.txt"
   fi
@@ -176,15 +171,13 @@ main() {
   }
 
   work() {
-    local slot="$1" line server spec key report started status load
+    local slot="$1" line server spec key started status load
     trap stop_jobs INT TERM
     while line="$(next_spec)" && [ -n "$line" ]; do
       server="${line%%$'\t'*}"
       spec="${line#*$'\t'}"
       key="${spec#e2e/}"
       key="${key//\//__}"
-      report="$run/json/$key.json"
-      if [[ -e "$report" || -L "$report" ]]; then unlink "$report"; fi
       started=$SECONDS
       status=0
       # The machine's 1-minute load average when the spec starts, to tell load failures apart.
@@ -210,65 +203,43 @@ main() {
           ;;
       esac
       if printf '%s\n' "${playwright_options[@]}" | grep -q '^--project'; then projects=(); fi
-      # Keep SIGINT available to Playwright even though cancellation reaches the runner as TERM.
+      # Keep SIGINT usable in the runner's children, even though we forward TERM.
       set -m
-      PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
-        bash "$helpers/e2e-slot.sh" "$slot" "${options[@]}" \
+      PLAYWRIGHT_JSON_OUTPUT_FILE="$run/json/$key.json" \
+        bash "$repo/scripts/e2e-slot.sh" "$slot" "${options[@]}" \
         npx playwright test "$filter" "${projects[@]}" --reporter=list,json --output "$run/output/$key" \
-        "${playwright_options[@]}" 7>&- </dev/null >"$run/logs/$key.log" 2>&1 &
+        "${playwright_options[@]}" </dev/null >"$run/logs/$key.log" 2>&1 &
       set +m
       wait "$!" || status=$?
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$report" "$run/logs/$key.log" "$server" \
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$run/json/$key.json" "$run/logs/$key.log" "$server" \
         "$status" "$load" >>"$run/manifest.tsv"
       echo "e2e-suite: slot $slot $spec ($server) exit $status in $((SECONDS - started)) s" >&2
-      if [ "$status" -ne 0 ] && ! bash "$helpers/e2e-slot.sh" "$slot" preflight; then
+      if [ "$status" = 125 ] || { [ "$status" != 0 ] && ! bash "$repo/scripts/e2e-slot.sh" "$slot" preflight; }; then
         echo "e2e-suite: retiring slot $slot after a failed attempt" >&2
         return 1
       fi
     done
   }
 
-  local workers=() worker worker_failed=0
+  local workers=() worker failed=0
   trap stop_jobs INT TERM
   set -m
   for slot in "${slots[@]}"; do work "$slot" & workers+=("$!"); done
   set +m
-  for worker in "${workers[@]}"; do wait "$worker" || worker_failed=1; done
+  for worker in "${workers[@]}"; do wait "$worker" || failed=1; done
 
-  node "$helpers/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
+  node "$repo/scripts/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
   if [ -n "$out" ]; then cp "$run/results.tsv" "$out"; fi
-  echo "e2e-suite: results in $run/results.tsv" >&2
   awk -F'\t' 'NR > 1 { p += $2; f += $3; s += $4; k += $6; n += $10; if ($3 > 0) files++
       if ($10 > 0) lacking = lacking " " $1 }
     END { printf "e2e-suite: %d passed, %d failed in %d spec files, %d flaky, %d skipped", p, f, files, k, s
       if (n > 0) printf ", %d skipped for a missing service:%s", n, lacking
-      printf "\n"; exit (f > 0) }' "$run/results.tsv" >&2 || return
-  return "$worker_failed"
+      printf "\n" }' "$run/results.tsv" >&2
+  echo "e2e-suite: results in $run/results.tsv" >&2
+  return "$failed"
 }
 
-prune_run() (
-  local old="$1" lock="$1/run.lock" recent
-  local -a age=(-maxdepth 0)
-  [[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] || return 0
-  if [ ! -e "$lock" ]; then
-    recent=$(find "$old" "${age[@]}" ! -mmin +2880 -print -quit)
-    [ -z "$recent" ] || return 0
-    # Creating a legacy run's lock updates the directory mtime, so recheck its other entries.
-    age=(-mindepth 1 -maxdepth 1 ! -name run.lock)
-  fi
-  exec 6<>"$lock" || return 0
-  flock -n 6 || return 0
-  recent=$(find "$old" "${age[@]}" ! -mmin +2880 -print -quit)
-  if [ -z "$recent" ]; then rm -rf -- "$old/output" "$old/json"; fi
-)
-
-lock_run() {
-  # Keep the queue, reports and manifest private to one suite through runner teardown.
-  exec 7<>"$run/run.lock"
-  flock -n 7 || { echo "e2e-suite: run directory is locked ($run)" >&2; exit 2; }
-}
-
-# The suite signals its workers; a worker only signals its active slot runner, then exits.
+# Both the suite and a worker signal only their own jobs and wait for the slot to clean up.
 stop_jobs() {
   trap '' INT TERM
   local pid

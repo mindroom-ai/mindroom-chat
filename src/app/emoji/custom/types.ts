@@ -33,6 +33,9 @@ export type PackAddress = {
   stateKey: string;
 };
 
+export const roomPackKey = ({ roomId, stateKey }: PackAddress) =>
+  JSON.stringify([roomId, stateKey]);
+
 /** `im.ponies.emote_rooms`: the room packs, by room ID and state key, the user uses everywhere. */
 export type EmoteRoomsContent = {
   rooms?: Record<string, Record<string, object>>;

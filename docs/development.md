@@ -81,17 +81,17 @@ just hs-down
 ```
 
 Several runs can share a machine through slots.
-Slots 1–99 each have their own homeserver on port `28100+n` and app on port `4300+n`, where `n` is the slot number.
-Slot 0 is the `just hs-up` setup (homeserver port 28008 and app port 4200).
-A snapshot refuses an active slot-0 server rather than stopping it, but starting a snapshot on an inactive slot 0 deletes any stored homeserver data.
-An explicit `just e2e-slot 0 down` stops the homeserver and deletes its stored data.
+Slot `n` has its own homeserver on port 28100+n and its own app port 4300+n.
+Slot 0 uses the `just hs-up` homeserver (port 28008) and the default app port (4200).
+Fresh runs (`--fresh`, `--snapshot`, or `--preview`) refuse busy ports and active homeserver projects, including on slot 0.
+A working-tree run without `--fresh` leaves its homeserver up, so stop it explicitly before running a snapshot on the same slot:
 
 ```bash
 just e2e-slot 3 npx playwright test e2e/account/password-login.spec.ts             # dev server on the working tree
+just e2e-slot 3 down                                                            # stop the homeserver left by the previous run
 just e2e-slot 3 --snapshot npx playwright test e2e/account/password-login.spec.ts  # dev server on a clean copy of HEAD
 just e2e-slot 3 --preview npx playwright test e2e/account/password-login.spec.ts   # production build of HEAD
 just e2e-slot 3 --rtc --preview npx playwright test e2e/calls/calls.spec.ts  # with the slot's call service
-just e2e-slot 3 down                                                        # stop the slot, delete its data
 ```
 
 - `--snapshot[=<rev>]` copies a commit (default `HEAD`) to `$E2E_SNAPSHOT_ROOT/slot-<n>` and runs the command there with an empty homeserver, so uncommitted edits never reach the run. `--preview` also builds that commit and serves it with `vite preview`; with `E2E_PLUGIN_DIRS` or `MINDROOM_CLIENT_PLUGINS`, it copies their directories into the snapshot, names the copies in both variables and makes a build of the run's own. Specs that import `/src/` modules need the dev server (`--snapshot` without `--preview`).

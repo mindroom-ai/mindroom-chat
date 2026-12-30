@@ -113,7 +113,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import errno
 import fcntl
 import json
 import os
@@ -121,7 +120,6 @@ import re
 import secrets
 import shutil
 import signal
-import socket
 import sqlite3
 import stat
 import subprocess
@@ -133,11 +131,10 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from e2e_slot_claim import owns_slot
 from matrix_http import http_json, register
 
 HERE = Path(__file__).resolve().parent
-REPOSITORY = Path(os.environ.get("E2E_AGENT_STACK_CHECKOUT") or HERE.parents[1])
+REPOSITORY = HERE.parents[1]
 # The first of these that exists is the default MindRoom checkout.
 CHECKOUT_CANDIDATES = ("~/repos/dev/mindroom", "~/Work/dev/mindroom")
 SERVER_NAME = "matrix.localhost"
@@ -189,7 +186,6 @@ DOCKER_EXTRA = "docker"
 WORKER_DOCKERFILE = "local/instances/deploy/Dockerfile.mindroom"
 # Each worker container of slot N carries this label with the value N.
 SLOT_LABEL = "mindroom-client-e2e.slot"
-STACK_LABEL = "mindroom-client-e2e.stack"
 # The parts of a plugin directory that this script reads ($E2E_PLUGIN_DIRS, see the docstring).
 PLUGIN_MANIFEST = "mindroom.plugin.json"
 PLUGIN_SCENARIOS = "e2e/stub-scenarios.json"
@@ -265,15 +261,10 @@ def stack_root() -> Path:
 
 
 @contextlib.contextmanager
-def locked(path: Path, *, blocking: bool = True):
+def locked(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not blocking and path.is_symlink():
-        raise StackError(f"refusing unknown lock ({path})", 2)
-    with path.open("a") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-        except BlockingIOError as error:
-            raise StackError(f"slot is busy ({path})", 2) from error
+    with path.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             yield
         finally:
@@ -524,124 +515,55 @@ def check_plugin_dirs(venv_bin: Path, directories: list[Path]) -> list[dict]:
 # Processes
 
 
-def darwin_stdout_matches(pid: int, log: os.stat_result) -> bool:
-    result = subprocess.run(
-        ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-d", "1", "-F0pufDti"],
-        capture_output=True, timeout=3,
-    )
-    # Accept only a single process and its regular fd 1, with the kernel's device and inode.
-    match = re.fullmatch(rb"p(\d+)\0u(\d+)\0\nf1\0tREG\0D0x([0-9a-fA-F]+)\0i(\d+)\0\n", result.stdout)
-    if result.returncode or not match:
-        return False
-    return (int(match[1]), int(match[2]), int(match[3], 16), int(match[4])) == (
-        pid, log.st_uid, log.st_dev, log.st_ino,
-    )
-
-
-def process_matches(
-    pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None, stdout: Path | None = None,
-) -> bool | None:
-    """Match a process by its slot path or legacy RTC log, or return None when inspection is inconclusive."""
+def alive(pid: int | None, marker: str, *, process: subprocess.Popen[bytes] | None = None) -> bool:
     if process is not None:
         return process.poll() is None
-    if not markers or type(pid) is not int or not 0 < pid <= 2**31 - 1:
-        return None
-    try:
-        proc = Path(f"/proc/{pid}")
-        cmdline = (proc / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-        if not cmdline.strip() and (proc / "stat").read_bytes().rsplit(b") ", 1)[-1].startswith(b"Z "):
-            return False  # An exited process awaiting reaping has no command line.
-    except FileNotFoundError:
-        try:
-            ps = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
-                                text=True, timeout=3)
-            cmdline = ps.stdout if ps.returncode == 0 else ""
-            if not cmdline.strip():
-                os.kill(pid, 0)  # A failed ps is evidence of absence only when the PID is gone.
-        except ProcessLookupError:
-            return False
-        except (OSError, UnicodeError, subprocess.TimeoutExpired):
-            return None
-    except OSError:
-        return None
-    paths = "|".join(map(re.escape, markers))
-    if not cmdline.strip():
-        return None
-    if not re.search(rf"(?<!\S)(?:{paths})(?=/|\s|$)", cmdline):
+    if not pid:
         return False
-    if stdout is not None:
-        # Legacy RTC has no slot argument. Match its owner's actual redirected log, not its name.
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        # No /proc (macOS), or the process is gone: ps prints nothing for a PID that is not there.
         try:
-            log_info = stdout.lstat()
-            if log_info.st_uid != os.geteuid() or not stat.S_ISREG(log_info.st_mode):
-                return None
-            same_log = darwin_stdout_matches(pid, log_info) if sys.platform == "darwin" else (
-                proc.stat().st_uid == log_info.st_uid and os.path.samestat(log_info, (proc / "fd/1").stat())
-            )
-            if not same_log:
-                return None
-        except (OSError, subprocess.TimeoutExpired, ValueError):
-            return None  # Identity cannot be checked now.
-    return True
+            cmdline = subprocess.run(
+                ["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=False
+            ).stdout
+        except OSError:
+            # No ps either (a Linux host whose process is gone): nothing says it runs.
+            return False
+    return marker in cmdline
 
 
-def alive(pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None) -> bool:
-    return process_matches(pid, *markers, process=process) is True
-
-
-def stop_process(
-    pid: int | None, *markers: str, process: subprocess.Popen[bytes] | None = None,
-    group: bool = True, stdout: Path | None = None,
-) -> None:
+def stop_process(pid: int | None, marker: str, *, process: subprocess.Popen[bytes] | None = None) -> None:
     """Stop a process group this script started; a PID that now names another program is left alone."""
-    pid = process.pid if process is not None else pid
-    if pid is None:
+    if not alive(pid, marker, process=process):
         return
-    send = os.killpg if group else os.kill
-    for sig, seconds in ((signal.SIGTERM, 20), (signal.SIGKILL, 2)):
-        owned = process_matches(pid, *markers, process=process, stdout=stdout)
-        if owned is False:
-            return
-        if owned is None:
-            break  # No signal on an ambiguous identity, including after a deadline.
+    pid = process.pid if process is not None else pid
+    if not pid:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 20
+    while alive(pid, marker, process=process) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if alive(pid, marker, process=process):
         with contextlib.suppress(ProcessLookupError):
-            send(pid, sig)
-        deadline = time.monotonic() + seconds
-        while True:
-            if process_matches(pid, *markers, process=process, stdout=stdout) is False:
-                return
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            time.sleep(min(0.2, remaining))
-    raise StackError(f"PID {pid} did not confirm exit; leaving slot state in place")
-
-
-class SpawnError(StackError):
-    """The launch failed before a child could run."""
+            os.killpg(pid, signal.SIGKILL)
+        if process is not None:
+            process.wait()
 
 
 def start_process(command: list[str], *, cwd: Path, env: dict[str, str], log_path: Path) -> subprocess.Popen[bytes]:
-    try:
-        output = log_path.open("ab")
-    except OSError as error:
-        raise SpawnError(str(error)) from error
-    with output:
-        try:
-            return subprocess.Popen(
-                command,
-                cwd=cwd,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        except OSError as error:
-            # Only reported exec/chdir failures prove the child never ran the command.
-            if error.filename in (command[0], str(cwd)):
-                raise SpawnError(str(error)) from error
-            raise
+    with log_path.open("ab") as output:
+        return subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
 
 
 def exit_status(process: subprocess.Popen[bytes]) -> str:
@@ -656,9 +578,7 @@ def provider_keys() -> dict[str, str]:
     return {name: os.environ[name] for name in PROVIDER_KEYS if os.environ.get(name)}
 
 
-def option_env(
-    slot: int, client_sessions: bool, image: str | None, *, connections: bool = False, worker_scope: str | None = None,
-) -> list[str]:
+def option_env(slot: int, client_sessions: bool, image: str | None, *, connections: bool = False) -> list[str]:
     """The .env lines of --client-sessions and the features that use its public origin."""
     if not client_sessions:
         return []
@@ -675,16 +595,13 @@ def option_env(
             "MINDROOM_MCP_GATEWAY_ENABLED=true",
         ]
     if image:
-        labels = {SLOT_LABEL: str(slot)}
-        if worker_scope:
-            labels[STACK_LABEL] = worker_scope
         lines += [
             "MINDROOM_WORKER_BACKEND=docker",
             f"MINDROOM_DOCKER_WORKER_IMAGE={image}",
             "MINDROOM_DOCKER_WORKER_SECURITY_POLICY=computer",
             "MINDROOM_WORKER_COMPUTER_ENABLED=true",
             f"MINDROOM_DOCKER_WORKER_NAME_PREFIX=mindroom-client-e2e-slot-{slot}",
-            f"MINDROOM_DOCKER_WORKER_LABELS_JSON={json.dumps(labels, separators=(',', ':'))}",
+            f"MINDROOM_DOCKER_WORKER_LABELS_JSON={json.dumps({SLOT_LABEL: str(slot)}, separators=(',', ':'))}",
             # A worker's first start on a busy machine can take longer than MindRoom's default of 60 s.
             "MINDROOM_DOCKER_WORKER_READY_TIMEOUT_SECONDS=300",
             # MindRoom derives each worker's token from it.
@@ -1161,8 +1078,6 @@ THREAD_TAGS_REVIEW = '''def check(tool_name, arguments, agent_name):
 
 # Commands
 
-PREPARING = {"startup": "preparing"}
-
 
 def read_state(slot_dir: Path) -> dict | None:
     try:
@@ -1171,112 +1086,46 @@ def read_state(slot_dir: Path) -> dict | None:
         return None
 
 
-def slot_path(root: Path, slot: int) -> Path:
-    path = root / f"slot-{slot}"
-    with contextlib.suppress(FileNotFoundError):
-        if not stat.S_ISDIR(path.lstat().st_mode) or not stat.S_ISREG((path / "state.json").lstat().st_mode):
-            raise StackError(f"refusing unknown slot ({path})")
-    return root.resolve(strict=True) / path.name  # Never resolve the slot leaf itself.
-
-
-def slot_markers(slot_dir: Path, state: dict) -> tuple[str, ...]:
-    """Allow the spelling a legacy start actually recorded, but never a different directory."""
-    marker = str(slot_dir)
-    legacy = state.get("dir", marker)
-    if legacy == marker:
-        return (marker,)
-    if isinstance(legacy, str) and legacy.startswith("/") and Path(legacy).name == slot_dir.name:
-        with contextlib.suppress(OSError, ValueError):
-            if os.path.samestat(Path(legacy).lstat(), slot_dir.lstat()):
-                return marker, legacy
-    raise StackError(f"cannot verify the recorded path for {slot_dir}")
-
-
-def worker_ids(slot: int, scope: str | None = None) -> list[str]:
-    label = f"{STACK_LABEL}={scope}" if scope else f"{SLOT_LABEL}={slot}"
-    require_slot_claim(slot)
-    try:
-        found = subprocess.run(["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"],
-                               capture_output=True, text=True, timeout=5)
-    except (OSError, UnicodeError, subprocess.SubprocessError) as error:
-        raise StackError(f"inspecting worker containers of slot {slot} failed: {error}") from error
-    require_slot_claim(slot)
-    if found.returncode != 0:
-        raise StackError(f"inspecting worker containers of slot {slot} failed: {found.stderr.strip()[-3000:]}")
-    return found.stdout.split()
-
-
-def vacant(slot_dir: Path, slot: int) -> bool:
-    """A missing or idle slot is reusable; an interrupted start can have unrecorded processes."""
-    try:
-        if not any(slot_dir.iterdir()):
-            return True
-    except FileNotFoundError:
-        return True
-    state = read_state(slot_dir)
-    if state == PREPARING:
-        return True
-    pids = state.get("pids") if isinstance(state, dict) else None
-    if not isinstance(pids, dict) or not pids:
-        return False
-    startup = state.get("startup")
-    if startup != "stopped" and (startup is not None or state.get("ready") is not True or "backend" not in pids):
-        return False
-    markers = slot_markers(slot_dir, state)
-    if any(process_matches(pid, *markers) is not False for pid in pids.values()):
-        return False
-    if not state.get("computers"):
-        return True
-    return state.get("slot") == slot and not worker_ids(slot)
-
-
 def running(state: dict | None, slot_dir: Path) -> bool:
     """A start that finished (`ready`) and whose processes still run."""
     if not state or not state.get("ready"):
         return False
-    markers = slot_markers(slot_dir, state)
+    marker = str(slot_dir)
     pids = state.get("pids") or {}
-    stub_ok = state.get("model") in ("real", "live") or alive(pids.get("stub"), *markers)
-    runner_ok = not state.get("terminals") or alive(pids.get("runner"), *markers)
-    return alive(pids.get("backend"), *markers) and stub_ok and runner_ok
+    stub_ok = state.get("model") in ("real", "live") or alive(pids.get("stub"), marker)
+    runner_ok = not state.get("terminals") or alive(pids.get("runner"), marker)
+    return alive(pids.get("backend"), marker) and stub_ok and runner_ok
 
 
-def remove_workers(slot: int, scope: str | None) -> None:
+def stop_processes(slot_dir: Path, processes: dict[str, subprocess.Popen[bytes]] | None = None) -> None:
+    state = read_state(slot_dir) or {}
+    for name in ("backend", "stub", "runner"):
+        process = (processes or {}).get(name)
+        if process is not None:
+            stop_process(process.pid, str(slot_dir), process=process)
+        else:
+            stop_process((state.get("pids") or {}).get(name), str(slot_dir))
+
+
+def remove_workers(slot: int) -> None:
     """Removes the slot's worker containers, which a backend that was killed or crashed leaves behind. A failure stops
     before the slot's state is deleted, so the next `down` tries again."""
-    ids = worker_ids(slot, scope)
-    if not ids:
-        return
-    if not scope and os.environ.get("E2E_SLOT_CLAIM"):
-        raise StackError(f"slot {slot} has legacy workers; verify ownership and use operator down", 2)
-    removed = subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, text=True)
+    found = subprocess.run(
+        ["docker", "ps", "--all", "--quiet", "--filter", f"label={SLOT_LABEL}={slot}"], capture_output=True, text=True
+    )
+    ids = found.stdout.split()
+    removed = subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, text=True) if ids else found
     if removed.returncode != 0:
         raise StackError(f"removing the worker containers of slot {slot} failed: {removed.stderr.strip()[-3000:]}")
 
 
-STOP_ORDER = ("backend", "stub", "runner")
-
-
 def stop(slot_dir: Path) -> None:
-    slot = int(slot_dir.name.removeprefix("slot-"))
+    stop_processes(slot_dir)
     state = read_state(slot_dir)
-    if state is None and slot_dir.exists() and any(slot_dir.iterdir()):
-        raise StackError(f"cannot read {slot_dir}/state.json; leaving slot state in place")
-    if state and state.get("startup") == "launching":
-        raise StackError(f"process launch was not recorded in {slot_dir}; leaving slot state in place")
-    if state:
-        markers = slot_markers(slot_dir, state)
-        for name in STOP_ORDER:
-            require_slot_claim(slot)
-            stop_process((state.get("pids") or {}).get(name), *markers)
     if state and state.get("computers"):
-        if state.get("slot") != slot:
-            raise StackError(f"cannot verify worker ownership for {slot_dir}")
-        remove_workers(slot, state.get("workerScope"))
-    require_slot_claim(slot)
+        remove_workers(state["slot"])
     save_usage(slot_dir)
-    with contextlib.suppress(FileNotFoundError):
-        shutil.rmtree(slot_dir)
+    shutil.rmtree(slot_dir, ignore_errors=True)
 
 
 # Model usage, from the `LLM usage` line the backend logs at the end of every provider request
@@ -1501,13 +1350,7 @@ def backend_bin(checkout: Path, sha: str, args: argparse.Namespace) -> Path:
     """The bin directory of the commit's environment, with the extras --calls (matrix_calls) and --computers (docker)
     need."""
     extras = (*((CALLS_EXTRA,) if args.calls else ()), *((DOCKER_EXTRA,) if args.computers else ()))
-    return prepare_source(checkout, sha, extras).resolve() / ".venv" / "bin"
-
-
-def require_slot_claim(slot: int) -> None:
-    """The E2E runner shares its hard-link claim; a direct operator command has none."""
-    if (claim := os.environ.get("E2E_SLOT_CLAIM")) and not owns_slot(slot, claim):
-        raise StackError(f"lost the slot claim ({claim})", 2)
+    return prepare_source(checkout, sha, extras) / ".venv" / "bin"
 
 
 def up(slot: int, args: argparse.Namespace) -> dict:
@@ -1530,7 +1373,7 @@ def up(slot: int, args: argparse.Namespace) -> dict:
     # a tool restarts it.
     directories = plugin_dir_paths()
     plugin_dirs = check_plugin_dirs(backend_bin(checkout, sha, args), directories) if directories else []
-    slot_dir = slot_path(stack_root(), slot)
+    slot_dir = stack_root() / f"slot-{slot}"
     state = read_state(slot_dir)
     if (
         running(state, slot_dir)
@@ -1538,7 +1381,6 @@ def up(slot: int, args: argparse.Namespace) -> dict:
         and token_is_valid(homeserver, (state.get("tester") or {}).get("accessToken"))
         and token_is_valid(homeserver, state.get("routerToken"))
     ):
-        require_slot_claim(slot)
         return state
     if state:
         log(
@@ -1568,22 +1410,13 @@ def up(slot: int, args: argparse.Namespace) -> dict:
             f"{needs} needs {' and '.join(missing)} in the environment; source the key file into the command",
             EXIT_NO_KEYS,
         )
-    require_slot_claim(slot)
     stop(slot_dir)
     processes: dict[str, subprocess.Popen[bytes]] = {}
     try:
         return start(slot, args, checkout, sha, homeserver, port, slot_dir, keys, plugin_dirs, transcription, processes)
     except BaseException:
         # Whatever this start launched stops; its logs stay in the slot directory until the next start.
-        for name in STOP_ORDER:
-            if (process := processes.get(name)) is not None:
-                stop_process(process.pid, process=process)
-        if processes:
-            with contextlib.suppress(OSError, UnicodeError):
-                state = read_state(slot_dir)
-                recorded = {name: process.pid for name, process in processes.items()}
-                if isinstance(state, dict) and state.get("startup") is None and state.get("pids") == recorded:
-                    (slot_dir / "state.json").write_text(json.dumps({**state, "startup": "stopped"}, indent=1))
+        stop_processes(slot_dir, processes)
         raise
 
 
@@ -1609,13 +1442,10 @@ def start(
     computers = computers_setting(args, sha)
     if computers and not args.computer_image:
         build_worker_image(checkout, sha, computers["image"])
-    require_slot_claim(slot)
     # Only the stub mode runs the stub model.
     real = args.model in ("real", "live")
     agents = {**AGENTS[args.model], **worker_names(args.agents)}
     slot_dir.mkdir(parents=True)
-    state_path = slot_dir / "state.json"
-    state_path.write_text(json.dumps(PREPARING))
     namespace = "t" + secrets.token_hex(4)
     tester = f"tester_{namespace}"
     password = secrets.token_hex(16)
@@ -1633,7 +1463,6 @@ def start(
     (slot_dir / "stub").mkdir()
     stub_url = f"http://127.0.0.1:{port['stub']}/v1"
     config_path = slot_dir / "config.yaml"
-    worker_scope = f"{slot}-{secrets.token_hex(16)}" if computers else None
     reasoning_levels = args.model == "stub" and commit_mentions(checkout, sha, *REASONING_LEVELS)
     dictation = bool(transcription) and commit_mentions(checkout, sha, *VOICE_DICTATION)
     temporary_secrets = args.model == "stub" and commit_mentions(checkout, sha, *TEMPORARY_SECRETS)
@@ -1679,8 +1508,9 @@ def start(
                 *([] if keys else ["OPENAI_API_KEY=stub-key-no-model-is-called"]),
                 f"MINDROOM_API_KEY={secrets.token_hex(16)}",
                 "MINDROOM_AUTO_BUILD_FRONTEND=0",
-                *option_env(slot, args.client_sessions, computers["image"] if computers else None,
-                            connections=args.connections, worker_scope=worker_scope),
+                *option_env(
+                    slot, args.client_sessions, computers["image"] if computers else None, connections=args.connections,
+                ),
                 *(runner_env(slot, runner_token) if runner_token else []),
                 # Under the default domain, localhost: browsers send every *.localhost host to this machine.
                 *([f"MINDROOM_PLUGIN_ORIGIN_PORT={origin_port}"] if origin_port else []),
@@ -1713,7 +1543,6 @@ def start(
         "clientSessions": args.client_sessions,
         "connections": args.connections,
         "computers": computers,
-        **({"workerScope": worker_scope} if worker_scope else {}),
         "terminals": args.terminals,
         "extraAgents": args.agents,
         # The config's timeout_days, exactly: approvalExpirySeconds below is rounded.
@@ -1739,25 +1568,11 @@ def start(
         "pids": {},
     }
 
-    def launch(name: str, command: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.Popen[bytes]:
-        require_slot_claim(slot)
-        # A hard interruption between spawning and writing the PID is not proof of absence.
-        state_path.write_text(json.dumps({**state, "startup": "launching"}, indent=1))
-        try:
-            process = processes[name] = start_process(command, cwd=cwd, env=env, log_path=slot_dir / f"{name}.log")
-        except SpawnError:
-            state_path.write_text(json.dumps(state if processes else PREPARING, indent=1))
-            raise
-        state["pids"][name] = process.pid
-        state_path.write_text(json.dumps(state, indent=1))
-        return process
-
     if not real:
-        launch(
-            "stub",
+        processes["stub"] = start_process(
             [
                 str(venv_bin / "python"),
-                str(REPOSITORY / "scripts/agent-stack/stub_model.py"),
+                str(HERE / "stub_model.py"),
                 "--port",
                 str(port["stub"]),
                 "--log",
@@ -1774,7 +1589,10 @@ def start(
             ],
             cwd=slot_dir,
             env=env,
+            log_path=slot_dir / "stub.log",
         )
+        state["pids"]["stub"] = processes["stub"].pid
+        (slot_dir / "state.json").write_text(json.dumps(state, indent=1))
         wait_until("the stub model", lambda: http_json("GET", f"{stub_url}/models")[0] == 200, 60, 0.5)
 
     if runner_token:
@@ -1787,12 +1605,15 @@ def start(
             "MINDROOM_SANDBOX_PROXY_TOKEN": runner_token,
             "MINDROOM_STORAGE_PATH": str(slot_dir / "storage"),
         }
-        runner = launch(
-            "runner",
+        runner = start_process(
             [str(venv_bin / "python"), "-P", "-s", "-c", SANDBOX_RUNNER, str(port["runner"]), str(slot_dir)],
             cwd=slot_dir / "runner",
             env=runner_env_vars,
+            log_path=slot_dir / "runner.log",
         )
+        processes["runner"] = runner
+        state["pids"]["runner"] = runner.pid
+        (slot_dir / "state.json").write_text(json.dumps(state, indent=1))
         runner_url = f"http://127.0.0.1:{port['runner']}/healthz"
 
         def runner_ready() -> bool:
@@ -1807,8 +1628,7 @@ def start(
 
     voice = f", calls on {calls['model']}" if calls else ""
     log(f"starting MindRoom {sha[:12]} (namespace {namespace}, {args.model} model{voice}) on {api_url}")
-    backend = launch(
-        "backend",
+    backend = start_process(
         [
             str(venv_bin / "mindroom"),
             "run",
@@ -1824,7 +1644,11 @@ def start(
         ],
         cwd=slot_dir,
         env=backend_env,
+        log_path=slot_dir / "backend.log",
     )
+    processes["backend"] = backend
+    state["pids"]["backend"] = backend.pid
+    (slot_dir / "state.json").write_text(json.dumps(state, indent=1))
 
     def backend_log_tail() -> str:
         try:
@@ -1838,7 +1662,6 @@ def start(
         return "\n--- backend.log ---\n" + tail
 
     def backend_alive() -> None:
-        require_slot_claim(slot)
         if not alive(backend.pid, str(slot_dir), process=backend):
             raise StackError(f"MindRoom exited while starting{exit_status(backend)}{backend_log_tail()}")
 
@@ -1914,7 +1737,6 @@ def start(
 
     wait_until("the agents to join the lobby", agents_in_lobby, 120, 1, backend_log_tail)
 
-    require_slot_claim(slot)
     state.update(
         {
             "tester": {
@@ -1932,7 +1754,7 @@ def start(
             "ready": True,
         }
     )
-    state_path.write_text(json.dumps(state, indent=1))
+    (slot_dir / "state.json").write_text(json.dumps(state, indent=1))
     log(f"ready: {tester_id} in lobby {lobby}")
     return state
 
@@ -1949,7 +1771,7 @@ def exit_on_sigterm(_signum, _frame) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("slot", type=int)
-    parser.add_argument("command", choices=["up", "down", "status", "usage", "preflight"])
+    parser.add_argument("command", choices=["up", "down", "status", "usage"])
     parser.add_argument(
         "--model",
         choices=MODES,
@@ -2058,26 +1880,8 @@ def main() -> int:
     signal.signal(signal.SIGTERM, exit_on_sigterm)
     try:
         root = stack_root()
-        with locked(root / f"slot-{args.slot}.lock", blocking=args.command != "preflight"):
-            if args.command == "preflight":
-                try:
-                    slot_dir = slot_path(root, args.slot)
-                    available = vacant(slot_dir, args.slot)
-                except (StackError, OSError, UnicodeError, subprocess.SubprocessError):
-                    available = False
-                if not available:
-                    raise StackError(f"slot is busy or has unknown state ({root}/slot-{args.slot}); stop it or pick another slot", 2)
-                # A different stack root can still have services on this slot's fixed ports.
-                for name, port in ports(args.slot).items():
-                    if name in ("matrix", "app"):
-                        continue
-                    with socket.socket() as probe:
-                        probe.settimeout(0.2)
-                        if probe.connect_ex(("127.0.0.1", port)) != errno.ECONNREFUSED:
-                            raise StackError(f"{name} port {port} of slot {args.slot} is busy or unknown; stop it or pick another slot", 2)
-                return 0
-            require_slot_claim(args.slot)
-            slot_dir = slot_path(root, args.slot)
+        slot_dir = root / f"slot-{args.slot}"
+        with locked(root / f"slot-{args.slot}.lock"):
             # Also a slot that an earlier version of this script left readable to others.
             if slot_dir.is_dir():
                 slot_dir.chmod(0o700)

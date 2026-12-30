@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import errno
 import io
 import json
 import os
@@ -421,7 +420,6 @@ class CommandLineTests(unittest.TestCase):
         # A real model or plugin directories that the shell running the tests sets stay out of them.
         environment = {
             "E2E_AGENT_STACK_ROOT": directory.name,
-            "E2E_SLOT_CLAIM": "",
             "E2E_AGENT_MODEL": "",
             "E2E_AGENT_TRANSCRIPTION": "",
             "E2E_AGENT_CLIENT_SESSIONS": "",
@@ -431,11 +429,8 @@ class CommandLineTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, environment)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.root = Path(directory.name).resolve()
+        self.root = Path(directory.name)
         self.slot_dir = self.root / "slot-7"
-        # Never probe the host's fixed service ports in CLI unit tests.
-        self.port_probe = self.enterContext(mock.patch.object(stack.socket, "socket"))
-        self.port_probe.return_value.__enter__.return_value.connect_ex.return_value = errno.ECONNREFUSED
         # The usual umask, which lets other users read what a process writes; the tests after these get theirs back.
         self.addCleanup(os.umask, os.umask(0o022))
 
@@ -450,18 +445,6 @@ class CommandLineTests(unittest.TestCase):
                 return stack.main()
             except SystemExit as exit_:
                 return exit_.code
-
-    def claimed_slot(self) -> tuple[Path, Path]:
-        claim, live = self.root / ".e2e-7.fixture", self.root / "7.live.json"
-        claim.touch()
-        os.link(claim, live)
-        return claim, live
-
-    def test_preflight_probes_only_the_fixed_agent_service_ports(self) -> None:
-        self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
-        connect = self.port_probe.return_value.__enter__.return_value.connect_ex
-        self.assertEqual(connect.call_args_list,
-                         [mock.call(("127.0.0.1", port)) for port in (29607, 29707, 29807, 29907)])
 
     def test_slots_up_to_99_are_accepted(self) -> None:
         # 1: no stack runs on the slot; 2: the slot is refused.
@@ -512,10 +495,7 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("--terminals and --computers", self.stderr.getvalue())
 
     def test_terminals_start_the_slot_runner_beside_the_backend_with_a_token_of_their_own(self) -> None:
-        alias = self.root / "alias"
-        alias.mkdir()
-        with (self.starting(), mock.patch.object(stack, "commit_has", return_value=True) as commit_has,
-              mock.patch.dict(os.environ, {"E2E_AGENT_STACK_ROOT": str(alias / "..")})):
+        with self.starting(), mock.patch.object(stack, "commit_has", return_value=True) as commit_has:
             self.assertEqual(self.main("7", "up", "--terminals"), 0)
         commit_has.assert_any_call(Path("/mindroom"), "a" * 40, "src/mindroom/tools/terminal.py")
         runner_call = next(call for call in self.start_process.call_args_list if "-c" in call.args[0])
@@ -539,7 +519,6 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("      - terminal\n", config)
         self.assertNotIn("match: run_shell_command", config)
         state = stack.read_state(self.slot_dir)
-        self.assertEqual(state["dir"], str(self.slot_dir))
         self.assertTrue(state["terminals"])
         self.assertEqual(state["logs"]["runner"], str(self.slot_dir / "runner.log"))
 
@@ -702,83 +681,10 @@ class CommandLineTests(unittest.TestCase):
         with mock.patch.object(stack, "stop_process") as stop_process:
             self.assertEqual(self.main("7", "down"), 0)
         self.assertEqual(
-            [call.args for call in stop_process.call_args_list],
+            sorted(call.args for call in stop_process.call_args_list),
             [(pid, str(self.slot_dir)) for pid in (11, 12, 13)],
         )
         self.assertFalse(self.slot_dir.exists())
-
-    def test_lobby_interrupt_stops_backend_before_its_dependencies(self) -> None:
-        stub, runner, backend = [mock.Mock(pid=pid, **{"poll.return_value": None}) for pid in (11, 12, 13)]
-        with (
-            self.starting(),
-            mock.patch.object(stack, "commit_has", return_value=True),
-            mock.patch.object(stack, "stop_process") as stop_process,
-        ):
-            self.start_process.side_effect = [stub, runner, backend]
-            backend_state = stack.wait_until.return_value
-
-            def interrupt_lobby(description, *_args):
-                if description == "the agents to join the lobby":
-                    raise KeyboardInterrupt
-                return backend_state
-
-            stack.wait_until.side_effect = interrupt_lobby
-            with self.assertRaises(KeyboardInterrupt):
-                self.main("7", "up", "--terminals")
-        self.assertEqual(stop_process.call_args_list, [mock.call(p.pid, process=p) for p in (backend, stub, runner)])
-        self.assertEqual(stack.read_state(self.slot_dir)["startup"], "stopped")
-
-    def test_down_matches_verified_legacy_path_but_not_a_foreign_dir(self) -> None:
-        self.slot_dir.mkdir()
-        state = self.slot_dir / "state.json"
-        foreign = self.root / "foreign/slot-7"
-        foreign.mkdir(parents=True)
-        alias = foreign.parent / "../slot-7"
-        with mock.patch.object(stack, "process_matches") as inspect:
-            state.write_text(json.dumps({"dir": str(foreign), "pids": {"backend": 11}, "ready": True}))
-            self.assertEqual(self.main("7", "preflight"), 2)
-            self.assertEqual(self.main("7", "down"), 1)
-            inspect.assert_not_called()
-            self.assertTrue(state.exists())
-        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)", "--storage-path",
-                               str(alias / "storage")], start_new_session=True) as process:
-            state.write_text(json.dumps({"dir": str(alias), "pids": {"backend": process.pid}, "ready": True}))
-            try:
-                self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
-                self.assertEqual(process.wait(timeout=2), -signal.SIGTERM)
-            finally:
-                if process.poll() is None:
-                    process.kill()
-        self.assertFalse(state.exists())
-        self.assertTrue(foreign.is_dir())
-
-    def test_down_polls_a_real_pid_and_keeps_state_if_its_identity_stays_unknown(self) -> None:
-        self.slot_dir.mkdir()
-        state = self.slot_dir / "state.json"
-        marker = str(self.slot_dir)
-        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", marker],
-                              start_new_session=True) as process:
-            try:
-                state.write_text(json.dumps({"pids": {"backend": process.pid}}))
-                inspect = stack.process_matches
-                deadline = time.monotonic() + 5
-                while inspect(process.pid, marker) is not True and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                self.assertIs(inspect(process.pid, marker), True)
-                clock = iter((0, 1, 22))
-                with (
-                    mock.patch.object(stack, "process_matches", side_effect=[True, None, None, None]),
-                    mock.patch.object(stack.os, "killpg") as send,
-                    mock.patch.object(stack.time, "monotonic", side_effect=clock),
-                    mock.patch.object(stack.time, "sleep") as wait,
-                ):
-                    self.assertEqual(self.main("7", "down"), 1, self.stderr.getvalue())
-                    send.assert_called_once_with(process.pid, signal.SIGTERM)
-                    wait.assert_called_once()
-                self.assertTrue(state.exists())
-                self.assertIsNone(process.poll())
-            finally:
-                process.terminate()
 
     def mode(self, path: Path) -> int:
         return path.stat().st_mode & 0o777
@@ -802,7 +708,7 @@ class CommandLineTests(unittest.TestCase):
         account = {"user_id": TESTER, "access_token": "tester-token"}
         self.register = patches.enter_context(mock.patch.object(stack, "register", return_value=account))
         patches.enter_context(mock.patch.object(stack, "matrix", return_value=(200, {})))
-        stopped = mock.Mock(pid=None, returncode=1, **{"poll.return_value": 1})
+        stopped = mock.Mock(pid=0, returncode=1, **{"poll.return_value": 1})
         self.start_process = patches.enter_context(mock.patch.object(stack, "start_process", return_value=stopped))
         patches.enter_context(mock.patch.object(stack, "wait_until", return_value=backend_state))
         return patches
@@ -870,7 +776,6 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("MindRoom exited while starting (exit 7)", self.stderr.getvalue())
         self.assertEqual(len(spawned), 1)
         self.assertEqual(spawned[0].returncode, 7)
-        self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
 
     def test_a_new_slot_without_keys_and_its_files_are_the_owners_only(self) -> None:
         with self.starting():
@@ -878,133 +783,6 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(self.mode(self.slot_dir), 0o700)
         for name in ("state.json", ".env", "config.yaml"):
             self.assertEqual(self.mode(self.slot_dir / name), 0o600, name)
-
-    def test_registration_failure_and_nonempty_pre_spawn_failure_are_retryable(self) -> None:
-        with self.starting(), mock.patch.object(stack, "register", side_effect=RuntimeError("registration failed")):
-            self.assertEqual(self.main("7", "up"), 1)
-            self.start_process.assert_not_called()
-        self.assertEqual(self.main("7", "preflight"), 0)
-        with self.starting(), mock.patch.object(stack, "commit_mentions", side_effect=stack.StackError("source probe failed")):
-            self.assertEqual(self.main("7", "up"), 1)
-            self.start_process.assert_not_called()
-        self.assertTrue((self.slot_dir / "approval_scripts/shell_review.py").exists())
-        self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
-        with self.starting():
-            self.assertEqual(self.main("7", "up"), 0, self.stderr.getvalue())
-
-    def test_missing_executable_does_not_erase_previous_pids_or_strand_the_slot(self) -> None:
-        real_start = stack.start_process
-        for after_stub in (False, True):
-            with self.subTest(after_stub=after_stub), self.starting():
-                stub = mock.Mock(pid=123, **{"poll.return_value": 0})
-
-                def start(command, **kwargs):
-                    return stub if "--tag" in command else real_start(command, **kwargs)
-
-                self.start_process.side_effect = start if after_stub else real_start
-                # The fixture venv has no executable: Popen itself fails, no child handle is returned.
-                self.assertEqual(self.main("7", "up"), 1)
-                self.assertIn("No such file or directory", self.stderr.getvalue())
-                state = stack.read_state(self.slot_dir)
-                if after_stub:
-                    self.assertEqual(state["pids"], {"stub": 123})
-                else:
-                    self.assertEqual(state, {"startup": "preparing"})
-                self.assertNotEqual(state.get("startup"), "launching")
-                with mock.patch.object(stack, "stop_process") as stop:
-                    if after_stub:
-                        # PID 123 is fictional; do not inspect a process on the host for this preflight.
-                        lookup = stack.process_matches
-                        with mock.patch.object(
-                            stack, "process_matches",
-                            side_effect=lambda pid, *markers: False if pid == stub.pid else lookup(pid, *markers),
-                        ):
-                            self.assertEqual(self.main("7", "preflight"), 0, self.stderr.getvalue())
-                        self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
-                        self.assertIn(mock.call(123, str(self.slot_dir)), stop.call_args_list)
-                        self.assertFalse(self.slot_dir.exists())
-                    else:
-                        with self.starting():
-                            self.assertEqual(self.main("7", "up"), 0, self.stderr.getvalue())
-                        self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
-
-        with self.starting():
-            self.start_process.side_effect = real_start
-            real_open, popen = Path.open, stack.subprocess.Popen
-            output = mock.MagicMock()
-            output.__exit__.side_effect = OSError("could not close log after spawn")
-
-            def open_log(path, *args, **kwargs):
-                return output if path == self.slot_dir / "stub.log" else real_open(path, *args, **kwargs)
-
-            def spawn(*args, **kwargs):
-                return mock.Mock() if kwargs.get("stdout") is output else popen(*args, **kwargs)
-
-            with mock.patch.object(Path, "open", open_log), mock.patch.object(stack.subprocess, "Popen", spawn):
-                with self.assertRaisesRegex(OSError, "could not close log"):
-                    self.main("7", "up")
-            self.assertEqual(stack.read_state(self.slot_dir)["startup"], "launching")
-            self.assertEqual(self.main("7", "down"), 1)
-
-    def test_managed_up_rechecks_claim_before_restarting_the_stack(self) -> None:
-        claim, live = self.claimed_slot()
-        with self.starting():
-            self.assertEqual(self.main("7", "up"), 0)
-        state = (self.slot_dir / "state.json").read_bytes()
-
-        def reassign(*_args):
-            live.unlink()
-            live.write_text("replacement")
-
-        def changed_commit(*_args):
-            reassign()
-            return "b" * 40
-
-        with self.starting(), mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}), mock.patch.object(
-            stack, "resolve_commit", side_effect=changed_commit,
-        ):
-            self.assertEqual(self.main("7", "up"), 2, self.stderr.getvalue())
-            self.start_process.assert_not_called()
-        self.assertEqual((self.slot_dir / "state.json").read_bytes(), state)
-
-        # An old worker might see an otherwise reusable replacement; do not return its tokens.
-        live.unlink()
-        os.link(claim, live)
-        with (
-            self.starting(), mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}),
-            mock.patch.object(stack, "running", return_value=True),
-            mock.patch.object(stack, "token_is_valid") as valid,
-        ):
-            def validate(*_args):
-                if valid.call_count == 2:
-                    reassign()
-                return True
-
-            valid.side_effect = validate
-            self.assertEqual(self.main("7", "up"), 2, self.stderr.getvalue())
-            self.start_process.assert_not_called()
-        self.assertEqual((self.slot_dir / "state.json").read_bytes(), state)
-
-    def test_managed_up_does_not_launch_after_registration_loses_the_claim(self) -> None:
-        claim, live = self.claimed_slot()
-        with self.starting(), mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}):
-            self.register.side_effect = lambda *_: live.unlink() or self.register.return_value
-            self.assertEqual(self.main("7", "up"), 2, self.stderr.getvalue())
-            self.start_process.assert_not_called()
-        self.assertEqual(stack.read_state(self.slot_dir), stack.PREPARING)
-
-    def test_down_keeps_unrecorded_spawn_and_legacy_missing_state(self) -> None:
-        self.slot_dir.mkdir()
-        (self.slot_dir / "backend.log").touch()
-        for state in (None, {"pids": {}, "startup": "launching"}):
-            with self.subTest(state=state):
-                if state:
-                    (self.slot_dir / "state.json").write_text(json.dumps(state))
-                with mock.patch.object(stack, "stop_process") as stop_process:
-                    self.assertEqual(self.main("7", "preflight"), 2)
-                    self.assertEqual(self.main("7", "down"), 1)
-                    stop_process.assert_not_called()
-                self.assertTrue((self.slot_dir / "backend.log").exists())
 
     def started_env_and_state(self, *plugin_dirs: dict) -> tuple[dict[str, str], dict]:
         """The backend's .env settings and the state of a start with these checked plugin directories."""
@@ -1072,21 +850,19 @@ class CommandLineTests(unittest.TestCase):
         build.assert_called_once_with(Path("/mindroom"), "a" * 40, tag)
         self.assertEqual(env["MINDROOM_DOCKER_WORKER_IMAGE"], tag)
         self.assertEqual(state["computers"], {"image": tag, "tools": ["browser_mcp"]})
-        self.assertEqual(json.loads(env["MINDROOM_DOCKER_WORKER_LABELS_JSON"])['mindroom-client-e2e.stack'],
-                         state["workerScope"])
         env, state, build = self.started_with_computers("--computer-image", "worker:given")
         build.assert_not_called()
         self.assertEqual(env["MINDROOM_DOCKER_WORKER_IMAGE"], "worker:given")
         self.assertEqual(state["computers"], {"image": "worker:given", "tools": ["browser_mcp"]})
 
-    def fake_docker(self, rm_error: str = "", *, workers: str = "c1\\nc2\\n", ps_error: bool = False) -> Path:
-        """A docker CLI on PATH that logs each call and simulates listing and removing workers."""
+    def fake_docker(self, rm_error: str = "") -> Path:
+        """A docker CLI on PATH that logs each call, lists two containers and fails `rm` with `rm_error`; returns its
+        log."""
         bin_dir = self.root / "bin"
         bin_dir.mkdir(exist_ok=True)
         docker = bin_dir / "docker"
         fail = f'[ "$1" = rm ] && echo "{rm_error}" >&2 && exit 1\n' if rm_error else ""
-        listing = 'echo "inspection failed" >&2; exit 1' if ps_error else f"printf '{workers}'"
-        docker.write_text(f'#!/bin/sh\necho "$*" >> "$0.log"\n{fail}[ "$1" = ps ] && {{ {listing}; }}\nexit 0\n')
+        docker.write_text(f'#!/bin/sh\necho "$*" >> "$0.log"\n{fail}[ "$1" = ps ] && printf \'c1\\nc2\\n\'\nexit 0\n')
         docker.chmod(0o755)
         patcher = mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
         patcher.start()
@@ -1104,95 +880,6 @@ class CommandLineTests(unittest.TestCase):
             ["ps --all --quiet --filter label=mindroom-client-e2e.slot=7", "rm --force c1 c2"],
         )
         self.assertFalse(self.slot_dir.exists())
-
-    def test_managed_legacy_stack_requires_a_successful_empty_worker_list(self) -> None:
-        claim, _ = self.claimed_slot()
-        self.slot_dir.mkdir()
-        state = self.slot_dir / "state.json"
-        state.write_text(json.dumps({"slot": 7, "ready": True, "pids": {"backend": 123}, "computers": {"image": "legacy"}}))
-        listing = "ps --all --quiet --filter label=mindroom-client-e2e.slot=7"
-        with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}), mock.patch.object(
-            stack, "process_matches", return_value=False,
-        ):
-            for workers, failed, preflight, down in (("c1\\n", False, 2, 2), ("", True, 2, 1), ("", False, 0, 0)):
-                with self.subTest(workers=workers, failed=failed):
-                    calls = self.fake_docker(workers=workers, ps_error=failed)
-                    calls.unlink(missing_ok=True)
-                    self.assertEqual(self.main("7", "preflight"), preflight, self.stderr.getvalue())
-                    self.assertEqual(self.main("7", "down"), down, self.stderr.getvalue())
-                    self.assertEqual(calls.read_text().splitlines(), [listing, listing])
-                    self.assertEqual(state.is_file(), down != 0)
-
-    def test_managed_down_rechecks_claim_after_listing_its_workers(self) -> None:
-        claim, live = self.claimed_slot()
-        self.slot_dir.mkdir()
-        path = self.slot_dir / "state.json"
-        path.write_text(json.dumps({"slot": 7, "workerScope": "tdeadbeef", "computers": {"image": "worker:given"}}))
-
-        def docker(command, **_kwargs):
-            if command[1] == "ps":
-                live.unlink()
-                live.write_text("replacement")
-                return subprocess.CompletedProcess(command, 0, "old-id\n", "")
-            self.fail(f"old runner issued worker removal after reassignment: {command}")
-
-        with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}), mock.patch.object(
-            subprocess, "run", side_effect=docker,
-        ) as run:
-            self.assertEqual(self.main("7", "down"), 2, self.stderr.getvalue())
-        run.assert_called_once_with(
-            ["docker", "ps", "--all", "--quiet", "--filter", "label=mindroom-client-e2e.stack=tdeadbeef"],
-            capture_output=True, text=True, timeout=5,
-        )
-        self.assertTrue(path.is_file())
-        self.assertEqual(live.read_text(), "replacement")
-
-        live.unlink()
-        os.link(claim, live)
-        calls = self.fake_docker()
-        with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}):
-            self.assertEqual(self.main("7", "down"), 0)
-        self.assertEqual(calls.read_text().splitlines(), [
-            "ps --all --quiet --filter label=mindroom-client-e2e.stack=tdeadbeef", "rm --force c1 c2",
-        ])
-
-    def test_owned_perf_workers_reset_the_stack_and_history_under_one_claim(self) -> None:
-        claim, live, stale = (self.root / name for name in (".e2e-7.fixture", "7.live.json", ".e2e-7.stale"))
-        claim.write_text("reserved by the slot runner")
-        stale.touch()
-        os.link(claim, live)
-        history = self.slot_dir / "real-work-history-smoke.json"
-        with (
-            self.starting(),
-            mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(claim)}),
-            mock.patch.object(stack, "alive", side_effect=lambda pid, *_: pid is not None),
-            mock.patch.object(stack, "stop_process") as stop,
-        ):
-            backend_state = stack.wait_until.return_value
-            for name in stack.worker_names(2):
-                backend_state["accounts"][f"agent_{name}"] = backend_state["accounts"]["agent_helper"] | {"username": name}
-            self.start_process.side_effect = [mock.Mock(pid=pid) for pid in (11, 12, 21, 22)]
-            for n, pids in enumerate(((12, 11), (22, 21)), 1):
-                lobby = f"!lobby{n}"
-                backend_state["rooms"]["lobby"]["room_id"] = lobby
-                self.assertEqual(self.main("7", "up", "--agents", "2"), 0, self.stderr.getvalue())
-                state = stack.read_state(self.slot_dir)
-                self.assertEqual(state["rooms"]["lobby"], lobby)
-                self.assertEqual(self.register.call_count, n)
-                self.assertFalse(history.exists(), "the next worker must seed its fresh lobby")
-                history.write_text(json.dumps({"room": lobby, "turns": n}))
-                stop.reset_mock()
-                if n == 2:
-                    with mock.patch.dict(os.environ, {"E2E_SLOT_CLAIM": str(stale)}):
-                        self.assertEqual(self.main("7", "down"), 2, self.stderr.getvalue())
-                    stop.assert_not_called()
-                    self.assertEqual(stack.read_state(self.slot_dir), state)
-                    self.assertEqual(json.loads(history.read_text())["turns"], n)
-                self.assertEqual(self.main("7", "down"), 0, self.stderr.getvalue())
-                self.assertFalse(self.slot_dir.exists(), "worker teardown left the stack and seeded history reusable")
-                self.assertEqual([call.args[0] for call in stop.call_args_list if call.args[0] is not None], list(pids))
-                self.assertTrue(live.samefile(claim))
-                self.assertEqual(live.read_text(), "reserved by the slot runner")
 
     def test_a_failed_removal_keeps_the_slot_so_down_can_try_again(self) -> None:
         self.fake_docker("Cannot connect to the Docker daemon")
@@ -1327,6 +1014,35 @@ class PrivateDirTests(unittest.TestCase):
                 self.assertEqual(list(target.iterdir()), [])
         target.chmod(0o755)
         self.assertEqual(self.private_dir(str(target)).returncode, 0, "a directory others may only read")
+
+
+class SlotTeardownTests(unittest.TestCase):
+    """scripts/e2e-slot.sh stops the slot's agent stack with the homeserver of a --fresh run."""
+
+    def test_a_refused_agent_stack_root_is_named_and_the_slot_stays_claimed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            # A stand-in for Docker that starts and stops nothing.
+            (tmp / "bin").mkdir()
+            docker = tmp / "bin" / "docker"
+            docker.write_text("#!/bin/sh\nexit 0\n")
+            docker.chmod(0o755)
+            (tmp / "elsewhere").mkdir()
+            (tmp / "agents").symlink_to(tmp / "elsewhere")
+            env = {
+                **os.environ,
+                "PATH": f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "E2E_SNAPSHOT_ROOT": str(tmp / "e2e"),
+                "E2E_LIVE_SLOTS_DIR": str(tmp / "live"),
+                "E2E_AGENT_STACK_ROOT": str(tmp / "agents"),
+                "E2E_MAX_CONCURRENT": "0",
+            }
+            script = Path(__file__).resolve().parents[1] / "e2e-slot.sh"
+            result = subprocess.run(["bash", str(script), "99", "--fresh", "true"], capture_output=True, text=True, env=env)
+            self.assertNotEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"agent-stack: refusing {tmp / 'agents'}:", result.stderr)
+            self.assertIn("teardown failed", result.stderr)
+            self.assertTrue((tmp / "live/99.live.json").is_file())
 
 
 class SlotTests(unittest.TestCase):
@@ -1525,44 +1241,17 @@ class AliveTests(unittest.TestCase):
         ):
             self.assertFalse(stack.alive(4242, "/slot-7"))
 
-    def test_legacy_rtc_stdout_on_darwin_requires_the_same_owner_device_and_inode(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            log = Path(directory) / "auth.log"
-            log.touch()
-            info = log.stat()
-            ps = subprocess.CompletedProcess([], 0, stdout="node e2e/rtc/authorization-service.mjs\n")
-            for changes in ({}, {"uid": info.st_uid + 1}, {"dev": info.st_dev + 1}, {"ino": info.st_ino + 1}):
-                fields = {"uid": info.st_uid, "dev": info.st_dev, "ino": info.st_ino} | changes
-                output = "p4242\0u{uid}\0\nf1\0tREG\0D{dev:#x}\0i{ino}\0\n".format(**fields).encode()
-                lsof = subprocess.CompletedProcess([], 0, stdout=output)
-                with (
-                    self.subTest(changes=changes),
-                    mock.patch.object(sys, "platform", "darwin"),
-                    mock.patch.object(Path, "read_bytes", side_effect=FileNotFoundError),
-                    mock.patch.object(stack.subprocess, "run", side_effect=[ps, lsof]),
-                ):
-                    self.assertIs(stack.process_matches(4242, "e2e/rtc/authorization-service.mjs", stdout=log),
-                                  None if changes else True)
-
-    def test_failed_process_inspection_does_not_prove_vacancy(self) -> None:
-        with (mock.patch.object(Path, "read_bytes", side_effect=FileNotFoundError),
-              mock.patch.object(stack.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stdout="")),
-              mock.patch.object(stack.os, "kill", return_value=None) as probe):
-            self.assertIsNone(stack.process_matches(4242, "/slot-7"))
-            probe.side_effect = ProcessLookupError
-            self.assertIs(stack.process_matches(4242, "/slot-7"), False)
-
     def test_a_spawned_process_handle_is_polled_without_reading_proc(self) -> None:
         with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as process:
             try:
                 with (
-                    mock.patch.object(Path, "read_bytes", side_effect=[b"", b"123 (python) R "]) as read_bytes,
+                    mock.patch.object(Path, "read_bytes", return_value=b"") as read_bytes,
                     mock.patch.object(stack.subprocess, "run") as run,
                 ):
                     self.assertTrue(stack.alive(process.pid, "marker", process=process))
                     # Without a handle (an external PID from state.json), /proc/<pid>/cmdline still decides.
                     self.assertFalse(stack.alive(process.pid, "marker"))
-                self.assertEqual(read_bytes.call_count, 2)
+                read_bytes.assert_called_once_with()
                 run.assert_not_called()
             finally:
                 process.kill()
@@ -1973,7 +1662,7 @@ class PluginDirTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name).resolve()
+        self.root = Path(directory.name)
         self.venv_bin = self.root / "bin"
         self.venv_bin.mkdir()
         (self.venv_bin / "mindroom").write_text(FAKE_MINDROOM)

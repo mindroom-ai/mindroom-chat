@@ -150,6 +150,7 @@ test('fits full space menu labels and keeps phone menus clear of safe areas', as
     const checkEnglishLabels = async (spaceMenu: Locator) => {
       await expectFullLine(spaceMenu, 'Show activity times');
       await expectFullLine(spaceMenu, 'Open space to');
+      await expectFullLine(spaceMenu, 'Last view');
       await spaceMenu.getByRole('menuitem', { name: 'Add to space', exact: true }).tap();
       await expectFullLine(spaceMenu, 'Add Existing Sub-space');
       await expectInSafeArea(spaceMenu, 440, 956);
@@ -171,9 +172,9 @@ test('fits full space menu labels and keeps phone menus clear of safe areas', as
       insets: { top: 59, right: 12, bottom: 34, left: 12 },
     });
     for (const [language, options, value] of [
-      ['de', 'Optionen für Canopy', 'Dort weitermachen, wo ich aufgehört habe'],
-      ['ru', 'Параметры Canopy', 'Продолжить с того места, где я остановился'],
-      ['ar', /^خيارات \u2068?Canopy\u2069?$/, 'استئناف من حيث توقفت'],
+      ['de', 'Optionen für Canopy', 'Letzte Ansicht'],
+      ['ru', 'Параметры Canopy', 'Последний экран'],
+      ['ar', /^خيارات \u2068?Canopy\u2069?$/, 'آخر عرض'],
     ] as const) {
       await test.step(`${language}: the opening page value fits and the leading icon follows direction`, async () => {
         await page.evaluate((locale) => localStorage.setItem('i18nextLng', locale), language);
@@ -206,7 +207,9 @@ test('fits full space menu labels and keeps phone menus clear of safe areas', as
         expect(metrics.clipped).toBe(false);
         expect(metrics.leading).toBe(rtl);
         expect(metrics.transform).toBe(rtl ? 'matrix(-1, 0, 0, 1, 0, 0)' : 'none');
-        if (!rtl) expect(metrics.lines).toBeGreaterThan(1);
+        // At 320px the 40%-wide value column fits the German label, but Russian still wraps.
+        if (language === 'de') expect(metrics.lines).toBe(1);
+        if (language === 'ru') expect(metrics.lines).toBeGreaterThan(1);
       });
     }
   } finally {

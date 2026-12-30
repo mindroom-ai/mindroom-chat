@@ -81,6 +81,12 @@ import {
   type RelationSnapshotMode,
 } from '../../matrix/eventRevision';
 
+import {
+  createThreadRetryMapper,
+  forgetThreadReaderRetry,
+  type ThreadReaderDomain,
+} from './threadReaderRetry';
+
 // The cache store owns write admission; the repository only serializes events.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { PAGE_SIZE, loadRoomOfflineEventBatch } from './db/cacheStoreEvents';
@@ -164,13 +170,14 @@ export {
 export const createPreferLiveEventMapper =
   (
     room: Room,
-    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent
+    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent,
+    mapUnplaced = mapEvent
   ): ((rawEvent: Partial<IEvent>) => MatrixEvent) =>
   (rawEvent) => {
     const eventId = typeof rawEvent.event_id === 'string' ? rawEvent.event_id : undefined;
     const liveEvent = eventId ? room.findEventById(eventId) : undefined;
     if (!liveEvent) {
-      const mappedEvent = mapEvent(rawEvent);
+      const mappedEvent = mapUnplaced(rawEvent);
       const redactedBecause = rawEvent.unsigned?.redacted_because;
       if (redactedBecause) {
         // Mapping a historical observation must not give a reply or redaction a timeline position.
@@ -181,6 +188,20 @@ export const createPreferLiveEventMapper =
 
     return mergeSameIdEventRevision({ liveEvent, rawEvent, mapEvent, room });
   };
+
+export const createThreadReaderEventMapper = (
+  mx: MatrixClient,
+  room: Room,
+  threadId: string,
+  domain: ThreadReaderDomain,
+  mapper = mx.getEventMapper(),
+  pageTimestamps?: WeakMap<MatrixEvent, number>
+) =>
+  createPreferLiveEventMapper(
+    room,
+    mapper,
+    createThreadRetryMapper(mx, room, threadId, domain, mapper, pageTimestamps)
+  );
 
 type SaveThreadEventsToCache = (
   ...args: Parameters<typeof saveThreadEventsToCacheCommitted>
@@ -1235,6 +1256,7 @@ export const rememberEventCacheWriteLease = (
   event: MatrixEvent,
   lease: CacheStoreWriteLease
 ): void => {
+  forgetThreadReaderRetry(event);
   if (!eventWriteLeases.has(event))
     eventWriteLeases.set(event, lease.signal ? { ...lease, signal: undefined } : lease);
 };
