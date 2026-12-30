@@ -173,6 +173,66 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+describe('thread focus divider', () => {
+  it.each(['stationary', 'reader scrolled', 'scroll held', 'superseded'])(
+    'only corrects the in-tile offset of the same visible highlight (%s)',
+    (state) => {
+      const target = '$search-hit';
+      const area = makeScrollArea(target);
+      const row = firstRow(area);
+      const tile = document.createElement('div');
+      tile.dataset.index = '4';
+      tile.append(row);
+      area.append(tile);
+      let tileTop = 570;
+      let messageInset = 10;
+      area.scrollTop = 340;
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 700));
+      vi.spyOn(tile, 'getBoundingClientRect').mockImplementation(
+        () => new DOMRect(0, tileTop - area.scrollTop, 800, 100)
+      );
+      vi.spyOn(row, 'getBoundingClientRect').mockImplementation(
+        () => new DOMRect(0, tileTop - area.scrollTop + messageInset, 800, 64)
+      );
+      const scrollBy = vi.fn((options?: ScrollToOptions | number, y = 0) => {
+        area.scrollTop += typeof options === 'number' ? y : (options?.top ?? 0);
+      });
+      area.scrollBy = scrollBy;
+
+      const focus = { ...jumpTo(target, 4), scrollTo: false };
+      const { options } = setup(area, { threadId: '$thread', focusItem: focus });
+      let generation = 0;
+      let held = false;
+      const input = (unreadId?: string) => ({
+        ...options,
+        threadFocusDivider: {
+          unreadId,
+          canPreserve: () => generation === 0 && !held,
+        },
+      });
+      const renderer = render(<Harness options={input()} />);
+      if (state === 'reader scrolled') {
+        generation += 1;
+        area.scrollTop += 60;
+      }
+      held = state === 'scroll held';
+      if (state === 'superseded') options.focusItem = { ...focus };
+      const before = row.getBoundingClientRect().top;
+      // The virtualizer will correct the growth above the tile separately.
+      tileTop += 19;
+      messageInset += 37;
+      act(() => renderer.update(<Harness options={input(target)} />));
+      area.scrollTop += 19;
+      expect(row.getBoundingClientRect().top).toBe(before + (state === 'stationary' ? 0 : 37));
+
+      held = false;
+      messageInset += 7;
+      act(() => renderer.update(<Harness options={input(target)} />));
+      expect(scrollBy).toHaveBeenCalledTimes(state === 'stationary' ? 1 : 0);
+    }
+  );
+});
+
 describe('unread marker opening', () => {
   const marker = { inLiveTimeline: true, readUptoEventId: '$row-6', scrollTo: true };
   const atTop = { behavior: 'instant', align: 'start', stopInView: true };

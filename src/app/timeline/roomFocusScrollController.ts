@@ -21,6 +21,7 @@ import { isAtHeldListEnd } from './timelineLiveEnd';
 import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
+import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { getFocusedRoomEventIndex } from '../event-store/timeline/timelinePagination';
 import {
   ROOM_FOCUS_OBSERVER_HARD_TIMEOUT_MS,
@@ -89,6 +90,10 @@ export interface RoomFocusScrollControllerOptions {
   /** The row of each loaded event that a closed fold of the room's rows holds, by event ID. */
   foldedRows?: ReadonlyMap<string, number>;
   threadTimelineTick: number;
+  threadFocusDivider?: {
+    unreadId: string | undefined;
+    canPreserve: () => boolean;
+  };
   threadUserScrolled?: boolean;
   timelineAtLiveEnd: boolean;
   unreadInfo?: { inLiveTimeline: boolean; readUptoEventId: string; scrollTo?: boolean };
@@ -500,6 +505,58 @@ const useThreadJumpTarget = (o: Options) => {
   );
 };
 
+/** Account only for the new divider inside an already visible focus tile. */
+const useThreadFocusDivider = (o: Options) => {
+  const anchor = useRef<{ focus: RoomTimelineFocusItem; tile: Element; offset: number }>(undefined);
+  useLayoutEffect(
+    () => () => {
+      anchor.current = undefined;
+    },
+    []
+  );
+  useLayoutEffect(() => {
+    const previous = anchor.current;
+    anchor.current = undefined;
+    const { threadFocusDivider, focusItem, scrollRef, bottomFollow } = o;
+    const eventId = focusItem?.eventId;
+    const scroller = scrollRef.current;
+    if (
+      !threadFocusDivider ||
+      !focusItem?.highlight ||
+      !eventId ||
+      !scroller?.isConnected ||
+      !o.alive() ||
+      o.threadTargets.getPending() ||
+      o.ownsHeldOffset?.() ||
+      bottomFollow?.isArmed() ||
+      bottomFollow?.canAutoWrite() === false ||
+      !threadFocusDivider.canPreserve()
+    )
+      return;
+    const inserted = threadFocusDivider.unreadId === eventId;
+    if (inserted && previous?.focus !== focusItem) return;
+    const row = getEventElementById(scroller, eventId);
+    const tile = row?.closest('[data-index]');
+    if (!row || !tile) return;
+    const rect = row.getBoundingClientRect();
+    // The virtualizer already accounts for changes above the tile.
+    const offset = rect.top - tile.getBoundingClientRect().top;
+    if (inserted) {
+      if (previous?.tile === tile && offset > previous.offset)
+        scroller.scrollBy({ top: offset - previous.offset, behavior: 'instant' });
+      return;
+    }
+    const view = readableScrollBounds(scroller);
+    if (
+      rect.height > 0 &&
+      rect.top >= view.top &&
+      rect.bottom <= view.bottom &&
+      getComputedStyle(row).visibility !== 'hidden'
+    )
+      anchor.current = { focus: focusItem, tile, offset };
+  });
+};
+
 /** How many frames a smooth bottom pin may run before it is finished at once. */
 const SMOOTH_PIN_MAX_FRAMES = 60;
 
@@ -710,6 +767,7 @@ export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControll
   const endMarkerOpening = useUnreadMarkerOpening(options);
   useRoomFocusJump(options);
   const placingThreadRestore = useThreadJumpTarget(options);
+  useThreadFocusDivider(options);
   useBottomPinRequests(options, endMarkerOpening);
   // After paint.
   useReaderGestures(options, endMarkerOpening);
