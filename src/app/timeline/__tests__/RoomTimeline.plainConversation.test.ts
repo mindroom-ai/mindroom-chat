@@ -61,6 +61,21 @@ vi.mock('../../messages/pins/PinHistoryCard', () => ({
     React.createElement('time', { dateTime: new Date(at).toISOString() }),
 }));
 
+const AGENT = '@mindroom_fixture:example.org';
+const quietReply = (ts: number, targetId: string, id = '$quiet') =>
+  makeEvent(id, {
+    ts,
+    sender: AGENT,
+    content: {
+      msgtype: 'm.text',
+      body: 'NO_REPLY',
+      'io.mindroom.stream_status': 'completed',
+      'm.relates_to': { 'm.in_reply_to': { event_id: targetId } },
+    },
+  });
+const viewerRoom = (liveEvents: ReturnType<typeof makeEvent>[]) =>
+  Object.assign(makeRoom({ liveEvents }), { myUserId: '@alice:example.org' });
+
 /** Three threads sent in order, the oldest with the latest reply. */
 const makeThreadRoom = () => {
   const first = makeEvent('$first', { isThreadRoot: true, ts: 1 });
@@ -162,10 +177,9 @@ describe('RoomTimeline threaded view and the filter bar', () => {
   });
 
   it('folds a quiet reply in place without absorbing its automated native thread root', async () => {
-    const sender = '@mindroom_fixture:example.org';
     const root = makeEvent('$native-root', {
       ts: 1,
-      sender,
+      sender: AGENT,
       isThreadRoot: true,
       content: {
         msgtype: 'm.text',
@@ -173,22 +187,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         'com.mindroom.source_kind': 'scheduled',
       },
     });
-    const reply = makeEvent('$quiet', {
-      ts: 2,
-      sender,
-      content: {
-        msgtype: 'm.text',
-        body: 'NO_REPLY',
-        'io.mindroom.stream_status': 'completed',
-        'm.relates_to': { 'm.in_reply_to': { event_id: root.getId() } },
-      },
-    });
-    const room = Object.assign(
-      makeRoom({ liveEvents: [root, reply, makeEvent('$after', { ts: 3 })] }),
-      {
-        myUserId: '@alice:example.org',
-      }
-    );
+    const room = viewerRoom([root, quietReply(2, '$native-root'), makeEvent('$after', { ts: 3 })]);
     const renderer = await renderThreadedView(false, undefined, { room, viewMode: 'classic' });
     try {
       expect(getRenderedEventIds(renderer)).toEqual(['$native-root', '$after']);
@@ -200,12 +199,56 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   });
 
+  it.each([
+    ['compact', 'natural', 'desc', '', -4, ['$wake']],
+    ['threaded', 'lastReply', 'desc', '', Date.now() - 100, ['$interrupt', '$wake']],
+    ['threaded', 'natural', 'desc', 'sample', Date.now() - 100, ['$wake']],
+  ] as const)(
+    'only folds individual quiet answers in %s (%s, %s, %j)',
+    async (viewMode, sortBy, sortDirection, freeText, ts, visible) => {
+      const wake = makeEvent('$wake', {
+        ts,
+        sender: AGENT,
+        content: {
+          msgtype: 'm.text',
+          body: 'Check sample',
+          'com.mindroom.source_kind': 'scheduled',
+        },
+      });
+      const interrupt = makeEvent('$interrupt', { ts: ts + 1 });
+      // In overview sorted by last reply, the interruption moves above the candidate pair.
+      threadLastActivityTsMapMock.set('$interrupt', ts + 10);
+      threadLastActivityTsMapMock.set('$wake', ts + 9);
+      const rows = [
+        wake,
+        interrupt,
+        quietReply(ts + 2, '$wake'),
+        quietReply(ts + 3, '$wake', '$quiet2'),
+      ];
+      const room = viewerRoom(
+        viewMode === 'compact' ? rows.filter((event) => event !== interrupt) : rows
+      );
+      const renderer = await renderThreadedView(
+        viewMode === 'threaded',
+        { ...createDefaultThreadFilterState(), sortBy, sortDirection, freeText },
+        { room, viewMode }
+      );
+      try {
+        expect(getRenderedEventIds(renderer)).toEqual([...visible]);
+        expect(renderer.root.findAllByProps({ 'data-message-disclosure-toggle': '' })).toHaveLength(
+          freeText ? 0 : 2
+        );
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
+
   it('finds and reveals a quiet reply whose room fold starts on an audit', async () => {
     const { TimelineViewport } = await import('../TimelineViewport');
-    const sender = '@mindroom_fixture:example.org';
     const audit = makeEvent('$audit', {
       ts: 1,
-      sender,
+      sender: AGENT,
       type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
       content: {
         'io.mindroom.scheduled_run': {
@@ -222,22 +265,10 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     });
     const prompt = makeEvent('$wake', {
       ts: 2,
-      sender,
+      sender: AGENT,
       content: { msgtype: 'm.text', body: 'Check sample', 'com.mindroom.source_kind': 'scheduled' },
     });
-    const reply = makeEvent('$quiet', {
-      ts: 3,
-      sender,
-      content: {
-        msgtype: 'm.text',
-        body: 'NO_REPLY',
-        'io.mindroom.stream_status': 'completed',
-        'm.relates_to': { 'm.in_reply_to': { event_id: prompt.getId() } },
-      },
-    });
-    const room = Object.assign(makeRoom({ liveEvents: [audit, prompt, reply] }), {
-      myUserId: '@alice:example.org',
-    });
+    const room = viewerRoom([audit, prompt, quietReply(3, '$wake')]);
     const renderer = await renderThreadedView(false, undefined, { room, viewMode: 'classic' });
     const previousHTMLElement = globalThis.HTMLElement;
     const { addEventListener, removeEventListener } = document;
@@ -333,7 +364,9 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           ts,
           sender,
           content:
-            id === '$activity' ? { ...content, msgtype: 'm.text', body: 'Archive opened' } : content,
+            id === '$activity'
+              ? { ...content, msgtype: 'm.text', body: 'Archive opened' }
+              : content,
         });
       };
       const target = row('$activity', 2);
@@ -581,8 +614,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       const rendered = await renderThreadedView(false, undefined, { room, viewMode });
       const classic = viewMode === 'classic';
       try {
-        const row = (id: string) =>
-          rendered.root.findAllByProps({ 'data-message-id': id }).at(-1)!;
+        const row = (id: string) => rendered.root.findAllByProps({ 'data-message-id': id }).at(-1)!;
         const targets = (scope: typeof rendered.root) =>
           scope.findAll((node) => typeof node.props['data-pin-target'] === 'string');
         const pinIds = (nodes: ReturnType<typeof targets>) =>
@@ -590,14 +622,18 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         const imported = targets(rendered.root).filter((node) => node.props['data-pin-time'] === 3);
         const replyTargets = classic ? ['$lavender-reply', '$sage'] : ['$sage'];
         expect(pinIds(imported)).toEqual(replyTargets);
-        expect(pinIds(targets(row('$native')))).toEqual(classic ? ['$lavender', '$sage'] : ['$sage']);
+        expect(pinIds(targets(row('$native')))).toEqual(
+          classic ? ['$lavender', '$sage'] : ['$sage']
+        );
         const neutral = row('$neutral');
         const disclosure = neutral.find(
           (node) => node.type === 'button' && node.props['aria-expanded'] === false
         );
         act(() => (disclosure.props.onClick as () => void)());
         expect(pinIds(targets(neutral))).toEqual(replyTargets);
-        expect(targets(neutral).every((node) => node.props['data-pin-time'] === undefined)).toBe(true);
+        expect(targets(neutral).every((node) => node.props['data-pin-time'] === undefined)).toBe(
+          true
+        );
       } finally {
         act(() => rendered.unmount());
       }

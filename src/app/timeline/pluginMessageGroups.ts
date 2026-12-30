@@ -25,7 +25,7 @@ import {
   isSilentScheduledEvent,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
-import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
+import { isAutomationTurnSource } from '../matrix/protocol/triggerWake';
 import {
   getEditedEvent,
   getEventReactions,
@@ -135,16 +135,8 @@ export const keepsGroupedSourceRow = (rows: GroupRows, event: MatrixEvent, id: s
   !!rows.workflowRunShelves?.byAnchor.has(id);
 
 // Match startsTurn's wake-up check without treating ordinary person messages as barriers.
-const isAutomationTurnStart = (event: MatrixEvent): boolean => {
-  if (reactionOrEditEvent(event)) return false;
-  const content = event.getOriginalContent();
-  const kind = content[SOURCE_KIND_KEY];
-  return (
-    typeof kind === 'string' &&
-    (/^(scheduled|silent_scheduled|external_trigger|reactive_trigger|hook_dispatch)$/.test(kind) ||
-      (kind === 'hook' && 'com.mindroom.original_sender' in content))
-  );
-};
+const isAutomationTurnStart = (event: MatrixEvent): boolean =>
+  !reactionOrEditEvent(event) && isAutomationTurnSource(event.getOriginalContent());
 
 export const isSilentScheduledWake = (event: MatrixEvent, room: Room | undefined): boolean =>
   !reactionOrEditEvent(event) &&

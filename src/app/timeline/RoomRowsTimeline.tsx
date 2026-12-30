@@ -535,16 +535,22 @@ export function RoomRowsTimeline({
       threadIndex.threadRecordMap,
     ]
   );
+  const isHiddenOrShelved = useCallback(
+    (event: MatrixEvent) =>
+      isHiddenBeforeFolding(event) || workflowRunShelves.hiddenEventIds.has(event.getId() ?? ''),
+    [isHiddenBeforeFolding, workflowRunShelves]
+  );
   const quiet = useMemo(
     () => ({
-      ...groupRows,
       room,
-      isSkipped: (event: MatrixEvent) =>
-        groupRows.isHidden(event) ||
-        groupRows.workflowRunShelves.hiddenEventIds.has(event.getId()!),
+      timelineSetFor: groupRows.timelineSetFor,
+      pinnedIds: groupRows.pinnedIds,
+      isSkipped: isHiddenOrShelved,
+      // In overview order or a filtered list, only individual replies can fold.
+      breakBefore: () => !chronological,
       protects: (event: MatrixEvent, id: string) => keepsGroupedSourceRow(groupRows, event, id),
     }),
-    [groupRows, room]
+    [chronological, groupRows, isHiddenOrShelved, room]
   );
   const membershipFolds = useMembershipFolds({
     mx,
@@ -591,19 +597,12 @@ export function RoomRowsTimeline({
       const id = event.getId() ?? '';
       return (
         !!groupedTailIds?.has(id) ||
-        isHiddenBeforeFolding(event) ||
-        !!workflowRunShelves?.hiddenEventIds.has(id) ||
+        isHiddenOrShelved(event) ||
         membershipFolds.rows.foldedRows.has(id) ||
         feature.editingEventId === id
       );
     },
-    [
-      feature.editingEventId,
-      groupedTailIds,
-      isHiddenBeforeFolding,
-      membershipFolds.rows.foldedRows,
-      workflowRunShelves,
-    ]
+    [feature.editingEventId, groupedTailIds, isHiddenOrShelved, membershipFolds.rows.foldedRows]
   );
   const {
     placement: canvasPlacement,
@@ -772,9 +771,7 @@ export function RoomRowsTimeline({
       hiddenIds: rowHiddenIds,
       disclosureMinPx,
       hasContentAfter: hasContentAfterRoomRow,
-      isHiddenForContext: (event) =>
-        isHiddenBeforeFolding(event) ||
-        !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
+      isHiddenForContext: isHiddenOrShelved,
       renderedRoomRowsRef,
       readHistoricalActivity,
       wrapChars,
@@ -813,7 +810,7 @@ export function RoomRowsTimeline({
     groupedTailIds,
     hasContentAfterRoomRow,
     hasRoomLeadingTile,
-    isHiddenBeforeFolding,
+    isHiddenOrShelved,
     membershipFolds.view,
     membershipFoldsRef,
     mx,

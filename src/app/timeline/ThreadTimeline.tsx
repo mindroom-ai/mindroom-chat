@@ -1100,9 +1100,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
   const quiet = useMemo(
     () => ({
-      ...groupRows,
       room,
       mx,
+      timelineSetFor: groupRows.timelineSetFor,
+      pinnedIds: groupRows.pinnedIds,
       isSkipped: scheduledTurns.isSkipped,
       breakBefore: (_event: MatrixEvent, index: number) => index - 1 === threadLoadOlderAt,
       audits: silentRuns,

@@ -18,18 +18,20 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
   foldFormedOverRows,
+  isFoldOpen,
   loadedRangeOfRows,
   planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
   rowRangeOfLoaded,
   viewMembershipFolds,
-  type MembershipFold,
+  toggleFoldIds,
+  type FoldSpan,
   type MembershipFoldView,
   type RenderedRoomRows,
   type RoomRowProjection,
 } from './membershipFolds';
-import { useQuietUpdates, type QuietUpdateFold, type QuietUpdateRules } from './quietUpdateFolds';
+import { useQuietUpdates, type QuietUpdateRules } from './quietUpdateFolds';
 
 type UseMembershipFoldsOptions = {
   mx: MatrixClient;
@@ -66,7 +68,7 @@ export const useMembershipFolds = ({
 }: UseMembershipFoldsOptions): {
   view: MembershipFoldView;
   rows: RoomRowProjection;
-  toggle: (fold: MembershipFold | QuietUpdateFold) => void;
+  toggle: (fold: FoldSpan) => void;
 } => {
   // An event that decrypts in place brings no new rows. One that then draws nothing (a call
   // invite, an edit) no longer parts the membership events around it, wherever it is loaded.
@@ -91,41 +93,29 @@ export const useMembershipFolds = ({
     return enabled ? planMembershipFolds(events, { isSkipped, pinnedIds }) : [];
   }, [decryptions, enabled, events, isSkipped, pinnedIds]);
 
-  const quietFolds = useQuietUpdates(events, mx, quiet);
+  const audits = useMemo(() => {
+    void decryptions;
+    return planSilentRunFolds(events, isSkipped);
+  }, [decryptions, events, isSkipped]);
+  const quietFolds = useQuietUpdates(events, mx, quiet, audits);
   const internalOpenState = useState<ReadonlySet<string>>(() => new Set());
   const [openAnchorIds, setOpenAnchorIds] = openState ?? internalOpenState;
-  const view = useMemo(() => {
-    void decryptions;
-    const isOpen = (fold: MembershipFold | QuietUpdateFold) =>
-      fold.eventIds.some((id) => openAnchorIds.has(id));
-    const closedIds = new Set<string>();
-    const openAnchors = new Set<string>();
-    for (const fold of quietFolds) {
-      if (isOpen(fold)) openAnchors.add(fold.key);
-      else fold.eventIds.forEach((id) => closedIds.add(id));
-    }
-    return viewMembershipFolds(
-      folds,
-      isOpen,
-      planSilentRunFolds(events, isSkipped, closedIds, openAnchors),
-      quietFolds
-    );
-  }, [decryptions, events, folds, isSkipped, openAnchorIds, quietFolds]);
+  const view = useMemo(
+    () =>
+      viewMembershipFolds(
+        folds,
+        (fold) => isFoldOpen(fold.eventIds, openAnchorIds),
+        audits,
+        quietFolds
+      ),
+    [audits, folds, openAnchorIds, quietFolds]
+  );
 
   const rows = useMemo(() => projectRoomRows(events, entries, view), [events, entries, view]);
 
   const toggle = useCallback(
-    (fold: MembershipFold | QuietUpdateFold) => {
-      setOpenAnchorIds((anchors) => {
-        const next = new Set(anchors);
-        const isOpen = fold.eventIds.some((id) => next.has(id));
-        // Every event of the run holds it open: it stays open when its first one leaves the rows.
-        for (const id of fold.eventIds) {
-          if (isOpen) next.delete(id);
-          else next.add(id);
-        }
-        return next;
-      });
+    (fold: FoldSpan) => {
+      setOpenAnchorIds((anchors) => toggleFoldIds(fold.eventIds, anchors));
     },
     [setOpenAnchorIds]
   );

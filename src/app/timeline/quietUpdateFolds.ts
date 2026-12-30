@@ -27,13 +27,13 @@ import { readInteractiveQuestion } from '../matrix/protocol/interactiveQuestion'
 import { hasLongTextMetadata } from '../matrix/protocol/longText';
 import { ORIGINAL_SENDER_KEY } from '../matrix/protocol/originalSender';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
-import { readSilentRun } from '../matrix/protocol/silentScheduleRun';
+import type { SilentRun } from '../matrix/protocol/silentScheduleRun';
 import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { getContentToolTraceEvents } from '../matrix/protocol/toolTrace';
 import { HOOK_SOURCE_KEY } from '../matrix/protocol/todoPoke';
 import { parseWorkflowRunQuestion } from '../matrix/protocol/workflowRunContent';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
-import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
+import { isScheduleOrTriggerKind, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import {
   getEditedEvent,
   getLatestMessageContent,
@@ -43,13 +43,15 @@ import {
 import { MINDROOM_TOOL_REF_HTML_REG_G } from '../messages/html/blocks';
 import { getFormattedMessageBody } from '../messages/content/bodyUrls';
 import { scanToolMarkerLines, stripToolMarkerLines } from '../messages/messageCopyText';
-import { planFolds, type FoldSpan, type MembershipFoldView } from './membershipFolds';
+import {
+  planFolds,
+  type FoldRules,
+  type MembershipFoldView,
+  type QuietUpdateFold,
+  type SilentRunFold,
+} from './membershipFolds';
 
-export type QuietUpdateFold = FoldSpan & {
-  count: number;
-  lastTs: number;
-};
-export type QuietUpdateRules = Parameters<typeof planFolds>[1] & {
+export type QuietUpdateRules = FoldRules & {
   room: Room;
   timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
   protects?: (event: MatrixEvent, id: string) => boolean;
@@ -57,31 +59,19 @@ export type QuietUpdateRules = Parameters<typeof planFolds>[1] & {
   audits?: MembershipFoldView;
 };
 
-const isScheduleOrTriggerKind = (kind: unknown) =>
-  typeof kind === 'string' &&
-  /^(scheduled|silent_scheduled|external_trigger|reactive_trigger)$/.test(kind);
-
-const isRelay = (content: Record<string, unknown>) => {
+const hasWakeSource = (content: Record<string, unknown>) => {
   const kind = content[SOURCE_KIND_KEY];
-  if (kind === 'trusted_internal_relay') return true;
-  // For schedules and triggers, original_sender names the owner, not a relayed human author.
-  if (!(ORIGINAL_SENDER_KEY in content) || isScheduleOrTriggerKind(kind)) return false;
-  // Hook dispatches include authorized automation (todo pokes) and current or historical Slack relays.
-  const source = content[HOOK_SOURCE_KEY];
+  // For these sources, original_sender authorizes a wake; it does not attribute a human relay.
   return (
-    kind !== 'hook_dispatch' || (typeof source === 'string' && /^slack(?:-watch)?\//.test(source))
+    isScheduleOrTriggerKind(kind) ||
+    (kind === 'hook_dispatch' && content[HOOK_SOURCE_KEY] === 'todo_poke')
   );
 };
-const isAutomatedWake = (content: Record<string, unknown>, kind: unknown, ts: number) => {
-  const notice = readAgentNotice(content, ts);
-  return (
-    !getAiRunInfo(content) &&
-    !readOwnStreamStatus(content) &&
-    (notice
-      ? notice.kind === 'todo-poke' || notice.kind === 'trigger-wake'
-      : isScheduleOrTriggerKind(kind) || kind === 'hook' || kind === 'hook_dispatch')
-  );
-};
+const isRelay = (content: Record<string, unknown>) =>
+  content[SOURCE_KIND_KEY] === 'trusted_internal_relay' ||
+  (ORIGINAL_SENDER_KEY in content && !hasWakeSource(content));
+
+const isWakeNotice = (kind: string | undefined) => kind === 'todo-poke' || kind === 'trigger-wake';
 
 const runHasProblem = (content: Record<string, unknown>) =>
   getContentToolTraceEvents(content)?.some(
@@ -141,20 +131,19 @@ const replyTarget = (event: MatrixEvent) => {
 const planQuietUpdates = (
   events: readonly MatrixEvent[],
   rules: QuietUpdateRules,
-  config?: ClientConfig
+  config: ClientConfig | undefined,
+  roomAudits: readonly SilentRunFold[]
 ) => {
   const { room } = rules;
-  const isSkipped = (event: MatrixEvent) =>
-    !rules.audits?.breaks.has(event.getId() ?? '') && rules.isSkipped(event);
-  const trusted = (event: MatrixEvent) =>
-    isTrustedMindroomAgent(event.getSender(), room.myUserId, room);
+  const trusted = (sender: string | undefined) =>
+    isTrustedMindroomAgent(sender, room.myUserId, room);
   const qualifies = (event: MatrixEvent, wake = false) => {
     if (
       event.getRoomId() !== room.roomId ||
       event.getType() !== 'm.room.message' ||
       event.status ||
       event.isRedacted() ||
-      !trusted(event)
+      !trusted(event.getSender())
     )
       return false;
     const id = event.getId()!;
@@ -165,10 +154,15 @@ const planQuietUpdates = (
     if (edit?.status || (content.msgtype !== 'm.text' && content.msgtype !== 'm.notice'))
       return false;
     const ts = event.getTs();
-    if (
-      !(wake ? isAutomatedWake(content, original[SOURCE_KIND_KEY], ts) : isQuietReply(content, ts))
-    )
-      return false;
+    if (wake) {
+      const notice = readAgentNotice(content, ts);
+      if (
+        getAiRunInfo(content) ||
+        readOwnStreamStatus(content) ||
+        (notice ? !isWakeNotice(notice.kind) : !hasWakeSource(original))
+      )
+        return false;
+    } else if (!isQuietReply(content, ts)) return false;
 
     return (
       event.getStateKey() === undefined &&
@@ -192,42 +186,41 @@ const planQuietUpdates = (
       )
     );
   };
-  const auditsAt = (event: MatrixEvent) => {
-    const projected = rules.audits?.breaks.get(event.getId()!)?.fold;
-    if (projected && 'runs' in projected) return projected.runs;
-    const audit = readSilentRun(event);
-    return audit && [audit];
+  const quietAudit = ({ outcome, content, sender }: SilentRun) =>
+    outcome === 'no_report' && !runHasProblem(content) && trusted(sender);
+  // Legacy audit groups remain whole. Room groups have source rows; thread groups have one anchor.
+  const auditRows = new Map<string, { count: number; target: string } | null>();
+  const addAuditRows = ({ runs, eventIds }: SilentRunFold, projected: boolean) => {
+    const eligible = runs.every(quietAudit) && !eventIds.some((id) => rules.pinnedIds?.has(id));
+    for (const { id, triggerEventId: target } of projected ? runs.slice(0, 1) : runs) {
+      auditRows.set(id, eligible ? { count: projected ? runs.length : 1, target } : null);
+    }
   };
-  const readOutcome = (event: MatrixEvent) => {
+  roomAudits.forEach((fold) => addAuditRows(fold, false));
+  for (const { audit } of rules.audits?.breaks.values() ?? []) if (audit) addAuditRows(audit, true);
+  const isSkipped = (event: MatrixEvent) =>
+    !auditRows.has(event.getId()!) && rules.isSkipped(event);
+  const read = (event: MatrixEvent) => {
     if (event.getRoomId() !== room.roomId) return undefined;
-    const audits = auditsAt(event);
-    if (!audits) return qualifies(event) ? { outcome: 1, audit: false } : undefined;
-    return audits.every(
-      ({ outcome, content, sender }) =>
-        outcome === 'no_report' &&
-        !runHasProblem(content) &&
-        isTrustedMindroomAgent(sender, room.myUserId, room)
-    )
-      ? { outcome: audits.length, audit: true }
-      : undefined;
+    const audit = auditRows.get(event.getId()!);
+    if (audit === null) return undefined;
+    if (audit) return { event, count: audit.count, unread: false };
+    if (qualifies(event)) return { event, count: 1, unread: true };
+    return undefined;
   };
   return planFolds(events, { ...rules, isSkipped }, 1, (event, next) => {
-    const outcome = readOutcome(event);
-    if (outcome !== undefined) return { event, ...outcome };
+    const outcome = read(event);
+    if (outcome) return outcome;
     // A wake contributes no outcome and may only precede the result that explicitly names it.
-    if (
-      next &&
-      (auditsAt(next)?.[0]?.triggerEventId ?? replyTarget(next)) === event.getId() &&
-      qualifies(event, true) &&
-      readOutcome(next) !== undefined
-    )
-      return { event, outcome: 0, audit: false };
-    return undefined;
+    const target = next && (auditRows.get(next.getId()!)?.target ?? replyTarget(next));
+    return next && target === event.getId() && qualifies(event, true) && read(next)
+      ? { event, count: 0, unread: true }
+      : undefined;
   }).flatMap(({ values, ...span }): QuietUpdateFold[] => {
-    // Audit-only runs still belong to the existing audit projection.
-    if (values.every(({ audit }) => audit)) return [];
-    const count = values.reduce((sum, { outcome }) => sum + outcome, 0);
-    return [{ ...span, count, lastTs: values.at(-1)!.event.getTs() }];
+    const unreadEventId = values.findLast(({ unread }) => unread)?.event.getId();
+    if (!unreadEventId) return []; // Audit-only runs belong to the legacy audit disclosure.
+    const count = values.reduce((sum, row) => sum + row.count, 0);
+    return [{ ...span, count, lastTs: values.at(-1)!.event.getTs(), unreadEventId }];
   });
 };
 
@@ -235,7 +228,8 @@ const planQuietUpdates = (
 export const useQuietUpdates = (
   events: readonly MatrixEvent[],
   mx: MatrixClient | undefined,
-  rules?: QuietUpdateRules
+  rules?: QuietUpdateRules,
+  roomAudits?: readonly SilentRunFold[]
 ) => {
   const config = usePluginClientConfig();
   const room = rules?.room;
@@ -252,6 +246,6 @@ export const useQuietUpdates = (
   }, [mx, room]);
   return useMemo(() => {
     void [revision, trustVersion];
-    return rules ? planQuietUpdates(events, rules, config) : [];
-  }, [config, events, revision, rules, trustVersion]);
+    return rules ? planQuietUpdates(events, rules, config, roomAudits ?? []) : [];
+  }, [config, events, revision, roomAudits, rules, trustVersion]);
 };

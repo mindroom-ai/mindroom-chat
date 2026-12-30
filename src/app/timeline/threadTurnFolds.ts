@@ -246,12 +246,13 @@ export const viewThreadTurnFolds = (
       closedAnchorById.set(id, breakRowId);
       if (id !== breakRowId) hiddenIds.add(id);
     }
-    if (fold.scheduled || fold.quiet) {
+    const dated = fold.scheduled ?? fold.quiet;
+    if (dated) {
       state.row = {
         dated: true,
         unread: true,
         replyAnchorId: fold.scheduled && (fold.hiddenIds.at(-1) ?? breakRowId),
-        lastTs: (fold.scheduled ?? fold.quiet!).lastTs,
+        lastTs: dated.lastTs,
       };
     }
   }

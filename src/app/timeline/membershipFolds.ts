@@ -5,7 +5,6 @@ import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
 import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import type { FoldBreakRow } from './timelineRowFold';
-import type { QuietUpdateFold } from './quietUpdateFolds';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -36,6 +35,7 @@ export type FoldSpan = {
 };
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
+export type QuietUpdateFold = FoldSpan & { count: number; lastTs: number; unreadEventId: string };
 export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
 export type SilentRunFold = FoldSpan & { runs: readonly FoldedSilentRun[] };
 
@@ -48,7 +48,7 @@ export type MembershipFoldRules = {
 
 type MembershipFoldState = {
   fold: MembershipFold | SilentRunFold | QuietUpdateFold;
-  /** An opened quiet disclosure can share its anchor with a legacy audit. */
+  /** A legacy audit, either alone or at an open quiet disclosure’s anchor. */
   audit?: SilentRunFold;
   open: boolean;
   row?: FoldBreakRow;
@@ -56,6 +56,7 @@ type MembershipFoldState = {
 
 const MEMBERSHIP_BREAK: FoldBreakRow = { unread: true };
 const AUDIT_BREAK: FoldBreakRow = { dated: true };
+const QUIET_BREAK: FoldBreakRow = { dated: true, unread: true };
 
 /** Timeline folds keyed by their first event. Audit folds always project to one row. */
 export type MembershipFoldView = {
@@ -137,13 +138,15 @@ export const summarizeMembershipRun = (events: readonly MatrixEvent[]): Membersh
  * Groups consecutive matching visible rows, across dates and rowless or skipped events.
  * A structural break ends the current run before reading the row; a pin leaves it out entirely.
  */
+export type FoldRules = {
+  isSkipped: MembershipFoldRules['isSkipped'];
+  pinnedIds?: ReadonlySet<string>;
+  breakBefore?: (event: MatrixEvent, index: number) => boolean;
+};
+
 export const planFolds = <T>(
   events: readonly MatrixEvent[],
-  rules: {
-    isSkipped: MembershipFoldRules['isSkipped'];
-    pinnedIds?: ReadonlySet<string>;
-    breakBefore?: (event: MatrixEvent, index: number) => boolean;
-  },
+  rules: FoldRules,
   min: number,
   read: (event: MatrixEvent, nextVisible?: MatrixEvent) => T | undefined
 ): (FoldSpan & { values: T[] })[] => {
@@ -205,20 +208,26 @@ export const planMembershipFolds = (events: readonly MatrixEvent[], rules: Membe
 
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
-  isSkipped: MembershipFoldRules['isSkipped'],
-  closedIds?: ReadonlySet<string>,
-  openAnchors?: ReadonlySet<string>
+  isSkipped: MembershipFoldRules['isSkipped']
 ) =>
-  planFolds(
-    events,
-    { isSkipped, breakBefore: (event) => !!openAnchors?.has(event.getId()!) },
-    1,
-    (event) => (closedIds?.has(event.getId()!) ? undefined : readSilentRun(event))
-  ).map(({ values, ...span }): SilentRunFold => ({ ...span, runs: values }));
+  planFolds(events, { isSkipped }, 1, readSilentRun).map(({ values, ...span }): SilentRunFold => ({
+    ...span,
+    runs: values,
+  }));
+
+export const isFoldOpen = (ids: readonly string[], open: ReadonlySet<string>): boolean =>
+  ids.some((id) => open.has(id));
+
+export const toggleFoldIds = (ids: readonly string[], open: ReadonlySet<string>) => {
+  if (!isFoldOpen(ids, open)) return new Set([...open, ...ids]);
+  const next = new Set(open);
+  ids.forEach((id) => next.delete(id));
+  return next;
+};
 
 export const viewMembershipFolds = (
   folds: readonly MembershipFold[],
-  isOpen: (fold: MembershipFold | QuietUpdateFold) => boolean,
+  isOpen: (fold: FoldSpan) => boolean,
   silentFolds: readonly SilentRunFold[] = [],
   quietFolds: readonly QuietUpdateFold[] = []
 ): MembershipFoldView => {
@@ -228,18 +237,13 @@ export const viewMembershipFolds = (
     const open = isOpen(fold);
     breaks.set(fold.key, open ? { fold, open } : { fold, open, row: MEMBERSHIP_BREAK });
   }
+  for (const fold of silentFolds)
+    breaks.set(fold.key, { fold, audit: fold, open: false, row: AUDIT_BREAK });
   for (const fold of quietFolds) {
+    const audit = breaks.get(fold.key)?.audit;
     const open = isOpen(fold);
-    breaks.set(fold.key, { fold, open, row: open ? undefined : { dated: true, unread: true } });
-  }
-  for (const fold of silentFolds) {
-    const anchor = breaks.get(fold.key);
-    breaks.set(
-      fold.key,
-      anchor
-        ? { ...anchor, audit: fold, row: AUDIT_BREAK }
-        : { fold, open: false, row: AUDIT_BREAK }
-    );
+    const row = open ? audit && AUDIT_BREAK : QUIET_BREAK;
+    breaks.set(fold.key, { fold, audit, open, row });
   }
   return { breaks };
 };
@@ -253,8 +257,7 @@ export type RoomRowProjection = {
   /** A closed fold's row holds the fold's first event. */
   rows: MatrixEvent[];
   /**
-   * The rows' places in the loaded timeline. A closed fold's row stands at its last event: a
-   * read marker anywhere before that one leaves part of the fold unread.
+   * The rows' places for the unread divider. A closed fold uses its last unread-eligible event.
    */
   entries: TimelineEventEntry[];
   /** How many loaded rows the rows stand for. */
@@ -307,20 +310,24 @@ export const projectRoomRows = (
           const heldId = events[held]?.getId();
           if (heldId) foldedRows.set(heldId, rows.length);
         }
-        if ('runs' in state.fold) {
-          for (const { wake } of state.fold.runs) {
-            const wakeId = wake?.event.getId();
-            if (wakeId) foldedRows.set(wakeId, rows.length);
-          }
+        for (const { wake } of state.audit?.runs ?? []) {
+          const wakeId = wake?.event.getId();
+          if (wakeId) foldedRows.set(wakeId, rows.length);
         }
       }
     }
     loadedStarts.push(index);
     rows.push(event);
     const entry = entries[index];
-    const lastEntry = entries[last];
-    if (paired && entry && lastEntry) {
-      rowEntries.push(last === index ? entry : { event, absoluteIndex: lastEntry.absoluteIndex });
+    if (paired && entry) {
+      let unread = last;
+      const fold = state?.fold;
+      if (!state?.open && fold && 'unreadEventId' in fold) {
+        while (unread > index && events[unread]?.getId() !== fold.unreadEventId) unread -= 1;
+      }
+      rowEntries.push(
+        unread === index ? entry : { event, absoluteIndex: entries[unread]!.absoluteIndex }
+      );
     }
     index = last;
   }

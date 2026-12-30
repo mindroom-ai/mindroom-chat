@@ -69,13 +69,14 @@ import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
   heldFoldHeight,
+  type FoldSpan,
+  type QuietUpdateFold,
   type RenderedRoomRows,
   type MembershipFold,
   type MembershipFoldView,
   type SilentRunFold,
 } from './membershipFolds';
 import { SilentRunBreak } from './SilentRunAuditCard';
-import type { QuietUpdateFold } from './quietUpdateFolds';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
@@ -581,10 +582,9 @@ type TimelineRowContentProps = {
   onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
   silentRunFold: SilentRunFold | undefined;
   silentRunViewerId?: string;
-  membershipFold: MembershipFold | undefined;
-  roomQuietFold: QuietUpdateFold | undefined;
+  roomFold: MembershipFold | QuietUpdateFold | undefined;
   membershipFoldOpen: boolean | undefined;
-  onToggleMembershipFold: ((fold: MembershipFold | QuietUpdateFold) => void) | undefined;
+  onToggleMembershipFold: ((fold: FoldSpan) => void) | undefined;
   forkDividerNode: ReactNode;
   forkingDividerNode: ReactNode;
   forkDraftPrefixClassName: string | undefined;
@@ -619,7 +619,7 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
 };
 
 function TimelineRowContent(p: TimelineRowContentProps) {
-  const { row, turnBreakFold, membershipFold, captureRowEvents, tileKey } = p;
+  const { row, turnBreakFold, roomFold, captureRowEvents, tileKey } = p;
   const chronologicalRoom = useContext(ChronologicalRoom);
   const [rowScope] = useState<SecretRequestRowScope>(() => ({ mounted: true }));
   useLayoutEffect(() => {
@@ -645,8 +645,11 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   }, [secretRequestPlan.drawn, plannedSecrets, row, p.rowDataRevision, p.renderEvent]);
   const dayDivider = p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />;
   const scheduledBreak = turnBreakFold?.scheduled;
-  const quiet = turnBreakFold?.quiet ? turnBreakFold : p.roomQuietFold;
-  const quietOpen = p.roomQuietFold ? p.membershipFoldOpen : p.turnBreakOpen;
+  const roomQuiet = roomFold && 'count' in roomFold ? roomFold : undefined;
+  const breakFold = roomQuiet ?? turnBreakFold;
+  const breakOpen = roomQuiet ? p.membershipFoldOpen : p.turnBreakOpen;
+  const quiet = !!(roomQuiet || turnBreakFold?.quiet);
+  const quietClosed = quiet && !breakOpen;
   const threadDividers = (
     <>
       {p.forkDividerNode}
@@ -695,25 +698,25 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />
       )}
-      {(scheduledBreak || (quiet && !quietOpen && p.roomRowIndex === undefined)) && threadDividers}
-      {p.roomRowIndex !== undefined && quiet && !quietOpen && dayDivider}
-      {quiet || turnBreakFold ? (
+      {(scheduledBreak || (quietClosed && p.roomRowIndex === undefined)) && threadDividers}
+      {p.roomRowIndex !== undefined && quietClosed && dayDivider}
+      {breakFold ? (
         <TurnBreak
-          count={(quiet ?? turnBreakFold)!.count}
-          quiet={!!quiet}
+          count={breakFold.count}
+          quiet={quiet}
           scheduled={scheduledBreak}
-          open={!!(quiet ? quietOpen : p.turnBreakOpen)}
+          open={!!breakOpen}
           onToggle={() =>
-            p.roomQuietFold
-              ? p.onToggleMembershipFold?.(p.roomQuietFold)
+            roomQuiet
+              ? p.onToggleMembershipFold?.(roomQuiet)
               : turnBreakFold && p.onToggleTurnFold?.(turnBreakFold)
           }
         />
-      ) : membershipFold ? (
+      ) : roomFold && 'summary' in roomFold ? (
         <MembershipBreak
-          summary={membershipFold.summary}
-          open={p.membershipFoldOpen!}
-          onToggle={() => p.onToggleMembershipFold?.(membershipFold)}
+          summary={roomFold.summary}
+          open={!!p.membershipFoldOpen}
+          onToggle={() => p.onToggleMembershipFold?.(roomFold)}
         />
       ) : undefined}
       {scheduledBreak && !p.turnBreakOpen && p.forkingDividerNode}
@@ -798,7 +801,7 @@ export const renderTimelineTiles = (p: {
   /** The room's folded membership runs (`membershipFolds.ts`) and what their breaks do on a click. */
   membershipFolds?: {
     view: MembershipFoldView;
-    toggle: (fold: MembershipFold | QuietUpdateFold) => void;
+    toggle: (fold: FoldSpan) => void;
   };
   silentRuns?: MembershipFoldView;
   /** Receives the "New messages" line, so the timeline knows when it is in view. */
@@ -914,6 +917,7 @@ export const renderTimelineTiles = (p: {
       quiet: roomQuietFold,
       hasMessage,
     } = timelineRow(event, projection);
+    const disclosedFold = membershipFold ?? roomQuietFold;
     const context = rowContexts.get(eventIndex);
     let row: TimelineMessageRow | undefined;
     if (hasMessage && context && !context.inQuietRun) {
@@ -962,12 +966,9 @@ export const renderTimelineTiles = (p: {
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
           silentRunFold={silentRunFold}
           silentRunViewerId={silentRunFold ? timelineSet.room?.myUserId : undefined}
-          membershipFold={membershipFold}
-          roomQuietFold={roomQuietFold}
-          membershipFoldOpen={membershipFold || roomQuietFold ? fold?.open : undefined}
-          onToggleMembershipFold={
-            membershipFold || roomQuietFold ? membershipFolds?.toggle : undefined
-          }
+          roomFold={disclosedFold}
+          membershipFoldOpen={disclosedFold && fold?.open}
+          onToggleMembershipFold={disclosedFold && membershipFolds?.toggle}
           forkDividerNode={p.forkDivider?.index === eventIndex ? p.forkDivider.node : undefined}
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}

@@ -8,6 +8,7 @@ import { roomTrustContextFor, type RoomTrustContext } from '../matrix/protocol/a
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
+import { isAutomationTurnSource } from '../matrix/protocol/triggerWake';
 import {
   readInteractiveQuestion,
   readRoomQuestionAnswer,
@@ -29,7 +30,7 @@ import {
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { ThreadReadingMemory } from './roomTimelineScroll';
 import { genuineReplyEventId } from './timelineRowFold';
-export { isTurnCard } from './threadTurnFolds';
+import { isFoldOpen, toggleFoldIds } from './membershipFolds';
 import { useQuietUpdates, type QuietUpdateRules } from './quietUpdateFolds';
 
 type TurnRowContext = {
@@ -100,10 +101,6 @@ export const turnAnswerRank = (
   return ATTACHMENT_MSGTYPES.includes(content.msgtype) ? 2 : 1;
 };
 
-/** How MindRoom marks a message that wakes an agent from outside the thread. */
-const WAKE_UP_KINDS =
-  /^(scheduled|silent_scheduled|external_trigger|reactive_trigger|hook_dispatch)$/;
-
 /**
  * Whether a row starts its turn (`ThreadTurnRules.startsTurn`): a person's message, or MindRoom's
  * wake-up, rowless or hidden too: a schedule, an external trigger, a hook's dispatch, a plugin's
@@ -116,17 +113,9 @@ export const startsTurn = (
 ): boolean => {
   // As sent: an edit does not move a turn's start, nor start one.
   if (reactionOrEditEvent(event)) return false;
-  const content = event.getOriginalContent();
-  const kind = content['com.mindroom.source_kind'];
-  if (typeof kind === 'string') {
-    const relay = kind === 'hook' && 'com.mindroom.original_sender' in content;
-    if (relay || WAKE_UP_KINDS.test(kind)) return true;
-  }
+  if (isAutomationTurnSource(event.getOriginalContent())) return true;
   return !isRowlessTimelineEvent(event) && threadRowAuthor(event, viewerId, room) === 'person';
 };
-
-const isFoldOpen = (fold: ThreadTurnFold, openEventIds: ReadonlySet<string>): boolean =>
-  fold.hiddenIds.some((id) => openEventIds.has(id));
 
 type UseThreadTurnFoldsOptions = {
   room: Room;
@@ -200,10 +189,11 @@ export const useThreadTurnFolds = ({
       }
     }
     const now = Date.now();
-    const isAnswer = (event: MatrixEvent) =>
-      isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event));
     const quietIds = new Set(quietFolds.flatMap((fold) => fold.eventIds));
     const inQuietFold = (event: MatrixEvent) => quietIds.has(event.getId() ?? '');
+    const isAnswer = (event: MatrixEvent) =>
+      !inQuietFold(event) &&
+      isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event));
     const turns = planThreadTurnFolds(events, {
       scheduled: scheduled && {
         ...scheduled,
@@ -261,23 +251,18 @@ export const useThreadTurnFolds = ({
     readingMemory.openTurnEventIds = openEventIds;
   }, [openEventIds, readingMemory]);
   const view = useMemo(
-    () => viewThreadTurnFolds(folds, (fold) => isFoldOpen(fold, openEventIds)),
+    () => viewThreadTurnFolds(folds, (fold) => isFoldOpen(fold.hiddenIds, openEventIds)),
     [folds, openEventIds]
   );
   const toggle = useCallback((fold: ThreadTurnFold) => {
-    setOpenEventIds((ids) => {
-      if (!isFoldOpen(fold, ids)) return new Set([...ids, ...fold.hiddenIds]);
-      const next = new Set(ids);
-      for (const id of fold.hiddenIds) next.delete(id);
-      return next;
-    });
+    setOpenEventIds((ids) => toggleFoldIds(fold.hiddenIds, ids));
   }, []);
   const openForEvent = useCallback(
     (eventId: string) => {
       const fold = folds.find(({ hiddenIds }) => hiddenIds.includes(eventId));
       if (!fold) return;
       setOpenEventIds((ids) =>
-        isFoldOpen(fold, ids) ? ids : new Set([...ids, ...fold.hiddenIds])
+        isFoldOpen(fold.hiddenIds, ids) ? ids : new Set([...ids, ...fold.hiddenIds])
       );
     },
     [folds]
