@@ -13,6 +13,7 @@ import { isClientDeactivated, onClientDeactivate } from '../../matrix/client/clo
 import { getAccountData, getRoomStatePermissions, getStateEvent } from '../../matrix/room';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
+import { isDeletedPack } from './ImagePack';
 import type { PackAddress, PackContent } from './types';
 
 const ROOM = StateEvent.PoniesRoomEmotes;
@@ -54,6 +55,7 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
   let busy = false;
   let preview:
     { content: PackContent; since?: MatrixEvent; checked?: MatrixEvent; id?: string } | undefined;
+  let tombstone: MatrixEvent | undefined;
   const content = () => preview?.content ?? contentOf(event());
   let version = 0;
   const listeners = new Set<() => void>();
@@ -85,6 +87,7 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
   function refresh() {
     if (!listeners.size && !preview) return;
     const synced = event();
+    if (address && synced && isDeletedPack(contentOf(synced))) tombstone = synced;
     if (preview) {
       const exact = preview.id
         ? preview.id === synced?.getId()
@@ -138,6 +141,7 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
     },
     version: () => version,
     event,
+    tombstone: () => tombstone,
     content,
     busy: () => busy,
     waiting: () => !!preview,

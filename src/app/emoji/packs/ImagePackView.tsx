@@ -38,7 +38,7 @@ import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { selectFile } from '../../lib/dom';
 import { getPackSubmission } from '../custom/packSubmission';
 
-type PackEdit = { base: PackContent; content: PackContent };
+type PackEdit = { base: PackContent; content: PackContent; uploadInterrupted?: boolean };
 type OpenForms = {
   image?: { shortcode: string; occupant: PackImage };
   meta?: ReturnType<typeof packMetaFields>;
@@ -162,7 +162,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
   };
 
   const conflicts = (latest: PackContent) => {
-    if (draft && !arePlainValuesEqual(draft.base, latest)) return true;
+    if (draft && (draft.uploadInterrupted || !arePlainValuesEqual(draft.base, latest))) return true;
     const images = (draft?.content ?? latest).images;
     for (const [shortcode, image] of removed) {
       if (!images || !Object.hasOwn(images, shortcode)) continue;
@@ -204,21 +204,29 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
   const stage = (
     change: (pack: PackContent) => PackContent | undefined,
     form?: keyof OpenForms,
-    uploadStart?: PackContent
+    upload?: { base: PackContent; interrupted: boolean }
   ) => {
     if (isSaving() || (form === 'meta' && active.current?.kind === 'avatar')) return;
     const latest = readLatest();
     // Preserve an in-flight upload as a stale draft if its room pack was deleted.
-    const from = deleted(latest) ? uploadStart : latest;
+    const from = deleted(latest) || upload?.interrupted ? upload?.base : latest;
     setPending((previous) => {
-      if (!from || (!uploadStart && !mayEdit())) return previous;
+      if (!from || (!upload && !mayEdit())) return previous;
       const snapshot = previous.draft?.base ?? from;
       const currentPack = previous.draft?.content ?? snapshot;
       if (form && (!previous[form] || formConflict({ [form]: previous[form] }, currentPack)))
         return previous;
       const content = change(currentPack);
       return content
-        ? { ...previous, ...(form && { [form]: undefined }), draft: { base: snapshot, content } }
+        ? {
+            ...previous,
+            ...(form && { [form]: undefined }),
+            draft: {
+              base: snapshot,
+              content,
+              uploadInterrupted: previous.draft?.uploadInterrupted || upload?.interrupted,
+            },
+          }
         : previous;
     });
   };
@@ -249,6 +257,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
     run('images', async (isCurrent) => {
       const start = readLatest();
       if (!mayEdit() || deleted(start)) return;
+      const tombstone = submission.tombstone();
       const files = await selectFile('image/*', true);
       if (!files.length || !isCurrent()) return;
       const uploaded = await Promise.all(
@@ -272,28 +281,31 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
               })
             ),
           undefined,
-          start
+          { base: start, interrupted: tombstone !== submission.tombstone() }
         );
     });
+
+  const canApply = (latest: PackContent) =>
+    mayEdit() &&
+    !deleted(latest) &&
+    !conflicts(latest) &&
+    !formConflict(openForms, draft?.content ?? latest);
 
   const handleApply = () =>
     run('apply', async (isCurrent) => {
       const latest = readLatest();
-      if (
-        !changed ||
-        !mayEdit() ||
-        deleted(latest) ||
-        conflicts(latest) ||
-        formConflict(openForms, draft?.content ?? latest)
-      )
-        return;
+      if (!changed || !canApply(latest)) return;
       const content = removePackImages(draft?.content ?? latest, removed.keys());
       if (draft || content !== latest) {
         // Back releases the editor, not the validated write intent.
         const applied = await submission.submit((fresh) =>
           arePlainValuesEqual(fresh, latest) && !deleted(fresh) ? content : false
         );
-        if (!applied || !isCurrent()) return;
+        if (!isCurrent()) return;
+        if (!applied) {
+          if (canApply(readLatest())) setError('apply');
+          return;
+        }
       }
       setPending((previous) => ({ ...previous, draft: undefined, removed: undefined }));
     });

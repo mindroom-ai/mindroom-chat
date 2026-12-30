@@ -344,6 +344,24 @@ it('applies a removal-only edit to the latest pack', async () => {
   expectWrite({ ...base, images: { dog } });
 });
 
+it.each(['room', 'personal'])('explains when sync overtakes a %s removal Apply', async (kind) => {
+  const { sync, read, write, expectWrite } = openPack(kind, base);
+  const checked = deferred<PackContent>();
+  read.mockReturnValueOnce(checked.promise);
+  click('Remove :cat:');
+  await apply();
+  act(() => sync(added));
+  await act(async () => checked.finish(base));
+  expect(write).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Keep :cat:' })).toBeTruthy();
+  expect(screen.queryByRole('alert')?.textContent).toContain('Failed to apply changes');
+  await apply();
+  expect(write).toHaveBeenCalledOnce();
+  expectWrite({ ...base, images: { dog } });
+  expect(screen.queryByRole('button', { name: 'Keep :cat:' })).toBeNull();
+  expect(screen.queryByText(/Failed to apply changes/)).toBeNull();
+});
+
 it.each(['visible', 'marked', 'batched'])('checks the %s removal identity', async (timing) => {
   const { sync, send, expectWrite } = openPack('room', added);
   click('Edit');
@@ -1238,6 +1256,31 @@ it.each([true, false])('keeps an upload stale after room deletion (form=%s)', as
   expect(screen.queryByText(':bird:')).toBeNull();
   expect(screen.queryByText(':cat:')).toBeNull();
 });
+
+it.each(['picker', 'media'])(
+  'keeps a room upload stale after delete and recreate during %s',
+  async (stage) => {
+    const { client, sync, write } = openPack('room', base);
+    const picker = deferred<File[]>();
+    vi.spyOn(dom, 'selectFile').mockReturnValueOnce(picker.promise);
+    const media = mockMedia(client);
+    await act(async () => click('Select'));
+    if (stage === 'media') await act(async () => picker.finish([birdFile()]));
+    expect(client.uploadContent).toHaveBeenCalledTimes(stage === 'media' ? 1 : 0);
+    act(() => {
+      sync({});
+      sync({ ...base, images: { ...base.images } });
+    });
+    if (stage === 'picker') await act(async () => picker.finish([birdFile()]));
+    await act(async () => media.finish({ content_uri: bird.url }));
+    expect(screen.getByText(':bird:')).toBeTruthy();
+    await expectBlocked(write, 'Reset');
+    click('Reset');
+    expect(screen.queryByText(':bird:')).toBeNull();
+    expect(screen.getByText(':cat:')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  }
+);
 
 it.each(['personal', 'room'])('can upload the first image in an empty %s pack', async (kind) => {
   const empty = kind === 'room' ? { pack: { display_name: 'Empty' }, images: {} } : {};
