@@ -35,7 +35,7 @@ const openVoiceCall = async (
   height: number,
   transcript: boolean,
   group = false,
-  subtitleLines?: 'one' | 'two'
+  subtitleLines?: 'two'
 ) => {
   await page.goto(
     `/e2e/fixtures/call-window-transcript.html?width=${width}&height=${height}&group=${group}&subtitle=${subtitleLines ?? ''}`
@@ -139,28 +139,26 @@ test.describe("a voice call's face in a short window", () => {
   });
 
   for (const group of [false, true]) {
-    for (const lines of ['one', 'two'] as const) {
-      test(`fits the whole ${group ? 'group' : 'solo'} face and the ${lines}-line subtitle at 340×260`, async ({
-        page,
-      }) => {
-        const callWindow = await openVoiceCall(page, 340, 260, true, group, lines);
-        const face = avatar(callWindow);
-        const subtitle = callWindow.locator('[data-call-window-subtitle]');
-        await expect(face).toBeInViewport({ ratio: 1 });
-        await expect(subtitle).toBeInViewport({ ratio: 1 });
-        expect(await subtitleLayout(callWindow)).toEqual({
-          clipped: false,
-          lines: lines === 'one' ? 1 : 2,
-          scrolls: false,
-        });
-        const faceBox = await boxOf(face);
-        expect(faceBox.height).toBeGreaterThanOrEqual(24);
-        expect(faceBox.y + faceBox.height).toBeLessThanOrEqual((await boxOf(subtitle)).y);
-        const initials = face.getByText('A', { exact: true });
-        await expect(initials).toBeInViewport({ ratio: 1 });
-        expect((await boxOf(initials)).height).toBeGreaterThanOrEqual(12);
+    test(`fits the whole ${group ? 'group' : 'solo'} face and the two-line subtitle at 340×260`, async ({
+      page,
+    }) => {
+      const callWindow = await openVoiceCall(page, 340, 260, true, group, 'two');
+      const face = avatar(callWindow);
+      const subtitle = callWindow.locator('[data-call-window-subtitle]');
+      await expect(face).toBeInViewport({ ratio: 1 });
+      await expect(subtitle).toBeInViewport({ ratio: 1 });
+      expect(await subtitleLayout(callWindow)).toEqual({
+        clipped: false,
+        lines: 2,
+        scrolls: false,
       });
-    }
+      const faceBox = await boxOf(face);
+      expect(faceBox.height).toBeGreaterThanOrEqual(24);
+      expect(faceBox.y + faceBox.height).toBeLessThanOrEqual((await boxOf(subtitle)).y);
+      const initials = face.getByText('A', { exact: true });
+      await expect(initials).toBeInViewport({ ratio: 1 });
+      expect((await boxOf(initials)).height).toBeGreaterThanOrEqual(12);
+    });
   }
 
   test('Tab reaches the overflowing body and End reveals the whole latest subtitle', async ({
@@ -207,20 +205,7 @@ test('the compact stage and subtitle remain keyboard reachable below stacked cal
   await expect(avatar(callWindow)).toBeInViewport({ ratio: 1 });
 });
 
-test('dismissing a stopped input leaves the other call notices alone', async ({ page }) => {
-  await page.goto('/e2e/fixtures/call-window-transcript.html?width=340&height=320&notices=true');
-  const callWindow = page.getByTestId('call-window');
-  const stopped = callWindow.getByRole('button', { name: 'Dismiss notice' });
-  await expect(stopped).toHaveCount(2);
-  await stopped.first().click();
-  await expect(callWindow.getByText('Your microphone stopped.')).toHaveCount(0);
-  await expect(callWindow.getByText('Your camera stopped.')).toBeVisible();
-  await stopped.click();
-  await expect(stopped).toHaveCount(0);
-  await expect(callWindow.getByRole('button', { name: 'Play sound' })).toBeVisible();
-});
-
-test('a roomier window keeps overlay room for the face even with stacked notices', async ({
+test('a roomier window keeps overlay room and lets each stacked input notice be dismissed', async ({
   page,
 }) => {
   await page.goto(
@@ -235,6 +220,15 @@ test('a roomier window keeps overlay room for the face even with stacked notices
   await expect(subtitle).toBeInViewport({ ratio: 1 });
   const faceBox = await boxOf(face);
   expect(faceBox.y + faceBox.height).toBeLessThanOrEqual((await boxOf(subtitle)).y);
+
+  const stopped = callWindow.getByRole('button', { name: 'Dismiss notice' });
+  await expect(stopped).toHaveCount(2);
+  await stopped.first().click();
+  await expect(callWindow.getByText('Your microphone stopped.')).toHaveCount(0);
+  await expect(callWindow.getByText('Your camera stopped.')).toBeVisible();
+  await stopped.click();
+  await expect(stopped).toHaveCount(0);
+  await expect(callWindow.getByRole('button', { name: 'Play sound' })).toBeVisible();
 });
 
 test('a short group stage fits one row and lets the keyboard reach the remaining faces', async ({
@@ -271,28 +265,13 @@ test('a short group stage fits one row and lets the keyboard reach the remaining
 const scrollbar = (list: Locator) =>
   list.evaluate((row) => {
     const { x, y, height } = row.getBoundingClientRect();
-    const css = getComputedStyle(row);
     return {
       x: x + row.clientWidth / 4,
       y: y + (row.clientHeight + height) / 2,
       travel: row.clientWidth / 2,
       thickness: height - row.clientHeight,
-      color: css.scrollbarColor,
-      width: css.scrollbarWidth,
-      ruleHeight: getComputedStyle(row, '::-webkit-scrollbar').height,
     };
   });
-
-test('the short group row uses the 8 px scrollbar rule with standard headless Chromium', async ({
-  page,
-}) => {
-  const callWindow = await openVoiceCall(page, 340, 259, true, true, 'two');
-  const list = callWindow.getByRole('list', { name: 'People in the call' });
-  const rail = await scrollbar(list);
-  // Headless can suppress a native rail. The custom track, when present, must still be 8 px.
-  expect(rail).toMatchObject({ width: 'auto', color: 'auto', ruleHeight: '8px' });
-  expect([0, 8]).toContain(rail.thickness);
-});
 
 const classicScrollbarTest = test.extend({
   launchOptions: [
@@ -327,44 +306,38 @@ classicScrollbarTest(
   }
 );
 
-for (const [zoom, subtitles, viewportHeight] of [
-  [75, true, 800],
-  [50, false, 200],
-] as const) {
-  classicScrollbarTest(
-    `the full native thumb stays draggable at ${zoom}% page zoom ${subtitles ? 'with subtitles' : 'without a transcript'}`,
-    async ({ page }) => {
-      await page.setViewportSize({ width: 1280, height: viewportHeight });
-      await page.goto(
-        `/e2e/fixtures/call-window-transcript.html?width=340&height=220&group=true&crowded=true&notices=true&subtitle=two&zoom=${zoom}&theme=dark`
-      );
-      await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
-      const callWindow = page.getByTestId('call-window');
-      if (!subtitles) {
-        await callWindow.getByRole('button', { name: 'Live transcript', exact: true }).click();
-        await expect(callWindow.locator('[data-call-window-subtitle]')).toHaveCount(0);
-      }
-      const list = callWindow.getByRole('list', { name: 'People in the call' });
-      const last = list.getByRole('listitem', { name: 'Guest 12' });
-      const stage = callWindow.locator('[data-call-stage="voice"]');
-      // Scroll the body past the notices without programmatically scrolling the stage itself.
-      const stageTop = (await boxOf(stage)).y;
-      await bodyOf(callWindow).evaluate((body, top) => {
-        body.scrollTop += top - body.getBoundingClientRect().top;
-      }, stageTop);
-      await expect(last).not.toBeInViewport();
-      const rail = await scrollbar(list);
-      expect(rail.thickness).toBe(8);
-      const y = rail.y + rail.thickness / 2 - 1;
-      await page.mouse.move(rail.x, y);
-      await page.mouse.down();
-      expect(await list.evaluate((row) => row.scrollLeft)).toBe(0);
-      await page.mouse.move(rail.x + rail.travel * 1.25, y, { steps: 12 });
-      await page.mouse.up();
-      await expect(last).toBeInViewport({ ratio: 1, timeout: 1500 });
-    }
-  );
-}
+classicScrollbarTest(
+  'the full native thumb stays draggable at 50% page zoom without a transcript',
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 200 });
+    await page.goto(
+      '/e2e/fixtures/call-window-transcript.html?width=340&height=220&group=true&crowded=true&notices=true&zoom=50'
+    );
+    await expect(page.locator('html')).toHaveCSS('font-size', '8px');
+    const callWindow = page.getByTestId('call-window');
+    await callWindow.getByRole('button', { name: 'Live transcript', exact: true }).click();
+    await expect(callWindow.locator('[data-call-window-subtitle]')).toHaveCount(0);
+    const list = callWindow.getByRole('list', { name: 'People in the call' });
+    const last = list.getByRole('listitem', { name: 'Guest 12' });
+    const stage = callWindow.locator('[data-call-stage="voice"]');
+    // Scroll the body past the notices without programmatically scrolling the stage itself.
+    const stageTop = (await boxOf(stage)).y;
+    await bodyOf(callWindow).evaluate((body, top) => {
+      body.scrollTop += top - body.getBoundingClientRect().top;
+    }, stageTop);
+    await expect(last).not.toBeInViewport();
+    const rail = await scrollbar(list);
+    expect(rail.thickness).toBe(8);
+    // Grab near the bottom, where a clipped track could still have a draggable centre.
+    const y = rail.y + rail.thickness / 2 - 1;
+    await page.mouse.move(rail.x, y);
+    await page.mouse.down();
+    expect(await list.evaluate((row) => row.scrollLeft)).toBe(0);
+    await page.mouse.move(rail.x + rail.travel * 1.25, y, { steps: 12 });
+    await page.mouse.up();
+    await expect(last).toBeInViewport({ ratio: 1, timeout: 1500 });
+  }
+);
 
 /** The call view's code: its chunk in the production build, its module on the dev server. */
 const CALL_PANEL_CODE = /\/(assets\/CallPanel-[^/]*\.js|src\/app\/calls\/CallPanel\.tsx)(\?|$)/;

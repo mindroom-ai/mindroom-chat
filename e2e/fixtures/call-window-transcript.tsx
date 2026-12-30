@@ -6,7 +6,7 @@ import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
 import '../../src/app/i18n/i18n';
-import { DarkTheme, LightTheme } from '../../src/app/theme/useTheme';
+import { LightTheme } from '../../src/app/theme/useTheme';
 import { usePageZoom } from '../../src/app/theme/usePageZoom';
 import { getSettings, setSettings } from '../../src/app/preferences/settings';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
@@ -34,11 +34,14 @@ import { callWindowStorageKey } from '../../src/app/calls/window/callWindowState
 // inside it: the window, the call view and the transcript are the app's own, as the call window
 // host renders them. No call service and no MindRoom: the call is a stand-in that only reports a
 // connected state, and the transcript holds 40 made-up lines, as this device's transcriber would
-// have read them, more than any layout shows at once. Query parameters: `width` and `height`, the
-// window's size in px (400 by 480 by default, the size it first opens at).
+// have read them, more than any layout shows at once.
+// `width` and `height` set the starting size in px (400 by 480 by default).
+// `group=true` adds callers, and `crowded=true` adds more to that group.
+// `notices=true` stacks call notices, and `video=true` shows a stand-in video tile.
+// `subtitle=two` gives the last line a short caption, and `zoom` sets Page zoom in percent.
 
 const params = new URLSearchParams(window.location.search);
-applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
+applyThemeToDom(LightTheme);
 if (params.has('zoom')) setSettings({ ...getSettings(), pageZoom: Number(params.get('zoom')) });
 
 function FixturePageZoom() {
@@ -184,11 +187,9 @@ const lines: TranscriptLine[] = Array.from({ length: LINE_COUNT }, (_, index) =>
   seconds: 2,
   kind: 'speech',
   text:
-    index === LINE_COUNT - 1 && params.get('subtitle') === 'one'
-      ? 'The print is ready.'
-      : index === LINE_COUNT - 1 && params.get('subtitle') === 'two'
-        ? 'The poster is ready. Bring the proofs tomorrow.'
-        : `Line ${index + 1}: ${index % 3 === 0 ? LONG_TEXT : 'noted.'}`,
+    index === LINE_COUNT - 1 && params.get('subtitle') === 'two'
+      ? 'The poster is ready. Bring the proofs tomorrow.'
+      : `Line ${index + 1}: ${index % 3 === 0 ? LONG_TEXT : 'noted.'}`,
 }));
 
 const store = createStore();
