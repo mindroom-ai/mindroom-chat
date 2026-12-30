@@ -1,5 +1,18 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
 import { fingersOn } from '../helpers/fingers';
+import {
+  createDefaultThreadFilterState,
+  createPrivateRoom,
+  seedRoomOverviewState,
+  sendThreadInRoom,
+} from '../helpers/matrix';
 
 // A drag on a page's inset scrollbar selects no text (e2e/fixtures/scrollbar-drag.tsx). The page
 // scrolls with the held mouse, and the Mac app's web view selected the cards under it as it went
@@ -47,6 +60,66 @@ const hitAt = (page: Page, x: number, y: number) =>
 
 test.describe('touch scrollbar', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test('a revealed Compact scrollbar leaves the edge of a card menu tappable @webkit', async ({
+    page,
+  }) => {
+    test.skip(!(await disposableHomeserverIsUp()), 'Requires the disposable homeserver');
+    const { username, password, accessToken, userId } = await registerDisposableUser(
+      `compact_scrollbar_${randomUUID()}`,
+      'compact-scrollbar-spec-password'
+    );
+    const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: 'Garden plans' });
+    for (let index = 1; index <= 12; index += 1) {
+      // eslint-disable-next-line no-await-in-loop -- seed the cards in order.
+      await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+        rootBody: `Garden plot ${index}`,
+        replyBody: 'The seedlings are ready to plant.',
+      });
+    }
+    await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
+    await seedRoomOverviewState({
+      page,
+      roomId,
+      userId,
+      viewMode: 'compact',
+      filterState: createDefaultThreadFilterState(),
+    });
+    await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+    const view = page.locator('[data-compact-room-view="true"]');
+    const track = view.getByRole('scrollbar', { name: 'Messages' });
+    await expect(track).toHaveAttribute('data-overflow', 'true');
+    await view.evaluate((scroll) => {
+      scroll.scrollTop = 120;
+    });
+    await expect(track).toHaveAttribute('aria-valuenow', '120');
+    await expect(track).toHaveAttribute('data-active', 'true');
+    const point = await view.evaluate((scroll) => {
+      const thumb = scroll.querySelector('[data-scrollbar-thumb]')!;
+      const thumbBox = thumb.getBoundingClientRect();
+      const thumbX = thumbBox.left + thumbBox.width / 2;
+      for (const button of scroll.querySelectorAll('[data-compact-thread-more]')) {
+        const { top, right, height } = button.getBoundingClientRect();
+        const y = top + height / 2;
+        if (y > thumbBox.top + 1 && y < thumbBox.bottom - 1) {
+          const x = right - 2;
+          return {
+            x,
+            y,
+            menuHit: button.contains(document.elementFromPoint(x, y)),
+            thumbHit: document.elementFromPoint(thumbX, y) === thumb,
+          };
+        }
+      }
+      return null;
+    });
+    expect(point, 'the thumb and the aligned card menu both take hits').toMatchObject({
+      menuHit: true,
+      thumbHit: true,
+    });
+    await page.touchscreen.tap(point!.x, point!.y);
+    await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
+  });
 
   test('the inset track leaves the scrollport tappable but still responds to the keyboard @webkit', async ({
     page,

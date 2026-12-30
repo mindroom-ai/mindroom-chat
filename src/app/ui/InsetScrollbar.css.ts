@@ -1,8 +1,9 @@
-import { style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
-const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
+export const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
 const mouseOrHybrid = 'not all and (pointer: coarse), (any-pointer: fine)';
+export const thumbTouchInset = createVar();
 
 /** A scroll container that keeps native scrolling but hides the platform scrollbar. */
 export const Viewport = style({
@@ -79,7 +80,7 @@ export const Thumb = style({
           content: '',
           position: 'absolute',
           insetBlock: 0,
-          insetInlineStart: toRem(-16),
+          insetInlineStart: fallbackVar(thumbTouchInset, toRem(-16)),
           insetInlineEnd: 0,
         },
       },
