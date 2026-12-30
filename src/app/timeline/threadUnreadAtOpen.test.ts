@@ -17,8 +17,9 @@ import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import { foldTimelineRowContexts, timelineRow } from './timelineRowFold';
 import { viewThreadTurnFolds } from './threadTurnFolds';
-import { projectThreadSilentRuns } from './useThreadSilentRuns';
+import { projectThreadSilentRuns, type ThreadSilentRunProjection } from './useThreadSilentRuns';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
+import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { projectThreadUnreadAtOpen, useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 
 const roomId = '!garden:example.org';
@@ -54,6 +55,10 @@ const finish = (id: string, ts: number) =>
   });
 
 const isHidden = (event: MatrixEvent) => event.getId() === '$hidden';
+const orderedQuiet = (projection: ThreadSilentRunProjection) => ({
+  projection,
+  rowIndexes: new Map(projection.rows.map((row, index) => [row.getId()!, index])),
+});
 type Rows = {
   rows: MatrixEvent[];
   hasOlder: boolean;
@@ -580,7 +585,7 @@ it('places the opening divider on a single unread quiet reply at its own anchor'
       },
       isHidden,
       undefined,
-      quietProjection
+      orderedQuiet(quietProjection)
     )
   ).toEqual({
     covered: true,
@@ -643,7 +648,7 @@ it.each([false, true])(
       },
       isHidden,
       undefined,
-      quiet
+      orderedQuiet(quiet)
     );
     expect(unread).toEqual({ candidateId: '$scheduled', covered: true, dividerId: '$audit' });
     const contexts = foldTimelineRowContexts({
@@ -657,3 +662,79 @@ it.each([false, true])(
     );
   }
 );
+
+it('places opening unread on an unrelated reply above a later fold that absorbed the first unread prompt', () => {
+  const { room, thread } = fixture();
+  assert(thread);
+  const agent = '@mindroom_scout:example.org';
+  const prompt = message(
+    '$wake',
+    10,
+    {
+      body: 'Check the sample',
+      'com.mindroom.source_kind': 'hook_dispatch',
+      'com.mindroom.hook_source': 'sample-check',
+    },
+    agent
+  );
+  const between = message('$unrelated', 20);
+  const answer = message(
+    '$quiet',
+    30,
+    {
+      body: 'NO_REPLY',
+      'io.mindroom.stream_status': 'completed',
+      'm.relates_to': {
+        rel_type: RelationType.Thread,
+        event_id: rootId,
+        'm.in_reply_to': { event_id: '$wake' },
+      },
+    },
+    agent
+  );
+  const replies = [prompt, between, answer];
+  const quiet = projectThreadSilentRuns(replies, [], rootId, undefined, new Set(), room);
+  expect(quiet.rows.map((row) => row.getId())).toEqual(['$unrelated', '$quiet']);
+  const unread = projectThreadUnreadAtOpen(
+    {
+      covered: true,
+      candidates: new Map(replies.map((row) => [row.getId()!, { row, atOpen: true }])),
+      splitGroupBefore: () => false,
+    },
+    isHidden,
+    undefined,
+    orderedQuiet(quiet)
+  );
+  const contexts = foldTimelineRowContexts({
+    indexes: [0, 1],
+    getEvent: (index) => quiet.rows[index],
+    getRow: (event) => timelineRow(event, { membershipFolds: quiet.view }),
+    threadUnreadId: unread?.dividerId ?? unread?.candidateId,
+  });
+  expect([...contexts.values()].map((row) => row.unreadDivider)).toEqual([true, false]);
+  expect(unread).toEqual({ candidateId: '$unrelated', covered: true });
+
+  // The quiet answer drives the badge, but opening placement uses the already-projected divider.
+  vi.spyOn(thread, 'events', 'get').mockReturnValue(replies);
+  const scroller = document.createElement('div');
+  const rows = quiet.rows.map((event, index) => {
+    const tile = document.createElement('div');
+    tile.dataset.eventId = event.getId();
+    if (contexts.get(index)?.unreadDivider) {
+      const separator = document.createElement('div');
+      separator.setAttribute('role', 'separator');
+      tile.append(separator);
+    }
+    return tile;
+  });
+  scroller.append(...rows);
+  const marker = scroller.querySelector<HTMLElement>('[role="separator"]');
+  const openingRow = () =>
+    getUnreadThreadOpeningRow(thread, viewer, scroller, isHidden, {
+      foldedRows: quiet.foldedRows,
+      unreadMarker: marker,
+    });
+  expect(openingRow()?.parentElement?.dataset.eventId).toBe('$unrelated');
+  marker?.remove();
+  expect(openingRow()).toBeNull();
+});

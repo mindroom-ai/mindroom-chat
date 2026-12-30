@@ -32,24 +32,37 @@ export const projectThreadUnreadAtOpen = (
   evidence: OpeningUnreadEvidence | undefined,
   isHidden: (event: MatrixEvent, id: string) => boolean,
   folds?: ThreadTurnFoldView,
-  quietProjection?: ThreadSilentRunProjection
+  quiet?: { projection: ThreadSilentRunProjection; rowIndexes: ReadonlyMap<string, number> }
 ): ThreadUnreadAtOpen | undefined => {
   if (!evidence) return undefined;
   const { candidates, covered } = evidence;
   let foldedUnread = false;
+  let first: ThreadUnreadAtOpen | undefined;
+  let firstIndex = Infinity;
   for (const [id, { row, atOpen }] of candidates) {
-    if (!atOpen && !foldedUnread) continue;
+    if (!atOpen && (!foldedUnread || first)) continue;
     if (isHidden(row, id)) continue;
-    const anchor = foldedRowAnchor(quietProjection, id);
-    if (anchor && quietProjection?.view.breaks.get(anchor)?.row?.unread)
-      return { candidateId: id, covered, dividerId: anchor };
-    const closed = closedTurnRow(folds, id);
-    if (!closed) return { candidateId: id, covered };
-    if (closed.row?.unread) return { candidateId: id, covered, dividerId: closed.anchorId };
-    // Only a closed turn can hand opening unread off to a reply that arrived later.
-    foldedUnread = true;
+    const anchor = foldedRowAnchor(quiet?.projection, id);
+    const quietDivider = anchor && quiet?.projection.view.breaks.get(anchor)?.row?.unread;
+    const closed = quietDivider ? undefined : closedTurnRow(folds, id);
+    if (closed && !closed.row?.unread) {
+      // Only a closed ordinary turn can hand opening unread off to a later arrival.
+      foldedUnread = true;
+      continue;
+    }
+    const dividerId = quietDivider ? anchor : closed?.anchorId;
+    const candidate = dividerId
+      ? { candidateId: id, covered, dividerId }
+      : { candidateId: id, covered };
+    if (!quiet) return candidate;
+    // An absorbed prompt can move past a reply that still has its own visible row.
+    const index = quiet.rowIndexes.get(dividerId ?? id) ?? Infinity;
+    if (!first || index < firstIndex) {
+      first = candidate;
+      firstIndex = index;
+    }
   }
-  return { candidateId: undefined, covered };
+  return first ?? { candidateId: undefined, covered };
 };
 
 /** One opening receipt boundary for both the divider and Jump, even as receipts advance. */

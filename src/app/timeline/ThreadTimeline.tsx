@@ -111,7 +111,6 @@ import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJo
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { UnreadActions } from './roomTimelineUnread';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
-import { foldedRowAnchor } from './membershipFolds';
 import { projectThreadUnreadAtOpen, useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
@@ -1203,9 +1202,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         openingUnread,
         isHiddenOutsideTurn,
         turnFolds.view,
-        quietProjection
+        quietProjection && { projection: quietProjection, rowIndexes: threadEventIndexMap }
       ),
-    [openingUnread, isHiddenOutsideTurn, quietProjection, turnFolds.view]
+    [openingUnread, isHiddenOutsideTurn, quietProjection, threadEventIndexMap, turnFolds.view]
   );
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const threadUnreadId = unreadAtOpen?.covered
@@ -1490,10 +1489,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         viewerId,
         scroller,
         (event, id) => turnFolds.view.closedAnchorById.has(id) || isHiddenOutsideTurn(event, id),
-        (id) => {
-          const anchor = foldedRowAnchor(quietProjection, id);
-          const tile = anchor ? virtualizer.elementsCache.get(anchor) : undefined;
-          return tile instanceof HTMLElement && scroller.contains(tile) ? tile : null;
+        quietProjection && {
+          foldedRows: quietProjection.foldedRows,
+          unreadMarker: unreadMarkerRef.current,
         }
       );
       if (!row) return;
