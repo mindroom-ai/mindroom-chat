@@ -454,7 +454,7 @@ const runThreadReconcilePass = async ({
     threadId,
     'reconcile',
     mapper,
-    (event, timestamp) => pageTimestamps.set(event, timestamp)
+    pageTimestamps
   );
 
   const scan = await scanThreadRelations({

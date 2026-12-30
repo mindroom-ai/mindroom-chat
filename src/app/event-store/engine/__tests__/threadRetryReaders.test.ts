@@ -711,6 +711,70 @@ it.each(['backfill', 'forward'] as const)(
   }
 );
 
+it('places an age-only resume overlap before the newer SDK tail', async () => {
+  const f = await fixture();
+  const ts = f.reply.origin_server_ts;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(ts + 1000);
+  const supportsThreads = vi.spyOn(f.mx, 'supportsThreads').mockReturnValue(true);
+  const previousSupport = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  try {
+    f.mx.canSupport.set(Feature.RelationsRecursion, ServerSupport.Stable);
+    const root = new MatrixEvent(f.root);
+    const thread = createInitializedThreadForRoot(f.room, root);
+    const tail = new MatrixEvent({
+      ...f.root,
+      event_id: '$newer-tail',
+      origin_server_ts: ts + 200,
+      content: { msgtype: 'm.text', body: 'newer', 'm.relates_to': RELATION },
+    });
+    thread.addEvents([root, tail], false);
+    expect(thread.events.map((event) => event.getId())).toEqual([ROOT, '$newer-tail']);
+
+    const withAge = (age: number) => ({ ...f.reply, unsigned: { age } });
+    f.replies[0] = withAge(900);
+    expect(await f.reconcile()).toMatchObject({ repaired: false, fetchedCount: 1 });
+    const [original] = await f.settle();
+    expect(original?.localTimestamp).toBe(ts + 100);
+    await beginThreadReconcileContinuation(f.sessionId, ROOM, ROOT, {
+      generation: 'scan',
+      startedAt: Date.now(),
+      overlapEventIds: ['$newer-tail'],
+      nextToken: 'older',
+    });
+    f.olderReplies.push(withAge(1000));
+    f.replies.splice(0, 1, tail.event, withAge(1400));
+    const headRequest = f.fetches() + 2;
+    f.deferRelations(() => {
+      // Head validation's extra transit time places its estimate after the tail.
+      if (f.fetches() === headRequest) clock.mockReturnValue(ts + 1800);
+      return Promise.resolve();
+    });
+    expect(
+      await f.reconcile({
+        events: [tail.event],
+        rootEvent: f.root,
+        hasMoreBefore: false,
+        cacheCoverage: { eventCount: 2, tailLoaded: false, relationSnapshotComplete: false },
+      })
+    ).toMatchObject({ repaired: true, durable: true, iterations: 2, fetchedCount: 3 });
+    expect.soft(thread.events.map((event) => event.getId())).toEqual([ROOT, REPLY, '$newer-tail']);
+    expect.soft(thread.lastReply() === tail).toBe(true);
+    expect.soft(thread.findEventById(REPLY) === original).toBe(true);
+    expect.soft(original?.localTimestamp).toBe(ts);
+    const validation = (await f.settle()).filter((event) => event !== original);
+    expect.soft(validation.map((event) => event.getAge())).toEqual([1400]);
+    expect(validation.every((event) => !thread.events.includes(event))).toBe(true);
+    await f.lateKey();
+    expect(thread.findEventById(REPLY) === original).toBe(true);
+  } finally {
+    clock.mockRestore();
+    Thread.hasServerSideSupport = previousSupport;
+    supportsThreads.mockRestore();
+    await f.close();
+  }
+});
+
 it('keeps one in-flight cache retry and one SDK decryption listener per relation owner across render mounts', async () => {
   const f = await fixture();
   try {

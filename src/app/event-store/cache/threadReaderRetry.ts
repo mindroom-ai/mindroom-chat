@@ -56,7 +56,7 @@ export const createThreadRetryMapper = (
   threadId: string,
   domain: ThreadReaderDomain,
   mapEvent: (raw: Partial<IEvent>) => MatrixEvent,
-  onObservation?: (event: MatrixEvent, localTimestamp: number) => void
+  pageTimestamps?: WeakMap<MatrixEvent, number>
 ) => {
   const scope = scopes.get(room) ?? Symbol();
   scopes.set(room, scope);
@@ -75,12 +75,14 @@ export const createThreadRetryMapper = (
     const crypto = mx.getCrypto?.() as CryptoBackend | undefined;
     if (typeof crypto?.decryptEvent !== 'function') return mapEvent(raw);
     const pending = getPendingKeyQueue(mx)?.getEventsPendingRoomKey?.(room.roomId, session);
+    // Each reconcile observation needs its own timestamp until the SDK picks a copy.
     const match = pending?.find((candidate) => {
       const tag = owners.get(candidate);
       return (
         tag?.scope === scope &&
         tag.domain === domain &&
         candidate.getId() === raw.event_id &&
+        !pageTimestamps?.has(candidate) &&
         !candidate.status &&
         (candidate.isBeingDecrypted() || candidate.isDecryptionFailure()) &&
         !candidate.isRedacted() &&
@@ -92,7 +94,7 @@ export const createThreadRetryMapper = (
     });
     if (match) {
       const age = raw.unsigned?.age;
-      onObservation?.(match, age === undefined ? match.getTs() : Date.now() - age);
+      pageTimestamps?.set(match, age === undefined ? match.getTs() : Date.now() - age);
       // decryptEventIfNeeded skips failed events; approvals still join the in-flight attempt.
       if (!match.isBeingDecrypted()) void match.attemptDecryption(crypto, { isRetry: true });
       return match;
@@ -101,7 +103,7 @@ export const createThreadRetryMapper = (
     // The SDK can also return a held event. Only tag an actual construction from this observation.
     if (event.event === raw && !event.status && pending) {
       owners.set(event, owner);
-      onObservation?.(event, event.localTimestamp);
+      pageTimestamps?.set(event, event.localTimestamp);
     }
     return event;
   };
