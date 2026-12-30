@@ -253,3 +253,77 @@ it('renders and opens a matching ordinary revision independently of a root title
     revealHomeRoomOptions
   );
 });
+
+it.each([
+  ['title', 'roadmaps', true],
+  ['title', '"roadmaps"', false],
+  ['withdrawn', 'roadmaps', false],
+  ['ordinary', 'roadmaps', false],
+] as const)('rechecks a cold %s edit for %s', async (kind, query, shown) => {
+  const {
+    roomIds: [roomId],
+    search,
+  } = mount();
+  const original = {
+    event_id: '$notice',
+    room_id: roomId!,
+    sender: USER,
+    origin_server_ts: 1,
+    type: 'm.room.message',
+  };
+  const title = {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': true,
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+  };
+  const replacement = {
+    ...(kind === 'title' ? title : { msgtype: 'm.text' }),
+    body: 'Roadmap approved',
+  };
+  search.mockResolvedValueOnce(
+    response([
+      {
+        rank: 1,
+        context: { events_before: [], events_after: [], profile_info: {} },
+        result: {
+          ...original,
+          content: {
+            ...(kind === 'ordinary' ? { msgtype: 'm.text' } : title),
+            body: 'Roadmaps draft',
+          },
+          unsigned: {
+            'm.relations': {
+              'm.replace': {
+                ...original,
+                event_id: '$edit',
+                origin_server_ts: 2,
+                content: {
+                  msgtype: replacement.msgtype,
+                  body: '* Roadmap approved',
+                  'm.new_content': replacement,
+                  'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+                },
+              },
+            },
+          },
+        },
+      },
+    ])
+  );
+
+  submitOrbit(query);
+  if (!shown) {
+    expect(await screen.findByText(/No results found/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
+    return;
+  }
+  const open = await screen.findByRole('button', { name: 'Open' });
+  expect(screen.getByText('Roadmap approved')).toBeTruthy();
+  fireEvent.click(open);
+  expect(navigateRoomThread).toHaveBeenCalledExactlyOnceWith(
+    roomId,
+    '$root',
+    undefined,
+    revealHomeRoomOptions
+  );
+});

@@ -619,6 +619,49 @@ describe('useCommandPaletteMessages', () => {
     }
   );
 
+  it.each([
+    ['title', 'roadmaps', true],
+    ['title', '"roadmaps"', false],
+    ['withdrawn', 'roadmaps', false],
+    ['ordinary', 'roadmaps', false],
+  ] as const)(
+    'ranks a cold %s edit for %s using its effective text',
+    async (kind, query, shown) => {
+      const title = {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      };
+      const hit = hitOf('$notice', 'Roadmaps draft', kind === 'ordinary' ? {} : title);
+      const replacement = {
+        ...(kind === 'title' ? title : { msgtype: 'm.text' }),
+        body: 'Roadmap approved',
+      };
+      hit.result.unsigned = {
+        'm.relations': {
+          'm.replace': {
+            ...hit.result,
+            event_id: '$edit',
+            origin_server_ts: hit.result.origin_server_ts + 1,
+            content: {
+              msgtype: replacement.msgtype,
+              body: '* Roadmap approved',
+              'm.new_content': replacement,
+              'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+            },
+          },
+        },
+      };
+      const { result } = renderMessages(query);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(hit)));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      expect(
+        result.current.items.map(({ id, snippet, recallRank }) => [id, snippet, recallRank?.tier])
+      ).toEqual(shown ? [[recallTargetKey('title', ROOM, '$root'), 'Roadmap approved', 2]] : []);
+    }
+  );
+
   it('resolves sync/async m.replace replies, negative-caches standalone edits, and retries 503s', async () => {
     setIndex(
       [makeEntry('$rA', 'Loaded'), makeEntry('$rB', 'Indexed'), makeEntry('$rC', 'Fetched')],

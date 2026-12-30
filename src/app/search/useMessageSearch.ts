@@ -217,7 +217,7 @@ export const collapseThreadTitleHits = (
       const editedAway = !strippedEdit && item.editedAway;
       if (
         (query.strict || editedAway || strippedEdit || withdrawal) &&
-        !matchesEditedSearchText(query, title ?? (editedAway ? '' : searchHitText(hit)))
+        !searchHitTextTier(query, title, searchHitText(hit), editedAway)
       )
         return [];
       if (key) listed.add(key);
@@ -231,9 +231,13 @@ export const collapseThreadTitleHits = (
   });
 };
 
-/** The effective text must still match; normal word prefixes remain searchable. */
-export const matchesEditedSearchText = (query: RecallQuery, text: string) =>
-  recallTextTier(query, text) > 0;
+/** Only resolved title text can use title prefixes to match and rank a hit. */
+export const searchHitTextTier = (
+  query: RecallQuery,
+  title: string | undefined,
+  body: string,
+  editedAway?: boolean
+) => recallTextTier(query, title ?? (editedAway ? '' : body), title !== undefined);
 
 export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>
   useSyncExternalStore(

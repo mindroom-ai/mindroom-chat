@@ -1,5 +1,5 @@
 import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
-import { recallTextTier, type RecallQuery } from '../search/recallIndex';
+import type { RecallQuery } from '../search/recallIndex';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
@@ -37,7 +37,7 @@ import {
   getSearchResultPreviewText,
 } from '../search/searchResultPreview';
 import {
-  matchesEditedSearchText,
+  searchHitTextTier,
   useMessageSearch,
   useSearchRemovalRevision,
 } from '../search/useMessageSearch';
@@ -269,18 +269,13 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const title = rootId ? getSummary(roomId, rootId)?.summaryText : undefined;
       const titleText = isTitle ? title : undefined;
       const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
-      if (
-        (editedAway || strippedEdit || withdrawal) &&
-        !matchesEditedSearchText(query, titleText ?? (editedAway ? '' : body))
-      )
-        continue;
       const rowId =
         isTitle && rootId
           ? recallTargetKey('title', roomId, rootId)
           : recallTargetKey('message', roomId, id);
       if (candidates.has(rowId)) continue;
-      const tier = recallTextTier(query, titleText ?? body, !!isTitle);
-      if (query.strict && !tier) continue;
+      const tier = searchHitTextTier(query, titleText, body, editedAway);
+      if (!tier && (query.strict || editedAway || strippedEdit || withdrawal)) continue;
       const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
       const snippet = titleText ?? getPlainSnippet(event, content, body, anchors, t);
       candidates.set(rowId, {

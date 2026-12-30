@@ -48,7 +48,7 @@ export const getSearchResultOpenTarget = (
   };
 };
 
-export const hasBundledThread = (unsigned: unknown): boolean => {
+const hasBundledThread = (unsigned: unknown): boolean => {
   const rels = isRecord(unsigned) ? unsigned['m.relations'] : undefined;
   return isRecord(rels) && Boolean(rels[RelationType.Thread] ?? rels[LEGACY_THREAD_REL]);
 };
