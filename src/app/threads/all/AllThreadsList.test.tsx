@@ -408,6 +408,107 @@ describe('AllThreadsList', () => {
     }
   );
 
+  it.each([
+    { prepend: false, scroll: false },
+    { prepend: true, scroll: false },
+    { prepend: true, scroll: true },
+  ])(
+    'restores a late Back name (prepend: $prepend, reader scroll: $scroll)',
+    ({ prepend, scroll }) => {
+      vi.useFakeTimers();
+      const layout = stubCompactLayout({
+        viewAttr: 'data-space-threads-list',
+        clampScrollTop: true,
+        rowHeight: (row) =>
+          row.hasAttribute('data-scroll-anchor') ? 96 : Number.parseFloat(row.style.height) || 0,
+      });
+      const entries = coldBackEntries();
+      const named = entries[96]!;
+      const initial = entries.filter(({ key }) => key !== named.key);
+      const offset = -20;
+      const back = renderList(initial, {
+        ...pendingRestore,
+        appWide: true,
+        checkpointRestored: true,
+        onViewport: vi.fn(),
+        scrollMemory: new Map([
+          [
+            'all-threads',
+            { scrollTop: 96 * 96 - offset, anchors: [{ key: named.key, offset, index: 96 }] },
+          ],
+        ]),
+      });
+      tickFrames(16);
+      const top = (id: string) => back.shellOf(ROOM_A, id).getBoundingClientRect().top;
+      expect(back.shellOf(ROOM_A, '$96')).toBeNull();
+      expect(top('$97')).toBe(offset);
+
+      const prefix = prepend ? [makeEntry(ROOM_A, '$new', 'New thread', NOW + 1)] : [];
+      const show = (shown: typeof entries) => {
+        const live = [...prefix, ...shown];
+        back.rerenderProps({
+          entryKeys: live.map(({ key }) => key),
+          entryByKey: new Map(live.map((entry) => [entry.key, entry])),
+        });
+        act(() => layout.resize());
+        tickFrames(8);
+      };
+      if (prepend) {
+        show(initial);
+        expect(top('$97')).toBe(offset);
+      }
+      if (scroll) {
+        const view = back.container.querySelector<HTMLElement>('[data-space-threads-list]')!;
+        fireEvent.wheel(view, { deltaY: 20 });
+        layout.scroll(view, layout.scrollTop + 20);
+        expect(top('$97')).toBe(offset - 20);
+      }
+
+      show(entries);
+      if (scroll) expect(top('$97')).toBe(offset - 20);
+      else expect(top('$96')).toBe(offset);
+    }
+  );
+
+  it.each([96, 97])('reveals the last card before card End in a %i-card list', (count) => {
+    vi.useFakeTimers();
+    const layout = stubCompactLayout({
+      viewAttr: 'data-space-threads-list',
+      clampScrollTop: true,
+      clientHeight: 800,
+      rowHeight: (row) =>
+        row.hasAttribute('data-scroll-anchor') ? 101 : Number.parseFloat(row.style.height) || 0,
+    });
+    const entries = coldBackEntries().slice(0, count);
+    const { container, shellOf } = renderList(entries, { appWide: true });
+    tickFrames(8);
+    const view = container.querySelector<HTMLElement>('[data-space-threads-list]')!;
+    const first = shellOf(ROOM_B, '$0').querySelector<HTMLButtonElement>(
+      'button[data-thread-root-id]'
+    )!;
+    const id = entries.at(-1)!.threadRootId;
+    expect(shellOf(ROOM_A, id)).toBeNull();
+    const nativeFocus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLElement,
+      options?: FocusOptions
+    ) {
+      nativeFocus.call(this, options);
+      // jsdom does not scroll a newly focused button into the viewport.
+      if (this.dataset.threadRootId === id && !options?.preventScroll) {
+        const bottom = shellOf(ROOM_A, id).getBoundingClientRect().bottom;
+        view.scrollTop += Math.max(0, bottom - view.clientHeight);
+      }
+    });
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: 'End' });
+    layout.scroll(view, view.scrollTop);
+    tickFrames(8);
+    const last = shellOf(ROOM_A, id);
+    expect(document.activeElement).toBe(last.querySelector('button[data-thread-root-id]'));
+    expect(last.getBoundingClientRect().bottom).toBe(view.clientHeight);
+  });
+
   it('saves the committed ordinals when reordering and departing in one commit', () => {
     vi.useFakeTimers();
     const layout = stubCompactLayout({

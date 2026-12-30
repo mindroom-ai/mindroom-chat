@@ -189,6 +189,7 @@ type RestoreState = {
   /** Every row's key, in order, at the last write. */
   rowOrder: string[];
   lastAppliedScrollTop: number;
+  restore?: () => void;
 };
 
 export type ReportScrollViewport = (snapshot: ScrollAnchorSnapshot, departing?: boolean) => void;
@@ -245,7 +246,7 @@ type ScrollAnchorMemoryOptions = {
   };
   getRowId?: RowKey;
   getRowIndex?: RowIndex;
-  /** Revisit the vote when a named row arrives after an ordinal fallback was placed. */
+  /** Reconcile the handoff to a late saved row, including the next projected layout. */
   namedAfterFallback?: boolean;
   /** Read the actual visible rows as the reader scrolls or the list resizes. */
   onViewport?: ReportScrollViewport;
@@ -307,7 +308,7 @@ export function useScrollAnchorMemory({
     const state = restoreRef.current;
 
     const stopFollowing = () => {
-      state.snapshot = undefined;
+      state.snapshot = state.restore = undefined;
       if (progress) {
         progress.placed = progress.left = true;
         progress.ordinalFallback = undefined;
@@ -359,11 +360,13 @@ export function useScrollAnchorMemory({
     const observer = state.snapshot ? new ResizeObserver(restore) : undefined;
     restore();
     if (!state.snapshot || !observer) return undefined;
+    state.restore = restore;
     observer.observe(view);
     if (contentRef.current) observer.observe(contentRef.current);
     view.addEventListener('scroll', handleScroll);
     return () => {
-      observer?.disconnect();
+      state.restore = undefined;
+      observer.disconnect();
       view.removeEventListener('scroll', handleScroll);
     };
   }, [
@@ -378,6 +381,13 @@ export function useScrollAnchorMemory({
     restarts,
     scrollRef,
   ]);
+
+  // An ordinal placement owns compensation until a saved row arrives or the reader takes over.
+  // A list commit can change the placed rows without changing the size ResizeObserver sees.
+  useLayoutEffect(() => {
+    if (progress?.placed && !progress.left && progress.ordinalFallback)
+      restoreRef.current?.restore?.();
+  });
 
   const scheduleViewport = useRef<() => void>(undefined);
   useLayoutEffect(() => {

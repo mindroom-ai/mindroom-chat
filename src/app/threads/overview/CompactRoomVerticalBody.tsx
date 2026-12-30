@@ -111,7 +111,15 @@ export function CompactRoomVerticalBody({
   const contentRef = useRef<HTMLDivElement>(null);
   const passivePeek = usePassivePeek();
 
-  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
+  // Read ownership in layout, before the virtual window measures the corrected position.
+  useCompactScrollFallback(
+    shownRows,
+    viewRef,
+    sectionOfRow,
+    sectionRowKey,
+    getRowId,
+    () => blocks.progress.placed && !blocks.progress.left && !!blocks.progress.ordinalFallback
+  );
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
   const placing = useRef<string>(undefined);

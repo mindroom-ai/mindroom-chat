@@ -29,6 +29,7 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
       : undefined;
   const blocks = useCompactBlocks({ ...options, target: target ?? pending?.id });
   const { ids } = blocks;
+  const prepareEnd = options.estimateHeight === undefined ? undefined : blocks.prepareEnd;
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
@@ -44,7 +45,7 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
       }
       return true;
     };
-    compactCardNavigation.set(view, { ids, idOf, focus });
+    compactCardNavigation.set(view, { ids, idOf, focus, prepareEnd });
     const active = document.activeElement;
     const left = pending && at().every((now, i) => now !== pending.at[i]);
     if (intent && (!pending || left || (active !== pending.from && active !== document.body)))
@@ -55,7 +56,18 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
       setIntent(undefined);
     }
     return () => void compactCardNavigation.delete(view);
-  }, [blocks.progress, blocks.targetReady, idOf, ids, intent, pending, scope, scrollRef, target]);
+  }, [
+    blocks.progress,
+    blocks.targetReady,
+    idOf,
+    ids,
+    intent,
+    pending,
+    prepareEnd,
+    scope,
+    scrollRef,
+    target,
+  ]);
 
   const scrollAnchorProps = {
     memory,

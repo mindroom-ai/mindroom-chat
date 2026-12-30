@@ -20,6 +20,7 @@ export const compactCardNavigation = new WeakMap<
   {
     ids: readonly string[];
     idOf?: (card: HTMLElement) => string | undefined;
+    prepareEnd?: () => void;
     focus: (id: string | undefined, target?: CompactCardFocusTarget) => boolean;
   }
 >();
@@ -221,5 +222,6 @@ export const handleCardArrowKey = (event: ReactKeyboardEvent<HTMLElement>): void
     return;
   event.preventDefault();
   const next = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: navigation.ids.length - 1 }[key];
+  if (key === 'End') navigation.prepareEnd?.();
   navigation.focus(navigation.ids[next]);
 };
