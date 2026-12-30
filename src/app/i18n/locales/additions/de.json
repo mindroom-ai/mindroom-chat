@@ -221,6 +221,8 @@
       "privacyNote": "Hier siehst du nur Personen mit einer öffentlichen Lesebestätigung für diese oder eine spätere Nachricht. Wer Lesebestätigungen privat hält oder deaktiviert hat, wird nicht angezeigt. Eine Lesebestätigung garantiert nicht, dass die Person den Inhalt gelesen oder zur Kenntnis genommen hat."
     },
     "imagePackContent": {
+      "staleDraft": "Dieses Paket wurde an anderer Stelle geändert. Wähle „Zurücksetzen“, um die neueste Version zu sehen und deine Änderungen zu verwerfen.",
+      "staleForm": "Dieses Paket wurde an anderer Stelle geändert. Wähle „Abbrechen“, um das Formular zu schließen, ohne ausstehende Paketänderungen zu verlieren.",
       "uploadFailed": "Die Bilder konnten nicht hochgeladen werden. Versuche es erneut.",
       "noImages": "Noch keine Bilder."
     },
