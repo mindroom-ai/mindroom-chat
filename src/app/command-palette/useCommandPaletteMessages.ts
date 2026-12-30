@@ -51,7 +51,7 @@ import {
 import { useOpenSearchResult, useSearchSelection } from '../search/useOpenSearchResult';
 import { useSearchOriginalQueries } from '../search/useSearchOriginalQueries';
 import { useOpenDestination } from '../navigation/destinationContext';
-import type { CommandPaletteMessageItem } from './commandPaletteTypes';
+import type { CommandPaletteMessageItem, CommandPaletteThreadItem } from './commandPaletteTypes';
 import { snippetLeadStart } from './snippetLead';
 
 /** How long typing has to pause before the server is asked. */
@@ -122,7 +122,10 @@ export type CommandPaletteMessages = {
   titleRevisions?: ReadonlyMap<string, readonly ThreadSummaryInfo[]>;
   /** Whether this canonical root and optional title revision are still available. */
   canUseTitle?: (key: string, info?: ThreadSummaryInfo) => boolean;
-  canOpenRedactedThread?: (roomId: string, rootId: string) => boolean;
+  /** Retain an existing quick action without its unavailable title or root preview. */
+  canKeepUntitledThread?: (
+    row: Pick<CommandPaletteThreadItem, 'roomId' | 'threadId' | 'fromRecentVisit'>
+  ) => boolean;
   /** Opens the full message search page for `term`. */
   openSearchPage: (term: string) => void;
 };
@@ -376,14 +379,12 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const [, roomId, rootId] = JSON.parse(key) as ['title', string, string];
       return canUseSearchTitle(client.getRoom(roomId), sessionId, roomId, rootId, info);
     },
-    canOpenRedactedThread: (roomId, rootId) => {
+    canKeepUntitledThread: ({ roomId, threadId, fromRecentVisit }) => {
       const room = client.getRoom(roomId);
-      const thread = room?.getThread?.(rootId);
-      return (
-        !!room &&
-        !!thread &&
-        hasRedactedThreadDiscussion(thread, getThreadRootCandidate(room, rootId, thread))
-      );
+      if (!room) return false;
+      const thread = room.getThread(threadId);
+      const root = getThreadRootCandidate(room, threadId, thread);
+      return root ? hasRedactedThreadDiscussion(thread, root) : fromRecentVisit === true;
     },
     encryptedRooms,
     openSearchPage: (searchTerm) =>

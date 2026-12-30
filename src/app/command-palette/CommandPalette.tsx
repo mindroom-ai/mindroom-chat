@@ -430,7 +430,7 @@ export function CommandPalette({
       const items = section.items.flatMap((row) => {
         if (row.kind !== 'thread' || row.openRecall) return [row];
         const rootRemoved = !usable(row.id);
-        if (rootRemoved && !messages.canOpenRedactedThread?.(row.roomId, row.threadId)) return [];
+        if (rootRemoved && !messages.canKeepUntitledThread?.(row)) return [];
         const titleInfo = rootRemoved ? undefined : displayTitles.get(row.id);
         const title = titleInfo?.summaryText;
         if (

@@ -942,6 +942,13 @@ it.each([
   ['all', 'root', 'room match'],
   ['all', 'root', 'title only with replies'],
   ['all', 'root', 'recent'],
+  ['all', 'root', 'unloaded recent with reply'],
+  ['all', 'root', 'unloaded recent'],
+  ['threads', 'root', 'unloaded recent'],
+  ['threads', 'root', 'unloaded current recent'],
+  ['threads', 'root', 'empty recent'],
+  ['all', 'root', 'unloaded room match'],
+  ['all', 'root', 'unloaded recent title only'],
   ['messages', 'root', 'title only'],
   ['messages', 'notice', 'title only'],
   ['messages', 'edit', 'title only'],
@@ -956,13 +963,23 @@ it.each([
       createClient({ baseUrl: 'https://example.org' }),
       '@me:example.org'
     );
-    const title = 'Walrus indexed title';
-    const hasReplies = match !== 'title only';
-    const survive = match === 'room match' || match === 'recent';
+    const genericOnly = match === 'unloaded recent title only';
+    const title = genericOnly ? 'Walrus thread plan' : 'Walrus indexed title';
+    const hasRecent = match.includes('recent');
+    const hasRoomMatch = match.includes('room match') || match === 'unloaded recent with reply';
+    const hasReplies = ['room match', 'title only with replies', 'recent'].includes(match);
+    const survive = [
+      'room match',
+      'recent',
+      'unloaded recent with reply',
+      'unloaded recent',
+      'unloaded current recent',
+    ].includes(match);
     room.updateMyMembership('join');
-    const query = match === 'recent' ? '' : 'walrus';
-    const callback = vi.fn();
-    if (match === 'room match') room.name = 'Walrus workshop';
+    const query = genericOnly ? 'thread' : !hasRecent || hasRoomMatch ? 'walrus' : '';
+    const onOpenThread = vi.fn();
+    const onOpenRecentThread = vi.fn();
+    if (hasRoomMatch) room.name = 'Walrus workshop';
     const entry = buildCrossRoomThreadIndexEntry({
       room,
       threadRootId: rootId,
@@ -973,11 +990,15 @@ it.each([
     setIndex([entry]);
     const threads = buildCommandPaletteThreadItems({
       index: new Map([[entry.key, entry]]),
-      visits: match === 'recent' ? [{ roomId: ROOM, threadId: rootId, openedAt: 1 }] : [],
+      visits: hasRecent ? [{ roomId: ROOM, threadId: rootId, openedAt: 1 }] : [],
       getRoom: () => room,
       isVisible: () => true,
-      onOpenThread: callback,
-      onOpenRecentThread: callback,
+      onOpenThread,
+      onOpenRecentThread,
+      ...(match === 'unloaded current recent' && {
+        selectedRoomId: ROOM,
+        selectedThreadId: rootId,
+      }),
       t: ((text: string) => text) as Parameters<typeof buildCommandPaletteThreadItems>[0]['t'],
     });
     expect(threads[0]?.summaryText).toBe(title);
@@ -1025,10 +1046,10 @@ it.each([
           return view.findByRole('option', { name: /Walrus ordinary reply/ });
         })());
       if (option) expect(option.textContent).toContain(title);
-      if (tab === 'all')
-        expect(view.getByRole('option', { name: /^Walrus indexed title/ })).toBeTruthy();
+      const titleRow = () => view.queryByRole('option', { name: (name) => name.startsWith(title) });
+      if (tab !== 'messages') expect(titleRow()).toBeTruthy();
       act(() => {
-        if (hasReplies) {
+        if (hasReplies || match === 'empty recent') {
           const root = new MatrixEvent({
             ...hitOf(rootId, '').result,
             unsigned: {
@@ -1042,12 +1063,13 @@ it.each([
           const threadReply = new MatrixEvent(reply.result);
           threadReply.setThreadId(rootId);
           roomEvents.set(`${ROOM}:${rootId}`, root);
-          vi.spyOn(client.getRoom(ROOM), 'getThread').mockReturnValue({
-            rootEvent: root,
-            room,
-            events: [threadReply],
-            length: 1,
-          } as Thread);
+          if (hasReplies)
+            vi.spyOn(client.getRoom(ROOM), 'getThread').mockReturnValue({
+              rootEvent: root,
+              room,
+              events: [threadReply],
+              length: 1,
+            } as Thread);
         }
         recordRedaction({ root: rootId, notice: noticeId, edit: editId }[removed]);
       });
@@ -1057,14 +1079,20 @@ it.each([
         expect(quick.textContent).not.toContain('Cached original context');
         expect(quick.textContent).not.toContain(title);
         fireEvent.click(quick);
-        expect(callback).toHaveBeenCalledExactlyOnceWith(ROOM, rootId);
+        expect(hasRecent ? onOpenRecentThread : onOpenThread).toHaveBeenCalledExactlyOnceWith(
+          ROOM,
+          rootId
+        );
+        expect(hasRecent ? onOpenThread : onOpenRecentThread).not.toHaveBeenCalled();
       } else expect(view.queryByRole('option', { name: /^Thread/ })).toBeNull();
+      if (removed === 'root') expect(titleRow()).toBeNull();
+      expect(client.search).toHaveBeenCalledTimes(query ? 1 : 0);
+      expect(client.fetchRoomEvent).not.toHaveBeenCalled();
       if (!option) return;
       expect(option.textContent).not.toContain(title);
       if (removed === 'root') {
         expect(option.textContent).not.toContain('Cached original context');
         expect(option.textContent).toContain('Thread');
-        expect(view.queryByRole('option', { name: /^Walrus indexed title/ })).toBeNull();
       } else expect(option.textContent).toContain('Cached original context');
       expect(option.textContent).toContain('Walrus ordinary reply');
       if (!survive) {

@@ -121,6 +121,8 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   tags?: string[];
   isResolved?: boolean;
   messageCount?: number;
+  /** Uses the admitted Recent action, even if the open thread is not boosted in history. */
+  fromRecentVisit?: true;
   /** Promoted in All while nothing is typed. */
   recentVisit?: boolean;
   /** Newest visit is zero; the dedicated tab exposes the whole history. */

@@ -182,6 +182,7 @@ export function buildCommandPaletteThreadItems({
       untitledSummaryText,
       isFallbackSummary: !title,
       roomName: indexed?.roomName ?? room.name,
+      fromRecentVisit: true,
       onSelect: () => onOpenRecentThread(roomId, threadId),
     });
   }
