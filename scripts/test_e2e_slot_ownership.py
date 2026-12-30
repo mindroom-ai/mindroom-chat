@@ -8,6 +8,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import unittest
 from collections.abc import Iterator
@@ -49,21 +50,25 @@ mode, port = sys.argv[1:]
 state = Path(os.environ["STATE"])
 ready = state / "listener-ready"
 if mode == "listener":
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", int(port)))
-        listener.listen()
-        ready.touch()
-        deadline = time.monotonic() + 25
-        while not (state / "stop-listener").exists() and time.monotonic() < deadline:
-            time.sleep(0.025)
+    try:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", int(port)))
+            listener.listen()
+            ready.touch()
+            deadline = time.monotonic() + 25
+            while not (state / "stop-listener").exists() and time.monotonic() < deadline:
+                time.sleep(0.025)
+    finally:
+        (state / "listener-stopped").touch()
     sys.exit()
 
+(state / "listener-starting").touch()
 server = subprocess.Popen([sys.executable, __file__, "listener", port], start_new_session=True,
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 def interrupt(*_):
     time.sleep(2.8)  # Model a worker finishing afterAll before webServer teardown.
-    server.terminate()
+    (state / "stop-listener").touch()
     server.wait(timeout=4)
     (state / "finished-gracefully").touch()
     sys.exit(130)
@@ -106,6 +111,8 @@ class SlotOwnershipTests(PluginDirTestCase):
             STATE=str(self.tmp), DOCKER_LOG=str(self.log), E2E_LIVE_SLOTS_DIR=str(self.live),
             E2E_AGENT_STACK_ROOT=str(self.tmp / "agents"),
         )
+        self.env.pop("BASH_ENV", None)
+        self.env.pop("SLOT_TEST_REAL_PORT", None)
         self.install("docker", DOCKER)
         self.install("block", "#!/bin/sh\n" + WAIT)
 
@@ -123,8 +130,12 @@ class SlotOwnershipTests(PluginDirTestCase):
 
     @contextmanager
     def running(self, *command: str) -> Iterator[subprocess.Popen[str]]:
-        with subprocess.Popen(command, cwd=self.app, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True) as run:
+        # A background parent shell may leave SIGINT ignored, which Bash cannot unignore on entry.
+        restore_int = ("import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+                       "os.execvp(sys.argv[1], sys.argv[1:])")
+        with subprocess.Popen([sys.executable, "-c", restore_int, *command], cwd=self.app, env=self.env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as run:
             try:
                 yield run
             finally:
@@ -207,6 +218,12 @@ class SlotOwnershipTests(PluginDirTestCase):
             yield ["python3", str(workload), mode, port]
         finally:
             (self.tmp / "stop-listener").touch()
+            # Keep the fixture around until the detached process has closed its socket.
+            if (self.tmp / "listener-starting").exists():
+                deadline = time.monotonic() + 4
+                while not (self.tmp / "listener-stopped").exists():
+                    self.assertLess(time.monotonic(), deadline, "detached listener did not close its socket")
+                    time.sleep(0.025)
 
     def test_interrupt_allows_delayed_detached_listener_teardown(self) -> None:
         with self.detached_workload("graceful") as workload:
@@ -344,6 +361,12 @@ touch "$STATE/fail-down"
         self.assertTrue((self.live / "98.live.json").is_file())
 
     def test_rtc_authorization_lingers_after_down_so_claim_stays(self) -> None:
+        # Redirect the state existence check only in this throwaway checkout.
+        slot_script = self.app / "scripts/e2e-slot.sh"
+        rtc_state = '"/tmp/mindroom-client-e2e-rtc-$slot"'
+        source = slot_script.read_text()
+        self.assertIn(rtc_state, source)
+        slot_script.write_text(source.replace(rtc_state, '"$STATE/rtc-$slot"'))
         (self.app / "scripts/e2e-rtc.sh").write_text('''#!/bin/sh
 case "$2" in
   up) touch "$PYTHONPATH/busy-$((29500 + $1))" ;;
