@@ -909,7 +909,7 @@ describe('silent scheduled audits', () => {
   });
 
   it.each([false, true])(
-    'keeps resolved approval history after an edit into NO_REPLY (thread=%s)',
+    'keeps recorded work and approval history after an edit into NO_REPLY (thread=%s)',
     (threadView) => {
       const { room } = fixture();
       const approval = event('$approval', 10, 'io.mindroom.tool_approval', {
@@ -928,11 +928,26 @@ describe('silent scheduled audits', () => {
         body: 'Thinking…',
         'io.mindroom.stream_status': 'approval_pending',
       });
+      const finished = {
+        ...completion,
+        'io.mindroom.reasoning': { text: 'Checking the sample source.', duration_ms: 3000 },
+        'io.mindroom.compactions': [
+          {
+            id: 'sample-compact',
+            phase: 'mid_turn',
+            after_tool: 1,
+            status: 'success',
+            before_tokens: 120,
+            after_tokens: 60,
+          },
+        ],
+        'io.mindroom.tool_trace': { version: 2, events: [toolCall] },
+      };
       answer.makeReplaced(
         event('$finish', 30, 'm.room.message', {
-          ...completion,
+          ...finished,
           'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
-          'm.new_content': completion,
+          'm.new_content': finished,
         })
       );
       const events = [approval, answer];
@@ -950,7 +965,22 @@ describe('silent scheduled audits', () => {
           renderEvent: () => null,
         },
       });
+      expect(screen.queryByRole('button', { name: /thought for/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /compacted context/i })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
+      const reasoning = screen.queryByRole('button', { name: /thought for/i });
+      expect(reasoning, 'recorded reasoning toggle').not.toBeNull();
+      const seam = screen.queryByRole('button', { name: /compacted context/i });
+      expect(seam, 'successful compaction seam').not.toBeNull();
+      expect(screen.queryByText('Checking the sample source.')).toBeNull();
+      fireEvent.click(reasoning!);
+      expect(screen.getByText('Checking the sample source.')).toBeTruthy();
+      fireEvent.click(seam!);
+      expect(screen.getByText('Context compacted')).toBeTruthy();
+      expect(screen.getAllByText('sample_lookup')).toHaveLength(1);
+      expect(
+        screen.queryByText('NO_REPLY', { exact: true, normalizer: (text) => text })
+      ).toBeNull();
       expect(screen.getByText(/approved/i)).toBeTruthy();
     }
   );

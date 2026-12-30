@@ -10,7 +10,8 @@ import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
-import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useMatrixClient, useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useRoomOptionally } from '../matrix/hooks/useRoom';
 import { trimReplyFromBody } from '../matrix/room';
 import { getFormattedMessageBody } from '../messages/content/bodyUrls';
 import { RenderBody } from '../messages/content/RenderBody';
@@ -34,6 +35,8 @@ import {
 } from '../matrix/protocol/toolTrace';
 import { isToolHandoff } from '../matrix/protocol/toolHandoff';
 import { formatCostUsd, getAiRunTokenParts } from '../messages/agent-run/aiRunDisplay';
+import { ReplyReasoning } from '../messages/agent-run/Reasoning';
+import { ToolCallMessageContext } from '../messages/agent-run/toolCallStatus';
 import {
   extractPrimaryArg,
   extractStepDetail,
@@ -119,6 +122,28 @@ const duration = (run: FoldedSilentRun, locale: string) =>
 const MIDDOT = ' · ';
 const Dot = () => <span aria-hidden>·</span>;
 
+function QuietReplyWork({ run, children }: { run: FoldedSilentRun; children: ReactNode }) {
+  const mx = useOptionalMatrixClient();
+  const roomId = useRoomOptionally()?.roomId;
+  const parserOptions = useMemo(
+    () =>
+      mx
+        ? getReactCustomHtmlParser(mx, roomId, {
+            linkifyOpts: LINKIFY_OPTS,
+            matrixReferences: true,
+          })
+        : {},
+    [mx, roomId]
+  );
+  return (
+    <ToolCallMessageContext value={{ roomId, eventId: run.id }}>
+      <ReplyReasoning content={run.content} htmlReactParserOptions={parserOptions}>
+        {children}
+      </ReplyReasoning>
+    </ToolCallMessageContext>
+  );
+}
+
 function SilentRunAuditCard({
   run,
   calls,
@@ -144,6 +169,26 @@ function SilentRunAuditCard({
     tokens && t('mindroomUi.messages.compactionSeam.value.tokens', { n: tokens }),
     info?.costUsd !== undefined && formatCostUsd(info.costUsd, locale),
   ].filter(Boolean);
+  const tools = calls.length > 0 && (
+    <div className={css.AuditTools}>
+      {calls.map(([id, call]) => {
+        const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
+        return (
+          <LiveStepRow
+            key={id}
+            state={auditStepState(call)}
+            toolName={call.name}
+            arg={extractPrimaryArg(args)}
+            detailText={extractStepDetail(call.name, args)}
+            startedAt={toolStartedAt(call)}
+            endedAt={toolEndedAt(call)}
+            output={normalizeToolOutput(call.progress)}
+            result={normalizeToolOutput(call.result_preview)}
+          />
+        );
+      })}
+    </div>
+  );
   return (
     <div
       className={embedded ? `${css.AuditCard} ${css.AuditInset}` : css.AuditCard}
@@ -185,26 +230,7 @@ function SilentRunAuditCard({
           {run.prompt}
         </div>
       )}
-      {calls.length > 0 && (
-        <div className={css.AuditTools}>
-          {calls.map(([id, call]) => {
-            const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
-            return (
-              <LiveStepRow
-                key={id}
-                state={auditStepState(call)}
-                toolName={call.name}
-                arg={extractPrimaryArg(args)}
-                detailText={extractStepDetail(call.name, args)}
-                startedAt={toolStartedAt(call)}
-                endedAt={toolEndedAt(call)}
-                output={normalizeToolOutput(call.progress)}
-                result={normalizeToolOutput(call.result_preview)}
-              />
-            );
-          })}
-        </div>
-      )}
+      {run.taskId === undefined ? <QuietReplyWork run={run}>{tools}</QuietReplyWork> : tools}
       {run.truncated && (
         <div className={css.AuditMuted}>{t('mindroomUi.messages.silentRun.truncated')}</div>
       )}
