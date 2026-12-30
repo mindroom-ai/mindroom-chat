@@ -125,6 +125,7 @@ time.sleep(12)
 
     def start(self, *args: str, shell: str = "bash", **overrides: str) -> subprocess.Popen[str]:
         proc = subprocess.Popen([shell, *args], cwd=self.repo, env=self.env | overrides, text=True,
+                                stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         def clean() -> None:
             if proc.poll() is None:
