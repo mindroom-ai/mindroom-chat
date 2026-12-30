@@ -514,12 +514,6 @@ const useThreadFocusDivider = (o: Options) => {
     offset: number;
     remeasured?: true;
   }>(undefined);
-  useLayoutEffect(
-    () => () => {
-      anchor.current = undefined;
-    },
-    []
-  );
   useLayoutEffect(() => {
     const previous = anchor.current;
     anchor.current = undefined;
@@ -563,9 +557,10 @@ const useThreadFocusDivider = (o: Options) => {
       return;
     }
     const view = readableScrollBounds(scroller);
+    // An instant jump can land a fraction of a pixel above the readable top.
     if (
       rect.height > 0 &&
-      rect.top >= view.top &&
+      rect.top >= view.top - 1 &&
       rect.top < view.bottom &&
       getComputedStyle(row).visibility !== 'hidden'
     )

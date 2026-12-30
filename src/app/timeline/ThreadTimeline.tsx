@@ -196,6 +196,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadReadingMemory
   );
   const visit = JSON.stringify([room.roomId, threadId, eventId, forkAt]);
+  const visitRef = useLatestRef(visit);
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const [focusItem, updateFocusItem] = useState<RoomTimelineFocusItem>();
   const focusToken = useRef<{ item: RoomTimelineFocusItem; visit: string; gesture?: number }>(
@@ -205,10 +206,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     (next) => {
       // Expiry and clearing a highlight do not start another jump.
       if (next && typeof next !== 'function')
-        focusToken.current = { item: next, visit, gesture: readerScrolledRef.current.generation };
+        focusToken.current = {
+          item: next,
+          visit: visitRef.current,
+          gesture: readerScrolledRef.current.generation,
+        };
       updateFocusItem(next);
     },
-    [readerScrolledRef, visit]
+    [readerScrolledRef, visitRef]
   );
   const threadUserScrolled = readerScrolledRef.current.value;
   const restoring = !!restore && !threadUserScrolled;

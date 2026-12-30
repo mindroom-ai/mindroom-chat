@@ -192,15 +192,19 @@ describe('thread focus divider', () => {
       tile.dataset.index = '4';
       tile.append(row);
       area.append(tile);
-      let tileTop = 570;
+      const oversized = state === 'oversized message';
+      const readableTop = 56;
+      area.style.scrollPaddingTop = `${readableTop}px`;
+      const scrollTop = 340;
       let messageInset = 10;
-      const messageHeight = state === 'oversized message' ? 740 : 64;
+      let tileTop = oversized ? scrollTop + readableTop - messageInset - 0.5 : 570;
+      const messageHeight = oversized ? 740 : 64;
       const tileHeight = () => messageInset + messageHeight + 26;
       const oldTileHeight = tileHeight();
       vi.spyOn(tile, 'offsetHeight', 'get').mockImplementation(tileHeight);
       const nearEnd = state === 'near the end';
       const sizes = { clientHeight: 700, scrollHeight: nearEnd ? 1050 : 1700 };
-      stubScrollGeometry(area, sizes, 340);
+      stubScrollGeometry(area, sizes, scrollTop);
       vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 700));
       vi.spyOn(tile, 'getBoundingClientRect').mockImplementation(
         () => new DOMRect(0, tileTop - area.scrollTop, 800, tileHeight())
@@ -243,6 +247,7 @@ describe('thread focus divider', () => {
       held = state === 'scroll held';
       if (state === 'superseded') options.focusItem = { ...focus };
       const before = row.getBoundingClientRect().top;
+      if (oversized) expect(before).toBe(readableTop - 0.5);
       // The virtualizer will correct the growth above the tile separately.
       const growthAbove = nearEnd ? 0 : 19;
       tileTop += growthAbove;
