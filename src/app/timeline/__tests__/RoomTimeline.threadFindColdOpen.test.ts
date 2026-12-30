@@ -28,7 +28,11 @@ vi.mock('../../shortcuts/findTarget', async (importOriginal) => ({
   useFindTarget: vi.fn(),
 }));
 
-importBeforeTests(() => import('../RoomTimeline'));
+importBeforeTests(async () => {
+  // Find indexes visible attachment filenames using the real renderer helper.
+  vi.doUnmock('../../messages/content/MsgTypeRenderers');
+  await import('../RoomTimeline');
+});
 
 const deferred = <T = void>() => {
   let resolve!: (value: T | PromiseLike<T>) => void;
