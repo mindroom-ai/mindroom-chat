@@ -127,7 +127,6 @@ const LOCALE_ADDITIONS = `${path.posix.dirname('src/app/i18n/locales/additions/e
 const startup = startupPrecache({
   startupModules: [
     'src/app/shell/clientPages.tsx',
-    'src/app/matrix/client/encryptedRoomCounts.ts',
     'src/app/account/status/PersonalStatusHost.tsx',
     'src/app/room/Room.tsx',
     'src/app/calls/HeaderCallButtons.tsx',

@@ -1,8 +1,17 @@
-import { ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react';
+import {
+  ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Box, Spinner, Text, config } from 'folds';
 import { KitButton } from '../ui/kit/Button';
 import { Dialog } from '../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { SplashScreen } from '../ui/splash/SplashScreen';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { SpecVersionsProvider } from '../matrix/hooks/useSpecVersions';
@@ -13,6 +22,8 @@ import { readCachedSpecVersions, writeCachedSpecVersions } from '../matrix/cache
 import { useOptionalClientConfig } from '../config/useClientConfig';
 import { getLoginPath, getOriginBaseUrl } from '../routes/pathUtils';
 import { withAddAccountSearchIf } from '../navigation/addAccount';
+import { cancelConnectingSession } from '../account/lifecycle/initMatrix';
+import { clearAllCacheAndReload } from '../account/lifecycle/sessionLifecycle';
 
 const EMPTY_SPEC_VERSIONS: ServerSpecVersions = { versions: [] };
 
@@ -22,8 +33,6 @@ type ProbeOutcome =
   | { status: 'ready'; versions: ServerSpecVersions }
   | ({ status: 'failed'; continued: boolean } & ProbeAttempt);
 
-type CacheRecovery = { busy: boolean; clearing: boolean; clearCache: () => void };
-
 type SpecVersionsProps = {
   baseUrl: string;
   /**
@@ -31,9 +40,8 @@ type SpecVersionsProps = {
    * cache miss the children then render without capabilities until it does.
    */
   allowCachedContent?: boolean;
-  cancelling?: boolean;
-  onCancel?: (loginHref: string) => void;
-  cacheRecovery: CacheRecovery;
+  mx?: MatrixClient;
+  onCancellingChange?: (cancelling: boolean) => void;
   children?: ReactNode;
 };
 
@@ -57,18 +65,16 @@ const useSessionRequest = (accessToken: string | undefined): typeof fetch =>
 function ConnectingSplash({
   onCancel,
   cancelling = false,
-  recoveryBusy = false,
 }: {
   onCancel?: () => void;
   cancelling?: boolean;
-  recoveryBusy?: boolean;
 }) {
   const { t } = useTranslation();
   return (
     <MindRoomSplashScreen message={t('sharedUi.specVersions.connectingToServer')}>
       {onCancel && (
         <KitButton
-          disabled={cancelling || recoveryBusy}
+          disabled={cancelling}
           before={cancelling ? <Spinner size="100" variant="Secondary" /> : undefined}
           onClick={onCancel}
         >
@@ -92,13 +98,18 @@ type ConnectionErrorProps = {
   baseUrl: string;
   onRetry: () => void;
   onContinue: () => void;
-  cacheRecovery: CacheRecovery;
 };
 
 /** The homeserver did not answer `/versions`: retry, go on without it, or start from scratch. */
-function ConnectionError({ baseUrl, onRetry, onContinue, cacheRecovery }: ConnectionErrorProps) {
+function ConnectionError({ baseUrl, onRetry, onContinue }: ConnectionErrorProps) {
   const { t } = useTranslation();
-  const { busy, clearing, clearCache } = cacheRecovery;
+  const [clearing, setClearing] = useState(false);
+
+  const clearCacheOnce = () => {
+    if (clearing) return;
+    setClearing(true);
+    clearAllCacheAndReload().catch(() => setClearing(false));
+  };
   const clearLabel = clearing
     ? t('sharedUi.specVersions.clearing')
     : t('sharedUi.specVersions.clearCacheAndReload');
@@ -122,9 +133,9 @@ function ConnectionError({ baseUrl, onRetry, onContinue, cacheRecovery }: Connec
             <KitButton
               size="lg"
               fullWidth
-              disabled={busy}
+              disabled={clearing}
               before={clearing ? <Spinner size="100" variant="Secondary" /> : undefined}
-              onClick={clearCache}
+              onClick={clearCacheOnce}
             >
               <RecoveryLabel>{clearLabel}</RecoveryLabel>
             </KitButton>
@@ -145,15 +156,16 @@ function ConnectionError({ baseUrl, onRetry, onContinue, cacheRecovery }: Connec
 export function SpecVersions({
   baseUrl,
   allowCachedContent = false,
-  cancelling = false,
-  onCancel,
-  cacheRecovery,
+  mx,
+  onCancellingChange,
   children,
 }: SpecVersionsProps) {
   const session = useActiveSession();
   const hashRouter = useOptionalClientConfig()?.hashRouter;
   const userId = session?.userId;
   const request = useSessionRequest(session?.accessToken);
+  const [cancelling, setCancelling] = useState(false);
+  const cancellingRef = useRef(false);
 
   const cachedVersions = useMemo(
     () => (userId ? readCachedSpecVersions(baseUrl, userId) : undefined),
@@ -221,33 +233,37 @@ export function SpecVersions({
     return () => controller.abort();
   }, [baseUrl, probeReason, request, userId]);
 
-  const handleCancel =
-    session && onCancel
-      ? () => {
-          if (cancelling || cacheRecovery.busy) return;
-          const otherAccounts = listSessions().some(
-            (stored) => stored.sessionId !== session.sessionId
-          );
-          const loginHref = `${getOriginBaseUrl(hashRouter)}${withAddAccountSearchIf(
-            getLoginPath(session.baseUrl),
-            otherAccounts
-          )}`;
-          onCancel(loginHref);
-        }
-      : undefined;
+  const handleCancel = session
+    ? () => {
+        if (cancellingRef.current) return;
+        cancellingRef.current = true;
+        setCancelling(true);
+        onCancellingChange?.(true);
+        const otherAccounts = listSessions().some(
+          (stored) => stored.sessionId !== session.sessionId
+        );
+        const loginHref = `${getOriginBaseUrl(hashRouter)}${withAddAccountSearchIf(
+          getLoginPath(session.baseUrl),
+          otherAccounts
+        )}`;
+        cancelConnectingSession(session, loginHref, mx).catch(() => {
+          cancellingRef.current = false;
+          setCancelling(false);
+          onCancellingChange?.(false);
+        });
+      }
+    : undefined;
 
   if (cancelling) {
     return <ConnectingSplash onCancel={handleCancel} cancelling />;
   }
 
   if (!showWithoutProbe) {
-    if (!outcome || retryAfterCredentials)
-      return <ConnectingSplash onCancel={handleCancel} recoveryBusy={cacheRecovery.busy} />;
+    if (!outcome || retryAfterCredentials) return <ConnectingSplash onCancel={handleCancel} />;
     if (outcome.status === 'failed') {
       return (
         <ConnectionError
           baseUrl={baseUrl}
-          cacheRecovery={cacheRecovery}
           onRetry={() => setProbe(undefined)}
           onContinue={() => setProbe({ baseUrl, userId, outcome: { ...outcome, continued: true } })}
         />

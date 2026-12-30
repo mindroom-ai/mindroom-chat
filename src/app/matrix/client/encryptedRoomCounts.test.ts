@@ -33,7 +33,8 @@ import {
   markShownThreadRepliesAsRead,
 } from '../../notifications/readReceipts';
 import { deferred } from '../../threads/open/test-utils/deferred';
-import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
+import { hasThreadActivity, threadActivityOrder } from '../threadTailCoverage';
+import { getFinishingEdit, getSyncedWireFinish, keepSyncedEdits } from './syncedEdits';
 import * as recoveryModule from './threadMentionRecovery';
 import {
   findReply,
@@ -1010,6 +1011,12 @@ describe('unread counts of an encrypted room', () => {
     { order: 'displaced readable finish, listing first', relistAt: 'before', decryptFinish: true },
     { order: 'displaced readable finish, listing last', relistAt: 'after', decryptFinish: true },
     {
+      order: 'displaced finish then same-sender retry after the receipt',
+      relistAt: 'after',
+      decryptFinish: true,
+      retryAfterReceipt: true,
+    },
+    {
       order: 'displaced markerless decrypted correction',
       relistAt: 'after',
       markerless: true,
@@ -1040,6 +1047,7 @@ describe('unread counts of an encrypted room', () => {
       relistAt,
       suppressed,
       missingParent,
+      retryAfterReceipt,
       unread = true,
     }) => {
       const f = await fixture(true);
@@ -1166,6 +1174,32 @@ describe('unread counts of an encrypted room', () => {
       await deliver([], serverAfter);
       expect(f.threadCount()).toBe(unread ? serverAfter : 0);
       expect(room.serverThreadUnreadNotifications?.[ROOT]?.notification_count).toBe(serverAfter);
+      if (retryAfterReceipt) {
+        const retry = encrypted('$listed-retry', AGENT, 50, replacesParent);
+        retry.content['io.mindroom.stream_status'] = 'streaming';
+        f.serverHolds([{ ...parent, unsigned: { 'm.relations': { 'm.replace': retry } } }]);
+        fetchParent.mockClear();
+        await deliver([retry], serverAfter);
+        const bufferedRetry = f.find(retry.event_id);
+        await f.decrypt(bufferedRetry, {
+          ...editContent('streaming'),
+          'm.relates_to': replacesParent,
+        });
+        expect(fetchParent).toHaveBeenCalledWith(ROOM, parent.event_id);
+        expect(findReply(thread, parent.event_id)).toBeUndefined();
+        expect(room.findEventById(parent.event_id)).toBeUndefined();
+        expect(thread.serverThreadSummary?.latest_event?.event_id).toBe(reply.event_id);
+        expect(thread.replayEvents).toEqual([bufferedRetry]);
+        expect(bufferedRetry.threadRootId).toBe(ROOT);
+        expect(bufferedRetry.getThread()).toBe(thread);
+        expect(getSyncedWireFinish(room, parent)).toBe(f.find(finish.event_id));
+        expect(f.receipt).toHaveBeenCalledOnce();
+        expect(room.serverThreadUnreadNotifications?.[ROOT]?.notification_count).toBe(1);
+        expect(f.threadCount()).toBe(1);
+        expect(
+          hasThreadActivity(thread, threadActivityOrder(thread, finish.origin_server_ts))
+        ).toBe(false);
+      }
       await deliver([], 0);
       expect(f.threadCount()).toBe(0);
     }

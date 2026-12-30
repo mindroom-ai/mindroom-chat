@@ -61,15 +61,11 @@ export const markClientClosed = (client: MatrixClient): void =>
  * Closing keeps the data. A save that comes after it fails on the closed connection, which the
  * store answers by leaving the database as it is.
  */
-export const closeClientAndWait = (client: MatrixClient): Promise<void> => {
+export const closeClient = (client: MatrixClient): void => {
   markClientClosed(client);
   client.stopClient();
-  return Promise.resolve(client.store?.destroy?.()).catch((error: unknown) => {
+  Promise.resolve(client.store?.destroy?.()).catch((error: unknown) => {
     // eslint-disable-next-line no-console
     console.warn('[client] could not close the sync store', error);
   });
-};
-
-export const closeClient = (client: MatrixClient): void => {
-  void closeClientAndWait(client);
 };

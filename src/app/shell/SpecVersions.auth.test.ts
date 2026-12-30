@@ -28,8 +28,6 @@ const flushPromises = () =>
     setImmediate(resolve);
   });
 
-const cacheRecovery = { busy: false, clearing: false, clearCache: vi.fn() };
-
 describe('SpecVersions authenticated cold start', () => {
   beforeEach(() => {
     const storage = new Map<string, string>();
@@ -68,7 +66,6 @@ describe('SpecVersions authenticated cold start', () => {
           SpecVersions,
           {
             baseUrl: 'https://example.com',
-            cacheRecovery,
           },
           React.createElement('div', null, 'child')
         )
@@ -145,7 +142,7 @@ describe('SpecVersions authenticated cold start', () => {
       renderer = create(
         React.createElement(
           SpecVersions,
-          { baseUrl: session.baseUrl, cacheRecovery },
+          { baseUrl: session.baseUrl, mx },
           React.createElement(Shell)
         )
       );

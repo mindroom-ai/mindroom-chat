@@ -642,8 +642,7 @@ describe('ClientRoot', () => {
       await recoveryButton?.props.onClick();
     });
 
-    const source = vi.mocked(clearAllCacheAndReload).mock.lastCall?.[0];
-    expect(typeof source === 'function' ? source() : source).toBe(client);
+    expect(vi.mocked(clearAllCacheAndReload)).toHaveBeenCalledWith(client);
   });
 
   it('retries startup with the latest rotated session credentials', async () => {

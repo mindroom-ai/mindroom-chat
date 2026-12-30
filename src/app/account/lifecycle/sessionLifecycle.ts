@@ -313,13 +313,8 @@ export const removeStoredSession = async (session: StoredSession): Promise<void>
   await removeSessionRecordAndLocalData(session);
 };
 
-export const clearAllCacheAndReload = async (
-  client?: MatrixClient | (() => MatrixClient | undefined),
-  onCommitted?: (mx: MatrixClient) => void
-): Promise<void> => {
+export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> => {
   await requireIdleMeetingCapture();
-  // Startup can still be opening its stores; invalidate that attempt only after preflight.
-  const mx = typeof client === 'function' ? client() : client;
   const liveSession = mx ? getMatrixClientSessionCleanupContext(mx) : undefined;
   const sessions = mergeSessionCleanupContexts([
     ...getStoredSessionCleanupContexts(),
@@ -329,8 +324,6 @@ export const clearAllCacheAndReload = async (
 
   try {
     if (mx) {
-      // Flushing deactivates the client before draining its remaining requests.
-      onCommitted?.(mx);
       await flushMindroomBeforeRevoke(mx);
       stopClientRuntime(mx);
     }

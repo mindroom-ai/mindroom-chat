@@ -36,9 +36,6 @@ const BUILD_FILE_FAILURE =
 
 const UNFINISHED_NAMES: ReadonlySet<string> = new Set(['AbortError', 'TimeoutError']);
 
-export const isBuildFileLoadError = (error: unknown): boolean =>
-  BUILD_FILE_FAILURE.test(text(fieldsOf(error)?.message) ?? '');
-
 const isOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
 
 /**
@@ -46,8 +43,10 @@ const isOffline = (): boolean => typeof navigator !== 'undefined' && navigator.o
  * while the page still ran the old build, so a new version is waiting. Offline, the same failure
  * is a dropped connection.
  */
-export const isMissingBuildFile = (error: unknown): boolean =>
-  isBuildFileLoadError(error) && !isOffline();
+export const isMissingBuildFile = (error: unknown): boolean => {
+  const message = text(fieldsOf(error)?.message);
+  return message !== undefined && BUILD_FILE_FAILURE.test(message) && !isOffline();
+};
 
 /** A request that never got an answer: no network, a refused connection, or a blocked fetch. */
 const isNoConnection = (fields: ErrorFields): boolean => {

@@ -174,20 +174,28 @@ export const hasThreadActivity = (
     const parent = edit.relationEventId;
     // A fresh listing can displace the original while the SDK still owns this relation.
     // Without the original we cannot verify its sender; only veto clearing the server count.
-    return (
-      isEventId(parent) &&
-      parent !== thread.id &&
-      edit.getRoomId() === room.roomId &&
-      edit.threadRootId === thread.id &&
-      edit.getThread() === thread &&
-      confirmed(edit) &&
-      isOpaque(edit.event, RelationType.Replace, parent) &&
-      hasOwnTerminalStreamMetadata(edit.getWireContent()) &&
-      follows(edit.event, parent) &&
-      !isKnownRedactedEventId(room, parent) &&
-      !findReply(thread, parent) &&
-      !room.findEventById?.(parent)
-    );
+    if (
+      !isEventId(parent) ||
+      parent === thread.id ||
+      edit.getRoomId() !== room.roomId ||
+      edit.threadRootId !== thread.id ||
+      edit.getThread() !== thread ||
+      !confirmed(edit) ||
+      !isOpaque(edit.event, RelationType.Replace, parent) ||
+      isKnownRedactedEventId(room, parent) ||
+      findReply(thread, parent) ||
+      room.findEventById?.(parent)
+    )
+      return false;
+    const uncovered = (finish: MatrixEvent) =>
+      confirmed(finish) &&
+      isOpaque(finish.event, RelationType.Replace, parent) &&
+      hasOwnTerminalStreamMetadata(finish.getWireContent()) &&
+      follows(finish.event, parent);
+    if (uncovered(edit)) return true;
+    // A newer same-sender checkpoint can replace the finish in the SDK buffer, not the count.
+    const finish = getSyncedWireFinish(room, { event_id: parent, sender: edit.getSender() });
+    return !!finish && uncovered(finish);
   };
   const summaryActivity = (reply: MatrixEvent | null | undefined) =>
     !!reply &&
