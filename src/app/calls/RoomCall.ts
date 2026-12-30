@@ -1081,6 +1081,11 @@ export class RoomCall {
     return this.leaving !== undefined || this.state.phase === 'failed';
   }
 
+  /** This call announced a membership, even if it is now reconnecting or withdrawing it. */
+  get hasAnnouncedMembership(): boolean {
+    return this.ownMembership !== undefined || this.hasConnected;
+  }
+
   /**
    * Gives the call up with the problem the panel shows, and lets go of everything it holds. The
    * first problem stays: a connection that dropped while connecting also fails the connect.

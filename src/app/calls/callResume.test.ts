@@ -199,7 +199,10 @@ describe('withdrawLeftoverMemberships', () => {
       roomWithCallState('!resumed', [mine, myScreen]),
       roomWithCallState('!left', [mine, myScreen], 'leave'),
     ]);
-    await withdrawLeftoverMemberships(mx, '!resumed');
+    const current: { roomId?: string } = {};
+    const sweep = withdrawLeftoverMemberships(mx, () => current.roomId);
+    current.roomId = '!resumed';
+    await sweep;
     expect(sendStateEvent.mock.calls).toEqual([
       ['!a', CALL_MEMBER, {}, mine.stateKey],
       ['!a', CALL_MEMBER, {}, myScreen.stateKey],

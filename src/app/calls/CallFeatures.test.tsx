@@ -83,7 +83,8 @@ const mount = (store: ReturnType<typeof createStore>) => {
 const runningCall = (
   withdrawal = Promise.resolve(),
   microphone = true,
-  phase: CallPhase = 'connected'
+  phase: CallPhase = 'connected',
+  hasAnnouncedMembership = true
 ) => {
   const leave = vi.fn(() => withdrawal);
   const active = {
@@ -91,6 +92,7 @@ const runningCall = (
     call: {
       room: { roomId: '!call:calls.test' },
       leave,
+      hasAnnouncedMembership,
       get stopped() {
         return phase === 'failed' || leave.mock.calls.length > 0;
       },
@@ -307,30 +309,30 @@ describe('CallFeatures', () => {
   });
 
   it.each([
-    { phase: 'failed', leaving: false, keepRoom: false },
-    { phase: 'connected', leaving: false, keepRoom: true },
-    { phase: 'connected', leaving: true, keepRoom: true },
+    { phase: 'connecting', announced: false, leaving: false, keepRoom: false },
+    { phase: 'failed', announced: true, leaving: false, keepRoom: false },
+    { phase: 'connected', announced: true, leaving: false, keepRoom: true },
+    { phase: 'connected', announced: true, leaving: true, keepRoom: true },
   ] as const)(
     'cleans up on first sync with a $phase replacement call (leaving: $leaving)',
-    async ({ phase, leaving, keepRoom }) => {
+    async ({ phase, announced, leaving, keepRoom }) => {
       vi.mocked(withdrawLeftoverMemberships).mockClear();
       rememberAgentCall();
       let finishLeave!: () => void;
       const withdrawal = new Promise<void>((resolve) => {
         finishLeave = resolve;
       });
-      const { active, leave } = runningCall(withdrawal, true, phase);
+      const { active, leave } = runningCall(withdrawal, true, phase, announced);
       if (leaving) void leave();
       const store = createStore();
       store.set(activeCallAtom, active);
       client.syncState = 'SYNCING';
       const unmount = mount(store);
       try {
-        await vi.waitFor(() =>
-          expect(withdrawLeftoverMemberships).toHaveBeenCalledWith(
-            client,
-            keepRoom ? active.call.room.roomId : undefined
-          )
+        await vi.waitFor(() => expect(withdrawLeftoverMemberships).toHaveBeenCalledOnce());
+        const keep = vi.mocked(withdrawLeftoverMemberships).mock.lastCall?.[1];
+        expect(typeof keep === 'function' ? keep() : keep).toBe(
+          keepRoom ? active.call.room.roomId : undefined
         );
         expect(sessionStorage.getItem(RESUME_KEY)).toBeNull();
       } finally {

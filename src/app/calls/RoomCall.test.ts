@@ -500,6 +500,7 @@ describe('RoomCall leave', () => {
       expect(stoppedAtNotification).toBe(true);
       expect(reentered).toBe(leaving);
       expect(call.getState().phase).toBe('connected');
+      expect(call.hasAnnouncedMembership).toBe(true);
       expect(session.leave).toHaveBeenCalledOnce();
     } finally {
       withdrawal.resolve(true);
@@ -550,12 +551,16 @@ describe('RoomCall join, left early', () => {
     const joining = call.join();
     await settle();
     expect(requestSfuGrant).toHaveBeenCalledTimes(1);
+    // First sync can reveal the old membership after this join passed its leftover check.
+    session.setMemberships([membership(ME, DEVICE)]);
+    expect(call.hasAnnouncedMembership).toBe(false);
     await call.leave();
     grant.resolve({ url: 'wss://sfu.calls.test', jwt: 'jwt' });
     await joining;
 
     expect(mediaRooms()).toHaveLength(0);
     expect(session.join).not.toHaveBeenCalled();
+    expect(session.leave).not.toHaveBeenCalled();
     expect(call.getState().phase).toBe('ended');
   });
 });
@@ -606,6 +611,7 @@ describe('RoomCall join', () => {
 
     const joining = call.join();
     await vi.waitFor(() => expect(session.join).toHaveBeenCalledTimes(1));
+    expect(call.hasAnnouncedMembership).toBe(true);
     // The others hear of the call while the media still connects.
     const media = onlyMediaRoom();
     expect(media.connect).toHaveBeenCalledWith('wss://sfu.calls.test', 'jwt');
@@ -2379,6 +2385,7 @@ describe('RoomCall rejoin after background disconnect', () => {
       setVisibility('visible');
       await vi.advanceTimersByTimeAsync(30_000);
       expect(session.join).toHaveBeenCalledTimes(1);
+      expect(call.hasAnnouncedMembership).toBe(true);
 
       session.setMemberships([]);
       await vi.advanceTimersByTimeAsync(0);
