@@ -910,7 +910,7 @@ describe('silent scheduled audits', () => {
 
   it.each([false, true])(
     'keeps recorded work and approval history after an edit into NO_REPLY (thread=%s)',
-    (threadView) => {
+    async (threadView) => {
       const { room } = fixture();
       const approval = event('$approval', 10, 'io.mindroom.tool_approval', {
         approval_id: 'approval-1',
@@ -968,12 +968,11 @@ describe('silent scheduled audits', () => {
       expect(screen.queryByRole('button', { name: /thought for/i })).toBeNull();
       expect(screen.queryByRole('button', { name: /compacted context/i })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
-      const reasoning = screen.queryByRole('button', { name: /thought for/i });
-      expect(reasoning, 'recorded reasoning toggle').not.toBeNull();
+      const reasoning = await screen.findByRole('button', { name: /thought for/i });
       const seam = screen.queryByRole('button', { name: /compacted context/i });
       expect(seam, 'successful compaction seam').not.toBeNull();
       expect(screen.queryByText('Checking the sample source.')).toBeNull();
-      fireEvent.click(reasoning!);
+      fireEvent.click(reasoning);
       expect(screen.getByText('Checking the sample source.')).toBeTruthy();
       fireEvent.click(seam!);
       expect(screen.getByText('Context compacted')).toBeTruthy();

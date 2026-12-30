@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
@@ -35,7 +35,6 @@ import {
 } from '../matrix/protocol/toolTrace';
 import { isToolHandoff } from '../matrix/protocol/toolHandoff';
 import { formatCostUsd, getAiRunTokenParts } from '../messages/agent-run/aiRunDisplay';
-import { ReplyReasoning } from '../messages/agent-run/Reasoning';
 import { ToolCallMessageContext } from '../messages/agent-run/toolCallStatus';
 import {
   extractPrimaryArg,
@@ -51,6 +50,10 @@ import * as css from './SilentRunAuditCard.css';
 
 const KEY = 'mindroomUi.messages.silentRun';
 const DEFAULT_RUNS = 10;
+// Reasoning pulls in the full rich-text renderer; load it only when quiet work is opened.
+const ReplyReasoning = lazy(async () => ({
+  default: (await import('../messages/agent-run/Reasoning')).ReplyReasoning,
+}));
 const isTriggerCheck = ({ content, wake, taskId }: FoldedSilentRun) => {
   const source = content[SOURCE_KIND_KEY];
   return (
@@ -137,9 +140,11 @@ function QuietReplyWork({ run, children }: { run: FoldedSilentRun; children: Rea
   );
   return (
     <ToolCallMessageContext value={{ roomId, eventId: run.id }}>
-      <ReplyReasoning content={run.content} htmlReactParserOptions={parserOptions}>
-        {children}
-      </ReplyReasoning>
+      <Suspense fallback={children}>
+        <ReplyReasoning content={run.content} htmlReactParserOptions={parserOptions}>
+          {children}
+        </ReplyReasoning>
+      </Suspense>
     </ToolCallMessageContext>
   );
 }
