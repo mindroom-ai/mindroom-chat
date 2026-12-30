@@ -140,15 +140,16 @@ function QuietReplyWork({ run, children }: { run: FoldedSilentRun; children: Rea
   );
   return (
     <ToolCallMessageContext value={{ roomId, eventId: run.id }}>
-      <Suspense fallback={children}>
+      <Suspense fallback={null}>
         <ReplyReasoning
           content={run.content}
           html={undefined}
           htmlReactParserOptions={parserOptions}
         >
-          {children}
+          {null}
         </ReplyReasoning>
       </Suspense>
+      {children}
     </ToolCallMessageContext>
   );
 }

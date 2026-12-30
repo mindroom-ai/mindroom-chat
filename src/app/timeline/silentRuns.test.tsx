@@ -68,6 +68,7 @@ import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { RoomProvider } from '../matrix/hooks/useRoom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import * as messageCopyText from '../messages/messageCopyText';
+import * as messageRenderers from '../plugins/messageRenderers';
 import { settingsAtom } from '../preferences/settings';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
@@ -1375,6 +1376,94 @@ describe('silent scheduled audits', () => {
     expect(await screen.findByText(fullPrompt)).toBeTruthy();
   });
 
+  it.each([
+    ['plain automation', {}],
+    ['chat action', { 'io.mindroom.ui_action': {} }],
+    ['human relay', { 'com.mindroom.source_kind': 'trusted_internal_relay' }],
+    ['unmarked preview', {}],
+    ['plugin renderer', { 'sample.renderer': true }],
+  ] satisfies [string, Record<string, unknown>][])(
+    'validates the hydrated generic wake: %s',
+    async (kind, extra) => {
+      const { mx, room } = fixture();
+      const automation = { 'com.mindroom.source_kind': 'hook_dispatch' };
+      const preview = {
+        msgtype: 'm.file',
+        body: 'Short preview',
+        url: 'mxc://example.org/generic-wake',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+        ...(kind !== 'unmarked preview' && automation),
+      };
+      const prompt = event('$hook', 10, 'm.room.message', preview);
+      const between = event('$human', 20, 'm.room.message', {
+        msgtype: 'm.text',
+        body: 'Keep this',
+      });
+      between.event.sender = MEMBER;
+      const answer = quietAnswer({ 'm.relates_to': replyTo('$hook') });
+      const { result } = renderQuietRoomFolds(room, [prompt, between, answer]);
+      expect(result.current.rows.rows).toContain(prompt);
+      const full = {
+        msgtype: 'm.text',
+        body: 'Review the entire sample report, including its final section.',
+        ...automation,
+        ...extra,
+      };
+      const renderer = vi.spyOn(messageRenderers, 'pickRenderer').mockImplementation((_, item) =>
+        item?.content['sample.renderer'] === true
+          ? {
+              id: 'sample',
+              tag: 'sample@1',
+              renderer: { match: () => true, Component: () => null },
+            }
+          : undefined
+      );
+      try {
+        await act(async () => {
+          await hydrateLongTextSource(
+            getLongTextSource(preview)!,
+            async () => JSON.stringify(full),
+            mx
+          );
+        });
+      } finally {
+        renderer.mockRestore();
+      }
+      if (kind !== 'plain automation') {
+        expect(result.current.rows.rows).toContain(prompt);
+        return;
+      }
+      expect(ids(result.current.rows.rows)).toEqual(['$human', '$answer']);
+      expect(result.current.rows.foldedRows.get('$hook')).toBe(1);
+      const fold = result.current.view.breaks.get('$answer')?.fold;
+      if (!fold || !('runs' in fold)) throw new Error('Expected a quiet fold');
+      render(
+        <MatrixClientProvider value={mx}>
+          <SilentRunBreak runs={fold.runs} />
+        </MatrixClientProvider>
+      );
+      fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /no reply/i }));
+        await import('../messages/agent-run/Reasoning');
+      });
+      expect(screen.getByText(full.body)).toBeTruthy();
+      expect(screen.queryByText(preview.body)).toBeNull();
+      const newer = { ...preview, url: 'mxc://example.org/newer-wake' };
+      act(() => {
+        prompt.makeReplaced(
+          event('$newer', 40, 'm.room.message', {
+            ...newer,
+            'm.new_content': newer,
+            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$hook' },
+          })
+        );
+        mx.emit(MatrixEventEvent.Replaced, prompt);
+      });
+      expect(result.current.rows.rows).toContain(prompt);
+    }
+  );
+
   it('renders formatted links in an expanded generic wake', () => {
     const { mx, room } = fixture();
     const prompt = event('$hook', 10, 'm.room.message', {
@@ -1622,6 +1711,120 @@ describe('silent scheduled audits', () => {
     expect(ids(projected.rows)).toEqual([ROOT, '$target-wake', '$target-run']);
     expect(projected.foldedRows.has('$target-wake')).toBe(false);
   });
+
+  it('projects a new-thread automation prompt only inside its own thread', async () => {
+    const root = event(ROOT, 0, 'm.room.message', {
+      msgtype: 'm.text',
+      body: '@fixture Check the sample report',
+      'com.mindroom.source_kind': 'hook_dispatch',
+      'com.mindroom.hook_source': 'automation/sample',
+      'com.mindroom.per_fire_thread_root': true,
+      'com.mindroom.original_sender': MEMBER,
+    });
+    const { add, renderThread, room } = await liveThread(root);
+    const answer = quietAnswer({
+      'm.relates_to': {
+        ...replyTo(ROOT),
+        rel_type: RelationType.Thread,
+        event_id: ROOT,
+        is_falling_back: false,
+      },
+    });
+    await add(answer);
+    const { result } = renderThread();
+    expect(result.current.ownThreadEvents).toEqual([root, answer]);
+    expect(result.current.threadEvents).toEqual([answer]);
+    expect(result.current.threadEventIndexMap.get(ROOT)).toBe(0);
+    expect(result.current.quietProjection?.source[0]).toBe(root);
+    expect(result.current.quietProjection?.foldedRows.get(ROOT)).toBe(0);
+    expect(projectRoom([root, answer], { room }).projection.rows).toContain(root);
+    const keepRoot = projectThreadSilentRuns(
+      [root, answer],
+      [],
+      ROOT,
+      undefined,
+      new Set(),
+      room,
+      false,
+      0,
+      new Set([ROOT])
+    );
+    expect(keepRoot.rows).toEqual([root, answer]);
+    const fork = projectThreadSilentRuns([root, answer], [], ROOT, answer, new Set(), room);
+    expect(fork.rows).toEqual([root, answer]);
+    expect(fork.foldedRows.size).toBe(0);
+
+    await act(() =>
+      add(
+        event('$second', 40, 'm.room.message', {
+          ...completion,
+          'm.relates_to': {
+            ...replyTo(ROOT),
+            rel_type: RelationType.Thread,
+            event_id: ROOT,
+            is_falling_back: false,
+          },
+        })
+      )
+    );
+    expect(result.current.threadEvents).toContain(root);
+    expect(result.current.quietProjection?.foldedRows.has(ROOT)).toBe(false);
+  });
+
+  it.each(['fallback', 'human', 'unloaded reply', 'reaction', 'attachment'])(
+    'leaves a thread root in place when it has %s',
+    async (reason) => {
+      const { room } = fixture();
+      const root = event(ROOT, 0, 'm.room.message', {
+        msgtype: 'm.text',
+        body: 'Sample prompt',
+        'com.mindroom.source_kind': 'hook_dispatch',
+        ...(reason === 'attachment' && {
+          [SUBMISSION_CONTENT_KEY]: {
+            id: 'report',
+            version: 2,
+            total: 2,
+            index: 1,
+            role: 'caption',
+            more: false,
+          },
+        }),
+      });
+      if (reason === 'human') root.event.sender = MEMBER;
+      if (reason === 'unloaded reply')
+        root.event.unsigned = { 'm.relations': { 'm.thread': { count: 2 } } };
+      const answer = quietAnswer({
+        'm.relates_to': {
+          ...replyTo(ROOT),
+          rel_type: RelationType.Thread,
+          event_id: ROOT,
+          is_falling_back: reason === 'fallback',
+        },
+      });
+      if (reason === 'reaction') {
+        const timeline = room.getUnfilteredTimelineSet();
+        await timeline.relations.aggregateChildEvent(
+          event('$reaction', 40, 'm.reaction', {
+            'm.relates_to': { rel_type: RelationType.Annotation, event_id: ROOT, key: '👍' },
+          }),
+          timeline,
+          root
+        );
+        expect(getEventReactions(timeline, ROOT)?.getRelations()).toHaveLength(1);
+      }
+      const { rows, foldedRows } = projectThreadSilentRuns(
+        [root, answer],
+        [],
+        ROOT,
+        undefined,
+        new Set(),
+        room
+      );
+      expect(rows).toEqual([root, answer]);
+      expect(foldedRows.has(ROOT)).toBe(false);
+      expect(foldedRows.has('$answer')).toBe(true);
+    }
+  );
 
   it('keeps the fork point when its audit sorts earlier at the same timestamp', () => {
     const { room } = fixture();

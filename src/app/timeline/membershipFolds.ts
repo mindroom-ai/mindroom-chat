@@ -1,4 +1,5 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
@@ -223,13 +224,16 @@ export const planMembershipFolds = (events: readonly MatrixEvent[], rules: Membe
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
   isSkipped: MembershipFoldRules['isSkipped'],
-  context?: QuietReplyContext
+  context?: QuietReplyContext,
+  threadRoot?: MatrixEvent
 ) => {
   const runs = new Map<string, FoldedSilentRun>();
   const byId = new Map<string, MatrixEvent>();
   const responses = new Map<string, MatrixEvent | null>();
   const absorbed = new Set<string>();
   const pairWakes = context && !context.keepWakes;
+  const rootId = threadRoot?.getId();
+  if (pairWakes && rootId && threadRoot) byId.set(rootId, threadRoot);
   for (const event of events) {
     const id = event.getId();
     if (!id || isRowlessTimelineEvent(event)) continue;
@@ -258,7 +262,22 @@ export const planSilentRunFolds = (
         (run.taskId !== undefined && !trustedInRoom(response, context.room))
       )
         continue;
-      const wake = readQuietWake(trigger, context);
+      const isOwnRoot = target === rootId;
+      if (
+        isOwnRoot &&
+        (run.taskId !== undefined ||
+          !response.isRelation(RelationType.Thread) ||
+          response.threadRootId !== target)
+      )
+        continue;
+      // Do not waive ownership for replies outside the loaded window, or for a room root.
+      const wake = readQuietWake(
+        trigger,
+        context,
+        isOwnRoot
+          ? getThreadReplyEventsForRoot(events, target).filter((event) => !event.status).length
+          : undefined
+      );
       if (!wake) continue;
       absorbed.add(target);
       run.wake = wake;

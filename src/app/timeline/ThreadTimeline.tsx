@@ -478,8 +478,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       const index = id === threadId ? undefined : threadEventIndexMap.get(id);
       if (index !== undefined) return index - 1;
     }
-    return threadEventIndexMap.get(threadId) ?? -1;
-  }, [showThreadLoadOlder, gapThread, threadEventIndexMap, threadId]);
+    // An absorbed root is no longer the start of the loaded rows.
+    return quietProjection?.foldedRows.has(threadId)
+      ? -1
+      : (threadEventIndexMap.get(threadId) ?? -1);
+  }, [showThreadLoadOlder, gapThread, quietProjection, threadEventIndexMap, threadId]);
   const threadLeadingOffset = threadLoadOlderAt === -1 ? 1 : 0;
   const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
   const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);

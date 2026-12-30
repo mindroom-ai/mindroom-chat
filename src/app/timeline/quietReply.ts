@@ -82,7 +82,8 @@ const readCandidate = (
   resolve: (
     original: Record<string, unknown>,
     latest: Record<string, unknown>
-  ) => Record<string, unknown> | undefined
+  ) => Record<string, unknown> | undefined,
+  loadedRootReplies = 0
 ) => {
   const id = event.getId();
   if (
@@ -92,7 +93,8 @@ const readCandidate = (
     event.getStateKey() !== undefined ||
     event.status ||
     event.isRedacted() ||
-    isRowlessTimelineEvent(event)
+    isRowlessTimelineEvent(event) ||
+    !trustedInRoom(event, room)
   )
     return undefined;
   const original = event.getOriginalContent<Record<string, unknown>>();
@@ -102,11 +104,15 @@ const readCandidate = (
   const content = resolve(original, latest);
   if (
     !content ||
-    !trustedInRoom(event, room) ||
-    (getKnownThreadReplyCount(event) ?? 0) > 0 ||
-    (room.getThread?.(id)?.length ?? 0) > 0 ||
-    (threadRecords?.get(id)?.status.replyCount ?? 0) > 0 ||
-    hasReplyOrReaction(room, event, timelineSet ?? room.getUnfilteredTimelineSet()) ||
+    (getKnownThreadReplyCount(event) ?? 0) > loadedRootReplies ||
+    (room.getThread?.(id)?.length ?? 0) > loadedRootReplies ||
+    (threadRecords?.get(id)?.status.replyCount ?? 0) > loadedRootReplies ||
+    hasReplyOrReaction(
+      room,
+      event,
+      timelineSet ?? room.getUnfilteredTimelineSet(),
+      loadedRootReplies ? 0 : undefined
+    ) ||
     (original.msgtype === 'm.text' &&
       (latest.msgtype === 'm.text' || latest.msgtype === 'm.file') &&
       relatedAttachmentKeys?.length &&
@@ -190,27 +196,44 @@ const AUTOMATION_KINDS: ReadonlySet<unknown> = new Set([
 
 export const readQuietWake = (
   event: MatrixEvent,
-  context: QuietReplyContext
+  context: QuietReplyContext,
+  loadedRootReplies?: number
 ): FoldedWake | undefined => {
   if (event.getId() === context.keepWakeId) return undefined;
-  const candidate = readCandidate(event, context, (original, latest) =>
-    AUTOMATION_KINDS.has(original[SOURCE_KIND_KEY]) ||
-    (original[SOURCE_KIND_KEY] === undefined &&
-      (REACTIVE_TRIGGER_ID_KEY in original || EXTERNAL_TRIGGER_ID_KEY in original))
-      ? latest
-      : undefined
+  const candidate = readCandidate(
+    event,
+    context,
+    (original, latest) => {
+      if (
+        !AUTOMATION_KINDS.has(original[SOURCE_KIND_KEY]) &&
+        !(
+          original[SOURCE_KIND_KEY] === undefined &&
+          (REACTIVE_TRIGGER_ID_KEY in original || EXTERNAL_TRIGGER_ID_KEY in original)
+        )
+      )
+        return undefined;
+      const source = getLongTextSource(latest);
+      if (!source) return latest;
+      // Only dedicated trigger disclosures can hydrate a wake that is already folded.
+      return (
+        getCachedLongTextContent(source, context.room.client) ??
+        (readTriggerWake(latest) ? latest : undefined)
+      );
+    },
+    loadedRootReplies
   );
   if (!candidate) return undefined;
-  const { original, content } = candidate;
+  const { original, latest, content } = candidate;
   const trigger = getLongTextSource(content) && readTriggerWake(content);
   const notice =
     readAgentNotice(content, event.getTs()) ??
     (trigger ? { kind: 'trigger-wake' as const, wake: trigger } : undefined);
   if (
-    isUserRelay(original) ||
-    isUserRelay(content) ||
-    readStreamStatus(content) ||
-    AI_RUN_METADATA_KEY in content ||
+    [original, latest, content].some(isUserRelay) ||
+    [latest, content].some(
+      (revision) => readStreamStatus(revision) || AI_RUN_METADATA_KEY in revision
+    ) ||
+    (latest !== content && readAgentNotice(latest, event.getTs())) ||
     (notice && notice.kind !== 'trigger-wake' && notice.kind !== 'todo-poke')
   )
     return undefined;
@@ -222,7 +245,7 @@ export const readQuietWake = (
     return undefined;
   if (
     !notice &&
-    (getLongTextSource(content) ||
+    (hasLongTextMetadata(content) ||
       (content.msgtype !== 'm.text' && content.msgtype !== 'm.notice') ||
       typeof content.body !== 'string' ||
       !content.body.trim())

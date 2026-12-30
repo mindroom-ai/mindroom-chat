@@ -16,6 +16,7 @@ import {
   registerThreadSilentRunsLoader,
 } from '../event-store/threads/loadedThreadSilentRuns';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
+import { parseThreadForkRef } from '../matrix/protocol/threadFork';
 import { matchesEnum } from '../lib/matchesEnum';
 import {
   isSilentScheduledEvent,
@@ -351,7 +352,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
   return snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
 }
 
-/** Keep the fork prefix and root in place; merge quiet answers and audits into the thread's own rows. */
+/** Merge quiet answers and audits into the thread's own rows, without folding a fork prefix. */
 export const projectThreadSilentRuns = (
   rows: MatrixEvent[],
   runs: MatrixEvent[],
@@ -364,7 +365,8 @@ export const projectThreadSilentRuns = (
   keepIds?: ReadonlySet<string>,
   context?: Omit<QuietReplyContext, 'room' | 'keepIds'>
 ) => {
-  const ownStart = Math.max(prefixLength, rows.findIndex((event) => event.getId() === rootId) + 1);
+  const rootIndex = rows.findIndex((event) => event.getId() === rootId);
+  const ownStart = Math.max(prefixLength, rootIndex + 1);
   const isSkipped = (event: MatrixEvent) =>
     ignored.has(event.getSender() ?? '') || (!showHiddenEvents && event.isRedacted());
   const auditEvents = runs.filter(
@@ -378,11 +380,17 @@ export const projectThreadSilentRuns = (
     ? ownRows.concat(auditEvents).sort(compareThreadRenderOrder)
     : ownRows;
   const forkEndId = forkEnd?.getId();
-  const folds = planSilentRunFolds(own, isSkipped, {
-    ...context,
-    room,
-    keepIds: forkEndId ? new Set([...(keepIds ?? []), forkEndId]) : keepIds,
-  });
+  const root = prefixLength === 0 && !forkEnd && rootIndex === 0 ? rows[0] : undefined;
+  const folds = planSilentRunFolds(
+    own,
+    isSkipped,
+    {
+      ...context,
+      room,
+      keepIds: forkEndId ? new Set([...(keepIds ?? []), forkEndId]) : keepIds,
+    },
+    parseThreadForkRef(root?.getOriginalContent()) ? undefined : root
+  );
   const prefix = rows.slice(0, ownStart).filter((event) => !isSilentScheduledEvent(event, room));
   const events =
     !auditEvents.length && own.length + prefix.length === rows.length ? rows : [...prefix, ...own];
