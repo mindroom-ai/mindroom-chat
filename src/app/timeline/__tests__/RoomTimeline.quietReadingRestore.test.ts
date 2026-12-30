@@ -13,6 +13,12 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 import { projectThreadSilentRuns } from '../useThreadSilentRuns';
 
+// Exercise the real scroll restore without the unrelated receipt polling that can outlive jsdom.
+vi.mock('../timelineReadReceiptController', () => {
+  const handleMarkAsRead = vi.fn();
+  return { useTimelineReadReceiptController: () => ({ handleMarkAsRead }) };
+});
+
 importBeforeTests(() => import('../RoomTimeline'));
 afterEach(cleanup);
 
