@@ -572,8 +572,7 @@ const useThreadFocusDivider = (o: Options) => {
     const view = readableScrollBounds(scroller);
     const fullyReadable = rect.top >= view.top && rect.bottom <= view.bottom;
     // A tall reply aligns at the readable start, with subpixel error.
-    const tallAtStart =
-      rect.height > view.bottom - view.top && Math.abs(rect.top - view.top) <= 1;
+    const tallAtStart = rect.height > view.bottom - view.top && Math.abs(rect.top - view.top) <= 1;
     if (
       rect.height > 0 &&
       (fullyReadable || tallAtStart) &&
