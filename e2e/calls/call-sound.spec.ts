@@ -23,6 +23,7 @@ test.use({
 type SoundProbe = {
   setHidden(hidden: boolean): void;
   allowPlayback(): void;
+  inboundAudioTracks(): Promise<number>;
   restarts: number;
   unmutedStarts: number;
 };
@@ -45,6 +46,15 @@ const installSyntheticMedia = (listener: boolean) => {
   };
 
   if (!listener) return;
+  const receivers = new Set<RTCRtpReceiver>();
+  window.RTCPeerConnection = class extends RTCPeerConnection {
+    constructor(config?: RTCConfiguration) {
+      super(config);
+      this.addEventListener('track', ({ track, receiver }) => {
+        if (track.kind === 'audio') receivers.add(receiver);
+      });
+    }
+  };
   let hidden = false;
   let blocked = true;
   const probe: SoundProbe = {
@@ -54,6 +64,19 @@ const installSyntheticMedia = (listener: boolean) => {
     },
     allowPlayback() {
       blocked = false;
+    },
+    async inboundAudioTracks() {
+      // Observe receipt independently of whether Chat attached a playback element.
+      const receiving = await Promise.all(
+        [...receivers].map(async (receiver) => {
+          const reports = await receiver.getStats();
+          return [...reports.values()].some(
+            (report: RTCInboundRtpStreamStats) =>
+              report.type === 'inbound-rtp' && (report.packetsReceived ?? 0) > 0
+          );
+        })
+      );
+      return receiving.filter(Boolean).length;
     },
     restarts: 0,
     unmutedStarts: 0,
@@ -83,7 +106,7 @@ const openCall = async (
   baseURL: string,
   user: DisposableUser,
   roomId: string,
-  listener = false
+  { listener = false, startMuted = listener }: { listener?: boolean; startMuted?: boolean } = {}
 ) => {
   const context = await browser.newContext({
     baseURL,
@@ -95,7 +118,7 @@ const openCall = async (
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
   await page.locator('[data-room-call-button]').click({ timeout: 60_000 });
   const panel = page.getByTestId('call-panel');
-  if (listener) {
+  if (startMuted) {
     await panel.getByRole('button', { name: 'Turn Off Microphone', exact: true }).click();
   }
   await panel.getByRole('button', { name: 'Join', exact: true }).click();
@@ -178,7 +201,7 @@ test('Sound Off survives audio unlock, tab return and another speaker', async ({
     [first, second].map(({ accessToken }) => joinRoom(HOMESERVER, accessToken, roomId))
   );
 
-  const { page, panel } = await openCall(browser, baseURL, listener, roomId, true);
+  const { page, panel } = await openCall(browser, baseURL, listener, roomId, { listener: true });
   await openCall(browser, baseURL, first, roomId);
   const unlock = panel.getByRole('button', { name: 'Play sound', exact: true });
   await expect(unlock).toBeVisible({ timeout: 60_000 });
@@ -211,11 +234,19 @@ test('Sound Off survives audio unlock, tab return and another speaker', async ({
   await expect.poll(async () => (await probeState(page)).restarts).toBeGreaterThan(restarts);
   await expectSilence('after LiveKit acquired audio input');
 
-  await openCall(browser, baseURL, second, roomId);
+  // Joining and publishing are separate: let the second speaker connect with their mic off.
+  const { panel: secondPanel } = await openCall(browser, baseURL, second, roomId, {
+    startMuted: true,
+  });
   await expect(panel.locator('[data-call-tile][data-connected="true"]')).toHaveCount(3, {
     timeout: 60_000,
   });
-  await expectSilence('with a new speaker');
+  const inboundAudioTracks = () =>
+    page.evaluate(() => (window as SoundProbeWindow).soundProbe.inboundAudioTracks());
+  await expect.poll(inboundAudioTracks).toBe(1);
+  await secondPanel.getByRole('button', { name: 'Turn On Microphone' }).click();
+  await expect.poll(inboundAudioTracks, { timeout: 30_000 }).toBe(2);
+  await expectSilence('after receiving audio from the new speaker');
   await panel.getByRole('button', { name: 'Turn On Sound' }).click();
   await expect
     .poll(() => output(page))
