@@ -239,9 +239,9 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         const disclosures = () => fold.findAllByProps({ 'data-message-disclosure-toggle': '' });
         const openActions = () =>
           fold.findAll((node) => node.type === 'button' && node.props.children === 'Open thread');
-          const click = (node: ReturnType<typeof disclosures>[number]) => {
-            act(() => (node.props.onClick as () => void)());
-          };
+        const click = (node: ReturnType<typeof disclosures>[number]) => {
+          act(() => (node.props.onClick as () => void)());
+        };
         expect(openActions()).toHaveLength(0);
         click(disclosures()[0]!);
         expect(openActions()).toHaveLength(0);
