@@ -83,7 +83,8 @@ main() {
       exit 2
     fi
   done
-  for slot in "${slots[@]}"; do bash "$repo/scripts/e2e-slot.sh" "$slot" preflight; done
+  trap stop_jobs INT TERM
+  for slot in "${slots[@]}"; do run_slot "$slot" preflight; done
 
   # The same default as scripts/e2e-slot.sh, whatever $TMPDIR says.
   snapshots="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}"
@@ -203,18 +204,14 @@ main() {
           ;;
       esac
       if printf '%s\n' "${playwright_options[@]}" | grep -q '^--project'; then projects=(); fi
-      # Keep SIGINT usable in the runner's children, even though we forward TERM.
-      set -m
       PLAYWRIGHT_JSON_OUTPUT_FILE="$run/json/$key.json" \
-        bash "$repo/scripts/e2e-slot.sh" "$slot" "${options[@]}" \
+        run_slot "$slot" "${options[@]}" \
         npx playwright test "$filter" "${projects[@]}" --reporter=list,json --output "$run/output/$key" \
-        "${playwright_options[@]}" </dev/null >"$run/logs/$key.log" 2>&1 &
-      set +m
-      wait "$!" || status=$?
+        "${playwright_options[@]}" >"$run/logs/$key.log" 2>&1 || status=$?
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$run/json/$key.json" "$run/logs/$key.log" "$server" \
         "$status" "$load" >>"$run/manifest.tsv"
       echo "e2e-suite: slot $slot $spec ($server) exit $status in $((SECONDS - started)) s" >&2
-      if [ "$status" = 125 ] || { [ "$status" != 0 ] && ! bash "$repo/scripts/e2e-slot.sh" "$slot" preflight; }; then
+      if [ "$status" = 125 ] || { [ "$status" != 0 ] && ! run_slot "$slot" preflight; }; then
         echo "e2e-suite: retiring slot $slot after a failed attempt" >&2
         return 1
       fi
@@ -222,7 +219,6 @@ main() {
   }
 
   local workers=() worker failed=0
-  trap stop_jobs INT TERM
   set -m
   for slot in "${slots[@]}"; do work "$slot" & workers+=("$!"); done
   set +m
@@ -237,6 +233,14 @@ main() {
       printf "\n" }' "$run/results.tsv" >&2
   echo "e2e-suite: results in $run/results.tsv" >&2
   return "$failed"
+}
+
+# Run preflights and specs the same way so stop_jobs can forward TERM during the wait.
+run_slot() {
+  set -m
+  bash "$repo/scripts/e2e-slot.sh" "$@" </dev/null &
+  set +m
+  wait "$!"
 }
 
 # Both the suite and a worker signal only their own jobs and wait for the slot to clean up.

@@ -33,15 +33,11 @@
 # scripts/e2e-slot.sh's E2E_MAX_CONCURRENT tokens, and each job builds the commit itself; choose
 # slot lists so the host is not overloaded while measuring.
 #
-# Every run keeps its snapshot and agent stack in a run directory of its own,
-# rw-<commit>-<host>-<slot> (the commit's first 8 characters), under /tmp, or on gce and gce-dev
-# under /work/tmp, the encrypted disk, with TMPDIR=/work/tmp for its other temporary files. A trap
-# on the host stops the run's agent stack and removes the run directory when the job's shell exits,
-# on success and on failure alike, and removes nothing whose name is not that run's. A job killed
-# with SIGKILL (a runner that kills hard on a timeout), or Ctrl-C on this script, can skip the trap
-# and leave the run directory and a running agent stack behind: stop the stack with
-# `scripts/e2e-slot.sh <slot> down` and that run's E2E_AGENT_STACK_ROOT=<run directory>/agents,
-# then remove the directory by hand.
+# Each invocation gets a private rw-<commit>-<host>-<slot>.* directory on the runner under /tmp,
+# or /work/tmp on gce, with its own snapshot and agent roots.
+# The slot runner owns teardown; this wrapper only collects artifacts and removes its private
+# directory after success with no agent state left.
+# On failure or abrupt interruption, inspect the retained directory before cleaning up.
 # Exits non-zero when any run failed or left no results, and lists which.
 set -euo pipefail
 
@@ -69,7 +65,7 @@ if [ "$#" -gt 0 ]; then
         exit 2
         ;;
       E2E_SNAPSHOT_ROOT=* | E2E_AGENT_STACK_ROOT=* | TMPDIR=*)
-        echo "matrix: ${assignment%%=*} is set by this script (each run's directory, which its trap removes); it cannot be given" >&2
+        echo "matrix: ${assignment%%=*} is set by this script for each invocation; it cannot be given" >&2
         exit 2
         ;;
       [A-Za-z_]*=*) env_args+=(--env "$assignment") ;;
@@ -110,29 +106,23 @@ run_one() {
       run_env+=(--env TMPDIR=/work/tmp)
       ;;
   esac
-  run_env+=(--env "E2E_SNAPSHOT_ROOT=$base/$run/snap" --env "E2E_AGENT_STACK_ROOT=$base/$run/agents")
-  # The inner script runs on the host, in the commit's worktree. A snapshot run leaves its
-  # test-results/ in the snapshot, so it copies the perf results into the worktree's, which
-  # --artifacts brings back, and beside them the scripts of the build it served (only when there
-  # are results, so a run without any still counts as failed); the trap then stops the run's agent
-  # stack (already stopped after a run that was not killed) and removes the run's directory
-  # (snapshot, build, agent stack) on every exit path, only when it is an absolute path whose last
-  # part is this run's name, and the exit code stays Playwright's.
+  # Keep the archived runner and collect its artifacts without tearing down a slot from here.
   local inner
-  inner=": \"\${E2E_SNAPSHOT_ROOT:?}\" \"\${E2E_AGENT_STACK_ROOT:?}\"
-run_dir=\"\$(dirname \"\${E2E_SNAPSHOT_ROOT:?}\")\"
+  inner="run_dir=\"\$(mktemp -d '$base/$run.XXXXXXXX')\" || exit
+export E2E_SNAPSHOT_ROOT=\"\$run_dir/snap\" E2E_AGENT_STACK_ROOT=\"\$run_dir/agents\"
 finish() {
+  rc=\$?
   mkdir -p test-results/perf
   cp -a \"\$E2E_SNAPSHOT_ROOT/slot-$slot/test-results/perf/real-work\" test-results/perf/ || true
   if [ -d test-results/perf/real-work ]; then
     mkdir -p test-results/perf/real-work/served-build/assets
     cp \"\$E2E_SNAPSHOT_ROOT/builds/$commit/assets/\"*.js test-results/perf/real-work/served-build/assets/ || true
   fi
-  python3 scripts/agent-stack/stack.py $slot down || true
-  case \"\$run_dir\" in
-    /*/$run) cd / && rm -rf \"\$run_dir\" ;;
-    *) echo \"matrix: not removing \$run_dir\" >&2 ;;
-  esac
+  if [ \"\$rc\" = 0 ] && ! compgen -G \"\$E2E_AGENT_STACK_ROOT/slot-*\" >/dev/null; then
+    cd / && rm -rf -- \"\$run_dir\"
+  else
+    echo \"matrix: keeping \$run_dir for recovery\" >&2
+  fi
 }
 trap finish EXIT
 mkdir -p \"\$E2E_SNAPSHOT_ROOT\" \"\$E2E_AGENT_STACK_ROOT\"

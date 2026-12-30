@@ -194,11 +194,10 @@ run_check() {
 
 check_build() {
   local rc=0
-  # This check is already a background job of the gate. Forward cancellation to its build child.
+  # Forward cancellation while waiting for the build or its bundle reporter.
   trap cancel_build INT TERM
   bash "$checkout/scripts/e2e-slot.sh" build "$sha" >"$logs/build.log" 2>&1 &
   wait "$!" || rc=$?
-  trap - INT TERM
   if [ "$rc" != 0 ]; then
     echo "exit $rc"
     return "$rc"
@@ -207,7 +206,8 @@ check_build() {
   local build="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}/builds/$sha" sizes
   [[ "$build" = /* ]] || build="$checkout/$build"
   node "$tree/scripts/perf/bundle-report.mjs" "$build" --budget "$tree/scripts/perf/bundle-budget.json" \
-    >"$logs/bundle.log" 2>&1 || rc=$?
+    >"$logs/bundle.log" 2>&1 &
+  wait "$!" || rc=$?
   sizes="$(grep -E '^(ok  |FAIL) initial JS' "$logs/bundle.log" | sed -E 's/^(ok  |FAIL) //')"
   if [ "$rc" = 0 ]; then
     echo "vite build and the spec fixture pages; $sizes"

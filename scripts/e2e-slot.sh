@@ -129,7 +129,7 @@ main() {
   export E2E_AGENT_STACK_ROOT="$agent_root"
   if [[ -e "$live" || -L "$live" ]]; then fail "a live deployment or E2E run claims the slot ($live)"; fi
   if [ "$1" = preflight ]; then
-    check_idle
+    run_child check_idle
     exit
   fi
   setup_snapshots
@@ -274,24 +274,44 @@ check_ports() {
 import errno
 import socket
 import sys
+import time
 
 slot, *ports = sys.argv[1:]
+wait = ports[0] == "--wait"
+if wait:
+    ports.pop(0)
 for value in dict.fromkeys(ports):
     if not (value.isascii() and value.isdecimal() and len(value) <= 5 and 0 < int(value) < 65536):
         sys.exit(f"e2e-slot {slot}: invalid TCP port {value!r}")
     port = int(value)
-    with socket.socket() as probe:
-        probe.settimeout(0.2)
-        if probe.connect_ex(("127.0.0.1", port)) != errno.ECONNREFUSED:
+    deadline = time.monotonic() + (2 if wait else 0)
+    while True:
+        with socket.socket() as probe:
+            probe.settimeout(0.2)
+            if probe.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED:
+                break
+        if time.monotonic() >= deadline:
             sys.exit(f"e2e-slot {slot}: port {port} is busy or unknown; pick another slot")
+        time.sleep(0.1)
 PYTHON
+}
+
+# Bound read-only Docker probes even when the daemon stops answering.
+docker_ps() {
+  python3 -c '
+import subprocess, sys
+try:
+    sys.exit(subprocess.run(["docker", "ps", "--all", *sys.argv[1:]], timeout=10).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit("docker ps did not finish within 10 seconds")
+' "$@"
 }
 
 check_idle() {
   local states app_port="${E2E_PORT-$E2E_APP_PORT}"
   check_ports "$E2E_APP_PORT" "$E2E_MATRIX_PORT" "$app_port"
   if [ "$app_port" -eq "$E2E_MATRIX_PORT" ]; then fail 'app and Matrix ports must differ'; fi
-  states=$(docker ps --all --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format 'state={{.State}}') ||
+  states=$(docker_ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format 'state={{.State}}') ||
     fail "cannot inspect Compose project $COMPOSE_PROJECT_NAME"
   [[ -z "$states" || "$states" =~ ^state=exited($'\n'state=exited)*$ ]] ||
     fail "Compose project $COMPOSE_PROJECT_NAME is active or unknown; pick another slot"
@@ -301,7 +321,7 @@ check_idle() {
 
 rtc_docker_idle() {
   local names
-  names=$(docker ps --all --filter "name=^/mindroom-client-e2e-rtc-$slot-livekit$" --format '{{.Names}}') &&
+  names=$(docker_ps --filter "name=^/mindroom-client-e2e-rtc-$slot-livekit$" --format '{{.Names}}') &&
     [ -z "$names" ] || fail 'cannot confirm that the slot has no LiveKit container'
 }
 
@@ -316,8 +336,9 @@ stop_owned() {
   step() { (owns_slot && without_token "$@") || failed=1; }
   if [ "${cleanup_rtc:-0}" = 1 ]; then
     step bash "$rtc_script" "$slot" down
-    # The legacy RTC helper can return success even if Docker did not remove LiveKit.
+    # The legacy helper ignores removal failures and does not wait for auth to stop.
     step rtc_docker_idle
+    step check_ports --wait "$((29500 + slot))"
   fi
   if [ "${cleanup_matrix:-0}" = 1 ]; then
     if [ "$fresh" = 1 ]; then

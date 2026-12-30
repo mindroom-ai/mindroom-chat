@@ -5,23 +5,33 @@ from __future__ import annotations
 import errno
 import json
 import re
-import socket
+import shutil
 import subprocess
 import time
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
-from scripts.test_e2e_plugin_dirs import FAKE_NPX, HAS_FLOCK, PluginDirTestCase
+from scripts.test_e2e_plugin_dirs import FAKE_NPX, HAS_FLOCK, REPOSITORY, PluginDirTestCase
 
 DOCKER = """#!/bin/bash
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 case "$1" in
-  ps) printf '%s' "${DOCKER_STATES:-}"; exit "${DOCKER_PROBE_STATUS:-0}" ;;
+  ps)
+    if [[ -f "$STATE/hang-probe" ]]; then exec block; fi
+    printf '%s' "${DOCKER_STATES:-}"; exit "${DOCKER_PROBE_STATUS:-0}" ;;
 esac
 if [[ "$*" == *'down --volumes'* && -f "$STATE/fail-down" ]]; then exit 1; fi
-if [[ "$*" == *'down --volumes'* && -f "$STATE/command-running" ]]; then
-  touch "$STATE/down-too-soon"
+if [[ "$*" == *'down --volumes'* ]]; then
+  if [[ -f "$STATE/command-running" || -f "$STATE/running-$COMPOSE_PROJECT_NAME" ]]; then
+    touch "$STATE/down-too-soon"
+  fi
+  hold="$STATE/hold-$COMPOSE_PROJECT_NAME"
+  if [[ -f "$hold" ]]; then
+    touch "$STATE/teardown-$COMPOSE_PROJECT_NAME"
+    while [[ -f "$hold" && ! -e "$STATE/finish-command" ]]; do sleep 0.05; done
+  fi
 fi
 """
 WAIT = """trap 'rm -f "$STATE/command-running"; exit 0' INT TERM
@@ -42,6 +52,7 @@ class SlotOwnershipTests(PluginDirTestCase):
             "scripts/e2e-results-tsv.mjs": "",
             "scripts/push-gate.sh": "",
             "scripts/private-dir.sh": "",
+            "scripts/perf/real-work/matrix.sh": "",
             "scripts/with-fhs-bin.sh": "exec \"$@\"\n",
             "scripts/agent-stack/stack.py": "pass\n",
             "scripts/e2e-rtc.sh": "exit 0\n",
@@ -74,7 +85,8 @@ class SlotOwnershipTests(PluginDirTestCase):
 
     @contextmanager
     def running(self, *command: str) -> Iterator[subprocess.Popen[str]]:
-        with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as run:
+        with subprocess.Popen(command, cwd=self.app, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as run:
             try:
                 yield run
             finally:
@@ -88,11 +100,13 @@ class SlotOwnershipTests(PluginDirTestCase):
                         run.communicate(timeout=4)
 
     def wait_for_command(self, run: subprocess.Popen[str]) -> None:
+        self.wait_for_files(run, "command-running")
+
+    def wait_for_files(self, run: subprocess.Popen[str], *names: str, present: bool = True) -> None:
         deadline = time.monotonic() + 10
-        while not (self.tmp / "command-running").exists():
-            if run.poll() is not None:
-                self.fail(f"command did not start: {run.communicate()}")
-            self.assertLess(time.monotonic(), deadline, "command did not start")
+        while not all((self.tmp / name).exists() == present for name in names):
+            self.assertIsNone(run.poll(), f"process exited before {names}")
+            self.assertLess(time.monotonic(), deadline, f"timed out waiting for {names}")
             time.sleep(0.025)
 
     def test_claim_excludes_live_and_other_snapshot_roots_until_command_exits(self) -> None:
@@ -145,13 +159,16 @@ class SlotOwnershipTests(PluginDirTestCase):
 
     def test_fresh_checks_slot_zero_ports_and_compose_before_reset(self) -> None:
         for port in (4200, 28008):
-            with self.subTest(port=port), socket.socket() as listener:
-                listener.bind(("127.0.0.1", port))
-                listener.listen()
-                result = self.run_slot("00", "--fresh", "true")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(f"port {port}", result.stderr)
-                self.assertFalse(self.log.exists())
+            with self.subTest(port=port):
+                busy = Path(self.env["PYTHONPATH"]) / f"busy-{port}"
+                busy.touch()
+                try:
+                    result = self.run_slot("00", "--fresh", "true")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"port {port}", result.stderr)
+                    self.assertFalse(self.log.exists())
+                finally:
+                    busy.unlink()
         for env in ({"DOCKER_STATES": "state=running\n"}, {"DOCKER_PROBE_STATUS": "1"}):
             with self.subTest(env=env):
                 result = self.run_slot("0", "--fresh", "true", **env)
@@ -184,28 +201,78 @@ touch "$STATE/fail-down"
         self.assertIn("teardown failed", (run / "logs/a.spec.ts.log").read_text())
         self.assertIn("command=e2e-slot.sh 98", (self.live / "98.live.json").read_text())
 
-    def test_suite_signals_its_runner_and_waits_for_owned_cleanup(self) -> None:
-        self.install("npx", "#!/bin/sh\n" + WAIT)
+    def test_suite_waits_for_both_owned_cleanups(self) -> None:
+        projects = [f"mindroom-client-e2e-{slot}" for slot in (98, 99)]
+        self.install("npx", "#!/bin/sh\n" + WAIT.replace("command-running", "running-$COMPOSE_PROJECT_NAME"))
+        with self.running(*self.command("e2e-suite", "--dev", "--slots", "98,99", "e2e/a.spec.ts", "e2e/b.spec.ts")) as suite:
+            self.wait_for_files(suite, *(f"running-{p}" for p in projects))
+            for project in projects:
+                (self.tmp / f"hold-{project}").touch()
+            suite.terminate()
+            self.wait_for_files(suite, *(f"teardown-{p}" for p in projects))
+            with self.assertRaises(subprocess.TimeoutExpired):
+                suite.wait(timeout=0.2)
+            (self.tmp / f"hold-{projects[0]}").unlink()
+            self.wait_for_files(suite, "claims/98.live.json", present=False)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                suite.wait(timeout=0.2)
+            (self.tmp / f"hold-{projects[1]}").unlink()
+            self.assertEqual(suite.wait(timeout=8), 130)
+        self.assertFalse((self.tmp / "down-too-soon").exists())
+        self.assertEqual(self.log.read_text().count("down --volumes"), 4)
+        self.assertEqual(list(self.live.iterdir()), [])
+
+    def cancel_suite_probe(self) -> None:
         with self.running(*self.command("e2e-suite", "--dev", "--slots", "98", "e2e/a.spec.ts")) as suite:
             self.wait_for_command(suite)
             suite.terminate()
-            suite.communicate(timeout=12)
-            self.assertNotEqual(suite.returncode, 0)
-        self.assertFalse((self.tmp / "command-running").exists())
-        self.assertFalse((self.tmp / "down-too-soon").exists())
-        self.assertEqual(self.log.read_text().count("down --volumes"), 2)
-        self.assertEqual(list(self.live.iterdir()), [])
+            self.assertEqual(suite.wait(timeout=5), 130)
+            self.assertFalse((self.tmp / "command-running").exists())
 
-    def cancel_gate(self, slots: str) -> None:
+    def test_suite_cancels_initial_docker_probe(self) -> None:
+        (self.tmp / "hang-probe").touch()
+        self.cancel_suite_probe()
+
+    def test_suite_cancels_docker_probe_after_a_failed_spec(self) -> None:
+        self.install("npx", '#!/bin/sh\ntouch "$STATE/hang-probe"\nexit 1\n')
+        self.cancel_suite_probe()
+
+    def test_refused_agent_root_is_named_and_claim_is_retained(self) -> None:
+        scripts = self.app / "scripts"
+        for name in ("agent-stack/stack.py", "matrix_http.py"):
+            (scripts / name).write_bytes((REPOSITORY / "scripts" / name).read_bytes())
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        agents = self.tmp / "agents"
+        agents.symlink_to(elsewhere)
+        result = self.run_slot("98", "--fresh", "true")
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"agent-stack: refusing {agents}:", result.stderr)
+        self.assertIn("teardown failed", result.stderr)
+        self.assertTrue((self.live / "98.live.json").is_file())
+
+    def test_rtc_authorization_lingers_after_down_so_claim_stays(self) -> None:
+        (self.app / "scripts/e2e-rtc.sh").write_text('''#!/bin/sh
+case "$2" in
+  up) touch "$PYTHONPATH/busy-$((29500 + $1))" ;;
+  down) touch "$STATE/rtc-down" ;;
+esac
+''')
+        result = self.run_slot("98", "--fresh", "--rtc", "true")
+        self.assertTrue((self.tmp / "rtc-down").exists(), result.stderr)
+        self.assertEqual(result.returncode, 125, result.stderr)
+        self.assertIn("port 29598", result.stderr)
+        self.assertTrue((self.live / "98.live.json").is_file())
+
+    def cancel_gate(self, slots: str, node: str = "#!/bin/sh\nexit 0\n") -> None:
         key = self.tmp / "synthetic-key"
         key.write_text("FIXTURE=not-a-real-key\n")
-        self.install("node", "#!/bin/sh\nexit 0\n")
+        self.install("node", node)
         self.env.update(PUSH_GATE_ROOT=str(self.tmp / "gate"), PUSH_GATE_KEY_FILE=str(key))
         with self.running(*self.command("push-gate", str(self.app), "--slot", slots, "--base", self.sha)) as gate:
             self.wait_for_command(gate)
             gate.terminate()
-            gate.communicate(timeout=12)
-            self.assertNotEqual(gate.returncode, 0)
+            self.assertEqual(gate.wait(timeout=8), 130)
         self.assertFalse((self.tmp / "command-running").exists())
         self.assertEqual(list(self.live.iterdir()), [])
         self.assertEqual(list(self.snapshots.glob("build-source.*")), [])
@@ -213,6 +280,11 @@ touch "$STATE/fail-down"
     def test_gate_cancels_slot_free_build_without_down_on_any_slot(self) -> None:
         self.install("npx", '#!/bin/sh\n[ "$1" = vite ] || exit 0\n' + WAIT)
         self.cancel_gate("0,98")
+        self.assertFalse(self.log.exists())
+
+    def test_gate_cancels_budget_reporter_with_no_slot_in_use(self) -> None:
+        node = '#!/bin/sh\ncase "$1" in */bundle-report.mjs)\n' + WAIT + ';; esac\n'
+        self.cancel_gate("0,98", node)
         self.assertFalse(self.log.exists())
 
     def test_gate_waits_for_the_suite_to_clean_up_its_running_slot(self) -> None:
@@ -230,6 +302,53 @@ touch "$STATE/fail-down"
         self.cancel_gate("98")
         self.assertEqual(self.log.read_text().count("down --volumes"), 2)
         self.assertFalse((self.tmp / "down-too-soon").exists())
+
+    def test_benchmarks_do_not_delete_a_concurrent_or_lost_claims_data(self) -> None:
+        # Run the actual remote payload locally in the fixture; restrict its /tmp roots to our directory.
+        self.install("remote", r'''#!/bin/bash
+while [[ "$1" = -* ]]; do
+  case "$1" in
+    --env) export "${2/\/tmp\/rw-/$STATE/rw-}"; shift ;;
+    --timeout) shift ;;
+  esac
+  shift
+done
+shift 3
+exec "$@"
+''')
+        self.install("mktemp", '''#!/bin/bash
+if [[ "$1" = -d && "$2" = /tmp/rw-* ]]; then set -- -d "$STATE/${2##*/}"; fi
+exec "$REAL_MKTEMP" "$@"
+''')
+        mktemp = shutil.which("mktemp")
+        assert mktemp is not None
+        self.env.update(MRC_REMOTE_TEST=str(self.tmp / "bin/remote"), REAL_MKTEMP=mktemp)
+        (self.app / "scripts/agent-stack/stack.py").write_text(
+            'import os\nfrom pathlib import Path\nPath(os.environ["STATE"], "stack-down").touch()\n'
+        )
+        self.install("npx", '#!/bin/sh\nif [ "$1" = playwright ]; then\n'
+                     'printf "%s\\n" "$E2E_SNAPSHOT_ROOT" > "$STATE/benchmark-root"\n'
+                     + WAIT + 'exit 0\nfi\n' + FAKE_NPX)
+        matrix = self.command("perf/real-work/matrix", self.sha)
+        owner_out = self.tmp / "owner"
+        with self.running(*matrix, str(owner_out), "dev:98") as owner:
+            self.wait_for_command(owner)
+            owner_snap = Path((self.tmp / "benchmark-root").read_text().strip())
+            entrant = subprocess.run([*matrix, str(self.tmp / "entrant"), "dev:98"], cwd=self.app, env=self.env,
+                                     capture_output=True, text=True, timeout=12)
+            self.assertNotEqual(entrant.returncode, 0)
+            self.assertIn("claims the slot", (self.tmp / "entrant/dev-98.log").read_text())
+            self.assertTrue((owner_snap / "slot-98").is_dir())
+            self.assertFalse((self.tmp / "stack-down").exists())
+            live = self.live / "98.live.json"
+            live.unlink()
+            live.write_text('{"status":"starting"}')
+            (self.tmp / "finish-command").touch()
+            self.assertNotEqual(owner.wait(timeout=12), 0)
+        self.assertIn("lost the slot claim", (owner_out / "dev-98.log").read_text())
+        self.assertTrue((owner_snap / "slot-98").is_dir())
+        self.assertFalse((self.tmp / "stack-down").exists())
+        self.assertEqual(live.read_text(), '{"status":"starting"}')
 
 
 if __name__ == "__main__":
