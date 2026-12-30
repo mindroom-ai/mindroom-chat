@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import select
 import shutil
@@ -221,6 +222,32 @@ class SlotPreviewTests(PluginDirTestCase):
         commit_build = self.snapshots / "builds" / self.sha
         self.assertEqual(self.preview_build_dir(server), commit_build)
         self.assertEqual((commit_build / "plugins").read_text(), "\n")
+
+    def test_managed_server_command_executes_in_a_posix_shell_with_unicode_paths(self) -> None:
+        self.app = self.app.rename(self.tmp / "app checkout café")
+        vite = self.app / "node_modules/vite/bin/vite.js"
+        vite.parent.mkdir(parents=True)
+        vite.write_text("require('node:fs').writeFileSync(process.env.ARGV, JSON.stringify(process.argv.slice(2)));\n")
+        argv = self.tmp / "argv.json"
+        shell = shutil.which("dash") or "/bin/sh"
+        for mode, plugin in (("--fresh", ""), ("--preview", ""), ("--preview", str(self.plugin("plugin")))):
+            with self.subTest(mode=mode, plugin=bool(plugin)):
+                argv.unlink(missing_ok=True)
+                expected = ["--port", "47123", "--strictPort"]
+                child = 'export E2E_PORT=47123; exec "$1" -c "$E2E_SERVER_COMMAND"'
+                if mode == "--preview":
+                    child = 'case "$E2E_SERVER_COMMAND" in *" vite preview "*) ;; *) exit 17;; esac; ' + child
+                    expected = ["preview", "--host", "127.0.0.1", *expected, "--outDir",
+                                f"../builds/{'slot-98' if plugin else self.sha}"]
+                result = subprocess.run(
+                    ["bash", str(self.app / "scripts/e2e-slot.sh"), "98", mode, "sh", "-ec", child, "web-server", shell],
+                    env=self.env | {"LC_ALL": "C", "ARGV": str(argv), "MINDROOM_CLIENT_PLUGINS": plugin},
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(argv.read_text()), expected)
+                self.assertFalse(list((self.tmp / "slots").iterdir()))
+                self.assertFalse(list(self.snapshots.glob("*.vite")))
 
     def test_a_directory_in_both_variables_is_copied_once(self) -> None:
         plugin = self.plugin("plugin")

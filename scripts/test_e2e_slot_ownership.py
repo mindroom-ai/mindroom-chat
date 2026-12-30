@@ -1080,7 +1080,10 @@ time.sleep(20)
                     self.assertFalse(listening(port))
                     late = subprocess.run(Path(f"{self.ready}.command").read_text(), shell=True, timeout=2,
                                           cwd=self.snapshots / "slot-1" if preview else self.repo,
-                                          env=self.env, capture_output=True, text=True)
+                                          env=self.env | {"E2E_SLOT_CLAIM": str(claim),
+                                                          "E2E_SLOT_VITE_HELPER": str(self.repo / "scripts/e2e-vite.py"),
+                                                          "E2E_SLOT_VITE_PERMIT": str(self.snapshots / f"{claim.name}.vite")},
+                                          capture_output=True, text=True)
                     self.assertNotEqual(late.returncode, 0)
                     self.assertIn("managed Vite launch refused", late.stderr)
                     self.assertTrue(live.samefile(claim))
@@ -1163,7 +1166,7 @@ printf '%s\\n' "$@" > "$READY"
                     self.assertEqual(server, inherited or later)
                 elif managed:
                     self.assertEqual(shlex.split(server)[-6:], flags)
-                    self.assertIn("e2e-vite.py", server)
+                    self.assertIn('"$E2E_SLOT_VITE_HELPER"', server)
                 else:
                     self.assertEqual(shlex.split(server), ["npm", "run", "start", "--", *flags])
                 self.assertFalse((self.repo / "ios").exists())

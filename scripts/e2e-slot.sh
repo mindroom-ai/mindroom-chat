@@ -196,12 +196,13 @@ main() {
     local launcher args='--port "${E2E_PORT-${E2E_APP_PORT}}" --strictPort'
     if [[ "$preview" = 1 ]]; then
       # Playwright and archived specs read the build path from the snapshot, next to builds/.
-      printf -v args 'preview --host 127.0.0.1 %s --outDir %q' "$args" "../builds/${build##*/}"
+      args="preview --host 127.0.0.1 $args --outDir ../builds/${build##*/}"
     fi
     vite_permit="$snapshots/${claim##*/}.vite"
     : >"$vite_permit"
-    # Archived spec fixtures still detect the literal command words `vite preview`.
-    printf -v launcher '%q ' python3 -B "$helpers/e2e-vite.py" run "$slot" "$claim" "$vite_permit" vite
+    export E2E_SLOT_VITE_HELPER="$helpers/e2e-vite.py" E2E_SLOT_VITE_PERMIT="$vite_permit"
+    # webServer runs /bin/sh; paths travel in the environment, not in Bash-quoted source.
+    launcher='python3 -B "$E2E_SLOT_VITE_HELPER" run '"$slot"' "$E2E_SLOT_CLAIM" "$E2E_SLOT_VITE_PERMIT" vite '
     export E2E_SERVER_COMMAND="$launcher$args"
     if [[ "$preview" = 0 ]]; then
       export E2E_SLOT_DEV_SERVER_COMMAND="$E2E_SERVER_COMMAND" E2E_SLOT_VITE_COMMAND="$launcher"
