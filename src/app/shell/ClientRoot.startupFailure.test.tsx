@@ -514,51 +514,105 @@ describe('ClientRoot when an account cannot start', () => {
     expect(detail).toBe('IndexedDB open failed');
   });
 
-  it.each(['remove', 'cancel'])(
-    'does not mount a client while %s is in flight and opens once on rejection',
-    async (action) => {
+  it('disposes a revoked opener and reopens after failed local Remove', async () => {
+    const opening = deferred<ReturnType<typeof createClient>>();
+    const cleanup = deferred<void>();
+    const mx = createClient({ baseUrl: SESSION.baseUrl });
+    const stop = vi.spyOn(mx, 'stopClient');
+    vi.mocked(initClient)
+      .mockReturnValueOnce(opening.promise)
+      .mockRejectedValueOnce(new DeviceIdentityVerificationError(SESSION.userId));
+    vi.mocked(removeSessionAndReload).mockReturnValueOnce(cleanup.promise);
+    await mount();
+    await activateMenu();
+    await act(async () => menuItem('Remove Account').props.onClick());
+    expect(removeSessionAndReload).toHaveBeenCalledExactlyOnceWith(SESSION, undefined);
+
+    await act(async () => opening.resolve(mx));
+    expect(createSyncEngine).not.toHaveBeenCalled();
+    expect(startClient).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(initClient).toHaveBeenCalledOnce();
+    await act(async () => cleanup.reject(new Error('Cleanup failed')));
+    expect(initClient).toHaveBeenCalledTimes(2);
+    expect(renderer!.root.findAllByType('button').map(textOf)).toContain('Retry');
+  });
+
+  it.each(['opening', 'published'])(
+    'offers Reload without reopening after Cancel fails with startup %s',
+    async (phase) => {
       const opening = deferred<ReturnType<typeof createClient>>();
+      const starting = deferred<void>();
       const cleanup = deferred<void>();
+      const probe = deferred<ServerVersions>();
       const mx = createClient({ baseUrl: SESSION.baseUrl });
       const stop = vi.spyOn(mx, 'stopClient');
-      vi.mocked(initClient)
-        .mockReturnValueOnce(opening.promise)
-        .mockRejectedValueOnce(new DeviceIdentityVerificationError(SESSION.userId));
-      if (action === 'cancel') {
-        vi.mocked(specVersions).mockReturnValue(new Promise(() => undefined));
-        vi.mocked(cancelConnectingSession).mockReturnValueOnce(cleanup.promise);
-      } else {
-        vi.mocked(removeSessionAndReload).mockReturnValueOnce(cleanup.promise);
+      vi.mocked(initClient).mockReturnValue(opening.promise);
+      vi.mocked(specVersions).mockReturnValueOnce(probe.promise);
+      vi.mocked(cancelConnectingSession).mockImplementationOnce(async (_, _href, client) => {
+        if (client) markClientDeactivated(client);
+        return cleanup.promise;
+      });
+      if (phase === 'published') {
+        opening.resolve(mx);
+        vi.mocked(startClient).mockReturnValueOnce(starting.promise);
       }
       await mount();
+      await clickButton('Cancel and return to sign in');
+      await clickButton('Cancel and return to sign in');
+      expect(actionsDisabled()).toEqual([true]);
+      expect(cancelConnectingSession).toHaveBeenCalledExactlyOnceWith(
+        SESSION,
+        '/login/https%3A%2F%2Fexample.org',
+        phase === 'published' ? mx : undefined
+      );
+      const signal = vi.mocked(specVersions).mock.calls[0]?.[3];
+      expect(signal?.aborted).toBe(true);
 
-      if (action === 'cancel') {
-        await clickButton('Cancel and return to sign in');
-        await clickButton('Cancel and return to sign in');
-        expect(actionsDisabled()).toEqual([true]);
-        expect(cancelConnectingSession).toHaveBeenCalledExactlyOnceWith(
-          SESSION,
-          '/login/https%3A%2F%2Fexample.org',
-          undefined
-        );
-      } else {
-        await activateMenu();
-        await act(async () => menuItem('Remove Account').props.onClick());
-        expect(removeSessionAndReload).toHaveBeenCalledExactlyOnceWith(SESSION, undefined);
-      }
-
-      await act(async () => opening.resolve(mx));
-      expect(createSyncEngine).not.toHaveBeenCalled();
-      expect(startClient).not.toHaveBeenCalled();
-      expect(stop).toHaveBeenCalledOnce();
+      await act(async () => cleanup.reject(new Error('Registry write failed after sign-out')));
+      const buttons = () => renderer!.root.findAllByType('button').map(textOf);
+      const immediateButtons = buttons();
+      const immediateDisabled = actionsDisabled();
+      await act(async () => {
+        opening.resolve(mx);
+        starting.resolve();
+        probe.resolve({ versions: ['v1.11'] });
+      });
+      expect(specVersions).toHaveBeenCalledOnce();
       expect(initClient).toHaveBeenCalledOnce();
-      expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
-      await act(async () => cleanup.reject(new Error('Cleanup failed')));
-      expect(initClient).toHaveBeenCalledTimes(2);
-      expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(1);
-      expect(renderer!.root.findAllByType('button').map(textOf)).toContain('Retry');
+      expect(immediateButtons).toEqual(['Reload page', 'Clear Cache and Reload', 'Remove Account']);
+      expect(immediateDisabled).toEqual([false, false, false]);
+      expect(startClient).toHaveBeenCalledTimes(phase === 'published' ? 1 : 0);
+      expect(stop).toHaveBeenCalledTimes(phase === 'published' ? 0 : 1);
+      vi.mocked(removeSessionAndReload).mockRejectedValueOnce(new Error('Still unavailable'));
+      await clickButton('Remove Account');
+      expect(removeSessionAndReload).toHaveBeenCalledExactlyOnceWith(
+        SESSION,
+        phase === 'published' ? mx : undefined
+      );
+      expect(initClient).toHaveBeenCalledOnce();
+      expect(buttons()).not.toContain('Retry');
+      await clickButton('Reload page');
+      expect(leavePage).toHaveBeenCalledExactlyOnceWith();
     }
   );
+
+  it('keeps Sign in again and offers Reload if signing out without keys fails', async () => {
+    vi.mocked(logoutSessionWithoutStores).mockRejectedValueOnce(new Error('Registry unavailable'));
+    await failWith(new MissingCryptoStoreError(SESSION.userId));
+    await clickButton('Sign in again');
+
+    const content = textOf(renderer!.root);
+    expect(content).toContain('Encryption keys lost');
+    expect(content).toContain('Registry unavailable');
+    const buttons = renderer!.root.findAllByType('button').map(textOf);
+    expect(buttons).toHaveLength(3);
+    expect(buttons).toEqual(
+      expect.arrayContaining(['Sign in again', 'Remove Account', 'Reload page'])
+    );
+    expect(actionsDisabled()).toEqual([false, false, false]);
+    expect(initClient).toHaveBeenCalledOnce();
+  });
 
   it.each([
     { outcome: 'resolves', strict: false },

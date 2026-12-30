@@ -78,7 +78,13 @@ import * as css from './ClientRoot.css';
  */
 export const hasCachedClientShell = (mx: MatrixClient): boolean => mx.getRooms().length > 0;
 
-type StartupError = { status: 'error'; mx?: MatrixClient; error: unknown; reload?: 'page' };
+type StartupError = {
+  status: 'error';
+  mx?: MatrixClient;
+  error: unknown;
+  reload?: 'page';
+  keysLost?: boolean;
+};
 
 type StartupState =
   { status: 'loading'; mx?: MatrixClient } | { status: 'started'; mx: MatrixClient } | StartupError;
@@ -140,13 +146,25 @@ function useRecoveryActions(
   mx: MatrixClient | undefined,
   takeClientForRecovery: (publishedOnly?: boolean) => MatrixClient | undefined,
   resumeStartup: (deferWhileRecovering: DeferWhileRecovering) => void,
-  reportLogoutFailure: (client: MatrixClient, error: unknown) => void
+  reportDeviceExitFailure: (error: unknown) => void
 ) {
   const { t } = useTranslation();
-  const lockRef = useRef<{ running: boolean; resume?: () => void }>({ running: false });
+  const lockRef = useRef<{ running: boolean; deviceEnding?: true; resume?: () => void }>({
+    running: false,
+  });
   const [running, setRunning] = useState<RecoveryAction>();
+  const startupAllowed = useCallback(() => !lockRef.current.deviceEnding, []);
+  const beginDeviceExit = useCallback(() => {
+    const lock = lockRef.current;
+    if (lock.deviceEnding) return false;
+    // The server may already have revoked this device when cleanup fails.
+    lock.deviceEnding = true;
+    lock.resume = undefined;
+    return true;
+  }, []);
   const deferWhileRecovering = useCallback<DeferWhileRecovering>((resume) => {
     const lock = lockRef.current;
+    if (lock.deviceEnding) return true;
     if (!lock.running) return false;
     lock.resume = resume;
     return true;
@@ -158,6 +176,9 @@ function useRecoveryActions(
   ) => {
     const lock = lockRef.current;
     if (lock.running) return;
+    const endsDevice =
+      action === 'logout' || action === 'cancel-connection' || action === 'sign-in-again';
+    if (endsDevice) beginDeviceExit();
     lock.running = true;
     setRunning(action);
     const release = () => {
@@ -166,7 +187,7 @@ function useRecoveryActions(
       lock.resume = undefined;
       lock.running = false;
       setRunning(undefined);
-      resume?.();
+      if (!lock.deviceEnding) resume?.();
     };
     let accepted = false;
     const take = () => {
@@ -174,15 +195,17 @@ function useRecoveryActions(
       return takeClientForRecovery();
     };
     void perform(take).then(action === 'reload' ? release : undefined, (error: unknown) => {
-      if (action === 'logout' && mx) reportLogoutFailure(mx, error);
+      if (endsDevice) reportDeviceExitFailure(error);
       release();
-      if (accepted) resumeStartup(deferWhileRecovering);
+      if (accepted && !lock.deviceEnding) resumeStartup(deferWhileRecovering);
     });
   };
 
   const clearing = running === 'clear-cache';
   return {
     busy: running !== undefined,
+    startupAllowed,
+    beginDeviceExit,
     deferWhileRecovering,
     clearing,
     cancelling: running === 'cancel-connection',
@@ -330,7 +353,11 @@ const startupFailureReason = (
  * The device's encryption keys are gone from this browser, and its homeserver keeps the old ones:
  * no retry can help, so the way on is a new sign-in (a new device) on the same homeserver.
  */
-function EncryptionKeysLost({ session, recovery }: RecoveryProps & { session: StoredSession }) {
+function EncryptionKeysLost({
+  session,
+  recovery,
+  failure,
+}: RecoveryProps & { session: StoredSession; failure?: StartupError }) {
   const { t } = useTranslation();
   const { hashRouter } = useClientConfig();
   const { busy } = recovery;
@@ -363,6 +390,7 @@ function EncryptionKeysLost({ session, recovery }: RecoveryProps & { session: St
             {/* A user ID has no spaces, and a long one must still wrap on a phone. */}
             <Text role="alert" size="T300" style={{ overflowWrap: 'anywhere' }}>
               {t('sharedUi.clientRoot.keysLost', { userId: session.userId })}
+              {failure && <ErrorDetail error={failure.error} />}
             </Text>
             <KitButton
               size="lg"
@@ -378,6 +406,13 @@ function EncryptionKeysLost({ session, recovery }: RecoveryProps & { session: St
                 {t('sharedUi.clientRoot.signInAgain')}
               </Text>
             </KitButton>
+            {failure && (
+              <KitButton size="lg" fullWidth disabled={busy} onClick={() => recovery.reload(false)}>
+                <Text as="span" size="B400">
+                  {t('sharedUi.partUnavailable.reload')}
+                </Text>
+              </KitButton>
+            )}
             <KitButton
               size="lg"
               fullWidth
@@ -516,12 +551,6 @@ type Opening = {
   settled?: Promise<StartupError | undefined>;
 };
 
-/** Clients whose account is being removed after the server ended its session. */
-const clientsLeavingAfterLogout = new WeakSet<MatrixClient>();
-
-const isClientLeaving = (client: MatrixClient) =>
-  isClientDeactivated(client) || clientsLeavingAfterLogout.has(client);
-
 // A replacement must not open the same stores while a revoked opening or an outgoing live
 // client is still using them. Other accounts may start immediately.
 const closingSessions = new Map<string, Promise<unknown>>();
@@ -581,16 +610,10 @@ function ClientSession({ session, children }: ClientSessionProps) {
     if (!current || (startup.status === 'error' && startupReload(startup.error, startup.reload)))
       return;
     if (!current.revoked && !(current.client && isClientDeactivated(current.client))) return;
-    const { settled } = current;
-    const canResume = () =>
-      opening.current === current &&
-      current.settled === settled &&
-      !(current.client && clientsLeavingAfterLogout.has(current.client));
-    if (!canResume()) return;
     const resume = (failure?: StartupError) => {
-      if (!canResume()) return;
+      if (opening.current !== current) return;
       const apply = () => {
-        if (!canResume()) return;
+        if (opening.current !== current) return;
         if (current.revoked || !failure) opening.current = undefined;
         if (failure) {
           setStartup(failure);
@@ -601,27 +624,31 @@ function ClientSession({ session, children }: ClientSessionProps) {
       };
       if (!deferWhileRecovering(apply)) apply();
     };
-    void settled?.then(resume, () => resume());
+    void current.settled?.then(resume, () => resume());
   };
-  const reportLogoutFailure = useCallback((client: MatrixClient, error: unknown) => {
-    const current = opening.current;
-    if (current?.client !== client || !isClientLeaving(client)) return;
-    // The server may already have signed out this device. Supersede any earlier rollback.
-    const failure: StartupError = { status: 'error', mx: client, error, reload: 'page' };
-    current.settled = Promise.resolve(failure);
-    setStartup((known) =>
-      known.status === 'error' && known.mx === client && known.reload ? known : failure
-    );
+  const reportDeviceExitFailure = useCallback((error: unknown) => {
+    setStartup((known) => {
+      if (known.status === 'error' && known.reload) return known;
+      return {
+        status: 'error',
+        mx: known.mx,
+        error,
+        reload: 'page',
+        keysLost: known.status === 'error' && known.error instanceof MissingCryptoStoreError,
+      };
+    });
   }, []);
-  const keysLost = startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
+  const keysLost =
+    startup.status === 'error' &&
+    (startup.keysLost || startup.error instanceof MissingCryptoStoreError);
   const recovery = useRecoveryActions(
     session,
     keysLost ? undefined : mx,
     takeClientForRecovery,
     resumeStartup,
-    reportLogoutFailure
+    reportDeviceExitFailure
   );
-  const { deferWhileRecovering } = recovery;
+  const { deferWhileRecovering, beginDeviceExit, startupAllowed } = recovery;
 
   // Account teardown: keys unlocked for this account and its cached queries go with it. What its
   // pages kept in the app-wide store goes when they unmount (`ClientBindAtoms`, `accountState.ts`).
@@ -636,10 +663,11 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   // Opening the stores; a retry opens a fresh client with the latest credentials.
   useEffect(() => {
-    if (opening.current?.revoked) return undefined;
+    if (opening.current?.revoked || !startupAllowed()) return undefined;
     const current: Opening = {};
     opening.current = current;
     const isCurrent = () => opening.current === current && !current.revoked;
+    const canOpen = () => isCurrent() && startupAllowed();
     const page = typeof document === 'undefined' ? undefined : document;
     let hiddenDuringAttempt = page?.visibilityState === 'hidden';
     const noteVisibility = () => {
@@ -648,26 +676,26 @@ function ClientSession({ session, children }: ClientSessionProps) {
     const retryWhenVisible = () => {
       if (page?.visibilityState !== 'visible') return;
       page.removeEventListener('visibilitychange', retryWhenVisible);
-      if (isCurrent()) setAttempt((count) => count + 1);
+      if (canOpen()) setAttempt((count) => count + 1);
     };
     page?.addEventListener('visibilitychange', noteVisibility);
     setStartup({ status: 'loading' });
     setSync(NO_SYNC_YET);
-    const markStartup = claimClientStartup(isCurrent);
+    const markStartup = claimClientStartup(canOpen);
     const closing = closingSessions.get(session.sessionId);
     const open = () => {
       // A later action can acquire the lock before React runs a scheduled replacement.
       const deferred = deferWhileRecovering(() => {
-        if (isCurrent()) setAttempt((count) => count + 1);
+        if (canOpen()) setAttempt((count) => count + 1);
       });
       return deferred ? Promise.resolve(undefined) : initClient(latestSession.current, markStartup);
     };
-    const pending = closing ? closing.then(() => (isCurrent() ? open() : undefined)) : open();
+    const pending = closing ? closing.then(() => (canOpen() ? open() : undefined)) : open();
     current.settled = pending.then(
       (client) => {
         page?.removeEventListener('visibilitychange', noteVisibility);
         if (!client) return undefined;
-        if (!isCurrent()) return closeClientAndWait(client).then(() => undefined);
+        if (!canOpen()) return closeClientAndWait(client).then(() => undefined);
         current.client = client;
         if (markStartup) clientStartupMarks.set(client, markStartup);
         setStartup({ status: 'loading', mx: client });
@@ -675,7 +703,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       },
       (error: unknown): StartupError | undefined => {
         page?.removeEventListener('visibilitychange', noteVisibility);
-        if (!isCurrent()) {
+        if (!canOpen()) {
           return current.revoked && startupReload(error) ? { status: 'error', error } : undefined;
         }
         if (
@@ -705,7 +733,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       opening.current = undefined;
       retireOpening(session.sessionId, current);
     };
-  }, [session.sessionId, attempt, deferWhileRecovering]);
+  }, [session.sessionId, attempt, deferWhileRecovering, startupAllowed]);
 
   // The effects below are declared in the order they must subscribe: the engine
   // first, then the startup listeners, and only then the sync loop starts.
@@ -740,12 +768,11 @@ function ClientSession({ session, children }: ClientSessionProps) {
     };
     // Every request the server refuses after a logout reports it; the account is removed once.
     const leaveAfterServerLogout = () => {
-      if (clientsLeavingAfterLogout.has(mx)) return;
-      clientsLeavingAfterLogout.add(mx);
+      if (opening.current?.client !== mx || !beginDeviceExit()) return;
       // A failure that throws before its promise exists is shown the same way.
       Promise.resolve()
         .then(() => removeCurrentClientSessionAndReload(mx, latestSession.current))
-        .catch((error: unknown) => reportLogoutFailure(mx, error));
+        .catch(reportDeviceExitFailure);
     };
     noteSync(mx.getSyncState());
     mx.on(ClientEvent.Sync, noteSync);
@@ -754,7 +781,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       mx.removeListener(ClientEvent.Sync, noteSync);
       mx.removeListener(HttpApiEvent.SessionLoggedOut, leaveAfterServerLogout);
     };
-  }, [mx, reportLogoutFailure]);
+  }, [mx, beginDeviceExit, reportDeviceExitFailure]);
 
   // The deep trace's memory samples count this client's rooms and events while it runs.
   useEffect(
@@ -773,12 +800,14 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   useEffect(() => {
     const current = opening.current;
-    if (!mx || current?.client !== mx || isClientLeaving(mx)) return undefined;
+    if (!mx || current?.client !== mx || !startupAllowed() || isClientDeactivated(mx))
+      return undefined;
     let abandoned = false;
+    const canPublish = () => !abandoned && startupAllowed() && !isClientDeactivated(mx);
     // Deactivation suppresses stale UI, not the reload-only outcome needed by rollback.
     current.settled = startClient(mx, isNavigationMotionActive, isInteractionActive).then(
       () => {
-        if (abandoned || isClientLeaving(mx)) return undefined;
+        if (!canPublish()) return undefined;
         clientStartupMarks.get(mx)?.('sync.started');
         const hasRooms = hasCachedClientShell(mx);
         setSync((known) => noteStoreRestored(known, hasRooms));
@@ -788,14 +817,14 @@ function ClientSession({ session, children }: ClientSessionProps) {
       (error: unknown): StartupError | undefined => {
         if (abandoned) return undefined;
         const failure: StartupError = { status: 'error', mx, error };
-        if (!isClientLeaving(mx)) setStartup(failure);
+        if (canPublish()) setStartup(failure);
         return startupReload(error) ? failure : undefined;
       }
     );
     return () => {
       abandoned = true;
     };
-  }, [mx]);
+  }, [mx, startupAllowed]);
 
   const retry = useCallback(() => {
     autoRetriedHiddenFailureRef.current = false;
@@ -804,7 +833,13 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   if (!recovery.cancelling && startup.status === 'error') {
     if (keysLost) {
-      return <EncryptionKeysLost session={session} recovery={recovery} />;
+      return (
+        <EncryptionKeysLost
+          session={session}
+          recovery={recovery}
+          failure={startup.reload ? startup : undefined}
+        />
+      );
     }
     return (
       <StartupFailure session={session} recovery={recovery} failure={startup} onRetry={retry} />
