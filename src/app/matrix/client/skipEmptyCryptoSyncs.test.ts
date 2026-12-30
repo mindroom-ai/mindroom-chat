@@ -7,7 +7,7 @@ import { skipEmptyCryptoSyncs } from './skipEmptyCryptoSyncs';
 
 const empty: SyncCryptoChanges = {
   toDeviceEvents: [],
-  oneTimeKeysCounts: { signed_curve25519: 42 },
+  oneTimeKeysCounts: { signed_curve25519: 50 },
   unusedFallbackKeys: ['signed_curve25519'],
 };
 
@@ -29,7 +29,7 @@ it('processes the first empty sync, skips repeats, and lets the next through at 
 
   clock.mockReturnValue(10_499);
   await expect(
-    crypto.processSyncChanges({ ...empty, oneTimeKeysCounts: { signed_curve25519: 42 } })
+    crypto.processSyncChanges({ ...empty, oneTimeKeysCounts: { signed_curve25519: 50 } })
   ).resolves.toEqual([]);
   expect(original).toHaveBeenCalledExactlyOnceWith(empty);
   expect(original.mock.contexts[0]).toBe(crypto);
@@ -44,7 +44,8 @@ it.each<Partial<SyncCryptoChanges>>([
   { toDeviceEvents: [{ sender: '@peer:example.org', type: 'org.example.ping', content: {} }] },
   { deviceLists: { changed: ['@peer:example.org'] } },
   { deviceLists: { left: ['@peer:example.org'] } },
-  { oneTimeKeysCounts: { signed_curve25519: 41 } },
+  { oneTimeKeysCounts: { signed_curve25519: 49 } },
+  { oneTimeKeysCounts: { signed_curve25519: 50, other: 1 } },
   { oneTimeKeysCounts: {} },
   { unusedFallbackKeys: [] },
   { unusedFallbackKeys: undefined },
@@ -54,6 +55,26 @@ it.each<Partial<SyncCryptoChanges>>([
   await crypto.processSyncChanges(empty);
   await crypto.processSyncChanges({ ...empty, ...change });
   expect(original).toHaveBeenLastCalledWith({ ...empty, ...change });
+});
+
+it.each([49, 0, undefined])('always processes a repeated key count of %s', async (count) => {
+  const { crypto, original } = setup();
+  const changes = {
+    ...empty,
+    oneTimeKeysCounts: count === undefined ? undefined : { signed_curve25519: count },
+  };
+  await crypto.processSyncChanges(changes);
+  await crypto.processSyncChanges(changes);
+  expect(original.mock.calls).toEqual([[changes], [changes]]);
+});
+
+it('processes a repeat immediately after the clock moves backwards', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+  const { crypto, original } = setup();
+  await crypto.processSyncChanges(empty);
+  clock.mockReturnValue(999);
+  await crypto.processSyncChanges(empty);
+  expect(original).toHaveBeenCalledTimes(2);
 });
 
 it('passes through missing counts even immediately after an explicit empty count object', async () => {

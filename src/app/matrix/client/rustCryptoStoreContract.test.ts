@@ -45,7 +45,7 @@ describe('matrix-sdk-crypto-wasm IndexedDB contract', () => {
     const accountSaves = () => put.mock.calls.filter(([, key]) => key === 'account').length;
     const crypto = Object.create(RustCrypto.prototype) as RustCrypto;
     Object.assign(crypto, { olmMachine: machine });
-    const changes = { toDeviceEvents: [], oneTimeKeysCounts: { signed_curve25519: 42 } };
+    const changes = { toDeviceEvents: [], oneTimeKeysCounts: { signed_curve25519: 50 } };
     try {
       await crypto.processSyncChanges(changes);
       await crypto.processSyncChanges(changes);

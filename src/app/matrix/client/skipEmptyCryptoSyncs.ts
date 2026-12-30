@@ -6,7 +6,11 @@ import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 
 type SyncCrypto = Pick<SyncCryptoCallbacks, 'processSyncChanges'>;
 type KeyState = Pick<SyncCryptoChanges, 'oneTimeKeysCounts' | 'unusedFallbackKeys' | 'useMsc4186'>;
-const MAINTENANCE_INTERVAL_MS = 10_000;
+
+// Maintenance runs on the next sync after at least 10 seconds; a long poll can extend the wait.
+const MIN_MAINTENANCE_INTERVAL_MS = 10_000;
+// Below the upload target Rust can owe a refill even when the server repeats the count.
+const ONE_TIME_KEY_UPLOAD_TARGET = 50;
 
 /** Rust saves its account even for no-op syncs, but still needs a periodic call for maintenance. */
 export const skipEmptyCryptoSyncs = (crypto: SyncCrypto | undefined): void => {
@@ -29,7 +33,8 @@ export const skipEmptyCryptoSyncs = (crypto: SyncCrypto | undefined): void => {
     if (
       last &&
       elapsed >= 0 &&
-      elapsed < MAINTENANCE_INTERVAL_MS &&
+      elapsed < MIN_MAINTENANCE_INTERVAL_MS &&
+      oneTimeKeysCounts?.signed_curve25519 === ONE_TIME_KEY_UPLOAD_TARGET &&
       toDeviceEvents.length === 0 &&
       !deviceLists?.changed?.length &&
       !deviceLists?.left?.length &&
