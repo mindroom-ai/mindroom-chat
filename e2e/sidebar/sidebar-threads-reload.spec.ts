@@ -289,8 +289,6 @@ test('Live and Recent edit full summaries and restore More focus', async ({ page
     await expect(more).toBeFocused();
     await page.keyboard.press('Enter');
     const firstItem = menu.getByRole('menuitem', { name: 'Open thread', exact: true });
-    await expect(firstItem).toBeVisible();
-    await firstItem.focus();
     await expect(firstItem).toBeFocused();
     await expect(more.locator('..')).toHaveCSS('opacity', '1');
     await page.keyboard.press('Escape');

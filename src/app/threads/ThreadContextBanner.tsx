@@ -923,6 +923,7 @@ export function ThreadContextBanner({
           shortcutless={!!onClose}
           tagsAtTop={compact}
           anchor={activeMenu.anchor}
+          opener={activeMenu.trigger}
           onClose={() => closeMenu(activeMenu)}
         />
       )}

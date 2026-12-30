@@ -44,6 +44,7 @@ import { getViaServers } from '../matrix/via-servers';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { copyToClipboard } from '../lib/dom';
 import { stopPropagation } from '../lib/keyboard';
+import { setOverlayOpener } from '../lib/overlayFocus';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { canSendMessageInRoom } from '../matrix/room';
@@ -96,6 +97,7 @@ export type ThreadActionsMenuProps = ThreadMoveActions & {
   /** Fallback title when Edit summary has no current summary evidence. */
   summaryText?: string;
   anchor: RectCords;
+  opener?: HTMLElement;
   /** An ignore action reports its next state before the list updates, so it can transfer focus. */
   onClose: (nextIgnored?: boolean) => void;
   /** Omitted for the thread that is already open. */
@@ -130,6 +132,7 @@ export function ThreadActionsMenu({
   threadRecord,
   summaryText,
   anchor,
+  opener,
   onClose,
   onOpenThread,
   onHideDetails,
@@ -303,6 +306,13 @@ export function ThreadActionsMenu({
   );
   const detailsId = useId();
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const setSurface = useCallback(
+    (surface: HTMLDivElement | null) => {
+      surfaceRef.current = surface;
+      if (surface && opener) setOverlayOpener(surface, opener);
+    },
+    [opener]
+  );
   const [described, setDescribed] = useState(false);
 
   useEffect(() => {
@@ -745,7 +755,7 @@ export function ThreadActionsMenu({
           }}
         >
           <ThreadActionsMenuContent
-            ref={surfaceRef}
+            ref={setSurface}
             label={t('threadActions.more')}
             groups={editingMenuTags ? [] : groups}
             className={editingMenuTags ? css.TagsView : undefined}

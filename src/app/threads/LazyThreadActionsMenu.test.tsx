@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { hasOpenOverlay, OVERLAY_SELECTOR } from '../lib/openOverlay';
+import { deferred } from './open/test-utils/deferred';
 import type { ThreadActionsMenuProps } from './ThreadActionsMenu';
 
 afterEach(() => {
@@ -15,7 +16,7 @@ it.each(['pointerdown', 'Escape', 'Tab', 'pointerup'] as const)(
   'handles %s before the menu chunk loads',
   async (action) => {
     vi.resetModules();
-    const chunk = Promise.withResolvers<void>();
+    const chunk = deferred<void>();
     vi.doMock('./ThreadActionsMenu', async () => {
       await chunk.promise;
       return { ThreadActionsMenu: () => <div role="menu">Thread actions</div> };

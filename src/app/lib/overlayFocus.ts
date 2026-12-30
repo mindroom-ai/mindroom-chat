@@ -309,12 +309,16 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
 
   const focusLayerOpenedByKey = (layer: Element) => {
     const open = keyOpen;
-    if (!open || win.performance.now() - open.at > KEY_OPEN_WINDOW_MS) return;
+    if (!open) return;
     const opener = open.opener.deref();
+    const late = win.performance.now() - open.at > KEY_OPEN_WINDOW_MS;
+    if (late && (!opener || opener !== explicitOpeners.get(layer) || doc.activeElement !== opener))
+      return;
     const openerLayer = open.openerLayer?.deref();
     // A focus trap that moves focus itself does so in a timeout of its own, which runs first.
     win.setTimeout(() => {
-      if (!layer.isConnected) return;
+      if (!layer.isConnected || (late && (open !== keyOpen || doc.activeElement !== opener)))
+        return;
       // A menu item that opened this layer and closed its menu (Settings in the account menu)
       // took the menu with it: focus is then on <body>, or back on the menu's own opener.
       const fromClosedMenu =

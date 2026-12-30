@@ -523,6 +523,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           threadRecord={menuRecord}
           summaryText={getMenuSummaryText(menu, singleRoom, menuRecord)}
           anchor={menu.anchor}
+          opener={menu.trigger}
           initialDialog={menu.initialDialog}
           onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
           onOpenThread={() => {

@@ -182,6 +182,25 @@ describe('overlay focus', () => {
     expect(document.activeElement).toBe(first);
   });
 
+  it.each(['matching', 'unrelated', 'superseded'])(
+    'moves focus after a lazy menu mounts only for the matching and current key press (%s)',
+    async (opening) => {
+      const now = vi.spyOn(window.performance, 'now').mockReturnValue(0);
+      trigger.focus();
+      press(trigger, 'Enter');
+      now.mockReturnValue(1_500);
+
+      const { layer, first } = menuLayer();
+      document.getElementById('portalContainer')!.append(layer);
+      setOverlayOpener(first, opening === 'unrelated' ? addFocusableRow(trigger) : trigger);
+      // Let the observer schedule focus, then supersede the press without moving focus.
+      await Promise.resolve();
+      if (opening === 'superseded') press(trigger, 'Enter');
+      await flush();
+      expect(document.activeElement).toBe(opening === 'matching' ? first : trigger);
+    }
+  );
+
   it.each([
     ['Shift+F10', 'F10', true],
     ['ContextMenu', 'ContextMenu', false],

@@ -34,6 +34,7 @@ export function useThreadRowMenuOwner(
         ownPower
         shortcutless
         anchor={opening.anchor}
+        opener={opening.trigger}
         onOpenThread={() => {
           if (close(opening)) opening.thread.onOpenThread?.();
         }}
