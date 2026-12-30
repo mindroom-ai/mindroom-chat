@@ -63,6 +63,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   filterBarShown?: boolean;
   indexPending?: boolean;
   deferRestore: boolean;
+  estimateCardHeight?: (id: string) => number | undefined;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
@@ -93,6 +94,7 @@ export function CompactRoomVerticalBody({
   filterBarShown = false,
   indexPending,
   deferRestore,
+  estimateCardHeight,
   onViewport,
   menuProtectedId,
   pinError,
@@ -135,6 +137,7 @@ export function CompactRoomVerticalBody({
     getRowId,
     indexPending,
     deferRestore,
+    estimateHeight: estimateCardHeight,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({
@@ -221,7 +224,7 @@ export function CompactRoomVerticalBody({
       data-space-threads-list={variant === 'page' ? 'true' : undefined}
       // For e2e: the cards the list has, which is more than it mounts.
       data-compact-card-count={blocks.ids.length}
-      data-cards-pending={!blocks.extentComplete || undefined}
+      data-cards-pending={!blocks.extentSized || undefined}
       tabIndex={-1}
       style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
       inert={placingCheckpoint || undefined}
@@ -258,7 +261,7 @@ export function CompactRoomVerticalBody({
           contentRef={contentRef}
           className={scrollbarClassName}
           label={t('threadNav.messages')}
-          beforeEnd={blocks.extentComplete ? blocks.prepareEnd : undefined}
+          beforeEnd={blocks.extentSized ? blocks.prepareEnd : undefined}
         />
       )}
     </Box>

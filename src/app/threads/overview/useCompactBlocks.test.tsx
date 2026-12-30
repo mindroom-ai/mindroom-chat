@@ -47,6 +47,7 @@ type Props = {
   onEnd?: (prepareEnd: () => void) => void;
   roomId?: string;
   blank?: (id: string) => boolean;
+  estimateHeight?: (id: string) => number | undefined;
   renderCard?: (id: string) => ReactNode;
 };
 
@@ -157,6 +158,61 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  // A second layout in one test stacks spies, and restoring them in order reinstalls the first.
+  // Element owns all four, so dropping the overrides leaves the next test the real ones.
+  for (const key of ['clientHeight', 'getBoundingClientRect', 'scrollHeight', 'scrollTop'])
+    Reflect.deleteProperty(HTMLElement.prototype, key);
+});
+
+it('reaches distant cards without mounting untouched offscreen history', () => {
+  layout = setupLayout({ clampScrollTop: true });
+  const seen = new Set<string>();
+  const { view } = mount({
+    estimateHeight: () => 100,
+    onIds: (live) => live.forEach((id) => seen.add(id)),
+  });
+  tick(12);
+  expect(seen.has('$row48')).toBe(false);
+  expect(view.dataset.complete).toBe('false');
+  expect(visibleSpacerKeys(view)).toEqual([]);
+
+  layout.scroll(view, 6000);
+  expect(anchor(view, '$row60')).not.toBeNull();
+  expect(visibleSpacerKeys(view)).toEqual([]);
+
+  layout.scroll(view, view.scrollHeight);
+  expect(anchor(view, '$row95')).not.toBeNull();
+  expect(visibleSpacerKeys(view)).toEqual([]);
+
+  layout.scroll(view, 0);
+  expect(anchor(view, '$row0')).not.toBeNull();
+  expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
+it('restores a named row only once its room can draw it', () => {
+  layout = setupLayout({ clampScrollTop: true });
+  const key = '$row72';
+  const records = new Map(ids.map((id) => [id, {} as ThreadRecord]));
+  const memory = new Map([['!room', { scrollTop: 7100, anchors: [{ key, offset: 135 }] }]]);
+  let eligible = false;
+  const hasCard = (id: string) => id !== key || eligible;
+  const { view, rerender } = mount({
+    blank: (id) => !hasCard(id),
+    estimateHeight: (id) => (hasCard(id) ? 100 : undefined),
+    indexPending: true,
+    memory,
+    records,
+    restoreAnchors: true,
+  });
+  tick(12);
+  expect(view.scrollTop).toBe(0);
+  expect(view.dataset.ready).toBe('false');
+  expect(anchor(view, key)).toBeNull();
+
+  eligible = true;
+  rerender({ indexPending: false });
+  expect(anchor(view, key)?.getBoundingClientRect().top).toBeCloseTo(135);
+  expect(visibleSpacerKeys(view)).toEqual([]);
 });
 
 it('measures in blocks, slides without detaching staying cards, and remounts evicted rows without shifting', () => {

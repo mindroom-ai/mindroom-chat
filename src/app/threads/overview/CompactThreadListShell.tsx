@@ -105,6 +105,8 @@ type CompactThreadListShellProps = {
   getRecord: (id: string) => ThreadRecord | undefined;
   getActivityTs: (id: string) => number | undefined;
   hasCard?: (id: string) => boolean;
+  /** A place to hold for a card the list has not measured, or undefined to measure it first. */
+  estimateCardHeight?: (id: string) => number | undefined;
   renderCard: (
     id: string,
     ref: RefObject<HTMLDivElement | null>,
@@ -488,6 +490,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           passive={passive}
           indexPending={loading}
           deferRestore={deferArrivals === true}
+          estimateCardHeight={props.estimateCardHeight}
           onViewport={props.onViewport}
           groupDescriptors={groupDescriptors}
           folded={folded}
