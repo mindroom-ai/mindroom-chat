@@ -250,7 +250,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         }
         threadStateRef.current?.resetThreadRenderState(id);
       },
-      append: (id, events, adopt) => {
+      append: (...args) => {
+        const [id, events, adopt] = args;
         const wakes = supplementalSilentWakesRef.current;
         if (wakes?.room === room && wakes.threadId === id) {
           let changed = false;
@@ -271,7 +272,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           }
           if (changed && groupRenderersEnabledRef.current) refreshSilentWakes();
         }
-        threadStateRef.current?.setSupplementalThreadEvents(id, events, adopt);
+        threadStateRef.current?.setSupplementalThreadEvents(...args);
       },
       getEvents: (id) => threadStateRef.current?.getThreadRenderEvents(id) ?? [],
     }),
