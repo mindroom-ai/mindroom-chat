@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
+  EventType,
   MatrixEventEvent,
   RelationType,
   RoomEvent,
   RoomStateEvent,
   type MatrixEvent,
   type Room,
+  type RoomMember,
   type RoomState,
+  type RoomStateEventHandlerMap,
 } from 'matrix-js-sdk';
 import {
   isNestedThreadReplyEvent,
@@ -18,6 +21,10 @@ import { nextSnoozeWakeTs } from '../../event-store/threads/threadSnooze';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import {
+  memberPresentation,
+  samePresentation,
+} from '../../matrix/hooks/useRoomMemberPresentationVersion';
 import { onReceiptProofHydrated } from '../../matrix/receiptReadTs';
 import {
   MINDROOM_ACTIVE_RUNS_EVENT,
@@ -200,6 +207,8 @@ export const useAllThreadsRooms = (
     const myUserId = mx.getSafeUserId();
     const dirtyRoomIds = new Set<string>();
     const changedDirects = new Set<string>();
+    type MemberReplay = readonly [ReturnType<typeof memberPresentation>, number, number];
+    const memberReplays = new WeakMap<RoomState, WeakMap<RoomMember, MemberReplay>>();
     let metadataDirty = false;
     let catalogDirty = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -250,6 +259,7 @@ export const useAllThreadsRooms = (
     };
     const onReset = (room?: Room) => {
       if (!room || !latest.current.roomById.has(room.roomId)) return;
+      memberReplays.delete(room.currentState);
       metadataDirty = true;
       dirtyRoom(room.roomId);
       schedule();
@@ -268,11 +278,44 @@ export const useAllThreadsRooms = (
       catalogDirty = true;
       schedule();
     };
-    const onMembers = (event: MatrixEvent, state: RoomState) => {
+    const onMembers: RoomStateEventHandlerMap[RoomStateEvent.Members] = (event, state, member) => {
       const id = state?.roomId ?? event.getRoomId?.();
-      if (!id || !latest.current.roomById.has(id)) return;
+      const room = id ? latest.current.roomById.get(id) : undefined;
+      if (!room) {
+        if (state) memberReplays.delete(state);
+        return;
+      }
+      // Lazy sync repeats the joined sender's event on edits. Only skip a known event whose
+      // SDK presentation and role still match. Keep historical, departure and other SDK events live.
+      if (
+        state &&
+        state === room.currentState &&
+        member?.membership === 'join' &&
+        member.events?.member === event &&
+        event.forwardLooking &&
+        event.getType() === EventType.RoomMember &&
+        event.getStateKey() === member.userId &&
+        event.getId()
+      ) {
+        let observed = memberReplays.get(state);
+        if (!observed) memberReplays.set(state, (observed = new WeakMap()));
+        const next = memberPresentation(member);
+        const previous = observed.get(member);
+        if (
+          previous &&
+          samePresentation(previous[0], next) &&
+          previous[1] === member.powerLevel &&
+          previous[2] === member.powerLevelNorm
+        )
+          return;
+        observed.set(member, [next, member.powerLevel, member.powerLevelNorm]);
+      } else if (member && state === room.currentState) {
+        memberReplays.get(state)?.delete(member);
+      } else {
+        memberReplays.delete(room.currentState);
+      }
       metadataDirty = true;
-      if (latest.current.directIds.has(id)) changedDirects.add(id);
+      if (latest.current.directIds.has(room.roomId)) changedDirects.add(room.roomId);
       schedule();
     };
     const onState = (event: MatrixEvent, state: RoomState) => {

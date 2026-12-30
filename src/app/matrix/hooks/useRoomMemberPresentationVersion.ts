@@ -18,7 +18,7 @@ import { memberMayUseHistoricalName } from '../room';
 const observers = new WeakMap<Room, ReturnType<typeof observeMembers>>();
 let version = 0;
 
-const memberPresentation = (member: RoomMember) => {
+export const memberPresentation = (member: RoomMember) => {
   const membershipEvent = member.events.member;
   const eventName: unknown = membershipEvent?.getContent().displayname;
   const previousName: unknown = membershipEvent?.getPrevContent().displayname;
@@ -36,7 +36,7 @@ const memberPresentation = (member: RoomMember) => {
 };
 
 type Presentation = ReturnType<typeof memberPresentation>;
-const samePresentation = (a: Presentation | undefined, b: Presentation) =>
+export const samePresentation = (a: Presentation | undefined, b: Presentation) =>
   a !== undefined && b.every((value, index) => value === a[index]);
 
 type Version = { version: number };
