@@ -82,8 +82,7 @@ export const readFinishedWorkContact = (hit: Element) => {
   const wrapper = toggle?.parentElement;
   const body = wrapper?.parentElement;
   if (!toggle || other || !wrapper?.matches('div') || wrapper === message || !body) return;
-  // The body or an ancestor can itself be the hit in space between its children.
-  if (!body.contains(hit) && !hit.contains(body)) return;
+  if (!body.contains(hit)) return;
   // FinishedWorkFold renders the toggle, animated grid and inner box in this order.
   if (wrapper.firstElementChild !== toggle) return;
   const ariaExpanded = toggle.getAttribute('aria-expanded');

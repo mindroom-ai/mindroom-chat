@@ -92,7 +92,7 @@ const finishedWorkFixture = (extraInnerPadding = 0) => {
     rect(wrapper, 5, 500.25 + extraInnerPadding),
     rect(answer, 510.25 + extraInnerPadding, 528.25 + extraInnerPadding),
   ];
-  return { row, wrapper, toggle, inner, grid, seam, answer, reads };
+  return { row, body, wrapper, toggle, inner, grid, seam, answer, reads };
 };
 
 const touchFinishedWork = (target: Element) =>
@@ -851,6 +851,39 @@ describe('opt-in deep diagnostic trace', () => {
       ])
     );
     expect(JSON.stringify(events)).not.toMatch(/fixture-private-id|Fixture private answer/);
+  });
+
+  it('captures finished-work spacing on the reply body but not on row padding', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const { row, body, reads } = finishedWorkFixture(1200);
+    document.body.append(row);
+    try {
+      touchFinishedWork(row);
+      for (const read of reads) expect(read).not.toHaveBeenCalled();
+      touchFinishedWork(body);
+    } finally {
+      row.remove();
+    }
+
+    const { events } = await readDeepTraceSnapshot();
+    expect(events.filter(({ name }) => name.startsWith('interaction.'))).toEqual([
+      expect.objectContaining({
+        name: 'interaction.pointer.surface.timeline',
+        data: expect.objectContaining({ hit_tag: 'article' }),
+      }),
+      expect.objectContaining({
+        name: 'interaction.pointer.surface.timeline',
+        data: expect.objectContaining({ hit_tag: 'div' }),
+      }),
+      expect.objectContaining({
+        name: FINISHED_WORK_CONTACT,
+        data: expect.objectContaining({
+          toggle_contact: false,
+          seam_to_inner_bottom_px: 1200,
+          wrapper_to_answer_top_px: 10,
+        }),
+      }),
+    ]);
   });
 
   it('captures finished-work pre-click state, nested disclosure and signed motion geometry', async () => {
