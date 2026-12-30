@@ -168,7 +168,8 @@ main() {
   if [ "$rtc" = 1 ]; then
     rtc_vars="$(rtc_service env)"
     eval "$rtc_vars"
-    rtc_service preflight
+    require_slot
+    run_child rtc_service preflight
     require_slot
     cleanup_rtc=1
     run_child rtc_service create "${claim##*/}"
@@ -180,7 +181,7 @@ main() {
   fi
   # With --rtc, `up` also recreates a running homeserver that does not announce the call service yet.
   if [ "$fresh" = 1 ] || [ "$rtc" = 1 ] ||
-    ! curl -fsS -o /dev/null "http://127.0.0.1:$E2E_MATRIX_PORT/_matrix/client/versions" 2>/dev/null; then
+    ! run_child curl -fsS -o /dev/null "http://127.0.0.1:$E2E_MATRIX_PORT/_matrix/client/versions" 2>/dev/null; then
     require_slot
     [ "$rtc" = 0 ] || cleanup_matrix=1
     run_child compose --progress quiet up -d --wait
@@ -339,15 +340,19 @@ for port in dict.fromkeys(ports):
 PYTHON
 }
 
-fresh_preflight() {
+check_fresh_services() {
   local states
-  require_slot
   check_ports "$app_port" "$listener" "$E2E_APP_PORT" "$E2E_MATRIX_PORT"
   states=$(docker ps --all --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format 'state={{.State}}') ||
     fail "cannot inspect Compose project $COMPOSE_PROJECT_NAME"
   [[ -z "$states" || "$states" =~ ^state=exited($'\n'state=exited)*$ ]] ||
     fail "Compose project $COMPOSE_PROJECT_NAME is active or unknown; stop it or pick another slot"
   python3 "$helpers/agent-stack/stack.py" "$slot" preflight
+}
+
+fresh_preflight() {
+  require_slot
+  run_child check_fresh_services
   require_slot
 }
 

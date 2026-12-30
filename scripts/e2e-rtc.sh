@@ -44,7 +44,16 @@ require_claim() {
   fi
 }
 owner_label="mindroom-client-e2e.rtc-owner=$owner"
-livekit_id() { docker ps --all --quiet --filter "name=^/$container\$" "$@"; }
+livekit_id() {
+  # Managed cleanup must not wait indefinitely on the same daemon that stalled startup.
+  python3 -B -c 'import subprocess, sys
+try:
+    result = subprocess.run(sys.argv[1:], stdout=subprocess.PIPE, timeout=10)
+except subprocess.TimeoutExpired:
+    sys.exit("e2e-rtc: timed out inspecting LiveKit")
+sys.stdout.buffer.write(result.stdout)
+sys.exit(result.returncode)' docker ps --all --quiet --filter "name=^/$container\$" "$@"
+}
 
 authorization() {
   if [[ -e "$state" || -L "$state" ]]; then private_dir "$state"; fi

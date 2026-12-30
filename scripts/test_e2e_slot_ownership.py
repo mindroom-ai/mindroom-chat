@@ -280,6 +280,38 @@ time.sleep(12)
         self.assertEqual((self.tmp / "projects").read_text().splitlines(),
                          ["mindroom-client-e2e"] * 7 + ["mindroom-client-e2e-1"])
 
+    def test_term_interrupts_read_only_startup_probes(self) -> None:
+        docker = self.tmp / "bin/docker"
+        docker.write_text(docker.read_text().replace("    ps)", f'''    ps)
+        if [ "$BLOCK_PROBE:$3" = compose:--filter ] || [ "$BLOCK_PROBE:$3" = rtc:--quiet ]; then
+            touch "$READY"
+            {WAIT_FOR_RELEASE}
+        fi
+        [ "$3" != --quiet ] || exit 0
+'''))
+        rtc = "scripts/e2e-rtc.sh"
+        (self.repo / rtc).write_text((REPOSITORY / rtc).read_text().replace(
+            'state="/tmp/mindroom-client-e2e-rtc-$slot"', 'state="$RTC_STATE"').replace(
+            'auth_port=$((29500 + slot))', 'auth_port="$FIXTURE_AUTH_PORT"'))
+        shutil.copy(REPOSITORY / "scripts/agent-stack/stack.py", self.repo / "scripts/agent-stack/stack.py")
+        for probe, options in (("compose", ("--fresh",)), ("rtc", ("--rtc",))):
+            with self.subTest(probe=probe):
+                self.ready.unlink(missing_ok=True)
+                self.release.unlink(missing_ok=True)
+                proc = self.start(SLOT, "1", *options, "true", BLOCK_PROBE=probe, FIXTURE_AUTH_PORT=free_loopback_port())
+                self.started(proc)
+                proc.send_signal(signal.SIGTERM)
+                try:
+                    self.done(proc, 130, timeout=8)
+                except subprocess.TimeoutExpired:
+                    self.release.touch()
+                    self.done(proc, 130)
+                    self.fail(f"TERM to the runner was blocked by {probe} inspection")
+                finally:
+                    self.release.touch()
+                self.assertEqual(self.journal(), [])
+                self.assertEqual(list(self.slots.iterdir()), [])
+
     @requires_flock
     def test_gate_uses_its_own_orchestrators_for_older_checkout(self) -> None:
         # These stand in for old helpers without the build or preflight subcommands.

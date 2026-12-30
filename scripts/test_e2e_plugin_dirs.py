@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -353,6 +354,67 @@ exec "{shutil.which('unlink')}" "$@"
         self.assertEqual(row.split("\t")[:3], ["a.spec.ts", "1", "0"])
         self.assertEqual(out.read_bytes(), (run / "results.tsv").read_bytes())
         self.assertEqual(result.returncode, 1, result.stderr)
+
+    @unittest.skipUnless(shutil.which("flock"), "needs flock")
+    def test_retention_skips_aged_run_locked_by_resume(self) -> None:
+        self.runs("e2e/a.spec.ts")
+        run, = self.snapshots.glob("suite-*")
+        report = run / "json/a.spec.ts.json"
+        before = report.read_bytes()
+        idle = self.snapshots / "suite-legacy-idle"
+        refreshed = self.snapshots / "suite-refreshed"
+        past = time.time() - 3 * 86400
+        ready, release = self.tmp / "ready", self.tmp / "release"
+        find = self.tmp / "bin/find"
+        find.write_text(f'''#!/bin/sh
+if [ "$1" = "$E2E_SNAPSHOT_ROOT" ] && [ -n "${{REFRESHED:-}}" ]; then
+    "{shutil.which('find')}" "$@" > "$FIND_OUTPUT" || exit $?
+    touch "$REFRESHED"
+    exec cat "$FIND_OUTPUT"
+fi
+exec "{shutil.which('find')}" "$@"
+''')
+        find.chmod(0o755)
+        node = self.tmp / "bin/node"
+        node.write_text(f'''#!/bin/sh
+if [ "$2" = --completed-manifest ]; then
+    touch "$READY"
+    until [ -e "$RELEASE" ]; do sleep .02; done
+fi
+exec "{shutil.which('node')}" "$@"
+''')
+        node.chmod(0o755)
+        env = {**self.env, "SLOT_LOG": str(self.log), "READY": str(ready), "RELEASE": str(release), "REFRESHED": ""}
+        with subprocess.Popen(
+            ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "98", "--resume", str(run)],
+            env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        ) as owner:
+            try:
+                deadline = time.monotonic() + 12
+                while not ready.exists():
+                    self.assertTrue(owner.poll() is None and time.monotonic() < deadline)
+                    time.sleep(.02)
+                for other in (idle, refreshed):
+                    for name in ("json", "output", "logs"):
+                        target = other / name
+                        target.mkdir(parents=True)
+                        (target / "keep").touch()
+                        os.utime(target, (past, past))
+                    if other == refreshed:
+                        (other / "run.lock").touch()
+                    os.utime(other, (past, past))
+                os.utime(run, (past, past))
+                self.runs("e2e/a.spec.ts", FIND_OUTPUT=str(self.tmp / "found"), REFRESHED=str(refreshed))
+                self.assertTrue(report.exists(), "retention deleted a locked run's report")
+                self.assertEqual(report.read_bytes(), before)
+                self.assertTrue((refreshed / "json/keep").is_file())
+                self.assertFalse((idle / "json").exists())
+                self.assertFalse((idle / "output").exists())
+                self.assertTrue((idle / "logs").is_dir())
+            finally:
+                release.touch()
+            out, _ = owner.communicate(timeout=20)
+            self.assertEqual(owner.returncode, 0, out)
 
 
 if __name__ == "__main__":

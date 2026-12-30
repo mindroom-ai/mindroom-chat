@@ -124,7 +124,7 @@ main() {
   # Traces, videos and reports of runs untouched for two days go; their logs and results.tsv stay.
   find "$snapshots" -mindepth 1 -maxdepth 1 -type d -name 'suite-*' -mmin +2880 -print0 |
     while IFS= read -r -d '' old; do
-      if [ -z "$resume" ] || ! [ "$old" -ef "$resume" ]; then rm -rf "$old/output" "$old/json"; fi
+      if [ -z "$resume" ] || ! [ "$old" -ef "$resume" ]; then prune_run "$old"; fi
     done
   if [ -n "$resume" ]; then
     node "$helpers/e2e-results-tsv.mjs" --completed-manifest "$run/manifest.tsv" >"$run/manifest.kept"
@@ -232,6 +232,22 @@ main() {
       printf "\n"; exit (f > 0) }' "$run/results.tsv" >&2 || return
   return "$worker_failed"
 }
+
+prune_run() (
+  local old="$1" lock="$1/run.lock" recent
+  local -a age=(-maxdepth 0)
+  [[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] || return 0
+  if [ ! -e "$lock" ]; then
+    recent=$(find "$old" "${age[@]}" ! -mmin +2880 -print -quit)
+    [ -z "$recent" ] || return 0
+    # Creating a legacy run's lock updates the directory mtime, so recheck its other entries.
+    age=(-mindepth 1 -maxdepth 1 ! -name run.lock)
+  fi
+  exec 6<>"$lock" || return 0
+  flock -n 6 || return 0
+  recent=$(find "$old" "${age[@]}" ! -mmin +2880 -print -quit)
+  if [ -z "$recent" ]; then rm -rf -- "$old/output" "$old/json"; fi
+)
 
 lock_run() {
   # Keep the queue, reports and manifest private to one suite through runner teardown.
