@@ -1090,8 +1090,14 @@ describe('silent scheduled audits', () => {
       const projection = projectRoomRows(rows, entries, view);
       const thread = surface === 'thread';
       const sizing = thread
-        ? threadTimelineRowSizing({ threadEvents: rows, silentRuns: view, compactLayout: false })
+        ? threadTimelineRowSizing({
+            replyPolicy: {},
+            threadEvents: rows,
+            silentRuns: view,
+            compactLayout: false,
+          })
         : roomTimelineRowSizing({
+            replyPolicy: {},
             roomRowsRef: { current: rows },
             membershipFoldsRef: { current: view },
             compactLayout: false,
@@ -1183,6 +1189,7 @@ describe('silent scheduled audits', () => {
         '$tuesday-message',
       ]);
       const { estimateSize } = roomTimelineRowSizing({
+        replyPolicy: {},
         compactLayout: false,
         roomRowsRef: { current: projection.rows },
         activeRangeRef: { current: { start, end: projection.rows.length } },
@@ -1215,12 +1222,14 @@ describe('silent scheduled audits', () => {
         return (
           surface === 'thread'
             ? threadTimelineRowSizing({
+                replyPolicy: {},
                 compactLayout: false,
                 coarsePointer,
                 threadEvents: rows,
                 silentRuns: view,
               })
             : roomTimelineRowSizing({
+                replyPolicy: {},
                 compactLayout: false,
                 coarsePointer,
                 chronologicalRoom,

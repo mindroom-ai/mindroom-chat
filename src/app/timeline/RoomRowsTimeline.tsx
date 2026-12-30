@@ -708,6 +708,24 @@ export function RoomRowsTimeline({
     phone,
     { readingLayout, rootFontPx: env.rootFontPx }
   );
+  const replyPolicy = useMemo(
+    () => ({
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
+      isHiddenByPluginId: isHiddenByThreadIgnoreId,
+    }),
+    [
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
+      isHiddenByThreadIgnoreId,
+    ]
+  );
   const { estimateSize, getItemKey } = useMemo(() => {
     // The estimates read live refs; a change to their inputs still invalidates cached estimates.
     void roomRows;
@@ -715,8 +733,7 @@ export function RoomRowsTimeline({
     void membershipFolds.view;
     void rowDataRevision;
     const sizing = roomTimelineRowSizing({
-      attachmentSendsByAnchor: attachmentSends.byAnchor,
-      pasteAttachments,
+      replyPolicy,
       compactLayout: env.compactLayout,
       chronologicalRoom,
       showThreadRepliesInRoom,
@@ -775,8 +792,7 @@ export function RoomRowsTimeline({
     membershipFolds.view,
     membershipFoldsRef,
     mx,
-    attachmentSends.byAnchor,
-    pasteAttachments,
+    replyPolicy,
     rowHiddenIds,
     readingLayout,
     readHistoricalActivity,
@@ -1064,25 +1080,10 @@ export function RoomRowsTimeline({
     () => ({
       threadRecordMap: threadIndex.threadRecordMap,
       approvalTimeline,
-      voiceTranscripts,
-      pasteAttachments,
-      attachmentSends,
-      workflowRunShelves,
-      pluginGroups,
       readHistoricalActivity,
       handleOpenReply,
     }),
-    [
-      threadIndex.threadRecordMap,
-      approvalTimeline,
-      voiceTranscripts,
-      pasteAttachments,
-      attachmentSends,
-      workflowRunShelves,
-      pluginGroups,
-      readHistoricalActivity,
-      handleOpenReply,
-    ]
+    [threadIndex.threadRecordMap, approvalTimeline, readHistoricalActivity, handleOpenReply]
   );
 
   const sanitizeOptions = useBodySanitizeOptions();
@@ -1212,7 +1213,7 @@ export function RoomRowsTimeline({
         focusItem: state.focusItem,
         // Use the row renderer's hide hook so the loaded window keeps its paging indices.
         isHiddenByPlugin: isHiddenByThreadIgnore,
-        isHiddenByPluginId: isHiddenByThreadIgnoreId,
+        replyPolicy,
         messageData,
         rowDataRevision,
         membershipFolds,

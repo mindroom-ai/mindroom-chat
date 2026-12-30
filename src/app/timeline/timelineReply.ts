@@ -1,33 +1,36 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
 import type { TimelineMessageData } from './message-rendering/types';
-import { genuineReplyEventId } from './timelineRowFold';
+import { displayedReplyTarget, genuineReplyEventId } from './timelineRowFold';
 import { closedTurnRow, type ThreadTurnFoldView } from './threadTurnFolds';
 
 export type TimelineReply = { eventId: string; localTarget?: MatrixEvent };
 
-export type TimelineReplyContext = Partial<
+export type TimelineReplyPolicy = Partial<
   Pick<
     TimelineMessageData,
     | 'threadEventMap'
     | 'isScheduledPromptRow'
     | 'voiceTranscripts'
     | 'pasteAttachments'
+    | 'attachmentSends'
     | 'workflowRunShelves'
     | 'pluginGroups'
+    | 'isHiddenByPluginId'
   >
-> & { isHiddenByPluginId?: (id: string) => boolean };
+>;
 
-type ReplyProjection = TimelineReplyContext & {
+type ScheduledReplyPlacement = {
   turnFolds?: ThreadTurnFoldView;
-  getRow?: (event: MatrixEvent) => { skipsContext: boolean };
+  getRow: (event: MatrixEvent) => { skipsContext: boolean };
 };
 
-/** Reads only the genuine target; callers supply their mounted reply-run or local predecessor ID. */
+/** Reads only the genuine target; adjacency uses its displayed row, but quotes keep its ID. */
 export const projectTimelineReply = (
   event: MatrixEvent,
-  inPlaceId?: string,
-  p?: ReplyProjection
+  replyAboveId?: string,
+  p?: TimelineReplyPolicy,
+  scheduledPlacement?: ScheduledReplyPlacement
 ): TimelineReply | null => {
   const eventId = event.getType() === 'm.sticker' ? undefined : genuineReplyEventId(event);
   if (eventId === undefined) return null;
@@ -40,16 +43,20 @@ export const projectTimelineReply = (
     captionShowsHiddenPaste(p?.pasteAttachments, event.getId() ?? '', eventId)
   )
     return null;
-  const target = p?.threadEventMap?.get(eventId);
+  const target = scheduledPlacement && p?.threadEventMap?.get(eventId);
   const scheduled = target && p?.isScheduledPromptRow?.(target) ? target : undefined;
   // A closed scheduled run still represents its final prompt; earlier prompts are quoteable.
   if (
     scheduled &&
-    !closedTurnRow(p?.turnFolds, eventId)?.row?.replyAnchorId &&
-    p?.getRow?.(scheduled).skipsContext
+    !closedTurnRow(scheduledPlacement?.turnFolds, eventId)?.row?.replyAnchorId &&
+    scheduledPlacement?.getRow(scheduled).skipsContext
   )
     return null;
-  if (eventId !== inPlaceId) return { eventId };
+  if (
+    eventId !== replyAboveId &&
+    displayedReplyTarget(eventId, p?.attachmentSends?.anchorByTail) !== replyAboveId
+  )
+    return { eventId };
   return scheduled ? { eventId, localTarget: scheduled } : null;
 };
 

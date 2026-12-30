@@ -152,6 +152,7 @@ const project = (
     ...options,
   });
   const sizing = threadTimelineRowSizing({
+    replyPolicy: {},
     threadEvents,
     compactLayout: false,
     continuesAfterMetadata,
@@ -313,7 +314,11 @@ it('restores the canvas author line when a later steered replacement adds a divi
   expect(shouldShowSteeredSeam(effectiveContent(updatedProse))).toBe(true);
   const after = projectCanvas(updated);
   expect(after.shown[0]).toMatchObject({ eventId: '$canvas', collapse: false });
-  const baseline = threadTimelineRowSizing({ threadEvents: updated, compactLayout: false });
+  const baseline = threadTimelineRowSizing({
+    replyPolicy: {},
+    threadEvents: updated,
+    compactLayout: false,
+  });
   expect(after.estimateSize(noticeIndex)).toBe(baseline.estimateSize(noticeIndex));
 });
 
@@ -462,7 +467,11 @@ it.each([
   { isSeparate: (row: MatrixEvent) => row.getId() === '$canvas' },
 ])('keeps a separate author at a presentation boundary %#', (options) => {
   const rows = [prose(), metadata(), canvas()];
-  const baseline = threadTimelineRowSizing({ threadEvents: rows, compactLayout: false });
+  const baseline = threadTimelineRowSizing({
+    replyPolicy: {},
+    threadEvents: rows,
+    compactLayout: false,
+  });
   const { shown, estimateSize } = project(rows, [2], options);
   expect(shown[0]?.collapse).toBe(false);
   expect(estimateSize(2)).toBe(baseline.estimateSize(2));

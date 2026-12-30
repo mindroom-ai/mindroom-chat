@@ -111,6 +111,7 @@ import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { useRoomTimelineNavigationController } from './roomTimelineNavigationController';
 import { useTimelineReadReceiptController } from './timelineReadReceiptController';
 import { renderTimelineTiles } from './roomTimelineRows';
+import type { TimelineReplyPolicy } from './timelineReply';
 import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
 import { InlineCanvasOwners } from '../messages/canvas/InlineCanvasFrame';
 import type { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
@@ -597,11 +598,9 @@ export type TimelineViewportProps = {
     | 'messageData'
   > & {
     renderEvent?: Parameters<typeof renderTimelineTiles>[0]['renderEvent'];
-    messageData: Pick<
-      TimelineMessageData,
-      'approvalTimeline' | 'voiceTranscripts' | 'handleOpenReply'
-    > &
-      Partial<TimelineMessageData>;
+    replyPolicy: TimelineReplyPolicy & Pick<TimelineMessageData, 'voiceTranscripts'>;
+    messageData: Pick<TimelineMessageData, 'approvalTimeline' | 'handleOpenReply'> &
+      Partial<Omit<TimelineMessageData, keyof TimelineReplyPolicy>>;
   };
 };
 
@@ -704,8 +703,8 @@ export function TimelineViewport(p: TimelineViewportProps) {
   const { virtualItems } = list.heldLayout;
   const { captureRowEvents } = feature;
   const mergedMessageData = useMemo(
-    () => ({ ...EMPTY_MESSAGE_DATA, ...p.tiles.messageData }),
-    [p.tiles.messageData]
+    () => ({ ...EMPTY_MESSAGE_DATA, ...p.tiles.messageData, ...p.tiles.replyPolicy }),
+    [p.tiles.messageData, p.tiles.replyPolicy]
   );
   // Rows call captureRowEvents.run() during render. Commit and prune their buckets here
   // before the parent useDecryptionRepaint effect reconciles its event subscriptions.

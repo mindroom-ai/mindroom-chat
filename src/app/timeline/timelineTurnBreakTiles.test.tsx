@@ -78,7 +78,6 @@ const mounted = (
     focusItem: undefined,
     messageData,
     isHiddenByPlugin: () => false,
-    isHiddenByPluginId: () => false,
     renderEvent: ({ eventId }: TimelineMessageRow) => <p data-row="true">{eventId}</p>,
     isQuietMarkerRow: () => false,
     turnFolds,
@@ -165,6 +164,7 @@ describe('the tiles of a folded turn', () => {
     const scheduled = { firstTs: rows[1]!.getTs(), lastTs: rows[2]!.getTs() };
     const turnFolds = viewThreadTurnFolds([{ ...fold, scheduled }], () => false);
     const sizing = threadTimelineRowSizing({
+      replyPolicy: {},
       compactLayout: false,
       threadEvents: rows,
       turnFolds,
@@ -208,6 +208,7 @@ describe('the estimates of a folded turn', () => {
   const estimates = (open: boolean) => {
     const turnFolds = viewThreadTurnFolds([fold], () => open);
     const { estimateSize } = threadTimelineRowSizing({
+      replyPolicy: {},
       compactLayout: false,
       threadEvents: events,
       turnFolds,
@@ -227,6 +228,7 @@ describe('the estimates of a folded turn', () => {
     'prices the disclosure and inline history at $width px (phone=$phone, root=$rootFontPx px)',
     ({ width, phone, rootFontPx, disclosure }) => {
       const baseline = {
+        replyPolicy: {},
         ...resolveTimelineLayoutMetrics(width, phone, { rootFontPx }),
         compactLayout: false,
         threadEvents: events,
@@ -268,7 +270,7 @@ describe('the estimates of a folded turn', () => {
       const sizing = {
         compactLayout: compact,
         threadEvents,
-        replyContext: {
+        replyPolicy: {
           isScheduledPromptRow: (event: MatrixEvent) => event === first || event === second,
         },
       };
@@ -336,7 +338,7 @@ describe('the estimates of a folded turn', () => {
               threadEvents: [...before, after],
               turnFolds,
               hiddenIds: turnFolds.hiddenIds,
-              replyContext: {
+              replyPolicy: {
                 threadEventMap: new Map(before.map((event) => [event.getId()!, event])),
                 isScheduledPromptRow: (event) => scheduled.hiddenIds.includes(event.getId() ?? ''),
               },
@@ -434,6 +436,7 @@ describe('thread predecessor scan and rowless grouping parity', () => {
     const firstIdSpy = vi.spyOn(first, 'getId');
 
     const { estimateSize } = threadTimelineRowSizing({
+      replyPolicy: {},
       compactLayout: false,
       threadEvents,
     });
@@ -473,7 +476,6 @@ describe('thread predecessor scan and rowless grouping parity', () => {
       focusItem: undefined,
       messageData,
       isHiddenByPlugin: () => false,
-      isHiddenByPluginId: () => false,
       renderEvent: ({ eventId, collapse }: TimelineMessageRow) => {
         renderedCollapse.set(eventId, collapse);
         return <p data-row="true">{eventId}</p>;

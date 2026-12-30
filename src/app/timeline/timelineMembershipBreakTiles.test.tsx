@@ -108,7 +108,6 @@ const windowTiles = (
     focusItem: undefined,
     messageData,
     isHiddenByPlugin: () => false,
-    isHiddenByPluginId: () => false,
     renderEvent: ({ eventId }: TimelineMessageRow) => <p data-row="true">{eventId}</p>,
     isQuietMarkerRow: () => false,
     membershipFolds: { view, toggle },
@@ -168,6 +167,7 @@ describe('the tiles of a folded membership run', () => {
     const loaded = [...events.slice(0, -1), msgEvent('$next', DAY_1 + DAY_MS + 120_000)];
     const { projection, view } = windowTiles(loaded);
     const { estimateSize } = roomTimelineRowSizing({
+      replyPolicy: {},
       compactLayout: false,
       roomRowsRef: { current: projection.rows },
       membershipFoldsRef: { current: view },
@@ -417,6 +417,7 @@ describe('roomTimelineRowSizing with membership folds', () => {
       view
     );
     const { estimateSize, getItemKey } = roomTimelineRowSizing({
+      replyPolicy: {},
       compactLayout,
       showThreadRepliesInRoom: false,
       roomWindowRows: rows,

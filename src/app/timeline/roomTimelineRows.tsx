@@ -52,7 +52,7 @@ import {
   estimateThreadRowHeight,
   type MessageRowEstimateOptions,
 } from './timelineRowEstimate';
-import { projectTimelineReply, type TimelineReplyContext } from './timelineReply';
+import { projectTimelineReply, type TimelineReplyPolicy } from './timelineReply';
 import {
   continuesTimelineAuthor,
   foldMountedTimelineRowContexts,
@@ -145,8 +145,7 @@ type SharedRowSizingOptions = Omit<
   disclosureMinPx?: number;
   isHiddenForContext?: (event: MatrixEvent) => boolean;
   manualExpansionState?: ReadonlyMap<string, boolean>;
-  pasteAttachments?: TimelineMessageData['pasteAttachments'];
-  attachmentSendsByAnchor?: AttachmentSendRows['byAnchor'];
+  replyPolicy: TimelineReplyPolicy;
   /** Rows that show nothing: priced as nothing, like the size they then get. */
   hiddenIds?: ReadonlySet<string>;
 };
@@ -180,7 +179,6 @@ export type ThreadRowSizingOptions = SharedRowSizingOptions & {
   silentRuns?: MembershipFoldView;
   getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
   continuesAfterMetadata?: ThreadAuthorContinuation;
-  replyContext?: TimelineReplyContext;
   groupStartIndex?: number;
 };
 
@@ -212,17 +210,18 @@ const rowContentSizing = (
   timelineSet: EventTimelineSet | undefined,
   priceCaption = true
 ) => {
-  const send = o.attachmentSendsByAnchor?.get(id);
+  const { attachmentSends, pasteAttachments } = o.replyPolicy;
+  const send = attachmentSends?.byAnchor.get(id);
   const caption = send?.caption;
   const captionId = caption?.getId() ?? id;
-  const pastes = o.pasteAttachments?.byCaption.get(captionId);
+  const pastes = pasteAttachments?.byCaption.get(captionId);
   let attachmentCaption: MessageRowEstimateOptions['attachmentCaption'];
   let anchorSet = timelineSet;
   if (priceCaption && send && caption && caption !== send.anchor) {
     const setFor = (event: MatrixEvent) =>
       timelineSet?.room ? memberTimelineSet(timelineSet.room, event, timelineSet) : timelineSet;
     // Keep a single media allowance, but not for a file already drawn inline in the caption.
-    const file = visibleSendAttachments(send, o.pasteAttachments)[0];
+    const file = visibleSendAttachments(send, pasteAttachments)[0];
     attachmentCaption = {
       event: caption,
       timelineSet: setFor(caption),
@@ -239,6 +238,17 @@ const rowContentSizing = (
       attachmentCaption,
     },
   };
+};
+
+// Sizing uses just the local predecessor, not the mounted reply-run walk.
+const localReplyAbove = (
+  prior: { event: MatrixEvent; row: ReturnType<typeof timelineRow> } | undefined,
+  hasContentAfter?: RoomRowSizingOptions['hasContentAfter']
+) => {
+  if (!prior) return undefined;
+  const { event, row } = prior;
+  if (row.fold) return row.fold.replyAnchorId;
+  return row.hasMessage && !hasContentAfter?.(event) ? row.id : undefined;
 };
 
 export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizing => {
@@ -300,7 +310,12 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     );
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
-    const bodyPx = estimateRoomRowHeight(event, projectTimelineReply(event, prior?.row.id), {
+    const reply = projectTimelineReply(
+      event,
+      localReplyAbove(prior, o.hasContentAfter),
+      o.replyPolicy
+    );
+    const bodyPx = estimateRoomRowHeight(event, reply, {
       historicalActivityBody,
       collapse,
       ...estimateOpts,
@@ -341,9 +356,9 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
   };
   const getEvent = (index: number) => o.threadEvents[index];
   const getRow = (event: MatrixEvent) => timelineRow(event, projection);
-  const replyProjection = { ...o.replyContext, turnFolds: o.turnFolds, getRow };
+  const scheduledPlacement = { turnFolds: o.turnFolds, getRow };
   const authorOptions = {
-    breaksAuthorGroup: o.replyContext?.isScheduledPromptRow,
+    breaksAuthorGroup: o.replyPolicy.isScheduledPromptRow,
     continuesAfterMetadata: o.continuesAfterMetadata,
     groupStartIndex: o.groupStartIndex,
   };
@@ -385,8 +400,9 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       );
     const reply = projectTimelineReply(
       event,
-      prior?.row.fold ? prior.row.fold.replyAnchorId : prior?.row.id,
-      replyProjection
+      localReplyAbove(prior),
+      o.replyPolicy,
+      scheduledPlacement
     );
     return (
       chromePx +
@@ -743,8 +759,6 @@ export const renderTimelineTiles = (p: {
   isLiveExpansionCandidate?: (eventId: string) => boolean;
   /** Whether a plugin's message renderer leaves the event without a row (pluginHiddenRows). */
   isHiddenByPlugin?: (event: MatrixEvent) => boolean;
-  /** The same, of a loaded event by its ID: no row quotes such a message. */
-  isHiddenByPluginId?: (eventId: string) => boolean;
   renderEvent: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode | null;
   /** Whether a row renders as a quiet marker line, which reply quotes look past. */
   isQuietMarkerRow: (
@@ -803,13 +817,7 @@ export const renderTimelineTiles = (p: {
       isTimelineRowHidden(event, p),
   };
   const getRow = (event: MatrixEvent) => timelineRow(event, mountedProjection);
-  const replyProjection = {
-    ...messageData,
-    threadEventMap: threadId ? messageData.threadEventMap : undefined,
-    turnFolds: turnView,
-    getRow,
-    isHiddenByPluginId: p.isHiddenByPluginId,
-  };
+  const scheduledPlacement = threadId ? { turnFolds: turnView, getRow } : undefined;
   const getRoomAbsoluteIndex = (index: number): number | undefined => {
     for (let position = (p.windowStart ?? 0) + index; position >= 0; position -= 1) {
       const entry = p.roomRowEntries?.[position];
@@ -842,7 +850,7 @@ export const renderTimelineTiles = (p: {
         byAnchor?.get(event.getId() ?? ''),
         messageData.pasteAttachments
       ),
-    resolveReplyTarget: anchorByTail?.size ? (id) => anchorByTail.get(id) ?? id : undefined,
+    attachmentReplyAnchors: anchorByTail,
     getDatedRowBeforeWindow: threadId
       ? undefined
       : () =>
@@ -906,7 +914,7 @@ export const renderTimelineTiles = (p: {
         collapse: context.collapse,
         multiAttachmentGroup: context.multiAttachmentGroup,
         highlighted: p.focusItem?.eventId === id && p.focusItem.highlight,
-        reply: projectTimelineReply(event, context.inPlaceReplyEventId, replyProjection),
+        reply: projectTimelineReply(event, context.replyAboveId, messageData, scheduledPlacement),
         quietRun,
       };
     }

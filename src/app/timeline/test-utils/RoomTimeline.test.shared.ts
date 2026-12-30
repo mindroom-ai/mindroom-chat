@@ -170,6 +170,7 @@ const {
     typeof import('../../event-store/timeline/timelineScrollUtils').isTimelineAtLiveEnd
   >(() => true),
   settingsState: {
+    messageLayout: 'Compact' as string | number,
     prefetchDepth: 300,
     showHiddenEvents: false,
     mediaAutoLoad: false,
@@ -312,7 +313,7 @@ vi.mock('../../preferences/useSetting', () => ({
   useSetting: (_atom: unknown, key: string) => {
     switch (key) {
       case 'messageLayout':
-        return ['Compact'];
+        return [settingsState.messageLayout];
       case 'messageSpacing':
         return ['400'];
       case 'dateFormatString':
@@ -1701,6 +1702,7 @@ beforeEach(() => {
   pluginRowHiddenMock.test = undefined;
   groupRendererMock.renderer = undefined;
   messageContentMock.render = undefined;
+  settingsState.messageLayout = 'Compact';
   settingsState.showHiddenEvents = false;
   settingsState.mediaAutoLoad = false;
   settingsState.urlPreview = false;

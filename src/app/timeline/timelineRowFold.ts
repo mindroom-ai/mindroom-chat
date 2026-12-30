@@ -16,10 +16,10 @@ type TimelineRowContext = {
   /** This row shows attachments and its author group has more than one visible attachment. */
   multiAttachmentGroup?: boolean;
   /**
-   * A reply to this event needs no quote on this row, because it shows right above: the row
+   * A reply to this displayed row needs no quote, because it shows right above: the row
    * above, or the message that every row between it and this one replies to (see `ReplyRun`).
    */
-  inPlaceReplyEventId?: string;
+  replyAboveId?: string;
   /** The day changed since the last row with output: a date divider goes above this row. */
   dayDivider: boolean;
   /** The first row after the reader's read marker. */
@@ -166,32 +166,37 @@ export const startsTimelineDay = (
  */
 type ReplyRun = { rowId?: string; targetId?: string; markerIds?: readonly string[] };
 
-type ReplyTargetResolver = (eventId: string) => string;
+type AttachmentReplyAnchors = ReadonlyMap<string, string>;
+
+export const displayedReplyTarget = (eventId: string, anchors?: AttachmentReplyAnchors) =>
+  anchors?.get(eventId) ?? eventId;
+
+const readDisplayedReplyTarget = (event: MatrixEvent, anchors?: AttachmentReplyAnchors) => {
+  const id = genuineReplyEventId(event);
+  return id === undefined ? undefined : displayedReplyTarget(id, anchors);
+};
 
 /** Whether the reply's target row shows right above, possibly past other replies or markers. */
 const showsAbove = (run: ReplyRun, targetId: string | undefined): boolean =>
   targetId !== undefined &&
   (targetId === run.rowId || targetId === run.targetId || !!run.markerIds?.includes(targetId));
 
-/** Keep the original reply ID when its target shows above, so the renderer can match it. */
-const inPlaceReplyEventId = (
+/** The represented row right above, or the matching displayed target of the reply run. */
+const replyAboveId = (
   run: ReplyRun,
   event: MatrixEvent,
-  resolveReplyTarget: ReplyTargetResolver
+  attachmentReplyAnchors: AttachmentReplyAnchors | undefined
 ): string | undefined => {
-  const replyId = genuineReplyEventId(event);
-  return replyId !== undefined && showsAbove(run, resolveReplyTarget(replyId))
-    ? replyId
-    : run.rowId;
+  const targetId = readDisplayedReplyTarget(event, attachmentReplyAnchors);
+  return showsAbove(run, targetId) ? targetId : run.rowId;
 };
 
 const continueReplyRun = (
   run: ReplyRun,
   event: MatrixEvent,
-  resolveReplyTarget: ReplyTargetResolver
+  attachmentReplyAnchors: AttachmentReplyAnchors | undefined
 ): ReplyRun => {
-  const replyId = genuineReplyEventId(event);
-  const targetId = replyId === undefined ? undefined : resolveReplyTarget(replyId);
+  const targetId = readDisplayedReplyTarget(event, attachmentReplyAnchors);
   return { rowId: event.getId(), targetId: showsAbove(run, targetId) ? targetId : undefined };
 };
 
@@ -212,7 +217,7 @@ const primeReplyRun = (
   getRow: ReadContextRow,
   isQuietMarker: (event: MatrixEvent) => boolean,
   hasContentAfter: (event: MatrixEvent) => boolean,
-  resolveReplyTarget: ReplyTargetResolver
+  attachmentReplyAnchors: AttachmentReplyAnchors | undefined
 ): ReplyRun => {
   const markerIds: string[] = [];
   let rowId: string | undefined;
@@ -238,8 +243,7 @@ const primeReplyRun = (
     if (isQuietMarker(event)) {
       if (rowId === undefined) markerIds.push(event.getId() ?? '');
     } else {
-      const replyId = genuineReplyEventId(event);
-      const resolvedTargetId = replyId === undefined ? undefined : resolveReplyTarget(replyId);
+      const resolvedTargetId = readDisplayedReplyTarget(event, attachmentReplyAnchors);
       if (rowId === undefined) {
         rowId = event.getId();
         targetId = resolvedTargetId;
@@ -265,8 +269,8 @@ type FoldOptions = {
   continuesAfterMetadata?: ThreadAuthorContinuation;
   /** Number of visible attachments on a row, including members of a grouped send. */
   countAttachments?: (event: MatrixEvent) => number;
-  /** The row that displays a reply's target, possibly a grouped attachment send's anchor. */
-  resolveReplyTarget?: ReplyTargetResolver;
+  /** Grouped attachment members are represented by their send's anchor row. */
+  attachmentReplyAnchors?: AttachmentReplyAnchors;
   /** Position of a row's event in the loaded timeline, for the unread divider. */
   getAbsoluteIndex?: (index: number) => number | undefined;
   readUptoAbsoluteIndex?: number;
@@ -352,7 +356,7 @@ export const foldTimelineRowContexts = ({
   breaksAuthorGroup,
   continuesAfterMetadata,
   countAttachments = () => 0,
-  resolveReplyTarget = (eventId) => eventId,
+  attachmentReplyAnchors,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
   threadUnreadId,
@@ -434,7 +438,7 @@ export const foldTimelineRowContexts = ({
     getRow,
     isQuietMarker,
     hasContentAfter,
-    resolveReplyTarget
+    attachmentReplyAnchors
   );
   let quietRun: number[] = [];
   const endQuietRun = () => {
@@ -503,9 +507,7 @@ export const foldTimelineRowContexts = ({
       const unreadDivider = rowOwnsUnread(facts) && unreadAt(event, absoluteIndex);
       const context: TimelineRowContext = {
         collapse: groupsWithAbove && !unreadDivider,
-        inPlaceReplyEventId: hasRow
-          ? inPlaceReplyEventId(replyRun, event, resolveReplyTarget)
-          : undefined,
+        replyAboveId: hasRow ? replyAboveId(replyRun, event, attachmentReplyAnchors) : undefined,
         dayDivider:
           hasRow && (showFirstDate ? startsTimelineDay(event, dateAbove, true) : dayChanged),
         unreadDivider,
@@ -537,7 +539,7 @@ export const foldTimelineRowContexts = ({
         } else {
           replyRun = isQuietMarker(event)
             ? passMarker(replyRun, event)
-            : continueReplyRun(replyRun, event, resolveReplyTarget);
+            : continueReplyRun(replyRun, event, attachmentReplyAnchors);
         }
       }
       above = event;

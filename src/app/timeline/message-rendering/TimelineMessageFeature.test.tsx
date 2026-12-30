@@ -255,6 +255,7 @@ const mountFeature = async (
     : undefined;
   const timelineSet = rows[0]?.timelineSet ?? ({} as EventTimelineSet);
   const data = {
+    isHiddenByPluginId: options?.isHiddenByPluginId,
     threadEventMap,
     isScheduledPromptRow: (event: MatrixEvent) =>
       feature.isScheduledPromptRow(event, undefined, timelineSet),
@@ -312,6 +313,7 @@ const mountFeature = async (
     });
     openForEvent = turnFolds.openForEvent;
     const { estimateSize } = threadTimelineRowSizing({
+      replyPolicy: data,
       compactLayout: false,
       threadEvents: events,
       turnFolds: turnFolds.view,
@@ -339,7 +341,6 @@ const mountFeature = async (
             : undefined,
           messageData: data,
           isHiddenByPlugin,
-          isHiddenByPluginId: options.isHiddenByPluginId,
           renderEvent: feature.renderEvent,
           isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
           isQuietMarkerRow: feature.isQuietMarkerRow,
@@ -2166,7 +2167,7 @@ describe('timeline message feature', () => {
         compactLayout: true,
         threadEvents: [root, prompt, reply],
         isHiddenForContext: (event) => ignoredUsersSet.has(event.getSender() ?? ''),
-        replyContext: ignored.data,
+        replyPolicy: ignored.data,
       }).estimateSize(2);
     expect(estimate(events[4]!)).toBe(estimate(message('$human', '@alice:example.org')));
 

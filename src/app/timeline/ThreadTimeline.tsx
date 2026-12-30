@@ -1258,17 +1258,23 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');
   const groupStartIndex = forkPrefix.parent ? ownStartIndex : undefined;
-  const replyContext = useMemo(
+  const replyPolicy = useMemo(
     () => ({
-      ...rowHidingPlans,
+      voiceTranscripts,
       pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
       threadEventMap: threadState.threadEventMap,
       isScheduledPromptRow,
       isHiddenByPluginId,
     }),
     [
-      rowHidingPlans,
+      voiceTranscripts,
       pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
       threadState.threadEventMap,
       isScheduledPromptRow,
       isHiddenByPluginId,
@@ -1277,14 +1283,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { estimateSize, getItemKey } = useMemo(() => {
     void rowDataRevision; // SDK events and relations can change in place.
     return threadTimelineRowSizing({
-      attachmentSendsByAnchor: attachmentSends.byAnchor,
-      pasteAttachments,
       compactLayout: env.compactLayout,
       threadEvents,
       threadLoadOlderAt,
       threadUnreadId,
       continuesAfterMetadata,
-      replyContext,
+      replyPolicy,
       groupStartIndex,
       disclosureMinPx,
       isHiddenForContext: isHiddenBeforeTurnFolds,
@@ -1308,15 +1312,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     disclosureMinPx,
     groupStartIndex,
     isHiddenBeforeTurnFolds,
-    replyContext,
+    replyPolicy,
     env.compactLayout,
     env.foldedBodyPx,
     feature.manualExpansionState,
     feature.matchMessageLink,
     feature.showUrlPreview,
     mx,
-    attachmentSends.byAnchor,
-    pasteAttachments,
     readingLayout,
     threadLoadOlderAt,
     threadUnreadId,
@@ -1837,14 +1839,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const messageData = useMemo(
     () => ({
-      ...replyContext,
+      approvalTimeline,
+      replyCards,
+      modelChanges,
       threadSummaryTimeline,
       secretRequestTimeline: { hiddenEventIds: drawnSecretRequestIds },
       handleOpenReply,
       forkPrefixEventIds,
     }),
     [
-      replyContext,
+      approvalTimeline,
+      replyCards,
+      modelChanges,
       threadSummaryTimeline,
       drawnSecretRequestIds,
       handleOpenReply,
@@ -1940,7 +1946,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         messageData,
         rowDataRevision,
         isHiddenByPlugin,
-        isHiddenByPluginId,
+        replyPolicy,
         forkDivider,
         forkingDivider,
         forkDraftPrefixClassName: forkAt ? ForkDraftPrefixRow : undefined,
