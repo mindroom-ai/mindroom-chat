@@ -1,6 +1,9 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
+const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
+const mouseOrHybrid = 'not all and (pointer: coarse), (any-pointer: fine)';
+
 /** A scroll container that keeps native scrolling but hides the platform scrollbar. */
 export const Viewport = style({
   overflowX: 'hidden',
@@ -35,15 +38,15 @@ export const Track = style({
   selectors: {
     // Hidden but still laid out: the component reads the track's height to find overflow.
     '&[data-overflow="false"]': { visibility: 'hidden' },
-    '&[data-active="true"], &:hover, &:focus-visible': { opacity: 1 },
+    '&[data-active="true"], &:focus-visible': { opacity: 1 },
     '&:focus-visible': {
       boxShadow: `0 0 0 ${config.borderWidth.B300} ${color.Primary.Main}`,
     },
   },
   '@media': {
-    // On touch-only devices the track never steals taps or scrolling from the content.
-    // Keep it draggable when a hybrid device also has a mouse or trackpad.
-    '(pointer: coarse) and (not (any-pointer: fine))': { pointerEvents: 'none' },
+    // A touch can leave :hover set after the thumb stops accepting hits.
+    [mouseOrHybrid]: { selectors: { '&:hover': { opacity: 1 } } },
+    [touchOnly]: { pointerEvents: 'none' },
     // Keep overflowing scrollbars visible in forced-colors mode where native bars are hidden.
     '(forced-colors: active)': {
       opacity: 1,
@@ -64,9 +67,23 @@ export const Thumb = style({
   willChange: 'transform',
   transition: 'width 120ms ease',
   selectors: {
-    [`${Track}:hover &, ${Track}[data-active="true"] &`]: { width: toRem(6) },
+    [`${Track}[data-active="true"] &`]: { width: toRem(6) },
   },
   '@media': {
+    [mouseOrHybrid]: { selectors: { [`${Track}:hover &`]: { width: toRem(6) } } },
+    [touchOnly]: {
+      selectors: {
+        [`${Track}[data-overflow="true"][data-active="true"] &`]: { pointerEvents: 'auto' },
+        // Only the thumb's height intercepts touch, even in the transparent area inward of it.
+        '&::before': {
+          content: '',
+          position: 'absolute',
+          insetBlock: 0,
+          insetInlineStart: toRem(-16),
+          insetInlineEnd: 0,
+        },
+      },
+    },
     '(forced-colors: active)': {
       forcedColorAdjust: 'none',
       boxSizing: 'border-box',

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { fingersOn } from '../helpers/fingers';
 
 // A drag on a page's inset scrollbar selects no text (e2e/fixtures/scrollbar-drag.tsx). The page
 // scrolls with the held mouse, and the Mac app's web view selected the cards under it as it went
@@ -27,6 +28,23 @@ const belowViewport = (page: Page) =>
     return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
   });
 
+const scrollbar = (page: Page) => page.getByRole('scrollbar', { name: 'Scroll example page' });
+const thumb = (page: Page) => scrollbar(page).locator('[data-scrollbar-thumb]');
+
+const hitAt = (page: Page, x: number, y: number) =>
+  scrollbar(page).evaluate(
+    (bar, point) => {
+      const hit = document.elementFromPoint(point.x, point.y);
+      if (hit?.matches('[data-scrollbar-thumb]')) return 'thumb';
+      if (bar.contains(hit)) return 'track';
+      if (document.getElementById(bar.getAttribute('aria-controls')!)?.contains(hit)) {
+        return 'content';
+      }
+      return 'outside';
+    },
+    { x, y }
+  );
+
 test.describe('touch scrollbar', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -40,22 +58,90 @@ test.describe('touch scrollbar', () => {
         () => matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches
       )
     ).toBe(true);
-    const hitsViewport = () =>
-      track.evaluate(
-        (bar, point) => {
-          const viewport = document.getElementById(bar.getAttribute('aria-controls')!);
-          const hit = document.elementFromPoint(point.x, point.top);
-          return viewport?.contains(hit) && !bar.contains(hit);
-        },
-        { x, top }
-      );
-    expect(await hitsViewport()).toBe(true);
+    expect(await hitAt(page, x, top)).toBe('content');
 
     await track.press('End');
     await expect(track).toBeFocused();
     await expect.poll(() => belowViewport(page)).toBeLessThan(1);
     await expect(track).toHaveAttribute('data-active', 'true');
-    expect(await hitsViewport()).toBe(true);
+    expect(await hitAt(page, x, top)).toBe('content');
+  });
+
+  for (const direction of ['ltr', 'rtl'] as const) {
+    test(`only the revealed thumb and its inward hit area intercept touch (${direction}) @webkit`, async ({
+      page,
+    }) => {
+      const { x: trackX, top } = await open(page);
+      await page.evaluate((dir) => {
+        document.documentElement.dir = dir;
+      }, direction);
+      const track = scrollbar(page);
+      const inwardX = direction === 'ltr' ? page.viewportSize()!.width - 20 : 20;
+      const hiddenThumb = (await thumb(page).boundingBox())!;
+      expect(await hitAt(page, inwardX, hiddenThumb.y + hiddenThumb.height / 2)).toBe('content');
+
+      await track.press('End');
+      await expect(track).toHaveAttribute('data-active', 'true');
+      await expect
+        .poll(() =>
+          track.evaluate(
+            (bar) => bar.getAttribute('aria-valuenow') === bar.getAttribute('aria-valuemax')
+          )
+        )
+        .toBe(true);
+      const revealedThumb = (await thumb(page).boundingBox())!;
+      const y = revealedThumb.y + revealedThumb.height / 2;
+      expect(await hitAt(page, revealedThumb.x + revealedThumb.width / 2, y)).toBe('thumb');
+      expect(await hitAt(page, inwardX, y)).toBe('thumb');
+      expect(await hitAt(page, inwardX + (direction === 'ltr' ? -8 : 8), y)).toBe('content');
+      expect(await hitAt(page, inwardX, revealedThumb.y - 2)).toBe('content');
+      expect(
+        await hitAt(page, direction === 'ltr' ? trackX : page.viewportSize()!.width - trackX, top)
+      ).toBe('content');
+
+      // A stationary touch can leave :hover set until the next tap on some touch browsers.
+      await page.getByRole('textbox', { name: 'Example draft' }).focus();
+      await page.touchscreen.tap(inwardX, y);
+      await expect(track).toHaveAttribute('data-active', 'false');
+      await expect(track).toHaveCSS('opacity', '0');
+      expect(await hitAt(page, inwardX, y)).toBe('content');
+    });
+  }
+
+  test('a finger drags the thumb in both directions off the track without blurring a draft', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Raw finger moves use CDP');
+    await open(page);
+    const track = scrollbar(page);
+    const draft = page.getByRole('textbox', { name: 'Example draft' });
+    await draft.focus();
+    await track.evaluate((bar) => {
+      document.getElementById(bar.getAttribute('aria-controls')!)!.scrollTop = 120;
+    });
+    await expect(track).toHaveAttribute('aria-valuenow', '120');
+    const box = (await thumb(page).boundingBox())!;
+    const x = page.viewportSize()!.width - 20;
+    const y = box.y + box.height * 0.75;
+    expect(await hitAt(page, x, y)).toBe('thumb');
+
+    const touch = await fingersOn(page);
+    await touch('touchStart', [[0, x, y]]);
+    const root = page.locator('html');
+    await expect(root).toHaveAttribute('data-drag-no-select', '');
+    expect(await scrollTop(page)).toBe(120);
+    for (const step of [1, 2, 3, 4, 5]) {
+      await touch('touchMove', [[0, x - step * 16, y + step * 32]]);
+    }
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(300);
+    const down = await scrollTop(page);
+    await touch('touchMove', [[0, x - 80, y + 40]]);
+    await expect.poll(() => scrollTop(page)).toBeLessThan(down);
+    await expect(draft).toBeFocused();
+    await touch('touchEnd', []);
+    await expect(root).not.toHaveAttribute('data-drag-no-select');
+    await expect(draft).toBeFocused();
   });
 });
 

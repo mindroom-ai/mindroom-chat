@@ -106,7 +106,7 @@ export function InsetScrollbar({
     const onPointerDown = (event: PointerEvent) => {
       if (drag || !event.isPrimary || event.button !== 0) return;
       event.preventDefault();
-      if (tabIndex === 0) {
+      if (tabIndex === 0 && event.pointerType !== 'touch') {
         // WebKit drops the page's selection when the track takes focus; it stays, as a drag's does,
         // but not a draft's: restoring that would pull the focus back into its editor.
         const sel = window.getSelection();
@@ -137,6 +137,8 @@ export function InsetScrollbar({
     };
     const onPointerEnd = (event: PointerEvent) => {
       if (drag?.pointerId !== event.pointerId) return;
+      // Touch capture can move from the thumb to the track; only losing the track ends the drag.
+      if (event.type === 'lostpointercapture' && event.target !== track) return;
       drag.unblock();
       drag = undefined;
       if (track.hasPointerCapture(event.pointerId)) track.releasePointerCapture(event.pointerId);

@@ -880,6 +880,11 @@ const handleWindowTouchStartCapture = (event: TouchEvent) => {
   abortActiveGesture();
 };
 
+// Thumb drags can start in the edge band or inside a swipe-away panel. The rest of the
+// touch-only track is click-through and still lets a swipe start on the content underneath.
+const startsOnScrollbarThumb = (event: TouchEvent) =>
+  event.target instanceof Element && !!event.target.closest('[data-scrollbar-thumb]');
+
 const handleWindowTouchStart = (event: TouchEventWithFlag) => {
   if (claimedTouchStartEvents.has(event)) return;
   if (activeGesture) {
@@ -893,7 +898,8 @@ const handleWindowTouchStart = (event: TouchEventWithFlag) => {
     abortActiveGesture();
   }
   if (activeSettle || interactivePhoneSlideClaimed) return;
-  if (event[HANDLED_EVENT_FLAG] || event.touches.length !== 1) return;
+  if (event[HANDLED_EVENT_FLAG] || event.touches.length !== 1 || startsOnScrollbarThumb(event))
+    return;
 
   const touch = event.touches[0];
   if (!touch) return;
@@ -1141,7 +1147,7 @@ export const useInteractiveSwipe = ({
         abortActiveGesture();
       }
       if (activeSettle) return;
-      if (event.touches.length !== 1) return;
+      if (event.touches.length !== 1 || startsOnScrollbarThumb(event)) return;
 
       const touch = event.touches[0];
       if (!touch) return;
