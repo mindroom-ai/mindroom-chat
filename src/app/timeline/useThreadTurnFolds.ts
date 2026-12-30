@@ -212,7 +212,7 @@ export const useThreadTurnFolds = ({
       isQuietMarker,
       // Quiet disclosure owns the turn’s quiet rows without moving its ordinary answer boundary.
       holdsTurn: (event) =>
-        inQuietFold(event) ||
+        (inQuietFold(event) && !isSkipped(event)) ||
         turnRowWaits(event, { room, timelineSet, getContent, pendingApprovalIds, viewerId, now }),
       pinnedIds,
       lastTurnBusy,

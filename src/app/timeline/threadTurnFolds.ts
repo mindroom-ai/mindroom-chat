@@ -121,7 +121,8 @@ const MIN_FOLDED_MESSAGES = 2;
  * Its answer is the last agent message of the best `answerRank`, and everything after it stays visible.
  * Before the answer, visible anchors split the rows into groups that fold if they have at least two messages.
  * Unfinished turns and turns that would hide a pinned row stay unfolded.
- * Edits, reactions and rows other plans hide take no part.
+ * Edits and reactions take no part.
+ * Skipped rows can hold the turn but cannot be grouped.
  * Scheduled prompts fold separately, even if their turns have not finished.
  */
 export const planThreadTurnFolds = (

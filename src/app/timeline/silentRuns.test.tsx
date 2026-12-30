@@ -383,6 +383,7 @@ function QuietTimeline({
     timelineSetFor,
     pinnedIds,
     isSkipped: neverSkip,
+    protects: (_event: MatrixEvent, id: string) => (room.getThread(id)?.length ?? 0) > 0,
     audits: audits?.view,
   };
   const membership = useMembershipFolds({
@@ -445,7 +446,24 @@ const shownSourceIds = (container: HTMLElement) =>
 describe.each([false, true])('quiet updates in source order (thread=%s)', (thread) => {
   it('counts two audits and an explicitly answered todo once each, and opens the original rows', () => {
     const { mx, room } = fixture();
-    const audits = [run('$one', 1, { prompt_preview: 'Inspect audit one' }), run('$two', 2)];
+    const call = { tool_name: 'read_sensor', tool_call_id: 'sample' };
+    const audits = [
+      run(
+        '$one',
+        1,
+        { prompt_preview: 'Inspect audit one' },
+        {
+          'io.mindroom.tool_trace': {
+            version: 3,
+            events: [
+              { ...call, type: 'tool_call_started' },
+              { ...call, type: 'tool_call_completed' },
+            ],
+          },
+        }
+      ),
+      run('$two', 2),
+    ];
     const reply = quietReply(6, {
       body: 'Checking the sample',
       'io.mindroom.stream_status': 'streaming',
@@ -680,6 +698,32 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
     expect(shownSourceIds(container)).toEqual([ROOT, '$todo', '$answer']);
     expect(screen.getByText('A finding arrived')).toBeTruthy();
   });
+});
+
+it('keeps an earlier finished turn folded beside a mixed quiet update', () => {
+  const { room } = fixture();
+  const root = event(ROOT, 0);
+  root.event.sender = MEMBER;
+  const rows = [
+    root,
+    event('$progress1', 1),
+    event('$progress2', 2),
+    event('$finished', 3, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Finished the requested work',
+      'io.mindroom.ai_run': { version: 1, status: 'completed' },
+    }),
+    run('$audit1', 3.1, {}, { ...reference(), 'com.mindroom.source_kind': undefined }),
+    run('$audit2', 3.2, {}, { ...reference(), 'com.mindroom.source_kind': undefined }),
+    todoWake(),
+    quietReply(6),
+  ];
+  const { container } = render(<QuietTimeline room={room} rows={rows} thread />);
+  expect(shownSourceIds(container)).toEqual([ROOT, '$finished']);
+  expect(screen.getByRole('button', { name: /2 earlier messages/ })).toBeTruthy();
+  expect(
+    screen.getByRole('button', { name: 'Checked 3 updates · nothing to report' })
+  ).toBeTruthy();
 });
 
 it('puts the room unread divider after a read quiet reply followed by an audit', () => {

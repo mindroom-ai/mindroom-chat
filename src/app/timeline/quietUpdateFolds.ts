@@ -29,7 +29,7 @@ import { ORIGINAL_SENDER_KEY } from '../matrix/protocol/originalSender';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
 import type { SilentRun } from '../matrix/protocol/silentScheduleRun';
 import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
-import { getContentToolTraceEvents } from '../matrix/protocol/toolTrace';
+import { getContentToolTraceEvents, resolveAuditToolCalls } from '../matrix/protocol/toolTrace';
 import { HOOK_SOURCE_KEY } from '../matrix/protocol/todoPoke';
 import { parseWorkflowRunQuestion } from '../matrix/protocol/workflowRunContent';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
@@ -54,7 +54,7 @@ import {
 export type QuietUpdateRules = FoldRules & {
   room: Room;
   timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
-  protects?: (event: MatrixEvent, id: string) => boolean;
+  protects: (event: MatrixEvent, id: string) => boolean;
   /** A thread may already have projected adjacent detached audits to one legacy audit row. */
   audits?: MembershipFoldView;
 };
@@ -73,12 +73,18 @@ const isRelay = (content: Record<string, unknown>) =>
 
 const isWakeNotice = (kind: string | undefined) => kind === 'todo-poke' || kind === 'trigger-wake';
 
-const runHasProblem = (content: Record<string, unknown>) =>
-  getContentToolTraceEvents(content)?.some(
-    (call) =>
-      call.is_error === true || call.type === 'tool_call_started' || !!call.background_job_id
-  ) ||
-  readReplyCompactions(content[COMPACTIONS_CONTENT_KEY]).some(({ status }) => status !== 'success');
+const runHasProblem = (content: Record<string, unknown>, isAudit = false) => {
+  const calls = getContentToolTraceEvents(content) ?? [];
+  return (
+    calls.some((call) => call.is_error === true || !!call.background_job_id) ||
+    (isAudit ? resolveAuditToolCalls(content, calls) : calls).some(
+      (call) => call?.type === 'tool_call_started'
+    ) ||
+    readReplyCompactions(content[COMPACTIONS_CONTENT_KEY]).some(
+      ({ status }) => status !== 'success'
+    )
+  );
+};
 
 // Only plain block wrappers and matched tool markers may surround the token in HTML.
 const BLOCK_WRAPPER = /<\/?(?:p|div|br)\s*\/?>/gi;
@@ -161,8 +167,8 @@ const planQuietUpdates = (
     return (
       event.getStateKey() === undefined &&
       !event.isThreadRoot &&
-      !(getKnownThreadReplyCount(event) || room.getThread(id)?.length) &&
-      !rules.protects?.(event, id) &&
+      !getKnownThreadReplyCount(event) &&
+      !rules.protects(event, id) &&
       !hasLongTextMetadata(content) &&
       !runHasProblem(content) &&
       !readInteractiveQuestion(content, original) &&
@@ -181,7 +187,7 @@ const planQuietUpdates = (
     );
   };
   const quietAudit = ({ outcome, content, sender }: SilentRun) =>
-    outcome === 'no_report' && !runHasProblem(content) && trusted(sender);
+    outcome === 'no_report' && !runHasProblem(content, true) && trusted(sender);
   // Legacy audit groups remain whole. Room groups have source rows; thread groups have one anchor.
   const auditRows = new Map<string, { count: number; target: string } | null>();
   const addAuditRows = ({ runs, eventIds }: SilentRunFold, projected: boolean) => {
