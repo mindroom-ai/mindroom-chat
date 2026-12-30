@@ -50,6 +50,7 @@ import { PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { attachmentSendRows } from '../attachmentSendRows';
+import { projectTimelineReply } from '../timelineReply';
 
 vi.mock('../../messages/edit/MessageEditor', () => ({ MessageEditor: () => null }));
 
@@ -220,7 +221,7 @@ const rowFor = (event: MatrixEvent, index = 0, previousEventId?: string): Timeli
   eventId: event.getId()!,
   event,
   index,
-  previousEventId,
+  reply: projectTimelineReply(event, previousEventId),
   timelineSet: {} as EventTimelineSet,
   collapse: false,
   highlighted: true,
@@ -233,10 +234,11 @@ const mountFeature = async (
   options?: {
     room?: Room;
     forkTargetRoom?: Room;
-    tilePlacement?: { start: number };
+    tilePlacement?: { start: number; firstIndex?: number };
     focusEventId?: string;
     scheduledTiles?: boolean;
     isHiddenByPluginId?: (id: string) => boolean;
+    ignoredUsersSet?: Set<string>;
     replyCards?: TimelineMessageData['replyCards'];
     attachmentSends?: TimelineMessageData['attachmentSends'];
     pasteAttachments?: TimelineMessageData['pasteAttachments'];
@@ -253,6 +255,7 @@ const mountFeature = async (
     : undefined;
   const timelineSet = rows[0]?.timelineSet ?? ({} as EventTimelineSet);
   const data = {
+    isHiddenByPluginId: options?.isHiddenByPluginId,
     threadEventMap,
     isScheduledPromptRow: (event: MatrixEvent) =>
       feature.isScheduledPromptRow(event, undefined, timelineSet),
@@ -310,6 +313,7 @@ const mountFeature = async (
     });
     openForEvent = turnFolds.openForEvent;
     const { estimateSize } = threadTimelineRowSizing({
+      replyPolicy: data,
       compactLayout: false,
       threadEvents: events,
       turnFolds: turnFolds.view,
@@ -320,7 +324,7 @@ const mountFeature = async (
           threadId,
           threadEvents: events,
           roomWindowRows: events,
-          virtualItems: rows.map(({ eventId: key, index }) => ({
+          virtualItems: rows.slice(placement.firstIndex).map(({ eventId: key, index }) => ({
             key,
             index,
             start: placement.start,
@@ -328,7 +332,7 @@ const mountFeature = async (
             size: options?.scheduledTiles ? estimateSize(index) : 40,
             lane: 0,
           })),
-          ignoredUsersSet: new Set(),
+          ignoredUsersSet: options?.ignoredUsersSet ?? new Set(),
           showHiddenEvents: false,
           timelineSet,
           turnFolds,
@@ -337,7 +341,6 @@ const mountFeature = async (
             : undefined,
           messageData: data,
           isHiddenByPlugin,
-          isHiddenByPluginId: options.isHiddenByPluginId,
           renderEvent: feature.renderEvent,
           isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
           isQuietMarkerRow: feature.isQuietMarkerRow,
@@ -2055,6 +2058,7 @@ describe('timeline message feature', () => {
   });
 
   it('reveals a scheduled member for Find and a direct jump, without echoing hidden prompts', async () => {
+    const { threadTimelineRowSizing } = await import('../roomTimelineRows');
     const { Message } = await import('../../messages/Message');
     const { timelineFindEntries } = await import('../find/timelineFindEntries');
     const { buildTimelineFindIndex } = await import('../find/timelineFindIndex');
@@ -2102,20 +2106,26 @@ describe('timeline message feature', () => {
     expect(answer?.props.collapse).toBe(false);
     expect(answer?.props.reply).toBeUndefined();
 
-    const answerToFirst = message('$answer-to-first', agent, {}, '$first');
-    const earlier = await mountFeature(
-      [rows[0]!, rows[1]!, rowFor(answerToFirst, 2)],
-      '$thread',
-      undefined,
-      {
-        tilePlacement: { start: 0 },
-        scheduledTiles: true,
-      }
-    );
-    const quoted = earlier.renderer.root
-      .findAllByType(Message)
-      .find(({ props }) => props.mEvent === answerToFirst);
-    expect(quoted?.props.reply?.props.replyEventId).toBe('$first');
+    for (const [target, firstIndex] of [
+      ['$first', 0],
+      ['$first', 2],
+      ['$second', 2],
+    ] as const) {
+      const response = message('$answer-to-schedule', agent, {}, target);
+      const view = await mountFeature(
+        [rows[0]!, rows[1]!, rowFor(response, 2)],
+        '$thread',
+        undefined,
+        { tilePlacement: { start: 0, firstIndex }, scheduledTiles: true }
+      );
+      const nodes = view.renderer.root;
+      expect(nodes.findAllByProps({ 'data-scheduled-run-break': '' })).toHaveLength(
+        firstIndex ? 0 : 1
+      );
+      const reply = nodes.findAllByType(Message).find(({ props }) => props.mEvent === response);
+      expect(reply).toBeDefined();
+      expect(reply?.props.reply?.props.replyEventId).toBe(target === '$first' ? target : undefined);
+    }
 
     const human = renderer.root
       .findAllByType(Message)
@@ -2134,6 +2144,32 @@ describe('timeline message feature', () => {
       .find(({ props }) => props.mEvent === events[4]);
     expect(humanAfterHidden).toBeDefined();
     expect(humanAfterHidden?.props.reply).toBeUndefined();
+
+    const root = message('$thread', '@alice:example.org');
+    const prompt = events[3]!;
+    const ignoredUsersSet = new Set([agent]);
+    const ignored = await mountFeature(
+      [root, prompt, events[4]!].map((event, index) => rowFor(event, index)),
+      '$thread',
+      undefined,
+      {
+        tilePlacement: { start: 0 },
+        ignoredUsersSet,
+      }
+    );
+    const ignoredReply = ignored.renderer.root
+      .findAllByType(Message)
+      .find(({ props }) => props.mEvent === events[4]);
+    expect(ignoredReply).toBeDefined();
+    expect(ignoredReply?.props.reply).toBeUndefined();
+    const estimate = (reply: MatrixEvent) =>
+      threadTimelineRowSizing({
+        compactLayout: true,
+        threadEvents: [root, prompt, reply],
+        isHiddenForContext: (event) => ignoredUsersSet.has(event.getSender() ?? ''),
+        replyPolicy: ignored.data,
+      }).estimateSize(2);
+    expect(estimate(events[4]!)).toBe(estimate(message('$human', '@alice:example.org')));
 
     const entries = timelineFindEntries({
       events,

@@ -9,6 +9,7 @@ import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { captureThreadReceipts } from '../matrix/threadReceiptSnapshot';
 import { useViewScopedState } from './roomTimelineViewScope';
+import { closedTurnRow, type ThreadTurnFoldView } from './threadTurnFolds';
 
 const confirmed = (event: MatrixEvent) => !event.status && isConfirmedMatrixEventId(event.getId());
 
@@ -28,8 +29,7 @@ type OpeningUnreadEvidence = {
 export const projectThreadUnreadAtOpen = (
   evidence: OpeningUnreadEvidence | undefined,
   isHidden: (event: MatrixEvent, id: string) => boolean,
-  isClosedTurnRow: (id: string) => boolean,
-  scheduledAnchorById?: ReadonlyMap<string, string>
+  folds?: ThreadTurnFoldView
 ): ThreadUnreadAtOpen | undefined => {
   if (!evidence) return undefined;
   const { candidates, covered } = evidence;
@@ -37,11 +37,11 @@ export const projectThreadUnreadAtOpen = (
   for (const [id, { row, atOpen }] of candidates) {
     if (!atOpen && !foldedUnread) continue;
     if (isHidden(row, id)) continue;
-    const dividerId = scheduledAnchorById?.get(id);
-    if (dividerId) return { candidateId: id, covered, dividerId };
+    const closed = closedTurnRow(folds, id);
+    if (!closed) return { candidateId: id, covered };
+    if (closed.row?.unread) return { candidateId: id, covered, dividerId: closed.anchorId };
     // Only a closed turn can hand opening unread off to a reply that arrived later.
-    if (isClosedTurnRow(id)) foldedUnread = true;
-    else return { candidateId: id, covered };
+    foldedUnread = true;
   }
   return { candidateId: undefined, covered };
 };

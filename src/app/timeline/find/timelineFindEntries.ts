@@ -1,5 +1,6 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import {
+  historicalActivityBoundary,
   historicalActivityText,
   type HistoricalActivityReader,
 } from '../../plugins/historicalActivity';
@@ -12,7 +13,12 @@ import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
 import { getReplyTiming } from '../../messages/replyTiming';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
-import { foldTimelineRowContexts, type ThreadAuthorContinuation } from '../timelineRowFold';
+import {
+  foldTimelineRowContexts,
+  timelineRow,
+  type ThreadAuthorContinuation,
+} from '../timelineRowFold';
+import type { MembershipFoldView } from '../membershipFolds';
 import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 
 type Options = {
@@ -23,7 +29,7 @@ type Options = {
   hasContentAfter?: (event: MatrixEvent) => boolean;
   readHistoricalActivity?: HistoricalActivityReader;
   isQuietMarker?: (event: MatrixEvent) => boolean;
-  isFoldBreak?: (event: MatrixEvent) => boolean;
+  membershipFolds?: MembershipFoldView;
   roomFor: (event: MatrixEvent) => Room;
   timelineSetFor: (event: MatrixEvent) => TimelineFindEntry['timelineSet'];
   voiceEchoes: ReadonlyMap<string, MatrixEvent>;
@@ -45,7 +51,7 @@ export function timelineFindEntries({
   hasContentAfter,
   readHistoricalActivity,
   isQuietMarker,
-  isFoldBreak,
+  membershipFolds,
   roomFor,
   timelineSetFor,
   voiceEchoes,
@@ -57,31 +63,18 @@ export function timelineFindEntries({
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
 }: Options): TimelineFindEntry[] {
-  // A silent audit is not searchable, but its dated break ends the preceding author group.
-  const isSilentFold = (event: MatrixEvent) =>
-    !!isFoldBreak?.(event) && isSilentScheduledEvent(event, roomFor(event));
-  const isDatedFold = (index: number) => {
-    const event = events[index];
-    return !!event && isSilentFold(event);
-  };
+  // A silent audit is not searchable, but its break ends the preceding author group.
+  const projection = { membershipFolds, isMessageHidden: isSkipped };
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
-    isSkipped: (event) => isSkipped(event) && !isSilentFold(event),
+    getRow: (event) => timelineRow(event, projection),
     continuesAfterMetadata,
     hasContentAfter,
-    breaksAuthorGroup:
-      breaksAuthorGroup ??
-      (readHistoricalActivity && ((event) => readHistoricalActivity(event) !== undefined)),
+    breaksAuthorGroup: breaksAuthorGroup ?? historicalActivityBoundary(readHistoricalActivity),
     isQuietMarker,
-    isFoldBreak: (index) => {
-      const event = events[index];
-      return !!event && !!isFoldBreak?.(event);
-    },
-    isDatedFold,
     groupStartIndex,
-    getAbsoluteIndex:
-      getAbsoluteIndex && ((index) => (isDatedFold(index) ? undefined : getAbsoluteIndex(index))),
+    getAbsoluteIndex,
     readUptoAbsoluteIndex,
   });
   return events.flatMap<TimelineFindEntry>((event, index) => {

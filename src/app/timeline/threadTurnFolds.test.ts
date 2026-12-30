@@ -186,10 +186,24 @@ describe('viewThreadTurnFolds', () => {
   it('hides closed groups after the row where they draw the break', () => {
     const view = viewThreadTurnFolds(folds, (fold) => fold === folds[1]);
     expect([...view.hiddenIds]).toEqual(['$2']);
+    expect([...view.closedAnchorById]).toEqual([
+      ['$1', '$1'],
+      ['$2', '$1'],
+    ]);
     expect([...view.breaks]).toEqual([
       ['$1', { fold: folds[0], open: false }],
       ['$5', { fold: folds[1], open: true }],
     ]);
+  });
+
+  it('lets a closed scheduled break keep unread and stand in for its last reply target', () => {
+    const fold = { hiddenIds: ['$first', '$last'], count: 2, scheduled: { firstTs: 0, lastTs: 1 } };
+    const view = viewThreadTurnFolds([fold], () => false);
+    expect(view.breaks.get(view.closedAnchorById.get('$last')!)?.row).toMatchObject({
+      dated: true,
+      unread: true,
+      replyAnchorId: '$last',
+    });
   });
 
   it('shows nothing without folds', () => {

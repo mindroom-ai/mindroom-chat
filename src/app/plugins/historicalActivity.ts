@@ -35,6 +35,9 @@ export type HistoricalActivity =
 
 export type HistoricalActivityReader = (event: MatrixEvent) => HistoricalActivity | undefined;
 
+export const historicalActivityBoundary = (read?: HistoricalActivityReader) =>
+  read && ((event: MatrixEvent) => read(event) !== undefined);
+
 export const historicalActivityText = (activity: HistoricalActivity | undefined) =>
   typeof activity === 'string' ? activity : activity?.sentence.join('');
 

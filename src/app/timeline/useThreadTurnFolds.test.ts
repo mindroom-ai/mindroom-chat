@@ -549,5 +549,9 @@ describe('useThreadTurnFolds', () => {
     expect(hidden()).toEqual(['$b2']);
     act(() => result!.toggle(result!.view.breaks.get('$a0')!.fold));
     expect(hidden()).toEqual(['$a1', '$a2', '$b2']);
+    expect(result!.view.closedAnchorById.get('$a2')).toBe('$a0');
+    act(() => result!.openForEvent('$a2'));
+    expect(result!.view.closedAnchorById.has('$a2')).toBe(false);
+    expect(hidden()).toEqual(['$b2']);
   });
 });

@@ -4,6 +4,7 @@ import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEve
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
 import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
+import type { FoldBreakRow } from './timelineRowFold';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -44,7 +45,14 @@ export type MembershipFoldRules = {
   pinnedIds: ReadonlySet<string>;
 };
 
-export type MembershipFoldState = { fold: MembershipFold | SilentRunFold; open: boolean };
+type MembershipFoldState = {
+  fold: MembershipFold | SilentRunFold;
+  open: boolean;
+  row?: FoldBreakRow;
+};
+
+const MEMBERSHIP_BREAK: FoldBreakRow = { unread: true };
+const AUDIT_BREAK: FoldBreakRow = { dated: true };
 
 /** Timeline folds keyed by their first event. Audit folds always project to one row. */
 export type MembershipFoldView = {
@@ -207,8 +215,11 @@ export const viewMembershipFolds = (
 ): MembershipFoldView => {
   if (folds.length === 0 && silentFolds.length === 0) return EMPTY_MEMBERSHIP_FOLD_VIEW;
   const breaks = new Map<string, MembershipFoldState>();
-  for (const fold of folds) breaks.set(fold.key, { fold, open: isOpen(fold) });
-  for (const fold of silentFolds) breaks.set(fold.key, { fold, open: false });
+  for (const fold of folds) {
+    const open = isOpen(fold);
+    breaks.set(fold.key, open ? { fold, open } : { fold, open, row: MEMBERSHIP_BREAK });
+  }
+  for (const fold of silentFolds) breaks.set(fold.key, { fold, open: false, row: AUDIT_BREAK });
   return { breaks };
 };
 

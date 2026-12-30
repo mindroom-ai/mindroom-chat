@@ -32,7 +32,12 @@ describe('timeline row sizing', () => {
     ];
     const readHistoricalActivity = (event: MatrixEvent) =>
       event === rows[1] ? 'Archive opened' : undefined;
-    const opts = { compactLayout: false, chronologicalRoom: true, roomRowsRef: { current: rows } };
+    const opts = {
+      replyPolicy: {},
+      compactLayout: false,
+      chronologicalRoom: true,
+      roomRowsRef: { current: rows },
+    };
     const normal = roomTimelineRowSizing(opts);
     const notices = roomTimelineRowSizing({ ...opts, readHistoricalActivity });
     expect(notices.estimateSize(1)).toBeLessThan(normal.estimateSize(1));
@@ -42,7 +47,6 @@ describe('timeline row sizing', () => {
       const context = foldMountedTimelineRowContexts({
         indexes,
         getEvent: (index) => rows[index],
-        isSkipped: () => false,
         breaksAuthorGroup: (event) => readHistoricalActivity(event) !== undefined,
       });
       expect(context.get(2)?.collapse).toBe(false);
@@ -52,7 +56,13 @@ describe('timeline row sizing', () => {
 
   it('estimates historical joins from the localized sentence, not the original body', () => {
     const roomRowsRef = { current: [message('raw')] };
-    const opts = { compactLayout: true, chronologicalRoom: true, roomRowsRef, wrapChars: 20 };
+    const opts = {
+      replyPolicy: {},
+      compactLayout: true,
+      chronologicalRoom: true,
+      roomRowsRef,
+      wrapChars: 20,
+    };
     const join = roomTimelineRowSizing({
       ...opts,
       readHistoricalActivity: () => ({
@@ -74,7 +84,7 @@ describe('timeline row sizing', () => {
     'estimates a $headerPx px header in both lists with readingLayout=$readingLayout',
     ({ readingLayout, headerPx }) => {
       const rows = [message('hello')];
-      const options = { compactLayout: false, coarsePointer: true, readingLayout };
+      const options = { replyPolicy: {}, compactLayout: false, coarsePointer: true, readingLayout };
       const room = roomTimelineRowSizing({ ...options, roomRowsRef: { current: rows } });
       const thread = threadTimelineRowSizing({ ...options, threadEvents: rows });
       const rowPx = 8 + 22 + headerPx;
@@ -85,11 +95,12 @@ describe('timeline row sizing', () => {
   );
 
   it.each([false, true])(
-    'prices the first dated row in a sliced room (compact=%s)',
+    'prices the first date and author in a sliced room (compact=%s)',
     (compactLayout) => {
       const rows = [message('Notes', '$earlier'), message('Notes', '$shown')];
       const estimate = (hidden: boolean) =>
         roomTimelineRowSizing({
+          replyPolicy: {},
           compactLayout,
           chronologicalRoom: true,
           roomRowsRef: { current: rows },
@@ -100,10 +111,61 @@ describe('timeline row sizing', () => {
     }
   );
 
+  it('skips a hidden row for authors without grouping past the room slice', () => {
+    const hidden = new MatrixEvent({
+      ...message('Hidden', '$hidden').event,
+      sender: '@bob:example.org',
+    });
+    const rows = [message('Earlier', '$earlier'), hidden, message('Visible', '$visible')];
+    const estimate = (start: number) =>
+      roomTimelineRowSizing({
+        replyPolicy: {},
+        compactLayout: false,
+        chronologicalRoom: true,
+        hasRoomLeadingTile: true,
+        roomRowsRef: { current: rows },
+        activeRangeRef: { current: { start, end: rows.length } },
+        hiddenIds: new Set(['$hidden']),
+      }).estimateSize(rows.length - start);
+
+    // In both slices the prior visible row seeds the date. Only the wider slice groups with it.
+    expect(estimate(0)).toBe(26.5);
+    expect(estimate(1)).toBe(60.5);
+  });
+
+  it('prices a quote when an annotation interrupts an adjacent attachment reply', () => {
+    const anchor = message('Caption', '$anchor');
+    const tail = message('File', '$tail');
+    const answer = message('Answer', '$reply', {
+      'm.relates_to': { 'm.in_reply_to': { event_id: '$tail' } },
+    });
+    const attachmentSends = {
+      byAnchor: new Map(),
+      anchorByTail: new Map([['$tail', '$anchor']]),
+      hiddenEventIds: new Set(['$tail']),
+    };
+    const estimate = (after: MatrixEvent, interrupted: boolean) =>
+      roomTimelineRowSizing({
+        compactLayout: false,
+        replyPolicy: { attachmentSends },
+        hiddenIds: attachmentSends.hiddenEventIds,
+        hasContentAfter: (event) => interrupted && event === anchor,
+        roomRowsRef: { current: [anchor, tail, after] },
+      }).estimateSize(2);
+    const plain = message('Answer', '$reply');
+    expect(estimate(answer, false)).toBe(estimate(plain, false));
+    expect(estimate(answer, true) - estimate(plain, true)).toBe(24);
+  });
+
   it.each(['room', 'thread'])('honors the live manual fold override in the %s list', (list) => {
     const rows = [message('line\n'.repeat(11) + 'last line')];
     const manualExpansionState = new Map<string, boolean>();
-    const options = { compactLayout: false, coarsePointer: true, manualExpansionState };
+    const options = {
+      replyPolicy: {},
+      compactLayout: false,
+      coarsePointer: true,
+      manualExpansionState,
+    };
     const room = list === 'room';
     const { estimateSize } = room
       ? roomTimelineRowSizing({ ...options, roomRowsRef: { current: rows } })
@@ -120,7 +182,7 @@ describe('timeline row sizing', () => {
   it('bypasses the fold only while the caption has inline pastes in either list', () => {
     const caption = message('line\n'.repeat(11) + 'last line');
     const rows = [caption];
-    const options = { compactLayout: false, coarsePointer: true };
+    const options = { replyPolicy: {}, compactLayout: false, coarsePointer: true };
     const attachment = {
       id: 'paste-123456',
       fileName: 'paste.txt',
@@ -136,20 +198,22 @@ describe('timeline row sizing', () => {
     const thread = { ...options, threadEvents: rows };
 
     expect(roomTimelineRowSizing(room).estimateSize(0)).toBe(68.5 + 176);
-    expect(roomTimelineRowSizing({ ...room, pasteAttachments }).estimateSize(0)).toBe(
-      68.5 + 264 + 155
-    );
+    expect(
+      roomTimelineRowSizing({ ...room, replyPolicy: { pasteAttachments } }).estimateSize(0)
+    ).toBe(68.5 + 264 + 155);
     expect(roomTimelineRowSizing(room).estimateSize(0)).toBe(68.5 + 176);
     const threadChrome = 56;
     expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(threadChrome + 176);
-    expect(threadTimelineRowSizing({ ...thread, pasteAttachments }).estimateSize(0)).toBe(
-      threadChrome + 264 + 155
-    );
+    expect(
+      threadTimelineRowSizing({ ...thread, replyPolicy: { pasteAttachments } }).estimateSize(0)
+    ).toBe(threadChrome + 264 + 155);
     expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(threadChrome + 176);
 
     const zoom = { foldedBodyPx: 220 };
     expect(roomTimelineRowSizing({ ...room, ...zoom }).estimateSize(0)).toBe(68.5 + 220);
-    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(threadChrome + 220);
+    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(
+      threadChrome + 220
+    );
   });
 });
 
@@ -200,14 +264,20 @@ it.each(['room', 'thread'])('prices a separate edited caption in %s', async (lis
   const rows = list === 'room' ? [anchor] : [anchor, ...children];
   const sends = attachmentSendRows({ room, rows, includeNativeChildren: list === 'room' });
   expect(sends.byAnchor.get('$first')?.caption).toBe(caption);
-  const grouped = { attachmentSendsByAnchor: sends.byAnchor, hiddenIds: sends.hiddenEventIds };
+  const grouped = { replyPolicy: { attachmentSends: sends }, hiddenIds: sends.hiddenEventIds };
   const manualExpansionState = new Map([
     ['$first', false],
     ['$caption', true],
   ]);
   const timelineSet = room.getUnfilteredTimelineSet();
   const size = (events: MatrixEvent[], options: Partial<RoomRowSizingOptions> = {}) => {
-    const common = { compactLayout: false, coarsePointer: true, manualExpansionState, ...options };
+    const common = {
+      replyPolicy: {},
+      compactLayout: false,
+      coarsePointer: true,
+      manualExpansionState,
+      ...options,
+    };
     return list === 'room'
       ? roomTimelineRowSizing({
           timelineSet,
@@ -252,9 +322,14 @@ it.each(['room', 'thread'])('prices a separate edited caption in %s', async (lis
     'og:url': url,
   };
   const urlPreviewCacheOwner = { getUrlPreview: () => Promise.resolve(preview) };
-  const inline = { pasteAttachments, urlPreviewCacheOwner };
+  const inline = { replyPolicy: { pasteAttachments }, urlPreviewCacheOwner };
+  const groupedInlineOpts = {
+    ...grouped,
+    ...inline,
+    replyPolicy: { ...grouped.replyPolicy, pasteAttachments },
+  };
   const ordinaryInline = size([ordinary], inline);
-  const groupedInline = size(rows, { ...grouped, ...inline });
+  const groupedInline = size(rows, groupedInlineOpts);
   const coldPx = ordinaryInline.estimateSize(0);
   expect(groupedInline.estimateSize(0)).toBe(coldPx + 200);
   await fetchUrlPreview(urlPreviewCacheOwner, url, ordinary.getTs());
@@ -272,7 +347,7 @@ it.each(['room', 'thread'])('prices a separate edited caption in %s', async (lis
   if (list === 'room') {
     const compact = { compactLayout: true };
     expect(size(rows, { ...grouped, ...compact }).estimateSize(0)).toBe(96);
-    expect(size(rows, { ...grouped, ...compact, ...inline }).estimateSize(0)).toBe(96 + 155);
+    expect(size(rows, { ...groupedInlineOpts, ...compact }).estimateSize(0)).toBe(96 + 155);
   }
 });
 
@@ -281,10 +356,14 @@ it.each(['related', 'captionless'])('keeps %s anchor pricing unchanged', (kind) 
   const anchor = message('caption or file', '$first', kind === 'related' ? {} : file);
   const caption = kind === 'related' ? anchor : undefined;
   const members = [anchor, message('file', '$second', file)];
-  const attachmentSendsByAnchor = new Map([['$first', { anchor, caption, members }]]);
-  const opts = { compactLayout: false, roomRowsRef: { current: members } };
+  const attachmentSends = {
+    byAnchor: new Map([['$first', { anchor, caption, members }]]),
+    anchorByTail: new Map(),
+    hiddenEventIds: new Set<string>(),
+  };
+  const opts = { replyPolicy: {}, compactLayout: false, roomRowsRef: { current: members } };
   const ordinary = roomTimelineRowSizing(opts).estimateSize(0);
-  expect(roomTimelineRowSizing({ ...opts, attachmentSendsByAnchor }).estimateSize(0)).toBe(
+  expect(roomTimelineRowSizing({ ...opts, replyPolicy: { attachmentSends } }).estimateSize(0)).toBe(
     ordinary
   );
 });

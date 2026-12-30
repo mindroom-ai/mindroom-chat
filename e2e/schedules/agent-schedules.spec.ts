@@ -52,18 +52,19 @@ test('a reminder the agent schedules is listed, counted down and posted on time'
   const disclosure = page
     .locator('[data-scheduled-run-break]')
     .getByRole('button', { name: 'Scheduled task', exact: true });
+  const breakTile = disclosure.locator('xpath=ancestor::*[@data-index][1]');
   const prompt = stack.model === 'stub' ? 'remind me to stretch' : /stretch/i;
   await expect(disclosure).toBeVisible({
     timeout: 30_000,
   });
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await expect(row.getByText(prompt)).toBeHidden();
+  await expect(row).toHaveCount(0);
   await disclosure.click();
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
   await expect(row.getByText(prompt)).toBeVisible();
   await disclosure.click();
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await expect(row.getByText(prompt)).toBeHidden();
+  await expect(row).toHaveCount(0);
 
   // Find matches the scheduled message even when closed and reveals the row again.
   await page.keyboard.press('ControlOrMeta+f');
@@ -74,7 +75,7 @@ test('a reminder the agent schedules is listed, counted down and posted on time'
   await expect(previous).toBeEnabled();
   if (!(await row.isVisible())) await previous.click();
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-  await expect(row.getByText(prompt)).toBeVisible();
+  await expect(breakTile.locator(row).getByText(prompt)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Scheduled tasks (0)' })).toBeVisible({
     timeout: 60_000,
   });
