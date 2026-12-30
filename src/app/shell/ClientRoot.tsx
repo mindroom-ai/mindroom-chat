@@ -30,7 +30,7 @@ import {
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
-import { closeClient, closeClientAndWait, isClientDeactivated } from '../matrix/client/closeClient';
+import { closeClientAndWait, isClientDeactivated } from '../matrix/client/closeClient';
 import { registerThreadSeedMemoryGauge } from '../event-store/cache/threadOpenSeedCache';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
@@ -78,14 +78,17 @@ import * as css from './ClientRoot.css';
  */
 export const hasCachedClientShell = (mx: MatrixClient): boolean => mx.getRooms().length > 0;
 
+type StartupError = { status: 'error'; mx?: MatrixClient; error: unknown };
+
 type StartupState =
-  | { status: 'loading'; mx?: MatrixClient }
-  | { status: 'started'; mx: MatrixClient }
-  | { status: 'error'; mx?: MatrixClient; error: unknown };
+  { status: 'loading'; mx?: MatrixClient } | { status: 'started'; mx: MatrixClient } | StartupError;
 
 // The SDK keeps one WASM instance per page, so only a reload brings a new one.
 const isWasmTrap = (error: unknown): boolean =>
   typeof WebAssembly !== 'undefined' && error instanceof WebAssembly.RuntimeError;
+
+const startupReload = (error: unknown) =>
+  isBuildFileLoadError(error) ? 'update' : isWasmTrap(error) ? 'page' : undefined;
 
 /**
  * What the client's sync loop reported so far. `reported` turns on with the
@@ -134,7 +137,7 @@ function useRecoveryActions(
   session: StoredSession,
   mx: MatrixClient | undefined,
   takeClientForRecovery: () => MatrixClient | undefined,
-  resumeStartup: () => void
+  resumeStartup: (canResume: () => boolean) => void
 ) {
   const { t } = useTranslation();
   const runningRef = useRef(false);
@@ -157,8 +160,8 @@ function useRecoveryActions(
       return takeClientForRecovery();
     };
     void perform(take).then(action === 'reload' ? release : undefined, () => {
-      if (accepted) resumeStartup();
       release();
+      if (accepted) resumeStartup(() => !runningRef.current);
     });
   };
 
@@ -380,8 +383,7 @@ function StartupFailure({ session, recovery, error, onRetry }: StartupFailurePro
   const { busy } = recovery;
   const { reason, showDetail } = startupFailureReason(t, error);
   // A browser can remember a failed dynamic import for the lifetime of this page.
-  const failedChunk = isBuildFileLoadError(error);
-  const needsReload = isWasmTrap(error) || failedChunk;
+  const reload = startupReload(error);
 
   return (
     <SplashScreen>
@@ -410,12 +412,10 @@ function StartupFailure({ session, recovery, error, onRetry }: StartupFailurePro
               fullWidth
               tone="primary"
               disabled={busy}
-              onClick={needsReload ? () => recovery.reload(failedChunk) : onRetry}
+              onClick={reload ? () => recovery.reload(reload === 'update') : onRetry}
             >
               <Text as="span" size="B400">
-                {needsReload
-                  ? t('sharedUi.partUnavailable.reload')
-                  : t('sharedUi.clientRoot.retry')}
+                {reload ? t('sharedUi.partUnavailable.reload') : t('sharedUi.clientRoot.retry')}
               </Text>
             </KitButton>
             <KitButton
@@ -488,16 +488,27 @@ function AccountProviders({ mx, engine, sync, children }: AccountProvidersProps)
 
 type ClientSessionProps = { session: StoredSession; children: ReactNode };
 
-type Opening = { client?: MatrixClient; published?: boolean; settled?: Promise<void> };
+type Opening = {
+  client?: MatrixClient;
+  published?: boolean;
+  revoked?: boolean;
+  settled?: Promise<StartupError | undefined>;
+};
 
 /** Clients whose account is being removed after the server ended its session. */
 const clientsLeavingAfterLogout = new WeakSet<MatrixClient>();
 
 // A replacement must not open the same stores while a revoked opening or an outgoing live
 // client is still using them. Other accounts may start immediately.
-const closingSessions = new Map<string, Promise<void>>();
+const closingSessions = new Map<string, Promise<unknown>>();
 
-const waitBeforeReopening = (sessionId: string, work: Promise<void>) => {
+const retireOpening = (sessionId: string, { client, published, settled }: Opening) => {
+  const work = !client
+    ? settled
+    : published
+      ? flushMindroomBeforeRevoke(client).finally(() => closeClientAndWait(client))
+      : closeClientAndWait(client);
+  if (!work) return;
   const closing = work.finally(() => {
     if (closingSessions.get(sessionId) === closing) closingSessions.delete(sessionId);
   });
@@ -517,8 +528,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
   const latestSession = useRef(session);
   const [attempt, setAttempt] = useState(0);
   const autoRetriedHiddenFailureRef = useRef(false);
-  // null means recovery revoked this opening; only a rejected recovery may reopen.
-  const opening = useRef<Opening | null>(undefined);
+  const opening = useRef<Opening>(undefined);
   const [startup, setStartup] = useState<StartupState>({ status: 'loading' });
   const [engine, setEngine] = useState<SyncEngine>();
   const [sync, setSync] = useState<SyncProgress>(NO_SYNC_YET);
@@ -533,23 +543,25 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   const takeClientForRecovery = () => {
     const current = opening.current;
-    if (!current) return undefined;
+    if (!current || current.revoked) return undefined;
     if (current.published) return current.client;
-    opening.current = null;
-    // Store opening can finish before React commits the client to an activation effect.
-    const client = current.client;
-    current.client = undefined;
+    current.revoked = true;
     setStartup({ status: 'loading' });
     // Recovery can proceed now; only a replacement waits for this attempt to close.
-    const closing = client ? closeClientAndWait(client) : current.settled;
-    if (closing) waitBeforeReopening(session.sessionId, closing);
+    retireOpening(session.sessionId, current);
     return undefined;
   };
-  const resumeStartup = () => {
+  const resumeStartup = (canResume: () => boolean) => {
     const current = opening.current;
-    if (current !== null && !(current?.client && isClientDeactivated(current.client))) return;
-    opening.current = undefined;
-    setAttempt((count) => count + 1);
+    if (!current || (startup.status === 'error' && startupReload(startup.error))) return;
+    const resume = (failure?: StartupError) => {
+      if (opening.current !== current || !canResume()) return;
+      if (current.revoked) opening.current = undefined;
+      if (failure) setStartup(failure);
+      else setAttempt((count) => count + 1);
+    };
+    if (current.revoked) void current.settled?.then(resume, () => resume());
+    else if (current.client && isClientDeactivated(current.client)) resume();
   };
   const keysLost = startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
   const recovery = useRecoveryActions(
@@ -563,6 +575,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
   // pages kept in the app-wide store goes when they unmount (`ClientBindAtoms`, `accountState.ts`).
   useEffect(
     () => () => {
+      if (opening.current?.revoked) opening.current = undefined;
       clearSecretStorageKeys();
       queryClient.clear();
     },
@@ -571,10 +584,10 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   // Opening the stores; a retry opens a fresh client with the latest credentials.
   useEffect(() => {
-    if (opening.current === null) return undefined;
+    if (opening.current?.revoked) return undefined;
     const current: Opening = {};
     opening.current = current;
-    const isCurrent = () => opening.current === current;
+    const isCurrent = () => opening.current === current && !current.revoked;
     const page = typeof document === 'undefined' ? undefined : document;
     let hiddenDuringAttempt = page?.visibilityState === 'hidden';
     const noteVisibility = () => {
@@ -596,15 +609,17 @@ function ClientSession({ session, children }: ClientSessionProps) {
       (client) => {
         page?.removeEventListener('visibilitychange', noteVisibility);
         if (!client) return undefined;
-        if (!isCurrent()) return closeClientAndWait(client);
+        if (!isCurrent()) return closeClientAndWait(client).then(() => undefined);
         current.client = client;
         if (markStartup) clientStartupMarks.set(client, markStartup);
         setStartup({ status: 'loading', mx: client });
         return undefined;
       },
-      (error: unknown) => {
+      (error: unknown): StartupError | undefined => {
         page?.removeEventListener('visibilitychange', noteVisibility);
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          return current.revoked && startupReload(error) ? { status: 'error', error } : undefined;
+        }
         if (
           hiddenDuringAttempt &&
           !autoRetriedHiddenFailureRef.current &&
@@ -622,19 +637,15 @@ function ClientSession({ session, children }: ClientSessionProps) {
           opening.current = undefined;
           setStartup({ status: 'error', error });
         }
+        return undefined;
       }
     );
     return () => {
-      if (isCurrent()) opening.current = undefined;
       page?.removeEventListener('visibilitychange', noteVisibility);
       page?.removeEventListener('visibilitychange', retryWhenVisible);
-      const { client } = current;
-      if (client) {
-        waitBeforeReopening(
-          session.sessionId,
-          flushMindroomBeforeRevoke(client).finally(() => closeClient(client))
-        );
-      }
+      if (!isCurrent()) return;
+      opening.current = undefined;
+      retireOpening(session.sessionId, current);
     };
   }, [session.sessionId, attempt]);
 

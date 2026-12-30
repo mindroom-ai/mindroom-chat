@@ -18,6 +18,7 @@ import {
   logoutSessionWithoutStores,
 } from '../account/lifecycle/initMatrix';
 import { startClient } from '../matrix/client/clientSyncPolicy';
+import { markClientDeactivated } from '../matrix/client/closeClient';
 import { createSyncEngine } from '../event-store/engine';
 import {
   clearAllCacheAndReload,
@@ -161,20 +162,25 @@ describe('ClientRoot when an account cannot start', () => {
   });
 
   const mount = async (strict = false) => {
+    const store = createStore();
+    const tree = () => (
+      <Provider store={store}>
+        <MemoryRouter>
+          <ClientRoot>
+            <div>pages</div>
+          </ClientRoot>
+        </MemoryRouter>
+      </Provider>
+    );
     await act(async () => {
-      const tree = (
-        <Provider store={createStore()}>
-          <MemoryRouter>
-            <ClientRoot>
-              <div>pages</div>
-            </ClientRoot>
-          </MemoryRouter>
-        </Provider>
-      );
-      renderer = create(strict ? <React.StrictMode>{tree}</React.StrictMode> : tree);
+      renderer = create(strict ? <React.StrictMode>{tree()}</React.StrictMode> : tree());
       await Promise.resolve();
       await Promise.resolve();
     });
+    return async (session: StoredSession) => {
+      vi.mocked(useActiveSession).mockReturnValue(session);
+      await act(async () => renderer?.update(tree()));
+    };
   };
 
   /** Starts the account with `initClient` failing, and returns the alert's text parts. */
@@ -606,4 +612,124 @@ describe('ClientRoot when an account cannot start', () => {
       );
     }
   );
+
+  it.each(['opening first', 'cleanup first'])(
+    'keeps Reload for a revoked WASM trap when %s settles',
+    async (order) => {
+      const opening = deferred<ReturnType<typeof createClient>>();
+      const cleanup = deferred<void>();
+      const replacement = createClient({ baseUrl: SESSION.baseUrl });
+      vi.mocked(initClient).mockReturnValueOnce(opening.promise).mockResolvedValueOnce(replacement);
+      vi.mocked(removeSessionAndReload).mockReturnValueOnce(cleanup.promise);
+      await mount();
+      await activateMenu();
+      await act(async () => menuItem('Remove Account').props.onClick());
+      expect(removeSessionAndReload).toHaveBeenCalledExactlyOnceWith(SESSION, undefined);
+
+      const failOpening = () =>
+        act(async () => opening.reject(new WebAssembly.RuntimeError('WASM trap')));
+      if (order === 'opening first') await failOpening();
+      await act(async () => cleanup.reject(new Error('Session registry write failed')));
+      if (order === 'cleanup first') {
+        expect(menuButton().props.disabled).toBe(false);
+        await failOpening();
+      }
+      expect(initClient).toHaveBeenCalledOnce();
+      expect(startClient).not.toHaveBeenCalled();
+      expect(renderer!.root.findAllByType('button').map(textOf)).toEqual([
+        'Reload page',
+        'Clear Cache and Reload',
+        'Remove Account',
+      ]);
+      expect(actionsDisabled()).toEqual([false, false, false]);
+    }
+  );
+
+  it.each([
+    ['WASM trap', new WebAssembly.RuntimeError('WASM trap')],
+    ['failed chunk', new TypeError('Failed to fetch dynamically imported module')],
+  ])('keeps Reload after removing a published client with %s fails', async (_, error) => {
+    const mx = createClient({ baseUrl: SESSION.baseUrl });
+    const replacement = createClient({ baseUrl: SESSION.baseUrl });
+    vi.mocked(initClient).mockResolvedValueOnce(mx).mockResolvedValueOnce(replacement);
+    vi.mocked(startClient).mockRejectedValueOnce(error);
+    vi.mocked(removeSessionAndReload).mockImplementationOnce(async () => {
+      markClientDeactivated(mx);
+      throw new Error('Session registry write failed');
+    });
+    await mount();
+    expect(renderer!.root.findAllByType('button').map(textOf)).toContain('Reload page');
+    await clickButton('Remove Account');
+    expect(removeSessionAndReload).toHaveBeenCalledExactlyOnceWith(SESSION, mx);
+    expect(initClient).toHaveBeenCalledOnce();
+    expect(startClient).toHaveBeenCalledOnce();
+    expect(renderer!.root.findAllByType('button').map(textOf)).toContain('Reload page');
+    expect(actionsDisabled()).toEqual([false, false, false]);
+  });
+
+  it.each(['pending', 'published', 'StrictMode'])(
+    'waits for %s startup disposal before reopening A without holding B',
+    async (stage) => {
+      const opening = deferred<ReturnType<typeof createClient>>();
+      const disposal = deferred<void>();
+      const first = createClient({ baseUrl: SESSION.baseUrl });
+      const second = createClient({ baseUrl: OTHER.baseUrl });
+      const replacement = createClient({ baseUrl: SESSION.baseUrl });
+      const destroy = vi.spyOn(first.store, 'destroy').mockReturnValue(disposal.promise);
+      const strict = stage === 'StrictMode';
+      if (stage === 'published') opening.resolve(first);
+      vi.mocked(initClient).mockReturnValueOnce(opening.promise);
+      if (!strict) vi.mocked(initClient).mockResolvedValueOnce(second);
+      vi.mocked(initClient).mockResolvedValueOnce(replacement);
+      const switchTo = await mount(strict);
+      if (!strict) {
+        await switchTo(OTHER);
+        expect(initClient).toHaveBeenCalledTimes(2);
+        expect(startClient).toHaveBeenLastCalledWith(
+          second,
+          expect.any(Function),
+          expect.any(Function)
+        );
+        await switchTo(SESSION);
+      }
+      const openingCount = strict ? 1 : 2;
+      expect(initClient).toHaveBeenCalledTimes(openingCount);
+      await act(async () => opening.resolve(first));
+      expect(destroy).toHaveBeenCalledOnce();
+      expect(initClient).toHaveBeenCalledTimes(openingCount);
+      await act(async () => disposal.resolve());
+      expect(initClient).toHaveBeenCalledTimes(openingCount + 1);
+      expect(startClient).toHaveBeenLastCalledWith(
+        replacement,
+        expect.any(Function),
+        expect.any(Function)
+      );
+    }
+  );
+
+  it('reopens a healthy published client only after disposal when Remove fails', async () => {
+    const disposal = deferred<void>();
+    const first = createClient({ baseUrl: SESSION.baseUrl });
+    const replacement = createClient({ baseUrl: SESSION.baseUrl });
+    const destroy = vi.spyOn(first.store, 'destroy').mockReturnValue(disposal.promise);
+    vi.mocked(initClient).mockResolvedValueOnce(first).mockResolvedValueOnce(replacement);
+    vi.mocked(removeSessionAndReload).mockImplementationOnce(async () => {
+      markClientDeactivated(first);
+      throw new Error('Session registry write failed');
+    });
+    await mount();
+    await activateMenu();
+    await act(async () => menuItem('Remove Account').props.onClick());
+    expect(removeSessionAndReload).toHaveBeenCalledExactlyOnceWith(SESSION, first);
+    expect(menuButton().props.disabled).toBe(false);
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(initClient).toHaveBeenCalledOnce();
+    await act(async () => disposal.resolve());
+    expect(initClient).toHaveBeenCalledTimes(2);
+    expect(startClient).toHaveBeenLastCalledWith(
+      replacement,
+      expect.any(Function),
+      expect.any(Function)
+    );
+  });
 });
