@@ -78,7 +78,7 @@ const mount = (store: ReturnType<typeof createStore>) => {
   return () => act(() => renderer?.unmount());
 };
 
-const runningCall = (withdrawal = Promise.resolve()) => {
+const runningCall = (withdrawal = Promise.resolve(), microphone = true) => {
   const leave = vi.fn(() => withdrawal);
   const active = {
     kind: 'room',
@@ -88,8 +88,8 @@ const runningCall = (withdrawal = Promise.resolve()) => {
       get stopped() {
         return leave.mock.calls.length > 0;
       },
-      getState: () => ({ phase: 'connected', microphone: true, camera: false, devices: {} }),
-      getResumeInputs: () => ({ microphone: true, camera: false }),
+      getState: () => ({ phase: 'connected', microphone, camera: false, devices: {} }),
+      getResumeInputs: () => ({ microphone, camera: false }),
     },
   } as unknown as ActiveCall;
   return { active, leave };
@@ -99,6 +99,30 @@ const pageTransition = (type: 'pagehide' | 'pageshow', persisted: boolean) =>
   act(() => {
     window.dispatchEvent(new PageTransitionEvent(type, { persisted }));
   });
+
+const rememberAgentCall = () => {
+  const roomId = '!agentcall:calls.test';
+  client.rooms.set(roomId, {
+    roomId,
+    getMyMembership: () => 'join',
+    getLiveTimeline: () => ({ getState: () => undefined }),
+  });
+  sessionStorage.setItem(
+    RESUME_KEY,
+    JSON.stringify({
+      userId: '@me:calls.test',
+      deviceId: 'TABDEVICE',
+      roomId,
+      kind: 'agent',
+      agentUserId: '@mindroom_helper:calls.test',
+      origin: { roomId: '!planning:calls.test' },
+      microphone: true,
+      camera: true,
+      devices: {},
+      savedAt: Date.now(),
+    })
+  );
+};
 
 afterEach(() => {
   sessionStorage.clear();
@@ -177,14 +201,15 @@ describe('CallFeatures', () => {
     unmount();
   });
 
-  it('does not remember the call on pagehide after End starts', async () => {
+  it('does not remember either call on pagehide after End starts before sync', async () => {
+    rememberAgentCall();
     const store = createStore();
     const unmount = mount(store);
     let finishLeave!: () => void;
     const withdrawal = new Promise<void>((resolve) => {
       finishLeave = resolve;
     });
-    const { active } = runningCall(withdrawal);
+    const { active } = runningCall(withdrawal, false);
     act(() => store.set(activeCallAtom, active));
     const leaving = active.call.leave();
 
@@ -248,29 +273,36 @@ describe('CallFeatures', () => {
     expect(store.get(activeCallAtom)).toBeUndefined();
   });
 
-  it('takes an agent call up again without restoring its old camera', async () => {
-    const roomId = '!agentcall:calls.test';
-    client.rooms.set(roomId, {
-      roomId,
-      getMyMembership: () => 'join',
-      getLiveTimeline: () => ({ getState: () => undefined }),
-    });
+  it('does not resume an earlier call after another started and ended during startup cleanup', async () => {
+    vi.mocked(startAgentCall).mockClear();
+    rememberAgentCall();
     client.syncState = 'SYNCING';
-    sessionStorage.setItem(
-      RESUME_KEY,
-      JSON.stringify({
-        userId: '@me:calls.test',
-        deviceId: 'TABDEVICE',
-        roomId,
-        kind: 'agent',
-        agentUserId: '@mindroom_helper:calls.test',
-        origin: { roomId: '!planning:calls.test' },
-        microphone: true,
-        camera: true,
-        devices: {},
-        savedAt: Date.now(),
-      })
-    );
+    let withdrawn!: () => void;
+    leftovers.withdrawn = new Promise<void>((resolve) => {
+      withdrawn = resolve;
+    });
+    const store = createStore();
+    const unmount = mount(store);
+    try {
+      await vi.waitFor(() => expect(sessionStorage.getItem(RESUME_KEY)).toBeNull());
+      const { active } = runningCall();
+      act(() => store.set(activeCallAtom, active));
+      await act(async () => {
+        await active.call.leave();
+        store.set(activeCallAtom, undefined);
+        withdrawn();
+        await leftovers.withdrawn;
+      });
+      expect(startAgentCall).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      withdrawn();
+    }
+  });
+
+  it('takes an agent call up again without restoring its old camera', async () => {
+    rememberAgentCall();
+    client.syncState = 'SYNCING';
     const unmount = mount(createStore());
 
     await vi.waitFor(() =>

@@ -114,15 +114,25 @@ function CallResume() {
     // The shell can mount again before the first sync, or the account sign out or switch; the
     // run that gets past the sync takes the record, so a cancelled one leaves it to the next.
     let cancelled = false;
+    let superseded = false;
+    const supersedeWithActiveCall = () => {
+      if (!store.get(activeCallAtom)) return;
+      superseded = true;
+      forgetCallResume();
+    };
+    const unsubscribe = store.sub(activeCallAtom, supersedeWithActiveCall);
+    supersedeWithActiveCall();
     void (async () => {
       await whenServerSynced(mx);
       if (cancelled) return;
       // Read only now: a shell that went away before acting leaves the record to the next one.
       const record = takeCallResume(mx);
-      await withdrawLeftoverMemberships(mx, record?.roomId);
+      const activeRoomId = store.get(activeCallAtom)?.call.room.roomId;
+      await withdrawLeftoverMemberships(mx, activeRoomId ?? record?.roomId);
       // Each step waits; an account that signed out or switched meanwhile gets nothing more.
       if (cancelled || !record) return;
-      await resumeCall(mx, startCall, record).catch(() => undefined);
+      // A newer call wins even if it already ended while the leftover memberships went away.
+      if (!superseded) await resumeCall(mx, startCall, record).catch(() => undefined);
       if (cancelled) return;
       const active = store.get(activeCallAtom);
       const inRoom = active?.call.room.roomId === record.roomId;
@@ -133,6 +143,7 @@ function CallResume() {
     })();
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [mx, startCall, store]);
   return null;
