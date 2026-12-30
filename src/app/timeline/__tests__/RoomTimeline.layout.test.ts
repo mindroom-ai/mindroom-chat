@@ -108,6 +108,62 @@ describe('RoomTimeline layout', () => {
     }
   );
 
+  it.each([
+    { opening: 'the root', alignment: 'Start' },
+    { opening: 'a hidden reply', alignment: 'End' },
+    { opening: 'no rows', alignment: 'End' },
+  ])('uses $alignment after a live reply when opening with $opening', async (testCase) => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    const root = makeEvent('$root', { isThreadRoot: true });
+    const reply = (id: string, ts: number) =>
+      makeEvent(id, {
+        ts,
+        threadRootId: '$root',
+        relation: { rel_type: 'm.thread', event_id: '$root' },
+      });
+    const hidden = reply('$hidden', 1);
+    const latest = reply('$latest', 2);
+    const hasRoot = testCase.opening === 'the root';
+    const openingRows = hasRoot ? [root] : testCase.opening === 'a hidden reply' ? [hidden] : [];
+    const thread = Object.assign(makeThread('$root', hasRoot ? root : undefined, openingRows), {
+      initialize: vi.fn(() => new Promise<void>(() => {})),
+    });
+    const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
+    live.setPaginationToken('older', Direction.Backward);
+    const room = makeRoom({ liveEvents: hasRoot ? [root] : [], threads: [thread] });
+    pluginRowHiddenMock.test = (event) => event.eventId === '$hidden';
+    threadRenderStateMock.threadEvents = openingRows;
+    const timeline = React.createElement(Harness, { room, threadId: '$root' });
+    let renderer: ReturnType<typeof create> | undefined;
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        renderer = create(timeline);
+      });
+      const visibility = () =>
+        renderer!.root.findByProps({ 'data-timeline-rows': '' }).props.style.visibility;
+      const alignment = () => findTimelineContentBox(renderer!)!.props.justifyContent;
+      expect(visibility()).toBe('hidden');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+      });
+      expect(visibility()).toBeUndefined();
+      expect(alignment()).toBe('Start');
+
+      await act(async () => {
+        thread.addEvents([latest], false);
+        threadRenderStateMock.threadEvents = [...openingRows, latest];
+        renderer!.update(React.cloneElement(timeline));
+      });
+      expect(live.getPaginationToken(Direction.Backward)).toBe('older');
+      expect(alignment()).toBe(testCase.alignment);
+    } finally {
+      act(() => renderer?.unmount());
+      vi.useRealTimers();
+    }
+  });
+
   it('does not choose End from a hidden-only tail before the complete thread is revealed', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);

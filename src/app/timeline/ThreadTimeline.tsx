@@ -1209,7 +1209,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
-  const isOpeningReplyHidden = useCallback(
+  const isOpeningRowHidden = useCallback(
     (event: MatrixEvent, id: string) =>
       turnFolds.view.closedAnchorById.has(id) || isHiddenOutsideTurn(event, id),
     [turnFolds.view.closedAnchorById, isHiddenOutsideTurn]
@@ -1219,7 +1219,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const hasOpeningReply =
     committedAlignment === undefined &&
     opensAtLatest &&
-    ownReplies.some((event) => !isOpeningReplyHidden(event, event.getId() ?? ''));
+    ownReplies.some((event) => !isOpeningRowHidden(event, event.getId() ?? ''));
+  const hasVisibleOpeningRow =
+    committedAlignment === undefined &&
+    opensAtLatest &&
+    threadEvents.some((event) => !isOpeningRowHidden(event, event.getId() ?? ''));
   const { initialCacheHydrated } = session.snapshot.open;
   const choosingTailAlignment = hasOpeningReply && !threadState.canPaginateThreadFront;
   const missingOpeningReplies =
@@ -1535,11 +1539,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [renderTrace, renderedRows]);
   const holdFinishUntilLatest = useViewScopedFlag(visit);
   const commitOpeningAlignment = useCallback(() => {
-    // Keep the revealed reply layout even after the gap fills or unread placement disarms follow.
+    // Keep the revealed layout, including a root-only thread, as replies arrive or follow ends.
     const alignment = openingAlignment.current;
-    if (alignment?.visit === visit && alignment.startAligned === undefined && hasOpeningReply)
+    if (alignment?.visit === visit && alignment.startAligned === undefined && hasVisibleOpeningRow)
       alignment.startAligned = startAligned;
-  }, [hasOpeningReply, startAligned, visit]);
+  }, [hasVisibleOpeningRow, startAligned, visit]);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
@@ -1556,7 +1560,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadState.thread,
         viewerId,
         scroller,
-        isOpeningReplyHidden
+        isOpeningRowHidden
       );
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
