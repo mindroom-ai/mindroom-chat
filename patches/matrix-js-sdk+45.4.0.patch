@@ -2940,7 +2940,7 @@ index eef73ab..5ded680 100644
       * Add some events to this room. This can include state events, message
       * events and typing notifications. These events are treated as "live" so
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.js b/node_modules/matrix-js-sdk/lib/models/room.js
-index 0a4c443..5de9cd5 100644
+index 0a4c443..be92116 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.js
 +++ b/node_modules/matrix-js-sdk/lib/models/room.js
 @@ -36,7 +36,7 @@ import { BeaconEvent } from "./beacon.js";
@@ -3226,7 +3226,7 @@ index 0a4c443..5de9cd5 100644
    /**
     * Get one of the notification counts for this room
     * @param type - The type of notification count to get. default: 'total'
-@@ -1832,17 +1948,38 @@ export class Room extends ReadReceipt {
+@@ -1832,17 +1948,40 @@ export class Room extends ReadReceipt {
      }
    }
  
@@ -3263,11 +3263,13 @@ index 0a4c443..5de9cd5 100644
      }
      if (Thread.hasServerSideListSupport) {
 -      await Promise.all([this.fetchRoomThreadList(ThreadFilterType.All), this.fetchRoomThreadList(ThreadFilterType.My)]);
-+      await Promise.all([this.fetchRoomThreadList(ThreadFilterType.All, onPage), this.fetchRoomThreadList(ThreadFilterType.My)]);
++      if (!(await this.fetchRoomThreadList(ThreadFilterType.All, onPage))) {
++        await this.fetchRoomThreadList(ThreadFilterType.My);
++      }
      } else {
        const allThreadsFilter = await this.getThreadListFilter();
        const {
-@@ -1878,7 +2015,7 @@ export class Room extends ReadReceipt {
+@@ -1878,7 +2017,7 @@ export class Room extends ReadReceipt {
            latestMyThreadsRootEvent = rootEvent;
          }
        }
@@ -3276,29 +3278,52 @@ index 0a4c443..5de9cd5 100644
        this.client.decryptEventIfNeeded(threadRoots[threadRoots.length - 1]);
        if (latestMyThreadsRootEvent) {
          this.client.decryptEventIfNeeded(latestMyThreadsRootEvent);
-@@ -1960,7 +2097,7 @@ export class Room extends ReadReceipt {
+@@ -1960,27 +2099,36 @@ export class Room extends ReadReceipt {
     * Fetch a single page of threadlist messages for the specific thread filter
     * @internal
     */
 -  async fetchRoomThreadList(filter) {
+-    if (!this.client.supportsThreads()) return;
+-    if (this.threadsTimelineSets.length === 0) return;
 +  async fetchRoomThreadList(filter, onPage) {
-     if (!this.client.supportsThreads()) return;
-     if (this.threadsTimelineSets.length === 0) return;
++    if (!this.client.supportsThreads()) return false;
      const timelineSet = filter === ThreadFilterType.My ? this.threadsTimelineSets[1] : this.threadsTimelineSets[0];
-@@ -1968,10 +2105,11 @@ export class Room extends ReadReceipt {
++    if (!timelineSet) return false;
+     const {
        chunk: events,
        end
      } = await this.client.createThreadListMessagesRequest(this.roomId, null, undefined, Direction.Backward, timelineSet.threadListType, timelineSet.getFilter());
++    // Only a complete, unfiltered All response with wire participation proves coverage for My.
++    const myTimelineSet = filter === ThreadFilterType.All && end == null ? this.threadsTimelineSets[1] : undefined;
++    const participation = myTimelineSet && !timelineSet.getFilter() && !myTimelineSet.getFilter() ? events.map(({ unsigned }) => unsigned?.["m.relations"]?.[THREAD_RELATION_TYPE.name]?.current_user_participated) : undefined;
++    const reusedForMy = participation?.every(value => typeof value === "boolean") === true;
 +    onPage?.(events, 30);
      timelineSet.getLiveTimeline().setPaginationToken(end ?? null, Direction.Backward);
-     if (!events.length) return;
+-    if (!events.length) return;
++    if (reusedForMy) myTimelineSet?.getLiveTimeline().setPaginationToken(null, Direction.Backward);
++    if (!events.length) return reusedForMy;
      const matrixEvents = events.map(this.client.getEventMapper());
 -    this.processThreadRoots(matrixEvents, true);
 +    this.processListedThreadRoots(matrixEvents, true, events);
      const roomState = this.getLiveTimeline().getState(EventTimeline.FORWARDS);
-     for (const rootEvent of matrixEvents) {
-       timelineSet.addLiveEvent(rootEvent, {
-@@ -2039,7 +2177,7 @@ export class Room extends ReadReceipt {
+-    for (const rootEvent of matrixEvents) {
+-      timelineSet.addLiveEvent(rootEvent, {
++    for (const [index, rootEvent] of matrixEvents.entries()) {
++      const opts = {
+         duplicateStrategy: DuplicateStrategy.Replace,
+         fromCache: false,
+         roomState,
+         addToState: false
+-      });
++      };
++      timelineSet.addLiveEvent(rootEvent, opts);
++      if (reusedForMy && participation?.[index] === true) myTimelineSet?.addLiveEvent(rootEvent, opts);
+     }
++    return reusedForMy;
+   }
+   /**
+    * Forget the timelineSet for this room with the given filter
+@@ -2039,7 +2187,7 @@ export class Room extends ReadReceipt {
      }
      let parentEvent;
      if (parentEventId) {
@@ -3307,7 +3332,7 @@ index 0a4c443..5de9cd5 100644
      }
  
      // Treat non-thread-relations, redactions, and replies as extensions of their parents so evaluate parentEvent instead
-@@ -2074,6 +2212,17 @@ export class Room extends ReadReceipt {
+@@ -2074,6 +2222,17 @@ export class Room extends ReadReceipt {
        shouldLiveInThread: false
      };
    }
@@ -3325,7 +3350,7 @@ index 0a4c443..5de9cd5 100644
    findThreadForEvent(event) {
      if (!event) return null;
      const {
-@@ -2081,13 +2230,15 @@ export class Room extends ReadReceipt {
+@@ -2081,13 +2240,15 @@ export class Room extends ReadReceipt {
      } = this.eventShouldLiveIn(event);
      return threadId ? this.getThread(threadId) : null;
    }
@@ -3344,7 +3369,7 @@ index 0a4c443..5de9cd5 100644
      }
    }
  
-@@ -2097,7 +2248,8 @@ export class Room extends ReadReceipt {
+@@ -2097,7 +2258,8 @@ export class Room extends ReadReceipt {
    processThreadedEvents(events, toStartOfTimeline) {
      // ALWAYS filter out any events that are past retention
      events = events.filter(e => this.retention?.shouldEventBeRetained(e) ?? true);
@@ -3354,7 +3379,7 @@ index 0a4c443..5de9cd5 100644
      const eventsByThread = {};
      for (const event of events) {
        const {
-@@ -2111,23 +2263,19 @@ export class Room extends ReadReceipt {
+@@ -2111,23 +2273,19 @@ export class Room extends ReadReceipt {
      }
      Object.entries(eventsByThread).map(([threadId, threadEvents]) => this.addThreadedEvents(threadId, threadEvents, toStartOfTimeline));
    }
@@ -3384,7 +3409,7 @@ index 0a4c443..5de9cd5 100644
      });
  
      // Add the re-emitter before we start adding events to the thread so we don't miss events
-@@ -2141,12 +2289,21 @@ export class Room extends ReadReceipt {
+@@ -2141,12 +2299,21 @@ export class Room extends ReadReceipt {
      // This has to happen before thread.addEvents, because that adds events to the eventtimeline, and the
      // eventtimeline sometimes looks up thread information via the room.
      this.threads.set(thread.id, thread);
@@ -3407,7 +3432,7 @@ index 0a4c443..5de9cd5 100644
  
      // We need to update the thread root events, but the thread may not be ready yet.
      // If it isn't, it will fire ThreadEvent.Update when it is and we'll call updateThreadRootEvents then.
-@@ -2167,9 +2324,9 @@ export class Room extends ReadReceipt {
+@@ -2167,9 +2334,9 @@ export class Room extends ReadReceipt {
     * @param redactedEvent The event being redacted.
     * @private
     */
@@ -3419,7 +3444,7 @@ index 0a4c443..5de9cd5 100644
  
      // If this is in the current state, replace it with the redacted version
      if (redactedEvent.isState()) {
-@@ -2178,7 +2335,7 @@ export class Room extends ReadReceipt {
+@@ -2178,7 +2345,7 @@ export class Room extends ReadReceipt {
          this.currentState.setStateEvents([redactedEvent]);
        }
      }
@@ -3428,7 +3453,7 @@ index 0a4c443..5de9cd5 100644
  
      // TODO: we stash user displaynames (among other things) in
      // RoomMember objects which are then attached to other events
-@@ -2195,8 +2352,118 @@ export class Room extends ReadReceipt {
+@@ -2195,8 +2362,118 @@ export class Room extends ReadReceipt {
        this.redactVisibilityChangeEvent(redactionEvent);
      }
    }
@@ -3549,7 +3574,7 @@ index 0a4c443..5de9cd5 100644
  
      // Implement MSC3531: hiding messages.
      if (event.isVisibilityEvent()) {
-@@ -2261,7 +2528,8 @@ export class Room extends ReadReceipt {
+@@ -2261,7 +2538,8 @@ export class Room extends ReadReceipt {
      // Done after adding the event because otherwise the app would get a read receipt
      // pointing to an event that wasn't yet in the timeline
      // Don't synthesize RR for m.room.redaction as this causes the RR to go missing.
@@ -3559,7 +3584,7 @@ index 0a4c443..5de9cd5 100644
        this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
        // Any live events from a user could be taken as implicit
-@@ -2430,11 +2698,16 @@ export class Room extends ReadReceipt {
+@@ -2430,11 +2708,16 @@ export class Room extends ReadReceipt {
      this.updatePendingAssociations(oldEventId, newEventId);
      const {
        shouldLiveInRoom,
@@ -3578,7 +3603,7 @@ index 0a4c443..5de9cd5 100644
      for (const timelineSet of this.timelineSets) {
        // Thread events only belong in the timeline sets which include thread events.
        if (!shouldLiveInRoom && !timelineSet.includeThreadedEvents) continue;
-@@ -2570,7 +2843,7 @@ export class Room extends ReadReceipt {
+@@ -2570,7 +2853,7 @@ export class Room extends ReadReceipt {
      if (!redactId) {
        return;
      }
@@ -3587,7 +3612,7 @@ index 0a4c443..5de9cd5 100644
      if (redactedEvent) {
        redactedEvent.unmarkLocallyRedacted();
        // re-render after undoing redaction
-@@ -2593,6 +2866,11 @@ export class Room extends ReadReceipt {
+@@ -2593,6 +2876,11 @@ export class Room extends ReadReceipt {
      }
    }
  
@@ -3599,7 +3624,7 @@ index 0a4c443..5de9cd5 100644
    /**
     * Add some events to this room. This can include state events, message
     * events and typing notifications. These events are treated as "live" so
-@@ -2629,64 +2907,79 @@ export class Room extends ReadReceipt {
+@@ -2629,64 +2917,79 @@ export class Room extends ReadReceipt {
  
      // List of extra events to check for being parents of any relations encountered
      const neighbouringEvents = [...events];
@@ -3731,7 +3756,7 @@ index 0a4c443..5de9cd5 100644
    }
    partitionThreadedEvents(events) {
      // Indices to the events array, for readability
-@@ -2801,7 +3094,7 @@ export class Room extends ReadReceipt {
+@@ -2801,7 +3104,7 @@ export class Room extends ReadReceipt {
  
      // send events after we've regenerated the structure & cache, otherwise things that
      // listened for the event would read stale data.
@@ -9187,7 +9212,7 @@ index e3dc0b8..02d2a49 100644
          }
  
 diff --git a/node_modules/matrix-js-sdk/src/models/room.ts b/node_modules/matrix-js-sdk/src/models/room.ts
-index 1e288a5..6b2af59 100644
+index 1e288a5..de156e6 100644
 --- a/node_modules/matrix-js-sdk/src/models/room.ts
 +++ b/node_modules/matrix-js-sdk/src/models/room.ts
 @@ -27,6 +27,7 @@ import { getHttpUriForMxc } from "../content-repo.ts";
@@ -9427,10 +9452,10 @@ index 1e288a5..6b2af59 100644
      /**
       * Get one of the notification counts for this room
       * @param type - The type of notification count to get. default: 'total'
-@@ -2191,19 +2295,40 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2191,21 +2295,41 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          }
      }
- 
+
 +    /** MindRoom: thread-list responses also carry current summaries for known threads that have not been opened. */
 +    public processListedThreadRoots(events: MatrixEvent[], toStartOfTimeline: boolean, wire?: Partial<IEvent>[]): void {
 +        const known = events.filter((rootEvent) => this.getThread(rootEvent.getId()!));
@@ -9464,13 +9489,17 @@ index 1e288a5..6b2af59 100644
          }
 
          if (Thread.hasServerSideListSupport) {
-             await Promise.all([
+-            await Promise.all([
 -                this.fetchRoomThreadList(ThreadFilterType.All),
-+                this.fetchRoomThreadList(ThreadFilterType.All, onPage),
-                 this.fetchRoomThreadList(ThreadFilterType.My),
-             ]);
+-                this.fetchRoomThreadList(ThreadFilterType.My),
+-            ]);
++            if (!(await this.fetchRoomThreadList(ThreadFilterType.All, onPage))) {
++                await this.fetchRoomThreadList(ThreadFilterType.My);
++            }
          } else {
-@@ -2256,7 +2381,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+             const allThreadsFilter = await this.getThreadListFilter();
+
+@@ -2256,7 +2380,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                  }
              }
  
@@ -9479,34 +9508,69 @@ index 1e288a5..6b2af59 100644
  
              this.client.decryptEventIfNeeded(threadRoots[threadRoots.length - 1]);
              if (latestMyThreadsRootEvent) {
-@@ -2344,7 +2469,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2344,11 +2468,14 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
       * Fetch a single page of threadlist messages for the specific thread filter
       * @internal
       */
 -    private async fetchRoomThreadList(filter?: ThreadFilterType): Promise<void> {
+-        if (!this.client.supportsThreads()) return;
+-        if (this.threadsTimelineSets.length === 0) return;
 +    private async fetchRoomThreadList(
-+        filter?: ThreadFilterType,
++        filter: ThreadFilterType,
 +        onPage?: (roots: readonly Partial<IEvent>[], limit: number) => void,
-+    ): Promise<void> {
-         if (!this.client.supportsThreads()) return;
-         if (this.threadsTimelineSets.length === 0) return;
++    ): Promise<boolean> {
++        if (!this.client.supportsThreads()) return false;
 
-@@ -2359,12 +2487,13 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+         const timelineSet = filter === ThreadFilterType.My ? this.threadsTimelineSets[1] : this.threadsTimelineSets[0];
++        if (!timelineSet) return false;
+
+         const { chunk: events, end } = await this.client.createThreadListMessagesRequest(
+             this.roomId,
+@@ -2359,21 +2486,38 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              timelineSet.getFilter(),
          );
 
++        // Only a complete, unfiltered All response with wire participation proves coverage for My.
++        const myTimelineSet = filter === ThreadFilterType.All && end == null ? this.threadsTimelineSets[1] : undefined;
++        const participation = myTimelineSet && !timelineSet.getFilter() && !myTimelineSet.getFilter()
++            ? events.map(({ unsigned }) => {
++                const bundle = unsigned?.["m.relations"]?.[THREAD_RELATION_TYPE.name] as
++                    | IThreadBundledRelationship
++                    | undefined;
++                return bundle?.current_user_participated;
++            })
++            : undefined;
++        const reusedForMy = participation?.every((value) => typeof value === "boolean") === true;
++
 +        onPage?.(events, 30);
          timelineSet.getLiveTimeline().setPaginationToken(end ?? null, Direction.Backward);
++        if (reusedForMy) myTimelineSet?.getLiveTimeline().setPaginationToken(null, Direction.Backward);
 
-         if (!events.length) return;
- 
+-        if (!events.length) return;
++        if (!events.length) return reusedForMy;
+
          const matrixEvents = events.map(this.client.getEventMapper());
 -        this.processThreadRoots(matrixEvents, true);
 +        this.processListedThreadRoots(matrixEvents, true, events);
          const roomState = this.getLiveTimeline().getState(EventTimeline.FORWARDS);
-         for (const rootEvent of matrixEvents) {
-             timelineSet.addLiveEvent(rootEvent, {
-@@ -2385,15 +2514,24 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+-        for (const rootEvent of matrixEvents) {
+-            timelineSet.addLiveEvent(rootEvent, {
++        for (const [index, rootEvent] of matrixEvents.entries()) {
++            const opts = {
+                 duplicateStrategy: DuplicateStrategy.Replace,
+                 fromCache: false,
+                 roomState,
+                 addToState: false,
+-            });
++            };
++            timelineSet.addLiveEvent(rootEvent, opts);
++            if (reusedForMy && participation?.[index] === true) myTimelineSet?.addLiveEvent(rootEvent, opts);
+         }
++        return reusedForMy;
+     }
+
+     private onThreadUpdate = (thread: Thread): void => {
+@@ -2385,15 +2529,24 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
      };
  
      private onThreadDelete = (thread: Thread): void => {
@@ -9537,7 +9601,7 @@ index 1e288a5..6b2af59 100644
          for (const timelineSet of this.threadsTimelineSets) {
              timelineSet.removeEvent(thread.id);
          }
-@@ -2466,7 +2604,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2466,7 +2619,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
  
          let parentEvent: MatrixEvent | undefined;
          if (parentEventId) {
@@ -9549,7 +9613,7 @@ index 1e288a5..6b2af59 100644
          }
  
          // Treat non-thread-relations, redactions, and replies as extensions of their parents so evaluate parentEvent instead
-@@ -2502,6 +2643,17 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2502,6 +2658,17 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          };
      }
  
@@ -9567,7 +9631,7 @@ index 1e288a5..6b2af59 100644
      public findThreadForEvent(event?: MatrixEvent): Thread | null {
          if (!event) return null;
  
-@@ -2509,13 +2661,20 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2509,13 +2676,20 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          return threadId ? this.getThread(threadId) : null;
      }
  
@@ -9591,7 +9655,7 @@ index 1e288a5..6b2af59 100644
          }
      }
  
-@@ -2525,7 +2684,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2525,7 +2699,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
      public processThreadedEvents(events: MatrixEvent[], toStartOfTimeline: boolean): void {
          // ALWAYS filter out any events that are past retention
          events = events.filter((e) => this.retention?.shouldEventBeRetained(e) ?? true);
@@ -9601,7 +9665,7 @@ index 1e288a5..6b2af59 100644
  
          const eventsByThread: { [threadId: string]: MatrixEvent[] } = {};
          for (const event of events) {
-@@ -2581,25 +2741,25 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2581,25 +2756,25 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          rootEvent: MatrixEvent | undefined,
          events: MatrixEvent[] = [],
          toStartOfTimeline: boolean,
@@ -9635,7 +9699,7 @@ index 1e288a5..6b2af59 100644
          });
  
          // Add the re-emitter before we start adding events to the thread so we don't miss events
-@@ -2619,12 +2779,21 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2619,12 +2794,21 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // This has to happen before thread.addEvents, because that adds events to the eventtimeline, and the
          // eventtimeline sometimes looks up thread information via the room.
          this.threads.set(thread.id, thread);
@@ -9658,7 +9722,7 @@ index 1e288a5..6b2af59 100644
  
          // We need to update the thread root events, but the thread may not be ready yet.
          // If it isn't, it will fire ThreadEvent.Update when it is and we'll call updateThreadRootEvents then.
-@@ -2646,9 +2815,9 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2646,9 +2830,9 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
       * @param redactedEvent The event being redacted.
       * @private
       */
@@ -9670,7 +9734,7 @@ index 1e288a5..6b2af59 100644
  
          // If this is in the current state, replace it with the redacted version
          if (redactedEvent.isState()) {
-@@ -2661,7 +2830,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2661,7 +2845,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              }
          }
  
@@ -9679,7 +9743,7 @@ index 1e288a5..6b2af59 100644
  
          // TODO: we stash user displaynames (among other things) in
          // RoomMember objects which are then attached to other events
-@@ -2679,7 +2848,143 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2679,7 +2863,143 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          }
      }
  
@@ -9824,7 +9888,7 @@ index 1e288a5..6b2af59 100644
          // FIXME: apply redactions to notification list
  
          // NB: We continue to add the redaction event to the timeline at the
-@@ -2690,7 +2995,16 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2690,7 +3010,16 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              const redactId = event.event.redacts;
  
              // if we know about this event, redact its contents now.
@@ -9842,7 +9906,7 @@ index 1e288a5..6b2af59 100644
              if (redactId) {
                  try {
                      this.stickyEvents.handleRedaction(redactedEvent || redactId);
-@@ -2700,7 +3014,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2700,7 +3029,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                  }
              }
              if (redactedEvent) {
@@ -9854,7 +9918,7 @@ index 1e288a5..6b2af59 100644
              }
          } else if (event.getType() === EventType.RoomMember) {
              const membership = event.getContent()["membership"];
-@@ -2736,13 +3053,18 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2736,13 +3068,18 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                      return c;
                  }, []);
              for (const toRedact of events) {
@@ -9876,7 +9940,7 @@ index 1e288a5..6b2af59 100644
  
          // Implement MSC3531: hiding messages.
          if (event.isVisibilityEvent()) {
-@@ -2802,7 +3124,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2802,7 +3139,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // Done after adding the event because otherwise the app would get a read receipt
          // pointing to an event that wasn't yet in the timeline
          // Don't synthesize RR for m.room.redaction as this causes the RR to go missing.
@@ -9886,7 +9950,7 @@ index 1e288a5..6b2af59 100644
              this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
              // Any live events from a user could be taken as implicit
-@@ -2980,10 +3303,14 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2980,10 +3318,14 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          localEvent.handleRemoteEcho(remoteEvent.event);
          this.updatePendingAssociations(oldEventId, newEventId);
  
@@ -9904,7 +9968,7 @@ index 1e288a5..6b2af59 100644
  
          for (const timelineSet of this.timelineSets) {
              // Thread events only belong in the timeline sets which include thread events.
-@@ -3129,7 +3456,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3129,7 +3471,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          if (!redactId) {
              return;
          }
@@ -9913,7 +9977,7 @@ index 1e288a5..6b2af59 100644
          if (redactedEvent) {
              redactedEvent.unmarkLocallyRedacted();
              // re-render after undoing redaction
-@@ -3160,6 +3487,11 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3160,6 +3502,11 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          }
      }
  
@@ -9925,7 +9989,7 @@ index 1e288a5..6b2af59 100644
      /**
       * Add some events to this room. This can include state events, message
       * events and typing notifications. These events are treated as "live" so
-@@ -3194,72 +3526,87 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3194,72 +3541,87 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // List of extra events to check for being parents of any relations encountered
          const neighbouringEvents = [...events];
  
@@ -10069,7 +10133,7 @@ index 1e288a5..6b2af59 100644
      }
  
      public partitionThreadedEvents(
-@@ -3392,7 +3739,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3392,7 +3754,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
  
          // send events after we've regenerated the structure & cache, otherwise things that
          // listened for the event would read stale data.
