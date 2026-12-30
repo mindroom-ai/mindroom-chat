@@ -1,6 +1,6 @@
 import React from 'react';
 import { createStore, Provider } from 'jotai';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, RoomStateEvent } from 'matrix-js-sdk';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
@@ -28,6 +28,7 @@ const {
   requestCachedThreadRootMock,
   resolvePermission,
   roomViewModeState,
+  useRoomViewModeMock,
   saveThreadRootMock,
   setResolvedMock,
 } = vi.hoisted(() => ({
@@ -37,6 +38,7 @@ const {
   requestCachedThreadRootMock: vi.fn(),
   resolvePermission: { canToggle: true },
   roomViewModeState: { value: 'compact' },
+  useRoomViewModeMock: vi.fn(),
   saveThreadRootMock: vi.fn(),
   setResolvedMock: vi.fn(),
 }));
@@ -164,7 +166,7 @@ vi.mock('../../threads/overview/compactThreadCardViewModel', () => ({
   buildCompactThreadCardViewModelFromRecord: buildViewModelMock,
 }));
 vi.mock('../../navigation/useRoomViewMode', () => ({
-  useRoomViewMode: () => ({ viewMode: roomViewModeState.value }),
+  useRoomViewMode: useRoomViewModeMock,
 }));
 vi.mock('../../threads/tags/useRoomThreadTags', () => ({
   useToggleThreadResolution: () => ({
@@ -231,6 +233,7 @@ describe('ThreadNavItem', () => {
     store = createStore();
     resolvePermission.canToggle = true;
     buildViewModelMock.mockReturnValue(viewModel);
+    useRoomViewModeMock.mockImplementation(() => ({ viewMode: roomViewModeState.value }));
   });
 
   afterEach(() => {
@@ -427,6 +430,102 @@ describe('ThreadNavItem', () => {
     expect(requestCachedThreadRootMock).not.toHaveBeenCalled();
   });
 
+  it('keeps warm sibling rows out of a replacement sync that replays the sender', async () => {
+    const { buildCompactThreadCardViewModelFromRecord } = await vi.importActual<
+      typeof import('../../threads/overview/compactThreadCardViewModel')
+    >('../../threads/overview/compactThreadCardViewModel');
+    buildViewModelMock.mockImplementation(buildCompactThreadCardViewModelFromRecord);
+    const sender = '@mindroom_ledger:example.org';
+    const membership = {
+      event_id: '$ledger-member',
+      room_id: room.roomId,
+      type: 'm.room.member',
+      state_key: sender,
+      sender,
+      content: { membership: 'join', displayname: 'Ledger Assistant' },
+    };
+    const replayMember = () => room.currentState.setStateEvents([new MatrixEvent(membership)]);
+    replayMember();
+    const memberEvents = vi.fn();
+    room.on(RoomStateEvent.Members, memberEvents);
+    try {
+      const root = new MatrixEvent({
+        event_id: '$ledger',
+        room_id: room.roomId,
+        type: 'm.room.message',
+        sender,
+        origin_server_ts: 100,
+        content: { msgtype: 'm.text', body: 'Initial note for ' + sender },
+      });
+      const rowEntry = () => ({
+        ...entry,
+        key: '$ledger',
+        threadRootId: '$ledger',
+        threadRecord: buildThreadRecord({ room, threadRootId: '$ledger', threadRootEvent: root }),
+      });
+      const focusDockHeading = vi.fn();
+      const openMenu = vi.fn();
+      const tree = () =>
+        React.createElement(
+          Provider,
+          { store },
+          React.createElement(
+            SyncEngineProvider,
+            { engine } as SyncEngineProviderProps,
+            [rowEntry(), entry].map((shown) =>
+              React.createElement(ThreadNavItem, {
+                key: shown.key,
+                entry: shown,
+                section: 'idle',
+                focusDockHeading,
+                openMenu,
+                menuExpanded: false,
+                selected: false,
+              })
+            )
+          )
+        );
+      const labels = () =>
+        renderer!.root
+          .findAll(
+            (node) =>
+              node.type === 'button' &&
+              typeof node.props['aria-label'] === 'string' &&
+              node.props['aria-label'].startsWith('Open thread:')
+          )
+          .map((node) => node.props['aria-label'] as string);
+      act(() => {
+        renderer = create(tree());
+      });
+      expect(labels()[0]).toContain('Initial note for Ledger Assistant');
+      const siblingLabel = labels()[1];
+      useRoomViewModeMock.mockClear();
+
+      act(() => {
+        replayMember();
+        root.makeReplaced(
+          new MatrixEvent({
+            ...root.event,
+            event_id: '$ledger-edit',
+            origin_server_ts: 200,
+            content: {
+              'm.relates_to': { rel_type: 'm.replace', event_id: '$ledger' },
+              'm.new_content': { msgtype: 'm.text', body: 'Updated note for ' + sender },
+            },
+          })
+        );
+        renderer?.update(tree());
+      });
+
+      expect(memberEvents).toHaveBeenCalledOnce();
+      expect(labels()[0]).toContain('Updated note for Ledger Assistant');
+      expect(labels()[1]).toBe(siblingLabel);
+      expect(useRoomViewModeMock).toHaveBeenCalledOnce();
+    } finally {
+      room.removeListener(RoomStateEvent.Members, memberEvents);
+    }
+  });
+
   it('renames a member mentioned in the title without a new index entry', async () => {
     const { buildCompactThreadCardViewModelFromRecord } = await vi.importActual<
       typeof import('../../threads/overview/compactThreadCardViewModel')
@@ -454,6 +553,56 @@ describe('ThreadNavItem', () => {
     expect(getOpenButton().props['aria-label']).toContain('Ask Alice');
     act(() => rename('Alicia'));
     expect(getOpenButton().props['aria-label']).toContain('Ask Alicia');
+  });
+
+  it('updates a warm title when backpagination supplies a departed member’s name', async () => {
+    const { buildCompactThreadCardViewModelFromRecord } = await vi.importActual<
+      typeof import('../../threads/overview/compactThreadCardViewModel')
+    >('../../threads/overview/compactThreadCardViewModel');
+    buildViewModelMock.mockImplementation(buildCompactThreadCardViewModelFromRecord);
+    const userId = '@departed:example.org';
+    const membership = {
+      type: 'm.room.member',
+      room_id: room.roomId,
+      state_key: userId,
+      sender: userId,
+    };
+    room.currentState.setStateEvents([
+      new MatrixEvent({ ...membership, event_id: '$leave', content: { membership: 'leave' } }),
+    ]);
+    const record = buildThreadRecord({ room, threadRootId: entry.threadRootId });
+    renderItem({
+      ...entry,
+      threadRecord: {
+        ...record,
+        presentation: { ...record.presentation, summaryText: `Ask ${userId}` },
+      },
+    });
+    expect(getOpenButton().props['aria-label']).toContain(`Ask ${userId}`);
+
+    const backfill = (event: MatrixEvent) =>
+      act(() => room.addEventsToTimeline([event], true, false, room.getLiveTimeline()));
+    buildViewModelMock.mockClear();
+    backfill(
+      new MatrixEvent({
+        type: 'm.room.message',
+        room_id: room.roomId,
+        event_id: '$old-message',
+        sender: userId,
+        content: { msgtype: 'm.text', body: 'Hello' },
+      })
+    );
+    expect(buildViewModelMock).not.toHaveBeenCalled();
+    backfill(
+      new MatrixEvent({
+        ...membership,
+        event_id: '$earlier-name',
+        content: { membership: 'join' },
+        unsigned: { prev_content: { displayname: 'Earlier Name' } },
+      })
+    );
+    expect(room.getMember(userId)?.membership).toBe('leave');
+    expect(getOpenButton().props['aria-label']).toContain('Ask Earlier Name');
   });
 
   it('saves the root the SDK holds through the engine', () => {

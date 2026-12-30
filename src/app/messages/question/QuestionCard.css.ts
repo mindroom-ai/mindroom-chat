@@ -1,5 +1,6 @@
 import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchOnly } from '../../ui/styles/pointerMedia';
 
 const reducedMotion = '(prefers-reduced-motion: reduce)';
 const ease = 'cubic-bezier(.2, .8, .2, 1)';
@@ -214,7 +215,6 @@ export const OptionFace = style({
   },
 });
 
-export const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
 export const Keycap = style({
   paddingInline: toRem(4),
   borderRadius: toRem(4),

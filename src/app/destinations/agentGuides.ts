@@ -260,6 +260,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['sign out', 'session', 'disconnect']
     ),
     guide(
+      'drag-scrollbar-on-phone',
+      'navigation',
+      'Can I drag the scrollbar on my phone?',
+      'Scroll a little to reveal the scrollbar at the edge of a room, thread, or page. Then press and drag the visible thumb up or down before it fades.',
+      ['scroll bar', 'thumb', 'touch', 'iOS', 'Compact']
+    ),
+    guide(
       'share-link',
       'navigation',
       'How do I share a link to a room, thread, message, or person?',

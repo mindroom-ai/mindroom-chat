@@ -1275,10 +1275,14 @@ describe('unread counts of an encrypted room', () => {
 
         if (trim) {
           // Reading the main timeline must still advance past the trimmed `$msg-30` receipt.
-          const sendReceipt = vi.spyOn(f.mx, 'sendReceipt');
+          const request = vi.spyOn(f.mx.http, 'authedRequest');
           await markMainTimelineAsRead(f.mx, ROOM, false);
-          expect(sendReceipt).toHaveBeenCalledTimes(1);
-          expect(sendReceipt.mock.calls[0]?.[0]?.getId()).toBe('$msg-60');
+          expect(request).toHaveBeenCalledWith(
+            'POST',
+            `/rooms/${encodeURIComponent(ROOM)}/receipt/m.read/%24msg-60`,
+            undefined,
+            { thread_id: 'main' }
+          );
 
           await f.deliver([], [readMain('$msg-50', 205)]);
           expect(f.totalCount()).toBe(9);

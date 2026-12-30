@@ -7544,6 +7544,20 @@
       "question": "How do I start a direct message with a person or an agent?"
     },
     {
+      "answer": "Scroll a little to reveal the scrollbar at the edge of a room, thread, or page. Then press and drag the visible thumb up or down before it fades.",
+      "group": "navigation",
+      "id": "drag-scrollbar-on-phone",
+      "keywords": [
+        "scroll bar",
+        "thumb",
+        "touch",
+        "iOS",
+        "Compact"
+      ],
+      "links": [],
+      "question": "Can I drag the scrollbar on my phone?"
+    },
+    {
       "answer": "Open the message’s “More Options” (⋮) and choose “Edit Message” on your own editable message, change the text, and press “Save”. Choose “Delete” when you are allowed to remove the message, and confirm. For someone else’s sent message, choose “Report Message” and confirm to send a report to your server, which may notify people who can act on it.",
       "group": "messages",
       "id": "edit-delete-message",
