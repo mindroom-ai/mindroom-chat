@@ -192,7 +192,7 @@ for (const { label, query } of [
           transform: getComputedStyle(sweep).transform,
           mask: getComputedStyle(sweep).maskImage,
           text: [base.textContent, highlight.textContent],
-          hidden: sweep.getAttribute('aria-hidden'),
+          hidden: host.getAttribute('aria-hidden'),
         };
       }, time);
       expect(Math.abs(frame.offsetX)).toBeLessThan(0.1);
