@@ -9,7 +9,6 @@ import {
 } from '../matrix/protocol/backgroundJobsContract';
 import {
   isActiveSubagentStatus,
-  isFailedRun,
   isRestartInterrupted,
   type SubagentMeta,
 } from '../matrix/protocol/subagentFrame';
@@ -70,9 +69,7 @@ type HeldSubagentOutcome =
 
 const heldSubagentOutcomeOf = (meta?: SubagentMeta): HeldSubagentOutcome => {
   if (!meta || isActiveSubagentStatus(meta.status)) return 'ended';
-  if (isFailedRun(meta)) return meta.status === 'denied' ? 'denied' : 'failed';
-  if (isRestartInterrupted(meta)) return 'interrupted';
-  return meta.status === 'completed' || meta.status === 'cancelled' ? meta.status : 'ended';
+  return isRestartInterrupted(meta) ? 'interrupted' : meta.status;
 };
 
 export const heldJobLabel = (t: TFunction, outcome: HeldSubagentOutcome = 'completed'): string =>

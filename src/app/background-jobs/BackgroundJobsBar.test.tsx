@@ -944,7 +944,13 @@ const continuation = subagentJob('next', {
 });
 const jobModelText = () => container.querySelector('[data-job-model]')?.textContent;
 
-it("updates a held sub-agent's unknown outcome when its failure arrives and still opens the run", async () => {
+it("updates a held sub-agent's outcome without extending the hold and still opens the run", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const subagent = 'session-empty';
   ingestRun('previous-pass', {
     subagent,
@@ -973,6 +979,9 @@ it("updates a held sub-agent's unknown outcome when its failure arrives and stil
       tool: task,
     })
   );
+  act(() => {
+    vi.advanceTimersByTime(1_000);
+  });
   ingestRun(
     'empty',
     {
@@ -1005,27 +1014,38 @@ it("updates a held sub-agent's unknown outcome when its failure arrives and stil
     id: 'subagents',
     request: 'run-empty',
   });
+  act(() => {
+    vi.advanceTimersByTime(999);
+  });
+  expect(title()).toBe(label);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(title()).toBeUndefined();
 });
 
 it.each([
-  ['completed', false, 'completed', 'finished'],
-  ['denied', false, 'denied', 'stopped'],
-  ['cancelled', false, 'cancelled', 'stopped'],
-  ['failed', true, 'interrupted', 'finished'],
+  ['running', false, 'backgroundJobs.ended', 'finished'],
+  ['awaiting_approval', false, 'backgroundJobs.ended', 'finished'],
+  ['paused', false, 'backgroundJobs.ended', 'finished'],
+  ['completed', false, 'subagents.completed', 'finished'],
+  ['denied', true, 'subagents.denied', 'stopped'],
+  ['cancelled', false, 'subagents.cancelled', 'stopped'],
+  ['failed', true, 'subagents.interrupted', 'finished'],
 ] as const)(
   'labels a held %s run with its actual outcome (restart: %s)',
   (status, restart, label, dot) => {
     ingestRun('ended', {
       status,
       ...(restart ? { interruptedByRestart: true as const } : {}),
-      endedAt: 2,
+      endedAt: label === 'backgroundJobs.ended' ? null : 2,
     });
     state.jobs = [subagentJob('ended', { subagent: 'ended', run: 'run-ended' })];
     render();
     state.jobs = [];
     render();
     expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
-      `mindroomUi.subagents.${label}`
+      `mindroomUi.${label}`
     );
     expect(container.querySelector('[data-job-state]')?.getAttribute('data-job-state')).toBe(dot);
     expand();
