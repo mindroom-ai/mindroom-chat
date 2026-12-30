@@ -165,7 +165,7 @@ describe('foldTimelineRowContexts', () => {
         dayDivider,
         collapse: false,
         unreadDivider: false,
-        inPlaceReplyEventId: undefined,
+        replyAboveId: undefined,
       });
     }
   );
@@ -266,7 +266,7 @@ describe('foldTimelineRowContexts', () => {
           collapse: false,
           dayDivider: true,
           unreadDivider: false,
-          inPlaceReplyEventId: undefined,
+          replyAboveId: undefined,
         },
       ],
       ['$c', expect.objectContaining({ collapse: true, dayDivider: false })],
@@ -376,7 +376,7 @@ describe('foldTimelineRowContexts', () => {
       return indexes.flatMap((index) => {
         const event = events[index];
         const target = event && genuineReplyEventId(event);
-        return target && target !== contexts.get(index)?.inPlaceReplyEventId ? [event.getId()] : [];
+        return target && target !== contexts.get(index)?.replyAboveId ? [event.getId()] : [];
       });
     };
 
@@ -460,15 +460,15 @@ describe('foldTimelineRowContexts', () => {
         getRow: (event: MatrixEvent) =>
           timelineRow(event, { isMessageHidden: (_, id) => id === '$caption' }),
         isQuietMarker: (event: MatrixEvent) => event.getId() === '$title',
-        resolveReplyTarget: (id: string) => (id === '$caption' ? '$file' : id),
+        attachmentReplyAnchors: new Map([['$caption', '$file']]),
       };
       const whole = foldTimelineRowContexts({ ...options, indexes });
       const replies = [2, 4, 5, 6, 8];
-      expect(replies.map((index) => whole.get(index)?.inPlaceReplyEventId)).toEqual([
-        '$caption',
-        '$caption',
+      expect(replies.map((index) => whole.get(index)?.replyAboveId)).toEqual([
         '$file',
-        '$caption',
+        '$file',
+        '$file',
+        '$file',
         '$aside',
       ]);
       for (const indexes of [

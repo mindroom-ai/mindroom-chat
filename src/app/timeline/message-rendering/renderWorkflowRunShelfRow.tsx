@@ -52,7 +52,7 @@ export const renderWorkflowRunShelfRow = ({
               event: member,
               eventId: memberId,
               collapse: true,
-              previousEventId: undefined,
+              reply: undefined,
             },
             receipt,
             visible

@@ -1251,21 +1251,47 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const readingLayout = usePhoneReadingLayout(settings.messageLayout);
-  const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
+  const { coarsePointer, disclosureMinPx, wrapChars } = resolveTimelineLayoutMetrics(
     scrollElement?.clientWidth,
     phone,
-    { readingLayout }
+    { readingLayout, rootFontPx: env.rootFontPx }
+  );
+  const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');
+  const groupStartIndex = forkPrefix.parent ? ownStartIndex : undefined;
+  const replyPolicy = useMemo(
+    () => ({
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
+      threadEventMap: threadState.threadEventMap,
+      isScheduledPromptRow,
+      isHiddenByPluginId,
+    }),
+    [
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
+      threadState.threadEventMap,
+      isScheduledPromptRow,
+      isHiddenByPluginId,
+    ]
   );
   const { estimateSize, getItemKey } = useMemo(() => {
     void rowDataRevision; // SDK events and relations can change in place.
     return threadTimelineRowSizing({
-      attachmentSendsByAnchor: attachmentSends.byAnchor,
-      pasteAttachments,
       compactLayout: env.compactLayout,
       threadEvents,
       threadLoadOlderAt,
       threadUnreadId,
       continuesAfterMetadata,
+      replyPolicy,
+      groupStartIndex,
+      disclosureMinPx,
+      isHiddenForContext: isHiddenBeforeTurnFolds,
       turnFolds: turnFolds.view,
       silentRuns,
       hiddenIds: rowHiddenIds,
@@ -1283,14 +1309,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [
     coarsePointer,
     continuesAfterMetadata,
+    disclosureMinPx,
+    groupStartIndex,
+    isHiddenBeforeTurnFolds,
+    replyPolicy,
     env.compactLayout,
     env.foldedBodyPx,
     feature.manualExpansionState,
     feature.matchMessageLink,
     feature.showUrlPreview,
     mx,
-    attachmentSends.byAnchor,
-    pasteAttachments,
     readingLayout,
     threadLoadOlderAt,
     threadUnreadId,
@@ -1617,16 +1645,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       voiceEchoes: voiceTranscripts.byVoiceId,
       canvasTitlesFor,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
-      groupStartIndex: forkPrefix.parent ? threadEventIndexMap.get(forkStartId ?? '') : undefined,
+      groupStartIndex,
     });
   }, [
     canvasTitlesFor,
     continuesAfterMetadata,
     findSearching,
     timelineSetForRow,
-    forkPrefix.parent,
     forkPrefixEventIds,
-    forkStartId,
+    groupStartIndex,
     isScheduledPromptRow,
     isTurnQuietMarker,
     isHiddenForDiscovery,
@@ -1635,7 +1662,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     room,
     rowDataRevision,
     silentRuns,
-    threadEventIndexMap,
     threadEvents,
     settings.messageLayout,
     voiceTranscripts.byVoiceId,
@@ -1775,7 +1801,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
 
   const { parent: forkParent } = forkPrefix;
-  const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');
   const isCrossRoomFork = Boolean(forkParent?.roomId && forkParent.roomId !== room.roomId);
   const forkParentRoomId = forkParent?.roomId ?? room.roomId;
   const forkDivider =
@@ -1814,24 +1839,22 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const messageData = useMemo(
     () => ({
-      ...rowHidingPlans,
-      pasteAttachments,
+      approvalTimeline,
+      replyCards,
+      modelChanges,
       threadSummaryTimeline,
       secretRequestTimeline: { hiddenEventIds: drawnSecretRequestIds },
       handleOpenReply,
       forkPrefixEventIds,
-      threadEventMap: threadState.threadEventMap,
-      isScheduledPromptRow,
     }),
     [
-      rowHidingPlans,
-      pasteAttachments,
+      approvalTimeline,
+      replyCards,
+      modelChanges,
       threadSummaryTimeline,
       drawnSecretRequestIds,
       handleOpenReply,
       forkPrefixEventIds,
-      threadState.threadEventMap,
-      isScheduledPromptRow,
     ]
   );
 
@@ -1923,7 +1946,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         messageData,
         rowDataRevision,
         isHiddenByPlugin,
-        isHiddenByPluginId,
+        replyPolicy,
         forkDivider,
         forkingDivider,
         forkDraftPrefixClassName: forkAt ? ForkDraftPrefixRow : undefined,

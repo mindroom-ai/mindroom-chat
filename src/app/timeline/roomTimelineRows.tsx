@@ -9,9 +9,8 @@ import {
   type Ref,
 } from 'react';
 import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
-import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
 import { countTimelineAttachments, visibleSendAttachments } from './timelineAttachmentCount';
-import { historicalActivityText } from '../plugins/historicalActivity';
+import { historicalActivityBoundary, historicalActivityText } from '../plugins/historicalActivity';
 import {
   InlineSecretRequestsContext,
   SecretRequestRowScopeContext,
@@ -53,17 +52,20 @@ import {
   estimateThreadRowHeight,
   type MessageRowEstimateOptions,
 } from './timelineRowEstimate';
-import { replyNeedingNoQuote } from './pluginHiddenRows';
+import { projectTimelineReply, type TimelineReplyPolicy } from './timelineReply';
 import {
+  continuesTimelineAuthor,
   foldMountedTimelineRowContexts,
   genuineReplyEventId,
   omitsEmptyTimelineTile,
+  previousTimelineRow,
   rowOwnsDate,
+  rowOwnsUnread,
   startsTimelineDay,
   timelineRow,
   type ThreadAuthorContinuation,
 } from './timelineRowFold';
-import { closedTurnRow, type ThreadTurnFold, type ThreadTurnFoldView } from './threadTurnFolds';
+import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
   heldFoldHeight,
@@ -116,9 +118,6 @@ const ROOM_ROW_ESTIMATE_PX = { compact: 96, comfortable: 68 } as const;
 const ROOM_ROW_UNMEASURED_PX = 0.5;
 const THREAD_ONE_LINE_ESTIMATE_PX = { compact: 28, comfortable: 30 } as const;
 const UNREAD_DIVIDER_ESTIMATE_PX = 34;
-/** A turn's break (`TurnBreak`): its pill and the padding around it. */
-const TURN_BREAK_ESTIMATE_PX = 42;
-const SILENT_BREAK_ESTIMATE_PX = 26 + ROOM_ROW_UNMEASURED_PX;
 const estimateDayDivider = (
   event: MatrixEvent,
   above: MatrixEvent | undefined,
@@ -127,18 +126,6 @@ const estimateDayDivider = (
   startsTimelineDay(event, above, chronologicalRoom)
     ? DAY_DIVIDER_ESTIMATE_PX - (chronologicalRoom ? 8 : 0)
     : 0;
-const previousVisible = (
-  get: (index: number) => MatrixEvent | undefined,
-  index: number,
-  hidden: (event: MatrixEvent) => boolean
-) => {
-  for (let i = index - 1; i >= 0; i -= 1) {
-    const event = get(i);
-    if (event && !hidden(event)) return event;
-  }
-  return undefined;
-};
-
 /**
  * The virtual list's row sizes and keys for this render. Room indexes follow the leading room
  * intro or leading pins, when present, then count from the window's first row. Estimates read the newest rows
@@ -155,9 +142,10 @@ type SharedRowSizingOptions = Omit<
   'compact' | 'manualExpanded' | 'hasInlinePastes' | 'timelineSet'
 > & {
   compactLayout: boolean;
+  disclosureMinPx?: number;
+  isHiddenForContext?: (event: MatrixEvent) => boolean;
   manualExpansionState?: ReadonlyMap<string, boolean>;
-  pasteAttachments?: TimelineMessageData['pasteAttachments'];
-  attachmentSendsByAnchor?: AttachmentSendRows['byAnchor'];
+  replyPolicy: TimelineReplyPolicy;
   /** Rows that show nothing: priced as nothing, like the size they then get. */
   hiddenIds?: ReadonlySet<string>;
 };
@@ -165,8 +153,7 @@ type SharedRowSizingOptions = Omit<
 export type RoomRowSizingOptions = SharedRowSizingOptions & {
   readHistoricalActivity?: TimelineMessageData['readHistoricalActivity'];
   chronologicalRoom?: boolean;
-  /** Extra rows to look past for dates, without changing their usual size estimates. */
-  isHiddenForDate?: (event: MatrixEvent) => boolean;
+  hasContentAfter?: (event: MatrixEvent) => boolean;
   showThreadRepliesInRoom?: boolean;
   /** Whether index 0 of the room virtualizer holds the intro or leading pins. */
   hasRoomLeadingTile?: boolean;
@@ -192,6 +179,7 @@ export type ThreadRowSizingOptions = SharedRowSizingOptions & {
   silentRuns?: MembershipFoldView;
   getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
   continuesAfterMetadata?: ThreadAuthorContinuation;
+  groupStartIndex?: number;
 };
 
 export type TimelineRowSizing = {
@@ -200,6 +188,10 @@ export type TimelineRowSizing = {
 };
 
 const INLINE_PASTE_ESTIMATE_PX = 155;
+const disclosureMin = (o: SharedRowSizingOptions) =>
+  o.disclosureMinPx ?? (o.coarsePointer ? dividerCss.disclosure.touch : dividerCss.disclosure.fine);
+const isMessageHidden = (o: SharedRowSizingOptions) => (event: MatrixEvent, id: string) =>
+  !!o.hiddenIds?.has(id) || !!o.isHiddenForContext?.(event);
 
 const sharedEstimateOptions = (o: SharedRowSizingOptions) => ({
   wrapChars: o.wrapChars,
@@ -218,17 +210,18 @@ const rowContentSizing = (
   timelineSet: EventTimelineSet | undefined,
   priceCaption = true
 ) => {
-  const send = o.attachmentSendsByAnchor?.get(id);
+  const { attachmentSends, pasteAttachments } = o.replyPolicy;
+  const send = attachmentSends?.byAnchor.get(id);
   const caption = send?.caption;
   const captionId = caption?.getId() ?? id;
-  const pastes = o.pasteAttachments?.byCaption.get(captionId);
+  const pastes = pasteAttachments?.byCaption.get(captionId);
   let attachmentCaption: MessageRowEstimateOptions['attachmentCaption'];
   let anchorSet = timelineSet;
   if (priceCaption && send && caption && caption !== send.anchor) {
     const setFor = (event: MatrixEvent) =>
       timelineSet?.room ? memberTimelineSet(timelineSet.room, event, timelineSet) : timelineSet;
     // Keep a single media allowance, but not for a file already drawn inline in the caption.
-    const file = visibleSendAttachments(send, o.pasteAttachments)[0];
+    const file = visibleSendAttachments(send, pasteAttachments)[0];
     attachmentCaption = {
       event: caption,
       timelineSet: setFor(caption),
@@ -247,74 +240,99 @@ const rowContentSizing = (
   };
 };
 
+// Sizing uses just the local predecessor, not the mounted reply-run walk.
+const localReplyAbove = (
+  prior: { event: MatrixEvent; row: ReturnType<typeof timelineRow> } | undefined,
+  hasContentAfter?: RoomRowSizingOptions['hasContentAfter']
+) => {
+  if (!prior) return undefined;
+  const { event, row } = prior;
+  if (row.fold) return row.fold.replyAnchorId;
+  return row.hasMessage && !hasContentAfter?.(event) ? row.id : undefined;
+};
+
 export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizing => {
   const leadingOffset = o.hasRoomLeadingTile ? 1 : 0;
   const estimateOpts = {
     ...sharedEstimateOptions(o),
     chronologicalRoom: o.chronologicalRoom,
   };
-  const skipsDate = (row: MatrixEvent): boolean => {
-    const facts = timelineRow(row, { membershipFolds: o.membershipFoldsRef?.current });
-    return (
-      !rowOwnsDate(facts) ||
-      (!!o.chronologicalRoom &&
-        !facts.fold?.dated &&
-        !!(o.hiddenIds?.has(facts.id) || o.isHiddenForDate?.(row)))
-    );
+  const getEvent = (index: number) => o.roomRowsRef.current[index];
+  const isHidden = isMessageHidden(o);
+  const getRow = (event: MatrixEvent) =>
+    timelineRow(event, {
+      membershipFolds: o.membershipFoldsRef?.current,
+      isMessageHidden: isHidden,
+    });
+  const authorOptions = {
+    breaksAuthorGroup: historicalActivityBoundary(o.readHistoricalActivity),
+    hasContentAfter: o.hasContentAfter,
   };
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
-    const rows = o.roomRowsRef.current;
-    const rowIndex = index === undefined ? undefined : index - leadingOffset;
-    const position =
-      rowIndex === undefined ? undefined : (o.activeRangeRef?.current.start ?? 0) + rowIndex;
-    const event = position === undefined ? undefined : rows[position];
+    const windowStart = o.activeRangeRef?.current.start ?? 0;
+    const position = index === undefined ? undefined : windowStart + index - leadingOffset;
+    const event = position === undefined ? undefined : getEvent(position);
     if (!event || position === undefined) {
       return o.compactLayout
         ? ROOM_ROW_ESTIMATE_PX.compact
         : ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
     }
-    const {
-      id,
-      membership: membershipFold,
-      fold,
-    } = timelineRow(event, {
-      membershipFolds: o.membershipFoldsRef?.current,
-    });
+    const row = getRow(event);
+    const { id, membership, membershipDisclosure, silent, hasMessage } = row;
     const dayPx = () =>
       estimateDayDivider(
         event,
-        previousVisible((i) => rows[i], position, skipsDate),
+        previousTimelineRow(getEvent, position, getRow, rowOwnsDate)?.event,
         o.chronologicalRoom
       );
-    if (membershipFold?.open === false) {
+    if (membership?.open === false) {
       const heldPx = o.renderedRoomRowsRef
-        ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
+        ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membership.fold)
         : 0;
       if (heldPx > 0) return heldPx;
-      if (!fold?.dated) return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
-      return SILENT_BREAK_ESTIMATE_PX + dayPx();
+      return disclosureMin(o) + ROOM_ROW_UNMEASURED_PX + (silent ? dayPx() : 0);
     }
     if (o.hiddenIds?.has(id)) return 0;
-    const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
+    if (!hasMessage) return ROOM_ROW_UNMEASURED_PX;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
-    const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
+    const extraPx =
+      (membershipDisclosure ? disclosureMin(o) : 0) + pastePx + (o.chronologicalRoom ? dayPx() : 0);
     const historicalActivityBody = historicalActivityText(o.readHistoricalActivity?.(event));
     if (o.compactLayout && !historicalActivityBody) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
-    const above = rows[position - 1];
+    // Only date context may reach back before the room's active slice.
+    const prior = previousTimelineRow(getEvent, position, getRow, undefined, windowStart);
+    const collapse = continuesTimelineAuthor(
+      prior?.row.hasMessage ? prior : undefined,
+      event,
+      position,
+      authorOptions
+    );
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
-    return (
-      estimateRoomRowHeight(event, above, {
-        historicalActivityBody,
-        forceAuthorHeader: !!(above && o.readHistoricalActivity?.(above)),
-        ...estimateOpts,
-        ...contentOpts,
-        threadBadge,
-      }) +
-      ROOM_ROW_UNMEASURED_PX +
-      extraPx
+    const reply = projectTimelineReply(
+      event,
+      localReplyAbove(prior, o.hasContentAfter),
+      o.replyPolicy
     );
+    const bodyPx = estimateRoomRowHeight(event, reply, {
+      historicalActivityBody,
+      collapse,
+      ...estimateOpts,
+      ...contentOpts,
+      threadBadge,
+    });
+    const rowDayPx =
+      !o.chronologicalRoom && bodyPx > 0 && event.getStateKey() === undefined && prior
+        ? estimateDayDivider(
+            event,
+            rowOwnsDate(prior.row)
+              ? prior.event
+              : (previousTimelineRow(getEvent, prior.index, getRow, rowOwnsDate, windowStart)
+                  ?.event ?? prior.event)
+          )
+        : 0;
+    return bodyPx + ROOM_ROW_UNMEASURED_PX + extraPx + rowDayPx;
   };
   const getItemKey = (index: number): string | number => {
     if (leadingOffset && index === 0) return ROOM_INTRO_KEY;
@@ -334,51 +352,73 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
   const projection = {
     turnFolds: o.turnFolds,
     membershipFolds: o.silentRuns,
+    isMessageHidden: isMessageHidden(o),
+  };
+  const getEvent = (index: number) => o.threadEvents[index];
+  const getRow = (event: MatrixEvent) => timelineRow(event, projection);
+  const scheduledPlacement = { turnFolds: o.turnFolds, getRow };
+  const authorOptions = {
+    breaksAuthorGroup: o.replyPolicy.isScheduledPromptRow,
+    continuesAfterMetadata: o.continuesAfterMetadata,
+    groupStartIndex: o.groupStartIndex,
   };
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_ESTIMATE_PX;
     const eventIndex = index === undefined ? undefined : index - leadingOffset;
-    const event = eventIndex === undefined ? undefined : o.threadEvents[eventIndex];
+    const event = eventIndex === undefined ? undefined : getEvent(eventIndex);
     if (eventIndex === undefined || !event) {
       return o.compactLayout
         ? THREAD_ONE_LINE_ESTIMATE_PX.compact
         : THREAD_ONE_LINE_ESTIMATE_PX.comfortable;
     }
-    const { id, turn, silent: silentFold, fold, rowless } = timelineRow(event, projection);
-    const boundaryPx = eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0;
-    if (o.hiddenIds?.has(id)) return boundaryPx;
-    const unreadDivider = id === o.threadUnreadId;
-    if (turn?.open === false && !fold?.dated) return TURN_BREAK_ESTIMATE_PX;
-    if (!silentFold && rowless) return boundaryPx;
-    const above = previousVisible(
-      (i) => o.threadEvents[i],
-      eventIndex,
-      (candidate) => {
-        const previous = timelineRow(candidate, projection);
-        return (
-          previous.skipsContext ||
-          !!o.hiddenIds?.has(previous.id) ||
-          (!!silentFold && previous.rowless)
-        );
-      }
-    );
-    if (silentFold) return SILENT_BREAK_ESTIMATE_PX + estimateDayDivider(event, above);
-    const unreadPx = unreadDivider ? UNREAD_DIVIDER_ESTIMATE_PX : 0;
-    if (turn?.open === false)
-      return TURN_BREAK_ESTIMATE_PX + estimateDayDivider(event, above) + unreadPx + boundaryPx;
+    const row = getRow(event);
+    const { id, turn, silent, hasMessage } = row;
+    const tilePx =
+      (turn || silent ? disclosureMin(o) : 0) +
+      (eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0);
+    const prior = hasMessage ? previousTimelineRow(getEvent, eventIndex, getRow) : undefined;
+    // Cold messages use the nearest predecessor; dated disclosures need the exact date context.
+    const dayPx = rowOwnsDate(row)
+      ? estimateDayDivider(
+          event,
+          !hasMessage || (turn?.fold.scheduled && prior && !rowOwnsDate(prior.row))
+            ? previousTimelineRow(getEvent, prior?.index ?? eventIndex, getRow, rowOwnsDate)?.event
+            : prior?.event
+        )
+      : 0;
+    const unread = rowOwnsUnread(row) && id === o.threadUnreadId;
+    const chromePx = tilePx + dayPx + (unread ? UNREAD_DIVIDER_ESTIMATE_PX : 0);
+    if (!hasMessage) return chromePx;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
-    const row = estimateThreadRowHeight(event, above, {
-      ...estimateOpts,
-      ...contentOpts,
-      authorGroupContinues: o.continuesAfterMetadata?.(eventIndex, event),
-      forceAuthorHeader: unreadDivider || !!turn?.fold.scheduled,
-    });
-    return row + pastePx + (turn ? TURN_BREAK_ESTIMATE_PX : 0) + boundaryPx + unreadPx;
+    const collapse =
+      !unread &&
+      !dayPx &&
+      continuesTimelineAuthor(
+        prior?.row.hasMessage ? prior : undefined,
+        event,
+        eventIndex,
+        authorOptions
+      );
+    const reply = projectTimelineReply(
+      event,
+      localReplyAbove(prior),
+      o.replyPolicy,
+      scheduledPlacement
+    );
+    return (
+      chromePx +
+      pastePx +
+      estimateThreadRowHeight(event, reply, {
+        ...estimateOpts,
+        ...contentOpts,
+        collapse,
+      })
+    );
   };
   const getItemKey = (index: number): string | number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;
     const eventIndex = index - leadingOffset;
-    return o.threadEvents[eventIndex]?.getId() ?? eventIndex;
+    return getEvent(eventIndex)?.getId() ?? eventIndex;
   };
   return { estimateSize, getItemKey };
 };
@@ -558,8 +598,8 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
     a.collapse === b.collapse &&
     a.multiAttachmentGroup === b.multiAttachmentGroup &&
     a.highlighted === b.highlighted &&
-    a.previousEventId === b.previousEventId &&
-    a.scheduledReplyTarget === b.scheduledReplyTarget &&
+    a.reply?.eventId === b.reply?.eventId &&
+    a.reply?.localTarget === b.reply?.localTarget &&
     quiet?.length === nextQuiet?.length &&
     // Run markers share the parent's timelineSet and never collapse or highlight.
     !quiet?.some((marker, index) => {
@@ -720,8 +760,6 @@ export const renderTimelineTiles = (p: {
   isLiveExpansionCandidate?: (eventId: string) => boolean;
   /** Whether a plugin's message renderer leaves the event without a row (pluginHiddenRows). */
   isHiddenByPlugin?: (event: MatrixEvent) => boolean;
-  /** The same, of a loaded event by its ID: no row quotes such a message. */
-  isHiddenByPluginId?: (eventId: string) => boolean;
   renderEvent: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode | null;
   /** Whether a row renders as a quiet marker line, which reply quotes look past. */
   isQuietMarkerRow: (
@@ -780,6 +818,7 @@ export const renderTimelineTiles = (p: {
       isTimelineRowHidden(event, p),
   };
   const getRow = (event: MatrixEvent) => timelineRow(event, mountedProjection);
+  const scheduledPlacement = threadId ? { turnFolds: turnView, getRow } : undefined;
   const getRoomAbsoluteIndex = (index: number): number | undefined => {
     for (let position = (p.windowStart ?? 0) + index; position >= 0; position -= 1) {
       const entry = p.roomRowEntries?.[position];
@@ -804,8 +843,7 @@ export const renderTimelineTiles = (p: {
     hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
     breaksAuthorGroup: threadId
       ? messageData.isScheduledPromptRow
-      : messageData.readHistoricalActivity &&
-        ((event) => messageData.readHistoricalActivity?.(event) !== undefined),
+      : historicalActivityBoundary(messageData.readHistoricalActivity),
     countAttachments: (event) =>
       countTimelineAttachments(
         event,
@@ -813,15 +851,16 @@ export const renderTimelineTiles = (p: {
         byAnchor?.get(event.getId() ?? ''),
         messageData.pasteAttachments
       ),
-    resolveReplyTarget: anchorByTail?.size ? (id) => anchorByTail.get(id) ?? id : undefined,
+    attachmentReplyAnchors: anchorByTail,
     getDatedRowBeforeWindow: threadId
       ? undefined
       : () =>
-          previousVisible(
+          previousTimelineRow(
             (i) => p.roomRowEntries?.[i]?.event,
             p.windowStart ?? 0,
-            (event) => !rowOwnsDate(getRow(event))
-          ),
+            getRow,
+            rowOwnsDate
+          )?.event,
     getAbsoluteIndex: threadId ? undefined : getRoomAbsoluteIndex,
     readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
     threadUnreadId: p.threadUnreadId,
@@ -854,11 +893,11 @@ export const renderTimelineTiles = (p: {
       id,
       turn: turnBreak,
       membership: fold,
+      membershipDisclosure: membershipFold,
       silent: silentRunFold,
       hasMessage,
     } = timelineRow(event, projection);
     const context = rowContexts.get(eventIndex);
-    const membershipFold = fold && 'summary' in fold.fold ? fold.fold : undefined;
     let row: TimelineMessageRow | undefined;
     if (hasMessage && context && !context.inQuietRun) {
       const quietRun = context.quietRunIndexes?.flatMap((index): TimelineMessageRow[] => {
@@ -868,26 +907,6 @@ export const renderTimelineTiles = (p: {
           ? [{ eventId, event: marker, index, timelineSet, collapse: false, highlighted: false }]
           : [];
       });
-      const isHiddenReply = (replyId: string) => {
-        const target = messageData.threadEventMap?.get(replyId);
-        return (
-          (p.isHiddenByPluginId ?? NEVER_HIDDEN)(replyId) ||
-          messageData.voiceTranscripts.hiddenEventIds.has(replyId) ||
-          captionShowsHiddenPaste(messageData.pasteAttachments, id, replyId) ||
-          (!!target &&
-            !closedTurnRow(turnView, replyId)?.row?.replyAnchorId &&
-            messageData.isScheduledPromptRow?.(target) === true &&
-            getRow(target).skipsContext)
-        );
-      };
-      const inPlaceId = context.inPlaceReplyEventId;
-      const inPlaceTarget =
-        threadId &&
-        inPlaceId &&
-        genuineReplyEventId(event) === inPlaceId &&
-        !isHiddenReply(inPlaceId)
-          ? messageData.threadEventMap?.get(inPlaceId)
-          : undefined;
       row = {
         eventId: id,
         event,
@@ -896,11 +915,7 @@ export const renderTimelineTiles = (p: {
         collapse: context.collapse,
         multiAttachmentGroup: context.multiAttachmentGroup,
         highlighted: p.focusItem?.eventId === id && p.focusItem.highlight,
-        previousEventId: replyNeedingNoQuote(event, inPlaceId, isHiddenReply),
-        scheduledReplyTarget:
-          inPlaceTarget && messageData.isScheduledPromptRow?.(inPlaceTarget)
-            ? inPlaceTarget
-            : undefined,
+        reply: projectTimelineReply(event, context.replyAboveId, messageData, scheduledPlacement),
         quietRun,
       };
     }

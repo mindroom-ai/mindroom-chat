@@ -1,6 +1,7 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { isPluginHiddenRow, replyNeedingNoQuote } from './pluginHiddenRows';
+import { isPluginHiddenRow } from './pluginHiddenRows';
+import { projectTimelineReply } from './timelineReply';
 
 const ROOT = '$root';
 
@@ -64,18 +65,24 @@ describe('isPluginHiddenRow', () => {
   });
 });
 
-describe('replyNeedingNoQuote', () => {
+describe('projectTimelineReply', () => {
   const replyTo = (id: string, target: string) =>
     event(id, { rel_type: 'm.thread', event_id: ROOT, 'm.in_reply_to': { event_id: target } });
   const hiddenIds = new Set(['$relay']);
   const isHidden = (eventId: string) => hiddenIds.has(eventId);
 
   it('quotes no message a plugin hides, wherever it is', () => {
-    expect(replyNeedingNoQuote(replyTo('$answer', '$relay'), ROOT, isHidden)).toBe('$relay');
+    expect(
+      projectTimelineReply(replyTo('$answer', '$relay'), ROOT, { isHiddenByPluginId: isHidden })
+    ).toBeNull();
   });
 
-  it("keeps the fold's answer for a reply to a message that shows, and for a message that replies to none", () => {
-    expect(replyNeedingNoQuote(replyTo('$answer', '$ask'), ROOT, isHidden)).toBe(ROOT);
-    expect(replyNeedingNoQuote(inThread('$plain'), ROOT, isHidden)).toBe(ROOT);
+  it('quotes a visible, nonadjacent target and ignores non-replies', () => {
+    expect(
+      projectTimelineReply(replyTo('$answer', '$ask'), ROOT, { isHiddenByPluginId: isHidden })
+    ).toEqual({ eventId: '$ask' });
+    expect(
+      projectTimelineReply(inThread('$plain'), ROOT, { isHiddenByPluginId: isHidden })
+    ).toBeNull();
   });
 });

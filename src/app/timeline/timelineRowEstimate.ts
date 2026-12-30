@@ -73,7 +73,9 @@ import {
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
 import type { MessageLinkCard } from '../plugins/messageLinks';
-import { genuineReplyEventId, startsAuthorGroup, startsTimelineDay } from './timelineRowFold';
+import { visibleTimelineReply, type TimelineReply } from './timelineReply';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { coarseDisclosureQuery, disclosure } from './TimelineDisclosure.css';
 
 /* Pre-mount row height estimates from CSS/component invariants (Folds T400 22 px, MessageBase 8 px,
  * SenderLine 22/44 px, ModelBadge 94/114 px, ReadingLayout stacked header 64/68 px,
@@ -123,12 +125,21 @@ export const columnWrapCharsForWidth = (
 export const resolveTimelineLayoutMetrics = (
   scrollWidth: number | undefined,
   phone: boolean,
-  options?: { readingLayout?: boolean }
-): { coarsePointer: boolean; wrapChars: number } => ({
-  coarsePointer:
-    phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches),
-  wrapChars: columnWrapCharsForWidth(scrollWidth || (phone ? 390 : 960), options),
-});
+  options?: { readingLayout?: boolean; rootFontPx?: number }
+) => {
+  const coarse =
+    typeof window === 'undefined' ? undefined : window.matchMedia?.(coarseDisclosureQuery)?.matches;
+  const width = scrollWidth || (phone ? 390 : 960);
+  const rootFontPx = options?.rootFontPx ?? 16;
+  // Tiles span the scroll content, but the disclosure queries inside its two padded rails.
+  const narrow = width - 2 * disclosure.railPaddingRem * rootFontPx <= disclosure.narrow;
+  const controlMinPx = (coarse ?? phone) || narrow ? disclosure.touch : disclosure.fine;
+  return {
+    disclosureMinPx: Math.max(controlMinPx, disclosure.capsuleMinRem * rootFontPx),
+    coarsePointer: phone || !!coarse,
+    wrapChars: columnWrapCharsForWidth(width, options),
+  };
+};
 
 const NO_PREVIEWS: readonly [] = [];
 
@@ -343,8 +354,8 @@ export type MessageRowEstimateOptions = {
   /** Open threads share the compact room gaps and collapse explicit paragraph separators. */
   compactRhythm?: boolean;
   chronologicalRoom?: boolean;
-  forceAuthorHeader?: boolean;
-  authorGroupContinues?: boolean;
+  /** Set by the timeline context when a row shares its predecessor’s author line. */
+  collapse?: boolean;
   readingLayout?: boolean;
   wrapChars?: number;
   coarsePointer?: boolean;
@@ -608,7 +619,10 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     return !!list?.length && !!readQuestionAnswer(list, iq, sender);
   };
 
-  const isAgent = isTrustedAgentSender(sender, event.getRoomId?.());
+  const room = timelineSet?.room;
+  const isAgent = room
+    ? isTrustedMindroomAgent(sender, room.myUserId, room)
+    : isTrustedAgentSender(sender, event.getRoomId?.());
   const known = rowEstimates.get(event);
   let pollState: PollEstimateState | undefined;
   if (
@@ -719,15 +733,14 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   return entry;
 };
 
-/** A thread row: body height plus reply quote, non-compact author header, ModelBadge floor, and day divider. */
+/** Intrinsic message height, including its quote and author chrome but not timeline dividers. */
 export const estimateThreadRowHeight = (
   event: MatrixEvent,
-  above: MatrixEvent | undefined,
+  reply: TimelineReply | null | undefined,
   opts: MessageRowEstimateOptions
 ): number => {
   const entry = resolveRowEstimate(event, opts);
   if (entry.px === 0) return 0;
-  const replyId = event.getType() !== 'm.sticker' ? genuineReplyEventId(event) : undefined;
   let bodyPx = entry.px;
   const caption = opts.attachmentCaption;
   if (caption) {
@@ -739,37 +752,29 @@ export const estimateThreadRowHeight = (
     const filePx = file ? (file.event === event ? entry.px : memberPx(file)) - base : 0;
     bodyPx = memberPx(caption) + filePx;
   }
-  if (replyId && replyId !== above?.getId()) bodyPx += ROW.reply;
-  // Chronological rooms price dividers separately: a day can also start with a notice or fold.
-  const dayPx =
-    !opts.chronologicalRoom && startsTimelineDay(event, above) ? DAY_DIVIDER_ESTIMATE_PX : 0;
-  if (opts.compact || entry.isSummaryMarker) return bodyPx + dayPx;
+  if (visibleTimelineReply(reply, entry.trustedAgent)) bodyPx += ROW.reply;
+  if (opts.compact || entry.isSummaryMarker) return bodyPx;
   // Compact rhythm trims 2 px on each side of the body and halves the default
   // 16 px author-group gap. The same sender's rows already had no gap to halve.
   const compactRhythm = opts.compactRhythm || opts.chronologicalRoom;
   const paddingSaved = compactRhythm ? 4 : 0;
   const rowPx = bodyPx - paddingSaved;
-  if (
-    !opts.forceAuthorHeader &&
-    (opts.authorGroupContinues || !startsAuthorGroup(above, event)) &&
-    !entry.ownRun
-  )
-    return rowPx + dayPx;
+  if (opts.collapse && !entry.ownRun) return rowPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
   const gapSaved = compactRhythm ? 8 : 0;
   // The full-width body sits below the header; the inline model badge doesn't add height.
-  if (opts.readingLayout) return rowPx + PTR.readingHeader[ptr] + dayPx - gapSaved;
+  if (opts.readingLayout) return rowPx + PTR.readingHeader[ptr] - gapSaved;
   // Thread measurements include the same outer padding savings at the avatar/model floor.
   const minPx =
     (entry.hasModelBadge ? PTR.modelMin : PTR.authorMin)[ptr] -
     (opts.compactRhythm ? paddingSaved : 0);
-  return Math.max(minPx, rowPx + PTR.header[ptr]) + dayPx - gapSaved;
+  return Math.max(minPx, rowPx + PTR.header[ptr]) - gapSaved;
 };
 
-/** A room row in Modern/Bubble layout: state notices, messages with header/ModelBadge/badge/day divider. */
+/** Intrinsic room row height, including state notices and the thread badge. */
 export const estimateRoomRowHeight = (
   event: MatrixEvent,
-  above: MatrixEvent | undefined,
+  reply: TimelineReply | null | undefined,
   opts: Omit<MessageRowEstimateOptions, 'compact'> & {
     threadBadge?: boolean;
     historicalActivityBody?: string;
@@ -781,8 +786,7 @@ export const estimateRoomRowHeight = (
   if (!getTimelineMessageKind(event)) return 0;
   const rowPx = opts.historicalActivityBody
     ? (opts.chronologicalRoom ? 4 : ROW.base) +
-      20 * countWrappedLines(opts.historicalActivityBody, opts.wrapChars ?? COL.wrap) +
-      (!opts.chronologicalRoom && startsTimelineDay(event, above) ? DAY_DIVIDER_ESTIMATE_PX : 0)
-    : estimateThreadRowHeight(event, above, { ...opts, compact: false });
+      20 * countWrappedLines(opts.historicalActivityBody, opts.wrapChars ?? COL.wrap)
+    : estimateThreadRowHeight(event, reply, { ...opts, compact: false });
   return rowPx === 0 ? 0 : rowPx + (opts.threadBadge ? EXTRA.badge : 0);
 };
