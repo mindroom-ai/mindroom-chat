@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Scroll, Text } from 'folds';
@@ -18,6 +18,8 @@ import {
   type RecentThreadItem,
 } from '../../event-store/threads/recentThreads';
 import { RecentThreadEntry } from './RecentThreadEntry';
+import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndex';
+import { useThreadRowMenuOwner, type ThreadRowMenuControl } from './ThreadRowMenu';
 import { RECENTLY_OPENED_NAV_CATEGORY_ID } from './recentlyOpenedCategory';
 import { ResizableThreadNavPanel } from './ResizableThreadNavPanel';
 import * as css from './threadNav.css';
@@ -35,9 +37,11 @@ type RecentlyOpenedNavCategoryProps = {
 type RecentlyOpenedListProps = {
   entries: VisibleRecentThreadItem[];
   userId: string;
+  openMenu: ThreadRowMenuControl['open'];
+  activeMenuKey?: string;
 };
 
-function RecentlyOpenedList({ entries, userId }: RecentlyOpenedListProps) {
+function RecentlyOpenedList({ entries, userId, openMenu, activeMenuKey }: RecentlyOpenedListProps) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -80,6 +84,8 @@ function RecentlyOpenedList({ entries, userId }: RecentlyOpenedListProps) {
                 threadId={entry.threadId}
                 openedAt={entry.openedAt}
                 summaryText={entry.summaryText}
+                openMenu={openMenu}
+                activeMenuKey={activeMenuKey}
               />
             ))
           )}
@@ -104,6 +110,11 @@ export function RecentlyOpenedNavCategory({
   const handleCategoryClick = useCategoryHandler(setClosedCategories, (categoryId: string) =>
     closedCategories.has(categoryId)
   );
+  const headingRef = useRef<HTMLButtonElement>(null);
+  const focusHeading = useCallback(() => headingRef.current?.focus({ preventScroll: true }), []);
+  const { opening, open, menu } = useThreadRowMenuOwner(userId, focusHeading, false);
+  const activeMenuKey =
+    opening && getCrossRoomThreadIndexKey(opening.thread.room.roomId, opening.thread.rootId);
   const visibleLimit = Number.isFinite(limit)
     ? Math.max(0, Math.floor(limit))
     : DEFAULT_RECENTLY_OPENED_THREAD_LIMIT;
@@ -142,6 +153,7 @@ export function RecentlyOpenedNavCategory({
       >
         <NavCategoryHeader>
           <RoomNavCategoryButton
+            ref={headingRef}
             closed={closed}
             data-category-id={RECENTLY_OPENED_NAV_CATEGORY_ID}
             onClick={handleCategoryClick}
@@ -149,7 +161,16 @@ export function RecentlyOpenedNavCategory({
             {t('recentThreads.title')}
           </RoomNavCategoryButton>
         </NavCategoryHeader>
-        {!closed && <RecentlyOpenedList key={userId} entries={entries} userId={userId} />}
+        {!closed && (
+          <RecentlyOpenedList
+            key={userId}
+            entries={entries}
+            userId={userId}
+            openMenu={open}
+            activeMenuKey={activeMenuKey}
+          />
+        )}
+        {menu}
       </NavCategory>
     </ResizableThreadNavPanel>
   );

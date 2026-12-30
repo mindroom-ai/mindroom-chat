@@ -1,9 +1,11 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { useRef } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
+import { ClientConfigProvider } from '../../../config/useClientConfig';
 import { ScreenSize, ScreenSizeProvider } from '../../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../../matrix/hooks/useMatrixClient';
 import type { CrossRoomThreadIndexEntry } from '../../cross-room/crossRoomThreadIndex';
@@ -59,23 +61,26 @@ export const renderAllThreadsList = ({
     onOpenThread: vi.fn<(roomId: string, threadRootId: string) => void>(),
     ...props,
   };
-  const wrap = (listProps: AllThreadsListProps) => {
-    return (
-      <ScreenSizeProvider value={ScreenSize.Desktop}>
-        <MatrixClientProvider value={mx}>
-          <Provider store={store}>
-            {initialPath ? (
-              <MemoryRouter initialEntries={[initialPath]}>
-                <AllThreadsListWithReturn {...listProps} />
-              </MemoryRouter>
-            ) : (
-              <AllThreadsList {...listProps} />
-            )}
-          </Provider>
-        </MatrixClientProvider>
-      </ScreenSizeProvider>
-    );
-  };
+  const queryClient = new QueryClient();
+  const wrap = (listProps: AllThreadsListProps) => (
+    <ClientConfigProvider value={{}}>
+      <QueryClientProvider client={queryClient}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <MatrixClientProvider value={mx}>
+            <Provider store={store}>
+              {initialPath ? (
+                <MemoryRouter initialEntries={[initialPath]}>
+                  <AllThreadsListWithReturn {...listProps} />
+                </MemoryRouter>
+              ) : (
+                <AllThreadsList {...listProps} />
+              )}
+            </Provider>
+          </MatrixClientProvider>
+        </ScreenSizeProvider>
+      </QueryClientProvider>
+    </ClientConfigProvider>
+  );
   const view = render(wrap(baseProps));
   return {
     ...view,

@@ -171,6 +171,13 @@ test('compact thread actions update tags, summaries and status without opening t
   await expect(bannerOptions).toBeFocused();
   await page.keyboard.press('Shift+F10');
   await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
+  // The keyboard can replace the opening while the same focus trap is still mounted.
+  await page.keyboard.press('Shift+F10');
+  await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu', { name: 'Thread options' })).toHaveCount(0);
+  await expect(bannerOptions).toBeFocused();
+  await page.keyboard.press('Shift+F10');
   await page.getByRole('menuitem', { name: 'Regenerate summary', exact: true }).click();
   const regenerate = page.getByRole('dialog', { name: 'Regenerate summary', exact: true });
   await regenerate.getByRole('button', { name: 'Agent', exact: true }).click();
@@ -216,12 +223,12 @@ test('compact thread actions update tags, summaries and status without opening t
   await expect(page.getByRole('menuitem', { name: 'Reopen thread', exact: true })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Reopen thread', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Resolve', exact: true })).toBeVisible();
-  await page.getByRole('menuitem', { name: 'Pin thread', exact: true }).click();
-  await expect(page.getByRole('menuitem', { name: 'Unpin thread', exact: true })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Pin in room', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Unpin from room', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Resolve', exact: true })).toHaveCount(0);
   // The pin label updates optimistically before the save completes; Escape
   // deliberately stays disabled while a thread action is still saving.
-  await expect(page.getByRole('menuitem', { name: 'Unpin thread', exact: true })).toBeEnabled();
+  await expect(page.getByRole('menuitem', { name: 'Unpin from room', exact: true })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(card).toBeFocused();
   await card.focus();
@@ -235,9 +242,9 @@ test('compact thread actions update tags, summaries and status without opening t
   await page.keyboard.press('Enter');
   await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('thread-context-menu-narrow.png') });
-  await page.getByRole('menuitem', { name: 'Unpin thread', exact: true }).click();
-  await expect(page.getByRole('menuitem', { name: 'Pin thread', exact: true })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Pin thread', exact: true })).toBeEnabled();
+  await page.getByRole('menuitem', { name: 'Unpin from room', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Pin in room', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Pin in room', exact: true })).toBeEnabled();
   await page.keyboard.press('Escape');
   await card.click();
   await expect(page.locator('[data-thread-context-summary]')).toHaveText('Fresh agent summary');

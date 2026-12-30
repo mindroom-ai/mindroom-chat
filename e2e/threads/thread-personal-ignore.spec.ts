@@ -211,6 +211,11 @@ test('personal ignores support hover Undo, reload, room filters, and All threads
     await expect(ignored).toBeVisible({ timeout: SYNC_TIMEOUT });
     const unignore = banner.locator('[data-thread-unignore="true"]');
     await expect(unignore).toHaveAccessibleName('Stop ignoring');
+    await banner.getByRole('button', { name: 'Thread options', exact: true }).click();
+    const menu = page.getByRole('menu', { name: 'Thread options' });
+    await expect(menu.getByRole('menuitem', { name: 'Stop ignoring' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Pin to my sidebar' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await unignore.click();
     await expect(ignored).toHaveCount(0);
     await expectSavedIgnores(reader, roomId, garden.rootId, workshop.rootId);

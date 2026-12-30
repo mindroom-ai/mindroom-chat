@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "別の添付ファイルの送信がまだ進行中であるか、注意が必要です。それを待つか、再試行するか失敗した添付ファイルを削除してから、このメッセージを再度送信してください。"
   },
   "threadActions": {
+    "pinInRoom": "ルームにピン留め",
+    "unpinInRoom": "ルームからピン留めを解除",
+    "pinToMySidebar": "自分のサイドバーにピン留め",
+    "unpinFromMySidebar": "自分のサイドバーからピン留めを解除",
     "more": "スレッドのオプション",
     "open": "スレッドを開く",
     "tags": "タグを編集",
@@ -1680,10 +1684,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "削除",
-        "invite": "招待する",
-        "settings": "設定",
-        "leave": "退出",
         "pinToSidebar": "サイドバーにピン留め",
         "setSuggested": "おすすめに設定",
         "unpinFromSidebar": "サイドバーからピン留めを解除",

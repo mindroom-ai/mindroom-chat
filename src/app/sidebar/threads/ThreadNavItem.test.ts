@@ -260,6 +260,8 @@ describe('ThreadNavItem', () => {
               section,
               waitingKind,
               focusDockHeading: vi.fn(),
+              openMenu: vi.fn(),
+              menuExpanded: false,
               selected: false,
             })
           )
@@ -386,6 +388,8 @@ describe('ThreadNavItem', () => {
           entry: shown,
           section: 'idle',
           focusDockHeading: vi.fn(),
+          openMenu: vi.fn(),
+          menuExpanded: false,
           selected: false,
           rootFallback,
         })

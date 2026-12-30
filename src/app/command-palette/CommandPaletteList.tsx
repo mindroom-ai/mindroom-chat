@@ -17,14 +17,15 @@ import { useInitializeShownThread } from '../threads/useInitializeShownThread';
 import { makeHighlightRegex } from '../search/highlightRegex';
 import type { CommandPaletteMarks } from './commandPaletteSearch';
 import type { TextRange } from '../lib/fuzzyMatch';
-import type {
-  CommandPaletteActionItem,
-  CommandPaletteItem,
-  CommandPaletteMessageItem,
-  CommandPaletteSectionId,
-  CommandPaletteStartChatItem,
-  CommandPaletteThreadItem,
-  CommandPaletteUserItem,
+import {
+  isMessageSearchAction,
+  type CommandPaletteActionItem,
+  type CommandPaletteItem,
+  type CommandPaletteMessageItem,
+  type CommandPaletteSectionId,
+  type CommandPaletteStartChatItem,
+  type CommandPaletteThreadItem,
+  type CommandPaletteUserItem,
 } from './commandPaletteTypes';
 import * as css from './CommandPalette.css';
 
@@ -49,13 +50,14 @@ export type CommandPaletteListSection = {
 };
 
 export const countPaletteMatches = ({ items }: CommandPaletteListSection): number =>
-  items.filter((item) => item.kind !== 'search-page').length;
+  items.filter((item) => !isMessageSearchAction(item)).length;
 
 type CommandPaletteListProps = {
   id: string;
   label: string;
   sections: readonly CommandPaletteListSection[];
   selectedItemId?: string;
+  selectedIndex?: number;
   scrollRef?: RefObject<HTMLDivElement | null>;
   /** What the person asked to list; another one lets a resting mouse click its new row. */
   listed?: string;
@@ -83,7 +85,9 @@ const getItemTitle = (item: CommandPaletteItem, t: TFunction): string => {
       return item.summaryText;
     case 'message':
       return item.senderName;
-    default:
+    case 'more-messages':
+      return t('commandPalette.messageSearch.showMore');
+    case 'search-page':
       return item.term;
   }
 };
@@ -406,6 +410,7 @@ export function CommandPaletteList({
   label,
   sections,
   selectedItemId,
+  selectedIndex,
   scrollRef,
   listed,
   onSelect,
@@ -413,9 +418,22 @@ export function CommandPaletteList({
 }: CommandPaletteListProps) {
   const selectedRef = useRef<HTMLDivElement>(null);
   const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
+  const follow = useRef<{ id?: string; index?: number; manual: boolean }>({ manual: false });
   useEffect(() => {
-    selectedRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [selectedItemId]);
+    const previous = follow.current;
+    const changed = previous.id !== selectedItemId;
+    if (changed) previous.manual = false;
+    if (
+      changed ||
+      (!previous.manual &&
+        previous.index !== undefined &&
+        selectedIndex !== undefined &&
+        selectedIndex !== previous.index)
+    )
+      selectedRef.current?.scrollIntoView({ block: 'nearest' });
+    previous.id = selectedItemId;
+    previous.index = selectedIndex;
+  }, [selectedItemId, selectedIndex]);
   useEffect(() => {
     if (mouse.current) mouse.current.id = undefined;
   }, [listed]);
@@ -439,6 +457,8 @@ export function CommandPaletteList({
         !(event.target instanceof Element && event.target.closest('[role=scrollbar]'))
       )
         return;
+      // Only manual input opts out, not the scroll events from revealing a row.
+      if (event.type !== 'scroll' && event.type !== 'scrollend') follow.current.manual = true;
       end();
       if (event.type !== 'scrollend') timer = setTimeout(end, 150);
     };

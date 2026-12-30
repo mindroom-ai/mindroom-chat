@@ -11,21 +11,18 @@ import { useAtomValue } from 'jotai';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
-import { EventTimeline, KnownMembership, type Room, type RoomMember } from 'matrix-js-sdk';
+import { KnownMembership, type Room, type RoomMember } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { RoomIcon } from '../../avatars/RoomAvatar';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { isComposingKey } from '../../lib/keyboard';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { getPowersLevelFromMatrixEvent } from '../../matrix/hooks/usePowerLevels';
-import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
-import { getRoomPermissionsAPI } from '../../matrix/hooks/useRoomPermissions';
+import { canSendMessageInRoom } from '../../matrix/room';
 import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { getRoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
-import { StateEvent } from '../../matrix/types/room';
 import { getRecentRoomsAtom } from '../../navigation/recentRooms';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { ownDirectionLine } from '../../ui/directional';
@@ -64,19 +61,16 @@ export const targetHasUnsharedAgents = (
   return !targetAgents.some(({ userId }) => sourceJoinedAgents.has(userId));
 };
 
-const getForwardState = (room: Room) =>
-  room.getLiveTimeline?.()?.getState?.(EventTimeline.FORWARDS) ?? room.currentState;
-
-const canMessageInRoom = (room: Room, userId: string): boolean => {
-  const state = getForwardState(room);
-  if (state?.getStateEvents(StateEvent.RoomTombstone, '')) return false;
-  const createEvent = state?.getStateEvents(StateEvent.RoomCreate, '');
-  const creators = createEvent ? getRoomCreators(createEvent) : new Set<string>();
-  const levels = getPowersLevelFromMatrixEvent(
-    state?.getStateEvents(StateEvent.RoomPowerLevels, '')
+function isForkDestination(room: Room, source: Room, userId: string) {
+  return (
+    room.roomId !== source.roomId &&
+    isJoinedRoom(room) &&
+    !room.isSpaceRoom() &&
+    canSendMessageInRoom(room, userId) &&
+    getRoomThreadMode(room) !== 'room' &&
+    (!source.hasEncryptionStateEvent?.() || room.hasEncryptionStateEvent?.())
   );
-  return getRoomPermissionsAPI(creators, levels).event('m.room.message', userId);
-};
+}
 
 /** Maximum number of displayed candidate rooms to lazy-load members for at a time. */
 export const MAX_MEMBER_LOAD_CANDIDATES = 20;
@@ -128,18 +122,13 @@ export function ForkToRoomDialog({
   const loadedMemberRoomsRef = useRef(new WeakSet<Room>());
 
   const candidates = useMemo<EligibleCandidateRoom[]>(() => {
-    const sourceEncrypted = !!sourceRoom.hasEncryptionStateEvent?.();
     const recentOrder = new Map<string, number>();
     recentRooms.forEach((entry, index) => recentOrder.set(entry.roomId, index));
 
     const eligible: EligibleCandidateRoom[] = [];
     for (const roomId of navRoomIds) {
-      if (roomId === sourceRoom.roomId) continue;
       const room = mx.getRoom(roomId);
-      if (!room || !isJoinedRoom(room) || room.isSpaceRoom()) continue;
-      if (!canMessageInRoom(room, myUserId)) continue;
-      if (getRoomThreadMode(room) === 'room') continue;
-      if (sourceEncrypted && !room.hasEncryptionStateEvent?.()) continue;
+      if (!room || !isForkDestination(room, sourceRoom, myUserId)) continue;
       eligible.push({
         room,
         name: room.name || room.roomId,
@@ -159,6 +148,11 @@ export function ForkToRoomDialog({
     });
     return eligible;
   }, [mx, myUserId, navRoomIds, recentRooms, sourceRoom]);
+
+  const choose = (roomId: string) => {
+    const target = mx.getRoom(roomId);
+    if (target && isForkDestination(target, sourceRoom, myUserId)) onSelect(roomId);
+  };
 
   const filteredCandidates = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
@@ -264,7 +258,7 @@ export function ForkToRoomDialog({
       const chosen = filtered[clampedIndex];
       if (!chosen) return;
       evt.preventDefault();
-      onSelect(chosen.room.roomId);
+      choose(chosen.room.roomId);
     }
   };
 
@@ -323,7 +317,7 @@ export function ForkToRoomDialog({
                 tabIndex={-1}
                 onMouseDown={(evt) => evt.preventDefault()}
                 onMouseEnter={() => setActiveIndex(index)}
-                onClick={() => onSelect(item.room.roomId)}
+                onClick={() => choose(item.room.roomId)}
               >
                 <span className={css.RoomTitle}>
                   {dmIds.has(item.room.roomId) ? (

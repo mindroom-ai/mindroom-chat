@@ -3271,6 +3271,7 @@
       "hint": "Scrivi per cercare i messaggi in tutte le tue stanze.",
       "encrypted": "Il server non può cercare nelle stanze cifrate.",
       "seeAll": "Vedi tutti i risultati",
+      "showMore": "Mostra altri messaggi",
       "seeAllDescription": "Apri la ricerca dei messaggi con i filtri",
       "thread": "Thread"
     },
@@ -3698,7 +3699,7 @@
       },
       "pinAndTag": {
         "title": "Fissa e aggiungi tag",
-        "text": "Premi la puntina su una scheda, oppure Fissa thread in Opzioni del thread (⋯), per tenere un thread in cima. Modifica tag, in Opzioni del thread, assegna tag a un thread, e puoi filtrare per tag."
+        "text": "Premi la puntina su una scheda, oppure Fissa nella stanza in Opzioni del thread (⋯), per tenere un thread in cima. Modifica tag, in Opzioni del thread, assegna tag a un thread, e puoi filtrare per tag."
       },
       "filters": {
         "title": "I filtri nascondono i thread risolti",

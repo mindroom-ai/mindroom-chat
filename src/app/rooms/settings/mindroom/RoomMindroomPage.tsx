@@ -49,7 +49,8 @@ export function RoomMindroomPage({
       title={t('featureUi.roomSettings.navigation.mindroom')}
       requestClose={requestClose}
     >
-      <div ref={settingsRef}>
+      {/* display: contents keeps the sections as flex children of the frame's spaced column. */}
+      <div ref={settingsRef} style={{ display: 'contents' }}>
         {ROOM_SETTING_SECTIONS.map((section) => (
           <SettingsSection key={section.id} title={t(section.title)}>
             {section.settings.map((definition) => (
