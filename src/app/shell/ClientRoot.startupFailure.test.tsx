@@ -22,6 +22,7 @@ import { markClientDeactivated } from '../matrix/client/closeClient';
 import { createSyncEngine } from '../event-store/engine';
 import {
   clearAllCacheAndReload,
+  logoutClient,
   removeSessionAndReload,
 } from '../account/lifecycle/sessionLifecycle';
 import { reloadForNewVersion } from '../config/appUpdate';
@@ -863,4 +864,76 @@ describe('ClientRoot when an account cannot start', () => {
       expect(actionsDisabled()).toEqual([false, false, false]);
     });
   });
+
+  it.each([
+    { startup: 'resolves', first: 'startup', olderRemove: false },
+    { startup: 'rejects', first: 'startup', olderRemove: false },
+    { startup: 'resolves', first: 'logout', olderRemove: false },
+    { startup: 'rejects', first: 'logout', olderRemove: false },
+    { startup: 'resolves', first: 'startup', olderRemove: true },
+  ])(
+    'keeps Reload after failed Logout when startup $startup ($first first, earlier Remove: $olderRemove)',
+    async ({ startup, first, olderRemove }) => {
+      const starting = deferred<void>();
+      const loggingOut = deferred<void>();
+      const removing = deferred<void>();
+      const mx = createClient({ baseUrl: SESSION.baseUrl });
+      vi.mocked(initClient).mockResolvedValue(mx);
+      vi.mocked(startClient).mockReturnValueOnce(starting.promise);
+      vi.mocked(logoutClient).mockImplementationOnce(async () => {
+        markClientDeactivated(mx);
+        return loggingOut.promise;
+      });
+      if (olderRemove) {
+        vi.mocked(removeSessionAndReload).mockImplementationOnce(async () => {
+          markClientDeactivated(mx);
+          throw new Error('Earlier registry write failed');
+        });
+      }
+      vi.mocked(removeSessionAndReload).mockReturnValueOnce(removing.promise);
+      await mount();
+      if (olderRemove) {
+        await activateMenu();
+        await act(async () => menuItem('Remove Account').props.onClick());
+        expect(menuButton().props.disabled).toBe(false);
+      }
+      await activateMenu();
+      await act(async () => menuItem('Logout').props.onClick());
+      expect(logoutClient).toHaveBeenCalledExactlyOnceWith(mx);
+      expect(menuButton().props.disabled).toBe(true);
+
+      const settleStartup = () =>
+        act(async () => {
+          if (startup === 'resolves') starting.resolve();
+          else starting.reject(new WebAssembly.RuntimeError('WASM trap'));
+        });
+      const expectReload = () => {
+        expect(textOf(renderer!.root.findByProps({ role: 'alert' }))).toContain(
+          'Session registry write failed'
+        );
+        expect(renderer!.root.findAllByType('button').map(textOf)).toEqual([
+          'Reload page',
+          'Clear Cache and Reload',
+          'Remove Account',
+        ]);
+        expect(actionsDisabled()).toEqual([false, false, false]);
+        expect(initClient).toHaveBeenCalledOnce();
+        expect(startClient).toHaveBeenCalledOnce();
+      };
+
+      if (first === 'startup') await settleStartup();
+      await act(async () => loggingOut.reject(new Error('Session registry write failed')));
+      expectReload();
+      await clickButton('Remove Account');
+      expect(removeSessionAndReload).toHaveBeenCalledTimes(olderRemove ? 2 : 1);
+      expect(removeSessionAndReload).toHaveBeenLastCalledWith(SESSION, mx);
+      await act(async () => removing.reject(new Error('Session registry still unavailable')));
+      expectReload();
+      if (first === 'logout') await settleStartup();
+      expectReload();
+      await clickButton('Reload page');
+      expect(leavePage).toHaveBeenCalledExactlyOnceWith();
+      expectReload();
+    }
+  );
 });

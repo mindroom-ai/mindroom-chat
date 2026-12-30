@@ -78,7 +78,7 @@ import * as css from './ClientRoot.css';
  */
 export const hasCachedClientShell = (mx: MatrixClient): boolean => mx.getRooms().length > 0;
 
-type StartupError = { status: 'error'; mx?: MatrixClient; error: unknown };
+type StartupError = { status: 'error'; mx?: MatrixClient; error: unknown; reload?: 'page' };
 
 type StartupState =
   { status: 'loading'; mx?: MatrixClient } | { status: 'started'; mx: MatrixClient } | StartupError;
@@ -87,8 +87,8 @@ type StartupState =
 const isWasmTrap = (error: unknown): boolean =>
   typeof WebAssembly !== 'undefined' && error instanceof WebAssembly.RuntimeError;
 
-const startupReload = (error: unknown) =>
-  isBuildFileLoadError(error) ? 'update' : isWasmTrap(error) ? 'page' : undefined;
+const startupReload = (error: unknown, reload?: StartupError['reload']) =>
+  reload ?? (isBuildFileLoadError(error) ? 'update' : isWasmTrap(error) ? 'page' : undefined);
 
 /**
  * What the client's sync loop reported so far. `reported` turns on with the
@@ -138,8 +138,9 @@ type DeferWhileRecovering = (resume: () => void) => boolean;
 function useRecoveryActions(
   session: StoredSession,
   mx: MatrixClient | undefined,
-  takeClientForRecovery: () => MatrixClient | undefined,
-  resumeStartup: (deferWhileRecovering: DeferWhileRecovering) => void
+  takeClientForRecovery: (publishedOnly?: boolean) => MatrixClient | undefined,
+  resumeStartup: (deferWhileRecovering: DeferWhileRecovering) => void,
+  reportLogoutFailure: (client: MatrixClient, error: unknown) => void
 ) {
   const { t } = useTranslation();
   const lockRef = useRef<{ running: boolean; resume?: () => void }>({ running: false });
@@ -165,14 +166,15 @@ function useRecoveryActions(
       lock.resume = undefined;
       lock.running = false;
       setRunning(undefined);
-      if (resume && !deferWhileRecovering(resume)) resume();
+      resume?.();
     };
     let accepted = false;
     const take = () => {
       accepted = true;
       return takeClientForRecovery();
     };
-    void perform(take).then(action === 'reload' ? release : undefined, () => {
+    void perform(take).then(action === 'reload' ? release : undefined, (error: unknown) => {
+      if (action === 'logout' && mx) reportLogoutFailure(mx, error);
       release();
       if (accepted) resumeStartup(deferWhileRecovering);
     });
@@ -193,7 +195,11 @@ function useRecoveryActions(
         if (newVersion) await reloadForNewVersion();
         else leavePage();
       }),
-    logout: mx && (() => run('logout', () => logoutClient(mx))),
+    logout:
+      mx &&
+      (() => {
+        if (takeClientForRecovery(true) === mx) run('logout', () => logoutClient(mx));
+      }),
     clearCache: () => run('clear-cache', clearAllCacheAndReload),
     removeAccount: () => run('remove-account', (take) => removeSessionAndReload(session, take())),
     cancelConnection: (loginHref: string) =>
@@ -301,7 +307,7 @@ function StartupSplash({ recovery }: RecoveryProps) {
 
 type StartupFailureProps = RecoveryProps & {
   session: StoredSession;
-  error: unknown;
+  failure: StartupError;
   onRetry: () => void;
 };
 
@@ -392,12 +398,13 @@ function EncryptionKeysLost({ session, recovery }: RecoveryProps & { session: St
 }
 
 /** Startup threw: say why, and offer another try or a way out. */
-function StartupFailure({ session, recovery, error, onRetry }: StartupFailureProps) {
+function StartupFailure({ session, recovery, failure, onRetry }: StartupFailureProps) {
   const { t } = useTranslation();
   const { busy } = recovery;
+  const { error } = failure;
   const { reason, showDetail } = startupFailureReason(t, error);
   // A browser can remember a failed dynamic import for the lifetime of this page.
-  const reload = startupReload(error);
+  const reload = startupReload(error, failure.reload);
 
   return (
     <SplashScreen>
@@ -555,10 +562,11 @@ function ClientSession({ session, children }: ClientSessionProps) {
     latestSession.current = session;
   }, [session]);
 
-  const takeClientForRecovery = () => {
+  const takeClientForRecovery = (publishedOnly = false) => {
     const current = opening.current;
     if (!current || current.revoked) return undefined;
     if (current.published) return current.client;
+    if (publishedOnly) return undefined;
     current.revoked = true;
     setStartup({ status: 'loading' });
     // Recovery can proceed now; only a replacement waits for this attempt to close.
@@ -567,12 +575,15 @@ function ClientSession({ session, children }: ClientSessionProps) {
   };
   const resumeStartup = (deferWhileRecovering: DeferWhileRecovering) => {
     const current = opening.current;
-    if (!current || (startup.status === 'error' && startupReload(startup.error))) return;
+    if (!current || (startup.status === 'error' && startupReload(startup.error, startup.reload)))
+      return;
     if (!current.revoked && !(current.client && isClientDeactivated(current.client))) return;
+    const { settled } = current;
+    const isCurrent = () => opening.current === current && current.settled === settled;
     const resume = (failure?: StartupError) => {
-      if (opening.current !== current) return;
+      if (!isCurrent()) return;
       const apply = () => {
-        if (opening.current !== current) return;
+        if (!isCurrent()) return;
         if (current.revoked || !failure) opening.current = undefined;
         if (failure) {
           setStartup(failure);
@@ -583,14 +594,23 @@ function ClientSession({ session, children }: ClientSessionProps) {
       };
       if (!deferWhileRecovering(apply)) apply();
     };
-    void current.settled?.then(resume, () => resume());
+    void settled?.then(resume, () => resume());
+  };
+  const reportLogoutFailure = (client: MatrixClient, error: unknown) => {
+    const current = opening.current;
+    if (current?.client !== client || !isClientDeactivated(client)) return;
+    // The server may already have signed out this device. Supersede any earlier rollback.
+    const failure: StartupError = { status: 'error', mx: client, error, reload: 'page' };
+    current.settled = Promise.resolve(failure);
+    setStartup(failure);
   };
   const keysLost = startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
   const recovery = useRecoveryActions(
     session,
     keysLost ? undefined : mx,
     takeClientForRecovery,
-    resumeStartup
+    resumeStartup,
+    reportLogoutFailure
   );
   const { deferWhileRecovering } = recovery;
 
@@ -716,7 +736,13 @@ function ClientSession({ session, children }: ClientSessionProps) {
       // A failure that throws before its promise exists is shown the same way.
       Promise.resolve()
         .then(() => removeCurrentClientSessionAndReload(mx, latestSession.current))
-        .catch((error: unknown) => setStartup({ status: 'error', mx, error }));
+        .catch((error: unknown) =>
+          setStartup((known) =>
+            known.status === 'error' && known.mx === mx && known.reload
+              ? known
+              : { status: 'error', mx, error }
+          )
+        );
     };
     noteSync(mx.getSyncState());
     mx.on(ClientEvent.Sync, noteSync);
@@ -778,7 +804,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       return <EncryptionKeysLost session={session} recovery={recovery} />;
     }
     return (
-      <StartupFailure session={session} recovery={recovery} error={startup.error} onRetry={retry} />
+      <StartupFailure session={session} recovery={recovery} failure={startup} onRetry={retry} />
     );
   }
 
