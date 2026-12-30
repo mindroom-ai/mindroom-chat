@@ -14,12 +14,19 @@ const rootFontSizePx = (): number => {
  * Observes `containerRef` with `ResizeObserver` and returns whether the pane is wide enough for
  * side-by-side workflow columns (`COMPACT_COLUMNS_MIN_WIDTH_PX` scaled by root `rem` font size for
  * Page Zoom). Defaults to `false` before measurement or when `ResizeObserver` is unavailable so
- * SSR and narrow/unmeasured layouts stay on vertical sections until measured wide.
+ * SSR and narrow/unmeasured layouts stay on vertical sections until measured wide. Cross-room
+ * vertical lists may seed the toolbar offer only, without granting access to the actual board.
  */
 export const useCompactColumnsAvailable = (
-  containerRef: RefObject<HTMLElement | null>
+  containerRef: RefObject<HTMLElement | null>,
+  {
+    warmOffer,
+    onMeasure,
+  }: { warmOffer?: boolean | undefined; onMeasure?: (available: boolean) => void } = {}
 ): boolean => {
-  const [available, setAvailable] = useState(false);
+  const [available, setAvailable] = useState(
+    () => warmOffer === true && typeof ResizeObserver !== 'undefined'
+  );
 
   useLayoutEffect(() => {
     const element = containerRef.current;
@@ -32,10 +39,14 @@ export const useCompactColumnsAvailable = (
       if (measured > 0) {
         const minWidthPx =
           (COMPACT_COLUMNS_MIN_WIDTH_PX / BASE_ROOT_FONT_SIZE_PX) * rootFontSizePx();
-        setAvailable(measured >= minWidthPx);
+        const next = measured >= minWidthPx;
+        onMeasure?.(next);
+        setAvailable(next);
       }
+      return measured > 0;
     };
-    measure();
+    // Don't carry an unverified offer across a zero-width mount or scope change.
+    if (!measure() && onMeasure) setAvailable(false);
     const observer = new ResizeObserver((entries) => measure(entries?.[0]?.contentRect?.width));
     observer.observe(element);
     const zoomObserver =
@@ -53,7 +64,7 @@ export const useCompactColumnsAvailable = (
       zoomObserver?.disconnect();
       if (typeof window !== 'undefined') window.removeEventListener('resize', onResize);
     };
-  }, [containerRef]);
+  }, [containerRef, onMeasure]);
 
   return available;
 };

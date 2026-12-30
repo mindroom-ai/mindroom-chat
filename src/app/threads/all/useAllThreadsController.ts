@@ -77,10 +77,16 @@ const EMPTY_PINNED_KEYS: readonly string[] = [];
 const NO_OUTSIDE_THREADS: ReturnType<typeof useLiveThreadWorkflow>['outsideNeedsYou'] = [];
 // Remember visits for the life of the SDK Space, without retaining thread lists.
 const visitedSpaces = new WeakSet<Room>();
-const spaceThreadsScrollMemories = new WeakMap<MatrixClient, ScrollAnchorMemory>();
-const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
-  let memory = spaceThreadsScrollMemories.get(mx);
-  if (!memory) spaceThreadsScrollMemories.set(mx, (memory = new Map()));
+export type AllThreadsSessionMemory = {
+  scroll: ScrollAnchorMemory;
+  // Measured overlay geometry and toolbar offer for one recent scope, never per-scope storage.
+  chrome?: { scopeKey: string; toolbar?: number; footer?: number; columns?: boolean };
+};
+
+const sessionMemories = new WeakMap<MatrixClient, AllThreadsSessionMemory>();
+const getSessionMemory = (mx: MatrixClient): AllThreadsSessionMemory => {
+  let memory = sessionMemories.get(mx);
+  if (!memory) sessionMemories.set(mx, (memory = { scroll: new Map() }));
   return memory;
 };
 
@@ -92,7 +98,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const spaceId = space?.roomId;
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
-  const scrollMemory = getSpaceThreadsScrollMemory(mx);
+  const sessionMemory = getSessionMemory(mx);
+  const { scroll: scrollMemory } = sessionMemory;
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
@@ -604,6 +611,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     searchResetKey,
     handleOpenThread,
     handleThreadCreated,
+    sessionMemory,
     scrollMemory,
     checkpoint,
   };

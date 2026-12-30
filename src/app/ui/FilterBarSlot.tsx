@@ -18,35 +18,42 @@ export const overviewInsetStyle = (height: number | string) =>
  */
 export function FilterBarSlot({
   onHeight,
+  retainInset = false,
   children,
 }: {
   onHeight: (height: number) => void;
+  /** The local owner clears the inset on hide, but keeps it while the list saves its position. */
+  retainInset?: boolean;
   children: ReactNode;
 }) {
   const slotRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const slot = slotRef.current;
     if (!slot) return undefined;
-    // Share the measurement with the room footer; All Threads owns its inset locally.
-    const owner = slot.closest<HTMLElement>(`[${ROOM_AREA_ATTRIBUTE}]`) ?? slot.parentElement;
+    const owner = retainInset
+      ? slot.parentElement
+      : (slot.closest<HTMLElement>(`[${ROOM_AREA_ATTRIBUTE}]`) ?? slot.parentElement);
     let lastHeight: number | undefined;
     const report = () => {
       const next = slot.offsetHeight;
       if (next === lastHeight) return;
       lastHeight = next;
       // CSS takes the live height in this resize delivery, before React can commit its fallback.
-      owner?.style.setProperty(ROOM_OVERVIEW_HEIGHT, `${next}px`);
+      const value = `${next}px`;
+      if (owner && owner.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT) !== value) {
+        owner.style.setProperty(ROOM_OVERVIEW_HEIGHT, value);
+      }
       // Only a slot with layout updates the React measurement or warm cache.
       if (next > 0) onHeight(next);
     };
     report();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(report);
-    observer?.observe(slot);
+    observer?.observe(slot, retainInset ? { box: 'border-box' } : undefined);
     return () => {
       observer?.disconnect();
-      owner?.style.removeProperty(ROOM_OVERVIEW_HEIGHT);
+      if (!retainInset) owner?.style.removeProperty(ROOM_OVERVIEW_HEIGHT);
     };
-  }, [onHeight]);
+  }, [onHeight, retainInset]);
   return (
     <div ref={slotRef} className={Overview}>
       {children}
