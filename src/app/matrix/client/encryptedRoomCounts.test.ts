@@ -210,7 +210,11 @@ const stopCounts: (() => void)[] = [];
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
 
-const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['getSavedSync']>>) => {
+const fixture = async (
+  keep: boolean,
+  saved?: Awaited<ReturnType<MemoryStore['getSavedSync']>>,
+  encryptedRoom = true
+) => {
   const pendingSyncs: unknown[] = [];
   const serverEvents = new Map<string, IEvent>();
   const waitingSyncs: Array<(response: Response) => void> = [];
@@ -310,7 +314,11 @@ const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['ge
       rooms: {
         join: {
           [ROOM]: {
-            state: { events: state ? [encryption, member(ME), member(AGENT)] : [] },
+            state: {
+              events: state
+                ? [...(encryptedRoom ? [encryption] : []), member(ME), member(AGENT)]
+                : [],
+            },
             timeline: { events, prev_batch: `before-${batch}`, limited },
             ephemeral: { events: ephemeral },
             account_data: { events: [] },
@@ -1011,6 +1019,24 @@ describe('unread counts of an encrypted room', () => {
     { order: 'displaced readable finish, listing first', relistAt: 'before', decryptFinish: true },
     { order: 'displaced readable finish, listing last', relistAt: 'after', decryptFinish: true },
     {
+      order: 'encrypted finish with its original on the pre-gap timeline',
+      relistAt: 'after',
+      indexedParent: true,
+      decryptFinish: true,
+    },
+    {
+      order: 'encrypted finish by a different sender than its indexed original',
+      relistAt: 'after',
+      indexedParent: true,
+      wrongSender: true,
+      unread: false,
+    },
+    {
+      order: 'displaced plaintext finish with no indexed original',
+      relistAt: 'after',
+      plaintext: true,
+    },
+    {
       order: 'displaced finish then same-sender retry after the receipt',
       relistAt: 'after',
       decryptFinish: true,
@@ -1048,29 +1074,38 @@ describe('unread counts of an encrypted room', () => {
       suppressed,
       missingParent,
       retryAfterReceipt,
+      indexedParent,
+      wrongSender,
+      plaintext,
       unread = true,
     }) => {
-      const f = await fixture(true);
+      const f = await fixture(true, undefined, !plaintext);
       const support = Thread.hasServerSideSupport;
       Thread.hasServerSideSupport = FeatureSupport.Stable;
       onTestFinished(() => {
         Thread.hasServerSideSupport = support;
       });
       onTestFinished(keepUnopenedThreadEditsShown(f.mx));
-      const root = encrypted(ROOT, ME, 2);
-      const parent = encrypted('$listed-pending', AGENT, bundledOnly ? 35 : 20, inThread);
+      const wireEvent = plaintext ? plain : encrypted;
+      const root = wireEvent(ROOT, ME, 2);
+      const parent = wireEvent('$listed-pending', AGENT, bundledOnly ? 35 : 20, inThread);
       parent.content['io.mindroom.stream_status'] = 'pending';
-      const reply = encrypted('$shown-ordinary', AGENT, 30, inThread);
+      const reply = wireEvent('$shown-ordinary', AGENT, 30, inThread);
       const replacesParent = { rel_type: 'm.replace', event_id: parent.event_id };
-      const finish = encrypted('$listed-finish', AGENT, 40, replacesParent);
+      const finish = wireEvent('$listed-finish', wrongSender ? OTHER : AGENT, 40, replacesParent);
+      if (plaintext) finish.content = finishedContent(parent.event_id);
       if (!markerless) finish.content['io.mindroom.stream_status'] = 'completed';
       if (suppressed) finish.content['io.mindroom.suppress_push'] = true;
       if (bundledOnly) parent.unsigned = { 'm.relations': { 'm.replace': finish } };
-      // The server cannot count a markerless or suppressed encrypted edit as a finish.
-      const serverAfter = markerless || suppressed ? 0 : 1;
+      // Markerless, suppressed and cross-sender edits do not earn a finish notification.
+      const serverAfter = markerless || suppressed || wrongSender ? 0 : 1;
       const serverBefore = serverAfter + 1;
-      const deliver = (events: IEvent[], count = serverBefore) =>
-        f.deliver(events, [], { state: false, counts: { room: 0, threads: { [ROOT]: count } } });
+      const deliver = (events: IEvent[], count = serverBefore, limited = false) =>
+        f.deliver(events, [], {
+          state: false,
+          limited,
+          counts: { room: 0, threads: { [ROOT]: count } },
+        });
       await f.deliver([root]);
       const room = f.room();
       if (bundledOnly) {
@@ -1091,27 +1126,41 @@ describe('unread counts of an encrypted room', () => {
       if (!bundledOnly) {
         expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe(parent.event_id);
       }
-      if (!missingParent) f.serverHolds([parent]);
+      const preGap = thread.liveTimeline;
+      if (indexedParent) {
+        await deliver([parent], 0);
+        expect(preGap.getEvents()).toContain(f.find(parent.event_id));
+      } else if (!missingParent) {
+        f.serverHolds([parent]);
+      }
       const fetchParent = vi.spyOn(f.mx, 'fetchRoomEvent');
       onTestFinished(() => fetchParent.mockRestore());
       for (const event of bundledOnly ? [] : finishFirst ? [finish, reply] : [reply, finish]) {
-        await deliver([event]);
+        await deliver([event], serverBefore, indexedParent && event === reply);
         if (event === reply) {
-          await f.decrypt(f.find(reply.event_id), regularReply);
+          if (!plaintext) await f.decrypt(f.find(reply.event_id), regularReply);
           await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(reply.event_id));
           expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe(reply.event_id);
           if (relistAt === 'before') relist(reply);
         }
       }
-      if (!finishFirst && !bundledOnly) {
+      if (!finishFirst && !bundledOnly && !indexedParent) {
         expect(fetchParent).toHaveBeenCalledWith(ROOM, parent.event_id);
       }
       if (relistAt === 'after') relist(reply);
       expect(thread.serverThreadSummary?.latest_event?.event_id).toBe(
         relistAt ? reply.event_id : parent.event_id
       );
-      if (relistAt) expect(findReply(thread, parent.event_id)).toBeUndefined();
-      expect(thread.findEventById(parent.event_id)).toBeUndefined();
+      if (indexedParent) {
+        const original = f.find(parent.event_id);
+        expect(thread.liveTimeline).not.toBe(preGap);
+        expect(thread.events).not.toContain(original);
+        expect(findReply(thread, parent.event_id)).toBe(original);
+        expect(room.findEventById(parent.event_id)).toBe(original);
+      } else {
+        if (relistAt) expect(findReply(thread, parent.event_id)).toBeUndefined();
+        expect(thread.findEventById(parent.event_id)).toBeUndefined();
+      }
       expect(thread.findEventById(finish.event_id)).toBeUndefined();
       const detached = new MatrixEvent(parent);
       if (bundledOnly) {
@@ -1125,7 +1174,7 @@ describe('unread counts of an encrypted room', () => {
           expect(buffered.threadRootId).toBe(ROOT);
           expect(buffered.getThread()).toBe(thread);
         }
-        expect(getFinishingEdit(detached)).toBe(markerless ? undefined : buffered);
+        expect(getFinishingEdit(detached)).toBe(markerless || wrongSender ? undefined : buffered);
       }
       if (decryptFinish) {
         await f.decrypt(f.find(finish.event_id), finishedContent(parent.event_id));
@@ -1164,6 +1213,10 @@ describe('unread counts of an encrypted room', () => {
           )
         );
         await settle();
+        if (plaintext || indexedParent) {
+          const atQ = threadActivityOrder(thread, reply.origin_server_ts);
+          expect(hasThreadActivity(thread, atQ)).toBe(unread);
+        }
         expect(f.threadCount()).toBe(unread ? serverBefore : 0);
       } finally {
         post.resolve(json({}));

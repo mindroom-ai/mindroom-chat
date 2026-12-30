@@ -111,14 +111,16 @@ export const hasThreadActivity = (
   };
   if (shown.some(placedActivity) || thread.events?.some(placedActivity)) return true;
 
-  const isOpaque = (
+  const isWireThreadRelation = (
     raw: Partial<IEvent>,
     relation: string,
-    parent: string
+    parent: string,
+    allowPlaintext = false
   ): raw is Partial<IEvent> & { event_id: string; origin_server_ts: number } => {
     const link: unknown = raw.content?.['m.relates_to'];
     return (
-      raw.type === EventType.RoomMessageEncrypted &&
+      (raw.type === EventType.RoomMessageEncrypted ||
+        (allowPlaintext && raw.type === EventType.RoomMessage)) &&
       isEventId(raw.event_id) &&
       raw.event_id !== parent &&
       typeof raw.origin_server_ts === 'number' &&
@@ -139,9 +141,9 @@ export const hasThreadActivity = (
     copy.getId() === raw.event_id &&
     copy.getSender() === raw.sender &&
     copy.getTs() === raw.origin_server_ts &&
-    isOpaque(copy.event, relation, parent);
+    isWireThreadRelation(copy.event, relation, parent);
   const opaqueTail = (raw: Partial<IEvent> | undefined, allowSyncedFinish = false) => {
-    if (!raw || !isOpaque(raw, 'm.thread', thread.id)) return false;
+    if (!raw || !isWireThreadRelation(raw, 'm.thread', thread.id)) return false;
     const id = raw.event_id;
     const copies = [thread.findEventById?.(id), room.findEventById?.(id), summary, retained];
     if (
@@ -155,7 +157,7 @@ export const hasThreadActivity = (
       return false;
     if (follows(raw) || (allowSyncedFinish && uncoveredSyncedFinish(raw))) return true;
     const edit = getSameSenderBundledEdit(raw);
-    if (!edit || !isOpaque(edit, 'm.replace', id) || !follows(edit, id)) return false;
+    if (!edit || !isWireThreadRelation(edit, 'm.replace', id) || !follows(edit, id)) return false;
     const copy =
       thread.findEventById?.(edit.event_id) ??
       room.findEventById?.(edit.event_id) ??
@@ -172,8 +174,8 @@ export const hasThreadActivity = (
   };
   const displacedFinish = (edit: MatrixEvent) => {
     const parent = edit.relationEventId;
-    // A fresh listing can displace the original while the SDK still owns this relation.
-    // Without the original we cannot verify its sender; only veto clearing the server count.
+    // The SDK can still own this relation when its original is missing from the live timeline.
+    // This evidence can only veto clearing the server count.
     if (
       !isEventId(parent) ||
       parent === thread.id ||
@@ -181,15 +183,24 @@ export const hasThreadActivity = (
       edit.threadRootId !== thread.id ||
       edit.getThread() !== thread ||
       !confirmed(edit) ||
-      !isOpaque(edit.event, RelationType.Replace, parent) ||
-      isKnownRedactedEventId(room, parent) ||
-      findReply(thread, parent) ||
-      room.findEventById?.(parent)
+      !isWireThreadRelation(edit.event, RelationType.Replace, parent, true) ||
+      isKnownRedactedEventId(room, parent)
+    )
+      return false;
+    const original = findReply(thread, parent) ?? room.findEventById?.(parent);
+    if (
+      original &&
+      (original.getRoomId() !== room.roomId ||
+        original.threadRootId !== thread.id ||
+        original.getSender() !== edit.getSender() ||
+        !confirmed(original) ||
+        !visibleReply(original) ||
+        !isWireThreadRelation(original.event, RelationType.Thread, thread.id, true))
     )
       return false;
     const uncovered = (finish: MatrixEvent) =>
       confirmed(finish) &&
-      isOpaque(finish.event, RelationType.Replace, parent) &&
+      isWireThreadRelation(finish.event, RelationType.Replace, parent, true) &&
       hasOwnTerminalStreamMetadata(finish.getWireContent()) &&
       follows(finish.event, parent);
     if (uncovered(edit)) return true;
