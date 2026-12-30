@@ -20,7 +20,6 @@ import {
   loadAllThreadsCheckpoint,
   recordAllThreadsRemovals,
   subscribeAllThreadsInvalidation,
-  type AllThreadsFact,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
 import { subscribeHistoryCacheChanges } from '../../event-store/cache/recallRepository';
@@ -29,7 +28,6 @@ import {
   waitForInteractionIdle,
 } from '../../navigation/interactionIdle';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
-import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isReplayingActiveRuns, onActiveRunsLive } from '../../matrix/protocol/activeRunsContract';
@@ -65,11 +63,7 @@ import {
   scrollSnapshot,
   storeWindow,
 } from './allThreadsCheckpointWindow';
-import {
-  createAllThreadsRoomSnapshot,
-  previewPointers,
-  type AllThreadsRow,
-} from './allThreadsRoomSnapshot';
+import { createAllThreadsRoomSnapshot, type AllThreadsRow } from './allThreadsRoomSnapshot';
 import type { StandaloneRoomEntries } from './standaloneThreadEntries';
 
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
@@ -79,10 +73,6 @@ const CHECKPOINT_INTERVAL_MS = 250;
 const NO_PRIORITY: readonly string[] = [];
 
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
-type RestoreCoverage = {
-  facts: ReadonlyMap<string, readonly AllThreadsFact[]>;
-  searched: ReadonlySet<string>;
-};
 
 /**
  * Fix or revert: #1921 sped up filtered All threads opening by searching up to four encrypted rooms at a time.
@@ -270,81 +260,43 @@ export function useAllThreadsCheckpoint({
     const current = () =>
       !work.signal.aborted && engine.isStarted() && isCacheStoreWriteLeaseCurrent(locationLease);
     const read = readCheckpointWindow.bind(undefined, mx, sessionId, roomById);
-    const options = (searchRoomIds = visit.searchRooms) => ({
+    const options = () => ({
       reads: opened.reads,
-      searchRoomIds,
+      searchRoomIds: visit.searchRooms,
       signal: work.signal,
     });
-    let warmSearch:
-      | {
-          rooms: ReadonlySet<string>;
-          retryRooms: ReadonlySet<string>;
-          deferred?: ReadonlySet<string>;
-          covered?: RestoreCoverage;
-        }
-      | undefined;
-    const searchRetained = (searchRoomIds = visit.searchRooms, covered?: RestoreCoverage) => {
-      if (!visit.placement || !searchRoomIds?.size) return;
+    onSearch.current = () => {
+      work.abort();
+      work = new AbortController();
+      if (!visit.placement || !visit.searchRooms?.size) return;
       const { signal } = work;
       const owners = new Map<string, RoomSnapshot>();
       const retainedFacts = (id: string) => {
         const held = visit.rooms.get(id);
         if (!held) return [];
         owners.set(id, held);
-        const facts = Array.from(held.read().values(), ({ fact }) => fact);
-        if (!covered?.searched.has(id)) return facts;
-        const page = new Map(covered.facts.get(id)?.map((fact) => [fact.id, fact]));
-        // Refresh can keep rows outside the page and unsaved changes to event pointers.
-        return facts.filter((fact) => {
-          const restored = page.get(fact.id);
-          return (
-            !restored ||
-            (restored !== fact &&
-              (!arePlainValuesEqual(previewPointers(restored), previewPointers(fact)) ||
-                !arePlainValuesEqual(restored.waitingIds, fact.waitingIds)))
-          );
-        });
+        return Array.from(held.read().values(), ({ fact }) => fact);
       };
       const owns = (held: RoomSnapshot) => owners.get(held.room.roomId) === held && held.current();
-      void read([], retainedFacts, { ...options(searchRoomIds), includeOffscreenSignals: false })
+      const retainedRows = (room: Room) => {
+        const held = visit.rooms.get(room.roomId);
+        if (held?.room === room && current() && owns(held)) return held.read();
+      };
+      void read([], retainedFacts, {
+        ...options(),
+        includeOffscreenSignals: false,
+        retainedRows: global ? retainedRows : undefined,
+      })
         .then(({ events, searched }) => {
           if (!current() || signal.aborted) return;
           searched?.forEach((id) => {
             const held = visit.rooms.get(id);
             if (!held || !owns(held)) searched.delete(id);
           });
-          const already = visit.completedSearchRooms;
-          visit.completedSearchRooms =
-            searchRoomIds === visit.searchRooms || !already
-              ? searched
-              : new Set([
-                  ...[...already].filter((id) => !searchRoomIds.has(id)),
-                  ...(searched ?? []),
-                ]);
+          visit.completedSearchRooms = searched;
           if (storeWindow(visit, events, owns)) refreshWindow();
         })
         .catch(() => {});
-    };
-    onSearch.current = () => {
-      const rooms = visit.searchRooms;
-      const pending = warmSearch;
-      // Rebuilding the catalogue can create a new set without changing encrypted demand.
-      if (
-        pending &&
-        rooms?.size === pending.rooms.size &&
-        (rooms === pending.rooms || [...rooms].every((id) => pending.rooms.has(id)))
-      ) {
-        if (pending.deferred) return;
-        const retry = pending.retryRooms;
-        pending.deferred = retry.size ? new Set([...rooms].filter((id) => !retry.has(id))) : rooms;
-        // A retained match can gain its key while the page is still waiting for saves.
-        searchRetained(retry);
-        return;
-      }
-      warmSearch = undefined;
-      work.abort();
-      work = new AbortController();
-      searchRetained();
     };
     const restore = async (after?: ThreadFactCursor) => {
       if (!current()) return;
@@ -409,13 +361,7 @@ export function useAllThreadsCheckpoint({
       // Empty snapshots still project SDK listings. Without placement they cannot write.
       if (!page) return refreshWindow();
       const complete = !!hydrated && !revoked.size;
-      if (!after) {
-        // After an early retry, the page cannot certify retained rows it did not read.
-        if (warmSearch?.deferred && hydrated?.searched)
-          for (const id of warmSearch.retryRooms)
-            if (!visit.completedSearchRooms?.has(id)) hydrated.searched.delete(id);
-        visit.completedSearchRooms = complete ? hydrated?.searched : undefined;
-      }
+      if (!after) visit.completedSearchRooms = complete ? hydrated?.searched : undefined;
       // A live update may have repopulated a room after its restored copies lost their lease.
       if (hydrated) storeWindow(visit, hydrated.events, ({ room }) => !revoked.has(room.roomId));
       visit.next = global ? undefined : page.next;
@@ -444,34 +390,14 @@ export function useAllThreadsCheckpoint({
         if (after) forgetSpaceVisit(mx, space, visit);
         else if (first && complete) retainSpaceVisit(mx, space, visit, roomById);
       }
-      if (warmSearch?.deferred && complete && hydrated?.searched)
-        warmSearch.covered = { facts: page.facts, searched: hydrated.searched };
       refreshWindow();
     };
     const load = (after?: ThreadFactCursor): Promise<void> => {
       more.current = undefined;
       opened.loading = true;
-      const rooms = visit.searchRooms;
-      if (!after && global && visit.placement && rooms?.size)
-        warmSearch = {
-          rooms,
-          retryRooms: new Set(
-            [...rooms].filter((id) => {
-              const room = roomById.get(id);
-              const held = visit.rooms.get(id);
-              return (
-                room?.hasEncryptionStateEvent() &&
-                (!visit.completedSearchRooms?.has(id) || held?.room !== room || !held.current())
-              );
-            })
-          ),
-        };
       return restore(after).finally(() => {
-        const deferred = warmSearch;
-        warmSearch = undefined;
         if (!after && space && !work.signal.aborted) finishFirstRead(opened);
         if (!current()) return;
-        if (deferred?.deferred) searchRetained(deferred.deferred, deferred.covered);
         opened.loading = false;
         opened.wake?.();
         if (visit.next) more.current = () => load(visit.next);
