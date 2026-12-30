@@ -16,7 +16,7 @@ import { getFormattedMessageBody } from '../messages/content/bodyUrls';
 import { RenderBody } from '../messages/content/RenderBody';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../messages/html/react-custom-html-parser';
 import { Time } from '../messages/Time';
-import { readAgentNoticeMarker } from '../messages/agentNoticeMarker';
+import { TodoPokeMarker } from '../messages/TodoPokeMarker';
 import { TriggerWakeDetails, triggerWakeNameKey } from '../messages/TriggerWakeMarker';
 import { settingsAtom } from '../preferences/settings';
 import { useHour24Clock } from '../preferences/useHour24Clock';
@@ -259,17 +259,15 @@ function AuditRunRow({
   const [hour24Clock] = useHour24Clock();
   const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
   const wake = run.wake;
-  const nameKey = triggerWakeNameKey(wake?.info);
+  const notice = wake?.notice;
+  const nameKey = triggerWakeNameKey(notice?.kind === 'trigger-wake' ? notice.wake : undefined);
   const name = nameKey
     ? t(nameKey)
-    : revealDirectionControls(
-        run.description ??
-          wake?.info?.kind ??
-          title ??
-          (wake?.content[SOURCE_KIND_KEY] === undefined
-            ? t(run.taskId ? 'roomTriggers.kind.unknown' : `${KEY}.noReport`)
-            : String(wake.content[SOURCE_KIND_KEY]).replaceAll('_', ' '))
-      );
+    : notice?.kind === 'todo-poke'
+      ? t('mindroomUi.messages.todoPokeMarker.readyCount', { count: notice.poke.totalCount })
+      : revealDirectionControls(
+          title ?? t(run.taskId ? 'roomTriggers.kind.unknown' : `${KEY}.noReport`)
+        );
   const locale = useAppLanguageCode();
   const [open, setOpen] = usePersistedDisclosure(`${DISCLOSURE_KEY_PREFIX}silent-card:${run.id}`);
   return (
@@ -313,21 +311,20 @@ function AuditRunRow({
       {open && (
         <>
           {wake &&
-            (wake.info ? (
+            (notice?.kind === 'trigger-wake' ? (
               <TriggerWakeDetails
-                wake={wake.info}
+                wake={notice.wake}
                 roomId={wake.event.getRoomId()}
                 event={wake.event}
               />
+            ) : notice?.kind === 'todo-poke' ? (
+              <TodoPokeMarker
+                poke={notice.poke}
+                ts={wake.event.getTs()}
+                senderId={wake.event.getSender()}
+              />
             ) : (
-              (readAgentNoticeMarker(
-                wake.content,
-                wake.event.getTs(),
-                wake.event.getRoomId(),
-                undefined,
-                wake.event.getSender(),
-                wake.event.getId()
-              ) ?? <WakeBody wake={wake} />)
+              <WakeBody wake={wake} />
             ))}
           <SilentRunAuditCard {...audit} embedded showSender={!sharedSender}>
             {renderReplyDetails?.(run.id)}
@@ -363,7 +360,12 @@ export function SilentRunBreak({
   const name = first?.run.description;
   const sharedTitle =
     name && audits.every(({ run }) => run.description === name) ? name : undefined;
-  const senders = [...new Set(audits.map(({ senderLabel }) => senderLabel))];
+  const labelsBySender = new Map<string, string>();
+  for (const { run, senderLabel } of audits) {
+    if (!labelsBySender.has(run.sender) || senderLabel !== run.sender)
+      labelsBySender.set(run.sender, senderLabel);
+  }
+  const senders = [...labelsBySender.values()];
   const sharedSender = sharedTitle && senders.length === 1 ? senders[0] : undefined;
   const latest = audits.reduce((ts, { run }) => Math.max(ts, run.endedAt), 0);
   const errors = audits.reduce((total, audit) => total + audit.errors, 0);

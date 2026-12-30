@@ -392,12 +392,10 @@ it.each([
   { threadView: true, kind: 'todo' },
   { threadView: true, kind: 'trigger' },
 ])(
-  'reveals and highlights an absorbed quiet prompt in Find (thread=$threadView, kind=$kind)',
+  'preserves Find visibility of absorbed prompts (thread=$threadView, kind=$kind)',
   async ({ threadView, kind }) => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const { TimelineViewport } = await import('../TimelineViewport');
-    const { TodoPokeMarker } = await import('../../messages/TodoPokeMarker');
-    const { TriggerWakeDetails } = await import('../../messages/TriggerWakeMarker');
     const threadId = '$root';
     const root = makeEvent(threadId, { ts: 1, isThreadRoot: threadView });
     const relation = threadView ? { rel_type: 'm.thread', event_id: threadId } : undefined;
@@ -521,37 +519,23 @@ it.each([
     });
     expect(find().open).toBe(true);
     act(() => find().bar.onQueryChange('sample dispatch'));
+    if (kind !== 'hook') {
+      expect(find().bar.matchCount).toBe(0);
+      expect(getRenderedEventIds(renderer!)).not.toContain('$wake');
+      return;
+    }
     expect(find().bar.matchCount).toBe(1);
     const request = find().revealRequest;
     expect(request?.eventId).toBe('$wake');
     expect(getRenderedEventIds(renderer!)).toContain('$wake');
-    const marker = () => {
-      // Render the selected marker body rather than the generic message harness stub. For a
-      // trigger, the details are only mounted once Find has opened the standalone marker.
-      if (kind === 'todo')
-        return React.createElement(
-          TodoPokeMarker,
-          renderer!.root.findByType(TodoPokeMarker).props as React.ComponentProps<
-            typeof TodoPokeMarker
-          >
-        );
-      if (kind === 'trigger')
-        return React.createElement(
-          TriggerWakeDetails,
-          renderer!.root.findByType(TriggerWakeDetails).props as React.ComponentProps<
-            typeof TriggerWakeDetails
-          >
-        );
-      const body = renderer!.root.findByProps({ 'data-find-searchable': 'body' });
-      return React.createElement(
-        'span',
-        { 'data-find-searchable': 'body' },
-        body.children.join('')
-      );
-    };
+    const body = renderer!.root.findByProps({ 'data-find-searchable': 'body' });
     const scroller = window.document.createElement('div');
     scroller.innerHTML = renderToStaticMarkup(
-      React.createElement('div', { 'data-message-id': '$wake' }, marker())
+      React.createElement(
+        'div',
+        { 'data-message-id': '$wake' },
+        React.createElement('span', { 'data-find-searchable': 'body' }, body.children.join(''))
+      )
     );
     expect(
       collectPaneFindRanges(

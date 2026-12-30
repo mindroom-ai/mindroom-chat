@@ -32,6 +32,7 @@ type Candidate = {
   senderId: string;
   anchorId: string;
   index: number;
+  sourceIndex: number;
   ts: number;
 } & (
   | { kind: 'streaming' }
@@ -93,6 +94,7 @@ export const threadReplyAboveCandidates = ({
         replyId: id,
         senderId,
         index: rowIndex + indexOffset,
+        sourceIndex: index,
         ts: event.getTs(),
         anchorId: quietAnchor ?? id,
       };
@@ -257,9 +259,7 @@ export const useThreadReplyAbove = ({
       const hasUnseenReplyBelow = (candidate: Extract<Candidate, { finish: MatrixEvent }>) => {
         // A receipt on a finish also reads any intervening replies that precede that edit.
         // Don't advance the receipt over one the reader hasn't seen, even if its row is mounted.
-        const row = candidate.index - indexOffset;
-        const start = quietProjection?.loadedStarts?.[row] ?? row;
-        for (let index = start + 1; index < source.length; index += 1) {
+        for (let index = candidate.sourceIndex + 1; index < source.length; index += 1) {
           const event = source[index]!;
           const id = event.getId();
           if (

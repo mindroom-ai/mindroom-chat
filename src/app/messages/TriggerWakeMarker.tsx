@@ -29,8 +29,17 @@ import { readTriggerWake, type TriggerWakeInfo } from '../matrix/protocol/trigge
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { CheckIcon, CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { stripBidiControls } from '../rich-text/linkDestination';
+import { parseInlineMDWithRules } from '../rich-text/markdown/inline/parser';
+import {
+  BoldRule,
+  EscapeRule,
+  ItalicRule1,
+  ItalicRule2,
+  LinkRule,
+  StrikeRule,
+} from '../rich-text/markdown/inline/rules';
 import { parseHtml } from '../rich-text/parseHtml';
-import { sanitizeCustomHtml } from '../rich-text/sanitize';
+import { sanitizeCustomHtml, sanitizeText } from '../rich-text/sanitize';
 import {
   LINKIFY_OPTS,
   factoryRenderLinkifyWithMention,
@@ -42,8 +51,6 @@ import { useMentionClickHandler } from './useMentionClickHandler';
 import { getRenderableLongTextSource } from './content/renderableLongText';
 import { useResolvedMessageContent } from './content/useResolvedMessageContent';
 import { Time } from './Time';
-import { triggerWakePromptHtml } from './triggerWakePromptHtml';
-import { useFindReveal } from './findReveal';
 import { renderProse, type MatrixReferenceContext } from './html/matrixIdReferences';
 import { tokenizeTextWithLatex } from '../rich-text/math';
 import { InlineAction } from '../ui/kit/InlineAction';
@@ -52,6 +59,8 @@ import * as css from './TriggerWakeMarker.css';
 const KEY = 'mindroomUi.messages.triggerWakeMarker';
 const COPIED_FEEDBACK_MS = 2000;
 const NO_CONTENT: Record<string, unknown> = {};
+
+const PROMPT_INLINE_RULES = [BoldRule, ItalicRule1, ItalicRule2, StrikeRule, LinkRule, EscapeRule];
 
 const LINK_TAGS: ReadonlySet<string> = new Set(['a']);
 const NO_LINKIFY_TAGS: ReadonlySet<string> = new Set(['a', 'code']);
@@ -170,7 +179,9 @@ const createPromptHtmlOptions = (mention?: MatrixReferenceContext): HTMLReactPar
 
 const renderPromptContent = (text: string, mention?: MatrixReferenceContext): ReactNode => {
   try {
-    const html = sanitizeCustomHtml(triggerWakePromptHtml(text));
+    const html = sanitizeCustomHtml(
+      parseInlineMDWithRules(sanitizeText(text), PROMPT_INLINE_RULES)
+    );
     return parseHtml(html, createPromptHtmlOptions(mention));
   } catch {
     return revealDirectionControls(text);
@@ -186,13 +197,7 @@ function TriggerWakePromptBody({
 }) {
   const content = useMemo(() => renderPromptContent(text, mention), [text, mention]);
   return (
-    <Text
-      as="p"
-      size="T200"
-      className={css.Prompt}
-      data-find-searchable="body"
-      {...ownDirectionBlock}
-    >
+    <Text as="p" size="T200" className={css.Prompt} {...ownDirectionBlock}>
       {content}
     </Text>
   );
@@ -376,14 +381,10 @@ export function TriggerWakeDetails({
 }
 
 /** A quiet marker for a wake that still has its own timeline row. */
-export function TriggerWakeMarker({
-  eventId,
-  ...props
-}: TriggerWakeMarkerProps & { eventId?: string }) {
+export function TriggerWakeMarker(props: TriggerWakeMarkerProps) {
   const { wake } = props;
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  useFindReveal(eventId, 'wake', !expanded, () => setExpanded(true));
   const panelId = useId();
   const nameKey = triggerWakeNameKey(wake);
   const summary = nameKey ? [] : summaryParts(wake);

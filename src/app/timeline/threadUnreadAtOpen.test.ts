@@ -655,7 +655,7 @@ it.each([false, true])(
       indexes: quiet.rows.map((_, index) => index),
       getEvent: (index) => quiet.rows[index],
       getRow: (event) => timelineRow(event, { membershipFolds: quiet.view }),
-      threadUnreadId: unread?.dividerId,
+      unreadDividerId: unread?.dividerId,
     });
     expect([...contexts.values()].map((row) => row.unreadDivider)).toEqual(
       later ? [true, false] : [true]
@@ -709,7 +709,7 @@ it('places opening unread on an unrelated reply above a later fold that absorbed
     indexes: [0, 1],
     getEvent: (index) => quiet.rows[index],
     getRow: (event) => timelineRow(event, { membershipFolds: quiet.view }),
-    threadUnreadId: unread?.dividerId ?? unread?.candidateId,
+    unreadDividerId: unread?.dividerId ?? unread?.candidateId,
   });
   expect([...contexts.values()].map((row) => row.unreadDivider)).toEqual([true, false]);
   expect(unread).toEqual({ candidateId: '$unrelated', covered: true });

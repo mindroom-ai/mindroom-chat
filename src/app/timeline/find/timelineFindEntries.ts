@@ -7,14 +7,11 @@ import {
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
-import { readAgentNotice } from '../../matrix/protocol/agentNotices';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
 import { getReplyTiming } from '../../messages/replyTiming';
-import { triggerWakePromptHtml } from '../../messages/triggerWakePromptHtml';
-import { revealDirectionControls } from '../../ui/directional';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
 import {
   foldTimelineRowContexts,
@@ -23,7 +20,6 @@ import {
 } from '../timelineRowFold';
 import type { MembershipFoldView } from '../membershipFolds';
 import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
-import { createFindText } from './timelineFindText';
 
 type Options = {
   events: readonly MatrixEvent[];
@@ -42,28 +38,7 @@ type Options = {
   sanitizeOptions?: TimelineFindEntry['sanitizeOptions'];
   canvasTitlesFor?: (id: string) => TimelineFindEntry['canvasTitles'];
   groupStartIndex?: number;
-  getAbsoluteIndex?: (index: number) => number | undefined;
-  readUptoAbsoluteIndex?: number;
-};
-
-// Match the marker's visible prompt, whether the wake stands alone or belongs to a quiet fold.
-const wakeMarkerEntry = (
-  event: MatrixEvent,
-  content: Record<string, unknown>
-): TimelineFindEntry | undefined => {
-  const notice = readAgentNotice(content, event.getTs());
-  if (notice?.kind === 'trigger-wake')
-    return {
-      event,
-      bodyText: visibleHtmlText(`<pre>${triggerWakePromptHtml(notice.wake.prompt)}</pre>`),
-    };
-  if (notice?.kind !== 'todo-poke') return undefined;
-  const projection = createFindText();
-  for (const { title } of notice.poke.items) {
-    projection.add(revealDirectionControls(title), false);
-    projection.blockBreak();
-  }
-  return { event, bodyText: projection.text() };
+  unreadDividerId?: string;
 };
 
 /** Project the loaded list with the same author grouping as the rows, before turn folding. */
@@ -84,8 +59,7 @@ export function timelineFindEntries({
   sanitizeOptions,
   canvasTitlesFor,
   groupStartIndex,
-  getAbsoluteIndex,
-  readUptoAbsoluteIndex,
+  unreadDividerId,
 }: Options): TimelineFindEntry[] {
   // Quiet folds end the preceding author group, but their absorbed prompts are still searchable.
   const projection = { membershipFolds, isMessageHidden: isSkipped };
@@ -98,8 +72,7 @@ export function timelineFindEntries({
     breaksAuthorGroup: breaksAuthorGroup ?? historicalActivityBoundary(readHistoricalActivity),
     isQuietMarker,
     groupStartIndex,
-    getAbsoluteIndex,
-    readUptoAbsoluteIndex,
+    unreadDividerId,
   });
   return events.flatMap<TimelineFindEntry>((event, index) => {
     const id = event.getId();
@@ -107,9 +80,7 @@ export function timelineFindEntries({
     const fold = id ? membershipFolds?.breaks.get(id)?.fold : undefined;
     if (fold && 'runs' in fold) {
       return fold.runs.flatMap(({ wake }) => {
-        if (!wake) return [];
-        const marker = wakeMarkerEntry(wake.event, wake.content);
-        if (marker) return [marker];
+        if (!wake || isQuietMarker?.(wake.event)) return [];
         const sender = wake.event.getSender() ?? '';
         return [
           {
@@ -128,23 +99,18 @@ export function timelineFindEntries({
       !context ||
       event.isRedacted() ||
       isSilentScheduledEvent(event, roomFor(event)) ||
-      isRowlessTimelineEvent(event)
+      isRowlessTimelineEvent(event) ||
+      isQuietMarker?.(event)
     )
       return [];
     const timelineSet = timelineSetFor(event);
-    const quietMarker = isQuietMarker?.(event);
-    const activityBody = quietMarker
-      ? undefined
-      : historicalActivityText(readHistoricalActivity?.(event));
-    if (activityBody !== undefined) return [{ event, bodyText: activityBody }];
+    const historicalActivityBody = historicalActivityText(readHistoricalActivity?.(event));
+    if (historicalActivityBody !== undefined) return [{ event, historicalActivityBody }];
     const edited = getEditedEvent(id, event, timelineSet);
     const content = getLatestMessageContent(event, edited);
     const sender = event.getSender() ?? '';
     const room = roomFor(event);
     const fromAgent = isTrustedMindroomAgent(sender, room.myUserId, room);
-    const marker = fromAgent && wakeMarkerEntry(event, content);
-    if (marker) return [marker];
-    if (quietMarker) return [];
     const showSender =
       !!alwaysShowSender ||
       !context.collapse ||

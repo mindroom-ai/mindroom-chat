@@ -9,6 +9,7 @@ import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
   planMembershipFolds,
   projectRoomRows,
+  roomUnreadBoundary,
   rowIndexOfLoaded,
   rowRangeOfLoaded,
   viewMembershipFolds,
@@ -80,11 +81,8 @@ const windowTiles = (
     planMembershipFolds(loaded, { isSkipped: () => false, pinnedIds: new Set() }),
     () => open
   );
-  const projection = projectRoomRows(
-    loaded,
-    loaded.map((event, absoluteIndex) => ({ event, absoluteIndex })),
-    view
-  );
+  const entries = loaded.map((event, absoluteIndex) => ({ event, absoluteIndex }));
+  const projection = projectRoomRows(loaded, entries, view);
   const range = rowRangeOfLoaded(projection, stateRange ?? { start: 0, end: loaded.length });
   const roomWindowRows = projection.rows.slice(range.start, range.end);
   const tiles = renderTimelineTiles({
@@ -101,7 +99,8 @@ const windowTiles = (
     roomWindowRows,
     roomRowEntries: projection.entries,
     windowStart: range.start,
-    readUptoAbsoluteIndex,
+    roomUnreadId: roomUnreadBoundary(entries, projection, view, readUptoAbsoluteIndex, () => false)
+      .divider?.id,
     ignoredUsersSet: new Set(),
     showHiddenEvents: false,
     timelineSet: {} as EventTimelineSet,

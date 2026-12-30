@@ -1,9 +1,13 @@
-import type { MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
-import type { FoldBreakRow } from './timelineRowFold';
+import {
+  isSilentScheduledEvent,
+  readSilentRun,
+  type SilentRun,
+} from '../matrix/protocol/silentScheduleRun';
+import { rowOwnsUnread, timelineRow, type FoldBreakRow } from './timelineRowFold';
 import {
   quietReplyTarget,
   readQuietReply,
@@ -298,18 +302,13 @@ export const viewMembershipFolds = (
  * The virtual list and jumps count projected rows, so they cannot land inside a closed fold.
  * The timeline resolves its message anchors in loaded-row order before projecting the window.
  */
-export type RoomProjectedEntry = TimelineEventEntry & {
-  /** For a quiet fold, the newest visible prompt or reply that it stands for. */
-  unreadAbsoluteIndex?: number;
-};
-
 export type RoomRowProjection = {
   /** A closed fold's row holds the fold's first event. */
   rows: MatrixEvent[];
   /**
    * The rows' places in the loaded timeline. A closed fold's row stands at the end of its span.
    */
-  entries: RoomProjectedEntry[];
+  entries: TimelineEventEntry[];
   /** How many loaded rows the rows stand for. */
   loadedCount: number;
   /** Each row's first loaded row. Without a closed fold the rows are the loaded rows: undefined. */
@@ -334,19 +333,11 @@ export const projectRoomRows = (
 ): RoomRowProjection => {
   let closed = false;
   const wakes = new Set<MatrixEvent>();
-  const unreadPositions = new Map<string, number>();
   view.breaks.forEach(({ open, fold }) => {
     if (open) return;
     closed = true;
     if ('runs' in fold) {
-      for (const { id, taskId, wake } of fold.runs) {
-        if (taskId === undefined) unreadPositions.set(id, -1);
-        if (wake) {
-          wakes.add(wake.event);
-          const wakeId = wake.event.getId();
-          if (wakeId) unreadPositions.set(wakeId, -1);
-        }
-      }
+      for (const { wake } of fold.runs) if (wake) wakes.add(wake.event);
     }
   });
   if (!closed) {
@@ -355,13 +346,7 @@ export const projectRoomRows = (
   // As where the rows are read by their index: the entries pair with the events.
   const paired = entries.length === events.length;
   const rows: MatrixEvent[] = [];
-  if (paired && unreadPositions.size) {
-    for (const { event, absoluteIndex } of entries) {
-      const id = event.getId();
-      if (id && unreadPositions.has(id)) unreadPositions.set(id, absoluteIndex);
-    }
-  }
-  const rowEntries: RoomProjectedEntry[] = [];
+  const rowEntries: TimelineEventEntry[] = [];
   const loadedStarts: number[] = [];
   const foldedRows = new Map<string, number>();
   for (let index = 0; index < events.length; index += 1) {
@@ -370,7 +355,6 @@ export const projectRoomRows = (
     const state = view.breaks.get(event.getId() ?? '');
     const lastId = state && !state.open ? state.fold.eventIds.at(-1) : undefined;
     let last = index;
-    let unreadAbsoluteIndex = -1;
     if (state && lastId) {
       while (last < events.length && events[last]?.getId() !== lastId) last += 1;
       // A fold of other rows than these: its first event is a row of its own.
@@ -381,17 +365,9 @@ export const projectRoomRows = (
           if (heldId) foldedRows.set(heldId, rows.length);
         }
         if ('runs' in state.fold) {
-          for (const { id, taskId, wake } of state.fold.runs) {
-            if (taskId === undefined)
-              unreadAbsoluteIndex = Math.max(unreadAbsoluteIndex, unreadPositions.get(id) ?? -1);
+          for (const { wake } of state.fold.runs) {
             const wakeId = wake?.event.getId();
-            if (wakeId) {
-              foldedRows.set(wakeId, rows.length);
-              unreadAbsoluteIndex = Math.max(
-                unreadAbsoluteIndex,
-                unreadPositions.get(wakeId) ?? -1
-              );
-            }
+            if (wakeId) foldedRows.set(wakeId, rows.length);
           }
         }
       }
@@ -401,13 +377,7 @@ export const projectRoomRows = (
     const entry = entries[index];
     const lastEntry = entries[last];
     if (paired && entry && lastEntry) {
-      rowEntries.push(
-        unreadAbsoluteIndex >= 0
-          ? { event, absoluteIndex: lastEntry.absoluteIndex, unreadAbsoluteIndex }
-          : last === index
-            ? entry
-            : { event, absoluteIndex: lastEntry.absoluteIndex }
-      );
+      rowEntries.push(last === index ? entry : { event, absoluteIndex: lastEntry.absoluteIndex });
     }
     index = last;
   }
@@ -441,6 +411,42 @@ export const rowIndexOfLoaded = (
     else high = middle - 1;
   }
   return low;
+};
+
+/** Project the original receipt evidence onto the first drawn row that represents unread. */
+export const roomUnreadBoundary = (
+  entries: readonly TimelineEventEntry[],
+  projection: RoomRowProjection,
+  view: MembershipFoldView,
+  readUpto: number | undefined,
+  isSkipped: (event: MatrixEvent) => boolean,
+  room?: Room
+) => {
+  let divider: { id: string; index: number } | undefined;
+  let firstSourceQuiet: boolean | undefined;
+  if (readUpto === undefined) return { divider, firstSourceQuiet };
+  const rowOptions = { membershipFolds: view, isMessageHidden: isSkipped };
+  for (const [sourceIndex, { event, absoluteIndex }] of entries.entries()) {
+    if (absoluteIndex <= readUpto) continue;
+    const id = event.getId();
+    if (!id) continue;
+    const folded = projection.foldedRows.get(id);
+    const index = folded ?? rowIndexOfLoaded(projection, sourceIndex);
+    const drawn = projection.rows[index];
+    // Geometry can point into a hole left by a nonadjacent pair; only a member can claim a fold.
+    if (!drawn || (folded === undefined && drawn !== event) || isSkipped(event)) continue;
+    const row = timelineRow(drawn, rowOptions);
+    if (
+      !rowOwnsUnread(row) ||
+      (event !== drawn && isRowlessTimelineEvent(event)) ||
+      isSilentScheduledEvent(event, room)
+    )
+      continue;
+    firstSourceQuiet ??= !!row.silent;
+    if (!divider || index < divider.index) divider = { id: row.id, index };
+    if (!projection.loadedStarts || index === 0) break;
+  }
+  return { divider, firstSourceQuiet };
 };
 
 /**

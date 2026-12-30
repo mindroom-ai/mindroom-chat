@@ -73,6 +73,7 @@ import {
   planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
+  roomUnreadBoundary,
   rowRangeOfLoaded,
   viewMembershipFolds,
   type MembershipFoldView,
@@ -312,7 +313,8 @@ const renderProjectedRoom = (
   indexes: number[],
   windowStart: number,
   readUptoAbsoluteIndex?: number,
-  overrides: Partial<Parameters<typeof renderTimelineTiles>[0]> = {}
+  overrides: Partial<Parameters<typeof renderTimelineTiles>[0]> = {},
+  loadedRoomEntries?: Parameters<typeof roomUnreadBoundary>[0]
 ) =>
   render(
     <MatrixClientProvider value={room.client}>
@@ -328,7 +330,15 @@ const renderProjectedRoom = (
         roomWindowRows: projection.rows.slice(windowStart),
         windowStart,
         roomRowEntries: projection.entries,
-        readUptoAbsoluteIndex,
+        roomUnreadId: roomUnreadBoundary(
+          // These fixtures need the unprojected evidence, including absorbed wakes.
+          loadedRoomEntries ?? projection.entries,
+          projection,
+          view,
+          readUptoAbsoluteIndex,
+          () => false,
+          room
+        ).divider?.id,
         membershipFolds: { view, toggle: vi.fn() },
         ignoredUsersSet: new Set(),
         showHiddenEvents: false,
@@ -863,7 +873,7 @@ describe('silent scheduled audits', () => {
         name: new RegExp(`Checked ${n + 1} updates? · nothing to report`, 'i'),
       })
     );
-    fireEvent.click(screen.getByRole('button', { name: /hook dispatch/i }));
+    fireEvent.click(screen.getByRole('button', { name: /1 todo ready/i }));
     expect(screen.getByText('Check the sample task')).toBeTruthy();
     expect(screen.getByText('todo-sample')).toBeTruthy();
     expect(screen.getByText('sample_lookup')).toBeTruthy();
@@ -969,6 +979,17 @@ describe('silent scheduled audits', () => {
   });
 
   it.each([
+    ...['failed', 'timeout', 'running'].map(
+      (status) =>
+        [
+          `a ${status} compaction`,
+          {
+            'io.mindroom.compactions': [
+              { id: 'compaction', phase: 'pre_turn', after_tool: 0, before_tokens: 120, status },
+            ],
+          },
+        ] as const
+    ),
     ['a live stream', { 'io.mindroom.stream_status': 'streaming' }],
     ['an interrupted stream', { 'io.mindroom.stream_status': 'interrupted' }],
     ['an errored run', { 'io.mindroom.ai_run': { version: 1, status: 'error' } }],
@@ -1076,7 +1097,7 @@ describe('silent scheduled audits', () => {
       </MatrixClientProvider>
     );
     fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
-    fireEvent.click(screen.getByRole('button', { name: /hook dispatch/i }));
+    fireEvent.click(screen.getByRole('button', { name: /no reply/i }));
     expect(screen.getByRole('link', { name: 'sample report' }).getAttribute('href')).toBe(
       'https://example.org/report'
     );
@@ -1102,6 +1123,7 @@ describe('silent scheduled audits', () => {
     'spoofed reply',
     'spoofed wake',
     'human relay',
+    'unknown source',
     'fallback',
     'another response',
     'linked wake',
@@ -1112,7 +1134,12 @@ describe('silent scheduled audits', () => {
     const todo = event('$wake', 10, 'm.room.message', {
       msgtype: 'm.text',
       body: 'Sample automated prompt',
-      'com.mindroom.source_kind': scenario === 'human relay' ? 'hook' : 'sample_automation',
+      'com.mindroom.source_kind':
+        scenario === 'human relay'
+          ? 'hook'
+          : scenario === 'unknown source'
+            ? 'unknown_dispatch'
+            : 'scheduled',
       'com.mindroom.original_sender': MEMBER,
     });
     if (scenario === 'spoofed wake') todo.event.sender = MEMBER;
@@ -1534,7 +1561,8 @@ describe('silent scheduled audits', () => {
               roomWindowRows: rows,
               membershipFolds: { view, toggle: vi.fn() },
               roomRowEntries: projection.entries,
-              readUptoAbsoluteIndex: 0,
+              roomUnreadId: roomUnreadBoundary(entries, projection, view, 0, () => false, room)
+                .divider?.id,
             }),
         ignoredUsersSet: new Set(),
         showHiddenEvents: false,
@@ -1868,7 +1896,9 @@ describe('silent scheduled audits', () => {
         view,
         projection.rows.map((_, index) => index),
         0,
-        0
+        0,
+        {},
+        rows.map((event, absoluteIndex) => ({ event, absoluteIndex }))
       );
       expect(
         screen
@@ -1900,7 +1930,16 @@ describe('silent scheduled audits', () => {
         view
       );
       expect(ids(projection.rows)).toEqual(['$unread', '$audit', '$later']);
-      renderProjectedRoom(room, projection, view, [2 - windowStart], windowStart, 0);
+      renderProjectedRoom(
+        room,
+        projection,
+        view,
+        [2 - windowStart],
+        windowStart,
+        0,
+        {},
+        rows.map((event, absoluteIndex) => ({ event, absoluteIndex }))
+      );
       expect(screen.getByText('$later')).toBeTruthy();
       expect(screen.queryByText('New Messages')).toBeNull();
     }
@@ -1920,7 +1959,16 @@ describe('silent scheduled audits', () => {
       view
     );
     expect(ids(projection.rows)).toEqual(['$answer', '$later']);
-    renderProjectedRoom(room, projection, view, [0, 1], 0, 0);
+    renderProjectedRoom(
+      room,
+      projection,
+      view,
+      [0, 1],
+      0,
+      0,
+      {},
+      rows.map((event, absoluteIndex) => ({ event, absoluteIndex }))
+    );
     expect(
       screen.getByText('New Messages').closest('[data-room-row-index]')?.textContent
     ).toContain('$later');
@@ -2098,6 +2146,17 @@ describe('silent scheduled audits', () => {
     fireEvent.click(screen.getByRole('button', { name: /Checked 2 updates/ }));
     expect(screen.getAllByRole('button', { name: /^Trigger/ })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: /fixture-\$/ })).toBeNull();
+  });
+
+  it('counts senders by Matrix ID when an audit has a short label and its quiet reply does not', () => {
+    const { room } = fixture();
+    const [quiet] = planSilentRunFolds([quietAnswer()], () => false, { room });
+    const audit = readSilentRun(run('$audit', 40))!;
+    const other = { ...audit, id: '$other', sender: '@mindroom_other:example.org', agent: 'other' };
+    render(<SilentRunBreak runs={[audit, ...quiet!.runs, other]} viewerId={ME} />);
+    const label = screen.getByRole('button', { name: /nothing to report/i });
+    expect(label.textContent).toContain('@fixture, @other');
+    expect(label.textContent).not.toContain('@mindroom_fixture:example.org');
   });
 
   it('shows a shared task and sender once in the panel and leaves only times and stats on its run buttons', () => {

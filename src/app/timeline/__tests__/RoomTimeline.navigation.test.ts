@@ -581,6 +581,69 @@ describe('RoomTimeline', () => {
       });
 
       describe('room focus scroll', () => {
+        it.each([
+          { read: '$wake', between: true, target: 1 },
+          { read: '$previous', between: false, target: 1 },
+        ])(
+          'opens and jumps to the drawn unread boundary when the wake folds: %j',
+          async ({ read, between, target }) => {
+            const { RoomTimeline } = await import('../RoomTimeline');
+            const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+            const sender = '@mindroom_scout:example.org';
+            const previous = makeEvent('$previous', { ts: 1, sender: '@alice:example.org' });
+            const wake = makeEvent('$wake', {
+              ts: 2,
+              sender,
+              content: {
+                msgtype: 'm.text',
+                body: 'Check the sample',
+                'com.mindroom.source_kind': 'scheduled',
+              },
+            });
+            const human = makeEvent('$human', { ts: 3, sender: '@alice:example.org' });
+            const answer = makeEvent('$answer', {
+              ts: 4,
+              sender,
+              content: {
+                msgtype: 'm.text',
+                body: 'NO_REPLY',
+                'io.mindroom.stream_status': 'completed',
+                'm.relates_to': { 'm.in_reply_to': { event_id: '$wake' } },
+              },
+            });
+            const room = makeRoom({
+              liveEvents: [previous, wake, ...(between ? [human] : []), answer],
+            });
+            Object.assign(room, { myUserId: '@alice:example.org' });
+            room.getEventReadUpTo = () => read;
+            roomUnreadState.value = true;
+            let renderer: ReturnType<typeof create> | undefined;
+            try {
+              await act(async () => {
+                renderer = create(
+                  React.createElement(Harness, { room, initialViewMode: 'classic' })
+                );
+                await flushAsyncWork();
+              });
+              const jump = getClickableByText(renderer!, 'Jump to Unread');
+              expect
+                .soft(scrollToItemMock)
+                .toHaveBeenCalledWith(target, expect.objectContaining({ stopInView: true }));
+              scrollToItemMock.mockClear();
+              await act(async () => {
+                jump.props.onClick();
+                await flushAsyncWork();
+              });
+              expect(scrollToItemMock).toHaveBeenLastCalledWith(
+                target,
+                expect.objectContaining({ align: 'start' })
+              );
+            } finally {
+              await act(async () => renderer?.unmount());
+            }
+          }
+        );
+
         it('does not retrigger room focus scroll on unrelated live room updates', async () => {
           const { RoomTimeline } = await import('../RoomTimeline');
           const unresolvedThread = makeEvent('$thread-root', { isThreadRoot: true });

@@ -436,14 +436,7 @@ const readQuietMarker = (
   const sender = event.getSender() ?? undefined;
   if (!isTrustedMindroomAgent(sender, viewerId, room)) return null;
   const senderDisplayName = sender ? room.getMember?.(sender)?.name : undefined;
-  return readAgentNoticeMarker(
-    content,
-    event.getTs(),
-    room.roomId,
-    senderDisplayName,
-    sender,
-    eventId
-  );
+  return readAgentNoticeMarker(content, event.getTs(), room.roomId, senderDisplayName, sender);
 };
 
 /**

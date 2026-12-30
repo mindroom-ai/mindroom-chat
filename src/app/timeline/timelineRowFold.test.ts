@@ -6,6 +6,7 @@ import {
   foldTimelineRowContexts,
   genuineReplyEventId,
   timelineRow,
+  rowOwnsUnread,
 } from './timelineRowFold';
 
 const MINUTE = 60_000;
@@ -93,7 +94,7 @@ describe('foldTimelineRowContexts', () => {
       foldMountedTimelineRowContexts({
         indexes,
         getEvent: (index) => events[index],
-        threadUnreadId: '$unread',
+        unreadDividerId: '$unread',
       });
     for (const indexes of [
       [0, 1, 2],
@@ -156,8 +157,7 @@ describe('foldTimelineRowContexts', () => {
         indexes: [0],
         getEvent: (index) => (index === 0 ? first : undefined),
         getDatedRowBeforeWindow: () => before,
-        getAbsoluteIndex: (index) => [9, 10][index + 1],
-        readUptoAbsoluteIndex: 8,
+        unreadDividerId: before.getId(),
         showFirstDate: true,
       });
 
@@ -181,8 +181,7 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes: [0, 1, 2],
         getEvent: (index) => events[windowStart + index],
-        getAbsoluteIndex: (index) => loaded[windowStart + index],
-        readUptoAbsoluteIndex,
+        unreadDividerId: events.find((_, index) => loaded[index]! > readUptoAbsoluteIndex)?.getId(),
       });
       return [0, 1, 2].filter((index) => contexts.get(index)?.unreadDivider);
     };
@@ -216,8 +215,7 @@ describe('foldTimelineRowContexts', () => {
         getEvent: (index) => events[index],
         getRow: (event) =>
           timelineRow(event, { isMessageHidden: (_, id) => id.startsWith('$hidden') }),
-        getAbsoluteIndex: (index) => index,
-        readUptoAbsoluteIndex: 0,
+        unreadDividerId: '$answer',
       }).get(answer);
     for (const firstIndex of [0, 10, answer]) {
       expect([firstIndex, contextOfAnswer(firstIndex)]).toEqual([
@@ -243,8 +241,7 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes: Array.from({ length: events.length - firstIndex }, (_, n) => firstIndex + n),
         getEvent: (index) => events[index],
-        getAbsoluteIndex: (index) => places[index],
-        readUptoAbsoluteIndex,
+        unreadDividerId: events.find((_, index) => places[index]! > readUptoAbsoluteIndex)?.getId(),
         getRow: (event) => ({
           ...timelineRow(event),
           fold: event === events[1] ? { unread: true } : undefined,
@@ -296,8 +293,7 @@ describe('foldTimelineRowContexts', () => {
           ...timelineRow(row),
           fold: row === events[1] ? { dated: true } : undefined,
         }),
-        getAbsoluteIndex: (index) => index,
-        readUptoAbsoluteIndex: 0,
+        unreadDividerId: '$unread',
       });
     expect(contexts([0, 1, 2]).get(1)).toMatchObject({ dayDivider: true, unreadDivider: false });
     expect(contexts([2]).get(2)).toMatchObject({ dayDivider: false, unreadDivider: true });
@@ -327,8 +323,11 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes: Array.from({ length: events.length - firstIndex }, (_, n) => firstIndex + n),
         getEvent: (index) => events[index],
-        getAbsoluteIndex: (index) => index,
-        readUptoAbsoluteIndex,
+        unreadDividerId: events
+          .find(
+            (event, index) => index > readUptoAbsoluteIndex && rowOwnsUnread(timelineRow(event))
+          )
+          ?.getId(),
       });
       return rows
         .slice(firstIndex)
@@ -593,8 +592,10 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes,
         getEvent: (index) => events[index],
-        getAbsoluteIndex: (index) => index,
-        readUptoAbsoluteIndex,
+        unreadDividerId:
+          readUptoAbsoluteIndex === undefined
+            ? undefined
+            : events[readUptoAbsoluteIndex + 1]?.getId(),
         groupStartIndex,
         isQuietMarker: (event) => quiet.has(event.getId() ?? ''),
         joinsQuietRun: (event) => !alone.includes(event.getId() ?? ''),
@@ -733,8 +734,15 @@ it('counts visible attachments across both edges of sparse mounted author groups
   ]);
   const foldOptions = {
     getEvent: (index: number) => events[index],
-    getAbsoluteIndex: (index: number) => index,
-    readUptoAbsoluteIndex: 2,
+    unreadDividerId: events
+      .slice(3)
+      .find(
+        (event) =>
+          event.getId() !== '$grouped-file' &&
+          event.getId() !== '$hidden-paste' &&
+          rowOwnsUnread(timelineRow(event))
+      )
+      ?.getId(),
     getRow: (event: MatrixEvent) =>
       timelineRow(event, {
         isMessageHidden: (_, id) => id === '$grouped-file' || id === '$hidden-paste',

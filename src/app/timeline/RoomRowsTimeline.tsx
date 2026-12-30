@@ -72,7 +72,7 @@ import {
   useRoomTimelineUnread,
   useShownInScrollArea,
 } from './roomTimelineUnread';
-import { loadedRangeOfRows, rowIndexOfLoaded, type RenderedRoomRows } from './membershipFolds';
+import { loadedRangeOfRows, roomUnreadBoundary, type RenderedRoomRows } from './membershipFolds';
 import {
   NO_RENDERED_ROOM_ROWS,
   forgetFormedFoldHeights,
@@ -901,10 +901,50 @@ export function RoomRowsTimeline({
     rows: { getScrollElement, getRowElement: getRoomRowElement, roomRowsRef },
   });
 
-  const unreadAnchorRowIndex =
-    isSameRoomViewSwitch || windowState.unreadScrollAnchorIndex === undefined
+  const { divider: unreadRow, firstSourceQuiet } = useMemo(() => {
+    void rowDataRevision;
+    return roomUnreadBoundary(
+      loadedRoomEntries,
+      roomProjection,
+      membershipFolds.view,
+      latestAtTop ? undefined : readUptoAbsoluteIndex,
+      (event) => {
+        const id = event.getId() ?? '';
+        return (
+          isHiddenBeforeFolding(event) ||
+          !!rowHiddenIds?.has(id) ||
+          !!workflowRunShelves?.hiddenEventIds.has(id)
+        );
+      },
+      room
+    );
+  }, [
+    isHiddenBeforeFolding,
+    latestAtTop,
+    loadedRoomEntries,
+    membershipFolds.view,
+    readUptoAbsoluteIndex,
+    room,
+    roomProjection,
+    rowDataRevision,
+    rowHiddenIds,
+    workflowRunShelves,
+  ]);
+  const readId = state.unreadInfo?.readUptoEventId;
+  const readRowIndex = readId
+    ? (roomProjection.foldedRows.get(readId) ??
+      roomRows.findIndex((event) => event.getId() === readId))
+    : -1;
+  const readBreak = membershipFolds.view.breaks.get(roomRows[readRowIndex]?.getId() ?? '')?.fold;
+  // Keep an ordinary read anchor; when quiet folding moves the boundary, both jumps use its row.
+  const useDrawnUnread =
+    unreadRow !== undefined &&
+    (firstSourceQuiet || (readBreak && 'runs' in readBreak) || readRowIndex === -1);
+  const unreadAnchorRowIndex = useDrawnUnread
+    ? unreadRow.index
+    : readRowIndex < 0
       ? undefined
-      : rowIndexOfLoaded(roomProjection, windowState.unreadScrollAnchorIndex);
+      : readRowIndex;
   const { endMarkerOpening } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     focusItem: state.focusItem,
@@ -921,13 +961,13 @@ export function RoomRowsTimeline({
     foldedRows: roomProjection.foldedRows,
     timelineAtLiveEnd,
     unreadInfo: state.unreadInfo,
-    unreadScrollAnchorIndex: unreadAnchorRowIndex,
+    unreadScrollAnchorIndex: isSameRoomViewSwitch ? undefined : unreadAnchorRowIndex,
   });
 
   const {
     handleJumpToLatest,
     handleJumpToLatestTap,
-    handleJumpToUnread,
+    handleJumpToUnread: jumpToReadAnchor,
     handleOpenReply,
     handleMarkAsRead,
   } = useTimelineNavReceipts(env, room, scroll, state.setFocusItem, {
@@ -946,6 +986,11 @@ export function RoomRowsTimeline({
     timelineAtLiveEnd,
     unreadInfo: state.unreadInfo,
   });
+  const handleJumpToUnread = () => {
+    if (useDrawnUnread) {
+      scrollToItem(unreadRow.index, { behavior: 'instant', align: 'start' });
+    } else jumpToReadAnchor();
+  };
   const markRoomAsRead = useMarkRoomAsRead(handleMarkAsRead, state.setUnreadInfo);
 
   const followOwnSend = useCallback(() => {
@@ -968,7 +1013,7 @@ export function RoomRowsTimeline({
       !(
         state.unreadInfo?.scrollTo &&
         state.unreadInfo.inLiveTimeline &&
-        windowState.unreadScrollAnchorIndex !== undefined
+        unreadAnchorRowIndex !== undefined
       ));
   // Automatic fill calls this after the hidden rows are mounted and measured.
   function settleInitialGeometry() {
@@ -1118,11 +1163,7 @@ export function RoomRowsTimeline({
       chronologicalRoom,
       sanitizeOptions,
       canvasTitlesFor,
-      getAbsoluteIndex: (index) => {
-        const entry = roomProjection.entries[index];
-        return entry?.unreadAbsoluteIndex ?? entry?.absoluteIndex;
-      },
-      readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
+      unreadDividerId: unreadRow?.id,
     });
   }, [
     canvasTitlesFor,
@@ -1132,17 +1173,15 @@ export function RoomRowsTimeline({
     isHiddenBeforeFolding,
     hiddenCanvasIds,
     hasContentAfterRoomRow,
-    latestAtTop,
     membershipFolds.view,
     room,
-    roomProjection.entries,
     roomRows,
     readHistoricalActivity,
     rowDataRevision,
     sanitizeOptions,
     settings.messageLayout,
     voiceTranscripts.byVoiceId,
-    windowState.readUptoAbsoluteIndex,
+    unreadRow?.id,
   ]);
   const find = useTimelineFind({
     scopeKey: findScopeKey,
@@ -1225,7 +1264,7 @@ export function RoomRowsTimeline({
         hasContentAfterRoomRow,
         roomRowEntries: roomProjection.entries,
         windowStart: activeTimelineRange.start,
-        readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
+        roomUnreadId: unreadRow?.id,
         timelineSet: rowTimelineSet,
         focusItem: state.focusItem,
         // Use the row renderer's hide hook so the loaded window keeps its paging indices.

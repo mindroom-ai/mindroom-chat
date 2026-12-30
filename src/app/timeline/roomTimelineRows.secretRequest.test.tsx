@@ -164,7 +164,6 @@ function Thread({
     roomWindowRows: [],
     roomRowEntries: [],
     windowStart: 0,
-    readUptoAbsoluteIndex: undefined,
     ignoredUsersSet: NONE,
     showHiddenEvents: true,
     timelineSet: {} as EventTimelineSet,

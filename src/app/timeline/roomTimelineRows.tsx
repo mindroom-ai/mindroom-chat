@@ -34,6 +34,7 @@ import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
 import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature';
+import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';
 import type { AttachmentSendRows } from './attachmentSendRows';
@@ -69,7 +70,6 @@ import { TurnBreak } from './TurnBreak';
 import {
   heldFoldHeight,
   type RenderedRoomRows,
-  type RoomProjectedEntry,
   type MembershipFold,
   type MembershipFoldView,
   type SilentRunFold,
@@ -78,7 +78,6 @@ import { SilentRunBreak } from './SilentRunAuditCard';
 import { ApprovalHistory } from '../approvals/ThreadApprovalControls';
 import { ReplyCards } from '../messages/content/ReplyCards';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
-import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
 
 /**
@@ -759,9 +758,9 @@ export const renderTimelineTiles = (p: {
   /** Real state notices and view-only annotations that stay inside their owning tile. */
   renderAfterRoomRow?: (eventId: string) => ReactNode;
   hasContentAfterRoomRow?: (event: MatrixEvent) => boolean;
-  roomRowEntries?: RoomProjectedEntry[];
+  roomRowEntries?: TimelineEventEntry[];
   windowStart?: number;
-  readUptoAbsoluteIndex?: number;
+  roomUnreadId?: string;
   ignoredUsersSet: Set<string>;
   showHiddenEvents: boolean;
   timelineSet: EventTimelineSet;
@@ -833,29 +832,6 @@ export const renderTimelineTiles = (p: {
   };
   const getRow = (event: MatrixEvent) => timelineRow(event, mountedProjection);
   const scheduledPlacement = threadId ? { turnFolds: turnView, getRow } : undefined;
-  const windowStart = p.windowStart ?? 0;
-  const getRoomAbsoluteIndex = (index: number) => {
-    let furthest: number | undefined;
-    for (let position = windowStart + index; position >= 0; position -= 1) {
-      const entry = p.roomRowEntries?.[position];
-      if (!entry || (furthest !== undefined && entry.absoluteIndex <= furthest)) break;
-      const row =
-        position >= windowStart ? getRow(entry.event) : timelineRow(entry.event, projection);
-      // A bare audit skipped by folding can still have a loaded entry.
-      if (
-        !rowOwnsUnread(row) ||
-        (!row.fold && isSilentScheduledEvent(entry.event, timelineSet.room ?? undefined))
-      ) {
-        if (index >= 0 && furthest === undefined) break;
-        continue;
-      }
-      const represented = entry.unreadAbsoluteIndex ?? entry.absoluteIndex;
-      furthest = Math.max(furthest ?? represented, represented);
-      // A quiet fold may point back past another visible row that already owns the divider.
-      if (furthest >= entry.absoluteIndex) break;
-    }
-    return furthest;
-  };
   const { byAnchor, anchorByTail } = messageData.attachmentSends ?? {};
   const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
@@ -885,10 +861,7 @@ export const renderTimelineTiles = (p: {
             getRow,
             rowOwnsDate
           )?.event,
-    getAbsoluteIndex:
-      threadId || p.readUptoAbsoluteIndex === undefined ? undefined : getRoomAbsoluteIndex,
-    readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
-    threadUnreadId: p.threadUnreadId,
+    unreadDividerId: threadId ? p.threadUnreadId : p.roomUnreadId,
     groupStartIndex: p.forkDivider?.index,
     showFirstDate: p.showFirstDate,
     isQuietMarker: (event) => p.isQuietMarkerRow(event, messageData, timelineSet),

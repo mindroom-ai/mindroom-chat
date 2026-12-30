@@ -3,7 +3,6 @@ import { reactionOrEditEvent } from '../matrix/room';
 import type { MembershipFoldView } from './membershipFolds';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
 import { inSameDay, minuteDifference } from '../lib/time';
-import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
 import {
   getTimelineMessageKind,
   isRowlessTimelineEvent,
@@ -271,10 +270,7 @@ type FoldOptions = {
   countAttachments?: (event: MatrixEvent) => number;
   /** Grouped attachment members are represented by their send's anchor row. */
   attachmentReplyAnchors?: AttachmentReplyAnchors;
-  /** Position of a row's event in the loaded timeline, for the unread divider. */
-  getAbsoluteIndex?: (index: number) => number | undefined;
-  readUptoAbsoluteIndex?: number;
-  threadUnreadId?: string;
+  unreadDividerId?: string;
   /** A row that starts a group whatever is above it: a fork's first own row, under its divider. */
   groupStartIndex?: number;
   /**
@@ -357,9 +353,7 @@ export const foldTimelineRowContexts = ({
   continuesAfterMetadata,
   countAttachments = () => 0,
   attachmentReplyAnchors,
-  getAbsoluteIndex,
-  readUptoAbsoluteIndex,
-  threadUnreadId,
+  unreadDividerId,
   groupStartIndex,
   isQuietMarker: readsAsQuietMarker = () => false,
   joinsQuietRun = () => true,
@@ -390,10 +384,7 @@ export const foldTimelineRowContexts = ({
   };
   const previousDatedRow = (index: number) =>
     previousTimelineRow(getEvent, index, getRow, rowOwnsDate)?.event ?? getDatedRowBeforeWindow?.();
-  // The last row with output above the window, above the run of markers the window starts in,
-  // and above a closed fold's break right over the window, which keeps that row as the row above
-  // the next. Without one (-1), the row before these rows stands for it: a read marker above that
-  // row puts no unread divider over the first row here.
+  // Seed from the last dated row above the window and any marker run that crosses its edge.
   const seed = previousTimelineRow(
     getEvent,
     firstIndex,
@@ -409,25 +400,6 @@ export const foldTimelineRowContexts = ({
     if (!showsRow(getRow(event))) continue;
     if (!isRunMarker(event)) break;
     lastIndex = next;
-  }
-  const absoluteIndexAt = (index: number, fold: FoldBreakRow | undefined) =>
-    !fold || fold.unread ? getAbsoluteIndex?.(index) : undefined;
-  let lastRowAbsoluteIndex = absoluteIndexAt(before, seed?.row.fold);
-  const unreadAt = (event: MatrixEvent, absoluteIndex: number | undefined) =>
-    event.getId() === threadUnreadId ||
-    shouldRenderUnreadDividerAt({
-      readUptoAbsoluteIndex,
-      eventAbsoluteIndex: absoluteIndex,
-      prevRenderedEventAbsoluteIndex: lastRowAbsoluteIndex,
-    });
-  // A dated audit can seed the day without standing at an unread position. Seed unread from
-  // the nearest earlier row with a position; the walk below replays any rows after `before`.
-  if (getAbsoluteIndex) {
-    for (let i = before; i >= 0 && lastRowAbsoluteIndex === undefined;) {
-      const prior = previousTimelineRow(getEvent, i, getRow, rowOwnsUnread);
-      i = prior?.index ?? -1;
-      lastRowAbsoluteIndex = absoluteIndexAt(i, prior?.row.fold);
-    }
   }
   let above: MatrixEvent | undefined;
   let dayChanged = false;
@@ -481,18 +453,14 @@ export const foldTimelineRowContexts = ({
     const facts = seeded?.row ?? getRow(event);
     const { id, skipsContext, rowless, fold } = facts;
     if (!id || skipsContext) continue;
-    const absoluteIndex = absoluteIndexAt(index, fold);
     if (fold) {
       endQuietRun();
       if (fold.dated && !showFirstDate) dateAbove ??= previousDatedRow(index);
       contexts.set(index, {
         collapse: false,
         dayDivider: !!fold.dated && startsTimelineDay(event, dateAbove, showFirstDate),
-        unreadDivider: rowOwnsUnread(facts) && unreadAt(event, absoluteIndex),
+        unreadDivider: rowOwnsUnread(facts) && id === unreadDividerId,
       });
-      // An absorbed wake can precede a row already visited in this walk.
-      if (absoluteIndex !== undefined)
-        lastRowAbsoluteIndex = Math.max(lastRowAbsoluteIndex ?? absoluteIndex, absoluteIndex);
       if (fold.dated) {
         dateAbove = event;
         above = event;
@@ -506,7 +474,7 @@ export const foldTimelineRowContexts = ({
       const row = authorGroupRow(index, event, hasRow, authorOptions);
       const groupsWithAbove =
         !dayChanged && joinsAuthorGroup(authorAbove, row, continuesAfterMetadata);
-      const unreadDivider = rowOwnsUnread(facts) && unreadAt(event, absoluteIndex);
+      const unreadDivider = rowOwnsUnread(facts) && id === unreadDividerId;
       const context: TimelineRowContext = {
         collapse: groupsWithAbove && !unreadDivider,
         replyAboveId: hasRow ? replyAboveId(replyRun, event, attachmentReplyAnchors) : undefined,
@@ -534,7 +502,6 @@ export const foldTimelineRowContexts = ({
         if (!joinsRun) endQuietRun();
         if (marker) quietRun.push(index);
         dayChanged = false;
-        if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
         if (row.insertsAfter) {
           endQuietRun();
           replyRun = {};

@@ -614,12 +614,7 @@ function AgentTextMessage({
     const triggerWake = readTriggerWake(resolved.content);
     if (triggerWake) {
       return (
-        <TriggerWakeMarker
-          wake={triggerWake}
-          ts={options.ts ?? mEvent?.getTs()}
-          roomId={roomId}
-          eventId={options.eventId ?? mEvent?.getId()}
-        />
+        <TriggerWakeMarker wake={triggerWake} ts={options.ts ?? mEvent?.getTs()} roomId={roomId} />
       );
     }
     const todoPoke = readTodoPoke(resolved.content);
@@ -627,7 +622,6 @@ function AgentTextMessage({
       return (
         <TodoPokeMarker
           poke={todoPoke}
-          eventId={options.eventId ?? mEvent?.getId()}
           ts={options.ts ?? mEvent?.getTs()}
           senderDisplayName={options.displayName}
           senderId={mEvent?.getSender()}
@@ -815,8 +809,7 @@ export const renderAgentMessageContent = (
           options.ts ?? mEvent?.getTs(),
           options.roomId ?? mEvent?.getRoomId(),
           options.displayName,
-          mEvent?.getSender(),
-          options.eventId ?? mEvent?.getId()
+          mEvent?.getSender()
         )
       : null;
   if (notice) return notice;

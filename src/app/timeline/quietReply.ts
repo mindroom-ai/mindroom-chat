@@ -16,6 +16,8 @@ import {
   RUN_ERROR_ACTION_KEY,
   SUCCESSFUL_STREAM_STATUSES,
 } from '../matrix/protocol/aiRun';
+import { COMPACTIONS_CONTENT_KEY, readReplyCompactions } from '../matrix/protocol/compactions';
+import { LIVE_COMPACTIONS_KEY } from '../messages/live/useLiveReplyContent';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { readInteractiveQuestion } from '../matrix/protocol/interactiveQuestion';
 import { getLongTextSource } from '../matrix/protocol/longText';
@@ -25,7 +27,8 @@ import { getContentToolTraceEvents, MINDROOM_TOOL_TRACE_KEY } from '../matrix/pr
 import { HOOK_SOURCE_KEY } from '../matrix/protocol/todoPoke';
 import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
 import {
-  type TriggerWakeInfo,
+  EXTERNAL_TRIGGER_ID_KEY,
+  REACTIVE_TRIGGER_ID_KEY,
   SOURCE_KIND_KEY,
   readTriggerWake,
 } from '../matrix/protocol/triggerWake';
@@ -50,7 +53,10 @@ export type QuietReplyContext = {
 export type FoldedWake = {
   event: MatrixEvent;
   content: Record<string, unknown>;
-  info?: TriggerWakeInfo;
+  notice?: Extract<
+    NonNullable<ReturnType<typeof readAgentNotice>>,
+    { kind: 'trigger-wake' | 'todo-poke' }
+  >;
 };
 
 export const trustedInRoom = (event: MatrixEvent, room: Room) =>
@@ -59,7 +65,8 @@ export const trustedInRoom = (event: MatrixEvent, room: Room) =>
 
 const readCandidate = (
   event: MatrixEvent,
-  { room, timelineSet, config, keepIds }: QuietReplyContext
+  { room, timelineSet, config, keepIds }: QuietReplyContext,
+  matches: (original: Record<string, unknown>, latest: Record<string, unknown>) => boolean
 ) => {
   const id = event.getId();
   if (
@@ -69,21 +76,22 @@ const readCandidate = (
     event.getStateKey() !== undefined ||
     event.status ||
     event.isRedacted() ||
-    isRowlessTimelineEvent(event) ||
-    !trustedInRoom(event, room) ||
-    (getKnownThreadReplyCount(event) ?? 0) > 0 ||
-    (room.getThread?.(id)?.length ?? 0) > 0
+    isRowlessTimelineEvent(event)
   )
     return undefined;
   const original = event.getOriginalContent<Record<string, unknown>>();
   const set = room.getThread?.(event.threadRootId ?? '')?.timelineSet ?? timelineSet;
   const edit = getEditedEvent(id, event, set);
+  const content = getLatestMessageContent(event, edit);
   if (
+    !matches(original, content) ||
+    !trustedInRoom(event, room) ||
+    (getKnownThreadReplyCount(event) ?? 0) > 0 ||
+    (room.getThread?.(id)?.length ?? 0) > 0 ||
     edit?.status ||
     getPendingEdits(id, event, set).some((pending) => !edit || isEventOrderedAfter(pending, edit))
   )
     return undefined;
-  const content = getLatestMessageContent(event, edit);
   if (
     [original, content].some(
       (revision) =>
@@ -145,23 +153,30 @@ const isUserRelay = (content: Record<string, unknown>) => {
   );
 };
 
-const INPUT_KINDS = new Set([
-  'message',
-  'voice',
-  'image',
-  'media',
-  'edit',
-  'interactive_selection',
+// Matches backend dispatch_source.py's automation kinds, not arbitrary agent messages.
+const AUTOMATION_KINDS: ReadonlySet<unknown> = new Set([
+  'scheduled',
+  'hook',
+  'hook_dispatch',
+  'external_trigger',
+  'reactive_trigger',
+  'silent_scheduled',
 ]);
 
 export const readQuietWake = (
   event: MatrixEvent,
   context: QuietReplyContext
 ): FoldedWake | undefined => {
-  const candidate = readCandidate(event, context);
+  const candidate = readCandidate(
+    event,
+    context,
+    (original) =>
+      AUTOMATION_KINDS.has(original[SOURCE_KIND_KEY]) ||
+      (original[SOURCE_KIND_KEY] === undefined &&
+        (REACTIVE_TRIGGER_ID_KEY in original || EXTERNAL_TRIGGER_ID_KEY in original))
+  );
   if (!candidate) return undefined;
   const { original, content } = candidate;
-  const source = original[SOURCE_KIND_KEY];
   const notice = readAgentNotice(content, event.getTs());
   if (
     isUserRelay(original) ||
@@ -171,24 +186,24 @@ export const readQuietWake = (
     (notice && notice.kind !== 'trigger-wake' && notice.kind !== 'todo-poke')
   )
     return undefined;
-  const info = readTriggerWake(content) ?? undefined;
   if (
-    !(typeof source === 'string' && source.trim() && !INPUT_KINDS.has(source)) &&
-    !readTriggerWake(original)
+    !AUTOMATION_KINDS.has(original[SOURCE_KIND_KEY]) &&
+    notice?.kind !== 'trigger-wake' &&
+    (original === content || !readTriggerWake(original))
   )
     return undefined;
   if (
-    !info &&
+    !notice &&
     (getLongTextSource(content) ||
       (content.msgtype !== 'm.text' && content.msgtype !== 'm.notice') ||
       typeof content.body !== 'string' ||
       !content.body.trim())
   )
     return undefined;
-  return { event, content, info };
+  return { event, content, notice: notice ?? undefined };
 };
 
-const isQuietToken = (body: string) => body.trim().toLowerCase() === 'no_reply';
+const isQuietToken = (body: string) => /^\s*no_reply\s*$/i.test(body);
 const isQuietWithMarkerLines = (body: string) => {
   if (!body.includes(MINDROOM_TOOL_REF_ICON)) return false;
   let token = false;
@@ -220,19 +235,27 @@ const plainProse = (nodes: ChildNode[], stripTools: boolean): string | undefined
 };
 
 export const readQuietReply = (event: MatrixEvent, context: QuietReplyContext) => {
-  const candidate = readCandidate(event, context);
+  const candidate = readCandidate(
+    event,
+    context,
+    (_, { body, msgtype }) =>
+      (msgtype === 'm.text' || msgtype === 'm.notice') &&
+      typeof body === 'string' &&
+      (isQuietToken(body) || isQuietWithMarkerLines(body))
+  );
   if (!candidate) return undefined;
   const { id, original, content, edit } = candidate;
-  const { body, formatted_body: html, msgtype } = content;
-  if ((msgtype !== 'm.text' && msgtype !== 'm.notice') || typeof body !== 'string')
-    return undefined;
+  const { body, formatted_body: html } = content;
+  if (typeof body !== 'string') return undefined;
   const exact = isQuietToken(body);
-  if (!exact && !isQuietWithMarkerLines(body)) return undefined;
   if (
     isUserRelay(original) ||
     isUserRelay(content) ||
     getLongTextSource(content) ||
-    readAgentNotice(content, event.getTs())
+    readAgentNotice(content, event.getTs()) ||
+    readReplyCompactions(content[LIVE_COMPACTIONS_KEY] ?? content[COMPACTIONS_CONTENT_KEY]).some(
+      ({ status }) => status !== 'success'
+    )
   )
     return undefined;
   const stream = readStreamStatus(content);

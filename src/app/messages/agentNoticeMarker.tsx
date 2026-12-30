@@ -16,8 +16,7 @@ export const readAgentNoticeMarker = (
   originTs: number | undefined,
   roomId?: string,
   senderDisplayName?: string,
-  senderId?: string,
-  eventId?: string
+  senderId?: string
 ): ReactNode | null => {
   const notice = readAgentNotice(content, originTs);
   switch (notice?.kind) {
@@ -26,14 +25,11 @@ export const readAgentNoticeMarker = (
     case 'skill-review':
       return <SkillReviewMarker review={notice.review} />;
     case 'trigger-wake':
-      return (
-        <TriggerWakeMarker wake={notice.wake} ts={originTs} roomId={roomId} eventId={eventId} />
-      );
+      return <TriggerWakeMarker wake={notice.wake} ts={originTs} roomId={roomId} />;
     case 'todo-poke':
       return (
         <TodoPokeMarker
           poke={notice.poke}
-          eventId={eventId}
           ts={originTs}
           senderDisplayName={senderDisplayName}
           senderId={senderId}

@@ -1,3 +1,5 @@
+import { EMPTY_MEMBERSHIP_FOLD_VIEW, projectRoomRows, roomUnreadBoundary } from './membershipFolds';
+import { isTimelineRowHidden } from './roomTimelineRows';
 // @vitest-environment jsdom
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
@@ -63,6 +65,18 @@ const tileRows = (
   forkingIndex?: number,
   data: TimelineMessageData = messageData
 ) => {
+  const entries = events.map((event, absoluteIndex) => ({ event, absoluteIndex }));
+  const view = EMPTY_MEMBERSHIP_FOLD_VIEW;
+  const ignoredUsersSet = new Set<string>();
+  const roomUnreadId = roomUnreadBoundary(
+    entries,
+    projectRoomRows(events, entries, view),
+    view,
+    readUptoAbsoluteIndex,
+    (event) =>
+      isTimelineRowHidden(event, { messageData: data, ignoredUsersSet, showHiddenEvents: true }) ||
+      data.threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '')
+  ).divider?.id;
   const tiles = renderTimelineTiles({
     virtualItems: indexes.map((index) => ({
       index,
@@ -75,10 +89,10 @@ const tileRows = (
     threadId: undefined,
     threadEvents: [],
     roomWindowRows: events,
-    roomRowEntries: events.map((rowEvent, absoluteIndex) => ({ event: rowEvent, absoluteIndex })),
+    roomRowEntries: entries,
     windowStart: 0,
-    readUptoAbsoluteIndex,
-    ignoredUsersSet: new Set(),
+    roomUnreadId,
+    ignoredUsersSet,
     showHiddenEvents: true,
     timelineSet: {} as EventTimelineSet,
     focusItem: undefined,
