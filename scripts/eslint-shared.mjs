@@ -352,7 +352,7 @@ const LOGICAL_SIDES_IN_STYLE_PROPS = [
     message: LOGICAL_POSITION_MESSAGE,
   },
 ];
-export const LOGICAL_SIDES_IN_STYLE_FILES = [
+const LOGICAL_SIDES_IN_STYLE_FILES = [
   ...LOGICAL_SIDES,
   {
     selector: `${styleProperty(SIDE)}:not([value.type='ObjectExpression'])${NOT_SAFE_AREA}`,
@@ -365,9 +365,17 @@ export const LOGICAL_SIDES_IN_STYLE_FILES = [
  * selectors into every override. Patterns also cover made-up paths used by tests.
  * @param {string} prefix
  * @param {string[]} ignores
- * @param {{ base?: { selector: string, message: string }[], controls: { message: string } }} options
+ * @param {{
+ *   base?: { selector: string, message: string }[],
+ *   controls: { message: string },
+ *   styleFileOverrides?: { name: string, files: string[], selectors: { selector: string, message: string }[] }[],
+ * }} options
  */
-export const logicalSidesOverrides = (prefix, ignores, { base = [], controls }) => {
+export const logicalSidesOverrides = (
+  prefix,
+  ignores,
+  { base = [], controls, styleFileOverrides = [] }
+) => {
   const syntax = (files, selectors) => ({
     files: files.map((pattern) => prefix + pattern),
     ignores,
@@ -378,6 +386,10 @@ export const logicalSidesOverrides = (prefix, ignores, { base = [], controls }) 
     syntax(['**/*.ts'], LOGICAL_SIDES_IN_STYLE_PROPS),
     // A vanilla-extract file is styles throughout, so `left` and `right` count anywhere in it.
     syntax(['**/*.css.ts'], LOGICAL_SIDES_IN_STYLE_FILES),
+    ...styleFileOverrides.map(({ name, files, selectors }) => ({
+      name,
+      ...syntax(files, [...LOGICAL_SIDES_IN_STYLE_FILES, ...selectors]),
+    })),
     syntax(['**/*.tsx'], [...LOGICAL_SIDES_IN_STYLE_PROPS, ...raw]),
     syntax(['**/*.{js,jsx,mjs,cjs}'], raw),
   ];

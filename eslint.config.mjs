@@ -6,7 +6,6 @@ import { globalIgnores } from 'eslint/config';
 import {
   DIRECTIONAL_COMPONENTS,
   LINTED_FILES,
-  LOGICAL_SIDES_IN_STYLE_FILES,
   RAW_FOLDS_SURFACES,
   RAW_FOLDS_CONTROLS,
   RAW_FOLDS_OVERLAYS,
@@ -304,26 +303,20 @@ export default [
     controls: {
       message: 'Use Quiet Glass controls from src/app/ui/kit or a shared dialog layer.',
     },
-  }),
-  {
-    name: 'mindroom/conversation-bar-corners',
-    files: [
-      'src/app/{composer,editor,background-jobs,timeline/typing}/**/*.css.ts',
-      'src/app/calls/transcription/MeetingCaptureStatus.css.ts',
-      'src/app/threads/ThreadContextBanner.css.ts',
-      'src/app/room/RoomViewHeader*.css.ts',
+    styleFileOverrides: [
+      {
+        name: 'mindroom/conversation-bar-corners',
+        files: [
+          'app/{composer,editor,background-jobs,timeline/typing}/**/*.css.ts',
+          'app/approvals/ThreadApprovals.css.ts',
+          'app/calls/transcription/MeetingCaptureStatus.css.ts',
+          'app/threads/ThreadContextBanner.css.ts',
+          'app/room/RoomViewHeader*.css.ts',
+        ],
+        selectors: [RAW_CONVERSATION_RADIUS],
+      },
     ],
-    ignores: TESTS,
-    rules: {
-      // Flat config replaces the whole selector list, so keep both existing syntax checks.
-      'no-restricted-syntax': [
-        'error',
-        ...DESKTOP_BRIDGE_SYNTAX,
-        ...LOGICAL_SIDES_IN_STYLE_FILES,
-        RAW_CONVERSATION_RADIUS,
-      ],
-    },
-  },
+  }),
   {
     // Domain layers (LAYERS above). Zones resolve from this directory, so the
     // rule does not depend on the directory ESLint runs in.

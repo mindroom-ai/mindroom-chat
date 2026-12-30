@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { syntaxOnlyEslint } from '../../test/syntaxOnlyEslint';
 
 const eslint = syntaxOnlyEslint(fileURLToPath(new URL('../../../', import.meta.url)));
-const composer = 'composer/upload/UploadStack.css.ts';
+const composer = 'composer/upload/UploadBoard.css.ts';
 const lintSyntax = async (source: string, path = composer) => {
   const [result] = await eslint.lintText(source, { filePath: `src/app/${path}` });
   expect(result?.fatalErrorCount).toBe(0);
@@ -21,6 +21,7 @@ describe('Quiet Glass conversation-bar styles', () => {
     ['editor/Editor.css.ts', 'radii.R400'],
     ['timeline/typing/RoomViewTyping.css.ts', 'config.radii["R400"]'],
     ['background-jobs/BackgroundJobsBar.css.ts', 'radii["R400"]'],
+    ['approvals/ThreadApprovals.css.ts', 'config.radii.R400'],
     ['calls/transcription/MeetingCaptureStatus.css.ts', 'config["radii"].R400'],
     ['threads/ThreadContextBanner.css.ts', 'config["radii"]["R400"]'],
     ['room/RoomViewHeader.css.ts', 'config.radii.R400'],
@@ -41,13 +42,12 @@ describe('Quiet Glass conversation-bar styles', () => {
     ).toEqual([]);
   });
 
-  it.each([
-    'calls/transcription/CallRow.css.ts',
-    'approvals/ThreadApprovals.css.ts',
-    'composer/RoomInput.tsx',
-  ])('leaves unrelated uses outside the scoped style files alone: %s', async (path) => {
-    expect(await lintSyntax(radiusStyle('config.radii.R400'), path)).toEqual([]);
-  });
+  it.each(['calls/transcription/CallRow.css.ts', 'composer/RoomInput.tsx'])(
+    'leaves unrelated uses outside the scoped style files alone: %s',
+    async (path) => {
+      expect(await lintSyntax(radiusStyle('config.radii.R400'), path)).toEqual([]);
+    }
+  );
 
   it('still checks logical CSS sides and desktop bridge access in the scoped files', async () => {
     expect(
