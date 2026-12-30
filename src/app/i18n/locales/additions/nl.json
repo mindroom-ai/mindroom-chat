@@ -949,7 +949,7 @@
     },
     "spaceNav": {
       "openingPage": "Space openen op",
-      "resumeOpeningPage": "Doorgaan waar ik gebleven was",
+      "resumeOpeningPage": "Laatste weergave",
       "toggleSpaceRooms": "Kamers in {{name}} tonen of verbergen",
       "allThreadsIn": "Alle threads in {{name}}",
       "overview": "Overzicht",
@@ -3783,6 +3783,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Geplande taken openen: {{schedules}}",
     "thisThread": "Deze thread",
     "elsewhereInRoom": "Elders in deze ruimte",
     "filterAll": "Alle",

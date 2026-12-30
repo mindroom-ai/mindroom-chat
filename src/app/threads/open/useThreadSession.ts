@@ -463,8 +463,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const scheduleWarmContent = () => {
           if (firstPaint.isOpen() && isCurrentThreadOpen()) warmup.schedule();
         };
-        const appendOpenRows: typeof render.append = (id, events) => {
-          render.append(id, events);
+        const appendOpenRows: typeof render.append = (...args) => {
+          render.append(...args);
           scheduleWarmContent();
         };
         const threadOpenSeedSession = createThreadOpenSeedSession({

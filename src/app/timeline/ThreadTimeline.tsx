@@ -63,6 +63,7 @@ import type {
 } from '../threads/open/threadSessionTypes';
 import { useThreadPrependViewport } from './useThreadPrependViewport';
 import { useThreadOpenLifecycleController } from '../threads/open/threadOpenLifecycleController';
+import { threadSeedMayMissReplies } from '../threads/open/threadOpenFirstPaint';
 import { useThreadGapRecovery } from '../threads/open/useThreadGapRecovery';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
@@ -272,7 +273,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         }
         threadStateRef.current?.resetThreadRenderState(id);
       },
-      append: (id, events) => {
+      append: (...args) => {
+        const [id, events, adopt] = args;
         const wakes = supplementalSilentWakesRef.current;
         if (wakes?.room === room && wakes.threadId === id) {
           let changed = false;
@@ -286,13 +288,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
               isSilentScheduledWakeCandidate(event) &&
               wakes.byId.get(eventId) !== event
             ) {
+              adopt?.(event);
               wakes.byId.set(eventId, event);
               changed = true;
             }
           }
           if (changed && groupRenderersEnabledRef.current) refreshSilentWakes();
         }
-        threadStateRef.current?.setSupplementalThreadEvents(id, events);
+        threadStateRef.current?.setSupplementalThreadEvents(...args);
       },
       getEvents: (id) => threadStateRef.current?.getThreadRenderEvents(id) ?? [],
     }),
@@ -471,6 +474,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThread(visit, visitOpensAtLatest);
   const opensAtLatest = openingAtLatest && !forkAt;
+  const openingAlignment = useRef<{ visit: string; startAligned?: boolean }>(undefined);
   const [{ renderTrace, openingTrace }] = useViewScopedState(threadDebugTraceId, () => {
     const trace = isDeepTraceRecording()
       ? createThreadViewportTrace(threadDebugTraceId)
@@ -479,6 +483,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, visitOpensAtLatest);
+    if (openingAlignment.current?.visit !== visit) openingAlignment.current = { visit };
   }, [bottomFollow, visit, visitOpensAtLatest]);
   useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
 
@@ -1204,6 +1209,35 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
+  const isOpeningReplyHidden = useCallback(
+    (event: MatrixEvent, id: string) =>
+      turnFolds.view.closedAnchorById.has(id) || isHiddenOutsideTurn(event, id),
+    [turnFolds.view.closedAnchorById, isHiddenOutsideTurn]
+  );
+  const committedAlignment =
+    openingAlignment.current?.visit === visit ? openingAlignment.current.startAligned : undefined;
+  const hasOpeningReply =
+    committedAlignment === undefined &&
+    opensAtLatest &&
+    ownReplies.some((event) => !isOpeningReplyHidden(event, event.getId() ?? ''));
+  const { initialCacheHydrated } = session.snapshot.open;
+  const choosingTailAlignment = hasOpeningReply && !threadState.canPaginateThreadFront;
+  const missingOpeningReplies =
+    choosingTailAlignment &&
+    !history.backwardBoundaryConfirmed &&
+    (showThreadLoadOlder ||
+      threadSeedMayMissReplies(
+        threadState.thread,
+        initialCacheHydrated ? (history.cacheCoverage ?? null) : undefined,
+        threadState.loadedReplyCount
+      )) &&
+    !matchesServerThreadSummary(threadState.thread, ownThreadEvents);
+  // A terminal replies page does not rule out a root still arriving from the cache.
+  const missingOpeningRoot =
+    choosingTailAlignment &&
+    (!history.backwardBoundaryConfirmed || !initialCacheHydrated) &&
+    !ownThreadEvents.some((event) => event.getId() === threadId);
+  const startAligned = committedAlignment ?? !(missingOpeningReplies || missingOpeningRoot);
   const unreadAtOpen = useMemo(
     () => projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, turnFolds.view),
     [openingUnread, isHiddenOutsideTurn, turnFolds.view]
@@ -1370,7 +1404,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     minSelectableIndex: threadLeadingOffset,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,
-    startAligned: true,
+    startAligned,
     forceRender: forceLayoutRender,
     readerScrolledRef,
   });
@@ -1500,6 +1534,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (renderedRows) renderTrace?.('render', null, { eventCount: renderedRows });
   }, [renderTrace, renderedRows]);
   const holdFinishUntilLatest = useViewScopedFlag(visit);
+  const commitOpeningAlignment = useCallback(() => {
+    // Keep the revealed reply layout even after the gap fills or unread placement disarms follow.
+    const alignment = openingAlignment.current;
+    if (alignment?.visit === visit && alignment.startAligned === undefined && hasOpeningReply)
+      alignment.startAligned = startAligned;
+  }, [hasOpeningReply, startAligned, visit]);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,
@@ -1516,11 +1556,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadState.thread,
         viewerId,
         scroller,
-        (event, id) => turnFolds.view.closedAnchorById.has(id) || isHiddenOutsideTurn(event, id)
+        isOpeningReplyHidden
       );
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
       if (row.getBoundingClientRect().top >= top - TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX) return;
+      commitOpeningAlignment();
       bottomFollow.disarm();
       holdFinishUntilLatest.current.value = scrollToElement(row, {
         align: 'start',
@@ -1534,6 +1575,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
     trace: openingTrace,
   });
+  useLayoutEffect(() => {
+    if (!hideOpeningThreadRows) commitOpeningAlignment();
+  }, [commitOpeningAlignment, hideOpeningThreadRows]);
   const isHiddenForDiscovery = useCallback(
     (event: MatrixEvent) => {
       const id = event.getId() ?? '';
@@ -1906,7 +1950,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       env={env}
       room={room}
       containerStyle={threadViewStyle}
-      justifyContent="Start"
+      justifyContent={startAligned ? 'Start' : 'End'}
       stickyTop={
         props.threadHeader && (
           <ThreadTimelineHeader

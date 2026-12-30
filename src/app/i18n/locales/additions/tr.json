@@ -949,7 +949,7 @@
     },
     "spaceNav": {
       "openingPage": "Alan açıldığında göster",
-      "resumeOpeningPage": "Kaldığım yerden devam et",
+      "resumeOpeningPage": "Son görünüm",
       "toggleSpaceRooms": "{{name}} içindeki odaları göster veya gizle",
       "allThreadsIn": "{{name}} alanındaki tüm iş parçacıkları",
       "overview": "Genel bakış",
@@ -3783,6 +3783,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Zamanlanmış görevleri aç: {{schedules}}",
     "thisThread": "Bu konu",
     "elsewhereInRoom": "Bu odanın başka yerlerinde",
     "filterAll": "Tümü",

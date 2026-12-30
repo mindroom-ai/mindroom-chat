@@ -19,6 +19,7 @@ import { Room } from 'matrix-js-sdk';
 import { type Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import * as threadIndicatorCss from '../messages/ThreadIndicator.css';
+import { useLocalRoomAction } from '../navigation/destinationContext';
 import { useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
 import { useRoomTriggers } from '../triggers/useRoomTriggers';
 import { TriggersIcon } from '../triggers/TriggersIcon';
@@ -257,6 +258,36 @@ function TagPills({
         </span>
       )}
     </>
+  );
+}
+
+function MetadataChip({
+  label,
+  name,
+  icon,
+  children,
+  onClick,
+}: React.PropsWithChildren<{
+  label: string;
+  name: string;
+  icon: React.ReactNode;
+  onClick: React.MouseEventHandler<HTMLButtonElement>;
+}>) {
+  return (
+    // eslint-disable-next-line mindroom/no-raw-button -- The chip fits the metadata lane and anchors dialog focus return.
+    <button
+      type="button"
+      className={css.MetadataChip}
+      aria-haspopup="dialog"
+      title={label}
+      aria-label={name}
+      onClick={onClick}
+    >
+      {icon}
+      <Text as="span" size="T200" truncate {...ownDirectionLine}>
+        {children}
+      </Text>
+    </button>
   );
 }
 
@@ -512,7 +543,9 @@ export function ThreadContextBanner({
 
   // A compact banner leaves the tags and the pin to More, so the whole title has the room.
   const hasTags = !compact && headerModel.displayTags.length > 0;
-  const hasScheduled = !!(headerModel.bannerScheduledText && headerModel.scheduledLabel);
+  const { bannerScheduledText, scheduledLabel } = headerModel;
+  const hasScheduled = !!(bannerScheduledText && scheduledLabel);
+  const openLocalAction = useLocalRoomAction();
   const openTriggers = useOpenRoomTriggers();
   const { triggers } = useRoomTriggers(room);
   const triggerNow = useSnoozeNow(
@@ -755,37 +788,37 @@ export function ThreadContextBanner({
                     {hasScheduled && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
                         {title && metadataDot}
-                        <Box
-                          as="span"
-                          className={`${css.ScheduledIndicator} ${threadIndicatorCss.ThreadScheduledIndicator}`}
-                          alignItems="Center"
-                          gap="100"
-                          role="img"
-                          aria-label={headerModel.scheduledLabel}
-                          title={headerModel.scheduledLabel}
+                        <MetadataChip
+                          label={scheduledLabel}
+                          name={t('roomSchedules.openDialog', { schedules: scheduledLabel })}
+                          icon={
+                            <IconCalendarEvent
+                              className={threadIndicatorCss.ThreadScheduledIcon}
+                              style={iconSizeStyle(12)}
+                              stroke={1.8}
+                              aria-hidden="true"
+                            />
+                          }
+                          onClick={({ currentTarget: opener }) =>
+                            openLocalAction({
+                              id: 'schedules',
+                              roomId: room.roomId,
+                              threadId: threadRootId,
+                              opener,
+                            })
+                          }
                         >
-                          <IconCalendarEvent
-                            style={iconSizeStyle(12)}
-                            stroke={1.8}
-                            className={threadIndicatorCss.ThreadScheduledIcon}
-                            aria-hidden="true"
-                          />
-                          <Text as="span" size="T200" priority="300" truncate>
-                            {headerModel.bannerScheduledText}
-                          </Text>
-                        </Box>
+                          {bannerScheduledText}
+                        </MetadataChip>
                       </Box>
                     )}
                     {hasTriggers && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
                         {(title || hasScheduled) && metadataDot}
-                        {/* eslint-disable-next-line mindroom/no-raw-button -- The trigger count occupies the metadata lane and anchors dialog focus return. */}
-                        <button
-                          type="button"
-                          className={css.TriggerChip}
-                          aria-haspopup="dialog"
-                          title={triggerLabel}
-                          aria-label={t('thread.triggers.openDialog', { triggers: triggerLabel })}
+                        <MetadataChip
+                          label={triggerLabel}
+                          name={t('thread.triggers.openDialog', { triggers: triggerLabel })}
+                          icon={<Icon size="50" src={TriggersIcon} aria-hidden="true" />}
                           onClick={(event) =>
                             openTriggers(
                               room.roomId,
@@ -794,11 +827,8 @@ export function ThreadContextBanner({
                             )
                           }
                         >
-                          <Icon size="50" src={TriggersIcon} aria-hidden="true" />
-                          <Text as="span" size="T200" truncate {...ownDirectionLine}>
-                            {triggerText}
-                          </Text>
-                        </button>
+                          {triggerText}
+                        </MetadataChip>
                       </Box>
                     )}
                     {snoozedText && (

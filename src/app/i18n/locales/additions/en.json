@@ -949,7 +949,7 @@
     },
     "spaceNav": {
       "openingPage": "Open space to",
-      "resumeOpeningPage": "Resume where I left off",
+      "resumeOpeningPage": "Last view",
       "toggleSpaceRooms": "Toggle rooms in {{name}}",
       "allThreadsIn": "All threads in {{name}}",
       "overview": "Overview",
@@ -3783,6 +3783,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Open scheduled tasks: {{schedules}}",
     "thisThread": "This thread",
     "elsewhereInRoom": "Elsewhere in this room",
     "filterAll": "All",

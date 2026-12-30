@@ -933,7 +933,7 @@
     },
     "spaceNav": {
       "openingPage": "打开空间时显示",
-      "resumeOpeningPage": "继续上次浏览",
+      "resumeOpeningPage": "上次视图",
       "toggleSpaceRooms": "展开或折叠 {{name}} 中的房间",
       "allThreadsIn": "{{name}} 中的所有话题",
       "overview": "概览",
@@ -3659,6 +3659,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "打开计划任务：{{schedules}}",
     "thisThread": "此讨论串",
     "elsewhereInRoom": "此房间中的其他位置",
     "filterAll": "全部",

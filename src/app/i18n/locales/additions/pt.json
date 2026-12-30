@@ -965,7 +965,7 @@
     },
     "spaceNav": {
       "openingPage": "Abrir o espaço em",
-      "resumeOpeningPage": "Continuar de onde parei",
+      "resumeOpeningPage": "Última visualização",
       "toggleSpaceRooms": "Mostrar ou ocultar as salas de {{name}}",
       "allThreadsIn": "Todas as conversas em {{name}}",
       "overview": "Visão geral",
@@ -3907,6 +3907,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Abrir tarefas agendadas: {{schedules}}",
     "thisThread": "Este tópico",
     "elsewhereInRoom": "Em outras partes desta sala",
     "filterAll": "Todas",

@@ -1013,7 +1013,7 @@
     },
     "spaceNav": {
       "openingPage": "فتح المساحة على",
-      "resumeOpeningPage": "استئناف من حيث توقفت",
+      "resumeOpeningPage": "آخر عرض",
       "toggleSpaceRooms": "إظهار غرف ⁨{{name}}⁩ أو طيّها",
       "allThreadsIn": "كل سلاسل الرسائل في ⁨{{name}}⁩",
       "overview": "نظرة عامة",
@@ -4279,6 +4279,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "فتح المهام المجدولة: ⁨{{schedules}}⁩",
     "thisThread": "سلسلة المحادثة هذه",
     "elsewhereInRoom": "في مواضع أخرى من هذه الغرفة",
     "filterAll": "الكل",

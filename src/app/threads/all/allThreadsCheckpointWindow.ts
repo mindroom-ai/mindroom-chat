@@ -1,4 +1,4 @@
-import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, RelationType, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { startDeepTracePhase } from '../../diagnostics/deepTrace';
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
@@ -40,8 +40,10 @@ import { persistThreadListRoot } from '../overview/threadRootPersistence';
 import {
   previewPointers,
   type AllThreadsLocalEvents,
+  type AllThreadsRow,
   type createAllThreadsRoomSnapshot,
 } from './allThreadsRoomSnapshot';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 
 const SEARCH_ROOM_LIMIT = 4; // The IndexedDB lane does not bound detached decryption.
@@ -111,6 +113,27 @@ export const checkpointEventIds = (fact: AllThreadsFact, preview = true, encrypt
       : [fact.id]
   );
 
+// Wire records are JSON. Unusual prototypes or excessive nesting fall back to decryption.
+const sameWireValue = (a: unknown, b: unknown, depth = 0): boolean => {
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return Object.is(a, b);
+  if (depth === 32 || Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+  if (
+    Array.isArray(a)
+      ? !Array.isArray(b) || a.length !== b.length
+      : Object.getPrototypeOf(a) !== Object.prototype
+  )
+    return false;
+  const keys = Object.keys(a);
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (key) => Object.hasOwn(right, key) && sameWireValue(left[key], right[key], depth + 1)
+    )
+  );
+};
+
 /** Cache-only: visible cards and the few events that may change workflow grouping offscreen. */
 export const readCheckpointWindow = async (
   mx: MatrixClient,
@@ -123,11 +146,13 @@ export const readCheckpointWindow = async (
     searchRoomIds,
     signal,
     reads,
+    retainedRows,
   }: {
     includeOffscreenSignals?: boolean;
     searchRoomIds?: ReadonlySet<string>;
     signal?: AbortSignal;
     reads?: WindowReads;
+    retainedRows?: (room: Room) => ReadonlyMap<string, AllThreadsRow> | undefined;
   } = {}
 ) => {
   const restored = new Map<string, AllThreadsLocalEvents>();
@@ -177,6 +202,45 @@ export const readCheckpointWindow = async (
     // The window retains only readable copies. Unlike Home it has no subsequent key listener.
     const copies = new Set(valid);
     for (const event of valid) copies.add(event.replacingEvent() ?? event);
+    const held = lane === 'background' && retainedRows?.(room);
+    if (held) {
+      // An ID used for anything other than a single root/reply keeps the fresh copy.
+      const retained = new Map<string, MatrixEvent | undefined>();
+      for (const fact of rows) {
+        for (const id of fact.waitingIds ?? []) retained.set(id, undefined);
+        const row = held.get(fact.id);
+        for (const [slot, id, edit] of previewPointers(fact)) {
+          if (edit) retained.set(edit.eventId, undefined);
+          if (!id) continue;
+          const local = row?.fact === fact && !edit && !retained.has(id) ? row.local : undefined;
+          const event = slot === 'root' || slot === 'reply' ? local?.[slot] : undefined;
+          retained.set(id, event?.getId() === id ? event : undefined);
+        }
+      }
+      // Clear content is separate in MatrixEvent; event is the full wire entry including unsigned.
+      for (const [i, fresh] of valid.entries()) {
+        const id = fresh.getId()!;
+        const event = retained.get(id);
+        const wire = batch.get(id);
+        if (
+          !event ||
+          !event.isEncrypted() ||
+          !event.getClearContent() ||
+          isUnreadableYet(event) ||
+          event.isRedacted() ||
+          fresh.isRedacted() ||
+          getAppliedEdit(event) ||
+          getAppliedEdit(fresh) ||
+          fresh.getRelation()?.rel_type === RelationType.Replace ||
+          fresh.getUnsigned()['m.relations']?.[RelationType.Replace] !== undefined ||
+          fresh.event.unsigned !== wire?.unsigned ||
+          !sameWireValue(event.event, wire)
+        )
+          continue;
+        valid[i] = event;
+        copies.delete(fresh);
+      }
+    }
     const detached = [...copies];
     const batchLife = new AbortController();
     const batchSignal = combineAbortSignals(signal, batchLife.signal).signal;

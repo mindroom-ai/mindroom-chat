@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { createClient, Room } from 'matrix-js-sdk';
-import { act, createRef } from 'react';
+import { act, createRef, type ReactNode, StrictMode } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   readVisibleTopInset,
   ROOM_AREA_ATTRIBUTE,
+  THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_VAR,
@@ -60,6 +62,48 @@ describe('ThreadTimelineHeader', () => {
     host.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('shares one scroll-margin sheet per document until its last header unmounts', () => {
+    const otherDocument = document.implementation.createHTMLDocument();
+    const sheets = (doc = document) =>
+      [...doc.head.querySelectorAll('style')].filter((style) =>
+        style.textContent?.includes(`[${THREAD_HEADER_ATTRIBUTE}] *`)
+      );
+    const onlySheet = (doc = document) => {
+      const styles = sheets(doc);
+      expect(styles).toHaveLength(1);
+      return styles[0];
+    };
+    const header = (key: string) => {
+      const ref = createRef<HTMLDivElement>();
+      return (
+        <div key={key} ref={ref}>
+          <ThreadTimelineHeader scrollRef={ref} onResize={vi.fn()}>
+            <button type="button">Header action</button>
+          </ThreadTimelineHeader>
+        </div>
+      );
+    };
+    const first = header('first');
+    const second = header('second');
+    const other = createPortal(header('other'), otherDocument.body, 'other');
+    const renderHeaders = (...headers: ReactNode[]) =>
+      act(() => root.render(<StrictMode>{headers}</StrictMode>));
+
+    expect(sheets()).toHaveLength(0);
+    renderHeaders(first);
+    const sheet = onlySheet();
+    renderHeaders(first, second, other);
+    expect(onlySheet()).toBe(sheet);
+    const otherSheet = onlySheet(otherDocument);
+    renderHeaders(second, other);
+    expect(onlySheet()).toBe(sheet);
+    renderHeaders(other);
+    expect(sheets()).toHaveLength(0);
+    expect(onlySheet(otherDocument)).toBe(otherSheet);
+    renderHeaders();
+    expect(sheets(otherDocument)).toHaveLength(0);
   });
 
   it('keeps its height until the next frame and reports each change before it', () => {

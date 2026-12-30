@@ -981,7 +981,7 @@
     },
     "spaceNav": {
       "openingPage": "При открытии пространства",
-      "resumeOpeningPage": "Продолжить с того места, где я остановился",
+      "resumeOpeningPage": "Последний экран",
       "toggleSpaceRooms": "Показать или скрыть комнаты в {{name}}",
       "allThreadsIn": "Все треды в пространстве «{{name}}»",
       "overview": "Обзор",
@@ -4031,6 +4031,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Открыть запланированные задачи: {{schedules}}",
     "thisThread": "Эта ветка",
     "elsewhereInRoom": "В других местах этой комнаты",
     "filterAll": "Все",
