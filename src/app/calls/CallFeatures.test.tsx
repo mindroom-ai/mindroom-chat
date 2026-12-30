@@ -86,7 +86,7 @@ const runningCall = (
   withdrawal = Promise.resolve(),
   microphone = true,
   phase: CallPhase = 'connected',
-  hasAnnouncedMembership = true
+  ownsMembership = true
 ) => {
   const leave = vi.fn(() => withdrawal);
   const active = {
@@ -94,7 +94,7 @@ const runningCall = (
     call: {
       room: { roomId: '!call:calls.test' },
       leave,
-      hasAnnouncedMembership,
+      ownsMembership,
       get stopped() {
         return phase === 'failed' || leave.mock.calls.length > 0;
       },

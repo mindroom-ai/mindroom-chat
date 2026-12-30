@@ -129,7 +129,7 @@ function CallResume() {
     };
     const ownedRoomId = () => {
       const call = liveCall();
-      return call?.hasAnnouncedMembership ? call.room.roomId : undefined;
+      return call?.ownsMembership ? call.room.roomId : undefined;
     };
     void (async () => {
       await whenServerSynced(mx);
