@@ -111,7 +111,6 @@ describe('timeline row sizing', () => {
         chronologicalRoom: true,
         hasRoomLeadingTile: true,
         roomRowsRef: { current: rows },
-        roomWindowRows: rows.slice(start),
         activeRangeRef: { current: { start, end: rows.length } },
         hiddenIds: new Set(['$hidden']),
       }).estimateSize(rows.length - start);
@@ -170,7 +169,9 @@ describe('timeline row sizing', () => {
 
     const zoom = { foldedBodyPx: 220 };
     expect(roomTimelineRowSizing({ ...room, ...zoom }).estimateSize(0)).toBe(68.5 + 220);
-    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(threadChrome + 220);
+    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(
+      threadChrome + 220
+    );
   });
 });
 
