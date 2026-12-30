@@ -109,6 +109,7 @@ it('shows the entire literal Agent Keys edit above decisions without a disclosur
 
 it.each([
   ['a policy approval', { explicit_confirmation: undefined }],
+  ['a resolved receipt', { status: 'approved' }],
   ['a partial preview', { arguments_truncated: true }],
   ['an attachment', { full_arguments_url: 'mxc://example.org/key-edit' }],
 ])('keeps the normal disclosure for %s of the key edit', (_kind, fields) => {
