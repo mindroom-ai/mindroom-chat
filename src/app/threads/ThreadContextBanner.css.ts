@@ -1,4 +1,11 @@
-import { globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
+import {
+  createVar,
+  fallbackVar,
+  globalStyle,
+  keyframes,
+  style,
+  type CSSProperties,
+} from '@vanilla-extract/css';
 import { config, color, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
@@ -39,9 +46,11 @@ const whenCompact = (compact: CSSProperties) => ({
 
 // No top margin: under the room header, a strip between them would show the scrolled messages, cut
 // in half. Beside the messages, with no room header, its header draws the gap (`GapAbove`).
+const bannerPadding = createVar();
 const BannerLayout = style({
+  vars: { [bannerPadding]: config.space.S300 },
   margin: `0 ${config.space.S300} ${THREAD_BANNER_BOTTOM_MARGIN}`,
-  padding: config.space.S300,
+  padding: bannerPadding,
   borderRadius: corner.dialog,
   position: 'relative',
   pointerEvents: 'auto',
@@ -52,7 +61,12 @@ const BannerLayout = style({
       borderRadius: corner.card,
     },
   },
-  '@media': { [shortViewport]: { padding: config.space.S200, borderRadius: corner.composer } },
+  '@media': {
+    [shortViewport]: {
+      vars: { [bannerPadding]: config.space.S200 },
+      borderRadius: corner.composer,
+    },
+  },
 });
 
 export const CompactHidden = style(whenCompact({ display: 'none' }));
@@ -427,9 +441,13 @@ globalStyle(
   }
 );
 
+const metadataEndReach = createVar();
+const halfSubtitleGap = `calc(0.5 * ${config.space.S100})`;
 export const MetadataChip = style([
-  // Reach halfway into the subtitle gap; never cover the title or a neighboring chip.
-  touchTarget('0px', '', { blockReach: `calc(0.5 * ${config.space.S100})` }),
+  touchTarget('0px', '', {
+    blockStartReach: halfSubtitleGap,
+    blockReach: fallbackVar(metadataEndReach, bannerPadding),
+  }),
   {
     display: 'inline-flex',
     alignItems: 'center',
@@ -444,9 +462,9 @@ export const MetadataChip = style([
     font: 'inherit',
     cursor: 'pointer',
     ':hover': { backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)' },
-    '@media': {
-      '(pointer: coarse)': { minBlockSize: '40px' },
-      [shortViewport]: { minBlockSize: '28px' },
+    selectors: {
+      // A later subtitle may wrap below this chip. Leave its own box and half the gap clear.
+      [`${ScheduledWrap}:not(:last-child) > &`]: { vars: { [metadataEndReach]: halfSubtitleGap } },
     },
     ':focus-visible': { outline: `2px solid currentColor`, outlineOffset: '2px' },
   },
