@@ -54,6 +54,7 @@ import {
 import { getThreadLastActivityTs } from '../event-store/threads/useThreadLastActivityTs';
 import { getEventReactions, roomHaveUnread } from '../matrix/room';
 import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
+import { INLINE_MEDIA_CONTENT_KEY } from '../matrix/protocol/inlineMedia';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
@@ -67,6 +68,8 @@ import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { RoomProvider } from '../matrix/hooks/useRoom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { loadedImage } from '../messages/content/__tests__/imageFixtures';
+import * as imageOriginal from '../messages/content/imageOriginal';
 import * as messageCopyText from '../messages/messageCopyText';
 import * as messageRenderers from '../plugins/messageRenderers';
 import { settingsAtom } from '../preferences/settings';
@@ -2326,13 +2329,81 @@ describe('silent scheduled audits', () => {
     }
   );
 
-  const scheduledPrompt = () =>
+  const scheduledPrompt = (extra = {}) =>
     event('$trigger', 20, 'm.room.message', {
       msgtype: 'm.text',
       body: 'Check the sample',
       'com.mindroom.source_kind': 'scheduled',
       'io.mindroom.scheduled_task_id': 'sample-task',
+      ...extra,
     });
+
+  it('restores encrypted inline images when expanding a paired schedule', async ({
+    onTestFinished,
+  }) => {
+    const { mx, room } = fixture();
+    const valid = 'mxc://example.org/sample-image';
+    const malformed = 'mxc://example.org/invalid-image';
+    const prompt = scheduledPrompt({
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p><img src="${valid}" alt="Sample image"><img src="${malformed}" alt="Invalid image"></p>`,
+      [INLINE_MEDIA_CONTENT_KEY]: {
+        [valid]: {
+          url: valid,
+          v: 'v2',
+          key: {
+            kty: 'oct',
+            key_ops: ['encrypt', 'decrypt'],
+            alg: 'A256CTR',
+            k: 'sample',
+            ext: true,
+          },
+          iv: 'sample',
+          hashes: { sha256: 'sample' },
+          mimetype: 'image/png',
+        },
+        [malformed]: { url: malformed, v: 'v1' },
+      },
+    });
+    const audit = run('$audit-inline-images', 40, { description: 'Check sample images' });
+    const projected = projectRoom([prompt, audit], { room });
+    expect(projected.projection.rows).toEqual([audit]);
+
+    const blobUrl = 'blob:sample-image';
+    const load = vi
+      .spyOn(imageOriginal, 'loadImageOriginal')
+      .mockResolvedValue(loadedImage(blobUrl));
+    onTestFinished(() => {
+      load.mockRestore();
+    });
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    renderProjectedRoom(room, projected);
+    fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
+    expect(load).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /check sample images/i, expanded: false }));
+
+    expect.soft(screen.queryByRole('button', { name: 'Invalid image' })).toBeNull();
+    const image = await screen.findByRole('img', { name: 'Sample image' });
+    expect(image.getAttribute('src')).toBe(blobUrl);
+    expect(load).toHaveBeenCalledExactlyOnceWith(
+      mx,
+      expect.objectContaining({
+        url: valid,
+        encInfo: expect.objectContaining({ url: valid, v: 'v2' }),
+        owner: {
+          roomId: ROOM,
+          eventId: '$trigger',
+          revisionTs: prompt.getTs(),
+          revisionId: '',
+          redacted: false,
+        },
+      })
+    );
+    expect(screen.getByText('Invalid image')).toBeTruthy();
+    expect(screen.queryByRole('img', { name: 'Invalid image' })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
 
   it.each([false, true])(
     'places room unread on an audit holding an unread scheduled prompt (later message=%s)',

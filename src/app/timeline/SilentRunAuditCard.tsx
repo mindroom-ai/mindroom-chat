@@ -15,6 +15,7 @@ import { useRoomOptionally } from '../matrix/hooks/useRoom';
 import { trimReplyFromBody } from '../matrix/room';
 import { getFormattedMessageBody } from '../messages/content/bodyUrls';
 import { RenderBody } from '../messages/content/RenderBody';
+import { useInlineMedia } from '../messages/content/useInlineMedia';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../messages/html/react-custom-html-parser';
 import { Time } from '../messages/Time';
 import { TodoPokeMarker } from '../messages/TodoPokeMarker';
@@ -252,6 +253,7 @@ function SilentRunAuditCard({
 function WakeBody({ wake }: { wake: FoldedWake }) {
   const mx = useMatrixClient();
   const roomId = wake.event.getRoomId();
+  const inlineMedia = useInlineMedia(wake.content, wake.event);
   const parserOptions = useMemo(
     () =>
       getReactCustomHtmlParser(mx, roomId, {
@@ -274,6 +276,7 @@ function WakeBody({ wake }: { wake: FoldedWake }) {
         customBody={customBody}
         htmlReactParserOptions={parserOptions}
         linkifyOpts={LINKIFY_OPTS}
+        inlineMedia={inlineMedia}
       />
     </div>
   );

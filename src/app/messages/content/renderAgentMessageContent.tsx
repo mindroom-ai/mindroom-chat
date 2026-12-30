@@ -22,16 +22,13 @@ import {
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
-import {
-  getEventAttachmentOwner,
-  type EventAttachmentOwner,
-} from '../../matrix/protocol/eventAttachments';
+import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
-import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from '../../matrix/protocol/inlineMedia';
 import { COMPACTIONS_CONTENT_KEY, readReplyCompactions } from '../../matrix/protocol/compactions';
 import { MEmote, MNotice, MText } from './MsgTypeRenderers';
 import { getFormattedMessageBody } from './bodyUrls';
 import { RenderBody } from './RenderBody';
+import { useInlineMedia } from './useInlineMedia';
 import { useBodySanitizeOptions } from './useBodySanitizeOptions';
 import { BrokenContent } from './BrokenContent';
 import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
@@ -215,11 +212,7 @@ function AgentRenderBody({
   canvases,
 }: AgentRenderBodyProps) {
   const { mEvent, fromMindroomAgent = false, htmlReactParserOptions } = options;
-  const rawInlineMedia = markerContent[INLINE_MEDIA_CONTENT_KEY];
-  const inlineMedia = useMemo(() => {
-    const entries = readInlineMedia(rawInlineMedia);
-    return entries ? { entries, owner: getEventAttachmentOwner(mEvent) } : undefined;
-  }, [rawInlineMedia, mEvent]);
+  const inlineMedia = useInlineMedia(markerContent, mEvent);
   const toolOptions = useToolTraceMarkerParserOptions(
     htmlReactParserOptions,
     markerContent,
