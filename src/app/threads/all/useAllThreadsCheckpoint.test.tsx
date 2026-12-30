@@ -6849,37 +6849,46 @@ it.each(['all', 'space'] as const)(
     const writes = vi.spyOn(CSSStyleDeclaration.prototype, 'setProperty');
     let area: HTMLElement | null = null;
     let heights: [number, number] = [44, 72];
-    let beforeToolbar: ReturnType<typeof readInsets> | undefined;
-    let beforeDock: ReturnType<typeof readInsets> | undefined;
-    let atListLayout: ReturnType<typeof readInsets> | undefined;
-    let atListDeparture: ReturnType<typeof readInsets> | undefined;
+    type Insets = ReturnType<typeof readInsets>;
+    let firstReads: Partial<Record<'toolbar' | 'dock' | 'list', Insets>> = {};
+    let atListDeparture: Insets | undefined;
     let departing = false;
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
       this: HTMLElement
     ) {
       if (this.hasAttribute('data-space-composer')) {
-        beforeDock = readInsets(this.parentElement);
+        firstReads.dock ??= readInsets(this.parentElement);
         return heights[1];
       }
       if (!this.querySelector(':scope > [data-room-thread-overview]')) return 0;
       area = this.parentElement;
-      beforeToolbar = readInsets(area);
-      writes.mockClear();
+      if (!firstReads.toolbar) {
+        firstReads.toolbar = readInsets(area);
+        writes.mockClear();
+      }
       return heights[0];
     });
     const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement
     ) {
-      if (this.hasAttribute(listAttr)) atListLayout = readInsets(area);
-      if (departing && this.hasAttribute('data-scroll-anchor')) atListDeparture = readInsets(area);
+      if (this.hasAttribute(listAttr)) {
+        firstReads.list ??= readInsets(this.parentElement?.parentElement ?? null);
+      }
+      if (departing && this.hasAttribute('data-scroll-anchor')) {
+        atListDeparture ??= readInsets(area);
+      }
       return rect.call(this);
     });
 
     const view = render(page, { wrapper });
-    expect(beforeToolbar).toEqual(['', '']);
-    expect(beforeDock).toEqual(['44px', '']);
-    expect(atListLayout).toEqual(['44px', '72px']);
+    const renderFresh = (next = page) => {
+      firstReads = {};
+      view.rerender(next);
+    };
+    expect(firstReads.toolbar).toEqual(['', '']);
+    expect(firstReads.dock).toEqual(['44px', '']);
+    expect(firstReads.list).toEqual(['44px', '72px']);
     await screen.findByText('Orchard bench');
 
     heights = [56, 92];
@@ -6890,10 +6899,10 @@ it.each(['all', 'space'] as const)(
     departing = true;
     view.rerender(null);
     departing = false;
-    view.rerender(page);
-    expect(beforeToolbar).toEqual(['56px', '92px']);
+    renderFresh();
+    expect(firstReads.toolbar).toEqual(['56px', '92px']);
     expect(atListDeparture).toEqual(['56px', '92px']);
-    expect(atListLayout).toEqual(['56px', '92px']);
+    expect(firstReads.list).toEqual(['56px', '92px']);
     const insetWrites = writes.mock.calls.filter((_, i) => writes.mock.contexts[i] === area?.style);
     expect(insetWrites).toEqual([]);
     await waitFor(() => expect(list().scrollTop).toBe(35));
@@ -6910,15 +6919,15 @@ it.each(['all', 'space'] as const)(
 
     view.rerender(null);
     heights = [64, 108];
-    view.rerender(page);
-    expect(beforeToolbar).toEqual(['60px', '100px']);
-    expect(beforeDock).toEqual(['64px', '100px']);
-    expect(atListLayout).toEqual(['64px', '108px']);
-    view.rerender(
+    renderFresh();
+    expect(firstReads.toolbar).toEqual(['60px', '100px']);
+    expect(firstReads.dock).toEqual(['64px', '100px']);
+    expect(firstReads.list).toEqual(['64px', '108px']);
+    renderFresh(
       <AllThreadsView scope={kind === 'space' ? ALL_THREADS_SCOPE : { kind: 'space', space }} />
     );
-    expect(beforeToolbar).toEqual(['', '']);
-    expect(atListLayout).toEqual(['64px', '108px']);
+    expect(firstReads.toolbar).toEqual(['', '']);
+    expect(firstReads.list).toEqual(['64px', '108px']);
   }
 );
 
