@@ -788,6 +788,14 @@ describe('unavailable Mermaid diagrams', () => {
     [{ error: 'Lexical error on line 4. Unrecognized text.' }, 'syntax'],
     [{ error: 'Parsing failed: unexpected token', errorName: 'MermaidParseError' }, 'syntax'],
     [{ error: 'Parsing failed:\nLexer error on line 3: unexpected token' }, 'syntax'],
+    [
+      {
+        error:
+          "Parsing failed:  Parse error on line ?, column ?: Expecting token of type ';' but found ``.",
+        errorName: 'Error',
+      },
+      'syntax',
+    ],
     [{ ...syntax, errorName: 'TypeError' }, 'render'],
     [{ error: 'Too many edges' }, 'render'],
   ])('classifies a sandbox reply %j as %s', async (reply, kind) => {

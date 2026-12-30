@@ -100,7 +100,7 @@ const sandboxError = ({ error, errorName }: SandboxResponse): Error => {
   const detail = (error ?? '').slice(0, MAX_ERROR_DETAIL);
   const jison = /^(?:Parse|Lexical) error on line \d+[:.]/.test(detail);
   // Langium's MermaidParseError may inherit the plain Error name in the production bundle.
-  const langium = /^Parsing failed:\s+(?:Parse|Lexer) error on line \d+/.test(detail);
+  const langium = /^Parsing failed:\s+(?:Parse|Lexer) error on line (?:\d+|\?)/.test(detail);
   if (
     errorName === 'MermaidParseError' ||
     ((!errorName || errorName === 'Error') && (jison || langium))
