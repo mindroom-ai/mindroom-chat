@@ -11,6 +11,7 @@ import {
   getActivityRoomPath,
   getConnectPath,
   getDirectRoomPath,
+  getForkKind,
   getHomeRoomPath,
   getSpaceLobbyPath,
   getSpacePath,
@@ -288,6 +289,7 @@ export const getAppPathFromUniversalLink = (incomingUrl: string): string | undef
     forkRoom: crossRoomFork?.forkRoom,
     forkThread: crossRoomFork?.forkThread,
     forkAt,
+    forkKind: threadId && forkAt ? getForkKind(url.searchParams) : undefined,
     focusEvent: !route.isSpacePage && url.searchParams.get('focusEvent') === '1' ? '1' : undefined,
   });
 };

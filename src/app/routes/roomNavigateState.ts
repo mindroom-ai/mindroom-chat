@@ -18,6 +18,8 @@ export type RoomThreadExitTarget = {
   sessionId?: string;
   /** Whether leaving this thread should return to its origin page (e.g., Space All threads). */
   returnToOrigin?: boolean;
+  /** A side question replaces its draft, keeping the exact source entry one step back. */
+  returnToForkSource?: true;
   /** The router index of the overview, which survives a reload of the thread. */
   overviewHistoryIndex?: number;
   /** The opening overview card's scroll-anchor key, which includes the room. */
@@ -103,6 +105,7 @@ const readRoomThreadExitTarget = (value: unknown): RoomThreadExitTarget | undefi
     sessionId: typeof value.sessionId === 'string' ? value.sessionId : undefined,
     ...(value.useRecordedExit === true ? { useRecordedExit: true } : {}),
     ...(value.returnToOrigin === true ? { returnToOrigin: true } : {}),
+    ...(value.returnToForkSource === true ? { returnToForkSource: true } : {}),
     ...readOverviewHistoryIndex(value),
     ...(typeof value.overviewCard === 'string' && { overviewCard: value.overviewCard }),
   };

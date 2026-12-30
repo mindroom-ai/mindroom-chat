@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useStore } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
+import { threadForkPath } from '../../event-store/threads/threadFork';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { phoneDrawerOpenAtom } from '../../members/useMembersDrawer';
@@ -14,12 +15,7 @@ import {
 import { navigateToRoomThread } from '../../navigation/threadNavigation';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { currentHistoryLocation } from '../../routes/historyStack';
-import {
-  getHomePath,
-  getSpaceThreadsPath,
-  getThreadsPath,
-  withSearchParam,
-} from '../../routes/pathUtils';
+import { getHomePath, getSpaceThreadsPath, getThreadsPath } from '../../routes/pathUtils';
 import { Surface, IconButton } from '../../ui/glass/GlassPrimitives';
 import {
   drawerNoticeSlotAtom,
@@ -83,20 +79,11 @@ function ErrorCard({ failure }: { failure: DetachedDictationError }) {
         break;
       case 'fork': {
         const { roomId, forkFrom } = target;
-        const forkRoom = forkFrom.roomId ?? roomId;
-        const forkAt = forkFrom.eventId;
-        const isCrossRoom = forkRoom !== roomId;
         navigateToRoomThread({
           roomId,
           threadId: forkFrom.threadId,
-          eventId: isCrossRoom ? undefined : forkAt,
-          navigateRoomThreadDirect: (destRoomId, threadId, eventId, opts) =>
-            navigatePath(
-              isCrossRoom
-                ? withSearchParam(roomPath(destRoomId), { forkRoom, forkThread: threadId, forkAt })
-                : withSearchParam(roomPath(destRoomId, eventId), { threadId, forkAt }),
-              opts
-            ),
+          navigateRoomThreadDirect: (_roomId, _threadId, _eventId, opts) =>
+            navigatePath(threadForkPath(roomPath, roomId, forkFrom), opts),
           location: currentHistoryLocation(),
         });
         break;

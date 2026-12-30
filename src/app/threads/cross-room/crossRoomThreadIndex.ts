@@ -322,6 +322,16 @@ export const buildRoomThreadSignalsEntry = (
   };
 };
 
+/** Share the room's tag lookup across resolved index misses in one pass. */
+export const createRoomThreadSignalsEntryFallback = (room: Room, userId: string) => {
+  let tags: ReadonlyMap<string, ThreadTagSnapshot> | undefined;
+  return (id: string, record?: ThreadRecord) => {
+    if (record?.status.isResolved && typeof room.getLiveTimeline === 'function')
+      tags ??= getRoomThreadTagSnapshotMap(room);
+    return buildRoomThreadSignalsEntry(room, id, userId, record, tags?.get(id)?.resolvedTs);
+  };
+};
+
 export const buildCrossRoomThreadIndexEntry = ({
   room,
   threadRootId,

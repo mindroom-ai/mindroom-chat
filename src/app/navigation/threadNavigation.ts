@@ -313,6 +313,7 @@ const resolveSameRoomOrigin = (route: OverviewRoute, roomId: string, sessionId?:
   const target = getLocationRoomThreadExitTarget(location);
   return target &&
     !target.returnToOrigin &&
+    !target.returnToForkSource &&
     target.roomId === roomId &&
     sameSession(target, sessionId) &&
     threadOnPage(location) === target.threadId &&
@@ -409,7 +410,17 @@ export const navigateToRoomThread = ({
     joinPathComponent(location) === joinPathComponent(overviewRoute.location)
       ? resolveRecordedOverviewOrigin(overviewRoute, getSessionId())?.target
       : undefined;
+  // Replacing a side question's own entry (Jump to Latest) keeps its way back to the source.
+  const replacedExit =
+    routerOpts?.replace && overviewRoute
+      ? matchingThreadExit(overviewRoute, roomId, getSessionId())
+      : undefined;
+  const sideExit =
+    replacedExit?.returnToForkSource && replacedExit.threadId === threadId
+      ? replacedExit
+      : undefined;
   const origin =
+    sideExit ??
     inherited ??
     (replyOrigin?.roomId === roomId && replyOrigin.threadId === threadId ? replyOrigin : undefined);
   const overviewHistoryIndex =

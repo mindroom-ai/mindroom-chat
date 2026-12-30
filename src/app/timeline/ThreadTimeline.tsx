@@ -26,6 +26,7 @@ import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
 import { ThreadTimelineHeader } from '../threads/ThreadTimelineHeader';
+import { ThreadSelectionAction } from './ThreadSelectionAction';
 import { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import {
@@ -198,6 +199,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewMode,
     forkAt,
     canCompose: canComposeDraft = true,
+    onAskOnTheSide,
   } = props;
   const viewKey = `${room.roomId}|${threadId}`;
   const [restore, clearReadingPlace] = useInitialThreadReadingPlace(
@@ -498,6 +500,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const feature = useTimelineMessageFeature({
     room,
     forkTargetRoom: crossRoomForkTarget,
+    selectionEnabled: !!onAskOnTheSide,
     editor: props.editor,
     threadId,
     ownThreadEvents,
@@ -2068,6 +2071,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   return (
     <HeldInlineCanvasFramingContext value={reportHeldFraming}>
       {viewport}
+      {onAskOnTheSide && feature.forksAnswered && scrollElement && !hideOpeningThreadRows && (
+        <ThreadSelectionAction
+          key={viewKey}
+          scroller={scrollElement}
+          room={room}
+          onAsk={onAskOnTheSide}
+        />
+      )}
     </HeldInlineCanvasFramingContext>
   );
 }

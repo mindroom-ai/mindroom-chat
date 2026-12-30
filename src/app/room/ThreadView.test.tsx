@@ -113,7 +113,7 @@ vi.mock('../timeline/RoomTimeline', () => ({
     state.timeline = props;
     state.replyWriter = composerReplyDraftAtom(props.room.roomId, useConversationDraftView());
     state.timelineLevels = usePowerLevelsContext();
-    return <div data-testid="timeline" />;
+    return <div data-testid="timeline">{props.threadHeader}</div>;
   },
 }));
 vi.mock('../approvals/ThreadApprovalProvider', () => ({
@@ -608,7 +608,7 @@ it("puts the room page's header above the thread and opens it at the event its a
   const header = <b>Banner</b>;
   render(<ThreadView room={room} threadId={THREAD} eventId="$reply" header={header} />);
   expect(state.timeline).toMatchObject({ threadId: THREAD, eventId: '$reply' });
-  expect(state.timeline?.threadHeader).toBe(header);
+  expect(screen.getByTestId('timeline').textContent).toBe('Banner');
 });
 
 it('takes the focus to its reply box as it opens only when asked to', () => {
@@ -784,7 +784,7 @@ describe('a fork draft', () => {
     const header = <b>Banner</b>;
     render(<ThreadView room={room} threadId={THREAD} forkAt="$point" header={header} />);
     expect(state.timeline).toMatchObject({ threadId: THREAD, forkAt: '$point' });
-    expect(state.timeline?.threadHeader).toBe(header);
+    expect(screen.getByTestId('timeline').textContent).toBe('Banner');
     // From the start: text typed while the thread loads belongs to the draft, never to the thread.
     expect(state.composer).toMatchObject({
       threadId: undefined,
@@ -802,6 +802,18 @@ describe('a fork draft', () => {
       replace: true,
     });
     focus.mockRestore();
+  });
+
+  it('uses the fork kind from the route owner rather than the router location', () => {
+    const view = (forkKind?: 'side') => (
+      <MemoryRouter initialEntries={['/?forkKind=side']}>
+        <ThreadView room={room} threadId={THREAD} forkAt="$point" forkKind={forkKind} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(view());
+    expect(state.composer?.forkFrom).toEqual({ threadId: THREAD, eventId: '$point' });
+    rerender(view('side'));
+    expect(state.composer?.forkFrom).toEqual({ threadId: THREAD, eventId: '$point', kind: 'side' });
   });
 
   it('asks the timeline for no draft at a point the server has not confirmed', () => {

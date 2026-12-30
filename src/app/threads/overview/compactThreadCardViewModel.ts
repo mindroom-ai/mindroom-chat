@@ -19,7 +19,7 @@ import {
   getThreadSignalsReader,
   useThreadSignalsVersion,
 } from '../cross-room/threadSignalsReader';
-import { buildRoomThreadSignalsEntry } from '../cross-room/crossRoomThreadIndex';
+import { createRoomThreadSignalsEntryFallback } from '../cross-room/crossRoomThreadIndex';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import type { ThreadSignals } from '../cross-room/threadSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
@@ -48,7 +48,6 @@ import {
   type ThreadWorkflowBucket,
   type ThreadWorkflowStatus,
 } from '../../event-store/threads/threadWorkflow';
-import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import {
@@ -466,7 +465,10 @@ export const useCompactThreadCardViewModels = ({
       currentUserId && typeof mx.on === 'function' ? getThreadSignalsReader(mx) : undefined;
     const signalNow = Date.now();
     let expiry: number | undefined;
-    let tagSnapshots: ReturnType<typeof getRoomThreadTagSnapshotMap> | undefined;
+    const fallbackEntry =
+      reader && currentUserId
+        ? createRoomThreadSignalsEntryFallback(room, currentUserId)
+        : undefined;
     // SDK member objects mutate in place, including people only named in the preview text.
     const members =
       memberVersion ??
@@ -508,18 +510,7 @@ export const useCompactThreadCardViewModels = ({
 
       let signals: ThreadSignals | undefined;
       if (reader && currentUserId) {
-        const indexedEntry = entries.get(threadRootId);
-        if (!indexedEntry && record.status.isResolved && typeof room.getLiveTimeline === 'function')
-          tagSnapshots ??= getRoomThreadTagSnapshotMap(room);
-        const signalsEntry =
-          indexedEntry ??
-          buildRoomThreadSignalsEntry(
-            room,
-            threadRootId,
-            currentUserId,
-            record,
-            tagSnapshots?.get(threadRootId)?.resolvedTs
-          );
+        const signalsEntry = entries.get(threadRootId) ?? fallbackEntry?.(threadRootId, record);
         if (signalsEntry) signals = reader.read(room, signalsEntry, currentUserId, signalNow);
       }
       const waitingKind = threadWaitingKind(signals, record.status);

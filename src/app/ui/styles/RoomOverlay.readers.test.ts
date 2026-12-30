@@ -17,6 +17,7 @@ const READERS = [
   'src/app/threads/overview/CompactRoomView.css.ts',
   'src/app/threads/overview/CompactRoomView.tsx',
   'src/app/timeline/RoomTimelineOverlays.tsx',
+  'src/app/timeline/ThreadSelectionAction.css.ts',
   'src/app/timeline/TimelineMinimap.css.ts',
   'src/app/timeline/TimelineMinimap.tsx',
   'src/app/timeline/TimelineViewport.tsx',

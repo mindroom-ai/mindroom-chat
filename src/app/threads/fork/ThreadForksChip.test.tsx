@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useRef, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { installOverlayFocus } from '../../lib/overlayFocus';
 import { ThreadForksChip } from './ThreadForksChip';
 
 const language = vi.hoisted(() => ({ value: 'en' }));
@@ -70,6 +71,63 @@ describe('ThreadForksChip', () => {
     );
     expect(screen.getByRole('button').textContent).toBe('2 forks');
   });
+
+  it.each(['parent', 'outside'] as const)(
+    'leaves focus on %s when the last grouped question disappears',
+    async (target) => {
+      const container = document.createElement('div');
+      container.id = 'root';
+      document.body.append(container);
+      const stop = installOverlayFocus();
+      const rect = vi
+        .spyOn(HTMLElement.prototype, 'getClientRects')
+        .mockReturnValue([{}] as unknown as DOMRectList);
+      const onOpen = vi.fn();
+      function Card({ grouped }: { grouped: boolean }) {
+        const parent = useRef<HTMLButtonElement>(null);
+        return (
+          <>
+            <button type="button" ref={parent}>
+              Parent
+            </button>
+            {grouped && (
+              <ThreadForksChip
+                room={room}
+                forks={[{ threadId: '$f1', ts: 10 }]}
+                onOpen={onOpen}
+                getFocusFallback={() => parent.current}
+              />
+            )}
+            <button type="button">Outside</button>
+          </>
+        );
+      }
+      try {
+        const { rerender } = render(<Card grouped />, { container });
+        const chip = screen.getByRole('button', { name: '1 side question' });
+        chip.focus();
+        fireEvent.keyDown(chip, { key: 'Enter' });
+        fireEvent.click(chip);
+        const item = await screen.findByRole('menuitem');
+        await waitFor(() => expect(document.activeElement).toBe(item));
+        if (target === 'outside') screen.getByRole('button', { name: 'Outside' }).focus();
+
+        rerender(<Card grouped={false} />);
+
+        expect(screen.queryByRole('menu')).toBeNull();
+        // Let the overlay observer's deferred focus return run even if Outside is already focused.
+        await act(() => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: new RegExp(target, 'i') })
+        );
+        expect(onOpen).not.toHaveBeenCalled();
+      } finally {
+        cleanup();
+        stop();
+        rect.mockRestore();
+      }
+    }
+  );
 
   it('lists each fork with its title and time, and opens the one chosen', () => {
     render(

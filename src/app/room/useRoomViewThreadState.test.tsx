@@ -1284,6 +1284,25 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     });
   });
 
+  it('exits a swipe-restored side question to its source, not the older copy behind it', () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    const source = '/home/!room%3Aexample.org/?threadId=%24source';
+    const { current } = mountThreadState({
+      threadId: '$question',
+      locationState: withRoomThreadExitTargetState(null, {
+        roomId: ROOM_ID,
+        threadId: '$question',
+        exitPath: source,
+        useHistoryBack: false,
+        useRecordedExit: true,
+        returnToForkSource: true,
+      }),
+    });
+    act(() => current().handleExitThread());
+    expect(back).not.toHaveBeenCalled();
+    expect(navigation.navigatePath).toHaveBeenCalledWith(source, { replace: true });
+  });
+
   it('passes an approval review destination to the live Back peek', () => {
     const { page } = mountPhoneStage('Thread');
     const { liveStage, under, over } = makeLiveLayers(page);

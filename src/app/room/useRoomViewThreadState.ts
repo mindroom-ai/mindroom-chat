@@ -369,13 +369,15 @@ export const useRoomViewThreadState = ({
         returnsToRoom,
         returnsToOverview,
       } = resolveThreadExit();
-      if (destinationSource) {
+      const toForkSource = !!exitTarget?.returnToForkSource;
+      if (destinationSource || (toForkSource && !exitTarget.useRecordedExit)) {
         // Keep the original entry's URL, state, and composer rather than reconstructing a route.
         window.history.back();
         return;
       }
-      // The room itself (with no thread open in it) or the All Threads overview that opened it.
-      if (!originPath || (!returnsToRoom && !returnsToOverview)) {
+      // The room itself (with no thread open in it), the All Threads overview that opened it, or
+      // the source of a side question that a swipe restored over an older copy of itself.
+      if (!originPath || (!returnsToRoom && !returnsToOverview && !toForkSource)) {
         toRoom();
         return;
       }
@@ -438,13 +440,14 @@ export const useRoomViewThreadState = ({
     if (!effectiveThreadId) return null;
     const {
       originPeekFocus,
+      exitTarget,
       destinationSource,
       returnsToRoom,
       returnsToOverview,
       returnsToSpaceThreads,
     } = resolveThreadExit();
     // The destination's live timeline is not the source; use the neutral swipe backdrop.
-    if (destinationSource) return null;
+    if (destinationSource || exitTarget?.returnToForkSource) return null;
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
     }

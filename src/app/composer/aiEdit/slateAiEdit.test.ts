@@ -81,6 +81,7 @@ it.each([
       { text: ' there' }
     ),
   ],
+  ['encrypted quote text', paragraph({ text: 'Secret', fromEncryptedMessage: true })],
   ...Object.values(MarkType).map(
     (mark) => [mark, paragraph({ text: 'Hey ', [mark]: true }, { text: 'there' })] as const
   ),
@@ -111,6 +112,25 @@ it.each([
     expect(editor.history.undos).toHaveLength(0);
   }
 );
+
+it('allows editing own text without including encrypted quote text in either context', () => {
+  const editor = draft(
+    paragraph({ text: 'Own prefix ' }, { text: 'Private before', fromEncryptedMessage: true }),
+    paragraph({ text: 'rough' }),
+    paragraph({ text: 'Private after', fromEncryptedMessage: true }, { text: ' own suffix' })
+  );
+  Transforms.select(editor, Editor.range(editor, [1]));
+  const target = plan(editor);
+  expect(target.text.target_text).toBe('rough');
+  expect(target.text.context_before.trim()).toBe('Own prefix');
+  expect(target.text.context_after.trim()).toBe('own suffix');
+  applyAiText(editor, target.range, 'clean');
+  expect(editor.children).toEqual([
+    paragraph({ text: 'Own prefix ' }, { text: 'Private before', fromEncryptedMessage: true }),
+    paragraph({ text: 'clean' }),
+    paragraph({ text: 'Private after', fromEncryptedMessage: true }, { text: ' own suffix' }),
+  ]);
+});
 
 it('keeps a multiline rewrite in one heading with unselected marks intact', () => {
   const editor = draft({

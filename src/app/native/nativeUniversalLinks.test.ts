@@ -141,6 +141,19 @@ describe('native Universal Links', () => {
         `/home/${R}?threadId=$root&forkAt=$point`,
         q(paths.getHomeRoomPath(R), { threadId: '$root', forkAt: '$point' }),
       ],
+      [
+        `/home/${R}/$point?threadId=$root&forkAt=$point&forkKind=side`,
+        q(paths.getHomeRoomPath(R, '$point'), {
+          threadId: '$root',
+          forkAt: '$point',
+          forkKind: 'side',
+        }),
+      ],
+      [
+        `/home/${R}?threadId=$root&forkAt=$point&forkKind=unknown`,
+        q(paths.getHomeRoomPath(R), { threadId: '$root', forkAt: '$point' }),
+      ],
+      [`/home/${R}?forkAt=$point&forkKind=side`, paths.getHomeRoomPath(R)],
       [`/home/${R}?forkAt=$point`, paths.getHomeRoomPath(R)],
       [`/home/${R}?threadId=bad&forkAt=$point`, paths.getHomeRoomPath(R)],
       [`/home/${R}?threadId=$root&forkAt=bad`, q(paths.getHomeRoomPath(R), { threadId: '$root' })],

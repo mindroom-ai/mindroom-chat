@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import { Icon, Text, config, type RectCords } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import type { Room } from 'matrix-js-sdk';
+import { markOverlayDismissed, setOverlayOpenerFallback } from '../../lib/overlayFocus';
 import { ForkIcon } from '../../messages/ForkIcon';
 import * as reactionCss from '../../messages/reactions/Reaction.css';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
@@ -42,10 +43,33 @@ function ForkEntry({ room, fork, onOpen }: { room: Room; fork: ThreadFork; onOpe
  * "2 forks" under the message a thread was forked at, beside its reactions. Its menu lists each
  * fork with its title and when it was made, and opens the one chosen.
  */
-export function ThreadForksChip({ room, forks }: { room: Room; forks: ThreadFork[] }) {
+export function ThreadForksChip({
+  room,
+  forks,
+  onOpen,
+  getFocusFallback,
+}: {
+  room: Room;
+  forks: ThreadFork[];
+  onOpen?: (threadId: string) => void;
+  getFocusFallback?: () => HTMLElement | null;
+}) {
   const { t } = useTranslation();
   const { navigateRoomThread } = useRoomNavigate();
+  const label = t(onOpen ? 'threadFork.sideQuestionCount' : 'threadFork.forkCount', {
+    count: forks.length,
+  });
   const [anchor, setAnchor] = useState<RectCords>();
+  const menuHadFocus = useRef(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(
+    () => () => {
+      // The last grouped question can take its chip and the focused menu with it.
+      const menu = menuRef.current;
+      if (menu?.contains(menu.ownerDocument.activeElement)) markOverlayDismissed(menu);
+    },
+    []
+  );
   // A click outside or Escape closes it; the trap then lets the click through.
   const closeMenu = () => {
     setAnchor(undefined);
@@ -61,16 +85,22 @@ export function ThreadForksChip({ room, forks }: { room: Room; forks: ThreadFork
         aria-expanded={anchor !== undefined}
         data-thread-forks-chip
         // Never flush under the message, as the thread badge keeps off it.
-        style={{ marginBlockStart: config.space.S200 }}
-        onClick={(evt) => setAnchor(evt.currentTarget.getBoundingClientRect())}
+        style={{ marginBlockStart: config.space.S200, ...(onOpen && { alignSelf: 'flex-start' }) }}
+        onClick={({ currentTarget }) => {
+          menuHadFocus.current = false;
+          if (getFocusFallback)
+            setOverlayOpenerFallback(currentTarget, () => getFocusFallback() ?? false);
+          setAnchor(currentTarget.getBoundingClientRect());
+        }}
       >
         <Icon size="100" src={ForkIcon} aria-hidden="true" />
         <Text as="span" size="L400">
-          {t('threadFork.forkCount', { count: forks.length })}
+          {label}
         </Text>
       </button>
       {anchor && (
         <PopOut
+          ref={getFocusFallback ? menuRef : undefined}
           anchor={anchor}
           offset={4}
           align="Start"
@@ -78,13 +108,24 @@ export function ThreadForksChip({ room, forks }: { room: Room; forks: ThreadFork
           content={
             <FocusTrap
               focusTrapOptions={{
-                initialFocus: false,
+                initialFocus: () => {
+                  const doc = menuRef.current?.ownerDocument;
+                  return menuHadFocus.current && doc && doc.activeElement === doc.body
+                    ? undefined
+                    : false;
+                },
                 returnFocusOnDeactivate: false,
                 clickOutsideDeactivates: closeMenu,
                 escapeDeactivates: closeMenu,
               }}
             >
-              <Menu role="menu" aria-label={t('threadFork.forkCount', { count: forks.length })}>
+              <Menu
+                role="menu"
+                aria-label={label}
+                onFocus={() => {
+                  menuHadFocus.current = true;
+                }}
+              >
                 <MenuGroup>
                   {forks.map((fork) => (
                     <ForkEntry
@@ -93,9 +134,11 @@ export function ThreadForksChip({ room, forks }: { room: Room; forks: ThreadFork
                       fork={fork}
                       onOpen={() => {
                         setAnchor(undefined);
-                        navigateRoomThread(room.roomId, fork.threadId, undefined, {
-                          preserveOverviewOrigin: true,
-                        });
+                        if (onOpen) onOpen(fork.threadId);
+                        else
+                          navigateRoomThread(room.roomId, fork.threadId, undefined, {
+                            preserveOverviewOrigin: true,
+                          });
                       }}
                     />
                   ))}

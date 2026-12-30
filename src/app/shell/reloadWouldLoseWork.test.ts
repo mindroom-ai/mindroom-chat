@@ -3,8 +3,11 @@ import { EventStatus, type MatrixClient, type MatrixEvent, type Room } from 'mat
 import { describe, expect, it } from 'vitest';
 import { activeCallAtom, type ActiveCall } from '../calls/callStore';
 import {
+  clearRoomInputDrafts,
   detachedDictationSendsAtom,
+  getHomeAskDraftKey,
   getRoomInputDraftKey,
+  getSpaceThreadsDraftKey,
   pendingVoiceSendDraftAtom,
   type DetachedDictationSend,
   type PendingVoiceSendDraft,
@@ -16,6 +19,7 @@ import {
 import { liveCaptureAtom } from '../composer/capture/liveCapture';
 import type { DictationSession } from '../composer/dictation/dictationSession';
 import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
+import { threadForkDraftId } from '../event-store/threads/threadFork';
 import { reloadWouldLoseWork } from './reloadWouldLoseWork';
 
 const event = (status: EventStatus | null) => ({ status }) as MatrixEvent;
@@ -45,6 +49,43 @@ describe('reloadWouldLoseWork', () => {
       { type: 'paragraph', children: [{ text: 'Hi' }] },
     ]);
     expect(reloadWouldLoseWork(store, client({ room: [null, EventStatus.SENT] }))).toBe(false);
+    expect(reloadWouldLoseWork(store, undefined)).toBe(false);
+  });
+
+  const userId = '@gardener:example.org';
+  const roomId = '!greenhouse:example.org';
+  it.each([
+    ['room', getRoomInputDraftKey(userId, roomId)],
+    [
+      'fork',
+      getRoomInputDraftKey(
+        userId,
+        roomId,
+        threadForkDraftId({ threadId: '$root', eventId: '$reply' })
+      ),
+    ],
+    ['Home', getHomeAskDraftKey(userId)],
+    ['All Threads', getSpaceThreadsDraftKey(userId, 'all-threads')],
+  ])('blocks reload while the %s draft holds encrypted quote text', (_, key) => {
+    const store = createStore();
+    const draft = roomIdToMsgDraftAtomFamily(key);
+    const note = { type: 'paragraph' as const, children: [{ text: 'Typed note' }] };
+    const quoted = (text: string) => ({
+      type: 'block-quote' as const,
+      children: [
+        { type: 'quote-line' as const, children: [{ text, fromEncryptedMessage: true as const }] },
+      ],
+    });
+    const quote = quoted('Encrypted excerpt');
+    store.set(draft, [quote, note]);
+    expect(reloadWouldLoseWork(store, undefined)).toBe(true);
+    store.set(draft, [quoted(''), note]);
+    expect(reloadWouldLoseWork(store, undefined)).toBe(false);
+    store.set(draft, [quote, note]);
+    store.set(draft, []);
+    expect(reloadWouldLoseWork(store, undefined)).toBe(false);
+    store.set(draft, [quote, note]);
+    clearRoomInputDrafts(userId);
     expect(reloadWouldLoseWork(store, undefined)).toBe(false);
   });
 

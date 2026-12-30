@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { hasForegroundWaitingSignal } from '../../event-store/threads/threadWorkflow';
+import type { ThreadRecord } from '../../event-store/threads/types';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { buildRoomThreadSignalsEntry } from './crossRoomThreadIndex';
+import { createRoomThreadSignalsEntryFallback } from './crossRoomThreadIndex';
 import { useWorkflowDeadline } from './useWorkflowDeadline';
 import { noEntriesAtom, roomEntriesAtom } from './roomThreadEntries';
 import { getThreadSignalsReader, subscribeRoomSignals } from './threadSignalsReader';
@@ -53,15 +54,16 @@ export function useRoomSignalsVersion(
   return { version, refresh };
 }
 
-/** Foreground requests on threads that would otherwise rest in Later. */
+/** Foreground requests on the given threads. */
 export const useWaitingThreadIds = (
-  room: Room,
-  mx: MatrixClient,
+  room: Room | undefined,
+  mx: MatrixClient | undefined,
   userId: string | undefined,
-  candidateRootIds: readonly string[]
+  candidateRootIds: readonly string[],
+  getRecord?: (id: string) => ThreadRecord | undefined
 ): ReadonlySet<string> => {
-  const active = candidateRootIds.length > 0 && !!userId && typeof mx?.on === 'function';
-  const roomIds = useMemo(() => [room.roomId], [room.roomId]);
+  const active = !!room && candidateRootIds.length > 0 && !!userId && typeof mx?.on === 'function';
+  const roomIds = useMemo(() => (room ? [room.roomId] : []), [room]);
   const entries = useAtomValue(active ? roomEntriesAtom(room.roomId) : noEntriesAtom);
   const { version, refresh } = useRoomSignalsVersion(mx, roomIds, {
     enabled: active,
@@ -69,13 +71,14 @@ export const useWaitingThreadIds = (
   });
   const { waiting, expiry } = useMemo(() => {
     void version;
-    if (!active || !userId) return NO_WAITING;
+    if (!active || !mx || !userId) return NO_WAITING;
     const now = Date.now();
     const next = new Set<string>();
     let expiry: number | undefined;
     const reader = getThreadSignalsReader(mx);
+    const fallbackEntry = createRoomThreadSignalsEntryFallback(room, userId);
     for (const id of candidateRootIds) {
-      const entry = entries.get(id) ?? buildRoomThreadSignalsEntry(room, id, userId);
+      const entry = entries.get(id) ?? fallbackEntry(id, getRecord?.(id));
       if (!entry) continue;
       const signals = reader.read(room, entry, userId, now);
       if (!hasForegroundWaitingSignal(signals)) continue;
@@ -85,7 +88,7 @@ export const useWaitingThreadIds = (
         expiry = Math.min(expiry ?? Infinity, waitsUntil);
     }
     return { waiting: next, expiry };
-  }, [active, candidateRootIds, entries, mx, room, userId, version]);
+  }, [active, candidateRootIds, entries, getRecord, mx, room, userId, version]);
   useWorkflowDeadline(refresh, expiry);
 
   const previous = useRef(EMPTY);

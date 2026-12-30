@@ -101,6 +101,16 @@ describe('DictationSendErrorNotice', () => {
       'Open thread in Design',
       `${roomPath}?forkRoom=%21notes%3Aexample.org&forkThread=%24release&forkAt=%24checklist`,
     ],
+    [
+      {
+        kind: 'fork',
+        roomId,
+        forkFrom: { ...forkFrom, kind: 'side' },
+        threadTitle: 'Release checklist',
+      },
+      'Open Release checklist',
+      `${roomPath}/%24checklist?threadId=%24release&forkAt=%24checklist&forkKind=side`,
+    ],
     [{ kind: 'room', roomId }, 'Open Design', roomPath],
     [{ kind: 'spaceThreads', spaceId, spaceName: 'Engineering' }, 'Open Engineering', spacePath],
     [{ kind: 'spaceThreads', spaceId }, 'Open Design', spacePath],

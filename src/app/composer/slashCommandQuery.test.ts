@@ -11,6 +11,7 @@ import { LEGACY_MINDROOM_COMMANDS } from './commands/agentCommands';
 
 const commands = {
   me: { name: 'me', description: 'Send an action.' },
+  leave: { name: 'leave', description: 'Leave the room.', run: async () => undefined },
   kick: { name: 'kick', description: 'Kick a user.', run: async () => undefined },
   // MindRoom's commands, which the room's agents answer, are sent as typed.
   list_schedules: { name: 'list_schedules', description: 'List all scheduled tasks.' },
@@ -19,6 +20,11 @@ const commands = {
 } as unknown as Record<string, SlashCommand>;
 
 const line = (...children: unknown[]) => ({ type: 'paragraph', children }) as Descendant;
+
+const quote = (text: string): Descendant => ({
+  type: 'block-quote',
+  children: [{ type: 'quote-line', children: [{ text }] }],
+});
 
 const unknown = (document: Descendant[]) =>
   readUnknownCommand(document, commands, LEGACY_MINDROOM_COMMANDS);
@@ -135,10 +141,20 @@ describe('readUnknownCommand', () => {
       children: [{ type: 'code-line', children: [{ text: '/foobar' }] }],
     };
     expect(unknown([codeBlock as unknown as Descendant])).toBeUndefined();
+    expect(unknown([quote('/foobar')])).toBeUndefined();
   });
 });
 
 describe('readActingCommand', () => {
+  it('does not run a quoted /leave but keeps a typed command’s quoted arguments', () => {
+    expect(
+      readActingCommand([quote('/leave this room'), line({ text: 'What does that do?' })], commands)
+    ).toBeUndefined();
+    expect(
+      readActingCommand([line({ text: '/kick @ada:example.org' }), quote('Reason')], commands)?.args
+    ).toBe('@ada:example.org\nReason');
+  });
+
   it('runs only commands that act, and leaves the others, MindRoom ones included, to send', () => {
     expect(readActingCommand([line({ text: '/kick @ada:example.org' })], commands)).toMatchObject({
       args: '@ada:example.org',
@@ -203,4 +219,12 @@ it('protects slash commands in rich code without changing typed commands or thei
       })
     ).toBe(expected);
   }
+});
+
+it('does not open the slash command menu inside a quote', () => {
+  const editor = createEditor();
+  editor.children = [quote('/leave')];
+  const range = Editor.range(editor, [0, 0]);
+  editor.selection = { anchor: range.focus, focus: range.focus };
+  expect(isSlashCommandQuery(editor, { prefix: '/', text: 'leave', range })).toBe(false);
 });

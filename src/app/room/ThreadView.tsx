@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useInsertionEffect,
@@ -11,6 +12,7 @@ import {
   useState,
 } from 'react';
 import { useStore } from 'jotai';
+import { UNSAFE_LocationContext } from 'react-router-dom';
 import type { Room } from 'matrix-js-sdk';
 import { ReactEditor } from 'slate-react';
 import { RoomInput, type RoomInputProps } from '../composer/RoomInput';
@@ -19,7 +21,7 @@ import {
   isLocalEchoEventId,
   resolveCanonicalThreadRootId,
 } from '../event-store/threads/threadRouteUtils';
-import { threadForkDraftId } from '../event-store/threads/threadFork';
+import { threadForkDraftId, type ThreadForkRef } from '../event-store/threads/threadFork';
 import { isEventId } from '../lib/matrixIds';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -45,8 +47,13 @@ import {
   forgetConversationReply,
 } from '../composer/roomInputDrafts';
 import { RoomTimeline, type RoomTimelineProps } from '../timeline/RoomTimeline';
+import { ThreadBannerAskOnTheSide } from '../threads/ThreadBannerChrome';
 import { usePanelFrame } from '../ui/panels/panelFrameContext';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import {
+  getLocationRoomThreadExitTarget,
+  withRoomThreadExitTargetState,
+} from '../routes/roomNavigateState';
 import { MessageLinkCards } from './MessageLinkCards';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { PaneCollapsedContext, usePaneCollapsed } from '../lib/hooks/usePaneCollapsed';
@@ -85,6 +92,7 @@ export function ThreadView({
   threadId,
   eventId,
   forkAt,
+  forkKind,
   header,
   autoFocus = false,
   hidden = false,
@@ -107,6 +115,7 @@ export function ThreadView({
   roomHeader,
   summaryMap = NO_SUMMARIES,
   onStoreThreadSummary = ignore,
+  onAskOnTheSide,
 }: {
   room: Room;
   /** In a cross-room fork draft, the room whose thread is previewed (read scope); sends go to `room`. */
@@ -115,6 +124,7 @@ export function ThreadView({
   eventId?: string;
   /** A fork draft's fork point, a message of the thread (`?forkAt=`). */
   forkAt?: string;
+  forkKind?: ThreadForkRef['kind'];
   header?: ReactNode;
   autoFocus?: boolean;
   hidden?: boolean;
@@ -146,6 +156,7 @@ export function ThreadView({
   /** The room page's thread summaries, which the thread's own events bring up to date. */
   summaryMap?: ReadonlyMap<string, ThreadSummaryInfo>;
   onStoreThreadSummary?: RoomTimelineProps['onStoreThreadSummary'];
+  onAskOnTheSide?: RoomTimelineProps['onAskOnTheSide'];
 }) {
   const client = useMatrixClient();
   const editor = useEditor();
@@ -154,17 +165,19 @@ export function ThreadView({
   const readRoom = sourceRoom ?? room;
   const isCrossRoomDraft = Boolean(sourceRoom && sourceRoom.roomId !== room.roomId);
   // A fork reads its parent only up to the point, but composes in the destination room.
+  const location = useContext(UNSAFE_LocationContext)?.location;
   const draftForkAt = isEventId(forkAt) ? forkAt : undefined;
   const forkFrom = useMemo(
     () =>
       draftForkAt
         ? {
             ...(isCrossRoomDraft ? { roomId: readRoom.roomId } : {}),
+            ...(forkKind && { kind: forkKind }),
             threadId,
             eventId: draftForkAt,
           }
         : undefined,
-    [draftForkAt, isCrossRoomDraft, readRoom.roomId, threadId]
+    [draftForkAt, forkKind, isCrossRoomDraft, readRoom.roomId, threadId]
   );
   const forkDraftId = forkFrom && threadForkDraftId(forkFrom);
   const knownAgents = isCrossRoomDraft ? undefined : roomHasMindroomAgents;
@@ -232,6 +245,12 @@ export function ThreadView({
   );
   const paneRef = fileDropContainerRef ?? viewRef;
   const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;
+  const askOnTheSide = composerShown && paneAvailable && !forkFrom ? onAskOnTheSide : undefined;
+  const threadHeader = useMemo(
+    () =>
+      header && <ThreadBannerAskOnTheSide value={askOnTheSide}>{header}</ThreadBannerAskOnTheSide>,
+    [askOnTheSide, header]
+  );
   const composerInteractive = paneAvailable && !loadingRoot;
   const dropTarget = composerInteractive ? paneRef : NO_DROPS;
   useShownConversationView(
@@ -277,15 +296,31 @@ export function ThreadView({
     [draft?.view, draft?.getDraftKey, forkView, pluginThread, composerWork]
   );
   const { navigateRoomThread } = useRoomNavigate();
+  const forkExit = location && forkFrom && getLocationRoomThreadExitTarget(location);
   const openFork = useCallback(
     (forkRootId: string) => {
-      navigateRoomThread(roomId, forkRootId, undefined, { replace: true });
+      navigateRoomThread(roomId, forkRootId, undefined, {
+        replace: true,
+        ...(forkExit?.returnToForkSource && {
+          state: withRoomThreadExitTargetState(undefined, { ...forkExit, threadId: forkRootId }),
+        }),
+      });
       return true;
     },
-    [navigateRoomThread, roomId]
+    [forkExit, navigateRoomThread, roomId]
   );
 
-  const focusConversation = useCallback(() => ReactEditor.focus(editor), [editor]);
+  const focusConversation = useCallback(() => {
+    // Slate can miss a blur while syncing its selection.
+    if (
+      ReactEditor.isFocused(editor) &&
+      ReactEditor.isMounted(editor) &&
+      ReactEditor.findDocumentOrShadowRoot(editor).activeElement !==
+        ReactEditor.toDOMNode(editor, editor)
+    )
+      ReactEditor.blur(editor);
+    ReactEditor.focus(editor);
+  }, [editor]);
   useEffect(() => {
     if (!focusRef) return undefined;
     focusRef.current = composerShown ? focusConversation : undefined;
@@ -346,7 +381,8 @@ export function ThreadView({
                       forkAt={draftForkAt}
                       forkTargetRoom={isCrossRoomDraft ? room : undefined}
                       canCompose={composerShown}
-                      threadHeader={header}
+                      onAskOnTheSide={askOnTheSide}
+                      threadHeader={threadHeader}
                       threadHeaderGapAbove={!roomHeader}
                       onThreadLoadError={onThreadLoadError}
                       onThreadHistoryUnavailable={onThreadHistoryUnavailable}

@@ -1,6 +1,7 @@
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -70,6 +71,7 @@ import {
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   ThreadBannerActions,
+  ThreadBannerAskOnTheSide,
   ThreadBannerBackButton,
   ThreadBannerMoveActions,
   ThreadBannerStepShortcuts,
@@ -337,6 +339,7 @@ export function ThreadContextBanner({
   onExpand: expand,
 }: ThreadContextBannerProps) {
   const { t, i18n } = useTranslation();
+  const askOnTheSide = useContext(ThreadBannerAskOnTheSide);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const bannerRef = useRef<HTMLDivElement>(null);
   const glassRef = useLiquidGlass<HTMLDivElement>(bannerRef);
@@ -949,6 +952,7 @@ export function ThreadContextBanner({
           onHideDetails={collapsed ? undefined : () => toggleCollapsed(true)}
           onShowBeside={onShowBeside}
           onShowFull={onShowFull}
+          onAskOnTheSide={askOnTheSide}
           {...{ onKeepOnSide, onSwap, onExpand }}
           shortcutless={!!onClose}
           tagsAtTop={compact}

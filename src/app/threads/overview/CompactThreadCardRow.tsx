@@ -23,6 +23,8 @@ import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store
 import { useObjectMenuTrigger } from '../../ui/useObjectMenuTrigger';
 import { MessageRowBoundary } from '../../messages/content/MessageRowBoundary';
 import { SecondThreadContext, setThreadDragData } from '../../navigation/secondThread';
+import { ThreadForksChip } from '../fork/ThreadForksChip';
+import type { ThreadFork } from '../fork/useThreadForks';
 import { useToggleThreadIgnore } from '../ignore/useThreadIgnoreActions';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import { useInitializeShownThread } from '../useInitializeShownThread';
@@ -46,6 +48,7 @@ export type CompactThreadCardRowProps = {
   motionRowKey?: string;
   roomName?: string;
   leadingBadges?: ReactNode;
+  sideQuestions?: ThreadFork[];
   pinned: boolean;
   canToggle: boolean;
   canPin: boolean;
@@ -71,6 +74,7 @@ export const CompactThreadCardRow = React.memo(
     freeText,
     roomName,
     leadingBadges,
+    sideQuestions,
     pinned,
     canToggle,
     canPin,
@@ -139,6 +143,26 @@ export const CompactThreadCardRow = React.memo(
     // A live call's row shows in its card as in the timeline: who is in the call, Join and
     // Transcript. Once the call ends the card is a thread like any other.
     const callRow = useThreadRootLiveCallRow(room, rootId);
+    const getCardButton = useCallback(
+      () => shellRef.current?.querySelector<HTMLButtonElement>('[data-thread-root-id]') ?? null,
+      []
+    );
+    const attachment = useMemo(
+      () =>
+        (callRow || sideQuestions) && [
+          callRow && <LazyCallRow key="call" {...callRow} />,
+          sideQuestions && (
+            <ThreadForksChip
+              key="side"
+              room={room}
+              forks={sideQuestions}
+              onOpen={onThreadClick}
+              getFocusFallback={getCardButton}
+            />
+          ),
+        ],
+      [callRow, getCardButton, onThreadClick, room, sideQuestions]
+    );
     // Client plugins' marks for the thread, one node per thread so the memoized card does not
     // render again for them. A thread whose first message is still sending has none until the
     // server has confirmed it, so a badge is only ever given the root's own ID.
@@ -165,7 +189,7 @@ export const CompactThreadCardRow = React.memo(
         rootId,
         viewModel,
         anchor: shell?.getBoundingClientRect?.() ?? { x: 0, y: 0, width: 0, height: 0 },
-        trigger: shell?.querySelector?.<HTMLButtonElement>('[data-thread-root-id]') ?? undefined,
+        trigger: getCardButton() ?? undefined,
         initialDialog: 'snooze',
       });
     };
@@ -252,7 +276,7 @@ export const CompactThreadCardRow = React.memo(
                   otherMatchingParticipants={otherMatchingParticipants}
                   onClick={onThreadClick}
                   onOpenBeside={offered ? handleOpenBeside : undefined}
-                  attachment={callRow && <LazyCallRow {...callRow} />}
+                  attachment={attachment}
                   badges={badges}
                   room={room}
                   roomName={roomName}

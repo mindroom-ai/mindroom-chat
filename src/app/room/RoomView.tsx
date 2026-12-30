@@ -71,6 +71,7 @@ import {
 import { ThreadContextBanner } from '../threads/ThreadContextBanner';
 import { CrossRoomForkDraftBanner } from '../threads/fork/CrossRoomForkDraftBanner';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
+import type { ThreadForkRef } from '../event-store/threads/threadFork';
 import { isEventId } from '../lib/matrixIds';
 import {
   canPlayLiveSlide,
@@ -118,8 +119,10 @@ export type RoomViewProps = Omit<
   eventId?: string;
   threadId?: string;
   mainThreadDraftRef?: RoomInputProps['draftAppendRef'];
+  mainThreadFocusRef?: RefObject<(() => void) | undefined>;
   /** The open thread is a fork draft from this message of it (`ThreadView`). */
   forkAt?: string;
+  forkKind?: ThreadForkRef['kind'];
   /** Validated cross-room fork draft to show in the thread column (`ThreadView`). */
   crossRoomFork?: { sourceRoom: Room; threadId: string; forkAt: string };
   /** Back action for an open cross-room fork draft. */
@@ -134,6 +137,7 @@ export type RoomViewProps = Omit<
   entryReturned?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onKeepThread?: (exit: () => void, destination: ViewedPlace) => void;
+  onAskOnTheSide?: RoomTimelineProps['onAskOnTheSide'];
   hasKeptThread?: boolean;
   keepThreadOverview?: ThreadOverviewIdentity;
   allowKeepDrag?: boolean;
@@ -155,8 +159,10 @@ export function RoomView(props: RoomViewProps) {
     eventId,
     threadId,
     forkAt,
+    forkKind,
     crossRoomFork,
     mainThreadDraftRef,
+    mainThreadFocusRef,
     onExitCrossRoomFork,
     focusEventInRoom,
     entryKey,
@@ -166,6 +172,7 @@ export function RoomView(props: RoomViewProps) {
     isAgentDm = false,
     onThreadLoadError,
     onKeepThread,
+    onAskOnTheSide,
     hasKeptThread,
     keepThreadOverview,
     allowKeepDrag,
@@ -529,7 +536,8 @@ export function RoomView(props: RoomViewProps) {
   const hidden = covered || behindPanel || columnFills || pendingFills;
   // Under the column that fills the page, or with focus inside the beside thread column,
   // typing and Escape go to the column's composer instead.
-  const focusColumn = useRef<() => void>(undefined);
+  const ownFocusColumn = useRef<() => void>(undefined);
+  const focusColumn = mainThreadFocusRef ?? ownFocusColumn;
   const focusComposer = useCallback(
     (evt: KeyboardEvent): boolean => {
       const inColumn =
@@ -545,7 +553,7 @@ export function RoomView(props: RoomViewProps) {
       ReactEditor.focus(editor);
       return true;
     },
-    [behindPanel, columnFills, editor, hidden]
+    [behindPanel, columnFills, editor, focusColumn, hidden]
   );
   useTypeToCompose(focusComposer, composerShown && !behindPanel);
 
@@ -935,7 +943,9 @@ export function RoomView(props: RoomViewProps) {
                 forkAt={
                   crossRoomFork ? crossRoomFork.forkAt : peekingForwardOnly ? undefined : forkAt
                 }
+                forkKind={forkKind}
                 header={threadBanner}
+                onAskOnTheSide={onAskOnTheSide}
                 // The banner's title follows the summaries the thread's own events bring.
                 summaryMap={crossRoomFork ? undefined : timelineProps.summaryMap}
                 onStoreThreadSummary={

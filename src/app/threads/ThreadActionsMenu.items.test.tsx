@@ -287,7 +287,7 @@ describe('ThreadActionsMenu rows', () => {
   });
 
   it('lists the banner menu as triage, details, fork & share, view, each with a leading icon', () => {
-    const items = renderMenu({ onHideDetails: () => undefined });
+    const items = renderMenu({ onHideDetails: () => undefined, onAskOnTheSide: vi.fn() });
 
     expect(rows(items)).toEqual([
       { action: 'resolve', label: 'Resolve', icon: glyph(Icons.CheckTwice) },
@@ -297,6 +297,7 @@ describe('ThreadActionsMenu rows', () => {
       { action: 'tags', label: 'Edit tags', icon: glyph(Icons.Bookmark) },
       { action: 'editSummary', label: 'Edit summary', icon: glyph(Icons.Pencil) },
       { action: 'regenerate', label: 'Regenerate summary', icon: glyph(Icons.Bulb) },
+      { action: 'askOnTheSide', label: 'Ask on the side', icon: glyph(ForkIcon) },
       { action: 'fork', label: 'Fork thread', icon: glyph(ForkIcon) },
       { action: 'forkToRoom', label: 'Fork to room…', icon: glyph(ForkIcon) },
       { action: 'copy', label: 'Copy thread link', icon: glyph(Icons.Link) },
@@ -482,7 +483,7 @@ describe('ThreadActionsMenu rows', () => {
     });
   });
 
-  it('copies the open thread as a fork at its latest message the server confirmed', () => {
+  it.each(['askOnTheSide', 'fork'])('%s uses the latest confirmed message', (action) => {
     startFork.mockClear();
     const reply = (id: string, ts: number) =>
       new MatrixEvent({
@@ -505,14 +506,25 @@ describe('ThreadActionsMenu rows', () => {
       }),
     };
     const onClose = vi.fn();
+    const onAskOnTheSide = vi.fn();
     const items = renderMenu({
       room: { ...room, getThread: () => thread } as unknown as Room,
       onClose,
+      onAskOnTheSide,
     });
 
-    act(() => rowOf(items, 'fork')?.click());
-    expect(startFork).toHaveBeenCalledWith({ threadId: '$root', eventId: '$latest' });
+    thread.events.push(reply('$arrived-while-open', 4));
+    act(() => rowOf(items, action)?.click());
+    const expectedPoint = { threadId: '$root', eventId: '$arrived-while-open' };
     expect(onClose).toHaveBeenCalledOnce();
+    if (action === 'askOnTheSide') {
+      expect(onAskOnTheSide).toHaveBeenCalledExactlyOnceWith(expectedPoint);
+      expect(onClose).toHaveBeenCalledBefore(onAskOnTheSide);
+      expect(startFork).not.toHaveBeenCalled();
+    } else {
+      expect(startFork).toHaveBeenCalledExactlyOnceWith(expectedPoint);
+      expect(onAskOnTheSide).not.toHaveBeenCalled();
+    }
   });
 
   it('forks a list card in its own room, but does not offer a same-room fork there without write access', () => {
@@ -522,7 +534,8 @@ describe('ThreadActionsMenu rows', () => {
       roomId: '!foreign:test',
       findEventById: () => new MatrixEvent({ ...rootEvent.event, room_id: '!foreign:test' }),
     } as unknown as Room;
-    const items = renderMenu({ room: foreignRoom, onOpenThread: vi.fn() });
+    const items = renderMenu({ room: foreignRoom, onOpenThread: vi.fn(), onAskOnTheSide: vi.fn() });
+    expect(rowOf(items, 'askOnTheSide')).toBeUndefined();
     act(() => rowOf(items, 'fork')?.click());
     expect(startFork).toHaveBeenCalledWith({ threadId: '$root', eventId: '$root' });
 
@@ -565,11 +578,34 @@ describe('ThreadActionsMenu rows', () => {
     }
   );
 
-  it('offers no Fork thread in a room whose agents answer in the room, where a fork stays empty', () => {
+  it('omits Ask when there is no callback or no confirmed fork point', () => {
+    expect(rowOf(renderMenu(), 'askOnTheSide')).toBeUndefined();
+    expect(
+      rowOf(renderMenu({ rootId: '~!room:test:m1', onAskOnTheSide: vi.fn() }), 'askOnTheSide')
+    ).toBeUndefined();
+  });
+
+  it('does not ask after send permission is lost while the menu is open', () => {
+    const onAskOnTheSide = vi.fn();
+    const onClose = vi.fn();
+    const ask = rowOf(renderMenu({ onAskOnTheSide, onClose }), 'askOnTheSide');
+    expect(ask).toBeDefined();
+    state.canSend = false;
+    act(() => ask?.click());
+    expect(onAskOnTheSide).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('omits Ask and Fork thread in a room whose agents answer in the room', () => {
+    const props = { onAskOnTheSide: vi.fn() };
     state.threadMode = 'room';
-    expect(rowOf(renderMenu(), 'fork')).toBeUndefined();
+    const items = renderMenu(props);
+    expect(rowOf(items, 'fork')).toBeUndefined();
+    expect(rowOf(items, 'askOnTheSide')).toBeUndefined();
     state.threadMode = 'mixed';
-    expect(rowOf(renderMenu(), 'fork')).toBeDefined();
+    const mixed = renderMenu(props);
+    expect(rowOf(mixed, 'fork')).toBeDefined();
+    expect(rowOf(mixed, 'askOnTheSide')).toBeDefined();
   });
 
   it('offers Fork to room… beside Fork thread and starts a cross-room fork on room selection', () => {

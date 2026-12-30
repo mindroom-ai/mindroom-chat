@@ -1,14 +1,17 @@
 import React from 'react';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { threadForkContent } from '../../event-store/threads/threadFork';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
+import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
 import { CompactRoomView, type CompactRoomViewProps } from './CompactRoomView';
 
 const state = vi.hoisted(() => ({
   actionRenderProps: vi.fn(),
   // The thread root of each card render.
   cardRenders: vi.fn(),
+  attachments: vi.fn(),
   canPin: true,
   canToggle: true,
   models: [] as CompactThreadCardViewModel[],
@@ -109,14 +112,23 @@ vi.mock('../../event-store/threads/useThreadPinning', () => ({
 }));
 
 vi.mock('./CompactThreadCard', () => ({
-  CompactThreadCard: React.memo(({ viewModel }: { viewModel: CompactThreadCardViewModel }) => {
-    state.cardRenders(viewModel.id.threadRootId);
-    return (
-      <button type="button" data-thread-root-id={viewModel.id.threadRootId}>
-        {viewModel.titleText}
-      </button>
-    );
-  }),
+  CompactThreadCard: React.memo(
+    ({
+      viewModel,
+      attachment,
+    }: {
+      viewModel: CompactThreadCardViewModel;
+      attachment?: React.ReactNode;
+    }) => {
+      state.cardRenders(viewModel.id.threadRootId);
+      state.attachments(attachment);
+      return (
+        <button type="button" data-thread-root-id={viewModel.id.threadRootId}>
+          {viewModel.titleText}
+        </button>
+      );
+    }
+  ),
 }));
 
 const makeViewModel = (
@@ -236,6 +248,51 @@ describe('CompactRoomView row rendering', () => {
     expect(state.actionRenderProps).toHaveBeenCalledTimes(16);
     expect(state.cardRenders).toHaveBeenCalledTimes(3);
 
+    renderer.unmount();
+  });
+
+  it("does not render a parent's card again while its side questions stay the same", () => {
+    const question = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: '$side',
+      room_id: '!room:server',
+      content: {
+        msgtype: 'm.text',
+        body: 'Use cedar?',
+        ...threadForkContent({ threadId: '$first', eventId: '$first', kind: 'side' }),
+      },
+    });
+    roots.set('$side', question);
+    onTestFinished(() => {
+      roots.delete('$side');
+    });
+    const ids = ['$first', '$side'];
+    state.models = [makeViewModel('$first')];
+    const props = {
+      ...makeProps(),
+      groupSideQuestions: true,
+      threadRootIds: ids,
+      threadRecordMap: new Map(
+        ids.map((threadRootId) => [
+          threadRootId,
+          makeSpaceThreadEntry({ roomId: '!room:server', threadRootId }).threadRecord,
+        ])
+      ),
+    };
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(<CompactRoomView {...props} />);
+    });
+    expect(state.attachments).toHaveBeenLastCalledWith([undefined, expect.anything()]);
+    const cards = state.cardRenders.mock.calls.length;
+    const actions = state.actionRenderProps.mock.calls.length;
+    act(() => renderer.update(<CompactRoomView {...props} />));
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(actions);
+
+    state.updatingThreadRootIds = new Set(['$first']);
+    act(() => renderer.update(<CompactRoomView {...props} />));
+    expect(state.actionRenderProps.mock.calls.length).toBeGreaterThan(actions);
+    expect(state.cardRenders).toHaveBeenCalledTimes(cards);
     renderer.unmount();
   });
 

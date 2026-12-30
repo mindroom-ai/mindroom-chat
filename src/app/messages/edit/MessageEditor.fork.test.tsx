@@ -37,7 +37,7 @@ vi.mock('../../editor/autocomplete/EmoticonAutocomplete', () => ({
 
 afterEach(cleanup);
 
-const fork = { threadId: '$parent', eventId: '$point' };
+const fork = { threadId: '$parent', eventId: '$point', kind: 'side' as const };
 
 it("keeps a fork root's reference in the edit, which MindRoom reads as the message", async () => {
   const original = { msgtype: 'm.text', body: 'Try Porto', ...threadForkContent(fork) };
@@ -73,7 +73,7 @@ it("keeps a fork root's reference in the edit, which MindRoom reads as the messa
   ];
   expect(edit['m.new_content']).toMatchObject({
     body: 'Try Porto and Braga',
-    ...threadForkContent(fork),
+    'io.mindroom.fork': { thread_id: '$parent', event_id: '$point', kind: 'side' },
   });
   expect(onDone).toHaveBeenCalled();
 });

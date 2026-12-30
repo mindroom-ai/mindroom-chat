@@ -4,10 +4,10 @@ import { sealUndoBatch } from '../../editor/history';
 import { toPlainText } from '../../editor/output';
 import { BlockType, MarkType, VOID_BLOCK_TYPES } from '../../editor/types';
 
-const fragmentText = (editor: Editor, range: Range): string => {
+const fragmentText = (editor: Editor, range: Range, omitEncryptedText = false): string => {
   const isBlock = (node: Descendant) => Element.isElement(node) && Editor.isBlock(editor, node);
   const read = (node: Descendant): string => {
-    if (Text.isText(node)) return node.text;
+    if (Text.isText(node)) return omitEncryptedText && node.fromEncryptedMessage ? '' : node.text;
     if (Editor.isVoid(editor, node)) return toPlainText(node);
     return node.children.map(read).join(node.children.some(isBlock) ? '\n' : '');
   };
@@ -51,7 +51,7 @@ const editableLines = new Set<string>([
 const marks = Object.values(MarkType);
 const hasProtectedContent = (node: Descendant): boolean =>
   Text.isText(node)
-    ? Boolean(node.text && marks.some((mark) => node[mark]))
+    ? Boolean(node.text && (node.fromEncryptedMessage || marks.some((mark) => node[mark])))
     : node.type === BlockType.Link || isAtom(node) || node.children.some(hasProtectedContent);
 
 export const prepareAiTarget = (editor: Editor, selection: Range | null) => {
@@ -71,15 +71,11 @@ export const prepareAiTarget = (editor: Editor, selection: Range | null) => {
     return { problem: 'uneditable' } as const;
   const target_text = fragmentText(editor, range);
   if (!target_text.trim()) return { problem: 'noTarget' } as const;
+  const contextText = (range: Range) => fragmentText(editor, range, true);
   const text = {
     target_text,
-    context_before: fragmentText(editor, { anchor: Editor.start(editor, []), focus: start }).slice(
-      -400
-    ),
-    context_after: fragmentText(editor, { anchor: end, focus: Editor.end(editor, []) }).slice(
-      0,
-      400
-    ),
+    context_before: contextText({ anchor: Editor.start(editor, []), focus: start }).slice(-400),
+    context_after: contextText({ anchor: end, focus: Editor.end(editor, []) }).slice(0, 400),
   };
   return { range, text } as const;
 };

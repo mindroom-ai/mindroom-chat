@@ -5,6 +5,7 @@ import type { MatrixClient } from 'matrix-js-sdk/lib/client';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { isEventId, isRoomId } from '../../lib/matrixIds';
+import { withSearchParam } from '../../routes/pathUtils';
 import {
   parseThreadForkRef,
   THREAD_FORK_KEY,
@@ -50,6 +51,7 @@ export const threadForkContent = (
     ...(ref.roomId && ref.roomId !== targetRoomId ? { room_id: ref.roomId } : {}),
     thread_id: ref.threadId,
     event_id: ref.eventId,
+    ...(ref.kind && { kind: ref.kind }),
   },
 });
 
@@ -67,9 +69,7 @@ export const keepThreadForkRef = <T extends Record<string, unknown>>(
 
 /** The thread ID a fork draft keeps its composer text under, apart from its thread's own. */
 export const threadForkDraftId = (ref: ThreadForkRef): string =>
-  ref.roomId
-    ? `fork:${ref.roomId}:${ref.threadId}:${ref.eventId}`
-    : `fork:${ref.threadId}:${ref.eventId}`;
+  `${ref.kind === 'side' ? 'side-fork' : 'fork'}:${ref.roomId ? `${ref.roomId}:` : ''}${ref.threadId}:${ref.eventId}`;
 
 /** The thread an event belongs to: its thread root, or its own ID when it is one. */
 export const ownThreadId = (event: MatrixEvent): string | undefined =>
@@ -242,6 +242,19 @@ export const latestForkPoint = (
     preview.getType() === row.getType();
   return matches(previews.title, title) && matches(previews.reply, event) ? ref : undefined;
 };
+
+/**
+ * The address of the fork draft at `ref` in room `roomId`. In its thread's own room the event is in
+ * the path, so the thread loads around it; in another room `threadId` stays unset.
+ */
+export const threadForkPath = (
+  roomPath: (roomId: string, eventId?: string) => string,
+  roomId: string,
+  { roomId: forkRoom = roomId, threadId, eventId: forkAt, kind: forkKind }: ThreadForkRef
+): string =>
+  forkRoom === roomId
+    ? withSearchParam(roomPath(roomId, forkAt), { threadId, forkAt, forkKind })
+    : withSearchParam(roomPath(roomId), { forkRoom, forkThread: threadId, forkAt, forkKind });
 
 export type CrossRoomForkDraftParams = {
   sourceRoomId: string;

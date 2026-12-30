@@ -1,6 +1,6 @@
 import { BaseRange, Editor, Range } from 'slate';
 import type { AutocompleteQuery } from '../../editor/autocomplete/autocompleteQuery';
-import { rangeTouchesCode } from '../../editor/utils';
+import { rangeTouchesCodeOrQuote } from '../../editor/utils';
 
 export const MINDROOM_COMMAND_PREFIX = '!';
 
@@ -11,7 +11,7 @@ export const getAgentCommandQuery = (
   if (!editor.selection || !Range.isCollapsed(editor.selection)) return undefined;
 
   const word = Editor.string(editor, prevWordRange);
-  if (!word.startsWith(MINDROOM_COMMAND_PREFIX) || rangeTouchesCode(editor, prevWordRange))
+  if (!word.startsWith(MINDROOM_COMMAND_PREFIX) || rangeTouchesCodeOrQuote(editor, prevWordRange))
     return undefined;
 
   const start = Editor.start(editor, []);

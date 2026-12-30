@@ -1,11 +1,12 @@
 import { IconButton } from '../ui/glass/GlassPrimitives';
-import { useContext, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Box, Icon, Icons } from 'folds';
 import { useStore } from 'jotai';
 import { hasOpenOverlay } from '../lib/openOverlay';
+import type { ThreadForkRef } from '../matrix/protocol/threadFork';
 import { TimelineEditInProgress } from '../messages/edit/mediaEditScope';
 import { useComposerWork } from '../navigation/conversationView';
 import { useUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
@@ -17,6 +18,10 @@ import { ExpandIcon, SplitIcon, SwapIcon } from '../ui/panels/panelIcons';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import * as toolbarCss from '../messages/styles.css';
 import * as css from './ThreadContextBanner.css';
+
+export const ThreadBannerAskOnTheSide = createContext<
+  ((target: ThreadForkRef) => void) | undefined
+>(undefined);
 
 export type ThreadBannerBackButtonProps = {
   phone: boolean;

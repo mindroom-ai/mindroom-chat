@@ -25,7 +25,7 @@ import { flushSync } from 'react-dom';
 import { NavigationType, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixEvent, Room as MatrixRoom } from 'matrix-js-sdk';
 import { Box } from 'folds';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
@@ -38,6 +38,7 @@ import { useInert } from '../lib/hooks/useInert';
 import { canvasesEnabled } from '../config/canvases';
 import { useClientConfig } from '../config/useClientConfig';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { useStartThreadFork } from '../threads/fork/useStartThreadFork';
 import type { ViewedPlace } from '../navigation/viewedPlace';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
@@ -116,6 +117,7 @@ import { AttachmentViewer } from '../messages/viewers/AttachmentViewer';
 import { DockAttachmentButton, ViewerOverlay } from '../messages/content/FileContent';
 import { AttachmentSidePanel } from './AttachmentSidePanel';
 import { useAttachmentTabs } from './useAttachmentTabs';
+import { getForkKind } from '../routes/pathUtils';
 import { RoomView, type RoomViewProps } from './RoomView';
 import { useShownThreadComposer } from './useShownThreadComposer';
 import { removeRecentThread } from '../event-store/threads/recentThreads';
@@ -123,7 +125,12 @@ import {
   isConfirmedMatrixEventId,
   isThreadRouteReady,
 } from '../event-store/threads/threadRouteUtils';
-import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/threads/threadFork';
+import {
+  getSameRoomForkAt,
+  parseCrossRoomForkParams,
+  threadForkDraftId,
+  type ThreadForkRef,
+} from '../event-store/threads/threadFork';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { focusedCompactCard } from '../threads/overview/compactCardKeys';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
@@ -190,10 +197,15 @@ import {
 } from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
-import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
+import {
+  getRoomInputDraftKey,
+  restoreTextToDraft,
+  roomIdToMsgDraftAtomFamily,
+} from '../composer/roomInputDrafts';
 import { composerOfferAtom } from '../composer/uploadDraftOffers';
 import { shownConversationViewsAtom } from '../navigation/conversationView';
 import { createParagraphElement } from '../editor/utils';
+import { BlockType } from '../editor/types';
 import { confirmedVoiceThreadId as confirmed } from '../composer/RoomInputExtensions';
 import * as swipeCss from './RoomSidePanelSwipe.css';
 
@@ -359,6 +371,7 @@ function RoomContent() {
     };
   }, [forkSourceRoom, rawCrossRoomFork, room]);
   const isForkDraft = !!sameRoomForkAt || !!crossRoomFork;
+  const forkKind = getForkKind(search);
 
   // The Full view shows no thread routes, so a link to a thread brings the threads back, as an
   // action from a thread does. A direct chat between people always shows Threads.
@@ -441,6 +454,8 @@ function RoomContent() {
     if (canGiveMacAccess) setDesktopAccessModal({ roomId });
   }, [canGiveMacAccess, roomId, setDesktopAccessModal]);
 
+  const startFork = useStartThreadFork(room);
+  const focusMainThread = useRef<() => void>(undefined);
   const panePaused = usePanePaused();
   const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
   const overviewOrigin = useSecondThreadOrigin(client, roomId, threadId);
@@ -919,6 +934,12 @@ function RoomContent() {
                   openInHost={kept.roomId === roomId ? openLocalAction : undefined}
                   onExpand={navigateKept}
                   onSwap={swapThreads}
+                  // Switching rooms can unmount the main fork and discard its staged files.
+                  onAskOnTheSide={
+                    panePaused || (isForkDraft && kept.roomId !== roomId)
+                      ? undefined
+                      : (ref, text) => askOnTheSide(ref, text, secondRoom)
+                  }
                   autoFocus={second.focus}
                   verified={second.verified}
                   onClose={closeSecond}
@@ -1037,6 +1058,38 @@ function RoomContent() {
           exit();
         }
       : undefined;
+  const askOnTheSide = (target: ThreadForkRef, text?: string, sideRoom?: MatrixRoom) => {
+    if (blockThreadMove()) return;
+    const source = sideRoom ?? room;
+    const destination = source.roomId;
+    const ref: ThreadForkRef = { threadId: target.threadId, eventId: target.eventId, kind: 'side' };
+    if (text !== undefined) {
+      const fromEncryptedMessage = source.hasEncryptionStateEvent()
+        ? { fromEncryptedMessage: true as const }
+        : undefined;
+      const key = getRoomInputDraftKey(ownUserId, destination, threadForkDraftId(ref));
+      restoreTextToDraft(store, key, [
+        {
+          type: BlockType.BlockQuote,
+          children: text.split(/\r?\n/).map((line) => ({
+            type: BlockType.QuoteLine,
+            children: [{ text: line, ...fromEncryptedMessage }],
+          })),
+        },
+        createParagraphElement(),
+      ]);
+    }
+    if (
+      destination === roomId &&
+      ref.threadId === threadId &&
+      ref.eventId === sameRoomForkAt &&
+      forkKind === ref.kind
+    ) {
+      focusMainThread.current?.();
+      return;
+    }
+    startFork({ ...ref, roomId: destination }, destination);
+  };
   const secondSurface = shown?.id === 'thread';
   const secondShown = secondFits && secondSurface ? kept?.rootId : undefined;
   // The return shortcut also unfolds a call that is already open.
@@ -1740,7 +1793,9 @@ function RoomContent() {
                     eventId={eventId}
                     threadId={routedThreadId}
                     forkAt={sameRoomForkAt}
+                    forkKind={forkKind}
                     mainThreadDraftRef={mainThreadDraftRef}
+                    mainThreadFocusRef={focusMainThread}
                     crossRoomFork={crossRoomFork}
                     onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
                     focusEventInRoom={focusEventInRoom}
@@ -1752,6 +1807,7 @@ function RoomContent() {
                     joinRequestCount={joinRequestCount}
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
+                    onAskOnTheSide={panePaused ? undefined : askOnTheSide}
                     hasKeptThread={!!kept}
                     keepThreadOverview={overviewOrigin}
                     allowKeepDrag={secondFits}

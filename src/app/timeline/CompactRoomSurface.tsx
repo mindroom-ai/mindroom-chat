@@ -77,6 +77,7 @@ export function CompactRoomSurface({
         filterBarShown={state.filterBarShown}
         staleCleanup={state.staleCleanup}
         scopeStaleCleanup={hasChosenThreadFilters(threadFilterState, COMPACT_FILTER_DEFAULTS)}
+        groupSideQuestions
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}
         expandDone={resolved === 'include' && statusMode !== 'or'}

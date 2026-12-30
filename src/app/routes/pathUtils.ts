@@ -107,6 +107,9 @@ export const joinPathComponent = (path: {
   hash?: string;
 }): string => `${path.pathname}${path.search ?? ''}${path.hash ?? ''}`;
 
+export const getForkKind = (search: URLSearchParams): 'side' | undefined =>
+  search.get('forkKind') === 'side' ? 'side' : undefined;
+
 /** Appends search parameters to a path, skipping undefined values. */
 export const withSearchParam = <T extends Record<string, string | undefined>>(
   path: string,

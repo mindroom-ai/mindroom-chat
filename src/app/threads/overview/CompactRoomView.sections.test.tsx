@@ -4,6 +4,7 @@ import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { threadForkContent } from '../../event-store/threads/threadFork';
 import { getRoomPinnedEventIds, setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { ShortcutRoot } from '../../shell/shortcuts/ShortcutRoot';
@@ -16,10 +17,12 @@ import {
   setPendingThreadTag,
   settlePendingThreadTags,
 } from '../tags/threadTagPending';
+import { useSnoozeNow } from '../tags/useSnoozeNow';
 import type { ThreadActionsMenuProps } from '../ThreadActionsMenu';
 import {
   type CompactFocusRequest,
   isCompactFocusRequestOpen,
+  meetCompactFocusRequest,
   takeCompactFocusRequest,
 } from './compactFocusRequest';
 import {
@@ -124,6 +127,7 @@ vi.mock('../ThreadActionsMenu', () => ({
     </button>
   ),
 }));
+vi.mock('../../navigation/useRoomNavigate', () => ({ useRoomNavigate: () => ({}) }));
 vi.mock('../../i18n/useRelativeTime', () => ({ useRelativeTime: () => '' }));
 vi.mock('./ThreadCardDetails', () => ({ ThreadCardDetails: () => null }));
 vi.mock('react-i18next', () => ({
@@ -168,6 +172,7 @@ const view = (
     listTimeBandsEnabled={listTimeBandsEnabled}
     onThreadClick={vi.fn()}
     compactRoomScrollStateRef={{ current: viewMemory }}
+    groupSideQuestions
     sectionsNow={sections ? NOW : undefined}
     columnsMode={columnsMode}
     filterScopeKey={filterScopeKey}
@@ -232,6 +237,410 @@ afterEach(() => {
   vi.useRealTimers();
   clearCompactRoomSectionsStore(ME);
   localStorage.clear();
+});
+
+const sideQuestion = '$side-question';
+const seedSideQuestion = () => {
+  roots.set(
+    sideQuestion,
+    new MatrixEvent({
+      event_id: sideQuestion,
+      room_id: ROOM_ID,
+      type: EventType.RoomMessage,
+      sender: ME,
+      content: {
+        msgtype: 'm.text',
+        body: 'Use cedar?',
+        ...threadForkContent({ threadId: '$a', eventId: '$a', kind: 'side' }),
+      },
+    })
+  );
+  onTestFinished(() => {
+    roots.delete(sideQuestion);
+  });
+};
+const recordsFor = (ids: string[]) =>
+  new Map(
+    ids.map((threadRootId) => [
+      threadRootId,
+      makeSpaceThreadEntry({ roomId: ROOM_ID, threadRootId }).threadRecord,
+    ])
+  );
+
+it('keeps a pinned side question in the pinned tier but groups under a pinned parent', () => {
+  seedSideQuestion();
+  const ids = ['$a', sideQuestion];
+  const records = recordsFor(ids);
+  const draw = () => view(ids, false, room, undefined, false, false, records);
+  const { container, rerender } = render(draw());
+  state.pinned = ['$a'];
+  rerender(draw());
+  expect(screen.getByRole('button', { name: 'threadFork.sideQuestionCount' })).toBeTruthy();
+  state.pinned = [sideQuestion];
+  rerender(draw());
+  expect(
+    container.querySelector(`[data-pinned-threads] [data-thread-root-id="${sideQuestion}"]`)
+  ).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'threadFork.sideQuestionCount' })).toBeNull();
+});
+
+it.each([false, true])(
+  'counts only ungrouped cards in an open section (columns: %s)',
+  (columns) => {
+    seedSideQuestion();
+    const ids = ['$a', sideQuestion, '$done'];
+    state.sections = [
+      { id: 'needsYou', rootIds: [sideQuestion] },
+      { id: 'working', rootIds: ['$a'] },
+      { id: 'done', rootIds: ['$done'] },
+    ];
+    const { container } = render(view(ids, true, room, undefined, columns, false, recordsFor(ids)));
+    const section = (id: string) =>
+      container.querySelector(`[data-compact-${columns ? 'column' : 'section'}="${id}"]`);
+    expect(section('needsYou')?.querySelector('[data-workflow-count]')?.textContent).toBe('0');
+    expect(section('needsYou')?.contains(screen.getByText('threadNav.emptyNeedsYou'))).toBe(true);
+    expect(section('done')?.querySelector('[data-workflow-count]')?.textContent).toBe('1');
+    expect(container.querySelector('[data-thread-root-id="$done"]')).toBeNull();
+  }
+);
+
+it.each([
+  { columns: false, section: 'quiet' },
+  { columns: false, section: 'done' },
+  { columns: true, section: 'quiet' },
+  { columns: true, section: 'done' },
+] as const)(
+  'groups a side question out of the folded $section section (columns: $columns)',
+  ({ columns, section }) => {
+    seedSideQuestion();
+    const ids = ['$a', sideQuestion, '$job'];
+    const draw = (rest: string[], hasBackgroundJob = false) => {
+      state.sections = [
+        { id: 'needsYou', rootIds: ['$a'] },
+        { id: section, rootIds: [sideQuestion, ...rest] },
+      ];
+      const records = recordsFor(ids);
+      if (section === 'done')
+        Object.assign(records.get(sideQuestion)!.status, {
+          isResolved: true,
+          hasBackgroundApproval: true,
+          hasBackgroundJob,
+          scheduledTaskCount: 1,
+          activeTriggerCount: 1,
+        });
+      return view(ids, true, room, undefined, columns, false, records);
+    };
+    const { container, rerender } = render(draw([]));
+    const folded = () =>
+      container.querySelector(`[data-compact-${columns ? 'column' : 'section'}="${section}"]`);
+    expect(screen.getByRole('button', { name: 'threadFork.sideQuestionCount' })).toBeTruthy();
+    expect(folded()).toBeNull();
+    rerender(draw(['$job']));
+    expect(folded()?.querySelector('[data-workflow-count]')?.textContent).toBe('1');
+    expect(container.querySelector('[data-thread-root-id="$job"]')).toBeNull();
+    if (section === 'done') {
+      rerender(draw(['$job'], true));
+      expect(screen.queryByRole('button', { name: 'threadFork.sideQuestionCount' })).toBeNull();
+      expect(folded()?.querySelector('[data-workflow-count]')?.textContent).toBe('2');
+    }
+  }
+);
+
+it.each([false, true])(
+  'groups only quiet side questions with a displayed parent (columns: %s)',
+  (columns) => {
+    const question = sideQuestion;
+    seedSideQuestion();
+    const draw = (
+      parent: 'shown' | 'folded' | 'filtered' | 'resolved',
+      status: Partial<ThreadRecord['status']> = {}
+    ) => {
+      const ids = parent === 'filtered' ? [question, '$job'] : ['$a', question, '$job'];
+      const records = recordsFor(ids);
+      Object.assign(records.get(question)!.status, status);
+      if (parent === 'resolved') records.get('$a')!.status.isResolved = true;
+      state.sections = [
+        { id: 'needsYou', rootIds: ids.filter((id) => id !== '$a' || parent !== 'folded') },
+        ...(parent === 'folded' ? [{ id: 'done' as const, rootIds: ['$a'] }] : []),
+      ];
+      return view(ids, true, room, undefined, columns, false, records);
+    };
+    const viewState = render(draw('shown'));
+    const card = (id: string) =>
+      viewState.container.querySelector<HTMLButtonElement>(`[data-thread-root-id="${id}"]`);
+    expect(card(question)).toBeNull();
+    expect(screen.getByRole('button', { name: 'threadFork.sideQuestionCount' })).toBeTruthy();
+    act(() => {
+      focusCompactCard(card('$a')!);
+    });
+    fireEvent.keyDown(card('$a')!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(card('$job'));
+    for (const status of [
+      { isUnread: true },
+      { isStreaming: true },
+      { hasWaitingSignal: true },
+      { hasFailedSend: true },
+    ]) {
+      viewState.rerender(draw('shown', status));
+      expect(card(question)).not.toBeNull();
+    }
+    for (const parent of ['folded', 'filtered', 'resolved'] as const) {
+      viewState.rerender(draw(parent));
+      expect(card(question)).not.toBeNull();
+    }
+  }
+);
+
+it.each([
+  ['schedule', { scheduledTaskCount: 1, nextScheduledTs: NOW + 100 }],
+  ['trigger', { activeTriggerCount: 1 }],
+] as const)('keeps a side question with a pending %s as its own card', (_, automation) => {
+  seedSideQuestion();
+  state.sections = undefined; // Use the real workflow buckets and counts.
+  const ids = ['$a', sideQuestion];
+  const draw = (layout: 'Group' | 'Columns' | 'List', pending = true) => {
+    const records = recordsFor(ids);
+    if (pending) Object.assign(records.get(sideQuestion)!.status, automation);
+    return view(ids, layout !== 'List', room, undefined, layout === 'Columns', false, records);
+  };
+  const { container, rerender } = render(draw('Group'));
+  const card = (id: string) => `[data-thread-root-id="${id}"]`;
+  const chip = () => screen.queryByRole('button', { name: 'threadFork.sideQuestionCount' });
+  const laterColumn = '[data-compact-column="later"]';
+  for (const layout of ['Group', 'Columns', 'List'] as const) {
+    if (layout !== 'Group') rerender(draw(layout));
+    expect(container.querySelector(card('$a'))).not.toBeNull();
+    expect(container.querySelectorAll(card(sideQuestion)), layout).toHaveLength(1);
+    expect(chip()).toBeNull();
+    if (layout === 'Group') expect(rows()).toEqual(['#needsYou 1', '$a', '#later 1', sideQuestion]);
+    if (layout === 'Columns') {
+      expect(container.querySelector(`${laterColumn} ${card(sideQuestion)}`)).not.toBeNull();
+      expect(container.querySelector(`${laterColumn} [data-workflow-count]`)?.textContent).toBe(
+        '1'
+      );
+    }
+  }
+  rerender(draw('Group', false));
+  expect(container.querySelector(card(sideQuestion))).toBeNull();
+  expect(container.querySelector('[data-compact-section="later"]')).toBeNull();
+  expect(chip()).not.toBeNull();
+});
+
+it.each([false, true])('keeps an addressed side question independent (columns: %s)', (columns) => {
+  seedSideQuestion();
+  const ids = ['$a', sideQuestion];
+  const records = recordsFor(ids);
+  const request: CompactFocusRequest = { eventId: sideQuestion, entryKey: 'saved' };
+  const draw = (focusRequest?: CompactFocusRequest, visibility = 'open') => {
+    const shown = visibility === 'filtered' ? ['$a'] : ids;
+    state.sections =
+      visibility === 'folded'
+        ? [
+            { id: 'needsYou', rootIds: ['$a'] },
+            { id: 'quiet', rootIds: [sideQuestion] },
+          ]
+        : [{ id: 'needsYou', rootIds: shown }];
+    return (
+      <CompactRoomView
+        room={room}
+        threadRootIds={shown}
+        threadRecordMap={records}
+        onThreadClick={vi.fn()}
+        compactRoomScrollStateRef={{ current: viewMemory }}
+        groupSideQuestions
+        sectionsNow={NOW}
+        columnsMode={columns}
+        focusRequest={focusRequest}
+      />
+    );
+  };
+  const { container, rerender } = render(draw(request));
+  const cards = () => container.querySelectorAll(`[data-thread-root-id="${sideQuestion}"]`);
+  const chip = () => screen.queryByRole('button', { name: 'threadFork.sideQuestionCount' });
+  expect(cards()).toHaveLength(1);
+  expect(chip()).toBeNull();
+  meetCompactFocusRequest(viewMemory, request);
+  rerender(draw(request));
+  expect(cards()).toHaveLength(1);
+  expect(chip()).toBeNull();
+  rerender(draw());
+  expect(cards()).toHaveLength(0);
+  expect(chip()).not.toBeNull();
+  for (const [visibility, grouped] of [
+    ['folded', true],
+    ['filtered', false],
+  ] as const) {
+    rerender(draw(request, visibility));
+    expect(cards()).toHaveLength(0);
+    expect(Boolean(chip())).toBe(grouped);
+  }
+});
+
+it('shows a filtered-out side question as a card as soon as its snooze ends', () => {
+  vi.useFakeTimers();
+  seedSideQuestion();
+  const ids = ['$a', sideQuestion];
+  const records = recordsFor(ids);
+  const until = Date.now() + 500;
+  records.get(sideQuestion)!.status.snoozedUntilTs = until;
+  function FilteredCompact() {
+    const now = useSnoozeNow([until]);
+    return view(now < until ? ['$a'] : ids, false, room, undefined, false, false, records);
+  }
+  const { container } = render(<FilteredCompact />);
+  const card = () => container.querySelector(`[data-thread-root-id="${sideQuestion}"]`);
+  expect(card()).toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(500);
+  });
+  expect(card()).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'threadFork.sideQuestionCount' })).toBeNull();
+});
+
+it('keeps a grouped child in the chip through the pressed parent click', () => {
+  seedSideQuestion();
+  state.pinned = ['$a'];
+  const ids = ['$a', sideQuestion];
+  const onThreadClick = vi.fn();
+  const draw = (isUnread: boolean) => {
+    const records = recordsFor(ids);
+    records.get(sideQuestion)!.status.isUnread = isUnread;
+    return (
+      <CompactRoomView
+        room={room}
+        threadRootIds={ids}
+        threadRecordMap={records}
+        groupSideQuestions
+        onThreadClick={onThreadClick}
+        compactRoomScrollStateRef={{ current: viewMemory }}
+      />
+    );
+  };
+  const { container, rerender } = render(draw(false));
+  const card = (id: string) => container.querySelector(`[data-thread-root-id="${id}"]`);
+  const chip = () => screen.queryByRole('button', { name: 'threadFork.sideQuestionCount' });
+  const parent = card('$a')!;
+  const mouse = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+  expect(chip()).not.toBeNull();
+  fireEvent.pointerDown(parent, mouse);
+  rerender(draw(true));
+  fireEvent.pointerUp(parent, mouse);
+  expect(card(sideQuestion)).toBeNull();
+  expect(chip()).not.toBeNull();
+  expect(card('$a')).toBe(parent);
+  fireEvent.click(parent);
+  expect(onThreadClick).toHaveBeenCalledExactlyOnceWith('$a', expect.anything(), expect.anything());
+  expect(card(sideQuestion)).not.toBeNull();
+  expect(chip()).toBeNull();
+  expect(container.querySelector('[data-order-held="true"]')).not.toBeNull();
+});
+
+it('keeps an empty grouping through a press and regroups after cancel', () => {
+  seedSideQuestion();
+  const ids = ['$a', sideQuestion];
+  const draw = (isUnread: boolean) => {
+    const records = recordsFor(ids);
+    records.get(sideQuestion)!.status.isUnread = isUnread;
+    return view(ids, false, room, undefined, false, false, records);
+  };
+  const { container, rerender } = render(draw(true));
+  const card = (id: string) => container.querySelector(`[data-thread-root-id="${id}"]`);
+  const chip = () => screen.queryByRole('button', { name: 'threadFork.sideQuestionCount' });
+  const pointer = { pointerType: 'touch', pointerId: 1, isPrimary: true };
+  const child = card(sideQuestion)!;
+  fireEvent.pointerDown(child, pointer);
+  rerender(draw(false));
+  expect(card(sideQuestion)).toBe(child);
+  expect(chip()).toBeNull();
+  fireEvent.pointerCancel(child, pointer);
+  expect(card(sideQuestion)).toBeNull();
+  expect(chip()).not.toBeNull();
+});
+
+it('does not keep or resurrect an excluded side question in the pressed chip', () => {
+  seedSideQuestion();
+  const ids = ['$a', sideQuestion];
+  const records = recordsFor(ids);
+  const draw = (shown: string[]) => view(shown, false, room, undefined, false, false, records);
+  const { rerender } = render(draw(ids));
+  const chip = () => screen.queryByRole('button', { name: 'threadFork.sideQuestionCount' });
+  fireEvent.pointerDown(chip()!, { isPrimary: true });
+  // The record can still be in the index when the card leaves the current results.
+  rerender(draw(['$a']));
+  expect(chip()).toBeNull();
+  rerender(draw(ids));
+  expect(chip()).toBeNull();
+  fireEvent.pointerCancel(window);
+  expect(chip()).not.toBeNull();
+});
+
+it('keeps keyboard focus on the parent title as its side question regroups', () => {
+  seedSideQuestion();
+  const ids = ['$a', sideQuestion, '$job'];
+  state.sections = [
+    { id: 'needsYou', rootIds: ['$a'] },
+    { id: 'quiet', rootIds: [sideQuestion, '$job'] },
+  ];
+  const draw = (isUnread: boolean) => {
+    const records = recordsFor(ids);
+    records.get(sideQuestion)!.status.isUnread = isUnread;
+    return view(ids, true, room, undefined, false, false, records);
+  };
+  const { container, rerender } = render(draw(true));
+  const title = () => container.querySelector<HTMLButtonElement>('[data-thread-root-id="$a"]')!;
+  const originalTitle = title();
+  act(() => {
+    focusCompactCard(originalTitle);
+  });
+  rerender(draw(false));
+  expect(screen.getByRole('button', { name: 'threadFork.sideQuestionCount' })).toBeTruthy();
+  expect(originalTitle.isConnected).toBe(false);
+  expect(document.activeElement).toBe(title());
+});
+
+it('promotes into Open on pointer cancel even while the parent menu holds order', async () => {
+  seedSideQuestion();
+  const ids = ['$a', sideQuestion, '$job'];
+  const draw = (unread: boolean) => {
+    const records = recordsFor(ids);
+    records.get(sideQuestion)!.status.isUnread = unread;
+    state.sections = unread
+      ? [
+          { id: 'needsYou', rootIds: [sideQuestion, '$a'] },
+          { id: 'working', rootIds: ['$job'] },
+        ]
+      : [
+          { id: 'needsYou', rootIds: ['$a'] },
+          { id: 'quiet', rootIds: [sideQuestion, '$job'] },
+        ];
+    return view(ids, true, room, undefined, false, false, records);
+  };
+  const { container, rerender } = render(draw(false));
+  const card = (id: string) => container.querySelector(`[data-thread-root-id="${id}"]`);
+  const chip = () => screen.queryByRole('button', { name: 'threadFork.sideQuestionCount' });
+  expect(header('quiet').getAttribute('aria-expanded')).toBe('false');
+  expect(chip()).not.toBeNull();
+  expect(card(sideQuestion)).toBeNull();
+  fireEvent.contextMenu(card('$a')!);
+  const dismiss = await screen.findByRole('button', { name: 'Close menu' });
+
+  const pointer = { pointerType: 'touch', pointerId: 1, isPrimary: true };
+  fireEvent.pointerDown(card('$a')!, pointer);
+  rerender(draw(true));
+  expect(chip()).not.toBeNull();
+  expect(rows().slice(0, 2)).toEqual(['#needsYou 1', '$a']);
+  expect(card(sideQuestion)).toBeNull();
+  fireEvent.pointerCancel(card('$a')!, pointer);
+
+  const list = container.querySelector('[data-compact-room-view] > div');
+  expect(list?.getAttribute('data-order-held')).toBe('true');
+  expect(dismiss.isConnected).toBe(true);
+  expect(chip()).toBeNull();
+  expect(rows().slice(0, 3)).toEqual(['#needsYou 2', sideQuestion, '$a']);
+  expect(container.querySelectorAll(`[data-thread-root-id="${sideQuestion}"]`)).toHaveLength(1);
+  expect(card('$job')).toBeNull();
+  fireEvent.click(dismiss);
+  expect(card('$job')).not.toBeNull();
 });
 
 describe('Compact order while scanning with the mouse', () => {
@@ -2083,9 +2492,9 @@ describe('a focus request on the mounted Compact room', () => {
     });
 
     it.each([
-      ['measured', new Map(large.map((id) => [id, {} as ThreadRecord])), false],
+      ['measured', recordsFor(large), false],
       ['still to be measured', new Map<string, ThreadRecord>(), false],
-      ['reader scrolled away', new Map(large.map((id) => [id, {} as ThreadRecord])), true],
+      ['reader scrolled away', recordsFor(large), true],
     ])(
       'handles a cleared filter revealing the addressed card (%s)',
       (_, records, scrolled) => {

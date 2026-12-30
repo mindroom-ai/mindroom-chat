@@ -64,12 +64,15 @@ describe('parseThreadForkRef', () => {
     ).toBeUndefined();
   });
 
-  it('round-trips threadForkContent', () => {
-    const ref = { threadId: '$p', eventId: '$e' };
-    expect(threadForkContent(ref)).toEqual({
-      [THREAD_FORK_KEY]: { thread_id: '$p', event_id: '$e' },
+  it('round-trips the side kind and ignores unknown kinds', () => {
+    const ref = { threadId: '$p', eventId: '$e', kind: 'side' as const };
+    const wire = { thread_id: '$p', event_id: '$e', kind: 'side' };
+    expect(threadForkContent(ref)).toEqual({ [THREAD_FORK_KEY]: wire });
+    expect(parseThreadForkRef({ [THREAD_FORK_KEY]: wire })).toEqual(ref);
+    expect(parseThreadForkRef({ [THREAD_FORK_KEY]: { ...wire, kind: 'future' } })).toEqual({
+      threadId: '$p',
+      eventId: '$e',
     });
-    expect(parseThreadForkRef(threadForkContent(ref))).toEqual(ref);
   });
 
   it('parses optional room_id (including v12 server-less room IDs) and rejects malformed room_id', () => {

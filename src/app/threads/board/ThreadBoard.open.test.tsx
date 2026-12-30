@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { threadForkContent } from '../../event-store/threads/threadFork';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { conversationUnderThreadAtom } from '../../navigation/conversationCover';
 import { runShortcut } from '../../shortcuts/useShortcut';
@@ -235,6 +236,18 @@ describe("ThreadBoard's onOpenThread", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('shows each eligible side question as its own Open card', () => {
+    vi.spyOn(roots.get('$b')!, 'getOriginalContent').mockReturnValue({
+      msgtype: 'm.text',
+      body: '$b',
+      ...threadForkContent({ threadId: '$a', eventId: '$a', kind: 'side' }),
+    });
+    renderBoard();
+    expect(screen.getByRole('heading', { name: 'threadBoard.open 2' })).not.toBeNull();
+    expect(card('$a')).not.toBeNull();
+    expect(card('$b')).not.toBeNull();
   });
 
   it('is told the root of a card that is chosen, before the board opens its thread', () => {

@@ -237,6 +237,55 @@ describe('navigateToRoomThread', () => {
     expect(schedule).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['latest in the side question', '!room:example.org', '$side', true, true],
+    ['a pushed reply jump', '!room:example.org', '$side', false, false],
+    ['a replacement in another room', '!other:example.org', '$side', true, false],
+    ['a replacement in another thread', '!room:example.org', '$ordinary-fork', true, false],
+  ] as const)(
+    'handles a side-question exit for %s',
+    (_label, roomId, threadId, replace, preserves) => {
+      const origin = {
+        roomId: '!room:example.org',
+        threadId: '$side',
+        returnToForkSource: true,
+        exitPath: '/home/!room:example.org/?threadId=$parent',
+      } as const;
+      const source = {
+        pathname: '/home/!room:example.org/$older-reply',
+        search: '?threadId=$side',
+        hash: '',
+        key: 'side-question',
+        state: withRoomThreadExitTargetState(null, origin),
+      };
+      const navigateRoomThreadDirect = vi.fn<NavigateRoomThreadDirect>();
+      navigateToRoomThread({
+        roomId,
+        threadId,
+        eventId: replace ? undefined : '$reply',
+        opts: { replace, preserveOverviewOrigin: true, preserveRoomOrigin: threadId !== '$side' },
+        navigateRoomThreadDirect,
+        location: source,
+        overviewRoute: {
+          mx: { getRoom: () => null } as unknown as MatrixClient,
+          roomToParents: new Map(),
+          directRooms: new Set(),
+          location: source,
+        },
+        getHistoryState: () => null,
+        schedule: () => undefined,
+        replaceHistoryState: () => undefined,
+        isNativeIOSDevice: () => false,
+      });
+      const opts = navigateRoomThreadDirect.mock.calls[0]?.[3];
+      const exit = getRoomThreadExitTargetFromHistoryState({ usr: opts?.state });
+      expect(Boolean(opts?.replace)).toBe(replace);
+      if (preserves) expect(exit).toMatchObject(origin);
+      else expect(exit?.returnToForkSource).toBeUndefined();
+      if (!replace) expect(exit?.exitPath).toBe(`${source.pathname}${source.search}`);
+    }
+  );
+
   it('caches a same-overview replacement only for the entry that committed it', () => {
     const roomId = '!room:example.org';
     const origin = {
