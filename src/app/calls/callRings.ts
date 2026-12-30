@@ -186,7 +186,7 @@ const callerWithdrawal = (room: Room, ring: IncomingRing, notification: MatrixEv
     relation?.rel_type === RelationType.Reference && typeof relation.event_id === 'string'
       ? relation.event_id
       : undefined;
-  const matches = (event: MatrixEvent) => {
+  const matches = (event: MatrixEvent, allowStateKey: boolean) => {
     if (
       !matchesEnum(event.getType(), EventType.GroupCallMemberPrefix) ||
       event.getSender() !== ring.sender ||
@@ -195,11 +195,17 @@ const callerWithdrawal = (room: Room, ring: IncomingRing, notification: MatrixEv
       Object.keys(event.getContent()).length > 0
     )
       return false;
-    if (!parentId || event.getUnsigned().replaces_state === parentId) return true;
+    if (parentId === undefined) return allowStateKey;
+    if (event.getUnsigned().replaces_state === parentId) return true;
+    if (!allowStateKey) return false;
     const key = room.findEventById(parentId)?.getStateKey();
     return key !== undefined && event.getStateKey() === key;
   };
-  return { linked: parentId !== undefined, matches };
+  return {
+    linked: parentId !== undefined,
+    matchesState: (event: MatrixEvent) => matches(event, true),
+    matchesLink: (event: MatrixEvent) => matches(event, false),
+  };
 };
 
 export type RingWatcher = {
@@ -277,10 +283,15 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
           .getLiveTimeline()
           .getState(EventTimeline.FORWARDS)
           ?.getStateEvents(EventType.GroupCallMemberPrefix)
-          .some(withdrawal.matches) ?? false
+          .some(withdrawal.matchesState) ?? false
       );
     };
-    if (confirmed()) {
+    // A redial can already have replaced the withdrawal in room state. In the loaded timeline,
+    // require the exact replaced event: the same state key can belong to several calls.
+    if (
+      confirmed() ||
+      (withdrawal.linked && room.getLiveTimeline().getEvents().some(withdrawal.matchesLink))
+    ) {
       finish(ring, true);
       return false;
     }
@@ -291,7 +302,11 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
     };
     const onState = (change: MatrixEvent) => {
       // A linked withdrawal can be overwritten by a redial before RTC recalculates.
-      if (withdrawal.linked && change.getRoomId() === room.roomId && withdrawal.matches(change)) {
+      if (
+        withdrawal.linked &&
+        change.getRoomId() === room.roomId &&
+        withdrawal.matchesState(change)
+      ) {
         finish(ring, true);
       }
     };
