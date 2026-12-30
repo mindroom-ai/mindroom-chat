@@ -2526,6 +2526,8 @@
       "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Menunggu jawaban Anda: {{tool}}",
       "jobCountFinished": "{{count}} tugas latar belakang selesai",
+      "jobCountEnded": "{{count}} tugas latar belakang berakhir",
+      "jobCountEndedWithFailures": "{{failed}} gagal · {{count}} tugas latar belakang berakhir",
       "groupWorkflows": "Alur kerja · {{number}}",
       "groupSubagents": "Subagen · {{number}}",
       "groupTools": "Alat · {{number}}",

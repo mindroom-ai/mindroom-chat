@@ -967,6 +967,12 @@ it("updates a held sub-agent's unknown outcome when its failure arrives and stil
     'mindroomUi.backgroundJobs.ended'
   );
   expand();
+  expect(toggle()?.querySelector('.Title')?.textContent).toBe(
+    tr('mindroomUi.backgroundJobs.heldStatus', {
+      status: 'mindroomUi.backgroundJobs.ended',
+      tool: task,
+    })
+  );
   ingestRun(
     'empty',
     {
@@ -983,6 +989,7 @@ it("updates a held sub-agent's unknown outcome when its failure arrives and stil
   const failure = 'mindroomUi.subagents.failed';
   expect(container.querySelector('li')?.textContent).toContain(failure);
   const label = tr('mindroomUi.backgroundJobs.heldStatus', { status: failure, tool: task });
+  expect(toggle()?.querySelector('.Title')?.textContent).toBe(label);
   expect(container.querySelector('[role="status"]')?.textContent).toBe(label);
   expect(title()).toBe(label);
 
@@ -1021,8 +1028,40 @@ it.each([
       `mindroomUi.subagents.${label}`
     );
     expect(container.querySelector('[data-job-state]')?.getAttribute('data-job-state')).toBe(dot);
+    expand();
+    expect(toggle()?.querySelector('.Title')?.textContent).toBe(
+      status === 'completed'
+        ? tr('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 })
+        : title()
+    );
   }
 );
+
+it('updates the folded group heading and announcement when a held job fails', () => {
+  state.jobs = [
+    subagentJob('group-child', { subagent: 'group-child', run: 'run-group-child' }),
+    job('tool'),
+  ];
+  render('$thread', true, false, room, undefined, ['Avery']);
+  state.jobs = [];
+  render('$thread', true, false, room, undefined, ['Avery']);
+  const checkHeading = (heading: string) => {
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle()?.querySelector('.Title')?.textContent).toBe(heading);
+    expect(toggle()?.querySelector('.CompactTitle')?.textContent).toBe(heading);
+    expect(title()).toBe(heading);
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(heading);
+  };
+  checkHeading(tr('mindroomUi.backgroundJobs.jobCountEnded', { count: 2 }));
+
+  ingestRun('group-child', { status: 'failed', endedAt: 2 });
+  checkHeading(tr('mindroomUi.backgroundJobs.jobCountEndedWithFailures', { count: 2, failed: 1 }));
+  expand();
+  expect(container.querySelector('.Jobs .Pill')?.textContent).toBe('mindroomUi.subagents.failed');
+  expect(container.querySelector('[data-job-done]')?.textContent).toBe(
+    'mindroomUi.subagents.completed'
+  );
+});
 
 it('marks a folded resumed turn and only borrows the prior title and previous model', () => {
   showUsageDetails(true);

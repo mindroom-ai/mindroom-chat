@@ -2648,6 +2648,8 @@
       "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Esperando tu respuesta: {{tool}}",
       "jobCountFinished": "{{count}} tareas en segundo plano terminadas",
+      "jobCountEnded": "Finalizaron {{count}} tareas en segundo plano",
+      "jobCountEndedWithFailures": "{{failed}} fallaron · Finalizaron {{count}} tareas en segundo plano",
       "groupWorkflows": "Flujos de trabajo · {{number}}",
       "groupSubagents": "Subagentes · {{number}}",
       "groupTools": "Herramientas · {{number}}",

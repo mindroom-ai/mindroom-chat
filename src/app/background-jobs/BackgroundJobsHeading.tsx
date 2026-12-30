@@ -3,7 +3,7 @@ import { IconAlertCircle, IconCircle } from '@tabler/icons-react';
 import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import { JobLogo } from './BackgroundJobRow';
-import type { BackgroundJobsBarModel } from './backgroundJobsPresentation';
+import { isCompletedJob, type BackgroundJobsBarModel } from './backgroundJobsPresentation';
 import * as css from './BackgroundJobsBar.css';
 
 /** The most sub-agent logos several jobs' title stacks. */
@@ -25,9 +25,7 @@ export function BackgroundJobsTitle({
   const { t } = useTranslation();
   const { summary } = model;
   const finished = model.items.every((item) => item.finished);
-  const hasOtherOutcome = model.items.some(
-    ({ heldSubagentOutcome }) => heldSubagentOutcome && heldSubagentOutcome !== 'completed'
-  );
+  const completed = model.items.every(isCompletedJob);
   const logos = model.items.filter((item) => item.subagent).slice(0, STACKED_LOGOS);
   const counts = [
     summary.subagents > 0 && t('mindroomUi.subagents.nested', { count: summary.subagents }),
@@ -42,7 +40,7 @@ export function BackgroundJobsTitle({
   return (
     <>
       <span className={css.TitleIcon}>
-        {finished && hasOtherOutcome ? (
+        {finished && !completed ? (
           <IconCircle size="1rem" aria-hidden />
         ) : (
           <Icon src={finished ? Icons.Check : Icons.Clock} size="100" aria-hidden />

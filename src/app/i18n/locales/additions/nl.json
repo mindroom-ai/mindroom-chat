@@ -2587,6 +2587,8 @@
       "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Wacht op jouw antwoord: {{tool}}",
       "jobCountFinished": "{{count}} achtergrondtaken voltooid",
+      "jobCountEnded": "{{count}} achtergrondtaken beëindigd",
+      "jobCountEndedWithFailures": "{{failed}} mislukt · {{count}} achtergrondtaken beëindigd",
       "groupWorkflows": "Workflows · {{number}}",
       "groupSubagents": "Subagenten · {{number}}",
       "groupTools": "Tools · {{number}}",

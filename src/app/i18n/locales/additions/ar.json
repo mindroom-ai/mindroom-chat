@@ -2831,6 +2831,8 @@
       "heldStatus": "⁨{{status}}⁩: ⁨{{tool}}⁩",
       "awaitingAnswer": "بانتظار إجابتك: ⁨{{tool}}⁩",
       "jobCountFinished": "مهام منتهية في الخلفية: ⁨{{count}}⁩",
+      "jobCountEnded": "انتهت مهام في الخلفية: ⁨{{count}}⁩",
+      "jobCountEndedWithFailures": "فشلت ⁨{{failed}}⁩ · انتهت مهام في الخلفية: ⁨{{count}}⁩",
       "groupWorkflows": "سير العمل · ⁨{{number}}⁩",
       "groupSubagents": "الوكلاء الفرعيون · ⁨{{number}}⁩",
       "groupTools": "الأدوات · ⁨{{number}}⁩",

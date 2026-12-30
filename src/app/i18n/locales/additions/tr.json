@@ -2587,6 +2587,8 @@
       "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Yanıtınız bekleniyor: {{tool}}",
       "jobCountFinished": "{{count}} arka plan işi tamamlandı",
+      "jobCountEnded": "{{count}} arka plan işi sona erdi",
+      "jobCountEndedWithFailures": "{{failed}} başarısız · {{count}} arka plan işi sona erdi",
       "groupWorkflows": "İş akışları · {{number}}",
       "groupSubagents": "Alt ajanlar · {{number}}",
       "groupTools": "Araçlar · {{number}}",

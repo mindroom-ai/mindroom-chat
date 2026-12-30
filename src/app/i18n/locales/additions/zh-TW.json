@@ -2526,6 +2526,8 @@
       "heldStatus": "{{status}}：{{tool}}",
       "awaitingAnswer": "等待你的回答：{{tool}}",
       "jobCountFinished": "{{count}} 個背景工作已完成",
+      "jobCountEnded": "{{count}} 個背景工作已結束",
+      "jobCountEndedWithFailures": "{{failed}} 個失敗 · {{count}} 個背景工作已結束",
       "groupWorkflows": "工作流程 · {{number}}",
       "groupSubagents": "子代理 · {{number}}",
       "groupTools": "工具 · {{number}}",

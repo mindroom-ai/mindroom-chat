@@ -2526,6 +2526,8 @@
       "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "あなたの回答待ち: {{tool}}",
       "jobCountFinished": "バックグラウンドジョブ {{count}} 件が完了",
+      "jobCountEnded": "バックグラウンドジョブ {{count}} 件が終了",
+      "jobCountEndedWithFailures": "{{failed}} 件失敗 · バックグラウンドジョブ {{count}} 件が終了",
       "groupWorkflows": "ワークフロー · {{number}}",
       "groupSubagents": "サブエージェント · {{number}}",
       "groupTools": "ツール · {{number}}",

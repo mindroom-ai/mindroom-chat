@@ -2587,6 +2587,8 @@
       "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "আপনার উত্তরের অপেক্ষায়: {{tool}}",
       "jobCountFinished": "{{count}}টি ব্যাকগ্রাউন্ড কাজ শেষ হয়েছে",
+      "jobCountEnded": "{{count}}টি ব্যাকগ্রাউন্ড কাজ শেষ হয়েছে",
+      "jobCountEndedWithFailures": "{{failed}}টি ব্যর্থ · {{count}}টি ব্যাকগ্রাউন্ড কাজ শেষ হয়েছে",
       "groupWorkflows": "ওয়ার্কফ্লো · {{number}}",
       "groupSubagents": "সাব-এজেন্ট · {{number}}",
       "groupTools": "টুল · {{number}}",

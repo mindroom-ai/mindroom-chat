@@ -2709,6 +2709,8 @@
       "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Ждёт вашего ответа: {{tool}}",
       "jobCountFinished": "Завершено фоновых задач: {{count}}",
+      "jobCountEnded": "Фоновые задачи больше не выполняются: {{count}}",
+      "jobCountEndedWithFailures": "С ошибкой: {{failed}} · Фоновые задачи больше не выполняются: {{count}}",
       "groupWorkflows": "Рабочие процессы · {{number}}",
       "groupSubagents": "Субагенты · {{number}}",
       "groupTools": "Инструменты · {{number}}",

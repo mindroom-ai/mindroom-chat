@@ -78,6 +78,14 @@ const heldSubagentOutcomeOf = (meta?: SubagentMeta): HeldSubagentOutcome => {
 export const heldJobLabel = (t: TFunction, outcome: HeldSubagentOutcome = 'completed'): string =>
   outcome === 'ended' ? t('mindroomUi.backgroundJobs.ended') : t(`mindroomUi.subagents.${outcome}`);
 
+export const isCompletedJob = ({
+  finished,
+  heldSubagentOutcome = 'completed',
+}: BackgroundJobsBarItem): boolean => finished && heldSubagentOutcome === 'completed';
+
+export const isFailedJob = ({ heldSubagentOutcome }: BackgroundJobsBarItem): boolean =>
+  heldSubagentOutcome === 'failed' || heldSubagentOutcome === 'denied';
+
 export type BackgroundJobsBarModel = {
   // How the jobs stand, the bar's name: one job's state and name, or how many run.
   title: string;
@@ -359,29 +367,39 @@ export const presentBackgroundJobs = (
   if (several) {
     let title: string;
     if (inventoryHeading) title = inventoryHeading;
-    else if (finished)
-      title = t('mindroomUi.backgroundJobs.jobCountFinished', { count: jobs.length });
-    else if (total > jobs.length)
+    else if (finished) {
+      const count = jobs.length;
+      const failed = items.filter(isFailedJob).length;
+      if (failed > 0)
+        title = t('mindroomUi.backgroundJobs.jobCountEndedWithFailures', { count, failed });
+      else if (items.every(isCompletedJob))
+        title = t('mindroomUi.backgroundJobs.jobCountFinished', { count });
+      else title = t('mindroomUi.backgroundJobs.jobCountEnded', { count });
+    } else if (total > jobs.length)
       title = t('mindroomUi.backgroundJobs.jobCountShowing', { count: total, shown: jobs.length });
     else title = t('mindroomUi.backgroundJobs.jobCount', { count: jobs.length });
     return { title, heading: title, ...model };
   }
   const item = items[0]!;
   const tool = item.headline;
-  const heading =
-    inventoryHeading ??
-    (finished
-      ? t('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 })
-      : t('mindroomUi.backgroundJobs.jobTotal', { count: 1 }));
-  const one = { heading, ...model };
   if (finished) {
-    const outcome = item.heldSubagentOutcome;
-    const title =
-      outcome === undefined || outcome === 'completed'
-        ? t('mindroomUi.backgroundJobs.finished', { tool })
-        : t('mindroomUi.backgroundJobs.heldStatus', { status: heldJobLabel(t, outcome), tool });
-    return { title, ...one };
+    if (isCompletedJob(item)) {
+      return {
+        title: t('mindroomUi.backgroundJobs.finished', { tool }),
+        heading: t('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 }),
+        ...model,
+      };
+    }
+    const title = t('mindroomUi.backgroundJobs.heldStatus', {
+      status: heldJobLabel(t, item.heldSubagentOutcome),
+      tool,
+    });
+    return { title, heading: title, ...model };
   }
+  const one = {
+    heading: inventoryHeading ?? t('mindroomUi.backgroundJobs.jobTotal', { count: 1 }),
+    ...model,
+  };
   if (item.stopping) return { title: t('mindroomUi.backgroundJobs.stoppingJob', { tool }), ...one };
   if (item.waitingOn !== undefined)
     return { title: t(waitingTitles[item.waitingOn], { tool }), ...one };

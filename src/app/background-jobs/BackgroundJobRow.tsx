@@ -26,7 +26,12 @@ import { workflowRunCountsLine } from '../messages/workflow-run/workflowRunLabel
 import { useThreadTitle } from '../threads/fork/ThreadForkDivider';
 import * as css from './BackgroundJobsBar.css';
 import { VisuallyHidden } from './InlineTyping.css';
-import { heldJobLabel, type BackgroundJobsBarItem } from './backgroundJobsPresentation';
+import {
+  heldJobLabel,
+  isCompletedJob,
+  isFailedJob,
+  type BackgroundJobsBarItem,
+} from './backgroundJobsPresentation';
 
 /**
  * A job's logo: its run's model, else a sub-agent's agent or a tool's terminal, on a tile with a
@@ -218,7 +223,6 @@ export function BackgroundJobRow({
   const described = meta?.title || task;
   const isWorkflow = item.workflow !== undefined;
   const { headline, heldSubagentOutcome: outcome } = item;
-  const failed = outcome === 'failed' || outcome === 'denied';
   const nested = item.depth > 0;
   // A sub-agent names the tool it calls; a tool job's headline is its tool already.
   const tool = item.subagent ? item.activity?.tool : undefined;
@@ -353,8 +357,8 @@ export function BackgroundJobRow({
             ))}
           {item.finished && (
             <span
-              className={failed ? css.Pill.failed : css.Pill.ended}
-              data-job-done={outcome === undefined || outcome === 'completed' ? '' : undefined}
+              className={isFailedJob(item) ? css.Pill.failed : css.Pill.ended}
+              data-job-done={isCompletedJob(item) ? '' : undefined}
             >
               {heldJobLabel(t, outcome)}
             </span>

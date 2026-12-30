@@ -2526,6 +2526,8 @@
       "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "답변 대기 중: {{tool}}",
       "jobCountFinished": "백그라운드 작업 {{count}}개 완료됨",
+      "jobCountEnded": "백그라운드 작업 {{count}}개 종료됨",
+      "jobCountEndedWithFailures": "{{failed}}개 실패 · 백그라운드 작업 {{count}}개 종료됨",
       "groupWorkflows": "워크플로 · {{number}}",
       "groupSubagents": "하위 에이전트 · {{number}}",
       "groupTools": "도구 · {{number}}",
