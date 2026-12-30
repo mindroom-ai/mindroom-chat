@@ -32,7 +32,8 @@ struct MindRoomWebKitMemory: Codable, Equatable {
     private static let totalMetrics = reliefMetrics.union(["phys_footprint_mb", "post_load_bytes"])
     static let metricNames = stats.union(vmTags.values).union(totalMetrics)
     static let windowSeconds: TimeInterval = 600
-    private static let recentLimit = 8
+    private static let nonDebugLimit = 13
+    private static let olderBucketLag = 8
     private static let bucketCount = 5
     private static let debugBucketCount = 10
     private static let debugBucketMs = Int(windowSeconds * 1_000) / debugBucketCount
@@ -41,7 +42,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
     let omittedCount: Int
 
     var isValid: Bool {
-        readings.count <= Self.recentLimit + Self.bucketCount + Self.debugBucketCount &&
+        readings.count <= Self.nonDebugLimit + Self.debugBucketCount &&
             (0...MindRoomDiagnosticsStore.maximumSafeInteger).contains(omittedCount) &&
             (!readings.isEmpty || omittedCount == 0) &&
             zip(readings, readings.dropFirst()).allSatisfy { $0.0.ageMs >= $0.1.ageMs } &&
@@ -60,6 +61,7 @@ struct MindRoomWebKitMemory: Codable, Equatable {
 
     private enum Section { case awaitingWebsam, stats, dirty }
     private enum Anchor { case entry, websam, header }
+    private enum Highlight { case firstWarning, severity, breakdown, footprint, beforeRelief, afterRelief }
 
     enum Evidence {
         case attributed(pid: Int)
@@ -76,8 +78,10 @@ struct MindRoomWebKitMemory: Codable, Equatable {
         _ entries: [MindRoomDiagnosticsRecorder.WebKitLogEntry], terminatedAt: Date, through: Date, evidence: Evidence
     ) -> (history: Self?, summary: Reading?) {
         var active: (pid: Int, reading: Reading, anchor: Anchor, section: Section)?
-        var recent: [Reading] = []
-        var older: [Int: Reading] = [:]
+        typealias Observation = (id: Int, reading: Reading)
+        var recent: [Observation] = []
+        var older: [Int: Observation] = [:]
+        var highlights: [Highlight: (row: Observation, score: Int)] = [:]
         var debug: [Int: Reading] = [:]
         var total = 0
         var summary: Reading?
@@ -96,13 +100,33 @@ struct MindRoomWebKitMemory: Codable, Equatable {
                 if bucket == 0 || debug[bucket] == nil { debug[bucket] = reading }
                 return
             }
-            recent.append(reading)
-            if recent.count > recentLimit {
-                let row = recent.removeFirst()
-                let bucket = min(bucketCount - 1, row.ageMs / 120_000)
+            let row = (id: total, reading: reading)
+            func consider(_ highlight: Highlight, score: Int?) {
+                guard let score, score > (highlights[highlight]?.score ?? Int.min) else { return }
+                highlights[highlight] = (row, score)
+            }
+
+            if reading.source == .warning { consider(.firstWarning, score: 0) }
+            let severity = pressureSeverity(reading.source)
+            if severity > 0 { consider(.severity, score: severity) }
+            if (severity > 0 || reading.source == .pressure), hasBreakdown(reading) {
+                consider(.breakdown, score: reading.metrics.count)
+            }
+            // Compare these metrics independently, in their original units.
+            consider(.footprint, score: reading.metrics["phys_footprint_mb"])
+            consider(.beforeRelief, score: reading.metrics["res_swap_before_bytes"])
+            consider(.afterRelief, score: reading.metrics["res_swap_after_bytes"])
+
+            recent.append(row)
+            if recent.count > nonDebugLimit { recent.removeFirst() }
+            if recent.count > olderBucketLag {
+                // Only readings outside the newest eight compete for older buckets.
+                let candidate = recent[recent.count - olderBucketLag - 1]
+                let bucket = min(bucketCount - 1, candidate.reading.ageMs / 120_000)
                 // Keep the oldest reading on ties.
-                if let previous = older[bucket], bucketPriority(row) <= bucketPriority(previous) { return }
-                older[bucket] = row
+                if let previous = older[bucket],
+                   bucketPriority(candidate.reading) <= bucketPriority(previous.reading) { return }
+                older[bucket] = candidate
             }
         }
 
@@ -178,12 +202,33 @@ struct MindRoomWebKitMemory: Codable, Equatable {
             if active?.anchor == .entry { finish() }
         }
         finish()
-        let retained = (older.values + recent + debug.values).sorted { $0.ageMs > $1.ageMs }
+        // A reading may win more than one priority. Use its observation ID, not its contents.
+        let priority = older.values + recent.suffix(2) + highlights.values.map(\.row)
+        var selected: [Int: Reading] = [:]
+        for row in priority + recent.reversed() where selected.count < nonDebugLimit {
+            selected[row.id] = row.reading
+        }
+        let nonDebug = selected.sorted { $0.key < $1.key }.map(\.value)
+        let retained = (nonDebug + debug.values).sorted { $0.ageMs > $1.ageMs }
         return (evidence.isAttributed ? Self(readings: retained, omittedCount: total - retained.count) : nil, summary)
     }
 
+    private static func pressureSeverity(_ source: Source) -> Int {
+        switch source {
+        case .oom: return 3
+        case .critical: return 2
+        case .warning: return 1
+        default: return 0
+        }
+    }
+
+    private static func hasBreakdown(_ reading: Reading) -> Bool {
+        !totalMetrics.isSuperset(of: reading.metrics.keys)
+    }
+
     private static func bucketPriority(_ reading: Reading) -> Int {
-        if !totalMetrics.isSuperset(of: reading.metrics.keys) { return 2 }
+        if hasBreakdown(reading) { return 3 }
+        if pressureSeverity(reading.source) > 0 { return 2 }
         return reading.source == .current || reading.source == .shrink ? 0 : 1
     }
 

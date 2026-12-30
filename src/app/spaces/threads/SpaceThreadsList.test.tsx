@@ -489,15 +489,21 @@ describe('AllThreadsList in a Space', () => {
   });
 
   it.each([
-    { departing: 2, outcome: 'glides the heading' },
-    { departing: 7, outcome: 'skips the fold when the heading changes owner' },
-  ])('keeps held Columns headings, then $outcome', async ({ departing }) => {
+    { departing: 0, inherits: 'today', outcome: 'folds under the steady Today heading' },
+    { departing: 2, outcome: 'folds and glides the later heading' },
+    { departing: 7, inherits: 'thisWeek', outcome: 'folds under the steady This Week heading' },
+    { departing: 0, disappears: true, outcome: 'skips the fold when Today disappears' },
+  ])('keeps held Columns headings, then $outcome', async ({ departing, inherits, disappears }) => {
     vi.useFakeTimers({ toFake: ['Date', 'performance'] });
     vi.setSystemTime(new Date(2026, 10, 29, 12));
     const layout = standInForColumnMotion(700);
     const entries = Array.from({ length: 14 }, (_, i) => entry(ROOM_A, `$id${i}`, `Thread ${i}`));
+    const todayCount = disappears ? 1 : 7;
     const needsYouActivityTs = new Map(
-      entries.map(({ key }, i) => [key, Date.now() - (i < 7 ? 0 : 86_400_000) - i * 60_000])
+      entries.map(({ key }, i) => {
+        const daysAgo = i < todayCount ? 0 : i < 10 ? 1 : 7;
+        return [key, Date.now() - daysAgo * 86_400_000 - i * 60_000];
+      })
     );
     const room = makeRoom(ROOM_A, 'Engineering', {
       knownRootIds: entries.map(({ threadRootId }) => threadRootId),
@@ -519,7 +525,29 @@ describe('AllThreadsList in a Space', () => {
     const row = resolve.closest('[data-motion-row]')!;
     const headings = () => [...container.querySelectorAll<HTMLElement>('[data-time-band]')];
     const before = headings();
-    expect(before.map(({ dataset }) => dataset.timeBand)).toEqual(['today', 'thisWeek']);
+    expect(before.map(({ dataset }) => dataset.timeBand)).toEqual(['today', 'thisWeek', 'older']);
+    const inherited = before.find(({ dataset }) => dataset.timeBand === inherits);
+    const headingTop = inherited?.getBoundingClientRect().top;
+    const followers = entries
+      .slice(departing + 1, departing + 3)
+      .map(({ threadRootId }) =>
+        shellOf(ROOM_A, threadRootId).querySelector<HTMLElement>('[data-motion-row]')!
+      );
+    const oldTops = followers.map((row) => row.getBoundingClientRect().top);
+    // Capture the inverse offsets at the style flush, then check them against the final layout.
+    const firstOffsets = new Map<HTMLElement, number>();
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      if (
+        element instanceof HTMLElement &&
+        followers.includes(element) &&
+        element.style.transition === 'none'
+      ) {
+        const dy = Number.parseFloat(element.style.translate.split(' ')[1] ?? '');
+        if (Number.isFinite(dy)) firstOffsets.set(element, dy);
+      }
+      return computed(element, pseudo);
+    });
     const liveTs = new Map(needsYouActivityTs);
     liveTs.delete(key);
     const sections: CompactThreadSection[] = [
@@ -551,28 +579,35 @@ describe('AllThreadsList in a Space', () => {
       fireEvent.click(resolve);
     });
 
-    const held = { cued: true, headings: 2, writes: 1 };
+    const held = { cued: true, headings: before.length, writes: 1 };
     expect(during.mock.calls).toEqual([[held], [held]]);
     expect(row.isConnected).toBe(false);
-    const week = headings()[1]!;
-    const survivor = entries[departing + 1]!;
-    if (departing === 7) {
-      expect(before[1]!.isConnected).toBe(false);
-      expect(week.parentElement).toBe(
-        shellOf(ROOM_A, survivor.threadRootId).closest(`.${CardTile}`)
-      );
+    if (disappears) {
+      expect(headings().map(({ dataset }) => dataset.timeBand)).toEqual(['thisWeek', 'older']);
       expect(layout.left()).toEqual([]);
       expect(layout.glided()).toEqual([]);
-    } else {
-      expect(week).toBe(before[1]);
-      const copies = layout.left();
-      expect(copies).toHaveLength(1);
-      expect(copies[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
-      expect(copies[0]?.textContent).toContain(entries[departing]!.summaryText);
-      expect(copies[0]?.querySelector('[data-time-band]')).toBeNull();
-      expect(layout.glided()).toContain(week.dataset.motionRow);
-      expect(layout.glided()).toContain(survivor.key);
+      return;
     }
+    if (inherits) {
+      const heading = headings().find(({ dataset }) => dataset.timeBand === inherits)!;
+      expect(heading.parentElement).toBe(followers[0]!.closest(`.${CardTile}`));
+      expect(heading.getBoundingClientRect().top).toBe(headingTop);
+      expect(heading.style.transition).toBe('');
+    } else {
+      expect(headings()[1]).toBe(before[1]);
+      expect(layout.glided()).toContain(before[1]!.dataset.motionRow);
+    }
+    const copies = layout.left();
+    expect(copies).toHaveLength(1);
+    expect(copies[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
+    expect(copies[0]?.textContent).toContain(entries[departing]!.summaryText);
+    expect(copies[0]?.querySelector('[data-time-band]')).toBeNull();
+    expect(
+      followers.map((row) => row.getBoundingClientRect().top + (firstOffsets.get(row) ?? NaN))
+    ).toEqual(oldTops);
+    expect(layout.glided()).toEqual(
+      expect.arrayContaining(followers.map((row) => row.dataset.motionRow))
+    );
   });
 
   it.each([{ fits: true }, { fits: false }])(

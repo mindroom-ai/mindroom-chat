@@ -174,7 +174,6 @@ function ThreadCanvasRow({ events, children }: { events: MatrixEvent[]; children
   const row = foldTimelineRowContexts({
     indexes: [2],
     getEvent: (index) => events[index],
-    isSkipped: () => false,
     continuesAfterMetadata: threadInlineCanvasGroup({
       events,
       room: fixture.room,

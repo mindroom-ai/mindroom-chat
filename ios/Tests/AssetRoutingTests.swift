@@ -48,7 +48,8 @@ final class AssetRoutingTests: XCTestCase {
             "/home/!room%3Amindroom.chat/%24event%3Amatrix.org",
             "/home/!room%3Aexample.js", "/home/!room%3Aexample.mp4",
             "/home/!room%3Acordova.js", "/explore/mindroom.chat",
-            "/login/mindroom.chat", "/register/mindroom.chat", "/reset-password/mindroom.chat"
+            "/login/mindroom.chat", "/register/mindroom.chat", "/reset-password/mindroom.chat",
+            "/p/example/files/a/b.txt?view=raw#line-1"
         ]
         try withHandler { handler, _ in
             for route in routes {
@@ -77,10 +78,12 @@ final class AssetRoutingTests: XCTestCase {
                 XCTAssertEqual(task.data, data, name)
                 XCTAssertEqual(task.response?.mimeType, mimeType, name)
             }
-            let missing = load("/missing.js", with: handler)
-            XCTAssertNotNil(missing.error)
-            XCTAssertFalse(missing.finished)
-            XCTAssertTrue(missing.data.isEmpty)
+            for path in ["/missing.js", "/p.js"] {
+                let missing = load(path, with: handler)
+                XCTAssertNotNil(missing.error, path)
+                XCTAssertFalse(missing.finished, path)
+                XCTAssertTrue(missing.data.isEmpty, path)
+            }
         }
     }
 

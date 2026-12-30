@@ -2,6 +2,7 @@ import { createVar, style, StyleRule } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { ContainerColor, color } from 'folds';
 import { inDarkTheme } from '../../preferences/themeNames';
+import { scaledBackdropBlur } from './glassBlur';
 
 // The surface's own opaque color, for an opaque surface (a phone's full-screen dialog).
 export const surfaceContainer = createVar();
@@ -24,10 +25,7 @@ const maskedRimSupport = `(${backdropSupport}) and ((mask-composite: exclude) or
 const opaqueGlassMedia =
   '(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)';
 const backdropTint = `color-mix(in srgb, ${surfaceContainer} ${surfaceTint}, transparent)`;
-const backdropBlur = {
-  backdropFilter: `blur(${surfaceBlur}) saturate(175%)`,
-  WebkitBackdropFilter: `blur(${surfaceBlur}) saturate(175%)`,
-};
+const backdropBlur = scaledBackdropBlur(surfaceBlur, 'saturate(175%)');
 
 const variantStyle = (variant: ContainerColor): StyleRule => ({
   vars: {

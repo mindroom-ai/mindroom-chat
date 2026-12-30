@@ -27,7 +27,7 @@
     "test:meeting-helper": "bash scripts/build-meeting-helper.sh --test",
     "lint": "eslint \"src/**/*.{ts,tsx,js,jsx,mjs,cjs}\" \"e2e/**/*.{ts,tsx,js,mjs,cjs}\" \"scripts/**/*.{ts,tsx,js,mjs,cjs}\" \"electron/**/*.{ts,tsx,js,mjs,cjs}\" vite.config.js vitest.config.ts eslint.config.mjs eslint.config.plugin.mjs playwright.electron.config.ts",
     "postinstall": "patch-package --error-on-fail",
-    "build:desktop": "npm run build:ios && node electron/build.mjs",
+    "build:desktop": "VITE_MINDROOM_DESKTOP=1 npm run build:ios && node electron/build.mjs",
     "desktop": "electron .",
     "e2e:desktop": "playwright test -c playwright.electron.config.ts"
   },

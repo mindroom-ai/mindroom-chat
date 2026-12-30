@@ -1,7 +1,6 @@
-import { openJobPanel } from '../../navigation/destinationContext';
+import { useOpenJobPanel } from '../../navigation/destinationContext';
 import { type Ref, useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
 import { KitButton } from '../../ui/kit/Button';
@@ -75,7 +74,7 @@ export function WorkflowNodeInspector({
   const { t } = useTranslation();
   const headingId = useId();
   const language = useAppLanguageCode();
-  const jotaiStore = useStore();
+  const openJobPanel = useOpenJobPanel();
   const agentProfile = useAgentProfile(room, node.agent ?? '');
 
   const { model, tokens, cost, elapsed, workerWait } = getWorkflowNodeMetrics(
@@ -221,7 +220,7 @@ export function WorkflowNodeInspector({
           {canOpenSubagent && (
             <KitButton
               type="button"
-              onClick={() => openJobPanel(jotaiStore, 'subagents', room.roomId, threadId, node.run)}
+              onClick={() => openJobPanel('subagents', room.roomId, threadId, node.run)}
             >
               <Text as="span" size="B300">
                 {t('mindroomUi.workflowRun.node.open')}

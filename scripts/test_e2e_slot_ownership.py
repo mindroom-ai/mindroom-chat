@@ -1093,7 +1093,7 @@ printf '%s\\n' "$@" > "$READY"
                     args = ["--port", port or inherited or "4301", "--strictPort"]
                     if mode == "--preview":
                         args = ["preview", "--host", "127.0.0.1", *args,
-                                "--outDir", str(self.snapshots / "builds" / self.sha)]
+                                "--outDir", f"../builds/{self.sha}"]
                     self.assertEqual(self.ready.read_text().splitlines(), args)
                     self.assertFalse(Path(f"{self.ready}.unexpected").exists())
                     self.assertEqual(list(self.slots.iterdir()), [])

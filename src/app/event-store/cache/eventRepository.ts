@@ -46,7 +46,12 @@ import {
   getThreadSummaryInfosFromEventSources,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
+import {
+  cloneEventData,
+  getSerializedRelationEvent,
+  getShallowSerializedReplacementEvent,
+  isSameSenderEditEvent,
+} from '../../matrix/editEvent';
 import { findPlacedEvent, getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
 import {
@@ -900,7 +905,7 @@ const collectSnapshotAttachmentOwners = (
   const baseAttachmentOwners = new Set<string>();
   const snapshots = rawEvents.map((raw) => {
     const event = decode(raw);
-    const replacement = getSerializedRelationEvent(new MatrixEvent(raw), RelationType.Replace);
+    const replacement = getShallowSerializedReplacementEvent(new MatrixEvent(raw));
     if (replacement) {
       const decoded = decode(replacement.event);
       if (isSameSenderEditEvent(event, decoded)) {
@@ -915,11 +920,18 @@ const collectSnapshotAttachmentOwners = (
     .filter(
       (message) => !message.redacted && (message.attachments.length > 0 || !!message.revisionId)
     )
-    .map((message) =>
-      message.attachments.length || baseAttachmentOwners.has(message.eventId)
+    .map((message) => {
+      // The scratch events borrow snapshot content. Only encrypted file metadata
+      // can carry a nested reference out into the queued attachment write.
+      for (const attachment of message.attachments) {
+        if (attachment.encryptedFile) {
+          attachment.encryptedFile = cloneEventData(attachment.encryptedFile);
+        }
+      }
+      return message.attachments.length || baseAttachmentOwners.has(message.eventId)
         ? message
-        : { ...message, requiresExistingReference: true as const }
-    );
+        : { ...message, requiresExistingReference: true as const };
+    });
 };
 
 const isCachedSummaryRevision = (

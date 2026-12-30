@@ -4,6 +4,7 @@ import { composerStackGap, DockBars } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { touchTarget } from '../ui/styles/touchTarget';
+import { scaledBackdropBlur } from '../ui/styles/glassBlur';
 
 const nextToInlineTyping = `${DockBars}:has([data-inline-typing]) +`;
 
@@ -44,8 +45,7 @@ export const FollowingButton = style({
   borderRadius: config.radii.Pill,
   color: color.SurfaceVariant.OnContainer,
   backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 70%, transparent)`,
-  backdropFilter: 'blur(6px)',
-  WebkitBackdropFilter: 'blur(6px)',
+  ...scaledBackdropBlur('6px'),
   '@container': {
     [compactJumpArea]: {
       ...touchTarget('6px', `${compactFollowing} > `),

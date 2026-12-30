@@ -57,12 +57,9 @@ import { ToolCallsFold } from '../agent-run/ToolCallsFold';
 import { readCallRow } from '../../matrix/protocol/callRow';
 import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
 import { useMessageBodyFormatter } from '../../plugins/messageBodyFormatters';
-import { useMessageLinkMatcher } from '../../plugins/messageLinks';
 import { useMessageRenderer, type PluginEvent } from '../../plugins/messageRenderers';
 import { PluginMessageContent } from './PluginMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
-import { usePluginClientConfig } from '../../plugins/pluginConfig';
-import { registeredPlugins } from '../../plugins/registry';
 import { revealDirectionControls } from '../../ui/directional';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
@@ -134,16 +131,15 @@ type RenderMessageContentProps = BodyOptions & {
 
 type Content = Record<string, unknown>;
 
-/** One homeserver preview per link not handled by a plugin, requested as of the sent time. */
+/** One homeserver card per eligible link, requested as of the sent time. */
 function UrlPreviewList({ urls, sentAt }: { urls: string[]; sentAt: number }) {
-  const clientConfig = usePluginClientConfig();
-  const matchMessageLink = useMessageLinkMatcher(registeredPlugins, clientConfig);
-  const previewUrls = urls.filter((url) => !matchMessageLink(url));
-  if (previewUrls.length === 0) return null;
-  const cards = previewUrls.map((url) => (
-    <UrlPreviewCard key={url} url={url} ts={sentAt} compact={previewUrls.length > 1} />
-  ));
-  return <UrlPreviewHolder>{cards}</UrlPreviewHolder>;
+  return (
+    <UrlPreviewHolder>
+      {urls.map((url) => (
+        <UrlPreviewCard key={url} url={url} ts={sentAt} compact={urls.length > 1} />
+      ))}
+    </UrlPreviewHolder>
+  );
 }
 
 /**

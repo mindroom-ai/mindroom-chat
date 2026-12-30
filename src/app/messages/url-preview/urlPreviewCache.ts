@@ -5,6 +5,12 @@ export type UrlPreviewClient = {
 };
 
 const MAX_URL_PREVIEW_CACHE_ENTRIES = 500;
+const FAVICON_FAILURE_COOLDOWN_MS = 5 * 60_000;
+const MS_PER_DAY = 86_400_000;
+// A null result means policy skipped the lookup, not that the icon failed to load.
+type IconLoader = () => Promise<Blob | null | undefined>;
+type FaviconEntry = { request: Promise<Blob | undefined>; expiresAt: number };
+const faviconEntries = new WeakMap<object, Map<string, FaviconEntry>>();
 const resolved = new WeakMap<object, Map<string, IPreviewUrlResponse>>();
 const inFlight = new WeakMap<object, Map<string, Promise<IPreviewUrlResponse>>>();
 
@@ -64,7 +70,48 @@ export function fetchUrlPreview(mx: UrlPreviewClient, url: string, ts: number) {
   return request;
 }
 
+/** Icons cannot reuse card responses: their preview and media requests must not follow redirects. */
+export function fetchPreviewIcon(owner: object, url: string, load: IconLoader) {
+  let entries = faviconEntries.get(owner);
+  if (!entries) {
+    entries = new Map();
+    faviconEntries.set(owner, entries);
+  }
+  const now = Date.now();
+  const known = entries.get(url);
+  const entry = known && known.expiresAt > now ? known : startIconLookup(owner, url, load, now);
+  entries.delete(url);
+  if (entries.size >= 128) {
+    const oldest = entries.keys().next();
+    if (!oldest.done) entries.delete(oldest.value);
+  }
+  entries.set(url, entry);
+  return entry.request;
+}
+
+function startIconLookup(owner: object, url: string, load: IconLoader, now: number): FaviconEntry {
+  const entry: FaviconEntry = {
+    expiresAt: Infinity,
+    request: load()
+      .catch(() => undefined)
+      .then((blob) => {
+        if (blob === null) {
+          const entries = faviconEntries.get(owner);
+          if (entries?.get(url) === entry) entries.delete(url);
+          return undefined;
+        }
+        // A settled request updates only its own entry, even if it was evicted or cleared.
+        entry.expiresAt = blob
+          ? (Math.floor(now / MS_PER_DAY) + 1) * MS_PER_DAY
+          : Date.now() + FAVICON_FAILURE_COOLDOWN_MS;
+        return blob;
+      }),
+  };
+  return entry;
+}
+
 export function clearUrlPreviewCache(owner: object): void {
+  faviconEntries.delete(owner);
   resolved.delete(owner);
   inFlight.delete(owner);
 }

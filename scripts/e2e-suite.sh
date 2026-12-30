@@ -58,6 +58,19 @@ main() {
     shift
   done
 
+  # Anchor paths to the suite checkout before a slot changes directory.
+  if [[ -n "${E2E_SNAPSHOT_ROOT:-}" && "$E2E_SNAPSHOT_ROOT" != /* ]]; then
+    export E2E_SNAPSHOT_ROOT="$PWD/$E2E_SNAPSHOT_ROOT"
+  fi
+  if [[ -n "$resume" && "$resume" != /* ]]; then
+    resume="$PWD/$resume"
+  fi
+
+  if ! command -v flock >/dev/null; then
+    echo 'e2e-suite: suite runs need flock, part of util-linux' >&2
+    exit 2
+  fi
+
   slots=()
   IFS=',' read -r -a slot_parts <<<"$slot_list"
   for part in "${slot_parts[@]}"; do

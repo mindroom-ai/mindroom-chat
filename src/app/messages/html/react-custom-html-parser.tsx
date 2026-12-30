@@ -462,7 +462,7 @@ function Spoiler({ reason, children }: { reason?: string; children: ReactNode })
       onClick={revealed ? undefined : reveal}
       onKeyDown={onKeyDown}
     >
-      <LinkFaviconContext value={false}>{children}</LinkFaviconContext>
+      <LinkFaviconContext value={undefined}>{children}</LinkFaviconContext>
     </span>
   );
 }

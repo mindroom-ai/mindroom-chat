@@ -7,6 +7,7 @@ import {
   type Request,
   type Route,
 } from '@playwright/test';
+import { attachFiles, openComposerMenu } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -173,6 +174,15 @@ const shot = async (page: Page, name: string) => {
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
+const themeShots = async (page: Page, name: string) => {
+  if (!SHOTS) return;
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme-kind', colorScheme);
+    await shot(page, `${name}-${colorScheme}`);
+  }
+};
+
 /** Sends `root` from the room's composer and holds it: its thread opens on the local ID. */
 const startThread = async (page: Page, world: World, root: string): Promise<HeldSend> => {
   const held = await holdNextSend(page, world.roomId);
@@ -267,6 +277,117 @@ const check = async (page: Page, world: World, label: string) => {
   } finally {
     heldB.release();
     await heldB.dispose();
+  }
+
+  // (c) Editing a submitted reply does not authorize sending the replacement.
+  await page.goto(`/home/${encodeURIComponent(world.roomId)}/`);
+  await expect(page.getByRole('heading', { name: ROOM_NAME }).first()).toBeVisible();
+  const rootC = `Which ${label} checklist should we use?`;
+  const replyC = 'Use the short checklist.';
+  const edited = `Use the ${label} checklist after the final review.`;
+  const heldC = await startThread(page, world, rootC);
+  try {
+    await composer(page).fill(replyC);
+    await pressSend(page);
+    await composer(page).fill(edited);
+    heldC.release();
+    await expect.poll(() => threadIdOf(page), { timeout: 30_000 }).toMatch(/^\$/);
+    const rootIdC = threadIdOf(page);
+    await page.waitForTimeout(QUIET_MS);
+    await themeShots(page, `${label}-edited-reply`);
+    const premature = sends.filter((body) => body === replyC || body === edited);
+    expect.soft(premature, 'reply requests before a fresh Send').toEqual([]);
+    expect.soft(await serverReplies(world, rootIdC)).toEqual([]);
+    if (premature.length === 0) {
+      await expect(composer(page)).toContainText(edited);
+      await pressSend(page);
+      await expect.poll(async () => (await serverReplies(world, rootIdC)).length).toBe(1);
+      await expectReplyAfterRoot(world, rootIdC, edited);
+      expect(sends.filter((body) => body === edited)).toHaveLength(1);
+    }
+  } finally {
+    heldC.release();
+    await heldC.dispose();
+  }
+
+  // (d) A file-only reply still sends if confirmation resets empty caption formatting.
+  await page.goto(`/home/${encodeURIComponent(world.roomId)}/`);
+  await expect(page.getByRole('heading', { name: ROOM_NAME }).first()).toBeVisible();
+  const heldD = await startThread(page, world, `Where is the ${label} agenda?`);
+  try {
+    const footer = page.locator('[data-footer-of="thread"]:not([inert] *)');
+    const file = `agenda-${label.replaceAll(' ', '-')}.txt`;
+    await attachFiles(page, footer, file);
+    await composer(page).click();
+    const formatting = footer.getByRole('button', { name: 'Formatting', exact: true });
+    if (await formatting.isVisible()) await formatting.click();
+    else {
+      const menu = await openComposerMenu(page, footer);
+      await menu.getByRole('menuitemcheckbox', { name: 'Formatting', exact: true }).click();
+    }
+    await footer.getByRole('button', { name: 'Heading 1', exact: true }).click();
+    await expect(composer(page).locator('h1')).toHaveCount(1);
+    await pressSend(page);
+    expect(sends).not.toContain(file);
+    heldD.release();
+    await expect.poll(() => threadIdOf(page), { timeout: 30_000 }).toMatch(/^\$/);
+    const rootIdD = threadIdOf(page);
+    await expect(composer(page).locator('h1')).toHaveCount(0);
+    await expect
+      .configure({ soft: true, timeout: 12_000 })
+      .poll(async () => (await serverReplies(world, rootIdD)).map(({ body }) => body))
+      .toEqual([file]);
+    await themeShots(page, `${label}-file-only-reply`);
+    if (sends.includes(file)) await expectReplyAfterRoot(world, rootIdD, file);
+  } finally {
+    heldD.release();
+    await heldD.dispose();
+  }
+
+  // (e) Restoring a pasted file beside a regular attachment does not revoke Send.
+  await page.goto(`/home/${encodeURIComponent(world.roomId)}/`);
+  await expect(page.getByRole('heading', { name: ROOM_NAME }).first()).toBeVisible();
+  const heldE = await startThread(page, world, `Can we review the ${label} workshop notes?`);
+  try {
+    const caption = 'Here are the notes and the sign-up sheet.';
+    const file = `sign-up-${label.replaceAll(' ', '-')}.txt`;
+    await composer(page).fill(caption);
+    await composer(page).press('End');
+    await composer(page).evaluate((element, text) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', text);
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+      );
+    }, 'Sample note for the fictional workshop.\n'.repeat(4_000));
+    const chip = composer(page).locator('[data-editor-inline="paste-marker"]');
+    await expect(chip).toContainText(/^mindroom-paste-[a-f0-9]{6}\.txt/);
+    const paste = (await chip.innerText()).trim();
+    const footer = page.locator('[data-footer-of="thread"]:not([inert] *)');
+    await attachFiles(page, footer, file);
+    await pressSend(page);
+    expect(
+      sends.filter((body) => body === file || body === paste || body.startsWith(caption))
+    ).toEqual([]);
+    heldE.release();
+    await expect.poll(() => threadIdOf(page), { timeout: 30_000 }).toMatch(/^\$/);
+    const rootIdE = threadIdOf(page);
+    const bodies = async () =>
+      (await serverReplies(world, rootIdE))
+        .map(({ body }) => (body.startsWith(caption) && body.includes(paste) ? caption : body))
+        .sort();
+    await expect
+      .configure({ soft: true, timeout: 12_000 })
+      .poll(bodies)
+      .toEqual([caption, file, paste].sort());
+    await themeShots(page, `${label}-mixed-paste-reply`);
+    if (sends.includes(file)) {
+      await expectReplyAfterRoot(world, rootIdE, file);
+      await expectReplyAfterRoot(world, rootIdE, paste);
+    }
+  } finally {
+    heldE.release();
+    await heldE.dispose();
   }
 };
 

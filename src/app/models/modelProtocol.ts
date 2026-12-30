@@ -2,7 +2,9 @@ export const MODEL_REQUEST = 'io.mindroom.models.request';
 export const MODEL_RESPONSE = 'io.mindroom.models.response';
 export const MODEL_SELECTION = 'io.mindroom.model_selection';
 export const MODEL_RESULT = 'io.mindroom.model_selection_result';
-export const MODEL_TIMEOUT = 12000;
+export const MODEL_DISCOVERY_TIMEOUT = 12000;
+/** How long a model change, picked or typed, stays pending without its acknowledgement. */
+export const MODEL_CONFIRMATION_TIMEOUT = 30000;
 
 /** The reasoning levels a model can offer, from least to most. */
 export const REASONING_LEVELS = [

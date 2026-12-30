@@ -66,7 +66,7 @@ export const renderPluginMessageGroupRow = ({
                   event,
                   eventId,
                   collapse: i > 0 || row.collapse,
-                  previousEventId: i === 0 ? row.previousEventId : undefined,
+                  reply: i === 0 ? row.reply : undefined,
                 },
                 i > 0
               )

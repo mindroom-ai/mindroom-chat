@@ -1,0 +1,29 @@
+diff --git a/node_modules/react-dom/cjs/react-dom-client.production.js b/node_modules/react-dom/cjs/react-dom-client.production.js
+--- a/node_modules/react-dom/cjs/react-dom-client.production.js
++++ b/node_modules/react-dom/cjs/react-dom-client.production.js
+@@ -2622,7 +2622,16 @@ function markUpdateLaneFromFiberToRoot(sourceFiber, update, lane) {
+       parent)
+     : null;
+ }
++// MindRoom Deep trace: pass only the counter, never the fiber or React's error.
++function observeUpdateDepth(depth) {
++  try {
++    globalThis.__MINDROOM_REACT_UPDATE_DEPTH__?.(depth);
++  } catch (error) {
++    // Diagnostics must not interfere with scheduling or the original guard.
++  }
++}
+ function getRootForUpdatedFiber(sourceFiber) {
++  if (48 <= nestedUpdateCount) observeUpdateDepth(nestedUpdateCount);
+   if (50 < nestedUpdateCount)
+     throw (
+       ((nestedUpdateCount = 0),
+@@ -13209,6 +13218,8 @@
+         ? nestedUpdateCount++
+         : ((nestedUpdateCount = 0), (rootWithNestedUpdates = root))
+       : ((nestedUpdateCount = 0), (rootWithNestedUpdates = null));
++    // Start a fresh sample window even if an earlier chain stopped short.
++    if (48 === nestedUpdateCount) observeUpdateDepth(0);
+     flushSyncWorkAcrossRoots_impl(0, !1);
+   }
+ }

@@ -55,6 +55,7 @@ import {
 } from '../../tags/threadTagPending';
 import { setRoomEventPinned } from '../../../event-store/threads/threadPinning';
 import { partitionLiveThreadWorkflow } from '../../page/liveThreadWorkflow';
+import { entrySearchText } from '../../all/allThreads.test.shared';
 import { useCrossRoomThreadIndex } from '../useCrossRoomThreadIndex';
 import { crossRoomThreadIndexAtom, getCrossRoomThreadIndexKey } from '../crossRoomThreadIndex';
 import { isCrossRoomThreadEntryEligible } from '../crossRoomThreadOrder';
@@ -1544,7 +1545,7 @@ describe('useCrossRoomThreadIndex', () => {
     const entry = store.get(crossRoomThreadIndexAtom).entries.get(key);
     expect(entry?.rootPreviewText).toBe('Decrypted needle root');
     expect(entry?.summaryText).toBe('Decrypted needle root');
-    expect(entry?.searchableText).toContain('decrypted needle');
+    expect(entrySearchText(entry!)).toContain('decrypted needle');
   });
 
   it('refreshes a tracked entry when one of its visible replies decrypts', async () => {
@@ -1692,7 +1693,7 @@ describe('useCrossRoomThreadIndex', () => {
 
     const entry = store.get(crossRoomThreadIndexAtom).entries.get(key);
     expect(entry?.rootPreviewText).toBe('edited encrypted needle');
-    expect(entry?.searchableText).toContain('edited encrypted needle');
+    expect(entrySearchText(entry!)).toContain('edited encrypted needle');
   });
 
   it('refreshes a visible reply when its encrypted replace event decrypts', async () => {
@@ -1722,7 +1723,7 @@ describe('useCrossRoomThreadIndex', () => {
 
     const key = getCrossRoomThreadIndexKey(room.roomId, '$root');
     expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.isInvolved).toBe(false);
-    expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.searchableText).toContain(
+    expect(entrySearchText(store.get(crossRoomThreadIndexAtom).entries.get(key)!)).toContain(
       'original reply summary'
     );
 
@@ -1753,7 +1754,7 @@ describe('useCrossRoomThreadIndex', () => {
 
     const entry = store.get(crossRoomThreadIndexAtom).entries.get(key);
     expect(entry?.isInvolved).toBe(true);
-    expect(entry?.searchableText).toContain('edited encrypted reply needle');
+    expect(entrySearchText(entry!)).toContain('edited encrypted reply needle');
   });
 
   it('refreshes involvement when a visible reply edit adds and removes a direct mention', async () => {
@@ -1842,7 +1843,7 @@ describe('useCrossRoomThreadIndex', () => {
     await flushScheduledWork();
 
     const key = getCrossRoomThreadIndexKey(room.roomId, '$root');
-    expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.searchableText).not.toContain(
+    expect(entrySearchText(store.get(crossRoomThreadIndexAtom).entries.get(key)!)).not.toContain(
       'cached-only needle'
     );
 
@@ -1858,7 +1859,7 @@ describe('useCrossRoomThreadIndex', () => {
 
     const entry = store.get(crossRoomThreadIndexAtom).entries.get(key);
     expect(entry?.summaryText).toBe('Cached-only needle summary');
-    expect(entry?.searchableText).toContain('cached-only needle');
+    expect(entrySearchText(entry!)).toContain('cached-only needle');
   });
 
   it('publishes one snapshot for one coalesced bootstrap flush instead of one per thread', async () => {

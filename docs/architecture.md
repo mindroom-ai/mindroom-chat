@@ -87,7 +87,9 @@ While Deep trace is on and the app is in the foreground, iOS uses its start and 
 The statistics-only Darwin notification is system-wide, so other WebKit processes may also log a breakdown; it does not request garbage collection or memory relief.
 Whether WebContent answers on a release iPhone depends on the OS and is not verified.
 
-The eight newest non-debug readings are kept plus up to one older reading per two-minute age band, preferring richer evidence over periodic and post-shrink footprint lines.
+Up to thirteen non-debug readings are kept, including up to one older reading per two-minute age band, preferring detailed breakdowns and then warning, critical, or out-of-memory readings over ordinary totals.
+The remaining slots prioritize the newest two observations, the earliest warning, the highest-severity pressure reading, the richest pressure breakdown, and separate peaks for physical footprint and resident-plus-swap before and after relief.
+Any free slots are filled newest-first.
 Up to ten debug breakdowns are kept separately, one per one-minute age band, so debug samples do not crowd out warnings or relief readings.
 The band closest to exit keeps its newest breakdown; older bands keep their earliest.
 Subtract each reading's `ageMs` from `webview.termination_reason`'s `monotonicMs` and each activity sample's `ageMs` from `webview.terminated`'s `monotonicMs` to line them up approximately on one timeline.
@@ -142,6 +144,15 @@ Healthy budget checks read the room ledger, attachment byte summary and separate
 Attachment writes bind byte and count deltas to the new stamp in the same transaction, including writes that move a row without changing its size.
 An unverified summary on a nonempty store is rebuilt from paged index keys and only persisted when its scan is witnessed by an unchanged stamp.
 Admission cannot detect raw changes that bypass both the summary and stamp; eviction planning under pressure scans the index and reconciles both byte and count drift.
+
+### Inline site icons
+
+The text preview owner gives rendered message links the same destination exclusions as preview cards, using the sent content rather than HTML a renderer adds.
+The inline path sends only a canonical HTTPS favicon URL to the active Matrix client and coalesces pending icon lookups and bounded downloads by client and hostname, separately from card responses.
+Successful downloads are reused for the UTC day in which the lookup started.
+After a failed lookup, a later eligible link mount can retry once the five-minute cooldown has passed.
+The timeline admits icons once the measured rows are revealed, with a fresh intersection check so a geometrically visible but still hidden row cannot start a lookup.
+Only a decoded local image from an authenticated original Matrix media download reaches a link's markup.
 
 ## Layout
 
@@ -266,12 +277,19 @@ Outside `src/` and `e2e/`:
 Unit tests run in Vitest, in Node by default; DOM tests opt in with `// @vitest-environment jsdom`.
 
 The URL names the main conversation.
-`useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload.
-Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row.
+`useSecondThread` keeps one account-local side selection across desktop rooms and thread lists, including All Threads and Space Threads.
+Only its source room and confirmed root persist across reload, and old scoped selections are ignored.
+Each window reads the saved pin when it first shows a conversation, and only a choice made in that window changes what is saved.
+The client forgets a pin on confirmed membership loss or room deletion, including during startup reconciliation.
+A saved pin whose room has not loaded can still restore, but does not block keeping another thread.
+Opening the pinned thread as the main conversation hides the duplicate without forgetting it.
+Rooms arbitrate the column with their other panels, which can temporarily hide but not forget the pin.
+The overview pages compose the same panel and drop target inside their own row.
+The pin does not change the history or Space scope used for ordinary links and Back.
 
 A narrow row renders only a named recovery control.
 A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts.
-App-owned thread slots share event-relative reading state while a live view or the active side selection holds it.
+App-owned thread slots remember the reading event across Home and Space lobbies while the account holds the pin, though the offset can change when the text wraps differently.
 Unsent replies and files instead belong to the session, room and canonical thread, so they survive closing the view or stepping to another thread.
 These replies and file bytes are not saved to disk; staged files stay in memory until removed, sent or the session ends.
 Preparation still blocks Full steps.
@@ -288,7 +306,8 @@ Plugin, workflow, attachment and canvas panels share an account-scoped record in
 Until the root is known, the routed address holds the record, and on resolution it replaces the root’s record if there is one.
 Only the current conversation's panel participates in the room's panel order, and a scope change removes its slot without exit animation.
 Sub-agents and Members follow the reader, and Computer, calls, transcript and the second column keep their separate state.
-Keep on side closes the timeline’s panel when returning there, and Swap closes the incoming main thread’s panel, so the requested second column can show.
+Ordinary navigation restores the current conversation’s panel ahead of the pin, whether it was in memory or on disk.
+Keep on side and Swap close only the incoming conversation’s panel, so the requested second column can show.
 The Matrix client moves local thread echoes to their confirmed IDs, removes redacted attachment tabs and canvases from every conversation, and evicts room records on loss of membership.
 Only panels from plugins with `remember: true` can reach persistence, never attachment descriptors or transient panel requests.
 A saved entry under the routed address replaces the root’s saved entry on resolution, unless only the root has an in-memory record (including `null`), in which case the routed entry is dropped.
@@ -457,6 +476,9 @@ Room-aware agent trust (`matrix/protocol/roomAgentTrust.ts`, `matrix/protocol/ag
 Other MindRoom data the client reads: `io.mindroom.settings` account data (`preferences/accountSettings.ts`), the room steward's `io.mindroom.auto_approve` room state (`approvals/auto-approve/`), and each agent's `io.mindroom.background_jobs` room state (`background-jobs/`).
 
 The client's own account data: `io.mindroom.spaces` holds saved sidebar folders, explicit rail space shortcuts and their order (`src/app/navigation/sidebarSpaces.ts`). Unpinned spaces still appear in Home and space pickers. The client stores per-list sort modes and hand-ordered room lists in `io.mindroom.room_order`: `{"lists": {"home": [<room ID>, ...], <space ID>: [...]}, "modes": {"home": "manual", <space ID>: "recent" | "name" | "manual" | "inherit"}, "showTimes": true}`. The list ID is `home` for Outside spaces or the space's room ID (`src/app/sidebar/room-nav/roomOrder.ts`). A list defaults to A to Z (sub-spaces inherit their enclosing space's mode unless overridden, and legacy `lists`-only entries default to manual). A list's Sort rooms menu leaves any saved custom list intact, stores `inherit` when resetting a sub-space with a saved list to match its space, and places rooms not named in a custom list after the named ones, A to Z. The optional `showTimes` boolean applies globally to Home and focused Space room lists, including sub-spaces, but not DMs or Agents. It is off when absent and reads as on if any entry in a legacy per-list map was `true`. `io.mindroom.client.settings` holds the app settings that follow the account, under their names in the device's `settings` entry: `{"version": 1, "isMarkdown": false, "hour24Clock": true, ...}` (`src/app/preferences/roamingSettings.ts`; the binding, with the edits not sent yet, is `src/app/matrix/hooks/useBindRoamingSettings.ts`).
+
+The focused Space sidebar stores sibling subspace order under `lists["subspaces:<displayed parent ID>"]` in `io.mindroom.room_order`, with no corresponding sort mode.
+This order applies after the display tree has been attached and does not affect Matrix state, Home, or the rail.
 
 Sub-rooms follow the backend's rule for rooms listed under a room: a chat room lists a room with `m.space.child` (non-empty `via`), and the listed room names it back as its canonical `m.space.parent`; MindRoom's agents in the chat room join such a room and leave it when it is taken off the list. The parent map (`matrix/state/roomToParents.ts`) records a joined room, other than a Space, as a sub-room only while both links hold, and a listed room the user has not joined on the listing alone, as it records the Spaces' children, so a sub-room counts as part of the Spaces above its room. Home and a Space show each sub-room under its room, and the rooms the chat room lists that the user has not joined, which open their preview to join (`sidebar/room-nav/SubRoomRows.tsx`). The room menu's New Sub-room (`rooms/create/CreateSubRoomDialog.tsx`) makes a `restricted` room that only the chat room's members may join, and Remove from takes a sub-room off its chat room's list (an empty `m.space.child`) and leaves the sub-room's own link, which the agents read to leave it. A room upgrade (`rooms/settings/general/moveSpaceLinks.ts`) lists the old room's children in the new room and moves the link of each sub-room the account may change to the new room, and such a `restricted` sub-room that admitted the old room's members admits the new room's too; the room settings name the sub-rooms that did not come along.
 

@@ -195,6 +195,36 @@ describe('a reply above newer rows', () => {
     expect(candidates(running, stream(), newer)).toEqual([]);
   });
 
+  it('offers a return to the stream above a closed scheduled break', () => {
+    const reply = stream();
+    const events = [reply, event('$scheduled-first', 110), event('$scheduled-last', 130)];
+    const folds = viewThreadTurnFolds(
+      [
+        {
+          hiddenIds: ['$scheduled-first', '$scheduled-last'],
+          count: 2,
+          scheduled: { firstTs: 110, lastTs: 130 },
+        },
+      ],
+      () => false
+    );
+    const viewport = offscreenViewport();
+    document.body.append(viewport.scroller);
+    mountRow(viewport, '$scheduled-first', 50, true);
+    const { result, unmount } = renderViewport(viewport, events, { folds });
+    try {
+      expect(result.current.shown).toMatchObject({ replyId: '$reply', kind: 'streaming' });
+
+      edit(reply, '$finish', 120, 'completed');
+      expect(threadReplyAboveCandidates({ ...options, events, folds })).toMatchObject([
+        { replyId: '$reply', kind: 'finished', canNotify: false },
+      ]);
+    } finally {
+      unmount();
+      viewport.scroller.remove();
+    }
+  });
+
   it('suppresses receipts on or beyond the finish, but not on an older reply', () => {
     const reply = stream();
     edit(reply, '$finish', 120, 'error');
@@ -539,6 +569,15 @@ describe('a reply above newer rows', () => {
       const reply = replies[finishedAt]!;
       edit(reply, '$finish', 120, 'completed');
       const folds = viewThreadTurnFolds([{ hiddenIds: ['$a', '$b'], count: 2 }], () => false);
+      const reopened = viewThreadTurnFolds([{ hiddenIds: ['$a', '$b'], count: 2 }], () => true);
+      for (const [view, anchorId, index] of [
+        [folds, '$a', 1],
+        [reopened, reply.getId(), finishedAt + 1],
+      ] as const) {
+        expect(
+          threadReplyAboveCandidates({ ...options, events: replies, folds: view })
+        ).toMatchObject([{ replyId: reply.getId(), anchorId, index }]);
+      }
       const { result, onVisibleFinish, unmount } = renderViewport(viewport, replies, { folds });
       try {
         expect(result.current.shown).toBeUndefined();

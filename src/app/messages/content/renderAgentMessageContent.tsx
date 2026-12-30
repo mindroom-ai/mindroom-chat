@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
-import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
+import { Box, Icon, Spinner, Text as FText, config } from 'folds';
 import type { ChildNode } from 'domhandler';
 import { domToReact, type HTMLReactParserOptions } from 'html-react-parser';
 import { isEventId } from '../../lib/matrixIds';
@@ -105,6 +105,7 @@ import { readCallTranscript } from '../../matrix/protocol/callTranscript';
 import { CallTranscriptCard } from './CallTranscriptCard';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../question/QuestionCard';
+import { CanvasIcon } from '../../ui/CanvasIcon';
 import { ownDirectionLine } from '../../ui/directional';
 import { matchesEnum } from '../../lib/matchesEnum';
 
@@ -433,10 +434,9 @@ function AgentReplyBody({
       (chronological ? projectChronologicalMessageDom(plan.nodes, mentionBody) : plan.nodes),
     [plan, chronological, mentionBody]
   );
-  const compactionsForFold =
-    !foldCompactions || question
-      ? undefined
-      : (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY]);
+  const compactionsForFold = foldCompactions
+    ? (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY])
+    : undefined;
   const fold = useMemo(() => {
     if (!shouldFold || !displayDom || plan?.bodyEmpty) return undefined;
     const compactions = readReplyCompactions(compactionsForFold);
@@ -885,7 +885,7 @@ export const renderAgentMessageContent = (
             canvasTitle
               ? () => (
                   <Box as="span" alignItems="Center" gap="200" data-canvas-notice-title>
-                    <Icon size="100" src={Icons.Category} />
+                    <Icon size="100" src={CanvasIcon} />
                     <span {...ownDirectionLine}>{canvasTitle}</span>
                   </Box>
                 )

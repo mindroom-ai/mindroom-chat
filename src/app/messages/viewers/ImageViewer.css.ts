@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config } from 'folds';
 import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
+import { scaledBackdropBlur } from '../../ui/styles/glassBlur';
 
 const phone = `(max-width: ${MOBILE_MAX_WIDTH}px)`;
 const safeInline = 'max(env(safe-area-inset-left), env(safe-area-inset-right))';
@@ -15,8 +16,7 @@ export const Backdrop = style({
   '@media': {
     [`(min-width: ${MOBILE_MAX_WIDTH + 1}px) and (hover: hover) and (pointer: fine)`]: {
       background: 'rgb(9 10 11 / 87%)',
-      backdropFilter: 'blur(5px)',
-      WebkitBackdropFilter: 'blur(5px)',
+      ...scaledBackdropBlur('5px'),
     },
   },
 });

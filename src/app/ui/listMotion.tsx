@@ -304,7 +304,7 @@ const holdNow = (play: RowPlay): void => {
 type BeforeChangeProps = {
   order: string;
   read: () => Before | undefined;
-  keep: (before: Before | undefined) => void;
+  keep: (before: Before | null) => void;
 };
 
 /**
@@ -323,7 +323,7 @@ class BeforeChange extends PureComponent<BeforeChangeProps> {
     before: Before | null
   ): void {
     const { keep } = this.props;
-    keep(before ?? undefined);
+    keep(before);
   }
 
   override render(): null {
@@ -352,7 +352,8 @@ class BeforeChange extends PureComponent<BeforeChangeProps> {
  * has not ended after `LONGEST_PLAY_MS` is ended. Nothing plays
  * when no row in view stays, with reduced motion or in a page nobody sees.
  * Call it after a hook that scrolls the list in a layout effect: the rows are read
- * where that leaves them.
+ * where that leaves them. If that layout effect schedules a correction, `layoutPending`
+ * lets it keep the snapshot until the correcting commit, before paint.
  *
  * A row cued by `cueListFold` can fold instead of fading if it actually leaves during the cue.
  * `foldOnly` opts a clipped list into just this case, leaving its ordinary updates alone.
@@ -377,12 +378,12 @@ export const useListMotion = (
   listRef: RefObject<HTMLElement | null>,
   order?: string,
   offWindow?: Pick<ReadonlySet<string>, 'has'>,
-  foldOnly = false
+  foldOnly = false,
+  layoutPending?: RefObject<boolean>
 ) => {
-  const beforeRef = useRef<Before>(undefined);
+  // null records a change that had no snapshot; undefined means there is no change to play.
+  const beforeRef = useRef<Before | null>(undefined);
   const runningRef = useRef(new Set<RowPlay>());
-  const offWindowRef = useRef(offWindow);
-  offWindowRef.current = offWindow;
   const pressRef = useRef<{ id: number; at: number; up?: boolean }>(undefined);
   const read = useCallback(() => {
     const list = listRef.current;
@@ -397,17 +398,21 @@ export const useListMotion = (
     held.forEach(startGlide);
     pressRef.current = undefined;
   }, []);
-  const keep = useCallback((before: Before | undefined) => {
+  const keep = useCallback((before: Before | null) => {
     beforeRef.current = before;
   }, []);
 
   useLayoutEffect(() => {
     const active = runningRef.current;
-    return () => active.forEach(({ finish }) => finish());
+    return () => {
+      beforeRef.current = undefined;
+      active.forEach(({ finish }) => finish());
+    };
   }, []);
 
   useLayoutEffect(() => {
     const before = beforeRef.current;
+    if (order !== undefined && (before === undefined || layoutPending?.current)) return;
     beforeRef.current = undefined;
     const list = listRef.current;
     const active = runningRef.current;
@@ -428,10 +433,10 @@ export const useListMotion = (
     }
     const press = pressRef.current;
     const holdOnStart = !!press && !press.up && performance.now() - press.at < LONGEST_PLAY_MS;
-    const started = play(list, before, active, holdOnStart, offWindowRef.current, foldOnly);
+    const started = play(list, before, active, holdOnStart, offWindow, foldOnly);
     // A change brought by a release (e.g. a swipe) plays without waiting for a click.
     if (press?.up && started) letGo();
-  }, [foldOnly, letGo, listRef, order]);
+  });
 
   useEffect(() => {
     // Rendered outside a page (a unit test in node), there is no press to listen for.
