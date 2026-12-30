@@ -392,29 +392,36 @@ it('skips a removal when the target is already absent', async () => {
   expect(screen.getByText(':dog:')).toBeTruthy();
 });
 
-it('creates the first server emoji from the Chats placeholder after Back during validation', async () => {
-  const { client, send, showChats, sync } = openPack('room', undefined, '');
-  const firstRead = deferred<PackContent>();
-  vi.mocked(client.getStateEvent).mockReturnValueOnce(firstRead.promise);
-  showChats();
-  viewLastPack();
-  const finish = await beginUpload(client);
-  await finish();
-  await apply();
-  expect(send).not.toHaveBeenCalled();
-  click('Back');
-  await act(async () => firstRead.fail(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404)));
-  expect(send).toHaveBeenCalledWith(
-    '!room:example.org',
-    StateEvent.PoniesRoomEmotes,
-    { images: { bird } },
-    ''
-  );
-  viewLastPack();
-  expect(screen.getByText(':bird:')).toBeTruthy();
-  await act(async () => sync({}));
-  expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
-});
+it.each([false, true])(
+  'creates the first server emoji after Back (old tombstone=%s)',
+  async (oldTombstone) => {
+    const { client, send, showChats, sync } = openPack('room', oldTombstone ? {} : undefined, '');
+    const firstRead = deferred<PackContent>();
+    vi.mocked(client.getStateEvent).mockReturnValueOnce(firstRead.promise);
+    showChats();
+    viewLastPack();
+    const finish = await beginUpload(client);
+    await finish();
+    await apply();
+    expect(send).not.toHaveBeenCalled();
+    click('Back');
+    await act(async () => {
+      if (oldTombstone) firstRead.finish({});
+      else firstRead.fail(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
+    });
+    expect(send).toHaveBeenCalledWith(
+      '!room:example.org',
+      StateEvent.PoniesRoomEmotes,
+      { images: { bird } },
+      ''
+    );
+    viewLastPack();
+    expect(screen.getByText(':bird:')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Select' }).matches(':disabled')).toBe(false);
+    await act(async () => sync({}));
+    expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+  }
+);
 
 it('makes an open live pack read-only on a tombstone or power-only sync', async () => {
   const { client, room, sync, send, showChats } = openPack('room', added);
@@ -856,6 +863,41 @@ it('does not offer a no-op Reset when only an accepted write is waiting', async 
   expect(screen.getByText('First label')).toBeTruthy();
   expect(screen.getByRole('alert').textContent).toContain('Waiting for sync');
   expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
+});
+
+it('keeps a contradicted room Apply preview read-only until its replacement is confirmed', async () => {
+  const { client, read, sync, send } = openPack('room', base);
+  editBody('Accepted label');
+  await apply();
+  expect(send).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Select' }).matches(':disabled')).toBe(false);
+
+  const deleted = deferred<PackContent>();
+  read.mockReturnValueOnce(deleted.promise);
+  act(() => sync({}, '$deleted'));
+  const select = vi.spyOn(dom, 'selectFile').mockResolvedValueOnce([birdFile()]);
+  const media = mockMedia(client);
+  const afterDelete = screen.queryByRole('button', { name: 'Select' });
+  if (afterDelete) await act(async () => fireEvent.click(afterDelete));
+  await act(async () => deleted.fail(new Error('Confirmation offline')));
+
+  const replacement = { ...base, pack: { display_name: 'Replacement' } };
+  const checked = deferred<PackContent>();
+  read.mockReturnValueOnce(checked.promise);
+  act(() => sync(replacement, '$replacement'));
+  const whileUnconfirmed = screen.queryByRole('button', { name: 'Select' });
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  await act(async () => checked.finish(replacement));
+  await act(async () => media.finish({ content_uri: bird.url }));
+  if (screen.queryByRole('button', { name: 'Apply Changes' })) await apply();
+
+  expect(send).toHaveBeenCalledOnce();
+  expect(select).not.toHaveBeenCalled();
+  expect(afterDelete).toBeNull();
+  expect(whileUnconfirmed).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(screen.getByText('Replacement')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Select' }).matches(':disabled')).toBe(false);
 });
 
 it.each(['room', 'personal'])(

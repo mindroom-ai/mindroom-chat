@@ -54,7 +54,14 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
   const mayEdit = () => (address ? canEditRoomPack(client, room()) : !isClientDeactivated(client));
   let busy = false;
   let preview:
-    { content: PackContent; since?: MatrixEvent; checked?: MatrixEvent; id?: string } | undefined;
+    | {
+        content: PackContent;
+        since?: MatrixEvent;
+        checked?: MatrixEvent;
+        id?: string;
+        tombstone?: MatrixEvent;
+      }
+    | undefined;
   let tombstone: MatrixEvent | undefined;
   const content = () => preview?.content ?? contentOf(event());
   let version = 0;
@@ -115,15 +122,15 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
         return false;
       const next = build(fresh);
       if (next === true) return true; // The requested state is already satisfied.
-      if (next === false && !matchesSync)
-        preview = { content: fresh, since: after, checked: after };
+      const snapshot = { since: after, checked: after, tombstone };
+      if (next === false && !matchesSync) preview = { ...snapshot, content: fresh };
       if (!next) return false;
       const id = address
         ? await client
             .sendStateEvent(address.roomId, ROOM as never, next as never, address.stateKey)
             .then(({ event_id }) => event_id)
         : await client.setAccountDataRaw(USER as never, next as never).then(() => undefined);
-      if (busy) preview = { content: next, since: after, checked: after, id };
+      if (busy) preview = { ...snapshot, content: next, id };
       return busy;
     } finally {
       busy = false;
@@ -146,6 +153,8 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
     busy: () => busy,
     waiting: () => !!preview,
     mayEdit,
+    // Keep a contradicted preview for confirmation, but never start editing it.
+    mayEditPreview: () => mayEdit() && (!preview || preview.tombstone === tombstone),
     confirm,
     submit,
     refresh,

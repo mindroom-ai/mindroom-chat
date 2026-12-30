@@ -113,7 +113,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
     useState<PendingEdits>({});
   const submission = getPackSubmission(client, address);
   useSyncExternalStore(submission.subscribe, submission.version);
-  const { content: readLatest, mayEdit } = submission;
+  const { content: readLatest, mayEditPreview: mayEdit } = submission;
   const base = readLatest();
   const [placeholder, setPlaceholder] = useState(() =>
     createIfMissing ? { event: submission.event() } : undefined
