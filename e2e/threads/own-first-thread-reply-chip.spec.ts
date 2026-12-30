@@ -81,30 +81,24 @@ for (const encrypted of [false, true]) {
     await loginWithPassword(page, { homeserver: HOMESERVER, username: sender.username, password });
     await seedRoomOverviewState({ page, roomId, userId: sender.userId, viewMode: 'threaded' });
     const roomPath = `/home/${encodeURIComponent(roomId)}/`;
-    // Opening the overview fetches the All and Participated lists. Let both empty lists finish
-    // before sending, so neither can discover the new thread instead of the reply's remote echo.
-    const initialLists = Promise.all(
-      ['all', 'participated'].map((include) =>
-        page.waitForResponse(
-          (response) => {
-            const url = new URL(response.url());
-            return (
-              url.origin === HOMESERVER &&
-              decodeURIComponent(url.pathname).endsWith(`/rooms/${roomId}/threads`) &&
-              url.searchParams.get('include') === include &&
-              response.ok()
-            );
-          },
-          { timeout: 30_000 }
-        )
-      )
+    // Let the empty list finish before sending, so the reply's remote echo discovers the thread.
+    const initialAll = page.waitForResponse(
+      (response) => {
+        const url = new URL(response.url());
+        return (
+          url.origin === HOMESERVER &&
+          decodeURIComponent(url.pathname).endsWith(`/rooms/${roomId}/threads`) &&
+          url.searchParams.get('include') === 'all' &&
+          !url.searchParams.has('from') &&
+          response.ok()
+        );
+      },
+      { timeout: 30_000 }
     );
-    const [lists] = await Promise.all([initialLists, page.goto(roomPath)]);
-    const pages = await Promise.all(lists.map((response) => response.json() as Promise<unknown>));
-    expect(pages).toEqual([
-      expect.objectContaining({ chunk: [] }),
-      expect.objectContaining({ chunk: [] }),
-    ]);
+    const [response] = await Promise.all([initialAll, page.goto(roomPath)]);
+    const list = (await response.json()) as { chunk: unknown; next_batch?: string | null };
+    expect(list.chunk).toEqual([]);
+    expect(list.next_batch ?? null).toBeNull();
     const composer = page.locator('[data-editable-name="RoomInput"]');
     await expect(composer).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 60_000 });
