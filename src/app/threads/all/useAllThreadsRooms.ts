@@ -20,6 +20,7 @@ import {
 import { nextSnoozeWakeTs } from '../../event-store/threads/threadSnooze';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   memberPresentation,
@@ -207,7 +208,7 @@ export const useAllThreadsRooms = (
     const myUserId = mx.getSafeUserId();
     const dirtyRoomIds = new Set<string>();
     const changedDirects = new Set<string>();
-    type MemberReplay = readonly [ReturnType<typeof memberPresentation>, number, number];
+    type MemberReplay = readonly [ReturnType<typeof memberPresentation>, number];
     const memberReplays = new WeakMap<RoomState, WeakMap<RoomMember, MemberReplay>>();
     let metadataDirty = false;
     let catalogDirty = false;
@@ -293,7 +294,7 @@ export const useAllThreadsRooms = (
         member?.membership === 'join' &&
         member.events?.member === event &&
         event.forwardLooking &&
-        event.getType() === EventType.RoomMember &&
+        matchesEnum(event.getType(), EventType.RoomMember) &&
         event.getStateKey() === member.userId &&
         event.getId()
       ) {
@@ -301,14 +302,9 @@ export const useAllThreadsRooms = (
         if (!observed) memberReplays.set(state, (observed = new WeakMap()));
         const next = memberPresentation(member);
         const previous = observed.get(member);
-        if (
-          previous &&
-          samePresentation(previous[0], next) &&
-          previous[1] === member.powerLevel &&
-          previous[2] === member.powerLevelNorm
-        )
+        if (previous && samePresentation(previous[0], next) && previous[1] === member.powerLevel)
           return;
-        observed.set(member, [next, member.powerLevel, member.powerLevelNorm]);
+        observed.set(member, [next, member.powerLevel]);
       } else if (member && state === room.currentState) {
         memberReplays.get(state)?.delete(member);
       } else {
