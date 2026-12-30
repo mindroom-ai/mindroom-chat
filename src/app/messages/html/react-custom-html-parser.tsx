@@ -5,7 +5,6 @@ import React, {
   MouseEventHandler,
   ReactElement,
   ReactNode,
-  Suspense,
   SyntheticEvent,
   useContext,
   useState,
@@ -41,7 +40,7 @@ import {
   NEW_TAB_LINK,
 } from './MessageLinkPill';
 
-import type { MermaidBlockProps } from './MermaidBlock';
+import { MermaidBlock } from './MermaidBlock';
 import { renderTextWithMatrixMath } from '../../rich-text/matrixMath';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { getCodeBlockLanguage } from '../../rich-text/code/codeBlockLanguage';
@@ -62,7 +61,6 @@ import { revealDirectionControls } from '../../ui/directional';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
 import { getCanonicalAliasRoomId } from '../../matrix/matrix';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
-import { lazyPart } from '../../lib/lazyPart';
 import { EMOJI_PATTERN, createInsideUrlTest, isExplicitWebUrl } from '../../lib/regex';
 import { useMemberDisplayName } from '../../matrix/hooks/useMemberDisplayName';
 import { WithKatex } from '../../rich-text/lazyKatex';
@@ -78,11 +76,6 @@ import {
 // link URLs in text, and hand tables, Matrix math and MindRoom blocks to the MindRoom renderers.
 
 export { makeMentionCustomProps } from './MessageLinkPill';
-
-const LazyMermaidBlock = lazyPart<MermaidBlockProps & { fallback: ReactNode }>(
-  () => import('./MermaidBlock').then(({ MermaidBlock }) => ({ default: MermaidBlock })),
-  ({ fallback }) => fallback
-);
 
 function LinkifiedAnchor({
   children,
@@ -416,16 +409,7 @@ export function CodeBlock({ children = [], opts, highlightRegex }: CodeBlockProp
       customBody={customBody}
       renderLayout={
         !formatted && language?.toLowerCase() === 'mermaid'
-          ? (layout, sourceFrame) => (
-              <Suspense fallback={sourceFrame}>
-                <LazyMermaidBlock
-                  {...layout}
-                  source={rawSource}
-                  searchMatch={searchMatch}
-                  fallback={sourceFrame}
-                />
-              </Suspense>
-            )
+          ? (layout) => <MermaidBlock {...layout} source={rawSource} searchMatch={searchMatch} />
           : undefined
       }
     />

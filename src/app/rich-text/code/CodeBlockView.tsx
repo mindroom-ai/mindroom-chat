@@ -64,8 +64,8 @@ type CodeBlockViewProps = {
   disclosureClassName?: string;
   /** Formatted or search-marked source, instead of syntax colors. */
   customBody?: ReactNode;
-  /** Replace the frame, keeping the source controls, scroll area and default frame available. */
-  renderLayout?: (layout: CodeBlockLayout, sourceFrame: ReactNode) => ReactNode;
+  /** Replace the frame, keeping the source controls and scroll area available. */
+  renderLayout?: (layout: CodeBlockLayout) => ReactNode;
 };
 
 const DIFF_META =
@@ -283,7 +283,11 @@ export function CodeBlockView({
     </>
   );
 
-  const sourceFrame = (
+  if (renderLayout) {
+    return renderLayout({ wrap, headerLabel, sourceActions, copyAction, sourceBody, lineCount });
+  }
+
+  return (
     <pre
       className={classNames(css.CodeBlock, !embedded && css.MarginSpaced)}
       data-wrap={wrap}
@@ -304,10 +308,4 @@ export function CodeBlockView({
       {sourceBody}
     </pre>
   );
-  return renderLayout
-    ? renderLayout(
-        { wrap, headerLabel, sourceActions, copyAction, sourceBody, lineCount },
-        sourceFrame
-      )
-    : sourceFrame;
 }
