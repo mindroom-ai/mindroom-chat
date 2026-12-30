@@ -1,7 +1,7 @@
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { Icon, Icons, Text, type IconSrc } from 'folds';
 import classNames from 'classnames';
@@ -23,7 +23,12 @@ import { callPanelRoomAtom, type CallOrigin } from './callStore';
 import { CallMemberAvatar, useCallMemberProfile } from './CallTile';
 import { byPerson } from './stageLayout';
 import { useCallWindowFrame } from './window/callWindowFrame';
-import { focusHandOffAtom, useCallWindowMode, useFocusHandOff } from './window/callWindowState';
+import {
+  focusHandOffAtom,
+  queuePanelFocusHandOff,
+  useCallWindowMode,
+  useFocusHandOff,
+} from './window/callWindowState';
 import { DockIcon, FloatIcon } from './window/windowIcons';
 import * as css from './CallPanel.css';
 
@@ -88,18 +93,25 @@ function DockButton({ home }: { home: CallOrigin }) {
   const mx = useMatrixClient();
   const location = useLocation();
   const setPanelRoom = useSetAtom(callPanelRoomAtom);
-  const setFocusHandOff = useSetAtom(focusHandOffAtom);
+  const store = useStore();
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
   const allowKeptThreadReplacement = useAllowKeptThreadReplacement();
   const dock = () => {
     const here = getViewedPlace(mx, location);
     const sameRoom = here.roomId === home.roomId;
     if (sameRoom && !allowKeptThreadReplacement()) return;
-    setFocusHandOff({ to: 'panel', roomId: home.roomId, from: document.activeElement });
+    const alreadyThere = sameRoom && (!home.threadId || here.threadId === home.threadId);
+    if (alreadyThere) {
+      store.set(focusHandOffAtom, {
+        to: 'panel',
+        roomId: home.roomId,
+        from: document.activeElement,
+      });
+    } else queuePanelFocusHandOff(store, document, home.roomId);
     setMode('docked');
     // The docked panel shows in the room whose call view is open.
     setPanelRoom(home.roomId);
-    if (sameRoom && (!home.threadId || here.threadId === home.threadId)) return;
+    if (alreadyThere) return;
     if (home.threadId) navigateRoomThread(home.roomId, home.threadId);
     else navigateRoom(home.roomId);
   };

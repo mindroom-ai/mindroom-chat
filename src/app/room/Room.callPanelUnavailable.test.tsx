@@ -104,6 +104,7 @@ const renderRoomWithCallPanel = async (active?: ActiveCall, mode: CallWindowMode
   const view = (showRoom: boolean) => (
     <Provider store={store}>
       <button type="button">Another control</button>
+      <textarea aria-label="Reply" data-editable-name="RoomInput" />
       <CallWindowHost />
       {showRoom && <Room />}
     </Provider>
@@ -205,9 +206,9 @@ describe('the call panel when its code cannot load', () => {
     expect(within(callWindow).getByRole('button', { name: 'End' })).toBeTruthy();
   });
 
-  it.each([false, true])(
-    'names an agent call, docks it in its origin thread, and respects intervening focus: %s',
-    async (movedFocus) => {
+  it.each(['auto-focused reply', 'typing in the reply', 'another control'] as const)(
+    'docks an agent call to its origin thread with %s before the fallback appears',
+    async (interveningFocus) => {
       const { call } = liveCall('!agent-call:example.org');
       const origin = { roomId: room.roomId, threadId: '$thread' };
       const { store, showRoom } = await renderRoomWithCallPanel(
@@ -223,12 +224,20 @@ describe('the call panel when its code cannot load', () => {
 
       expect(store.get(getCallWindowSettingsAtom(mx.getSafeUserId())).mode).toBe('docked');
       expect(navigate.navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$thread');
-      const other = screen.getByRole('button', { name: 'Another control' });
-      if (movedFocus) other.focus();
+      const focused =
+        interveningFocus === 'another control'
+          ? screen.getByRole('button', { name: 'Another control' })
+          : screen.getByRole('textbox', { name: 'Reply' });
+      act(() => {
+        focused.focus();
+        if (interveningFocus === 'typing in the reply') fireEvent.keyDown(focused, { key: 'a' });
+      });
       showRoom();
       const panel = screen.getByTestId('resizable-call-panel');
       const dismiss = await within(panel).findByRole('button', { name: /^Close$/ });
-      expect(document.activeElement).toBe(movedFocus ? other : dismiss);
+      expect(document.activeElement).toBe(
+        interveningFocus === 'auto-focused reply' ? dismiss : focused
+      );
     }
   );
 
