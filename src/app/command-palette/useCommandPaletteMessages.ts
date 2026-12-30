@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { type IEventWithRoomId, MsgType, type Room } from 'matrix-js-sdk';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import type { TFunction } from 'i18next';
-import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
+import { sameTitleRevision, type ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useLoadedRoomMembers } from '../matrix/hooks/useLoadedRoomMembers';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -254,14 +254,14 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     () => ({ client, sessionId, enabled, term, strict: query.strict }),
     [client, sessionId, enabled, term, query.strict]
   );
+  const canOpen = (room: Room, sender: string) =>
+    recallRoomVisible(client, room) && !client.isUserIgnored(sender);
   const select = useSearchSelection(visit, (roomId, eventId, mainId, original) => {
     const hit = project(withSearchOriginal(originals, roomId, mainId, original)).openHit(
       roomId,
       eventId
     );
-    if (hit?.room && recallRoomVisible(client, hit.room) && !client.isUserIgnored(hit.event.sender))
-      return hit.target;
-    return undefined;
+    return hit?.room && canOpen(hit.room, hit.event.sender) ? hit.target : undefined;
   });
 
   const { items, titles, titleRevisions } = (() => {
@@ -281,7 +281,8 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
       const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
       const snippet = title?.summaryText ?? getPlainSnippet(event, content, body, anchors, t);
-      const breadcrumbTitle = rootId && !isTitle ? getSummary(roomId, rootId) : undefined;
+      const breadcrumbRoot = isTitle ? undefined : rootId;
+      const breadcrumbTitle = breadcrumbRoot ? getSummary(roomId, breadcrumbRoot) : undefined;
       const pendingEdit = id !== event.event_id && !rootId;
       const openHit = () =>
         open(
@@ -293,10 +294,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
                 resolveTarget: (original) => select(roomId, event.event_id, id, original),
               }
             : {
-                authorize: () =>
-                  recallRoomVisible(client, room) &&
-                  !client.isUserIgnored(event.sender) &&
-                  hit.authorize(title),
+                authorize: () => canOpen(room, event.sender) && hit.authorize(title),
               }
         );
       candidates.set(rowId, {
@@ -310,22 +308,20 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
           getMxIdLocalPart(event.sender) ??
           event.sender,
         roomName: room.name,
-        threadName:
-          rootId && !isTitle
-            ? breadcrumbTitle?.summaryText ||
-              (rootId === id
-                ? ''
-                : getRootPreview(
-                    room,
-                    rootId,
-                    entryFor(roomId, rootId)?.threadRecord.presentation.rootPreviewText
-                  ))
-            : undefined,
-        ...(rootId &&
-          !isTitle && {
-            threadTitleKey: recallTargetKey('title', roomId, rootId),
-            titleInfo: breadcrumbTitle,
-          }),
+        threadName: breadcrumbRoot
+          ? breadcrumbTitle?.summaryText ||
+            (breadcrumbRoot === id
+              ? ''
+              : getRootPreview(
+                  room,
+                  breadcrumbRoot,
+                  entryFor(roomId, breadcrumbRoot)?.threadRecord.presentation.rootPreviewText
+                ))
+          : undefined,
+        ...(breadcrumbRoot && {
+          threadTitleKey: recallTargetKey('title', roomId, breadcrumbRoot),
+          titleInfo: breadcrumbTitle,
+        }),
         snippet,
         highlights,
         timestamp: event.origin_server_ts,
@@ -352,19 +348,9 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
             { mainEventId: title.eventId ?? rootId, threadRootId: rootId, threadTitle: true },
             {
               authorize: () => {
-                if (
-                  !recallRoomVisible(client, room) ||
-                  client.isUserIgnored(event.sender) ||
-                  !hit.authorize(title)
-                )
-                  return false;
+                if (!canOpen(room, event.sender) || !hit.authorize(title)) return false;
                 const current = project().getSummary(roomId, rootId);
-                return (
-                  current?.summaryText === title.summaryText &&
-                  current?.eventId === title.eventId &&
-                  current?.replacingEventId === title.replacingEventId &&
-                  current?.eventTs === title.eventTs
-                );
+                return sameTitleRevision(current, title) && current?.eventTs === title.eventTs;
               },
             }
           ),

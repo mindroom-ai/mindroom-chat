@@ -10,6 +10,7 @@ import { shouldUseLongTextSearchResultBody } from '../messages/content/searchRes
 import { parseInlineMD } from '../rich-text/markdown/inline/parser';
 import { parseBlockMD } from '../rich-text/markdown/block/parser';
 import { matchesEnum } from '../lib/matchesEnum';
+import { isRecord } from '../lib/isRecord';
 import { findFirstHighlight } from './highlightRegex';
 import { SPACED_WORD_CHAR_PATTERN, WORD_CHAR_PATTERN } from './searchWords';
 
@@ -17,9 +18,6 @@ const collapseWhitespace = (value: string): string => value.replace(/\s+/g, ' ')
 export const SEARCH_RESULT_BODY_CHAR_LIMIT = 1600;
 export const SEARCH_RESULT_RICH_BODY_CHAR_LIMIT = 600;
 export const SEARCH_RESULT_LIGHTWEIGHT_FORMATTED_BODY_CHAR_LIMIT = 5000;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const withBody = (label: string, body?: string): string => {
   const normalizedBody = typeof body === 'string' ? collapseWhitespace(body) : '';

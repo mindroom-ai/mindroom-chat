@@ -26,6 +26,12 @@ export type ThreadSummaryInfo = {
   messageCount?: number;
 };
 
+export const sameTitleRevision = (left: ThreadSummaryInfo | undefined, right: ThreadSummaryInfo) =>
+  !!left &&
+  left.summaryText === right.summaryText &&
+  left.eventId === right.eventId &&
+  left.replacingEventId === right.replacingEventId;
+
 // Match the backend datetime range so extended-year metadata cannot poison
 // ordering in live data or older cached snapshots.
 export const isSupportedThreadSummaryTimestamp = (value: number): boolean =>

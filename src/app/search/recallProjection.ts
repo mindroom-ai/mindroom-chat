@@ -2,6 +2,7 @@ import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'ma
 import {
   isThreadSummaryContent,
   pickLatestThreadSummaryInfo,
+  sameTitleRevision,
   type ThreadSummaryInfo,
 } from '../matrix/protocol/threadSummary';
 import {
@@ -125,13 +126,7 @@ export async function projectRecallBatch(
     // hit must never substitute older text when it cannot verify that winning revision.
     const authoritative = winners.get(id);
     const winner = pickLatestThreadSummaryInfo(...titles.map(({ info }) => info), authoritative);
-    const title = titles.find(
-      ({ info }) =>
-        info === winner ||
-        (info.eventId === winner?.eventId &&
-          info.replacingEventId === winner?.replacingEventId &&
-          info.summaryText === winner?.summaryText)
-    );
+    const title = titles.find(({ info }) => info === winner || sameTitleRevision(winner, info));
     if (title) candidates.push(title.document);
   }
   return { dirty, candidates };

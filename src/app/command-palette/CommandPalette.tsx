@@ -1,4 +1,4 @@
-import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
+import { sameTitleRevision, type ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { pickSearchThreadTitle } from '../search/searchResultOpenTarget';
 import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
 import {
@@ -106,11 +106,6 @@ const PAGE_LIMIT = 50;
 const phraseTier = ({ recallRank }: ExecutableCommandPaletteItem) =>
   recallRank && recallRank.tier >= PHRASE_TIER ? recallRank.tier : 0;
 const isRelated = (item: ExecutableCommandPaletteItem) => item.related;
-const sameTitleRevision = (a: ThreadSummaryInfo | undefined, b: ThreadSummaryInfo) =>
-  !!a &&
-  a.summaryText === b.summaryText &&
-  a.eventId === b.eventId &&
-  a.replacingEventId === b.replacingEventId;
 const compareHits = (a: ExecutableCommandPaletteItem, b: ExecutableCommandPaletteItem) =>
   a.recallRank && b.recallRank ? compareRecallWords(a.recallRank, b.recallRank) : 0;
 

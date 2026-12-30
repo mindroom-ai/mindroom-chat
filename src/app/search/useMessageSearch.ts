@@ -24,6 +24,7 @@ import { findFirstHighlight } from './highlightRegex';
 import {
   getSearchResultOpenTarget,
   projectSearchHit,
+  type PlacedSearchHit,
   type SearchHitOriginal,
   type SearchHitThread,
   resolveSyncSearchHitThread,
@@ -46,7 +47,7 @@ export type ResultItem = {
   rank: number;
   threadSummary?: ThreadSummaryInfo;
   target?: SearchResultOpenTarget;
-  effective?: PlacedHit['effective'];
+  effective?: PlacedSearchHit['effective'];
 };
 
 /** Consecutive hits from one room, in the order the server returned them. */
@@ -137,8 +138,6 @@ export const projectMessageSearchPage = (
     nextToken: roomEvents.next_batch,
   };
 };
-
-type PlacedHit = NonNullable<ReturnType<typeof projectSearchHit>>;
 
 /** Project both surfaces before rank collapse so a later hit can supply the current title. */
 export const projectSearchPages = (
@@ -246,7 +245,7 @@ export const projectSearchPages = (
 /** Undefined hides the hit; zero is still a valid unquoted server result. */
 const searchHitTier = (
   query: RecallQuery,
-  { event, target, content, original, revised, hitEditId, stripped }: PlacedHit,
+  { event, target, content, original, revised, hitEditId, stripped }: PlacedSearchHit,
   title: ThreadSummaryInfo | undefined,
   surface: 'page' | 'palette'
 ) => {

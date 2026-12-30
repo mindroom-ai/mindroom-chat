@@ -473,7 +473,7 @@ export const projectSearchHit = (
   };
 };
 
-type PlacedSearchHit = NonNullable<ReturnType<typeof projectSearchHit>>;
+export type PlacedSearchHit = NonNullable<ReturnType<typeof projectSearchHit>>;
 
 /** Resolve each notice (including an edit that cleared its title) before comparing titles. */
 export const pickSearchThreadTitle = (infos: Iterable<ThreadSummaryInfo>) => {

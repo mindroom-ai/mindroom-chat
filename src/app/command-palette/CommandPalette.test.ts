@@ -2795,6 +2795,7 @@ it.each([
   ['messages', 'server newer'],
   ['all', 'equivalent copy'],
   ['messages', 'equivalent copy'],
+  ['messages', 'same label and edit, different notice'],
 ] as const)(
   'keeps only the verified current server title on %s with %s evidence',
   async (initialTab, order) => {
@@ -2811,11 +2812,13 @@ it.each([
     const titleInfo =
       order === 'equivalent copy'
         ? { ...serverInfo, messageCount: 5 }
-        : {
-            eventId: '$history',
-            eventTs: order === 'downloaded newer' ? 4 : 2,
-            summaryText: title.summaryText,
-          };
+        : order === 'same label and edit, different notice'
+          ? { ...serverInfo, eventId: '$history', eventTs: 4 }
+          : {
+              eventId: '$history',
+              eventTs: order === 'downloaded newer' ? 4 : 2,
+              summaryText: title.summaryText,
+            };
     const reply = {
       ...downloadedHit(1),
       snippet: 'Blue spark launch checklist',
@@ -2836,7 +2839,8 @@ it.each([
       titles: new Map([[title.id, serverInfo]]),
     });
     await act(async () => view.update(paletteElement(props)));
-    const withhold = order === 'downloaded newer';
+    const withhold =
+      order === 'downloaded newer' || order === 'same label and edit, different notice';
     expect(sectionOptionIds(view, 'messages')).toEqual([
       reply.id,
       ...(withhold ? [] : [server.id]),
@@ -2845,7 +2849,9 @@ it.each([
     ]);
     expect(selectedId(view)).toBe(reply.id);
     const row = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
-    expect(row.findAllByType('bdi').map(textOf)).toContain(withhold ? title.summaryText : snippet);
+    expect(row.findAllByType('bdi').map(textOf)).toContain(
+      withhold ? titleInfo.summaryText : snippet
+    );
     const ordinaryRow = view.root.findByProps({ role: 'option', 'data-item-id': ordinary.id });
     expect(ordinaryRow.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
     if (!withhold) await chooseHistoryRow(view, server.id, 'arrow');

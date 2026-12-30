@@ -177,25 +177,27 @@ const setIndex = (entries: CrossRoomThreadIndexEntry[], rev?: [string, string][]
     }),
   });
 
-const renderMessages = (
-  text: string,
-  enabled = true,
-  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-) => {
+const searchWrapper = (queryClient: QueryClient) => {
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM] });
-  const wrapper = ({ children }: { children: ReactNode }) => (
+  return ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <QueryClientProvider client={queryClient}>
         <DestinationTestProvider navigate={navigate}>{children}</DestinationTestProvider>
       </QueryClientProvider>
     </Provider>
   );
-  return renderHook(
+};
+
+const renderMessages = (
+  text: string,
+  enabled = true,
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+) =>
+  renderHook(
     (props: { text: string; enabled: boolean }) =>
       useCommandPaletteMessages(parseRecallQuery(props.text), props.enabled),
-    { wrapper, initialProps: { text, enabled } }
+    { wrapper: searchWrapper(queryClient), initialProps: { text, enabled } }
   );
-};
 
 const searchHits = async (res: ISearchResponse, qc?: QueryClient, text = 'walrus') => {
   const hook = renderMessages(text, true, qc);
@@ -927,11 +929,16 @@ it('withdraws and revokes a server title, but not a reply, when its root is reda
   const replyId = recallTargetKey('message', ROOM, '$reply');
   const ids = () => result.current.items.map(({ id }) => id);
   await waitFor(() => expect(ids()).toEqual([titleId, replyId]));
+  expect(result.current.items[0]?.threadName).toBeUndefined();
+  expect(result.current.items[0]?.threadTitleKey).toBeUndefined();
   const checks = result.current.items.map((row) => {
     row.onSelect();
     return openResult.mock.lastCall?.[2].authorize as () => boolean;
   });
   expect(checks.map((authorize) => authorize())).toEqual([true, true]);
+  client.isUserIgnored.mockReturnValue(true);
+  expect(checks.map((authorize) => authorize())).toEqual([false, false]);
+  client.isUserIgnored.mockReturnValue(false);
   act(() => recordRedaction(rootId));
   expect(ids()).toEqual([replyId]);
   expect(checks.map((authorize) => authorize())).toEqual([false, true]);
@@ -1010,7 +1017,6 @@ it.each([
       t: ((text: string) => text) as Parameters<typeof buildCommandPaletteThreadItems>[0]['t'],
     });
     expect(threads[0]?.summaryText).toBe(title);
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM] });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const source: CommandPaletteSource = {
       actions: [],
@@ -1026,26 +1032,20 @@ it.each([
       value: vi.fn(),
     });
     try {
-      const renderPalette = () => (
-        <Provider store={store}>
-          <QueryClientProvider client={queryClient}>
-            <DestinationTestProvider navigate={navigate}>
-              <CommandPalette
-                initialTab={tab}
-                initialQuery={query}
-                requestClose={vi.fn()}
-                source={source}
-                useMessages={useCommandPaletteMessages}
-                usePeople={() => ({ status: 'idle', items: [] })}
-                useRecall={
-                  transition ? (parsed) => ({ items: [], ready: parsed.text === query }) : undefined
-                }
-              />
-            </DestinationTestProvider>
-          </QueryClientProvider>
-        </Provider>
+      const view = render(
+        <CommandPalette
+          initialTab={tab}
+          initialQuery={query}
+          requestClose={vi.fn()}
+          source={source}
+          useMessages={useCommandPaletteMessages}
+          usePeople={() => ({ status: 'idle', items: [] })}
+          useRecall={
+            transition ? (parsed) => ({ items: [], ready: parsed.text === query }) : undefined
+          }
+        />,
+        { wrapper: searchWrapper(queryClient) }
       );
-      const view = render(renderPalette());
       const reply = hitOf('$reply', 'Walrus ordinary reply', {
         'm.relates_to': threadRelation(rootId),
       });
@@ -1293,31 +1293,25 @@ it.each(['accepted', 'different sender', 'redacted', 'only direct notice'] as co
       configurable: true,
       value: vi.fn(),
     });
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM] });
     try {
       const view = render(
-        <Provider store={store}>
-          <QueryClientProvider client={new QueryClient()}>
-            <DestinationTestProvider navigate={navigate}>
-              <CommandPalette
-                initialTab="messages"
-                initialQuery={'"purple lantern"'}
-                requestClose={vi.fn()}
-                source={{
-                  actions: [],
-                  commands: [],
-                  rooms: [],
-                  threads: [],
-                  pages: {} as CommandPaletteSource['pages'],
-                  getUsers: () => [],
-                }}
-                useMessages={useCommandPaletteMessages}
-                usePeople={() => ({ status: 'idle', items: [] })}
-                useRecall={() => ({ ready: true, items: onlyDirect ? [] : [downloaded] })}
-              />
-            </DestinationTestProvider>
-          </QueryClientProvider>
-        </Provider>
+        <CommandPalette
+          initialTab="messages"
+          initialQuery={'"purple lantern"'}
+          requestClose={vi.fn()}
+          source={{
+            actions: [],
+            commands: [],
+            rooms: [],
+            threads: [],
+            pages: {} as CommandPaletteSource['pages'],
+            getUsers: () => [],
+          }}
+          useMessages={useCommandPaletteMessages}
+          usePeople={() => ({ status: 'idle', items: [] })}
+          useRecall={() => ({ ready: true, items: onlyDirect ? [] : [downloaded] })}
+        />,
+        { wrapper: searchWrapper(new QueryClient()) }
       );
       await waitFor(() => expect(pending).toHaveLength(1));
       const ordinary = hitOf('$bundled-withdrawal-reply', downloaded.snippet, {
