@@ -35,7 +35,11 @@ export const Split = style({
   minWidth: 0,
   selectors: {
     '&[data-call-transcript-layout="side"]': { flexFlow: 'row nowrap' },
-    '&[data-call-transcript-layout="subtitle"]': { vars: { [stageEndRoom]: SUBTITLE_REACH } },
+    '&[data-call-transcript-layout="subtitle"]': {
+      // The subtitle's padding must not consume the stage's last face.
+      minHeight: `calc(${STAGE_MIN_HEIGHT} + ${SUBTITLE_REACH})`,
+      vars: { [stageEndRoom]: SUBTITLE_REACH },
+    },
   },
 });
 

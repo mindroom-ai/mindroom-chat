@@ -125,7 +125,11 @@ test('a short group stage fits one row and lets the keyboard reach the remaining
   const layout = await faceLayout(callWindow);
   expect(layout.size).toBe(24);
   expect(layout.voiceScrolls).toBe(false);
-  await expect(first.locator('span').first()).toBeInViewport({ ratio: 1 });
+  const face = first.locator('span').first();
+  await expect(face).toBeInViewport({ ratio: 1 });
+  const faceBox = await boxOf(face);
+  const subtitle = await boxOf(callWindow.locator('[data-call-window-subtitle]'));
+  expect(faceBox.y + faceBox.height).toBeLessThanOrEqual(subtitle.y);
   expect((await boxOf(first)).y).toBeCloseTo((await boxOf(last)).y, 0);
   const initialsBox = await boxOf(initials);
   expect(initialsBox.width).toBeLessThan(24);
