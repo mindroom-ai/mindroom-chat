@@ -311,21 +311,27 @@ refuse_reserved() {
 }
 
 check_ports() {
+  # The last argument is the effective app port; any earlier ports are canonical probes.
   python3 - "$slot" "$@" <<'PYTHON'
 import errno
+import os
 import socket
 import sys
 
-for value in dict.fromkeys(sys.argv[2:]):
-    digits = value.lstrip("0")
-    if not (digits.isascii() and digits.isdecimal() and len(digits) <= 5 and int(digits) <= 65535):
-        print(f"e2e-slot: invalid TCP port {value!r} for slot {sys.argv[1]}", file=sys.stderr)
-        sys.exit(2)
-    port = int(digits)
+slot, *canonical, value = sys.argv[1:]
+digits = value.lstrip("0")
+if not (digits.isascii() and digits.isdecimal() and len(digits) <= 5 and int(digits) <= 65535):
+    print(f"e2e-slot: invalid TCP port {value!r} for slot {slot}", file=sys.stderr)
+    sys.exit(2)
+app_port = int(digits)
+if app_port == int(os.environ["E2E_MATRIX_PORT"]):
+    print(f"e2e-slot: app port {app_port} matches the Matrix port for slot {slot}", file=sys.stderr)
+    sys.exit(2)
+for port in dict.fromkeys([*map(int, canonical), app_port]):
     with socket.socket() as probe:
         probe.settimeout(0.2)
         if probe.connect_ex(("127.0.0.1", port)) != errno.ECONNREFUSED:
-            print(f"e2e-slot: port {port} of slot {sys.argv[1]} is busy or unknown; stop it or pick another slot",
+            print(f"e2e-slot: port {port} of slot {slot} is busy or unknown; stop it or pick another slot",
                   file=sys.stderr)
             sys.exit(2)
 PYTHON

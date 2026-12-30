@@ -207,6 +207,23 @@ time.sleep(12)
                              BUSY_PORT="47123"))
         self.assertEqual(self.journal(), [])
 
+    def test_preview_refuses_matrix_port_as_app_before_reset(self) -> None:
+        for slot, matrix_port in (("1", "28101"), ("0", "28008")):
+            for app_port in (matrix_port, "00" + matrix_port):
+                with self.subTest(slot=slot, app_port=app_port):
+                    sentinel = self.snapshots / f"slot-{slot}" / "keep"
+                    sentinel.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+                    sentinel.touch()
+                    out = self.done(self.start(SLOT, slot, "--preview", "true", PROJECT_STATE="exited",
+                                               E2E_PORT=app_port, BUSY_PORT=""), 2)
+                    self.assertIn(f"app port {matrix_port} matches the Matrix port", out)
+                    self.assertTrue(sentinel.is_file())
+                    self.assertFalse((self.tmp / "projects").exists())
+                    self.assertEqual(self.journal(), [])
+                    self.assertEqual(list(self.slots.iterdir()), [])
+        self.done(self.start(SLOT, "1", "true", E2E_PORT="28101", E2E_REUSE_EXISTING_SERVER="1"))
+        self.assertEqual(self.journal(), [])
+
     def test_snapshot_refuses_listener_in_another_agent_root_before_reset(self) -> None:
         other = self.tmp / "other-agents/slot-1"
         other.mkdir(parents=True)

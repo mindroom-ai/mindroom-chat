@@ -43,21 +43,29 @@ class PluginDirTestCase(unittest.TestCase):
         for name, text in {"docker": "#!/bin/sh\nexit 0\n", "curl": "#!/bin/sh\nexit 0\n", "npx": FAKE_NPX}.items():
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
-        # Stand in for only the runner's loopback probe, never bind or connect to developer ports.
+        # Run the slot's validation, replacing only its socket probes.
         python = bin_dir / "python3"
         python.write_text(f"""#!/bin/sh
 if [ "$#" -ge 3 ] && [ "$1" = - ]; then
-    shift
-    printf '%s\\n' "$*" >> "$PORTS_LOG"
-    slot=$1
-    shift
-    for port; do
-        if [ "${{BUSY_PORT:-}}" = "$port" ]; then
-            echo "port $port of slot $slot is in use" >&2
-            exit 2
-        fi
-    done
-    exit 0
+    case "$2" in
+        [0-9]|[0-9][0-9])
+            shift
+            printf '%s\\n' "$*" >> "$PORTS_LOG"
+            {{ cat <<'PYTHON'
+import errno, os, socket
+from unittest.mock import MagicMock
+
+probe = MagicMock()
+probe.__enter__.return_value = probe
+probe.connect_ex.side_effect = lambda address: (
+    0 if str(address[1]) == os.environ.get("BUSY_PORT") else errno.ECONNREFUSED
+)
+socket.socket = lambda: probe
+PYTHON
+               cat
+            }} | "{shutil.which('python3')}" - "$@"
+            exit $? ;;
+    esac
 fi
 exec "{shutil.which('python3')}" "$@"
 """)
