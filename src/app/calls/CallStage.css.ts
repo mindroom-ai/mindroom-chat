@@ -31,9 +31,11 @@ const FACE_MIN = 24;
  * leaves the stage the smallest face's height.
  */
 export const STAGE_MIN_HEIGHT = toRem(FACE_MIN + 2 * STAGE_PADDING);
-const TIGHT_VOICE_PADDING = 4;
-export const TIGHT_VOICE_STAGE_PADDING = toRem(TIGHT_VOICE_PADDING);
-export const TIGHT_VOICE_STAGE_MIN_HEIGHT = toRem(FACE_MIN + 2 * TIGHT_VOICE_PADDING);
+const ROW_PADDING = 2;
+const ROW_SCROLLBAR = 8;
+const ROW_CHROME = 2 * ROW_PADDING + ROW_SCROLLBAR;
+export const TIGHT_VOICE_STAGE_MIN = toRem(FACE_MIN + 2 * ROW_PADDING);
+export const TIGHT_VOICE_GROUP_MIN = toRem(FACE_MIN + ROW_CHROME);
 /** Speaker view's faces sit inside the tile in focus as far as that tile sits inside the stage. */
 const FACE_EDGE = toRem(STAGE_PADDING);
 /** The inset is measured from the stage, so twice as far: inside the tile in focus by as much. */
@@ -73,6 +75,8 @@ const ring = (width: number, ringColor: string) => `0 0 0 ${toRem(width)} ${ring
  * see only the height left.
  */
 export const stageEndRoom = createVar();
+export const stageBlockPadding = createVar();
+const blockPadding = fallbackVar(stageBlockPadding, toRem(STAGE_PADDING));
 const endRoom = fallbackVar(stageEndRoom, '0px');
 
 export const Stage = style({
@@ -82,7 +86,8 @@ export const Stage = style({
   flex: '1 1 0',
   minHeight: STAGE_MIN_HEIGHT,
   padding: toRem(STAGE_PADDING),
-  paddingBlockEnd: `calc(${toRem(STAGE_PADDING)} + ${endRoom})`,
+  paddingBlockStart: blockPadding,
+  paddingBlockEnd: `calc(${blockPadding} + ${endRoom})`,
   overflow: 'hidden',
 });
 
@@ -164,8 +169,7 @@ export const Voice = style([
   { height: '100%', justifyContent: 'safe center', overflowY: 'auto', textAlign: 'center' },
 ]);
 
-// In a short stage a group uses one scrollable row. It can use the stage's padding for the
-// speaking rings, the keyboard outline and a thin scrollbar, even at the 24 px floor.
+// The short row can use the stage's block padding, but must keep its native thumb inside it.
 export const VoiceGroup = style([
   Voice,
   { '@container': { [HIDES_NAMES]: { overflow: 'visible' } } },
@@ -189,10 +193,13 @@ export const VoiceGroupFaces = style([
         flexShrink: 0,
         gap: toRem(12),
         justifyContent: 'safe center',
-        padding: toRem(4),
-        marginBlock: toRem(-4),
+        paddingInline: toRem(4),
+        paddingBlock: toRem(ROW_PADDING),
+        marginBlock: `calc(-1 * ${blockPadding})`,
         overflowX: 'auto',
         overflowY: 'hidden',
+        // Blink/WebKit use the app's 8 px track, even with the OS set to classic scrollbars.
+        '@supports': { 'selector(::-webkit-scrollbar)': { scrollbarWidth: 'auto' } },
       },
     },
     selectors: {
@@ -225,15 +232,23 @@ const faceAvatar = style({
 });
 
 /** A face `size` px across, smaller in a stage shorter than that, but not under FACE_MIN. */
-const faceSize = (size: number): StyleRule => {
-  const side = `clamp(${toRem(FACE_MIN)}, 100cqh, ${toRem(size)})`;
+const faceSize = (size: number, room = '100cqh'): StyleRule => {
+  const side = `clamp(${toRem(FACE_MIN)}, ${room}, ${toRem(size)})`;
   return { selectors: { '&&': { width: side, height: side } } };
 };
 
 // 64 px for the one other person, 48 px each for more; folds sizes stop short of both.
 export const VoiceAvatar = styleVariants({
   solo: [faceAvatar, faceSize(64)],
-  group: [faceAvatar, faceSize(48)],
+  group: [
+    faceAvatar,
+    faceSize(48),
+    {
+      '@container': {
+        [HIDES_NAMES]: faceSize(48, `calc(100cqh + 2 * ${blockPadding} - ${toRem(ROW_CHROME)})`),
+      },
+    },
+  ],
 });
 
 // Match the avatar's scale in short stages without changing fallback text outside voice faces.

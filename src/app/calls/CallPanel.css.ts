@@ -97,6 +97,10 @@ export const Body = style(
     overflowY: 'auto',
     padding: space.S300,
     selectors: {
+      '&[tabindex="0"]:focus-visible': {
+        outline: `${toRem(2)} solid ${color.Primary.Main}`,
+        outlineOffset: toRem(-2),
+      },
       '&:has(> [data-call-transcript-layout="subtitle"] [data-call-stage="voice"])': {
         containerType: 'size',
         containerName: callBody,

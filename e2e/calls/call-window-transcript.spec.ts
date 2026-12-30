@@ -150,7 +150,7 @@ test.describe('the layout by the window size', () => {
         const lineHeight = await subtitle.evaluate((element) =>
           parseFloat(getComputedStyle(element).lineHeight)
         );
-        expect(subtitleBox.height).toBeGreaterThan(2 * lineHeight);
+        expect(subtitleBox.height).toBeGreaterThanOrEqual(2 * lineHeight);
         expect(subtitleBox.y).toBeGreaterThanOrEqual(stageContentEnd);
         if (height === 239) {
           expect(subtitleBox.y).toBeGreaterThanOrEqual(stageBox.y + stageBox.height);

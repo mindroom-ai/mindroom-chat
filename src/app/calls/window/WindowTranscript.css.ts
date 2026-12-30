@@ -4,8 +4,9 @@ import { callBody } from '../CallPanel.css';
 import {
   Stage,
   STAGE_MIN_HEIGHT,
-  TIGHT_VOICE_STAGE_MIN_HEIGHT,
-  TIGHT_VOICE_STAGE_PADDING,
+  TIGHT_VOICE_GROUP_MIN,
+  TIGHT_VOICE_STAGE_MIN,
+  stageBlockPadding,
   stageEndRoom,
 } from '../CallStage.css';
 
@@ -25,7 +26,7 @@ const UNSEEN = toRem(1);
 const SUBTITLE_LINES = 2;
 const SUBTITLE_EDGE = space.S300;
 const SUBTITLE_PADDING = space.S100;
-const TIGHT_SUBTITLE_PADDING = toRem(1);
+const TIGHT_SUBTITLE_LINE = `calc(${lineHeight.T300} - ${toRem(1)})`;
 /** How far up from the stage's end the subtitle reaches when it is two lines long. */
 const SUBTITLE_REACH = `calc(${SUBTITLE_EDGE} + 2 * ${SUBTITLE_PADDING} + ${SUBTITLE_LINES} * ${lineHeight.T300})`;
 // Below the room needed for the overlaid subtitle and a full face, stack them instead.
@@ -49,17 +50,14 @@ export const Split = style({
     [SHORT_VOICE_BODY]: {
       selectors: {
         [`&${VOICE_SUBTITLE}`]: {
-          // Notices may take all the remaining height. Keep either the face or the whole
-          // caption visible at a time; the split only scrolls if it cannot fit both.
-          minHeight: `max(${TIGHT_VOICE_STAGE_MIN_HEIGHT}, calc(${SUBTITLE_LINES} * ${lineHeight.T300} + 2 * ${TIGHT_SUBTITLE_PADDING}))`,
+          // Size to the actual stage and caption. If notices crowd them, the body scrolls.
+          minHeight: 'min-content',
           marginBlock: 0,
-          overflowY: 'auto',
-          vars: { [stageEndRoom]: '0px' },
+          vars: { [stageEndRoom]: '0px', [stageBlockPadding]: '0px' },
         },
       },
     },
   },
-  // The outline stays inside the scroller, even at the window's lower size limit.
   selectors: {
     '&[data-call-transcript-layout="side"]': { flexFlow: 'row nowrap' },
     '&[data-call-transcript-layout="subtitle"]': { vars: { [stageEndRoom]: SUBTITLE_REACH } },
@@ -68,27 +66,21 @@ export const Split = style({
       minHeight: `calc(${STAGE_MIN_HEIGHT} + ${SUBTITLE_REACH})`,
       marginBlock: space.S300,
     },
-    '&[tabindex="0"]:focus-visible': {
-      outline: `${toRem(2)} solid ${color.Primary.Main}`,
-      outlineOffset: toRem(-2),
-    },
   },
 });
 
 // Its share of the split is set on it; its minimum height is the stage's own.
 export const StagePane = style({ display: 'flex', flexFlow: 'column nowrap', flex: '1 1 0' });
 
-// In the short voice layout only, leave the full face and its ring room in the stage itself.
-globalStyle(`${Split}${VOICE_SUBTITLE} > ${StagePane}`, {
-  '@container': { [SHORT_VOICE_BODY]: { minHeight: TIGHT_VOICE_STAGE_MIN_HEIGHT } },
-});
-globalStyle(`${Split}${VOICE_SUBTITLE} > ${StagePane} > ${Stage}`, {
+// Use the two real rows' minima, keeping the classic scrollbar with the faces.
+const tightStage = `${Split}${VOICE_SUBTITLE} > ${StagePane} > ${Stage}`;
+globalStyle(tightStage, {
   '@container': {
-    [SHORT_VOICE_BODY]: {
-      minHeight: TIGHT_VOICE_STAGE_MIN_HEIGHT,
-      paddingBlock: TIGHT_VOICE_STAGE_PADDING,
-    },
+    [SHORT_VOICE_BODY]: { flexBasis: 'auto', minHeight: TIGHT_VOICE_STAGE_MIN },
   },
+});
+globalStyle(`${tightStage}:has([data-call-voice-group])`, {
+  '@container': { [SHORT_VOICE_BODY]: { minHeight: TIGHT_VOICE_GROUP_MIN } },
 });
 
 export const Pane = style({ display: 'flex', flex: '1 1 0', minHeight: 0, minWidth: 0 });
@@ -178,15 +170,15 @@ export const Subtitle = style({
   overflow: 'hidden',
 });
 
-// As an ordinary row its measured height follows the latest text: one line leaves the stage
-// more room than two. Below the combined minimum the split scrolls, not the footer or the stage.
+// As a row its height follows the text. The body can scroll without moving the footer.
 globalStyle(`${Split}${VOICE_SUBTITLE} > ${Subtitle}`, {
   '@container': {
     [SHORT_VOICE_BODY]: {
       position: 'static',
       flex: 'none',
       marginInline: SUBTITLE_EDGE,
-      paddingBlock: TIGHT_SUBTITLE_PADDING,
+      paddingBlock: 0,
+      lineHeight: TIGHT_SUBTITLE_LINE,
     },
   },
 });

@@ -20,7 +20,13 @@ import { defined } from '../../src/test/utils/defined';
 
 test.use({
   viewport: { width: 1280, height: 800 },
-  launchOptions: CHROMIUM_WITH_SCROLLBARS,
+  video: 'off',
+  launchOptions: {
+    ...CHROMIUM_WITH_SCROLLBARS,
+    args: [
+      '--disable-features=IsolateSandboxedIframes,OverlayScrollbar,OverlayScrollbars,FluentOverlayScrollbar',
+    ],
+  },
 });
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -86,9 +92,7 @@ const subtitleLayout = (callWindow: Locator) =>
     const body = subtitle.closest('[data-testid="call-panel"] > div');
     const text = subtitle.lastElementChild;
     if (!body || !text) throw new Error('no body or subtitle text');
-    const split = subtitle.closest('[data-call-transcript-layout]');
-    const scroller = split && getComputedStyle(split).overflowY === 'auto' ? split : body;
-    const bodyBox = scroller.getBoundingClientRect();
+    const bodyBox = body.getBoundingClientRect();
     const subtitleBox = subtitle.getBoundingClientRect();
     const range = document.createRange();
     range.selectNodeContents(text);
@@ -100,9 +104,12 @@ const subtitleLayout = (callWindow: Locator) =>
           top < Math.max(subtitleBox.top, bodyBox.top) ||
           bottom > Math.min(subtitleBox.bottom, bodyBox.bottom)
       ),
-      scrolls: scroller.scrollHeight > scroller.clientHeight,
+      scrolls: body.scrollHeight > body.clientHeight,
     };
   });
+
+const bodyOf = (callWindow: Locator) =>
+  callWindow.locator('[data-testid="call-panel"] > div:has([data-call-stage])');
 
 const avatar = (callWindow: Locator) =>
   callWindow.locator('[data-call-stage] [data-call-tile="@avery:matrix.localhost"] > span').first();
@@ -169,7 +176,7 @@ test.describe("a voice call's face in a short window", () => {
     expect((await subtitleLayout(callWindow)).clipped).toBe(true);
     await callWindow.getByRole('button', { name: 'Close call view' }).focus();
     await page.keyboard.press('Tab');
-    const body = callWindow.locator('[data-call-transcript-layout="subtitle"]');
+    const body = bodyOf(callWindow);
     await expect(body).toBeFocused();
     await page.keyboard.press('End');
     await expect
@@ -191,21 +198,18 @@ test('the compact stage and subtitle remain keyboard reachable below stacked cal
     '/e2e/fixtures/call-window-transcript.html?width=340&height=260&notices=true&subtitle=two'
   );
   const callWindow = page.getByTestId('call-window');
-  const scrollport = callWindow.locator('[data-call-transcript-layout="subtitle"]');
-  const subtitle = scrollport.locator('[data-call-window-subtitle]');
+  const body = bodyOf(callWindow);
+  const subtitle = callWindow.locator('[data-call-window-subtitle]');
   await expect(callWindow.getByRole('button', { name: 'Play sound' })).toBeVisible();
   await expect(callWindow.getByRole('button', { name: 'Turn back on' })).toHaveCount(2);
-  const viewport = await boxOf(scrollport);
-  expect(viewport.height).toBeGreaterThanOrEqual((await boxOf(subtitle)).height);
+  expect((await subtitleLayout(callWindow)).clipped).toBe(true);
 
-  await callWindow.getByRole('button', { name: 'Turn back on' }).last().focus();
-  await page.keyboard.press('Tab'); // The last notice's Dismiss action.
-  await page.keyboard.press('Tab'); // The call stage under the notices.
-  await expect(scrollport).toBeFocused();
+  await callWindow.getByRole('button', { name: 'Close call view' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(body).toBeFocused();
   await page.keyboard.press('End');
   await expect(subtitle).toBeInViewport({ ratio: 1 });
   expect(await subtitleLayout(callWindow)).toEqual({ clipped: false, lines: 2, scrolls: true });
-  await page.keyboard.press('Home');
   await expect(avatar(callWindow)).toBeInViewport({ ratio: 1 });
 });
 
@@ -255,6 +259,31 @@ test('a short group stage fits one row and lets the keyboard reach the remaining
   // The row can be read without a pointing device.
   for (let step = 0; step < 8; step += 1) await page.keyboard.press('ArrowRight');
   await expect(last).toBeInViewport();
+});
+
+test('the native group scrollbar thumb can be dragged at the face floor', async ({ page }) => {
+  const callWindow = await openVoiceCall(page, 340, 259, true, true, 'two');
+  const list = callWindow.getByRole('list', { name: 'People in the call' });
+  const last = list.getByRole('listitem', { name: 'Quinn Ellis' });
+  await expect(last).not.toBeInViewport();
+  const rail = await list.evaluate((row) => {
+    const { x, y, height } = row.getBoundingClientRect();
+    return {
+      x: x + row.clientWidth / 4,
+      y: y + (row.clientHeight + height) / 2,
+      thickness: height - row.clientHeight,
+      travel: row.clientWidth / 2,
+    };
+  });
+  // Assert a classic scrollbar is present, then drag from inside its start-position thumb.
+  // Do not click the track or use a wheel: those can work even when the thumb is clipped.
+  expect(rail.thickness).toBeGreaterThan(0);
+  await page.mouse.move(rail.x, rail.y);
+  await page.mouse.down();
+  expect(await list.evaluate((row) => row.scrollLeft)).toBe(0);
+  await page.mouse.move(rail.x + rail.travel, rail.y, { steps: 12 });
+  await page.mouse.up();
+  await expect(last).toBeInViewport({ ratio: 1, timeout: 1500 });
 });
 
 /** The call view's code: its chunk in the production build, its module on the dev server. */

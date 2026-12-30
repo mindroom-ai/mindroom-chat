@@ -162,26 +162,11 @@ function Divider({ layout, share, boxRef, onDrag, onSet }: DividerProps) {
  * The latest line over the bottom of the stage, two lines at most. The log announces each line,
  * so this shows its last one again to the eye only.
  */
-function Subtitle({
-  room,
-  line,
-  subtitleRef,
-}: {
-  room: Room;
-  line: TranscriptLine | undefined;
-  subtitleRef: (node: HTMLParagraphElement | null) => void;
-}) {
+function Subtitle({ room, line }: { room: Room; line: TranscriptLine | undefined }) {
   const { t } = useTranslation();
   if (!line) return null;
   return (
-    <Text
-      as="p"
-      ref={subtitleRef}
-      size="T300"
-      className={css.Subtitle}
-      aria-hidden
-      data-call-window-subtitle=""
-    >
+    <Text as="p" size="T300" className={css.Subtitle} aria-hidden data-call-window-subtitle="">
       {line.kind === 'gap' ? (
         t(GAP_KEYS[line.reason])
       ) : (
@@ -203,7 +188,6 @@ type TranscriptProps = {
   layout: TranscriptLayout;
   grow: number | undefined;
   paneRef: RefObject<HTMLDivElement | null>;
-  subtitleRef: (node: HTMLParagraphElement | null) => void;
 };
 
 /**
@@ -212,7 +196,7 @@ type TranscriptProps = {
  * log announces new lines as it does in every other layout. Shown, its scroll box is a named group,
  * which says what it is when it takes the focus; the window is the call view's one landmark.
  */
-function Transcript({ room, layout, grow, paneRef, subtitleRef }: TranscriptProps) {
+function Transcript({ room, layout, grow, paneRef }: TranscriptProps) {
   const { t } = useTranslation();
   // It is this device's call: its transcriber (with an agent, its reader) reads it, and the window
   // only shows what it read.
@@ -244,9 +228,7 @@ function Transcript({ room, layout, grow, paneRef, subtitleRef }: TranscriptProp
           label={subtitle ? undefined : t(transcriptTitleKey(view.state !== 'unavailable'))}
         />
       </div>
-      {subtitle && (
-        <Subtitle room={room} line={lines[lines.length - 1]} subtitleRef={subtitleRef} />
-      )}
+      {subtitle && <Subtitle room={room} line={lines[lines.length - 1]} />}
     </>
   );
 }
@@ -258,7 +240,6 @@ function Transcript({ room, layout, grow, paneRef, subtitleRef }: TranscriptProp
  * account.
  */
 export function WindowTranscript({ room, children }: { room: Room; children: ReactNode }) {
-  const { t } = useTranslation();
   const userId = useMatrixClient().getSafeUserId();
   const layout = useTranscriptLayout(room);
   // Once this call's transcript shows here (also when left on and MindRoom answers for a call
@@ -281,34 +262,11 @@ export function WindowTranscript({ room, children }: { room: Room; children: Rea
   const [split, setSplit] = useAtom(getCallWindowSplitAtom(userId));
   const [dragged, setDragged] = useState<number>();
   const boxRef = useRef<HTMLDivElement>(null);
-  const [subtitle, setSubtitle] = useState<HTMLParagraphElement | null>(null);
-  const [scrolls, setScrolls] = useState(false);
-  useLayoutEffect(() => {
-    const box = boxRef.current;
-    if (!box || !subtitle) return undefined;
-    const check = () =>
-      setScrolls(getComputedStyle(box).overflowY === 'auto' && box.scrollHeight > box.clientHeight);
-    check();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(check);
-    observer.observe(box);
-    observer.observe(subtitle);
-    return () => observer.disconnect();
-  }, [subtitle]);
-  const keyboardScrolls = layout === 'subtitle' && !!subtitle && scrolls;
   // The stage and the transcript share the body in whole percent; a subtitle shares nothing.
   const shared = layout === 'subtitle' ? undefined : layout;
   const stagePercent = percent(dragged ?? split);
   return (
-    <div
-      ref={boxRef}
-      className={css.Split}
-      data-call-transcript-layout={layout}
-      role={keyboardScrolls ? 'group' : undefined}
-      aria-label={keyboardScrolls ? t('featureUi.calls.panel.participants') : undefined}
-      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- A short scrollport needs keyboard access.
-      tabIndex={keyboardScrolls ? 0 : undefined}
-    >
+    <div ref={boxRef} className={css.Split} data-call-transcript-layout={layout}>
       <div className={css.StagePane} style={shared && { flexGrow: stagePercent }}>
         {children}
       </div>
@@ -327,7 +285,6 @@ export function WindowTranscript({ room, children }: { room: Room; children: Rea
           layout={layout}
           grow={shared && 100 - stagePercent}
           paneRef={paneRef}
-          subtitleRef={setSubtitle}
         />
       )}
     </div>

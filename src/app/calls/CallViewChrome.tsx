@@ -1,5 +1,5 @@
 import { IconButton } from '../ui/glass/GlassPrimitives';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -187,6 +187,7 @@ type CallViewChromeProps = {
   title: string;
   subtitle?: string;
   footer?: ReactNode;
+  scrollStage?: boolean;
   children: ReactNode;
   onClose: () => void;
   /** The room (and thread) the call view docks into. */
@@ -207,7 +208,8 @@ export function useCallPanelFocusState(roomId: string, folded: boolean) {
 }
 
 export function CallViewChrome(props: CallViewChromeProps) {
-  const { roomId, title, subtitle, footer, children, onClose, home, actions, bar } = props;
+  const { roomId, title, subtitle, footer, scrollStage, children, onClose, home, actions, bar } =
+    props;
   const { t } = useTranslation();
   const frame = useCallWindowFrame();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -250,6 +252,21 @@ export function CallViewChrome(props: CallViewChromeProps) {
   // takes their place rather than to the page.
   const handleRef = useRef<HTMLDivElement>(null);
   const inBar = !!frame?.bar;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [bodyScrolls, setBodyScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!scrollStage || !body) return undefined;
+    const check = () => setBodyScrolls(body.scrollHeight > body.clientHeight);
+    check();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(check);
+    observer.observe(body);
+    // Notices, the stage and its caption can change size without resizing the body's scrollport.
+    Array.from(body.children).forEach((child) => observer.observe(child));
+    return () => observer.disconnect();
+  }, [children, inBar, scrollStage]);
+  const keyboardScrolls = scrollStage && bodyScrolls;
   const wasBar = useRef(inBar);
   useEffect(() => {
     if (wasBar.current === inBar) return;
@@ -361,7 +378,16 @@ export function CallViewChrome(props: CallViewChromeProps) {
               </PanelHeaderControls>
             )}
           </header>
-          <div className={css.Body}>{children}</div>
+          <div
+            ref={bodyRef}
+            className={css.Body}
+            role={keyboardScrolls ? 'group' : undefined}
+            aria-label={keyboardScrolls ? t('featureUi.calls.panel.participants') : undefined}
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The stage must stay keyboard-reachable below notices.
+            tabIndex={keyboardScrolls ? 0 : undefined}
+          >
+            {children}
+          </div>
           {footer}
         </>
       )}

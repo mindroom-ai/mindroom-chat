@@ -180,6 +180,7 @@ function VoiceStage({ room, people: devices, microphone, compact }: VoiceStagePr
       <ul
         className={group ? css.VoiceGroupFaces : css.VoiceFaces}
         role="list"
+        data-call-voice-group={group ? '' : undefined}
         aria-label={t('featureUi.calls.panel.participants')}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users must be able to scroll the compact row.
         tabIndex={group && compact ? 0 : undefined}
