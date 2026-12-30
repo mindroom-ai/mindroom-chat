@@ -98,9 +98,8 @@ for (const width of [2000, 1100]) {
         return { lines: range.getClientRects().length, overflow: el.scrollWidth - el.clientWidth };
       })
     ).toEqual({ lines: 1, overflow: 0 });
-    if (width === 1100) {
-      await expect(row.locator('th')).toHaveCSS('display', 'block');
-    } else {
+    await expect(row.locator('th')).toHaveCSS('display', width === 2000 ? 'table-cell' : 'block');
+    if (width === 2000) {
       const description = row.getByText('Read tide and wave forecasts.', { exact: true });
       await expect(description).toBeVisible();
       expect(await description.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
