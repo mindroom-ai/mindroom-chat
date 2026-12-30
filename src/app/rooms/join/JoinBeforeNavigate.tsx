@@ -25,7 +25,6 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSyncState } from '../../matrix/hooks/useSyncState';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
-import { isRoomId } from '../../lib/matrixIds';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { nameInitials } from '../../lib/common';
 import { Membership } from '../../matrix/types/room';
@@ -493,7 +492,6 @@ type JoinPageProps = JoinBeforeNavigateProps & {
   retry: () => void;
   /** The room ID from the link or the server's alias resolution. */
   roomId?: string;
-  summary?: SummaryData;
   awaitingSync: boolean;
 };
 
@@ -501,7 +499,6 @@ function JoinPage({
   state,
   retry,
   roomId,
-  summary,
   roomIdOrAlias,
   viaServers,
   joinedPath,
@@ -509,6 +506,7 @@ function JoinPage({
 }: JoinPageProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const summary = state.status === AsyncStatus.Success ? state.data : undefined;
   // The visit owns routed directory recovery; this page owns summary and standalone recovery.
   const visit = useContext(RoomRouteVisitContext);
   const failed = state.status === AsyncStatus.Error || state.status === 'paused';
@@ -669,21 +667,17 @@ export function JoinBeforeNavigate(props: JoinBeforeNavigateProps) {
       waitingForJoinedSync={awaitingSync}
       viaServers={viaServers}
     >
-      {(state, retry, resolvedViaServers, directoryId) => {
-        const roomId = isRoomId(roomIdOrAlias) ? roomIdOrAlias : directoryId;
-        return (
-          <JoinPage
-            key={`${aliasVisit}:${roomId ?? ''}`}
-            {...props}
-            viaServers={resolvedViaServers ?? viaServers}
-            state={state}
-            awaitingSync={!!roomId && waitingRoomId === roomId}
-            retry={retry}
-            roomId={roomId}
-            summary={state.status === AsyncStatus.Success ? state.data : undefined}
-          />
-        );
-      }}
+      {(state, retry, resolvedViaServers, roomId) => (
+        <JoinPage
+          key={`${aliasVisit}:${roomId ?? ''}`}
+          {...props}
+          viaServers={resolvedViaServers ?? viaServers}
+          state={state}
+          awaitingSync={!!roomId && waitingRoomId === roomId}
+          retry={retry}
+          roomId={roomId}
+        />
+      )}
     </RoomSummaryLoader>
   );
 }

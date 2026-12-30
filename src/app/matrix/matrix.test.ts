@@ -1,7 +1,8 @@
-import { MatrixClient, MatrixError } from 'matrix-js-sdk';
+import { MatrixClient, MatrixError, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
   addRoomIdToMDirect,
+  getCanonicalAliasRoomId,
   getMatrixUploadErrorMessage,
   getMatrixUploadOriginalName,
   getMatrixUploadErrorStage,
@@ -21,6 +22,18 @@ it('does not coerce non-string Matrix identifiers', () => {
   expect(isRoomAlias(['#room:example.org'])).toBe(false);
   expect(getMxIdLocalPart(['@alice:example.org'])).toBeUndefined();
   expect(getMxIdServer(['#room:example.org'])).toBeUndefined();
+});
+
+it('matches both canonical and alternative aliases in the local room list', () => {
+  const mx = new MatrixClient({ baseUrl: 'https://example.org' });
+  const room = new Room('!room:example.org', mx, '@me:example.org');
+  vi.spyOn(room, 'getCanonicalAlias').mockReturnValue('#canonical:example.org');
+  vi.spyOn(room, 'getAltAliases').mockReturnValue(['#alternative:example.org']);
+  vi.spyOn(mx, 'getRooms').mockReturnValue([room]);
+
+  expect(getCanonicalAliasRoomId(mx, '#canonical:example.org')).toBe(room.roomId);
+  expect(getCanonicalAliasRoomId(mx, '#alternative:example.org')).toBe(room.roomId);
+  expect(getCanonicalAliasRoomId(mx, '#unclaimed:example.org')).toBeUndefined();
 });
 
 const transientMessage = "Couldn't send — your connection dropped. Try again.";

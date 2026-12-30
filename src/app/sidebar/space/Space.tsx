@@ -11,7 +11,10 @@ import { NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavI
 import { useRoomListShortcuts } from '../useRoomListShortcuts';
 import { JoinBeforeNavigate } from '../../rooms/join/JoinBeforeNavigate';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { canonicalRoomLinkPath } from '../../navigation/CanonicalRoomLinkRedirect';
+import {
+  CanonicalRoomLinkRedirect,
+  canonicalRoomLinkPath,
+} from '../../navigation/CanonicalRoomLinkRedirect';
 import { useResolvedRoomIdOrAlias } from '../../navigation/useResolvedRoomIdOrAlias';
 import { useRoomExitTarget } from '../../navigation/useRoomExit';
 import { routeSegment, useRoomRouteParams } from '../../navigation/useRoomRouteParams';
@@ -74,7 +77,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const { hasCompletedInitialSync } = useClientStartupContext();
   const [searchParams] = useSearchParams();
-  const { pathname, search, hash, state } = useLocation();
+  const { pathname } = useLocation();
   const { spaceIdOrAlias = '', roomIdOrAlias: second } = useRoomRouteParams();
   const { roomId, serverRoomId, aliasPaused } = useResolvedRoomIdOrAlias(spaceIdOrAlias);
   const room = mx.getRoom(roomId ?? '');
@@ -96,7 +99,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
       false,
       roomId !== undefined && directs.has(roomId)
     );
-    return <Navigate to={{ pathname: path, search, hash }} state={state} replace />;
+    return <CanonicalRoomLinkRedirect pathname={path} />;
   }
   // Before the first sync a space missing from the cache may still turn out to be joined.
   if (

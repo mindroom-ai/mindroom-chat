@@ -1,3 +1,4 @@
+import { isRoomId } from '../../lib/matrixIds';
 import React from 'react';
 import { EventEmitter } from 'node:events';
 import { MemoryRouter } from 'react-router-dom';
@@ -92,9 +93,11 @@ vi.mock('../RoomSummaryLoader', () => ({
       summaryLoaderMock.state,
       summaryLoaderMock.retry,
       summaryLoaderMock.resolvedViaServers,
-      summaryLoaderMock.state?.status === AsyncStatus.Success
-        ? summaryLoaderMock.state.data.room_id
-        : undefined
+      isRoomId(props.roomIdOrAlias)
+        ? props.roomIdOrAlias
+        : summaryLoaderMock.state?.status === AsyncStatus.Success
+          ? summaryLoaderMock.state.data.room_id
+          : undefined
     );
   },
 }));
@@ -172,19 +175,21 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     http: { authedRequest: vi.fn(async () => ({})) },
   } as unknown as MatrixClient;
 
+  const page = (address: string, client: MatrixClient) => (
+    <MatrixClientProvider value={client}>
+      <MemoryRouter>
+        <JoinBeforeNavigate roomIdOrAlias={address} />
+      </MemoryRouter>
+    </MatrixClientProvider>
+  );
+
   const renderPage = (roomIdOrAlias: string, client: MatrixClient) => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(<></>);
     });
     act(() => {
-      renderer.update(
-        <MatrixClientProvider value={client}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias={roomIdOrAlias} />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
+      renderer.update(page(roomIdOrAlias, client));
     });
     return renderer;
   };
@@ -261,13 +266,7 @@ describe('JoinBeforeNavigate names the room it knows', () => {
         on: events.on.bind(events),
         removeListener: events.removeListener.bind(events),
       } as unknown as MatrixClient;
-      const tree = () => (
-        <MatrixClientProvider value={client}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias={roomId} />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
+      const tree = () => page(roomId, client);
       summaryLoaderMock.state = { status: AsyncStatus.Loading };
       let renderer!: ReturnType<typeof create>;
       act(() => {
@@ -350,13 +349,7 @@ describe('JoinBeforeNavigate names the room it knows', () => {
           })
       );
       const client = { ...roomClient, joinRoom } as unknown as MatrixClient;
-      const tree = () => (
-        <MatrixClientProvider value={client}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias={invitedRoom.roomId} />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
+      const tree = () => page(invitedRoom.roomId, client);
       summaryLoaderMock.state = { status: AsyncStatus.Loading };
       let renderer!: ReturnType<typeof create>;
       act(() => {

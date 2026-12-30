@@ -6,11 +6,10 @@ import type { JoinRule } from 'matrix-js-sdk';
 import { KitButton } from '../../ui/kit/Button';
 import { RoomAvatar } from '../../avatars/RoomAvatar';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import { useRoomAccess } from '../RoomAccessControl';
+import { useRoomAccess, verifiedRoomTarget } from '../RoomAccessControl';
 import { JoinFailure } from '../JoinFailure';
 import { nameInitials } from '../../lib/common';
 import { Membership } from '../../matrix/types/room';
-import { isRoomId } from '../../matrix/matrix';
 import * as dialogCss from '../../ui/DialogChrome.css';
 import * as css from './JoinRoom.css';
 
@@ -58,11 +57,11 @@ function RoomRow({
   onOpen,
 }: JoinRoomRowProps) {
   const { t } = useTranslation();
-  const verifiedRoomId = roomId ?? (isRoomId(roomIdOrAlias) ? roomIdOrAlias : undefined);
+  const verifiedRoomId = verifiedRoomTarget(roomIdOrAlias, roomId);
   const joined = verifiedRoomId !== undefined && allRooms.includes(verifiedRoomId);
   const target = verifiedRoomId ?? roomIdOrAlias;
 
-  const { membership, access, requestDialog } = useRoomAccess({
+  const { membership, blocked, access, requestDialog } = useRoomAccess({
     roomIdOrAlias,
     roomId,
     joinRule,
@@ -173,7 +172,7 @@ function RoomRow({
           )}
           {requestDialog(shownName)}
         </>
-      ) : membership === Membership.Join || membership === Membership.Ban ? null : retry ? (
+      ) : blocked ? null : retry ? (
         <KitButton {...actionProps} onClick={retry}>
           {t('sharedUi.roomCard.retryRoomInfo')}
         </KitButton>

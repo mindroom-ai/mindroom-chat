@@ -2,7 +2,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { JoinRule, MatrixError, type MatrixClient } from 'matrix-js-sdk';
+import { JoinRule, KnownMembership, MatrixError, Room, type MatrixClient } from 'matrix-js-sdk';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { JoinRoomRow } from './JoinRoomRow';
 
@@ -115,6 +115,23 @@ describe('JoinRoomRow', () => {
     expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
   });
+
+  it.each([KnownMembership.Join, KnownMembership.Ban])(
+    'does not offer Retry when synced membership is %s',
+    (membership) => {
+      const { client, joinRoom } = fakeClient();
+      const room = new Room(ROOM_ID, client, '@me:example.org');
+      vi.spyOn(room, 'getMyMembership').mockReturnValue(membership);
+      vi.spyOn(client, 'getRoom').mockReturnValue(room);
+      const retry = vi.fn();
+      renderRow(client, { joinRule: undefined, retry });
+
+      expect(screen.queryByRole('button', { name: 'Retry room info' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+      expect(joinRoom).not.toHaveBeenCalled();
+      expect(retry).not.toHaveBeenCalled();
+    }
+  );
 
   it('opens the room, or its preview, from the name', () => {
     const { client, joinRoom } = fakeClient();

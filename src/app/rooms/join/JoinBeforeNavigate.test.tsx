@@ -1,3 +1,4 @@
+import { isRoomId } from '../../lib/matrixIds';
 import React from 'react';
 import { EventEmitter } from 'node:events';
 import { MemoryRouter } from 'react-router-dom';
@@ -84,9 +85,11 @@ vi.mock('../RoomSummaryLoader', () => ({
       summaryLoaderMock.state,
       summaryLoaderMock.retry,
       summaryLoaderMock.resolvedViaServers,
-      summaryLoaderMock.state?.status === AsyncStatus.Success
-        ? summaryLoaderMock.state.data.room_id
-        : undefined
+      isRoomId(props.roomIdOrAlias)
+        ? props.roomIdOrAlias
+        : summaryLoaderMock.state?.status === AsyncStatus.Success
+          ? summaryLoaderMock.state.data.room_id
+          : undefined
     );
   },
 }));
@@ -121,6 +124,20 @@ const mx = {
   removeListener: vi.fn(),
 } as unknown as MatrixClient;
 
+const page = (address: string, client: MatrixClient) => (
+  <MatrixClientProvider value={client}>
+    <MemoryRouter>
+      <JoinBeforeNavigate roomIdOrAlias={address} />
+    </MemoryRouter>
+  </MatrixClientProvider>
+);
+
+const renderPage = (address: string) => {
+  const renderer = create(<></>);
+  act(() => renderer.update(page(address, mx)));
+  return renderer;
+};
+
 describe('JoinBeforeNavigate room access', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -144,16 +161,7 @@ describe('JoinBeforeNavigate room access', () => {
 
   it('knocks on an alias through its resolved room and routing servers', async () => {
     summaryLoaderMock.resolvedViaServers = ['resident.example.org'];
-    const renderer = create(<></>);
-    act(() => {
-      renderer.update(
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias="#private:example.org" />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
-    });
+    const renderer = renderPage('#private:example.org');
 
     expect(renderer.root.findAll((node) => node.children.includes('Request to join'))).toHaveLength(
       1
@@ -197,16 +205,7 @@ describe('JoinBeforeNavigate room access', () => {
         membership: 'leave',
       },
     };
-    const renderer = create(<></>);
-    act(() => {
-      renderer.update(
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias="#public:example.org" />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
-    });
+    const renderer = renderPage('#public:example.org');
     const joinButton = renderer.root
       .findAllByType('button')
       .find((button) => button.findAll((node) => node.children.includes('Join')).length > 0);
@@ -223,16 +222,7 @@ describe('JoinBeforeNavigate room access', () => {
 
   it('does not expose Join while room access discovery is pending', () => {
     summaryLoaderMock.state = { status: AsyncStatus.Loading };
-    const renderer = create(<></>);
-    act(() => {
-      renderer.update(
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
-    });
+    const renderer = renderPage('!private:example.org');
 
     expect(renderer.root.findAll((node) => node.children.includes('Checking access'))).toHaveLength(
       1
@@ -245,16 +235,7 @@ describe('JoinBeforeNavigate room access', () => {
       status: AsyncStatus.Error,
       error: new Error('Summary unavailable'),
     };
-    const renderer = create(<></>);
-    act(() => {
-      renderer.update(
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
-    });
+    const renderer = renderPage('!private:example.org');
     const retryButton = renderer.root
       .findAllByType('button')
       .find(
@@ -275,16 +256,7 @@ describe('JoinBeforeNavigate room access', () => {
         name: 'Incomplete private room',
       },
     };
-    const renderer = create(<></>);
-    act(() => {
-      renderer.update(
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
-    });
+    const renderer = renderPage('!private:example.org');
 
     const joinButton = renderer.root
       .findAllByType('button')
@@ -306,16 +278,7 @@ describe('JoinBeforeNavigate room access', () => {
         membership: 'invite',
       },
     };
-    const renderer = create(<></>);
-    act(() => {
-      renderer.update(
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias="!invited:example.org" />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
-    });
+    const renderer = renderPage('!invited:example.org');
     const joinButton = renderer.root
       .findAllByType('button')
       .find((button) => button.findAll((node) => node.children.includes('Join')).length > 0);
@@ -353,13 +316,7 @@ describe('JoinBeforeNavigate room access', () => {
     } as MatrixClient;
     let renderer!: ReactTestRenderer;
     act(() => {
-      renderer = create(
-        <MatrixClientProvider value={client}>
-          <MemoryRouter>
-            <JoinBeforeNavigate roomIdOrAlias="#private:example.org" />
-          </MemoryRouter>
-        </MatrixClientProvider>
-      );
+      renderer = create(page('#private:example.org', client));
     });
     const withLabel = (label: string) =>
       renderer.root.findAll((node) => node.children.includes(label));

@@ -3,7 +3,7 @@ import type { Location } from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { RoomAliasDirectory } from '../matrix/hooks/useRoomAliasDirectory';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { isRoomAlias, resolveKnownRoomId } from '../matrix/matrix';
+import { isRoomAlias, resolveKnownRoomId, roomHasAlias } from '../matrix/matrix';
 import { isJoinedRoom } from './routeVisibility';
 
 // React Router presents a new location object even when Back revisits the same history key.
@@ -20,13 +20,7 @@ export function roomAliasVisit(location: Location, client: MatrixClient): string
 
 /** Only synced, joined rooms can stand in for a missing directory answer. */
 export const resolveJoinedAlias = (mx: MatrixClient, alias: string) =>
-  mx
-    .getRooms()
-    .find(
-      (room) =>
-        isJoinedRoom(room) &&
-        (room.getCanonicalAlias?.() === alias || room.getAltAliases?.()?.includes(alias))
-    )?.roomId;
+  mx.getRooms().find((room) => isJoinedRoom(room) && roomHasAlias(room, alias))?.roomId;
 
 export type RouteAlias = { roomId?: string; directory?: RoomAliasDirectory };
 

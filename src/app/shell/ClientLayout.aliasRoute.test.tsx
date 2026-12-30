@@ -1057,7 +1057,8 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         {
           ...defaultRoom,
           roomId: local,
-          getCanonicalAlias: () => alias,
+          getCanonicalAlias: () => null,
+          getAltAliases: () => [alias],
           getMyMembership: () => membership,
         },
       ] as Room[];

@@ -97,6 +97,10 @@ const KNOCKABLE_RULES: ReadonlySet<string> = new Set([
 const errorMessage = (error: unknown): string | undefined =>
   error instanceof Error && error.message ? error.message : undefined;
 
+/** A server-confirmed or literal ID is safe; a cached room's own alias claim is not. */
+export const verifiedRoomTarget = (address: string, roomId?: string): string | undefined =>
+  roomId ?? (isRoomId(address) ? address : undefined);
+
 /**
  * Decides how the user can get into a room they are not in: join, accept an invite, or ask to
  * join (knock) with an optional message. Only a server-confirmed room ID is trusted, so a cached
@@ -116,7 +120,7 @@ export function useRoomAccess({
 }: RoomAccessOptions) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const targetRoomId = roomId ?? (isRoomId(roomIdOrAlias) ? roomIdOrAlias : undefined);
+  const targetRoomId = verifiedRoomTarget(roomIdOrAlias, roomId);
   const room = targetRoomId ? mx.getRoom(targetRoomId) : null;
   const [observed, setObserved] = useState<string>();
   const [, roomStored] = useReducer((n: number) => n + 1, 0);
@@ -312,6 +316,7 @@ export function useRoomAccess({
   return {
     room,
     membership,
+    blocked,
     access,
     requestDialog,
     confirmedMembership,
@@ -423,9 +428,8 @@ function RoomAccessRequestDialog({
 }
 
 function RoomAccessSession({ roomName, fallback, children, ...options }: RoomAccessControlProps) {
-  const { membership, access, requestDialog } = useRoomAccess(options);
-  if (matchesEnum(membership, Membership.Join) || matchesEnum(membership, Membership.Ban))
-    return null;
+  const { blocked, access, requestDialog } = useRoomAccess(options);
+  if (blocked) return null;
   return access ? (
     <>
       {children(access)}

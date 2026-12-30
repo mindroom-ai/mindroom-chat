@@ -5,9 +5,12 @@ import { Avatar, Box, Icon, Icons, Spinner, Text, as } from 'folds';
 import { JoinRule } from 'matrix-js-sdk';
 import { RoomAvatar } from '../avatars/RoomAvatar';
 import { getRoomIconSrc } from '../avatars/roomIconSrc';
-import { RoomAccessControl, type RoomAccessJoinRule } from './RoomAccessControl';
+import {
+  RoomAccessControl,
+  verifiedRoomTarget,
+  type RoomAccessJoinRule,
+} from './RoomAccessControl';
 import { AsyncStatus } from '../lib/hooks/useAsyncCallback';
-import { isRoomId } from '../matrix/matrix';
 import { cardActionProps, pressCardAction } from '../lib/cardAction';
 import * as css from './RoomCard.css';
 import { revealDirectionControls } from '../ui/directional';
@@ -78,8 +81,7 @@ export const RoomCard = as<'div', RoomCardProps>(
     const { t } = useTranslation();
     const [topicOpen, setTopicOpen] = useState(false);
 
-    // Only an ID the server confirmed counts: a cached room's own alias claim is not trusted.
-    const verifiedRoomId = roomId ?? (isRoomId(roomIdOrAlias) ? roomIdOrAlias : undefined);
+    const verifiedRoomId = verifiedRoomTarget(roomIdOrAlias, roomId);
     const joined = verifiedRoomId !== undefined && allRooms.includes(verifiedRoomId);
     const space = roomType === 'm.space';
     // Direction controls in the name and topic show as code points, so they cannot reorder them.

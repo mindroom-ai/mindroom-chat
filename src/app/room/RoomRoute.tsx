@@ -5,13 +5,7 @@ import {
 } from '../navigation/destinationContext';
 import { type ReactNode, useLayoutEffect } from 'react';
 import { Box, Spinner } from 'folds';
-import {
-  Navigate,
-  NavigationType,
-  useLocation,
-  useNavigationType,
-  useSearchParams,
-} from 'react-router-dom';
+import { NavigationType, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useAtomValue, useStore } from 'jotai';
 import { readDestinationVisit } from '../routes/historyStack';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -86,7 +80,7 @@ export function RoomRoute({
   const destinations = useDestinationNavigator();
   const action = useNavigationType();
   useRoomExitTarget(showsRoom && !redirectToCanonical ? serverRoomId : undefined);
-  const { key, search, hash, state } = useLocation();
+  const { key, state } = useLocation();
   const store = useStore();
   useLayoutEffect(() => {
     // A join preview or space has no Room to take the request. Leave it alone during alias
@@ -140,7 +134,11 @@ export function RoomRoute({
   if (resolving) return <RouteResolving />;
   const isDirect = !!joined && directs.has(joined.roomId);
   if (redirectToCanonical && joined) {
-    return <CanonicalRoomLinkRedirect roomId={joined.roomId} eventId={eventId} isSpace={space} />;
+    return (
+      <CanonicalRoomLinkRedirect
+        pathname={canonicalRoomLinkPath(joined.roomId, eventId, space, isDirect)}
+      />
+    );
   }
   if (!joined) {
     return (
@@ -159,13 +157,7 @@ export function RoomRoute({
 
   // A joined space opened by a room address (a link, Join with Address) shows as a space.
   if (space) {
-    return (
-      <Navigate
-        to={{ pathname: getSpacePath(serverRoomId ?? roomIdOrAlias), search, hash }}
-        state={state}
-        replace
-      />
-    );
+    return <CanonicalRoomLinkRedirect pathname={getSpacePath(serverRoomId ?? roomIdOrAlias)} />;
   }
   return (
     <RoomProvider value={joined}>

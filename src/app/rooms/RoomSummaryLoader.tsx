@@ -31,7 +31,7 @@ type RoomSummaryLoaderProps = {
     retry: () => void,
     /** The servers the summary was requested through. */
     viaServers?: string[],
-    /** The room ID, once an alias resolved to one. */
+    /** The literal room ID or the ID that resolved this alias. */
     roomId?: string
   ) => ReactNode;
 };

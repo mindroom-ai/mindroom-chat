@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -13,6 +14,22 @@ const summary = {
   name: 'Private room',
   join_rule: 'knock',
 };
+
+const loaderTree = (
+  queryClient: QueryClient,
+  mx: MatrixClient,
+  roomIdOrAlias: string,
+  children: ComponentProps<typeof RoomSummaryLoader>['children'],
+  viaServers?: string[]
+) => (
+  <QueryClientProvider client={queryClient}>
+    <MatrixClientProvider value={mx}>
+      <RoomSummaryLoader roomIdOrAlias={roomIdOrAlias} viaServers={viaServers}>
+        {children}
+      </RoomSummaryLoader>
+    </MatrixClientProvider>
+  </QueryClientProvider>
+);
 
 describe('RoomSummaryLoader', () => {
   it('reports loading, success, and a failed refetch while using federation hints', async () => {
@@ -34,20 +51,17 @@ describe('RoomSummaryLoader', () => {
 
     act(() => {
       renderer = create(
-        <QueryClientProvider client={queryClient}>
-          <MatrixClientProvider value={mx}>
-            <RoomSummaryLoader
-              roomIdOrAlias="!private:remote.example.org"
-              viaServers={['one.example.org', 'two.example.org']}
-            >
-              {(state, retry) => {
-                observedStatuses.push(state.status);
-                retrySummary = retry;
-                return <span>{state.status}</span>;
-              }}
-            </RoomSummaryLoader>
-          </MatrixClientProvider>
-        </QueryClientProvider>
+        loaderTree(
+          queryClient,
+          mx,
+          summary.room_id,
+          (state, retry) => {
+            observedStatuses.push(state.status);
+            retrySummary = retry;
+            return <span>{state.status}</span>;
+          },
+          ['one.example.org', 'two.example.org']
+        )
       );
     });
 
@@ -88,16 +102,10 @@ describe('RoomSummaryLoader', () => {
 
     await act(async () => {
       renderer = create(
-        <QueryClientProvider client={queryClient}>
-          <MatrixClientProvider value={mx}>
-            <RoomSummaryLoader roomIdOrAlias="#private:remote.example.org">
-              {(_state, _retry, viaServers) => {
-                observedServers = viaServers;
-                return null;
-              }}
-            </RoomSummaryLoader>
-          </MatrixClientProvider>
-        </QueryClientProvider>
+        loaderTree(queryClient, mx, '#private:remote.example.org', (_state, _retry, viaServers) => {
+          observedServers = viaServers;
+          return null;
+        })
       );
     });
 
@@ -129,18 +137,17 @@ describe('RoomSummaryLoader', () => {
 
     await act(async () => {
       renderer = create(
-        <QueryClientProvider client={queryClient}>
-          <MatrixClientProvider value={mx}>
-            <RoomSummaryLoader roomIdOrAlias="#private:remote.example.org">
-              {(state, _retry, viaServers, roomId) => {
-                observedStatus = state.status;
-                observedRoomId = roomId;
-                observedServers = viaServers;
-                return null;
-              }}
-            </RoomSummaryLoader>
-          </MatrixClientProvider>
-        </QueryClientProvider>
+        loaderTree(
+          queryClient,
+          mx,
+          '#private:remote.example.org',
+          (state, _retry, viaServers, roomId) => {
+            observedStatus = state.status;
+            observedRoomId = roomId;
+            observedServers = viaServers;
+            return null;
+          }
+        )
       );
     });
 
@@ -164,17 +171,17 @@ describe('RoomSummaryLoader', () => {
 
       await act(async () => {
         renderer = create(
-          <QueryClientProvider client={queryClient}>
-            <MatrixClientProvider value={mx}>
-              <RoomSummaryLoader roomIdOrAlias={roomIdOrAlias} viaServers={viaServers}>
-                {(state, _retry, servers) => {
-                  observedStatus = state.status;
-                  observedServers = servers;
-                  return null;
-                }}
-              </RoomSummaryLoader>
-            </MatrixClientProvider>
-          </QueryClientProvider>
+          loaderTree(
+            queryClient,
+            mx,
+            roomIdOrAlias,
+            (state, _retry, servers) => {
+              observedStatus = state.status;
+              observedServers = servers;
+              return null;
+            },
+            viaServers
+          )
         );
       });
       await act(async () => {
@@ -259,16 +266,10 @@ describe('RoomSummaryLoader', () => {
 
     await act(async () => {
       renderer = create(
-        <QueryClientProvider client={queryClient}>
-          <MatrixClientProvider value={mx}>
-            <RoomSummaryLoader roomIdOrAlias="!private:remote.example.org">
-              {(state) => {
-                observedStatus = state.status;
-                return null;
-              }}
-            </RoomSummaryLoader>
-          </MatrixClientProvider>
-        </QueryClientProvider>
+        loaderTree(queryClient, mx, summary.room_id, (state) => {
+          observedStatus = state.status;
+          return null;
+        })
       );
     });
 
@@ -324,16 +325,16 @@ describe('RoomSummaryLoader', () => {
 
       await act(async () => {
         renderer = create(
-          <QueryClientProvider client={queryClient}>
-            <MatrixClientProvider value={mx}>
-              <RoomSummaryLoader roomIdOrAlias={summary.room_id} viaServers={via}>
-                {(state) => {
-                  observed = state;
-                  return null;
-                }}
-              </RoomSummaryLoader>
-            </MatrixClientProvider>
-          </QueryClientProvider>
+          loaderTree(
+            queryClient,
+            mx,
+            summary.room_id,
+            (state) => {
+              observed = state;
+              return null;
+            },
+            via
+          )
         );
       });
       await act(async () => {

@@ -78,6 +78,33 @@ describe('RoomAccessControl request dialog', () => {
   let container: HTMLDivElement;
   let root: Root;
 
+  type AccessProps = React.ComponentProps<typeof RoomAccessControl>;
+  const requestButton: AccessProps['children'] = (access) => (
+    <button disabled={access.requested} onClick={access.activate}>
+      {access.requested ? 'Request sent' : 'Request to join'}
+    </button>
+  );
+  const accessLabel: AccessProps['children'] = (access) => (
+    <button>
+      {access.requested ? 'Request sent' : access.kind === 'knock' ? 'Request to join' : 'Join'}
+    </button>
+  );
+  const renderAccess = (
+    props: Partial<Omit<AccessProps, 'children'>>,
+    children: AccessProps['children'] = (access) => (
+      <button onClick={access.activate}>
+        {access.kind === 'join' ? 'Join' : 'Request to join'}
+      </button>
+    )
+  ) =>
+    root.render(
+      <MatrixClientProvider value={mx}>
+        <RoomAccessControl roomIdOrAlias="!private:example.org" roomName="Private room" {...props}>
+          {children}
+        </RoomAccessControl>
+      </MatrixClientProvider>
+    );
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
@@ -90,21 +117,7 @@ describe('RoomAccessControl request dialog', () => {
     root = createRoot(container);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-          >
-            {(access) => (
-              <button onClick={access.activate}>
-                {access.kind === 'join' ? 'Join' : 'Request to join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+      renderAccess({ joinRule: JoinRule.Knock });
     });
   });
 
@@ -154,19 +167,11 @@ describe('RoomAccessControl request dialog', () => {
 
   it('starts a fresh access session when the target room changes', async () => {
     const renderJoin = (roomId: string) => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias={roomId}
-            roomId={roomId}
-            roomName={roomId}
-            joinRule={JoinRule.Public}
-          >
-            {(access) => (
-              <button onClick={access.activate}>{access.succeeded ? 'Joined' : 'Join'}</button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
+      renderAccess(
+        { roomIdOrAlias: roomId, roomId, roomName: roomId, joinRule: JoinRule.Public },
+        (access) => (
+          <button onClick={access.activate}>{access.succeeded ? 'Joined' : 'Join'}</button>
+        )
       );
     };
 
@@ -196,47 +201,17 @@ describe('RoomAccessControl request dialog', () => {
     vi.mocked(mx.getRoom).mockReturnValue(null);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-            membership={Membership.Knock}
-          >
-            {(access) => (
-              <button disabled={access.requested} onClick={access.activate}>
-                {access.requested ? 'Request sent' : 'Request to join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+      renderAccess({ joinRule: JoinRule.Knock, membership: Membership.Knock }, requestButton);
     });
 
     expect(getButton(container, 'Request sent').disabled).toBe(true);
   });
 
   it('invalidates a successful request when summary membership ends the knock', async () => {
-    const renderAccess = (membership: Membership) =>
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-            membership={membership}
-          >
-            {(access) => (
-              <button disabled={access.requested} onClick={access.activate}>
-                {access.requested ? 'Request sent' : 'Request to join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+    const renderForMembership = (membership: Membership) =>
+      renderAccess({ joinRule: JoinRule.Knock, membership }, requestButton);
 
-    act(() => renderAccess(Membership.Leave));
+    act(() => renderForMembership(Membership.Leave));
     act(() => getButton(container, 'Request to join').click());
     await act(async () => {
       container.querySelector('form')?.requestSubmit();
@@ -244,10 +219,10 @@ describe('RoomAccessControl request dialog', () => {
     });
     expect(getButton(container, 'Request sent')).toBeDefined();
 
-    act(() => renderAccess(Membership.Knock));
+    act(() => renderForMembership(Membership.Knock));
     expect(getButton(container, 'Request sent')).toBeDefined();
 
-    act(() => renderAccess(Membership.Leave));
+    act(() => renderForMembership(Membership.Leave));
     expect(getButton(container, 'Request to join').disabled).toBe(false);
   });
 
@@ -258,21 +233,7 @@ describe('RoomAccessControl request dialog', () => {
     } as unknown as Room);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            fallback={<button disabled>Access unavailable</button>}
-          >
-            {(access) => (
-              <button disabled={access.requested} onClick={access.activate}>
-                {access.requested ? 'Request sent' : 'Request to join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+      renderAccess({ fallback: <button disabled>Access unavailable</button> }, requestButton);
     });
 
     expect(getButton(container, 'Request sent').disabled).toBe(true);
@@ -281,20 +242,9 @@ describe('RoomAccessControl request dialog', () => {
 
   it('accepts a valid invitation even when the room supports knocking', async () => {
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-            membership={Membership.Invite}
-          >
-            {(access) => (
-              <button onClick={access.activate}>{access.kind === 'join' ? 'Join' : 'Knock'}</button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+      renderAccess({ joinRule: JoinRule.Knock, membership: Membership.Invite }, (access) => (
+        <button onClick={access.activate}>{access.kind === 'join' ? 'Join' : 'Knock'}</button>
+      ));
     });
 
     act(() => getButton(container, 'Join').click());
@@ -315,13 +265,7 @@ describe('RoomAccessControl request dialog', () => {
     } as Room);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl roomIdOrAlias="!private:example.org" roomName="Private room">
-            {(access) => <button>{access.kind === 'join' ? 'Join' : 'Knock'}</button>}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+      renderAccess({}, (access) => <button>{access.kind === 'join' ? 'Join' : 'Knock'}</button>);
     });
 
     expect(getButton(container, 'Join')).toBeDefined();
@@ -341,16 +285,9 @@ describe('RoomAccessControl request dialog', () => {
     vi.mocked(mx.getRooms).mockReturnValue([room]);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="#trusted:example.org"
-            roomName="Private room"
-            fallback={<button>Access unavailable</button>}
-          >
-            {(access) => <button>{access.kind === 'join' ? 'Join' : 'Request to join'}</button>}
-          </RoomAccessControl>
-        </MatrixClientProvider>
+      renderAccess(
+        { roomIdOrAlias: '#trusted:example.org', fallback: <button>Access unavailable</button> },
+        (access) => <button>{access.kind === 'join' ? 'Join' : 'Request to join'}</button>
       );
     });
 
@@ -367,17 +304,13 @@ describe('RoomAccessControl request dialog', () => {
     vi.mocked(mx.getRoom).mockReturnValue(room);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias={room.roomId}
-            roomName="Private room"
-            joinRule={JoinRule.Invite}
-            fallback={<button>Access unavailable</button>}
-          >
-            {(access) => <button>{access.kind === 'join' ? 'Join' : 'Knock'}</button>}
-          </RoomAccessControl>
-        </MatrixClientProvider>
+      renderAccess(
+        {
+          roomIdOrAlias: room.roomId,
+          joinRule: JoinRule.Invite,
+          fallback: <button>Access unavailable</button>,
+        },
+        (access) => <button>{access.kind === 'join' ? 'Join' : 'Knock'}</button>
       );
     });
 
@@ -400,24 +333,9 @@ describe('RoomAccessControl request dialog', () => {
     vi.mocked(mx.getRoom).mockReturnValue(room);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias={room.roomId}
-            roomName="Private room"
-            fallback={<button>Access unavailable</button>}
-          >
-            {(access) => (
-              <button>
-                {access.requested
-                  ? 'Request sent'
-                  : access.kind === 'knock'
-                    ? 'Request to join'
-                    : 'Join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
+      renderAccess(
+        { roomIdOrAlias: room.roomId, fallback: <button>Access unavailable</button> },
+        accessLabel
       );
     });
 
@@ -441,21 +359,13 @@ describe('RoomAccessControl request dialog', () => {
     } as Room);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-            fallback={<button>Access unavailable</button>}
-          >
-            {(access) => (
-              <button onClick={access.activate}>
-                {access.kind === 'knock' ? 'Request to join' : 'Join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
+      renderAccess(
+        { joinRule: JoinRule.Knock, fallback: <button>Access unavailable</button> },
+        (access) => (
+          <button onClick={access.activate}>
+            {access.kind === 'knock' ? 'Request to join' : 'Join'}
+          </button>
+        )
       );
     });
 
@@ -511,24 +421,9 @@ describe('RoomAccessControl request dialog', () => {
     vi.mocked(mx.on).mockClear();
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias={roomAlias}
-            roomName="Private room"
-            fallback={<button>Access unavailable</button>}
-          >
-            {(access) => (
-              <button>
-                {access.requested
-                  ? 'Request sent'
-                  : access.kind === 'knock'
-                    ? 'Request to join'
-                    : 'Join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
+      renderAccess(
+        { roomIdOrAlias: roomAlias, fallback: <button>Access unavailable</button> },
+        accessLabel
       );
     });
 
@@ -566,25 +461,13 @@ describe('RoomAccessControl request dialog', () => {
       vi.mocked(mx.on).mockClear();
 
       act(() => {
-        root.render(
-          <MatrixClientProvider value={mx}>
-            <RoomAccessControl
-              roomIdOrAlias={room.roomId}
-              roomName="Private room"
-              joinRule={baseRule}
-              fallback={<button>Access unavailable</button>}
-            >
-              {(access) => (
-                <button>
-                  {access.requested
-                    ? 'Request sent'
-                    : access.kind === 'knock'
-                      ? 'Request to join'
-                      : 'Join'}
-                </button>
-              )}
-            </RoomAccessControl>
-          </MatrixClientProvider>
+        renderAccess(
+          {
+            roomIdOrAlias: room.roomId,
+            joinRule: baseRule,
+            fallback: <button>Access unavailable</button>,
+          },
+          accessLabel
         );
       });
 
@@ -598,32 +481,21 @@ describe('RoomAccessControl request dialog', () => {
   it.each([JoinRule.Public, JoinRule.Restricted])(
     'allows a knocked user to join after discovery changes the rule to %s',
     async (joinRule) => {
-      const renderAccess = (nextRule: JoinRule) =>
-        root.render(
-          <MatrixClientProvider value={mx}>
-            <RoomAccessControl
-              roomIdOrAlias="!private:example.org"
-              roomName="Private room"
-              joinRule={nextRule}
-              membership={Membership.Knock}
-            >
-              {(access) => (
-                <button onClick={access.activate}>
-                  {access.requested
-                    ? 'Request sent'
-                    : access.kind === 'knock'
-                      ? 'Request to join'
-                      : 'Join'}
-                </button>
-              )}
-            </RoomAccessControl>
-          </MatrixClientProvider>
-        );
+      const renderForRule = (nextRule: JoinRule) =>
+        renderAccess({ joinRule: nextRule, membership: Membership.Knock }, (access) => (
+          <button onClick={access.activate}>
+            {access.requested
+              ? 'Request sent'
+              : access.kind === 'knock'
+                ? 'Request to join'
+                : 'Join'}
+          </button>
+        ));
 
-      act(() => renderAccess(JoinRule.Knock));
+      act(() => renderForRule(JoinRule.Knock));
       expect(getButton(container, 'Request sent')).toBeDefined();
 
-      act(() => renderAccess(joinRule));
+      act(() => renderForRule(joinRule));
       await act(async () => {
         getButton(container, 'Join').click();
         await Promise.resolve();
@@ -644,17 +516,9 @@ describe('RoomAccessControl request dialog', () => {
     } as Room);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-          >
-            {(access) => <button>{access.kind === 'knock' ? 'Request to join' : 'Join'}</button>}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+      renderAccess({ joinRule: JoinRule.Knock }, (access) => (
+        <button>{access.kind === 'knock' ? 'Request to join' : 'Join'}</button>
+      ));
     });
 
     expect(getButton(container, 'Request to join')).toBeDefined();
@@ -669,21 +533,7 @@ describe('RoomAccessControl request dialog', () => {
     vi.mocked(mx.getRoom).mockReturnValue(room);
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias={room.roomId}
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-          >
-            {(access) => (
-              <button disabled={access.requested} onClick={access.activate}>
-                {access.requested ? 'Request sent' : 'Request to join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+      renderAccess({ roomIdOrAlias: room.roomId, joinRule: JoinRule.Knock }, requestButton);
     });
 
     act(() => getButton(container, 'Request to join').click());
@@ -721,21 +571,7 @@ describe('RoomAccessControl request dialog', () => {
     );
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-          >
-            {(access) => (
-              <button disabled={access.requested} onClick={access.activate}>
-                {access.requested ? 'Request sent' : 'Request to join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+      renderAccess({ joinRule: JoinRule.Knock }, requestButton);
     });
 
     act(() => getButton(container, 'Request to join').click());
@@ -884,24 +720,14 @@ describe('RoomAccessControl request dialog', () => {
         })
     );
 
-    const renderAccess = () =>
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={JoinRule.Knock}
-          >
-            {(access) => (
-              <button disabled={access.loading} onClick={access.activate}>
-                {access.loading ? 'Joining' : access.kind === 'join' ? 'Join' : 'Request to join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+    const renderJoining = () =>
+      renderAccess({ joinRule: JoinRule.Knock }, (access) => (
+        <button disabled={access.loading} onClick={access.activate}>
+          {access.loading ? 'Joining' : access.kind === 'join' ? 'Join' : 'Request to join'}
+        </button>
+      ));
 
-    act(renderAccess);
+    act(renderJoining);
 
     const membershipListener = findMembershipListener();
     act(() => {
@@ -916,7 +742,7 @@ describe('RoomAccessControl request dialog', () => {
     act(() => {
       membershipListener({ roomId: '!private:example.org' } as Room, Membership.Invite);
     });
-    act(renderAccess);
+    act(renderJoining);
 
     expect(getButton(container, 'Joining').disabled).toBe(true);
     expect(mx.joinRoom).toHaveBeenCalledOnce();
@@ -955,20 +781,17 @@ describe('RoomAccessControl request dialog', () => {
     vi.mocked(mx.on).mockClear();
 
     act(() => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!public:example.org"
-            roomName="Public room"
-            joinRule={JoinRule.Public}
-          >
-            {(access) => (
-              <button disabled={access.loading || access.succeeded} onClick={access.activate}>
-                {access.loading || access.succeeded ? 'Joining' : 'Join'}
-              </button>
-            )}
-          </RoomAccessControl>
-        </MatrixClientProvider>
+      renderAccess(
+        {
+          roomIdOrAlias: '!public:example.org',
+          roomName: 'Public room',
+          joinRule: JoinRule.Public,
+        },
+        (access) => (
+          <button disabled={access.loading || access.succeeded} onClick={access.activate}>
+            {access.loading || access.succeeded ? 'Joining' : 'Join'}
+          </button>
+        )
       );
     });
 
@@ -993,18 +816,9 @@ describe('RoomAccessControl request dialog', () => {
 
   it('fails closed for missing or unverified access rules', async () => {
     const renderJoin = (joinRule?: JoinRule, membership?: Membership) => {
-      root.render(
-        <MatrixClientProvider value={mx}>
-          <RoomAccessControl
-            roomIdOrAlias="!private:example.org"
-            roomName="Private room"
-            joinRule={joinRule}
-            membership={membership}
-          >
-            {(access) => <button onClick={access.activate}>Join</button>}
-          </RoomAccessControl>
-        </MatrixClientProvider>
-      );
+      renderAccess({ joinRule, membership }, (access) => (
+        <button onClick={access.activate}>Join</button>
+      ));
     };
 
     act(() => renderJoin());
