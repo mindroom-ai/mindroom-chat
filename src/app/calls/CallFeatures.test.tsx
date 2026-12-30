@@ -345,7 +345,7 @@ describe('CallFeatures', () => {
     }
   );
 
-  it('leaves stale membership withdrawal to a manual join in the remembered room', async () => {
+  const rememberRoomWithLeftover = () => {
     const roomId = rememberAgentCall();
     const memberKey = '_@me:calls.test_TABDEVICE_m.call';
     const room = {
@@ -362,6 +362,11 @@ describe('CallFeatures', () => {
         }),
       }),
     } as unknown as Room;
+    return { room, roomId, memberKey };
+  };
+
+  it('leaves stale membership withdrawal to a manual join in the remembered room', async () => {
+    const { room, roomId, memberKey } = rememberRoomWithLeftover();
     client.rooms.set(roomId, room);
     client.sendStateEvent.mockClear();
     client.syncState = 'SYNCING';
@@ -388,6 +393,51 @@ describe('CallFeatures', () => {
         {},
         memberKey
       );
+    } finally {
+      unmount();
+      withdrawn();
+    }
+  });
+
+  it('keeps a superseded room out of the first sweep, then cleans it up if the join ended', async () => {
+    const { room, roomId, memberKey } = rememberRoomWithLeftover();
+    vi.mocked(withdrawLeftoverMemberships).mockClear();
+    vi.mocked(startAgentCall).mockClear();
+    client.sendStateEvent.mockClear();
+    let withdrawn!: () => void;
+    leftovers.withdrawn = new Promise<void>((resolve) => {
+      withdrawn = resolve;
+    });
+    const store = createStore();
+    const { active } = runningCall(undefined, true, 'connecting', false);
+    Object.assign(active.call.room, { roomId });
+    store.set(activeCallAtom, active);
+    // First sync reveals the stale membership while the manual join still awaits its grant.
+    client.rooms.set(roomId, room);
+    client.syncState = 'SYNCING';
+    const unmount = mount(store);
+    try {
+      const sweep = vi.mocked(withdrawLeftoverMemberships);
+      await vi.waitFor(() => expect(sweep).toHaveBeenCalledOnce());
+      const keptRoomId = sweep.mock.lastCall?.[2];
+      expect(sessionStorage.getItem(RESUME_KEY)).toBeNull();
+      await act(async () => {
+        await active.call.leave();
+        store.set(activeCallAtom, undefined);
+        withdrawn();
+        await leftovers.withdrawn;
+      });
+      expect({ keptRoomId, writes: client.sendStateEvent.mock.calls.length }).toEqual({
+        keptRoomId: roomId,
+        writes: 1,
+      });
+      expect(client.sendStateEvent).toHaveBeenCalledWith(
+        roomId,
+        'org.matrix.msc3401.call.member',
+        {},
+        memberKey
+      );
+      expect(startAgentCall).not.toHaveBeenCalled();
     } finally {
       unmount();
       withdrawn();

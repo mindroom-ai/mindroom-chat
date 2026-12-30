@@ -115,10 +115,12 @@ function CallResume() {
     // run that gets past the sync takes the record, so a cancelled one leaves it to the next.
     let cancelled = false;
     let superseded = false;
+    let supersededRoomId: string | undefined;
     const supersedeWithActiveCall = () => {
-      if (!store.get(activeCallAtom)) return;
+      if (superseded || !store.get(activeCallAtom)) return;
       superseded = true;
-      forgetCallResume();
+      // Drop resume intent but keep the room out of the initial membership sweep.
+      supersededRoomId = takeCallResume(mx)?.roomId;
     };
     const unsubscribe = store.sub(activeCallAtom, supersedeWithActiveCall);
     supersedeWithActiveCall();
@@ -134,18 +136,19 @@ function CallResume() {
     void (async () => {
       await whenServerSynced(mx);
       if (cancelled) return;
-      // Read only now: a shell that went away before acting leaves the record to the next one.
-      const record = takeCallResume(mx);
-      await withdrawLeftoverMemberships(mx, ownedRoomId, record?.roomId);
+      // If no call superseded it, a shell that went away before sync leaves the record to the next.
+      const record = superseded ? undefined : takeCallResume(mx);
+      const rememberedRoomId = record?.roomId ?? supersededRoomId;
+      await withdrawLeftoverMemberships(mx, ownedRoomId, rememberedRoomId);
       // Each step waits; an account that signed out or switched meanwhile gets nothing more.
-      if (cancelled || !record) return;
+      if (cancelled || rememberedRoomId === undefined) return;
       // A newer call wins even if it already ended while the leftover memberships went away.
-      if (!superseded) await resumeCall(mx, startCall, record).catch(() => undefined);
+      if (record && !superseded) await resumeCall(mx, startCall, record).catch(() => undefined);
       if (cancelled) return;
       // A manual join in the remembered room handles its leftover before announcing itself.
-      if (liveCall()?.room.roomId === record.roomId) return;
+      if (liveCall()?.room.roomId === rememberedRoomId) return;
       // A call that could not be taken up again leaves no membership behind either.
-      const room = mx.getRoom(record.roomId);
+      const room = mx.getRoom(rememberedRoomId);
       if (room) await withdrawOwnMemberships(mx, [room]);
     })();
     return () => {
