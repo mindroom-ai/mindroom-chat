@@ -23,7 +23,12 @@ import {
 import { matchesEnum } from '../../lib/matchesEnum';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
-import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../eventRevision';
+import {
+  compareReplacementRevision,
+  getReplacementRevision,
+  isKnownRedactedEventId,
+  mergeSameIdEventRevision,
+} from '../eventRevision';
 import { isUsableEdit } from '../protocol/untrustedContent';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
@@ -104,15 +109,16 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
   if (!held || held.status) return true;
   const edit = getSameSenderBundledEdit(raw);
   if (!isUsableWireEvent(room, edit)) return false;
-  const heldEditTs = Math.max(
-    0,
-    ...[held.replacingEvent?.()?.event, getSameSenderBundledEdit(held.event)]
-      .filter(
-        (candidate) => isUsableWireEvent(room, candidate) && candidate.sender === held.getSender()
-      )
-      .map((candidate) => finiteTs(candidate?.origin_server_ts))
+  const sender = held.getSender();
+  const revision = getReplacementRevision(sender, edit);
+  return (
+    !!revision &&
+    [held.replacingEvent?.()?.event, getSameSenderBundledEdit(held.event)].every(
+      (candidate) =>
+        !isUsableWireEvent(room, candidate) ||
+        compareReplacementRevision(revision, getReplacementRevision(sender, candidate)) > 0
+    )
   );
-  return finiteTs(edit.origin_server_ts) > heldEditTs;
 };
 
 /** Listing can refresh a loaded reply without placing anything in its timeline. */

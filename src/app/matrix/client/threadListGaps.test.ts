@@ -210,9 +210,16 @@ describe('relistThreadsAfterGaps', () => {
     expect(requests).toEqual([]);
   });
 
-  it.each(['newest', 'redacted', 'wrong sender', 'older'] as const)(
-    'relists a limited sync that overlapped one thread without replacing history (%s edit)',
-    async (variant) => {
+  it.each([
+    { variant: 'newest', expected: '$finish' },
+    { variant: 'redacted' },
+    { variant: 'wrong sender' },
+    { variant: 'older', heldId: '$newer-edit', heldTs: 800, expected: '$newer-edit' },
+    { variant: 'same time, higher ID', heldId: '$earlier-edit', expected: '$finish' },
+    { variant: 'same time, lower ID', heldId: '$newer-edit', expected: '$newer-edit' },
+  ])(
+    'relists a limited sync that overlapped one thread without replacing history ($variant edit)',
+    async ({ variant, heldId, heldTs = 700, expected }) => {
       const reply = sdkReply('$loaded', '$answer', 500);
       const thread = fixtureThread(new MatrixEvent(reply));
       const edit = {
@@ -236,13 +243,13 @@ describe('relistThreadsAfterGaps', () => {
       room.getThread.mockReturnValue(thread);
       if (variant === 'redacted')
         Object.assign(room, { redactedBundledEdits: new Set(['$finish']) });
-      if (variant === 'older') {
+      if (heldId) {
         thread.replyToEvent.makeReplaced(
           new MatrixEvent({
             ...edit,
-            event_id: '$newer-edit',
+            event_id: heldId,
             room_id: ROOM,
-            origin_server_ts: 800,
+            origin_server_ts: heldTs,
           })
         );
       }
@@ -250,9 +257,7 @@ describe('relistThreadsAfterGaps', () => {
         room.emit(RoomEvent.LimitedSyncThreadOverlap);
         await settle();
         expect(listedIds()).toEqual(variant === 'wrong sender' ? [] : ['$loaded']);
-        expect(thread.replyToEvent.replacingEvent()?.getId()).toBe(
-          variant === 'newest' ? '$finish' : variant === 'older' ? '$newer-edit' : undefined
-        );
+        expect(thread.replyToEvent.replacingEvent()?.getId()).toBe(expected);
         expect(paginate).not.toHaveBeenCalled();
         expect(thread.resetLiveTimeline).not.toHaveBeenCalled();
         expect(appJotaiStore.get(ready)).toBe(true);

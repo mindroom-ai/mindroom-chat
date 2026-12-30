@@ -447,25 +447,41 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
     await setHidden(page, false);
     await back.click();
     await expect(target).toContainText(PLACEHOLDER);
+    const targetRelationRequests: string[] = [];
+    page.on('request', (request) => {
+      const [room, endpoint, event] =
+        new URL(request.url()).pathname.split('/rooms/')[1]?.split('/').map(decodeURIComponent) ??
+        [];
+      if (
+        room === world.roomId &&
+        endpoint === 'relations' &&
+        (event === targetId || event === pendingId)
+      )
+        targetRelationRequests.push(request.url());
+    });
     sync.release();
 
     await expect.poll(() => sync.limitedEvents(world.roomId)).toContain(overlapId);
     expect(sync.limitedEvents(world.roomId)).not.toContain(finishId);
     await expect(target).toContainText(finishedStart(label), { timeout: 15_000 });
     await expect(target).toContainText(titleOf(label));
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/phone-compact-thread-overlap.png` });
+    expect(targetRelationRequests).toEqual([]);
+    if (SHOTS) {
+      const suffix = page.context().browser()?.browserType().name() === 'webkit' ? '-webkit' : '';
+      await page.screenshot({ path: `${SHOTS}/phone-compact-thread-overlap${suffix}.png` });
+    }
   } finally {
     sync.release();
     releaseHistory();
   }
 };
 
-test('Compact recovers a missed finish when the limited sync overlaps another loaded thread', async ({
+test('Compact recovers a missed finish when the limited sync overlaps another loaded thread @webkit', async ({
   browser,
   baseURL,
 }) => {
   test.setTimeout(150_000);
-  const world = await seed('overlap');
+  const world = await seed(`overlap_${browser.browserType().name()}`);
   const quietRoomId = await createRoom(HOMESERVER, world.reader.accessToken, {
     name: 'Quiet Corner',
   });
