@@ -28,7 +28,13 @@ import {
 import { useNativeAndroidPushConfigured } from '../native/androidPushConfig';
 import { isNativeAndroid, isNativeIOS } from '../native/nativeSso';
 import { startRingtone } from './ringtone';
-import { callPanelRoomAtom, noteCallStart, useActiveCall, useCallActions } from './callStore';
+import {
+  callPanelRoomAtom,
+  isLiveCallPhase,
+  noteCallStart,
+  useActiveCall,
+  useCallActions,
+} from './callStore';
 import { CallMemberAvatar } from './CallTile';
 import * as css from './IncomingCalls.css';
 import { revealDirectionControls } from '../ui/directional';
@@ -288,8 +294,10 @@ export function IncomingCalls() {
   }, [clear, dismiss, mx, ring]);
 
   useEffect(() => {
-    if (ring && active?.call.room.roomId === ring.roomId) dismiss(ring);
-  }, [active, dismiss, ring]);
+    if (!ring || active?.call.room.roomId !== ring.roomId) return;
+    if (isLiveCallPhase(active.call.getState().phase)) dismiss(ring);
+    else clear(ring.eventId);
+  }, [active, clear, dismiss, ring]);
 
   const room = ring ? mx.getRoom(ring.roomId) : undefined;
   if (!ring || !room || active) return null;
