@@ -5500,10 +5500,17 @@ index d08eb66..a1f0c08 100644
      setOutOfBandMembers(roomId: string, membershipEvents: IStateEventWithRoomId[]): Promise<void>;
      clearOutOfBandMembers(roomId: string): Promise<void>;
 diff --git a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.d.ts b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.d.ts
-index bc64d17..71415c8 100644
+index bc64d17..22a4a33 100644
 --- a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.d.ts
-@@ -7,9 +7,10 @@ export declare class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -3,13 +3,17 @@ import type { SyncUserProfile, IStateEventWithRoomId, IStoredClientOpts } from "
+ import { type ISavedSync } from "./index.ts";
+ import { type IIndexedDBBackend, type UserTuple } from "./indexeddb-backend.ts";
+ import { type IndexedToDeviceBatch, type ToDeviceBatchWithTxnId } from "../models/ToDeviceMessage.ts";
++type SyncSaveTrace = (constructionMs: number, enqueueMs: number, settlementMs: number, joinedRooms: number) => void;
+ export declare class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
++    /** Optional observer for a committed sync snapshot, with no data from the snapshot itself. */
++    startSyncSaveTrace?: () => SyncSaveTrace | undefined;
      private readonly indexedDB;
      static exists(indexedDB: IDBFactory, dbName: string): Promise<boolean>;
      private readonly dbName;
@@ -5515,7 +5522,7 @@ index bc64d17..71415c8 100644
      private _isNewlyCreated;
      private syncToDatabasePromise?;
      private pendingUserPresenceData;
-@@ -31,6 +32,12 @@ export declare class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -31,6 +35,12 @@ export declare class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
       */
      connect(onClose?: () => void): Promise<void>;
      private connectInternal;
@@ -5529,7 +5536,7 @@ index bc64d17..71415c8 100644
      isNewlyCreated(): Promise<boolean>;
      /**
 diff --git a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
-index 42c0c4b..8072a21 100644
+index 42c0c4b..c960587 100644
 --- a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
 +++ b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
 @@ -94,8 +94,14 @@ function txnAsPromise(txn) {
@@ -5549,15 +5556,17 @@ index 42c0c4b..8072a21 100644
      };
    });
  }
-@@ -138,6 +144,7 @@ export class LocalIndexedDBStoreBackend {
+@@ -138,7 +144,9 @@ export class LocalIndexedDBStoreBackend {
      _defineProperty(this, "syncAccumulator", void 0);
      _defineProperty(this, "db", void 0);
      _defineProperty(this, "disconnected", true);
 +    _defineProperty(this, "closedByBrowser", false);
      _defineProperty(this, "_isNewlyCreated", false);
++    _defineProperty(this, "startSyncSaveTrace", void 0);
      _defineProperty(this, "syncToDatabasePromise", void 0);
      _defineProperty(this, "pendingUserPresenceData", []);
-@@ -152,9 +159,9 @@ export class LocalIndexedDBStoreBackend {
+     this.indexedDB = indexedDB;
+@@ -152,9 +160,9 @@ export class LocalIndexedDBStoreBackend {
     * @returns Promise which resolves if successfully connected.
     */
    connect(onClose) {
@@ -5569,7 +5578,7 @@ index 42c0c4b..8072a21 100644
      if (!this.disconnected) {
        logger.log(`LocalIndexedDBStoreBackend.connect: already connected or connecting`);
        return Promise.resolve();
-@@ -191,26 +198,50 @@ export class LocalIndexedDBStoreBackend {
+@@ -191,26 +199,50 @@ export class LocalIndexedDBStoreBackend {
        };
        this.db.onclose = () => {
          this.disconnected = true;
@@ -5628,7 +5637,7 @@ index 42c0c4b..8072a21 100644
    /** @returns whether or not the database was newly created in this session. */
    isNewlyCreated() {
      return Promise.resolve(this._isNewlyCreated);
-@@ -289,20 +320,28 @@ export class LocalIndexedDBStoreBackend {
+@@ -289,20 +321,28 @@ export class LocalIndexedDBStoreBackend {
      logger.log(`LL: backend about to store ${membershipEvents.length} members for ${roomId}`);
      const tx = this.db.transaction(["oob_membership_events"], "readwrite");
      const store = tx.objectStore("oob_membership_events");
@@ -5671,7 +5680,7 @@ index 42c0c4b..8072a21 100644
      await txnAsPromise(tx);
      logger.log(`LL: backend done storing for ${roomId}!`);
    }
-@@ -320,6 +359,8 @@ export class LocalIndexedDBStoreBackend {
+@@ -320,6 +360,8 @@ export class LocalIndexedDBStoreBackend {
      const minStateKeyProm = reqAsCursorPromise(roomIndex.openKeyCursor(roomRange, "next")).then(cursor => cursor?.primaryKey?.[1]);
      const maxStateKeyProm = reqAsCursorPromise(roomIndex.openKeyCursor(roomRange, "prev")).then(cursor => cursor?.primaryKey?.[1]);
      const [minStateKey, maxStateKey] = await Promise.all([minStateKeyProm, maxStateKeyProm]);
@@ -5680,6 +5689,45 @@ index 42c0c4b..8072a21 100644
      const writeTx = this.db.transaction(["oob_membership_events"], "readwrite");
      const writeStore = writeTx.objectStore("oob_membership_events");
      const membersKeyRange = IDBKeyRange.bound([roomId, minStateKey], [roomId, maxStateKey]);
+@@ -410,7 +452,15 @@ export class LocalIndexedDBStoreBackend {
+     return promise;
+   }
+   async doSyncToDatabase(userTuples) {
++    let finishTrace;
++    try {
++      finishTrace = this.startSyncSaveTrace?.();
++    } catch {
++      // A diagnostic observer must not prevent the save.
++    }
++    const startedAt = finishTrace ? performance.now() : 0;
+     const syncData = this.syncAccumulator.getJSON(true);
++    const constructedAt = finishTrace ? performance.now() : 0;
+     // Persist in a single transaction so a failed save writes nothing
+     // and leaves the previously saved sync consistent.
+     const txn = this.db.transaction(["users", "accountData", "sync"], "readwrite");
+@@ -427,8 +477,22 @@ export class LocalIndexedDBStoreBackend {
+       }
+       throw e;
+     }
++    const enqueuedAt = finishTrace ? performance.now() : 0;
+     await txnAsPromise(txn);
++    if (finishTrace) {
++      try {
++        const settledAt = performance.now();
++        const joined = syncData.roomsData.join;
++        let joinedRooms = 0;
++        for (const roomId in joined) {
++          if (Object.hasOwn(joined, roomId)) joinedRooms++;
++        }
++        finishTrace(constructedAt - startedAt, enqueuedAt - constructedAt, settledAt - enqueuedAt, joinedRooms);
++      } catch {
++        // A diagnostic observer must not turn a commit into a failed save.
++      }
++    }
+     logger.log("Persisted sync data up to", syncData.nextBatch);
+   }
+ 
+   /**
 diff --git a/node_modules/matrix-js-sdk/lib/store/indexeddb.d.ts b/node_modules/matrix-js-sdk/lib/store/indexeddb.d.ts
 index 2ce8b3d..5b84c2c 100644
 --- a/node_modules/matrix-js-sdk/lib/store/indexeddb.d.ts
@@ -11854,7 +11902,7 @@ index 4cd5e8c..1b058f8 100644
      setOutOfBandMembers(roomId: string, membershipEvents: IStateEventWithRoomId[]): Promise<void>;
      clearOutOfBandMembers(roomId: string): Promise<void>;
 diff --git a/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts b/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
-index acd4dd8..01d323a 100644
+index acd4dd8..188e099 100644
 --- a/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
 +++ b/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
 @@ -95,8 +95,14 @@ function txnAsPromise(txn: IDBTransaction): Promise<Event> {
@@ -11874,9 +11922,26 @@ index acd4dd8..01d323a 100644
          };
      });
  }
-@@ -130,9 +136,10 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -123,16 +129,27 @@ function reqAsCursorPromise<T>(req: IDBRequest<T>): Promise<T> {
+     return reqAsEventPromise(req).then((event) => req.result);
+ }
+ 
++type SyncSaveTrace = (
++    constructionMs: number,
++    enqueueMs: number,
++    settlementMs: number,
++    joinedRooms: number,
++) => void;
++
+ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+     public static exists(indexedDB: IDBFactory, dbName: string): Promise<boolean> {
+         dbName = "matrix-js-sdk:" + (dbName || "default");
+         return idbExists(indexedDB, dbName);
      }
  
++    /** Optional observer for a committed sync snapshot, with no data from the snapshot itself. */
++    public startSyncSaveTrace?: () => SyncSaveTrace | undefined;
++
      private readonly dbName: string;
 -    private readonly syncAccumulator: SyncAccumulator;
 +    private syncAccumulator: SyncAccumulator;
@@ -11886,7 +11951,7 @@ index acd4dd8..01d323a 100644
      private _isNewlyCreated = false;
      private syncToDatabasePromise?: Promise<void>;
      private pendingUserPresenceData: UserTuple[] = [];
-@@ -161,10 +168,13 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -161,10 +178,13 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
       * @returns Promise which resolves if successfully connected.
       */
      public connect(onClose?: () => void): Promise<void> {
@@ -11902,7 +11967,7 @@ index acd4dd8..01d323a 100644
          if (!this.disconnected) {
              logger.log(`LocalIndexedDBStoreBackend.connect: already connected or connecting`);
              return Promise.resolve();
-@@ -205,6 +215,7 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -205,6 +225,7 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
              };
              this.db.onclose = (): void => {
                  this.disconnected = true;
@@ -11910,7 +11975,7 @@ index acd4dd8..01d323a 100644
                  this.db = undefined;
                  onClose?.();
              };
-@@ -212,20 +223,49 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -212,20 +233,49 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
              try {
                  await this.init();
              } catch (e) {
@@ -11968,7 +12033,7 @@ index acd4dd8..01d323a 100644
      /** @returns whether or not the database was newly created in this session. */
      public isNewlyCreated(): Promise<boolean> {
          return Promise.resolve(this._isNewlyCreated);
-@@ -309,20 +349,28 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -309,20 +359,28 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
          logger.log(`LL: backend about to store ${membershipEvents.length} members for ${roomId}`);
          const tx = this.db!.transaction(["oob_membership_events"], "readwrite");
          const store = tx.objectStore("oob_membership_events");
@@ -12011,7 +12076,7 @@ index acd4dd8..01d323a 100644
          await txnAsPromise(tx);
          logger.log(`LL: backend done storing for ${roomId}!`);
      }
-@@ -346,6 +394,8 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+@@ -346,6 +404,8 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
              (cursor) => (<IDBValidKey[]>cursor?.primaryKey)?.[1],
          );
          const [minStateKey, maxStateKey] = await Promise.all([minStateKeyProm, maxStateKeyProm]);
@@ -12020,6 +12085,45 @@ index acd4dd8..01d323a 100644
  
          const writeTx = this.db!.transaction(["oob_membership_events"], "readwrite");
          const writeStore = writeTx.objectStore("oob_membership_events");
+@@ -449,7 +509,15 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+     }
+ 
+     private async doSyncToDatabase(userTuples: UserTuple[]): Promise<void> {
++        let finishTrace: SyncSaveTrace | undefined;
++        try {
++            finishTrace = this.startSyncSaveTrace?.();
++        } catch {
++            // A diagnostic observer must not prevent the save.
++        }
++        const startedAt = finishTrace ? performance.now() : 0;
+         const syncData = this.syncAccumulator.getJSON(true);
++        const constructedAt = finishTrace ? performance.now() : 0;
+         // Persist in a single transaction so a failed save writes nothing
+         // and leaves the previously saved sync consistent.
+         const txn = this.db!.transaction(["users", "accountData", "sync"], "readwrite");
+@@ -466,8 +534,22 @@ export class LocalIndexedDBStoreBackend implements IIndexedDBBackend {
+             }
+             throw e;
+         }
++        const enqueuedAt = finishTrace ? performance.now() : 0;
+         await txnAsPromise(txn);
++        if (finishTrace) {
++            try {
++                const settledAt = performance.now();
++                const joined = syncData.roomsData.join;
++                let joinedRooms = 0;
++                for (const roomId in joined) {
++                    if (Object.hasOwn(joined, roomId)) joinedRooms++;
++                }
++                finishTrace(constructedAt - startedAt, enqueuedAt - constructedAt, settledAt - enqueuedAt, joinedRooms);
++            } catch {
++                // A diagnostic observer must not turn a commit into a failed save.
++            }
++        }
+         logger.log("Persisted sync data up to", syncData.nextBatch);
+     }
+ 
+     /**
 diff --git a/node_modules/matrix-js-sdk/src/store/indexeddb.ts b/node_modules/matrix-js-sdk/src/store/indexeddb.ts
 index ac58e61..09fa29c 100644
 --- a/node_modules/matrix-js-sdk/src/store/indexeddb.ts
