@@ -529,7 +529,7 @@ describe('useScrollAnchorMemory', () => {
     ]);
     onViewport.mockClear();
     scrollReaderTo(layout, 280);
-    act(() => renderer?.update(list(true)));
+    act(() => renderer?.update(list(true, 2)));
     expect(onViewport).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         scrollTop: 280,

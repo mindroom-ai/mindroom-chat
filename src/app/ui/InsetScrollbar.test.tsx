@@ -13,6 +13,7 @@ describe('InsetScrollbar', () => {
   let resize: () => void;
   let frame: FrameRequestCallback | undefined;
   let trackHeight: number;
+  let viewportHeight: number;
   let contentHeight: number;
   let scrollRef = createRef<HTMLDivElement>();
   let contentRef = createRef<HTMLDivElement>();
@@ -88,11 +89,12 @@ describe('InsetScrollbar', () => {
       }
     );
     trackHeight = 300;
+    viewportHeight = 500;
     contentHeight = 1500;
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function getHeight(
       this: HTMLElement
     ) {
-      return this.getAttribute('role') === 'scrollbar' ? trackHeight : 500;
+      return this.getAttribute('role') === 'scrollbar' ? trackHeight : viewportHeight;
     });
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => contentHeight);
     host = document.createElement('div');
@@ -318,6 +320,29 @@ describe('InsetScrollbar', () => {
     resize();
     flush();
     expect(scroll.scrollTop).toBe(maximum);
+  });
+
+  it('keeps an opted-in thumb draggable when its track shrinks mid-drag', () => {
+    const beforeDragEnd = vi.fn();
+    mountBar(undefined, beforeDragEnd);
+    capturePointer();
+    contentHeight = 800;
+    viewportHeight = 700;
+    trackHeight = 600;
+    resize();
+    flush();
+    pointerAt('pointerdown', 50, thumb);
+
+    viewportHeight = 550;
+    trackHeight = 450;
+    resize();
+    flush();
+    expect(track.dataset.overflow).toBe('true');
+    expect(Number.parseFloat(thumb.style.height)).toBeLessThan(trackHeight);
+    pointerAt('pointermove', 450);
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
+    expect(scroll.scrollTop).toBe(250);
+    pointerAt('pointerup', 450);
   });
 
   it.each([0, -1] as const)('preserves composite focus when tabIndex is %s', (tabIndex) => {

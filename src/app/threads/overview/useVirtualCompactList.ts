@@ -15,7 +15,6 @@ type VirtualListOptions = Parameters<typeof useCompactBlocks>[0] & {
 export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptions) {
   const { groups, scrollRef, contentRef, memory, roomId, target, getRowId } = options;
   const scope = keyScope ?? roomId;
-  const ids = useMemo(() => groups.flatMap(({ rootIds }) => rootIds), [groups]);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const [intent, setIntent] = useState<{
     id: string;
@@ -24,8 +23,12 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
     focusTarget?: CompactCardFocusTarget;
     at: readonly [number, number];
   }>();
-  const pending = intent?.scope === scope && ids.includes(intent.id) ? intent : undefined;
+  const pending =
+    intent?.scope === scope && groups.some(({ rootIds }) => rootIds.includes(intent.id))
+      ? intent
+      : undefined;
   const blocks = useCompactBlocks({ ...options, target: target ?? pending?.id });
+  const { ids } = blocks;
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
@@ -61,7 +64,8 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
     contentRef,
     progress: blocks.progress,
     getRowId,
+    namedAfterFallback: blocks.namedAfterFallback,
     getRowIndex: options.estimateHeight === undefined ? undefined : (id: string) => ids.indexOf(id),
   };
-  return { ids, idOf, scrollAnchorProps, ...blocks };
+  return { idOf, scrollAnchorProps, ...blocks };
 }

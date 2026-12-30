@@ -77,6 +77,7 @@ function List(props: Props) {
     scrollRef,
     contentRef,
     progress: block.progress,
+    namedAfterFallback: block.namedAfterFallback,
     ready: props.restoreAnchors === true && block.placeReady,
   });
   useEffect(() => {
@@ -278,6 +279,84 @@ it('waits for pending saved rooms, then uses the surviving card after filters se
   expect(ready.mock.calls[0]?.[0].anchors).toContainEqual({ key: second, offset: 105.5 });
   expect(anchor(view, second)?.getBoundingClientRect().top).toBeCloseTo(105.5);
   expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
+it.each([false, true])(
+  'follows an ordinal fallback until a name arrives (reader scroll: %s)',
+  (scroll) => {
+    layout = setupLayout({ clampScrollTop: true });
+    const key = '$row36';
+    const short = '$row72';
+    const next = '$row73';
+    const initial = ids.filter((id) => id !== key);
+    const shown = cardGroup(initial);
+    const hasCard = (id: string) => id !== short;
+    const memory = new Map([
+      [
+        '!room',
+        {
+          scrollTop: 5555,
+          anchors: [
+            { key: '$removed', index: -1, offset: 0 },
+            { key, index: 71, offset: -250 },
+          ],
+        },
+      ],
+    ]);
+    const { view, rerender } = mount({
+      shown,
+      hasCard,
+      blank: (id) => !hasCard(id),
+      memory,
+      estimateHeight: 96,
+      indexPending: true,
+      restoreAnchors: true,
+    });
+    tick(6);
+    expect(view.scrollTop).toBe(0);
+    rerender({ indexPending: false });
+    tick(6);
+    expect(anchor(view, short)).toBeNull();
+    expect(anchor(view, next)?.getBoundingClientRect().top).toBeCloseTo(1 - height(next));
+
+    // Moving the ordinal by prepending a row must not change the chosen card.
+    const prepended = ['$row100', ...initial];
+    rerender({ indexPending: false, shown: cardGroup(prepended) });
+    layout.resize();
+    tick(4);
+    expect(anchor(view, next)?.getBoundingClientRect().top).toBeCloseTo(1 - height(next));
+    if (scroll) layout.scroll(view, view.scrollTop + 40);
+    const beforeArrival = view.scrollTop;
+    prepended.splice(15, 0, key);
+    rerender({ indexPending: false, shown: cardGroup([...prepended]) });
+    tick(6);
+    if (scroll) expect(view.scrollTop).toBe(beforeArrival);
+    else expect(anchor(view, key)?.getBoundingClientRect().top).toBeCloseTo(-250);
+  }
+);
+
+it('clamps an ordinal beyond the catalogue to its last drawable card', () => {
+  layout = setupLayout({ clampScrollTop: true });
+  const hasCard = (id: string) => id !== ids.at(-1);
+  const { view } = mount({
+    hasCard,
+    blank: (id) => !hasCard(id),
+    estimateHeight: 96,
+    restoreAnchors: true,
+    memory: new Map([
+      [
+        '!room',
+        {
+          scrollTop: 3500,
+          anchors: [{ key: '$gone', offset: 0, index: 6000 }],
+        },
+      ],
+    ]),
+  });
+  tick(6);
+  expect(view.scrollTop).toBeCloseTo(view.scrollHeight - view.clientHeight);
+  expect(anchor(view, '$row94')).not.toBeNull();
+  expect(anchor(view, '$row0')).toBeNull();
 });
 
 it('places the oldest cold Back window from saved rows, not from the old pixel in estimates', () => {

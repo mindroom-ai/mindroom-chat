@@ -326,74 +326,113 @@ describe('AllThreadsList', () => {
     }
   );
 
-  it('cold Back uses a provisional checkpoint saved before a card moves toward its old pixel', async () => {
+  it.each(['move a name', 'remove every name'] as const)(
+    'cold Back uses a provisional checkpoint when we %s',
+    async (change) => {
+      vi.useFakeTimers();
+      vi.stubGlobal('indexedDB', new IDBFactory());
+      vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+      const layout = stubCompactLayout({
+        viewAttr: 'data-space-threads-list',
+        clampScrollTop: true,
+        rowHeight: (row) => {
+          const id = row.dataset.scrollAnchor;
+          if (!id) return Number.parseFloat(row.style.height) || 0;
+          return id === '$96' || id === '$97' ? 150 : 144;
+        },
+      });
+      const entries = coldBackEntries();
+      const session = 'ordinal-checkpoint';
+      const lease = captureCacheStoreWriteLease(session, ALL_THREADS_LOCATION_ROOM);
+      let saved: Promise<boolean> | undefined;
+      try {
+        const first = renderList(entries, {
+          appWide: true,
+          onViewport: (snapshot, departing) => {
+            if (departing) saved = saveAllThreadsLocation(lease, checkpointLocation(snapshot));
+          },
+        });
+        const view = first.container.querySelector<HTMLElement>('[data-space-threads-list]')!;
+        tickFrames(4);
+        layout.scroll(view, 96 * 96 + 24 * (144 - 96));
+        tickFrames(4);
+        const inset = change === 'remove every name' ? 20 : 0;
+        layout.scroll(
+          view,
+          view.scrollTop + first.shellOf(ROOM_A, '$96').getBoundingClientRect().top + inset
+        );
+        tickFrames(4);
+        vi.useRealTimers();
+        first.unmount();
+        expect(await saved).toBe(true);
+        const { location } = await loadAllThreadsCheckpoint(session, [ROOM_A, ROOM_B]);
+        expect(location?.anchors).toEqual([
+          { roomId: ROOM_A, rootId: '$96', offset: -inset || 0, index: 96 },
+          { roomId: ROOM_A, rootId: '$97', offset: 150 - inset, index: 97 },
+          ...(inset ? [{ roomId: ROOM_A, rootId: '$98', offset: 300 - inset, index: 98 }] : []),
+        ]);
+        const reordered = entries.filter(({ threadRootId }) =>
+          change === 'move a name'
+            ? threadRootId !== '$97'
+            : !location!.anchors.some(({ rootId }) => threadRootId === rootId)
+        );
+        const expected = reordered[96]!.threadRootId;
+        if (change === 'move a name') {
+          const moveTo = Math.round((location!.scrollTop + 150) / 144);
+          expect(moveTo).toBeLessThan(94);
+          // The exact pixel vote favors the moved card even though the first card barely moves.
+          expect(Math.abs(moveTo * 144 - 150 - location!.scrollTop)).toBeLessThan(
+            Math.abs(95 * 144 + 150 - location!.scrollTop)
+          );
+          reordered.splice(moveTo, 0, entries[97]!);
+        }
+        const snapshot = scrollSnapshot(
+          location!,
+          new Map([[ROOM_A, first.roomsById.get(ROOM_A)!.room]])
+        );
+        vi.useFakeTimers();
+        layout.scrollTop = 0;
+        const onRoomMounted = vi.fn();
+        const back = renderList(reordered, {
+          appWide: true,
+          checkpointRestored: true,
+          scrollMemory: new Map([['all-threads', snapshot]]),
+          onRoomMounted,
+        });
+        tickFrames(16);
+        expect(back.shellOf(ROOM_A, expected)?.getBoundingClientRect().top).toBe(-inset || 0);
+        expect(onRoomMounted).not.toHaveBeenCalledWith(ROOM_B);
+      } finally {
+        resetCacheStoreForTesting();
+      }
+    }
+  );
+
+  it('saves the committed ordinals when reordering and departing in one commit', () => {
     vi.useFakeTimers();
-    vi.stubGlobal('indexedDB', new IDBFactory());
-    vi.stubGlobal('IDBKeyRange', IDBKeyRange);
     const layout = stubCompactLayout({
       viewAttr: 'data-space-threads-list',
       clampScrollTop: true,
-      rowHeight: (row) => {
-        const id = row.dataset.scrollAnchor;
-        if (!id) return Number.parseFloat(row.style.height) || 0;
-        return id === '$96' || id === '$97' ? 150 : 144;
-      },
+      clientHeight: 80,
+      rowHeight: () => 40,
     });
-    const entries = coldBackEntries();
-    const session = 'ordinal-checkpoint';
-    const lease = captureCacheStoreWriteLease(session, ALL_THREADS_LOCATION_ROOM);
-    let saved: Promise<boolean> | undefined;
-    try {
-      const first = renderList(entries, {
-        appWide: true,
-        onViewport: (snapshot, departing) => {
-          if (departing) saved = saveAllThreadsLocation(lease, checkpointLocation(snapshot));
-        },
-      });
-      const view = first.container.querySelector<HTMLElement>('[data-space-threads-list]')!;
-      tickFrames(4);
-      layout.scroll(view, 96 * 96 + 24 * (144 - 96));
-      tickFrames(4);
-      layout.scroll(
-        view,
-        view.scrollTop + first.shellOf(ROOM_A, '$96').getBoundingClientRect().top
-      );
-      tickFrames(4);
-      vi.useRealTimers();
-      first.unmount();
-      expect(await saved).toBe(true);
-      const { location } = await loadAllThreadsCheckpoint(session, [ROOM_A, ROOM_B]);
-      expect(location?.anchors).toEqual([
-        { roomId: ROOM_A, rootId: '$96', offset: 0, index: 96 },
-        { roomId: ROOM_A, rootId: '$97', offset: 150, index: 97 },
-      ]);
-      const moveTo = Math.round((location!.scrollTop + 150) / 144);
-      expect(moveTo).toBeLessThan(94);
-      // The exact pixel vote favors the moved card even though the first card barely moves.
-      expect(Math.abs(moveTo * 144 - 150 - location!.scrollTop)).toBeLessThan(
-        Math.abs(95 * 144 + 150 - location!.scrollTop)
-      );
-      const reordered = entries.filter((_, i) => i !== 97);
-      reordered.splice(moveTo, 0, entries[97]!);
-      const snapshot = scrollSnapshot(
-        location!,
-        new Map([[ROOM_A, first.roomsById.get(ROOM_A)!.room]])
-      );
-      vi.useFakeTimers();
-      layout.scrollTop = 0;
-      const onRoomMounted = vi.fn();
-      const back = renderList(reordered, {
-        appWide: true,
-        checkpointRestored: true,
-        scrollMemory: new Map([['all-threads', snapshot]]),
-        onRoomMounted,
-      });
-      tickFrames(16);
-      expect(back.shellOf(ROOM_A, '$96').getBoundingClientRect().top).toBe(0);
-      expect(onRoomMounted).not.toHaveBeenCalledWith(ROOM_B);
-    } finally {
-      resetCacheStoreForTesting();
-    }
+    const entries = coldBackEntries().slice(48, 60);
+    const onViewport = vi.fn<NonNullable<AllThreadsListProps['onViewport']>>();
+    const list = renderList(entries, { appWide: true, onViewport });
+    const view = list.container.querySelector<HTMLElement>('[data-space-threads-list]')!;
+    layout.scroll(view, 120);
+    const keys = entries.map(({ key }) => key);
+    keys.splice(3, 0, keys.splice(8, 1)[0]!);
+    list.rerenderProps({ entryKeys: keys, onViewport: undefined });
+    expect(onViewport).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        anchors: [
+          { key: entries[8]!.key, offset: 0, index: 3 },
+          { key: entries[3]!.key, offset: 40, index: 4 },
+        ],
+      }),
+      true
+    );
   });
 
   it('does not measure untouched offscreen cards on an offline launch or after reconnecting', async () => {

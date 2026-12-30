@@ -13,7 +13,7 @@ type InsetScrollbarProps = {
   tabIndex?: 0 | -1;
   /** Lets a windowed list measure its last screen before keyboard End. */
   beforeEnd?: () => void;
-  /** Opts a projected list into end preparation and fixed thumb height during pointer drags. */
+  /** Opts a projected list into end preparation and stable thumb proportions during pointer drags. */
   beforeDragEnd?: () => void;
 };
 
@@ -49,7 +49,7 @@ export function InsetScrollbar({
       | {
           pointerId: number;
           grabOffset: number;
-          thumbHeight?: number;
+          thumbFraction?: number;
           unblock: () => void;
           preparedEnd?: boolean;
         }
@@ -60,11 +60,16 @@ export function InsetScrollbar({
       const maximum = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
       const thumbHeight = Math.min(
         height,
-        drag?.thumbHeight ?? Math.max(24, (height * height) / (maximum + height || 1))
+        Math.max(
+          24,
+          drag?.thumbFraction === undefined
+            ? (height * height) / (maximum + height || 1)
+            : height * drag.thumbFraction
+        )
       );
       const travel = height - thumbHeight;
       const position = Math.max(0, Math.min(maximum, scroll.scrollTop));
-      return { maximum, thumbHeight, travel, position };
+      return { height, maximum, thumbHeight, travel, position };
     };
     let last:
       | {
@@ -106,14 +111,19 @@ export function InsetScrollbar({
     const moveTo = (clientY: number) => {
       const held = drag;
       if (!held) return;
-      const { maximum, thumbHeight, travel } = geometry();
+      const { height, maximum, thumbHeight, travel } = geometry();
       if (travel <= 0) return;
-      const offset = clientY - track.getBoundingClientRect().top - held.grabOffset;
+      const grip =
+        held.thumbFraction === undefined ? held.grabOffset : held.grabOffset * thumbHeight;
+      const offset = clientY - track.getBoundingClientRect().top - grip;
       const fraction = Math.max(0, Math.min(1, offset / travel));
       let extent = maximum;
       if (fraction < 1) held.preparedEnd = false;
       else if (!held.preparedEnd && endCallbacks.current.beforeDragEnd) {
-        held.thumbHeight ??= thumbHeight;
+        if (held.thumbFraction === undefined) {
+          held.thumbFraction = thumbHeight / height;
+          held.grabOffset /= thumbHeight;
+        }
         held.preparedEnd = true;
         endCallbacks.current.beforeDragEnd();
         extent = geometry().maximum;
@@ -136,7 +146,7 @@ export function InsetScrollbar({
           sel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
         }
       }
-      const { thumbHeight } = geometry();
+      const { height, thumbHeight, travel } = geometry();
       const grabOffset =
         event.target === thumb
           ? event.clientY - thumb.getBoundingClientRect().top
@@ -146,11 +156,12 @@ export function InsetScrollbar({
         drag = undefined;
         schedule();
       });
-      // Keep the grip and painted thumb aligned when a windowed list measures its end.
+      // Ignore content-only measurements during a projected drag, but scale with the track.
+      const projected = endCallbacks.current.beforeDragEnd && travel > 0;
       drag = {
         pointerId: event.pointerId,
-        grabOffset,
-        thumbHeight: endCallbacks.current.beforeDragEnd ? thumbHeight : undefined,
+        grabOffset: projected ? grabOffset / thumbHeight : grabOffset,
+        thumbFraction: projected ? thumbHeight / height : undefined,
         unblock,
       };
       moveTo(event.clientY);

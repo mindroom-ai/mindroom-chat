@@ -4,7 +4,9 @@ import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { subscribeAppliedTheme } from '../../theme/appliedThemeListeners';
 import {
+  isScrollAnchorIndex,
   scrollAnchorPaddingDelta,
+  type ScrollAnchor,
   type ScrollAnchorMemory,
   type ScrollAnchorSnapshot,
 } from '../../ui/scrollAnchorMemory';
@@ -100,6 +102,7 @@ export function useCompactBlocks(options: Options) {
       // The order that reached the saved pixel, or the legacy snapshot that needs exact pixels.
       reachable: undefined as string | ScrollAnchorSnapshot | undefined,
       placed: false,
+      ordinalFallback: undefined as ScrollAnchor | undefined,
       left: false,
       allowProbe: true,
       end: false,
@@ -122,7 +125,7 @@ export function useCompactBlocks(options: Options) {
   const restoredScrollTopRef = useRef<number | undefined>(undefined);
   const { heights, fresh, gap } = geometry;
   const [, render] = useReducer((revision: number) => revision + 1, 0);
-  const { blocks, grouped, index, order } = useMemo(() => {
+  const { blocks, grouped, ids, index, order } = useMemo(() => {
     const nextBlocks: string[][] = [];
     const nextIndex = new Map<string, number>();
     const nextGrouped = groups.map((group) => {
@@ -134,8 +137,9 @@ export function useCompactBlocks(options: Options) {
       }
       return { group, start, end: nextBlocks.length };
     });
+    const ids = nextBlocks.flat();
     const order = JSON.stringify(groups.map(({ key, rootIds }) => [key, rootIds]));
-    return { blocks: nextBlocks, grouped: nextGrouped, index: nextIndex, order };
+    return { blocks: nextBlocks, grouped: nextGrouped, ids, index: nextIndex, order };
   }, [groups]);
   // The blocks of `ids`, each buffered alone: with unmeasured blocks between, they can be far.
   const slots = (ids: string[]) =>
@@ -144,23 +148,43 @@ export function useCompactBlocks(options: Options) {
   // saved place, for as long as the anchor memory follows it (`back` until its first write): its
   // cards that are shown stay mounted, also one that joins the order later. Warm ones were in
   // view when the list was left and place on their cached heights. With none shown, Back waits
-  // for cards the index may still bring, then needs real heights down to the saved pixel.
+  // for cards the index may still bring, then uses a saved ordinal or discovers exact pixels.
   const { hasCard, estimateHeight } = options;
   const follows = !!saved?.scrollTop && !state.left;
   const back = follows && !state.placed;
   const anchors = saved?.anchors ?? [];
   const survivors = anchors.filter(({ key }) => index.has(key) && hasCard?.(key) !== false);
-  const survivorIds = survivors.map(({ key }) => key);
-  const backSlots = slots(survivorIds);
-  const backSlot = backSlots.at(-1);
-  const warm = survivorIds.some((id) => geometry.visible.includes(id));
   const arriving =
-    backSlot === undefined &&
+    survivors.length === 0 &&
     indexPending &&
     anchors.some(({ key }) => index.has(key) || !records?.has(key));
   // Use drawable cards, not just records, where that information is available. Otherwise a card
   // that rendered blank must be tried again if its record comes or goes.
   const drawn = hasCard ?? ((id: string) => state.blank.get(id) !== !!records?.has(id));
+  let ordinalFallback = follows && state.placed ? state.ordinalFallback : undefined;
+  if (
+    back &&
+    estimateHeight !== undefined &&
+    !options.deferRestore &&
+    !arriving &&
+    !survivors.length
+  ) {
+    const anchor = anchors.find(({ index }) => isScrollAnchorIndex(index));
+    if (isScrollAnchorIndex(anchor?.index)) {
+      let at = anchor.index;
+      while (at < ids.length && !drawn(ids[at]!)) at += 1;
+      const key = ids[at] ?? ids.findLast(drawn);
+      if (key !== undefined) ordinalFallback = { key, offset: anchor.offset };
+    }
+  }
+  const backIds = survivors.length
+    ? survivors.map(({ key }) => key)
+    : ordinalFallback
+      ? [ordinalFallback.key]
+      : [];
+  const backSlots = slots(backIds);
+  const backSlot = backSlots.at(-1);
+  const warm = backIds.some((id) => geometry.visible.includes(id));
   const exactBack =
     back &&
     !options.deferRestore &&
@@ -188,7 +212,7 @@ export function useCompactBlocks(options: Options) {
   const namedBack = estimate !== undefined && back && backSlot !== undefined;
   const coldNamedBack = namedBack && !warm;
   const metricsReady = !coldNamedBack || !!geometry.metrics;
-  const savedAnchor = (estimateHeight === undefined ? anchors : survivors)[0];
+  const savedAnchor = (estimateHeight === undefined ? anchors : survivors)[0] ?? ordinalFallback;
   const placeReady =
     !(back && options.deferRestore) &&
     metricsReady &&
@@ -197,7 +221,10 @@ export function useCompactBlocks(options: Options) {
       (backSlot === undefined
         ? !back || (!arriving && (extentSized || reached))
         : known(backSlot) &&
-          (!indexPending || (hasCard ? survivors : anchors).length > 1 || reached)));
+          (!indexPending ||
+            !!ordinalFallback ||
+            (hasCard ? survivors : anchors).length > 1 ||
+            reached)));
   const targetSlot = target === undefined ? undefined : index.get(target);
   const targetReady = known(targetSlot);
   // A room Back peek with an explicit target needs its prefix and a placeable window, not the
@@ -223,10 +250,12 @@ export function useCompactBlocks(options: Options) {
       if (end > offset) break;
     }
   }
-  let reader = seen.length ? seen : namedBack ? backSlots : [here];
+  let reader =
+    namedBack && (ordinalFallback || !seen.length) ? backSlots : seen.length ? seen : [here];
   if (freezeDiscovery && moved && !reader.includes(here))
     reader = [here, ...reader].sort((a, b) => a - b);
-  const held = [...(follows ? survivorIds : []), ...(moved && state.order ? geometry.visible : [])];
+  const held = [...(follows ? backIds : []), ...(moved && state.order ? geometry.visible : [])];
+  if (ordinalFallback && survivors.length) held.push(ordinalFallback.key);
   // Beside them stay the target's block and, for End, the blocks that fill the last screen.
   const wanted = targetReady ? [...reader, targetSlot!] : [...reader];
   const endStart = (room: number) => {
@@ -455,11 +484,13 @@ export function useCompactBlocks(options: Options) {
       state.placed = false;
       state.left = false;
       state.reachable = undefined;
+      state.ordinalFallback = undefined;
       state.allowProbe = true;
     };
   }, [geometry, roomId, scrollRef, state]);
   useLayoutEffect(() => {
     mounted.current = liveIds;
+    if (!state.placed) state.ordinalFallback = ordinalFallback;
     if (freezeDiscovery) {
       state.end = false;
       // Check computed styles on return, but keep offscreen heights fresh if metrics match.
@@ -716,7 +747,9 @@ export function useCompactBlocks(options: Options) {
   };
   return {
     groups: projectedGroups,
+    ids,
     liveIds,
+    namedAfterFallback: !!ordinalFallback && survivors.length > 0,
     extentSized,
     placeReady,
     targetReady,
