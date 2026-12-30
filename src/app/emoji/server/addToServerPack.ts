@@ -1,6 +1,5 @@
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
-import { isRecord } from '../../lib/isRecord';
 import { canEditRoomPack, getPackSubmission, readFreshPack } from '../custom/packSubmission';
 import { isDeletedPack } from '../custom/ImagePack';
 import { PackContent, PackImage } from '../custom/types';
@@ -10,15 +9,12 @@ import {
   MAX_PACK_CONTENT_BYTES,
   nextPackStateKey,
   packContentBytes,
+  packContentHasShortcode,
   packsHaveShortcode,
   ShortcodeTakenError,
 } from '../custom/utils';
 
 export { canEditRoomPack as canAddServerEmoji };
-
-/** Whether pack content as the server holds it has an image under the shortcode. */
-const hasImage = (content: PackContent, shortcode: string): boolean =>
-  isRecord(content.images) && Object.hasOwn(content.images, shortcode);
 
 /**
  * Adds an image to the server emoji room's first pack with room for it, or to a new pack
@@ -40,7 +36,7 @@ export const addToServerPack = async (
   const address = (stateKey: string) => ({ roomId: room.roomId, stateKey });
   const keys = [...new Set(['', ...synced.map((pack) => pack.address!.stateKey)])].sort();
   const serverPacks = await Promise.all(keys.map((key) => readFreshPack(mx, address(key))));
-  if (serverPacks.some((content) => hasImage(content, shortcode))) {
+  if (serverPacks.some((content) => packContentHasShortcode(content, shortcode))) {
     throw new ShortcodeTakenError(shortcode);
   }
   const firstMeta = serverPacks.find((content) => content.pack)?.pack;

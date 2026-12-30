@@ -36,8 +36,16 @@ afterEach(() => {
   vi.mocked(useServerEmojiRoom).mockReset();
 });
 
+const userId = '@viewer:example.org';
+const powerLevels = (roomId: string, level: number) =>
+  new MatrixEvent({
+    type: StateEvent.RoomPowerLevels,
+    room_id: roomId,
+    state_key: '',
+    content: { state_default: 50, users: { [userId]: level } },
+  });
+
 function openPack(kind: string, content?: PackContent, roomKey = 'party', roomReady = true) {
-  const userId = '@viewer:example.org';
   const client = createClient({ baseUrl: 'https://example.org', userId });
   const address = kind === 'room' ? { roomId: '!room:example.org', stateKey: roomKey } : undefined;
   const room = address && new Room(address.roomId, client, userId);
@@ -61,12 +69,7 @@ function openPack(kind: string, content?: PackContent, roomKey = 'party', roomRe
             }),
           ]
         : []),
-      new MatrixEvent({
-        type: StateEvent.RoomPowerLevels,
-        room_id: room.roomId,
-        state_key: '',
-        content: { state_default: 50, users: { [userId]: 100 } },
-      }),
+      powerLevels(room.roomId, 100),
       new MatrixEvent({
         type: StateEvent.RoomMember,
         room_id: room.roomId,
@@ -102,16 +105,20 @@ function openPack(kind: string, content?: PackContent, roomKey = 'party', roomRe
   if (content) sync(content);
   const send = vi.spyOn(client, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
   const set = vi.spyOn(client, 'setAccountDataRaw').mockResolvedValue({});
-  vi.spyOn(client, 'getStateEvent').mockImplementation(
-    async (_roomId, type, key) =>
-      room?.currentState.getStateEvents(type, key ?? '')?.getContent<PackContent>() ?? {}
-  );
-  vi.spyOn(client.http, 'authedRequest').mockImplementation(
-    async () =>
-      client
-        .getAccountData(AccountDataEvent.PoniesUserEmotes as never)
-        ?.getContent<PackContent>() ?? {}
-  );
+  const readRoom = vi
+    .spyOn(client, 'getStateEvent')
+    .mockImplementation(
+      async (_roomId, type, key) =>
+        room?.currentState.getStateEvents(type, key ?? '')?.getContent<PackContent>() ?? {}
+    );
+  const readPersonal = vi
+    .spyOn(client.http, 'authedRequest')
+    .mockImplementation(
+      async () =>
+        client
+          .getAccountData(AccountDataEvent.PoniesUserEmotes as never)
+          ?.getContent<PackContent>() ?? {}
+    );
   const editor = (selected: PackAddress | undefined) => (
     <MatrixClientProvider value={client}>
       <ImagePackView address={selected} requestClose={() => undefined} />
@@ -136,6 +143,7 @@ function openPack(kind: string, content?: PackContent, roomKey = 'party', roomRe
     sync,
     send,
     set,
+    read: address ? readRoom : readPersonal,
     write: address ? send : set,
     expectWrite,
     close,
@@ -170,6 +178,7 @@ function openPack(kind: string, content?: PackContent, roomKey = 'party', roomRe
 }
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const viewLastPack = () => fireEvent.click(screen.getAllByRole('button', { name: 'View' }).at(-1)!);
 const apply = () => act(async () => click('Apply Changes'));
 const formField = (name: string, value: string) => {
   const input = screen.getByLabelText(name);
@@ -370,8 +379,7 @@ it('creates the first server emoji from the Chats placeholder after Back during 
   const firstRead = deferred<PackContent>();
   vi.mocked(client.getStateEvent).mockReturnValueOnce(firstRead.promise);
   showChats();
-  const view = () => fireEvent.click(screen.getAllByRole('button', { name: 'View' }).at(-1)!);
-  view();
+  viewLastPack();
   const finish = await beginUpload(client);
   await finish();
   await apply();
@@ -384,7 +392,7 @@ it('creates the first server emoji from the Chats placeholder after Back during 
     { images: { bird } },
     ''
   );
-  view();
+  viewLastPack();
   expect(screen.getByText(':bird:')).toBeTruthy();
   await act(async () => sync({}));
   expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
@@ -393,33 +401,15 @@ it('creates the first server emoji from the Chats placeholder after Back during 
 it('makes an open live pack read-only on a tombstone or power-only sync', async () => {
   const { client, room, sync, send, showChats } = openPack('room', added);
   showChats();
-  fireEvent.click(screen.getAllByRole('button', { name: 'View' }).at(-1)!);
+  viewLastPack();
   click('Remove :dog:');
-  act(() =>
-    room!.currentState.setStateEvents([
-      new MatrixEvent({
-        type: StateEvent.RoomPowerLevels,
-        room_id: room!.roomId,
-        state_key: '',
-        content: { state_default: 50, users: { '@viewer:example.org': 0 } },
-      }),
-    ])
-  );
+  act(() => room!.currentState.setStateEvents([powerLevels(room!.roomId, 0)]));
   expect(screen.getByRole('button', { name: 'Apply Changes' }).matches(':disabled')).toBe(true);
   await apply();
   expect(client.getStateEvent).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   click('Reset');
-  act(() =>
-    room!.currentState.setStateEvents([
-      new MatrixEvent({
-        type: StateEvent.RoomPowerLevels,
-        room_id: room!.roomId,
-        state_key: '',
-        content: { state_default: 50, users: { '@viewer:example.org': 100 } },
-      }),
-    ])
-  );
+  act(() => room!.currentState.setStateEvents([powerLevels(room!.roomId, 100)]));
   act(() => sync({}));
   expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
@@ -492,13 +482,11 @@ it.each([
   ['personal', true],
   ['personal', false],
 ] as const)('keeps a %s write through Back before its echo (acked=%s)', async (kind, acked) => {
-  const { client, close, reopen, sync, send, set, write, expectWrite } = openPack(kind, added);
+  const { read: fresh, close, reopen, sync, send, set, write, expectWrite } = openPack(kind, added);
   const response = deferred<{ event_id: string }>();
   send.mockReturnValueOnce(response.promise);
   set.mockReturnValueOnce(response.promise.then(() => ({})));
   const accepted = { ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } };
-  const fresh =
-    kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
   fresh.mockResolvedValueOnce(added).mockResolvedValue(accepted);
   editBody('First label');
   await apply();
@@ -821,7 +809,7 @@ it('does not offer a no-op Reset when only an accepted write is waiting', async 
 it.each(['room', 'personal'])(
   'clears %s sync status after a failed confirmation Retry',
   async (kind) => {
-    const { client, sync, write, expectWrite } = openPack(kind, added);
+    const { read, sync, write, expectWrite } = openPack(kind, added);
     const accepted = {
       ...added,
       images: { ...added.images, cat: { ...cat, body: 'First label' } },
@@ -829,8 +817,6 @@ it.each(['room', 'personal'])(
     editBody('First label');
     await apply();
     expectWrite(accepted);
-    const read =
-      kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
     read.mockRejectedValueOnce(new Error('Offline'));
     await act(async () => click('Retry'));
     expect(read).toHaveBeenCalledTimes(2);
@@ -852,14 +838,12 @@ it.each([
 ] as const)(
   'keeps a %s Apply %s error through sync Retry for an earlier write',
   async (kind, failure) => {
-    const { client, send, sync, write, expectWrite } = openPack(kind, added);
+    const { read, send, sync, write, expectWrite } = openPack(kind, added);
     const first = { ...added, images: { ...added.images, cat: { ...cat, body: 'First label' } } };
     const draft = { ...first, images: { ...first.images, dog: { ...dog, body: 'Draft label' } } };
     editBody('First label');
     await apply();
     expectWrite(first);
-    const read =
-      kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
     if (failure === 'GET') read.mockRejectedValueOnce(new Error('Validation failed'));
     else {
       read.mockResolvedValueOnce(first);
@@ -929,7 +913,7 @@ it('clears an exact room echo while closed before showing the next update', asyn
 it.each(['room', 'personal'])(
   'keeps a %s draft when a fresh read differs from sync',
   async (kind) => {
-    const { client, sync, write, expectWrite } = openPack(kind, added);
+    const { read, sync, write, expectWrite } = openPack(kind, added);
     const first = {
       ...added,
       images: { ...added.images, cat: { ...cat, body: 'Accepted label' } },
@@ -937,8 +921,6 @@ it.each(['room', 'personal'])(
     const remote = { ...first, pack: { display_name: 'Newer name' } };
     editBody('Accepted label');
     await apply();
-    const read =
-      kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
     read.mockResolvedValueOnce(remote).mockResolvedValueOnce(remote);
     await act(async () => sync({ ...added, pack: { display_name: 'Queued name' } }));
     editBody('Later draft', 'dog');
@@ -990,21 +972,18 @@ it.each([
   ['room', 'Chats'],
   ['personal', 'Chats'],
 ] as const)('finishes the %s Apply after Back during validation from %s', async (kind, host) => {
-  const { client, showChats, showRoomPacks, write, expectWrite } = openPack(kind, added);
+  const { read, showChats, showRoomPacks, write, expectWrite } = openPack(kind, added);
   const checked = deferred<PackContent>();
-  const read =
-    kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
   read.mockReturnValueOnce(checked.promise);
   if (host === 'Chats') showChats();
   else showRoomPacks();
-  const view = () => fireEvent.click(screen.getAllByRole('button', { name: 'View' }).at(-1)!);
-  view();
+  viewLastPack();
   editBody('First label');
   await apply();
   expect(read).toHaveBeenCalledOnce();
   expect(write).not.toHaveBeenCalled();
   click('Back');
-  view();
+  viewLastPack();
   editBody('Later label', 'dog');
   await apply();
   expect(write).not.toHaveBeenCalled();
@@ -1024,7 +1003,7 @@ it.each([
   ['personal', 'Apply Changes'],
   ['personal', 'Retry'],
 ])('confirms %s sync when %s follows a failed automatic read', async (kind, action) => {
-  const { client, sync, write } = openPack(kind, added);
+  const { read, sync, write } = openPack(kind, added);
   editBody('First label');
   await apply();
   const newer = {
@@ -1032,8 +1011,6 @@ it.each([
     pack: { display_name: 'Combined name' },
     images: { ...added.images, cat: { ...cat, body: 'First label' } },
   };
-  const read =
-    kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
   read.mockRejectedValueOnce(new Error('Offline'));
   await act(async () => sync(newer));
   expect(screen.queryByText('Combined name')).toBeNull();
@@ -1050,7 +1027,7 @@ it.each([
 it.each(['room', 'personal'])(
   'refuses a %s Apply superseded by confirmation during its read',
   async (kind) => {
-    const { client, sync, write } = openPack(kind, added);
+    const { read, sync, write } = openPack(kind, added);
     editBody('Accepted label');
     await apply();
     const accepted = {
@@ -1060,8 +1037,6 @@ it.each(['room', 'personal'])(
     const newer = { ...accepted, pack: { display_name: 'Combined name' } };
     const confirmation = deferred<PackContent>();
     const validation = deferred<PackContent>();
-    const read =
-      kind === 'room' ? vi.mocked(client.getStateEvent) : vi.mocked(client.http.authedRequest);
     read.mockReturnValueOnce(confirmation.promise).mockReturnValueOnce(validation.promise);
     await act(async () => sync(newer));
     editBody('Later label', 'dog');
@@ -1093,16 +1068,7 @@ it.each(['deactivate', 'sync', 'permission', 'membership'])(
     if (outcome === 'sync') {
       act(() => sync({ ...added, pack: { display_name: 'Remote name' } }));
     } else if (outcome === 'permission') {
-      act(() =>
-        room!.currentState.setStateEvents([
-          new MatrixEvent({
-            type: StateEvent.RoomPowerLevels,
-            room_id: room!.roomId,
-            state_key: '',
-            content: { state_default: 50, users: { '@viewer:example.org': 0 } },
-          }),
-        ])
-      );
+      act(() => room!.currentState.setStateEvents([powerLevels(room!.roomId, 0)]));
     } else if (outcome === 'membership') room!.updateMyMembership('leave');
     else act(() => markClientDeactivated(client));
     reopen();
@@ -1490,14 +1456,7 @@ it('allows Cancel after a room permission downgrade while the row stays open', (
   click('Edit :cat:');
   const form = formField('Body:', 'Draft label');
   act(() => {
-    room.currentState.setStateEvents([
-      new MatrixEvent({
-        type: StateEvent.RoomPowerLevels,
-        room_id: room.roomId,
-        state_key: '',
-        content: { state_default: 50, users: { '@viewer:example.org': 0 } },
-      }),
-    ]);
+    room.currentState.setStateEvents([powerLevels(room.roomId, 0)]);
     sync({ ...base, pack: { display_name: 'Remote name' } });
   });
   expect(screen.getByLabelText('Body:')).toHaveProperty('value', 'Draft label');

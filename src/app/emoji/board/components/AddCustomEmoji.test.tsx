@@ -297,7 +297,9 @@ describe('AddCustomEmoji', () => {
     mx.getAccountData.mockReturnValue(personalPack({ 'party-parrot': { url: 'mxc://x/old' } }));
     const { submit } = renderForm();
 
-    expect(textNodes(nameTaken)).not.toHaveLength(0);
+    expect(renderer!.root.findAllByProps({ role: 'alert', children: nameTaken })).not.toHaveLength(
+      0
+    );
     expect(addButton().props.disabled).toBe(true);
     await submit();
     expect(mx.uploadContent).not.toHaveBeenCalled();

@@ -143,18 +143,14 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
   };
 
   let message: string | undefined;
-  let critical = false;
   if (gifTooLarge) {
     message = t('sharedUi.emojiBoard.addCustomEmojiTooLarge', {
       limit: `${MAX_ANIMATED_EMOJI_BYTES / 1024} KB`,
     });
-    critical = true;
   } else if (taken) {
     message = t('sharedUi.emojiBoard.addCustomEmojiNameTaken');
-    critical = true;
   } else if (failed) {
     message = t('sharedUi.emojiBoard.addCustomEmojiFailed');
-    critical = true;
   }
 
   return (
@@ -195,11 +191,7 @@ export function AddCustomEmoji({ file, onCancel, onAdd }: AddCustomEmojiProps) {
           }
         />
         {message && (
-          <Text
-            size="T200"
-            role={critical ? 'alert' : undefined}
-            style={{ color: critical ? color.Critical.Main : undefined }}
-          >
+          <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
             {message}
           </Text>
         )}

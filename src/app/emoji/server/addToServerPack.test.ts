@@ -146,28 +146,35 @@ describe('addToServerPack', () => {
     expect(content.images?.['party-parrot']!.url).toBe('mxc://example.org/new');
   });
 
-  it('refuses a shortcode another pack has, before reading or writing', async () => {
+  it.each(['mxc://x/old', ''])(
+    'refuses a synced shortcode even if its URL is %j, before reading or writing',
+    async (url) => {
+      const first = { images: {} };
+      const second = { images: { 'party-parrot': { url } } };
+      const { mx, client } = clientHolding({ '': first, '2': second });
+
+      await expect(
+        addToServerPack(client, roomWithPacks({ '': first, '2': second }), 'party-parrot', image)
+      ).rejects.toBeInstanceOf(ShortcodeTakenError);
+
+      expect(mx.getStateEvent).not.toHaveBeenCalled();
+      expect(mx.sendStateEvent).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['', '2'])('refuses a shortcode fresh only on server key %j', async (key) => {
     const first = { images: {} };
-    const second = { images: { 'party-parrot': { url: 'mxc://x/old' } } };
-    const { mx, client } = clientHolding({ '': first, '2': second });
-
-    await expect(
-      addToServerPack(client, roomWithPacks({ '': first, '2': second }), 'party-parrot', image)
-    ).rejects.toBeInstanceOf(ShortcodeTakenError);
-
-    expect(mx.getStateEvent).not.toHaveBeenCalled();
-    expect(mx.sendStateEvent).not.toHaveBeenCalled();
-  });
-
-  it('refuses a shortcode the pack got on the server since the last sync', async () => {
     const { mx, client } = clientHolding({
-      '': { images: { 'party-parrot': { url: 'mxc://x/old' } } },
+      '': first,
+      '2': first,
+      [key]: { images: { 'party-parrot': { url: 'mxc://x/old' } } },
     });
 
     await expect(
-      addToServerPack(client, roomWithPacks({ '': { images: {} } }), 'party-parrot', image)
+      addToServerPack(client, roomWithPacks({ '': first, '2': first }), 'party-parrot', image)
     ).rejects.toBeInstanceOf(ShortcodeTakenError);
 
+    expect(mx.getStateEvent).toHaveBeenCalledTimes(2);
     expect(mx.sendStateEvent).not.toHaveBeenCalled();
   });
 
