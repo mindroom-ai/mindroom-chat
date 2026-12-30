@@ -220,10 +220,6 @@
       "empty": "No visible read receipts yet.",
       "privacyNote": "Only shows people whose public read receipt reached this message or later. People with private or disabled read receipts aren't listed, and a receipt doesn't guarantee they read or acknowledged the content."
     },
-    "imagePackContent": {
-      "uploadFailed": "Couldn't upload the images. Try again.",
-      "noImages": "No images yet."
-    },
     "imagePackView": {
       "close": "Close",
       "back": "Back"
@@ -689,6 +685,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Workspace theme",
+        "glassBlur": "Glass blur",
+        "resetGlassBlur": "Reset",
         "conversations": "Conversations",
         "applyThemeToConversations": "Apply theme to conversations",
         "applyThemeDescription": "Use the workspace palette throughout the app, including conversations.",
@@ -814,6 +812,7 @@
       "keywords": {
         "theme": "dark mode, light mode, night mode, colors",
         "zoom": "text size, font size, scale, bigger, smaller",
+        "glassBlur": "frosted, translucency, transparency, backdrop, menus, dialogs",
         "layout": "bubbles, compact, modern, density",
         "language": "translation, locale",
         "time": "clock, AM, PM, date, time",
@@ -946,7 +945,7 @@
     },
     "spaceNav": {
       "openingPage": "Open space to",
-      "resumeOpeningPage": "Resume where I left off",
+      "resumeOpeningPage": "Last view",
       "toggleSpaceRooms": "Toggle rooms in {{name}}",
       "allThreadsIn": "All threads in {{name}}",
       "overview": "Overview",
@@ -3172,6 +3171,7 @@
       "hint": "Type to search messages in all your rooms.",
       "encrypted": "The server can't search encrypted rooms.",
       "seeAll": "See all results",
+      "showMore": "Show more messages",
       "seeAllDescription": "Open Message Search with filters",
       "thread": "Thread"
     },
@@ -3588,7 +3588,7 @@
       },
       "pinAndTag": {
         "title": "Pin and tag",
-        "text": "Press the pin on a card, or Pin thread in Thread options (⋯), to keep a thread at the top. Edit tags in Thread options labels a thread, and you can filter by tag."
+        "text": "Press the pin on a card, or Pin in room in Thread options (⋯), to keep a thread at the top. Edit tags in Thread options labels a thread, and you can filter by tag."
       },
       "filters": {
         "title": "Filters hide resolved threads",
@@ -3779,6 +3779,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Open scheduled tasks: {{schedules}}",
     "thisThread": "This thread",
     "elsewhereInRoom": "Elsewhere in this room",
     "filterAll": "All",

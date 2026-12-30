@@ -179,6 +179,7 @@ const roomList = (initial: {
     membershipFoldsRef.current = view;
     forgetFormedFoldHeights(renderedRoomRowsRef.current, view);
     const { estimateSize, getItemKey } = roomTimelineRowSizing({
+      replyPolicy: {},
       compactLayout: !!initial.compact,
       showThreadRepliesInRoom: false,
       hasRoomLeadingTile: leadingOffset > 0,

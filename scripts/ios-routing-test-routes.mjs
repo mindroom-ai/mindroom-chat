@@ -24,6 +24,12 @@ export const ROUTE_PARAM_SAMPLES = {
   pluginId: ['example'],
 };
 
+const WILDCARD_SAMPLES = {
+  // Use a path longer than the ranked destination family and target routes.
+  '/ui/*': 'room/panel/subagents',
+  '/p/:pluginId/*': 'files/a/b.txt',
+};
+
 /** Every concrete path of the patterns, in their order, without duplicates. */
 export const routeExamples = (patterns, samples = ROUTE_PARAM_SAMPLES) => {
   const paths = patterns.flatMap((pattern) => {
@@ -32,11 +38,10 @@ export const routeExamples = (patterns, samples = ROUTE_PARAM_SAMPLES) => {
       const values = samples[name];
       return { name, values: optional ? [...values, null] : values };
     });
-    // The destination catch-all also needs a path longer than the ranked family and target routes.
     const fillings = params.reduce(
       (partial, { name, values }) =>
         partial.flatMap((filled) => values.map((value) => ({ ...filled, [name]: value }))),
-      pattern === '/ui/*' ? [{ '*': 'room/panel/subagents' }] : [{}]
+      [{ '*': WILDCARD_SAMPLES[pattern] }]
     );
     return fillings.map((filled) => generatePath(pattern, filled));
   });

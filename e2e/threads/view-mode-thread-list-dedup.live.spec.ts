@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   buildLoginPath,
   getHomeserver,
@@ -67,18 +67,20 @@ test.describe('live room view-mode thread-list load ownership', () => {
     const threadRequestsReleased = new Promise<void>((resolve) => {
       releaseThreadRequests = resolve;
     });
-    let threadRequestCount = 0;
-    const threadListPath = `/rooms/${encodeURIComponent(fixture.roomId)}/threads`;
-    const holdFixtureThreadRequests = async (route: Route) => {
-      if (!new URL(route.request().url()).pathname.includes(threadListPath)) {
+    const threadRequests: Array<{ include: string | null; from: string | null }> = [];
+    const firstAll = [{ include: 'all', from: null }];
+    await page.route(
+      (url) => decodeURIComponent(url.pathname).endsWith(`/rooms/${fixture.roomId}/threads`),
+      async (route) => {
+        const { searchParams } = new URL(route.request().url());
+        threadRequests.push({
+          include: searchParams.get('include'),
+          from: searchParams.get('from'),
+        });
+        await threadRequestsReleased;
         await route.continue();
-        return;
       }
-      threadRequestCount += 1;
-      await threadRequestsReleased;
-      await route.continue();
-    };
-    await page.route(/\/_matrix\/client\/.*\/rooms\/.*\/threads\b/, holdFixtureThreadRequests);
+    );
 
     await loginUntilRoomIsVisible(page, homeserver, username, password, roomName);
     const naturalSort: SortMode = { sortBy: 'natural', sortDirection: 'desc' };
@@ -105,7 +107,7 @@ test.describe('live room view-mode thread-list load ownership', () => {
 
     try {
       await setViewAndSort('compact', newestSort);
-      await expect.poll(() => threadRequestCount, { timeout: 30_000 }).toBe(2);
+      await expect.poll(() => threadRequests, { timeout: 30_000 }).toEqual(firstAll);
 
       // This fixture has no agent. Threads is always chronological; seeded sort targets Compact.
       const transitions: Array<[ViewMode, SortMode]> = [
@@ -135,7 +137,7 @@ test.describe('live room view-mode thread-list load ownership', () => {
           cache: 'no-store',
         });
       });
-      expect(threadRequestCount).toBe(2);
+      expect(threadRequests).toEqual(firstAll);
     } finally {
       releaseThreadRequests?.();
     }

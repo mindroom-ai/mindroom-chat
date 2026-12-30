@@ -1,11 +1,11 @@
-import { type MatrixEvent, type Room } from 'matrix-js-sdk';
+import type { Room } from 'matrix-js-sdk';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import {
   hasUsableThreadCacheSnapshot,
   isCompleteThreadCacheCoverage,
 } from '../../event-store/cache/threadCacheCoverage';
-import type { HydratedThreadCachePage } from '../../event-store/threads/types';
+import type { AppendThreadEvents, HydratedThreadCachePage } from '../../event-store/threads/types';
 import type { hydrateThreadFromCache } from './threadOpenCacheController';
 import type { ReconcileResult, ScheduleReconcileArgs } from '../../event-store/engine/reconciler';
 
@@ -25,7 +25,7 @@ type RunThreadOpenCacheFirstOptions = {
   isCurrentThreadOpen: () => boolean;
   scheduleReconcile: ScheduleReconcileFn;
   room: Room;
-  setSupplementalThreadEvents: (expectedThreadId: string, events: MatrixEvent[]) => void;
+  setSupplementalThreadEvents: AppendThreadEvents;
   shouldScrollToLatestOnOpen: boolean;
   threadId: string;
 };
@@ -72,13 +72,13 @@ export const runThreadOpenCacheFirst = async ({
     cachedPage: hydratedCachedPage,
     debugTraceId,
     // Reconciliation can still persist after this visit stops accepting rows.
-    onRepaired: (repairedEvents) => {
+    onRepaired: (repairedEvents, adopt) => {
       logTimelineDebug(debugTraceId, 'thread-reconcile-observer', {
         current: isCurrentThreadOpen(),
         mappedCount: repairedEvents.length,
       });
       if (!isCurrentThreadOpen()) return;
-      if (repairedEvents.length > 0) setSupplementalThreadEvents(threadId, [...repairedEvents]);
+      if (repairedEvents.length) setSupplementalThreadEvents(threadId, [...repairedEvents], adopt);
       notifyEventsChanged();
     },
   })

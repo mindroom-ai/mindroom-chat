@@ -24,7 +24,7 @@ import { JoinBeforeNavigate } from '../rooms/join/JoinBeforeNavigate';
 import { getRoomSearchParams } from '../routes/pathSearchParam';
 import { getSpacePath } from '../routes/pathUtils';
 import { CanonicalRoomLinkRedirect } from '../navigation/CanonicalRoomLinkRedirect';
-import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
+import { ROUTE_PARAM_SEGMENT, useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import {
   canRenderRoutedRoom,
@@ -84,7 +84,8 @@ export function RoomRoute({
   const destinations = useDestinationNavigator();
   const action = useNavigationType();
   useRoomExitTarget(showsRoom && !redirectToCanonical ? serverRoomId : undefined);
-  const { key, state } = useLocation();
+  const location = useLocation();
+  const { key, state } = location;
   const store = useStore();
   useLayoutEffect(() => {
     // A join preview or space has no Room to take the request. Leave it alone during alias
@@ -93,7 +94,7 @@ export function RoomRoute({
     const pending = store.get(pendingRoomDestinationAtom);
     if (
       !pending ||
-      ('destination' in pending &&
+      (pending.visitId !== undefined &&
         (action === NavigationType.Pop || pending.visitId !== readDestinationVisit(state)?.visitId))
     )
       return;
@@ -112,9 +113,9 @@ export function RoomRoute({
           if (denial) store.set(destinationNoticeAtom, denial);
           else openRoomSettingsDestination(store, joined.roomId, pending.destination);
         } else store.set(destinationNoticeAtom, 'roomUnavailable');
-      }
+      } else if (pending.visitId) store.set(destinationNoticeAtom, 'roomUnavailable');
     } else if (
-      'destination' in pending &&
+      pending.visitId !== undefined &&
       pending.roomId !== roomId &&
       pending.roomId !== roomIdOrAlias
     ) {
@@ -145,6 +146,11 @@ export function RoomRoute({
       <JoinBeforeNavigate
         key={roomIdOrAlias}
         roomIdOrAlias={roomIdOrAlias}
+        unresolvedAlias={
+          roomId === undefined
+            ? { location, segment: ROUTE_PARAM_SEGMENT.roomIdOrAlias }
+            : undefined
+        }
         eventId={eventId}
         viaServers={viaServers}
         threadId={threadId}

@@ -1,8 +1,16 @@
-import { globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
+import {
+  createVar,
+  fallbackVar,
+  globalStyle,
+  keyframes,
+  style,
+  type CSSProperties,
+} from '@vanilla-extract/css';
 import { config, color, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
+import { touchTarget } from '../ui/styles/touchTarget';
 import { roomArea } from '../ui/styles/roomArea.css';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
@@ -38,9 +46,11 @@ const whenCompact = (compact: CSSProperties) => ({
 
 // No top margin: under the room header, a strip between them would show the scrolled messages, cut
 // in half. Beside the messages, with no room header, its header draws the gap (`GapAbove`).
+const bannerPadding = createVar();
 const BannerLayout = style({
+  vars: { [bannerPadding]: config.space.S300 },
   margin: `0 ${config.space.S300} ${THREAD_BANNER_BOTTOM_MARGIN}`,
-  padding: config.space.S300,
+  padding: bannerPadding,
   borderRadius: corner.dialog,
   position: 'relative',
   pointerEvents: 'auto',
@@ -51,7 +61,12 @@ const BannerLayout = style({
       borderRadius: corner.card,
     },
   },
-  '@media': { [shortViewport]: { padding: config.space.S200, borderRadius: corner.composer } },
+  '@media': {
+    [shortViewport]: {
+      vars: { [bannerPadding]: config.space.S200 },
+      borderRadius: corner.composer,
+    },
+  },
 });
 
 export const CompactHidden = style(whenCompact({ display: 'none' }));
@@ -426,22 +441,37 @@ globalStyle(
   }
 );
 
-export const TriggerChip = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  minWidth: 0,
-  maxWidth: '14rem',
-  gap: config.space.S100,
-  padding: `0 ${config.space.S100}`,
-  borderRadius: corner.control,
-  border: 'none',
-  background: 'none',
-  color: 'inherit',
-  font: 'inherit',
-  cursor: 'pointer',
-  ':hover': { backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)' },
-  ':focus-visible': { outline: `2px solid currentColor`, outlineOffset: '2px' },
-});
+const metadataEndReach = createVar();
+const halfSubtitleGap = `calc(0.5 * ${config.space.S100})`;
+export const MetadataChip = style([
+  touchTarget('0px', '', {
+    blockStartReach: halfSubtitleGap,
+    blockReach: fallbackVar(metadataEndReach, bannerPadding),
+  }),
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    minWidth: 0,
+    maxWidth: '14rem',
+    gap: config.space.S100,
+    padding: `0 ${config.space.S100}`,
+    borderRadius: corner.control,
+    border: 'none',
+    background: 'none',
+    color: 'inherit',
+    font: 'inherit',
+    cursor: 'pointer',
+    ':hover': { backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)' },
+    // On its own line, let the chip's padding hang so its icon aligns with the title.
+    '@container': { [narrowTitle]: { marginInlineStart: `calc(-1 * ${config.space.S100})` } },
+    ...whenCompact({ marginInlineStart: 0 }),
+    selectors: {
+      // A later subtitle may wrap below this chip. Leave its own box and half the gap clear.
+      [`${ScheduledWrap}:not(:last-child) > &`]: { vars: { [metadataEndReach]: halfSubtitleGap } },
+    },
+    ':focus-visible': { outline: `2px solid currentColor`, outlineOffset: '2px' },
+  },
+]);
 
 // Unsent fork drafts share the Warning glass surface with a dashed edge in place of the solid rim.
 export const BannerForkDraft = style([

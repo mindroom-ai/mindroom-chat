@@ -46,6 +46,8 @@ import { buildThreadRecord } from '../../../event-store/threads/threadRecord';
 import { filterThreadRecordRootIds } from '../../../event-store/threads/threadRecordOverview';
 import { createDefaultThreadFilterState } from '../../../event-store/threads/roomThreadOverviewModel';
 import { matchesThreadPeopleFilter } from '../../../event-store/threads/threadPeopleFilter';
+import { entrySearchText } from '../../all/allThreads.test.shared';
+import { getMemberDisplayName } from '../../../matrix/room';
 import { createCrossRoomThreadMatcher } from '../../all/crossRoomThreadMatch';
 import { resolveThreadIndexSnapshot } from '../../overview/useThreadIndex';
 
@@ -739,12 +741,13 @@ describe('crossRoomThreadIndex', () => {
     });
 
     expect(entry).toBeDefined();
-    expect(entry?.searchableText).toContain('root preview: ask alice.');
-    expect(entry?.searchableText).toContain('@unknown:other.example');
-    expect(entry?.searchableText).not.toMatch(/remote\.example|u123/);
-    expect(entry?.searchableText).toContain('summary text');
-    expect(entry?.searchableText).toContain('reply-only-secret-token');
-    expect(entry?.searchableText).toContain('urgent');
+    const searchText = entrySearchText(entry!, (id) => getMemberDisplayName(room, id));
+    expect(searchText).toContain('root preview: ask alice.');
+    expect(searchText).toContain('@unknown:other.example');
+    expect(searchText).not.toMatch(/remote\.example|u123/);
+    expect(searchText).toContain('summary text');
+    expect(searchText).toContain('reply-only-secret-token');
+    expect(searchText).toContain('urgent');
   });
 
   it('does not promote a later summary generation time over real reply activity', () => {

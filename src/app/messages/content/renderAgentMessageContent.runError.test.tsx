@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { within } from '@testing-library/dom';
+import { getDefaultStore } from 'jotai';
 import {
   EventType,
   MatrixEvent,
@@ -14,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { AiRunErrorInfo } from '../../matrix/protocol/aiRun';
+import { getSettings, settingsAtom } from '../../preferences/settings';
 import { isText, type ChildNode } from 'domhandler';
 import { sanitizeText } from '../../rich-text/sanitize';
 import { getReplySlot, parseRenderedHtml } from '../agent-run/replyDom';
@@ -24,6 +27,7 @@ import {
 } from '../agent-run/runErrorHtml';
 import { isDomElementNode } from '../agent-run/toolRefDom';
 import { LINKIFY_OPTS } from '../html/react-custom-html-parser';
+import { liveDocsContent } from '../live/useLiveReplyContent';
 import { RenderMessageContent } from './RenderMessageContent';
 
 const VIEWER = '@reader:example.org';
@@ -369,6 +373,7 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
     {
       sender = AGENT,
       eventId = '$err-1',
+      event,
       highlightRegex,
       disableRunErrorUi,
       urlPreview,
@@ -376,20 +381,23 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
     }: {
       sender?: string;
       eventId?: string;
+      event?: MatrixEvent;
       highlightRegex?: RegExp;
       disableRunErrorUi?: boolean;
       urlPreview?: boolean;
       linkifyOpts?: LinkifyOpts;
     } = {}
   ) => {
-    const mEvent = new MatrixEvent({
-      type: EventType.RoomMessage,
-      room_id: ROOM_ID,
-      event_id: eventId,
-      sender,
-      origin_server_ts: 1000,
-      content,
-    });
+    const mEvent =
+      event ??
+      new MatrixEvent({
+        type: EventType.RoomMessage,
+        room_id: ROOM_ID,
+        event_id: eventId,
+        sender,
+        origin_server_ts: 1000,
+        content,
+      });
     const room = {
       roomId: ROOM_ID,
       getMyMembership: () => 'join',
@@ -431,7 +439,120 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
         </ClientConfigProvider>
       );
     });
+    return mEvent;
   };
+
+  const restart = '**[Response interrupted by service restart]**';
+  const restartHtml = '<p><strong>[Response interrupted by service restart]</strong></p>';
+  const tool = '🔧 `bash` [1]';
+  const thought = 'The logs explain the failure.';
+  const liveReply = (...parts: string[]) =>
+    liveDocsContent({
+      md: parts.join('\n\n'),
+      status: 'streaming',
+      activity: '',
+      reasoning: parts.includes(tool) ? thought : '',
+      segments: parts.includes(tool) ? [{ start: 0, after_tool: 1 }] : [],
+      tools: parts.includes(tool) ? [{ type: 'tool_call_completed', tool_name: 'bash' }] : [],
+    });
+  const seams = () => [...container.querySelectorAll('[data-restart-seam]')];
+  const counts = () => seams().map((seam) => Number(seam.getAttribute('data-restart-seam')));
+  const cog = () => container.querySelector<HTMLButtonElement>('[data-tool-calls-fold] button');
+  const toolRow = () => within(container).queryByRole('button', { name: /bash/ });
+  const click = (button: HTMLElement) => act(() => button.click());
+  const expectBetween = (boundary: Node) => {
+    const [before, after] = seams().slice(-2);
+    expect(before?.compareDocumentPosition(boundary)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(boundary.compareDocumentPosition(after!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  };
+
+  it('groups as a hidden tool arrives in the same reply and splits and rejoins on the same cog', () => {
+    const narrative = 'Checked the build logs first.';
+    const event = renderMessage(liveReply(restart, narrative, restart, restart, restart));
+    expect(counts()).toEqual([1, 3]);
+    renderMessage(liveReply(restart, narrative, restart, restart, tool, restart), { event });
+    const button = cog()!;
+    expect(button.textContent).toBe('1');
+    expect(counts()).toEqual([1, 3]);
+    expectBetween(within(container).getByText(narrative));
+    expect(seams().at(-1)?.textContent).toBe('Service restarted (3×) · context preserved');
+
+    act(() => button.focus());
+    click(button);
+    expect(counts()).toEqual([1, 2, 1]);
+    expectBetween(toolRow()!);
+    click(button);
+    expect(counts()).toEqual([1, 3]);
+    expect(toolRow()).toBeNull();
+    expect(cog()).toBe(button);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('splits and rejoins on the preference alone while the cog is closed', () => {
+    const store = getDefaultStore();
+    const initial = getSettings();
+    renderMessage(liveReply(restart, tool, restart));
+    expect(counts()).toEqual([2]);
+    try {
+      act(() => store.set(settingsAtom, { ...initial, showToolCalls: true }));
+      expect(counts()).toEqual([1, 1]);
+      expectBetween(toolRow()!);
+      expect(cog()).toBeNull();
+    } finally {
+      act(() => store.set(settingsAtom, initial));
+    }
+    expect(counts()).toEqual([2]);
+  });
+
+  it('splits and rejoins on anchored reasoning while the tool stays hidden', () => {
+    renderMessage(liveReply(restart, tool, restart));
+    const bulb = within(container).getByRole('button', { name: 'Thinking' });
+    expect(counts()).toEqual([2]);
+    click(bulb);
+    expect(counts()).toEqual([1, 1]);
+    expectBetween(within(container).getByText(thought));
+    expect(toolRow()).toBeNull();
+    click(bulb);
+    expect(counts()).toEqual([2]);
+    expect(within(container).getByRole('button', { name: 'Thinking' })).toBe(bulb);
+  });
+
+  it('keeps bare text, a textless rule, and prose trailing a hidden tool as boundaries', () => {
+    renderMessage({
+      ...liveReply(restart, tool, restart),
+      formatted_body:
+        `${restartHtml}<br><br>Bare text<br><br>${restartHtml}<hr>${restartHtml}` +
+        `<p>🔧 <code>bash</code> [1]<br>Trailing text</p>${restartHtml}`,
+    });
+    expect(toolRow()).toBeNull();
+    expect(counts()).toEqual([1, 1, 1, 1]);
+    expectBetween(within(container).getByText('Trailing text'));
+  });
+
+  it('keeps a compaction visible between notices while the cog is closed', () => {
+    renderMessage({
+      ...liveReply(restart, tool, restart),
+      'io.mindroom.live_compactions': [
+        { id: 'cmp', phase: 'mid_turn', status: 'success', after_tool: 1, before_tokens: 500 },
+      ],
+    });
+    expect(toolRow()).toBeNull();
+    expect(counts()).toEqual([1, 1]);
+    expectBetween(container.querySelector('[data-compaction-seam]')!);
+  });
+
+  it('does not group across the finished work and answer split', () => {
+    renderMessage({
+      ...liveReply(restart, tool, restart, 'The final answer.'),
+      'io.mindroom.stream_status': 'completed',
+      'io.mindroom.ai_run': { version: 1, status: 'completed' },
+    });
+    expect(counts()).toEqual([1]);
+    const [answer] = seams();
+    click(container.querySelector<HTMLButtonElement>('[data-work-fold]')!);
+    expect(counts()).toEqual([1, 1]);
+    expect(seams()[1]).toBe(answer);
+  });
 
   it('puts link previews after the run error card', async () => {
     vi.stubGlobal(

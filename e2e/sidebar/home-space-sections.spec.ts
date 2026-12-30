@@ -81,6 +81,40 @@ const captureShot = async (page: Page, name: string) => {
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
+test('the keyboard can reopen the Home menu and dismiss the latest opening', async ({ page }) => {
+  const account = await registerDisposableUser(`hss_keyboard_${RUN}`, PASSWORD);
+  await loginWithPassword(page, {
+    homeserver: HOMESERVER,
+    username: account.username,
+    password: PASSWORD,
+  });
+  await page.goto('/home/');
+  const heading = homeNav(page).getByRole('heading', { name: 'Home', exact: true });
+  const options = homeNav(page).getByRole('button', { name: 'Home Options', exact: true });
+  const menu = page.getByRole('menu', { name: 'Home Options', exact: true });
+  await heading.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Shift+F10');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(heading).toBeFocused();
+  await page.keyboard.press('Shift+F10');
+  await page.keyboard.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  // Use a real pointer press outside the popup before reopening it from the options button.
+  const outside = page.getByRole('heading', { name: 'Welcome to MindRoom', exact: true });
+  await expect(outside).toBeVisible();
+  const box = (await outside.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(menu).toHaveCount(0);
+  await options.click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(options).toBeFocused();
+});
+
 test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces, persists state, and supports section menus', async ({
   page,
 }) => {

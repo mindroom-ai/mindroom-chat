@@ -8,6 +8,8 @@ import {
   START,
   workflowContent,
 } from '../../messages/workflow-run/workflowRunEvents.test-utils';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import { MessageLayout } from '../../preferences/settings';
 import { toggleReaction } from '../../messages/reactions/reactionToggle';
 import { useFindTarget } from '../../shortcuts/findTarget';
 import type { useTimelineFind } from '../find/useTimelineFind';
@@ -24,7 +26,9 @@ import {
   makeRoom,
   makeTimeline,
   matrixClientMock,
+  roomTimelineVirtualizerState,
   roomUnreadState,
+  settingsState,
   threadLastActivityTsMapMock,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -38,7 +42,10 @@ vi.mock('../../messages/reactions/reactionToggle', () => ({
   toggleReaction: vi.fn(async () => undefined),
 }));
 
-importBeforeTests(() => import('../RoomTimeline'));
+importBeforeTests(async () => {
+  vi.doUnmock('../../messages/content/MsgTypeRenderers');
+  await import('../RoomTimeline');
+});
 
 const threadId = '$root';
 const timelineAgent = AGENT.replace('example.test', 'example.org');
@@ -63,7 +70,8 @@ const openTimeline = async ({
   latestFirst = false,
   differentDay = false,
   withReaction = false,
-  withReply = false,
+  replyTo,
+  attachments = false,
   find = false,
   runCount = 2,
 }: {
@@ -73,16 +81,39 @@ const openTimeline = async ({
   latestFirst?: boolean;
   differentDay?: boolean;
   withReaction?: boolean;
-  withReply?: boolean;
+  replyTo?: string | null;
+  attachments?: boolean;
   find?: boolean;
   runCount?: number;
 } = {}) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
   const root = makeEvent(threadId, { ts: START, isThreadRoot: thread });
+  const makePhoto = (index: number) => ({
+    ...makeEvent(`$photo${index}`, {
+      ts: START + (index + 1) * 1000,
+      threadRootId: thread ? threadId : undefined,
+      content: {
+        msgtype: 'm.image',
+        body: `photo${index}.png`,
+        url: `mxc://example.org/photo${index}`,
+        [SUBMISSION_CONTENT_KEY]: {
+          id: 'send',
+          version: 2,
+          index,
+          total: 2,
+          role: 'attachment',
+          more: index === 0,
+        },
+        ...(thread && { 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } }),
+      },
+    }),
+    isState: () => false,
+  });
   const rows = [
     root,
-    ...Array.from({ length: runCount }, (_, i) => {
+    ...Array.from({ length: attachments ? 2 : runCount }, (_, i) => {
+      if (attachments) return makePhoto(i);
       const index = i + 1;
       return makeEvent(`$run${index}`, {
         sender: timelineAgent,
@@ -93,11 +124,11 @@ const openTimeline = async ({
       });
     }),
   ];
-  if (withReply)
+  if (replyTo !== undefined)
     rows.push(
       makeEvent('$reply', {
         ts: START + 3000,
-        replyTo: '$run1',
+        replyTo: replyTo ?? undefined,
         threadRootId: thread ? threadId : undefined,
       })
     );
@@ -155,6 +186,15 @@ const openTimeline = async ({
     await flushAsyncWork();
   });
   return room;
+};
+
+const replyEstimate = () => {
+  const { count, getItemKey, estimateSize } = roomTimelineVirtualizerState.lastOptions!;
+  const index = Array.from({ length: count }, (_, i) => i).find(
+    (i) => getItemKey?.(i) === '$reply'
+  );
+  expect(index).toBeDefined();
+  return estimateSize!(index);
 };
 
 const drawn = () => getRenderedEventIds(renderer!);
@@ -310,12 +350,36 @@ it.each([false, true])(
   'quotes the specific run instead of its shelf summary (thread=%s)',
   async (thread) => {
     const { Message } = await import('../../messages/Message');
-    await openTimeline({ thread, withReply: true });
+    settingsState.messageLayout = MessageLayout.Modern;
+    await openTimeline({ thread, replyTo: '$run1' });
     expect(drawn()).toEqual([threadId, '$run1', '$reply']);
     const row = renderer!.root
       .findAllByType(Message)
       .find(({ props }) => props['data-message-id'] === '$reply');
     expect(row?.props.reply).toMatchObject({ props: { replyEventId: '$run1' } });
+    const quoted = replyEstimate();
+    act(() => renderer?.unmount());
+    await openTimeline({ thread, replyTo: null });
+    expect(quoted).toBeGreaterThan(replyEstimate());
+  }
+);
+
+it.each([false, true])(
+  'prices a reply to an adjacent attachment member like a reply to its anchor (thread=%s)',
+  async (thread) => {
+    const { Message } = await import('../../messages/Message');
+    settingsState.messageLayout = MessageLayout.Modern;
+    await openTimeline({ thread, attachments: true, replyTo: '$photo0' });
+    const anchor = replyEstimate();
+    act(() => renderer?.unmount());
+    await openTimeline({ thread, attachments: true, replyTo: '$photo1' });
+    expect(drawn()).toEqual([threadId, '$photo0', '$reply']);
+    const row = renderer!.root
+      .findAllByType(Message)
+      .find(({ props }) => props['data-message-id'] === '$reply');
+    expect(row).toBeDefined();
+    expect(row?.props.reply).toBeUndefined();
+    expect(replyEstimate()).toBe(anchor);
   }
 );
 

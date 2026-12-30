@@ -27,6 +27,7 @@ struct MeetingStretcher {
     static let rate = 16_000
     static let frameSize = rate / 50
     static let voiceRMS = 328
+    static let maxGapMs: Int64 = 100
     enum FrameDisposition { case pass, suppress, echoCandidate }
     typealias Preprocess = ([Int16], Double?) -> (pcm: [Int16], disposition: FrameDisposition)
     private static let zeroFrame = [Int16](repeating: 0, count: frameSize)
@@ -52,13 +53,13 @@ struct MeetingStretcher {
     var hasPendingSpeech: Bool { speechFrames >= Self.minFrames }
 
     mutating func append(_ input: [Int16], atMs: Int64?, hostTimeSec: Double? = nil,
-                         preprocess: Preprocess? = nil) -> [MeetingStretch] {
+                         inferGaps: Bool = true, preprocess: Preprocess? = nil) -> [MeetingStretch] {
         guard let atMs = atMs ?? nextAt else { return [] }
         var ready = [MeetingStretch]()
-        if let nextAt, abs(nextAt - atMs) > 100 {
+        if inferGaps, let nextAt, abs(nextAt - atMs) > Self.maxGapMs {
             if let prior = finish() { ready.append(prior) }
         }
-        let at = nextAt.map { max($0, min($0 + 1, atMs)) } ?? atMs
+        let at = inferGaps ? (nextAt.map { max($0, min($0 + 1, atMs)) } ?? atMs) : atMs
         nextAt = at + Int64(input.count * 1000 / Self.rate)
         var offset = 0
         while offset < input.count {
@@ -113,8 +114,12 @@ struct MeetingStretcher {
         return quietFrames >= 75 || samples.count >= 25 * Self.rate ? cut() : nil
     }
 
-    mutating func finish() -> MeetingStretch? {
-        let result = cut()
+    mutating func finish(includePartial: Bool = false) -> MeetingStretch? {
+        let contiguousSpeech = quietFrames == 0
+        var result = cut()
+        if includePartial, !pending.isEmpty, contiguousSpeech, let stretch = result {
+            result = MeetingStretch(startedAtMs: stretch.startedAtMs, samples: stretch.samples + pending)
+        }
         let energy = peakEnergy
         self = MeetingStretcher()
         peakEnergy = energy

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import type { IEvent } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   buildMetaKey,
   captureCacheStoreWriteLease,
@@ -9,6 +9,7 @@ import {
   deleteRoomEventsFromCache,
   deleteThreadEventFromCacheByEventId,
   deleteThreadEventsFromCache,
+  estimateRawEventBytes,
   holdUnsavedRoomCacheGap,
   loadCachedEventsAcrossRoomScopes,
   loadCachedThreadRootsByIds,
@@ -45,7 +46,14 @@ import {
 } from '../cacheStoreMeta';
 import { putLegacyRows } from './legacyRows';
 import { readRecallVectorBlock } from '../../recallRepository';
-import { RECALL_VECTORS_STORE } from '../cacheStoreSchema';
+import {
+  ATTACHMENT_REFERENCES_STORE,
+  RECALL_VECTORS_STORE,
+  buildAttachmentReferenceKey,
+  type CachedEventRecord,
+} from '../cacheStoreSchema';
+import { requestResult } from '../cacheStorePages';
+import { getCacheProbeSnapshot } from '../../cacheProbe';
 import { subscribeThreadCacheChanges } from '../../threadCacheChanges';
 
 const SESSION_ID = 'cache-batch-session';
@@ -568,6 +576,114 @@ describe('room chunk batching', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await deleteCacheStoreDb(SESSION_ID);
+  });
+
+  const watchEventPuts = () => {
+    const puts = vi.spyOn(IDBObjectStore.prototype, 'put');
+    return () =>
+      puts.mock.calls.flatMap(([row], index) =>
+        (puts.mock.contexts[index] as IDBObjectStore).name === EVENTS_STORE
+          ? [(row as CachedEventRecord).eventId]
+          : []
+      );
+  };
+
+  it('skips repeat room and thread event puts but still records ownership and pagination', async () => {
+    const mxcUri = 'mxc://example.org/file';
+    const file = {
+      ...rawEvent('$file', 1),
+      content: { msgtype: 'm.file', body: 'file.txt', url: mxcUri },
+    };
+    const reply = rawEvent('$reply', 2);
+    const chunk = {
+      sessionId: SESSION_ID,
+      roomId: ROOM_ID,
+      writeLease: captureCacheStoreWriteLease(SESSION_ID, ROOM_ID),
+      roomSave: { rawEvents: [file] },
+      threadSaves: [{ threadId: '$thread', rawEvents: [reply] }],
+    };
+    expect(await saveRoomChunkToCacheCommitted(chunk)).toBe(true);
+    const { roomEventPuts, threadEventPuts } = getCacheProbeSnapshot();
+    const eventPuts = watchEventPuts();
+    const notify = vi.fn();
+    onTestFinished(subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notify));
+
+    const repeated = await saveRoomChunkToCacheCommitted({
+      ...chunk,
+      roomSave: {
+        ...chunk.roomSave,
+        beforeTokenForEarliest: 'room-token',
+        attachmentOwners: [
+          {
+            roomId: ROOM_ID,
+            eventId: file.event_id,
+            revisionTs: file.origin_server_ts,
+            attachments: [{ mxcUri, tier: 'files', essential: false, autoDownload: false }],
+          },
+        ],
+      },
+    });
+    expect(repeated).toBe(true);
+
+    const db = (await openCacheStore(SESSION_ID))!;
+    expect(await readLedgerSnapshot(db)).toEqual([
+      {
+        roomId: ROOM_ID,
+        eventCount: 2,
+        approxBytes: estimateRawEventBytes(file) + estimateRawEventBytes(reply),
+        lastActivityTs: 2,
+      },
+    ]);
+    expect(await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10)).toMatchObject({
+      beforeToken: 'room-token',
+    });
+    const refs = db
+      .transaction(ATTACHMENT_REFERENCES_STORE)
+      .objectStore(ATTACHMENT_REFERENCES_STORE);
+    const key = buildAttachmentReferenceKey(ROOM_ID, mxcUri, file.event_id);
+    expect(await requestResult(refs.get(key))).toMatchObject({ revisionTs: file.origin_server_ts });
+    expect(eventPuts()).toEqual([]);
+    expect(getCacheProbeSnapshot()).toMatchObject({ roomEventPuts, threadEventPuts });
+
+    const repeatNotices = notify.mock.calls.length;
+    await saveThreadEventsToCache(SESSION_ID, ROOM_ID, '$thread', [
+      { ...reply, content: { body: 'changed' } },
+    ]);
+    expect([repeatNotices, notify.mock.calls]).toEqual([0, [['$thread']]]);
+  });
+
+  it('writes changed, new and newly redacted events', async () => {
+    const changed = rawEvent('$old', 1);
+    const redacted = rawEvent('$redacted', 2);
+    const fresh = rawEvent('$fresh', 3);
+    const next = { ...changed, content: { body: 'edit' } };
+    const tombstone = {
+      ...redacted,
+      content: {},
+      unsigned: {
+        redacted_because: {
+          ...rawEvent('$redaction', 4),
+          type: 'm.room.redaction',
+          redacts: redacted.event_id,
+          content: {},
+          unsigned: {},
+        },
+      },
+    };
+    await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [changed, redacted]);
+    const eventPuts = watchEventPuts();
+
+    expect(
+      await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [next, tombstone, fresh])
+    ).toBe(true);
+
+    expect((await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10)).events).toEqual([
+      next,
+      tombstone,
+      fresh,
+    ]);
+    // The scrub writes the tombstone; the following batch must not write it again.
+    expect(eventPuts().sort()).toEqual([fresh.event_id, changed.event_id, redacted.event_id]);
   });
 
   it('deduplicates cross-scope lookups and merges revisions while hiding foreign roots', async () => {

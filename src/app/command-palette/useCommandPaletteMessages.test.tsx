@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import type { ISearchResponse } from 'matrix-js-sdk';
@@ -25,7 +25,12 @@ import {
   recordAllThreadsRemovals,
 } from '../event-store/cache/eventRepository';
 import { recallTargetKey } from '../search/recallSources';
-import { hasEncryptedRooms, useCommandPaletteMessages } from './useCommandPaletteMessages';
+import { revealHomeRoomOptions } from '../routes/roomNavigateState';
+import {
+  COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS,
+  hasEncryptedRooms,
+  useCommandPaletteMessages,
+} from './useCommandPaletteMessages';
 
 type PendingSearch = {
   term: string;
@@ -34,6 +39,7 @@ type PendingSearch = {
   reject: (error: Error) => void;
 };
 
+const openHit = vi.hoisted(() => vi.fn());
 const { accountData, client, navigate, openResult, pending, roomEvents, rooms } = vi.hoisted(() => {
   const searches: PendingSearch[] = [];
   const loaded = new Map<string, unknown>();
@@ -97,7 +103,22 @@ vi.mock('../event-store/cache/db', () => ({
   saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
   saveCachedThreadSummary: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../search/useOpenSearchResult', () => ({ useOpenSearchResult: () => openResult }));
+vi.mock('../navigation/useRoomNavigate', () => ({
+  useRoomNavigate: () => ({ navigateRoom: openHit, navigateRoomThread: openHit }),
+}));
+vi.mock('../search/useOpenSearchResult', async (importOriginal) => {
+  const { useOpenSearchResult } =
+    await importOriginal<typeof import('../search/useOpenSearchResult')>();
+  return {
+    useOpenSearchResult: () => {
+      const open = useOpenSearchResult();
+      return (...args: Parameters<typeof open>) => {
+        openResult(...args);
+        return open(...args);
+      };
+    },
+  };
+});
 
 const ROOM = '!ops:example.org';
 const hitOf = (
@@ -168,8 +189,16 @@ const searchHits = async (res: ISearchResponse, qc?: QueryClient) => {
   return hook;
 };
 
+const setOnline = (online: boolean) => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+const notifyConnectivity = (online: boolean) =>
+  act(async () => {
+    window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+  });
+
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  onlineManager.setOnline(true);
   pending.length = 0;
   roomEvents.clear();
   rooms.clear();
@@ -181,6 +210,7 @@ afterEach(() => {
   client.fetchRoomEvent.mockReset();
   navigate.mockClear();
   openResult.mockClear();
+  openHit.mockClear();
 });
 
 describe('useCommandPaletteMessages', () => {
@@ -217,6 +247,51 @@ describe('useCommandPaletteMessages', () => {
       highlights: ['walrus'],
       timestamp: 1_700_000_000_000,
     });
+  });
+
+  it('withdraws cached hits on disconnect, keeps them out on reopen, and refetches on reconnect', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const online = await searchHits(responseWith('$cached', 'Walrus on the beach'), queryClient);
+    await waitFor(() => expect(online.result.current.items).toHaveLength(1));
+    void online.result.current.items[0]!.openRecall();
+    const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
+    expect(authorize()).toBe(true);
+
+    // The browser snapshot changes before React processes the event and withdraws the row.
+    setOnline(false);
+    expect(authorize()).toBe(false);
+    await notifyConnectivity(false);
+    expect(online.result.current).toMatchObject({ status: 'offline', items: [] });
+    online.unmount();
+
+    const offline = renderMessages('walrus', true, queryClient);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS));
+    });
+    expect(offline.result.current).toMatchObject({ status: 'offline', items: [] });
+    expect(client.search).toHaveBeenCalledTimes(1);
+    setOnline(true);
+    await notifyConnectivity(true);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]?.term).toBe('walrus');
+    const ids = () => offline.result.current.items.map(({ id }) => id);
+    expect(offline.result.current).toMatchObject({ status: 'done', refreshing: true });
+    expect(ids()).toEqual([recallTargetKey('message', ROOM, '$cached')]);
+    await act(async () => pending.shift()?.resolve(responseWith('$fresh', 'Walrus at the pier')));
+    await waitFor(() => expect(ids()).toEqual([recallTargetKey('message', ROOM, '$fresh')]));
+    expect(offline.result.current).toMatchObject({ status: 'done', refreshing: false });
+  });
+
+  it('aborts an outstanding query when offline and ignores its late response', async () => {
+    const { result } = renderMessages('walrus');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const request = pending[0]!;
+    setOnline(false);
+    await notifyConnectivity(false);
+    expect(request.signal?.aborted).toBe(true);
+    await act(async () => request.resolve(responseWith('$late', 'Walrus at the pier')));
+    expect(result.current).toMatchObject({ status: 'offline', items: [] });
+    expect(client.search).toHaveBeenCalledTimes(1);
   });
 
   it('shows a hit by its latest edit as plain text, without Markdown syntax', async () => {
@@ -297,6 +372,7 @@ describe('useCommandPaletteMessages', () => {
       early,
       '请稍等片刻再看',
     ]);
+    expect(result.current.items.at(-1)?.recallRank?.tier).toBe(0);
   });
 
   it('leads to the first whole-word match, not to the word inside a longer one', async () => {
@@ -401,6 +477,25 @@ describe('useCommandPaletteMessages', () => {
     ]);
   });
 
+  it('selects the newest of two eligible title hits without local summary evidence', async () => {
+    const { result } = renderMessages('"blue spark"');
+    const notice = (id: string, body: string) =>
+      hitOf(id, body, {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1 },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      });
+    const old = notice('$old', 'Blue spark draft');
+    const newest = notice('$new', 'Blue spark approved');
+    newest.result.origin_server_ts++;
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending.shift()?.resolve(responseOf(old, newest)));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    expect(result.current.items.map(({ snippet, timestamp }) => [snippet, timestamp])).toEqual([
+      ['Blue spark approved', old.result.origin_server_ts],
+    ]);
+  });
+
   it.each(['blue spark', 'blue sparkle'])(
     'matches and ranks a title now named %s',
     async (name) => {
@@ -438,7 +533,7 @@ describe('useCommandPaletteMessages', () => {
     expect(result.current.items.map(({ snippet }) => snippet)).toEqual(newer ? ['Blue spark'] : []);
   });
 
-  it.each(['Blue spark', 'New harbor'])(
+  it.each(['Blue spark', '"Blue spark"', '"New harbor"', 'new harbor'])(
     'matches %s against the newest title revision',
     async (query) => {
       const titleContent = (summary: string) => ({
@@ -449,29 +544,31 @@ describe('useCommandPaletteMessages', () => {
       });
       const title = hitOf('$notice', 'Blue spark', titleContent('Blue spark'));
       storeThreadSummaryInState('test-session', ROOM, '$root', {
-        summaryText: 'Old harbor',
+        summaryText: 'Old lighthouse',
         eventId: '$known',
         eventTs: title.result.origin_server_ts + 1,
       });
+      const editId = query === 'new harbor' ? '$unquoted-title-edit' : '$title-edit';
       const edited = hitOf('$notice', 'Blue spark', title.result.content, {
         'm.relations': {
           'm.replace': {
-            event_id: '$title-edit',
+            event_id: editId,
             sender: title.result.sender,
             origin_server_ts: title.result.origin_server_ts + 2,
             content: { 'm.new_content': titleContent('New harbor') },
           },
         },
       });
-      const { result } = renderMessages(`"${query}"`);
+      const { result } = renderMessages(query);
       await waitFor(() => expect(pending).toHaveLength(1));
       await act(async () => pending.shift()?.resolve(responseOf(edited)));
       await waitFor(() => expect(result.current.status).toBe('done'));
+      const matchesEdit = query.toLowerCase().includes('harbor');
       expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
-        query === 'New harbor' ? [query] : []
+        matchesEdit ? ['New harbor'] : []
       );
-      if (query === 'New harbor') {
-        result.current.items[0]?.onSelect();
+      if (matchesEdit) {
+        void result.current.items[0]?.openRecall();
         expect(openResult).toHaveBeenCalledWith(
           ROOM,
           { mainEventId: '$notice', threadRootId: '$root', threadTitle: true },
@@ -479,9 +576,90 @@ describe('useCommandPaletteMessages', () => {
         );
         const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
         expect(authorize()).toBe(true);
-        act(() => recordRedaction('$title-edit'));
+        act(() => recordRedaction(editId));
         expect(authorize()).toBe(false);
+        expect(result.current.items).toEqual([]);
       }
+    }
+  );
+
+  it.each(['author', 'foreign', 'withdrawn'] as const)(
+    'matches a cold prefix only against a verified title (%s)',
+    async (revision) => {
+      const titleContent = (summary: string) => ({
+        msgtype: 'm.notice',
+        body: summary,
+        'io.mindroom.thread_summary': { version: 1, summary },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      });
+      const title = hitOf('$prefix', 'Roadmap draft', titleContent('Roadmap draft'));
+      title.result.unsigned = {
+        'm.relations': {
+          'm.replace': {
+            event_id: '$prefix-edit',
+            sender: revision === 'foreign' ? '@other:example.org' : title.result.sender,
+            origin_server_ts: title.result.origin_server_ts + 1,
+            content: {
+              'm.new_content':
+                revision === 'withdrawn'
+                  ? { msgtype: 'm.text', body: 'Roadmaps approved' }
+                  : titleContent('Roadmaps approved'),
+            },
+          },
+        },
+      };
+      const { result } = renderMessages('roadmap');
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(title)));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
+        revision === 'withdrawn'
+          ? []
+          : [revision === 'foreign' ? 'Roadmap draft' : 'Roadmaps approved']
+      );
+    }
+  );
+
+  it.each([
+    ['title', 'roadmaps', true],
+    ['title', '"roadmaps"', false],
+    ['withdrawn', 'roadmaps', false],
+    ['ordinary', 'roadmaps', false],
+  ] as const)(
+    'ranks a cold %s edit for %s using its effective text',
+    async (kind, query, shown) => {
+      const title = {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      };
+      const hit = hitOf('$notice', 'Roadmaps draft', kind === 'ordinary' ? {} : title);
+      const replacement = {
+        ...(kind === 'title' ? title : { msgtype: 'm.text' }),
+        body: 'Roadmap approved',
+      };
+      hit.result.unsigned = {
+        'm.relations': {
+          'm.replace': {
+            ...hit.result,
+            event_id: '$edit',
+            origin_server_ts: hit.result.origin_server_ts + 1,
+            content: {
+              msgtype: replacement.msgtype,
+              body: '* Roadmap approved',
+              'm.new_content': replacement,
+              'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+            },
+          },
+        },
+      };
+      const { result } = renderMessages(query);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(hit)));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      expect(
+        result.current.items.map(({ id, snippet, recallRank }) => [id, snippet, recallRank?.tier])
+      ).toEqual(shown ? [[recallTargetKey('title', ROOM, '$root'), 'Roadmap approved', 2]] : []);
     }
   );
 
@@ -510,12 +688,13 @@ describe('useCommandPaletteMessages', () => {
     await waitFor(() => expect(client.fetchRoomEvent).toHaveBeenCalledTimes(2));
     const names = (h: typeof first) => h.result.current.items.map((i) => i.threadName);
     expect(names(first)).toEqual(['Loaded', 'Indexed', undefined, undefined]);
-    first.result.current.items[0]?.onSelect();
+    await expect(first.result.current.items[0]?.openRecall()).resolves.toBe(true);
     expect(openResult).toHaveBeenCalledWith(
       ROOM,
       { mainEventId: '$repA', threadRootId: '$rA' },
       { authorize: expect.any(Function) }
     );
+    expect(openHit).toHaveBeenCalledExactlyOnceWith(ROOM, '$rA', '$repA', revealHomeRoomOptions);
     first.unmount();
 
     client.fetchRoomEvent.mockResolvedValueOnce({
@@ -534,7 +713,7 @@ describe('useCommandPaletteMessages', () => {
     );
     await waitFor(() => expect(result.current.items).toHaveLength(2));
     expect(result.current.items.map((i) => i.threadName)).toEqual(['Harbor roadmap', '']);
-    result.current.items[1]?.onSelect();
+    void result.current.items[1]?.openRecall();
     expect(openResult).toHaveBeenCalledWith(
       ROOM,
       { mainEventId: '$rU', threadRootId: '$rU' },
@@ -593,6 +772,95 @@ describe('useCommandPaletteMessages', () => {
       ])
     );
   });
+
+  it('keeps a matching ordinary title revision separate from the bundled title in Messages', async () => {
+    const titleContent = {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': true,
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    };
+    const edit = hitOf('$withdrawal', '* New harbor checklist', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+      'm.new_content': { msgtype: 'm.text', body: 'New harbor checklist' },
+    }).result;
+    edit.origin_server_ts++;
+    const notice = hitOf('$notice', 'New harbor draft', titleContent, {
+      'm.relations': { 'm.replace': edit },
+    });
+    const root = hitOf('$root', 'New harbor context', undefined, {
+      'm.relations': {
+        'm.thread': {
+          'io.mindroom.title': hitOf('$independent', 'Budget approved', titleContent).result,
+        },
+      },
+    });
+    const { result } = renderMessages('"new harbor"');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending.shift()?.resolve(responseOf(notice, root)));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    expect(result.current.items.map(({ id, snippet }) => [id, snippet])).toEqual([
+      [recallTargetKey('message', ROOM, '$notice'), 'New harbor checklist'],
+      [recallTargetKey('message', ROOM, '$root'), 'New harbor context'],
+    ]);
+    const row = result.current.items[0]!;
+    let current = true;
+    const isCurrent = () => current;
+    await expect(row.openRecall(isCurrent)).resolves.toBe(true);
+    expect(openResult).toHaveBeenCalledWith(
+      ROOM,
+      {
+        mainEventId: '$notice',
+        threadRootId: '$root',
+      },
+      { authorize: expect.any(Function) }
+    );
+    const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
+    expect(authorize()).toBe(true);
+    current = false;
+    expect(authorize()).toBe(false);
+    await expect(row.openRecall(isCurrent)).resolves.toBe(false);
+    expect(openHit).toHaveBeenCalledExactlyOnceWith(
+      ROOM,
+      '$root',
+      '$notice',
+      revealHomeRoomOptions
+    );
+  });
+
+  it.each(['same', 'foreign'] as const)(
+    'does not reuse a legacy cached title placement without the original sender (%s)',
+    async (sender) => {
+      const titleContent = {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      };
+      const notice = hitOf('$notice', 'New harbor draft', titleContent).result;
+      const edit = hitOf('$edit', '* New harbor checklist', {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+        'm.new_content': { ...titleContent, body: 'New harbor checklist' },
+      });
+      edit.result.origin_server_ts++;
+      if (sender === 'foreign') edit.result.sender = '@mallory:example.org';
+      client.fetchRoomEvent.mockResolvedValueOnce(notice);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(['search-edit-thread', client.getUserId(), ROOM, '$notice'], {
+        threadRootId: '$root',
+        threadTitle: true,
+      });
+      const { result } = renderMessages('"new harbor"', true, qc);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(edit)));
+      await waitFor(() =>
+        expect(client.fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(ROOM, '$notice')
+      );
+      await waitFor(() =>
+        expect(result.current.items.map(({ id }) => id)).toEqual(
+          sender === 'same' ? [recallTargetKey('title', ROOM, '$root')] : []
+        )
+      );
+    }
+  );
 
   it('reports a failed search as an error', async () => {
     const { result } = renderMessages('walrus');
@@ -714,7 +982,7 @@ it('withdraws and revokes a server title, but not a reply, when its root is reda
   const ids = () => result.current.items.map(({ id }) => id);
   await waitFor(() => expect(ids()).toEqual([titleId, replyId]));
   const checks = result.current.items.map((row) => {
-    row.onSelect();
+    void row.openRecall();
     return openResult.mock.lastCall?.[2].authorize as () => boolean;
   });
   expect(checks.map((authorize) => authorize())).toEqual([true, true]);
@@ -723,19 +991,24 @@ it('withdraws and revokes a server title, but not a reply, when its root is reda
   expect(checks.map((authorize) => authorize())).toEqual([false, true]);
 });
 
-it('starts opening a server hit without waiting for the event fetch', async () => {
-  openResult.mockReturnValueOnce(new Promise<boolean>(() => {}));
+it('starts opening immediately but does not navigate if disconnected before the thread lookup ends', async () => {
+  let finish!: (event: unknown) => void;
+  client.fetchRoomEvent.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
   const { result } = await searchHits(responseWith('$slow', 'Walrus reply'));
   await waitFor(() => expect(result.current.items).toHaveLength(1));
-  const row = result.current.items[0]!;
-  expect(row).toMatchObject({ onSelect: expect.any(Function) });
-  expect(row).not.toHaveProperty('openRecall');
-  expect(row.onSelect()).toBeUndefined();
-  expect(openResult).toHaveBeenCalledWith(
-    ROOM,
-    { mainEventId: '$slow' },
-    { authorize: expect.any(Function) }
-  );
+  const opened = result.current.items[0]!.openRecall();
+  expect(client.fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(ROOM, '$slow');
+
+  setOnline(false);
+  await notifyConnectivity(false);
+  finish({ content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } } });
+  await expect(opened).resolves.toBe(false);
+  expect(openHit).not.toHaveBeenCalled();
 });
 
 it('withdraws the text of a bundled edit when the edit is redacted', async () => {

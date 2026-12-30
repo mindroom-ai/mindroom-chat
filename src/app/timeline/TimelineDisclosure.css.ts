@@ -1,6 +1,15 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
+export const disclosure = {
+  fine: 34,
+  touch: 44,
+  narrow: 520,
+  capsuleMinRem: 1.75,
+  railPaddingRem: 1,
+} as const;
+export const coarseDisclosureQuery = '(pointer: coarse)';
+
 const accentLine = createVar();
 const line = color.SurfaceVariant.ContainerLine;
 const outline = (linePercent: number) =>
@@ -10,7 +19,7 @@ export const Divider = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(6px, 1fr) minmax(0, auto) minmax(6px, 1fr)',
   alignItems: 'center',
-  paddingInline: config.space.S400,
+  paddingInline: `${disclosure.railPaddingRem}rem`,
   containerType: 'inline-size',
   color: `color-mix(in srgb, ${color.Surface.OnContainer} 86%, transparent)`,
   selectors: {
@@ -33,7 +42,7 @@ export const Control = style({
   alignItems: 'center',
   justifyContent: 'center',
   minInlineSize: 0,
-  minBlockSize: '34px',
+  minBlockSize: `${disclosure.fine}px`,
   padding: 0,
   border: 0,
   borderRadius: config.radii.Pill,
@@ -44,8 +53,10 @@ export const Control = style({
   selectors: {
     '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },
   },
-  '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
-  '@container': { '(max-width: 520px)': { minBlockSize: '44px' } },
+  '@media': { [coarseDisclosureQuery]: { minBlockSize: `${disclosure.touch}px` } },
+  '@container': {
+    [`(max-width: ${disclosure.narrow}px)`]: { minBlockSize: `${disclosure.touch}px` },
+  },
 });
 
 export const Capsule = style({
@@ -54,7 +65,7 @@ export const Capsule = style({
   justifyContent: 'center',
   gap: config.space.S200,
   minInlineSize: 0,
-  minBlockSize: toRem(28),
+  minBlockSize: `${disclosure.capsuleMinRem}rem`,
   paddingBlock: toRem(4),
   paddingInline: toRem(14),
   border: `1px solid ${fallbackVar(accentLine, outline(92))}`,
@@ -85,6 +96,10 @@ export const Working = style({
   display: 'inline-flex',
   verticalAlign: 'top',
   fontWeight: config.fontWeight.W600,
+});
+export const ScheduledIcon = style({
+  marginInlineEnd: config.space.S200,
+  verticalAlign: 'text-bottom',
 });
 export const LiveMeta = style({
   flexShrink: 0,

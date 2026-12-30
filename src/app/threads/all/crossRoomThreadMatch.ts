@@ -1,6 +1,5 @@
 import {
   threadFreeTextTerms,
-  threadRecordHasMatrixUserId,
   threadRecordSearchNames,
   threadRecordSearchText,
 } from '../../event-store/threads/threadFreeText';
@@ -111,11 +110,8 @@ export const createCrossRoomThreadMatcher = ({
           (id) => roomDisplayName(id) ?? userDisplayName?.(id),
           entry.rootSenderId
         );
-        // Room member profiles can arrive without rebuilding the index entry.
-        const text = threadRecordHasMatrixUserId(entry.threadRecord)
-          ? threadRecordSearchText(entry.threadRecord, roomDisplayName)
-          : entry.searchableText;
-        const haystack = normalizeThreadSearchText(`${text} ${roomName} ${names.join(' ')}`);
+        const text = threadRecordSearchText(entry.threadRecord, roomDisplayName);
+        const haystack = `${text} ${roomName} ${names.join(' ')}`.toLowerCase();
         if (!searchTokens.every((token) => haystack.includes(token))) return false;
       }
       if (filterRooms && !matchesRoom(entry, room)) return false;

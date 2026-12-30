@@ -544,6 +544,47 @@ describe('opt-in deep diagnostic trace', () => {
     expect(JSON.stringify(errors)).not.toContain('Example');
   });
 
+  it('keeps only the event location when a cached V8 message imitates it', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const filename = `${window.location.origin}/assets/initial-Canary01.js`;
+    const thrown = new TypeError(
+      `example before rethrow\n    at ${filename}:4:5\n    at ${filename}:803:804`
+    );
+    // Cache the native stack before shortening the message; neither fake frame is the throw site.
+    expect(thrown.stack).toContain(`    at ${filename}:803:804`);
+    thrown.message = 'example before rethrow';
+
+    window.dispatchEvent(new ErrorEvent('error', { error: thrown, filename, lineno: 4, colno: 5 }));
+
+    expect(
+      (await readDeepTraceSnapshot()).events.find(({ name }) => name === 'error.global')?.data
+    ).toEqual({ error_code: 7, source_code: 1, line: 4, column: 5 });
+  });
+
+  it('does not read reported stacks while off or for synthetic errors while on', async () => {
+    const readStack = vi.fn(() => `@${window.location.origin}/assets/initial-Canary01.js:40:2`);
+    const thrown = Object.defineProperty(new TypeError(), 'stack', { get: readStack });
+    const event = new ErrorEvent('error', { error: thrown, cancelable: true });
+    // Keep Vitest from forwarding the synthetic error while the recorder is off.
+    const ignore = () => undefined;
+    window.addEventListener('error', ignore);
+    try {
+      expect(window.dispatchEvent(event)).toBe(true);
+    } finally {
+      window.removeEventListener('error', ignore);
+    }
+    expect(readStack).not.toHaveBeenCalled();
+    expect((await readDeepTraceSnapshot()).events).toEqual([]);
+
+    await setDeepTraceEnabled(true, storage);
+    expect(window.dispatchEvent(event)).toBe(true);
+    expect(getDeepTraceHealthSnapshot().flushing).toBe(true);
+    expect(readStack).not.toHaveBeenCalled();
+    expect(
+      (await readDeepTraceSnapshot()).events.find(({ name }) => name === 'error.global')?.data
+    ).toEqual({ error_code: 7, source_code: 0, line: 0, column: 0 });
+  });
+
   it('captures allowlisted keyboard evidence exactly once per event while enabled', async () => {
     const editor = document.body.appendChild(document.createElement('textarea'));
     editor.value = 'fixture editor text';
@@ -755,6 +796,22 @@ describe('opt-in deep diagnostic trace', () => {
       ['/client/v3/rooms/fixture/messages', 'matrix.messages', 'messages'],
       ['/client/v3/rooms/fixture/event/messages', 'matrix.client', 'event'],
       ['/client/v3/rooms/fixture/state/m.room.topic/', 'matrix.client', 'room_state'],
+      ['/client/v1/rooms/%21fixture%3Atest/threads?from=members', 'matrix.client', 'threads'],
+      ['/client/unstable/org.matrix.msc3856/rooms/fixture/threads', 'matrix.client', 'threads'],
+      ['/client/v3/rooms/fixture/members', 'matrix.client', 'members'],
+      ['/client/v3/rooms/fixture/joined_members', 'matrix.client', 'members'],
+      ['/client/v3/rooms/fixture/typing/%40user%3Atest', 'matrix.client', 'typing'],
+      ['/client/v3/sendToDevice/m.room.encrypted/fixture', 'matrix.client', 'send_to_device'],
+      ['/client/v3/user/fixture/account_data/threads', 'matrix.client', 'account_data'],
+      ['/client/v3/user/fixture/rooms/fixture/account_data/m.tag', 'matrix.client', 'account_data'],
+      ['/client/v3/rooms/threads/unknown?route=/rooms/fixture/threads', 'matrix.client', 'other'],
+      ['/client/v3/rooms/fixture%2Fthreads', 'matrix.client', 'other'],
+      ['/client/v3/rooms/fixture/threads/members', 'matrix.client', 'other'],
+      ['/client/v3/sendToDevice/m.room.encrypted', 'matrix.client', 'other'],
+      ['/client/v3/rooms/fixture/typing', 'matrix.client', 'other'],
+      ['/client/v3/user/fixture/rooms/fixture/account_data', 'matrix.client', 'other'],
+      ['/client/unstable/org.matrix.msc3856/sync', 'matrix.client', 'other'],
+      ['/client/v3/org.matrix.msc3856/rooms/fixture/threads', 'matrix.client', 'other'],
       ['/client/v3/rooms/relations/send/sync', 'matrix.client', 'other'],
       ['/client/v3/other/_matrix/media/r0/preview_url', 'matrix.client', 'other'],
       ['/client/v3/keys/query', 'matrix.client', 'keys'],
@@ -767,7 +824,8 @@ describe('opt-in deep diagnostic trace', () => {
 
     for (const [path, category, endpointKind] of cases) {
       expect(
-        classifyDeepTraceNetworkRequest(`https://matrix.example.test/base/_matrix${path}`)
+        classifyDeepTraceNetworkRequest(`https://matrix.example.test/base/_matrix${path}`),
+        path
       ).toEqual({ category, endpointKind });
     }
     expect(classifyDeepTraceNetworkRequest('/config.json?url=/_matrix/client/v3/sync')).toEqual({
@@ -778,22 +836,27 @@ describe('opt-in deep diagnostic trace', () => {
     });
   });
 
-  it.each(['m.reaction/txn1', 'm.room.message/txn2/?fixture=1'])(
-    'records a PUT to %s as a Matrix send',
-    async (route) => {
-      await setDeepTraceEnabled(true, storage);
-      const request = new Request(
-        `https://matrix.example.org/_matrix/client/v3/rooms/!room:example.org/send/${route}`,
-        { method: 'PUT' }
-      );
-      const baseFetch = vi.fn().mockResolvedValue(new Response('{}'));
-      await traceDeepDiagnosticFetch(baseFetch, request);
+  it.each([
+    ['PUT', '/rooms/!private-fixture-room:test/send/m.reaction/private-fixture-txn', 'send'],
+    ['PUT', '/rooms/!private-fixture-room:test/send/m.room.message/txn2/?fixture=1', 'send'],
+    ['GET', '/rooms/%21private-fixture-room%3Atest/threads?from=private-fixture-page', 'threads'],
+    ['PUT', '/sendToDevice/private-fixture-type/private-fixture-txn', 'send_to_device'],
+  ])('persists %s %s as %s without request details', async (method, route, endpointKind) => {
+    await setDeepTraceEnabled(true, storage);
+    const request = new Request(`https://matrix.example.org/_matrix/client/v3${route}`, {
+      method,
+      body: method === 'PUT' ? '{"fixture":"private-fixture-payload"}' : undefined,
+    });
+    const baseFetch = vi.fn().mockResolvedValue(new Response('{}'));
+    await traceDeepDiagnosticFetch(baseFetch, request);
 
-      const { events } = await readDeepTraceSnapshot();
-      const sent = events.filter(({ name }) => name === 'network.matrix.client.put.complete');
-      expect(sent).toMatchObject([{ data: { endpoint_kind: 'send', status: 200 } }]);
-    }
-  );
+    const snapshot = await readDeepTraceSnapshot();
+    const completed = snapshot.events.filter(
+      ({ name }) => name === `network.matrix.client.${method.toLowerCase()}.complete`
+    );
+    expect(completed).toMatchObject([{ data: { endpoint_kind: endpointKind, status: 200 } }]);
+    expect(JSON.stringify(snapshot)).not.toContain('private-fixture');
+  });
 
   it('allowlists Matrix and cache operation strings in persisted diagnostics', async () => {
     await setDeepTraceEnabled(true, storage);

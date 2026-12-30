@@ -12,11 +12,12 @@ export const OVERLAY_SELECTOR =
  * `hasBlockingPortalOverlay`, which sees only the portal container: folds portals its overlays and
  * menus into `body`. One left open in an inert page (a popover a drawer came out over) does not
  * count, nor anything inside `layer` or opened before it, under it (a dialog the image viewer
- * opened over). Hover tooltips have none of these roles. The account quick switcher counts.
+ * opened over). Hover tooltips have none of these roles. The account quick switcher and a menu
+ * waiting to load count here, but a pending menu is not a mounted overlay surface.
  */
 export const hasOpenOverlay = (layer?: Element | null): boolean =>
   hasBlockingPortalOverlay() ||
-  Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some(
+  Array.from(document.querySelectorAll(`${OVERLAY_SELECTOR}, [data-pending-overlay]`)).some(
     (overlay) =>
       !overlay.closest('[inert]') &&
       !layer?.contains(overlay) &&

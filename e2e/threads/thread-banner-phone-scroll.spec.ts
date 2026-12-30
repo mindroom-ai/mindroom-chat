@@ -257,7 +257,7 @@ const waitForRest = async (page: Page) => {
 const titleLine = (title: Locator) =>
   title.evaluate((element) => {
     const row = element.parentElement as HTMLElement;
-    const scheduled = row.querySelector<HTMLElement>('[role="img"][title]');
+    const scheduled = row.querySelector<HTMLElement>('button[aria-label^="Open scheduled tasks:"]');
     const titleBox = element.getBoundingClientRect();
     const scheduledBox = scheduled?.getBoundingClientRect();
     return {
@@ -290,18 +290,24 @@ const checkTitles = async (page: Page, world: World, label: string, phone: boole
   await openThread(page, world, world.rootId, lastReply);
   const summary = banner(page).locator('[data-thread-context-summary]');
   await expect(summary).toContainText(SUMMARY, { timeout: 60_000 });
-  await expect(banner(page).getByRole('img', { name: /Scheduled|scheduled/ })).toBeVisible({
-    timeout: 60_000,
-  });
+  const scheduleChip = banner(page).getByRole('button', { name: /^Open scheduled tasks:/ });
+  await expect(scheduleChip).toBeVisible({ timeout: 15_000 });
   await shot(page, `title-summary-${label}`);
   await expectReadableTitle(summary, `${label} AI title`, phone);
+  const { x, y, width, height } = (await scheduleChip.boundingBox())!;
+  if (phone) await page.touchscreen.tap(x + width / 2, y + height + 5);
+  else await press(page, scheduleChip, false);
+  const dialog = page.getByRole('dialog', { name: 'Scheduled tasks', exact: true });
+  await expect(dialog.getByRole('heading', { name: 'This thread' })).toBeVisible();
+  await expect(dialog.getByRole('article').first()).toHaveAttribute('data-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(scheduleChip).toBeFocused();
 
   await openThread(page, world, world.untitledId, 'Reply 1: the export');
   const rootTitle = banner(page).locator('[data-thread-context-root-title]');
   await expect(rootTitle).toBeVisible({ timeout: 60_000 });
-  await expect(banner(page).getByRole('img', { name: /Scheduled|scheduled/ })).toBeVisible({
-    timeout: 60_000,
-  });
+  await expect(scheduleChip).toBeVisible({ timeout: 60_000 });
   // The first message's title is cut at a word after a layout.
   await page.waitForTimeout(500);
   await shot(page, `title-root-${label}`);

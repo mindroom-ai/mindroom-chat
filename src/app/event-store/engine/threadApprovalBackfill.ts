@@ -5,7 +5,10 @@ import {
   isUndecryptedApprovalCandidate,
   MINDROOM_TOOL_APPROVAL_EVENT,
 } from '../../matrix/protocol/toolApproval';
-import { createPreferLiveEventMapper } from '../cache/eventRepository';
+import {
+  createPreferLiveEventMapper,
+  createThreadReaderEventMapper,
+} from '../cache/eventRepository';
 import type { BackfillJobKind, BackfillScheduler } from './backfillScheduler';
 
 /** Why approval history is incomplete; the view names it in the app language. */
@@ -38,8 +41,13 @@ export const enqueueThreadApprovalBackfill = (
       let decryptionFailed = false;
       const room = mx.getRoom(roomId);
       if (!room) return { events: collected, repairedEventIds, error: 'unavailable' };
-      const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
+      const mapper = mx.getEventMapper({ decrypt: false });
+      const mapEvent = createPreferLiveEventMapper(room, mapper);
       const encrypted = room.hasEncryptionStateEvent();
+      const mapDiscovery =
+        encrypted && !repairOrigins
+          ? createThreadReaderEventMapper(mx, room, threadId, 'approvals', mapper)
+          : mapEvent;
       const fetchPages = async (
         target: string,
         relation: RelationType,
@@ -57,9 +65,10 @@ export const enqueueThreadApprovalBackfill = (
             ...(from ? { from } : {}),
           });
           if (signal.aborted) return;
+          const map = origin ? mapEvent : mapDiscovery;
           const mapped = page.chunk
             .filter((raw) => !onePage || isToolApprovalContent(raw.type, raw.content ?? {}))
-            .map((raw) => mapEvent({ ...raw, room_id: roomId }));
+            .map((raw) => map({ ...raw, room_id: roomId }));
           const decryptions = await Promise.allSettled(
             mapped.map((event) => mx.decryptEventIfNeeded(event))
           );

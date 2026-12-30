@@ -1,23 +1,31 @@
+import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-set';
+import { MessageEvent, StateEvent } from '../../matrix/types/room';
+import { POLL_START_EVENT_TYPES } from '../polls/pollProtocol';
 import { getLatestMessageContent } from '../../matrix/room';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { getThreadMessagePreviewText } from './threadMessagePreview';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 
-import {
-  isThreadRelation,
-  isVisibleThreadReplyEvent,
-  type ThreadEventLike,
-  type VisibleThreadEventLike,
-} from '../../matrix/threadReplyVisibility';
-export {
-  THREAD_MESSAGE_EVENT_TYPES,
-  isVisibleThreadTextMessageEventType,
-  isVisibleThreadReplyEventType,
-  isVisibleThreadReplyEvent,
-} from '../../matrix/threadReplyVisibility';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
+
+type ThreadEventLike = {
+  getId(): string | undefined;
+  threadRootId?: string;
+  getSender?(): string | undefined;
+  getContent?(): Record<string, unknown>;
+  getRelation?(): { rel_type?: string } | null | undefined;
+  isRedaction?(): boolean;
+};
+
+type VisibleThreadEventLike = ThreadEventLike & {
+  getType?(): string | undefined;
+  isRedacted?(): boolean;
+};
 
 export type VisibleThreadEventCollectionLike = {
   id?: string;
@@ -40,6 +48,28 @@ export const getKnownThreadReplyCount = (mEvent: MatrixEvent): number | undefine
   return undefined;
 };
 
+export const THREAD_MESSAGE_EVENT_TYPES = [
+  MessageEvent.RoomMessage,
+  MessageEvent.RoomMessageEncrypted,
+  ...POLL_START_EVENT_TYPES,
+] as const;
+const VISIBLE_THREAD_TEXT_MESSAGE_EVENT_TYPES = new Set<string>(THREAD_MESSAGE_EVENT_TYPES);
+
+const VISIBLE_THREAD_REPLY_EVENT_TYPES = new Set<string>([
+  ...VISIBLE_THREAD_TEXT_MESSAGE_EVENT_TYPES,
+  MessageEvent.Sticker,
+  MINDROOM_TOOL_APPROVAL_EVENT,
+  StateEvent.RoomMember,
+  StateEvent.RoomName,
+  StateEvent.RoomTopic,
+  StateEvent.RoomAvatar,
+]);
+
+const isThreadRelation = (event: ThreadEventLike): boolean => {
+  const relationType = event.getRelation?.()?.rel_type;
+  return !relationType || matchesEnum(relationType, RelationType.Thread);
+};
+
 /**
  * Check the room and the root's own thread, then look for a known off-timeline root.
  */
@@ -56,6 +86,32 @@ export const eventBelongsToThread = (event: ThreadEventLike, threadId: string): 
 
 export const isThreadReplyEvent = (eventId: string, threadRootId?: string): boolean =>
   !!threadRootId && threadRootId !== eventId;
+
+/**
+ * @returns true if the Matrix event TYPE is a renderable message envelope.
+ *
+ * NOTE: this gates on event TYPE (`m.room.message`, `m.room.encrypted`, or a
+ * poll start), NOT on `content.msgtype`. Voice (`m.audio` + `m.voice`), image,
+ * video, file, emote, location, and custom MindRoom msgtypes all pass as normal
+ * `m.room.message` envelopes. The "TextMessage" suffix in this function name
+ * is historical and misleading; do NOT introduce a `content.msgtype` allowlist
+ * here. See ISSUE-088 for the regression that motivated this clarification.
+ */
+export const isVisibleThreadTextMessageEventType = (eventType: string | undefined): boolean =>
+  !!eventType && VISIBLE_THREAD_TEXT_MESSAGE_EVENT_TYPES.has(eventType);
+
+export const isVisibleThreadReplyEventType = (eventType: string | undefined): boolean =>
+  !!eventType && VISIBLE_THREAD_REPLY_EVENT_TYPES.has(eventType);
+
+export const isVisibleThreadReplyEvent = (event: VisibleThreadEventLike, room?: Room): boolean => {
+  const eventId = event.getId();
+  const { threadRootId } = event;
+  if (!eventId || !threadRootId || eventId === threadRootId) return false;
+  if (!isThreadRelation(event) || isSilentScheduledEvent(event, room)) return false;
+  if (event.isRedacted?.() || event.isRedaction?.()) return false;
+
+  return isVisibleThreadReplyEventType(event.getType?.());
+};
 
 /**
  * The event content used for thread previews and preview localization, merging outer-edit

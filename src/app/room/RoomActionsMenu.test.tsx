@@ -219,7 +219,7 @@ const PREFERENCES = ['Notifications'];
 const EXIT = ['Archive Room', 'Leave Room'];
 const SHARED = [...READING, ...ROOM_GROUP, ...PREFERENCES, ...EXIT];
 
-/** What the open room's header adds before the room actions. */
+/** What the open room's header adds after Preferences. */
 const showMembers = <MenuEntry label="Show Members" icon={Icons.User} onSelect={vi.fn()} />;
 
 afterEach(() => {
@@ -439,9 +439,9 @@ describe('the shared room actions', () => {
     expect(state.navigate).not.toHaveBeenCalled();
   });
 
-  it('puts what only the open room offers in a View section before the room actions', () => {
+  it('puts what only the open room offers in a View section after Preferences', () => {
     render(<Harness roomEntries={showMembers} />);
-    expect(rows()).toEqual(['Show Members', ...SHARED]);
+    expect(rows()).toEqual([...READING, ...ROOM_GROUP, ...PREFERENCES, 'Show Members', ...EXIT]);
     expect(screen.getByRole('group', { name: 'View' })).toBeTruthy();
   });
 
@@ -917,9 +917,9 @@ describe("plugins' entries", () => {
 
     render(<Harness roomEntries={showMembers} />);
     expect(layout()).toEqual([
-      ['Show Members'],
-      'line',
       ...coreBeforeExit,
+      'line',
+      ['Show Members'],
       'line',
       plugins,
       'line',

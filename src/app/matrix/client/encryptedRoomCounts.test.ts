@@ -10,7 +10,6 @@ import {
   NotificationCountType,
   RoomEvent,
   SyncState,
-  ThreadEvent,
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
@@ -18,8 +17,7 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
-import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeClient, onClientClose } from './closeClient';
 import { isRoomMuted, roomMuteRule } from '../hooks/useRoomsNotificationPreferences';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
@@ -28,19 +26,10 @@ import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receipt
 import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { paginateRoomHistory } from '../../event-store/sdk/roomHistoryPageSdk';
-import {
-  markMainTimelineAsRead,
-  markShownThreadRepliesAsRead,
-} from '../../notifications/readReceipts';
-import { deferred } from '../../threads/open/test-utils/deferred';
-import { hasThreadActivity, threadActivityOrder } from '../threadTailCoverage';
-import { getFinishingEdit, getSyncedWireFinish, keepSyncedEdits } from './syncedEdits';
+import { markMainTimelineAsRead } from '../../notifications/readReceipts';
+import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
 import * as recoveryModule from './threadMentionRecovery';
-import {
-  findReply,
-  getRetainedThreadSummaryReply,
-  keepUnopenedThreadEditsShown,
-} from './unopenedThreadEdits';
+import { keepUnopenedThreadEditsShown } from './unopenedThreadEdits';
 import { keepEveryReceiptInSavedSync, SAVED_RECEIPT_EVENT_TS_KEY } from './savedSyncReceipts';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
@@ -210,16 +199,11 @@ const stopCounts: (() => void)[] = [];
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
 
-const fixture = async (
-  keep: boolean,
-  saved?: Awaited<ReturnType<MemoryStore['getSavedSync']>>,
-  encryptedRoom = true
-) => {
+const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['getSavedSync']>>) => {
   const pendingSyncs: unknown[] = [];
   const serverEvents = new Map<string, IEvent>();
   const waitingSyncs: Array<(response: Response) => void> = [];
   const relations = vi.fn(() => json({ chunk: [] }));
-  const receipt = vi.fn<() => Response | Promise<Response>>(() => json({}));
   let batch = 0;
   const mx = createClient({
     baseUrl: 'https://example.org',
@@ -234,7 +218,6 @@ const fixture = async (
       if (path.endsWith('/filter')) return json({ filter_id: 'filter' });
       if (path.endsWith('/capabilities')) return json({ capabilities: {} });
       if (path.includes('/relations/')) return relations();
-      if (path.includes('/receipt/')) return receipt();
       if (path.endsWith('/sync')) {
         const next = pendingSyncs.shift();
         if (next) return json(next);
@@ -314,11 +297,7 @@ const fixture = async (
       rooms: {
         join: {
           [ROOM]: {
-            state: {
-              events: state
-                ? [...(encryptedRoom ? [encryption] : []), member(ME), member(AGENT)]
-                : [],
-            },
+            state: { events: state ? [encryption, member(ME), member(AGENT)] : [] },
             timeline: { events, prev_batch: `before-${batch}`, limited },
             ephemeral: { events: ephemeral },
             account_data: { events: [] },
@@ -384,7 +363,6 @@ const fixture = async (
     threadCount,
     totalCount,
     relations,
-    receipt,
   };
 };
 
@@ -1005,411 +983,6 @@ describe('unread counts of an encrypted room', () => {
     expect(f.totalCount()).toBe(0);
   });
 
-  it.each([
-    { order: 'reply then finish' },
-    { order: 'finish then reply', finishFirst: true },
-    { order: 'reply then decrypted finish', decryptFinish: true },
-    { order: 'markerless decrypted finish', markerless: true, decryptFinish: true, unread: false },
-    { order: 'unknown markerless edit', markerless: true, unread: false },
-    { order: 'counted synced finish then newer decrypted resume', resume: true },
-    { order: 'counted synced finish then fresh resume listing', resume: true, refresh: true },
-    { order: 'counted bundled finish then resume', bundledOnly: true, resume: true },
-    { order: 'displaced opaque finish, listing first', relistAt: 'before' },
-    { order: 'displaced opaque finish, listing last', relistAt: 'after' },
-    { order: 'displaced readable finish, listing first', relistAt: 'before', decryptFinish: true },
-    { order: 'displaced readable finish, listing last', relistAt: 'after', decryptFinish: true },
-    {
-      order: 'encrypted finish with its original on the pre-gap timeline',
-      relistAt: 'after',
-      indexedParent: true,
-      decryptFinish: true,
-    },
-    {
-      order: 'encrypted finish by a different sender than its indexed original',
-      relistAt: 'after',
-      indexedParent: true,
-      wrongSender: true,
-      unread: false,
-    },
-    {
-      order: 'displaced plaintext finish with no indexed original',
-      relistAt: 'after',
-      plaintext: true,
-    },
-    {
-      order: 'displaced plaintext finish then same-sender retry before the receipt',
-      relistAt: 'after',
-      plaintext: true,
-      resume: true,
-    },
-    {
-      order: 'displaced finish then same-sender retry after the receipt',
-      relistAt: 'after',
-      decryptFinish: true,
-      retryAfterReceipt: true,
-    },
-    {
-      order: 'displaced markerless decrypted correction',
-      relistAt: 'after',
-      markerless: true,
-      decryptFinish: true,
-      unread: false,
-    },
-    {
-      order: 'displaced suppressed finish',
-      relistAt: 'after',
-      suppressed: true,
-      unread: false,
-    },
-    {
-      order: 'displaced finish with no SDK placement',
-      relistAt: 'before',
-      missingParent: true,
-      unread: false,
-    },
-  ])(
-    'checks separately synced activity for a listing-only parent ($order)',
-    async ({
-      finishFirst,
-      decryptFinish,
-      markerless,
-      bundledOnly,
-      resume,
-      refresh,
-      relistAt,
-      suppressed,
-      missingParent,
-      retryAfterReceipt,
-      indexedParent,
-      wrongSender,
-      plaintext,
-      unread = true,
-    }) => {
-      const f = await fixture(true, undefined, !plaintext);
-      const support = Thread.hasServerSideSupport;
-      Thread.hasServerSideSupport = FeatureSupport.Stable;
-      onTestFinished(() => {
-        Thread.hasServerSideSupport = support;
-      });
-      onTestFinished(keepUnopenedThreadEditsShown(f.mx));
-      const wireEvent = plaintext ? plain : encrypted;
-      const root = wireEvent(ROOT, ME, 2);
-      const parent = wireEvent('$listed-pending', AGENT, bundledOnly ? 35 : 20, inThread);
-      parent.content['io.mindroom.stream_status'] = 'pending';
-      const reply = wireEvent('$shown-ordinary', AGENT, 30, inThread);
-      const replacesParent = { rel_type: 'm.replace', event_id: parent.event_id };
-      const finish = wireEvent('$listed-finish', wrongSender ? OTHER : AGENT, 40, replacesParent);
-      if (plaintext) finish.content = finishedContent(parent.event_id);
-      if (!markerless) finish.content['io.mindroom.stream_status'] = 'completed';
-      if (suppressed) finish.content['io.mindroom.suppress_push'] = true;
-      if (bundledOnly) parent.unsigned = { 'm.relations': { 'm.replace': finish } };
-      // Markerless, suppressed and cross-sender edits do not earn a finish notification.
-      const serverAfter = markerless || suppressed || wrongSender ? 0 : 1;
-      const serverBefore = serverAfter + 1;
-      const deliver = (events: IEvent[], count = serverBefore, limited = false) =>
-        f.deliver(events, [], {
-          state: false,
-          limited,
-          counts: { room: 0, threads: { [ROOT]: count } },
-        });
-      await f.deliver([root]);
-      const room = f.room();
-      if (bundledOnly) {
-        await deliver([reply]);
-        await f.decrypt(f.find(reply.event_id), regularReply);
-      }
-      const relist = (latest: IEvent) => {
-        const listed = {
-          ...root,
-          unsigned: { 'm.relations': { 'm.thread': { count: 2, latest_event: latest } } },
-        };
-        room.processListedThreadRoots([f.mx.getEventMapper()(listed)], true, [listed]);
-      };
-      relist(parent);
-      const thread = room.getThread(ROOT)!;
-      await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(parent.event_id));
-      expect(thread.initialEventsFetched).toBe(false);
-      if (!bundledOnly) {
-        expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe(parent.event_id);
-      }
-      const preGap = thread.liveTimeline;
-      if (indexedParent) {
-        await deliver([parent], 0);
-        expect(preGap.getEvents()).toContain(f.find(parent.event_id));
-      } else if (!missingParent) {
-        f.serverHolds([parent]);
-      }
-      const fetchParent = vi.spyOn(f.mx, 'fetchRoomEvent');
-      onTestFinished(() => fetchParent.mockRestore());
-      for (const event of bundledOnly ? [] : finishFirst ? [finish, reply] : [reply, finish]) {
-        await deliver([event], serverBefore, indexedParent && event === reply);
-        if (event === reply) {
-          if (!plaintext) await f.decrypt(f.find(reply.event_id), regularReply);
-          await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(reply.event_id));
-          expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe(reply.event_id);
-          if (relistAt === 'before') relist(reply);
-        }
-      }
-      if (!finishFirst && !bundledOnly && !indexedParent) {
-        expect(fetchParent).toHaveBeenCalledWith(ROOM, parent.event_id);
-      }
-      if (relistAt === 'after') relist(reply);
-      expect(thread.serverThreadSummary?.latest_event?.event_id).toBe(
-        relistAt ? reply.event_id : parent.event_id
-      );
-      if (indexedParent) {
-        const original = f.find(parent.event_id);
-        expect(thread.liveTimeline).not.toBe(preGap);
-        expect(thread.events).not.toContain(original);
-        expect(findReply(thread, parent.event_id)).toBe(original);
-        expect(room.findEventById(parent.event_id)).toBe(original);
-      } else {
-        if (relistAt) expect(findReply(thread, parent.event_id)).toBeUndefined();
-        expect(thread.findEventById(parent.event_id)).toBeUndefined();
-      }
-      expect(thread.findEventById(finish.event_id)).toBeUndefined();
-      const detached = new MatrixEvent(parent);
-      if (bundledOnly) {
-        expect(getFinishingEdit(detached)).toBeUndefined();
-      } else {
-        const buffered = f.find(finish.event_id);
-        if (missingParent) {
-          expect(thread.replayEvents).not.toContain(buffered);
-        } else {
-          expect(thread.replayEvents).toContain(buffered);
-          expect(buffered.threadRootId).toBe(ROOT);
-          expect(buffered.getThread()).toBe(thread);
-        }
-        expect(getFinishingEdit(detached)).toBe(markerless || wrongSender ? undefined : buffered);
-      }
-      if (decryptFinish) {
-        await f.decrypt(f.find(finish.event_id), finishedContent(parent.event_id));
-        expect(f.find(finish.event_id).getClearContent()).not.toBeNull();
-        expect(thread.findEventById(finish.event_id)).toBeUndefined();
-        expect(getFinishingEdit(detached)).toBe(f.find(finish.event_id));
-      }
-      if (resume) {
-        const newer = wireEvent('$listed-later', AGENT, 50, replacesParent);
-        if (plaintext) {
-          newer.content = { ...editContent('streaming'), 'm.relates_to': replacesParent };
-          f.serverHolds([{ ...parent, unsigned: { 'm.relations': { 'm.replace': newer } } }]);
-          fetchParent.mockClear();
-        }
-        if (bundledOnly || refresh || plaintext)
-          newer.content['io.mindroom.stream_status'] = 'streaming';
-        await deliver([newer]);
-        const retry = f.find(newer.event_id);
-        if (plaintext) {
-          expect(fetchParent).toHaveBeenCalledWith(ROOM, parent.event_id);
-          expect(findReply(thread, parent.event_id)).toBeUndefined();
-          expect(room.findEventById(parent.event_id)).toBeUndefined();
-          expect(thread.replayEvents).toEqual([retry]);
-          expect(retry.getThread()).toBe(thread);
-          expect(getFinishingEdit(detached)).toBe(f.find(finish.event_id));
-          // The same finish must not become evidence for opaque listing callers.
-          expect(getSyncedWireFinish(room, parent)).toBeUndefined();
-          expect(
-            hasThreadActivity(thread, threadActivityOrder(thread, finish.origin_server_ts))
-          ).toBe(false);
-        } else {
-          await f.decrypt(retry, {
-            ...editContent('streaming'),
-            'm.relates_to': replacesParent,
-          });
-        }
-        expect(thread.findEventById(newer.event_id)).toBeUndefined();
-        if (refresh) {
-          const updated = { ...parent, unsigned: { 'm.relations': { 'm.replace': newer } } };
-          relist(updated);
-          expect(thread.serverThreadSummary?.latest_event).toEqual(updated);
-        }
-      }
-      thread.liveTimeline.setPaginationToken(null, Direction.Backward);
-      room.getLiveTimeline().setPaginationToken(null, Direction.Backward);
-      const post = deferred<Response>();
-      f.receipt.mockReturnValue(post.promise);
-      const send = vi.spyOn(f.mx.http, 'authedRequest');
-      const read = markShownThreadRepliesAsRead(f.mx, ROOM, [f.find(reply.event_id)], false);
-      try {
-        await vi.waitFor(() =>
-          expect(send).toHaveBeenCalledWith(
-            'POST',
-            `/rooms/${encodeURIComponent(ROOM)}/receipt/m.read/${encodeURIComponent(reply.event_id)}`,
-            undefined,
-            { thread_id: ROOT }
-          )
-        );
-        await settle();
-        if (plaintext || indexedParent) {
-          const atQ = threadActivityOrder(thread, reply.origin_server_ts);
-          expect(hasThreadActivity(thread, atQ)).toBe(unread);
-        }
-        expect(f.threadCount()).toBe(unread ? serverBefore : 0);
-      } finally {
-        post.resolve(json({}));
-        await read;
-        send.mockRestore();
-      }
-      expect(f.receipt).toHaveBeenCalledOnce();
-      await deliver([], serverAfter);
-      expect(f.threadCount()).toBe(unread ? serverAfter : 0);
-      expect(room.serverThreadUnreadNotifications?.[ROOT]?.notification_count).toBe(serverAfter);
-      if (retryAfterReceipt) {
-        const retry = encrypted('$listed-retry', AGENT, 50, replacesParent);
-        retry.content['io.mindroom.stream_status'] = 'streaming';
-        f.serverHolds([{ ...parent, unsigned: { 'm.relations': { 'm.replace': retry } } }]);
-        fetchParent.mockClear();
-        await deliver([retry], serverAfter);
-        const bufferedRetry = f.find(retry.event_id);
-        await f.decrypt(bufferedRetry, {
-          ...editContent('streaming'),
-          'm.relates_to': replacesParent,
-        });
-        expect(fetchParent).toHaveBeenCalledWith(ROOM, parent.event_id);
-        expect(findReply(thread, parent.event_id)).toBeUndefined();
-        expect(room.findEventById(parent.event_id)).toBeUndefined();
-        expect(thread.serverThreadSummary?.latest_event?.event_id).toBe(reply.event_id);
-        expect(thread.replayEvents).toEqual([bufferedRetry]);
-        expect(bufferedRetry.threadRootId).toBe(ROOT);
-        expect(bufferedRetry.getThread()).toBe(thread);
-        expect(getSyncedWireFinish(room, parent)).toBe(f.find(finish.event_id));
-        expect(f.receipt).toHaveBeenCalledOnce();
-        expect(room.serverThreadUnreadNotifications?.[ROOT]?.notification_count).toBe(1);
-        expect(f.threadCount()).toBe(1);
-        expect(
-          hasThreadActivity(thread, threadActivityOrder(thread, finish.origin_server_ts))
-        ).toBe(false);
-      }
-      await deliver([], 0);
-      expect(f.threadCount()).toBe(0);
-    }
-  );
-
-  it.each([
-    { kind: 'later reply', partial: true },
-    { kind: 'tied reply', partial: true },
-    { kind: 'markerless finish', edit: true, partial: true },
-    { kind: 'terminal edit', edit: true, status: 'completed', partial: true },
-    { kind: 'terminal edit without its parent', edit: true, status: 'completed', partial: true },
-    { kind: 'streaming reply', status: 'pending', partial: false },
-    { kind: 'quiet reply', suppress: true, partial: false },
-    { kind: 'checkpoint edit', edit: true, status: 'streaming', partial: false },
-    { kind: 'quiet correction', edit: true, suppress: true, partial: false },
-    { kind: 'markerless correction', edit: true, partial: true },
-    { kind: 'earlier reply', partial: false },
-    { kind: 'redacted reply', partial: false },
-  ])(
-    'recounts a Classic receipt against a listed $kind across a gap',
-    async ({ kind, edit, status, suppress, partial }) => {
-      const f = await fixture(true);
-      const tied = kind === 'tied reply';
-      const shown = encrypted(REPLY, AGENT, tied ? 30 : 20, inThread);
-      const finish = encrypted('$shown-finish', AGENT, 30, editsReply);
-      const newer = encrypted(
-        '$later',
-        AGENT,
-        kind === 'earlier reply' ? 25 : kind === 'tied reply' ? 30 : 40,
-        inThread
-      );
-      const held = encrypted('$prior', AGENT, 10, inThread);
-      const laterEdit = encrypted('$later-edit', AGENT, 40, {
-        rel_type: 'm.replace',
-        event_id: '$prior',
-      });
-      const missing = edit ? laterEdit : newer;
-      if (status) missing.content['io.mindroom.stream_status'] = status;
-      if (suppress) missing.content['io.mindroom.suppress_push'] = true;
-      const latest = edit
-        ? { ...held, unsigned: { 'm.relations': { 'm.replace': laterEdit } } }
-        : newer;
-      const root = encrypted(ROOT, ME, 2);
-      await f.deliver([root], [], { counts: { room: 0 } });
-      const counts = { room: 0, threads: { [ROOT]: 2 } };
-      const missingParent = kind === 'terminal edit without its parent';
-      const heldEvents = missingParent
-        ? [shown, finish]
-        : tied
-          ? [held, shown]
-          : [held, shown, finish];
-      await f.deliver(heldEvents, [], {
-        limited: true,
-        counts,
-      });
-      await f.decrypt(f.find(REPLY), tied ? regularReply : clear[REPLY]);
-      if (!tied) await f.decrypt(f.find('$shown-finish'), editContent('completed'));
-      const room = f.room();
-      const thread = room.getThread(ROOT)!;
-      // The held segment starts before the shown finish, as in the Classic gap repro.
-      thread.liveTimeline.setPaginationToken(null, Direction.Backward);
-      room.getLiveTimeline().setPaginationToken(null, Direction.Backward);
-      thread.setServerThreadSummary({
-        unsigned: { 'm.relations': { 'm.thread': { count: 3, latest_event: latest } } },
-      });
-      if (kind === 'redacted reply') room.redactedBundledEdits.add(newer.event_id);
-      expect(room.findEventById(newer.event_id)).toBeUndefined();
-      expect(room.findEventById(laterEdit.event_id)).toBeUndefined();
-      expect(f.threadCount()).toBe(2);
-      const post = deferred<Response>();
-      f.receipt.mockReturnValue(post.promise);
-      const send = vi.spyOn(f.mx.http, 'authedRequest');
-      const read = markShownThreadRepliesAsRead(f.mx, ROOM, [f.find(REPLY)], false);
-      try {
-        await vi.waitFor(() =>
-          expect(send).toHaveBeenCalledWith(
-            'POST',
-            `/rooms/${encodeURIComponent(ROOM)}/receipt/m.read/${encodeURIComponent(tied ? REPLY : '$shown-finish')}`,
-            undefined,
-            { thread_id: ROOT }
-          )
-        );
-        await settle();
-        expect(f.threadCount()).toBe(partial ? 2 : 0);
-      } finally {
-        post.resolve(json({}));
-        await read;
-        send.mockRestore();
-      }
-      if (!partial && !edit) return;
-      if (partial && kind !== 'markerless correction') {
-        await f.deliver([], [], { state: false, counts: { room: 0, threads: { [ROOT]: 1 } } });
-        expect(f.threadCount()).toBe(1);
-      }
-      // Repair puts the unheld activity into the thread without a room sync.
-      const repaired = f.mx.getEventMapper()(missing);
-      const stillUnread = partial && kind !== 'markerless correction';
-      if (edit) {
-        if (!missingParent) await f.decrypt(f.find(held.event_id), clear[REPLY]);
-        await f.decrypt(
-          repaired,
-          stillUnread
-            ? finishedContent(held.event_id)
-            : { ...ordinaryEdit(false), 'm.relates_to': laterEdit.content['m.relates_to'] }
-        );
-        if (!missingParent) f.find(held.event_id).makeReplaced(repaired);
-      } else await f.decrypt(repaired, regularReply);
-      if (missingParent) {
-        // Place the replacement in the live SDK segment without aggregating it onto a parent.
-        thread.liveTimeline.addEvent(repaired, { toStartOfTimeline: false, addToState: false });
-        expect(thread.events).toContain(repaired);
-        expect(thread.findEventById(held.event_id)).toBeUndefined();
-      } else thread.addEvents([repaired], false);
-      if (tied) {
-        const placed = thread.events.map((event) => event.getId());
-        expect(placed.indexOf(REPLY)).toBeGreaterThanOrEqual(0);
-        expect(placed.indexOf(missing.event_id)).toBeGreaterThan(placed.indexOf(REPLY));
-      }
-      thread.emit(ThreadEvent.Update, thread);
-      await settle();
-      expect(f.threadCount()).toBe(stillUnread ? 1 : 0);
-      if (missingParent) thread.addEvents([f.mx.getEventMapper()(held)], false);
-      await f.deliver([], [threadReceipt(missing.event_id)], {
-        state: false,
-        counts: { room: 0, threads: { [ROOT]: 0 } },
-      });
-      expect(f.threadCount()).toBe(0);
-    }
-  );
-
   it('count a thread the server counts whose events the device does not hold', async () => {
     const f = await fixture(true);
     await f.deliver(colleagueMessages(6, 20), [readMain('$msg-25', 130)], {
@@ -1702,10 +1275,14 @@ describe('unread counts of an encrypted room', () => {
 
         if (trim) {
           // Reading the main timeline must still advance past the trimmed `$msg-30` receipt.
-          const sendReceipt = vi.spyOn(f.mx, 'sendReceipt');
+          const request = vi.spyOn(f.mx.http, 'authedRequest');
           await markMainTimelineAsRead(f.mx, ROOM, false);
-          expect(sendReceipt).toHaveBeenCalledTimes(1);
-          expect(sendReceipt.mock.calls[0]?.[0]?.getId()).toBe('$msg-60');
+          expect(request).toHaveBeenCalledWith(
+            'POST',
+            `/rooms/${encodeURIComponent(ROOM)}/receipt/m.read/%24msg-60`,
+            undefined,
+            { thread_id: 'main' }
+          );
 
           await f.deliver([], [readMain('$msg-50', 205)]);
           expect(f.totalCount()).toBe(9);

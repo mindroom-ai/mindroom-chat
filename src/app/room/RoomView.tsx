@@ -57,6 +57,10 @@ import {
   ROOM_TIMELINE_BESIDE_THREAD,
   UnsavedPanelContext,
 } from '../navigation/unsavedMessageAnswers';
+import {
+  roomSchedulesDialogAtom,
+  roomTriggersDialogAtom,
+} from '../navigation/roomDestinationDialogs';
 import { focusedRoomViewMode } from '../navigation/roomViewMode';
 import { type ThreadOverviewIdentity } from '../navigation/threadNavigation';
 import {
@@ -335,6 +339,23 @@ export function RoomView(props: RoomViewProps) {
     threadBodySwipeWithin: phone && threadFillsPage && !crossRoomFork ? columnRef : undefined,
   });
   const { effectiveThreadId: openThreadId, viewMode, handleExitThread } = threadState;
+  const store = useStore();
+  // Full and beside have different headers, but the dialogs belong to the conversation.
+  useEffect(
+    () => () => {
+      if (store.get(roomTriggersDialogAtom)?.roomId === roomId)
+        store.set(roomTriggersDialogAtom, undefined);
+    },
+    [roomId, store]
+  );
+  useLayoutEffect(
+    () => () => {
+      const schedules = store.get(roomSchedulesDialogAtom);
+      if (schedules?.roomId === roomId && schedules.threadId === openThreadId)
+        store.set(roomSchedulesDialogAtom, undefined);
+    },
+    [openThreadId, roomId, store]
+  );
   const handleExitCrossRoomFork = useCallback(() => {
     onExitCrossRoomFork?.();
   }, [onExitCrossRoomFork]);
@@ -572,7 +593,6 @@ export function RoomView(props: RoomViewProps) {
   useShownConversationView(columnOpen && !hidden, ROOM_MESSAGES_VIEW, roomId);
   // A reply drafted under an unsent root that is deleted goes to the room's composer, as the page's
   // own composer takes it (useUnconfirmedRootSends); the column's composer has saved it as it went.
-  const store = useStore();
   const onColumnGone = useCallback(
     (columnThread: string) => {
       if (deletedRoot.current !== columnThread) return;
@@ -635,9 +655,7 @@ export function RoomView(props: RoomViewProps) {
   // The open thread's banner (or read-only draft banner for same-room and cross-room fork drafts).
   const { threadFilterState } = threadState;
   const canMoveThread = !phone && !peekingForwardOnly && !panePaused && !behindPanel;
-  // An explicit exit can still lead to an overview that does not support kept threads.
-  const canKeep =
-    canMoveThread && !!onKeepThread && (!!keepThreadOverview || !threadState.hasOverviewExit());
+  const canKeep = canMoveThread && !!onKeepThread;
   const currentKeep = useLatestRef(
     canKeep ? () => onKeepThread(exitThreadColumn, threadState.getKeepDestination()) : undefined
   );

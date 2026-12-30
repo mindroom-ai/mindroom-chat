@@ -14,5 +14,8 @@ export const arePlainValuesEqual = (left: unknown, right: unknown): boolean => {
   const leftKeys = Object.keys(leftRecord).filter((key) => leftRecord[key] !== undefined);
   const rightKeys = Object.keys(rightRecord).filter((key) => rightRecord[key] !== undefined);
   if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => arePlainValuesEqual(leftRecord[key], rightRecord[key]));
+  return leftKeys.every(
+    (key) =>
+      Object.hasOwn(rightRecord, key) && arePlainValuesEqual(leftRecord[key], rightRecord[key])
+  );
 };

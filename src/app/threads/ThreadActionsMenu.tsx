@@ -8,6 +8,7 @@ import {
   useState,
   type FormEvent,
 } from 'react';
+import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import type { Room } from 'matrix-js-sdk';
@@ -20,6 +21,8 @@ import {
   saveThreadSummary,
   SUMMARY_MAX_LENGTH,
 } from './summary/threadSummaryActions';
+import { resolveThreadSummaryInfo } from '../event-store/threads/threadPresentation';
+import { getThreadSummaryStateSnapshot } from '../event-store/threads/threadSummaryState';
 import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
@@ -41,14 +44,17 @@ import { getViaServers } from '../matrix/via-servers';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { copyToClipboard } from '../lib/dom';
 import { stopPropagation } from '../lib/keyboard';
+import { setOverlayOpener } from '../lib/overlayFocus';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { canSendMessageInRoom } from '../matrix/room';
+import { isJoinedRoom } from '../navigation/routeVisibility';
+import { getActiveSession } from '../matrix/session/sessions';
 import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
 import {
   buildThreadActionMenuGroups,
   ThreadActionsMenuContent,
   type ThreadActionMenuItem,
-  type ThreadSidebarPinAction,
 } from './ThreadActionsMenuContent';
 import { KitButton } from '../ui/kit/Button';
 import { SheetActions } from '../ui/kit/PropertyList';
@@ -76,15 +82,22 @@ import { canWriteThreadLink } from './links/threadLinkActions';
 import { ThreadLinkPicker } from './links/ThreadLinkPicker';
 import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
+import {
+  crossRoomThreadIndexAtom,
+  getCrossRoomThreadIndexKey,
+} from './cross-room/crossRoomThreadIndex';
+import { useThreadSidebarPinAction } from './useThreadSidebarPinAction';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 
 export type ThreadActionsMenuProps = ThreadMoveActions & {
   room: Room;
   rootId: string;
   threadRecord?: ThreadRecord | undefined;
   plugins?: readonly RegisteredPlugin[];
-  /** Current thread title, the starting text of Edit summary. */
+  /** Fallback title when Edit summary has no current summary evidence. */
   summaryText?: string;
   anchor: RectCords;
+  opener?: HTMLElement;
   /** An ignore action reports its next state before the list updates, so it can transfer focus. */
   onClose: (nextIgnored?: boolean) => void;
   /** Omitted for the thread that is already open. */
@@ -104,8 +117,6 @@ export type ThreadActionsMenuProps = ThreadMoveActions & {
   tagsAtTop?: boolean;
   /** Opens directly on this dialog instead of the actions menu. */
   initialDialog?: 'snooze';
-  /** Personal Live dock pin, offered in All threads regardless of room pin permissions. */
-  sidebarPin?: ThreadSidebarPinAction;
 };
 
 type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom' | 'threadLink';
@@ -121,6 +132,7 @@ export function ThreadActionsMenu({
   threadRecord,
   summaryText,
   anchor,
+  opener,
   onClose,
   onOpenThread,
   onHideDetails,
@@ -132,11 +144,11 @@ export function ThreadActionsMenu({
   shortcutless = false,
   tagsAtTop = false,
   initialDialog,
-  sidebarPin,
   plugins = registeredPlugins,
 }: ThreadActionsMenuProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const store = useStore();
   const tags = useThreadTags(room, rootId);
   const mutations = useMutateThreadTags(room);
   const pinning = useThreadPinning(room);
@@ -144,7 +156,7 @@ export function ThreadActionsMenu({
   const [toolCallsShown, setToolCallsShown] = useToolCallsShown(room.roomId, rootId);
   const startFork = useStartThreadFork(room);
   // Where agents answer in the room, they answer a fork there too, and it stays empty.
-  const forksAnswered = useRoomThreadMode(room.roomId, !onOpenThread) !== 'room';
+  const forksAnswered = useRoomThreadMode(room.roomId, true) !== 'room';
 
   const ignoredEntry = useRoomIgnoredThreads(room.roomId)[rootId];
   const ignored = isThreadCurrentlyIgnored({
@@ -155,18 +167,22 @@ export function ThreadActionsMenu({
     record: threadRecord,
   });
   const toggleIgnore = useToggleThreadIgnore(room, rootId, threadRecord);
+  const sidebarPin = useThreadSidebarPinAction(room, rootId, {
+    isResolved: tags.isResolved,
+    snoozedUntilTs: tags.snoozedUntilTs,
+    ignored,
+  });
 
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const onCloseRef = useLatestRef(onClose);
   // Deactivate the focus trap before calling the parent's onClose so it can return focus to the trigger.
   const [closing, setClosing] = useState<'close' | 'toggle-ignore'>();
   useEffect(() => {
     if (closing === 'toggle-ignore') toggleIgnore(onCloseRef.current);
     else if (closing === 'close') onCloseRef.current();
-  }, [closing, toggleIgnore]);
+  }, [closing, onCloseRef, toggleIgnore]);
   const closeFromDetail = useCallback(() => setClosing('close'), []);
   const [dialog, setDialog] = useState<OpenDialog | undefined>(initialDialog);
-  const [draft, setDraft] = useState(summaryText ?? '');
+  const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [requestError, setRequestError] = useState<{ error: unknown }>();
   // A regeneration request was sent: the dialog says so until Done.
@@ -185,17 +201,14 @@ export function ThreadActionsMenu({
   const snoozeNow = useSnoozeNow([tags.snoozedUntilTs]);
   const snoozed = isSnoozedAt(tags.snoozedUntilTs, snoozeNow);
   const canSummarize = getThreadSummaryActionError(mx, room, rootId) === undefined;
-  const showTags = tags.canEdit
-    ? rootLoaded || tags.displayTags.length > 0
-    : tags.displayTags.length > 0;
   const tagsEditable = tags.canEdit && rootLoaded;
+  const showTags = tagsEditable || tags.displayTags.length > 0;
   const tagsUpdating = !!mutations.updating;
   const [menuTagEditingRequested, setEditingMenuTags] = useState(false);
   const editingMenuTags = menuTagEditingRequested && tagsEditable;
   if (menuTagEditingRequested && !tagsEditable) setEditingMenuTags(false);
   const tagsInMenu = editingMenuTags || (tagsAtTop && showTags);
-  const editingMenuTagsRef = useRef(false);
-  editingMenuTagsRef.current = editingMenuTags;
+  const editingMenuTagsRef = useLatestRef(editingMenuTags);
   const restoreTagFocus = useRef(false);
   const addTagRef = useRef<HTMLButtonElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
@@ -214,16 +227,28 @@ export function ThreadActionsMenu({
   }, [editingMenuTags]);
   // A tag added or removed at the menu's top is saved whether the menu stays or not.
   const [tagWrite, setTagWrite] = useState(false);
-  // Resolve, Unsnooze and pin keep the menu open on their new label; it closes once their save is
-  // done.
+  // Triage stays in place with its new label; do not dismiss during the write.
   const saving = tagsUpdating || !!pinning.updating;
-  const savingRef = useRef(saving);
-  savingRef.current = (tagsUpdating && !tagWrite) || !!pinning.updating;
+  const savingRef = useLatestRef((tagsUpdating && !tagWrite) || !!pinning.updating);
+
+  const getIndexedRecord = () =>
+    store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(room.roomId, rootId))
+      ?.threadRecord;
 
   const openDialog = (next: OpenDialog) => {
     setRequestError(undefined);
     setRequested(false);
-    if (next === 'editSummary') setDraft(summaryText ?? '');
+    if (next === 'editSummary') {
+      const sessionId = getActiveSession()?.sessionId;
+      const current = resolveThreadSummaryInfo({
+        room,
+        thread: room.getThread(rootId),
+        preferredSummaryInfo: getThreadSummaryStateSnapshot(sessionId, room.roomId).get(rootId),
+        fallbackSummaryInfo:
+          getIndexedRecord()?.presentation.summaryInfo ?? threadRecord?.presentation.summaryInfo,
+      });
+      setDraft(current?.summaryText ?? summaryText ?? '');
+    }
     setDialog(next);
   };
 
@@ -274,12 +299,20 @@ export function ThreadActionsMenu({
   };
 
   const clientConfig = usePluginClientConfig();
+  const confirmed = isConfirmedMatrixEventId(rootId);
   // Keep the contributions selected when this opening mounted.
   const [details] = useState(() =>
-    isConfirmedMatrixEventId(rootId) ? shownThreadDetails(plugins, clientConfig, room, rootId) : []
+    confirmed ? shownThreadDetails(plugins, clientConfig, room, rootId) : []
   );
   const detailsId = useId();
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const setSurface = useCallback(
+    (surface: HTMLDivElement | null) => {
+      surfaceRef.current = surface;
+      if (surface && opener) setOverlayOpener(surface, opener);
+    },
+    [opener]
+  );
   const [described, setDescribed] = useState(false);
 
   useEffect(() => {
@@ -299,6 +332,22 @@ export function ThreadActionsMenu({
     }
     return () => mutations.disconnect();
   }, [dialog, details, editingMenuTags]);
+
+  const forkPoint = () => {
+    if (!room.getMyMembership || !isJoinedRoom(room)) return undefined;
+    if (!onOpenThread) return latestForkPoint(room, rootId);
+    const indexed = getIndexedRecord();
+    return latestForkPoint(room, rootId, {
+      knownReplies: [threadRecord?.presentation.replySource, indexed?.presentation.replySource],
+      replyCount: Math.max(threadRecord?.status.replyCount ?? 0, indexed?.status.replyCount ?? 0),
+    });
+  };
+
+  const latestPoint = !dialog || dialog === 'forkToRoom' ? forkPoint() : undefined;
+  const forkSourceLost = dialog === 'forkToRoom' && !latestPoint;
+  useEffect(() => {
+    if (forkSourceLost) setDialog(undefined);
+  }, [forkSourceLost]);
 
   const writeTag = (write: () => Promise<void>) => {
     setTagWrite(true);
@@ -473,20 +522,18 @@ export function ThreadActionsMenu({
     );
   }
 
-  if (dialog === 'forkToRoom') {
-    const latestPoint = latestForkPoint(room, rootId);
-    if (latestPoint) {
-      return (
-        <ForkToRoomDialog
-          sourceRoom={room}
-          onSelect={(targetRoomId) => {
-            startFork(latestPoint, targetRoomId);
-            onClose();
-          }}
-          onClose={() => onClose()}
-        />
-      );
-    }
+  if (dialog === 'forkToRoom' && latestPoint) {
+    return (
+      <ForkToRoomDialog
+        sourceRoom={room}
+        onSelect={(targetRoomId) => {
+          const point = forkPoint();
+          if (point) startFork(point, targetRoomId);
+          onClose();
+        }}
+        onClose={closeDialog}
+      />
+    );
   }
 
   if (dialog === 'regenerate' && requested) {
@@ -555,7 +602,8 @@ export function ThreadActionsMenu({
   // the trigger; while the trap still holds, it would pull that focus back into the menu.
   const closeMenu = () => {
     if (savingRef.current) return false;
-    queueMicrotask(() => onCloseRef.current());
+    const dismiss = onCloseRef.current;
+    queueMicrotask(dismiss);
     return true;
   };
 
@@ -584,31 +632,33 @@ export function ThreadActionsMenu({
     });
   }
 
-  // The copy of the open thread (the card's has Open instead): a fork at its latest message.
-  const latestPoint = onOpenThread ? undefined : latestForkPoint(room, rootId);
+  const canForkHere = () => forksAnswered && canSendMessageInRoom(room, room.myUserId);
   const forkItems: ThreadActionMenuItem[] = [];
-  if (latestPoint && forksAnswered) {
-    forkItems.push({
-      action: 'fork',
-      label: t('threadFork.forkThread'),
-      icon: ForkIcon,
-      onSelect: () => {
-        startFork(latestPoint);
-        onClose();
-      },
-    });
-  }
   if (latestPoint) {
+    if (canForkHere()) {
+      forkItems.push({
+        action: 'fork',
+        label: t('threadFork.forkThread'),
+        icon: ForkIcon,
+        onSelect: () => {
+          const point = forkPoint();
+          if (point && canForkHere()) startFork(point);
+          onClose();
+        },
+      });
+    }
     forkItems.push({
       action: 'forkToRoom',
       label: t('threadFork.forkToRoom'),
       icon: ForkIcon,
-      onSelect: () => openDialog('forkToRoom'),
+      onSelect: () => {
+        if (forkPoint()) openDialog('forkToRoom');
+      },
     });
   }
 
   if (
-    isConfirmedMatrixEventId(rootId) &&
+    confirmed &&
     canWriteThreadLink(mx, room) &&
     !getThreadRootCandidate(room, rootId)?.isRedacted()
   ) {
@@ -648,9 +698,8 @@ export function ThreadActionsMenu({
     t,
     openItems,
     showTags: showTags && !tagsAtTop,
-    tagsEditable,
     canSummarize,
-    canEditState: tags.canEdit && rootLoaded,
+    canEditState: tagsEditable,
     canPin: pinning.canPin && rootLoaded,
     pinned,
     sidebarPin,
@@ -677,7 +726,7 @@ export function ThreadActionsMenu({
     onPin: () => {
       void pinning.setPinned(rootId, !pinned);
     },
-    onIgnore: isConfirmedMatrixEventId(rootId) ? () => setClosing('toggle-ignore') : undefined,
+    onIgnore: confirmed ? () => setClosing('toggle-ignore') : undefined,
     onCopy: handleCopyLink,
     onToggleToolCalls: () => setToolCallsShown(!toolCallsShown),
   });
@@ -697,17 +746,16 @@ export function ThreadActionsMenu({
             returnFocusOnDeactivate: false,
             clickOutsideDeactivates: closeMenu,
             escapeDeactivates: (event) => {
+              if (!stopPropagation(event)) return false;
               if (!editingMenuTagsRef.current) return closeMenu();
-              if (stopPropagation(event)) {
-                event.preventDefault();
-                leaveTags();
-              }
+              event.preventDefault();
+              leaveTags();
               return false;
             },
           }}
         >
           <ThreadActionsMenuContent
-            ref={surfaceRef}
+            ref={setSurface}
             label={t('threadActions.more')}
             groups={editingMenuTags ? [] : groups}
             className={editingMenuTags ? css.TagsView : undefined}

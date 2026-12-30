@@ -1,0 +1,13 @@
+{
+  "failedToApplyChangesPleaseTryAgain": "Failed to apply changes! Please try again.",
+  "changesSavedApplyWhenReady": "Changes saved! Apply when ready.",
+  "reset": "Reset",
+  "applyChanges": "Apply Changes",
+  "pack": "Pack",
+  "imagesUsage": "Images Usage",
+  "selectHowTheImagesAreBeingUsedAsEmojisAsStickersOr": "Select how the images are being used: as emojis, as stickers, or as both.",
+  "images": "Images",
+  "uploadImages": "Upload Images",
+  "selectImagesFromYourStorageToUploadThemInPack": "Select images from your storage to upload them in pack.",
+  "select": "Select"
+}

@@ -1,10 +1,7 @@
 import {
   ClientEvent,
-  EventStatus,
-  EventType,
   MatrixEventEvent,
   RelationType,
-  type IEvent,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -14,7 +11,6 @@ import {
   hasOwnTerminalStreamMetadata,
   readOwnReplyPhase,
   readReplyPhase,
-  SUPPRESS_PUSH_KEY,
   TERMINAL_STREAM_STATUSES,
   type ReplyPhase,
 } from '../protocol/aiRun';
@@ -137,13 +133,6 @@ const readSynced = <T>(
     ? read(event.getWireContent())
     : undefined);
 
-const isStreamingStatus = (status: string | undefined): boolean =>
-  !!status && !TERMINAL_STREAM_STATUSES.has(status);
-
-/** Wire evidence that the server will not count a reply or checkpoint. No marker proves nothing. */
-export const isNonCountingWireActivity = (content: Record<string, unknown>): boolean =>
-  content[SUPPRESS_PUSH_KEY] === true || isStreamingStatus(getStreamStatusFromContent(content));
-
 /** A reply's first event while MindRoom streams it; the server counts only its terminal edit. */
 export const isStreamedReply = (event: MatrixEvent): boolean => {
   const wire = getStreamStatusFromContent(event.getWireContent());
@@ -152,15 +141,15 @@ export const isStreamedReply = (event: MatrixEvent): boolean => {
     (event.isDecryptionFailure()
       ? undefined
       : getStreamStatusFromContent(event.getOriginalContent()));
-  return isStreamingStatus(status);
+  return !!status && !TERMINAL_STREAM_STATUSES.has(status);
 };
 
 /** Unread accounting follows the server's wire status regardless of the sender's UI trust. */
-export const isFinishingEdit = (edit: MatrixEvent): boolean => {
+const isFinishingEdit = (edit: MatrixEvent): boolean => {
   const wire = edit.getWireContent?.() ?? {};
   const status = getStreamStatusFromContent(wire);
   if (status) {
-    return !isStreamingStatus(status) && readOwnReplyPhase(wire) === 'ended';
+    return TERMINAL_STREAM_STATUSES.has(status) && readOwnReplyPhase(wire) === 'ended';
   }
   if (edit.isDecryptionFailure?.()) return false;
   const content = edit.getContent();
@@ -232,32 +221,6 @@ export const getFinishingEdit = (
     if (!edit || edit.getSender() !== reply.getSender() || !isFinishingEdit(edit)) return newest;
     return !newest || isNewerEditCopy(edit, newest) ? edit : newest;
   }, undefined);
-};
-
-/**
- * Unread evidence from sync, not the reply's displayed revision.
- * A later checkpoint can replace the text without retracting the server notification.
- * Opaque listings require encrypted evidence; only callers with SDK placement opt into plaintext.
- */
-export const getSyncedWireFinish = (
-  room: Room,
-  { event_id: id, sender }: Partial<Pick<IEvent, 'event_id' | 'sender'>>,
-  allowPlaintext = false
-): MatrixEvent | undefined => {
-  if (!id || room.client !== client) return undefined;
-  const finish = finishingEdits.get(id);
-  if (
-    (finish?.isEncrypted() ||
-      (allowPlaintext && finish?.getWireType() === EventType.RoomMessage)) &&
-    (!finish.status || finish.status === EventStatus.SENT) &&
-    finish.getRoomId() === room.roomId &&
-    finish.getSender() === sender &&
-    replacementTarget(finish) === id &&
-    !isRedactedBundledEdit(finish) &&
-    readOwnReplyPhase(finish.getWireContent()) === 'ended'
-  )
-    return finish;
-  return undefined;
 };
 
 /** Phase of the latest known revision, falling back to any shown or remembered finish. */

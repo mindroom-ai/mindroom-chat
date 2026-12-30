@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { CanvasIcon } from '../../ui/CanvasIcon';
 import { KitButton } from '../../ui/kit/Button';
 import { canvasesEnabled } from '../../config/canvases';
 import { getClientConfig, useClientConfig } from '../../config/useClientConfig';
@@ -489,7 +490,7 @@ function InlineCanvasPresentation({
       {framed && (
         <div className={css.InlineCardHeader}>
           <div className={css.InlineCardTitle} data-canvas-notice-title>
-            <Icon size="100" src={Icons.Category} style={{ flexShrink: 0 }} />
+            <Icon size="100" src={CanvasIcon} style={{ flexShrink: 0 }} />
             <Text as="span" size="T300" truncate {...ownDirectionLine}>
               {canvas.title}
             </Text>

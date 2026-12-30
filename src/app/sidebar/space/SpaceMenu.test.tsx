@@ -22,6 +22,7 @@ import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
 import { Menu } from '../../ui/glass/GlassPrimitives';
 import { useRoomOrders } from '../room-nav/roomOrder';
+import { RemoveSpaceListingEntry } from '../../spaces/lobby/HierarchyItemMenu';
 import { SpaceMenu } from './SpaceMenu';
 
 vi.unmock('../../ui/glass/GlassPrimitives');
@@ -135,7 +136,15 @@ function renderMenu(targetMembership = KnownMembership.Join) {
           <Menu>
             <SpaceMenu
               space={space}
-              parentSpace={parentSpace}
+              removeListing={
+                parentSpace && (
+                  <RemoveSpaceListingEntry
+                    parent={parentSpace}
+                    roomId={space.roomId}
+                    onClose={() => setOpen(false)}
+                  />
+                )
+              }
               dialogs={dialogs}
               onClose={() => setOpen(false)}
               sort={{
@@ -177,7 +186,7 @@ describe('SpaceMenu', () => {
     const groups = [
       ['Mark as Read', 'Space overview'],
       ['Add to space', 'Invite', 'Copy Link'],
-      ['Open space to Resume where I left off', 'Sort rooms A to Z', 'Show activity times'],
+      ['Open space to Last view', 'Sort rooms A to Z', 'Show activity times'],
       ['Pin to Sidebar', 'Space Settings'],
       ['Remove from Operations', 'Leave Space'],
     ];
@@ -211,7 +220,7 @@ describe('SpaceMenu', () => {
     const opening = item(/^Open space to/);
     fireEvent.click(opening);
     expect(add.getAttribute('aria-expanded')).toBe('false');
-    expect(radio('Resume where I left off').getAttribute('aria-checked')).toBe('true');
+    expect(radio('Last view').getAttribute('aria-checked')).toBe('true');
     const sort = item(/^Sort rooms/);
     fireEvent.click(sort);
     expect(opening.getAttribute('aria-expanded')).toBe('false');

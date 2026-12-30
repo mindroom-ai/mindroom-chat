@@ -5,19 +5,13 @@ import { createStore, Provider } from 'jotai';
 import type { ReactNode } from 'react';
 import {
   ClientEvent,
-  createClient,
   MatrixEvent,
-  MatrixEventEvent,
-  type MatrixClient,
-  NotificationCountType,
   ReceiptType,
   RelationType,
-  Room,
   RoomEvent,
   ThreadEvent,
 } from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
-import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   markRoomAndThreadsAsRead,
@@ -32,16 +26,8 @@ import {
   unignoreThread,
 } from '../../preferences/roamingIgnoredThreads';
 import { clearSeenThreadRoots, isSeenThreadRoot, rememberSeenThreadRoot } from '../seenThreadRoots';
-import { getFinishingEdit as getSyncedFinish, keepSyncedEdits } from '../client/syncedEdits';
-import { relistThreadsAfterGaps } from '../client/threadListGaps';
-import {
-  getRetainedThreadSummaryReply,
-  keepUnopenedThreadEditsShown,
-} from '../client/unopenedThreadEdits';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../protocol/toolApproval';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { clearThreadReceiptTargets } from '../threadReceiptTargets';
-import { deferred } from '../../threads/open/test-utils/deferred';
 import { roomToParentsAtom } from './roomToParents';
 import { roomToUnreadAtom, sendOwnReceipt, useBindRoomToUnreadAtom } from './roomToUnread';
 
@@ -66,11 +52,18 @@ const message = (eventId: string, roomId: string) =>
     type: 'm.room.message',
   });
 
-const threadReply = (eventId: string, roomId: string, sender: string, ts: number) =>
+const threadReply = (
+  eventId: string,
+  roomId: string,
+  sender: string,
+  ts: number,
+  content?: Record<string, unknown>
+) =>
   new MatrixEvent({
     content: {
       body: eventId,
       msgtype: 'm.text',
+      ...content,
       'm.relates_to': { event_id: THREAD_ID, rel_type: RelationType.Thread },
     },
     event_id: eventId,
@@ -136,17 +129,6 @@ const makeRoom = (roomId = '!desk:example.org') => {
   });
 };
 
-const bindUnread = (mx: MatrixClient) => {
-  const store = createStore();
-  store.set(ignoredThreadsAccountAtom, { userId: USER_ID, rooms: {} });
-  store.set(pendingIgnoredThreadsAtom, { userId: USER_ID, deviceId: 'dev1', edits: {} });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <Provider store={store}>{children}</Provider>
-  );
-  const { unmount } = renderHook(() => useBindRoomToUnreadAtom(mx), { wrapper });
-  return { store, unmount };
-};
-
 const setUp = (room = makeRoom(), ...otherRooms: ReturnType<typeof makeRoom>[]) => {
   const rooms = [room, ...otherRooms];
   const mx = Object.assign(new EventEmitter(), {
@@ -155,7 +137,13 @@ const setUp = (room = makeRoom(), ...otherRooms: ReturnType<typeof makeRoom>[]) 
     getPushActionsForEvent: () => ({ notify: true }),
     getUserId: () => USER_ID,
   });
-  const { store, unmount } = bindUnread(mx as never);
+  const store = createStore();
+  store.set(ignoredThreadsAccountAtom, { userId: USER_ID, rooms: {} });
+  store.set(pendingIgnoredThreadsAtom, { userId: USER_ID, deviceId: 'dev1', edits: {} });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <Provider store={store}>{children}</Provider>
+  );
+  const { unmount } = renderHook(() => useBindRoomToUnreadAtom(mx as never), { wrapper });
   const entry = (roomId = room.roomId) => store.get(roomToUnreadAtom).get(roomId);
   /** Announces a read receipt of the user on the event. */
   const emitReceipt = (event = message('$read', room.roomId), unthreaded = false) =>
@@ -633,348 +621,63 @@ describe('useBindRoomToUnreadAtom', () => {
   );
 
   it.each([
-    ['full', '$shown-finish', 3],
-    ['SDK timeline', '$shown-finish', 5],
-    ['SDK summary', '$shown-finish', 5],
-    ['SDK summary with an opaque reply', '$shown-finish', 5],
-    ['SDK summary with an opaque pending parent finish', '$shown-finish', 5],
-    [
-      'SDK summary with a decrypted finish before its opaque pending parent finish',
-      '$shown-finish',
-      5,
-    ],
-    ['SDK timeline with an opaque pending reply', '$shown-finish', 3],
-    ['listing ahead of repair', '$shown-finish', 5],
-    ['listing with an opaque reply', '$shown-finish', 5],
-    ['listing with an opaque older reply', '$shown-finish', 3],
-    ['listing with an opaque wrong-root reply', '$shown-finish', 3],
-    ['listing with an opaque redacted reply', '$shown-finish', 3],
-    ['listing with an opaque reply contradicted by a held copy', '$shown-finish', 3],
-    ['listing with an opaque extension reply', '$shown-finish', 3],
-    ['merged unsigned with an opaque reply', '$shown-finish', 3],
-    ['listing with two distinct reply slots', '$shown-finish', 5],
-    ['listing with a redacted reply', '$shown-finish', 3],
-    ['earlier shown reply finishes later', '$shown-finish', 5],
-    ['later bundled finish', '$shown-finish', 5],
-    ['earlier bundled finish', '$shown-finish', 3],
-    ['later quiet title', '$shown-finish', 3],
-    ['retained opaque reply behind title', '$shown-finish', 5],
-    ['redacted retained opaque reply behind title', '$shown-finish', 3],
-    ['shown quiet title', '$title', 3],
-    ['retained finish behind approval', '$approval', 5],
-    ['opaque retained finish behind approval', '$approval', 5],
-    ['opaque parent retained finish behind approval', '$approval', 5],
-    ['redacted opaque retained finish behind approval', '$approval', 3],
-    ['resumed opaque retained finish behind approval', '$approval', 5],
-    ['wrong-room opaque retained finish behind approval', '$approval', 3],
-    ['redacted retained finish behind approval', '$approval', 3],
-    ['missing thread', '$shown', 5],
-  ])('reads Classic rows with %s', async (coverage, expectedTarget, expectedTotal) => {
-    const previousSupport = Thread.hasServerSideSupport;
-    const previousListSupport = Thread.hasServerSideListSupport;
-    Thread.hasServerSideSupport = FeatureSupport.Stable;
-    Thread.hasServerSideListSupport = FeatureSupport.Stable;
-    onTestFinished(() => {
-      Thread.hasServerSideSupport = previousSupport;
-      Thread.hasServerSideListSupport = previousListSupport;
-      vi.restoreAllMocks();
-    });
-    const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    const room = new Room('!classic:example.org', mx, USER_ID);
-    mx.store.storeRoom(room);
-    mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
-    room.updateMyMembership('join');
-    onTestFinished(keepUnopenedThreadEditsShown(mx));
-    const post = deferred<object>();
-    const transport = vi.spyOn(mx.http, 'authedRequest').mockReturnValue(post.promise);
-
-    const reply = (id: string, ts: number) =>
-      threadReply(id, room.roomId, '@writer:example.org', ts);
-    const shown = reply('$shown', 200);
-    if (coverage !== 'missing thread') shown.makeReplaced(finishOf(shown, '$shown-finish', 250));
-    const behindTitle = coverage.endsWith('retained opaque reply behind title');
-    const plainDetached = reply('$other', behindTitle ? 300 : 210);
-    const opaqueParent = coverage.includes('opaque parent');
-    const detached =
-      opaqueParent || behindTitle
-        ? new MatrixEvent({
-            ...plainDetached.event,
-            type: 'm.room.encrypted',
-            content: {
-              'm.relates_to': plainDetached.getWireContent()['m.relates_to'],
-              ...(opaqueParent && { 'io.mindroom.stream_status': 'pending' }),
-              ciphertext: 'opaque',
-            },
-          })
-        : plainDetached;
-    const earlier = reply('$earlier', 180);
-    const laterId = coverage.includes('decrypted finish') ? '$decrypt-later' : '$later';
-    const later = reply(laterId, 300);
-    const opaqueReply = {
-      ...later.event,
-      type: 'm.room.encrypted',
-      origin_server_ts: coverage.includes('older') ? 240 : later.getTs(),
-      content: {
-        'm.relates_to': {
-          rel_type: RelationType.Thread,
-          event_id: coverage.includes('wrong-root') ? '$wrong-root' : THREAD_ID,
-        },
-        ciphertext: 'opaque',
-        ...(coverage.includes('pending') && { 'io.mindroom.stream_status': 'pending' }),
-      },
-    };
-    const rawTitle = reply(
-      '$title',
-      behindTitle ? 350 : coverage.endsWith('quiet title') ? 300 : 225
+    'latest shown',
+    'SDK timeline',
+    'SDK summary at the same timestamp',
+    'retained reply finish',
+    'missing thread',
+    'later title notice',
+    'later ordinary notice',
+  ])('clears Classic unread counts only through the known unread tail (%s)', async (coverage) => {
+    const room = makeRoom();
+    room.state.main = { total: 3, highlight: 0 };
+    room.state.thread = { total: 2, highlight: 1 };
+    const { mx, entry, emitReceipt } = setUp(room);
+    const bottom = threadReply('$bottom', room.roomId, '@writer:example.org', 200);
+    const isTitle = coverage === 'later title notice';
+    const isNotice = isTitle || coverage === 'later ordinary notice';
+    const inSummaryOnly = coverage === 'SDK summary at the same timestamp';
+    const later = threadReply(
+      '$later',
+      room.roomId,
+      '@writer:example.org',
+      inSummaryOnly ? 200 : 300,
+      isNotice
+        ? { msgtype: 'm.notice', ...(isTitle && { 'io.mindroom.thread_summary': true }) }
+        : undefined
     );
-    const title = new MatrixEvent({
-      ...rawTitle.event,
-      content: {
-        ...rawTitle.getContent(),
-        msgtype: 'm.notice',
-        'io.mindroom.thread_summary': true,
-      },
-    });
-    const syncOpaqueFinish = (parent: MatrixEvent, roomId = room.roomId) => {
-      onTestFinished(keepSyncedEdits(mx));
-      const finish = finishOf(parent, '$retained-finish', 400);
-      const opaque = new MatrixEvent({
-        ...finish.event,
-        room_id: roomId,
-        type: 'm.room.encrypted',
-        content: {
-          'm.relates_to': finish.getWireContent()['m.relates_to'],
-          'io.mindroom.stream_status': 'completed',
-          ciphertext: 'opaque',
-        },
-      });
-      mx.emit(ClientEvent.Event, opaque);
-      expect(getSyncedFinish(parent)).toBe(opaque);
-      expect(opaque.getClearContent()).toBeNull();
-      return opaque;
+    const finish = finishOf(bottom, '$shown-finish', 250);
+    if (coverage === 'SDK timeline') bottom.makeReplaced(finish);
+    const earlier = threadReply('$earlier', room.roomId, '@writer:example.org', 100);
+    earlier.makeReplaced(finishOf(earlier, '$finish', 400));
+    const thread = {
+      room,
+      id: THREAD_ID,
+      events: coverage === 'SDK timeline' || isNotice ? [bottom, later] : [bottom],
+      replyToEvent: inSummaryOnly || isNotice ? later : bottom,
+      getReadReceiptForUserId: () => undefined,
     };
-    const withBundle = coverage.endsWith('bundled finish') || coverage === 'later quiet title';
-    if (withBundle) {
-      const ts = coverage === 'later bundled finish' ? 400 : 240;
-      detached.setUnsigned({
-        'm.relations': { 'm.replace': finishOf(detached, '$bundled-finish', ts).event },
-      });
-    }
-    const summary =
-      withBundle || coverage === 'shown quiet title'
-        ? title
-        : coverage.startsWith('SDK summary')
-          ? later
-          : detached;
-    const root = message(THREAD_ID, room.roomId);
-    root.setUnsigned({
-      'm.relations': {
-        'm.thread': {
-          count: 2,
-          latest_event: coverage.startsWith('SDK summary with') ? opaqueReply : summary.event,
-          ...(withBundle && { 'io.mindroom.latest_reply': detached.event }),
-        },
-      },
+    Object.assign(room, { getThread: () => (coverage === 'missing thread' ? null : thread) });
+    const client = Object.assign(mx, {
+      sendReceipt: vi.fn((target: MatrixEvent) => emitReceipt(target)),
     });
-    const rows = [shown];
-    if (coverage !== 'missing thread') {
-      const thread = room.createThread(THREAD_ID, root, [], false);
-      await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe(summary.getId()));
-      if (coverage.startsWith('SDK summary with')) {
-        expect(thread.serverThreadSummary).toBeUndefined();
-        expect(thread.replyToEvent?.isEncrypted()).toBe(true);
-        expect(thread.findEventById(laterId)).toBeUndefined();
-        if (coverage.endsWith('parent finish')) {
-          const finish = syncOpaqueFinish(later);
-          if (coverage.includes('decrypted finish')) {
-            mx.reEmitter.reEmit(finish, [MatrixEventEvent.Decrypted]);
-            await finish.attemptDecryption({
-              decryptEvent: async () => ({
-                clearEvent: {
-                  type: 'm.room.message',
-                  content: finishOf(later, '$retained-finish', 400).getContent(),
-                },
-              }),
-            } as never);
-            expect(finish.getClearContent()).not.toBeNull();
-            expect(getSyncedFinish(later)).toBe(finish);
-            expect(thread.replyToEvent?.getClearContent()).toBeNull();
-            expect(thread.replyToEvent?.replacingEvent()).toBeNull();
-          }
-          expect(thread.findEventById('$retained-finish')).toBeUndefined();
-        }
-      }
-      const opaque = coverage.includes('opaque');
-      // Isolate Chat's optimistic subtraction from the SDK's encrypted highlight recount.
-      if (coverage.startsWith('merged unsigned')) {
-        root.setUnsigned({
-          'm.relations': { 'm.thread': { count: 3, latest_event: opaqueReply } },
-        });
-        expect(thread.serverThreadSummary).toBeUndefined();
-      }
-      if (coverage.startsWith('listing ')) {
-        thread.initialEventsFetched = true;
-        thread.addEvents([shown], false);
-        const redacted = coverage.includes('redacted');
-        const contradicted = coverage.includes('contradicted');
-        if (redacted)
-          later.setUnsigned({
-            redacted_because: {
-              event_id: '$redaction',
-              type: 'm.room.redaction',
-              sender: '@writer:example.org',
-              origin_server_ts: 500,
-              content: { redacts: '$later' },
-              unsigned: {},
-            },
-          });
-        const extension = coverage.includes('opaque extension');
-        const latestEvent = !opaque
-          ? later.event
-          : extension
-            ? detached.event
-            : { ...opaqueReply, unsigned: later.getUnsigned() };
-        if (contradicted)
-          room.addKnownEvent(new MatrixEvent({ ...opaqueReply, sender: '@other:example.org' }));
-        const listed = {
-          ...root.event,
-          event_id: THREAD_ID,
-          room_id: room.roomId,
-          type: root.getType(),
-          sender: '@writer:example.org',
-          origin_server_ts: root.getTs(),
-          content: root.getContent(),
-          unsigned: {
-            'm.relations': {
-              'm.thread': {
-                count: 3,
-                latest_event: latestEvent,
-                ...(coverage === 'listing with two distinct reply slots' && {
-                  'io.mindroom.latest_reply': detached.event,
-                }),
-                ...(extension && { 'io.mindroom.latest_reply': opaqueReply }),
-              },
-            },
-          },
-        };
-        vi.spyOn(mx, 'createThreadListMessagesRequest').mockResolvedValue({
-          start: 'listing',
-          chunk: [listed],
-        });
-        vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
-          chunk: [],
-          start: 'fwd',
-          end: 'back',
-        });
-        const page = deferred<{ chunk: never[] }>();
-        const repair = vi.spyOn(mx, 'fetchRelations').mockReturnValue(page.promise);
-        const stop = relistThreadsAfterGaps(mx);
-        onTestFinished(() => {
-          stop();
-          page.resolve({ chunk: [] });
-        });
-        room.resetLiveTimeline('sync-back', 'sync-forward');
-        await vi.waitFor(() =>
-          expect(thread.serverThreadSummary?.latest_event).toEqual(latestEvent)
-        );
-        if (extension) syncOpaqueFinish(later);
-        if (!redacted) expect(repair).toHaveBeenCalledOnce();
-        expect(thread.initialEventsFetched).toBe(true);
-        expect(thread.replyToEvent?.getId()).not.toBe('$later');
-        expect(thread.findEventById('$later')).toBeUndefined();
-        expect(room.findEventById('$later')?.getSender()).toBe(
-          contradicted ? '@other:example.org' : undefined
-        );
-      }
-      if (coverage === 'SDK timeline') thread.addEvents([later], false);
-      if (coverage.startsWith('SDK timeline with'))
-        thread.addEvents([new MatrixEvent(opaqueReply)], false);
-      if (behindTitle) {
-        await vi.waitFor(() =>
-          expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe('$other')
-        );
-        thread.addEvents([title], false);
-        await vi.waitFor(() => expect(thread.replyToEvent).toBe(title));
-        const retained = getRetainedThreadSummaryReply(thread);
-        expect(retained?.getId()).toBe('$other');
-        expect(retained?.getClearContent()).toBeNull();
-        expect(thread.findEventById('$other')).toBeUndefined();
-        if (coverage.startsWith('redacted')) room.redactedBundledEdits.add('$other');
-      }
-      if (coverage === 'shown quiet title') rows.push(title);
-      if (coverage === 'earlier shown reply finishes later') {
-        earlier.makeReplaced(finishOf(earlier, '$later-finish', 400));
-        rows.unshift(earlier);
-      }
-      if (coverage.endsWith('retained finish behind approval')) {
-        await vi.waitFor(() =>
-          expect(getRetainedThreadSummaryReply(thread)?.getId()).toBe('$other')
-        );
-        const approval = new MatrixEvent({
-          ...later.event,
-          event_id: '$approval',
-          type: MINDROOM_TOOL_APPROVAL_EVENT,
-        });
-        const finish = finishOf(detached, '$retained-finish', 400);
-        if (coverage.includes('opaque')) {
-          thread.addEvents([approval], false);
-          const opaque = syncOpaqueFinish(
-            detached,
-            coverage.startsWith('wrong-room') ? '!other:example.org' : room.roomId
-          );
-          if (coverage.startsWith('redacted')) room.redactedBundledEdits.add('$retained-finish');
-          if (coverage.startsWith('resumed')) {
-            mx.emit(
-              ClientEvent.Event,
-              new MatrixEvent({
-                ...opaque.event,
-                event_id: '$resume',
-                origin_server_ts: 450,
-                content: { ...opaque.getWireContent(), 'io.mindroom.stream_status': 'streaming' },
-              })
-            );
-          }
-        } else thread.addEvents([approval, finish], false);
-        await vi.waitFor(() => expect(thread.replyToEvent).toBe(approval));
-        expect(getRetainedThreadSummaryReply(thread)?.replacingEvent()).toBe(
-          coverage.includes('opaque') ? null : finish
-        );
-        if (opaqueParent) {
-          const retained = getRetainedThreadSummaryReply(thread);
-          expect(retained?.isEncrypted()).toBe(true);
-          expect(retained?.getClearContent()).toBeNull();
-          expect(retained?.getUnsigned()['m.relations']).toBeUndefined();
-        }
-        expect(thread.findEventById('$other')).toBeUndefined();
-        expect(thread.findEventById('$retained-finish')).toBeUndefined();
-        if (coverage === 'redacted retained finish behind approval')
-          room.redactedBundledEdits.add('$other');
-        rows.splice(0, 1, approval);
-      }
-    }
-    room.setUnreadNotificationCount(NotificationCountType.Total, 3);
-    room.setThreadUnreadNotificationCount(THREAD_ID, NotificationCountType.Total, 2);
-    room.setThreadUnreadNotificationCount(THREAD_ID, NotificationCountType.Highlight, 1);
-    const { store } = bindUnread(mx);
-    const entry = () => store.get(roomToUnreadAtom).get(room.roomId);
-    expect(entry()).toEqual({ total: 5, highlight: 1 });
-    const read = markShownThreadRepliesAsRead(mx, room.roomId, rows, false);
-    try {
-      await vi.waitFor(() =>
-        expect(transport).toHaveBeenCalledExactlyOnceWith(
-          'POST',
-          `/rooms/${encodeURIComponent(room.roomId)}/receipt/m.read/${encodeURIComponent(expectedTarget)}`,
-          undefined,
-          { thread_id: THREAD_ID }
-        )
-      );
-      expect(room.getThreadUnreadNotificationCount(THREAD_ID, NotificationCountType.Total)).toBe(2);
-      expect(entry()).toEqual({ total: expectedTotal, highlight: expectedTotal === 5 ? 1 : 0 });
-    } finally {
-      post.resolve({});
-      await read;
-    }
+    const shown = coverage === 'retained reply finish' ? [earlier, bottom] : [bottom];
+
+    await markShownThreadRepliesAsRead(client as never, room.roomId, shown, false);
+
+    expect(client.sendReceipt).toHaveBeenCalledExactlyOnceWith(
+      expect.any(MatrixEvent),
+      ReceiptType.Read,
+      { thread_id: THREAD_ID }
+    );
+    const target = client.sendReceipt.mock.calls[0]![0];
+    expect(target.getId()).toBe((coverage === 'SDK timeline' ? finish : bottom).getId());
+    expect(target.threadRootId).toBe(THREAD_ID);
+    expect(entry()).toEqual(
+      coverage === 'latest shown' || isTitle
+        ? { total: 3, highlight: 0 }
+        : { total: 5, highlight: 1 }
+    );
   });
 
   it('keeps the counts for a receipt the SDK makes up on an older reply of the user', () => {

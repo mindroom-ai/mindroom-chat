@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "Pengiriman lampiran lain masih berlangsung atau perlu ditangani. Tunggu hingga selesai, atau coba lagi maupun hapus lampiran yang gagal, lalu kirim ulang pesan ini."
   },
   "threadActions": {
+    "pinInRoom": "Sematkan di ruang",
+    "unpinInRoom": "Lepas sematan dari ruang",
+    "pinToMySidebar": "Sematkan ke bilah sisi saya",
+    "unpinFromMySidebar": "Lepas sematan dari bilah sisi saya",
     "more": "Opsi utas",
     "open": "Buka utas",
     "tags": "Edit tag",
@@ -1680,10 +1684,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Hapus",
-        "invite": "Undang",
-        "settings": "Pengaturan",
-        "leave": "Tinggalkan",
         "pinToSidebar": "Sematkan ke bilah sisi",
         "setSuggested": "Jadikan disarankan",
         "unpinFromSidebar": "Lepas sematan dari bilah sisi",

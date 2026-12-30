@@ -194,10 +194,12 @@ const scheduleEventPutsWithLedger = ({
         previous,
         relationSnapshotMode
       );
-      onChanged?.(eventRecord.rawEvent, previous?.rawEvent);
-      countCacheProbe(probeKey);
+      if (!arePlainValuesEqual(previous, eventRecord)) {
+        onChanged?.(eventRecord.rawEvent, previous?.rawEvent);
+        countCacheProbe(probeKey);
+        eventStore.put(eventRecord);
+      }
       if (ledger) ledger.notePut(eventRecord, previous);
-      eventStore.put(eventRecord);
       const replacement = standaloneReplacementKey(roomId, eventRecord.rawEvent);
       if (replacement) embeddedStore.put(1, replacement);
       listEmbeddedEvents(
@@ -427,7 +429,7 @@ export const runSaveRoomAndThreadBatchTxn = (
         probeKey: thread ? 'threadEventPuts' : 'roomEventPuts',
         onComplete: scheduleMetaPut,
         onChanged: (raw, previous) => {
-          if (thread && JSON.stringify(previous) !== JSON.stringify(raw)) changed.add(scope);
+          if (thread) changed.add(scope);
           if (!rootRevisionChanged(previous, raw)) return;
           if (raw.event_id) historyChanges.add(raw.event_id);
           const relation = raw.content?.['m.relates_to'];

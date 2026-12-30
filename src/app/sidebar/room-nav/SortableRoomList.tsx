@@ -1,10 +1,12 @@
 import React, {
   type ComponentProps,
   type ReactNode,
+  type RefObject,
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +21,7 @@ import {
   type UniqueIdentifier,
   closestCenter,
   pointerWithin,
+  useDraggable,
   useDroppable,
   useSensor,
   useSensors,
@@ -31,7 +34,7 @@ import {
   parseRoomSortableId,
   SortableRoomNavItem,
 } from './SortableRoomNavItem';
-import { moveRoom } from './roomOrder';
+import { moveRoom, subspaceOrderKey } from './roomOrder';
 import { moveStep } from '../../shortcuts/shortcuts';
 import * as css from './SortableRoomList.css';
 
@@ -76,11 +79,29 @@ const silentAnnouncements = {
 };
 
 const SECTION_PREFIX = 'section:';
+const SUBSPACE_DRAG_PREFIX = 'subspace:';
 
 export const makeRoomSectionDroppableId = (spaceId: string): string =>
   `${SECTION_PREFIX}${spaceId}`;
 
 type SectionDroppableData = { kind: 'section'; spaceId: string };
+type DragSource = { kind: 'room' | 'subspace'; listId: string; roomId: string };
+type DragActive = DragStartEvent['active'];
+
+const dragSource = ({ id, data }: DragActive): DragSource | undefined => {
+  if (typeof id === 'string' && id.startsWith(SUBSPACE_DRAG_PREFIX)) {
+    const listId = data.current?.listId as unknown;
+    return typeof listId === 'string'
+      ? { kind: 'subspace', listId, roomId: id.slice(SUBSPACE_DRAG_PREFIX.length) }
+      : undefined;
+  }
+  const room = parseRoomSortableId(`${id}`);
+  return room && { kind: 'room', listId: room.parentSpaceId, roomId: room.roomId };
+};
+
+const SubspaceListContext = createContext<
+  { listId: string; spaceIds: readonly string[] } | undefined
+>(undefined);
 
 const isSectionData = (data: unknown): data is SectionDroppableData =>
   typeof data === 'object' &&
@@ -165,7 +186,8 @@ type GroupListEntry = {
 };
 
 type RoomGroupDrag = {
-  dragged?: { listId: string; roomId: string };
+  dragged?: DragSource;
+  onReorderSubspaces?: (listId: string, order: string[]) => void;
   hint?: { listId: string; roomId: string; at: DropAt };
   dropTargetSpaceId?: string;
   registerList: (
@@ -187,6 +209,7 @@ export type SortableRoomGroupProps = {
     targetSpaceId: string,
     roomId: string
   ) => void | Promise<void>;
+  onReorderSubspaces?: RoomGroupDrag['onReorderSubspaces'];
   children: ReactNode;
 };
 
@@ -194,7 +217,12 @@ export type SortableRoomGroupProps = {
  * Shared drag context for sibling `SortableRoomList` sections: drags inside a section reorder its
  * rows, while drags onto another eligible section container move the room into that section.
  */
-export function SortableRoomGroup({ canMoveRoom, onMoveRoom, children }: SortableRoomGroupProps) {
+export function SortableRoomGroup({
+  canMoveRoom,
+  onMoveRoom,
+  onReorderSubspaces,
+  children,
+}: SortableRoomGroupProps) {
   const [dragged, setDragged] = useState<RoomGroupDrag['dragged']>();
   const [hint, setHint] = useState<RoomGroupDrag['hint']>();
   const [dropTargetSpaceId, setDropTargetSpaceId] = useState<string>();
@@ -219,19 +247,20 @@ export function SortableRoomGroup({ canMoveRoom, onMoveRoom, children }: Sortabl
     targetId !== sourceId && Boolean(canMoveRoom?.(sourceId, targetId, roomId));
 
   const collisionDetection: CollisionDetection = (args) => {
-    const activeRoom = parseRoomSortableId(`${args.active.id}`);
-    if (!activeRoom) return [];
-    const reorderDisabled = Boolean(
-      listsRef.current.get(activeRoom.parentSpaceId)?.reorderDisabled
-    );
+    const from = dragSource(args.active);
+    if (!from) return [];
+    const list = listsRef.current.get(from.listId);
+    const reorderDisabled = Boolean(list?.reorderDisabled);
     const sourceRows = () =>
       args.droppableContainers.filter(
-        (c) => parseRoomSortableId(`${c.id}`)?.parentSpaceId === activeRoom.parentSpaceId
+        (c) => parseRoomSortableId(`${c.id}`)?.parentSpaceId === from.listId
       );
 
     const sections = args.droppableContainers.filter((c) => isSectionData(c.data.current));
     if (sections.length === 0) {
-      return reorderDisabled ? [] : closestCenter({ ...args, droppableContainers: sourceRows() });
+      return from.kind === 'subspace' || reorderDisabled
+        ? []
+        : closestCenter({ ...args, droppableContainers: sourceRows() });
     }
     const pointer = args.pointerCoordinates;
     if (!pointer) return [];
@@ -256,78 +285,81 @@ export function SortableRoomGroup({ canMoveRoom, onMoveRoom, children }: Sortabl
     const hitContainer = containerById.get(hitSection.id);
     const targetSpaceId = sectionSpaceIdOf(hitSection.id, hitContainer?.data.current);
     if (!targetSpaceId) return [];
-    if (targetSpaceId === activeRoom.parentSpaceId) {
+    if (from.kind === 'subspace') {
+      return list?.roomIds.includes(targetSpaceId) ? [hitSection] : [];
+    }
+    if (targetSpaceId === from.listId) {
       return reorderDisabled ? [] : closestCenter({ ...args, droppableContainers: sourceRows() });
     }
-    return canMoveTo(activeRoom.parentSpaceId, targetSpaceId, activeRoom.roomId)
-      ? [hitSection]
-      : [];
+    return canMoveTo(from.listId, targetSpaceId, from.roomId) ? [hitSection] : [];
   };
 
   const handleDragStart = (event: DragStartEvent) => {
     preventClickDefaultsDuringPointerDrag(event.activatorEvent);
-    const parsed = parseRoomSortableId(`${event.active.id}`);
-    setDragged(parsed ? { listId: parsed.parentSpaceId, roomId: parsed.roomId } : undefined);
+    setDragged(dragSource(event.active));
   };
   const endDrag = () => {
     setDragged(undefined);
     setHint(undefined);
     setDropTargetSpaceId(undefined);
   };
-  const handleDragOver = ({ active, over }: DragOverEvent) => {
-    const from = parseRoomSortableId(`${active.id}`);
-    if (!from || !over) {
-      setHint(undefined);
-      setDropTargetSpaceId(undefined);
-      return;
-    }
+  const dropDestination = (active: DragActive, over: DragOverEvent['over']) => {
+    const from = dragSource(active);
+    if (!from || !over) return {};
     const targetSpaceId = sectionSpaceIdOf(over.id, over.data.current);
-    if (targetSpaceId) {
-      setHint(undefined);
-      setDropTargetSpaceId(
-        canMoveTo(from.parentSpaceId, targetSpaceId, from.roomId) ? targetSpaceId : undefined
-      );
-      return;
+    if (
+      from.kind === 'room' &&
+      targetSpaceId &&
+      canMoveTo(from.listId, targetSpaceId, from.roomId)
+    ) {
+      return { from, targetSpaceId };
     }
-    setDropTargetSpaceId(undefined);
     const to = parseRoomSortableId(`${over.id}`);
-    const list = listsRef.current.get(from.parentSpaceId);
-    const at =
-      to && list && !list.reorderDisabled && to.parentSpaceId === from.parentSpaceId
-        ? dropAt(list.roomIds, from.roomId, to.roomId)
-        : undefined;
-    setHint(to && at ? { listId: from.parentSpaceId, roomId: to.roomId, at } : undefined);
+    const toId =
+      from.kind === 'subspace'
+        ? targetSpaceId
+        : to?.parentSpaceId === from.listId
+          ? to.roomId
+          : undefined;
+    const list = listsRef.current.get(from.listId);
+    if (!toId || !list || list.reorderDisabled) return { from };
+    const at = dropAt(list.roomIds, from.roomId, toId);
+    return { from, reorder: at && { toId, list, at } };
+  };
+  const handleDragOver = ({ active, over }: DragOverEvent) => {
+    const { from, reorder, targetSpaceId } = dropDestination(active, over);
+    setDropTargetSpaceId(targetSpaceId);
+    setHint(
+      from && reorder ? { listId: from.listId, roomId: reorder.toId, at: reorder.at } : undefined
+    );
   };
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     endDrag();
-    const from = parseRoomSortableId(`${active.id}`);
-    if (!from || !over) return;
-    const targetSpaceId = sectionSpaceIdOf(over.id, over.data.current);
-    if (targetSpaceId) {
-      if (canMoveTo(from.parentSpaceId, targetSpaceId, from.roomId)) {
-        void onMoveRoom?.(from.parentSpaceId, targetSpaceId, from.roomId);
-      }
-      return;
-    }
-    const to = parseRoomSortableId(`${over.id}`);
-    const list =
-      to?.parentSpaceId === from.parentSpaceId
-        ? listsRef.current.get(from.parentSpaceId)
-        : undefined;
-    const toIndex = to && list && !list.reorderDisabled ? list.roomIds.indexOf(to.roomId) : -1;
-    if (list && !list.reorderDisabled && toIndex >= 0 && list.roomIds[toIndex] !== from.roomId) {
-      list.onReorder(moveRoom(list.roomIds, from.roomId, toIndex));
+    const { from, reorder, targetSpaceId } = dropDestination(active, over);
+    if (!from) return;
+    if (targetSpaceId) void onMoveRoom?.(from.listId, targetSpaceId, from.roomId);
+    if (reorder) {
+      const { list, toId } = reorder;
+      list.onReorder(moveRoom(list.roomIds, from.roomId, list.roomIds.indexOf(toId)));
     }
   };
 
   const activeDropTargetSpaceId =
-    dragged && dropTargetSpaceId && canMoveTo(dragged.listId, dropTargetSpaceId, dragged.roomId)
+    dragged?.kind === 'room' &&
+    dropTargetSpaceId &&
+    canMoveTo(dragged.listId, dropTargetSpaceId, dragged.roomId)
       ? dropTargetSpaceId
       : undefined;
 
   const group = useMemo<RoomGroupDrag>(
-    () => ({ dragged, hint, dropTargetSpaceId: activeDropTargetSpaceId, registerList }),
-    [dragged, hint, activeDropTargetSpaceId, registerList]
+    () => ({
+      dragged,
+      hint,
+      dropTargetSpaceId: activeDropTargetSpaceId,
+      registerList,
+      onReorderSubspaces,
+    }),
+    [dragged, hint, activeDropTargetSpaceId, registerList, onReorderSubspaces]
   );
 
   return (
@@ -357,10 +389,79 @@ export function useRoomSectionDrop(spaceId: string) {
     data: { kind: 'section', spaceId } satisfies SectionDroppableData,
   });
   const active = group?.dropTargetSpaceId === spaceId;
+  const at =
+    group?.dragged?.kind === 'subspace' && group.hint?.roomId === spaceId
+      ? group.hint.at
+      : undefined;
   return {
     ref: setNodeRef,
-    className: css.SectionDropTarget,
+    className: at ? `${css.SectionDropTarget} ${css.RoomDropHint({ at })}` : css.SectionDropTarget,
+    'data-drop-at': at,
     'data-section-drop-target': active ? 'true' : undefined,
+  };
+}
+
+/** Registers the rendered sibling list, not the Matrix parent's child list. */
+export function SortableSubspaceList({
+  parentId,
+  spaceIds,
+  children,
+}: {
+  parentId: string;
+  spaceIds: readonly string[];
+  children: ReactNode;
+}) {
+  const { registerList, onReorderSubspaces } = useContext(RoomGroupDragContext) ?? {};
+  const listId = subspaceOrderKey(parentId);
+  useEffect(() => {
+    if (!onReorderSubspaces) return;
+    return registerList?.(listId, spaceIds, (order) => onReorderSubspaces(listId, order));
+  }, [listId, onReorderSubspaces, registerList, spaceIds]);
+  return (
+    <SubspaceListContext value={onReorderSubspaces ? { listId, spaceIds } : undefined}>
+      {children}
+    </SubspaceListContext>
+  );
+}
+
+/** The name/avatar is the only drag activator and keyboard reorder control in a section. */
+export function useSubspaceDrag(spaceId: string, button: RefObject<HTMLButtonElement | null>) {
+  const list = useContext(SubspaceListContext);
+  const group = useContext(RoomGroupDragContext);
+  const { listeners, setNodeRef, isDragging } = useDraggable({
+    id: `${SUBSPACE_DRAG_PREFIX}${spaceId}`,
+    disabled: !list || list.spaceIds.length < 2,
+    data: { listId: list?.listId },
+  });
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    button.current?.focus({ preventScroll: true });
+    // The sidebar viewport's scroll padding keeps the name below its sticky header.
+    button.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [button, list]);
+  const ref = useCallback(
+    (node: HTMLButtonElement | null) => {
+      button.current = node;
+      setNodeRef(node);
+    },
+    [button, setNodeRef]
+  );
+  const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const step = moveStep(event.nativeEvent);
+    if (!step || !list || !group?.onReorderSubspaces) return;
+    const from = list.spaceIds.indexOf(spaceId);
+    const to = from + step;
+    event.preventDefault();
+    if (from < 0 || to < 0 || to >= list.spaceIds.length) return;
+    restoreFocus.current = true;
+    group.onReorderSubspaces(list.listId, moveRoom(list.spaceIds, spaceId, to));
+  };
+  return {
+    ref,
+    isDragging,
+    nameProps: { ...listeners, onKeyDown, style: isDragging ? { opacity: 0.45 } : undefined },
   };
 }
 

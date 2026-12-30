@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Icon, Icons, Text } from 'folds';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { CanvasIcon } from '../../ui/CanvasIcon';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
@@ -209,7 +210,7 @@ export function Canvases() {
     <Page data-testid="canvases-view">
       <PageHeader>
         <Box grow="Yes" alignItems="Center" gap="200">
-          <Icon src={Icons.Category} size="300" />
+          <Icon src={CanvasIcon} size="300" />
           <Text as="h1" size="H3" truncate>
             {t('mindroomUi.canvases.title')}
           </Text>

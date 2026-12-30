@@ -101,7 +101,7 @@ describe('tourSteps', () => {
       1200, 1100, 1200, 0,
     ]);
     const text = translateFromEn('tour.steps.pinAndTag.text');
-    expect(text).toContain('Pin thread in Thread options');
+    expect(text).toContain('Pin in room in Thread options');
     expect(text).toContain('Edit tags');
   });
 

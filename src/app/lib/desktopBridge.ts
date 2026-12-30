@@ -492,6 +492,7 @@ export type CopilotCaptureBridge = {
  * Later phases extend this type alongside `electron/preload.ts`.
  */
 export type DesktopBridge = {
+  scriptTable?: { build: number; files: readonly string[] };
   onShellEvent: (listener: (event: DesktopShellEvent) => void) => () => void;
   startSignIn: (request: DesktopSignInRequest) => Promise<DesktopResult<string>>;
   openSignIn: (url: string) => Promise<DesktopResult<void>>;

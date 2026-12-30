@@ -10,7 +10,9 @@ import { desktopAccountKey } from '../lib/desktopAccountKey';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { PanelFrameProvider, type PanelFrame } from '../ui/panels/panelFrameContext';
 import { useInert } from '../lib/hooks/useInert';
+import { destinationNoticeAtom } from '../navigation/destinationContext';
 import { phoneLayerOpenAtom, phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
+import { createUnsavedAnswers, UnsavedAnswersContext } from '../navigation/unsavedMessageAnswers';
 import type { IconTooltipProps } from '../ui/IconTooltip';
 import {
   activeCallAtom,
@@ -231,6 +233,7 @@ const frame = (bar = false): CallWindowFrame => ({
 /** The route the person is on: Home unless a test opens a room (and a thread). */
 type Place = { frame?: CallWindowFrame; size?: ScreenSize; panelRoom?: Room; route?: string };
 let store = createStore();
+const unsavedAnswers = createUnsavedAnswers();
 const onClose = vi.fn();
 const panel = (place: Place = {}) => {
   const { frame: inFrame, size = 'Desktop', panelRoom = room, route = '/home/' } = place;
@@ -240,7 +243,9 @@ const panel = (place: Place = {}) => {
         <MemoryRouter initialEntries={[route]}>
           <CallWindowFrameContext value={inFrame}>
             <CallWindowSizeContext value={inFrame && { width: 400, height: 480 }}>
-              <CallPanel room={panelRoom} onClose={onClose} />
+              <UnsavedAnswersContext value={unsavedAnswers}>
+                <CallPanel room={panelRoom} onClose={onClose} />
+              </UnsavedAnswersContext>
             </CallWindowSizeContext>
           </CallWindowFrameContext>
         </MemoryRouter>
@@ -535,7 +540,8 @@ describe('the call view title bar', () => {
 
   it('docks from the window and takes the person to the call room', () => {
     roomCall([me, person('@ana:panel.test')]);
-    renderPanel({ frame: frame() });
+    store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
+    renderPanel({ frame: frame(), route: roomRoute('!other:panel.test') });
     expect(button('Float')).toBeNull();
 
     // Its icon points to the side, which mirrors in right-to-left languages.
@@ -590,6 +596,36 @@ describe('the call view title bar', () => {
     renderPanel({ frame: frame(), route: roomRoute(room.roomId) });
     press('Dock to the side');
     expect(navigation.navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$plan');
+  });
+
+  it.each([
+    ['a room call', undefined],
+    ['an agent call from another thread', '$plan'],
+  ] as const)('keeps %s floating during a side reply edit', (_call, threadId) => {
+    if (threadId) agentCall({ roomId: room.roomId, threadId });
+    else roomCall([me, person('@ana:panel.test')]);
+    store.set(callPanelRoomAtom, room.roomId);
+    store.set(unsavedAnswers, [{ id: 'edit', kind: 'transient', panel: 'thread' }]);
+    renderPanel({ frame: frame(), route: roomRoute(room.roomId, '$other') });
+
+    press('Dock to the side');
+    expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+    expect(settings().mode).toBe('floating');
+    expect(store.get(callPanelRoomAtom)).toBe(room.roomId);
+    expect(store.get(focusHandOffAtom)).toBeUndefined();
+    expect(navigation.navigateRoom).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomThread).not.toHaveBeenCalled();
+
+    store.set(unsavedAnswers, []);
+    expect(settings().mode).toBe('floating');
+    expect(navigation.navigateRoomThread).not.toHaveBeenCalled();
+    press('Dock to the side');
+    expect(settings().mode).toBe('docked');
+    expect(navigation.navigateRoom).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomThread.mock.calls).toEqual(
+      threadId ? [[room.roomId, threadId]] : []
+    );
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
   });
 
   it('floats again from the docked panel on desktop, without moving the person', () => {

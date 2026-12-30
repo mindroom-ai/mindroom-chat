@@ -54,7 +54,7 @@ const ENTRIES = [
   'Add to space',
   'Invite',
   'Copy Link',
-  'Open space to Resume where I left off',
+  'Open space to Last view',
   'Sort rooms A to Z',
   'Show activity times',
   'Unpin from Sidebar',
@@ -190,9 +190,10 @@ const checkLongPress = async (page: Page, target: RailButton, tag: string) => {
   await page.waitForTimeout(300);
   await save(page, `${tag}-${target.name}-long-press`);
   await expect(menu, `${where}: a long press opens the menu`).toBeVisible();
-  expect(await menuEntries(menu, target.name === 'space'), `${where}: the menu's entries`).toEqual(
-    entries
-  );
+  expect(
+    await menuEntries(menu, target.name !== 'direct-messages'),
+    `${where}: the menu's entries`
+  ).toEqual(entries);
   expect(press.liftAllowed, `${where}: the lift after the menu opens does not click`).toBe(false);
   expect(page.url(), `${where}: the long press opens nothing`).toBe(url);
   expect(await railOrder(page), `${where}: nothing moved`).toEqual(before);
@@ -286,8 +287,12 @@ const checkOpeningPageShortcut = async (page: Page, spaceId: string) => {
   const drawer = page.locator('#phone-nav-drawer');
   await expect(drawer).toBeVisible();
   await touch(button, [{ type: 'start' }, { type: 'wait', ms: HOLD_MS }, { type: 'end' }]);
+  // The drag sensor suppresses clicks for 50 ms after lift; this tap is a separate gesture.
+  await page.waitForTimeout(100);
   const menu = spaceMenu(page);
-  await menu.getByRole('menuitem', { name: /^Open space to/ }).tap();
+  const opening = menu.getByRole('menuitem', { name: /^Open space to/ });
+  await opening.tap();
+  await expect(opening).toHaveAttribute('aria-expanded', 'true');
   const threads = menu.getByRole('menuitemradio', { name: 'All threads', exact: true });
   const before = page.url();
   await threads.tap();
@@ -331,6 +336,7 @@ const checkScheme = async (page: Page, tag: string, expectedOrder: string[]) => 
     page,
     sectionButton(page, 'Home', [
       'Mark as Read',
+      'Show activity times',
       'Threads',
       'Connections',
       'Explore Community',

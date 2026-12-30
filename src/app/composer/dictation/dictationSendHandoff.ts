@@ -17,7 +17,11 @@ import type { ThreadModelContent } from '../../matrix/protocol/threadModel';
 import { getActiveSession } from '../../matrix/session/sessions';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import { needsUploadEncryption } from '../../matrix/send/roomInputUploadPreparation';
-import { getPendingThreadModelChange } from '../../models/modelController';
+import {
+  getPendingThreadModelChange,
+  isConfirmedModelSendTarget,
+  type PendingThreadModelChange,
+} from '../../models/modelController';
 import type { MidTurnMode } from '../../preferences/midTurnModes';
 import type { SlashCommand } from '../commands/useCommands';
 import { composeTextMessage, withMention } from '../composeTextMessage';
@@ -168,7 +172,7 @@ export type StartDetachedDictationSendInput = {
   sendContext: RoomInputSendContext;
   composerContext: ComposerContext;
   session: DictationSession;
-  modelChange?: NonNullable<ReturnType<typeof getPendingThreadModelChange>> & {
+  modelChange?: PendingThreadModelChange & {
     threadId: string | undefined;
     pendingMessage: string;
     onUnconfirmed: () => boolean;
@@ -734,10 +738,11 @@ export const startDetachedDictationSend = (
         ...base,
         beforeSend: modelChange
           ? (sentTo, actualThread) => {
-              refusedForModel =
-                !modelChange.isApplied() ||
-                sentTo.roomId !== roomId ||
-                actualThread !== modelChange.threadId;
+              refusedForModel = !isConfirmedModelSendTarget(
+                modelChange,
+                { roomId, threadId: modelChange.threadId },
+                { roomId: sentTo.roomId, threadId: actualThread }
+              );
               return !refusedForModel && base.beforeSend(sentTo);
             }
           : base.beforeSend,

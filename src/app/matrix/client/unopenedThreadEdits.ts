@@ -38,8 +38,9 @@ type SummarizedThread = {
   replayEvents?: MatrixEvent[] | null;
 };
 
-const isKnownRedacted = (room: Room | undefined, id: string | undefined): boolean =>
-  !!room && !!id && isKnownRedactedEventId(room, id);
+/** Whether `room` took a redaction of the edit `editId` (eventRevision.ts). */
+const isKnownRedactedEdit = (room: Room | undefined, editId: string | undefined): boolean =>
+  !!room && !!editId && isKnownRedactedEventId(room, editId);
 
 /** Any reply of a thread: not its root, nor its title notice. */
 const isThreadReply = (
@@ -64,18 +65,12 @@ export const getRetainedThreadSummaryReply = (
   thread: SummarizedThread | null | undefined
 ): MatrixEvent | undefined => {
   const retained = peekRetainedThreadSummaryReply(thread);
-  if (
-    !retained ||
-    !thread ||
-    retained.isRedacted() ||
-    isKnownRedacted(thread.room, retained.getId())
-  )
-    return undefined;
+  if (!retained || !thread) return undefined;
   // The SDK takes a redacted bundled edit off the copies it holds, from their bundle too; it does
   // not hold this one. The app hides an edit it cannot decrypt yet from replacingEvent(), not
   // from replacingEventId().
   const editId = retained.replacingEventId();
-  if (editId && isKnownRedacted(thread.room, editId)) {
+  if (editId && isKnownRedactedEdit(thread.room, editId)) {
     const { unsigned } = stripRedactedRelationsFromRawEvent(retained.event, new Set([editId]));
     retained.setUnsigned(unsigned ?? {});
     showNewestEdit(thread, retained);
@@ -127,13 +122,9 @@ export const findReply = (thread: Thread, eventId: string): MatrixEvent | undefi
   return retained?.getId() === eventId ? retained : undefined;
 };
 
-/** The SDK's replay buffer, without opening the thread or adopting any of its relations. */
-export const getBufferedThreadRelations = (thread: SummarizedThread): readonly MatrixEvent[] =>
-  thread.replayEvents ?? [];
-
 /** The edits waiting in an unopened thread for the given reply. */
 const waitingEditsFor = (thread: SummarizedThread, targetId: string): MatrixEvent[] =>
-  getBufferedThreadRelations(thread).filter(
+  (thread.replayEvents ?? []).filter(
     (event) => event.isRelation(RelationType.Replace) && event.getAssociatedId() === targetId
   );
 
@@ -149,7 +140,7 @@ const showNewestEdit = (thread: SummarizedThread, target: MatrixEvent): boolean 
   const waiting = waitingEditsFor(thread, targetId).filter((edit) => isValidEdit(target, edit));
   const candidates = [shown ?? undefined, ...waiting].filter(
     (edit): edit is MatrixEvent =>
-      !!edit && !edit.isRedacted() && !isKnownRedacted(thread.room, edit.getId())
+      !!edit && !edit.isRedacted() && !isKnownRedactedEdit(thread.room, edit.getId())
   );
   const newest = getLatestEdit(target, candidates);
   if (newest === shown || (!newest && !shown)) return false;
@@ -203,7 +194,7 @@ const watchRoomEdits = (room: Room) => {
     let targets =
       redactedTarget && isHeldReply(thread, redactedTarget) ? new Set([redactedTarget]) : undefined;
     let pending: Set<MatrixEvent> | undefined;
-    getBufferedThreadRelations(thread).forEach((edit) => {
+    thread.replayEvents?.forEach((edit) => {
       if (!edit.isRelation(RelationType.Replace) || edit.isRedacted()) return;
       const targetId = edit.getAssociatedId();
       const target = targetId ? findReply(thread, targetId) : undefined;

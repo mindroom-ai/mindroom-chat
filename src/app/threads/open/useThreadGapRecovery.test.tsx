@@ -22,6 +22,7 @@ import {
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { keepRecoveredEventsInLoadedSpan, useThreadGapRecovery } from './useThreadGapRecovery';
 import * as cacheController from './threadOpenCacheController';
+import type { AppendThreadEvents } from '../../event-store/threads/types';
 
 const ROOM_ID = '!recovery:example.org';
 const ROOT_ID = '$root';
@@ -45,11 +46,13 @@ function Harness({
   room,
   threadId,
   loaded,
+  onRecoveryAppend,
 }: {
   engine: SyncEngine;
   room: Room;
   threadId: string;
   loaded?: MatrixEvent[];
+  onRecoveryAppend?: AppendThreadEvents;
 }) {
   const { threadEvents, setSupplementalThreadEvents } = useThreadTimelineState({
     room,
@@ -66,7 +69,10 @@ function Harness({
     engine,
     room,
     threadId,
-    append: setSupplementalThreadEvents,
+    append: (...args) => {
+      onRecoveryAppend?.(...args);
+      setSupplementalThreadEvents(...args);
+    },
     getLoadedEvents,
   });
   return (
@@ -214,9 +220,15 @@ describe('mounted thread gap recovery', () => {
         },
       },
     };
-    const { room, engine, renderer, recover } = setup([
-      [reply, message('$other', 'Other thread', '$elsewhere')],
-    ]);
+    const append = vi.fn<AppendThreadEvents>();
+    const { room, engine, renderer, recover } = setup(
+      [[reply, message('$other', 'Other thread', '$elsewhere')]],
+      undefined,
+      [],
+      (engine, room) => (
+        <Harness engine={engine} room={room} threadId={ROOT_ID} onRecoveryAppend={append} />
+      )
+    );
     expect(room.getThread(ROOT_ID)).toBeNull();
     await act(async () => {
       recover();
@@ -231,6 +243,7 @@ describe('mounted thread gap recovery', () => {
       expect(JSON.stringify(renderer.toJSON())).toContain('Sent');
     });
     expect(JSON.stringify(renderer.toJSON())).not.toContain('Other thread');
+    expect(append.mock.calls.map((args) => args.length)).toEqual([2]);
   });
 
   it('does not put a recovered reply into a different thread after navigation', async () => {

@@ -34,7 +34,11 @@ import { areMessageSearchRoomsEqual, normalizeMessageSearchRooms } from './messa
 import { SearchResultItem } from './SearchResultItem';
 import { SearchRoomPicker } from './MessageSearchFilters';
 import { parseRecallQuery } from './recallIndex';
-import { collapseThreadTitleHits, useMessageSearch } from './useMessageSearch';
+import {
+  collapseThreadTitleHits,
+  useMessageSearch,
+  useSearchRemovalRevision,
+} from './useMessageSearch';
 import { useOpenSearchResult } from './useOpenSearchResult';
 import * as css from './MessageSearch.css';
 
@@ -127,11 +131,19 @@ export function MessageSearch({
     () => [...new Set(found?.flatMap(({ groups }) => groups.map(({ roomId }) => roomId)))],
     [found]
   );
-  const titles = useThreadSummaryStateMaps(useActiveSession()?.sessionId, roomIds);
-  const pages = useMemo(
-    () => collapseThreadTitleHits(found ?? [], parseRecallQuery(term), titles),
-    [found, term, titles]
-  );
+  const sessionId = useActiveSession()?.sessionId;
+  const titles = useThreadSummaryStateMaps(sessionId, roomIds);
+  const removalRevision = useSearchRemovalRevision(sessionId, roomIds);
+  const pages = useMemo(() => {
+    void removalRevision;
+    return collapseThreadTitleHits(
+      found ?? [],
+      parseRecallQuery(term),
+      titles,
+      (id) => client.getRoom(id),
+      sessionId
+    );
+  }, [client, found, term, titles, sessionId, removalRevision]);
   // Every loaded page contributes its room groups and the terms the server matched.
   const { groups, rows, highlights, highlightRegex, shownCount, hiddenCount } = useMemo(() => {
     const allGroups = pages.flatMap((page) => page.groups);

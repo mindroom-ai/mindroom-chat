@@ -1,14 +1,8 @@
-import React from 'react';
-import { act, create } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
 import { LinkFaviconContext, MessageLink } from './MessageLink';
 
-afterEach(() => vi.useRealTimers());
-
-// RenderBody allows icons where the deployment does.
-const allowed = (link: React.ReactElement) => <LinkFaviconContext value>{link}</LinkFaviconContext>;
-
-describe('MessageLink', () => {
+describe('MessageLink icon eligibility', () => {
   it.each([
     'mailto:alice@example.com',
     'ftp://example.com/file',
@@ -26,139 +20,33 @@ describe('MessageLink', () => {
     'https://user:password@example.com/path',
     'https://example.com:8443/path',
     'https://matrix.to/#/!room:example.com',
+    'https://www.matrix.to/#/!room:example.com',
+    'https://chat.mindroom.chat/settings',
     'invalid',
-  ])('does not send non-web or private destinations to the icon service: %s', (href) => {
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        allowed(
-          <MessageLink href={href} showFavicon>
-            Link
-          </MessageLink>
-        )
-      );
-    });
-    expect(renderer.root.findAllByType('img')).toHaveLength(0);
-    expect(renderer.root.findByType('a').props.href).toBe(href);
-    renderer.unmount();
-  });
-
-  it('canonicalizes the hostname and preserves link behavior and readable text', () => {
-    const onClick = vi.fn();
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        allowed(
-          <MessageLink
-            href="http://GitHub.COM./one?q=value#part"
-            showFavicon
-            target="_blank"
-            rel="noreferrer noopener"
-            onClick={onClick}
-          >
-            Docs
-          </MessageLink>
-        )
-      );
-    });
-    const img = renderer.root.findByType('img');
-    expect(img.props.src).toBe('https://icons.duckduckgo.com/ip3/github.com.ico');
-    expect(img.props.alt).toBe('');
-    expect(img.props.referrerPolicy).toBe('no-referrer');
-    expect(img.props.loading).toBe('lazy');
-    expect(renderer.root.findByType('a').props).toMatchObject({
-      target: '_blank',
-      rel: 'noreferrer noopener',
-      onClick,
-    });
-    expect(renderer.root.findByType('a').children.at(-1)).toBe('Docs');
-    renderer.unmount();
-  });
-
-  it('sets the referrer policy before the icon source', () => {
-    // React DOM applies props in order, and Chromium can start a memory-cached
-    // image request as soon as src is set, before later attributes exist.
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        allowed(
-          <MessageLink href="https://github.com" showFavicon>
-            Docs
-          </MessageLink>
-        )
-      );
-    });
-    const props = Object.keys(renderer.root.findByType('img').props);
-    expect(props.indexOf('referrerPolicy')).toBeLessThan(props.indexOf('src'));
-    expect(props.indexOf('loading')).toBeLessThan(props.indexOf('src'));
-    renderer.unmount();
-  });
-
-  it('hides broken icons, backs off across remounts, and recovers for an edited URL', async () => {
-    vi.useFakeTimers();
-    const link = (href: string) =>
-      allowed(
+  ])('does not pass non-web, private or internal destinations to the renderer: %s', (href) => {
+    const render = vi.fn(() => null);
+    const markup = renderToStaticMarkup(
+      <LinkFaviconContext value={render}>
         <MessageLink href={href} showFavicon>
-          Docs
+          Link
         </MessageLink>
-      );
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(link('https://failed-site.com/one'));
-    });
-    await act(() => renderer.root.findByType('img').props.onError());
-    expect(renderer.root.findAllByType('img')).toHaveLength(0);
-    expect(renderer.toJSON()).toMatchObject({ children: ['Docs'] });
-    renderer.unmount();
-    let remounted!: ReturnType<typeof create>;
-    act(() => {
-      remounted = create(link('https://failed-site.com/two'));
-    });
-    expect(remounted.root.findAllByType('img')).toHaveLength(0);
-    act(() => remounted.update(link('https://github.com/edited')));
-    expect(remounted.root.findByType('img').props.src).toContain('/github.com.ico');
-    remounted.unmount();
-    vi.advanceTimersByTime(5 * 60 * 1000);
-    let retried!: ReturnType<typeof create>;
-    act(() => {
-      retried = create(link('https://failed-site.com/three'));
-    });
-    expect(retried.root.findAllByType('img')).toHaveLength(1);
-    retried.unmount();
-  });
-
-  it('responds to preview settings without removing the link', () => {
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(allowed(<MessageLink href="https://github.com">Docs</MessageLink>));
-    });
-    expect(renderer.root.findAllByType('img')).toHaveLength(0);
-    act(() =>
-      renderer.update(
-        allowed(
-          <MessageLink href="https://github.com" showFavicon>
-            Docs
-          </MessageLink>
-        )
-      )
+      </LinkFaviconContext>
     );
-    expect(renderer.root.findAllByType('img')).toHaveLength(1);
-    act(() => renderer.update(allowed(<MessageLink href="https://github.com">Docs</MessageLink>)));
-    expect(renderer.root.findAllByType('img')).toHaveLength(0);
-    expect(renderer.root.findByType('a').children).toEqual(['Docs']);
-    renderer.unmount();
+    expect(render).not.toHaveBeenCalled();
+    expect(markup).toBe(`<a href="${href}">Link</a>`);
   });
 
-  it('shows no icon unless a provider allows icons', () => {
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        <MessageLink href="https://github.com" showFavicon>
+  it('passes a canonical icon URL without altering the link', () => {
+    const render = vi.fn(() => null);
+    const href = 'http://GitHub.COM./one?q=value#part';
+    const markup = renderToStaticMarkup(
+      <LinkFaviconContext value={render}>
+        <MessageLink href={href} showFavicon target="_blank" rel="noreferrer noopener">
           Docs
         </MessageLink>
-      );
-    });
-    expect(renderer.root.findAllByType('img')).toHaveLength(0);
-    renderer.unmount();
+      </LinkFaviconContext>
+    );
+    expect(render).toHaveBeenCalledExactlyOnceWith(href, 'https://github.com/favicon.ico');
+    expect(markup).toBe(`<a href="${href}" target="_blank" rel="noreferrer noopener">Docs</a>`);
   });
 });

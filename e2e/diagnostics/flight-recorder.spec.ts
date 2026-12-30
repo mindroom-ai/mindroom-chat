@@ -23,19 +23,15 @@ test('records a heartbeat gap after the main thread recovers from a synchronous 
     recorder.installFlightRecorder(localStorage);
   }, MODULE_PATH);
 
-  const initialBeatAt = await page.evaluate((key) => {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw).lastBeatAt : null;
-  }, CURRENT_KEY);
+  const readBeatAt = () =>
+    page.evaluate((key) => {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw).lastBeatAt : null;
+    }, CURRENT_KEY);
+  const initialBeatAt = await readBeatAt();
   expect(initialBeatAt).not.toBeNull();
-  await expect
-    .poll(() =>
-      page.evaluate((key) => {
-        const raw = localStorage.getItem(key);
-        return raw ? JSON.parse(raw).lastBeatAt : null;
-      }, CURRENT_KEY)
-    )
-    .toBeGreaterThan(initialBeatAt);
+  // Idle heartbeats persist on the first 2 s tick at or after 15 s, normally at 16 s.
+  await expect.poll(readBeatAt, { timeout: 25_000 }).toBeGreaterThan(initialBeatAt);
 
   await page.evaluate(() => {
     const deadline = performance.now() + 6000;

@@ -27,13 +27,19 @@ if (params.has('longAction')) {
   i18n.addResource('en', 'translation', 'roomSchedules.details', 'Details'.repeat(20));
 }
 document.documentElement.className = `${configClass} ${varsClass} ${dark ? darkTheme : lightTheme}`;
-const client = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+const client = createClient({
+  baseUrl: 'https://example.org',
+  userId: '@alice:example.org',
+  fetchFn: (input, init) => {
+    if (init?.method !== 'POST' || !String(input).includes('/receipt/')) {
+      return Promise.reject(new Error('Unexpected fixture request'));
+    }
+    window.dispatchEvent(new Event('fixture-receipt'));
+    return Promise.resolve(Response.json({}));
+  },
+});
 const room = new Room('!schedules:example.org', client, '@alice:example.org');
 client.store.storeRoom(room);
-client.sendReceipt = async () => {
-  window.dispatchEvent(new Event('fixture-receipt'));
-  return {};
-};
 void room.addLiveEvents(
   [
     new MatrixEvent({

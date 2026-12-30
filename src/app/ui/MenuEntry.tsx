@@ -115,6 +115,7 @@ export function MenuEntry({
       variant={critical ? 'Critical' : 'Surface'}
       className={classNames(
         className,
+        props.role === 'menuitemcheckbox' && css.SwitchTarget,
         disabledReason && css.Unavailable,
         description && css.Described
       )}
@@ -179,6 +180,7 @@ export function MenuSwitchEntry({
   checked,
   onToggle,
   onKeyDown,
+  className,
   ...props
 }: MenuSwitchEntryProps) {
   return (
@@ -186,6 +188,7 @@ export function MenuSwitchEntry({
       {...props}
       as="div"
       role="menuitemcheckbox"
+      className={classNames(css.SwitchTarget, className)}
       aria-checked={checked}
       tabIndex={0}
       size="300"

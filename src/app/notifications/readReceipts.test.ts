@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { markClientDeactivated } from '../matrix/client/closeClient';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
@@ -18,6 +19,7 @@ import {
   rememberSeenThreadRoot,
 } from '../matrix/seenThreadRoots';
 import * as roomUnread from '../matrix/state/roomToUnread';
+import { deferred } from '../threads/open/test-utils/deferred';
 import {
   markMainTimelineAsRead,
   markRoomAndThreadsAsRead,
@@ -68,6 +70,7 @@ const makeThreadReplyEvent = (eventId: string, ts = 1) =>
 
 const makeRoom = (events: MatrixEvent[]) => ({
   roomId: ROOM_ID,
+  addLocalEchoReceipt: vi.fn(),
   findEventById: vi.fn(),
   getEventReadUpTo: vi.fn((): string | null | undefined => null),
   getLiveTimeline: vi.fn(() => ({
@@ -83,12 +86,22 @@ const makeClient = (room: unknown) => ({
     () => (rawEvent: ConstructorParameters<typeof MatrixEvent>[0]) => new MatrixEvent(rawEvent)
   ),
   getRoom: vi.fn(() => room),
-  getUserId: vi.fn(() => USER_ID),
+  getUserId: vi.fn((): string | null => USER_ID),
+  isGuest: vi.fn(() => false),
+  http: { authedRequest: vi.fn().mockResolvedValue({}) },
   sendReadReceipt: vi.fn(),
   sendReceipt: vi.fn(),
 });
 
 describe('markMainTimelineAsRead', () => {
+  const expectMainPost = (mx: ReturnType<typeof makeClient>, eventId: string) =>
+    expect(mx.http.authedRequest).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/m.read/${encodeURIComponent(eventId)}`,
+      undefined,
+      { thread_id: MAIN_ROOM_TIMELINE }
+    );
+
   it('filters hidden thread replies and sends a main-timeline receipt', async () => {
     const visibleMainEvent = makeMessageEvent('$main', 1);
     const hiddenThreadReply = makeThreadReplyEvent('$thread-reply', 2);
@@ -97,9 +110,7 @@ describe('markMainTimelineAsRead', () => {
 
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
 
-    expect(mx.sendReceipt).toHaveBeenCalledWith(visibleMainEvent, ReceiptType.Read, {
-      thread_id: MAIN_ROOM_TIMELINE,
-    });
+    expectMainPost(mx, '$main');
     expect(mx.sendReadReceipt).not.toHaveBeenCalled();
   });
 
@@ -114,10 +125,24 @@ describe('markMainTimelineAsRead', () => {
     });
     await Promise.all(reads);
 
-    expect(mx.sendReceipt).toHaveBeenCalledTimes(1);
-    expect(mx.sendReceipt).toHaveBeenCalledWith(events[2], ReceiptType.Read, {
-      thread_id: MAIN_ROOM_TIMELINE,
-    });
+    expectMainPost(mx, '$gap-3');
+  });
+
+  it('shares a main receipt still in flight for the same target', async () => {
+    const room = makeRoom([makeMessageEvent('$main')]);
+    const mx = makeClient(room);
+    const post = deferred<object>();
+    mx.http.authedRequest.mockReturnValueOnce(post.promise);
+    const first = markMainTimelineAsRead(mx as never, ROOM_ID, false);
+    await vi.waitFor(() => expect(mx.http.authedRequest).toHaveBeenCalledTimes(1));
+    const second = markMainTimelineAsRead(mx as never, ROOM_ID, false);
+    // Wait for the second batch to choose the target while the first POST is still pending.
+    await vi.waitFor(() => expect(room.getLiveTimeline).toHaveBeenCalledTimes(2));
+    post.resolve({});
+    await Promise.all([first, second]);
+
+    expect(mx.http.authedRequest).toHaveBeenCalledTimes(1);
+    expect(room.addLocalEchoReceipt).toHaveBeenCalledTimes(1);
   });
 
   it('sends no receipt on an event before the reader’s receipt', async () => {
@@ -127,7 +152,7 @@ describe('markMainTimelineAsRead', () => {
     const mx = makeClient(room);
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
 
-    expect(mx.sendReceipt).not.toHaveBeenCalled();
+    expect(mx.http.authedRequest).not.toHaveBeenCalled();
   });
 
   it('sends no receipt on an event older than a receipt whose event is not loaded', async () => {
@@ -139,15 +164,13 @@ describe('markMainTimelineAsRead', () => {
     };
     const mx = makeClient(room);
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(mx.sendReceipt).not.toHaveBeenCalled();
+    expect(mx.http.authedRequest).not.toHaveBeenCalled();
 
     // A message sent after that receipt is read.
     const later = makeMessageEvent('$later', 12);
     room.getLiveTimeline.mockReturnValue({ getEvents: () => [later] });
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(mx.sendReceipt).toHaveBeenCalledWith(later, ReceiptType.Read, {
-      thread_id: MAIN_ROOM_TIMELINE,
-    });
+    expectMainPost(mx, '$later');
   });
 });
 
@@ -196,6 +219,17 @@ describe('markThreadFinishAsRead', () => {
 });
 
 describe('markThreadAsRead', () => {
+  it('does not look up a thread to read without a user', async () => {
+    const mx = makeClient(makeRoom([]));
+    mx.getUserId.mockReturnValue(null);
+
+    await markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false);
+
+    expect(mx.getRoom).not.toHaveBeenCalled();
+    expect(mx.fetchRelations).not.toHaveBeenCalled();
+    expect(mx.sendReceipt).not.toHaveBeenCalled();
+  });
+
   it('sends a receipt on a loaded reply despite a later unresolved room receipt time', async () => {
     const reply = makeThreadReplyEvent('$reply', 2000);
     const room = makeRoom([]);
@@ -401,6 +435,23 @@ describe('markThreadAsRead', () => {
     };
     mx.emit(RoomEvent.Receipt, new MatrixEvent({ type: 'm.receipt', content }), room as never);
     expect(exactThreadReceiptState(room as never, USER_ID, THREAD_ID).readUpToTs).toBe(4);
+  });
+
+  it.each(['account', 'room'])('drops a pending thread tail after %s replacement', async (kind) => {
+    const reply = makeThreadReplyEvent('$remote-reply');
+    const mx = makeClient(makeRoom([]));
+    const tail = deferred<{ chunk: (typeof reply.event)[] }>();
+    mx.fetchRelations.mockReturnValueOnce(tail.promise).mockResolvedValue({ chunk: [] });
+    const read = markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false);
+    await vi.waitFor(() => expect(mx.fetchRelations).toHaveBeenCalledTimes(1));
+
+    if (kind === 'account') markClientDeactivated(mx as never);
+    else mx.getRoom.mockReturnValue(makeRoom([]));
+    tail.resolve({ chunk: [reply.event] });
+    await read;
+
+    expect(mx.fetchRelations).toHaveBeenCalledTimes(1);
+    expect(mx.sendReceipt).not.toHaveBeenCalled();
   });
 
   it('fetches the authoritative thread tail when the SDK thread model is unavailable', async () => {

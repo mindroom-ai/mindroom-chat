@@ -6,6 +6,26 @@ import { framingHeaders } from '../../scripts/frame-headers.mjs';
 
 declare const __MINDROOM_CANVAS_LIBRARIES__: string | undefined;
 
+export const MEETING_MIC_SCHEME = 'meeting-mic';
+export const MEETING_MIC_ORIGIN = `${MEETING_MIC_SCHEME}://localhost`;
+export const MEETING_MIC_URL = `${MEETING_MIC_ORIGIN}/capture.html`;
+const MEETING_MIC_HTML = '<!doctype html><meta charset="utf-8"><title>Meeting microphone</title>';
+
+export const serveMeetingMicDocument = (protocol: Electron.Protocol): void => {
+  protocol.handle(MEETING_MIC_SCHEME, (request) =>
+    request.method === 'GET' && request.url === MEETING_MIC_URL
+      ? new Response(MEETING_MIC_HTML, {
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy':
+              "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            'Permissions-Policy': 'microphone=(self), camera=(), display-capture=()',
+          },
+        })
+      : new Response(null, { status: 404 })
+  );
+};
+
 const APP_SCHEME = 'capacitor';
 export const APP_ORIGIN = `${APP_SCHEME}://localhost`;
 const CANVAS_FRAME_FILE = 'canvas-frame.html';
@@ -92,6 +112,7 @@ export const isShellApprovalUrl = (url: string): boolean => {
 
 export const registerBundleScheme = (): void => {
   protocol.registerSchemesAsPrivileged([
+    { scheme: MEETING_MIC_SCHEME, privileges: { standard: true, secure: true } },
     {
       scheme: APP_SCHEME,
       privileges: {

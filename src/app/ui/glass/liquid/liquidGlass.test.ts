@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { attachLiquidGlass } from './liquidGlass';
+import { attachLiquidGlass, setLiquidGlassBlurScale } from './liquidGlass';
 
 describe('liquid glass rendering lifecycle', () => {
   let element: HTMLDivElement;
@@ -243,6 +243,27 @@ describe('liquid glass rendering lifecycle', () => {
     const style = vi.spyOn(window, 'getComputedStyle');
     show(true); // A duplicate visibility notification must not queue another map pass.
     expect(style).not.toHaveBeenCalled();
+  });
+
+  it('uses the current blur for new filters and updates active ones in place', () => {
+    setLiquidGlassBlurScale(document, 0);
+    try {
+      cleanup = attachLiquidGlass(element);
+      show(true);
+      const blur = document.querySelector('feGaussianBlur');
+      expect(blur?.getAttribute('stdDeviation')).toBe('0');
+      const toDataURL = vi.mocked(HTMLCanvasElement.prototype.toDataURL);
+      toDataURL.mockClear();
+
+      setLiquidGlassBlurScale(document, 2);
+      expect(document.querySelector('feGaussianBlur')).toBe(blur);
+      expect(blur?.getAttribute('stdDeviation')).toBe('6');
+      setLiquidGlassBlurScale(document, -1);
+      expect(blur?.getAttribute('stdDeviation')).toBe('0');
+      expect(toDataURL).not.toHaveBeenCalled();
+    } finally {
+      setLiquidGlassBlurScale(document, 1);
+    }
   });
 
   it('tracks all four corner radii and parses elliptical pairs and percentages independently', () => {
