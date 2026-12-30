@@ -67,6 +67,7 @@ function VoiceFace({ room, participant, named }: FaceProps & { named: boolean })
           room={room}
           userId={participant.userId}
           className={named ? css.VoiceAvatar.group : css.VoiceAvatar.solo}
+          initialsClassName={css.VoiceInitials}
         />
         {!participant.microphone && (
           <span className={css.VoiceMuted}>
@@ -134,17 +135,23 @@ function SpeakingLine({ room, userId }: { room: Room; userId: string }) {
   );
 }
 
-type VoiceStageProps = { room: Room; people: CallParticipant[]; microphone: boolean };
+type VoiceStageProps = {
+  room: Room;
+  people: CallParticipant[];
+  microphone: boolean;
+  compact: boolean;
+};
 
 /**
  * Nobody shows video: the others' faces, one per person whatever their devices, bars that move
  * while anyone talks, and who does. Alone in the call, a line that waits for the others instead.
  */
-function VoiceStage({ room, people: devices, microphone }: VoiceStageProps) {
+function VoiceStage({ room, people: devices, microphone, compact }: VoiceStageProps) {
   const { t } = useTranslation();
   useAgentTrustVersion(room.roomId);
   const people = byPerson(devices);
   const others = people.filter((participant) => !participant.local);
+  const group = others.length > 1;
   const speaker = others.find((participant) => participant.speaking);
   const anyoneSpeaks = people.some((participant) => participant.speaking);
   const localAudioTrack = microphone
@@ -168,8 +175,15 @@ function VoiceStage({ room, people: devices, microphone }: VoiceStageProps) {
   else if (!microphone) status = t('featureUi.calls.stage.muted');
   else if (agentsOnly) status = t('featureUi.calls.stage.listening');
   return (
-    <div className={css.Voice}>
-      <ul className={css.VoiceFaces} aria-label={t('featureUi.calls.panel.participants')}>
+    <div className={group ? css.VoiceGroup : css.Voice}>
+      {/* eslint-disable-next-line jsx-a11y/no-redundant-roles -- Safari can hide list semantics with list-style: none. */}
+      <ul
+        className={group ? css.VoiceGroupFaces : css.VoiceFaces}
+        role="list"
+        aria-label={t('featureUi.calls.panel.participants')}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users must be able to scroll the compact row.
+        tabIndex={group && compact ? 0 : undefined}
+      >
         {people.map((participant) =>
           participant.local ? (
             <OffStageEntry key={participant.userId} room={room} participant={participant} />
@@ -178,7 +192,7 @@ function VoiceStage({ room, people: devices, microphone }: VoiceStageProps) {
               key={participant.userId}
               room={room}
               participant={participant}
-              named={others.length > 1}
+              named={group}
             />
           )
         )}
@@ -287,7 +301,14 @@ export function CallStage(props: CallStageProps) {
   const participantsLabel = t('featureUi.calls.panel.participants');
   let body;
   if (!video) {
-    body = <VoiceStage room={room} people={people} microphone={microphone} />;
+    body = (
+      <VoiceStage
+        room={room}
+        people={people}
+        microphone={microphone}
+        compact={!!size && size.height <= css.VOICE_COMPACT_MAX_HEIGHT}
+      />
+    );
   } else if (!speaker && screens.length > 0) {
     body = (
       <ul className={css.Screens} aria-label={participantsLabel}>

@@ -17,7 +17,8 @@ import { STAGE_PADDING, TILE_GAP } from './stageLayout';
 // still, the faces shrink to the stage's height, down to FACE_MIN.
 const stage = createContainer();
 const HIDES_STATUS = `${stage} (max-height: 164px)`;
-const HIDES_NAMES = `${stage} (max-height: 132px)`;
+export const VOICE_COMPACT_MAX_HEIGHT = 132;
+const HIDES_NAMES = `${stage} (max-height: ${VOICE_COMPACT_MAX_HEIGHT}px)`;
 const HIDES_BARS = `${stage} (max-height: 104px)`;
 const hiddenWhen = (query: string): StyleRule => ({
   '@container': { [query]: { display: 'none' } },
@@ -160,6 +161,13 @@ export const Voice = style([
   { height: '100%', justifyContent: 'safe center', overflowY: 'auto', textAlign: 'center' },
 ]);
 
+// In a short stage a group uses one scrollable row. It can use the stage's padding for the
+// speaking rings, the keyboard outline and a thin scrollbar, even at the 24 px floor.
+export const VoiceGroup = style([
+  Voice,
+  { '@container': { [HIDES_NAMES]: { overflow: 'visible' } } },
+]);
+
 export const VoiceFaces = style({
   ...bareList,
   display: 'flex',
@@ -169,11 +177,36 @@ export const VoiceFaces = style({
   maxWidth: '100%',
 });
 
+export const VoiceGroupFaces = style([
+  VoiceFaces,
+  {
+    '@container': {
+      [HIDES_NAMES]: {
+        flexFlow: 'row nowrap',
+        flexShrink: 0,
+        gap: toRem(12),
+        justifyContent: 'safe center',
+        padding: toRem(4),
+        marginBlock: toRem(-4),
+        overflowX: 'auto',
+        overflowY: 'hidden',
+      },
+    },
+    selectors: {
+      '&:focus-visible': {
+        outline: `${toRem(2)} solid ${color.Primary.Main}`,
+        outlineOffset: toRem(-2),
+      },
+    },
+  },
+]);
+
 export const VoiceFace = style([
   centredFlow('column nowrap', toRem(6)),
   {
     minWidth: 0,
     maxWidth: FACE_MAX_WIDTH,
+    '@container': { [HIDES_NAMES]: { flexShrink: 0 } },
     selectors: { '&[data-connected="false"]': { opacity: 0.7 } },
   },
 ]);
@@ -181,6 +214,7 @@ export const VoiceFace = style([
 export const VoiceAvatarFrame = style({ position: 'relative', display: 'flex' });
 
 const faceAvatar = style({
+  containerType: 'inline-size',
   transition: 'box-shadow 120ms ease',
   selectors: {
     [`${VoiceFace}[data-speaking="true"] &`]: { boxShadow: ring(3, color.Success.Main) },
@@ -197,6 +231,15 @@ const faceSize = (size: number): StyleRule => {
 export const VoiceAvatar = styleVariants({
   solo: [faceAvatar, faceSize(64)],
   group: [faceAvatar, faceSize(48)],
+});
+
+// Match the avatar's scale in short stages without changing fallback text outside voice faces.
+export const VoiceInitials = style({
+  '@container': {
+    [`${stage} (max-height: 64px)`]: {
+      selectors: { '&&': { fontSize: `min(${toRem(24)}, 50cqi)`, lineHeight: 1 } },
+    },
+  },
 });
 
 // A muted microphone, in the red of the microphone control while off.

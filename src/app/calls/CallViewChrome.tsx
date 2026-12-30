@@ -184,6 +184,16 @@ type CallViewChromeProps = {
   bar?: BarContent;
 };
 
+/** A docked view can take focus once it is the open panel and its page is interactive. */
+export function useCallPanelFocusState(roomId: string, folded: boolean) {
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const layerOpen = useAtomValue(phoneLayerOpenAtom);
+  const panelRoomId = useAtomValue(callPanelRoomAtom);
+  // Ignore a panel still moving out or folded. The page clears inert when the phone layer closes.
+  const open = roomId === panelRoomId;
+  return { open, ready: open && !folded && !(phone && layerOpen) };
+}
+
 export function CallViewChrome(props: CallViewChromeProps) {
   const { roomId, title, subtitle, footer, children, onClose, home, actions, bar } = props;
   const { t } = useTranslation();
@@ -241,20 +251,17 @@ export function CallViewChrome(props: CallViewChromeProps) {
   // title. A panel folded to its tab unfolds first and takes the focus once it shows. With no call
   // view on screen the call button has the shortcut (ActiveCallTab), and with no call the browser.
   const focusTarget = frame ? handleRef : titleRef;
-  const layerOpen = useAtomValue(phoneLayerOpenAtom);
-  const panelRoomId = useAtomValue(callPanelRoomAtom);
   const setFocusHandOff = useSetAtom(focusHandOffAtom);
   const panelFrame = usePanelFrame();
   const folded = panelFrame?.layout === 'folded';
-  // Ignore a panel still moving out or folded. The page clears inert when the phone layer closes.
-  const panelReady = roomId === panelRoomId && !folded && !(phone && layerOpen);
+  const { open: panelOpen, ready: panelReady } = useCallPanelFocusState(roomId, folded);
   useFocusHandOff(
     frame ? 'window' : panelReady ? 'panel' : undefined,
     () => focusTarget.current?.focus(),
     roomId
   );
   useShortcut('callView', () => {
-    if (folded && roomId === panelRoomId) {
+    if (folded && panelOpen) {
       setFocusHandOff({ to: 'panel', roomId, from: document.activeElement });
       panelFrame.setLayout('beside');
       return true;

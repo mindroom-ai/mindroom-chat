@@ -188,8 +188,8 @@ test.describe('the layout by the window size', () => {
   }
 });
 
-// The stage keeps a face's height (80 px), more than a quarter of a 400 by 480 px window's
-// split: the divider's tests use a taller window, where every share of the stage shows as set.
+// The stage keeps at least 40 px for a small face and padding.
+// Use a taller window so the divider tests have room for the stage and transcript at every share.
 const TALL = { width: 400, height: 640 };
 
 test('the divider follows the pointer, also off the window, and keeps where it was let go', async ({

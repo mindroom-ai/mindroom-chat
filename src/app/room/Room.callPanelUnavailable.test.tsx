@@ -17,7 +17,7 @@ vi.mock('../calls/CallPanel', () => {
   throw new TypeError('Failed to fetch dynamically imported module');
 });
 
-const { mx, room } = vi.hoisted(() => {
+const { mx, room, listeners } = vi.hoisted(() => {
   const listeners = { on: () => undefined, off: () => undefined, removeListener: () => undefined };
   const room = {
     roomId: '!room:example.org',
@@ -36,6 +36,7 @@ const { mx, room } = vi.hoisted(() => {
       ...listeners,
     },
     room,
+    listeners,
   };
 });
 
@@ -82,7 +83,7 @@ importBeforeTests(() => import('./Room'));
 const liveCall = (roomId: string) => {
   const leave = vi.fn(() => Promise.resolve());
   const call = {
-    room: { roomId },
+    room: roomId === room.roomId ? room : { roomId, name: 'Private voice call', ...listeners },
     subscribe: () => () => undefined,
     getState: () => ({ phase: 'connected' }),
     leave,
@@ -100,9 +101,16 @@ const renderRoomWithCallPanel = async (active?: ActiveCall, mode: CallWindowMode
   store.set(activeCallAtom, active);
   store.set(callPanelRoomAtom, room.roomId);
   const { Room } = await import('./Room');
-  render(<Provider store={store}>{mode === 'docked' ? <Room /> : <CallWindowHost />}</Provider>);
+  const view = (showRoom: boolean) => (
+    <Provider store={store}>
+      <button type="button">Another control</button>
+      <CallWindowHost />
+      {showRoom && <Room />}
+    </Provider>
+  );
+  const { rerender } = render(view(mode === 'docked'));
   await screen.findByRole('button', { name: 'Retry' });
-  return store;
+  return { store, showRoom: () => rerender(view(true)) };
 };
 
 describe('the call panel when its code cannot load', () => {
@@ -129,7 +137,7 @@ describe('the call panel when its code cannot load', () => {
 
   it('ends the call in this room, which the panel would otherwise be the only way to end', async () => {
     const { call, leave } = liveCall(room.roomId);
-    const store = await renderRoomWithCallPanel({ call, kind: 'room' });
+    const { store } = await renderRoomWithCallPanel({ call, kind: 'room' });
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'End' }));
@@ -163,7 +171,7 @@ describe('the call panel when its code cannot load', () => {
 
   it('says so in the floating window, which ends the call and closes there too', async () => {
     const { call, leave } = liveCall(room.roomId);
-    const store = await renderRoomWithCallPanel({ call, kind: 'room' }, 'floating');
+    const { store } = await renderRoomWithCallPanel({ call, kind: 'room' }, 'floating');
     const callWindow = screen.getByTestId('call-window');
     expect(callWindow.textContent).toContain("This couldn't load");
 
@@ -172,9 +180,6 @@ describe('the call panel when its code cannot load', () => {
     });
     expect(leave).toHaveBeenCalledOnce();
 
-    await act(async () => {
-      fireEvent.click(within(callWindow).getByRole('button', { name: 'Close' }));
-    });
     expect(store.get(callPanelRoomAtom)).toBeUndefined();
     expect(screen.queryByTestId('call-window')).toBeNull();
   });
@@ -200,16 +205,32 @@ describe('the call panel when its code cannot load', () => {
     expect(within(callWindow).getByRole('button', { name: 'End' })).toBeTruthy();
   });
 
-  it("docks an agent call's view into the thread the call started from", async () => {
-    const { call } = liveCall('!agent-call:example.org');
-    const origin = { roomId: room.roomId, threadId: '$thread' };
-    const store = await renderRoomWithCallPanel({ call, kind: 'agent', origin }, 'floating');
+  it.each([false, true])(
+    'names an agent call, docks it in its origin thread, and respects intervening focus: %s',
+    async (movedFocus) => {
+      const { call } = liveCall('!agent-call:example.org');
+      const origin = { roomId: room.roomId, threadId: '$thread' };
+      const { store, showRoom } = await renderRoomWithCallPanel(
+        { call, kind: 'agent', origin },
+        'floating'
+      );
+      const callWindow = screen.getByRole('region', { name: 'Private voice call' });
+      expect(within(callWindow).getByRole('heading', { name: 'Private voice call' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Dock to the side' }));
+      const dock = within(callWindow).getByRole('button', { name: 'Dock to the side' });
+      dock.focus();
+      fireEvent.click(dock);
 
-    expect(store.get(getCallWindowSettingsAtom(mx.getSafeUserId())).mode).toBe('docked');
-    expect(navigate.navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$thread');
-  });
+      expect(store.get(getCallWindowSettingsAtom(mx.getSafeUserId())).mode).toBe('docked');
+      expect(navigate.navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$thread');
+      const other = screen.getByRole('button', { name: 'Another control' });
+      if (movedFocus) other.focus();
+      showRoom();
+      const panel = screen.getByTestId('resizable-call-panel');
+      const dismiss = await within(panel).findByRole('button', { name: /^Close$/ });
+      expect(document.activeElement).toBe(movedFocus ? other : dismiss);
+    }
+  );
 
   it("docks the view of an agent call's own room into the conversation the call started from", async () => {
     const { call } = liveCall(room.roomId);
@@ -234,6 +255,7 @@ describe('the call panel when its code cannot load', () => {
 
   it('shows no title bar of its own in the side panel', async () => {
     await renderRoomWithCallPanel();
+    expect(document.activeElement).toBe(document.body);
     expect(screen.queryByRole('group', { name: 'Move call window' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Close call view' })).toBeNull();
   });

@@ -25,8 +25,16 @@ const boxOf = async (locator: Locator): Promise<Box> =>
   defined(await locator.boundingBox(), 'a box on the page');
 
 /** The fixture's window at `width` by `height` px, with its live transcript on or off. */
-const openVoiceCall = async (page: Page, width: number, height: number, transcript: boolean) => {
-  await page.goto(`/e2e/fixtures/call-window-transcript.html?width=${width}&height=${height}`);
+const openVoiceCall = async (
+  page: Page,
+  width: number,
+  height: number,
+  transcript: boolean,
+  group = false
+) => {
+  await page.goto(
+    `/e2e/fixtures/call-window-transcript.html?width=${width}&height=${height}&group=${group}`
+  );
   await page.locator('body[data-fixture-ready]').waitFor({ state: 'attached' });
   const callWindow = page.getByTestId('call-window');
   const subtitle = callWindow.locator('[data-call-window-subtitle]');
@@ -62,7 +70,9 @@ const faceLayout = (callWindow: Locator) =>
         faceBox.bottom -
         Math.min(stageBox.bottom - parseFloat(style.paddingBlockEnd), bodyBox.bottom),
       bodyScrolls: body.scrollHeight > body.clientHeight,
-      voiceScrolls: voice.scrollHeight > voice.clientHeight,
+      voiceScrolls:
+        /^(auto|scroll)$/.test(getComputedStyle(voice).overflowY) &&
+        voice.scrollHeight > voice.clientHeight,
     };
   });
 
@@ -101,6 +111,33 @@ test.describe("a voice call's face in a short window", () => {
     const callWindow = await openVoiceCall(page, 340, 260, true);
     expect((await faceLayout(callWindow)).size).toBe(24);
   });
+});
+
+test('a short group stage fits one row and lets the keyboard reach the remaining faces', async ({
+  page,
+}) => {
+  const callWindow = await openVoiceCall(page, 340, 260, true, true);
+  const list = callWindow.getByRole('list', { name: 'People in the call' });
+  const first = list.getByRole('listitem', { name: 'Avery Quinn' });
+  const last = list.getByRole('listitem', { name: 'Quinn Ellis' });
+  const initials = first.getByText('A', { exact: true });
+  await expect(initials).toBeVisible();
+  const layout = await faceLayout(callWindow);
+  expect(layout.size).toBe(24);
+  expect(layout.voiceScrolls).toBe(false);
+  await expect(first.locator('span').first()).toBeInViewport({ ratio: 1 });
+  expect((await boxOf(first)).y).toBeCloseTo((await boxOf(last)).y, 0);
+  const initialsBox = await boxOf(initials);
+  expect(initialsBox.width).toBeLessThan(24);
+  expect(initialsBox.height).toBeLessThan(24);
+
+  await expect(last).not.toBeInViewport();
+  await callWindow.getByRole('button', { name: 'Close call view' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(list).toBeFocused();
+  // The row can be read without a pointing device.
+  for (let step = 0; step < 8; step += 1) await page.keyboard.press('ArrowRight');
+  await expect(last).toBeInViewport();
 });
 
 /** The call view's code: its chunk in the production build, its module on the dev server. */
@@ -176,4 +213,13 @@ test('a call view that could not load keeps the window that moves, minimizes and
   // Close closes the window.
   await titleBar.getByRole('button', { name: 'Close call view', exact: true }).click();
   await expect(callWindow).toHaveCount(0);
+
+  // Docking the failure view puts keyboard focus on Dismiss, even without a panel title bar.
+  await roomHeader(page).getByRole('button', { name: 'Start a call', exact: true }).click();
+  await titleBar.getByRole('button', { name: 'Dock to the side' }).press('Enter');
+  const sidePanel = page.getByTestId('resizable-call-panel');
+  await expect(callWindow).toHaveCount(0);
+  await expect(sidePanel.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(sidePanel).toHaveCount(0);
 });

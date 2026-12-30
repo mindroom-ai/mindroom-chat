@@ -36,7 +36,23 @@ applyThemeToDom(LightTheme);
 const ROOM_ID = '!standup-call:matrix.localhost';
 const ME = '@robin:matrix.localhost';
 const MEMBER = '@avery:matrix.localhost';
-const NAMES: Record<string, string> = { [ME]: 'Robin Reader', [MEMBER]: 'Avery Quinn' };
+const group = params.get('group') === 'true';
+const NAMES: Record<string, string> = {
+  [ME]: 'Robin Reader',
+  [MEMBER]: 'Avery Quinn',
+  ...(group && {
+    '@juno:matrix.localhost': 'Juno Park',
+    '@marlowe:matrix.localhost': 'Marlowe Santos',
+    '@indigo:matrix.localhost': 'Indigo Bell',
+    '@sage:matrix.localhost': 'Sage Arden',
+    '@remy:matrix.localhost': 'Remy Chen',
+    '@beck:matrix.localhost': 'Beck Tan',
+    '@jules:matrix.localhost': 'Jules Moss',
+    '@arden:matrix.localhost': 'Arden Zuri',
+    '@kit:matrix.localhost': 'Kit Amari',
+    '@quinn:matrix.localhost': 'Quinn Ellis',
+  }),
+};
 
 const client = createClient({ baseUrl: 'https://matrix.localhost', userId: ME });
 
@@ -84,7 +100,7 @@ const state: CallState = {
   sound: true,
   audioBlocked: false,
   devices: {},
-  participants: [participant(ME, true), participant(MEMBER, false)],
+  participants: Object.keys(NAMES).map((userId) => participant(userId, userId === ME)),
 };
 
 const ignore = async () => undefined;
