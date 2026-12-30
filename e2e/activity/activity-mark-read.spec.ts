@@ -7,6 +7,8 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { readJoinedRoomFromSavedSync } from '../helpers/storage';
+import { deferred, trackReads } from '../helpers/threadHistory';
 
 // Activity's Mark all read against the disposable homeserver of `just hs-up` (or a slot of
 // scripts/e2e-slot.sh): another account's thread replies mention the reader, and Mark all read
@@ -18,16 +20,20 @@ const RUN = Date.now().toString(36);
 const registerAndLogin = (name: string): Promise<MatrixSession & { username: string }> =>
   registerDisposableUser(`amr_${name}_${RUN}`, PASSWORD);
 
-const mentionInThread = (rootId: string, userId: string, text: string) => ({
-  msgtype: 'm.text',
-  body: `${userId} ${text}`,
-  'm.mentions': { user_ids: [userId] },
+const inThread = (rootId: string) => ({
   'm.relates_to': {
     rel_type: 'm.thread',
     event_id: rootId,
     is_falling_back: true,
     'm.in_reply_to': { event_id: rootId },
   },
+});
+
+const mentionInThread = (rootId: string, userId: string, text: string) => ({
+  msgtype: 'm.text',
+  body: `${userId} ${text}`,
+  'm.mentions': { user_ids: [userId] },
+  ...inThread(rootId),
 });
 
 type ServerNotification = { room_id: string; read: boolean; event: { event_id: string } };
@@ -141,4 +147,164 @@ test('Mark all read in Activity clears the threads it lists, on the server too',
     'data-highlight',
     'false'
   );
+});
+
+test('Activity Replies retry a rejected read and keep acknowledged reads after sync and reload', async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const reader = await registerAndLogin('reply_reader');
+  const writer = await registerDisposableUser(`mindroom_harbor_${RUN}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+    name: 'Harbor Survey',
+    invite: [writer.userId],
+  });
+  await joinRoom(HOMESERVER, writer.accessToken, roomId);
+  const root = (body: string) =>
+    sendRoomMessage(HOMESERVER, reader.accessToken, roomId, { msgtype: 'm.text', body });
+  const imageRoot = await root('Photograph the inlet');
+  const pdfRoot = await root('Check the survey report');
+  const write = (content: Record<string, unknown>) =>
+    sendRoomMessage(HOMESERVER, writer.accessToken, roomId, content);
+  const reply = (rootId: string, content: Record<string, unknown>) =>
+    write({ ...content, ...inThread(rootId) });
+  const wake = (rootId: string) =>
+    reply(rootId, {
+      msgtype: 'm.text',
+      body: 'Scheduled survey wake',
+      'io.mindroom.silent_scheduled': true,
+    });
+
+  await loginWithPassword(page, {
+    homeserver: HOMESERVER,
+    username: reader.username,
+    password: PASSWORD,
+  });
+  await openPath(page, '/activity/');
+  const list = page.getByRole('navigation', { name: 'Activity', exact: true });
+  const replies = list.getByRole('tab', { name: 'Replies', exact: true });
+  const unread = list.getByRole('switch', { name: 'Unread' });
+  const markAll = list.getByRole('button', { name: 'Mark all read', exact: true });
+  const rows = list.locator('[data-activity-row]');
+  const imageRow = rows.filter({ hasText: 'Photograph the inlet' });
+  const pdfRow = rows.filter({ hasText: 'Check the survey report' });
+  await replies.click();
+  await unread.click();
+
+  // Only the attachment metadata is needed for the Activity previews.
+  const mxc = `mxc://${writer.userId.slice(writer.userId.indexOf(':') + 1)}`;
+  const image = await reply(imageRoot, {
+    msgtype: 'm.image',
+    body: 'inlet.png',
+    url: `${mxc}/inlet`,
+    info: { mimetype: 'image/png', w: 640, h: 480 },
+  });
+  await wake(imageRoot);
+  await reply(pdfRoot, {
+    msgtype: 'm.file',
+    body: 'survey.pdf',
+    url: `${mxc}/survey`,
+    info: { mimetype: 'application/pdf' },
+  });
+  await expect(pdfRow).toContainText('File', { timeout: 30_000 });
+  await expect(imageRow).toContainText('Image');
+  await expect(imageRow).toContainText('1 new');
+  const stream = await reply(pdfRoot, {
+    msgtype: 'm.text',
+    body: 'Checking the survey report',
+    'io.mindroom.stream_status': 'streaming',
+  });
+  const finished = 'The survey report is ready for the harbor crew.';
+  const finish = await write({
+    msgtype: 'm.text',
+    body: `* ${finished}`,
+    'm.new_content': {
+      msgtype: 'm.text',
+      body: finished,
+      'io.mindroom.stream_status': 'completed',
+    },
+    'm.relates_to': { rel_type: 'm.replace', event_id: stream },
+  });
+  await expect(pdfRow).toContainText(finished, { timeout: 30_000 });
+  await expect(rows).toHaveCount(2);
+
+  const receipts = trackReads(page);
+  const imageReads = receipts(imageRoot);
+  const pdfReads = receipts(pdfRoot);
+  const reject = deferred<void>();
+  let rejectImageRead = true;
+  await page.route(
+    (url) => decodeURIComponent(url.pathname).endsWith(`/receipt/m.read/${image}`),
+    async (route) => {
+      if (!rejectImageRead || route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      rejectImageRead = false;
+      await reject.promise;
+      await route.fulfill({
+        status: 429,
+        json: { errcode: 'M_LIMIT_EXCEEDED', error: 'Retry later' },
+      });
+    }
+  );
+  try {
+    await markAll.click();
+    await expect.poll(() => imageReads.dispatched).toEqual([image]);
+    await expect.poll(() => pdfReads).toEqual({ dispatched: [finish], acknowledged: [finish] });
+    await expect(rows).toHaveCount(0);
+  } finally {
+    reject.resolve();
+  }
+  await expect(imageRow).toContainText('1 new');
+  await expect(rows).toHaveCount(1);
+  expect(imageReads.acknowledged).toEqual([]);
+  await markAll.click();
+  await expect
+    .poll(() => imageReads)
+    .toEqual({ dispatched: [image, image], acknowledged: [image] });
+
+  // The saved sync must actually hold both server receipts and a later wake before reloading.
+  const laterWake = await wake(pdfRoot);
+  await expect
+    .poll(
+      async () => {
+        const saved = await readJoinedRoomFromSavedSync(page, roomId);
+        const receipt = saved?.ephemeral.events.find((event) => event.type === 'm.receipt');
+        const content = receipt?.content;
+        return {
+          imageThread: content?.[image]?.['m.read']?.[reader.userId]?.thread_id,
+          pdfThread: content?.[finish]?.['m.read']?.[reader.userId]?.thread_id,
+          wakeSynced: saved?.timeline.events.some((event) => event.event_id === laterWake),
+        };
+      },
+      { timeout: 75_000 }
+    )
+    .toEqual({ imageThread: imageRoot, pdfThread: pdfRoot, wakeSynced: true });
+  await expect(rows).toHaveCount(0);
+
+  // Prove that the next document can show the read rows before a fresh /sync can repair them.
+  const resumeSync = deferred<void>();
+  await page.route(/\/_matrix\/client\/[^/]+\/sync(?:\?|$)/, async (route) => {
+    await resumeSync.promise;
+    await route.continue();
+  });
+  try {
+    await page.reload();
+    await replies.click({ timeout: 30_000 });
+    await expect(imageRow).toContainText('Image', { timeout: 30_000 });
+    await expect(pdfRow).toContainText(finished);
+    await unread.click();
+    await expect(rows).toHaveCount(0);
+  } finally {
+    resumeSync.resolve();
+  }
+
+  const fresh = 'There is now a second photograph from the east pier.';
+  await reply(imageRoot, { msgtype: 'm.text', body: fresh });
+  await expect(imageRow).toContainText(fresh, { timeout: 30_000 });
+  await expect(imageRow).toContainText('1 new');
+  await expect(rows).toHaveCount(1);
+  expect(imageReads.dispatched).toEqual([image, image]);
+  expect(pdfReads.dispatched).toEqual([finish]);
 });
