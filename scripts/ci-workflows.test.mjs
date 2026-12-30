@@ -12,6 +12,7 @@ const repo = `github.repository == '${upstream}'`;
 const sameRepoPr =
   "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)";
 const fold = (expression) => expression.replace(/\s+/g, ' ');
+const assertBlockingStep = (step) => assert.equal(step['continue-on-error'] ?? false, false);
 const awsLabels = (pool) => `fromJSON('["self-hosted", "linux", "x64", "${pool}"]')`;
 const routing = (guards, tier) =>
   `\${{ ${guards} && (github.run_attempt == '1' && ${awsLabels(`aws-${tier}vcpu-spot`)} || ${awsLabels(`aws-${tier}vcpu`)}) || 'ubuntu-24.04' }}`;
@@ -44,7 +45,7 @@ test('automatic Android releases publish internally before promoting the same ta
     `github.event_name == 'workflow_run' && inputs.track == 'production' && ${notPromoted}`
   );
   assert.match(guard.run, /^exit 1$/m);
-  assert.equal(guard['continue-on-error'] ?? false, false);
+  assertBlockingStep(guard);
 });
 
 test('trusted CI and Agent Contract runs request all four AWS labels for their attempt', () => {
@@ -62,11 +63,12 @@ test('trusted CI and Agent Contract runs request all four AWS labels for their a
 });
 
 test('CI enforces separate budgets for the bare and shipped bundles', () => {
+  const report = 'node scripts/perf/bundle-report.mjs';
+  const bundledDir = 'build/bundled-web';
+  const bundledBudgetPath = 'scripts/perf/bundle-budget-bundled.json';
   const { steps } = ci.jobs.e2e;
   const bare = steps.find((step) => step.id === 'build');
-  const budgets = steps.filter((step) =>
-    step.run?.includes('node scripts/perf/bundle-report.mjs ')
-  );
+  const budgets = steps.filter((step) => step.run?.includes(`${report} `));
   assert.equal(
     budgets.length,
     2,
@@ -75,14 +77,11 @@ test('CI enforces separate budgets for the bare and shipped bundles', () => {
   const [bareBudget, bundledBudget] = budgets;
   assert.equal(bare.run, 'npx vite build');
   assert.equal(bare.env.MINDROOM_CLIENT_PLUGINS, '');
-  assert.equal(
-    bareBudget.run,
-    'node scripts/perf/bundle-report.mjs dist --budget scripts/perf/bundle-budget.json'
-  );
+  assert.equal(bareBudget.run, `${report} dist --budget scripts/perf/bundle-budget.json`);
   assert.deepEqual(bundledBudget.run.trim().split('\n'), [
     'unset MINDROOM_CLIENT_PLUGINS',
-    'bash scripts/build.sh --outDir build/bundled-web',
-    'node scripts/perf/bundle-report.mjs build/bundled-web --budget scripts/perf/bundle-budget-bundled.json',
+    `bash scripts/build.sh --outDir ${bundledDir}`,
+    `${report} ${bundledDir} --budget ${bundledBudgetPath}`,
   ]);
   // A bare budget failure must not suppress the bundled budget or the bare smoke specs.
   assert.equal(bundledBudget.if, "${{ !cancelled() && steps.build.outcome != 'skipped' }}");
@@ -90,11 +89,9 @@ test('CI enforces separate budgets for the bare and shipped bundles', () => {
     steps.find((step) => step.name === 'Smoke specs').if,
     "${{ !cancelled() && steps.build.outcome == 'success' }}"
   );
-  for (const budget of budgets) {
-    assert.equal(budget['continue-on-error'] ?? false, false);
-  }
+  budgets.forEach(assertBlockingStep);
   const limits = JSON.parse(
-    readFileSync(new URL('./perf/bundle-budget-bundled.json', import.meta.url), 'utf8')
+    readFileSync(new URL(`../${bundledBudgetPath}`, import.meta.url), 'utf8')
   );
   for (const key of ['initialJsGzipBytes', 'entryJsGzipBytes', 'initialCssGzipBytes']) {
     assert.ok(Number.isSafeInteger(limits[key]) && limits[key] > 0, `missing limit: ${key}`);
@@ -118,7 +115,7 @@ test('phone touch targets run unsharded after the contract specs on Chat PRs onl
   assert.equal(fold(phone.run.trim()), command);
   assert.deepEqual(phone.env, steps[index - 1].env);
   assert.equal(phone.env.E2E_REQUIRE_AGENT_STACK, '1');
-  assert.equal(phone['continue-on-error'] ?? false, false);
+  assertBlockingStep(phone);
 });
 
 const job = retry.jobs.retry;
