@@ -97,7 +97,6 @@ vi.mock('./MermaidBlock.css', () =>
       'MermaidSvg',
       'MermaidToggle',
       'MermaidStatus',
-      'FailedSurface',
       'FailedHeader',
       'FailedToggle',
       'FailedLabel',
@@ -917,7 +916,10 @@ describe('unavailable Mermaid diagrams', () => {
     expect(sendMessage).not.toHaveBeenCalled();
     const undo = screen.getByRole('button', { name: 'Undo' });
     if (reason === 'Undo') fireEvent.click(undo);
-    if (reason === 'Escape') fireEvent.keyDown(document.body, { key: 'Escape' });
+    if (reason === 'Escape') {
+      expect(document.activeElement).toBe(undo);
+      expect(fireEvent.keyDown(undo, { key: 'Escape' })).toBe(false);
+    }
     if (reason === 'unmount') view.unmount();
     if (reason === 'whitespace edit') view.rerender(makeTree(`  ${basicSource}  `));
     if (reason === 'eligibility change') view.rerender(makeTree(basicSource, { readOnly: true }));
@@ -925,6 +927,20 @@ describe('unavailable Mermaid diagrams', () => {
     if (reason === 'live permission change') live.canSend = false;
     await advance(1);
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('leaves Escape outside the focused Undo button available to the surrounding UI', async () => {
+    failSyntax();
+    const { makeTree, sendMessage } = actionFixture();
+    render(makeTree());
+    const disclosure = await folded();
+    vi.useFakeTimers();
+    fireEvent.click(ask());
+    disclosure.focus();
+    expect(fireEvent.keyDown(disclosure, { key: 'Escape' })).toBe(true);
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
+    await advance(2500);
+    expect(sendMessage).toHaveBeenCalledOnce();
   });
 
   it.each([undefined, '$thread'])(
@@ -1008,7 +1024,9 @@ describe('unavailable Mermaid diagrams', () => {
         body: source,
         format: 'org.matrix.custom.html',
         formatted_body: block(source),
-        'io.mindroom.ai_run': { version: 1, status },
+        ...(change === 'synced edit'
+          ? { 'io.mindroom.stream_status': status }
+          : { 'io.mindroom.ai_run': { version: 1, status } }),
       });
       const synced = change.endsWith('synced edit');
       const event = fixture.makeEvent(reply('initial', synced ? 'running' : 'completed'));

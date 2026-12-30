@@ -1,7 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color } from 'folds';
 import * as disclosure from '../../ui/styles/MessageDisclosure.css';
-import { MarginSpaced } from '../../rich-text/CustomHtml.css';
 
 // Styles for rendered Mermaid diagrams inside CodeBlock frames.
 // Uses logical CSS properties only so layout mirrors cleanly in RTL locales.
@@ -64,8 +63,6 @@ export const MermaidStatus = style({
   opacity: 0.65,
   whiteSpace: 'nowrap',
 });
-
-export const FailedSurface = style([disclosure.Surface, MarginSpaced]);
 
 export const FailedHeader = style({
   position: 'relative',

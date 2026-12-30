@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import classNames from 'classnames';
 import { Icon, Icons } from 'folds';
 import { IconArrowBackUp, IconSitemap } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
@@ -18,9 +19,11 @@ import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStor
 import { isMemberJoinedOrUnloaded } from '../../matrix/protocol/roomAgentTrust';
 import { isIncompleteAgentReply } from '../../matrix/protocol/aiRun';
 import { contentBytes, MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/longText';
+import { MarginSpaced } from '../../rich-text/CustomHtml.css';
 import { sanitizeText } from '../../rich-text/sanitize';
 import { KitButton } from '../../ui/kit/Button';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
+import { Surface } from '../../ui/styles/MessageDisclosure.css';
 import { ToolCallMessageContext, type ToolCallMessage } from '../agent-run/toolCallStatus';
 import {
   buildTargetedAgentMessage,
@@ -136,16 +139,7 @@ function MermaidFixAction({
     const timer = window.setTimeout(() => {
       void send();
     }, SEND_UNDO_DELAY_MS);
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      window.clearTimeout(timer);
-      setStatus('idle');
-    };
-    document.addEventListener('keydown', escape, true);
-    return () => {
-      document.removeEventListener('keydown', escape, true);
-      window.clearTimeout(timer);
-    };
+    return () => window.clearTimeout(timer);
   }, [status]);
 
   const waiting = status === 'pending';
@@ -164,9 +158,19 @@ function MermaidFixAction({
         className={css.FixAction}
         aria-disabled={disabled || undefined}
         before={status === 'idle' ? <IconArrowBackUp size={16} aria-hidden /> : undefined}
-        onClick={() => {
+        onClick={(event) => {
           if (waiting) setStatus('idle');
-          else if (!disabled && readTarget()) setStatus('pending');
+          else if (!disabled && readTarget()) {
+            event.currentTarget.focus({ preventScroll: true });
+            setStatus('pending');
+          }
+        }}
+        onKeyDown={(event) => {
+          if (!waiting || event.key !== 'Escape' || event.currentTarget !== document.activeElement)
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          setStatus('idle');
         }}
       >
         <span aria-live="polite">{t(FIX_LABEL[status])}</span>
@@ -213,7 +217,7 @@ export function MermaidUnavailable({
   const readTarget = () => (syntax && mx && message ? liveTarget(mx, message) : undefined);
   const target = readTarget();
   return (
-    <div className={css.FailedSurface}>
+    <div className={classNames(Surface, MarginSpaced)}>
       <div className={css.FailedHeader} data-find-ignore="true">
         {/* eslint-disable-next-line mindroom/no-raw-button -- This sibling disclosure reuses the Quiet Glass disclosure header. */}
         <button
