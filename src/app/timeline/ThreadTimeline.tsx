@@ -1227,12 +1227,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     committedAlignment === undefined &&
     opensAtLatest &&
     ownReplies.some((event) => !isOpeningRowHidden(event, event.getId() ?? ''));
+  const displayedThreadRoot =
+    liveThreadRoot || cachedThreadRoot
+      ? undefined
+      : ownThreadEvents.find((event) => event.getId() === threadId);
   const canCommitOpeningAlignment =
     hasOpeningReply ||
     (committedAlignment === undefined &&
       opensAtLatest &&
       threadEvents.some((event) => !isOpeningRowHidden(event, event.getId() ?? '')) &&
-      !hasKnownOlderThreadReplies(threadOlderHistoryCheck));
+      !hasKnownOlderThreadReplies({
+        ...threadOlderHistoryCheck,
+        cachedRoot: cachedThreadRoot ?? displayedThreadRoot,
+      }));
   const { initialCacheHydrated } = session.snapshot.open;
   const choosingTailAlignment = hasOpeningReply && !threadState.canPaginateThreadFront;
   const missingOpeningReplies =

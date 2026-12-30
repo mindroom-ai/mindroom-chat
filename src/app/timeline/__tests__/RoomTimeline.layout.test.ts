@@ -113,11 +113,14 @@ describe('RoomTimeline layout', () => {
     { countSource: 'server summary', initialCursor: null },
     { countSource: 'root bundle', initialCursor: 'initial' },
     { countSource: 'root bundle', initialCursor: null },
+    { countSource: 'retained root bundle', initialCursor: null },
   ])(
     'chooses End for a delayed partial page after revealing a root with a $countSource and initial cursor $initialCursor',
     async ({ countSource, initialCursor }) => {
       const { RoomTimeline } = await import('../RoomTimeline');
+      const { readCachedThreadSnapshot } = await import('../../event-store/cache/db');
       const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+      const retained = countSource === 'retained root bundle';
       const latest = makeEvent('$latest', {
         ts: 1,
         threadRootId: '$root',
@@ -126,16 +129,20 @@ describe('RoomTimeline layout', () => {
       const summary = { count: 5, latest_event: latest.event };
       const root = makeEvent('$root', {
         isThreadRoot: true,
-        ...(countSource === 'root bundle' && {
+        ...(countSource !== 'server summary' && {
           unsigned: { 'm.relations': { 'm.thread': summary } },
         }),
       });
-      const thread = Object.assign(makeThread('$root', root), {
+      const thread = Object.assign(makeThread('$root', retained ? undefined : root), {
         initialize: vi.fn(() => new Promise<void>(() => {})),
         ...(countSource === 'server summary' && { serverThreadSummary: summary }),
       });
-      const room = makeRoom({ liveEvents: [root], threads: [thread] });
+      const room = makeRoom({ liveEvents: retained ? [] : [root], threads: [thread] });
       Object.assign(thread, { room });
+      if (retained) {
+        saveThreadOpenSeedSnapshot(room as never, '$root', [root] as never);
+        vi.mocked(readCachedThreadSnapshot).mockReturnValue(new Promise(() => {}));
+      }
       const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
       live.setPaginationToken(initialCursor, Direction.Backward);
       threadRenderStateMock.threadEvents = [root];
@@ -150,6 +157,7 @@ describe('RoomTimeline layout', () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
         });
+        if (retained) expect(readCachedThreadSnapshot).toHaveBeenCalled();
         const rows = renderer!.root.findByProps({ 'data-timeline-rows': '' });
         expect(rows.props.style.visibility).toBeUndefined();
         expect(findTimelineContentBox(renderer!)!.props.justifyContent).toBe('Start');
