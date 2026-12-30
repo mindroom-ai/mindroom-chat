@@ -240,7 +240,7 @@ describe('MessageNotificationsFeature', () => {
     expect(navigation.thread).toHaveBeenCalledWith(ROOM, '$root');
   });
 
-  it('suppresses an ignored reply despite a push highlight, but not a waking mention', () => {
+  it('suppresses an ignored reply despite a highlight, but not a sibling reply or waking mention', () => {
     const store = createStore();
     const watermark = Date.now() - 1_000;
     store.set(ignoredThreadsAccountAtom, {
@@ -253,6 +253,18 @@ describe('MessageNotificationsFeature', () => {
     arrive(message({ msgtype: 'm.text', body: 'The sage is ready.', 'm.relates_to': relation }));
     expect(FakeNotification.shown).toHaveLength(0);
     expect(playChime).not.toHaveBeenCalled();
+
+    arrive(
+      message({
+        msgtype: 'm.text',
+        body: 'The apple trees are ready.',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$trees' },
+      })
+    );
+    expect(FakeNotification.shown.map((note) => note.options.body)).toEqual([
+      'Maya Chen: The apple trees are ready.',
+    ]);
+
     arrive(
       message({
         msgtype: 'm.text',
@@ -262,8 +274,11 @@ describe('MessageNotificationsFeature', () => {
       })
     );
     // The notification listener runs without a wake listener changing the account copy.
-    expect(FakeNotification.shown).toHaveLength(1);
-    expect(playChime).toHaveBeenCalledTimes(1);
+    expect(FakeNotification.shown.map((note) => note.options.body)).toEqual([
+      'Maya Chen: The apple trees are ready.',
+      'Maya Chen: Would you water the sage?',
+    ]);
+    expect(playChime).toHaveBeenCalledTimes(2);
   });
 
   it('opens the room for a message outside threads', () => {
