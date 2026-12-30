@@ -26,6 +26,7 @@ import {
 } from '../event-store/cache/eventCacheEditUtils';
 import { removeAggregatedReactionByEventId } from '../event-store/engine/redactionCacheLifecycle';
 import { useThreadEventRefresh } from '../event-store/threads/useThreadEventRefresh';
+import type { AppendThreadEvents } from '../event-store/threads/types';
 import {
   buildResolveConfirmedEventId,
   getThreadInitialRenderMode,
@@ -245,7 +246,7 @@ export const useThreadRenderState = ({
   /** In a fork draft, the row of its fork point, the last of `threadEvents`. */
   forkPointIndex: number | undefined;
   threadInitialRenderMode: ThreadInitialRenderMode;
-  setSupplementalThreadEvents: (expectedThreadId: string, events: MatrixEvent[]) => void;
+  setSupplementalThreadEvents: AppendThreadEvents;
   resetThreadRenderState: (nextThreadId: string) => void;
   /** The thread's rows as they show once nothing holds them, read now (no render needed). */
   getThreadRenderEvents: (expectedThreadId: string) => MatrixEvent[];
@@ -270,8 +271,8 @@ export const useThreadRenderState = ({
     setThreadEventRefreshTick((tick) => tick + 1);
   }, []);
 
-  const setSupplementalThreadEvents = useCallback(
-    (expectedThreadId: string, events: MatrixEvent[]) => {
+  const setSupplementalThreadEvents = useCallback<AppendThreadEvents>(
+    (expectedThreadId, events, adopt) => {
       const ownEvents = events.filter((mEvent) => {
         if (mEvent.getId() === expectedThreadId) return true;
         const relation = mEvent.getRelation();
@@ -309,6 +310,8 @@ export const useThreadRenderState = ({
         resolveConfirmedId,
         expectedThreadId
       );
+
+      if (adopt) mergedEvents.forEach(adopt);
 
       const redactedRelationTargets = hydrateCachedEvents({
         room,

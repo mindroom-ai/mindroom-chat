@@ -3175,6 +3175,7 @@
       "hint": "Type to search messages in all your rooms.",
       "encrypted": "The server can't search encrypted rooms.",
       "seeAll": "See all results",
+      "showMore": "Show more messages",
       "seeAllDescription": "Open Message Search with filters",
       "thread": "Thread"
     },
@@ -3591,7 +3592,7 @@
       },
       "pinAndTag": {
         "title": "Pin and tag",
-        "text": "Press the pin on a card, or Pin thread in Thread options (⋯), to keep a thread at the top. Edit tags in Thread options labels a thread, and you can filter by tag."
+        "text": "Press the pin on a card, or Pin in room in Thread options (⋯), to keep a thread at the top. Edit tags in Thread options labels a thread, and you can filter by tag."
       },
       "filters": {
         "title": "Filters hide resolved threads",

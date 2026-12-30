@@ -10,6 +10,7 @@ import {
   createDefaultThreadFilterState,
   createThreadFixture,
   joinRoom,
+  postReadReceipt,
   registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
@@ -37,13 +38,14 @@ for (const theme of ['light', 'dark']) {
     const run = randomUUID().slice(0, 8);
     const viewer = await registerDisposableUser(`trigger_reader_${run}`, 'fixture-reader-password');
     const agent = await registerAgentAccount(HOMESERVER, 'helper');
-    const { roomId, rootId } = await createThreadFixture(HOMESERVER, viewer.accessToken, {
+    const { roomId, rootId, replyId } = await createThreadFixture(HOMESERVER, viewer.accessToken, {
       name: 'Release desk',
       rootBody: 'Follow the documentation project',
       replyBody: 'Use this thread to collect notable releases.',
       invite: [agent.userId],
     });
     await joinRoom(HOMESERVER, agent.accessToken, roomId);
+    await postReadReceipt(HOMESERVER, viewer.accessToken, roomId, replyId, rootId);
     await page.route('**/config.json', async (route) => {
       const response = await route.fetch();
       const config = (await response.json()) as Record<string, Record<string, unknown>>;
@@ -57,61 +59,56 @@ for (const theme of ['light', 'dark']) {
         },
       });
     });
-    await page.route(`${API}/api/client-sessions/health`, (route) =>
-      route.fulfill({ status: 200, headers, json: { status: 'ok', service: 'mindroom' } })
-    );
-    await page.route(`${API}/api/client-sessions`, (route) =>
-      route.fulfill({
-        headers,
-        json: {
-          session_token: 'fixture-trigger-session',
-          user_id: viewer.userId,
-          expires_at: Math.floor(Date.now() / 1000) + 3600,
-        },
-      })
-    );
-    // This fixture serves the legacy per-room trigger API, not the client-wide endpoint.
-    await page.route(`${API}/api/client/triggers`, (route) =>
-      route.fulfill({ status: 404, headers })
-    );
     const description = 'Watch for new release notes';
     const triggerId = 'release-notes';
-    const triggersUrl = `${API}/api/rooms/${encodeURIComponent(roomId)}/triggers`;
+    const triggerPath = `/api/rooms/${encodeURIComponent(roomId)}/triggers/${triggerId}`;
     let enabled = true;
-    const triggerUrl = `${triggersUrl}/${triggerId}`;
-    await page.route(
-      (url) => url.href === triggersUrl || url.href === triggerUrl,
-      (route) => {
-        const method = route.request().method();
-        if (method === 'OPTIONS') return route.fulfill({ headers, status: 204 });
-        if (method === 'PATCH') {
-          expect(route.request().url()).toBe(triggerUrl);
-          expect(route.request().postDataJSON()).toEqual({ enabled: false });
+    // Stub the whole origin so unrelated dashboard requests cannot demote the direct transport.
+    await page.route(`${API}/**`, (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      switch (`${request.method()} ${new URL(request.url()).pathname}`) {
+        case 'GET /api/client-sessions/health':
+          return route.fulfill({ headers, json: { status: 'ok', service: 'mindroom' } });
+        case 'POST /api/client-sessions':
+          return route.fulfill({
+            headers,
+            json: {
+              session_token: 'fixture-trigger-session',
+              user_id: viewer.userId,
+              expires_at: Math.floor(Date.now() / 1000) + 3600,
+            },
+          });
+        case 'GET /api/client/triggers':
+          return route.fulfill({
+            headers,
+            json: {
+              rooms: {
+                [roomId]: [
+                  {
+                    trigger_id: triggerId,
+                    kind: 'room_message',
+                    relation: 'target',
+                    description,
+                    target_room_id: roomId,
+                    target_thread_id: rootId,
+                    thread_mode: 'thread',
+                    enabled,
+                    owner_user_id: viewer.userId,
+                    can_manage: true,
+                  },
+                ],
+              },
+            },
+          });
+        case `PATCH ${triggerPath}`:
+          expect(request.postDataJSON()).toEqual({ enabled: false });
           enabled = false;
           return route.fulfill({ headers, status: 204 });
-        }
-        expect(method).toBe('GET');
-        return route.fulfill({
-          headers,
-          json: {
-            triggers: [
-              {
-                trigger_id: triggerId,
-                kind: 'room_message',
-                relation: 'target',
-                description,
-                target_room_id: roomId,
-                target_thread_id: rootId,
-                thread_mode: 'thread',
-                enabled,
-                owner_user_id: viewer.userId,
-                can_manage: true,
-              },
-            ],
-          },
-        });
+        default:
+          return route.fulfill({ headers, status: 404 });
       }
-    );
+    });
     await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
     await seedRoomOverviewState({
       page,
@@ -142,6 +139,9 @@ for (const theme of ['light', 'dark']) {
     const card = page.locator(`[data-compact-room-view] [data-thread-root-id="${rootId}"]`);
     const section = (id: string) => page.locator(`[data-compact-section="${id}"]`);
     const banner = page.locator('[data-thread-context-banner]');
+    const mainNav = page.getByRole('navigation', { name: 'Main' });
+    const menu = page.getByRole('menu', { name: 'Thread options', exact: true });
+    const personalPin = menu.getByRole('menuitem', { name: 'Pin to my sidebar', exact: true });
     const chip = banner.getByRole('button', { name: /Open room triggers/ });
     const back = banner.getByRole('button', { name: 'Back', exact: true });
     await expect(card).toBeVisible({ timeout: 60_000 });
@@ -185,12 +185,30 @@ for (const theme of ['light', 'dark']) {
       await back.click();
       await expect(section('later')).toBeVisible();
       await expect(card).not.toHaveAttribute('data-thread-unread');
+
+      await mainNav.getByRole('button', { name: 'Direct Messages', exact: true }).click();
+      const recentList = page.getByTestId('recently-opened-nav-list');
+      if (!(await recentList.isVisible())) {
+        await page.locator('button[data-category-id="mindroom|recently-opened"]').click();
+      }
+      const recent = recentList.getByRole('button', {
+        name: /^Open thread: Follow the documentation project/,
+      });
+      await recent.press('Shift+F10');
+      await expect(menu).toBeVisible();
+      await expect(personalPin).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await mainNav.getByRole('button', { name: 'Home', exact: true }).click();
     }
     await card.click();
     await expect(banner).toBeVisible();
     if (!before) {
       await expect(banner).toHaveAttribute('data-banner-later', 'true');
       await expect(chip).toHaveText(description);
+      await banner.getByRole('button', { name: 'Thread options', exact: true }).click();
+      await expect(menu).toBeVisible();
+      await expect(personalPin).toHaveCount(0);
+      await page.keyboard.press('Escape');
     }
     const bannerBackground = await banner.evaluate(
       (node) => getComputedStyle(node).backgroundColor

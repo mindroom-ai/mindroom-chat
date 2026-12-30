@@ -4,6 +4,14 @@ import type { ThreadForkRef } from './threadFork';
 import type { ThreadPresentationSnapshot as ResolvedThreadPresentation } from './threadPresentation';
 import type { ThreadWaitingKind } from './threadWorkflow';
 
+/** Transfer an accepted repair instance before publishing it. */
+export type AdoptRepairEvent = (event: MatrixEvent) => void;
+export type AppendThreadEvents = (
+  threadId: string,
+  events: MatrixEvent[],
+  adopt?: AdoptRepairEvent
+) => void;
+
 export type ThreadId = {
   roomId: string;
   threadRootId: string;
@@ -187,6 +195,7 @@ export type RecentThreadViewModel = {
   openedAt: number;
   roomName: string;
   summaryText: string;
+  record: ThreadRecord;
   persistableSummaryText?: string;
   shouldRekey: boolean;
 };

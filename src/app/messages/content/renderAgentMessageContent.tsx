@@ -53,7 +53,7 @@ import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
 import { ReplyReasoning } from '../agent-run/Reasoning';
 import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
-import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
+import { ReplyRestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
 import { prepareAgentReplyDom } from '../agent-run/replyDom';
 import { firstCanvasSlotIndex, getReplySlot, parseRenderedHtml } from '../agent-run/replyDomNodes';
@@ -245,7 +245,7 @@ function AgentRenderBody({
               );
           } else if (slot) {
             return slot.kind === 'restartSeam' ? (
-              <RestartSeam count={slot.count} />
+              <ReplyRestartSeam count={slot.count} />
             ) : (
               (renderQuestionCard?.(true) ?? null)
             );

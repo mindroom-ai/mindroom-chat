@@ -51,7 +51,7 @@ export { Home } from '../sidebar/home/Home';
 export { Direct } from '../sidebar/direct/Direct';
 export { DirectCreate } from '../sidebar/direct/DirectCreate';
 export { SpaceRouteProvider } from '../sidebar/space/Space';
-export { Lobby } from '../spaces/lobby/Lobby';
+export { Lobby } from './SpaceLobby';
 export { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
 export { Canvases } from '../canvas/page/Canvases';
 export { AccountUsagePage as UsagePage } from '../computer/AccountUsagePage';

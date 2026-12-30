@@ -1,4 +1,11 @@
-import { EventTimelineSet, IEvent, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import {
+  EventStatus,
+  EventTimelineSet,
+  IEvent,
+  MatrixEvent,
+  RelationType,
+  Room,
+} from 'matrix-js-sdk';
 import { Relations } from 'matrix-js-sdk/lib/models/relations';
 import {
   cloneRawEvent,
@@ -277,6 +284,12 @@ type RelationAggregationTarget = {
   timelineSet?: EventTimelineSet;
 };
 
+// A failed attempt leaves the SDK listener armed for another try, including across mounts.
+const pendingRelationOwners = new WeakMap<
+  MatrixEvent,
+  WeakSet<RelationAggregationTarget['relations']>
+>();
+
 const removeMatchingAggregatedRelationEvent = (
   relations: Relations | undefined,
   eventId: string | undefined
@@ -337,6 +350,15 @@ export const reconcileRelationEventsWithAggregation = (
     if (eventId && seenRelationEventIds?.has(eventId)) return;
 
     targets.forEach(({ relations, timelineSet }) => {
+      if (
+        mEvent.status !== EventStatus.CANCELLED &&
+        (mEvent.isBeingDecrypted() || mEvent.shouldAttemptDecryption())
+      ) {
+        let owners = pendingRelationOwners.get(mEvent);
+        if (!owners) pendingRelationOwners.set(mEvent, (owners = new WeakSet()));
+        if (owners.has(relations)) return;
+        owners.add(relations);
+      }
       relations.aggregateChildEvent(mEvent, timelineSet);
     });
 

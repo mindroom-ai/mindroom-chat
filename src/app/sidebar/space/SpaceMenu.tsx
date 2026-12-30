@@ -1,18 +1,16 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import type { Room } from 'matrix-js-sdk';
 import { copyToClipboard } from '../../lib/dom';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { useVisibleRooms } from '../../matrix/state/archivedRooms';
 import { useSpaceNavigationRooms } from '../../matrix/state/useSpaceSearchRooms';
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { getSpaceLobbyPath } from '../../routes/pathUtils';
-import { removeSpaceChild } from '../../spaces/lobby/spaceChildren';
 import {
   getSpaceShareLink,
   SpaceAddMenuEntries,
@@ -22,42 +20,17 @@ import {
 } from '../../spaces/SpaceActions';
 import { SpaceOpeningPageMenu } from '../../spaces/SpaceOpeningPageMenu';
 import { CollapsibleMenuChoices } from '../../ui/CollapsibleMenuChoices';
-import { revealDirectionControls } from '../../ui/directional';
 import { Line } from '../../ui/glass/GlassPrimitives';
-import { MenuEntry, MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
-import { useRoomOrders } from '../room-nav/roomOrder';
-import { RoomSortDisclosure, type RoomSortOptions } from '../room-nav/RoomSortMenuContent';
+import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
+import {
+  ActivityTimesMenuEntry,
+  RoomSortDisclosure,
+  type RoomSortOptions,
+} from '../room-nav/RoomSortMenuContent';
 
 export const SPACE_MENU_WIDTH = 300;
 
 type Disclosure = 'add' | 'open' | 'sort';
-
-function RemoveFromParentMenuEntry({
-  spaceId,
-  parentSpace,
-  onClose,
-}: {
-  spaceId: string;
-  parentSpace: Room;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const client = useMatrixClient();
-  const { canAdd } = useSpaceQuickPermissions(parentSpace);
-  const name = useRoomName(parentSpace);
-  if (!canAdd) return null;
-  return (
-    <MenuEntry
-      label={t('featureUi.subRooms.takeOff', { name: revealDirectionControls(name) })}
-      icon={Icons.Delete}
-      critical
-      onSelect={() => {
-        onClose();
-        void removeSpaceChild(client, parentSpace.roomId, spaceId);
-      }}
-    />
-  );
-}
 
 /** Shared by the rail, tree sections, and focused space header. Dialogs live with the caller. */
 export function SpaceMenu({
@@ -65,13 +38,15 @@ export function SpaceMenu({
   sort,
   dialogs,
   onClose,
-  parentSpace,
+  suggestedListing,
+  removeListing,
 }: {
   space: Room;
   sort: RoomSortOptions;
   dialogs: SpaceQuickDialogHandlers;
   onClose: () => void;
-  parentSpace?: Room;
+  suggestedListing?: ReactNode;
+  removeListing?: ReactNode;
 }) {
   const { t } = useTranslation();
   const client = useMatrixClient();
@@ -79,7 +54,6 @@ export function SpaceMenu({
   const openSpaceSettings = useOpenRoomSettings();
   const permissions = useSpaceQuickPermissions(space);
   const readRoomIds = useVisibleRooms(useSpaceNavigationRooms(space.roomId));
-  const { showTimes, setShowTimes } = useRoomOrders();
   const [openDisclosure, setOpenDisclosure] = useState<Disclosure | null>(null);
   const disclosure = (kind: Disclosure) => ({
     expanded: openDisclosure === kind,
@@ -143,12 +117,7 @@ export function SpaceMenu({
           {...disclosure('open')}
         />
         <RoomSortDisclosure {...sort} {...disclosure('sort')} icon={Icons.Sort} onClose={onClose} />
-        <MenuSwitchEntry
-          label={t('featureUi.roomOrder.showActivityTimes')}
-          icon={Icons.Clock}
-          checked={showTimes}
-          onToggle={() => setShowTimes(!showTimes)}
-        />
+        <ActivityTimesMenuEntry />
       </MenuGroup>
       <Line size="300" />
       <MenuGroup>
@@ -161,16 +130,11 @@ export function SpaceMenu({
             openSpaceSettings(space.roomId);
           }}
         />
+        {suggestedListing}
       </MenuGroup>
       <Line size="300" />
       <MenuGroup>
-        {parentSpace && (
-          <RemoveFromParentMenuEntry
-            spaceId={space.roomId}
-            parentSpace={parentSpace}
-            onClose={onClose}
-          />
-        )}
+        {removeListing}
         <MenuEntry
           label={t('sharedUi.space.leaveSpace')}
           icon={Icons.ArrowGoLeft}

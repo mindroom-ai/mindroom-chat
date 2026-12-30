@@ -20,6 +20,7 @@ import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/lon
 import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
 import { MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY } from '../matrix/protocol/transcribingPlaceholder';
 import { buildCanvasResponseContent } from '../messages/canvas/canvasMessages';
+import * as blocks from '../messages/html/blocks';
 import { fetchUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import {
   columnWrapCharsForWidth,
@@ -640,10 +641,12 @@ describe('message row estimation', () => {
         events: [{ type: 'tool_call_completed', tool_name: 'shell', body_line: 21, at: 20 }],
       },
     });
+    const message = agentEv('$v3', preview);
+    const opts = { ...PHONE, longTextCacheOwner: owner };
+    const coldPx = threadH(message, undefined, opts);
     await hydrateLongTextSource(getLongTextSource(preview)!, async () => sidecarJson, owner);
-    expect(
-      threadH(agentEv('$v3', preview), undefined, { ...PHONE, longTextCacheOwner: owner })
-    ).toBe(8 + 28 + 22 + 60);
+    expect(threadH(message, undefined, opts)).toBe(8 + 28 + 22 + 60);
+    expect(coldPx).not.toBe(8 + 28 + 22 + 60);
   });
 
   it('folds finished work even when tool calls are shown', () => {
@@ -834,6 +837,65 @@ describe('message row estimation', () => {
 });
 
 describe('row estimate reuse and edit awareness', () => {
+  it('reuses two Markdown body prices on row misses, but drops them on parser fallback', () => {
+    const content = text(`**Report:** ${'Verified each item in the review. '.repeat(8)}`);
+    const estimate = (event: MatrixEvent, wrapChars: number) =>
+      continuedH(event, { ...FINE, wrapChars, matchMessageLink: () => undefined });
+    const message = agentEv('$report', content);
+    const narrow = estimate(agentEv('$cold', content), 24);
+    const middle = estimate(agentEv('$cold', content), 48);
+    const wide = estimate(agentEv('$cold', content), 72);
+    expect(narrow).toBeGreaterThan(middle);
+    expect(middle).toBeGreaterThan(wide);
+    const format = vi.spyOn(blocks, 'formatMarkdownTextBodyAsHtml');
+    try {
+      expect([24, 48, 24, 48].map((width) => estimate(message, width))).toEqual([
+        narrow,
+        middle,
+        narrow,
+        middle,
+      ]);
+      expect(format).toHaveBeenCalledTimes(2);
+      expect(estimate(message, 72)).toBe(wide);
+      expect(estimate(message, 48)).toBe(middle);
+      expect(format).toHaveBeenCalledTimes(3);
+      expect(estimate(message, 24)).toBe(narrow);
+      expect(format).toHaveBeenCalledTimes(4);
+
+      format.mockReturnValueOnce('');
+      estimate(message, 48);
+      expect(estimate(message, 24)).toBe(narrow);
+      expect(format).toHaveBeenCalledTimes(6);
+    } finally {
+      format.mockRestore();
+    }
+  });
+
+  it('reprices the same Markdown when tool controls, reasoning, or completion change', () => {
+    const body = `**Plan:** ${'Check the ridge. '.repeat(8)}\n\n🔧 \`shell\` [1]\n\nDone.`;
+    const content = text(body, {
+      'io.mindroom.ai_run': AI_RUN,
+      'io.mindroom.stream_status': 'streaming',
+    });
+    const message = agentEv('$report', content);
+    const check = (opts: ThreadOpts = FINE) => {
+      const px = continuedH(message, opts);
+      expect(px).toBe(continuedH(agentEv('$cold', message.getContent()), opts));
+      return px;
+    };
+    const streaming = check();
+    expect(check(COARSE)).toBeGreaterThan(streaming);
+    expect(check()).toBe(streaming);
+    expect(check(SHOW_TOOLS)).toBeGreaterThan(streaming);
+    expect(check()).toBe(streaming);
+    message.getContent()['io.mindroom.reasoning'] = { text: 'Reviewing.' };
+    const reasoning = check();
+    expect(reasoning).toBeGreaterThan(streaming);
+    const finished = { ...message.getContent(), 'io.mindroom.stream_status': 'completed' };
+    message.makeReplaced(editEv('$edit', '$report', finished, { sender: AGENT }));
+    expect(check()).toBeLessThan(reasoning);
+  });
+
   it('reuses WeakMap entries until content, edits, metadata, or redaction change', () => {
     const reply = ev({ content: text('one\ntwo') });
     const relation = vi.spyOn(reply, 'getRelation');
@@ -1135,6 +1197,46 @@ describe('cached URL preview estimates', () => {
         matchMessageLink: (url) => (url === film ? pluginLink : undefined),
       })
     ).toBe(noPreview + 258);
+  });
+
+  it('reuses edited Markdown but reprices previews and checks the latest body', async () => {
+    const { cache, opts } = setup();
+    await cache(guide, banner);
+    const pluginLink = { tag: 'test', Component: () => null };
+    const filtered = { ...opts, matchMessageLink: () => pluginLink };
+    const body = `**Notes** ${'ridge '.repeat(5)}\n${guide}`;
+    const changed = body.replaceAll('ridge ', 'ridge\n');
+    const custom = html('<p>Short.</p>', changed);
+    const previewPx = continuedH(agentEv('$cold', text(body)), opts);
+    const filteredPx = continuedH(agentEv('$cold', text(body)), filtered);
+    const editedPx = continuedH(agentEv('$cold', text(changed)), filtered);
+    const customPx = continuedH(agentEv('$cold', custom), filtered);
+    expect(changed).toHaveLength(body.length);
+    expect(previewPx).toBeGreaterThan(filteredPx);
+    expect(editedPx).not.toBe(filteredPx);
+    expect(customPx).not.toBe(editedPx);
+
+    const message = agentEv('$report', text('Draft.'));
+    const edit = (id: string, content: Record<string, unknown>) =>
+      message.makeReplaced(editEv(id, '$report', content, { sender: AGENT }));
+    const format = vi.spyOn(blocks, 'formatMarkdownTextBodyAsHtml');
+    try {
+      edit('$first', text(body));
+      expect(continuedH(message, opts)).toBe(previewPx);
+      expect(continuedH(message, filtered)).toBe(filteredPx);
+      expect(format).toHaveBeenCalledTimes(1);
+
+      edit('$second', text(changed));
+      expect(continuedH(message, filtered)).toBe(editedPx);
+      expect(format).toHaveBeenCalledTimes(2);
+      edit('$custom', custom);
+      expect(continuedH(message, filtered)).toBe(customPx);
+      edit('$plain', text(changed));
+      expect(continuedH(message, filtered)).toBe(editedPx);
+      expect(format).toHaveBeenCalledTimes(3);
+    } finally {
+      format.mockRestore();
+    }
   });
 
   it.each([21, 240])(

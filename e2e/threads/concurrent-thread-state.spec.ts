@@ -292,7 +292,7 @@ const moderatorPins = async (open: Open, engine: string, testInfo: TestInfo) => 
     await header.getByRole('button', { name: 'Thread options' }).click();
     const menu = page.getByRole('menu', { name: 'Thread options' });
     await expect(menu).toBeVisible();
-    const hasPin = (await menu.getByRole('menuitem', { name: 'Pin thread' }).count()) > 0;
+    const hasPin = (await menu.getByRole('menuitem', { name: 'Pin in room' }).count()) > 0;
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     return hasPin;

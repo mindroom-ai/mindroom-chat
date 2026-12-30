@@ -22,12 +22,7 @@ export type CommandPaletteRecall = {
   items: ExecutableCommandPaletteItem[];
   ready?: boolean;
   busy?: boolean;
-  note?:
-    | 'recall.messageUnavailable'
-    | 'recall.offline'
-    | 'recall.partial'
-    | 'recall.missingKeys'
-    | 'recall.limited';
+  note?: 'recall.messageUnavailable' | 'recall.partial' | 'recall.missingKeys' | 'recall.limited';
 };
 export type UseCommandPaletteRecall = (
   parsed: RecallQuery,
@@ -260,15 +255,13 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const note =
     unavailable === key
       ? 'recall.messageUnavailable'
-      : !navigator.onLine
-        ? 'recall.offline'
-        : coverage.partial
-          ? 'recall.partial'
-          : coverage.missingKeys
-            ? 'recall.missingKeys'
-            : coverage.limited
-              ? 'recall.limited'
-              : undefined;
+      : coverage.partial
+        ? 'recall.partial'
+        : coverage.missingKeys
+          ? 'recall.missingKeys'
+          : coverage.limited
+            ? 'recall.limited'
+            : undefined;
   return {
     items,
     ready: lexical?.key === key,

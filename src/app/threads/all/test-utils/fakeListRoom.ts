@@ -93,7 +93,15 @@ export const makeFakeListRoom = (
     getThread: (id: string) => {
       const rootEvent = knownRoots.get(id);
       return rootEvent
-        ? { rootEvent, findEventById: () => rootEvent, initialize: () => Promise.resolve() }
+        ? {
+            rootEvent,
+            events: [],
+            findEventById: () => rootEvent,
+            initialize: () => Promise.resolve(),
+            getUnfilteredTimelineSet: () => ({
+              getLiveTimeline: () => ({ getNeighbouringTimeline: () => null }),
+            }),
+          }
         : undefined;
     },
     findEventById: (id: string) => knownRoots.get(id),
@@ -119,6 +127,7 @@ export const makeFakeListClient = (
   const mx = {
     getSafeUserId: () => ME,
     getUserId: () => ME,
+    getAccountData: () => undefined,
     getHomeserverUrl: () => 'https://example.org',
     getRoom: (id: string) => roomMap.get(id) ?? null,
     getSyncState: () => SyncState.Syncing,
