@@ -236,6 +236,7 @@ type AbnormalDatabasePromise = Promise<IDBPDatabase<AbnormalDeepTraceDB>>;
 
 let databaseOpening: DatabaseOpening | undefined;
 let liveWriteSequence = 0;
+let syncSaveTraceEpoch = 0;
 let abnormalDatabasePromise: AbnormalDatabasePromise | undefined;
 let runtime: Runtime | undefined;
 let requestSequence = 0;
@@ -384,6 +385,7 @@ const STATIC_EVENT_NAMES = new Set([
   'storage.indexeddb_loss_reload',
   'storage.sync_store.degraded',
   'storage.sync_store.failed',
+  'storage.sync_store.saved',
   'storage.sync_store.stopped',
   'sync.saved_replay.failed',
   'trace.build.known',
@@ -987,6 +989,21 @@ const getErrorCode = (value: unknown): number => {
   );
 };
 
+/** Capture only commits begun in this trace, with settlement measured after synchronous enqueue. */
+export const startSyncStoreSaveTrace = () => {
+  if (!isDeepTraceRecording()) return undefined;
+  const epoch = syncSaveTraceEpoch;
+  return (constructionMs: number, enqueueMs: number, settlementMs: number, joinedRooms: number) => {
+    if (epoch !== syncSaveTraceEpoch) return;
+    recordDeepTraceEvent('storage.sync_store.saved', {
+      construction_ms: roundMetric(constructionMs),
+      enqueue_ms: roundMetric(enqueueMs),
+      settlement_ms: roundMetric(settlementMs),
+      joined_rooms: joinedRooms,
+    });
+  };
+};
+
 /**
  * What a failure did to the Matrix sync store's saved data. 'failed': a save failed, the data is
  * kept and the save is tried again (of the saves that fail in a row, only the first is recorded).
@@ -1491,6 +1508,7 @@ const withAbnormalDatabase = async <T>(
 const stop = (target: Runtime, clearUnavailable = false): void => {
   const wasStarting = target.starting;
   target.activationSequence += 1;
+  syncSaveTraceEpoch += 1;
   if (target.enabled) {
     recordDeepTraceEvent('trace.session.stop', undefined, { flush: true });
   }
@@ -1942,6 +1960,7 @@ const clearAbnormalStore = async (storage: Storage | undefined): Promise<void> =
 };
 
 export const clearDeepTrace = async (): Promise<void> => {
+  syncSaveTraceEpoch += 1;
   const target = runtime;
   const storage = target?.storage ?? getSafeLocalStorage();
   if (target) {
