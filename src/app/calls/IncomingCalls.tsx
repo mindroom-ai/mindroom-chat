@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
+import {
+  MatrixRTCSessionEvent,
+  type MatrixRTCSessionEventHandlerMap,
+} from 'matrix-js-sdk/lib/matrixrtc';
 import { Box, Icon, Icons, Text } from 'folds';
 import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -18,7 +22,7 @@ import { settingsAtom } from '../preferences/settings';
 import { Surface } from '../ui/glass/GlassPrimitives';
 import { MINDROOM_FAVICON_SRC } from '../ui/branding/branding';
 import { activeMemberships } from './callMemberships';
-import { declineRing, watchRings, type IncomingRing } from './callRings';
+import { declineRing, rememberHandledRing, watchRings, type IncomingRing } from './callRings';
 import {
   desktopBridge,
   isAppWindowFocused,
@@ -266,11 +270,23 @@ export function IncomingCalls() {
   useEffect(() => {
     if (!ring) return undefined;
     const room = mx.getRoom(ring.roomId);
+    if (!room) return undefined;
+    const session = mx.matrixRTC.getRoomSession(room);
     const check = () => {
-      if (!isRingCallLive(mx, room, ring.expiresAt)) setRing(undefined);
+      if (!isRingCallLive(mx, room, ring.expiresAt)) {
+        setRing((current) => (current === ring ? undefined : current));
+      }
     };
+    const onMemberships: MatrixRTCSessionEventHandlerMap[MatrixRTCSessionEvent.MembershipsChanged] =
+      (before, after) => {
+        if (before.length || after.length) check();
+      };
+    session.on(MatrixRTCSessionEvent.MembershipsChanged, onMemberships);
     const timer = window.setInterval(check, 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      session.off(MatrixRTCSessionEvent.MembershipsChanged, onMemberships);
+    };
   }, [mx, ring]);
 
   useEffect(() => {
@@ -280,8 +296,12 @@ export function IncomingCalls() {
   const room = ring ? mx.getRoom(ring.roomId) : undefined;
   if (!ring || !room || active) return null;
 
-  const answer = () => {
+  const dismiss = () => {
+    rememberHandledRing(mx.getSafeUserId(), ring);
     setRing(undefined);
+  };
+  const answer = () => {
+    dismiss();
     navigateRoom(room.roomId);
     void startCall({ room, kind: 'room', microphone: true, video: ring.video }).then((result) => {
       // Another tab of this session is in a call, or the call could not start: the room's call
@@ -290,7 +310,7 @@ export function IncomingCalls() {
     });
   };
   const decline = () => {
-    setRing(undefined);
+    dismiss();
     declineRing(mx, ring).catch(() => undefined);
   };
 
@@ -301,7 +321,7 @@ export function IncomingCalls() {
       onAnswer={answer}
       onDecline={decline}
       onOpen={() => navigateRoom(room.roomId)}
-      onIgnore={() => setRing(undefined)}
+      onIgnore={dismiss}
     />
   );
 }

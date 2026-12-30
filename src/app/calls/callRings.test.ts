@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ClientEvent,
   EventType,
   KnownMembership,
   MatrixEvent,
@@ -15,7 +17,9 @@ import {
   declinedRingId,
   MAX_RING_JOINED_MEMBERS,
   readRing,
+  rememberHandledRing,
   watchRings,
+  type IncomingRing,
 } from './callRings';
 
 const ME = '@me:example.org';
@@ -115,27 +119,49 @@ describe('declinedRingId', () => {
 describe('watchRings', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
   });
 
   /**
    * A started client that delivers events live from sync, before the watcher starts too (its
    * recorder keeps them), in rooms the user is in except `left`; decryption has already run on them.
    */
-  const syncingClient = (left: string[] = []) => {
+  const syncingClient = (left: string[] = [], userId = ME) => {
+    const rooms = new Map<string, KnownMembership | null>();
+    const memberships: { userId: string; createdTs: () => number; isExpired: () => boolean }[] = [];
+    const state: MatrixEvent[] = [];
+    const getRoom = (roomId: string) =>
+      rooms.get(roomId) === null
+        ? null
+        : {
+            roomId,
+            getMyMembership: () => rooms.get(roomId) ?? KnownMembership.Join,
+            getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => state }) }),
+            findEventById: () => undefined,
+          };
     const mx = Object.assign(new EventEmitter(), {
-      getSafeUserId: () => ME,
+      getSafeUserId: () => userId,
       decryptEventIfNeeded: vi.fn(async () => undefined),
-      getRoom: (roomId: string) => ({
-        getMyMembership: () =>
-          left.includes(roomId) ? KnownMembership.Leave : KnownMembership.Join,
-      }),
+      getRoom,
+      matrixRTC: {
+        getRoomSession: () => ({
+          memberships,
+          ensureRecalculateSessionMembers: () => Promise.resolve(),
+        }),
+      },
     }) as unknown as MatrixClient & EventEmitter;
+    left.forEach((id) => rooms.set(id, KnownMembership.Leave));
     recordRecentLiveEvents(mx);
     const deliver = async (event: MatrixEvent) => {
       mx.emit(RoomEvent.Timeline, event, undefined, false, false, { liveEvent: true });
       await new Promise((resolve) => setTimeout(resolve, 0));
     };
-    return { mx, deliver };
+    const storeRoom = (roomId: string, membership: KnownMembership) => {
+      rooms.set(roomId, membership);
+      mx.emit(ClientEvent.Room, getRoom(roomId));
+    };
+    return { mx, deliver, rooms, memberships, state, storeRoom };
   };
 
   /** An encrypted event the SDK could not decrypt yet, until its room key arrives. */
@@ -207,8 +233,9 @@ describe('watchRings', () => {
     ring.failAgain();
     expect(onRing).not.toHaveBeenCalled();
     ring.keyArrives();
-
-    expect(onRing).toHaveBeenCalledWith(expect.objectContaining({ eventId: '$ring' }));
+    await vi.waitFor(() =>
+      expect(onRing).toHaveBeenCalledWith(expect.objectContaining({ eventId: '$ring' }))
+    );
     expect(ring.event.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
     stop();
   });
@@ -232,10 +259,8 @@ describe('watchRings', () => {
     const { mx } = syncingClient();
     const stop = watchRings(mx, { onRing: vi.fn(), onDeclined: vi.fn() });
     const late = undecrypted(notification({}));
-    const pendingAtStop = undecrypted(notification({}));
 
     mx.emit(RoomEvent.Timeline, late.event, undefined, false, false, { liveEvent: true });
-    mx.emit(RoomEvent.Timeline, pendingAtStop.event, undefined, false, false, { liveEvent: true });
     await vi.advanceTimersByTimeAsync(0);
     expect(late.event.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
     await vi.advanceTimersByTimeAsync(120_000);
@@ -289,8 +314,8 @@ describe('watchRings', () => {
     const { heard, stop } = watchHeard(mx);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    // The decline follows the ring it says no to, and the newest ring comes last, so it shows.
-    expect(heard).toEqual(['ring $declined', 'declined $declined', 'ring $older', 'ring $newest']);
+    // A decline caught up in the same batch takes effect before the ring can be announced.
+    expect(heard).toEqual(['declined $declined', 'ring $older', 'ring $newest']);
     expect(mx.decryptEventIfNeeded).not.toHaveBeenCalledWith(history);
     expect(mx.decryptEventIfNeeded).toHaveBeenCalledTimes(5);
     stop();
@@ -324,8 +349,7 @@ describe('watchRings', () => {
     expect(heard).toEqual([]);
     await decrypted(decrypting);
     late.keyArrives();
-
-    expect(heard).toEqual(['ring $decrypting', 'ring $late']);
+    await vi.waitFor(() => expect(heard).toEqual(['ring $decrypting', 'ring $late']));
     stop();
   });
 
@@ -354,7 +378,7 @@ describe('watchRings', () => {
     // Newer than every caught-up ring, but read after a ring sync delivered live.
     newestKeyLate.keyArrives();
 
-    expect(heard).toEqual(['ring $newer', 'declined $declinedKeyLate', 'ring $live']);
+    expect(heard).toEqual(['declined $declinedKeyLate', 'ring $newer', 'ring $live']);
     stop();
   });
 
@@ -373,6 +397,133 @@ describe('watchRings', () => {
     await decrypted(declined);
 
     expect(heard).toEqual(['ring $newer', 'declined $declined', 'ring $older']);
+    stop();
+  });
+
+  it('rechecks a room stored after catch-up, but never rings for an invite or an expired ring', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const { mx, deliver, rooms, storeRoom } = syncingClient();
+    const joined = '!joined:example.org';
+    const invited = '!invited:example.org';
+    const tooLate = '!late:example.org';
+    rooms.set(joined, null);
+    rooms.set(invited, null);
+    rooms.set(tooLate, null);
+    await deliver(ringIn(joined, '$will-join', NOW));
+    await deliver(ringIn(invited, '$invite', NOW));
+    const { heard, stop } = watchHeard(mx);
+    await deliver(ringIn(tooLate, '$will-expire', NOW));
+    expect(heard).toEqual([]);
+
+    storeRoom(invited, KnownMembership.Invite);
+    storeRoom(invited, KnownMembership.Join);
+    storeRoom(joined, KnownMembership.Join);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(heard).toEqual(['ring $will-join']);
+    vi.setSystemTime(NOW + 30_000);
+    storeRoom(tooLate, KnownMembership.Join);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(heard).toEqual(['ring $will-join']);
+    stop();
+  });
+
+  it('does not replace a newer ring when an older live ring finally finds its room', async () => {
+    const { mx, deliver, rooms, storeRoom } = syncingClient();
+    const late = '!late:example.org';
+    rooms.set(late, null);
+    const { heard, stop } = watchHeard(mx);
+    await deliver(ringIn(late, '$older', Date.now()));
+    await deliver(notification({}, '@caller:example.org', Date.now()));
+    storeRoom(late, KnownMembership.Join);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(heard).toEqual(['ring $ring']);
+    stop();
+  });
+
+  it('keeps a handled event quiet on the next load for only its account, and prunes it at expiry', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const roomId = '!direct:example.org';
+    const ignored = ringIn(roomId, '$ignored', NOW);
+    const first = syncingClient();
+    const stopFirst = watchRings(first.mx, {
+      onRing: (ring) => rememberHandledRing(ME, ring),
+      onDeclined: vi.fn(),
+    });
+    await first.deliver(ignored);
+    stopFirst();
+
+    const next = syncingClient();
+    await next.deliver(ignored);
+    const reload = watchHeard(next.mx);
+    await next.deliver(ringIn(roomId, '$fresh', NOW));
+    expect(reload.heard).toEqual(['ring $fresh']);
+
+    const other = syncingClient([], '@other:example.org');
+    const otherWatch = watchHeard(other.mx);
+    await other.deliver(ignored);
+    expect(otherWatch.heard).toEqual(['ring $ignored']);
+    otherWatch.stop();
+
+    vi.setSystemTime(NOW + 30_000);
+    await next.deliver(ringIn(roomId, '$after-expiry', Date.now()));
+    expect(reload.heard).toEqual(['ring $fresh', 'ring $after-expiry']);
+    expect(sessionStorage.length).toBe(0);
+    reload.stop();
+  });
+
+  it('still rings when the browser blocks access to session storage', async () => {
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => {
+        throw new DOMException('Storage blocked', 'SecurityError');
+      },
+      setItem: () => {
+        throw new DOMException('Storage blocked', 'SecurityError');
+      },
+    });
+    const { mx, deliver } = syncingClient();
+    const onRing = vi.fn((ring: IncomingRing) => rememberHandledRing(ME, ring));
+    const stop = watchRings(mx, { onRing, onDeclined: vi.fn() });
+    await deliver(notification({}, '@caller:example.org', Date.now()));
+    expect(onRing).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it('does not announce an answered ring or a ring with a confirmed caller withdrawal', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW + 1000);
+    const roomId = '!direct:example.org';
+    const { mx, deliver, memberships, state } = syncingClient();
+    const { heard, stop } = watchHeard(mx);
+    memberships.push({ userId: ME, createdTs: () => NOW, isExpired: () => false });
+    await deliver(ringIn(roomId, '$answered', NOW));
+    memberships.length = 0;
+    state.push(
+      new MatrixEvent({
+        type: EventType.GroupCallMemberPrefix,
+        room_id: roomId,
+        event_id: '$withdrawn',
+        state_key: '_@caller:example.org_DEVICE_m.call',
+        sender: '@caller:example.org',
+        origin_server_ts: NOW + 500,
+        content: {},
+        unsigned: { replaces_state: '$caller-membership' },
+      })
+    );
+    const ended = ringIn(roomId, '$ended', NOW);
+    await deliver(
+      new MatrixEvent({
+        ...ended.event,
+        content: {
+          ...ended.getContent(),
+          'm.relates_to': { rel_type: 'm.reference', event_id: '$caller-membership' },
+        },
+      })
+    );
+    await deliver(ringIn(roomId, '$fresh', NOW + 1000));
+
+    expect(heard).toEqual(['ring $fresh']);
     stop();
   });
 

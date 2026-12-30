@@ -6,7 +6,7 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IPushRules } from 'matrix-js-sdk';
 import { mDirectAtom } from '../matrix/state/mDirectList';
-import type { IncomingRing } from './callRings';
+import { rememberHandledRing, type IncomingRing } from './callRings';
 import { callPanelRoomAtom, callStartProblemAtom, type StartCallResult } from './callStore';
 import { IncomingCalls } from './IncomingCalls';
 
@@ -29,7 +29,7 @@ const client = vi.hoisted(() => ({
   pushRules: undefined as IPushRules | undefined,
   getRoom: (roomId: string) => ({ roomId, getMember: () => null, membersLoaded: () => true }),
   getSafeUserId: () => '@me:calls.test',
-  matrixRTC: { getRoomSession: () => ({}) },
+  matrixRTC: { getRoomSession: () => ({ on: () => undefined, off: () => undefined }) },
 }));
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
@@ -55,7 +55,9 @@ vi.mock('./ringtone', () => ({
   },
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('./callRings', () => ({
+vi.mock('./callRings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./callRings')>()),
+  rememberHandledRing: vi.fn(),
   watchRings: (_mx: unknown, { onRing }: { onRing: (ring: IncomingRing) => void }) => {
     calls.ring = onRing;
     return () => undefined;
@@ -99,33 +101,23 @@ vi.mock('folds', async (importOriginal) => {
   };
 });
 
+const pressRingButton = (renderer: ReactTestRenderer, action: string) => {
+  const [label] = renderer.root.findAllByProps({
+    children: `sharedUi.callEmbedProvider.${action}`,
+  });
+  let button: ReactTestInstance | undefined = label;
+  while (button && button.type !== 'button') button = button.parent ?? undefined;
+  expect(button).toBeDefined();
+  act(() => {
+    button?.props.onClick();
+  });
+};
+
 /** Shows a ring from Maya and presses Answer. */
 const answerRing = (store: ReturnType<typeof createStore>): ReactTestRenderer => {
-  let renderer: ReactTestRenderer | undefined;
-  act(() => {
-    renderer = create(
-      <Provider store={store}>
-        <IncomingCalls />
-      </Provider>
-    );
-  });
-  act(() => {
-    calls.ring?.({
-      roomId: ROOM_ID,
-      eventId: '$ring',
-      sender: '@maya:calls.test',
-      video: false,
-      expiresAt: Date.now() + 30_000,
-    });
-  });
-  const shown = renderer as ReactTestRenderer;
-  const [label] = shown.root.findAllByProps({ children: 'sharedUi.callEmbedProvider.answer' });
-  let answer: ReactTestInstance | undefined = label;
-  while (answer && answer.type !== 'button') answer = answer.parent ?? undefined;
-  act(() => {
-    answer?.props.onClick();
-  });
-  return shown;
+  const renderer = mountAndRing(store);
+  pressRingButton(renderer, 'answer');
+  return renderer;
 };
 
 afterEach(() => {
@@ -139,6 +131,7 @@ afterEach(() => {
   calls.startRingtone.mockClear();
   calls.stopRingtone.mockClear();
   calls.members = [{ userId: '@maya:calls.test' }];
+  vi.mocked(rememberHandledRing).mockClear();
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -195,6 +188,17 @@ const mountAndRing = (store: ReturnType<typeof createStore>, eventId = '$ring') 
   });
   return renderer;
 };
+
+it.each(['ignore', 'answer', 'reject'])('remembers the ring when the user chooses %s', (action) => {
+  const renderer = mountAndRing(createStore());
+  pressRingButton(renderer, action);
+  expect(rememberHandledRing).toHaveBeenCalledExactlyOnceWith(
+    client.getSafeUserId(),
+    expect.objectContaining({ eventId: '$ring' })
+  );
+  expect(renderer.toJSON()).toBeNull();
+  act(() => renderer.unmount());
+});
 
 describe('IncomingCalls ring alerts', () => {
   it('stops the web ringtone on native iOS on hide and restarts on resume only while the ring is still live', () => {
