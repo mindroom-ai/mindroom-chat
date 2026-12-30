@@ -17,6 +17,7 @@ export type PendingThreadTarget = Readonly<{
   highlight: boolean;
   restoreOffset?: number;
   align?: 'start';
+  preserveFold?: boolean;
   attempts: number;
 }>;
 export type ThreadSessionSnapshot = Readonly<{
@@ -56,6 +57,7 @@ export type ThreadTargetCommands = {
     highlight: boolean;
     restoreOffset?: number;
     align?: 'start';
+    preserveFold?: boolean;
     onScroll?: (success: boolean) => void;
   }): void;
   complete(requestId: number, success: boolean): void;

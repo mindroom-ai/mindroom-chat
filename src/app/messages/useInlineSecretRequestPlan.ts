@@ -31,6 +31,7 @@ export const useInlineSecretRequestPlan = ({
   threadId,
   routeId,
   focusId,
+  isReplyFolded,
 }: {
   room: Room;
   events: readonly MatrixEvent[];
@@ -40,6 +41,7 @@ export const useInlineSecretRequestPlan = ({
   threadId: string | undefined;
   routeId?: string;
   focusId?: string;
+  isReplyFolded?: (id: string) => boolean;
 }): InlineSecretRequestPlan => {
   // A card the route or a jump opened keeps its row after the highlight ends.
   const revealed = useRef(new Set<string>());
@@ -88,7 +90,7 @@ export const useInlineSecretRequestPlan = ({
     const byId = new Map(cards.length > 0 ? events.map((event) => [event.getId(), event]) : []);
     const plan = planInlineSecretRequests({
       cards,
-      getEvent: (id) => byId.get(id),
+      getEvent: (id) => (isReplyFolded?.(id) ? undefined : byId.get(id)),
       getContent,
       ignored,
       revealed: revealed.current,
@@ -104,6 +106,7 @@ export const useInlineSecretRequestPlan = ({
     events,
     getContent,
     ignored,
+    isReplyFolded,
     room,
     threadId,
     viewerId,

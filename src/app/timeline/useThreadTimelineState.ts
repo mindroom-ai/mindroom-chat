@@ -13,21 +13,10 @@ export type UseThreadTimelineStateOptions = Omit<
 
 export const useThreadTimelineState = ({
   room,
-  threadId,
   onSyncGapRecovered,
-  threadInitialCacheHydrated,
-  threadInitialSdkLoaded,
-  threadFirstPaintHeld,
-  timelineRevision,
-  detachedTarget,
-  debugTraceId,
-  prefixEvents,
-  forkAt,
-  ignoredUsersSet,
-  showHiddenEvents,
-  keepIds,
-  quietConfig,
+  ...renderOptions
 }: UseThreadTimelineStateOptions) => {
+  const { threadId } = renderOptions;
   const thread = room.getThread(threadId);
   const [, refresh] = useReducer((revision: number) => revision + 1, 0);
   useEffect(() => {
@@ -44,23 +33,11 @@ export const useThreadTimelineState = ({
     : [];
   const lastThreadTimeline = threadLinkedTimelines[threadLinkedTimelines.length - 1];
   const threadRenderState = useThreadRenderState({
+    ...renderOptions,
     room,
     roomTimelineSet,
     threadTimelineSet,
-    threadId,
     thread,
-    threadInitialCacheHydrated,
-    threadInitialSdkLoaded,
-    threadFirstPaintHeld,
-    timelineRevision,
-    detachedTarget,
-    debugTraceId,
-    prefixEvents,
-    forkAt,
-    ignoredUsersSet,
-    showHiddenEvents,
-    keepIds,
-    quietConfig,
   });
 
   const threadEventMap = useMemo(() => {

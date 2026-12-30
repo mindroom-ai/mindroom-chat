@@ -95,7 +95,7 @@ export const getEventElementById = (
   return null;
 };
 
-export const getEventEntryIndex = (entries: TimelineEventEntry[], eventId: string): number =>
+const getEventEntryIndex = (entries: TimelineEventEntry[], eventId: string): number =>
   entries.findIndex(({ event }) => event.getId() === eventId);
 
 const getVisibleAnchorCandidateIds = (mEvent: MatrixEvent): string[] => {
@@ -133,7 +133,7 @@ const getClosestRenderableEntryIndex = (
   return nextDistance < previousDistance ? nextIndex : previousIndex;
 };
 
-export const getNextRenderableEntryIndex = (
+const getNextRenderableEntryIndex = (
   entries: TimelineEventEntry[],
   absoluteIndex: number
 ): number | undefined => {

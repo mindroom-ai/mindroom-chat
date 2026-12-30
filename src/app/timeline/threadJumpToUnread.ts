@@ -38,7 +38,7 @@ export const useThreadJumpToUnread = (options: {
       return;
     const row =
       (unread.dividerId && options.unreadMarkerRef?.current) ||
-      getEventElementById(scrollElement, id);
+      getEventElementById(scrollElement, unread.dividerId ?? id);
     const index = options.indexOf(unread.dividerId ?? id);
     const above = row
       ? row.getBoundingClientRect().top < readableScrollBounds(scrollElement).top - 1
@@ -74,7 +74,8 @@ export const useThreadJumpToUnread = (options: {
       if (!currentVisit() || !current.active || !candidateId) return;
       current.queue({
         threadId: options.threadId,
-        eventId: candidateId,
+        eventId: current.unread?.quiet ? (current.unread.dividerId ?? candidateId) : candidateId,
+        ...(current.unread?.quiet && { preserveFold: true }),
         align: 'start',
         highlight: false,
         onScroll: (success) => {

@@ -50,7 +50,7 @@ const mounted = (
   options?: {
     threadLoadOlderAt?: number;
     threadLoadOlderNode?: ReactNode;
-    threadUnreadId?: string;
+    unreadDividerId?: string;
     scheduled?: ThreadTurnFold['scheduled'];
   }
 ) => {
@@ -181,7 +181,7 @@ describe('the tiles of a folded turn', () => {
         rows,
         {
           scheduled,
-          threadUnreadId: '$a1',
+          unreadDividerId: '$a1',
           threadLoadOlderAt: 2,
           threadLoadOlderNode: <p data-row="true">line</p>,
         }

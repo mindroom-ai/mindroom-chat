@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { useFindTarget } from '../../shortcuts/findTarget';
+import { MessageLayout } from '../../preferences/settings';
 import type { useTimelineFind } from '../find/useTimelineFind';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import {
@@ -25,6 +26,7 @@ import {
   matrixClientMock,
   messageContentMock,
   roomTimelineVirtualizerState,
+  settingsState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 
@@ -388,6 +390,7 @@ it('remeasures hidden paste rows only when encrypted Find changes which files ar
 
 it.each([
   { threadView: false, kind: 'hook' },
+  { threadView: false, kind: 'sender' },
   { threadView: true, kind: 'hook' },
   { threadView: true, kind: 'todo' },
   { threadView: true, kind: 'trigger' },
@@ -427,16 +430,35 @@ it.each([
       }),
       'm.relates_to': relation,
     });
-    const answer = makeAgentEvent('$quiet', 3, {
+    const middle = makeAgentEvent('$middle', 3, { body: 'Middle sample dispatch' });
+    const answer = makeAgentEvent('$quiet', 4, {
       body: 'NO_REPLY',
       'io.mindroom.stream_status': 'completed',
       'm.relates_to': { ...relation, 'm.in_reply_to': { event_id: '$wake' } },
     });
     Object.assign(answer, { replyEventId: '$wake' });
-    const events = [root, wake, answer];
+    const latest = makeAgentEvent('$latest', 5, { body: 'Latest sample dispatch' });
+    const senderOnly = kind === 'sender';
+    const secondWake = makeAgentEvent('$second-wake', 3, wake.getContent());
+    const secondAnswer = makeAgentEvent('$second-quiet', 6, {
+      ...answer.getContent(),
+      'm.relates_to': { ...relation, 'm.in_reply_to': { event_id: '$second-wake' } },
+    });
+    Object.assign(secondAnswer, { replyEventId: '$second-wake' });
+    if (senderOnly) settingsState.messageLayout = MessageLayout.Modern;
+    const replies = senderOnly
+      ? [
+          makeAgentEvent('$agent', 1.5, { body: 'Plain message' }),
+          wake,
+          secondWake,
+          answer,
+          secondAnswer,
+        ]
+      : [wake, ...(kind === 'hook' ? [middle, answer, latest] : [answer])];
+    const events = [root, ...replies];
     const room = makeRoom(
       threadView
-        ? { liveEvents: [root], threads: [makeThread(threadId, root, [wake, answer])] }
+        ? { liveEvents: [root], threads: [makeThread(threadId, root, replies)] }
         : { liveEvents: events }
     );
     Object.assign(room, { myUserId: '@alice:example.org' });
@@ -453,7 +475,8 @@ it.each([
           options.room,
           false,
           0,
-          options.keepIds
+          options.keepIds,
+          { keepWakes: options.keepWakes, keepWakeId: options.keepWakeId }
         );
         const indexes = new Map(projection.foldedRows);
         projection.rows.forEach((row, i) => indexes.set(row.getId()!, i));
@@ -461,7 +484,7 @@ it.each([
           threadEvents: projection.rows,
           threadEventIndexMap: indexes,
           threadEventIndexMapRef: { current: indexes },
-          silentRuns: projection.view,
+          quietProjection: projection,
         };
       };
     }
@@ -512,21 +535,40 @@ it.each([
       await flushAsyncWork();
     });
     expect(getRenderedEventIds(renderer!)).not.toContain('$wake');
+    if (senderOnly) expect(getRenderedEventIds(renderer!)).not.toContain('$second-wake');
     const find = () =>
       renderer!.root.findByType(TimelineViewport).props.find as ReturnType<typeof useTimelineFind>;
     act(() => {
       expect(vi.mocked(useFindTarget).mock.lastCall?.[0].handlers.open()).toBe(true);
     });
     expect(find().open).toBe(true);
-    act(() => find().bar.onQueryChange('sample dispatch'));
-    if (kind !== 'hook') {
-      expect(find().bar.matchCount).toBe(0);
-      expect(getRenderedEventIds(renderer!)).not.toContain('$wake');
+    act(() => find().bar.onQueryChange(senderOnly ? 'Alice' : 'sample dispatch'));
+    if (senderOnly) {
+      expect(find().bar.matchCount).toBe(2);
+      act(() => find().bar.onNext());
+      expect(find().revealRequest?.eventId).toBe('$root');
+      act(() => find().bar.onNext());
+      expect(find().revealRequest?.eventId).toBe('$agent');
+      expect(getRenderedEventIds(renderer!)).toEqual(
+        expect.arrayContaining(['$wake', '$second-wake'])
+      );
       return;
     }
-    expect(find().bar.matchCount).toBe(1);
-    const request = find().revealRequest;
-    expect(request?.eventId).toBe('$wake');
+    if (kind !== 'hook') {
+      expect(find().bar.matchCount).toBe(0);
+      expect(getRenderedEventIds(renderer!)).toContain('$wake');
+      return;
+    }
+    expect(find().bar.matchCount).toBe(3);
+    for (const id of ['$wake', '$middle', '$latest']) {
+      act(() => find().bar.onNext());
+      expect(find().revealRequest?.eventId).toBe(id);
+    }
+    for (const id of ['$middle', '$wake']) {
+      act(() => find().bar.onPrevious());
+      expect(find().revealRequest?.eventId).toBe(id);
+    }
+    expect(renderer!.root.findAllByProps({ 'data-silent-run-break': '' })).toHaveLength(1);
     expect(getRenderedEventIds(renderer!)).toContain('$wake');
     const body = renderer!.root.findByProps({ 'data-find-searchable': 'body' });
     const scroller = window.document.createElement('div');
@@ -544,5 +586,7 @@ it.each([
         viewportSpy.mock.lastCall?.[0].active
       ).activeRange?.toString()
     ).toBe('sample dispatch');
+    act(() => find().bar.onClose());
+    expect(getRenderedEventIds(renderer!)).toContain('$wake');
   }
 );

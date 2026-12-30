@@ -7885,7 +7885,7 @@
       "question": "What is the difference between pinning a message and pinning a thread?"
     },
     {
-      "answer": "Open the “nothing to report” row in the room or thread. If it lists several updates, open one to see its tool work and any automated prompt paired with it. Your own prompt stays in the conversation.",
+      "answer": "Open the “nothing to report” row in the room or thread. If it lists an update, open it to see its tool work and any automated prompt paired with it. Your own prompt stays in the conversation.",
       "group": "automation",
       "id": "quiet-agent-replies",
       "keywords": [

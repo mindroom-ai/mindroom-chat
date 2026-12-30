@@ -61,7 +61,7 @@ export function timelineFindEntries({
   groupStartIndex,
   unreadDividerId,
 }: Options): TimelineFindEntry[] {
-  // Quiet folds end the preceding author group, but their absorbed prompts are still searchable.
+  // While searching, wake prompts have their ordinary rows; quiet answers still break groups.
   const projection = { membershipFolds, isMessageHidden: isSkipped };
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
@@ -78,23 +78,8 @@ export function timelineFindEntries({
     const id = event.getId();
     const context = contexts.get(index);
     const fold = id ? membershipFolds?.breaks.get(id)?.fold : undefined;
-    if (fold && 'runs' in fold) {
-      return fold.runs.flatMap(({ wake }) => {
-        if (!wake || isQuietMarker?.(wake.event)) return [];
-        const sender = wake.event.getSender() ?? '';
-        return [
-          {
-            event: wake.event,
-            timelineSet: timelineSetFor(wake.event),
-            senderName:
-              getMemberDisplayName(roomFor(wake.event), sender) ?? getMxIdLocalPart(sender),
-            chronologicalRoom,
-            sanitizeOptions,
-          },
-        ];
-      });
-    }
     if (
+      (fold && 'runs' in fold) ||
       !id ||
       !context ||
       event.isRedacted() ||

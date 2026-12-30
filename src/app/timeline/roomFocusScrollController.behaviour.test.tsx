@@ -1043,6 +1043,33 @@ describe('jump target in an open thread', () => {
     expect(threadTargets.advanceAttempt).not.toHaveBeenCalled();
   });
 
+  it('scrolls to the quiet tile without focusing the underlying message', () => {
+    const area = makeScrollArea();
+    const tile = document.createElement('div');
+    area.append(tile);
+    const threadTargets = makeTargets({
+      ...target,
+      highlight: false,
+      align: 'start',
+      preserveFold: true,
+    });
+    const { options, mocks } = setup(area, {
+      threadId: '$thread',
+      threadTargets,
+      getThreadFoldElement: () => tile,
+      threadEventIndexMapRef: { current: new Map([['$reply-3', 3]]) },
+    });
+    render(<Harness options={options} />);
+
+    expect(mocks.setFocusItem).not.toHaveBeenCalled();
+    expect(mocks.scrollToElement).toHaveBeenCalledWith(tile, {
+      align: 'start',
+      behavior: 'instant',
+      stopInView: false,
+    });
+    expect(threadTargets.complete).toHaveBeenCalledWith(5, true);
+  });
+
   it.each([true, false])('only hides rows during the virtual restore jump (lands: %s)', (lands) => {
     vi.stubGlobal('requestAnimationFrame', vi.fn());
     const area = makeScrollArea();

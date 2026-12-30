@@ -670,7 +670,8 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   // MessageRowBoundary calls render in its child, not while we build its JSX.
   const content = p.silentRunFold ? (
     <>
-      {p.roomRowIndex === undefined ? threadDividers : dayDivider}
+      {threadDividers}
+      {p.roomRowIndex !== undefined && dayDivider}
       <SilentRunBreak
         runs={p.silentRunFold.runs}
         viewerId={p.silentRunViewerId}
@@ -699,8 +700,9 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   );
   return (
     <div data-room-row-index={p.roomRowIndex}>
-      {(p.membershipFoldOpen === false || (p.silentRunFold && p.roomRowIndex !== undefined)) &&
-        p.unreadDivider && <UnreadDivider separatorRef={p.unreadMarkerRef} />}
+      {p.membershipFoldOpen === false && p.unreadDivider && (
+        <UnreadDivider separatorRef={p.unreadMarkerRef} />
+      )}
       {scheduledBreak && threadDividers}
       {turnBreakFold ? (
         <TurnBreak
@@ -760,7 +762,7 @@ export const renderTimelineTiles = (p: {
   hasContentAfterRoomRow?: (event: MatrixEvent) => boolean;
   roomRowEntries?: TimelineEventEntry[];
   windowStart?: number;
-  roomUnreadId?: string;
+  unreadDividerId?: string;
   ignoredUsersSet: Set<string>;
   showHiddenEvents: boolean;
   timelineSet: EventTimelineSet;
@@ -800,7 +802,6 @@ export const renderTimelineTiles = (p: {
   silentRuns?: MembershipFoldView;
   /** Receives the "New messages" line, so the timeline knows when it is in view. */
   unreadMarkerRef?: Ref<HTMLDivElement>;
-  threadUnreadId?: string;
   measureElement: (node: Element | null) => void;
   beginRowInteraction?: BeginRowInteraction;
 }): ReactNode[] => {
@@ -861,7 +862,7 @@ export const renderTimelineTiles = (p: {
             getRow,
             rowOwnsDate
           )?.event,
-    unreadDividerId: threadId ? p.threadUnreadId : p.roomUnreadId,
+    unreadDividerId: p.unreadDividerId,
     groupStartIndex: p.forkDivider?.index,
     showFirstDate: p.showFirstDate,
     isQuietMarker: (event) => p.isQuietMarkerRow(event, messageData, timelineSet),

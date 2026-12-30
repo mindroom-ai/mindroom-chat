@@ -9,12 +9,11 @@ import { readAgentNotice } from '../matrix/protocol/agentNotices';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import {
   AI_RUN_METADATA_KEY,
-  FINISHED_AI_RUN_STATUSES,
   getAiRunInfo,
-  readAiRunStatus,
+  hasSuccessfulStreamStatus,
+  isFinishedAgentReply,
   readStreamStatus,
   RUN_ERROR_ACTION_KEY,
-  SUCCESSFUL_STREAM_STATUSES,
 } from '../matrix/protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY, readReplyCompactions } from '../matrix/protocol/compactions';
 import { LIVE_COMPACTIONS_KEY } from '../messages/live/useLiveReplyContent';
@@ -38,7 +37,7 @@ import { TRIGGER_HEALTH_KEY } from '../matrix/protocol/triggerHealth';
 import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../matrix/room';
 import { MINDROOM_TOOL_REF_ICON, parseToolRefText } from '../messages/html/blocks';
 import { withoutLeadingToolBlocks } from '../messages/agent-run/toolRefDom';
-import { scanToolMarkerLines, stripToolMarkerLines } from '../messages/messageCopyText';
+import { scanToolMarkerLines } from '../messages/messageCopyText';
 import { getReplyTiming } from '../messages/replyTiming';
 import { pickRenderer } from '../plugins/messageRenderers';
 import { parseHtmlToDom } from '../rich-text/parseHtml';
@@ -48,6 +47,8 @@ export type QuietReplyContext = {
   timelineSet?: EventTimelineSet;
   config?: ClientConfig;
   keepIds?: ReadonlySet<string>;
+  keepWakes?: boolean;
+  keepWakeId?: string;
 };
 
 export type FoldedWake = {
@@ -167,6 +168,7 @@ export const readQuietWake = (
   event: MatrixEvent,
   context: QuietReplyContext
 ): FoldedWake | undefined => {
+  if (event.getId() === context.keepWakeId) return undefined;
   const candidate = readCandidate(
     event,
     context,
@@ -177,7 +179,10 @@ export const readQuietWake = (
   );
   if (!candidate) return undefined;
   const { original, content } = candidate;
-  const notice = readAgentNotice(content, event.getTs());
+  const trigger = getLongTextSource(content) && readTriggerWake(content);
+  const notice =
+    readAgentNotice(content, event.getTs()) ??
+    (trigger ? { kind: 'trigger-wake' as const, wake: trigger } : undefined);
   if (
     isUserRelay(original) ||
     isUserRelay(content) ||
@@ -258,31 +263,30 @@ export const readQuietReply = (event: MatrixEvent, context: QuietReplyContext) =
     )
   )
     return undefined;
-  const stream = readStreamStatus(content);
   const info = getAiRunInfo(content);
-  const status = readAiRunStatus(content);
-  if (
-    (stream && !SUCCESSFUL_STREAM_STATUSES.has(stream)) ||
-    (status && !FINISHED_AI_RUN_STATUSES.has(status)) ||
-    !(stream || status) ||
-    info?.error ||
-    info?.endedFor
-  )
-    return undefined;
+  const finished = info?.status
+    ? isFinishedAgentReply(content)
+    : !!readStreamStatus(content) && hasSuccessfulStreamStatus(content);
+  if (!finished || info?.error || info?.endedFor) return undefined;
   const trace = getContentToolTraceEvents(content);
   if (trace?.some((call) => call.is_error === true)) return undefined;
-  const markers =
-    !exact && scanToolMarkerLines(body, typeof html === 'string' ? html : undefined, true, true);
-  if (
-    markers &&
-    markers.toolRefs.some(
-      (marker) =>
-        marker && (marker.pending || trace?.[marker.index - 1]?.tool_name !== marker.toolName)
+  if (!exact) {
+    const markers = scanToolMarkerLines(
+      body,
+      typeof html === 'string' ? html : undefined,
+      true,
+      true
+    );
+    if (
+      !markers ||
+      markers.toolRefs.some(
+        (marker) =>
+          marker && (marker.pending || trace?.[marker.index - 1]?.tool_name !== marker.toolName)
+      )
     )
-  )
-    return undefined;
-  if (!exact && (!markers || !isQuietToken(stripToolMarkerLines(markers)))) return undefined;
-  if (typeof html === 'string' && !isQuietToken(plainProse(parseHtmlToDom(html), !!markers) ?? ''))
+      return undefined;
+  }
+  if (typeof html === 'string' && !isQuietToken(plainProse(parseHtmlToDom(html), !exact) ?? ''))
     return undefined;
   const start = event.getTs();
   const finish = getReplyTiming(start, content, edit)?.endTs;

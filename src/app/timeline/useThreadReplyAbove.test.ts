@@ -596,12 +596,11 @@ describe('a reply above newer rows', () => {
     async (count) => {
       const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
       const room = new Room(ROOM_ID, mx, VIEWER);
-      const [first, second] = [100, 105].map((ts, i) => {
+      const replies = [100, 105].slice(0, count).map((ts, i) => {
         const reply = event(`$quiet-${i}`, ts, { 'io.mindroom.stream_status': 'streaming' });
         edit(reply, `$finish-${i}`, ts + 5, 'completed', 'NO_REPLY');
         return reply;
       });
-      const replies = count === 1 ? [first!] : [first!, second!];
       const later = event('$latest', 200);
       const quietProjection = projectThreadSilentRuns(
         [...replies, later],
@@ -617,12 +616,9 @@ describe('a reply above newer rows', () => {
       const disclosure = mountRow(viewport, '$quiet-0', -65, true);
       mountRow(viewport, '$latest', 450);
       const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-      const overrides = { quietProjection };
-      const { onVisibleFinish, unmount } = renderViewport(
-        viewport,
-        quietProjection.rows,
-        overrides
-      );
+      const { onVisibleFinish, unmount } = renderViewport(viewport, quietProjection.rows, {
+        quietProjection,
+      });
       try {
         expect(onVisibleFinish).not.toHaveBeenCalled();
         disclosure.getBoundingClientRect = () => new DOMRect(0, 50, 200, 30);

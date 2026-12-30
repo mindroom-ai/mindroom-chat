@@ -99,8 +99,13 @@ const windowTiles = (
     roomWindowRows,
     roomRowEntries: projection.entries,
     windowStart: range.start,
-    roomUnreadId: roomUnreadBoundary(entries, projection, view, readUptoAbsoluteIndex, () => false)
-      .divider?.id,
+    unreadDividerId: roomUnreadBoundary(
+      entries,
+      projection,
+      view,
+      readUptoAbsoluteIndex,
+      () => false
+    ).divider?.id,
     ignoredUsersSet: new Set(),
     showHiddenEvents: false,
     timelineSet: {} as EventTimelineSet,
@@ -116,43 +121,40 @@ const windowTiles = (
   return { tiles, roomWindowRows, projection, range, view };
 };
 
-describe('the tiles of a folded membership run', () => {
+const drawn = (loaded: MatrixEvent[], options: TileOptions = {}) => {
   let renderer: ReturnType<typeof create> | undefined;
-
-  afterEach(() => {
-    act(() => renderer?.unmount());
-    renderer = undefined;
-    cleanup();
+  const { tiles, roomWindowRows, range } = windowTiles(loaded, options);
+  act(() => {
+    renderer = create(<div>{tiles}</div>);
   });
+  const text = (node: ReactTestInstance | string): string =>
+    typeof node === 'string' ? node : node.children.map(text).join('');
+  const rows = renderer!.root
+    .findAll((node) => node.type === 'div' && typeof node.props['data-index'] === 'number')
+    .map((tile) => [
+      roomWindowRows[tile.props['data-index'] as number]!.getId(),
+      tile
+        .findAll(
+          (node) =>
+            node.props['data-row'] === 'true' ||
+            node.props['data-membership-break'] ||
+            node.props.role === 'separator'
+        )
+        .map((node) => {
+          if (node.props['data-membership-break']) return 'break';
+          if (node.props.role) {
+            return text(node).includes('New Messages') ? 'unread' : 'day';
+          }
+          return text(node);
+        }),
+    ]);
+  act(() => renderer?.unmount());
+  return { rows, range };
+};
 
-  /** Each tile of the window: its row's event, and what it draws from top to bottom. */
-  const mounted = (loaded: MatrixEvent[] = events, options: TileOptions = {}) => {
-    const { tiles, roomWindowRows } = windowTiles(loaded, options);
-    act(() => {
-      renderer = create(<div>{tiles}</div>);
-    });
-    const text = (node: ReactTestInstance | string): string =>
-      typeof node === 'string' ? node : node.children.map(text).join('');
-    return renderer!.root
-      .findAll((node) => node.type === 'div' && typeof node.props['data-index'] === 'number')
-      .map((tile) => [
-        roomWindowRows[tile.props['data-index'] as number]!.getId(),
-        tile
-          .findAll(
-            (node) =>
-              node.props['data-row'] === 'true' ||
-              node.props['data-membership-break'] ||
-              node.props.role === 'separator'
-          )
-          .map((node) => {
-            if (node.props['data-membership-break']) return 'break';
-            if (node.props.role) {
-              return text(node).includes('New Messages') ? 'unread' : 'day';
-            }
-            return text(node);
-          }),
-      ]);
-  };
+describe('the tiles of a folded membership run', () => {
+  afterEach(cleanup);
+  const mounted = (loaded = events, options?: TileOptions) => drawn(loaded, options).rows;
 
   it('draws a closed fold as one row with its break, and the changed day above the next message', () => {
     expect(mounted()).toEqual([
@@ -193,12 +195,9 @@ describe('the tiles of a folded membership run', () => {
 
   it('toggles the membership fold on click', () => {
     const toggle = vi.fn();
-    const { view } = windowTiles(events);
-    mounted(events, { toggle });
-    const button = renderer!.root.findByType('button');
-    act(() => {
-      button.props.onClick();
-    });
+    const { tiles, view } = windowTiles(events, { toggle });
+    const { getByRole } = render(<>{tiles}</>);
+    act(() => getByRole('button').click());
     expect(toggle).toHaveBeenCalledWith(view.breaks.get('$m1')?.fold);
   });
 
@@ -331,42 +330,6 @@ describe('the tiles of a folded membership run', () => {
 });
 
 describe('a window that the state starts at or after a closed fold', () => {
-  let renderer: ReturnType<typeof create> | undefined;
-
-  afterEach(() => {
-    act(() => renderer?.unmount());
-    renderer = undefined;
-  });
-
-  const drawn = (loaded: MatrixEvent[], options: TileOptions) => {
-    const { tiles, roomWindowRows, range } = windowTiles(loaded, options);
-    act(() => {
-      renderer = create(<div>{tiles}</div>);
-    });
-    const text = (node: ReactTestInstance | string): string =>
-      typeof node === 'string' ? node : node.children.map(text).join('');
-    const rows = renderer!.root
-      .findAll((node) => node.type === 'div' && typeof node.props['data-index'] === 'number')
-      .map((tile) => [
-        roomWindowRows[tile.props['data-index'] as number]!.getId(),
-        tile
-          .findAll(
-            (node) =>
-              node.props['data-row'] === 'true' ||
-              node.props['data-membership-break'] ||
-              node.props.role === 'separator'
-          )
-          .map((node) => {
-            if (node.props['data-membership-break']) return 'break';
-            if (node.props.role) {
-              return text(node).includes('New Messages') ? 'unread' : text(node);
-            }
-            return text(node);
-          }),
-      ]);
-    return { rows, range };
-  };
-
   // Monday's `$m1`, which the reader has read, then Tuesday's `$m2` to `$m4` and a message.
   const MONDAY = new Date(2026, 10, 2, 12, 0).getTime();
   const TUESDAY = MONDAY + DAY_MS;
@@ -389,9 +352,8 @@ describe('a window that the state starts at or after a closed fold', () => {
     // message, and the unread divider above the fold, whose `$m2` is the first unread event.
     expect(rows).toEqual([
       ['$m1', ['unread', 'break']],
-      ['$msg', [expect.stringMatching(/\S/), '$msg']],
+      ['$msg', ['day', '$msg']],
     ]);
-    expect(rows[1]?.[1]?.[0]).not.toBe('unread');
   });
 
   it('draws no second unread divider on the first row of a window that starts right after the fold', () => {

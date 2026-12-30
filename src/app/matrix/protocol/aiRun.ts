@@ -370,10 +370,10 @@ export const TERMINAL_STREAM_STATUSES = new Set([
 ]);
 
 /** Run statuses of a reply that finished on its own; a failed or stopped one keeps its work open. */
-export const FINISHED_AI_RUN_STATUSES = new Set(['completed', 'cached']);
+const FINISHED_AI_RUN_STATUSES = new Set(['completed', 'cached']);
 
 /** The terminal stream statuses of a reply that finished on its own. */
-export const SUCCESSFUL_STREAM_STATUSES = new Set(['complete', 'completed', 'done']);
+const SUCCESSFUL_STREAM_STATUSES = new Set(['complete', 'completed', 'done']);
 
 export const getStreamStatusFromContent = (
   content: Record<string, unknown>
@@ -425,7 +425,7 @@ const readOwnAiRunStatus = (content: Record<string, unknown>): string | undefine
     : readAiRunStatus(content);
 };
 
-export const readAiRunStatus = (content: Record<string, unknown>): string | undefined =>
+const readAiRunStatus = (content: Record<string, unknown>): string | undefined =>
   asString(getAiRunMetadata(content)?.status)?.toLowerCase();
 
 export type ReplyPhase = 'live' | 'paused' | 'ended';

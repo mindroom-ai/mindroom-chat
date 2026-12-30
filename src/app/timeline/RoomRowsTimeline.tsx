@@ -72,7 +72,12 @@ import {
   useRoomTimelineUnread,
   useShownInScrollArea,
 } from './roomTimelineUnread';
-import { loadedRangeOfRows, roomUnreadBoundary, type RenderedRoomRows } from './membershipFolds';
+import {
+  isFoldMember,
+  loadedRangeOfRows,
+  roomUnreadBoundary,
+  type RenderedRoomRows,
+} from './membershipFolds';
 import {
   NO_RENDERED_ROOM_ROWS,
   forgetFormedFoldHeights,
@@ -513,9 +518,11 @@ export function RoomRowsTimeline({
       room,
       timelineSet: rowTimelineSet,
       config: pluginConfig,
-      keepIds,
+      keepIds: membershipPinnedIds,
+      keepWakeId: findResultId,
+      keepWakes: findSearching,
     }),
-    [keepIds, pluginConfig, room, rowTimelineSet]
+    [findResultId, findSearching, membershipPinnedIds, pluginConfig, room, rowTimelineSet]
   );
   const membershipFolds = useMembershipFolds({
     mx,
@@ -582,17 +589,25 @@ export function RoomRowsTimeline({
     if (hiddenEventIds.size === 0) return pluginIds;
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
   }, [attachmentSends, hiddenHistory, pluginGroups]);
+  const roomProjection = membershipFolds.rows;
   const canvasRowBlocked = useCallback(
     (event: MatrixEvent) => {
       const id = event.getId() ?? '';
       return (
         !!groupedTailIds?.has(id) ||
         isHiddenBeforeFolding(event) ||
-        !!workflowRunShelves?.hiddenEventIds.has(id) ||
+        workflowRunShelves.hiddenEventIds.has(id) ||
+        isFoldMember(roomProjection, id) ||
         feature.editingEventId === id
       );
     },
-    [feature.editingEventId, groupedTailIds, isHiddenBeforeFolding, workflowRunShelves]
+    [
+      feature.editingEventId,
+      groupedTailIds,
+      isHiddenBeforeFolding,
+      roomProjection,
+      workflowRunShelves,
+    ]
   );
   const {
     placement: canvasPlacement,
@@ -617,7 +632,17 @@ export function RoomRowsTimeline({
         : groupedTailIds,
     [groupedTailIds, hiddenCanvasIds]
   );
-  const roomProjection = membershipFolds.rows;
+  const isRowHidden = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      return (
+        isHiddenBeforeFolding(event) ||
+        !!rowHiddenIds?.has(id) ||
+        workflowRunShelves.hiddenEventIds.has(id)
+      );
+    },
+    [isHiddenBeforeFolding, rowHiddenIds, workflowRunShelves]
+  );
   const { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, extraHeight } =
     usePinHistoryRows({
       room,
@@ -761,9 +786,7 @@ export function RoomRowsTimeline({
       hiddenIds: rowHiddenIds,
       disclosureMinPx,
       hasContentAfter: hasContentAfterRoomRow,
-      isHiddenForContext: (event) =>
-        isHiddenBeforeFolding(event) ||
-        !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
+      isHiddenForContext: isRowHidden,
       renderedRoomRowsRef,
       readHistoricalActivity,
       wrapChars,
@@ -802,7 +825,7 @@ export function RoomRowsTimeline({
     groupedTailIds,
     hasContentAfterRoomRow,
     hasRoomLeadingTile,
-    isHiddenBeforeFolding,
+    isRowHidden,
     membershipFolds.view,
     membershipFoldsRef,
     mx,
@@ -820,7 +843,6 @@ export function RoomRowsTimeline({
     showToolCalls,
     threadIndex.threadRecordMap,
     threadRecordMapRef,
-    workflowRunShelves,
     wrapChars,
   ]);
   const anchorBelowLatestEnd = useCallback(() => {
@@ -908,18 +930,11 @@ export function RoomRowsTimeline({
       roomProjection,
       membershipFolds.view,
       latestAtTop ? undefined : readUptoAbsoluteIndex,
-      (event) => {
-        const id = event.getId() ?? '';
-        return (
-          isHiddenBeforeFolding(event) ||
-          !!rowHiddenIds?.has(id) ||
-          !!workflowRunShelves?.hiddenEventIds.has(id)
-        );
-      },
+      isRowHidden,
       room
     );
   }, [
-    isHiddenBeforeFolding,
+    isRowHidden,
     latestAtTop,
     loadedRoomEntries,
     membershipFolds.view,
@@ -927,8 +942,6 @@ export function RoomRowsTimeline({
     room,
     roomProjection,
     rowDataRevision,
-    rowHiddenIds,
-    workflowRunShelves,
   ]);
   const readId = state.unreadInfo?.readUptoEventId;
   const readRowIndex = readId
@@ -937,14 +950,11 @@ export function RoomRowsTimeline({
     : -1;
   const readBreak = membershipFolds.view.breaks.get(roomRows[readRowIndex]?.getId() ?? '')?.fold;
   // Keep an ordinary read anchor; when quiet folding moves the boundary, both jumps use its row.
-  const useDrawnUnread =
-    unreadRow !== undefined &&
-    (firstSourceQuiet || (readBreak && 'runs' in readBreak) || readRowIndex === -1);
-  const unreadAnchorRowIndex = useDrawnUnread
-    ? unreadRow.index
-    : readRowIndex < 0
-      ? undefined
-      : readRowIndex;
+  const drawnUnreadIndex =
+    firstSourceQuiet || (readBreak && 'runs' in readBreak) || readRowIndex === -1
+      ? unreadRow?.index
+      : undefined;
+  const unreadAnchorRowIndex = drawnUnreadIndex ?? (readRowIndex < 0 ? undefined : readRowIndex);
   const { endMarkerOpening } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     focusItem: state.focusItem,
@@ -987,8 +997,8 @@ export function RoomRowsTimeline({
     unreadInfo: state.unreadInfo,
   });
   const handleJumpToUnread = () => {
-    if (useDrawnUnread) {
-      scrollToItem(unreadRow.index, { behavior: 'instant', align: 'start' });
+    if (drawnUnreadIndex !== undefined) {
+      scrollToItem(drawnUnreadIndex, { behavior: 'instant', align: 'start' });
     } else jumpToReadAnchor();
   };
   const markRoomAsRead = useMarkRoomAsRead(handleMarkAsRead, state.setUnreadInfo);
@@ -1264,7 +1274,7 @@ export function RoomRowsTimeline({
         hasContentAfterRoomRow,
         roomRowEntries: roomProjection.entries,
         windowStart: activeTimelineRange.start,
-        roomUnreadId: unreadRow?.id,
+        unreadDividerId: unreadRow?.id,
         timelineSet: rowTimelineSet,
         focusItem: state.focusItem,
         // Use the row renderer's hide hook so the loaded window keeps its paging indices.

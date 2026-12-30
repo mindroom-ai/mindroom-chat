@@ -1,6 +1,5 @@
-import { EMPTY_MEMBERSHIP_FOLD_VIEW, projectRoomRows, roomUnreadBoundary } from './membershipFolds';
-import { isTimelineRowHidden } from './roomTimelineRows';
 // @vitest-environment jsdom
+import { EMPTY_MEMBERSHIP_FOLD_VIEW, projectRoomRows, roomUnreadBoundary } from './membershipFolds';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +9,7 @@ import { I18nextProvider } from 'react-i18next';
 import { timeDayMonthYear } from '../lib/time';
 import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
 import { settingsAtom } from '../preferences/settings';
-import { renderTimelineTiles } from './roomTimelineRows';
+import { isTimelineRowHidden, renderTimelineTiles } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
@@ -68,7 +67,7 @@ const tileRows = (
   const entries = events.map((event, absoluteIndex) => ({ event, absoluteIndex }));
   const view = EMPTY_MEMBERSHIP_FOLD_VIEW;
   const ignoredUsersSet = new Set<string>();
-  const roomUnreadId = roomUnreadBoundary(
+  const unreadDividerId = roomUnreadBoundary(
     entries,
     projectRoomRows(events, entries, view),
     view,
@@ -86,18 +85,15 @@ const tileRows = (
       end: index * 40 + 40,
       lane: 0,
     })),
-    threadId: undefined,
-    threadEvents: [],
     roomWindowRows: events,
     roomRowEntries: entries,
     windowStart: 0,
-    roomUnreadId,
+    unreadDividerId,
     ignoredUsersSet,
     showHiddenEvents: true,
     timelineSet: {} as EventTimelineSet,
     focusItem: undefined,
     messageData: data,
-    isHiddenByPlugin: () => false,
     renderEvent,
     isQuietMarkerRow: (rowEvent) => quiet.has(rowEvent.getId() ?? ''),
     forkingDivider:

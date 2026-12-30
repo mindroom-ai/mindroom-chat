@@ -260,13 +260,17 @@ function AuditRunRow({
   const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
   const wake = run.wake;
   const notice = wake?.notice;
-  const nameKey = triggerWakeNameKey(notice?.kind === 'trigger-wake' ? notice.wake : undefined);
+  const trigger = notice?.kind === 'trigger-wake' ? notice.wake : undefined;
+  const nameKey = triggerWakeNameKey(trigger);
   const name = nameKey
     ? t(nameKey)
     : notice?.kind === 'todo-poke'
       ? t('mindroomUi.messages.todoPokeMarker.readyCount', { count: notice.poke.totalCount })
       : revealDirectionControls(
-          title ?? t(run.taskId ? 'roomTriggers.kind.unknown' : `${KEY}.noReport`)
+          run.description ??
+            trigger?.kind ??
+            title ??
+            t(run.taskId ? 'roomTriggers.kind.unknown' : `${KEY}.noReport`)
         );
   const locale = useAppLanguageCode();
   const [open, setOpen] = usePersistedDisclosure(`${DISCLOSURE_KEY_PREFIX}silent-card:${run.id}`);

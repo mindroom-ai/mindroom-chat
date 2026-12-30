@@ -20,6 +20,8 @@ export type ThreadUnreadAtOpen = {
   covered: boolean;
   /** The row drawing the divider if the actual unread reply is folded. */
   dividerId?: string;
+  /** A quiet tile stands in for this unread event without revealing it. */
+  quiet?: boolean;
 };
 
 type OpeningUnreadEvidence = {
@@ -52,7 +54,7 @@ export const projectThreadUnreadAtOpen = (
     }
     const dividerId = quietDivider ? anchor : closed?.anchorId;
     const candidate = dividerId
-      ? { candidateId: id, covered, dividerId }
+      ? { candidateId: id, covered, dividerId, ...(quietDivider && { quiet: true }) }
       : { candidateId: id, covered };
     if (!quiet) return candidate;
     // An absorbed prompt can move past a reply that still has its own visible row.

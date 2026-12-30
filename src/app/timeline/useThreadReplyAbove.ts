@@ -19,7 +19,7 @@ import { onReceiptProofHydrated } from '../matrix/receiptReadTs';
 import { getEditedEvent, getEventReactions } from '../matrix/room';
 import { receiptThreadIds } from '../threads/overview/threadOverviewRefreshCounter';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
-import { foldedRowAnchor, rowIndexOfLoaded } from './membershipFolds';
+import { foldedRowAnchor, projectedSourceIndex } from './membershipFolds';
 import type { ThreadSilentRunProjection } from './useThreadSilentRuns';
 import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
@@ -75,16 +75,15 @@ export const threadReplyAboveCandidates = ({
   // A reply whose agent stopped mid-run says it streams for good: a run writes the newest such reply.
   const awaited = new Set(runningAgents);
   const candidates: Candidate[] = [];
-  const source = quietProjection?.unfoldedEvents ?? events;
+  const source = quietProjection?.source ?? events;
   let newestBelow = -Infinity;
   for (let index = source.length - 1; index >= 0; index -= 1) {
     const event = source[index]!;
     const id = event.getId();
     if (!id || event.isRedacted() || isRowlessTimelineEvent(event) || isHidden(event)) continue;
     const quietAnchor = foldedRowAnchor(quietProjection, id);
-    const rowIndex = quietProjection
-      ? (quietProjection.foldedRows.get(id) ?? rowIndexOfLoaded(quietProjection, index))
-      : index;
+    const rowIndex = quietProjection ? projectedSourceIndex(quietProjection, index) : index;
+    if (rowIndex === undefined) continue;
     const anchorId = folds.closedAnchorById.get(id);
     const breakRow = anchorId === id ? folds.breaks.get(id)?.row : undefined;
     if (anchorId === id) anchors.set(id, rowIndex + indexOffset);
@@ -128,7 +127,7 @@ export const threadReplyAboveCandidates = ({
     }
     if (breakRow) {
       newestBelow = Math.max(newestBelow, breakRow.lastTs);
-    } else if (!anchorId && (!quietAnchor || quietAnchor === id)) {
+    } else if (!anchorId) {
       newestBelow = Math.max(newestBelow, event.getTs());
     }
   }
@@ -210,7 +209,7 @@ export const useThreadReplyAbove = ({
       runningAgents,
     ]
   );
-  const source = quietProjection?.unfoldedEvents ?? events;
+  const source = quietProjection?.source ?? events;
   const { receiptEvents, finishByReply } = useMemo(() => {
     const byReply = new Map<string, MatrixEvent>();
     for (const candidate of candidates) {

@@ -70,14 +70,13 @@ import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
 import { scanStandaloneThreadEntries } from '../threads/all/standaloneThreadEntries';
 import { createThreadOpenSeedSession } from '../threads/open/threadOpenSeedController';
 import {
+  heldFoldHeight,
   planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
   roomUnreadBoundary,
   rowRangeOfLoaded,
   viewMembershipFolds,
-  type MembershipFoldView,
-  type RoomRowProjection,
 } from './membershipFolds';
 import {
   renderTimelineTiles,
@@ -93,7 +92,6 @@ import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
 import { useThreadRenderState } from './useThreadRenderState';
 import { useMembershipFolds } from './useMembershipFolds';
-import { timelineFindEntries } from './find/timelineFindEntries';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
 
@@ -306,15 +304,35 @@ const messageData = {
   voiceTranscripts: empty,
 } as unknown as TimelineMessageData;
 
+const projectRoom = (
+  rows: MatrixEvent[],
+  context?: Parameters<typeof planSilentRunFolds>[2],
+  isSkipped: (event: MatrixEvent) => boolean = () => false,
+  membership: ReturnType<typeof planMembershipFolds> = []
+) => {
+  const entries = rows.map((event, absoluteIndex) => ({ event, absoluteIndex }));
+  const view = viewMembershipFolds(
+    membership,
+    () => false,
+    planSilentRunFolds(rows, isSkipped, context)
+  );
+  return { entries, view, projection: projectRoomRows(rows, entries, view) };
+};
+
 const renderProjectedRoom = (
   room: Room,
-  projection: RoomRowProjection,
-  view: MembershipFoldView,
-  indexes: number[],
-  windowStart: number,
-  readUptoAbsoluteIndex?: number,
-  overrides: Partial<Parameters<typeof renderTimelineTiles>[0]> = {},
-  loadedRoomEntries?: Parameters<typeof roomUnreadBoundary>[0]
+  { entries, projection, view }: ReturnType<typeof projectRoom>,
+  {
+    indexes = projection.rows.map((_, index) => index),
+    windowStart = 0,
+    readUpto,
+    overrides,
+  }: {
+    indexes?: number[];
+    windowStart?: number;
+    readUpto?: number;
+    overrides?: Partial<Parameters<typeof renderTimelineTiles>[0]>;
+  } = {}
 ) =>
   render(
     <MatrixClientProvider value={room.client}>
@@ -330,12 +348,12 @@ const renderProjectedRoom = (
         roomWindowRows: projection.rows.slice(windowStart),
         windowStart,
         roomRowEntries: projection.entries,
-        roomUnreadId: roomUnreadBoundary(
+        unreadDividerId: roomUnreadBoundary(
           // These fixtures need the unprojected evidence, including absorbed wakes.
-          loadedRoomEntries ?? projection.entries,
+          entries,
           projection,
           view,
-          readUptoAbsoluteIndex,
+          readUpto,
           () => false,
           room
         ).divider?.id,
@@ -353,8 +371,44 @@ const renderProjectedRoom = (
     </MatrixClientProvider>
   );
 
+const renderQuietRoomFolds = (
+  room: Room,
+  events: MatrixEvent[],
+  timelineSet?: ReturnType<Room['getUnfilteredTimelineSet']>
+) =>
+  renderHook(() =>
+    useMembershipFolds({
+      mx: room.client,
+      roomId: room.roomId,
+      enabled: true,
+      events,
+      entries: [],
+      isSkipped: () => false,
+      pinnedIds: new Set(),
+      quietContext: { room, timelineSet },
+    })
+  );
+
+const liveThread = async (root = event(ROOT, 0)) => {
+  const { mx, room } = fixture();
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+  vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
+  const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
+  await add(root);
+  const thread = room.createThread(ROOT, root, [], false);
+  thread.initialEventsFetched = true;
+  const seed = { room, roomTimelineSet: room.getUnfilteredTimelineSet(), threadId: ROOT };
+  const renderThread = (options?: Partial<Parameters<typeof useThreadRenderState>[0]>) =>
+    renderHook(() =>
+      useThreadRenderState({ ...seed, thread, threadInitialCacheHydrated: true, ...options })
+    );
+  return { mx, room, add, thread, seed, renderThread };
+};
+
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   setKnownMindroomAgents(ME, new Set());
 });
 
@@ -667,15 +721,7 @@ describe('silent scheduled audits', () => {
   });
 
   it('keeps a missing-key link marker out of a thread seeded from the SDK room timeline', async () => {
-    const { mx, room } = fixture();
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
-    const roomTimelineSet = room.getUnfilteredTimelineSet();
-    const root = event(ROOT, 0);
-    await room.addLiveEvents([root], { addToState: false });
-    const thread = room.createThread(ROOT, root, [], false);
-    thread.initialEventsFetched = true;
+    const { mx, room, thread, seed, renderThread } = await liveThread();
 
     const map = mx.getEventMapper({ decrypt: false });
     const encrypted = (id: string, offset: number, content: object) =>
@@ -700,13 +746,10 @@ describe('silent scheduled audits', () => {
     expect(thread.events).not.toContain(marker);
     expect(reply.isDecryptionFailure()).toBe(true);
 
-    const options = { room, roomTimelineSet, threadId: ROOT };
-    const { result } = renderHook(() =>
-      useThreadRenderState({ ...options, thread, threadInitialCacheHydrated: true })
-    );
+    const { result } = renderThread();
     act(() =>
       createThreadOpenSeedSession({
-        ...options,
+        ...seed,
         debugTraceId: undefined,
         setSupplementalThreadEvents: result.current.setSupplementalThreadEvents,
         shouldScrollToLatestOnOpen: true,
@@ -714,7 +757,7 @@ describe('silent scheduled audits', () => {
     );
     expect(ids(result.current.threadEvents)).toEqual([ROOT, '$reply', '$audit']);
     expect(isRowlessTimelineEvent(reply)).toBe(false);
-    expect(result.current.silentRuns?.breaks.has('$audit')).toBe(true);
+    expect(result.current.quietProjection?.view.breaks.has('$audit')).toBe(true);
   });
 
   it.each([
@@ -725,32 +768,15 @@ describe('silent scheduled audits', () => {
   ])(
     'projects live silent runs around $scenario',
     async ({ scenario, showHiddenEvents, split }) => {
-      const { mx, room } = fixture();
-      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-      vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
-      const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
-      const root = event(ROOT, 0);
-      await add(root);
-      const thread = room.createThread(ROOT, root, [], false);
-      thread.initialEventsFetched = true;
-      const options = {
-        room,
-        roomTimelineSet: room.getUnfilteredTimelineSet(),
-        threadId: ROOT,
-        thread,
-        threadInitialCacheHydrated: true,
-        ignoredUsersSet: new Set([MEMBER]),
-        showHiddenEvents,
-      };
-      const { result } = renderHook(() => useThreadRenderState(options));
+      const { add, renderThread } = await liveThread();
+      const { result } = renderThread({ ignoredUsersSet: new Set([MEMBER]), showHiddenEvents });
       const reply = (id: string, offset: number) =>
         event(id, offset, 'm.room.message', {
           msgtype: 'm.text',
           body: 'Sample reply',
           'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
         });
-      const folds = () => [...(result.current.silentRuns?.breaks.values() ?? [])];
+      const folds = () => [...(result.current.quietProjection?.view.breaks.values() ?? [])];
       const addRun = async (n: number) => {
         const temp = reply(`$thinking-${n}`, n * 10);
         await act(() => add(temp));
@@ -783,25 +809,10 @@ describe('silent scheduled audits', () => {
   );
 
   it.each([0, 2])('folds a live todo wake and its edited quiet reply with %i audits', async (n) => {
-    const { mx, room } = fixture();
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-    vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
-    const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
     const root = event(ROOT, 0);
     root.event.sender = MEMBER;
-    await add(root);
-    const thread = room.createThread(ROOT, root, [], false);
-    thread.initialEventsFetched = true;
-    const { result } = renderHook(() =>
-      useThreadRenderState({
-        room,
-        roomTimelineSet: room.getUnfilteredTimelineSet(),
-        threadId: ROOT,
-        thread,
-        threadInitialCacheHydrated: true,
-      })
-    );
+    const { add, renderThread } = await liveThread(root);
+    const { result } = renderThread();
     const relation = { rel_type: RelationType.Thread, event_id: ROOT };
     const todo = event('$todo', 30, 'm.room.message', {
       msgtype: 'm.text',
@@ -856,7 +867,7 @@ describe('silent scheduled audits', () => {
         'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
       });
     await act(() => add(edit('$quiet', 50, answer)));
-    const { threadEvents, threadEventIndexMap, silentRuns } = result.current;
+    const { threadEvents, threadEventIndexMap, quietProjection } = result.current;
     expect(ids(threadEvents.filter((row) => !isRowlessTimelineEvent(row)))).toEqual([
       ROOT,
       checks[0]?.getId() ?? '$answer',
@@ -864,7 +875,7 @@ describe('silent scheduled audits', () => {
     for (const id of [...ids(checks), '$todo', '$answer']) {
       expect(threadEventIndexMap.get(id!)).toBe(1);
     }
-    const fold = [...silentRuns!.breaks.values()][0]!.fold;
+    const fold = [...quietProjection!.view.breaks.values()][0]!.fold;
     expect('runs' in fold && fold.runs).toHaveLength(n + 1);
     if (!('runs' in fold)) throw new Error('Expected a quiet fold');
     render(<SilentRunBreak runs={fold.runs} viewerId={ME} />);
@@ -916,16 +927,15 @@ describe('silent scheduled audits', () => {
       const approvalTimeline = planThreadApprovalTimeline(records, events, new Set(), new Set());
       expect(approvalTimeline.hiddenEventIds.has('$approval')).toBe(true);
       expect(approvalTimeline.historyByResponseId.get('$answer')).toHaveLength(1);
-      const view = viewMembershipFolds(
-        [],
-        () => false,
-        planSilentRunFolds(events, () => false, { room })
-      );
-      const rows = projectRoomRows(events, [], view);
-      renderProjectedRoom(room, rows, view, [0, 1], 0, undefined, {
-        ...(threadView && { threadId: ROOT, threadEvents: rows.rows, silentRuns: view }),
-        messageData: { ...messageData, approvalTimeline },
-        renderEvent: () => null,
+      const projected = projectRoom(events, { room });
+      const { projection, view } = projected;
+      renderProjectedRoom(room, projected, {
+        indexes: [0, 1],
+        overrides: {
+          ...(threadView && { threadId: ROOT, threadEvents: projection.rows, silentRuns: view }),
+          messageData: { ...messageData, approvalTimeline },
+          renderEvent: () => null,
+        },
       });
       fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
       expect(screen.getByText(/approved/i)).toBeTruthy();
@@ -942,19 +952,7 @@ describe('silent scheduled audits', () => {
     prompt.event.sender = MEMBER;
     const answer = quietAnswer({ 'm.relates_to': replyTo('$human') });
     const timelineSet = room.getUnfilteredTimelineSet();
-    const events = [prompt, answer];
-    const { result } = renderHook(() =>
-      useMembershipFolds({
-        mx,
-        roomId: ROOM,
-        enabled: true,
-        events,
-        entries: [],
-        isSkipped: () => false,
-        pinnedIds: new Set(),
-        quietContext: { room, timelineSet },
-      })
-    );
+    const { result } = renderQuietRoomFolds(room, [prompt, answer], timelineSet);
     expect(result.current.view.breaks.has('$answer')).toBe(true);
     expect(result.current.rows.rows).toContain(prompt);
     const relation = { rel_type: RelationType.Replace, event_id: '$answer' };
@@ -978,7 +976,7 @@ describe('silent scheduled audits', () => {
     expect(result.current.view.breaks.has('$answer')).toBe(true);
   });
 
-  it.each([
+  it.each<readonly [string, Record<string, unknown>]>([
     ...['failed', 'timeout', 'running'].map(
       (status) =>
         [
@@ -1012,22 +1010,10 @@ describe('silent scheduled audits', () => {
   });
 
   it('reprojects an unchanged reply when room-aware trust changes', () => {
-    const { mx, room } = fixture();
+    const { room } = fixture();
     const answer = quietAnswer();
     answer.event.sender = ROSTER_AGENT;
-    const events = [answer];
-    const { result } = renderHook(() =>
-      useMembershipFolds({
-        mx,
-        roomId: ROOM,
-        enabled: true,
-        events,
-        entries: [],
-        isSkipped: () => false,
-        pinnedIds: new Set(),
-        quietContext: { room },
-      })
-    );
+    const { result } = renderQuietRoomFolds(room, [answer]);
     expect(result.current.view.breaks.has('$answer')).toBe(false);
     act(() => setKnownMindroomAgents(ME, new Set([ROSTER_AGENT])));
     expect(result.current.view.breaks.has('$answer')).toBe(true);
@@ -1077,6 +1063,71 @@ describe('silent scheduled audits', () => {
     expect(
       plan([todo, quietAnswer({ 'm.relates_to': replyTo('$todo') }), finding])[0]?.runs[0]?.wake
     ).toBeUndefined();
+  });
+
+  it.each([false, true])('gives an absorbed wake exactly one owner (owner first=%s)', (first) => {
+    const { room } = fixture();
+    const trigger = wake('$trigger', 20);
+    const skipped = event('$skipped', 25);
+    const left = event('$left', 10, 'm.room.message', completion);
+    const right = event('$right', 30, 'm.room.message', completion);
+    const other = event('$other', 35);
+    const audit = run('$audit', first ? 0 : 40);
+    const rows = first
+      ? [audit, other, left, trigger, skipped, right]
+      : [left, trigger, skipped, right, other, audit];
+    const folds = planSilentRunFolds(rows, (row) => row === skipped, { room });
+    const projection = projectRoomRows(
+      rows,
+      [],
+      viewMembershipFolds([], () => false, folds)
+    );
+    const auditIndex = first ? 0 : 2;
+    const quiet = folds.find(({ key }) => key === '$left');
+    expect(quiet?.spanIds).toEqual(['$left', '$skipped', '$right']);
+    expect(folds.map((fold) => heldFoldHeight(new Map([['$trigger', 100]]), fold))).toEqual(
+      first ? [100, 0] : [0, 100]
+    );
+    expect(projection.foldedRows.get('$trigger')).toBe(auditIndex);
+    expect(projection.foldedRows.get('$skipped')).toBe(first ? 2 : 0);
+  });
+
+  it('hydrates the long-text wake of a legacy audit and labels its actual trigger kind', async () => {
+    const { mx, room } = fixture();
+    const metadata = {
+      'com.mindroom.source_kind': 'external_trigger',
+      'io.mindroom.external_trigger.kind': 'custom.sample',
+    };
+    vi.spyOn(mx, 'getVersions').mockResolvedValue({ versions: [], unstable_features: {} });
+    const fullPrompt = 'Hydrated prompt with the full trigger context';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          msgtype: 'm.text',
+          body: fullPrompt,
+          ...metadata,
+        })
+      )
+    );
+    const trigger = event('$trigger', 10, 'm.room.message', {
+      msgtype: 'm.file',
+      body: 'Prompt preview',
+      url: 'mxc://example.org/prompt',
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      ...metadata,
+    });
+    const audit = run('$audit', 20, { description: undefined });
+    const [fold] = planSilentRunFolds([trigger, audit], () => false, { room });
+    expect(fold?.spanIds).toContain('$trigger');
+    render(
+      <MatrixClientProvider value={mx}>
+        <SilentRunBreak runs={fold!.runs} />
+      </MatrixClientProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
+    fireEvent.click(screen.getByRole('button', { name: /custom\.sample/ }));
+    expect(await screen.findByText(fullPrompt)).toBeTruthy();
   });
 
   it('renders formatted links in an expanded generic wake', () => {
@@ -1182,42 +1233,14 @@ describe('silent scheduled audits', () => {
     expect(projection.foldedRows.get('$wake')).toBe(
       showWake ? undefined : projection.foldedRows.get('$answer')
     );
-    if (!showWake)
-      expect(
-        ids(
-          timelineFindEntries({
-            events: projection.rows,
-            membershipFolds: view,
-            isSkipped: () => false,
-            roomFor: () => room,
-            timelineSetFor: () => undefined,
-            voiceEchoes: new Map(),
-          }).map(({ event }) => event)
-        )
-      ).toContain('$wake');
   });
 
   it.each(['adjacent', 'visible reply', 'forged audit'])(
     'projects live checks: %s',
     async (scenario) => {
-      const { mx, room } = fixture();
-      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-      vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
-      const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
       const root = wake(ROOT, 0);
-      await add(root);
-      const thread = room.createThread(ROOT, root, [], false);
-      thread.initialEventsFetched = true;
-      const { result } = renderHook(() =>
-        useThreadRenderState({
-          room,
-          roomTimelineSet: room.getUnfilteredTimelineSet(),
-          threadId: ROOT,
-          thread,
-          threadInitialCacheHydrated: true,
-        })
-      );
+      const { mx, room, add, renderThread } = await liveThread(root);
+      const { result } = renderThread();
       const midnight = new Date(2026, 10, 2).getTime() - now;
       const visible = wake('$visible', midnight - 10);
       for (const [n, offset] of [
@@ -1288,13 +1311,13 @@ describe('silent scheduled audits', () => {
         redaction.event.redacts = thinking.getId();
         await act(() => add(redaction));
       }
-      const { threadEvents, threadEventIndexMap, silentRuns } = result.current;
+      const { threadEvents, threadEventIndexMap, quietProjection } = result.current;
       expect(threadEvents[0]).toBe(root);
       for (const n of [1, 2, 3, 4]) {
         const anchor = scenario !== 'adjacent' && n >= 3 ? '$audit-3' : '$audit-1';
         expect(threadEventIndexMap.get(`$wake-${n}`)).toBe(threadEventIndexMap.get(anchor));
       }
-      const audits = [...(silentRuns?.breaks.values() ?? [])].flatMap(({ fold }) =>
+      const audits = [...(quietProjection?.view.breaks.values() ?? [])].flatMap(({ fold }) =>
         'runs' in fold ? [fold.runs] : []
       );
       expect(audits.map((group) => group.length)).toEqual(
@@ -1326,7 +1349,7 @@ describe('silent scheduled audits', () => {
         removeRun.event.redacts = '$audit-4';
         await act(() => add(removeRun));
         expect(ids(result.current.threadEvents)).toContain('$wake-4');
-        expect(result.current.silentRuns?.breaks.get('$audit-1')?.fold.eventIds).toEqual([
+        expect(result.current.quietProjection?.view.breaks.get('$audit-1')?.fold.eventIds).toEqual([
           '$audit-1',
           '$audit-2',
           '$audit-3',
@@ -1524,13 +1547,8 @@ describe('silent scheduled audits', () => {
         ),
       ];
       const rows = [event(ROOT, 0), ...audits, event('$after', 20)];
-      const entries = rows.map((event, absoluteIndex) => ({ event, absoluteIndex }));
-      const view = viewMembershipFolds(
-        [],
-        () => false,
-        planSilentRunFolds(rows, () => false)
-      );
-      const projection = projectRoomRows(rows, entries, view);
+      const projected = projectRoom(rows);
+      const { view } = projected;
       const thread = surface === 'thread';
       const sizing = thread
         ? threadTimelineRowSizing({
@@ -1546,34 +1564,10 @@ describe('silent scheduled audits', () => {
             compactLayout: false,
           });
       expect(sizing.estimateSize(1)).toBe(thread ? 34 : 34.5);
-      const tiles = renderTimelineTiles({
-        virtualItems: rows.map((event, index) => ({
-          index,
-          key: event.getId()!,
-          size: 40,
-          start: index * 40,
-          end: (index + 1) * 40,
-          lane: 0,
-        })),
-        ...(thread
-          ? { threadId: ROOT, threadEvents: rows, silentRuns: view }
-          : {
-              roomWindowRows: rows,
-              membershipFolds: { view, toggle: vi.fn() },
-              roomRowEntries: projection.entries,
-              roomUnreadId: roomUnreadBoundary(entries, projection, view, 0, () => false, room)
-                .divider?.id,
-            }),
-        ignoredUsersSet: new Set(),
-        showHiddenEvents: false,
-        timelineSet: room.getUnfilteredTimelineSet(),
-        focusItem: undefined,
-        messageData,
-        renderEvent: ({ eventId }) => <div>{eventId}</div>,
-        isQuietMarkerRow: () => false,
-        measureElement: vi.fn(),
+      renderProjectedRoom(room, projected, {
+        readUpto: thread ? undefined : 0,
+        overrides: thread ? { threadId: ROOT, threadEvents: rows, silentRuns: view } : undefined,
       });
-      render(<>{tiles}</>);
       const pill = screen.getByRole('button', { name: /Checked once.*1 tool error/ });
       expect(pill.getAttribute('aria-expanded')).toBe('false');
       expect(screen.queryByText('Inspect the sample sensor')).toBeNull();
@@ -1616,16 +1610,13 @@ describe('silent scheduled audits', () => {
         event('$tuesday-message', tuesday + 20),
       ];
       const isSkipped = () => false;
-      const view = viewMembershipFolds(
-        planMembershipFolds(rows, { isSkipped, pinnedIds: new Set() }),
-        () => false,
-        planSilentRunFolds(rows, isSkipped)
-      );
-      const projection = projectRoomRows(
+      const projected = projectRoom(
         rows,
-        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
-        view
+        undefined,
+        isSkipped,
+        planMembershipFolds(rows, { isSkipped, pinnedIds: new Set() })
       );
+      const { projection, view } = projected;
       expect(ids(projection.rows)).toEqual([
         '$monday',
         '$member-1',
@@ -1639,7 +1630,7 @@ describe('silent scheduled audits', () => {
         activeRangeRef: { current: { start, end: projection.rows.length } },
         membershipFoldsRef: { current: view },
       });
-      renderProjectedRoom(room, projection, view, [2 - start, 3 - start], start);
+      renderProjectedRoom(room, projected, { indexes: [2 - start, 3 - start], windowStart: start });
 
       const date = screen.getByRole('separator');
       const auditRow = screen
@@ -1842,18 +1833,9 @@ describe('silent scheduled audits', () => {
         audit,
         event('$mounted-message', 40),
       ];
-      const view = viewMembershipFolds(
-        [],
-        () => false,
-        planSilentRunFolds(rows, (event) => skippedAudit && event === audit)
-      );
-      const projection = projectRoomRows(
-        rows,
-        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
-        view
-      );
+      const projected = projectRoom(rows, undefined, (event) => skippedAudit && event === audit);
       const wireContent = vi.spyOn(audit, 'getWireContent');
-      renderProjectedRoom(room, projection, view, [3 - windowStart], windowStart, readUpto);
+      renderProjectedRoom(room, projected, { indexes: [3 - windowStart], windowStart, readUpto });
       if (windowStart && !skippedAudit) expect(wireContent).not.toHaveBeenCalled();
       expect(!!screen.queryByText('New Messages')).toBe(showsDivider);
       expect(screen.getByText('$mounted-message')).toBeTruthy();
@@ -1879,27 +1861,10 @@ describe('silent scheduled audits', () => {
         run('$audit', 40, { task_id: 'sample-task' }),
         ...(later ? [event('$later', 50)] : []),
       ];
-      const view = viewMembershipFolds(
-        [],
-        () => false,
-        planSilentRunFolds(rows, () => false, { room })
-      );
-      const projection = projectRoomRows(
-        rows,
-        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
-        view
-      );
+      const projected = projectRoom(rows, { room });
+      const { projection } = projected;
       expect(ids(projection.rows)).toEqual(['$read', '$audit', ...(later ? ['$later'] : [])]);
-      renderProjectedRoom(
-        room,
-        projection,
-        view,
-        projection.rows.map((_, index) => index),
-        0,
-        0,
-        {},
-        rows.map((event, absoluteIndex) => ({ event, absoluteIndex }))
-      );
+      renderProjectedRoom(room, projected, { readUpto: 0 });
       expect(
         screen
           .getByText('New Messages')
@@ -1919,27 +1884,14 @@ describe('silent scheduled audits', () => {
         run('$audit', 40, { task_id: 'sample-task' }),
         event('$later', 50),
       ];
-      const view = viewMembershipFolds(
-        [],
-        () => false,
-        planSilentRunFolds(rows, () => false, { room })
-      );
-      const projection = projectRoomRows(
-        rows,
-        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
-        view
-      );
+      const projected = projectRoom(rows, { room });
+      const { projection } = projected;
       expect(ids(projection.rows)).toEqual(['$unread', '$audit', '$later']);
-      renderProjectedRoom(
-        room,
-        projection,
-        view,
-        [2 - windowStart],
+      renderProjectedRoom(room, projected, {
+        indexes: [2 - windowStart],
         windowStart,
-        0,
-        {},
-        rows.map((event, absoluteIndex) => ({ event, absoluteIndex }))
-      );
+        readUpto: 0,
+      });
       expect(screen.getByText('$later')).toBeTruthy();
       expect(screen.queryByText('New Messages')).toBeNull();
     }
@@ -1948,27 +1900,10 @@ describe('silent scheduled audits', () => {
   it('does not advance room unread past an already-read reply with a bare audit in its fold', () => {
     const { room } = fixture();
     const rows = [quietAnswer(), run('$audit', 40), event('$later', 50)];
-    const view = viewMembershipFolds(
-      [],
-      () => false,
-      planSilentRunFolds(rows, () => false, { room })
-    );
-    const projection = projectRoomRows(
-      rows,
-      rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
-      view
-    );
+    const projected = projectRoom(rows, { room });
+    const { projection } = projected;
     expect(ids(projection.rows)).toEqual(['$answer', '$later']);
-    renderProjectedRoom(
-      room,
-      projection,
-      view,
-      [0, 1],
-      0,
-      0,
-      {},
-      rows.map((event, absoluteIndex) => ({ event, absoluteIndex }))
-    );
+    renderProjectedRoom(room, projected, { readUpto: 0 });
     expect(
       screen.getByText('New Messages').closest('[data-room-row-index]')?.textContent
     ).toContain('$later');
@@ -1991,31 +1926,11 @@ describe('silent scheduled audits', () => {
             }
       )
     );
-    const view = viewMembershipFolds(
-      [],
-      () => false,
-      planSilentRunFolds(rows, () => false)
-    );
-    const projection = projectRoomRows(rows, [], view);
+    const projected = projectRoom(rows);
+    const { projection } = projected;
     expect(ids(projection.rows)).toEqual(['$0']);
     expect(rowRangeOfLoaded(projection, { start: 3, end: 6 })).toEqual({ start: 0, end: 1 });
-    render(
-      <>
-        {renderTimelineTiles({
-          virtualItems: [{ index: 0, key: '$0', size: 26, start: 0, end: 26, lane: 0 }],
-          roomWindowRows: projection.rows,
-          membershipFolds: { view, toggle: vi.fn() },
-          ignoredUsersSet: new Set(),
-          showHiddenEvents: false,
-          timelineSet: room.getUnfilteredTimelineSet(),
-          focusItem: undefined,
-          messageData,
-          renderEvent: () => null,
-          isQuietMarkerRow: () => false,
-          measureElement: vi.fn(),
-        })}
-      </>
-    );
+    renderProjectedRoom(room, projected);
     fireEvent.click(screen.getByRole('button', { name: /Checked 12 times.*1 tool error/ }));
     expect(screen.getAllByRole('button', { name: /Sample check/ })).toHaveLength(10);
     expect(screen.getAllByRole('button', { name: /Sample check/ })[0]?.textContent).toContain(

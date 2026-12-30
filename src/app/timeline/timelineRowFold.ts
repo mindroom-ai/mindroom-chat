@@ -332,8 +332,8 @@ export const continuesTimelineAuthor = (
  * there. The walk starts at the last row with output above the window, so a row looks the same
  * whether or not the rows above it are mounted. An event without a row (an edit,
  * a reaction, or an event of a type the timeline draws nothing for) counts as the row above (it
- * ends a group) but renders nothing, so a day change or the read marker at it shows above the
- * next row with output instead, and a reply quote looks past it, as past a quiet marker row.
+ * ends a group) but renders nothing, so a day change carries forward to the next row with output,
+ * and a reply quote looks past it, as past a quiet marker row. Callers resolve the unread row first.
  *
  * Quiet marker rows with no other row between them, and no divider or group start above one of
  * them, show as one row: the run's first marker shows them all side by side. A run that crosses an
@@ -453,13 +453,14 @@ export const foldTimelineRowContexts = ({
     const facts = seeded?.row ?? getRow(event);
     const { id, skipsContext, rowless, fold } = facts;
     if (!id || skipsContext) continue;
+    const unreadDivider = rowOwnsUnread(facts) && id === unreadDividerId;
     if (fold) {
       endQuietRun();
       if (fold.dated && !showFirstDate) dateAbove ??= previousDatedRow(index);
       contexts.set(index, {
         collapse: false,
         dayDivider: !!fold.dated && startsTimelineDay(event, dateAbove, showFirstDate),
-        unreadDivider: rowOwnsUnread(facts) && id === unreadDividerId,
+        unreadDivider,
       });
       if (fold.dated) {
         dateAbove = event;
@@ -474,7 +475,6 @@ export const foldTimelineRowContexts = ({
       const row = authorGroupRow(index, event, hasRow, authorOptions);
       const groupsWithAbove =
         !dayChanged && joinsAuthorGroup(authorAbove, row, continuesAfterMetadata);
-      const unreadDivider = rowOwnsUnread(facts) && id === unreadDividerId;
       const context: TimelineRowContext = {
         collapse: groupsWithAbove && !unreadDivider,
         replyAboveId: hasRow ? replyAboveId(replyRun, event, attachmentReplyAnchors) : undefined,

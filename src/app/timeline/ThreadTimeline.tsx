@@ -1,3 +1,4 @@
+import { isFoldMember } from './membershipFolds';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
@@ -363,18 +364,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const focusEventId = focusItem?.eventId;
 
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
+  const pendingTarget = session.targets.getPending();
   const newlyRevealed = [
     eventId ?? restore?.eventId,
     focusEventId,
-    session.targets.getPending()?.eventId,
+    pendingTarget?.preserveFold ? undefined : pendingTarget?.eventId,
   ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));
   if (newlyRevealed.length)
     pluginRevealedRef.current = new Set([...pluginRevealedRef.current, ...newlyRevealed]);
   const revealed = pluginRevealedRef.current;
   const forksByPoint = useThreadForks(room, threadId);
   const keepIds = useMemo(
-    () => new Set([...revealed, ...forksByPoint.keys(), ...(findResultId ? [findResultId] : [])]),
-    [revealed, forksByPoint, findResultId]
+    () => new Set([...revealed, ...forksByPoint.keys()]),
+    [revealed, forksByPoint]
   );
 
   const liveThreadRoot = getThreadRootCandidate(room, threadId);
@@ -396,11 +398,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     showHiddenEvents: settings.showHiddenEvents,
     keepIds,
     quietConfig: pluginConfig,
+    keepWakeId: findResultId,
+    keepWakes: findSearching,
   });
   threadStateRef.current = threadState;
   const {
     threadEvents,
-    silentRuns,
     quietProjection,
     ownThreadEvents,
     ownThreadRows,
@@ -409,6 +412,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEventIndexMapRef,
     threadInitialRenderMode,
   } = threadState;
+  const silentRuns = quietProjection?.view;
+  const isReplyFolded = useCallback(
+    (id: string) => isFoldMember(quietProjection, id),
+    [quietProjection]
+  );
   const dockRows = useContext(LoadedThreadRowsContext);
   const store = useStore();
   useEffect(() => {
@@ -728,6 +736,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     routeId: eventId,
     focusId: focusEventId,
+    isReplyFolded,
   });
   const drawnSecretRequestIds = useDrawnSecretRequestIds(secretRequestPlan);
   const foldPlanBase = useMemo(() => {
@@ -786,10 +795,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         viewerId,
         isHidden: (event: MatrixEvent) =>
           isHiddenByPlugin(event) || modelChanges.byMarkerId.has(event.getId() ?? ''),
-        isReplyFolded: (id: string) => quietProjection?.foldedRows.has(id) ?? false,
+        isReplyFolded,
         revealed,
       }),
-      [threadId, ownThreadRows, viewerId, isHiddenByPlugin, modelChanges, quietProjection, revealed]
+      [threadId, ownThreadRows, viewerId, isHiddenByPlugin, modelChanges, isReplyFolded, revealed]
     ),
     membershipRevision
   );
@@ -1054,9 +1063,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [isHiddenBeforeFolding, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
   );
   const isHiddenBeforeTurnFolds = useCallback(
-    (event: MatrixEvent) =>
-      !!silentRuns?.breaks.has(event.getId() ?? '') || isHiddenForThreadRead(event),
-    [isHiddenForThreadRead, silentRuns]
+    (event: MatrixEvent) => isReplyFolded(event.getId() ?? '') || isHiddenForThreadRead(event),
+    [isHiddenForThreadRead, isReplyFolded]
   );
   const isTurnRowSkipped = useMemo(
     () =>
@@ -1495,6 +1503,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomOverviewOrderActive: false,
     threadId,
   });
+  const getThreadFoldElement = useCallback(
+    (id: string) => {
+      const element = virtualizer.elementsCache.get(id);
+      return element instanceof HTMLElement && element.isConnected ? element : null;
+    },
+    [virtualizer]
+  );
   const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
@@ -1502,6 +1517,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
+    getThreadFoldElement,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,
@@ -2036,7 +2052,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadId,
         threadEvents,
         threadLoadOlderAt,
-        threadUnreadId,
+        unreadDividerId: threadUnreadId,
         unreadMarkerRef,
         continuesAfterMetadata,
         threadLoadOlderNode: showThreadLoadOlder ? (

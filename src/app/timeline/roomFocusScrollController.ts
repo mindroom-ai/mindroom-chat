@@ -76,6 +76,7 @@ export interface RoomFocusScrollControllerOptions {
   onBottomPin?: () => void;
   ownsHeldOffset?: () => boolean;
   bottomFollow?: BottomFollowOwner;
+  getThreadFoldElement?: (eventId: string) => HTMLElement | null;
   scrollThreadEventIntoView?: (eventId: string, align?: 'start' | 'center') => boolean;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Cancels any active far-row alignment loop when a live/explicit bottom pin takes over. */
@@ -429,6 +430,7 @@ const useThreadJumpTarget = (o: Options) => {
   const {
     cancelThreadBottomSettle,
     bottomFollow,
+    getThreadFoldElement,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
@@ -460,10 +462,12 @@ const useThreadJumpTarget = (o: Options) => {
     }
     bottomFollow?.disarm();
     const index = threadEventIndexMapRef.current.get(eventId);
-    if (index !== undefined) {
+    if (index !== undefined && !target.preserveFold) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
-    const row = getEventElementById(scrollRef.current, eventId);
+    const row = target.preserveFold
+      ? getThreadFoldElement?.(eventId)
+      : getEventElementById(scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
       scrollToElement(row, {
@@ -489,6 +493,7 @@ const useThreadJumpTarget = (o: Options) => {
   }, [
     bottomFollow,
     cancelThreadBottomSettle,
+    getThreadFoldElement,
     pendingThreadOpenTick,
     threadUserScrolled,
     scrollRef,

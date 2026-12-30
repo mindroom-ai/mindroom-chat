@@ -55,10 +55,24 @@ const finish = (id: string, ts: number) =>
   });
 
 const isHidden = (event: MatrixEvent) => event.getId() === '$hidden';
-const orderedQuiet = (projection: ThreadSilentRunProjection) => ({
-  projection,
-  rowIndexes: new Map(projection.rows.map((row, index) => [row.getId()!, index])),
-});
+const projectQuietUnread = (rows: MatrixEvent[], projection: ThreadSilentRunProjection) =>
+  projectThreadUnreadAtOpen(
+    {
+      covered: true,
+      candidates: new Map(rows.map((row) => [row.getId()!, { row, atOpen: true }])),
+      splitGroupBefore: () => false,
+    },
+    isHidden,
+    undefined,
+    { projection, rowIndexes: new Map(projection.rows.map((row, index) => [row.getId()!, index])) }
+  );
+const quietContexts = (projection: ThreadSilentRunProjection, unreadDividerId?: string) =>
+  foldTimelineRowContexts({
+    indexes: projection.rows.map((_, index) => index),
+    getEvent: (index) => projection.rows[index],
+    getRow: (event) => timelineRow(event, { membershipFolds: projection.view }),
+    unreadDividerId,
+  });
 type Rows = {
   rows: MatrixEvent[];
   hasOlder: boolean;
@@ -128,63 +142,77 @@ it('hands opening unread past a closed ordinary turn to a later arrival', () => 
   });
 });
 
-it('shows unread at the closed schedule but jumps to its actual unread member', async () => {
-  const firstUnread = message('$unread-member', 20);
-  const unread = projectThreadUnreadAtOpen(
-    {
-      candidates: new Map([['$unread-member', { row: firstUnread, atOpen: true }]]),
+it.each([false, true])(
+  'jumps to the actual unread member except in a quiet fold (quiet=%s)',
+  async (quiet) => {
+    const firstUnread = message('$unread-member', 20);
+    const scheduled = projectThreadUnreadAtOpen(
+      {
+        candidates: new Map([['$unread-member', { row: firstUnread, atOpen: true }]]),
+        covered: true,
+        splitGroupBefore: () => false,
+      },
+      () => false,
+      viewThreadTurnFolds(
+        [
+          {
+            hiddenIds: ['$break', '$unread-member'],
+            count: 2,
+            scheduled: { firstTs: 10, lastTs: 20 },
+          },
+        ],
+        () => false
+      )
+    );
+    const unread = quiet
+      ? { candidateId: '$unread-member', dividerId: '$break', covered: true, quiet }
+      : scheduled;
+    const scrollElement = document.createElement('div');
+    document.body.append(scrollElement);
+    onTestFinished(() => scrollElement.remove());
+    Object.defineProperty(scrollElement, 'clientHeight', { value: 500 });
+    const unreadMarker = document.createElement('div');
+    scrollElement.append(unreadMarker);
+    let markerTop = -20;
+    vi.spyOn(unreadMarker, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(0, markerTop, 100, 20)
+    );
+    const unreadMarkerRef = { current: unreadMarker };
+    const queue = vi.fn<ThreadTargetCommands['queue']>();
+    const { result } = renderHook(() =>
+      useThreadJumpToUnread({
+        visit: 'scheduled',
+        threadId: rootId,
+        bare: true,
+        active: true,
+        unread,
+        unreadMarkerRef,
+        scrollElement,
+        range: { startIndex: 10, endIndex: 15 },
+        indexOf: (id) => (id === '$break' ? 10 : 11),
+        queue,
+      })
+    );
+    expect(result.current.shown).toBe(true);
+    await act(() => result.current.jump());
+    expect(queue).toHaveBeenCalledWith(
+      expect.objectContaining(
+        quiet ? { eventId: '$break', preserveFold: true } : { eventId: '$unread-member' }
+      )
+    );
+    expect(scheduled).toEqual({
+      candidateId: '$unread-member',
+      dividerId: '$break',
       covered: true,
-      splitGroupBefore: () => false,
-    },
-    () => false,
-    viewThreadTurnFolds(
-      [
-        {
-          hiddenIds: ['$break', '$unread-member'],
-          count: 2,
-          scheduled: { firstTs: 10, lastTs: 20 },
-        },
-      ],
-      () => false
-    )
-  );
-  const scrollElement = document.createElement('div');
-  document.body.append(scrollElement);
-  onTestFinished(() => scrollElement.remove());
-  Object.defineProperty(scrollElement, 'clientHeight', { value: 500 });
-  const unreadMarker = document.createElement('div');
-  scrollElement.append(unreadMarker);
-  let markerTop = -20;
-  vi.spyOn(unreadMarker, 'getBoundingClientRect').mockImplementation(
-    () => new DOMRect(0, markerTop, 100, 20)
-  );
-  const unreadMarkerRef = { current: unreadMarker };
-  const queue = vi.fn<ThreadTargetCommands['queue']>();
-  const { result } = renderHook(() =>
-    useThreadJumpToUnread({
-      visit: 'scheduled',
-      threadId: rootId,
-      bare: true,
-      active: true,
-      unread,
-      unreadMarkerRef,
-      scrollElement,
-      range: { startIndex: 10, endIndex: 15 },
-      indexOf: (id) => (id === '$break' ? 10 : 11),
-      queue,
-    })
-  );
-  expect(result.current.shown).toBe(true);
-  await act(() => result.current.jump());
-  expect(queue).toHaveBeenCalledWith(expect.objectContaining({ eventId: '$unread-member' }));
-  expect(unread).toEqual({ candidateId: '$unread-member', dividerId: '$break', covered: true });
+    });
 
-  markerTop = 5;
-  act(() => {
-    scrollElement.dispatchEvent(new Event('scroll'));
-  });
-  expect(result.current.shown).toBe(false);
-});
+    markerTop = 5;
+    act(() => {
+      scrollElement.dispatchEvent(new Event('scroll'));
+    });
+    expect(result.current.shown).toBe(false);
+  }
+);
 
 it('chooses the first eligible reply even when a different reply produces the badge', () => {
   const { thread, read, render } = fixture();
@@ -573,24 +601,11 @@ it('places the opening divider on a single unread quiet reply at its own anchor'
     room
   );
   expect(quietProjection.view.breaks.has('$quiet')).toBe(true);
-  expect(
-    projectThreadUnreadAtOpen(
-      {
-        covered: true,
-        candidates: new Map([
-          ['$quiet', { row: reply, atOpen: true }],
-          ['$next', { row: next, atOpen: true }],
-        ]),
-        splitGroupBefore: () => false,
-      },
-      isHidden,
-      undefined,
-      orderedQuiet(quietProjection)
-    )
-  ).toEqual({
+  expect(projectQuietUnread([reply, next], quietProjection)).toEqual({
     covered: true,
     candidateId: '$quiet',
     dividerId: '$quiet',
+    quiet: true,
   });
 });
 
@@ -640,23 +655,14 @@ it.each([false, true])(
     const replies = [prompt, ...(later ? [message('$later', 30)] : [])];
     const quiet = projectThreadSilentRuns(replies, [audit], rootId, undefined, new Set(), room);
     expect(quiet.rows.map((row) => row.getId())).toEqual(['$audit', ...(later ? ['$later'] : [])]);
-    const unread = projectThreadUnreadAtOpen(
-      {
-        covered: true,
-        candidates: new Map(replies.map((row) => [row.getId()!, { row, atOpen: true }])),
-        splitGroupBefore: () => false,
-      },
-      isHidden,
-      undefined,
-      orderedQuiet(quiet)
-    );
-    expect(unread).toEqual({ candidateId: '$scheduled', covered: true, dividerId: '$audit' });
-    const contexts = foldTimelineRowContexts({
-      indexes: quiet.rows.map((_, index) => index),
-      getEvent: (index) => quiet.rows[index],
-      getRow: (event) => timelineRow(event, { membershipFolds: quiet.view }),
-      unreadDividerId: unread?.dividerId,
+    const unread = projectQuietUnread(replies, quiet);
+    expect(unread).toEqual({
+      candidateId: '$scheduled',
+      covered: true,
+      dividerId: '$audit',
+      quiet: true,
     });
+    const contexts = quietContexts(quiet, unread?.dividerId);
     expect([...contexts.values()].map((row) => row.unreadDivider)).toEqual(
       later ? [true, false] : [true]
     );
@@ -695,22 +701,8 @@ it('places opening unread on an unrelated reply above a later fold that absorbed
   const replies = [prompt, between, answer];
   const quiet = projectThreadSilentRuns(replies, [], rootId, undefined, new Set(), room);
   expect(quiet.rows.map((row) => row.getId())).toEqual(['$unrelated', '$quiet']);
-  const unread = projectThreadUnreadAtOpen(
-    {
-      covered: true,
-      candidates: new Map(replies.map((row) => [row.getId()!, { row, atOpen: true }])),
-      splitGroupBefore: () => false,
-    },
-    isHidden,
-    undefined,
-    orderedQuiet(quiet)
-  );
-  const contexts = foldTimelineRowContexts({
-    indexes: [0, 1],
-    getEvent: (index) => quiet.rows[index],
-    getRow: (event) => timelineRow(event, { membershipFolds: quiet.view }),
-    unreadDividerId: unread?.dividerId ?? unread?.candidateId,
-  });
+  const unread = projectQuietUnread(replies, quiet);
+  const contexts = quietContexts(quiet, unread?.dividerId ?? unread?.candidateId);
   expect([...contexts.values()].map((row) => row.unreadDivider)).toEqual([true, false]);
   expect(unread).toEqual({ candidateId: '$unrelated', covered: true });
 

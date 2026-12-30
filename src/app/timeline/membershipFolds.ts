@@ -39,8 +39,8 @@ type FoldSpan = {
   /** The IDs of the run's events, in timeline order. */
   eventIds: readonly string[];
   /**
-   * The IDs of every loaded event from the run's first to its last: its events and the rowless
-   * and skipped ones between them, which a closed fold holds with them.
+   * The events held by a closed fold: its members, intervening rowless and skipped events,
+   * and its own absorbed wakes (which can lie outside the contiguous span).
    */
   spanIds: readonly string[];
 };
@@ -160,6 +160,7 @@ export const planFolds = <T>(
     isSkipped: MembershipFoldRules['isSkipped'];
     pinnedIds?: ReadonlySet<string>;
     breakBefore?: (event: MatrixEvent, index: number) => boolean;
+    omit?: ReadonlySet<string>;
   },
   min: number,
   read: (event: MatrixEvent) => T | undefined
@@ -189,7 +190,7 @@ export const planFolds = <T>(
   for (const [index, event] of events.entries()) {
     if (rules.breakBefore?.(event, index)) flush();
     const id = event.getId();
-    if (!id) continue;
+    if (!id || rules.omit?.has(id)) continue;
     if (rules.pinnedIds?.has(id)) {
       flush();
       continue;
@@ -227,51 +228,49 @@ export const planSilentRunFolds = (
   const runs = new Map<string, FoldedSilentRun>();
   const byId = new Map<string, MatrixEvent>();
   const responses = new Map<string, MatrixEvent | null>();
-  const initiators = new Map<string, string>();
-  const absorbed = new Set<MatrixEvent>();
+  const absorbed = new Set<string>();
+  const pairWakes = context && !context.keepWakes;
   for (const event of events) {
     const id = event.getId();
     if (!id || isRowlessTimelineEvent(event)) continue;
-    byId.set(id, event);
     const audit = readSilentRun(event);
-    const target = audit?.triggerEventId ?? (context && quietReplyTarget(event));
-    // A second response keeps its prompt visible, even if that response has its own fold.
-    if (target && !event.isRedacted()) responses.set(target, responses.has(target) ? null : event);
+    if (pairWakes) {
+      byId.set(id, event);
+      const target = audit?.triggerEventId ?? quietReplyTarget(event);
+      // A second response keeps its prompt visible, even if that response has its own fold.
+      if (target && !event.isRedacted())
+        responses.set(target, responses.has(target) ? null : event);
+    }
     if (isSkipped(event)) continue;
     const run = audit ?? (context && readQuietReply(event, context));
-    if (!run) continue;
-    runs.set(id, run);
-    if (target && context && trustedInRoom(event, context.room)) initiators.set(id, target);
+    if (run) runs.set(id, run);
   }
   if (context) {
-    for (const [id, target] of initiators) {
+    for (const [target, response] of responses) {
+      if (!response) continue;
+      const run = runs.get(response.getId() ?? '');
       const trigger = byId.get(target);
       if (
+        !run ||
         !trigger ||
-        responses.get(target) !== byId.get(id) ||
         runs.has(target) ||
-        isSkipped(trigger)
+        isSkipped(trigger) ||
+        (run.taskId !== undefined && !trustedInRoom(response, context.room))
       )
         continue;
       const wake = readQuietWake(trigger, context);
-      if (wake) {
-        absorbed.add(trigger);
-        runs.get(id)!.wake = wake;
-      }
+      if (!wake) continue;
+      absorbed.add(target);
+      run.wake = wake;
     }
   }
-  return planFolds(
-    events,
-    { isSkipped: (event) => absorbed.has(event) || isSkipped(event) },
-    1,
-    (event) => runs.get(event.getId() ?? '')
+  return planFolds(events, { isSkipped, omit: absorbed }, 1, (event) =>
+    runs.get(event.getId() ?? '')
   ).map(({ values, ...span }): SilentRunFold => {
-    // An absorbed wake can sit outside the contiguous span of answers; ordinary rows between
-    // the wake and its answer still own their own geometry and keep their timeline positions.
     const wakes = values.flatMap(({ wake }) => (wake ? [wake.event.getId()!] : []));
     return {
       ...span,
-      spanIds: wakes.length ? [...new Set([...span.spanIds, ...wakes])] : span.spanIds,
+      spanIds: wakes.length ? [...span.spanIds, ...wakes] : span.spanIds,
       runs: values,
     };
   });
@@ -303,6 +302,8 @@ export const viewMembershipFolds = (
  * The timeline resolves its message anchors in loaded-row order before projecting the window.
  */
 export type RoomRowProjection = {
+  /** The one unprojected list, in source order. */
+  source: readonly MatrixEvent[];
   /** A closed fold's row holds the fold's first event. */
   rows: MatrixEvent[];
   /**
@@ -332,16 +333,22 @@ export const projectRoomRows = (
   view: MembershipFoldView
 ): RoomRowProjection => {
   let closed = false;
-  const wakes = new Set<MatrixEvent>();
+  const wakes = new Set<string>();
   view.breaks.forEach(({ open, fold }) => {
     if (open) return;
     closed = true;
     if ('runs' in fold) {
-      for (const { wake } of fold.runs) if (wake) wakes.add(wake.event);
+      for (const { wake } of fold.runs) if (wake) wakes.add(wake.event.getId()!);
     }
   });
   if (!closed) {
-    return { rows: events, entries, loadedCount: events.length, foldedRows: NO_FOLDED_ROWS };
+    return {
+      source: events,
+      rows: events,
+      entries,
+      loadedCount: events.length,
+      foldedRows: NO_FOLDED_ROWS,
+    };
   }
   // As where the rows are read by their index: the entries pair with the events.
   const paired = entries.length === events.length;
@@ -351,26 +358,17 @@ export const projectRoomRows = (
   const foldedRows = new Map<string, number>();
   for (let index = 0; index < events.length; index += 1) {
     const event = events[index];
-    if (!event || wakes.has(event)) continue;
-    const state = view.breaks.get(event.getId() ?? '');
+    if (!event) continue;
+    const id = event.getId() ?? '';
+    if (wakes.has(id)) continue;
+    const state = view.breaks.get(id);
     const lastId = state && !state.open ? state.fold.eventIds.at(-1) : undefined;
     let last = index;
     if (state && lastId) {
       while (last < events.length && events[last]?.getId() !== lastId) last += 1;
       // A fold of other rows than these: its first event is a row of its own.
       if (last === events.length) last = index;
-      else {
-        for (let held = index; held <= last; held += 1) {
-          const heldId = events[held]?.getId();
-          if (heldId) foldedRows.set(heldId, rows.length);
-        }
-        if ('runs' in state.fold) {
-          for (const { wake } of state.fold.runs) {
-            const wakeId = wake?.event.getId();
-            if (wakeId) foldedRows.set(wakeId, rows.length);
-          }
-        }
-      }
+      else for (const heldId of state.fold.spanIds) foldedRows.set(heldId, rows.length);
     }
     loadedStarts.push(index);
     rows.push(event);
@@ -382,6 +380,7 @@ export const projectRoomRows = (
     index = last;
   }
   return {
+    source: events,
     rows,
     entries: paired ? rowEntries : entries,
     loadedCount: events.length,
@@ -389,6 +388,10 @@ export const projectRoomRows = (
     foldedRows,
   };
 };
+
+/** Closed fold members, including their anchors, cannot host ordinary inline content. */
+export const isFoldMember = (projection: RoomRowProjection | undefined, id: string): boolean =>
+  projection?.foldedRows.has(id) ?? false;
 
 /** The drawn row of a closed fold member, including the member that anchors it. */
 export const foldedRowAnchor = (projection: RoomRowProjection | undefined, id: string) => {
@@ -413,6 +416,17 @@ export const rowIndexOfLoaded = (
   return low;
 };
 
+/** Map a source event to its row; a geometric landing position is not fold membership. */
+export const projectedSourceIndex = (projection: RoomRowProjection, sourceIndex: number) => {
+  const event = projection.source[sourceIndex];
+  const id = event?.getId();
+  if (!id) return undefined;
+  const folded = projection.foldedRows.get(id);
+  if (folded !== undefined) return folded;
+  const index = rowIndexOfLoaded(projection, sourceIndex);
+  return projection.rows[index] === event ? index : undefined;
+};
+
 /** Project the original receipt evidence onto the first drawn row that represents unread. */
 export const roomUnreadBoundary = (
   entries: readonly TimelineEventEntry[],
@@ -428,13 +442,9 @@ export const roomUnreadBoundary = (
   const rowOptions = { membershipFolds: view, isMessageHidden: isSkipped };
   for (const [sourceIndex, { event, absoluteIndex }] of entries.entries()) {
     if (absoluteIndex <= readUpto) continue;
-    const id = event.getId();
-    if (!id) continue;
-    const folded = projection.foldedRows.get(id);
-    const index = folded ?? rowIndexOfLoaded(projection, sourceIndex);
-    const drawn = projection.rows[index];
-    // Geometry can point into a hole left by a nonadjacent pair; only a member can claim a fold.
-    if (!drawn || (folded === undefined && drawn !== event) || isSkipped(event)) continue;
+    const index = projectedSourceIndex(projection, sourceIndex);
+    if (index === undefined || isSkipped(event)) continue;
+    const drawn = projection.rows[index]!;
     const row = timelineRow(drawn, rowOptions);
     if (
       !rowOwnsUnread(row) ||
@@ -473,7 +483,7 @@ export const loadedRangeOfRows = (
   if (!loadedStarts) return range;
   const loadedIndex = (row: number) =>
     row >= loadedStarts.length ? loadedCount : (loadedStarts[Math.max(row, 0)] ?? loadedCount);
-  return { start: loadedIndex(range.start), end: loadedIndex(range.end) };
+  return { start: range.start === 0 ? 0 : loadedIndex(range.start), end: loadedIndex(range.end) };
 };
 
 /** The height the list gave each row of the window it last rendered, by event ID. */
@@ -481,7 +491,7 @@ export type FoldedRowSizes = ReadonlyMap<string, number>;
 
 /**
  * The height of the rows of the last render that a fold now holds, or 0 when it held none: the
- * rows of its events, and those of the events between them that had a row then.
+ * members, including intervening events and any absorbed wakes, that had a row then.
  */
 export const heldFoldHeight = (sizes: FoldedRowSizes, fold: FoldSpan): number => {
   if (sizes.size === 0) return 0;
