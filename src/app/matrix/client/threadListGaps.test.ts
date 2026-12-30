@@ -83,6 +83,7 @@ const setup = (pages: (Page | Promise<Page>)[], knownTs: number) => {
       .fn<() => object[]>()
       .mockReturnValue([{ replyToEvent: { getTs: () => knownTs } }]),
     getThread: vi.fn<(id: string) => unknown>(),
+    findEventById: vi.fn<(id: string) => MatrixEvent | undefined>(),
     processListedThreadRoots:
       vi.fn<(events: MatrixEvent[], toStart: boolean, wire: Partial<IEvent>[]) => void>(),
   });
@@ -208,6 +209,60 @@ describe('relistThreadsAfterGaps', () => {
     await settle();
     expect(requests).toEqual([]);
   });
+
+  it.each(['newest', 'redacted', 'wrong sender', 'older'] as const)(
+    'relists a limited sync that overlapped one thread without replacing history (%s edit)',
+    async (variant) => {
+      const reply = sdkReply('$loaded', '$answer', 500);
+      const thread = fixtureThread(new MatrixEvent(reply));
+      const edit = {
+        event_id: '$finish',
+        origin_server_ts: 700,
+        sender: variant === 'wrong sender' ? '@other:example.org' : READER,
+        type: 'm.room.message',
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: reply.event_id },
+          'm.new_content': { msgtype: 'm.text', body: 'Finished reply' },
+        },
+      };
+      const listed = listedRoot('$loaded', 500, {
+        latest_event: { ...reply, unsigned: { 'm.relations': { 'm.replace': edit } } },
+      });
+      const { room, requests, listedIds, paginate, ready, stop } = setup(
+        [{ chunk: [listed] }],
+        500
+      );
+      room.getThreads.mockReturnValue([thread]);
+      room.getThread.mockReturnValue(thread);
+      if (variant === 'redacted')
+        Object.assign(room, { redactedBundledEdits: new Set(['$finish']) });
+      if (variant === 'older') {
+        thread.replyToEvent.makeReplaced(
+          new MatrixEvent({
+            ...edit,
+            event_id: '$newer-edit',
+            room_id: ROOM,
+            origin_server_ts: 800,
+          })
+        );
+      }
+      try {
+        room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        await settle();
+        expect(listedIds()).toEqual(variant === 'wrong sender' ? [] : ['$loaded']);
+        expect(thread.replyToEvent.replacingEvent()?.getId()).toBe(
+          variant === 'newest' ? '$finish' : variant === 'older' ? '$newer-edit' : undefined
+        );
+        expect(paginate).not.toHaveBeenCalled();
+        expect(thread.resetLiveTimeline).not.toHaveBeenCalled();
+        expect(appJotaiStore.get(ready)).toBe(true);
+      } finally {
+        stop();
+      }
+      room.emit(RoomEvent.LimitedSyncThreadOverlap);
+      expect(requests).toEqual([null]);
+    }
+  );
 
   it.each([
     { support: FeatureSupport.Stable, loaded: true, requests: [null] },

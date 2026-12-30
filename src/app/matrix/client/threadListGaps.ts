@@ -2,7 +2,10 @@ import { atom, useAtomValue, type PrimitiveAtom } from 'jotai';
 import {
   ClientEvent,
   Direction,
+  EventType,
   FeatureSupport,
+  MatrixEvent,
+  RelationType,
   RoomEvent,
   SyncState,
   THREAD_RELATION_TYPE,
@@ -17,9 +20,11 @@ import {
   type Room,
   type SyncStateData,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
-import { isKnownRedactedEventId } from '../eventRevision';
+import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../eventRevision';
+import { isUsableEdit } from '../protocol/untrustedContent';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
 import { pendingThreadReplyCount } from './threadReplyCounts';
@@ -108,6 +113,40 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
       .map((candidate) => finiteTs(candidate?.origin_server_ts))
   );
   return finiteTs(edit.origin_server_ts) > heldEditTs;
+};
+
+/** Listing can refresh a loaded reply without placing anything in its timeline. */
+const applyListedEdit = (room: Room, thread: Thread, raw?: IEvent): boolean => {
+  if (!isUsableWireEvent(room, raw) || !matchesEnum(raw.type, EventType.RoomMessage)) return false;
+  const held = thread.findEventById(raw.event_id);
+  const edit = getSameSenderBundledEdit(raw);
+  if (
+    !held ||
+    held.status ||
+    !matchesEnum(held.getWireType(), EventType.RoomMessage) ||
+    !held.isRelation(THREAD_RELATION_TYPE.name) ||
+    held.getSender() !== raw.sender ||
+    !isUsableWireEvent(room, edit)
+  )
+    return false;
+  const acceptsReplacement = (event: MatrixEvent) =>
+    event.getRoomId() === room.roomId &&
+    matchesEnum(event.getWireType(), EventType.RoomMessage) &&
+    event.isRelation(RelationType.Replace) &&
+    event.getAssociatedId() === raw.event_id &&
+    isUsableEdit(event);
+  const observation = new MatrixEvent({ ...edit, room_id: edit.room_id ?? room.roomId });
+  if (!acceptsReplacement(observation)) return false;
+  const before = held.replacingEvent();
+  mergeSameIdEventRevision({
+    liveEvent: held,
+    rawEvent: held.event,
+    mapEvent: (event) => new MatrixEvent(event),
+    room,
+    acceptsReplacement,
+    preparedReplacement: observation,
+  });
+  return held.replacingEvent() !== before;
 };
 
 type GapState = { preGap: EventTimeline; gap: number; unfinished: boolean };
@@ -255,7 +294,7 @@ const relistSince = async (
       if (!catchUp && state?.gap === listingGap && !state.unfinished && !hasPendingReset(thread))
         gaps.delete(thread);
       const stale = catchUp || summaryChanged(previousBundle, bundle);
-      return { raw, ts, stale, existing: { thread, previous, catchUp } };
+      return { raw, ts, stale, existing: { thread, previous, catchUp, bundle } };
     });
     const news = entries.filter(({ ts, stale }) => since === 0 || ts > since || stale);
     const wire = news.map(({ raw }) => raw);
@@ -263,9 +302,18 @@ const relistSince = async (
     if (roots.length) room.processListedThreadRoots(roots, false, wire);
     if (isStopped()) break;
     const existing = news.flatMap((entry) => entry.existing ?? []);
-    for (const { thread, previous } of existing) {
+    for (const { thread, previous, bundle } of existing) {
       if (isStopped()) break;
-      if (summaryChanged(previous, thread.serverThreadSummary))
+      let editApplied = false;
+      if (isThreadLoaded(thread) && !gaps.has(thread) && !hasPendingReset(thread)) {
+        // There is no timeline gap to paginate after a thread-only overlap. The summary already
+        // has the replacement; also reconcile the held same-id reply that an open thread reads.
+        for (const key of replyKeys) {
+          if (missesWireReply(room, thread, bundle?.[key]))
+            editApplied = applyListedEdit(room, thread, bundle?.[key]) || editApplied;
+        }
+      }
+      if (editApplied || summaryChanged(previous, thread.serverThreadSummary))
         thread.emit(ThreadEvent.Update, thread);
     }
     if (isStopped()) break;
@@ -292,7 +340,8 @@ const relistSince = async (
 };
 
 /**
- * Reads a room's thread list again after each limited sync, for the client's whole life, in the
+ * Reads a room's thread list again after a limited sync gap, even when one already loaded thread
+ * overlaps the sync and the SDK keeps its timelines. Runs for the client's whole life, in the
  * rooms whose list the app read or with loaded threads on a server that lists them;
  * call it before the client starts. Returns a function that stops it.
  */
@@ -357,30 +406,37 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           void read();
         }
       };
-      const onReset = (_room: Room | undefined, timelineSet: EventTimelineSet | undefined) => {
-        // Only the room's own timeline resets at a gap; a thread's timeline resets for other reasons.
-        if (timelineSet !== room.getUnfilteredTimelineSet()) return;
+      const queueRelist = (reset: boolean) => {
         const threads = room.getThreads();
         const hasLoadedThreads =
           Thread.hasServerSideListSupport !== FeatureSupport.None && threads.some(isThreadLoaded);
         if (room.threadsTimelineSets.length === 0 && !hasLoadedThreads) return;
-        // The reset comes before the events after the gap, so the threads still show what the
-        // room knew before it.
-        gapSeq += 1;
-        for (const thread of threads) {
-          if (!isThreadLoaded(thread)) continue;
-          markGap(gaps, thread, gapSeq, gaps.get(thread)?.unfinished ?? false);
+        if (reset) {
+          // The reset comes before the events after the gap, so the threads still show what the
+          // room knew before it. An overlap did not fork any timelines, so leave their anchors alone.
+          gapSeq += 1;
+          for (const thread of threads) {
+            if (!isThreadLoaded(thread)) continue;
+            markGap(gaps, thread, gapSeq, gaps.get(thread)?.unfinished ?? false);
+          }
         }
         const knownTs = Math.max(lastListedTs, confirmedThreadsTs(threads));
         pendingTs = Math.min(pendingTs ?? knownTs, knownTs);
         if (!mx.listeners(ClientEvent.Sync).includes(onSync)) void read();
       };
+      const onReset = (_room: Room | undefined, timelineSet: EventTimelineSet | undefined) => {
+        // Only the room's own timeline resets at a gap; a thread's timeline resets for other reasons.
+        if (timelineSet === room.getUnfilteredTimelineSet()) queueRelist(true);
+      };
+      const onOverlap = () => queueRelist(false);
       room.on(RoomEvent.TimelineReset, onReset);
+      room.on(RoomEvent.LimitedSyncThreadOverlap, onOverlap);
       return () => {
         stopped = true;
         clearTimeout(retryTimer);
         mx.removeListener(ClientEvent.Sync, onSync);
         room.removeListener(RoomEvent.TimelineReset, onReset);
+        room.removeListener(RoomEvent.LimitedSyncThreadOverlap, onOverlap);
       };
     },
   });

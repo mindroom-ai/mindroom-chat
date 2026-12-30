@@ -111,11 +111,12 @@ type SyncGate = {
   release: () => void;
   /** Whether a /sync answer after the hold said the room's timeline was limited. */
   sawLimited: (roomId: string) => boolean;
+  limitedEvents: (roomId: string) => string[] | undefined;
 };
 
 const gateSync = async (page: Page): Promise<SyncGate> => {
   let held: { promise: Promise<void>; release: () => void; answered: () => void } | undefined;
-  const limitedRooms = new Set<string>();
+  const limitedRooms = new Map<string, string[]>();
   await page.route(
     (url) => url.pathname.endsWith('/_matrix/client/v3/sync'),
     async (route) => {
@@ -126,10 +127,16 @@ const gateSync = async (page: Page): Promise<SyncGate> => {
         gate?.answered();
         await gate?.promise;
         const body = (await response.json()) as {
-          rooms?: { join?: Record<string, { timeline?: { limited?: boolean } }> };
+          rooms?: {
+            join?: Record<
+              string,
+              { timeline?: { limited?: boolean; events?: { event_id: string }[] } }
+            >;
+          };
         };
         Object.entries(body.rooms?.join ?? {}).forEach(([roomId, joined]) => {
-          if (joined.timeline?.limited) limitedRooms.add(roomId);
+          if (joined.timeline?.limited)
+            limitedRooms.set(roomId, joined.timeline.events?.map((event) => event.event_id) ?? []);
         });
         await route.fulfill({ response });
       } catch {
@@ -139,6 +146,7 @@ const gateSync = async (page: Page): Promise<SyncGate> => {
   );
   return {
     hold: () => {
+      limitedRooms.clear();
       let release!: () => void;
       let answered!: () => void;
       const promise = new Promise<void>((resolve) => {
@@ -155,6 +163,7 @@ const gateSync = async (page: Page): Promise<SyncGate> => {
       held = undefined;
     },
     sawLimited: (roomId) => limitedRooms.has(roomId),
+    limitedEvents: (roomId) => limitedRooms.get(roomId),
   };
 };
 
@@ -342,5 +351,134 @@ test('the Compact list catches up on threads a limited sync skipped (WebKit)', a
     await run(browser, baseURL, 'webkit');
   } finally {
     await browser.close();
+  }
+});
+
+const setHidden = (page: Page, hidden: boolean) =>
+  page.evaluate((isHidden) => {
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => (isHidden ? 'hidden' : 'visible'),
+    });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => isHidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+
+const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string) => {
+  const label = 'mobile release';
+  const targetId = await ask(world, 'What should we send in the pre-release update?');
+  for (let index = 1; index <= 100; index += 1) {
+    await sendRoomMessage(HOMESERVER, world.peer.accessToken, world.roomId, {
+      msgtype: 'm.text',
+      body: `Earlier planning note ${index}: staging checks passed.`,
+      ...inThread(targetId),
+    });
+  }
+  await sendTitle(world, targetId, titleOf(label));
+  const pendingId = await sendAgent(world, {
+    msgtype: 'm.text',
+    body: PLACEHOLDER,
+    'io.mindroom.stream_status': 'pending',
+    ...inThread(targetId),
+  });
+
+  const sync = await gateSync(page);
+  await holdGapFill(page);
+  await seedRoomOverviewState({
+    page,
+    roomId: world.roomId,
+    userId: world.reader.userId,
+    viewMode: 'compact',
+    filterState: createDefaultThreadFilterState(),
+  });
+  await page.goto(`/home/${encodeURIComponent(world.roomId)}/`);
+  const target = threadCard(page, targetId);
+  const back = page.getByRole('button', { name: 'Back', exact: true });
+  await expect(target).toContainText(titleOf(label), { timeout: 30_000 });
+  await target.click();
+  await expect(page.getByRole('status', { name: 'AI is responding' })).toBeVisible();
+  await back.click();
+  await expect(target).toContainText(PLACEHOLDER);
+
+  const otherId = await ask(world, 'Can we compare the staging smoke tests?');
+  await sendAgent(world, {
+    msgtype: 'm.text',
+    body: 'Staging smoke tests started.',
+    ...inThread(otherId),
+  });
+  // The other thread's normal foreground history load can beat the delayed /sync.
+  const roomPath = `/rooms/${encodeURIComponent(world.roomId)}`;
+  let releaseHistory!: () => void;
+  const historyGate = new Promise<void>((resolve) => {
+    releaseHistory = resolve;
+  });
+  await page.route(
+    (url) =>
+      url.pathname.endsWith(`${roomPath}/relations/${encodeURIComponent(otherId)}`) &&
+      url.searchParams.get('limit') === '200' &&
+      !url.searchParams.has('from'),
+    async (route) => {
+      await historyGate;
+      await route.continue();
+    }
+  );
+  try {
+    await threadCard(page, otherId).click();
+    await expect(page.getByTestId('thread-column')).toHaveAttribute('data-filled', 'true');
+    const answered = sync.hold();
+    await sendRoomMessage(HOMESERVER, world.reader.accessToken, quietRoomId, {
+      msgtype: 'm.text',
+      body: 'Wake the held sync.',
+    });
+    await answered;
+    await setHidden(page, true);
+    const finishId = await streamEdit(world, pendingId, finished(label), 'completed');
+    let overlapId = '';
+    const last = 'The staging review is done.';
+    for (let index = 1; index <= 40; index += 1) {
+      overlapId = await sendRoomMessage(HOMESERVER, world.peer.accessToken, world.roomId, {
+        msgtype: 'm.text',
+        body: index === 40 ? last : `Staging review note ${index}.`,
+        ...inThread(otherId),
+      });
+    }
+    releaseHistory();
+    await expect(page.getByText(last, { exact: false }).first()).toBeAttached();
+    await setHidden(page, false);
+    await back.click();
+    await expect(target).toContainText(PLACEHOLDER);
+    sync.release();
+
+    await expect.poll(() => sync.limitedEvents(world.roomId)).toContain(overlapId);
+    expect(sync.limitedEvents(world.roomId)).not.toContain(finishId);
+    await expect(target).toContainText(finishedStart(label), { timeout: 15_000 });
+    await expect(target).toContainText(titleOf(label));
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/phone-compact-thread-overlap.png` });
+  } finally {
+    sync.release();
+    releaseHistory();
+  }
+};
+
+test('Compact recovers a missed finish when the limited sync overlaps another loaded thread', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(150_000);
+  const world = await seed('overlap');
+  const quietRoomId = await createRoom(HOMESERVER, world.reader.accessToken, {
+    name: 'Quiet Corner',
+  });
+  const context = await browser.newContext({ ...PHONE, baseURL, serviceWorkers: 'block' });
+  try {
+    const page = await context.newPage();
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: world.reader.username,
+      password: PASSWORD,
+    });
+    await checkThreadOverlap(page, world, quietRoomId);
+  } finally {
+    await context.close();
   }
 });
