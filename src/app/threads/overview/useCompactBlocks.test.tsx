@@ -275,6 +275,8 @@ it.each([
   { input: 'scrollbar', tailHeight: 250 },
   { input: 'native', tailHeight: 10 },
   { input: 'native', tailHeight: 250 },
+  { input: 'stale tail', tailHeight: 250 },
+  { input: 'unmeasured overscan', tailHeight: 250 },
   { input: 'takeover', tailHeight: 250 },
   { input: 'typing', tailHeight: 250 },
   { input: 'resize', tailHeight: 250 },
@@ -288,17 +290,19 @@ it.each([
       rowHeight: (row) => {
         const id = row.dataset.scrollAnchor;
         return ids.slice(60).includes(id ?? '')
-          ? tailHeight + (id === '$row95' ? extra : 0)
+          ? tailHeight * (width < 390 ? 1.5 : 1) + (id === '$row95' ? extra : 0)
           : getHeight(row);
       },
     });
     let end = () => {};
     const takingOver = input === 'takeover';
-    const { view } = mount({
-      shown: [
-        ...cardGroup(ids.slice(0, 60)),
-        ...ids.slice(60).map((id) => ({ key: id, rootIds: [id] })),
-      ],
+    const groups = [
+      ...cardGroup(ids.slice(0, 60)),
+      ...ids.slice(60).map((id) => ({ key: id, rootIds: [id] })),
+    ];
+    const missingOverscan = input === 'unmeasured overscan';
+    const { view, rerender } = mount({
+      shown: missingOverscan ? groups.filter(({ key }) => key !== '$row93') : groups,
       rowGap: 0,
       estimateHeight: 100,
       indexPending: takingOver,
@@ -311,6 +315,21 @@ it.each([
     });
     tick(2);
     expect(anchor(view, '$row95')).toBeNull();
+    if (input === 'stale tail' || missingOverscan) {
+      act(() => end());
+      view.scrollTop = view.scrollHeight;
+      layout.scroll(view, view.scrollTop);
+      expect(anchor(view, '$row95')?.getBoundingClientRect().bottom).toBe(clientHeight);
+      layout.scroll(view, 0);
+      if (missingOverscan) rerender({ shown: groups });
+      else {
+        width = 320;
+        layout.resize();
+        tick(8);
+      }
+      expect(anchor(view, '$row95')).toBeNull();
+      expect(anchor(view, '$row93')).toBeNull();
+    }
     if (input === 'scrollbar') act(() => end());
     if (takingOver) expect(view.dataset.ready).toBe('false');
     if (input === 'typing') {

@@ -626,7 +626,7 @@ export function useCompactBlocks(options: Options) {
         const before = snapshot;
         const previousTop = measuredTop;
         const changed = runLayout(reason);
-        // Only a new scroll into the provisional last screen counts, not a resize or Back write.
+        // Only a new scroll exposing an unmounted last screen counts, not a resize or Back write.
         if (
           allowNativeEnd &&
           estimate !== undefined &&
@@ -638,11 +638,7 @@ export function useCompactBlocks(options: Options) {
           measuredTop > previousTop
         ) {
           const bottom = measuredTop + geometry.viewportHeight + 1; // Native extent is rounded.
-          if (
-            (before?.rows.at(-1)?.bottom ?? Infinity) <= bottom &&
-            view.scrollHeight <= bottom &&
-            geometry.visible.some((id) => !heights.has(id))
-          ) {
+          if ((before?.rows.at(-1)?.bottom ?? Infinity) <= bottom && view.scrollHeight <= bottom) {
             const active = view.ownerDocument.activeElement;
             if (!(
               view.contains(active) &&
