@@ -31,7 +31,6 @@ export const Track = style({
   cursor: 'default',
   userSelect: 'none',
   touchAction: 'none',
-  transition: 'opacity 200ms ease',
   outline: 'none',
   selectors: {
     // Hidden but still laid out: the component reads the track's height to find overflow.
@@ -43,7 +42,7 @@ export const Track = style({
   },
   '@media': {
     // A touch can leave :hover set after the thumb stops accepting hits.
-    [mouseOrHybrid]: { selectors: { '&:hover': { opacity: 1 } } },
+    [mouseOrHybrid]: { transition: 'opacity 200ms ease', selectors: { '&:hover': { opacity: 1 } } },
     // Move the touch thumb out into the gutter rather than taking space from nearby controls.
     [touchOnly]: { insetInlineEnd: 0, width: toRem(8), pointerEvents: 'none' },
     // Keep overflowing scrollbars visible in forced-colors mode where native bars are hidden.
@@ -75,7 +74,9 @@ export const Thumb = style({
       // The full hit area must be available as soon as the thumb accepts touches.
       width: toRem(6),
       selectors: {
-        [`${Track}[data-overflow="true"][data-active="true"] &`]: { pointerEvents: 'auto' },
+        [`${Track}[data-overflow="true"]:is([data-active="true"], :focus-visible) &`]: {
+          pointerEvents: 'auto',
+        },
         // Use the whole gutter at the thumb's height, without reaching into the content.
         '&::before': {
           content: '',
@@ -90,6 +91,9 @@ export const Thumb = style({
       boxSizing: 'border-box',
       backgroundColor: 'ButtonText',
       border: '2px solid ButtonText',
+    },
+    [`${touchOnly} and (forced-colors: active)`]: {
+      selectors: { [`${Track}[data-overflow="true"] &`]: { pointerEvents: 'auto' } },
     },
   },
 });

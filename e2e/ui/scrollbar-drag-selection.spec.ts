@@ -145,6 +145,35 @@ test.describe('touch scrollbar', () => {
     await expect.poll(() => belowViewport(page)).toBeLessThan(1);
     await expectThumbAtEnd(page);
     expect(await hitAt(page, x, top, { requireActive: true })).toBe('content');
+
+    // Keyboard focus still shows a usable thumb after the scroll reveal ends.
+    await expect(track).toHaveAttribute('data-active', 'false');
+    const box = (await thumb(page).boundingBox())!;
+    expect(await hitAt(page, x, box.y + box.height / 2)).toBe('thumb');
+  });
+
+  test('the scroll-revealed thumb becomes invisible as soon as it stops taking touches @webkit', async ({
+    page,
+  }) => {
+    await open(page);
+    const idle = await scrollbar(page).evaluate((bar) => {
+      const scroll = document.getElementById(bar.getAttribute('aria-controls')!)!;
+      return new Promise<{ opacity: string; hitsThumb: boolean }>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (bar.getAttribute('data-active') !== 'false') return;
+          observer.disconnect();
+          const thumb = bar.querySelector('[data-scrollbar-thumb]')!;
+          const { x, y, width, height } = thumb.getBoundingClientRect();
+          resolve({
+            opacity: getComputedStyle(bar).opacity,
+            hitsThumb: document.elementFromPoint(x + width / 2, y + height / 2) === thumb,
+          });
+        });
+        observer.observe(bar, { attributeFilter: ['data-active'] });
+        scroll.scrollTop = 120;
+      });
+    });
+    expect(idle).toEqual({ opacity: '0', hitsThumb: false });
   });
 
   for (const direction of ['ltr', 'rtl'] as const) {
