@@ -154,8 +154,7 @@ vi.mock('../matrix/state/mDirectList', () => ({
 vi.mock('../matrix/matrix', () => ({
   getCanonicalAliasOrRoomId: (_mx: unknown, roomId: string) =>
     mocks.canonicalAliases.get(roomId) ?? roomId,
-  resolveKnownRoomId: (_mx: unknown, address?: string) =>
-    address?.startsWith('#') ? mocks.aliases.get(address) : address,
+  getCanonicalAliasRoomId: (_mx: unknown, alias: string) => mocks.aliases.get(alias),
   isRoomAlias: (id: string) => id.startsWith('#'),
 }));
 

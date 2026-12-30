@@ -4,7 +4,7 @@ import { UNSAFE_DataRouterContext, UNSAFE_LocationContext, useLocation } from 'r
 import type { MatrixClient } from 'matrix-js-sdk';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { isRoomAlias, resolveKnownRoomId } from '../matrix/matrix';
+import { isRoomAlias } from '../matrix/matrix';
 import { isEmojiRoom } from '../matrix/room';
 import { getActiveSession } from '../matrix/session/sessions';
 import { navigationRoomsAtom } from '../matrix/state/archivedRooms';
@@ -22,6 +22,7 @@ import {
 import { getSpacePath, getSpaceRoomPath } from '../routes/pathUtils';
 import { useOptionalNavToActivePathAtom } from '../routes/useNavToActivePath';
 import { canRenderRoutedRoom, isJoinedRoom } from './routeVisibility';
+import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from './useRoomRouteParams';
 
 /** The list for a room's section, or the path to a room within that same section. */

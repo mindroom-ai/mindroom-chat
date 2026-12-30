@@ -48,18 +48,16 @@ function AddressRow({ address, onOpen }: { address: JoinAddress; onOpen: OpenRoo
   const avatarUrl = useAvatarUrl();
   return (
     <RoomSummaryLoader roomIdOrAlias={address.roomIdOrAlias} viaServers={address.viaServers}>
-      {(state, retry, viaServers, resolvedRoomId) => {
+      {(state, _retry, viaServers, resolvedRoomId) => {
         const summary = state.status === AsyncStatus.Success ? state.data : undefined;
-        const failed = state.status === AsyncStatus.Error;
-        // Only fall back to a join once the server has actually answered with a failure.
+        // Without a summary the server decides at the join, and its answer shows on the row.
         let joinRule: JoinRule | undefined;
         if (summary) joinRule = summary.join_rule ?? JoinRule.Public;
-        else if (resolvedRoomId && failed) joinRule = JoinRule.Public;
+        else if (state.status === AsyncStatus.Error) joinRule = JoinRule.Public;
         return (
           <JoinRoomRow
             roomIdOrAlias={address.roomIdOrAlias}
-            roomId={resolvedRoomId}
-            retry={state.status === 'paused' || (failed && !resolvedRoomId) ? retry : undefined}
+            roomId={summary?.room_id ?? resolvedRoomId}
             viaServers={viaServers}
             name={summary?.name || address.roomIdOrAlias}
             topic={summary?.topic}

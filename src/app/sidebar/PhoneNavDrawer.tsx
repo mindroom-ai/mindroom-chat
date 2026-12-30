@@ -1,14 +1,6 @@
 import { isPlainClick } from '../shortcuts/shortcuts';
 import { useWorkspaceThemeProps } from '../theme/useTheme';
-import {
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { NavigationType, useLocation, useNavigationType } from 'react-router-dom';
@@ -35,7 +27,7 @@ import { useSwipeAway } from '../navigation/useSwipeAway';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { observeLayerHost } from '../lib/overlayFocus';
 import { useActiveSession } from '../matrix/session/useSessionStore';
-import { RoomRouteVisitContext } from '../navigation/roomAliasVisit';
+import { pathnameContainsAliasRoute } from '../navigation/clientRouteRestore';
 import { historyAt, isDestinationReturnActive } from '../routes/historyStack';
 import { useInert } from '../lib/hooks/useInert';
 import {
@@ -60,11 +52,12 @@ const isPanelTransformTransitionRunning = (panel: HTMLElement): boolean =>
 /** The drawer follows navigation: out at a section's own page, away on any other. */
 const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean) => void) => {
   const location = useLocation();
-  const { key, state } = location;
+  const { key, pathname, state } = location;
   const openPage =
     (state as { phoneNavDrawerClosed?: boolean } | null)?.phoneNavDrawerClosed === true;
-  // Defer to the actual alias phase, which can end at a preview without replacing the address.
-  const resolvingAlias = useContext(RoomRouteVisitContext)?.settlingAlias;
+  // An alias address shows no page until it turns into a room ID (a replace): that step decides,
+  // as the navigation that opened the alias (a push from Search, a pop back) would have.
+  const resolvingAlias = pathnameContainsAliasRoute(pathname);
   const action = useNavigationType();
   const sessionId = useActiveSession()?.sessionId;
   const history = historyAt(location, sessionId, action);
@@ -82,8 +75,7 @@ const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean
       if (action !== NavigationType.Replace || !aliasAction.current) aliasAction.current = action;
       return;
     }
-    const decidingAction =
-      action === NavigationType.Replace ? (aliasAction.current ?? action) : action;
+    const decidingAction = aliasAction.current ?? action;
     aliasAction.current = undefined;
     const sectionRoot = store.get(phoneNavSectionRootAtom) === key;
     const fromSectionRoot = wasSectionRoot.current;

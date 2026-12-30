@@ -1,4 +1,3 @@
-import type { ComponentProps } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -15,22 +14,6 @@ const summary = {
   join_rule: 'knock',
 };
 
-const loaderTree = (
-  queryClient: QueryClient,
-  mx: MatrixClient,
-  roomIdOrAlias: string,
-  children: ComponentProps<typeof RoomSummaryLoader>['children'],
-  viaServers?: string[]
-) => (
-  <QueryClientProvider client={queryClient}>
-    <MatrixClientProvider value={mx}>
-      <RoomSummaryLoader roomIdOrAlias={roomIdOrAlias} viaServers={viaServers}>
-        {children}
-      </RoomSummaryLoader>
-    </MatrixClientProvider>
-  </QueryClientProvider>
-);
-
 describe('RoomSummaryLoader', () => {
   it('reports loading, success, and a failed refetch while using federation hints', async () => {
     let resolveSummary: ((value: typeof summary) => void) | undefined;
@@ -45,23 +28,26 @@ describe('RoomSummaryLoader', () => {
       .mockRejectedValueOnce(new Error('Summary unavailable'));
     const mx = { getRoomSummary } as unknown as MatrixClient;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const observedStatuses: RoomSummaryState['status'][] = [];
+    const observedStatuses: AsyncStatus[] = [];
     let retrySummary: (() => void) | undefined;
     let renderer: ReactTestRenderer;
 
     act(() => {
       renderer = create(
-        loaderTree(
-          queryClient,
-          mx,
-          summary.room_id,
-          (state, retry) => {
-            observedStatuses.push(state.status);
-            retrySummary = retry;
-            return <span>{state.status}</span>;
-          },
-          ['one.example.org', 'two.example.org']
-        )
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={mx}>
+            <RoomSummaryLoader
+              roomIdOrAlias="!private:remote.example.org"
+              viaServers={['one.example.org', 'two.example.org']}
+            >
+              {(state, retry) => {
+                observedStatuses.push(state.status);
+                retrySummary = retry;
+                return <span>{state.status}</span>;
+              }}
+            </RoomSummaryLoader>
+          </MatrixClientProvider>
+        </QueryClientProvider>
       );
     });
 
@@ -102,10 +88,16 @@ describe('RoomSummaryLoader', () => {
 
     await act(async () => {
       renderer = create(
-        loaderTree(queryClient, mx, '#private:remote.example.org', (_state, _retry, viaServers) => {
-          observedServers = viaServers;
-          return null;
-        })
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={mx}>
+            <RoomSummaryLoader roomIdOrAlias="#private:remote.example.org">
+              {(_state, _retry, viaServers) => {
+                observedServers = viaServers;
+                return null;
+              }}
+            </RoomSummaryLoader>
+          </MatrixClientProvider>
+        </QueryClientProvider>
       );
     });
 
@@ -130,24 +122,25 @@ describe('RoomSummaryLoader', () => {
     });
     const mx = { getRoomIdForAlias, getRoomSummary } as unknown as MatrixClient;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    let observedStatus: RoomSummaryState['status'] | undefined;
+    let observedStatus: AsyncStatus | undefined;
     let observedRoomId: string | undefined;
     let observedServers: string[] | undefined;
     let renderer: ReactTestRenderer;
 
     await act(async () => {
       renderer = create(
-        loaderTree(
-          queryClient,
-          mx,
-          '#private:remote.example.org',
-          (state, _retry, viaServers, roomId) => {
-            observedStatus = state.status;
-            observedRoomId = roomId;
-            observedServers = viaServers;
-            return null;
-          }
-        )
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={mx}>
+            <RoomSummaryLoader roomIdOrAlias="#private:remote.example.org">
+              {(state, _retry, viaServers, roomId) => {
+                observedStatus = state.status;
+                observedRoomId = roomId;
+                observedServers = viaServers;
+                return null;
+              }}
+            </RoomSummaryLoader>
+          </MatrixClientProvider>
+        </QueryClientProvider>
       );
     });
 
@@ -165,23 +158,23 @@ describe('RoomSummaryLoader', () => {
     /** Loads the summary and gives the servers the loader hands to its children. */
     const load = async (mx: MatrixClient, roomIdOrAlias: string, viaServers?: string[]) => {
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      let observedStatus: RoomSummaryState['status'] | undefined;
+      let observedStatus: AsyncStatus | undefined;
       let observedServers: string[] | undefined;
       let renderer: ReactTestRenderer;
 
       await act(async () => {
         renderer = create(
-          loaderTree(
-            queryClient,
-            mx,
-            roomIdOrAlias,
-            (state, _retry, servers) => {
-              observedStatus = state.status;
-              observedServers = servers;
-              return null;
-            },
-            viaServers
-          )
+          <QueryClientProvider client={queryClient}>
+            <MatrixClientProvider value={mx}>
+              <RoomSummaryLoader roomIdOrAlias={roomIdOrAlias} viaServers={viaServers}>
+                {(state, _retry, servers) => {
+                  observedStatus = state.status;
+                  observedServers = servers;
+                  return null;
+                }}
+              </RoomSummaryLoader>
+            </MatrixClientProvider>
+          </QueryClientProvider>
         );
       });
       await act(async () => {
@@ -261,15 +254,21 @@ describe('RoomSummaryLoader', () => {
     });
     const mx = { getRoomSummary } as unknown as MatrixClient;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    let observedStatus: RoomSummaryState['status'] | undefined;
+    let observedStatus: AsyncStatus | undefined;
     let renderer: ReactTestRenderer;
 
     await act(async () => {
       renderer = create(
-        loaderTree(queryClient, mx, summary.room_id, (state) => {
-          observedStatus = state.status;
-          return null;
-        })
+        <QueryClientProvider client={queryClient}>
+          <MatrixClientProvider value={mx}>
+            <RoomSummaryLoader roomIdOrAlias="!private:remote.example.org">
+              {(state) => {
+                observedStatus = state.status;
+                return null;
+              }}
+            </RoomSummaryLoader>
+          </MatrixClientProvider>
+        </QueryClientProvider>
       );
     });
 
@@ -325,16 +324,16 @@ describe('RoomSummaryLoader', () => {
 
       await act(async () => {
         renderer = create(
-          loaderTree(
-            queryClient,
-            mx,
-            summary.room_id,
-            (state) => {
-              observed = state;
-              return null;
-            },
-            via
-          )
+          <QueryClientProvider client={queryClient}>
+            <MatrixClientProvider value={mx}>
+              <RoomSummaryLoader roomIdOrAlias={summary.room_id} viaServers={via}>
+                {(state) => {
+                  observed = state;
+                  return null;
+                }}
+              </RoomSummaryLoader>
+            </MatrixClientProvider>
+          </QueryClientProvider>
         );
       });
       await act(async () => {
@@ -353,7 +352,7 @@ describe('RoomSummaryLoader', () => {
     it("asks the MSC's route when the stable one the homeserver advertises is missing", async () => {
       const { observed, asked, vias } = await summaryFrom({ [MSC3266]: json(summary) }, true);
 
-      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary, fresh: true });
+      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary });
       expect(asked).toEqual([STABLE, MSC3266]);
       expect(vias).toEqual([via, via]);
     });
@@ -368,7 +367,7 @@ describe('RoomSummaryLoader', () => {
         true
       );
 
-      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary, fresh: true });
+      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary });
       expect(asked).toEqual([STABLE, MSC3266]);
       expect(vias).toEqual([via, via]);
     });
@@ -389,7 +388,7 @@ describe('RoomSummaryLoader', () => {
     it('asks the route of the first MSC3266 servers last', async () => {
       const { observed, asked, vias } = await summaryFrom({ [OLDEST]: json(summary) }, true);
 
-      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary, fresh: true });
+      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary });
       expect(asked).toEqual([STABLE, MSC3266, OLDEST]);
       expect(vias).toEqual([via, via, via]);
     });
@@ -397,7 +396,7 @@ describe('RoomSummaryLoader', () => {
     it("does not ask the MSC's route again when the SDK asked it", async () => {
       const { observed, asked, vias } = await summaryFrom({ [OLDEST]: json(summary) }, false);
 
-      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary, fresh: true });
+      expect(observed).toEqual({ status: AsyncStatus.Success, data: summary });
       expect(asked).toEqual([MSC3266, OLDEST]);
       expect(vias).toEqual([via, via]);
     });

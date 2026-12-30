@@ -52,7 +52,6 @@ export { Direct } from '../sidebar/direct/Direct';
 export { DirectCreate } from '../sidebar/direct/DirectCreate';
 export { SpaceRouteProvider } from '../sidebar/space/Space';
 export { Lobby } from './SpaceLobby';
-export { SpaceLobbyRedirect } from './SpaceLobbyRedirect';
 export { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
 export { Canvases } from '../canvas/page/Canvases';
 export { AccountUsagePage as UsagePage } from '../computer/AccountUsagePage';
@@ -94,36 +93,34 @@ export function SignedInChrome() {
   const nav = <CollapsibleSidebarNav />;
   return (
     <ClientBindAtoms>
-      <ClientLayout
-        Chrome={DesktopTitlebarControls}
-        nav={<RailBesidePage rail={nav} />}
-        phoneTopBar={<PhoneTopBar />}
-        phoneNavDrawer={<PhoneNavDrawer nav={nav} />}
-        className={floating ? FloatingShell : undefined}
-        wrap={(frame) => (
-          <ClientShell>
-            <NavigationProvider>
-              <FloatingCardsContext value={floating}>
-                <MembersOverlayFollowsNavigation />
-                {frame}
-                <LiveCaptureIndicator />
-              </FloatingCardsContext>
-            </NavigationProvider>
-          </ClientShell>
-        )}
-        renderPage={(page, { waitingForAlias }) => (
-          <AllThreadsStage
-            page={page}
-            threads={<AllThreadsPage />}
-            waitingForAlias={waitingForAlias}
-          />
-        )}
-      >
-        {/* A page whose code is still loading leaves the rail and dialogs in place. */}
-        <Suspense fallback={null}>
-          <Outlet />
-        </Suspense>
-      </ClientLayout>
+      <ClientShell>
+        <NavigationProvider>
+          <FloatingCardsContext value={floating}>
+            <MembersOverlayFollowsNavigation />
+            <ClientLayout
+              Chrome={DesktopTitlebarControls}
+              nav={<RailBesidePage rail={nav} />}
+              phoneTopBar={<PhoneTopBar />}
+              phoneNavDrawer={<PhoneNavDrawer nav={nav} />}
+              className={floating ? FloatingShell : undefined}
+              renderPage={(page, { waitingForAlias }) => (
+                <AllThreadsStage
+                  page={page}
+                  threads={<AllThreadsPage />}
+                  waitingForAlias={waitingForAlias}
+                />
+              )}
+            >
+              {/* A page whose code is still loading leaves the rail and dialogs in place. */}
+              <Suspense fallback={null}>
+                <Outlet />
+              </Suspense>
+            </ClientLayout>
+            {/* A live voice recording or dictation belongs to the account, not to a page. */}
+            <LiveCaptureIndicator />
+          </FloatingCardsContext>
+        </NavigationProvider>
+      </ClientShell>
     </ClientBindAtoms>
   );
 }

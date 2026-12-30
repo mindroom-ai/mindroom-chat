@@ -1,20 +1,10 @@
 // @vitest-environment jsdom
 
 import React, { useEffect } from 'react';
-import { EventEmitter } from 'node:events';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider as JotaiProvider, createStore, useAtomValue } from 'jotai';
-import {
-  ClientEvent,
-  ConnectionError,
-  HTTPError,
-  JoinRule,
-  KnownMembership,
-  MatrixError,
-  SyncState,
-  type Room,
-} from 'matrix-js-sdk';
+import { JoinRule, KnownMembership, type Room } from 'matrix-js-sdk';
 import type { Descendant } from 'slate';
 import {
   createBrowserRouter,
@@ -32,15 +22,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
-import { markClientDeactivated } from '../matrix/client/closeClient';
-import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { useMentionClickHandler } from '../messages/useMentionClickHandler';
 import { RoomRoute } from '../room/RoomRoute';
 import { SpaceRouteProvider } from '../sidebar/space/Space';
-import { PhoneNavDrawer } from '../sidebar/PhoneNavDrawer';
-import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { ClientLayout } from './ClientLayout';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import {
@@ -54,9 +40,6 @@ import { useCloseRoomSettings } from '../navigation/useRoomSettingsState';
 import { useDestinationReturnBack } from '../navigation/useDestinationReturnBack';
 import { createUnsavedAnswers, UnsavedAnswersContext } from '../navigation/unsavedMessageAnswers';
 import { useRoom } from '../matrix/hooks/useRoom';
-import { useSpace } from '../matrix/hooks/useSpace';
-import { useSelectedRoom } from '../navigation/useSelectedRoom';
-import { useSelectedSpace } from '../navigation/useSelectedSpace';
 import { parsePowerLevels } from '../matrix/protocol/powerLevels';
 import { useRoomDestinations } from '../room/useRoomDestinations';
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
@@ -67,15 +50,8 @@ import {
   readDestinationVisit,
   RETURN_TO_ROOM_STATE,
 } from '../routes/historyStack';
-import { getHomeRoomPath, getSpacePath, getSpaceThreadsPath } from '../routes/pathUtils';
-import {
-  HOME_ROOM_PATH,
-  ROOM_LINK_PATH,
-  SPACE_PATH,
-  SPACE_ROOM_PATH,
-  SPACE_THREADS_PATH,
-} from '../routes/paths';
-import { defined } from '../../test/utils/defined';
+import { getSpacePath } from '../routes/pathUtils';
+import { HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../routes/paths';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
 
 vi.mock('../ui/page/Page', () => ({
@@ -116,21 +92,16 @@ vi.mock('folds', async () => {
   };
 });
 
-type RouteRoomFixture = Pick<
-  Room,
-  'roomId' | 'getMyMembership' | 'getCanonicalAlias' | 'getAltAliases' | 'isSpaceRoom'
->;
-
-const defaultRoom: RouteRoomFixture = {
+const defaultRoom = {
   roomId: '!room:example.org',
   getMyMembership: () => KnownMembership.Join,
   getCanonicalAlias: () => '#room:example.org',
   getAltAliases: () => [],
   isSpaceRoom: () => false,
-};
+} as unknown as Room;
 
 const mockClientState = vi.hoisted(() => ({
-  rooms: [] as RouteRoomFixture[],
+  rooms: [] as Room[],
   getRoomIdForAlias: vi.fn(),
   getRoomSummary: vi.fn(),
   joinRoom: vi.fn(),
@@ -138,7 +109,7 @@ const mockClientState = vi.hoisted(() => ({
 }));
 
 // A client of its own for each test: the servers a directory lookup names are kept per client.
-const makeClientStub = (sync = new EventEmitter()) => ({
+const makeClientStub = () => ({
   getRooms: () => mockClientState.rooms,
   getRoom: (roomId: string) => mockClientState.rooms.find((room) => room.roomId === roomId) ?? null,
   getRoomIdForAlias: mockClientState.getRoomIdForAlias,
@@ -148,13 +119,9 @@ const makeClientStub = (sync = new EventEmitter()) => ({
   getHomeserverUrl: () => 'https://matrix.example.org',
   getAccessToken: () => null,
   getSafeUserId: () => '@alice:example.org',
-  getSyncState: (): SyncState => SyncState.Syncing,
-  on: (event: ClientEvent, listener: (...args: unknown[]) => void) => {
-    if (event === ClientEvent.Sync) sync.on(event, listener);
-  },
-  removeListener: (event: ClientEvent, listener: (...args: unknown[]) => void) => {
-    if (event === ClientEvent.Sync) sync.removeListener(event, listener);
-  },
+  getSyncState: () => 'SYNCING',
+  on: vi.fn(),
+  removeListener: vi.fn(),
 });
 let clientStub = makeClientStub();
 
@@ -212,14 +179,12 @@ describe('ClientLayout with an alias the client knows', () => {
     };
     await act(async () => {
       create(
-        <QueryClientProvider client={new QueryClient()}>
-          <MemoryRouter initialEntries={['/home/!room%3Aexample.org']}>
-            <Probe />
-            <ClientLayout nav={null}>
-              <Page />
-            </ClientLayout>
-          </MemoryRouter>
-        </QueryClientProvider>
+        <MemoryRouter initialEntries={['/home/!room%3Aexample.org']}>
+          <Probe />
+          <ClientLayout nav={null}>
+            <Page />
+          </ClientLayout>
+        </MemoryRouter>
       );
     });
     expect(mounted.count).toBe(1);
@@ -232,7 +197,6 @@ describe('ClientLayout with an alias the client knows', () => {
 
     expect(location?.pathname).toBe('/home/!room%3Aexample.org');
     expect(location?.search).toBe('?threadId=%24root');
-    expect(getActiveSession()?.lastKnownPath).toBe('/home/!room%3Aexample.org?threadId=%24root');
     expect(mounted).toEqual({ count: 1, unmounted: 0 });
     expect(getRoomIdForAlias).not.toHaveBeenCalled();
   });
@@ -276,11 +240,7 @@ describe('ClientLayout with a data router whose page shows a new location late',
       },
     }) as typeof router;
     await act(async () => {
-      create(
-        <QueryClientProvider client={new QueryClient()}>
-          <RouterProvider router={lagging} />
-        </QueryClientProvider>
-      );
+      create(<RouterProvider router={lagging} />);
       await settle();
     });
     return router;
@@ -389,18 +349,12 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       accessToken: 'fake',
     });
 
-  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 30));
-  // React commits only once an async act ends; directory, canonical navigation and summary
-  // are separate commits. Wait for what the person can actually click, not a fixed delay.
-  const findButton = (renderer: ReactTestRenderer, label: string) =>
-    renderer.root.findAllByType('button').find((node) => textOf(node) === label);
-  const waitForButton = (renderer: ReactTestRenderer, label: string) =>
-    vi.waitFor(async () => {
-      await act(flush);
-      const button = findButton(renderer, label);
-      expect(button).toBeDefined();
-      return button!;
-    });
+  const flush = async () => {
+    for (let tick = 0; tick < 6; tick += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
 
   /**
    * The room and space routes at `initialEntry`. `beside` renders next to the layout, `roomPage`
@@ -413,16 +367,10 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       roomPage = <div data-joined-room />,
       prepare,
       destinations = false,
-      rail,
-      phone = false,
-      initialSync = true,
     }: {
       roomPage?: React.ReactElement;
       prepare?: (store: ReturnType<typeof createStore>) => void;
       destinations?: boolean;
-      rail?: React.ReactNode;
-      phone?: boolean;
-      initialSync?: boolean;
     } = {}
   ) => {
     const queryClient = new QueryClient({
@@ -431,14 +379,6 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     const store = createStore();
     prepare?.(store);
     let renderer!: ReactTestRenderer;
-    let completeStartup = () => {};
-    function Startup({ children }: React.PropsWithChildren) {
-      const [ready, setReady] = React.useState(initialSync);
-      completeStartup = () => setReady(true);
-      return (
-        <ClientStartupProvider hasCompletedInitialSync={ready}>{children}</ClientStartupProvider>
-      );
-    }
     const unsavedAnswers = createUnsavedAnswers();
     const DestinationScope = destinations
       ? ({ children }: React.PropsWithChildren) => (
@@ -451,51 +391,33 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       renderer = create(
         <QueryClientProvider client={queryClient}>
           <JotaiProvider store={store}>
-            <Startup>
+            <ClientStartupProvider hasCompletedInitialSync>
               <MemoryRouter initialEntries={[initialEntry]}>
                 <ClientConfigProvider value={{}}>
-                  <ScreenSizeProvider value={phone ? ScreenSize.Mobile : ScreenSize.Desktop}>
-                    <DestinationScope>
-                      <ClientLayout
-                        nav={rail}
-                        phoneNavDrawer={phone && <PhoneNavDrawer nav={rail} />}
-                        wrap={(frame) => (
-                          <>
-                            {beside}
-                            {frame}
-                          </>
-                        )}
-                      >
-                        <Routes>
+                  <DestinationScope>
+                    {beside}
+                    <ClientLayout nav={null}>
+                      <Routes>
+                        <Route path={HOME_ROOM_PATH} element={<RoomRoute>{roomPage}</RoomRoute>} />
+                        <Route
+                          path={SPACE_PATH}
+                          element={
+                            <SpaceRouteProvider>
+                              <Outlet />
+                            </SpaceRouteProvider>
+                          }
+                        >
                           <Route
-                            path={HOME_ROOM_PATH}
+                            path={SPACE_ROOM_PATH}
                             element={<RoomRoute>{roomPage}</RoomRoute>}
                           />
-                          <Route
-                            path={ROOM_LINK_PATH}
-                            element={<RoomRoute redirectToCanonical>{roomPage}</RoomRoute>}
-                          />
-                          <Route
-                            path={SPACE_PATH}
-                            element={
-                              <SpaceRouteProvider>
-                                <Outlet />
-                              </SpaceRouteProvider>
-                            }
-                          >
-                            <Route path={SPACE_THREADS_PATH} element={roomPage} />
-                            <Route
-                              path={SPACE_ROOM_PATH}
-                              element={<RoomRoute>{roomPage}</RoomRoute>}
-                            />
-                          </Route>
-                        </Routes>
-                      </ClientLayout>
-                    </DestinationScope>
-                  </ScreenSizeProvider>
+                        </Route>
+                      </Routes>
+                    </ClientLayout>
+                  </DestinationScope>
                 </ClientConfigProvider>
               </MemoryRouter>
-            </Startup>
+            </ClientStartupProvider>
           </JotaiProvider>
         </QueryClientProvider>
       );
@@ -503,7 +425,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     await act(async () => {
       await flush();
     });
-    return { renderer, queryClient, store, completeStartup };
+    return { renderer, queryClient, store };
   };
 
   const textOf = (node: unknown): string =>
@@ -526,7 +448,7 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       const show = vi.fn();
       let resolveThread!: () => void;
       if (scenario !== 'known alias') {
-        // The shell holds the outlet until this visit's directory answer arrives.
+        // RoomRoute can ask the same directory while ClientLayout commits the replacement.
         getRoomIdForAlias.mockReturnValue(new Promise((resolve) => (finishLookup = resolve)));
       }
       const Probe = () => {
@@ -593,17 +515,11 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         await act(async () => void navigate(-1));
         expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
       }
-      await act(async () => {
-        finishLookup?.({ room_id: room.roomId });
-        await flush();
-      });
+      await act(async () => finishLookup?.({ room_id: room.roomId }));
       if (scenario === 'directory alias after departure') {
         expect(location.pathname).toBe(source);
         getRoomIdForAlias.mockResolvedValue({ room_id: room.roomId });
-        await act(async () => {
-          void navigate(1);
-          await flush();
-        });
+        await act(async () => void navigate(1));
       } else {
         expect(location.pathname).toBe(source);
         expect(store.get(pendingRoomDestinationAtom)).toMatchObject({
@@ -693,15 +609,11 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
           returnToOrigin: true,
         })
       );
-      await act(flush);
       if (scenario !== 'known') {
         expect(store.get(pendingRoomDestinationAtom)).toMatchObject({ roomId: alias });
         expect(store.get(roomSettingsAtom)).toBeUndefined();
         if (scenario === 'departed') await act(async () => void navigate(-1));
-        await act(async () => {
-          finishLookup({ room_id: spaceId });
-          await flush();
-        });
+        await act(async () => finishLookup({ room_id: spaceId }));
         if (scenario === 'departed') await act(async () => void navigate(1));
       }
       if (scenario === 'departed' || scenario === 'MindRoom') {
@@ -765,7 +677,10 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       'other.example.org',
     ]);
 
-    const joinButton = await waitForButton(renderer, 'Join');
+    const joinButton = renderer.root
+      .findAllByType('button')
+      .find((button) => textOf(button) === 'Join');
+    expect(joinButton).toBeDefined();
 
     await act(async () => {
       (joinButton?.props.onClick as () => void)?.();
@@ -780,609 +695,47 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     queryClient.clear();
   });
 
-  it('closes the phone drawer when an alias lookup releases a preview without replacing', async () => {
+  it('shows cached invite Join and Decline controls when directory and summary lookups fail for a stale alt alias', async () => {
     signIn();
-    let finish!: (error: HTTPError) => void;
-    getRoomIdForAlias.mockImplementation(
-      () =>
-        new Promise((_, reject) => {
-          finish = reject;
-        })
-    );
-    let navigate!: ReturnType<typeof useNavigate>;
-    function Probe() {
-      navigate = useNavigate();
-      return null;
-    }
-    const { renderer, queryClient, store } = await renderWithRoomRoute('/home/', <Probe />, {
-      phone: true,
-    });
-    await act(async () => store.set(phoneNavDrawerOpenAtom, true));
-    await act(async () => void navigate(getHomeRoomPath('#missing:example.org')));
-    expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
-    await act(async () => finish(new HTTPError('Directory rejected the request', 403)));
-    await waitForButton(renderer, 'Retry room info');
-    expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
-    act(() => renderer.unmount());
-    queryClient.clear();
-  });
-
-  const recoveryCases = [
-    ['startup', 'early', 503],
-    ['startup', 'late', 503],
-    ['reconnect', 'early', 503],
-    ['reconnect', 'late', 503],
-    ['reconnect', 'manual', 503],
-    ['warm startup', 'early', 503],
-    ['startup', 'hopeless', 503],
-    ['startup', 'late', 500],
-    ['startup', 'late', 502],
-    ['startup', 'hopeless', 504],
-    ['reconnect', 'late', 'connection'],
-  ] as const;
-  it.each(recoveryCases)(
-    'recovers an initial routed directory failure once on %s (%s, %s)',
-    async (scenario, outcome, failure) => {
-      signIn();
-      const sync = new EventEmitter();
-      const startup = scenario === 'startup';
-      const late = outcome === 'late' || outcome === 'hopeless';
-      let syncState = scenario === 'reconnect' ? SyncState.Error : SyncState.Prepared;
-      clientStub = { ...makeClientStub(sync), getSyncState: () => syncState };
-      const alias = '#recover:example.org';
-      const roomId = '!recover:example.org';
-      const answer = { room_id: roomId, servers: ['relay.example.org'] };
-      const unavailable =
-        failure === 'connection'
-          ? new ConnectionError('Directory request failed')
-          : startup && failure === 503
-            ? new MatrixError({ errcode: 'M_UNKNOWN', error: 'Unavailable' }, failure)
-            : new HTTPError('Directory unavailable', failure);
-      let failFirst!: (error: Error) => void;
-      let finishRetry!: (value: typeof answer | Promise<never>) => void;
-      getRoomIdForAlias
-        .mockImplementationOnce(() =>
-          late
-            ? new Promise((_, reject) => {
-                failFirst = reject;
-              })
-            : Promise.reject(unavailable)
-        )
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              finishRetry = resolve;
-            })
-        )
-        .mockResolvedValueOnce(answer);
-      mockClientState.getRoomSummary.mockResolvedValue({
-        room_id: roomId,
-        name: 'Recovered room',
-        join_rule: JoinRule.Public,
-      });
-      const { renderer, queryClient, completeStartup } = await renderWithRoomRoute(
-        getHomeRoomPath(alias),
-        undefined,
-        { initialSync: !startup }
-      );
-      if (startup || late) expect(findButton(renderer, 'Retry room info')).toBeUndefined();
-      else await waitForButton(renderer, 'Retry room info');
-      expect(getRoomIdForAlias.mock.calls).toEqual([[alias]]);
-      expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
-
-      const emitSync = (previous: SyncState) => {
-        syncState = SyncState.Syncing;
-        sync.emit(ClientEvent.Sync, SyncState.Syncing, previous);
-      };
-      const reconnect = () => emitSync(SyncState.Error);
-      if (outcome === 'manual') {
-        const retry = await waitForButton(renderer, 'Retry room info');
-        await act(async () => (retry.props.onClick as () => void)());
-      }
-      await act(async () => {
-        emitSync(syncState);
-        if (startup) completeStartup();
-      });
-      if (late) {
-        expect(getRoomIdForAlias.mock.calls).toEqual([[alias]]);
-        await act(async () => failFirst(unavailable));
-      }
-      await vi.waitFor(() => expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]));
-      await act(async () => reconnect());
-      expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]);
-      if (outcome === 'hopeless') {
-        await act(async () => finishRetry(Promise.reject(unavailable)));
-        const retry = await waitForButton(renderer, 'Retry room info');
-        await act(async () => reconnect());
-        expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]);
-        expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
-        await act(async () => (retry.props.onClick as () => void)());
-      } else {
-        await act(async () => finishRetry(answer));
-      }
-      await waitForButton(renderer, 'Join');
-      await act(async () => reconnect());
-      expect(getRoomIdForAlias).toHaveBeenCalledTimes(outcome === 'hopeless' ? 3 : 2);
-      expect(mockClientState.getRoomSummary).toHaveBeenCalledExactlyOnceWith(
-        roomId,
-        answer.servers
-      );
-      expect(mockClientState.joinRoom).not.toHaveBeenCalled();
-      act(() => renderer.unmount());
-      queryClient.clear();
-    }
-  );
-
-  const manualCases = [
-    ['forbidden', 403],
-    ['not found', 404],
-    ['rate-limited', 429],
-    ['malformed', undefined],
-    ['left', 503],
-    ['deactivated', 503],
-  ] as const;
-  it.each(manualCases)(
-    'does not automatically retry a %s directory lookup',
-    async (scenario, status) => {
-      signIn();
-      const alias = '#no-recovery:example.org';
-      let finish!: () => void;
-      getRoomIdForAlias.mockImplementationOnce(
-        () =>
-          new Promise((resolve, reject) => {
-            finish = () => {
-              if (status === undefined) resolve({ room_id: '#not-an-id:example.org' });
-              else reject(new HTTPError('Directory failed', status));
-            };
-          })
-      );
-      const sync = new EventEmitter();
-      clientStub = makeClientStub(sync);
-      let navigate!: ReturnType<typeof useNavigate>;
-      let deactivate = () => {};
-      function Probe() {
-        navigate = useNavigate();
-        const mx = useMatrixClient();
-        deactivate = () => markClientDeactivated(mx);
-        return null;
-      }
-      const { renderer, queryClient, completeStartup } = await renderWithRoomRoute(
-        getHomeRoomPath(alias),
-        <Probe />,
-        { initialSync: false }
-      );
-      if (scenario === 'left') await act(async () => void navigate('/home/'));
-      if (scenario === 'deactivated') deactivate();
-      await act(async () => completeStartup());
-      await act(async () => finish());
-      await act(async () => {
-        sync.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
-        await flush();
-      });
-      expect(getRoomIdForAlias.mock.calls).toEqual([[alias]]);
-      expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
-      if (scenario !== 'left' && scenario !== 'deactivated') {
-        await waitForButton(renderer, 'Retry room info');
-      }
-      act(() => renderer.unmount());
-      queryClient.clear();
-    }
-  );
-
-  it.each(['wrong ID', 'null'])('retries a %s summary on the verified ID', async (bad) => {
-    signIn();
-    const alias = '#summary:example.org';
-    const roomId = '!summary:example.org';
-    const servers = ['relay.example.org'];
-    getRoomIdForAlias
-      .mockRejectedValueOnce(new HTTPError('Directory rejected the request', 403))
-      .mockResolvedValueOnce({ room_id: roomId, servers });
-    mockClientState.getRoomSummary
-      .mockResolvedValueOnce(
-        bad === 'null' ? null : { room_id: '!other:example.org', name: 'Wrong room' }
-      )
-      .mockResolvedValueOnce({
-        room_id: roomId,
-        name: 'Verified room',
-        join_rule: JoinRule.Public,
-      });
-    const { renderer, queryClient } = await renderWithRoomRoute(getHomeRoomPath(alias));
-    const press = async (label: string) => {
-      const button = await waitForButton(renderer, label);
-      await act(async () => (button.props.onClick as () => void)());
-    };
-    await press('Retry room info');
-    await vi.waitFor(() => expect(mockClientState.getRoomSummary).toHaveBeenCalledOnce());
-    await act(flush);
-    expect(findButton(renderer, 'Join')).toBeUndefined();
-    expect(textOf(renderer.root)).not.toContain('Wrong room');
-    await press('Retry room info');
-    await press('Join');
-    expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]);
-    expect(mockClientState.getRoomSummary.mock.calls).toEqual([
-      [roomId, servers],
-      [roomId, servers],
+    const inviteState = new Map<string, { getContent: () => Record<string, unknown> }>([
+      ['m.room.topic', { getContent: () => ({ topic: 'Harbor invite notes' }) }],
     ]);
-    expect(mockClientState.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, {
-      viaServers: servers,
-    });
+    const invitedRoom = {
+      roomId: '!invited-desk:example.org',
+      name: 'Harbor invite',
+      myUserId: '@alice:example.org',
+      getMyMembership: () => KnownMembership.Invite,
+      getCanonicalAlias: () => null,
+      getAltAliases: () => ['#stale-alt:example.org'],
+      isSpaceRoom: () => false,
+      getLiveTimeline: () => ({
+        getState: () => ({ getStateEvents: (type: string) => inviteState.get(type) }),
+      }),
+      getMxcAvatarUrl: () => null,
+      getJoinedMemberCount: () => 0,
+      getType: () => undefined,
+      getJoinRule: () => JoinRule.Invite,
+      getMember: (userId: string) =>
+        userId === '@alice:example.org'
+          ? { events: { member: { getSender: () => '@host:example.org' } } }
+          : { name: 'Harbor Host' },
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    } as unknown as Room;
+    mockClientState.rooms = [defaultRoom, invitedRoom];
+    mockClientState.getRoomIdForAlias.mockRejectedValue(new Error('M_NOT_FOUND'));
+    mockClientState.getRoomSummary.mockRejectedValue(new Error('M_FORBIDDEN'));
+
+    const { renderer, queryClient } = await renderWithRoomRoute('/home/%23stale-alt%3Aexample.org');
+
+    const buttonLabels = renderer.root.findAllByType('button').map((button) => textOf(button));
+    expect(buttonLabels).toContain('Join');
+    expect(buttonLabels).toContain('Decline');
+    expect(buttonLabels).not.toContain('Retry room info');
+
     act(() => renderer.unmount());
     queryClient.clear();
   });
-
-  it('offers a fresh re-invitation before sync with cached Leave, without destructive actions', async () => {
-    signIn();
-    const { roomId } = defaultRoom;
-    mockClientState.rooms = [
-      { ...defaultRoom, getMyMembership: () => KnownMembership.Leave },
-    ] as Room[];
-    mockClientState.getRoomSummary.mockResolvedValue({
-      room_id: roomId,
-      name: 'Return to Harbor',
-      join_rule: JoinRule.Invite,
-      membership: KnownMembership.Invite,
-    });
-    mockClientState.joinRoom.mockResolvedValue({ roomId });
-    const { renderer, queryClient } = await renderWithRoomRoute(getHomeRoomPath(roomId));
-    const button = (label: string) =>
-      renderer.root.findAllByType('button').find((node) => textOf(node) === label);
-    expect(button('Join')?.props.disabled).toBe(false);
-    expect(button('Decline')).toBeUndefined();
-    expect(button('Forget Room')).toBeUndefined();
-    await act(async () => (button('Join')?.props.onClick as () => void)());
-    expect(mockClientState.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, {
-      viaServers: undefined,
-    });
-    act(() => renderer.unmount());
-    queryClient.clear();
-  });
-
-  it.each(['failed', 'retried'] as const)(
-    'rechecks joined aliases after a %s directory lookup without overriding an answer',
-    async (scenario) => {
-      signIn();
-      const alias = '#harbor:example.org';
-      const local = '!local:example.org';
-      const remote = '!remote:example.org';
-      const path = (id: string) => getHomeRoomPath(id, '$reply%2Fx').replace(/\/$/, '');
-      const suffix = '?threadId=%24root&focusEvent=1#here';
-      let membership = KnownMembership.Invite;
-      mockClientState.rooms = [
-        {
-          ...defaultRoom,
-          roomId: '!decoy:example.org',
-          getCanonicalAlias: () => alias,
-          getMyMembership: () => KnownMembership.Invite,
-        },
-        {
-          ...defaultRoom,
-          roomId: local,
-          getCanonicalAlias: () => null,
-          getAltAliases: () => [alias],
-          getMyMembership: () => membership,
-        },
-      ] as Room[];
-      let answerRetry!: (value: { room_id: string; servers: string[] }) => void;
-      getRoomIdForAlias
-        .mockRejectedValueOnce(new HTTPError('Directory rejected the request', 403))
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              answerRetry = resolve;
-            })
-        );
-      mockClientState.getRoomSummary.mockResolvedValue({
-        room_id: remote,
-        name: 'Remote Harbor',
-        join_rule: JoinRule.Public,
-      });
-      let location!: Location;
-      function Probe() {
-        location = useLocation();
-        return null;
-      }
-      function Landing() {
-        return <div data-open={useRoom().roomId} />;
-      }
-      const { renderer, queryClient, store } = await renderWithRoomRoute(
-        `${path(alias)}${suffix}`,
-        <Probe />,
-        { roomPage: <Landing /> }
-      );
-      const retry = await waitForButton(renderer, 'Retry room info');
-      if (scenario === 'retried') {
-        await act(async () => (retry.props.onClick as () => void)());
-      }
-      await act(async () => {
-        membership = KnownMembership.Join;
-        store.set(allRoomsAtom, { type: 'PUT', roomId: local });
-      });
-      if (scenario === 'failed') {
-        expect(location.pathname).toBe(path(local));
-        expect(renderer.root.findByProps({ 'data-open': local })).toBeDefined();
-        expect(getRoomIdForAlias).toHaveBeenCalledOnce();
-      } else {
-        expect(location.pathname).toBe(path(alias));
-        await act(async () => answerRetry({ room_id: remote, servers: [] }));
-        await waitForButton(renderer, 'Join');
-        expect(location.pathname).toBe(path(alias));
-        expect(renderer.root.findAllByProps({ 'data-open': local })).toHaveLength(0);
-        expect(getRoomIdForAlias).toHaveBeenCalledTimes(2);
-        expect(mockClientState.getRoomSummary).toHaveBeenCalledExactlyOnceWith(remote, []);
-      }
-      expect(`${location.search}${location.hash}`).toBe(suffix);
-      expect(mockClientState.joinRoom).not.toHaveBeenCalled();
-      act(() => renderer.unmount());
-      queryClient.clear();
-    }
-  );
-
-  it.each(['room event', 'space threads'] as const)(
-    'selects the directory-only %s after Retry and joined sync',
-    async (target) => {
-      signIn();
-      const space = target === 'space threads';
-      const alias = '#harbor:example.org';
-      const roomId = '!harbor%2Feast:example.org';
-      const path = (address: string) =>
-        space ? getSpaceThreadsPath(address) : getHomeRoomPath(address, '$reply%2Fx');
-      const search = '?threadId=%24root&focusEvent=1&viaServers=relay.example.org';
-      const hash = '#here';
-      const state = { openedFrom: 'link' };
-      getRoomIdForAlias
-        .mockRejectedValueOnce(new HTTPError('Directory rejected the request', 403))
-        .mockResolvedValueOnce({ room_id: roomId, servers: ['directory.example.org'] })
-        .mockRejectedValue(new HTTPError('No more lookups', 503));
-      mockClientState.getRoomSummary.mockResolvedValue({
-        room_id: roomId,
-        name: 'Harbor',
-        join_rule: JoinRule.Public,
-      });
-      mockClientState.joinRoom.mockResolvedValue({ roomId });
-      let navigate!: ReturnType<typeof useNavigate>;
-      let location!: Location;
-      function Probe() {
-        navigate = useNavigate();
-        location = useLocation();
-        return null;
-      }
-      function Rail() {
-        return <div data-selected-space={useSelectedSpace()} />;
-      }
-      function RoomPage() {
-        return <div data-open-room={useRoom().roomId} data-selected-room={useSelectedRoom()} />;
-      }
-      function SpacePage() {
-        return <div data-open-space={useSpace().roomId} />;
-      }
-      const { renderer, queryClient, store } = await renderWithRoomRoute('/home/', <Probe />, {
-        roomPage: space ? <SpacePage /> : <RoomPage />,
-        rail: <Rail />,
-      });
-      const click = async (label: string) => {
-        const button = await waitForButton(renderer, label);
-        await act(async () => (button.props.onClick as () => void)());
-      };
-      await act(async () => {
-        void navigate(`${path(alias)}${search}${hash}`, { state });
-        await flush();
-      });
-      await click('Retry room info');
-      await waitForButton(renderer, 'Join');
-      expect(location.pathname).toBe(path(alias).replace(/\/$/, ''));
-      expect(getActiveSession()?.lastKnownPath).toBe(`${location.pathname}${search}`);
-      await click('Join');
-      expect(mockClientState.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, {
-        viaServers: ['relay.example.org'],
-      });
-      await act(async () => {
-        mockClientState.rooms = [
-          { ...defaultRoom, roomId, getCanonicalAlias: () => null, isSpaceRoom: () => space },
-        ] as Room[];
-        store.set(allRoomsAtom, { type: 'PUT', roomId });
-      });
-      if (space) {
-        expect(renderer.root.findByProps({ 'data-open-space': roomId })).toBeDefined();
-        expect(renderer.root.findByProps({ 'data-selected-space': roomId })).toBeDefined();
-      } else {
-        expect(renderer.root.findByProps({ 'data-open-room': roomId }).props).toMatchObject({
-          'data-selected-room': roomId,
-        });
-      }
-      expect(location).toMatchObject({
-        pathname: path(roomId).replace(/\/$/, ''),
-        search,
-        hash,
-        state,
-      });
-      const idPath = path(roomId).replace(/\/$/, '');
-      expect(getActiveSession()?.lastKnownPath).toBe(`${idPath}${search}`);
-      expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]);
-      await act(async () => void navigate(-1));
-      expect(location.pathname).toBe('/home/');
-      act(() => renderer.unmount());
-      queryClient.clear();
-    }
-  );
-
-  it.each(['preview', 'joined', 'Back', 'known joined'] as const)(
-    'never uses the previous directory result on a new %s visit',
-    async (mode) => {
-      signIn();
-      const alias = '#moving:example.org';
-      const first = '!first:example.org';
-      const next = '!next:example.org';
-      const path = `/${mode === 'Back' ? 'home' : 'room'}/${encodeURIComponent(alias)}/%24reply?threadId=%24root&focusEvent=1#here`;
-      const firstAnswer = { room_id: first, servers: ['old.example.org'] };
-      const nextAnswer = { room_id: next, servers: ['new.example.org'] };
-      getRoomIdForAlias.mockRejectedValue(new HTTPError('Directory rejected the request', 403));
-      mockClientState.getRoomSummary.mockImplementation(async (id: string) => ({
-        room_id: id,
-        name: id === first ? 'First Wharf' : 'Next Wharf',
-        join_rule: JoinRule.Public,
-      }));
-      let navigate!: ReturnType<typeof useNavigate>;
-      let location!: Location;
-      function Probe() {
-        navigate = useNavigate();
-        location = useLocation();
-        return null;
-      }
-      function Joined() {
-        return <div data-joined-id={useRoom().roomId} />;
-      }
-      const { renderer, queryClient, store } = await renderWithRoomRoute(path, <Probe />, {
-        roomPage: <Joined />,
-      });
-      const button = (label: string) =>
-        renderer.root.findAllByType('button').find((node) => textOf(node) === label);
-      expect(button('Retry room info')).toBeDefined();
-      const failedCount = getRoomIdForAlias.mock.calls.length;
-      getRoomIdForAlias.mockResolvedValue(firstAnswer);
-      await act(async () => {
-        button('Retry room info')?.props.onClick();
-      });
-      await waitForButton(renderer, 'Join');
-      expect(textOf(renderer.root)).toContain('First Wharf');
-      const retryCount = getRoomIdForAlias.mock.calls.length;
-      expect(failedCount).toBe(1);
-      expect(retryCount).toBe(2);
-      if (mode === 'joined') {
-        mockClientState.joinRoom.mockResolvedValue({ roomId: first });
-        await act(async () => button('Join')?.props.onClick());
-        act(() => {
-          mockClientState.rooms = [
-            { ...defaultRoom, roomId: first, getCanonicalAlias: () => null },
-          ];
-          store.set(allRoomsAtom, { type: 'PUT', roomId: first });
-        });
-        expect(renderer.root.findByProps({ 'data-joined-id': first })).toBeDefined();
-        expect(location.pathname).toBe('/home/!first%3Aexample.org/%24reply');
-        expect(getRoomIdForAlias).toHaveBeenCalledTimes(retryCount);
-      }
-      await act(async () => void navigate('/home/'));
-      if (mode === 'known joined') {
-        // Synced room state is actionable right away, not yesterday's directory answer.
-        mockClientState.rooms = [{ ...defaultRoom, roomId: next, getCanonicalAlias: () => alias }];
-        await act(async () => void navigate(path));
-        expect(renderer.root.findByProps({ 'data-joined-id': next })).toBeDefined();
-        expect(textOf(renderer.root)).not.toContain('First Wharf');
-        expect(mockClientState.joinRoom).not.toHaveBeenCalled();
-        expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]);
-        act(() => renderer.unmount());
-        queryClient.clear();
-        return;
-      }
-      // The same entry can come back with its old history key (Back) or a new one (reopen).
-      let release = () => {};
-      getRoomIdForAlias.mockReturnValue(
-        new Promise((resolve) => {
-          release = () => resolve(nextAnswer);
-        })
-      );
-      const state = { openedFrom: 'permalink' };
-      await act(async () => {
-        if (mode === 'Back') void navigate(-1);
-        else void navigate(path, { state });
-        await flush();
-      });
-      expect(location.pathname).toContain(encodeURIComponent(alias));
-      expect(renderer.root.findAllByProps({ 'data-joined-id': first })).toHaveLength(0);
-      expect(textOf(renderer.root)).not.toContain('First Wharf');
-      expect(button('Join')).toBeUndefined();
-      expect(getRoomIdForAlias).toHaveBeenCalledTimes(retryCount + 1);
-      await act(async () => release());
-      await waitForButton(renderer, 'Join');
-      expect(textOf(renderer.root)).toContain('Next Wharf');
-      expect(location).toMatchObject({
-        search: '?threadId=%24root&focusEvent=1',
-        hash: '#here',
-        state: mode === 'Back' ? null : state,
-      });
-      await act(async () => button('Join')?.props.onClick());
-      expect(mockClientState.joinRoom.mock.calls).toEqual([
-        ...(mode === 'joined' ? [[first, { viaServers: firstAnswer.servers }]] : []),
-        [next, { viaServers: nextAnswer.servers }],
-      ]);
-      expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias], [alias]]);
-      act(() => renderer.unmount());
-      queryClient.clear();
-    }
-  );
-
-  const inviteCases = [
-    'unverified alias',
-    'verified ID',
-    'verified ID with null summary',
-    'verified alias',
-  ] as const;
-  it.each(inviteCases)(
-    'preserves invite controls only for a verified address: %s',
-    async (type) => {
-      signIn();
-      const inviteState = new Map<string, { getContent: () => Record<string, unknown> }>([
-        ['m.room.topic', { getContent: () => ({ topic: 'Harbor invite notes' }) }],
-      ]);
-      const invitedRoom = {
-        roomId: '!invited-desk:example.org',
-        name: 'Harbor invite',
-        myUserId: '@alice:example.org',
-        getMyMembership: () => KnownMembership.Invite,
-        getCanonicalAlias: () => null,
-        getAltAliases: () => ['#stale-alt:example.org'],
-        isSpaceRoom: () => false,
-        getLiveTimeline: () => ({
-          getState: () => ({ getStateEvents: (type: string) => inviteState.get(type) }),
-        }),
-        getMxcAvatarUrl: () => null,
-        getJoinedMemberCount: () => 0,
-        getType: () => undefined,
-        getJoinRule: () => JoinRule.Invite,
-        getMember: (userId: string) =>
-          userId === '@alice:example.org'
-            ? { events: { member: { getSender: () => '@host:example.org' } } }
-            : { name: 'Harbor Host' },
-        on: vi.fn(),
-        removeListener: vi.fn(),
-      } as unknown as Room;
-      mockClientState.rooms = [defaultRoom, invitedRoom];
-      if (type === 'verified alias') {
-        getRoomIdForAlias.mockResolvedValue({ room_id: invitedRoom.roomId });
-      } else {
-        getRoomIdForAlias.mockRejectedValue(new HTTPError('Directory rejected the request', 403));
-      }
-      const verifiedId = type === 'verified ID' || type === 'verified ID with null summary';
-      if (type === 'verified ID with null summary') {
-        mockClientState.getRoomSummary.mockResolvedValue(null);
-      } else if (type === 'verified ID') {
-        mockClientState.getRoomSummary.mockResolvedValue({
-          room_id: '!mismatched:example.org',
-          name: 'Wrong invite room',
-        });
-      } else {
-        mockClientState.getRoomSummary.mockRejectedValue(new Error('M_FORBIDDEN'));
-      }
-      const address = verifiedId ? invitedRoom.roomId : '#stale-alt:example.org';
-      const { renderer, queryClient } = await renderWithRoomRoute(
-        `/home/${encodeURIComponent(address)}`
-      );
-      const buttonLabels = renderer.root.findAllByType('button').map((button) => textOf(button));
-      if (type === 'unverified alias') {
-        expect(buttonLabels).not.toContain('Join');
-        expect(buttonLabels).not.toContain('Decline');
-        expect(buttonLabels).toContain('Retry room info');
-        expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
-      } else {
-        expect(buttonLabels).toContain('Join');
-        expect(buttonLabels).toContain('Decline');
-        expect(buttonLabels).not.toContain('Retry room info');
-        expect(textOf(renderer.root)).not.toContain('Wrong invite room');
-      }
-      expect(getRoomIdForAlias.mock.calls).toEqual(verifiedId ? [] : [[address]]);
-      act(() => renderer.unmount());
-      queryClient.clear();
-    }
-  );
 
   describe('on a space room route whose space and room live on different servers', () => {
     const SPACE_ID = '!space:one.example';
@@ -1392,13 +745,13 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       '#space:one.example': { room_id: SPACE_ID, servers: ['one.example'] },
       '#room:two.example': { room_id: ROOM_ID, servers: ['two.example'] },
     };
-    const joinedSpace: RouteRoomFixture = {
+    const joinedSpace = {
       roomId: SPACE_ID,
       getMyMembership: () => KnownMembership.Join,
       getCanonicalAlias: () => null,
       getAltAliases: () => [],
       isSpaceRoom: () => true,
-    };
+    } as unknown as Room;
     const answerDirectoryAndSummaries = () => {
       mockClientState.getRoomIdForAlias.mockImplementation(async (alias: string) => {
         const answer = directory[alias];
@@ -1415,9 +768,12 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       mockClientState.joinRoom.mockImplementation(async (roomId: string) => ({ roomId }));
     };
     const clickJoin = async (renderer: ReactTestRenderer) => {
-      const joinButton = await waitForButton(renderer, 'Join');
+      const joinButton = renderer.root
+        .findAllByType('button')
+        .find((button) => textOf(button) === 'Join');
+      expect(joinButton).toBeDefined();
       await act(async () => {
-        (joinButton.props.onClick as () => void)();
+        (joinButton?.props.onClick as () => void)?.();
         await flush();
       });
     };
@@ -1437,127 +793,6 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
         [SPACE_ID, { viaServers: ['one.example'] }],
       ]);
 
-      act(() => renderer.unmount());
-      queryClient.clear();
-    });
-
-    it('remembers the joined parent without replacing or looking up a failed child again', async () => {
-      signIn();
-      answerDirectoryAndSummaries();
-      mockClientState.rooms = [defaultRoom, joinedSpace];
-      const alias = '#room:two.example';
-      const suffix = '?threadId=%24root#trail';
-      const visible = `${NESTED_ALIAS_ROUTE}${suffix}`;
-      const remembered = '/!space%3Aone.example/%23room%3Atwo.example?threadId=%24root';
-      let available = false;
-      getRoomIdForAlias.mockImplementation(async (address: string) => {
-        if (address === alias && !available)
-          throw new HTTPError('Directory rejected the request', 403);
-        return directory[address];
-      });
-      function SpaceProbe({ place }: { place: 'global' | 'rail' }) {
-        const { pathname, search, hash } = useLocation();
-        return (
-          <output
-            data-place={place}
-            data-space={useSelectedSpace()}
-            data-path={`${pathname}${search}${hash}`}
-          />
-        );
-      }
-      const { renderer, queryClient } = await renderWithRoomRoute(
-        visible,
-        <SpaceProbe place="global" />,
-        { rail: <SpaceProbe place="rail" /> }
-      );
-      expect(renderer.root.findAllByType('output').map(({ props }) => props)).toEqual([
-        { 'data-place': 'global', 'data-space': SPACE_ID, 'data-path': visible },
-        { 'data-place': 'rail', 'data-space': SPACE_ID, 'data-path': visible },
-      ]);
-      const retry = await waitForButton(renderer, 'Retry room info');
-      expect(getRoomIdForAlias.mock.calls).toEqual([['#space:one.example'], [alias]]);
-      expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
-      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
-      available = true;
-      await act(async () => retry?.props.onClick());
-      await act(flush);
-      await clickJoin(renderer);
-      expect(getRoomIdForAlias.mock.calls).toEqual([['#space:one.example'], [alias], [alias]]);
-      expect(mockClientState.getRoomSummary).toHaveBeenCalledExactlyOnceWith(ROOM_ID, [
-        'two.example',
-      ]);
-      expect(mockClientState.joinRoom).toHaveBeenCalledExactlyOnceWith(ROOM_ID, {
-        viaServers: ['two.example'],
-      });
-      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
-      expect(renderer.root.findAllByType('output').map(({ props }) => props['data-path'])).toEqual([
-        visible,
-        visible,
-      ]);
-      act(() => renderer.unmount());
-      queryClient.clear();
-    });
-
-    it('remembers the joined child while a failed parent lookup and its Retry own the visit', async () => {
-      signIn();
-      answerDirectoryAndSummaries();
-      const parentAlias = '#space:one.example';
-      const childAlias = '#room:two.example';
-      const search = '?threadId=%24root';
-      const hash = '#trail';
-      const remembered = `/%23space%3Aone.example/!room%3Atwo.example${search}`;
-      const joinedChild = { ...defaultRoom, roomId: ROOM_ID, getCanonicalAlias: () => null };
-      mockClientState.rooms = [joinedChild];
-      let finishRetry!: (answer: { room_id: string; servers: string[] }) => void;
-      const retryResponse = new Promise<{ room_id: string; servers: string[] }>((resolve) => {
-        finishRetry = resolve;
-      });
-      getRoomIdForAlias
-        .mockRejectedValueOnce(new HTTPError('Directory rejected the request', 403))
-        .mockResolvedValueOnce(defined(directory[childAlias], 'child directory answer'))
-        .mockReturnValueOnce(retryResponse);
-      let location!: Location;
-      function Probe() {
-        location = useLocation();
-        return null;
-      }
-      const { renderer, queryClient, store } = await renderWithRoomRoute(
-        `${NESTED_ALIAS_ROUTE}${search}${hash}`,
-        <Probe />
-      );
-      const visible = location;
-      expect(visible).toMatchObject({ pathname: NESTED_ALIAS_ROUTE, search, hash });
-      const retry = await waitForButton(renderer, 'Retry room info');
-      expect(getRoomIdForAlias.mock.calls).toEqual([[parentAlias], [childAlias]]);
-      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
-
-      await act(async () => (retry.props.onClick as () => void)());
-      await act(async () => {
-        const otherSpace = { ...joinedSpace, roomId: '!other:one.example' };
-        mockClientState.rooms = [
-          { ...otherSpace, getCanonicalAlias: () => parentAlias },
-          { ...joinedChild, roomId: '!other:two.example', getCanonicalAlias: () => childAlias },
-          joinedChild,
-        ];
-        store.set(allRoomsAtom, { type: 'PUT', roomId: otherSpace.roomId });
-      });
-      expect(location).toBe(visible);
-      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
-      expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
-
-      await act(async () =>
-        finishRetry(defined(directory[parentAlias], 'parent directory answer'))
-      );
-      await clickJoin(renderer);
-      expect(location).toBe(visible);
-      expect(getActiveSession()?.lastKnownPath).toBe(remembered);
-      expect(getRoomIdForAlias.mock.calls).toEqual([[parentAlias], [childAlias], [parentAlias]]);
-      expect(mockClientState.getRoomSummary).toHaveBeenCalledExactlyOnceWith(SPACE_ID, [
-        'one.example',
-      ]);
-      expect(mockClientState.joinRoom).toHaveBeenCalledExactlyOnceWith(SPACE_ID, {
-        viaServers: ['one.example'],
-      });
       act(() => renderer.unmount());
       queryClient.clear();
     });
@@ -1787,7 +1022,6 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       void navigate('/home/%23fast%3Agood.example');
       await flush();
     });
-    await waitForButton(renderer, 'Join');
     expect(mockClientState.getRoomSummary.mock.calls).toEqual([[SHARED_ROOM_ID, ['good.example']]]);
 
     // The abandoned lookup answers late with an unreachable server.

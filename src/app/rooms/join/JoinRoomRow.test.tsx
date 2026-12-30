@@ -2,7 +2,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { JoinRule, KnownMembership, MatrixError, Room, type MatrixClient } from 'matrix-js-sdk';
+import { JoinRule, MatrixError, type MatrixClient } from 'matrix-js-sdk';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { JoinRoomRow } from './JoinRoomRow';
 
@@ -37,7 +37,7 @@ const renderRow = (
   props: Partial<React.ComponentProps<typeof JoinRoomRow>> = {}
 ) => {
   const onOpen = vi.fn();
-  const tree = (allRooms: string[]) => (
+  render(
     <MatrixClientProvider value={client}>
       <ul>
         <JoinRoomRow
@@ -47,15 +47,14 @@ const renderRow = (
           topic="Coffee and chat"
           memberCount={12}
           joinRule={JoinRule.Public}
+          allRooms={[]}
           onOpen={onOpen}
           {...props}
-          allRooms={allRooms}
         />
       </ul>
     </MatrixClientProvider>
   );
-  const view = render(tree(props.allRooms ?? []));
-  return { onOpen, confirmJoined: () => view.rerender(tree([ROOM_ID])) };
+  return onOpen;
 };
 
 afterEach(cleanup);
@@ -63,7 +62,7 @@ afterEach(cleanup);
 describe('JoinRoomRow', () => {
   it('shows the name, member count and topic, and opens a joined room', () => {
     const { client } = fakeClient();
-    const { onOpen } = renderRow(client, { allRooms: [ROOM_ID] });
+    const onOpen = renderRow(client, { allRooms: [ROOM_ID] });
 
     expect(screen.getByText('Lounge')).toBeTruthy();
     expect(screen.getByText('12 Members · Coffee and chat')).toBeTruthy();
@@ -72,9 +71,9 @@ describe('JoinRoomRow', () => {
     expect(onOpen).toHaveBeenCalledWith(ROOM_ID);
   });
 
-  it('waits for joined sync before enabling Open, including the room name', async () => {
+  it('joins, shows Joining while the server answers, then Open', async () => {
     const { client, joinRoom, resolve } = fakeClient();
-    const { onOpen, confirmJoined } = renderRow(client);
+    const onOpen = renderRow(client);
 
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     expect(joinRoom).toHaveBeenCalledWith(ROOM_ID, { viaServers: undefined });
@@ -85,14 +84,6 @@ describe('JoinRoomRow', () => {
     expect(joinRoom).toHaveBeenCalledTimes(1);
 
     await act(async () => resolve());
-    expect(screen.getByRole('button', { name: 'Joining' }).getAttribute('aria-disabled')).toBe(
-      'true'
-    );
-    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
-    fireEvent.click(screen.getByText('Lounge'));
-    expect(onOpen).not.toHaveBeenCalled();
-    expect(joinRoom).toHaveBeenCalledOnce();
-    confirmJoined();
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(onOpen).toHaveBeenCalledWith(ROOM_ID);
   });
@@ -116,26 +107,9 @@ describe('JoinRoomRow', () => {
     expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
   });
 
-  it.each([KnownMembership.Join, KnownMembership.Ban])(
-    'does not offer Retry when synced membership is %s',
-    (membership) => {
-      const { client, joinRoom } = fakeClient();
-      const room = new Room(ROOM_ID, client, '@me:example.org');
-      vi.spyOn(room, 'getMyMembership').mockReturnValue(membership);
-      vi.spyOn(client, 'getRoom').mockReturnValue(room);
-      const retry = vi.fn();
-      renderRow(client, { joinRule: undefined, retry });
-
-      expect(screen.queryByRole('button', { name: 'Retry room info' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
-      expect(joinRoom).not.toHaveBeenCalled();
-      expect(retry).not.toHaveBeenCalled();
-    }
-  );
-
   it('opens the room, or its preview, from the name', () => {
     const { client, joinRoom } = fakeClient();
-    const { onOpen } = renderRow(client);
+    const onOpen = renderRow(client);
     fireEvent.click(screen.getByText('Lounge'));
     expect(onOpen).toHaveBeenCalledWith(ROOM_ID);
     expect(joinRoom).not.toHaveBeenCalled();

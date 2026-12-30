@@ -126,26 +126,25 @@ const renderRoomCard = (
   const { mx } = matrix;
   let renderer: ReactTestRenderer;
 
-  const tree = () => (
-    <MatrixClientProvider value={mx as MatrixClient}>
-      <RoomCard
-        roomIdOrAlias={roomIdOrAlias}
-        roomId={roomId}
-        allRooms={allRooms}
-        name="Private room"
-        joinRule={joinRule}
-        accessStatus={accessStatus}
-        onAccessRetry={onAccessRetry}
-        viaServers={['one.example.org', 'two.example.org']}
-        renderTopicViewer={() => null}
-      />
-    </MatrixClientProvider>
-  );
   act(() => {
-    renderer = create(tree());
+    renderer = create(
+      <MatrixClientProvider value={mx as MatrixClient}>
+        <RoomCard
+          roomIdOrAlias={roomIdOrAlias}
+          roomId={roomId}
+          allRooms={allRooms}
+          name="Private room"
+          joinRule={joinRule}
+          accessStatus={accessStatus}
+          onAccessRetry={onAccessRetry}
+          viaServers={['one.example.org', 'two.example.org']}
+          renderTopicViewer={() => null}
+        />
+      </MatrixClientProvider>
+    );
   });
-  const refresh = () => renderer.update(tree());
-  return { renderer: renderer!, mx, setMembership: matrix.setMembership, refresh };
+
+  return { renderer: renderer!, mx, setMembership: matrix.setMembership };
 };
 
 describe('RoomCard room access', () => {
@@ -195,40 +194,6 @@ describe('RoomCard room access', () => {
       viaServers: ['one.example.org', 'two.example.org'],
     });
     expect(mx.knockRoom).not.toHaveBeenCalled();
-  });
-
-  it('keeps Join disabled and shows Joining until the joined room can be viewed', async () => {
-    const allRooms: string[] = [];
-    const id = '!private:example.org';
-    const { renderer, mx, setMembership, refresh } = renderRoomCard(
-      JoinRule.Public,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      id,
-      undefined,
-      undefined,
-      allRooms
-    );
-    const action = () => renderer.root.findByType('button');
-    const text = (label: string) => action().findAll((node) => node.children.includes(label));
-    const activate = action().props.onClick as () => void;
-    await act(async () => {
-      activate();
-      activate();
-    });
-    expect(mx.joinRoom).toHaveBeenCalledOnce();
-    expect(action().props.disabled).toBe(true);
-    expect(text('Joining')).toHaveLength(1);
-    act(() => {
-      setMembership(Membership.Join);
-      allRooms.push(id);
-      refresh();
-    });
-    expect(text('View')).toHaveLength(1);
-    expect(action().props.disabled).not.toBe(true);
-    act(() => renderer.unmount());
   });
 
   it('keeps a valid invitation when summary discovery fails without an access rule', () => {

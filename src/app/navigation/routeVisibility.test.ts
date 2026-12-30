@@ -27,6 +27,7 @@ describe('routeVisibility', () => {
     expect(
       shouldDeferRoomRouteFallback({
         hasCompletedInitialSync: false,
+        isResolvingAlias: false,
         room: undefined,
         routedRoomIds: [],
       })
@@ -35,6 +36,7 @@ describe('routeVisibility', () => {
     expect(
       shouldDeferRoomRouteFallback({
         hasCompletedInitialSync: true,
+        isResolvingAlias: false,
         room: undefined,
         routedRoomIds: [],
       })

@@ -10,12 +10,13 @@ import {
   matchPath,
   matchRoutes,
   useBlocker,
+  useLocation,
   useRouteError,
 } from 'react-router-dom';
 import type { ClientConfig } from '../config/useClientConfig';
 import { setAfterLoginRedirectPath } from '../routes/afterLoginRedirectPath';
 import { HistoryStackProvider } from '../routes/historyStack';
-import { getAppRouterAddressing } from '../routes/pathUtils';
+import { decodeRouteParam, getAppRouterAddressing, getSpaceLobbyPath } from '../routes/pathUtils';
 import { AUTH_PAGE_PATHS, AUTH_ROUTE_ID } from '../routes/brandedRoutes';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
@@ -112,7 +113,6 @@ const RoomRoute = fromPages((pages) => pages.RoomRoute);
 const Home = fromPages((pages) => pages.Home);
 const Direct = fromPages((pages) => pages.Direct);
 const DirectCreate = fromPages((pages) => pages.DirectCreate);
-const SpaceLobbyRedirect = fromPages((pages) => pages.SpaceLobbyRedirect);
 const SpaceRouteProvider = fromPages((pages) => pages.SpaceRouteProvider);
 const Lobby = fromPages((pages) => pages.Lobby);
 const SpaceThreadsPage = fromPages((pages) => pages.SpaceThreadsPage);
@@ -184,6 +184,18 @@ function RootRedirect() {
       {navigate}
     </>
   );
+}
+
+/**
+ * A space's own address on a desktop: its lobby, at the address the app's links to it use. Not the
+ * relative `lobby`, which React Router 7 resolves from the address as typed, encoding the `%` of
+ * an escaped `/` in the space's ID again. The ID comes from the address's own segment, decoded
+ * once: the route's parameter has its escaped `/` decoded already, so a `%2F` in the ID itself
+ * would be lost.
+ */
+function SpaceLobbyRedirect() {
+  const [, segment = ''] = useLocation().pathname.split('/');
+  return <Navigate to={getSpaceLobbyPath(decodeRouteParam(segment))} replace />;
 }
 
 const SIGNED_IN_ROUTE_ID = 'signed-in';

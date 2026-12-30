@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider, createStore } from 'jotai';
-import { act as domAct, cleanup, render, waitFor } from '@testing-library/react';
+import { act as domAct, render } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
 import { MemoryRouter, useLocation, type Location } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -44,17 +43,14 @@ const ROOM_PATH = '/home/!room%3Aexample.org';
 const visit = async (path: string | Partial<Location<unknown>>) => {
   await act(async () => {
     create(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={[path]}>
-          <ClientLayout nav={null}>{null}</ClientLayout>
-        </MemoryRouter>
-      </QueryClientProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <ClientLayout nav={null}>{null}</ClientLayout>
+      </MemoryRouter>
     );
   });
 };
 
 afterEach(() => {
-  cleanup();
   localStorage.clear();
   document.documentElement.className = '';
   document.documentElement.style.cssText = '';
@@ -75,7 +71,6 @@ describe('ClientLayout', () => {
     try {
       await visit(ROOM_PATH);
       expect(markStartup.mock.calls).toEqual([['shell.committed']]);
-      expect(getActiveSession()).toBeUndefined();
       frame?.(0);
       expect(markStartup.mock.calls).toEqual([['shell.committed'], ['shell.frame']]);
     } finally {
@@ -84,45 +79,15 @@ describe('ClientLayout', () => {
     }
   });
 
-  it('remembers the path and query but not the fragment of the last route', async () => {
+  it('remembers the route a session last showed', async () => {
     putSession({
       baseUrl: 'https://matrix.example.org',
       userId: '@alice:example.org',
       deviceId: 'DEVICE',
       accessToken: 'fake',
     });
-    await visit(`${ROOM_PATH}?threadId=%24root#reply`);
-    expect(getActiveSession()?.lastKnownPath).toBe(`${ROOM_PATH}?threadId=%24root`);
-  });
-
-  it.each(['/home/', ROOM_PATH])('keeps an explicit startup address %s', async (path) => {
-    const saved = '/direct/!saved%3Aexample.org?threadId=%24saved';
-    putSession({
-      baseUrl: 'https://matrix.example.org',
-      userId: '@alice:example.org',
-      deviceId: 'DEVICE',
-      accessToken: 'fake',
-      lastKnownPath: saved,
-    });
-    function Shown() {
-      const { pathname, search } = useLocation();
-      return (
-        <output>
-          {pathname}
-          {search}
-        </output>
-      );
-    }
-    const { getByRole } = render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={[path]}>
-          <ClientLayout nav={null}>
-            <Shown />
-          </ClientLayout>
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
-    expect(getByRole('status').textContent).toBe(path);
+    await visit(ROOM_PATH);
+    expect(getActiveSession()?.lastKnownPath).toBe(ROOM_PATH);
   });
 
   it.each([
@@ -172,13 +137,11 @@ describe('ClientLayout', () => {
     );
 
     const { container, getByRole, queryByText } = render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={['/home/%23remote%3Aexample.org']}>
-          <ClientLayout className={FloatingShell} nav={<nav />}>
-            <main>Conversation</main>
-          </ClientLayout>
-        </MemoryRouter>
-      </QueryClientProvider>
+      <MemoryRouter initialEntries={['/home/%23remote%3Aexample.org']}>
+        <ClientLayout className={FloatingShell} nav={<nav />}>
+          <main>Conversation</main>
+        </ClientLayout>
+      </MemoryRouter>
     );
     expect(client.getRoomIdForAlias).toHaveBeenCalledWith('#remote:example.org');
     expect(document.body.classList.contains(DarkTheme.id)).toBe(true);
@@ -194,7 +157,7 @@ describe('ClientLayout', () => {
     await domAct(async () => {
       resolveAlias({ room_id: '!remote:example.org' });
     });
-    await waitFor(() => expect(placeholder?.isConnected).toBe(false));
+    expect(placeholder?.isConnected).toBe(false);
     expect(getByRole('main').textContent).toBe('Conversation');
     expect(getByRole('navigation')).toBe(rail);
   });
@@ -208,11 +171,9 @@ describe('ClientLayout', () => {
     });
     // A new element each time, so the layout renders again; the router keeps its location.
     const page = () => (
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={[ROOM_PATH]}>
-          <ClientLayout nav={null}>{null}</ClientLayout>
-        </MemoryRouter>
-      </QueryClientProvider>
+      <MemoryRouter initialEntries={[ROOM_PATH]}>
+        <ClientLayout nav={null}>{null}</ClientLayout>
+      </MemoryRouter>
     );
     let renderer: ReturnType<typeof create> | undefined;
     await act(async () => {
@@ -246,13 +207,11 @@ describe('ClientLayout', () => {
       return null;
     }
     const page = () => (
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={[ROOM_PATH]}>
-          <ClientLayout nav={null}>
-            <Shown />
-          </ClientLayout>
-        </MemoryRouter>
-      </QueryClientProvider>
+      <MemoryRouter initialEntries={[ROOM_PATH]}>
+        <ClientLayout nav={null}>
+          <Shown />
+        </ClientLayout>
+      </MemoryRouter>
     );
     let renderer: ReturnType<typeof create> | undefined;
     await act(async () => {
@@ -328,13 +287,11 @@ describe('ClientLayout', () => {
     const layout = (size: ScreenSize) => (
       <Provider store={store}>
         <ScreenSizeProvider value={size}>
-          <QueryClientProvider client={new QueryClient()}>
-            <MemoryRouter initialEntries={[ROOM_PATH]}>
-              <ClientLayout nav={<nav />} phoneTopBar={<header />}>
-                <main />
-              </ClientLayout>
-            </MemoryRouter>
-          </QueryClientProvider>
+          <MemoryRouter initialEntries={[ROOM_PATH]}>
+            <ClientLayout nav={<nav />} phoneTopBar={<header />}>
+              <main />
+            </ClientLayout>
+          </MemoryRouter>
         </ScreenSizeProvider>
       </Provider>
     );

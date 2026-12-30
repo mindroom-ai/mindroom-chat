@@ -1,6 +1,7 @@
 import { Box, Icon, Icons, Text } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { JoinRule } from 'matrix-js-sdk';
 import {
   Page,
   PageContent,
@@ -45,10 +46,10 @@ function FeaturedCard({ roomIdOrAlias, space }: { roomIdOrAlias: string; space: 
             {...listing}
             {...facts}
             roomIdOrAlias={roomIdOrAlias}
-            roomId={resolvedRoomId}
+            roomId={summary?.room_id ?? resolvedRoomId}
             allRooms={joinedRoomIds}
-            joinRule={summary?.join_rule}
-            accessStatus={state.status === 'paused' ? AsyncStatus.Error : state.status}
+            joinRule={summary ? (summary.join_rule ?? JoinRule.Public) : undefined}
+            accessStatus={state.status}
             onAccessRetry={retry}
             viaServers={viaServers}
             onView={space ? navigateSpace : navigateRoom}

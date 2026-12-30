@@ -1,26 +1,36 @@
-import { isRoomId } from '../../lib/matrixIds';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { EventEmitter } from 'node:events';
-import { MemoryRouter } from 'react-router-dom';
-import { JoinRule, RoomEvent, type MatrixClient, type RoomSummary } from 'matrix-js-sdk';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { createStore, Provider } from 'jotai';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
+import {
+  ClientEvent,
+  JoinRule,
+  RoomEvent,
+  RoomType,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
+import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
-import type { RoomSummaryState } from '../RoomSummaryLoader';
+import { ClientStartupProvider } from '../../matrix/ClientStartupContext';
+import { allRoomsAtom, useBindAllRoomsAtom } from '../../matrix/state/roomList';
+import { RoomRoute } from '../../room/RoomRoute';
+import { SpaceRouteProvider } from '../../sidebar/space/Space';
+import { HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
+import { getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 
-type MockSummaryState =
-  | Exclude<RoomSummaryState, { status: AsyncStatus.Success }>
-  | { status: AsyncStatus.Success; data: Partial<RoomSummary> & Pick<RoomSummary, 'room_id'> };
-
 const summaryLoaderMock = vi.hoisted(() => ({
-  state: undefined as MockSummaryState | undefined,
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
+  state: undefined as unknown,
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   props: undefined as unknown,
   retry: vi.fn(),
   resolvedViaServers: undefined as string[] | undefined,
+  verifiedRoomId: undefined as string | undefined,
 }));
 
 vi.mock('folds', async () => {
@@ -72,10 +82,10 @@ vi.mock('../RoomSummaryLoader', () => ({
     ...props
   }: {
     children: (
-      state: MockSummaryState | undefined,
+      state: unknown,
       retry: () => void,
       viaServers?: string[],
-      directoryId?: string
+      roomId?: string
     ) => React.ReactNode;
     roomIdOrAlias: string;
     viaServers?: string[];
@@ -85,11 +95,7 @@ vi.mock('../RoomSummaryLoader', () => ({
       summaryLoaderMock.state,
       summaryLoaderMock.retry,
       summaryLoaderMock.resolvedViaServers,
-      isRoomId(props.roomIdOrAlias)
-        ? props.roomIdOrAlias
-        : summaryLoaderMock.state?.status === AsyncStatus.Success
-          ? summaryLoaderMock.state.data.room_id
-          : undefined
+      summaryLoaderMock.verifiedRoomId
     );
   },
 }));
@@ -102,18 +108,17 @@ vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
 }));
 
+vi.mock('../../navigation/useRoomNavigate', () => ({
+  useRoomNavigate: () => ({
+    navigateRoom: vi.fn(),
+    navigateSpace: vi.fn(),
+  }),
+}));
+
 vi.mock('../../lib/hooks/useScreenSize', () => ({
   ScreenSize: { Mobile: 'Mobile' },
   useScreenSizeContext: () => 'Desktop',
 }));
-
-vi.mock('jotai', async () => {
-  const actual = await vi.importActual<typeof import('jotai')>('jotai');
-  return {
-    ...actual,
-    useAtomValue: () => [],
-  };
-});
 
 const mx = {
   getRoom: vi.fn(() => null),
@@ -124,24 +129,11 @@ const mx = {
   removeListener: vi.fn(),
 } as unknown as MatrixClient;
 
-const page = (address: string, client: MatrixClient) => (
-  <MatrixClientProvider value={client}>
-    <MemoryRouter>
-      <JoinBeforeNavigate roomIdOrAlias={address} />
-    </MemoryRouter>
-  </MatrixClientProvider>
-);
-
-const renderPage = (address: string) => {
-  const renderer = create(<></>);
-  act(() => renderer.update(page(address, mx)));
-  return renderer;
-};
-
 describe('JoinBeforeNavigate room access', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     summaryLoaderMock.resolvedViaServers = undefined;
+    summaryLoaderMock.verifiedRoomId = undefined;
     summaryLoaderMock.state = {
       status: AsyncStatus.Success,
       data: {
@@ -161,15 +153,23 @@ describe('JoinBeforeNavigate room access', () => {
 
   it('knocks on an alias through its resolved room and routing servers', async () => {
     summaryLoaderMock.resolvedViaServers = ['resident.example.org'];
-    const renderer = renderPage('#private:example.org');
+    const renderer = create(<></>);
+    act(() => {
+      renderer.update(
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="#private:example.org" />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      );
+    });
 
     expect(renderer.root.findAll((node) => node.children.includes('Request to join'))).toHaveLength(
       1
     );
     expect(renderer.root.findAll((node) => node.children.includes('Join'))).toHaveLength(0);
-    expect(summaryLoaderMock.props).toMatchObject({
+    expect(summaryLoaderMock.props).toEqual({
       roomIdOrAlias: '#private:example.org',
-      routeAlias: undefined,
       viaServers: undefined,
     });
 
@@ -205,7 +205,16 @@ describe('JoinBeforeNavigate room access', () => {
         membership: 'leave',
       },
     };
-    const renderer = renderPage('#public:example.org');
+    const renderer = create(<></>);
+    act(() => {
+      renderer.update(
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="#public:example.org" />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      );
+    });
     const joinButton = renderer.root
       .findAllByType('button')
       .find((button) => button.findAll((node) => node.children.includes('Join')).length > 0);
@@ -222,7 +231,16 @@ describe('JoinBeforeNavigate room access', () => {
 
   it('does not expose Join while room access discovery is pending', () => {
     summaryLoaderMock.state = { status: AsyncStatus.Loading };
-    const renderer = renderPage('!private:example.org');
+    const renderer = create(<></>);
+    act(() => {
+      renderer.update(
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      );
+    });
 
     expect(renderer.root.findAll((node) => node.children.includes('Checking access'))).toHaveLength(
       1
@@ -235,7 +253,16 @@ describe('JoinBeforeNavigate room access', () => {
       status: AsyncStatus.Error,
       error: new Error('Summary unavailable'),
     };
-    const renderer = renderPage('!private:example.org');
+    const renderer = create(<></>);
+    act(() => {
+      renderer.update(
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      );
+    });
     const retryButton = renderer.root
       .findAllByType('button')
       .find(
@@ -256,7 +283,16 @@ describe('JoinBeforeNavigate room access', () => {
         name: 'Incomplete private room',
       },
     };
-    const renderer = renderPage('!private:example.org');
+    const renderer = create(<></>);
+    act(() => {
+      renderer.update(
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      );
+    });
 
     const joinButton = renderer.root
       .findAllByType('button')
@@ -278,7 +314,16 @@ describe('JoinBeforeNavigate room access', () => {
         membership: 'invite',
       },
     };
-    const renderer = renderPage('!invited:example.org');
+    const renderer = create(<></>);
+    act(() => {
+      renderer.update(
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!invited:example.org" />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      );
+    });
     const joinButton = renderer.root
       .findAllByType('button')
       .find((button) => button.findAll((node) => node.children.includes('Join')).length > 0);
@@ -290,58 +335,299 @@ describe('JoinBeforeNavigate room access', () => {
     });
   });
 
-  it.each([
-    { joinRule: JoinRule.Knock, before: 'Request to join' },
-    { joinRule: JoinRule.Knock, before: 'Request sent' },
-    { joinRule: JoinRule.Invite, before: 'Access unavailable' },
-  ])('offers Join after a late invite replaces $before', async ({ joinRule, before }) => {
-    const roomId = '!private:example.org';
-    const pending = before === 'Request sent';
-    const viaServers = ['resident.example.org'];
-    summaryLoaderMock.resolvedViaServers = viaServers;
+  it('keeps invite-only rooms blocked without an invitation', () => {
     summaryLoaderMock.state = {
       status: AsyncStatus.Success,
       data: {
-        room_id: roomId,
-        name: 'Private room',
-        join_rule: joinRule,
-        membership: pending ? 'knock' : 'leave',
+        room_id: '!invite-only:example.org',
+        name: 'Invite-only room',
+        join_rule: JoinRule.Invite,
+        membership: 'leave',
       },
     };
+    const renderer = create(<></>);
+    act(() => {
+      renderer.update(
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!invite-only:example.org" />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      );
+    });
+
+    expect(
+      renderer.root.findAll((node) => node.children.includes('Access unavailable'))
+    ).toHaveLength(1);
+    expect(renderer.root.findAll((node) => node.children.includes('Retry room info'))).toHaveLength(
+      0
+    );
+    expect(renderer.root.findAll((node) => node.children.includes('Join'))).toHaveLength(0);
+    expect(mx.joinRoom).not.toHaveBeenCalled();
+  });
+});
+
+describe('invite handoff in the existing room and Space routes', () => {
+  const roomId = '!target:example.org';
+  const alias = '#target:example.org';
+  const eventId = '$reply/x';
+  const via = 'relay.example.org';
+  const search = `?via=${via}&focusEvent=1&threadId=%24thread`;
+  const hash = '#anchor';
+  const state = { openedFrom: 'link' };
+
+  async function open(
+    scenario:
+      | 'knock-event'
+      | 'invite-room'
+      | 'invite-space'
+      | 'local-invite'
+      | 'wrong-target'
+      | 'knock-refresh'
+  ) {
+    const local = scenario === 'local-invite';
+    const space = scenario === 'invite-space';
+    const refetch = scenario === 'knock-refresh';
+    const knock = scenario === 'knock-event' || refetch;
+    const wrong = scenario === 'wrong-target';
+    const cachedId = wrong ? '!unrelated:example.org' : roomId;
+    let membership = local ? 'invite' : knock ? 'knock' : 'leave';
+    let cached = local;
+    summaryLoaderMock.verifiedRoomId = roomId;
+    summaryLoaderMock.resolvedViaServers = [via];
+    summaryLoaderMock.state = local
+      ? { status: AsyncStatus.Error, error: new Error('Room summary unavailable') }
+      : {
+          status: AsyncStatus.Success,
+          data: {
+            room_id: cachedId,
+            membership,
+            name: 'Target preview',
+            join_rule: knock ? JoinRule.Knock : JoinRule.Invite,
+            room_type: space ? RoomType.Space : undefined,
+          },
+        };
     const events = new EventEmitter();
+    const room = {
+      roomId: cachedId,
+      name: 'Local invitation',
+      getMyMembership: () => membership,
+      isSpaceRoom: () => space,
+      getCanonicalAlias: () => null,
+      getAltAliases: () => [],
+      getMember: () => null,
+      getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => null }) }),
+      getMxcAvatarUrl: () => null,
+      getJoinedMemberCount: () => 0,
+      getType: () => undefined,
+      getJoinRule: () => JoinRule.Invite,
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    } as unknown as Room;
+    let finish = () => {};
+    const result = new Promise<Room>((resolve) => {
+      finish = () => resolve(room);
+    });
     const client = {
       ...mx,
+      getRoom: (id: string) => (cached && id === cachedId ? room : null),
+      getRooms: () => (cached ? [room] : []),
+      getSafeUserId: () => '@me:example.org',
+      getRoomIdForAlias: async () => {
+        if (local || refetch) throw new Error('Initial route lookup failed');
+        return { room_id: roomId, servers: [via] };
+      },
+      joinRoom: vi.fn(() => result),
+      knockRoom: vi.fn(),
+      leave: vi.fn(),
       on: events.on.bind(events),
       removeListener: events.removeListener.bind(events),
-    } as MatrixClient;
-    let renderer!: ReactTestRenderer;
-    act(() => {
-      renderer = create(page('#private:example.org', client));
+    } as unknown as MatrixClient;
+    const sync = (next: string) => {
+      membership = next;
+      cached = true;
+      events.emit(RoomEvent.MyMembership, room, next);
+      events.emit(ClientEvent.Room, room);
+    };
+    const landed = vi.fn();
+    function Landed() {
+      useEffect(() => {
+        landed();
+      }, []);
+      return null;
+    }
+    function BindMembership() {
+      useBindAllRoomsAtom(client);
+      return null;
+    }
+    const pathname =
+      local || knock
+        ? `/room/${encodeURIComponent(local || refetch ? alias : roomId)}/${encodeURIComponent(eventId)}`
+        : space
+          ? getSpaceRoomPath(roomId, '!leaf:example.org', eventId)
+          : getHomeRoomPath(alias);
+    const router = createMemoryRouter(
+      [
+        {
+          path: ROOM_LINK_PATH,
+          element: (
+            <RoomRoute redirectToCanonical>
+              <Landed />
+            </RoomRoute>
+          ),
+        },
+        {
+          path: HOME_ROOM_PATH,
+          element: (
+            <RoomRoute>
+              <Landed />
+            </RoomRoute>
+          ),
+        },
+        {
+          path: SPACE_PATH,
+          element: (
+            <SpaceRouteProvider>
+              <Landed />
+            </SpaceRouteProvider>
+          ),
+          children: [{ path: SPACE_ROOM_PATH, element: null }],
+        },
+      ],
+      { initialEntries: [{ pathname, search, hash, state }] }
+    );
+    const replaces: string[] = [];
+    const stop = router.subscribe(({ location }) => replaces.push(location.pathname));
+    const store = createStore();
+    let view!: ReturnType<typeof create>;
+    await act(async () => {
+      view = create(
+        <Provider store={store}>
+          <MatrixClientProvider value={client}>
+            <ClientStartupProvider hasCompletedInitialSync>
+              <BindMembership />
+              <RouterProvider router={router} />
+            </ClientStartupProvider>
+          </MatrixClientProvider>
+        </Provider>
+      );
     });
-    const withLabel = (label: string) =>
-      renderer.root.findAll((node) => node.children.includes(label));
     const button = (label: string) =>
-      renderer.root
+      view.root
         .findAllByType('button')
         .find((node) => node.findAll((child) => child.children.includes(label)).length > 0);
-    expect(withLabel(before)).toHaveLength(1);
-    expect(button('Join')).toBeUndefined();
-    if (joinRule === JoinRule.Knock) expect(button(before)?.props.disabled).toBe(pending);
+    return {
+      button,
+      client,
+      finish,
+      landed,
+      pathname,
+      replaces,
+      router,
+      sync,
+      publishInvite: () => {
+        summaryLoaderMock.state = {
+          status: AsyncStatus.Success,
+          data: {
+            room_id: roomId,
+            membership: 'invite',
+            name: 'Target preview',
+            join_rule: JoinRule.Knock,
+          },
+        };
+        store.set(allRoomsAtom, { type: 'PUT', roomId: '!other:example.org' });
+      },
+      close: () => {
+        stop();
+        act(() => view.unmount());
+      },
+    };
+  }
 
-    act(() => {
-      events.emit(RoomEvent.MyMembership, { roomId }, 'invite');
-    });
-    expect(button('Join')?.props.disabled).toBe(false);
-    expect(withLabel(before)).toHaveLength(0);
+  it.each(['knock-event', 'invite-room', 'invite-space'] as const)(
+    'uses the existing route after a late %s invitation',
+    async (scenario) => {
+      const f = await open(scenario);
+      expect(f.button('Join')).toBeUndefined();
+      if (scenario === 'knock-event') expect(f.button('Request sent')?.props.disabled).toBe(true);
+      act(() => f.sync('invite'));
+      expect(f.button('Join')?.props.disabled).toBe(false);
+      expect(f.button('Request sent')).toBeUndefined();
+      await act(() => f.button('Join')?.props.onClick());
+      expect(f.client.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers: [via] });
+      expect(f.client.knockRoom).not.toHaveBeenCalled();
+      expect(f.button('Decline')?.props.disabled).toBe(true);
+      await act(async () => {
+        f.finish();
+      });
+      expect(f.button('Join')?.props.disabled).toBe(true);
+      expect(f.button('Decline')?.props.disabled).toBe(true);
+      expect(f.replaces).toEqual([]);
+      act(() => f.sync('join'));
+      const pathname = scenario === 'knock-event' ? getHomeRoomPath(roomId, eventId) : f.pathname;
+      expect(f.router.state.location).toMatchObject({ pathname, search, hash, state });
+      expect(f.replaces).toEqual(scenario === 'knock-event' ? [pathname] : []);
+      expect(f.landed).toHaveBeenCalledOnce();
+      f.close();
+    }
+  );
+
+  it('cannot accept a late invite while its Decline request is pending', async () => {
+    const f = await open('invite-room');
+    let deny = (_error: Error) => {};
+    vi.mocked(f.client.leave).mockReturnValue(
+      new Promise<never>((_resolve, reject) => {
+        deny = reject;
+      })
+    );
+    act(() => f.sync('invite'));
+    await act(() => f.button('Decline')?.props.onClick());
+    expect(f.button('Join')?.props.disabled).toBe(true);
+    await act(() => f.button('Join')?.props.onClick());
+    expect(f.client.joinRoom).not.toHaveBeenCalled();
     await act(async () => {
-      button('Join')?.props.onClick();
-      await Promise.resolve();
+      deny(new Error('Decline failed'));
     });
+    expect(f.button('Join')?.props.disabled).toBe(false);
+    f.close();
+  });
 
-    expect(mx.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers });
-    expect(mx.knockRoom).not.toHaveBeenCalled();
-    expect(button('Join')).toBeUndefined();
-    expect(withLabel('Joining')).toHaveLength(1);
-    act(() => renderer.unmount());
+  it('preserves HTTP-first navigation for a verified local invite with no usable remote summary', async () => {
+    const f = await open('local-invite');
+    expect(f.button('Join')?.props.disabled).toBe(false);
+    await act(() => f.button('Join')?.props.onClick());
+    expect(f.client.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers: [via] });
+    await act(async () => {
+      f.finish();
+    });
+    const pathname = getHomeRoomPath(roomId, eventId);
+    expect(f.router.state.location).toMatchObject({ pathname, search, hash, state });
+    expect(f.replaces).toEqual([pathname]);
+    act(() => f.sync('join'));
+    expect(f.landed).toHaveBeenCalledOnce();
+    f.close();
+  });
+
+  it('keeps the old HTTP handoff when a knock summary confirms the invite before the POST settles', async () => {
+    const f = await open('knock-refresh');
+    act(() => f.sync('invite'));
+    await act(() => (f.button('Join') ?? f.button('Request to join'))?.props.onClick());
+    expect(f.client.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers: [via] });
+    act(() => f.publishInvite());
+    await act(async () => {
+      f.finish();
+    });
+    expect(f.router.state.location.pathname).toBe(getHomeRoomPath(roomId, eventId));
+    act(() => f.sync('join'));
+    expect(f.landed).toHaveBeenCalledOnce();
+    f.close();
+  });
+
+  it('does not enable Join when an invite-only summary points outside the verified alias target', async () => {
+    const f = await open('wrong-target');
+    act(() => f.sync('invite'));
+    expect(f.button('Join')).toBeUndefined();
+    expect(f.client.joinRoom).not.toHaveBeenCalled();
+    f.close();
   });
 });

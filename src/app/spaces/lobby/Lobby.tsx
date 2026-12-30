@@ -270,7 +270,7 @@ function LobbyContent({ Entry }: LobbyProps) {
         {(state) =>
           // The server neither lists the room in the space's hierarchy nor describes it to this
           // member, who cannot see it: no card, as MindRoom Chat lists only rooms it can show.
-          state.status === AsyncStatus.Error || state.status === 'paused'
+          state.status === AsyncStatus.Error
             ? null
             : card(
                 state.status === AsyncStatus.Success

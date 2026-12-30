@@ -5,12 +5,9 @@ import { Avatar, Box, Icon, Icons, Spinner, Text, as } from 'folds';
 import { JoinRule } from 'matrix-js-sdk';
 import { RoomAvatar } from '../avatars/RoomAvatar';
 import { getRoomIconSrc } from '../avatars/roomIconSrc';
-import {
-  RoomAccessControl,
-  verifiedRoomTarget,
-  type RoomAccessJoinRule,
-} from './RoomAccessControl';
+import { RoomAccessControl, type RoomAccessJoinRule } from './RoomAccessControl';
 import { AsyncStatus } from '../lib/hooks/useAsyncCallback';
+import { isRoomId } from '../matrix/matrix';
 import { cardActionProps, pressCardAction } from '../lib/cardAction';
 import * as css from './RoomCard.css';
 import { revealDirectionControls } from '../ui/directional';
@@ -81,7 +78,8 @@ export const RoomCard = as<'div', RoomCardProps>(
     const { t } = useTranslation();
     const [topicOpen, setTopicOpen] = useState(false);
 
-    const verifiedRoomId = verifiedRoomTarget(roomIdOrAlias, roomId);
+    // Only an ID the server confirmed counts: a cached room's own alias claim is not trusted.
+    const verifiedRoomId = roomId ?? (isRoomId(roomIdOrAlias) ? roomIdOrAlias : undefined);
     const joined = verifiedRoomId !== undefined && allRooms.includes(verifiedRoomId);
     const space = roomType === 'm.space';
     // Direction controls in the name and topic show as code points, so they cannot reorder them.
@@ -195,24 +193,21 @@ export const RoomCard = as<'div', RoomCardProps>(
                   className={css.ActionButton}
                   tone={access.requested ? 'neutral' : 'primary'}
                   size="sm"
-                  disabled={!access.canActivate}
+                  disabled={access.loading || access.requested}
                   onClick={access.activate}
-                  before={
-                    access.loading || access.succeeded ? (
-                      <Spinner size="100" variant="Primary" />
-                    ) : undefined
-                  }
+                  before={access.loading ? <Spinner size="100" variant="Primary" /> : undefined}
                 >
                   <span className={css.ActionButtonLabel}>
-                    {access.loading || access.succeeded
-                      ? access.kind === 'knock'
+                    {access.loading &&
+                      (access.kind === 'knock'
                         ? t('sharedUi.roomCard.sendingRequest')
-                        : t('sharedUi.roomCard.joining')
-                      : access.requested
+                        : t('sharedUi.roomCard.joining'))}
+                    {!access.loading &&
+                      (access.requested
                         ? t('sharedUi.roomCard.requestSent')
                         : access.kind === 'knock'
                           ? t('sharedUi.roomCard.requestToJoin')
-                          : t('sharedUi.roomCard.join')}
+                          : t('sharedUi.roomCard.join'))}
                   </span>
                 </KitButton>
               )}

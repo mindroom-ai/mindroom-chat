@@ -29,7 +29,7 @@ import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getRoomStatePermissions } from '../../matrix/room';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
-import { resolveKnownRoomId } from '../../matrix/matrix';
+import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
 
 export const canWriteThreadLink = (mx: MatrixClient, room: Room | null): room is Room => {
   const userId = mx.getUserId?.();

@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
-import { HTTPError, SyncState, type MatrixClient, type Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useContext } from 'react';
 import { BrowserRouter, Link, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,18 +10,11 @@ import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
 import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
 import { allRoomsAtom } from '../matrix/state/roomList';
-import { ClientStartupProvider } from '../matrix/ClientStartupContext';
-import { RoomRouteVisitContext } from '../navigation/roomAliasVisit';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { putSession } from '../matrix/session/sessions';
 import type { DesktopBridge } from '../lib/desktopBridge';
 import { getOutsideNeedsYouPath } from '../routes/pathSearchParam';
-import {
-  getHomeRoomPath,
-  getSpaceLobbyPath,
-  getSpacePath,
-  getSpaceThreadsPath,
-} from '../routes/pathUtils';
+import { getSpaceLobbyPath, getSpacePath, getSpaceThreadsPath } from '../routes/pathUtils';
 import { DesktopPageNavContext, type DesktopPageNav } from '../sidebar/desktopPageNavState';
 import { InRoomEventRouteContext } from '../timeline/inRoomEventRoute';
 import { ClientLayout } from './ClientLayout';
@@ -312,18 +304,15 @@ describe('DesktopTitlebarControls', () => {
         lastKnownPath,
       }).sessionId;
     const store = createStore();
-    const queryClient = new QueryClient();
     const page = (account: string) => (
       <Provider store={store}>
         <MatrixClientProvider value={mx}>
-          <QueryClientProvider client={queryClient}>
-            <BrowserRouter>
-              <ClientLayout key={account} Chrome={DesktopTitlebarControls} nav={null}>
-                <Link to="/threads/">Global threads</Link>
-                <Link to="/home/">Home</Link>
-              </ClientLayout>
-            </BrowserRouter>
-          </QueryClientProvider>
+          <BrowserRouter>
+            <ClientLayout key={account} Chrome={DesktopTitlebarControls} nav={null}>
+              <Link to="/threads/">Global threads</Link>
+              <Link to="/home/">Home</Link>
+            </ClientLayout>
+          </BrowserRouter>
         </MatrixClientProvider>
       </Provider>
     );
@@ -339,111 +328,6 @@ describe('DesktopTitlebarControls', () => {
     go('Home');
     expect(openRecents().getByRole('menuitem', { name: /^All threads/ })).toBeTruthy();
   });
-
-  it.each(['room', 'space threads'] as const)(
-    'records only the visit-owned %s after Retry and a conflicting cached alias',
-    async (kind) => {
-      const space = kind === 'space threads';
-      const alias = '#retained:example.org';
-      const target = space ? SPACE : ROOM;
-      const wrong = space ? '!other-space:example.org' : PEOPLE;
-      const path = space ? getSpaceThreadsPath : getHomeRoomPath;
-      const aliasPath = path(alias);
-      const fixture = rooms.get(target);
-      if (!fixture) throw new Error('Missing room fixture');
-      const correctRoom = { ...fixture, name: 'Directory target' };
-      const wrongRoom = {
-        ...fixture,
-        roomId: wrong,
-        name: 'Conflicting cache target',
-        getCanonicalAlias: () => alias,
-      };
-      let joinedTarget = false;
-      let cachedWrong = false;
-      const getRoomIdForAlias = vi
-        .fn()
-        .mockRejectedValueOnce(new HTTPError('Directory rejected the request', 403))
-        .mockResolvedValueOnce({ room_id: target, servers: [] });
-      const client = {
-        ...mx,
-        getRoomIdForAlias,
-        getRooms: () => [
-          ...(joinedTarget ? [correctRoom] : []),
-          ...(cachedWrong ? [wrongRoom] : []),
-        ],
-        getRoom: (id: string) => {
-          if (id === target && joinedTarget) return correctRoom;
-          if (id === wrong && cachedWrong) return wrongRoom;
-          return null;
-        },
-        getSyncState: () => SyncState.Syncing,
-        on: vi.fn(),
-        removeListener: vi.fn(),
-      } as unknown as MatrixClient;
-      function VisitProbe() {
-        const answer = useContext(RoomRouteVisitContext)?.aliases.get(alias);
-        const directory = answer?.directory;
-        return (
-          <>
-            <Link to="/home/">Home</Link>
-            {directory?.data && 'error' in directory.data && (
-              <button type="button" onClick={() => void directory.refetch()}>
-                Retry address
-              </button>
-            )}
-            <output>{answer?.roomId}</output>
-          </>
-        );
-      }
-      putSession({
-        baseUrl: 'https://example.org',
-        userId: USER,
-        deviceId: 'DEVICE',
-        accessToken: 'fake',
-      });
-      window.history.replaceState({ idx: 0, key: `retained-${kind}` }, '', aliasPath);
-      const store = createStore();
-      const queryClient = new QueryClient();
-      const { unmount } = render(
-        <Provider store={store}>
-          <MatrixClientProvider value={client}>
-            <QueryClientProvider client={queryClient}>
-              <ClientStartupProvider hasCompletedInitialSync>
-                <BrowserRouter>
-                  <ClientLayout Chrome={DesktopTitlebarControls} nav={null}>
-                    <VisitProbe />
-                  </ClientLayout>
-                </BrowserRouter>
-              </ClientStartupProvider>
-            </QueryClientProvider>
-          </MatrixClientProvider>
-        </Provider>
-      );
-      fireEvent.click(await screen.findByRole('button', { name: 'Retry address' }));
-      await screen.findByText(target);
-      expect(window.location.pathname).toBe(aliasPath);
-      act(() => {
-        cachedWrong = true;
-        store.set(allRoomsAtom, { type: 'PUT', roomId: wrong });
-      });
-      expect(window.location.pathname).toBe(aliasPath);
-      expect(screen.getByText(target)).toBeTruthy();
-      act(() => {
-        joinedTarget = true;
-        store.set(allRoomsAtom, { type: 'PUT', roomId: target });
-      });
-      await waitFor(() =>
-        expect(window.location.pathname.replace(/\/$/, '')).toBe(path(target).replace(/\/$/, ''))
-      );
-      go('Home');
-      const menu = openRecents();
-      expect(menu.getByRole('menuitem', { name: /Directory target/ })).toBeTruthy();
-      expect(menu.queryByRole('menuitem', { name: /Conflicting cache target/ })).toBeNull();
-      expect(getRoomIdForAlias.mock.calls).toEqual([[alias], [alias]]);
-      unmount();
-      queryClient.clear();
-    }
-  );
 
   it('records a settled bare event permalink as a room visit and omits it while current', () => {
     renderHistory([PEOPLE]);

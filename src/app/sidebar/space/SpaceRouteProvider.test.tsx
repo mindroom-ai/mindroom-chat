@@ -1,5 +1,4 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Provider as JotaiProvider, createStore } from 'jotai';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -10,7 +9,6 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { HOME_PATH, HOME_ROOM_PATH, SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
 import { getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
 import { ClientStartupProvider } from '../../matrix/ClientStartupContext';
-import { RoomRouteVisitContext, type RouteAlias } from '../../navigation/roomAliasVisit';
 import { SpaceRouteProvider } from './Space';
 
 vi.mock('../../rooms/join/JoinBeforeNavigate', () => ({
@@ -42,10 +40,11 @@ const makeSpace = (
     getAltAliases: () => [],
   }) as unknown as Room;
 
-const makeClient = (rooms: Room[]): MatrixClient =>
+const makeClient = (rooms: Room[], getRoomIdForAlias = vi.fn()): MatrixClient =>
   ({
     getRoom: (roomId: string) => rooms.find((room) => room.roomId === roomId) ?? null,
     getRooms: () => rooms,
+    getRoomIdForAlias,
   }) as unknown as MatrixClient;
 
 function ShownSpace() {
@@ -59,49 +58,33 @@ function Landed() {
 const renderRoute = (
   mx: MatrixClient,
   path: string,
-  { synced = true, store = createStore(), routeAlias = undefined as RouteAlias | undefined } = {}
+  { synced = true, store = createStore() } = {}
 ): ReactTestRenderer => {
-  const queryClient = new QueryClient();
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(
-      <QueryClientProvider client={queryClient}>
-        <JotaiProvider store={store}>
-          <MatrixClientProvider value={mx}>
-            <ClientStartupProvider hasCompletedInitialSync={synced}>
-              <RoomRouteVisitContext
-                value={
-                  routeAlias
-                    ? {
-                        aliases: new Map([[ALIAS, routeAlias]]),
-                        settlingAlias: false,
-                        joined: vi.fn(),
-                        cancelJoin: vi.fn(),
-                      }
-                    : null
-                }
-              >
-                <MemoryRouter initialEntries={[path]}>
-                  <Routes>
-                    <Route path={HOME_PATH} element={<Landed />} />
-                    <Route path={HOME_ROOM_PATH} element={<Landed />} />
-                    <Route
-                      path={SPACE_PATH}
-                      element={
-                        <SpaceRouteProvider>
-                          <ShownSpace />
-                        </SpaceRouteProvider>
-                      }
-                    >
-                      <Route path={SPACE_ROOM_PATH} element={null} />
-                    </Route>
-                  </Routes>
-                </MemoryRouter>
-              </RoomRouteVisitContext>
-            </ClientStartupProvider>
-          </MatrixClientProvider>
-        </JotaiProvider>
-      </QueryClientProvider>
+      <JotaiProvider store={store}>
+        <MatrixClientProvider value={mx}>
+          <ClientStartupProvider hasCompletedInitialSync={synced}>
+            <MemoryRouter initialEntries={[path]}>
+              <Routes>
+                <Route path={HOME_PATH} element={<Landed />} />
+                <Route path={HOME_ROOM_PATH} element={<Landed />} />
+                <Route
+                  path={SPACE_PATH}
+                  element={
+                    <SpaceRouteProvider>
+                      <ShownSpace />
+                    </SpaceRouteProvider>
+                  }
+                >
+                  <Route path={SPACE_ROOM_PATH} element={null} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </ClientStartupProvider>
+        </MatrixClientProvider>
+      </JotaiProvider>
     );
   });
   return renderer;
@@ -118,23 +101,34 @@ const shownSpace = (renderer: ReactTestRenderer) =>
   ];
 
 describe('SpaceRouteProvider', () => {
-  it.each(['joined cache', 'directory'] as const)(
-    'opens the joined space from the shell’s %s answer',
-    (source) => {
-      const directory =
-        source === 'directory'
-          ? {
-              data: { answer: { room_id: SPACE_ID, servers: [] } },
-              isPaused: false,
-              refetch: vi.fn(),
-            }
-          : undefined;
-      const renderer = renderRoute(makeClient([makeSpace()]), `/${encodeURIComponent(ALIAS)}/`, {
-        routeAlias: { roomId: SPACE_ID, directory },
-      });
-      expect(shownSpace(renderer)).toBe(SPACE_ID);
-    }
-  );
+  it('opens a joined space from its known canonical alias', () => {
+    const renderer = renderRoute(makeClient([makeSpace(ALIAS)]), `/${encodeURIComponent(ALIAS)}/`);
+    expect(shownSpace(renderer)).toBe(SPACE_ID);
+  });
+
+  it('waits for the server to resolve an unknown alias, then opens the joined space', async () => {
+    let resolveAlias!: (value: { room_id: string }) => void;
+    const getRoomIdForAlias = vi.fn(
+      () =>
+        new Promise<{ room_id: string }>((resolve) => {
+          resolveAlias = resolve;
+        })
+    );
+    const renderer = renderRoute(
+      makeClient([makeSpace()], getRoomIdForAlias),
+      `/${encodeURIComponent(ALIAS)}/`
+    );
+    expect(getRoomIdForAlias).toHaveBeenCalledWith(ALIAS);
+    expect(shownSpace(renderer)).toBeUndefined();
+    expect(
+      renderer.root.findAll((node) => node.props['data-join-before-navigate'] !== undefined)
+    ).toHaveLength(0);
+
+    await act(async () => {
+      resolveAlias({ room_id: SPACE_ID });
+    });
+    expect(shownSpace(renderer)).toBe(SPACE_ID);
+  });
 
   it('offers to join a space the user is not in', () => {
     const renderer = renderRoute(makeClient([]), `/${encodeURIComponent('!other:example.org')}/`);

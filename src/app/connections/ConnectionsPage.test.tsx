@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "https://chat.example.org/connections"}
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -358,20 +357,17 @@ describe('ConnectionsPage', () => {
     putSession({ ...credentials, userId: '@alice:example.org' });
     mocks.urls = [first];
 
-    const queryClient = new QueryClient();
     function SignedInVisit() {
       const session = useActiveSession();
       const { pathname } = useLocation();
       // Like ClientRoot, remount the signed-in tree without changing the router's history entry.
       return (
-        <QueryClientProvider client={queryClient}>
-          <ClientLayout key={session?.sessionId} nav={null}>
-            <Routes>
-              <Route path="/manage-connections/" element={<ConnectionsPage />} />
-              <Route path="/home/:roomId" element={<main>{pathname}</main>} />
-            </Routes>
-          </ClientLayout>
-        </QueryClientProvider>
+        <ClientLayout key={session?.sessionId} nav={null}>
+          <Routes>
+            <Route path="/manage-connections/" element={<ConnectionsPage />} />
+            <Route path="/home/:roomId" element={<main>{pathname}</main>} />
+          </Routes>
+        </ClientLayout>
       );
     }
 

@@ -1,30 +1,16 @@
-import { isRoomId } from '../../lib/matrixIds';
 import React from 'react';
-import { EventEmitter } from 'node:events';
 import { MemoryRouter } from 'react-router-dom';
-import {
-  ClientEvent,
-  JoinRule,
-  MatrixError,
-  RoomEvent,
-  SyncState,
-  type MatrixClient,
-  type RoomSummary,
-} from 'matrix-js-sdk';
+import { ClientEvent, JoinRule, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
-import type { RoomSummaryState } from '../RoomSummaryLoader';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 
-type MockSummaryState =
-  | Exclude<RoomSummaryState, { status: AsyncStatus.Success }>
-  | { status: AsyncStatus.Success; data: Partial<RoomSummary> & Pick<RoomSummary, 'room_id'> };
-
 const summaryLoaderMock = vi.hoisted(() => ({
-  state: undefined as MockSummaryState | undefined,
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
+  state: undefined as unknown,
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   props: undefined as unknown,
   retry: vi.fn(),
@@ -79,12 +65,7 @@ vi.mock('../RoomSummaryLoader', () => ({
     children,
     ...props
   }: {
-    children: (
-      state: MockSummaryState | undefined,
-      retry: () => void,
-      viaServers?: string[],
-      directoryId?: string
-    ) => React.ReactNode;
+    children: (state: unknown, retry: () => void, viaServers?: string[]) => React.ReactNode;
     roomIdOrAlias: string;
     viaServers?: string[];
   }) => {
@@ -92,12 +73,7 @@ vi.mock('../RoomSummaryLoader', () => ({
     return children(
       summaryLoaderMock.state,
       summaryLoaderMock.retry,
-      summaryLoaderMock.resolvedViaServers,
-      isRoomId(props.roomIdOrAlias)
-        ? props.roomIdOrAlias
-        : summaryLoaderMock.state?.status === AsyncStatus.Success
-          ? summaryLoaderMock.state.data.room_id
-          : undefined
+      summaryLoaderMock.resolvedViaServers
     );
   },
 }));
@@ -172,16 +148,7 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     ...mx,
     getRoom: vi.fn((roomId: string) => (roomId === invitedRoom.roomId ? invitedRoom : null)),
     getSafeUserId: () => '@me:example.org',
-    http: { authedRequest: vi.fn(async () => ({})) },
   } as unknown as MatrixClient;
-
-  const page = (address: string, client: MatrixClient) => (
-    <MatrixClientProvider value={client}>
-      <MemoryRouter>
-        <JoinBeforeNavigate roomIdOrAlias={address} />
-      </MemoryRouter>
-    </MatrixClientProvider>
-  );
 
   const renderPage = (roomIdOrAlias: string, client: MatrixClient) => {
     let renderer!: ReturnType<typeof create>;
@@ -189,7 +156,13 @@ describe('JoinBeforeNavigate names the room it knows', () => {
       renderer = create(<></>);
     });
     act(() => {
-      renderer.update(page(roomIdOrAlias, client));
+      renderer.update(
+        <MatrixClientProvider value={client}>
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias={roomIdOrAlias} />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      );
     });
     return renderer;
   };
@@ -253,175 +226,6 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     expect(hasText(renderer, 'Checking access')).toBe(false);
     expect(hasText(renderer, 'Decline')).toBe(true);
   });
-
-  it.each(['invite', 'leave', 'ban'])(
-    'uses the latest sync membership (%s) rather than the delayed knock summary',
-    async (latest) => {
-      const events = new EventEmitter();
-      const roomId = invitedRoom.roomId;
-      let cached = false;
-      const client = {
-        ...roomClient,
-        getRoom: (id: string) => (cached && id === roomId ? invitedRoom : null),
-        on: events.on.bind(events),
-        removeListener: events.removeListener.bind(events),
-      } as unknown as MatrixClient;
-      const tree = () => page(roomId, client);
-      summaryLoaderMock.state = { status: AsyncStatus.Loading };
-      let renderer!: ReturnType<typeof create>;
-      act(() => {
-        renderer = create(tree());
-      });
-      expect(hasText(renderer, 'Checking access')).toBe(true);
-      act(() => {
-        events.emit(RoomEvent.MyMembership, invitedRoom, 'invite');
-      });
-      expect(hasText(renderer, 'Decline')).toBe(false);
-      // The SDK can emit membership before it stores the room for the first time.
-      act(() => {
-        cached = true;
-        events.emit(ClientEvent.Room, invitedRoom);
-      });
-      expect(hasText(renderer, 'Join')).toBe(true);
-      expect(hasText(renderer, 'Decline')).toBe(true);
-      if (latest !== 'invite') {
-        // Model a membership notification before the cached Room object changes.
-        act(() => {
-          events.emit(RoomEvent.MyMembership, invitedRoom, latest);
-        });
-      }
-      summaryLoaderMock.state = {
-        status: AsyncStatus.Success,
-        data: {
-          room_id: roomId,
-          name: 'Server room',
-          join_rule: JoinRule.Knock,
-          membership: 'knock',
-        },
-      };
-      act(() => renderer.update(tree()));
-      expect(hasText(renderer, 'Server room')).toBe(true);
-      expect(hasText(renderer, 'Request sent')).toBe(false);
-      expect(hasText(renderer, 'Decline')).toBe(latest === 'invite');
-      expect(hasText(renderer, 'Forget Room')).toBe(latest !== 'invite');
-      expect(hasText(renderer, 'You are banned from this room.')).toBe(latest === 'ban');
-      expect(hasText(renderer, 'Request to join')).toBe(latest === 'leave');
-      if (latest === 'invite') {
-        vi.mocked(mx.joinRoom).mockRejectedValueOnce(
-          new MatrixError({ errcode: 'M_FORBIDDEN', error: 'Access denied' }, 403)
-        );
-        const button = (label: string) =>
-          renderer.root
-            .findAllByType('button')
-            .find((node) => node.findAll((child) => child.children.includes(label)).length > 0);
-        expect(button('Join')?.props.disabled).toBe(false);
-        await act(async () => {
-          button('Join')?.props.onClick();
-        });
-        expect(mx.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers: undefined });
-        expect(renderer.root.findByProps({ role: 'alert' })).toBeDefined();
-        expect(button('Decline')?.props.disabled).toBe(false);
-        expect(button('Join')?.props.disabled).toBe(false);
-        await act(async () => {
-          button('Join')?.props.onClick();
-        });
-        expect(mx.joinRoom).toHaveBeenCalledTimes(2);
-        expect(renderer.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
-        expect(button('Decline')).toBeUndefined();
-        expect(hasText(renderer, 'Joining')).toBe(true);
-      } else {
-        expect(hasText(renderer, 'Join')).toBe(false);
-        expect(mx.joinRoom).not.toHaveBeenCalled();
-      }
-      expect(mx.knockRoom).not.toHaveBeenCalled();
-      act(() => renderer.unmount());
-    }
-  );
-
-  it.each(['leave', 'knock'])(
-    'keeps acceptance pending while a stale %s summary arrives',
-    async (membership) => {
-      let finish!: () => void;
-      const joinRoom = vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            finish = resolve;
-          })
-      );
-      const client = { ...roomClient, joinRoom } as unknown as MatrixClient;
-      const tree = () => page(invitedRoom.roomId, client);
-      summaryLoaderMock.state = { status: AsyncStatus.Loading };
-      let renderer!: ReturnType<typeof create>;
-      act(() => {
-        renderer = create(tree());
-      });
-      const button = (label: string) =>
-        renderer.root.findAllByType('button').find((node) => textOf(node) === label);
-      act(() => {
-        (button('Join')?.props.onClick as () => void)();
-      });
-      expect(joinRoom).toHaveBeenCalledOnce();
-      summaryLoaderMock.state = {
-        status: AsyncStatus.Success,
-        data: { room_id: invitedRoom.roomId, join_rule: JoinRule.Knock, membership },
-      };
-      await act(async () => renderer.update(tree()));
-      expect(button('Join')?.props.disabled).toBe(true);
-      expect(button('Decline')?.props.disabled).toBe(true);
-      await act(async () => finish());
-      expect(hasText(renderer, 'Joining')).toBe(true);
-      expect(joinRoom).toHaveBeenCalledOnce();
-      act(() => renderer.unmount());
-    }
-  );
-
-  it.each(['leave', 'knock', 'ban'])(
-    'reconciles a synced invite with a cached %s summary at mount',
-    (membership) => {
-      summaryLoaderMock.state = {
-        status: AsyncStatus.Success,
-        data: {
-          room_id: invitedRoom.roomId,
-          name: 'Cached summary',
-          join_rule: JoinRule.Knock,
-          membership,
-        },
-      };
-      const renderer = renderPage(invitedRoom.roomId, roomClient);
-      expect(hasText(renderer, 'Cached summary')).toBe(true);
-      expect(hasText(renderer, 'Join')).toBe(membership !== 'ban');
-      expect(hasText(renderer, 'Decline')).toBe(membership !== 'ban');
-      expect(hasText(renderer, 'You are banned from this room.')).toBe(membership === 'ban');
-      expect(hasText(renderer, 'Request to join')).toBe(false);
-      expect(hasText(renderer, 'Request sent')).toBe(false);
-      act(() => renderer.unmount());
-    }
-  );
-
-  it.each(['join', 'invite'] as const)(
-    'does not authorize a stale invitation when the summary says %s',
-    (membership) => {
-      summaryLoaderMock.state = {
-        status: AsyncStatus.Success,
-        data: {
-          room_id: invitedRoom.roomId,
-          name: 'Planning room',
-          join_rule: JoinRule.Invite,
-          membership,
-        },
-      };
-      const room =
-        membership === 'join' ? invitedRoom : { ...invitedRoom, getMyMembership: () => 'leave' };
-      const renderer = renderPage(invitedRoom.roomId, {
-        ...roomClient,
-        getRoom: () => room,
-      } as unknown as MatrixClient);
-      expect(hasText(renderer, 'Join')).toBe(false);
-      expect(hasText(renderer, 'Decline')).toBe(false);
-      expect(hasText(renderer, 'Forget Room')).toBe(membership === 'invite');
-      act(() => renderer.unmount());
-    }
-  );
 
   it('does not use the opaque ID as a heading for a room the client cannot load', () => {
     summaryLoaderMock.state = { status: AsyncStatus.Error, error: new Error('offline') };

@@ -21,21 +21,11 @@ export { mxcUrlToHttp } from './mediaUrl';
 
 export { getMxIdLocalPart, getMxIdServer } from '../lib/matrixIds';
 
-export const roomHasAlias = (room: Room, alias: string): boolean =>
-  room.getCanonicalAlias?.() === alias || (room.getAltAliases?.() ?? []).includes(alias);
-
 /** The room this client knows under `alias` as its canonical or alternative alias. */
-export const getCanonicalAliasRoomId = (mx: MatrixClient, alias: string): string | undefined =>
-  mx.getRooms().find((room) => roomHasAlias(room, alias))?.roomId;
-
-/** Resolves a locally known address without consulting the directory or checking membership. */
-export const resolveKnownRoomId = (
-  mx: MatrixClient,
-  roomIdOrAlias: string | undefined
-): string | undefined => {
-  if (!roomIdOrAlias) return undefined;
-  if (!isRoomAlias(roomIdOrAlias)) return roomIdOrAlias;
-  return getCanonicalAliasRoomId(mx, roomIdOrAlias);
+export const getCanonicalAliasRoomId = (mx: MatrixClient, alias: string): string | undefined => {
+  const knowsAlias = (room: Room): boolean =>
+    room.getCanonicalAlias?.() === alias || (room.getAltAliases?.() ?? []).includes(alias);
+  return mx.getRooms().find(knowsAlias)?.roomId;
 };
 
 /** The room's canonical alias for links and routes, or its ID when it has none. */

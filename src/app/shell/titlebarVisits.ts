@@ -7,7 +7,7 @@ import { getResolvedRecentThreadRootId } from '../event-store/threads/recentThre
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { isJoinedRoom } from '../navigation/routeVisibility';
-import { useSelectedRoomId } from '../navigation/roomAliasVisit';
+import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { isAllThreadsPage, isReturnToRoom, isSpaceThreadsPage } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
@@ -30,18 +30,18 @@ const joinedRoom = (mx: MatrixClient, id: string | undefined) => {
   return room && isJoinedRoom(room) ? room : undefined;
 };
 
-function useTitlebarPlace(
+function titlebarPlace(
   mx: MatrixClient,
   location: Location,
   inRoomEventRoute: InRoomEventRoute | undefined
 ): Place | undefined {
+  if (isAllThreadsPage(location)) return { kind: 'overview' };
   const { pathname } = location;
   const section = routeSegment(pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias) ?? '';
   const roomSegment = routeSegment(pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias) ?? '';
-  const spaceId = useSelectedRoomId(isRoomIdOrAliasSegment(section) ? section : undefined);
-  const roomId = useSelectedRoomId(isRoomIdOrAliasSegment(roomSegment) ? roomSegment : undefined);
-  if (isAllThreadsPage(location)) return { kind: 'overview' };
-  const space = joinedRoom(mx, spaceId);
+  const space = isRoomIdOrAliasSegment(section)
+    ? joinedRoom(mx, resolveKnownRoomId(mx, section))
+    : undefined;
   if (
     space?.isSpaceRoom() &&
     (matchesIndexPath(pathname, SPACE_PATH) || matchesIndexPath(pathname, SPACE_LOBBY_PATH))
@@ -54,7 +54,7 @@ function useTitlebarPlace(
       : { kind: 'overview', roomId: space.roomId };
   }
   if (
-    !roomId ||
+    !isRoomIdOrAliasSegment(roomSegment) ||
     !(
       space?.isSpaceRoom() ||
       ['home', 'direct', 'threads', 'activity'].includes(section.toLowerCase())
@@ -62,7 +62,7 @@ function useTitlebarPlace(
   ) {
     return undefined;
   }
-  const room = joinedRoom(mx, roomId);
+  const room = joinedRoom(mx, resolveKnownRoomId(mx, roomSegment));
   if (!room || room.isSpaceRoom()) return undefined;
   const search = new URLSearchParams(location.search);
   if (getSameRoomForkAt(search)) return undefined;
@@ -104,7 +104,7 @@ export function useTitlebarVisits(inRoomEventRoute: InRoomEventRoute | undefined
   const location = useLocation();
   // Recheck the route when a room joins or leaves, without polling or fetching aliases.
   useAtomValue(allRoomsAtom);
-  const place = useTitlebarPlace(mx, location, inRoomEventRoute);
+  const place = titlebarPlace(mx, location, inRoomEventRoute);
   const key = place && titlebarPlaceKey(place);
   const previous = useRef<string>(undefined);
   const [visits, setVisits] = useState<TitlebarVisit[]>([]);

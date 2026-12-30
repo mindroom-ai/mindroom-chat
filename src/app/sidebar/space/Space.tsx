@@ -1,7 +1,7 @@
 import { type ReactNode, useRef } from 'react';
 import { Box, Icon, Icons, Text, type IconSrc } from 'folds';
 import { Navigate, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
-import { useAtomValue, useStore } from 'jotai';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { PageNav, PageNavContent, PageNavHeader } from '../../ui/page/Page';
@@ -11,17 +11,13 @@ import { NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavI
 import { useRoomListShortcuts } from '../useRoomListShortcuts';
 import { JoinBeforeNavigate } from '../../rooms/join/JoinBeforeNavigate';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import {
-  CanonicalRoomLinkRedirect,
-  canonicalRoomLinkPath,
-} from '../../navigation/CanonicalRoomLinkRedirect';
 import { useResolvedRoomIdOrAlias } from '../../navigation/useResolvedRoomIdOrAlias';
 import { useRoomExitTarget } from '../../navigation/useRoomExit';
-import { routeSegment, useRoomRouteParams } from '../../navigation/useRoomRouteParams';
+import { useRoomRouteParams } from '../../navigation/useRoomRouteParams';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { SpaceProvider, useSpace } from '../../matrix/hooks/useSpace';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
-import { getCanonicalAliasOrRoomId, isRoomAlias } from '../../matrix/matrix';
+import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
 import { SidebarSearchLauncher } from '../SidebarSearchLauncher';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
@@ -38,12 +34,15 @@ import { getRoomSearchParams, getSpaceThreadsSearchParams } from '../../routes/p
 import { getHomeRoomReveal } from '../../routes/roomNavigateState';
 import { SPACE_LOBBY_PATH, SPACE_THREADS_PATH } from '../../routes/paths';
 import {
+  getDirectRoomPath,
   getHomePath,
+  getHomeRoomPath,
   getSpaceLobbyPath,
   getSpacePath,
   getSpaceRoomPath,
   getSpaceThreadsPath,
   isRoomIdOrAliasSegment,
+  withSearchParam,
 } from '../../routes/pathUtils';
 import { useClientStartupContext } from '../../matrix/ClientStartupContext';
 import { RouteResolving } from '../../room/RoomRoute';
@@ -72,39 +71,41 @@ import * as spaceSectionCss from './SpaceRoomSection.css';
  */
 export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const mx = useMatrixClient();
-  const store = useStore();
   const directs = useAtomValue(mDirectAtom);
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const { hasCompletedInitialSync } = useClientStartupContext();
   const [searchParams] = useSearchParams();
-  const { pathname } = useLocation();
   const { spaceIdOrAlias = '', roomIdOrAlias: second } = useRoomRouteParams();
-  const { roomId, serverRoomId, aliasPaused } = useResolvedRoomIdOrAlias(spaceIdOrAlias);
+  const { roomId, serverRoomId, isResolvingAlias } = useResolvedRoomIdOrAlias(spaceIdOrAlias);
   const room = mx.getRoom(roomId ?? '');
   const joined = canRenderRoutedRoom(room, joinedRoomIds);
   const eventId = second?.startsWith('$') ? second : undefined;
   useRoomExitTarget(joined && room?.isSpaceRoom() && !eventId ? serverRoomId : undefined, 'space');
-  const { viaServers } = getRoomSearchParams(searchParams);
+  const { viaServers, threadId } = getRoomSearchParams(searchParams);
 
   // The root would restore the last route, which can be this same invalid address.
   if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getHomePath()} replace />;
 
-  if (
-    (eventId && (!isRoomAlias(spaceIdOrAlias) || joined)) ||
-    (joined && room && !room.isSpaceRoom())
-  ) {
-    const path = canonicalRoomLinkPath(
-      serverRoomId ?? spaceIdOrAlias,
-      eventId,
-      false,
-      roomId !== undefined && directs.has(roomId)
+  // An alias the client does not know yet resolves through the server first.
+  if (isResolvingAlias) return <RouteResolving />;
+
+  if (eventId || (joined && room && !room.isSpaceRoom())) {
+    const path =
+      room && directs.has(room.roomId)
+        ? getDirectRoomPath(spaceIdOrAlias, eventId)
+        : getHomeRoomPath(spaceIdOrAlias, eventId);
+    return (
+      <Navigate
+        to={withSearchParam(path, { viaServers: viaServers?.join(','), threadId })}
+        replace
+      />
     );
-    return <CanonicalRoomLinkRedirect pathname={path} />;
   }
   // Before the first sync a space missing from the cache may still turn out to be joined.
   if (
     shouldDeferRoomRouteFallback({
-      hasCompletedInitialSync: hasCompletedInitialSync || aliasPaused,
+      hasCompletedInitialSync,
+      isResolvingAlias,
       room,
       routedRoomIds: joinedRoomIds,
     })
@@ -116,12 +117,8 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
       <JoinBeforeNavigate
         key={spaceIdOrAlias}
         roomIdOrAlias={spaceIdOrAlias}
+        threadId={threadId}
         viaServers={viaServers}
-        joinedPath={(id, isSpace) =>
-          !isSpace && (eventId || !routeSegment(pathname, 2))
-            ? canonicalRoomLinkPath(id, eventId, isSpace, store.get(mDirectAtom).has(id))
-            : undefined
-        }
       />
     );
   }
