@@ -195,7 +195,7 @@ const listScrolls = new WeakMap<Element, ListScroll>();
 const getListScroll = (list: Element): ListScroll => {
   let state = listScrolls.get(list);
   if (!state) {
-    const travel = list.hasAttribute?.('data-defer-fast-thread-inits')
+    const travel = list.hasAttribute('data-defer-fast-thread-inits')
       ? { blockedUntil: -Infinity }
       : undefined;
     const created: ListScroll = { scrolled: false, listeners: new Set(), travel };
@@ -237,8 +237,7 @@ type ShownCard = {
   mounted: boolean;
   element?: Element | null;
   list?: Element | null;
-  listScrolled?: boolean;
-  travel?: ListTravel | undefined;
+  scroll?: ListScroll;
   visible?: boolean;
   near?: boolean;
   unobserveViewport?: (() => void) | undefined;
@@ -270,7 +269,7 @@ const syncDwell = (card: ShownCard) => {
   )
     return;
   cancelDwell(card);
-  const attempt = { thread, syncCount, engine, travel: card.travel };
+  const attempt = { thread, syncCount, engine, travel: card.scroll?.travel };
   card.armed = attempt;
   card.timer = setTimeout(() => {
     card.timer = undefined;
@@ -280,13 +279,13 @@ const syncDwell = (card: ShownCard) => {
 };
 
 const observeCard = (card: ShownCard) => {
-  const { element, list, listScrolled } = card;
+  const { element, list, scroll } = card;
   if (!element) return;
   card.unobserveViewport ??= observeVisibility(element, (visible) => {
     card.visible = visible;
     syncDwell(card);
   });
-  if (list && listScrolled) {
+  if (list && scroll?.scrolled) {
     card.unobserveList ??= observeVisibility(
       element,
       (near) => {
@@ -330,23 +329,19 @@ export const useInitializeShownThread = (
   useEffect(() => {
     const card = controller.current;
     card.mounted = true;
-    card.list = scrollRoot?.current ?? null;
-    const scroll = card.list && getListScroll(card.list);
-    card.listScrolled = scroll?.scrolled ?? false;
-    card.travel = scroll?.travel;
-    const onScrolled = () => {
-      card.listScrolled = true;
-      observeCard(card);
-    };
-    if (!card.listScrolled) scroll?.listeners.add(onScrolled);
+    const list = scrollRoot?.current ?? null;
+    card.list = list;
+    const scroll = list ? getListScroll(list) : undefined;
+    card.scroll = scroll;
+    const onScrolled = () => observeCard(card);
+    if (scroll && !scroll.scrolled) scroll.listeners.add(onScrolled);
     observeCard(card);
     return () => {
       card.mounted = false;
       scroll?.listeners.delete(onScrolled);
       unobserveCard(card);
       card.list = null;
-      card.listScrolled = false;
-      card.travel = undefined;
+      card.scroll = undefined;
     };
   }, [scrollRoot]);
 

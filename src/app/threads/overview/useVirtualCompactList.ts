@@ -13,7 +13,7 @@ type VirtualListOptions = Parameters<typeof useCompactBlocks>[0] & {
 };
 
 export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptions) {
-  const { groups, scrollRef, contentRef, memory, roomId, target, getRowId } = options;
+  const { groups, scrollRef, contentRef, memory, roomId, target, getRowId, projection } = options;
   const scope = keyScope ?? roomId;
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const [intent, setIntent] = useState<{
@@ -29,8 +29,7 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
       : undefined;
   const blocks = useCompactBlocks({ ...options, target: target ?? pending?.id });
   const { ids } = blocks;
-  const prepareEnd =
-    options.estimateHeight !== undefined && blocks.extentSized ? blocks.prepareEnd : undefined;
+  const prepareProjectedEnd = projection ? blocks.prepareEnd : undefined;
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
@@ -46,7 +45,7 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
       }
       return true;
     };
-    compactCardNavigation.set(view, { ids, idOf, focus, prepareEnd });
+    compactCardNavigation.set(view, { ids, idOf, focus, prepareEnd: prepareProjectedEnd });
     const active = document.activeElement;
     const left = pending && at().every((now, i) => now !== pending.at[i]);
     if (intent && (!pending || left || (active !== pending.from && active !== document.body)))
@@ -64,7 +63,7 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
     ids,
     intent,
     pending,
-    prepareEnd,
+    prepareProjectedEnd,
     scope,
     scrollRef,
     target,
@@ -78,7 +77,7 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
     progress: blocks.progress,
     getRowId,
     namedAfterFallback: blocks.namedAfterFallback,
-    getRowIndex: options.estimateHeight === undefined ? undefined : (id: string) => ids.indexOf(id),
+    getRowIndex: projection ? (id: string) => ids.indexOf(id) : undefined,
   };
-  return { idOf, scrollAnchorProps, ...blocks };
+  return { idOf, scrollAnchorProps, prepareProjectedEnd, ...blocks };
 }

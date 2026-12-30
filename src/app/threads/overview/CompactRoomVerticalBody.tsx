@@ -111,6 +111,10 @@ export function CompactRoomVerticalBody({
   const viewRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const passivePeek = usePassivePeek();
+  const projection =
+    estimateCardHeight === undefined
+      ? undefined
+      : { cardHeight: estimateCardHeight, hasCard: cards.hasCard ?? (() => true) };
 
   // Compensate before the virtual window measures, then tell Back what this write moved.
   useCompactScrollFallback(
@@ -119,9 +123,7 @@ export function CompactRoomVerticalBody({
     sectionOfRow,
     sectionRowKey,
     getRowId,
-    estimateCardHeight === undefined
-      ? undefined
-      : (before, after) => acceptCompensation(before, after)
+    (before, after) => acceptCompensation(before, after)
   );
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
@@ -148,8 +150,7 @@ export function CompactRoomVerticalBody({
     getRowId,
     indexPending,
     deferRestore,
-    estimateHeight: estimateCardHeight,
-    hasCard: estimateCardHeight === undefined ? undefined : cards.hasCard,
+    projection,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({
@@ -215,8 +216,6 @@ export function CompactRoomVerticalBody({
     idOf: blocks.idOf,
   });
 
-  const beforeEnd = blocks.extentSized ? blocks.prepareEnd : undefined;
-
   // Network discovery and local placement are separate: offline still measures the saved window.
   const placingCheckpoint =
     onViewport &&
@@ -236,12 +235,12 @@ export function CompactRoomVerticalBody({
       className={variant === 'room' ? css.View : css.ViewPage}
       data-compact-room-view={variant === 'room' ? 'true' : undefined}
       data-space-threads-list={variant === 'page' ? 'true' : undefined}
-      data-defer-fast-thread-inits={estimateCardHeight === undefined ? undefined : ''}
+      data-defer-fast-thread-inits={projection ? '' : undefined}
       // For e2e: the cards the list has, which is more than it mounts.
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentSized || undefined}
       tabIndex={-1}
-      onKeyDown={estimateCardHeight === undefined ? undefined : handleProjectedViewEnd}
+      onKeyDown={projection ? handleProjectedViewEnd : undefined}
       style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
       inert={placingCheckpoint || undefined}
     >
@@ -277,8 +276,8 @@ export function CompactRoomVerticalBody({
           contentRef={contentRef}
           className={scrollbarClassName}
           label={t('threadNav.messages')}
-          beforeEnd={beforeEnd}
-          beforeDragEnd={estimateCardHeight === undefined ? undefined : beforeEnd}
+          beforeEnd={blocks.prepareEnd}
+          beforeDragEnd={blocks.prepareProjectedEnd}
         />
       )}
     </Box>

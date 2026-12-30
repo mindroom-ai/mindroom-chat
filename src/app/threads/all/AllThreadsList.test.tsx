@@ -10,6 +10,7 @@ import {
   createHomeserverReachability,
 } from '../../matrix/client/homeserverReachability';
 import {
+  clearCompactLayoutOverrides,
   stubColumnLayout,
   stubCompactLayout,
   stubVisibleCompactCard,
@@ -126,9 +127,7 @@ afterEach(() => {
   restoreColumns();
   resetPendingThreadTagsForTests();
   vi.restoreAllMocks();
-  // Element owns these descriptors; stacked layout spies can leave overrides on HTMLElement.
-  for (const key of ['clientHeight', 'getBoundingClientRect', 'scrollHeight', 'scrollTop'])
-    Reflect.deleteProperty(HTMLElement.prototype, key);
+  clearCompactLayoutOverrides();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -291,9 +290,7 @@ describe('AllThreadsList', () => {
       const layout = stubCompactLayout({
         viewAttr: 'data-space-threads-list',
         clampScrollTop: true,
-        rowHeight: (row) => {
-          const id = row.dataset.scrollAnchor;
-          if (!id) return Number.parseFloat(row.style.height) || 0;
+        cardHeight: (id) => {
           if (id === '$96') return 220;
           return id === '$97' ? 150 : 120;
         },
@@ -335,11 +332,7 @@ describe('AllThreadsList', () => {
       const layout = stubCompactLayout({
         viewAttr: 'data-space-threads-list',
         clampScrollTop: true,
-        rowHeight: (row) => {
-          const id = row.dataset.scrollAnchor;
-          if (!id) return Number.parseFloat(row.style.height) || 0;
-          return id === '$96' || id === '$97' ? 150 : 144;
-        },
+        cardHeight: (id) => (id === '$96' || id === '$97' ? 150 : 144),
       });
       const entries = coldBackEntries();
       const session = 'ordinal-checkpoint';
@@ -421,8 +414,7 @@ describe('AllThreadsList', () => {
       const layout = stubCompactLayout({
         viewAttr: 'data-space-threads-list',
         clampScrollTop: true,
-        rowHeight: (row) =>
-          row.hasAttribute('data-scroll-anchor') ? 96 : Number.parseFloat(row.style.height) || 0,
+        cardHeight: () => 96,
       });
       const entries = coldBackEntries();
       const named = entries[96]!;
@@ -487,8 +479,7 @@ describe('AllThreadsList', () => {
       viewAttr: 'data-space-threads-list',
       clampScrollTop: true,
       clientHeight: 800,
-      rowHeight: (row) =>
-        row.hasAttribute('data-scroll-anchor') ? 101 : Number.parseFloat(row.style.height) || 0,
+      cardHeight: () => 101,
     });
     const entries = coldBackEntries().slice(0, count);
     const { container, shellOf } = renderList(entries, { appWide: true });
@@ -524,12 +515,10 @@ describe('AllThreadsList', () => {
     ['view', 'plain'],
     ['section', 'plain'],
     ['action', 'plain'],
-    ['space', 'plain'],
     ['section', 'mac'],
     ['section', 'linux'],
     ['card', 'mac'],
     ['scrollbar', 'linux'],
-    ['space', 'linux'],
   ] as const)('handles projected scroll-to-end (%s, %s)', (from, gesture) => {
     const apple = gesture === 'mac';
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue(apple ? 'MacIntel' : 'Linux x86_64');
@@ -541,15 +530,11 @@ describe('AllThreadsList', () => {
       viewAttr: 'data-space-threads-list',
       clampScrollTop: true,
       clientHeight: 800,
-      rowHeight: (row) => {
-        const id = row.dataset.scrollAnchor;
-        if (!id) return Number.parseFloat(row.style.height) || 0;
-        return Number(id.slice(1)) < 28 ? 96 : 140;
-      },
+      cardHeight: (id) => (Number(id.slice(1)) < 28 ? 96 : 140),
     });
-    const entries = coldBackEntries().slice(0, from === 'space' ? 12 : 104);
+    const entries = coldBackEntries().slice(0, 104);
     const { container, shellOf } = renderList(entries, {
-      appWide: from !== 'space',
+      appWide: true,
       sections: [{ id: 'needsYou', rootIds: entries.map(({ key }) => key) }],
     });
     tickFrames(8);
@@ -561,14 +546,8 @@ describe('AllThreadsList', () => {
       action: view.querySelector<HTMLButtonElement>('[data-compact-thread-more]')!,
       card: view.querySelector<HTMLButtonElement>('button[data-thread-root-id]')!,
       scrollbar: view.querySelector<HTMLElement>(':scope > [role="scrollbar"]')!,
-      space: toggle,
     }[from];
     act(() => target.focus());
-    if (from === 'space') {
-      expect(fireEvent.keyDown(target, end)).toBe(true);
-      expect(view.scrollTop).toBe(0);
-      return;
-    }
 
     expect(shellOf(ROOM_A, '$103')).toBeNull();
     expect(fireEvent.keyDown(target, { ...end, shiftKey: true })).toBe(true);
@@ -600,6 +579,29 @@ describe('AllThreadsList', () => {
     expect.soft(view.scrollTop).toBe(view.scrollHeight - view.clientHeight);
     expect(shellOf(ROOM_A, '$103')?.getBoundingClientRect().bottom).toBe(view.clientHeight);
     expect(document.activeElement).toBe(target);
+  });
+
+  it.each(['plain', 'linux'] as const)("leaves exact lists' End alone (%s)", (gesture) => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64');
+    vi.useFakeTimers();
+    stubCompactLayout({
+      viewAttr: 'data-space-threads-list',
+      clampScrollTop: true,
+      clientHeight: 800,
+      cardHeight: () => 96,
+    });
+    const entries = coldBackEntries().slice(0, 12);
+    const { container } = renderList(entries, {
+      appWide: false,
+      sections: [{ id: 'needsYou', rootIds: entries.map(({ key }) => key) }],
+    });
+    tickFrames(8);
+    const view = container.querySelector<HTMLElement>('[data-space-threads-list]')!;
+    const toggle = view.querySelector<HTMLButtonElement>('[data-compact-section] button')!;
+    act(() => toggle.focus());
+    const end = { key: 'End', ctrlKey: gesture === 'linux' };
+    expect(fireEvent.keyDown(toggle, end)).toBe(true);
+    expect(view.scrollTop).toBe(0);
   });
 
   it('saves the committed ordinals when reordering and departing in one commit', () => {

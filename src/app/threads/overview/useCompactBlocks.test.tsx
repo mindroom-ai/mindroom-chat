@@ -12,7 +12,11 @@ import {
   type ScrollAnchorSnapshot,
   useScrollAnchorMemory,
 } from '../../ui/scrollAnchorMemory';
-import { stubCompactLayout, tickFrames as tick } from './compactBlocks.test.shared';
+import {
+  clearCompactLayoutOverrides,
+  stubCompactLayout,
+  tickFrames as tick,
+} from './compactBlocks.test.shared';
 import type { CompactBlockGroup } from './compactBlockGroups';
 import { takeCompactFocusRequest } from './compactFocusRequest';
 import { useCompactBlocks } from './useCompactBlocks';
@@ -49,11 +53,10 @@ type Props = {
   restoreAnchors?: boolean;
   rowGap?: number;
   onIds?: (ids: string[]) => void;
-  onEnd?: (prepareEnd: () => void) => void;
+  onEnd?: (prepareEnd?: () => void) => void;
   roomId?: string;
   blank?: (id: string) => boolean;
-  hasCard?: (id: string) => boolean;
-  estimateHeight?: number;
+  projection?: Parameters<typeof useCompactBlocks>[0]['projection'];
   onReady?: (snapshot: ScrollAnchorSnapshot) => void;
   renderCard?: (id: string) => ReactNode;
 };
@@ -167,16 +170,14 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  // Element owns these descriptors, so remove any remaining overrides from stacked spies.
-  for (const key of ['clientHeight', 'getBoundingClientRect', 'scrollHeight', 'scrollTop'])
-    Reflect.deleteProperty(HTMLElement.prototype, key);
+  clearCompactLayoutOverrides();
 });
 
 it('reaches distant cards without mounting untouched offscreen history', () => {
   layout = setupLayout({ clampScrollTop: true });
   const seen = new Set<string>();
   const { view } = mount({
-    estimateHeight: 100,
+    projection: { cardHeight: 100, hasCard: () => true },
     onIds: (live) => live.forEach((id) => seen.add(id)),
   });
   tick(12);
@@ -200,7 +201,11 @@ it('reaches distant cards without mounting untouched offscreen history', () => {
 it('records first heights without rerendering a stable estimated window', () => {
   const estimateHeight = 125;
   const onIds = vi.fn();
-  const { view } = mount({ estimateHeight, onIds, shown: cardGroup(ids) });
+  const { view } = mount({
+    projection: { cardHeight: estimateHeight, hasCard: () => true },
+    onIds,
+    shown: cardGroup(ids),
+  });
   tick(2);
   const spacer = view.querySelector<HTMLElement>('[data-compact-spacer]')!;
   const initialHeight = spacerHeight(view);
@@ -225,7 +230,7 @@ it('expands the estimated buffer when measuring a short block reveals more fresh
     { key: 'short', rootIds: ids.slice(24, 25) },
     { key: 'rest', rootIds: ids.slice(25) },
   ];
-  const { view } = mount({ shown, estimateHeight: 100, onIds });
+  const { view } = mount({ shown, projection: { cardHeight: 100, hasCard: () => true }, onIds });
   tick(2);
   const next = view.querySelector<HTMLElement>('[data-compact-spacer="short:"]')!;
   onIds.mockClear();
@@ -259,8 +264,7 @@ it('waits for pending saved rooms, then uses the surviving card after filters se
   const ready = vi.fn<(snapshot: ScrollAnchorSnapshot) => void>();
   const { view, rerender } = mount({
     blank: (id) => !hasCard(id),
-    hasCard,
-    estimateHeight: 100,
+    projection: { cardHeight: 100, hasCard },
     indexPending: true,
     memory,
     records,
@@ -305,10 +309,9 @@ it.each([false, true])(
     ]);
     const { view, rerender } = mount({
       shown,
-      hasCard,
       blank: (id) => !hasCard(id),
       memory,
-      estimateHeight: 96,
+      projection: { cardHeight: 96, hasCard },
       indexPending: true,
       restoreAnchors: true,
     });
@@ -339,9 +342,8 @@ it('clamps an ordinal beyond the catalogue to its last drawable card', () => {
   layout = setupLayout({ clampScrollTop: true });
   const hasCard = (id: string) => id !== ids.at(-1);
   const { view } = mount({
-    hasCard,
     blank: (id) => !hasCard(id),
-    estimateHeight: 96,
+    projection: { cardHeight: 96, hasCard },
     restoreAnchors: true,
     memory: new Map([
       [
@@ -372,7 +374,7 @@ it('places the oldest cold Back window from saved rows, not from the old pixel i
   const ready = vi.fn<(snapshot: ScrollAnchorSnapshot) => void>();
   const { view } = mount({
     shown: cardGroup(history),
-    estimateHeight: 140,
+    projection: { cardHeight: 140, hasCard: () => true },
     memory: new Map([['!room', { scrollTop, anchors }]]),
     restoreAnchors: true,
     onReady: ready,
@@ -422,7 +424,7 @@ it.each([
         { key: 'late', rootIds: reordered.slice(72) },
       ],
       rowGap: 0,
-      estimateHeight: 100,
+      projection: { cardHeight: 100, hasCard: () => true },
       memory: new Map([['!room', { scrollTop: start * rowHeight, anchors }]]),
       restoreAnchors: true,
       onReady,
@@ -440,6 +442,12 @@ it.each([
   }
 );
 
+const endTail = ids.slice(60);
+const endGroups = [
+  ...cardGroup(ids.slice(0, 60)),
+  ...endTail.map((id) => ({ key: id, rootIds: [id] })),
+];
+
 it.each([
   { input: 'scrollbar', tailHeight: 10 },
   { input: 'scrollbar', tailHeight: 250 },
@@ -447,8 +455,6 @@ it.each([
   { input: 'native', tailHeight: 250 },
   { input: 'stale tail', tailHeight: 250 },
   { input: 'unmeasured overscan', tailHeight: 250 },
-  { input: 'takeover', tailHeight: 250 },
-  { input: 'typing', tailHeight: 250 },
   { input: 'native during width resize', tailHeight: 250 },
   { input: 'native during font change', tailHeight: 250 },
 ])(
@@ -460,26 +466,17 @@ it.each([
       clampScrollTop: true,
       rowHeight: (row) => {
         const id = row.dataset.scrollAnchor;
-        return ids.slice(60).includes(id ?? '')
+        return endTail.includes(id ?? '')
           ? tailHeight * (width < 390 ? 1.5 : 1) + (id === '$row95' ? extra : 0)
           : getHeight(row);
       },
     });
-    let end = () => {};
-    const takingOver = input === 'takeover';
-    const groups = [
-      ...cardGroup(ids.slice(0, 60)),
-      ...ids.slice(60).map((id) => ({ key: id, rootIds: [id] })),
-    ];
+    let end: (() => void) | undefined;
     const missingOverscan = input === 'unmeasured overscan';
     const { view, rerender } = mount({
-      shown: missingOverscan ? groups.filter(({ key }) => key !== '$row93') : groups,
+      shown: missingOverscan ? endGroups.filter(({ key }) => key !== '$row93') : endGroups,
       rowGap: 0,
-      estimateHeight: 100,
-      indexPending: takingOver,
-      memory: takingOver
-        ? new Map([['!room', { scrollTop: 7200, anchors: [{ key: '$pending', offset: 0 }] }]])
-        : undefined,
+      projection: { cardHeight: 100, hasCard: () => true },
       onEnd: (prepare) => {
         end = prepare;
       },
@@ -487,12 +484,12 @@ it.each([
     tick(2);
     expect(anchor(view, '$row95')).toBeNull();
     if (input === 'stale tail' || missingOverscan) {
-      act(() => end());
+      act(end!);
       view.scrollTop = view.scrollHeight;
       layout.scroll(view, view.scrollTop);
       expect(anchor(view, '$row95')?.getBoundingClientRect().bottom).toBe(clientHeight);
       layout.scroll(view, 0);
-      if (missingOverscan) rerender({ shown: groups });
+      if (missingOverscan) rerender({ shown: endGroups });
       else {
         width = 320;
         layout.resize();
@@ -501,12 +498,7 @@ it.each([
       expect(anchor(view, '$row95')).toBeNull();
       expect(anchor(view, '$row93')).toBeNull();
     }
-    if (input === 'scrollbar') act(() => end());
-    if (takingOver) expect(view.dataset.ready).toBe('false');
-    if (input === 'typing') {
-      const editor = view.appendChild(document.createElement('textarea'));
-      editor.focus();
-    }
+    if (input === 'scrollbar') act(end!);
     if (input === 'native during width resize') {
       width = 320;
       layout.resize();
@@ -517,13 +509,7 @@ it.each([
     }
     // Simulate the browser's native scroll write and event, without preparing End first.
     view.scrollTop = view.scrollHeight;
-    const requested = view.scrollTop;
-    layout.scroll(view, requested);
-    if (takingOver || input === 'typing') {
-      expect(view.scrollTop).toBe(requested);
-      expect(view.scrollHeight - view.clientHeight).toBeGreaterThan(requested);
-      return;
-    }
+    layout.scroll(view, view.scrollTop);
     expect(view.scrollTop + view.clientHeight).toBeCloseTo(view.scrollHeight);
     expect(anchor(view, '$row95')?.getBoundingClientRect().bottom).toBeCloseTo(clientHeight);
     expect(visibleSpacerKeys(view)).toEqual([]);
@@ -540,6 +526,37 @@ it.each([
   }
 );
 
+it.each(['takeover', 'typing'])('does not follow the provisional end during %s', (input) => {
+  layout = setupLayout({
+    gap: 0,
+    clampScrollTop: true,
+    rowHeight: (row) => (endTail.includes(row.dataset.scrollAnchor ?? '') ? 250 : getHeight(row)),
+  });
+  const takingOver = input === 'takeover';
+  const { view } = mount({
+    shown: endGroups,
+    rowGap: 0,
+    projection: { cardHeight: 100, hasCard: () => true },
+    indexPending: takingOver,
+    memory: takingOver
+      ? new Map([['!room', { scrollTop: 7200, anchors: [{ key: '$pending', offset: 0 }] }]])
+      : undefined,
+  });
+  tick(2);
+  expect(anchor(view, '$row95')).toBeNull();
+  if (takingOver) expect(view.dataset.ready).toBe('false');
+  else {
+    const editor = view.appendChild(document.createElement('textarea'));
+    editor.focus();
+  }
+  // Simulate the browser's native scroll write and event, without preparing End first.
+  view.scrollTop = view.scrollHeight;
+  const requested = view.scrollTop;
+  layout.scroll(view, requested);
+  expect(view.scrollTop).toBe(requested);
+  expect(view.scrollHeight - view.clientHeight).toBeGreaterThan(requested);
+});
+
 it('measures the last screen on End immediately after the viewport shrinks', () => {
   const liveHeight = 1100;
   let viewport = 1400;
@@ -555,7 +572,7 @@ it('measures the last screen on End immediately after the viewport shrinks', () 
   });
   // Only the first layout uses the old clientHeight; the simulated End clamps to the new one.
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => viewport);
-  let end = () => {};
+  let end: (() => void) | undefined;
   const { view } = mount({
     shown: [
       ...cardGroup(ids.slice(0, 83)),
@@ -563,7 +580,7 @@ it('measures the last screen on End immediately after the viewport shrinks', () 
       { key: 'last', rootIds: ids.slice(84) },
     ],
     rowGap: 0,
-    estimateHeight: 96,
+    projection: { cardHeight: 96, hasCard: () => true },
     onEnd: (prepare) => {
       end = prepare;
     },
@@ -571,7 +588,7 @@ it('measures the last screen on End immediately after the viewport shrinks', () 
   tick(2);
   expect(anchor(view, '$row82')).toBeNull();
   viewport = liveHeight;
-  act(end);
+  act(end!);
   view.scrollTop = view.scrollHeight;
   expect(visibleSpacerKeys(view)).toEqual([]);
   expect(anchor(view, '$row82')).not.toBeNull();
@@ -963,18 +980,19 @@ it('spaces resized mounted cards without extra renders, and places warm Back ove
 });
 
 it('prepares the full last screen on End across short sections, releases on scroll/idle, and skips small lists', () => {
-  let prepareEnd = () => {};
-  const onEnd = (prepare: () => void) => {
+  let prepareEnd: (() => void) | undefined;
+  const onEnd = (prepare?: () => void) => {
     prepareEnd = prepare;
   };
   const grouped = mount({ shown: shortTailGroups, onEnd });
+  expect(prepareEnd).toBeUndefined();
   tick(14);
   layout.scroll(grouped.view, 20 * 199.25);
   width = 320;
   layout.resize();
   tick(2);
   expect(anchor(grouped.view, '$row95')).toBeNull();
-  act(() => prepareEnd());
+  act(prepareEnd!);
   const mounted = [...grouped.view.querySelectorAll<HTMLElement>('[data-scroll-anchor]')].map(
     (r) => r.dataset.scrollAnchor
   );
@@ -982,7 +1000,7 @@ it('prepares the full last screen on End across short sections, releases on scro
   expect(anchor(grouped.view, '$row95')?.nextElementSibling).toBeNull();
   layout.scroll(grouped.view, 20 * 199.25 + 1);
   expect(anchor(grouped.view, '$row95')).toBeNull();
-  act(() => prepareEnd());
+  act(prepareEnd!);
   const extent = () =>
     [...grouped.view.querySelectorAll<HTMLElement>('[data-view] > div > *')].reduce(
       (s, r) => s + getHeight(r) + gap,
@@ -997,7 +1015,7 @@ it('prepares the full last screen on End across short sections, releases on scro
   const filtered = mount({ shown: cardGroup(ids.slice(0, 60)), onEnd });
   tick(12);
   layout.scroll(filtered.view, 30 * 199.25 - clientHeight);
-  act(() => prepareEnd());
+  act(prepareEnd!);
   tick(1);
   filtered.rerender({ shown: cardGroup(ids) });
   expect(anchor(filtered.view, '$row59')).not.toBeNull();
@@ -1008,7 +1026,7 @@ it('prepares the full last screen on End across short sections, releases on scro
   mount({ shown: cardGroup(ids.slice(0, 20)), onIds, onEnd });
   tick(3);
   const renders = onIds.mock.calls.length;
-  act(() => prepareEnd());
+  act(prepareEnd!);
   expect(onIds.mock.calls.length).toBe(renders);
 });
 
