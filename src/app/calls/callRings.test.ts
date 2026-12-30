@@ -130,9 +130,13 @@ describe('watchRings', () => {
    */
   const syncingClient = (left: string[] = [], userId = ME) => {
     const rooms = new Map<string, KnownMembership | null>();
-    const memberships: { userId: string; createdTs: () => number; isExpired: () => boolean }[] = [];
+    const memberships: {
+      userId: string;
+      deviceId?: string;
+      createdTs: () => number;
+      isExpired: () => boolean;
+    }[] = [];
     const state: MatrixEvent[] = [];
-    const timeline: MatrixEvent[] = [];
     const getRoom = (roomId: string) =>
       rooms.get(roomId) === null
         ? null
@@ -141,9 +145,7 @@ describe('watchRings', () => {
             getMyMembership: () => rooms.get(roomId) ?? KnownMembership.Join,
             getLiveTimeline: () => ({
               getState: () => ({ getStateEvents: () => state }),
-              getEvents: () => timeline.filter((event) => event.getRoomId() === roomId),
             }),
-            findEventById: (id: string) => timeline.find((event) => event.getId() === id),
           };
     const session = Object.assign(new EventEmitter(), {
       memberships,
@@ -160,7 +162,6 @@ describe('watchRings', () => {
     left.forEach((id) => rooms.set(id, KnownMembership.Leave));
     recordRecentLiveEvents(mx);
     const deliver = async (event: MatrixEvent) => {
-      timeline.push(event);
       mx.emit(RoomEvent.Timeline, event, undefined, false, false, { liveEvent: true });
       await new Promise((resolve) => setTimeout(resolve, 0));
     };
@@ -598,127 +599,71 @@ describe('watchRings', () => {
     }
   });
 
-  it('does not announce an answered ring or a ring with a confirmed caller withdrawal', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(NOW + 1000);
-    const roomId = '!direct:example.org';
-    const { mx, deliver, memberships, state } = syncingClient();
-    const { heard, stop } = watchHeard(mx);
+  it('remembers a ring when the watcher sees this account already in the call', async () => {
+    const { mx, deliver, memberships } = syncingClient();
+    const ring = ringIn('!direct:example.org', '$answered', Date.now());
     memberships.push({ userId: ME, createdTs: () => NOW, isExpired: () => false });
-    await deliver(ringIn(roomId, '$answered', NOW));
+    const { heard, stop } = watchHeard(mx);
+    await deliver(ring);
     memberships.length = 0;
-    state.push(
-      new MatrixEvent({
-        type: EventType.GroupCallMemberPrefix,
-        room_id: roomId,
-        event_id: '$withdrawn',
-        state_key: '_@caller:example.org_DEVICE_m.call',
-        sender: '@caller:example.org',
-        origin_server_ts: NOW + 500,
-        content: {},
-        unsigned: { replaces_state: '$caller-membership' },
-      })
-    );
-    const ended = ringIn(roomId, '$ended', NOW);
-    await deliver(
-      new MatrixEvent({
-        ...ended.event,
-        content: {
-          ...ended.getContent(),
-          'm.relates_to': { rel_type: 'm.reference', event_id: '$caller-membership' },
-        },
-      })
-    );
-    await deliver(ringIn(roomId, '$fresh', NOW + 1000));
-
+    await deliver(ring);
+    await deliver(ringIn('!direct:example.org', '$fresh', Date.now()));
     expect(heard).toEqual(['ring $fresh']);
     stop();
   });
 
-  it.each([false, true])('keeps an ended ring quiet (retried=%s)', async (retried) => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const redialAt = retried ? NOW + 1001 : NOW + 1000;
-    vi.setSystemTime(redialAt);
-    const { mx, deliver, memberships, state } = syncingClient();
-    const sender = '@caller:example.org';
-    const callMember = (id: string, ts: number, previous?: string) =>
-      new MatrixEvent({
-        type: EventType.GroupCallMemberPrefix,
-        room_id: '!direct:example.org',
-        event_id: id,
-        state_key: `_${sender}_DEVICE_m.call`,
-        sender,
-        origin_server_ts: ts,
-        content: id === '$withdrawn' ? {} : { device_id: 'DEVICE' },
-        unsigned: { replaces_state: previous },
-      });
-    const ring = (parent: string, ts: number, sentAt = ts) =>
-      notification(
-        { 'm.relates_to': { rel_type: 'm.reference', event_id: parent }, sender_ts: sentAt },
-        sender,
-        ts
-      );
-
-    await deliver(callMember('$first', NOW));
-    if (!retried) await deliver(ring('$first', NOW));
-    await deliver(callMember('$withdrawn', NOW + 1000, '$first'));
-    if (retried) await deliver(ring('$first', redialAt, NOW));
-    const redial = callMember('$redial', redialAt, '$withdrawn');
-    await deliver(redial);
-    state.push(redial);
-    memberships.push({ userId: sender, createdTs: () => redial.getTs(), isExpired: () => false });
-
-    const { heard, stop } = watchHeard(mx);
-    try {
-      // The withdrawal shares the fresh ring's state key, but not its parent.
-      const fresh = new MatrixEvent({ ...ring('$redial', redialAt).event, event_id: '$fresh' });
-      await deliver(fresh);
-      expect(heard).toEqual(['ring $fresh']);
-    } finally {
-      stop();
-    }
-  });
-
   it.each([
-    { evidence: 'current state only', bobPresent: true, handled: false, rings: true },
-    { evidence: 'loaded timeline only', bobPresent: true, handled: false, rings: true },
-    { evidence: 'current state only', bobPresent: false, handled: false, rings: false },
-    { evidence: 'current state only', bobPresent: true, handled: true, rings: false },
+    { survivor: 'none', replaces: '$first-device', ms: 0, heardOld: false },
+    { survivor: 'none', replaces: '$first-device', ms: 1001, heardOld: false },
+    { survivor: 'none', replaces: '$unrelated', ms: 0, heardOld: true },
+    { survivor: 'none', replaces: undefined, ms: 0, heardOld: true },
+    { survivor: 'none', replaces: '$first-device', ms: 0, heardOld: true, unlinked: true },
+    { survivor: 'bob', replaces: '$first-device', ms: 0, heardOld: true },
+    { survivor: 'second device', replaces: '$first-device', ms: 0, heardOld: true },
+    { survivor: 'second device', replaces: '$first-device', ms: 0, heardOld: false, handled: true },
   ])(
-    'catches up to a group ring ($evidence, Bob=$bobPresent, handled=$handled)',
-    async ({ evidence, bobPresent, handled, rings }) => {
+    'catches up then rings fresh ($survivor, replaces=$replaces, delay=$ms, unlinked=$unlinked, handled=$handled)',
+    async ({ survivor, replaces, ms, heardOld, unlinked, handled }) => {
       vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(NOW + 1000);
-      const alice = '@alice:example.org';
-      const bob = '@bob:example.org';
-      const carol = '@carol:example.org';
-      const { mx, deliver, memberships, state } = syncingClient([], carol);
-      const ring = notification(
-        { 'm.relates_to': { rel_type: 'm.reference', event_id: '$alice-membership' } },
-        alice
+      vi.setSystemTime(NOW + 1001);
+      const sender = '@alice:example.org';
+      const { mx, deliver, memberships, state } = syncingClient();
+      const linked = (parent: string, ts: number) =>
+        notification(
+          { 'm.relates_to': { rel_type: 'm.reference', event_id: parent }, sender_ts: NOW },
+          sender,
+          ts
+        );
+      const old = unlinked ? notification({}, sender) : linked('$first-device', NOW + ms);
+      if (!ms) await deliver(old);
+      state.push(
+        new MatrixEvent({
+          type: EventType.GroupCallMemberPrefix,
+          room_id: old.getRoomId(),
+          event_id: '$withdrawal',
+          state_key: `_${sender}_FIRST_m.call`,
+          sender,
+          origin_server_ts: NOW + 1000,
+          content: {},
+          unsigned: { replaces_state: replaces },
+        })
       );
-      const withdrawal = new MatrixEvent({
-        type: EventType.GroupCallMemberPrefix,
-        room_id: ring.getRoomId(),
-        event_id: '$alice-withdrawal',
-        state_key: `_${alice}_DEVICE_m.call`,
-        sender: alice,
-        origin_server_ts: NOW + 1000,
-        content: {},
-        unsigned: { replaces_state: '$alice-membership' },
-      });
-      await deliver(ring);
-      if (evidence === 'loaded timeline only') await deliver(withdrawal);
-      else state.push(withdrawal);
-      if (bobPresent)
-        memberships.push({ userId: bob, createdTs: () => NOW, isExpired: () => false });
+      if (ms) await deliver(old);
       if (handled)
-        sessionStorage.setItem(`mindroom.call.handledRings:${carol}`, `{"$ring":${NOW + 30_000}}`);
+        sessionStorage.setItem(`mindroom.call.handledRings:${ME}`, `{"$ring":${NOW + 30_000}}`);
+      if (survivor !== 'none')
+        memberships.push({
+          userId: survivor === 'bob' ? '@bob:example.org' : sender,
+          deviceId: 'SECOND',
+          createdTs: () => NOW,
+          isExpired: () => false,
+        });
 
       const { heard, stop } = watchHeard(mx);
       try {
-        await deliver(ringIn('!direct:example.org', '$fresh', Date.now()));
-        expect(heard).toEqual(rings ? ['ring $ring', 'ring $fresh'] : ['ring $fresh']);
+        const fresh = linked('$second-device', Date.now());
+        await deliver(new MatrixEvent({ ...fresh.event, event_id: '$fresh' }));
+        expect(heard).toEqual(heardOld ? ['ring $ring', 'ring $fresh'] : ['ring $fresh']);
       } finally {
         stop();
       }

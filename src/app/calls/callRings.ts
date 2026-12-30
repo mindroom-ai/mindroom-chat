@@ -10,7 +10,7 @@ import {
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
-import { MatrixRTCSessionEvent, type MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
+import { MatrixRTCSessionEvent } from 'matrix-js-sdk/lib/matrixrtc';
 import { createDecryptionWaits } from '../matrix/decryptionWaits';
 import { RECENT_LIVE_EVENTS_MS, takeRecentLiveEvents } from '../matrix/client/recentLiveEvents';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -177,34 +177,24 @@ const rememberHandledRing = (userId: string, ring: IncomingRing): void => {
   writeHandledRings(store, key, rings);
 };
 
-/** A withdrawal must belong to the call that rang, not an earlier call in the same room. */
-const callerWithdrawal = (room: Room, ring: IncomingRing, notification: MatrixEvent) => {
+/** Only an exact replacement proves the device linked by this ring withdrew. */
+const hasLinkedWithdrawal = (room: Room, ring: IncomingRing, notification: MatrixEvent) => {
   const relation = notification.getContent()['m.relates_to'] as
     { rel_type?: unknown; event_id?: unknown } | undefined;
-  const parentId =
-    relation?.rel_type === RelationType.Reference && typeof relation.event_id === 'string'
-      ? relation.event_id
-      : undefined;
-  const matches = (event: MatrixEvent, allowStateKey: boolean) => {
-    if (
-      !matchesEnum(event.getType(), EventType.GroupCallMemberPrefix) ||
-      event.getSender() !== ring.sender ||
-      event.isRedacted() ||
-      Object.keys(event.getContent()).length > 0
-    )
-      return false;
-    // A retried ring can reach the server after its exact linked withdrawal.
-    if (parentId !== undefined && event.getUnsigned().replaces_state === parentId) return true;
-    if (!allowStateKey || event.getTs() < notification.getTs()) return false;
-    if (parentId === undefined) return true;
-    const key = room.findEventById(parentId)?.getStateKey();
-    return key !== undefined && event.getStateKey() === key;
-  };
-  return {
-    linked: parentId !== undefined,
-    matchesState: (event: MatrixEvent) => matches(event, true),
-    matchesLink: (event: MatrixEvent) => matches(event, false),
-  };
+  if (relation?.rel_type !== RelationType.Reference || typeof relation.event_id !== 'string')
+    return false;
+  // The same device key can be reused, and a delayed ring can arrive after its withdrawal.
+  return room
+    .getLiveTimeline()
+    .getState(EventTimeline.FORWARDS)
+    ?.getStateEvents(EventType.GroupCallMemberPrefix)
+    .some(
+      (event) =>
+        event.getSender() === ring.sender &&
+        event.getUnsigned().replaces_state === relation.event_id &&
+        !event.isRedacted() &&
+        Object.keys(event.getContent()).length === 0
+    );
 };
 
 export type RingWatcher = {
@@ -247,7 +237,6 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
     !stopped &&
     ring.expiresAt > Date.now() &&
     ((!waitedForRoom && deliveredAt >= caughtUpCount) || deliveredAt >= newestRung) &&
-    !declinedRings.has(ring.eventId) &&
     !readHandledRings(ringStorage(), handledRingKey(myUserId)).has(ring.eventId);
 
   let current: IncomingRing | undefined;
@@ -263,37 +252,37 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
     watcher.onCleared?.(ring.eventId);
   };
 
-  const follow = (
+  const announce = async (
     room: Room,
-    session: MatrixRTCSession,
     ring: IncomingRing,
-    event: MatrixEvent
+    event: MatrixEvent,
+    deliveredAt: number,
+    waitedForRoom: boolean
   ) => {
-    const withdrawal = callerWithdrawal(room, ring, event);
-    const members = activeMemberships(session);
-    const callerStillHere =
-      !withdrawal.linked && members.some((member) => member.userId === ring.sender);
-    const hasOtherParticipant = members.some(
-      (member) => member.userId !== ring.sender && member.userId !== myUserId
+    const session = mx.matrixRTC.getRoomSession(room);
+    // Sync can emit the ring while a room still says invite, then apply the join in that batch.
+    const recalculated = await session.ensureRecalculateSessionMembers().then(
+      () => true,
+      () => false
     );
-    // A redial can already have replaced the withdrawal in room state. In the loaded timeline,
-    // require the exact replaced event: the same state key can belong to several calls.
-    const callerWithdrew = () =>
-      (!callerStillHere &&
-        room
-          .getLiveTimeline()
-          .getState(EventTimeline.FORWARDS)
-          ?.getStateEvents(EventType.GroupCallMemberPrefix)
-          .some(withdrawal.matchesState)) ||
-      (withdrawal.linked && room.getLiveTimeline().getEvents().some(withdrawal.matchesLink));
+    if (declinedRings.has(ring.eventId)) {
+      finish(ring, true);
+      return;
+    }
+    if (
+      !couldRing(ring, deliveredAt, waitedForRoom) ||
+      !matchesEnum(room.getMyMembership(), KnownMembership.Join)
+    )
+      return;
+    const members = activeMemberships(session);
     if (
       connectedRoom === room.roomId ||
       members.some((member) => member.userId === myUserId) ||
-      // The caller's withdrawal does not establish that another participant's call ended.
-      (!hasOtherParticipant && callerWithdrew())
+      // The withdrawal is for one device. If any RTC member remains, Answer still joins the room.
+      (recalculated && members.length === 0 && hasLinkedWithdrawal(room, ring, event))
     ) {
       finish(ring, true);
-      return false;
+      return;
     }
     stopCurrent();
     current = ring;
@@ -315,29 +304,6 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
       clearTimeout(timeout);
       session.off(MatrixRTCSessionEvent.MembershipsChanged, check);
     };
-    return true;
-  };
-
-  const announce = async (
-    room: Room,
-    ring: IncomingRing,
-    event: MatrixEvent,
-    deliveredAt: number,
-    waitedForRoom: boolean
-  ) => {
-    const session = mx.matrixRTC.getRoomSession(room);
-    // Sync can emit the ring while a room still says invite, then apply the join in that batch.
-    await session.ensureRecalculateSessionMembers().catch(() => undefined);
-    if (declinedRings.has(ring.eventId)) {
-      finish(ring, true);
-      return;
-    }
-    if (
-      !couldRing(ring, deliveredAt, waitedForRoom) ||
-      !matchesEnum(room.getMyMembership(), KnownMembership.Join)
-    )
-      return;
-    if (!follow(room, session, ring, event)) return;
     newestRung = Math.max(newestRung, deliveredAt);
     watcher.onRing(ring);
   };
