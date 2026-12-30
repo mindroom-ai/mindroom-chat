@@ -272,6 +272,40 @@ class SuiteTests(PluginDirTestCase):
             for line in self.log.read_text().splitlines()
         )
 
+    def test_relative_snapshot_root_and_resume_keep_artifacts_in_the_run_directory(self) -> None:
+        snapshot = self.tmp / "snapshot"
+        snapshot.mkdir()
+        (self.repo / "scripts/e2e-slot.sh").write_text("""#!/bin/sh
+set -eu
+[ "$2" != preflight ] || exit 0
+printf '%s\\n' "$*" >> "$SLOT_LOG"
+cd "$SLOT_CHECKOUT"
+while [ "$1" != --output ]; do shift; done
+mkdir -p "$(dirname "$PLAYWRIGHT_JSON_OUTPUT_FILE")" "$2"
+printf '%s\\n' '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[{"status":"passed","duration":0}]}]}]}]}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+printf '%s\\n' "$E2E_SNAPSHOT_ROOT" > "$2/artifact"
+""")
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                root = self.repo / ("resume artifacts" if resume else "fresh artifacts")
+                env = {"E2E_SNAPSHOT_ROOT": str(root) if resume else root.name, "SLOT_CHECKOUT": str(snapshot)}
+                self.assertEqual(self.runs("e2e/a.spec.ts", **env), [("e2e/a.spec.ts", True)])
+                run, = root.glob("suite-*")
+                names = ["a.spec.ts"]
+                if resume:
+                    # Model an interruption after only the first spec finished.
+                    with (run / "specs.txt").open("a") as specs:
+                        specs.write("e2e/b.spec.ts\n")
+                    self.assertEqual(self.runs("--resume", str(run.relative_to(self.repo)), **env), [("e2e/b.spec.ts", True)])
+                    names.append("b.spec.ts")
+                self.assertEqual(
+                    [line.split("\t")[:3] for line in (run / "results.tsv").read_text().splitlines()[1:]],
+                    [[name, "1", "0"] for name in names],
+                )
+                for name in names:
+                    self.assertTrue((run / "json" / f"{name}.json").is_file())
+                    self.assertEqual((run / "output" / name / "artifact").read_text().strip(), str(root))
+
     def test_the_suite_runs_the_plugin_directories_specs_in_their_projects_on_the_production_build(self) -> None:
         # A name with characters that mean something to sed and to regular expressions.
         plugin = self.plugin("plugin[1]&")
