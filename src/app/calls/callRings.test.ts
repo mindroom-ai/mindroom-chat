@@ -11,6 +11,7 @@ import {
   RoomStateEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
+import { MatrixRTCSessionEvent } from 'matrix-js-sdk/lib/matrixrtc';
 import { recordRecentLiveEvents } from '../matrix/client/recentLiveEvents';
 import {
   chooseCallNotify,
@@ -167,7 +168,7 @@ describe('watchRings', () => {
       rooms.set(roomId, membership);
       mx.emit(ClientEvent.Room, getRoom(roomId));
     };
-    return { mx, deliver, rooms, memberships, state, storeRoom };
+    return { mx, deliver, rooms, memberships, session, state, storeRoom };
   };
 
   /** An encrypted event the SDK could not decrypt yet, until its room key arrives. */
@@ -483,7 +484,7 @@ describe('watchRings', () => {
   it('remembers a same-room connection before clearing, but not empty memberships or plain expiry', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
-    const { mx, memberships } = syncingClient();
+    const { mx, memberships, session } = syncingClient();
     const roomId = '!direct:example.org';
     const key = `mindroom.call.handledRings:${ME}`;
     const onRing = vi.fn();
@@ -511,9 +512,12 @@ describe('watchRings', () => {
       watcher.setConnectedRoom(undefined);
       await live('$fresh');
       expect(onRing).toHaveBeenCalledTimes(2);
+      expect(session.listenerCount(MatrixRTCSessionEvent.MembershipsChanged)).toBe(1);
+      session.emit(MatrixRTCSessionEvent.MembershipsChanged, [], []);
+      expect(onCleared.mock.calls).toEqual([['$answered']]);
       await vi.advanceTimersByTimeAsync(30_000);
       expect(onCleared.mock.calls).toEqual([['$answered'], ['$fresh']]);
-      expect(mx.listenerCount(RoomStateEvent.Events)).toBe(0);
+      expect(session.listenerCount(MatrixRTCSessionEvent.MembershipsChanged)).toBe(0);
     } finally {
       watcher.stop();
     }
@@ -535,6 +539,63 @@ describe('watchRings', () => {
     expect(onRing).toHaveBeenCalledOnce();
     watcher.handle(onRing.mock.calls[0]![0]);
     watcher.stop();
+  });
+
+  it('keeps the displayed group ring until the observed call empties, even after the caller leaves', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW + 1000);
+    const alice = '@alice:example.org';
+    const bob = '@bob:example.org';
+    const carol = '@carol:example.org';
+    const { mx, deliver, memberships, session, state } = syncingClient([], carol);
+    const member = (userId: string) => ({ userId, createdTs: () => NOW, isExpired: () => false });
+    const ring = notification(
+      { 'm.relates_to': { rel_type: 'm.reference', event_id: '$alice-membership' } },
+      alice
+    );
+    const settle = (users: string[]) => {
+      const previous = [...memberships];
+      memberships.splice(0, memberships.length, ...users.map(member));
+      session.emit(MatrixRTCSessionEvent.MembershipsChanged, previous, memberships);
+    };
+    const { heard, stop } = watchHeard(mx);
+    try {
+      settle([alice]);
+      await deliver(ring);
+      expect(heard).toEqual(['ring $ring']);
+      settle([alice, bob]);
+      const withdrawal = new MatrixEvent({
+        type: EventType.GroupCallMemberPrefix,
+        room_id: ring.getRoomId(),
+        event_id: '$alice-withdrawal',
+        state_key: `_${alice}_DEVICE_m.call`,
+        sender: alice,
+        origin_server_ts: NOW + 1000,
+        content: {},
+        unsigned: { replaces_state: '$alice-membership' },
+      });
+      state.push(withdrawal);
+      mx.emit(RoomStateEvent.Events, withdrawal);
+      expect(heard).toEqual(['ring $ring']);
+      settle([bob]);
+      expect(heard).toEqual(['ring $ring']);
+      expect(sessionStorage.length).toBe(0);
+      settle([]);
+      expect(heard).toEqual(['ring $ring', 'cleared $ring']);
+    } finally {
+      stop();
+    }
+
+    // Replay only the ring, without the withdrawal, on a new watcher for Carol.
+    const replay = syncingClient([], carol);
+    await replay.deliver(ring);
+    const reload = watchHeard(replay.mx);
+    try {
+      await replay.deliver(ringIn('!direct:example.org', '$fresh', Date.now()));
+      expect(reload.heard).toEqual(['ring $fresh']);
+    } finally {
+      reload.stop();
+    }
   });
 
   it('does not announce an answered ring or a ring with a confirmed caller withdrawal', async () => {

@@ -5,7 +5,6 @@ import {
   KnownMembership,
   RelationType,
   RoomEvent,
-  RoomStateEvent,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -271,25 +270,20 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
     event: MatrixEvent
   ) => {
     const withdrawal = callerWithdrawal(room, ring, event);
-    const confirmed = () => {
-      const members = activeMemberships(session);
-      if (connectedRoom === room.roomId || members.some((member) => member.userId === myUserId))
-        return true;
-      // An empty list can mean the SDK has not loaded memberships yet, not that the call ended.
-      if (!withdrawal.linked && members.some((member) => member.userId === ring.sender))
-        return false;
-      return (
+    const members = activeMemberships(session);
+    const callerStillHere =
+      !withdrawal.linked && members.some((member) => member.userId === ring.sender);
+    // A redial can already have replaced the withdrawal in room state. In the loaded timeline,
+    // require the exact replaced event: the same state key can belong to several calls.
+    if (
+      connectedRoom === room.roomId ||
+      members.some((member) => member.userId === myUserId) ||
+      (!callerStillHere &&
         room
           .getLiveTimeline()
           .getState(EventTimeline.FORWARDS)
           ?.getStateEvents(EventType.GroupCallMemberPrefix)
-          .some(withdrawal.matchesState) ?? false
-      );
-    };
-    // A redial can already have replaced the withdrawal in room state. In the loaded timeline,
-    // require the exact replaced event: the same state key can belong to several calls.
-    if (
-      confirmed() ||
+          .some(withdrawal.matchesState)) ||
       (withdrawal.linked && room.getLiveTimeline().getEvents().some(withdrawal.matchesLink))
     ) {
       finish(ring, true);
@@ -297,26 +291,23 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
     }
     stopCurrent();
     current = ring;
+    // Once displayed, Answer joins the room call, not the device that sent the ring.
+    // An initially empty list can mean memberships have not loaded yet.
+    let sawMembers = members.length > 0;
     const check = () => {
-      if (confirmed()) finish(ring, true);
-    };
-    const onState = (change: MatrixEvent) => {
-      // A linked withdrawal can be overwritten by a redial before RTC recalculates.
+      const remaining = activeMemberships(session);
       if (
-        withdrawal.linked &&
-        change.getRoomId() === room.roomId &&
-        withdrawal.matchesState(change)
-      ) {
+        remaining.some((member) => member.userId === myUserId) ||
+        (sawMembers && remaining.length === 0)
+      )
         finish(ring, true);
-      }
+      else if (remaining.length > 0) sawMembers = true;
     };
     session.on(MatrixRTCSessionEvent.MembershipsChanged, check);
-    mx.on(RoomStateEvent.Events, onState);
     const timeout = setTimeout(() => finish(ring, false), ring.expiresAt - Date.now());
     stopCurrent = () => {
       clearTimeout(timeout);
       session.off(MatrixRTCSessionEvent.MembershipsChanged, check);
-      mx.off(RoomStateEvent.Events, onState);
     };
     return true;
   };
