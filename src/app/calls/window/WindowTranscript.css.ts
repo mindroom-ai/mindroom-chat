@@ -1,14 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { callBody } from '../CallPanel.css';
-import {
-  Stage,
-  STAGE_MIN_HEIGHT,
-  TIGHT_VOICE_GROUP_MIN,
-  TIGHT_VOICE_STAGE_MIN,
-  stageBlockPadding,
-  stageEndRoom,
-} from '../CallStage.css';
+import { Stage, STAGE_MIN_HEIGHT, stageBlockPadding, stageEndRoom } from '../CallStage.css';
 
 const { space, radii, borderWidth, lineHeight } = config;
 
@@ -72,15 +65,9 @@ export const Split = style({
 // Its share of the split is set on it; its minimum height is the stage's own.
 export const StagePane = style({ display: 'flex', flexFlow: 'column nowrap', flex: '1 1 0' });
 
-// Use the two real rows' minima, keeping the classic scrollbar with the faces.
-const tightStage = `${Split}${VOICE_SUBTITLE} > ${StagePane} > ${Stage}`;
-globalStyle(tightStage, {
-  '@container': {
-    [SHORT_VOICE_BODY]: { flexBasis: 'auto', minHeight: TIGHT_VOICE_STAGE_MIN },
-  },
-});
-globalStyle(`${tightStage}:has([data-call-voice-group])`, {
-  '@container': { [SHORT_VOICE_BODY]: { minHeight: TIGHT_VOICE_GROUP_MIN } },
+// In the stacked layout the stage keeps its own minimum rather than shrinking for the caption.
+globalStyle(`${Split}${VOICE_SUBTITLE} > ${StagePane} > ${Stage}`, {
+  '@container': { [SHORT_VOICE_BODY]: { flexBasis: 'auto' } },
 });
 
 export const Pane = style({ display: 'flex', flex: '1 1 0', minHeight: 0, minWidth: 0 });

@@ -327,31 +327,44 @@ classicScrollbarTest(
   }
 );
 
-classicScrollbarTest('the full native thumb stays draggable at 75% page zoom', async ({ page }) => {
-  await page.goto(
-    '/e2e/fixtures/call-window-transcript.html?width=340&height=220&group=true&crowded=true&notices=true&subtitle=two&zoom=75&theme=dark'
+for (const [zoom, subtitles, viewportHeight] of [
+  [75, true, 800],
+  [50, false, 200],
+] as const) {
+  classicScrollbarTest(
+    `the full native thumb stays draggable at ${zoom}% page zoom ${subtitles ? 'with subtitles' : 'without a transcript'}`,
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: viewportHeight });
+      await page.goto(
+        `/e2e/fixtures/call-window-transcript.html?width=340&height=220&group=true&crowded=true&notices=true&subtitle=two&zoom=${zoom}&theme=dark`
+      );
+      await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * zoom) / 100}px`);
+      const callWindow = page.getByTestId('call-window');
+      if (!subtitles) {
+        await callWindow.getByRole('button', { name: 'Live transcript', exact: true }).click();
+        await expect(callWindow.locator('[data-call-window-subtitle]')).toHaveCount(0);
+      }
+      const list = callWindow.getByRole('list', { name: 'People in the call' });
+      const last = list.getByRole('listitem', { name: 'Guest 12' });
+      const stage = callWindow.locator('[data-call-stage="voice"]');
+      // Scroll the body past the notices without programmatically scrolling the stage itself.
+      const stageTop = (await boxOf(stage)).y;
+      await bodyOf(callWindow).evaluate((body, top) => {
+        body.scrollTop += top - body.getBoundingClientRect().top;
+      }, stageTop);
+      await expect(last).not.toBeInViewport();
+      const rail = await scrollbar(list);
+      expect(rail.thickness).toBe(8);
+      const y = rail.y + rail.thickness / 2 - 1;
+      await page.mouse.move(rail.x, y);
+      await page.mouse.down();
+      expect(await list.evaluate((row) => row.scrollLeft)).toBe(0);
+      await page.mouse.move(rail.x + rail.travel * 1.25, y, { steps: 12 });
+      await page.mouse.up();
+      await expect(last).toBeInViewport({ ratio: 1, timeout: 1500 });
+    }
   );
-  await expect(page.locator('html')).toHaveCSS('font-size', '12px');
-  const callWindow = page.getByTestId('call-window');
-  const list = callWindow.getByRole('list', { name: 'People in the call' });
-  const last = list.getByRole('listitem', { name: 'Guest 12' });
-  const stage = callWindow.locator('[data-call-stage="voice"]');
-  // Scroll the body past the notices without programmatically scrolling the stage itself.
-  const stageTop = (await boxOf(stage)).y;
-  await bodyOf(callWindow).evaluate((body, top) => {
-    body.scrollTop += top - body.getBoundingClientRect().top;
-  }, stageTop);
-  await expect(last).not.toBeInViewport();
-  const rail = await scrollbar(list);
-  expect(rail.thickness).toBe(8);
-  const y = rail.y + rail.thickness / 2 - 1;
-  await page.mouse.move(rail.x, y);
-  await page.mouse.down();
-  expect(await list.evaluate((row) => row.scrollLeft)).toBe(0);
-  await page.mouse.move(rail.x + rail.travel * 1.25, y, { steps: 12 });
-  await page.mouse.up();
-  await expect(last).toBeInViewport({ ratio: 1, timeout: 1500 });
-});
+}
 
 /** The call view's code: its chunk in the production build, its module on the dev server. */
 const CALL_PANEL_CODE = /\/(assets\/CallPanel-[^/]*\.js|src\/app\/calls\/CallPanel\.tsx)(\?|$)/;

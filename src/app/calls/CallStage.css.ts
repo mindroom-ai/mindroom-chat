@@ -35,8 +35,6 @@ const ROW_PADDING = 2;
 // The classic track in index.css stays eight CSS pixels at every Page zoom.
 const ROW_SCROLLBAR = '8px';
 const ROW_CHROME = `calc(${toRem(2 * ROW_PADDING)} + ${ROW_SCROLLBAR})`;
-export const TIGHT_VOICE_STAGE_MIN = toRem(FACE_MIN + 2 * ROW_PADDING);
-export const TIGHT_VOICE_GROUP_MIN = `calc(${toRem(FACE_MIN)} + ${ROW_CHROME})`;
 /** Speaker view's faces sit inside the tile in focus as far as that tile sits inside the stage. */
 const FACE_EDGE = toRem(STAGE_PADDING);
 /** The inset is measured from the stage, so twice as far: inside the tile in focus by as much. */
@@ -79,13 +77,20 @@ export const stageEndRoom = createVar();
 export const stageBlockPadding = createVar();
 const blockPadding = fallbackVar(stageBlockPadding, toRem(STAGE_PADDING));
 const endRoom = fallbackVar(stageEndRoom, '0px');
+const stageMinimum = `calc(${toRem(FACE_MIN)} + 2 * max(${blockPadding}, ${toRem(ROW_PADDING)}))`;
 
 export const Stage = style({
   containerType: 'size',
   containerName: stage,
   position: 'relative',
   flex: '1 1 0',
-  minHeight: STAGE_MIN_HEIGHT,
+  minHeight: stageMinimum,
+  selectors: {
+    // A compact group needs room for the whole native track with or without subtitles.
+    '&:has([data-call-voice-group])': {
+      minHeight: `max(${stageMinimum}, calc(${toRem(FACE_MIN)} + ${ROW_CHROME}))`,
+    },
+  },
   padding: toRem(STAGE_PADDING),
   paddingBlockStart: blockPadding,
   paddingBlockEnd: `calc(${blockPadding} + ${endRoom})`,
