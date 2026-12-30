@@ -3,6 +3,8 @@ import { createElement, useContext, useLayoutEffect, type ComponentProps } from 
 import { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
+import { readChatUiAction } from '../../matrix/protocol/chatUiProtocol';
+import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { agentId, roomId, viewerId } from '../../ui-actions/testUtils';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import {
@@ -191,4 +193,107 @@ it('invalidates the old header measurement below a Canvas notice moved into its 
   act(() => draw?.());
   expect(getRenderedEventIds(renderer)).not.toContain('$canvas');
   expect(cached.has('$next')).toBe(false);
+});
+
+it('keeps a canvas notice visible and its reminder accessible when their reply folds', async () => {
+  const { ChatUiActionContext } = await import('../../ui-actions/ChatUiActionProvider');
+  const { projectThreadSilentRuns } = await import('../useThreadSilentRuns');
+  const { RoomTimeline } = await import('../RoomTimeline');
+  const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+  const threadId = '$prompt';
+  const prompt = makeEvent(threadId, { ts: 1, isThreadRoot: true, sender: viewerId });
+  const relation = { rel_type: 'm.thread', event_id: threadId };
+  const replyRelation = { ...relation, 'm.in_reply_to': { event_id: threadId } };
+  const makeReply = (id: string, ts: number, content: Record<string, unknown>) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: roomId,
+      origin_server_ts: ts,
+      type: 'm.room.message',
+      sender: agentId,
+      content: { ...content, 'm.relates_to': replyRelation },
+    }) as unknown as ReturnType<typeof makeEvent>;
+  const notice = makeReply('$canvas', 2, {
+    msgtype: 'm.notice',
+    body: 'Open the checklist',
+    'io.mindroom.ui_action': {
+      version: 1,
+      action: 'show_canvas',
+      requester_id: viewerId,
+      agent_user_id: agentId,
+      room_id: roomId,
+      thread_id: threadId,
+      canvas: { title: 'Checklist', html: '<p>Checklist</p>' },
+    },
+  });
+  const answer = makeReply('$answer', 3, {
+    msgtype: 'm.text',
+    body: 'NO_REPLY',
+    'io.mindroom.stream_status': 'completed',
+  });
+  const room = joinedRoom(makeRoom({ liveEvents: [prompt] }));
+  room.createThread(threadId, prompt, [notice, answer]);
+  const rows = [prompt, notice, answer];
+  showThreadRows(rows);
+  threadRenderStateMock.projectQuiet = (options) => {
+    const projection = projectThreadSilentRuns(
+      rows as never,
+      [],
+      threadId,
+      undefined,
+      new Set(),
+      options.room
+    );
+    return {
+      threadEvents: projection.rows,
+      quietProjection: projection,
+      silentRuns: projection.view,
+    };
+  };
+  const schedules = await import('../../schedules/useScheduledTaskEvents');
+  vi.spyOn(schedules, 'useScheduledTaskEvents').mockReturnValue([
+    new MatrixEvent({
+      type: MINDROOM_SCHEDULED_TASK_EVENT,
+      state_key: 'demo-reminder',
+      room_id: roomId,
+      sender: agentId,
+      content: {
+        status: 'pending',
+        workflow: JSON.stringify({
+          schedule_type: 'once',
+          execute_at: '2027-02-02T09:00:00Z',
+          message: 'Review the checklist',
+          description: 'Checklist follow-up',
+          thread_id: threadId,
+          source_event_id: threadId,
+        }),
+      },
+    }),
+  ]);
+  const read = (event: MatrixEvent) => readChatUiAction(event, viewerId, room as never);
+  expect(read(notice as never)?.action).toBe('show_canvas');
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(
+      createElement(
+        ClientConfigProvider,
+        { value: {} },
+        createElement(
+          ChatUiActionContext,
+          { value: { read, unavailable: () => undefined, activate: vi.fn() } },
+          createElement(Harness, { room, threadId })
+        )
+      )
+    );
+    await flushAsyncWork();
+  });
+  const quiet = renderer.root.findByProps({ 'data-silent-run-break': '' });
+  expect(getRenderedEventIds(renderer)).toContain('$canvas');
+  const toggle = quiet.findByProps({ 'data-message-disclosure-toggle': '' });
+  await act(async () => {
+    toggle.props.onClick();
+  });
+  expect(
+    renderer.root.findAll((node) => node.children.includes('Checklist follow-up')).length
+  ).toBeGreaterThan(0);
 });

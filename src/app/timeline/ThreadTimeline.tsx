@@ -766,9 +766,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         viewerId,
         isHidden: (event: MatrixEvent) =>
           isHiddenByPlugin(event) || modelChanges.byMarkerId.has(event.getId() ?? ''),
+        isReplyFolded: (id: string) => quietProjection?.foldedRows.has(id) ?? false,
         revealed,
       }),
-      [threadId, ownThreadRows, viewerId, isHiddenByPlugin, modelChanges, revealed]
+      [threadId, ownThreadRows, viewerId, isHiddenByPlugin, modelChanges, quietProjection, revealed]
     ),
     membershipRevision
   );

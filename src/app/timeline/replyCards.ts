@@ -35,6 +35,7 @@ export const planReplyCards = ({
   viewerId,
   readCanvas,
   isHidden,
+  isReplyFolded,
   revealed,
 }: {
   threadId: string | undefined;
@@ -44,6 +45,7 @@ export const planReplyCards = ({
   viewerId: string | undefined;
   readCanvas: ((event: MatrixEvent) => ChatUiAction | undefined) | undefined;
   isHidden: (event: MatrixEvent) => boolean;
+  isReplyFolded?: (id: string) => boolean;
   revealed: ReadonlySet<string>;
 }): ReplyCardPlan => {
   if (!threadId) return NO_REPLY_CARDS;
@@ -73,9 +75,12 @@ export const planReplyCards = ({
   const add = (replyId: string | undefined, card: ReplyCard) =>
     replyId && (byReply.get(replyId)?.push(card) ?? byReply.set(replyId, [card]));
   notices.forEach(([notice, key]) => {
-    const action = replies.has(key) ? readCanvas?.(notice) : undefined;
+    const owner = replies.get(key);
+    // A quiet disclosure keeps the reminder but cannot replace a standalone canvas notice.
+    if (!owner || isReplyFolded?.(owner)) return;
+    const action = readCanvas?.(notice);
     if (action?.action !== 'show_canvas') return;
-    add(replies.get(key), { canvas: action });
+    add(owner, { canvas: action });
     hiddenEventIds.add(action.eventId);
   });
   tasks.forEach((reminder) => {

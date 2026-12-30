@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
@@ -126,9 +126,11 @@ function SilentRunAuditCard({
   senderLabel,
   embedded,
   showSender = true,
+  children,
 }: Audit & {
   embedded?: boolean;
   showSender?: boolean;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
@@ -206,6 +208,7 @@ function SilentRunAuditCard({
       {run.truncated && (
         <div className={css.AuditMuted}>{t('mindroomUi.messages.silentRun.truncated')}</div>
       )}
+      {children}
     </div>
   );
 }
@@ -244,10 +247,12 @@ function AuditRunRow({
   audit,
   sharedTitle,
   sharedSender,
+  renderReplyDetails,
 }: {
   audit: Audit;
   sharedTitle?: string;
   sharedSender?: string;
+  renderReplyDetails?: (id: string) => ReactNode;
 }) {
   const { run, title, calls, errors } = audit;
   const { t } = useTranslation();
@@ -324,7 +329,9 @@ function AuditRunRow({
                 wake.event.getId()
               ) ?? <WakeBody wake={wake} />)
             ))}
-          <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />
+          <SilentRunAuditCard {...audit} embedded showSender={!sharedSender}>
+            {renderReplyDetails?.(run.id)}
+          </SilentRunAuditCard>
         </>
       )}
     </div>
@@ -334,9 +341,11 @@ function AuditRunRow({
 export function SilentRunBreak({
   runs,
   viewerId,
+  renderReplyDetails,
 }: {
   runs: readonly FoldedSilentRun[];
   viewerId?: string;
+  renderReplyDetails?: (id: string) => ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const [hour24Clock] = useHour24Clock();
@@ -414,7 +423,7 @@ export function SilentRunBreak({
       {open && (
         <div className={css.AuditPanel}>
           {only ? (
-            <SilentRunAuditCard {...only} />
+            <SilentRunAuditCard {...only}>{renderReplyDetails?.(only.run.id)}</SilentRunAuditCard>
           ) : (
             <>
               {sharedTitle && (
@@ -438,6 +447,7 @@ export function SilentRunBreak({
                     audit={audit}
                     sharedTitle={sharedTitle}
                     sharedSender={sharedSender}
+                    renderReplyDetails={renderReplyDetails}
                   />
                 ))}
               {!all && count > DEFAULT_RUNS && (

@@ -75,6 +75,8 @@ import {
   type SilentRunFold,
 } from './membershipFolds';
 import { SilentRunBreak } from './SilentRunAuditCard';
+import { ApprovalHistory } from '../approvals/ThreadApprovalControls';
+import { ReplyCards } from '../messages/content/ReplyCards';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
@@ -386,7 +388,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
             : prior?.event
         )
       : 0;
-    const unread = rowOwnsUnread(row) && id === o.threadUnreadId;
+    const unread = id === o.threadUnreadId && rowOwnsUnread(row, o.threadUnreadId);
     const chromePx = tilePx + dayPx + (unread ? UNREAD_DIVIDER_ESTIMATE_PX : 0);
     if (!hasMessage) return chromePx;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
@@ -670,7 +672,20 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   const content = p.silentRunFold ? (
     <>
       {p.roomRowIndex === undefined ? threadDividers : dayDivider}
-      <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
+      <SilentRunBreak
+        runs={p.silentRunFold.runs}
+        viewerId={p.silentRunViewerId}
+        renderReplyDetails={(id) => {
+          const history = p.messageData.approvalTimeline.historyByResponseId.get(id);
+          const cards = p.messageData.replyCards?.byReply.get(id);
+          return (
+            <>
+              {cards && <ReplyCards cards={cards} />}
+              {history && <ApprovalHistory records={history} />}
+            </>
+          );
+        }}
+      />
     </>
   ) : row ? (
     <MessageRowBoundary

@@ -28,6 +28,8 @@ import {
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { planThreadApprovalTimeline } from '../approvals/threadApprovalTimeline';
+import { collectThreadApprovals } from '../matrix/protocol/threadApprovalModel';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -297,7 +299,7 @@ function ThreadAuditHistory({ room }: { room: Room }) {
 }
 const empty = { hiddenEventIds: new Set<string>() };
 const messageData = {
-  approvalTimeline: empty,
+  approvalTimeline: { ...empty, historyByResponseId: new Map() },
   threadSummaryTimeline: empty,
   secretRequestTimeline: empty,
   voiceTranscripts: empty,
@@ -309,10 +311,11 @@ const renderProjectedRoom = (
   view: MembershipFoldView,
   indexes: number[],
   windowStart: number,
-  readUptoAbsoluteIndex?: number
+  readUptoAbsoluteIndex?: number,
+  overrides: Partial<Parameters<typeof renderTimelineTiles>[0]> = {}
 ) =>
   render(
-    <>
+    <MatrixClientProvider value={room.client}>
       {renderTimelineTiles({
         virtualItems: indexes.map((index) => ({
           index,
@@ -335,8 +338,9 @@ const renderProjectedRoom = (
         renderEvent: ({ eventId }) => <span>{eventId}</span>,
         isQuietMarkerRow: () => false,
         measureElement: vi.fn(),
+        ...overrides,
       })}
-    </>
+    </MatrixClientProvider>
   );
 
 afterEach(() => {
@@ -869,6 +873,54 @@ describe('silent scheduled audits', () => {
     expect(ids(result.current.threadEvents)).toContain('$todo');
     expect(ids(result.current.threadEvents)).toContain('$answer');
   });
+
+  it.each([false, true])(
+    'keeps resolved approval history after an edit into NO_REPLY (thread=%s)',
+    (threadView) => {
+      const { room } = fixture();
+      const approval = event('$approval', 10, 'io.mindroom.tool_approval', {
+        approval_id: 'approval-1',
+        tool_name: 'shell',
+        arguments: { command: 'inspect checklist' },
+        agent_name: 'fixture',
+        status: 'approved',
+        response_event_id: '$answer',
+        requested_at: '2026-11-01T18:00:00Z',
+        expires_at: '2026-11-01T18:30:00Z',
+        ...(threadView && { thread_id: ROOT }),
+      });
+      const answer = event('$answer', 20, 'm.room.message', {
+        msgtype: 'm.text',
+        body: 'Thinking…',
+        'io.mindroom.stream_status': 'approval_pending',
+      });
+      answer.makeReplaced(
+        event('$finish', 30, 'm.room.message', {
+          ...completion,
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
+          'm.new_content': completion,
+        })
+      );
+      const events = [approval, answer];
+      const records = collectThreadApprovals(events, ROOM, threadView ? ROOT : null);
+      const approvalTimeline = planThreadApprovalTimeline(records, events, new Set(), new Set());
+      expect(approvalTimeline.hiddenEventIds.has('$approval')).toBe(true);
+      expect(approvalTimeline.historyByResponseId.get('$answer')).toHaveLength(1);
+      const view = viewMembershipFolds(
+        [],
+        () => false,
+        planSilentRunFolds(events, () => false, { room })
+      );
+      const rows = projectRoomRows(events, [], view);
+      renderProjectedRoom(room, rows, view, [0, 1], 0, undefined, {
+        ...(threadView && { threadId: ROOT, threadEvents: rows.rows, silentRuns: view }),
+        messageData: { ...messageData, approvalTimeline },
+        renderEvent: () => null,
+      });
+      fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
+      expect(screen.getByText(/approved/i)).toBeTruthy();
+    }
+  );
 
   it('keeps the human room prompt, and unfolds when a newer encrypted edit is pending', async () => {
     const { mx, room } = fixture();

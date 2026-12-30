@@ -9,11 +9,13 @@ import {
   RoomEvent,
 } from 'matrix-js-sdk';
 import { assert, expect, it, onTestFinished, vi } from 'vitest';
-import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
+import { getUnreadThreadReply, isUnreadWorthyReply } from '../event-store/threads/roomThreadList';
 import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
+import { foldTimelineRowContexts, timelineRow } from './timelineRowFold';
 import { viewThreadTurnFolds } from './threadTurnFolds';
 import { projectThreadSilentRuns } from './useThreadSilentRuns';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
@@ -586,3 +588,72 @@ it('places the opening divider on a single unread quiet reply at its own anchor'
     dividerId: '$quiet',
   });
 });
+
+it.each([false, true])(
+  'places opening unread on an audit holding a scheduled prompt (later reply=%s)',
+  (later) => {
+    const { room } = fixture(false);
+    const agent = '@mindroom_scout:example.org';
+    const prompt = message(
+      '$scheduled',
+      10,
+      {
+        body: 'Check the sample',
+        'com.mindroom.source_kind': 'scheduled',
+        'io.mindroom.scheduled_task_id': 'sample-task',
+        'm.relates_to': {
+          rel_type: RelationType.Thread,
+          event_id: rootId,
+          is_falling_back: true,
+          'm.in_reply_to': { event_id: rootId },
+        },
+      },
+      agent
+    );
+    const audit = new MatrixEvent({
+      type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+      event_id: '$audit',
+      room_id: roomId,
+      sender: agent,
+      origin_server_ts: 20,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Reference, event_id: rootId },
+        'io.mindroom.silent_scheduled': true,
+        'io.mindroom.scheduled_run': {
+          version: 1,
+          task_id: 'sample-task',
+          agent_name: 'scout',
+          trigger_event_id: '$scheduled',
+          outcome: 'no_report',
+          started_at_ms: 10,
+          ended_at_ms: 20,
+        },
+      },
+    });
+    expect(isUnreadWorthyReply(prompt, room)).toBe(true);
+    expect(isUnreadWorthyReply(audit, room)).toBe(false);
+    const replies = [prompt, ...(later ? [message('$later', 30)] : [])];
+    const quiet = projectThreadSilentRuns(replies, [audit], rootId, undefined, new Set(), room);
+    expect(quiet.rows.map((row) => row.getId())).toEqual(['$audit', ...(later ? ['$later'] : [])]);
+    const unread = projectThreadUnreadAtOpen(
+      {
+        covered: true,
+        candidates: new Map(replies.map((row) => [row.getId()!, { row, atOpen: true }])),
+        splitGroupBefore: () => false,
+      },
+      isHidden,
+      undefined,
+      quiet
+    );
+    expect(unread).toEqual({ candidateId: '$scheduled', covered: true, dividerId: '$audit' });
+    const contexts = foldTimelineRowContexts({
+      indexes: quiet.rows.map((_, index) => index),
+      getEvent: (index) => quiet.rows[index],
+      getRow: (event) => timelineRow(event, { membershipFolds: quiet.view }),
+      threadUnreadId: unread?.dividerId,
+    });
+    expect([...contexts.values()].map((row) => row.unreadDivider)).toEqual(
+      later ? [true, false] : [true]
+    );
+  }
+);

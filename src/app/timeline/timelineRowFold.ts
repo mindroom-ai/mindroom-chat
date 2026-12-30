@@ -147,8 +147,8 @@ const showsRow = (row: ContextRow): boolean => participates(row) && !row.rowless
 export const rowOwnsDate = (row: ContextRow): boolean =>
   showsRow(row) && (!row.fold || !!row.fold.dated);
 
-export const rowOwnsUnread = (row: ContextRow): boolean =>
-  showsRow(row) && (!row.fold || !!row.fold.unread);
+export const rowOwnsUnread = (row: ContextRow, threadUnreadId?: string): boolean =>
+  showsRow(row) && (!row.fold || !!row.fold.unread || row.id === threadUnreadId);
 
 export const startsTimelineDay = (
   event: MatrixEvent,
@@ -424,7 +424,7 @@ export const foldTimelineRowContexts = ({
   // the nearest earlier row with a position; the walk below replays any rows after `before`.
   if (getAbsoluteIndex) {
     for (let i = before; i >= 0 && lastRowAbsoluteIndex === undefined;) {
-      const prior = previousTimelineRow(getEvent, i, getRow, rowOwnsUnread);
+      const prior = previousTimelineRow(getEvent, i, getRow, (row) => rowOwnsUnread(row));
       i = prior?.index ?? -1;
       lastRowAbsoluteIndex = absoluteIndexAt(i, prior?.row.fold);
     }
@@ -488,7 +488,7 @@ export const foldTimelineRowContexts = ({
       contexts.set(index, {
         collapse: false,
         dayDivider: !!fold.dated && startsTimelineDay(event, dateAbove, showFirstDate),
-        unreadDivider: rowOwnsUnread(facts) && unreadAt(event, absoluteIndex),
+        unreadDivider: rowOwnsUnread(facts, threadUnreadId) && unreadAt(event, absoluteIndex),
       });
       if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
       if (fold.dated) {
