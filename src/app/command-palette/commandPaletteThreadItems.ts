@@ -85,18 +85,13 @@ export function useCommandPaletteRecentThreadTitles(items: Executable<CommandPal
         for (const { item, index } of visits) {
           const info = getThreadSummaryStateSnapshot(sessionId, item.roomId).get(item.threadId);
           const title = info?.summaryText;
-          const summaryText = title ? truncateRecentThreadSummaryText(title) : item.summaryText;
-          const titleInfo = title ? info : item.titleInfo;
-          if (
-            snapshot[index]?.summaryText === summaryText &&
-            snapshot[index]?.titleInfo === titleInfo
-          )
-            continue;
+          const summaryText = title
+            ? revealDirectionControls(truncateRecentThreadSummaryText(title))
+            : item.summaryText;
+          if (snapshot[index]?.summaryText === summaryText) continue;
           // Leave ranking and the search index alone when an unrelated title changes.
           if (next === snapshot) next = [...snapshot];
-          next[index] = title
-            ? { ...item, summaryText, titleInfo, isFallbackSummary: false }
-            : item;
+          next[index] = title ? { ...item, summaryText, isFallbackSummary: false } : item;
         }
         snapshot = next;
         return snapshot;
@@ -128,15 +123,12 @@ export function buildCommandPaletteThreadItems({
     selectedThreadId
   )) {
     const id = threadItemId(entry.roomId, entry.threadRootId);
-    const titleInfo = entry.threadRecord.presentation.summaryInfo;
     items.set(id, {
       id,
       kind: 'thread',
       roomId: entry.roomId,
       threadId: entry.threadRootId,
-      summaryText: titleInfo?.summaryText ?? threadTitleText(entry, t),
-      untitledSummaryText: threadTitleText(entry, t, { untitled: true }),
-      titleInfo,
+      summaryText: threadTitleText(entry, t),
       isFallbackSummary: !entry.summaryText,
       roomName: entry.roomName,
       tags: entry.tags,
@@ -169,20 +161,18 @@ export function buildCommandPaletteThreadItems({
               fallbackSummaryText: visit.summaryText,
             }) ?? ''
           );
-    const untitledSummaryText =
-      indexed?.untitledSummaryText ??
-      getRecentThreadFallbackSummary(room, revealDirectionControls(room.name), t);
     items.set(id, {
       ...indexed,
       id,
       kind: 'thread',
       roomId,
       threadId,
-      summaryText: title || (indexed?.summaryText ?? untitledSummaryText),
-      untitledSummaryText,
+      summaryText:
+        title ||
+        (indexed?.summaryText ??
+          getRecentThreadFallbackSummary(room, revealDirectionControls(room.name), t)),
       isFallbackSummary: !title,
       roomName: indexed?.roomName ?? room.name,
-      fromRecentVisit: true,
       onSelect: () => onOpenRecentThread(roomId, threadId),
     });
   }

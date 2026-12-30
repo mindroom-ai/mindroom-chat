@@ -377,13 +377,6 @@ describe('buildCommandPaletteThreadItems', () => {
       visits: [{ roomId, threadId, openedAt: 1 }],
     });
     expect(visited[0]).toMatchObject({ summaryText: title, recentVisit: true });
-    entry.threadRecord.presentation.summaryText = 'Saved primary title';
-    entry.threadRecord.presentation.summaryInfo = { summaryText: 'Saved primary title' };
-    const titled = buildCommandPaletteThreadItems({ ...options, visits: [] });
-    expect(titled[0]).toMatchObject({
-      summaryText: 'Saved primary title',
-      untitledSummaryText: title,
-    });
   });
 
   it('recovers unindexed and encrypted visits without inventing or fetching a title', () => {
@@ -428,11 +421,6 @@ describe('buildCommandPaletteThreadItems', () => {
       { threadId: '$saved', summaryText: 'Saved title', isFallbackSummary: false },
       { threadId: '$encrypted', summaryText: 'Encrypted thread', isFallbackSummary: true },
       { threadId: '$id-only', summaryText: 'Thread in Tea <U+200F>شاي', isFallbackSummary: true },
-    ]);
-    expect(items.map(({ untitledSummaryText }) => untitledSummaryText)).toEqual([
-      'Thread in Tea <U+200F>شاي',
-      'Encrypted thread',
-      'Thread in Tea <U+200F>شاي',
     ]);
     items[1]?.onSelect?.();
     expect(onOpenRecentThread).toHaveBeenCalledWith(encrypted.roomId, '$encrypted');

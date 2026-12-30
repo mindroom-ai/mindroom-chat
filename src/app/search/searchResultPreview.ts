@@ -10,7 +10,6 @@ import { shouldUseLongTextSearchResultBody } from '../messages/content/searchRes
 import { parseInlineMD } from '../rich-text/markdown/inline/parser';
 import { parseBlockMD } from '../rich-text/markdown/block/parser';
 import { matchesEnum } from '../lib/matchesEnum';
-import { isRecord } from '../lib/isRecord';
 import { findFirstHighlight } from './highlightRegex';
 import { SPACED_WORD_CHAR_PATTERN, WORD_CHAR_PATTERN } from './searchWords';
 
@@ -18,6 +17,9 @@ const collapseWhitespace = (value: string): string => value.replace(/\s+/g, ' ')
 export const SEARCH_RESULT_BODY_CHAR_LIMIT = 1600;
 export const SEARCH_RESULT_RICH_BODY_CHAR_LIMIT = 600;
 export const SEARCH_RESULT_LIGHTWEIGHT_FORMATTED_BODY_CHAR_LIMIT = 5000;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const withBody = (label: string, body?: string): string => {
   const normalizedBody = typeof body === 'string' ? collapseWhitespace(body) : '';
@@ -88,14 +90,7 @@ export const getSearchResultBodySnippet = (
   return `${prefix}${body.slice(from, to).trim()}${suffix}`;
 };
 
-const sanitizeSearchContent = (
-  { sender, room_id: roomId }: Pick<IEventWithRoomId, 'sender' | 'room_id'>,
-  content: IEventWithRoomId['content']
-) => sanitizeContentForSender(content, sender, isTrustedAgentSender(sender, roomId));
-
-export const getSearchResultRevision = (
-  event: Pick<IEventWithRoomId, 'content' | 'sender' | 'room_id' | 'unsigned'>
-) => {
+export const getSearchResultRevision = (event: IEventWithRoomId) => {
   const inline = event.content?.['m.new_content'];
   const replace = event.content?.['m.relates_to']?.rel_type === RelationType.Replace;
   const edit = replace && isRecord(inline) ? undefined : getSameSenderBundledEdit(event);
@@ -108,15 +103,17 @@ export const getSearchResultRevision = (
       ? inline
       : event.content;
   return {
-    content: sanitizeSearchContent(event, raw),
+    content: sanitizeContentForSender(
+      raw,
+      event.sender,
+      isTrustedAgentSender(event.sender, event.room_id)
+    ),
     edit: isRecord(bundled) ? edit : undefined,
   };
 };
 
-export const getSearchResultEffectiveContent = (
-  event: IEventWithRoomId,
-  content?: IEventWithRoomId['content']
-) => (content ? sanitizeSearchContent(event, content) : getSearchResultRevision(event).content);
+export const getSearchResultEffectiveContent = (event: IEventWithRoomId) =>
+  getSearchResultRevision(event).content;
 
 export const isSearchResultEdited = (event: IEventWithRoomId): boolean =>
   event.content?.['m.relates_to']?.rel_type === RelationType.Replace ||

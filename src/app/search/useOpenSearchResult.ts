@@ -1,33 +1,8 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback } from 'react';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { revealHomeRoomOptions } from '../routes/roomNavigateState';
-import {
-  loadSearchHitOriginal,
-  resolveSearchOriginalThread,
-  type SearchHitOriginal,
-  type SearchResultOpenTarget,
-} from './searchResultOpenTarget';
-
-type SelectTarget = (
-  roomId: string,
-  eventId: string,
-  mainId: string,
-  original?: SearchHitOriginal
-) => SearchResultOpenTarget | undefined;
-
-/** Read the committed projection, but do not follow it into a different search visit. */
-export function useSearchSelection(scope: object, select: SelectTarget) {
-  const current = useRef<{ scope: object; select: SelectTarget }>(undefined);
-  useLayoutEffect(() => {
-    current.current = { scope, select };
-    return () => {
-      current.current = undefined;
-    };
-  }, [scope, select]);
-  return (...args: Parameters<SelectTarget>) =>
-    current.current?.scope === scope ? current.current.select(...args) : undefined;
-}
+import { fetchSearchHitThread, type SearchResultOpenTarget } from './searchResultOpenTarget';
 
 /** Opens a search hit at its message: in its thread when it has one, else in its room. */
 export const useOpenSearchResult = () => {
@@ -38,33 +13,20 @@ export const useOpenSearchResult = () => {
     async (
       roomId: string,
       target: SearchResultOpenTarget,
-      options?: {
-        knownTarget?: boolean;
-        authorize?: () => boolean;
-        resolveTarget?: (original?: SearchHitOriginal) => SearchResultOpenTarget | undefined;
-        readOriginal?: (roomId: string, id: string) => Promise<SearchHitOriginal | null>;
-      }
+      options?: { knownTarget?: boolean; authorize?: () => boolean }
     ) => {
       if (options?.authorize && !options.authorize()) return false;
       const { mainEventId: id } = target;
-      let original: SearchHitOriginal | undefined;
-      if (!options?.knownTarget && !target.threadRootId) {
-        const read =
-          options?.readOriginal?.(roomId, id) ?? loadSearchHitOriginal(client, roomId, id);
-        original = (await read.catch(() => undefined)) ?? undefined;
-        if (original === false || (options?.authorize && !options.authorize())) return false;
-        target = {
-          ...target,
-          ...resolveSearchOriginalThread(client.getRoom(roomId), id, original),
-        };
-      }
-      const resolved = options?.resolveTarget ? options.resolveTarget(original) : target;
-      if (!resolved) return false;
-      if (resolved.threadRootId) {
+      const resolved =
+        options?.knownTarget || target.threadRootId
+          ? target
+          : await fetchSearchHitThread(client, roomId, id).catch(() => null);
+      if (options?.authorize && !options.authorize()) return false;
+      if (resolved?.threadRootId) {
         navigateRoomThread(
           roomId,
           resolved.threadRootId,
-          resolved.threadTitle ? undefined : resolved.mainEventId,
+          resolved.threadTitle ? undefined : id,
           revealHomeRoomOptions
         );
       } else navigateRoom(roomId, id, revealHomeRoomOptions);

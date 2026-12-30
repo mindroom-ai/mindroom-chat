@@ -1,14 +1,10 @@
-import { sameTitleRevision, type ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
-import { pickSearchThreadTitle } from '../search/searchResultOpenTarget';
 import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
 import {
   compareRecallWords,
   parseRecallQuery,
   PHRASE_TIER,
-  recallTitleMatch,
   type RecallQuery,
 } from '../search/recallIndex';
-import { recallPlainText } from '../search/recallSources';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
@@ -201,7 +197,7 @@ const buildStartChatSection = (
 });
 
 const getSectionRecentVisits = (
-  section: Pick<CommandPaletteLocalSection, 'id' | 'items'>,
+  section: CommandPaletteLocalSection,
   searchText: string,
   tab: CommandPaletteTab,
   t: TFunction
@@ -307,10 +303,7 @@ export function CommandPalette({
   const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<CommandPaletteTab>(initialTab);
   const [snapshot, setSnapshot] = useState(emptySnapshot);
-  const [previous, setPrevious] = useState<{
-    sections: CommandPaletteListSection[];
-    revision?: string;
-  }>();
+  const [previousSections, setPreviousSections] = useState<CommandPaletteListSection[]>([]);
   const { cursor } = snapshot;
   const [chatStart, setChatStart] = useState<ChatStart>();
   const [page, setPage] = useState<OpenPage>();
@@ -329,15 +322,7 @@ export function CommandPalette({
   const pageId = page?.id;
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
-  const localRoomIds = useMemo(
-    () => [...new Set(source.threads.map(({ roomId }) => roomId))],
-    [source.threads]
-  );
-  const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'), {
-    localRoomIds,
-    pending: !!previous,
-  });
-  const paintRevision = messages.readPaintRevision?.();
+  const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'));
   const recall = useRecall(
     parsed,
     !page && (tab === 'all' || tab === 'messages' || tab === 'threads'),
@@ -397,69 +382,6 @@ export function CommandPalette({
         },
       ];
     }
-    const evidence = new Map<string, Set<ThreadSummaryInfo>>();
-    const usable = (key: string, info?: ThreadSummaryInfo) =>
-      messages.canUseTitle?.(key, info) ?? true;
-    const addTitle = (info?: ThreadSummaryInfo, key?: string) => {
-      if (!key) return;
-      const versions = evidence.get(key) ?? new Set<ThreadSummaryInfo>();
-      if (info && usable(key, info)) versions.add(info);
-      evidence.set(key, versions);
-    };
-    const addRowTitle = (row: ExecutableCommandPaletteItem) => {
-      if (isRelated(row)) return;
-      if (row.kind === 'thread') addTitle(row.titleInfo, row.id);
-      if (row.kind === 'message') addTitle(row.titleInfo, row.threadTitleKey);
-    };
-    recall?.items.forEach(addRowTitle);
-    messages.titles?.forEach(addTitle);
-    messages.titleRevisions?.forEach((infos, key) => infos.forEach((info) => addTitle(info, key)));
-    // A fallback breadcrumb still participates, even when quick rows are filtered or capped.
-    messages.items.forEach(({ threadTitleKey }) => addTitle(undefined, threadTitleKey));
-    if (evidence.size) for (const row of source.threads) if (evidence.has(row.id)) addRowTitle(row);
-    messages.items.forEach(addRowTitle);
-    const displayTitles = new Map(
-      Array.from(evidence, ([key, versions]) => [key, pickSearchThreadTitle(versions)])
-    );
-    const recallRows = (recall?.items ?? []).flatMap<ExecutableCommandPaletteItem>((row) => {
-      if (row.kind !== 'thread' || row.related) return [row];
-      if (!usable(row.id)) return [];
-      if (!row.titleInfo) return [row];
-      const latest = displayTitles.get(row.id);
-      if (!displayTitles.has(row.id) || sameTitleRevision(latest, row.titleInfo)) return [row];
-      const server = messages.titles?.get(row.id);
-      const rank = row.recallRank;
-      // Breadcrumb evidence can invalidate an older claim, but cannot open a title result.
-      if (!server?.openTitle || !rank || !server.summaryText || !sameTitleRevision(latest, server))
-        return [];
-      const text = recallPlainText(server.summaryText);
-      const match = recallTitleMatch(parsed, text);
-      if (!match.tier) return [];
-      return [
-        {
-          ...row,
-          titleInfo: server,
-          summaryText: text,
-          recallRank: { ...rank, ...match, ts: server.eventTs ?? rank.ts, start: 0, score: 0 },
-          openRecall: server.openTitle,
-        },
-      ];
-    });
-    const lexical = recallRows.filter(
-      (row) => !isRelated(row) && (ready || !recall?.busy || (row.recallRank?.tier ?? 0) >= 2)
-    );
-    const promotions =
-      tab === 'all' && searchText
-        ? new Map(
-            lexical
-              .filter(
-                ({ id, recallRank }) =>
-                  snapshot.orders.threads?.includes(id) ||
-                  (recallRank?.promoteTitle && !snapshot.orders.messages?.includes(id))
-              )
-              .map((row) => [row.id, row])
-          )
-        : undefined;
     const directoryLast = tab === 'all' && !!searchText;
     let directory: CommandPaletteListSection | undefined;
     const sections = localSections.flatMap((section): CommandPaletteListSection[] => {
@@ -470,89 +392,34 @@ export function CommandPalette({
         directory = answer;
         if (!separate) return [];
       }
-      // Merge by the canonical title key, after local section grading and before deduplication.
-      const marks = new Map(section.marks);
-      const rematch = (row: ExecutableCommandPaletteItem) => {
-        if (row.kind !== 'thread' || row.openRecall) return row;
-        const rootRemoved = !usable(row.id);
-        if (rootRemoved && !messages.canKeepUntitledThread?.(row)) return;
-        const titleInfo = rootRemoved ? undefined : displayTitles.get(row.id);
-        const title = titleInfo?.summaryText;
-        if (
-          !rootRemoved &&
-          !title &&
-          (!row.titleInfo?.summaryText ||
-            (!displayTitles.has(row.id) && usable(row.id, row.titleInfo)))
-        )
-          return row;
-        if (title && (titleInfo === row.titleInfo || title === row.summaryText)) return row;
-        // A redacted root's generic label is presentation, not a new searchable name.
-        const summaryText = rootRemoved ? '' : (title ?? row.untitledSummaryText ?? '');
-        if (!rootRemoved && !summaryText) return;
-        // An observed withdrawal is resolved, not a missing title to hydrate on display.
-        const updated = { ...row, titleInfo, summaryText, isFallbackSummary: false };
-        const [match] = matchCommandPaletteSection({
-          items: [updated],
-          query: parsed,
-          config: commandPaletteSearchConfig.threads,
-        });
-        if (!match) return;
-        marks.set(row.id, match.marks);
-        return rootRemoved
-          ? { ...updated, summaryText: t('commandPalette.messageSearch.thread') }
-          : updated;
-      };
-      const items: ExecutableCommandPaletteItem[] = [];
-      for (const row of section.items) {
-        const match = rematch(row);
-        if (match) items.push(match);
-        else {
-          marks.delete(row.id);
-          // A verified Recall promotion with the same key fills this slot, not a new one.
-          const current = promotions?.get(row.id);
-          if (current?.kind === 'thread' && current.titleInfo?.summaryText && current.openRecall)
-            items.push(current);
-        }
-      }
-      const limit = getCommandPaletteSectionLimit(section.id, tab);
-      if (items.length < limit && section.overflow) {
-        for (const match of section.overflow()) {
-          const row = rematch(match.item);
-          if (!row) continue;
-          if (!marks.has(row.id)) marks.set(row.id, match.marks);
-          items.push(row);
-          if (items.length === limit) break;
-        }
-      }
-      if (!items.length && section.id !== 'users') return [];
       return [
         {
           ...section,
-          items,
-          marks,
           title: t(TAB_LABEL_KEYS[section.id]),
           busy: section.id === 'users' && people.status === 'loading',
-          recentVisits: getSectionRecentVisits({ id: section.id, items }, searchText, tab, t),
+          recentVisits: getSectionRecentVisits(section, searchText, tab, t),
         },
       ];
     });
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
+    const extra = (recall?.items ?? []).filter(({ id }) => !listed.has(id));
     if (tab === 'threads') {
-      const rows = hold(
-        'threads',
-        recallRows.filter(({ id }) => !listed.has(id)),
-        20
-      );
+      const rows = hold('threads', extra, 20);
       if (!rows.length) return sections;
       const threads = sections[0] ?? { id: 'threads', title: t(TAB_LABEL_KEYS.threads), items: [] };
       return [{ ...threads, items: [...threads.items, ...rows] }];
     }
     if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
-    if (promotions && lexical.some(({ id }) => !listed.has(id))) {
+    const lexical = extra.filter(
+      (row) => !isRelated(row) && (ready || !recall?.busy || (row.recallRank?.tier ?? 0) >= 2)
+    );
+    if (tab === 'all' && lexical.length) {
       const at = sections.findIndex(({ id }) => id === 'threads');
       const threads = sections[at];
       const limit = getCommandPaletteSectionLimit('threads', tab) - (threads?.items.length ?? 0);
-      const titles = [...promotions.values()].filter(({ id }) => !listed.has(id));
+      const titles = lexical.filter(
+        ({ id, recallRank }) => recallRank?.promoteTitle && !snapshot.orders.messages?.includes(id)
+      );
       const rows = hold('threads', titles, limit, !cursor.interacted);
       if (rows.length) {
         for (const { id } of rows) listed.add(id);
@@ -561,24 +428,12 @@ export function CommandPalette({
       }
     }
     const ranked = new Map<string, ExecutableCommandPaletteItem>();
-    for (const candidate of [...lexical, ...messages.items]) {
-      if (listed.has(candidate.id) || isRelated(candidate)) continue;
-      const server = candidate.kind === 'message' && messages.titles?.get(candidate.id);
-      // A superseded direct hit cannot borrow the newer revision's label or action.
-      if (server && !sameTitleRevision(displayTitles.get(candidate.id), server)) continue;
-      const key = candidate.kind === 'message' && candidate.threadTitleKey;
-      const title = key ? displayTitles.get(key) : undefined;
-      const row =
-        candidate.kind === 'message' && key && (title !== candidate.titleInfo || !usable(key))
-          ? { ...candidate, threadName: title?.summaryText ?? '', titleInfo: title }
-          : candidate;
+    for (const row of [...lexical, ...messages.items]) {
+      if (listed.has(row.id) || isRelated(row)) continue;
       const previous = ranked.get(row.id);
-      if (!previous) ranked.set(row.id, row);
-      else if (
-        previous.kind === 'message' &&
-        row.kind === 'message' &&
-        !previous.titleInfo?.summaryText
-      ) {
+      if (!previous) {
+        ranked.set(row.id, row);
+      } else if (previous.kind === 'message' && row.kind === 'message') {
         if (previous.threadName === undefined && row.threadName !== undefined)
           ranked.set(row.id, row);
         else if (row.threadName) ranked.set(row.id, { ...previous, threadName: row.threadName });
@@ -592,7 +447,7 @@ export function CommandPalette({
     );
     for (const { id } of items) listed.add(id);
     const relatedCandidates = complete
-      ? recallRows.filter((item) => isRelated(item) && !listed.has(item.id))
+      ? extra.filter((item) => isRelated(item) && !listed.has(item.id))
       : [];
     const nothingElse = complete && !relatedCandidates.length;
     const notes = messageNotes(messages, parsed, recall, items.length, nothingElse, t);
@@ -633,15 +488,10 @@ export function CommandPalette({
   const items = visibleSections.flatMap((section) => section.items);
   const pin = !!searchText && !page && !chatStart;
   // Bridge the worker's reply with paint-only rows, never with an old keyboard target.
-  const bridge =
-    pin &&
-    recall?.ready === false &&
-    previous?.revision === paintRevision &&
-    items.every(({ kind }) => kind === 'search-page')
-      ? previous
-      : undefined;
-  const displayedSections = bridge?.sections ?? visibleSections;
-  const visibleItems = bridge ? [] : items;
+  const canBridge = pin && recall?.ready === false && previousSections.length > 0;
+  const bridging = canBridge && items.every(({ kind }) => kind === 'search-page');
+  const displayedSections = bridging ? previousSections : visibleSections;
+  const visibleItems = bridging ? [] : items;
   const rowIds = visibleItems.map((item) => item.id);
   const selectedIndex = !pin
     ? getCommandPaletteHighlightIndex(rowIds, cursor.id, chatStart ? 0 : cursor.index)
@@ -672,10 +522,10 @@ export function CommandPalette({
     inputRef.current?.focus();
   }, []);
   useEffect(() => {
-    if (!previous) return undefined;
-    const timer = setTimeout(() => setPrevious(undefined), 600);
+    if (!previousSections.length) return undefined;
+    const timer = setTimeout(() => setPreviousSections([]), 600);
     return () => clearTimeout(timer);
-  }, [previous]);
+  }, [previousSections]);
 
   // A page's highlighted choice shows what it would do (the Theme page: the theme), taken back
   // as the highlight moves on, the page closes or the palette goes. A row that typed text finds
@@ -694,19 +544,19 @@ export function CommandPalette({
     if (startingRef.current) return;
     setChatStart(undefined);
     setTab(nextTab);
-    setPrevious(undefined);
+    setPreviousSections([]);
     startOver();
   };
 
   const changeQuery = (next: string) => {
-    const sections =
+    setPreviousSections(
       pin && recall
         ? displayedSections.flatMap(({ id, title, items, marks }) => {
             const rows = items.filter(({ kind }) => kind !== 'search-page');
             return id !== 'related' && rows.length ? [{ id, title, items: rows, marks }] : [];
           })
-        : [];
-    setPrevious(sections.length ? { sections, revision: paintRevision } : undefined);
+        : []
+    );
     setChatStart(undefined);
     setQuery(next);
     navigatingRef.current = false;
@@ -733,7 +583,7 @@ export function CommandPalette({
   const openPage = (id: CommandPalettePageId, row: string) => {
     const current = source.pages[id].items.find((choice) => choice.current === true);
     setPage({ id, query, cursor: { id: row, index: rowIds.indexOf(row) } });
-    setPrevious(undefined);
+    setPreviousSections([]);
     setQuery('');
     // Without a choice in effect, the index puts the highlight on the first one.
     setSnapshot({ ...emptySnapshot, cursor: { id: current?.id, index: 0 } });
@@ -751,7 +601,7 @@ export function CommandPalette({
   };
 
   const handleSelect = (item: ExecutableCommandPaletteItem) => {
-    if (bridge) return;
+    if (bridging) return;
     if (item.kind === 'start-chat') {
       void confirmChat();
       return;
@@ -980,7 +830,7 @@ export function CommandPalette({
           selectedItemId={selectedItem?.id}
           onHighlight={(itemId) => {
             // The question's row must not take the person's highlight away.
-            if (bridge || chatStart || (cursor.interacted && cursor.id === itemId)) return;
+            if (bridging || chatStart || (cursor.interacted && cursor.id === itemId)) return;
             chooseRow(itemId, rowIds.indexOf(itemId));
           }}
           onSelect={handleSelect}

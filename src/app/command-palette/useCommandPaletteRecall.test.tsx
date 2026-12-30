@@ -540,20 +540,9 @@ it('labels a reply-only hit with the bounded start of the admitted root when the
   await waitFor(() => expectLabel(`${root.text}…`));
 });
 
-it('carries a current title’s key and evidence with a reply instead of its root excerpt', async () => {
-  const titleInfo = { eventId: '$notice', eventTs: 2, summaryText: title.text };
-  const { result } = renderRecall([{ ...title, titleInfo }, root]);
-  await waitFor(() =>
-    expect(result.current.recall?.items).toMatchObject([
-      {
-        kind: 'message',
-        snippet: reply.text,
-        threadName: title.text,
-        threadTitleKey: title.key,
-        titleInfo,
-      },
-    ])
-  );
+it('prefers a current title over the admitted root', async () => {
+  const { expectLabel } = renderRecall([title, root]);
+  await waitFor(() => expectLabel(title.text));
 });
 
 it.each([

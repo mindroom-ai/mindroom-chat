@@ -35,17 +35,10 @@ export const threadPreviewText = (t: TFunction, preview: ThreadPreview): string 
 /** A cross-room title from the shared thread presentation, with direction controls written out. */
 export const threadTitleText = (
   entry: Pick<CrossRoomThreadIndexEntry, 'threadRecord'>,
-  t: TFunction,
-  { untitled = false } = {}
-): string => {
-  const { summaryText, rootPreviewText, rootPreviewLocalization } = entry.threadRecord.presentation;
-  return (
-    getThreadPrimarySummaryText(
-      { summaryText: untitled ? undefined : summaryText, rootPreviewText, rootPreviewLocalization },
-      t
-    ) ?? t('mindroomUi.threads.compactThreadCardViewModel.threadStarted')
-  );
-};
+  t: TFunction
+): string =>
+  getThreadPrimarySummaryText(entry.threadRecord.presentation, t) ??
+  t('mindroomUi.threads.compactThreadCardViewModel.threadStarted');
 
 /**
  * The thread index's own preview of the newest reply, for a thread whose loaded messages hold no

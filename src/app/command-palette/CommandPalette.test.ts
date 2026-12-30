@@ -3,7 +3,6 @@ import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RecallIndex, type RecallQuery } from '../search/recallIndex';
 import { recallTargetKey } from '../search/recallSources';
-import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
 import { CommandPaletteList, type CommandPaletteListSection } from './CommandPaletteList';
@@ -303,14 +302,6 @@ const useMessages = vi.fn((text: RecallQuery, enabled: boolean): CommandPaletteM
   return messageState.current;
 });
 
-const expectMessageQuery = (text: string, enabled: boolean) => {
-  expect(useMessages).toHaveBeenLastCalledWith(
-    expect.objectContaining({ text }),
-    enabled,
-    expect.objectContaining({ localRoomIds: ['!general:example.org', '!product:example.org'] })
-  );
-};
-
 const setMessages = (change: Partial<CommandPaletteMessages>) => {
   messageState.current = { ...messageState.current, ...change };
 };
@@ -452,7 +443,7 @@ describe('CommandPalette', () => {
   it('opens on the tab it is given, such as Messages from the search shortcut', () => {
     const renderer = renderPalette({ initialTab: 'messages' });
     expect(selectedTab(renderer)).toBe('messages');
-    expectMessageQuery('', true);
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: '' }), true);
     expect(JSON.stringify(renderer.toJSON())).toContain(
       'Type to search messages in all your rooms.'
     );
@@ -612,16 +603,17 @@ describe('CommandPalette', () => {
   it('asks the server only while messages are on screen', async () => {
     const renderer = renderPalette();
     await type(renderer, 'walrus');
-    expectMessageQuery('walrus', true);
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'walrus' }), true);
     await press(renderer, 'Tab');
-    expectMessageQuery('walrus', false);
+    expect(useMessages).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'walrus' }),
+      false
+    );
     await press(renderer, 'Tab', { shiftKey: true });
     await press(renderer, 'Tab', { shiftKey: true });
     await press(renderer, 'Tab', { shiftKey: true });
     expect(selectedTab(renderer)).toBe('messages');
-    expectMessageQuery('walrus', true);
-    await type(renderer, '');
-    expectMessageQuery('', true);
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'walrus' }), true);
   });
 
   it('shows local results at once, with a spinner beside Messages', async () => {
@@ -925,7 +917,10 @@ describe('CommandPalette', () => {
     await type(renderer, 'walrus');
     await press(renderer, 'Enter');
     expect(selectedId(renderer)).toBeUndefined();
-    expectMessageQuery('walrus', false);
+    expect(useMessages).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'walrus' }),
+      false
+    );
     expect(messageState.current.openSearchPage).not.toHaveBeenCalled();
   });
 
@@ -1935,13 +1930,13 @@ describe('CommandPalette pages and rows that keep it open', () => {
   it('messages and people are not asked in a page', async () => {
     const renderer = renderPalette();
     await type(renderer, 'theme');
-    expectMessageQuery('theme', true);
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'theme' }), true);
     expect(usePeople).toHaveBeenLastCalledWith('theme', true);
     await openThemePage(renderer);
-    expectMessageQuery('', false);
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: '' }), false);
     expect(usePeople).toHaveBeenLastCalledWith('', false);
     await type(renderer, 'drac');
-    expectMessageQuery('drac', false);
+    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'drac' }), false);
     expect(usePeople).toHaveBeenLastCalledWith('drac', false);
   });
 });
@@ -1996,29 +1991,6 @@ describe('CommandPalette recent visit sub-headers', () => {
   it('shows no sub-headers when nothing has recentVisit', () => {
     const renderer = renderPalette({ source: FIXTURE_SOURCE });
     expect(renderer.root.findAll((node) => 'data-subgroup' in node.props)).toEqual([]);
-  });
-
-  it.each([false, true])('labels only rendered recent threads (survivor: %s)', (hasSurvivor) => {
-    const removed = { ...SOURCE_WITH_RECENT.threads[0]!, recentVisitRank: 0 };
-    const ordinary = SOURCE_WITH_RECENT.threads[1]!;
-    const surviving = { ...removed, id: 'surviving-recent', recentVisitRank: 1 };
-    setMessages({ canUseTitle: (id) => id !== removed.id, canKeepUntitledThread: () => false });
-    const threads = [removed, ...(hasSurvivor ? [surviving] : []), ordinary];
-    const renderer = renderPalette({
-      source: { ...SOURCE_WITH_RECENT, threads },
-      initialTab: 'threads',
-    });
-    expect(optionIds(renderer)).toEqual(hasSurvivor ? [surviving.id, ordinary.id] : [ordinary.id]);
-    expect(getOptions(renderer).at(-1)?.props['aria-describedby']).toBeUndefined();
-    expect(sectionSubgroups(renderer, 'threads')).toEqual(
-      hasSurvivor
-        ? [
-            ['recent', 'Recently opened'],
-            ['other', 'Other threads'],
-          ]
-        : []
-    );
-    if (hasSurvivor) expect(getOptions(renderer)[0]?.props['aria-describedby']).toMatch(/-recent$/);
   });
 
   it('hides sub-headers as soon as text is typed and restores them when cleared', async () => {
@@ -2273,12 +2245,12 @@ const historyTitle = (n: number, summaryText: string) => {
 };
 
 const paletteHistory = (
-  titles: (ReturnType<typeof historyTitle> & { titleInfo?: ThreadSummaryInfo })[],
+  titles: ReturnType<typeof historyTitle>[],
   replies: ReturnType<typeof downloadedHit>[] = [],
   meaning: (ReturnType<typeof historyTitle> | ReturnType<typeof downloadedHit>)[] = []
 ) => {
   const index = new RecallIndex();
-  type Hit = (typeof titles)[number] | ReturnType<typeof downloadedHit>;
+  type Hit = ReturnType<typeof historyTitle> | ReturnType<typeof downloadedHit>;
   const rows = new Map<string, Hit>();
   let ts = 0;
   const add = (hits: Hit[]) => {
@@ -2566,729 +2538,6 @@ it.each([
   await act(async () => view.update(paletteElement(props)));
   expect(optionIds(view)).toEqual([title.id, 'search-page']);
   expect(sectionOptionIds(view, 'messages')).toEqual([title.id, 'search-page']);
-  await press(view, 'Enter');
-  expect(title.openRecall).toHaveBeenCalledOnce();
-});
-
-it('updates the ranked quick title from newer server evidence before sync', async () => {
-  const old = { ...historyTitle(1, 'Roadmap draft'), openRecall: undefined, onSelect: vi.fn() };
-  const room = { ...FIXTURE_SOURCE.rooms[0]!, name: 'Roadmap' };
-  const props = { source: { ...FIXTURE_SOURCE, threads: [old], rooms: [room] } };
-  const view = renderPalette(props);
-  await type(view, 'roadmap');
-  expect(sectionOptionIds(view, 'threads')).toEqual([old.id]);
-  expect(JSON.stringify(view.toJSON())).toContain('draft');
-  const ranked = [room.id, old.id];
-  expect(optionIds(view).filter((id) => ranked.includes(id))).toEqual(ranked);
-  setMessages({
-    status: 'done',
-    items: [{ ...messageHit(1), id: old.id, snippet: 'Roadmap' }],
-    titles: new Map([[old.id, { summaryText: 'Roadmap', eventTs: 5 }]]),
-  });
-  await act(async () => view.update(paletteElement(props)));
-  expect(sectionOptionIds(view, 'threads')).toEqual([old.id]);
-  expect(optionIds(view).filter((id) => id === old.id)).toHaveLength(1);
-  expect(optionIds(view).filter((id) => ranked.includes(id))).toEqual(ranked);
-  expect(JSON.stringify(view.toJSON())).not.toContain('draft');
-});
-
-it('reveals direction controls in a warm server title and marks its visible match', async () => {
-  const title = { ...historyTitle(1, 'Roadmap draft'), openRecall: undefined };
-  const props = { source: { ...FIXTURE_SOURCE, threads: [title] } };
-  const view = renderPalette(props);
-  await type(view, 'roadmap');
-  setMessages({
-    status: 'done',
-    titles: new Map([[title.id, { summaryText: '\u202e Roadmap', eventTs: 5 }]]),
-  });
-  await act(async () => view.update(paletteElement(props)));
-  const row = view.root.findByProps({ role: 'option', 'data-item-id': title.id });
-  const shown = row.findByProps({ 'data-palette-title': true });
-  expect(shown.children).toContain('<U+202E> ');
-  expect(shown.findByType('mark').children).toEqual(['Roadmap']);
-});
-
-it('keeps and marks a warm quoted title with a direction mark between words', async () => {
-  const title = {
-    ...historyTitle(1, 'Blue spark draft'),
-    openRecall: undefined,
-    onSelect: vi.fn(),
-  };
-  const props = {
-    source: { ...FIXTURE_SOURCE, threads: [title] },
-    useRecall: () => ({ items: [], ready: false, busy: true }),
-  };
-  setMessages({ status: 'loading' });
-  const view = renderPalette(props);
-  await type(view, '"blue spark"');
-  expect(sectionOptionIds(view, 'threads')).toEqual([title.id]);
-  await chooseHistoryRow(view, title.id, 'arrow');
-
-  setMessages({
-    status: 'done',
-    items: [{ ...messageHit(1), snippet: 'Blue spark launch checklist' }],
-    titles: new Map([[title.id, { summaryText: 'Blue \u200f spark approved', eventTs: 5 }]]),
-  });
-  await act(async () => view.update(paletteElement(props)));
-  expect(sectionOptionIds(view, 'threads')).toEqual([title.id]);
-  expect(selectedId(view)).toBe(title.id);
-  const row = view.root.findByProps({ role: 'option', 'data-item-id': title.id });
-  const shown = row.findByProps({ 'data-palette-title': true });
-  expect(getInput(view).props['aria-activedescendant']).toBe(row.props.id);
-  expect(
-    shown.children.map((child) => (typeof child === 'string' ? child : textOf(child))).join('')
-  ).toBe('Blue <U+200F> spark approved');
-  expect(shown.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
-  expect(JSON.stringify(view.toJSON())).not.toContain('\u200f');
-  await press(view, 'Enter');
-  expect(title.onSelect).toHaveBeenCalledOnce();
-});
-
-it.each([
-  ['all', true, false],
-  ['messages', true, false],
-  ['all', false, true],
-  ['messages', false, true],
-  ['all', true, 'reply only'],
-  ['messages', true, 'reply only'],
-  ['all', false, 'reply only'],
-  ['messages', false, 'reply only'],
-] as const)(
-  'shows the current title beside the selected reply on %s (newer server: %s, page: %s)',
-  async (initialTab, serverNewer, page) => {
-    const replyOnly = page === 'reply only';
-    const draft = 'Blue spark draft';
-    const approved = 'Blue spark approved';
-    const title = historyTitle(1, serverNewer ? draft : approved);
-    const titleInfo = {
-      eventId: '$downloaded-title',
-      eventTs: serverNewer ? 2 : 3,
-      summaryText: title.summaryText,
-    };
-    const reply = {
-      ...downloadedHit(1),
-      snippet: 'Blue spark launch checklist',
-      threadName: title.summaryText,
-      threadTitleKey: title.id,
-      titleInfo,
-    };
-    const props = { initialTab, useRecall: paletteHistory([{ ...title, titleInfo }], [reply]) };
-    setMessages({ status: 'loading' });
-    const view = renderPalette(props);
-    await type(view, '"blue spark"');
-    await chooseHistoryRow(view, reply.id, 'arrow');
-
-    const serverText = serverNewer ? approved : draft;
-    const serverTitle = { ...messageHit(2), id: title.id, snippet: serverText };
-    const serverInfo = {
-      eventId: '$server-title',
-      eventTs: serverNewer ? 3 : 2,
-      summaryText: serverText,
-    };
-    const serverReply = {
-      ...messageHit(1),
-      threadName: serverText,
-      threadTitleKey: title.id,
-      titleInfo: serverInfo,
-      snippet: 'Server reply',
-    };
-    const distinct = { ...serverReply, ...messageHit(3), snippet: 'Blue spark server-only reply' };
-    setMessages({
-      status: 'done',
-      items: replyOnly
-        ? [serverReply, distinct]
-        : page
-          ? [serverTitle, serverReply, distinct]
-          : [serverTitle],
-      titles: replyOnly
-        ? new Map()
-        : new Map([[title.id, { ...serverInfo, openTitle: vi.fn(async () => true) }]]),
-    });
-    await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view).filter((id) => id === reply.id)).toHaveLength(1);
-    expect(selectedId(view)).toBe(reply.id);
-    const row = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
-    expect(row.findAllByType('bdi').map(textOf)).toContain(approved);
-    expect(textOf(row)).not.toContain(draft);
-    expect(textOf(row)).toContain(reply.snippet);
-    if (page) {
-      const item = view.root.findByProps({ role: 'option', 'data-item-id': distinct.id });
-      expect(item.findAllByType('bdi').map(textOf)).toContain(approved);
-      expect(textOf(item)).toContain(distinct.snippet);
-    }
-    if (replyOnly && serverNewer) expect(optionIds(view)).not.toContain(title.id);
-    else
-      expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
-        approved
-      );
-    await press(view, 'Enter');
-    expect(reply.openRecall).toHaveBeenCalledOnce();
-    expect(serverReply.onSelect).not.toHaveBeenCalled();
-  }
-);
-
-it.each(['visible', 'older download', 'capped', 'absent'] as const)(
-  'keeps the reply title across tab switches when quick is %s',
-  async (mode) => {
-    const old = historyTitle(1, 'Blue spark draft');
-    const summaryText = 'Blue spark approved';
-    const quick = {
-      ...old,
-      summaryText,
-      titleInfo: { eventId: '$quick', eventTs: 3, summaryText },
-      openRecall: undefined,
-      onSelect: vi.fn(),
-    };
-    const reply = {
-      ...downloadedHit(1),
-      snippet: 'Blue spark launch checklist',
-      highlights: ['blue', 'spark'],
-      threadName: 'Plan the waterfront exhibition.',
-      threadTitleKey: quick.id,
-    };
-    const titles =
-      mode === 'older download'
-        ? [{ ...old, titleInfo: { eventId: '$older', eventTs: 2, summaryText: old.summaryText } }]
-        : [];
-    const threads = mode === 'absent' ? [] : [quick];
-    if (mode === 'capped') {
-      threads.push(
-        ...Array.from({ length: 5 }, (_, i) => ({
-          ...quick,
-          ...historyTitle(i + 2, 'Blue spark'),
-          titleInfo: quick.titleInfo,
-          openRecall: undefined,
-        }))
-      );
-    }
-    setMessages({ status: 'done' });
-    const view = renderPalette({
-      source: { ...FIXTURE_SOURCE, threads },
-      useRecall: paletteHistory(titles, [reply]),
-    });
-    await type(view, '"blue spark"');
-    for (const tab of ['all', 'messages', 'all']) {
-      const button = getTabs(view).find(({ props }) => props['data-tab'] === tab);
-      await act(async () => button!.props.onClick());
-      expect(selectedTab(view)).toBe(tab);
-      if (tab === 'all' && mode === 'capped')
-        expect(sectionOptionIds(view, 'threads')).toHaveLength(5);
-      const allQuick = tab === 'all' && (mode === 'visible' || mode === 'older download');
-      expect(optionIds(view).includes(quick.id)).toBe(allQuick);
-      const row = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
-      expect(row.findAllByType('bdi').map(textOf)).toContain(
-        mode === 'absent' ? reply.threadName : summaryText
-      );
-      expect(row.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
-    }
-    await chooseHistoryRow(view, reply.id, 'arrow');
-    await press(view, 'Enter');
-    expect(reply.openRecall).toHaveBeenCalledOnce();
-    expect(quick.onSelect).not.toHaveBeenCalled();
-  }
-);
-
-it.each([
-  ['all', 'downloaded newer'],
-  ['messages', 'downloaded newer'],
-  ['all', 'server newer'],
-  ['messages', 'server newer'],
-  ['all', 'equivalent copy'],
-  ['messages', 'equivalent copy'],
-  ['messages', 'same label and edit, different notice'],
-] as const)(
-  'keeps only the verified current server title on %s with %s evidence',
-  async (initialTab, order) => {
-    const title = historyTitle(1, 'Budget approved');
-    const snippet = 'Blue spark draft';
-    const server = { ...messageHit(2), id: title.id, snippet, highlights: ['blue', 'spark'] };
-    const serverInfo = {
-      eventId: '$server-title',
-      replacingEventId: '$server-revision',
-      eventTs: 3,
-      summaryText: snippet,
-      openTitle: vi.fn(async () => true),
-    };
-    const titleInfo =
-      order === 'equivalent copy'
-        ? { ...serverInfo, messageCount: 5 }
-        : order === 'same label and edit, different notice'
-          ? { ...serverInfo, eventId: '$history', eventTs: 4 }
-          : {
-              eventId: '$history',
-              eventTs: order === 'downloaded newer' ? 4 : 2,
-              summaryText: title.summaryText,
-            };
-    const reply = {
-      ...downloadedHit(1),
-      snippet: 'Blue spark launch checklist',
-      threadName: titleInfo.summaryText,
-      threadTitleKey: title.id,
-      titleInfo,
-    };
-    const ordinary = { ...messageHit(3), snippet: server.snippet, highlights: server.highlights };
-    const props = { initialTab, useRecall: paletteHistory([title], [reply]) };
-    setMessages({ status: 'loading' });
-    const view = renderPalette(props);
-    await type(view, '"blue spark"');
-    await chooseHistoryRow(view, reply.id, 'arrow');
-
-    setMessages({
-      status: 'done',
-      items: [server, ordinary],
-      titles: new Map([[title.id, serverInfo]]),
-    });
-    await act(async () => view.update(paletteElement(props)));
-    const withhold =
-      order === 'downloaded newer' || order === 'same label and edit, different notice';
-    expect(sectionOptionIds(view, 'messages')).toEqual([
-      reply.id,
-      ...(withhold ? [] : [server.id]),
-      ordinary.id,
-      'search-page',
-    ]);
-    expect(selectedId(view)).toBe(reply.id);
-    const row = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
-    expect(row.findAllByType('bdi').map(textOf)).toContain(
-      withhold ? titleInfo.summaryText : snippet
-    );
-    const ordinaryRow = view.root.findByProps({ role: 'option', 'data-item-id': ordinary.id });
-    expect(ordinaryRow.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
-    if (!withhold) await chooseHistoryRow(view, server.id, 'arrow');
-    await press(view, 'Enter');
-    expect(server.onSelect).toHaveBeenCalledTimes(withhold ? 0 : 1);
-    expect(reply.openRecall).toHaveBeenCalledTimes(withhold ? 1 : 0);
-    expect(serverInfo.openTitle).not.toHaveBeenCalled();
-    expect(ordinary.onSelect).not.toHaveBeenCalled();
-  }
-);
-
-it.each([
-  ['all', true],
-  ['messages', true],
-  ['messages', 'with Recall'],
-  ['all', false],
-  ['messages', false],
-] as const)(
-  'drops a withdrawn quick title but keeps other hits on %s (surviving title: %s)',
-  async (initialTab, mode) => {
-    const withRecall = mode === 'with Recall';
-    const survives = !!mode;
-    const stale = historyTitle(1, 'Blue spark plan');
-    const titleInfo = { eventId: '$plan', eventTs: 2, summaryText: stale.summaryText };
-    const quick = { ...stale, titleInfo, openRecall: undefined, onSelect: vi.fn() };
-    const props = {
-      initialTab,
-      source: { ...FIXTURE_SOURCE, threads: [quick] },
-      // Also check that a known withdrawal can veto an old downloaded title, not just quick.
-      useRecall: paletteHistory(survives && !withRecall ? [] : [{ ...stale, titleInfo }]),
-    };
-    setMessages({ status: 'loading' });
-    const view = renderPalette(props);
-    await type(view, '"blue spark"');
-    if (withRecall) await chooseHistoryRow(view, quick.id, 'arrow');
-    const draft = { ...messageHit(1), id: quick.id, snippet: 'Blue spark draft' };
-    const draftInfo = { eventId: '$draft', eventTs: 1, summaryText: draft.snippet };
-    const openTitle = vi.fn(async () => true);
-    const clear = { eventId: '$plan', eventTs: 3, replacingEventId: '$ordinary' };
-    const ordinary = {
-      ...messageHit(2),
-      snippet: 'Blue spark ordinary',
-      highlights: ['blue', 'spark'],
-      threadTitleKey: quick.id,
-    };
-    setMessages({
-      status: 'done',
-      items: survives ? [draft, ordinary] : [ordinary],
-      titles: new Map(survives ? [[quick.id, { ...draftInfo, openTitle }]] : []),
-      titleRevisions: new Map([[quick.id, survives ? [clear, draftInfo] : [clear]]]),
-    });
-    await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view).filter((id) => id === quick.id)).toHaveLength(survives ? 1 : 0);
-    if (survives)
-      expect(
-        textOf(view.root.findByProps({ role: 'option', 'data-item-id': quick.id })).replace(
-          /\s+/g,
-          ' '
-        )
-      ).toContain(draft.snippet);
-    const item = view.root.findByProps({ role: 'option', 'data-item-id': ordinary.id });
-    expect(item.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
-    if (survives) expect(item.findAllByType('bdi').map(textOf)).toContain(draft.snippet);
-    if (withRecall) expect(selectedId(view)).toBe(quick.id);
-    await chooseHistoryRow(view, survives ? quick.id : ordinary.id, 'arrow');
-    await press(view, 'Enter');
-    expect(draft.onSelect).toHaveBeenCalledTimes(
-      survives && !withRecall && initialTab === 'messages' ? 1 : 0
-    );
-    expect(openTitle).toHaveBeenCalledTimes(withRecall ? 1 : 0);
-    expect(quick.onSelect).toHaveBeenCalledTimes(survives && initialTab === 'all' ? 1 : 0);
-    expect(ordinary.onSelect).toHaveBeenCalledTimes(survives ? 0 : 1);
-    expect(stale.openRecall).not.toHaveBeenCalled();
-  }
-);
-
-it.each(['room', 'tag', 'participant', 'title only'])(
-  'rematches a withdrawn quick title against its %s match',
-  async (field) => {
-    const stale = historyTitle(1, 'Invoices plan');
-    const quick = {
-      ...stale,
-      openRecall: undefined,
-      titleInfo: { eventId: '$notice', eventTs: 2, summaryText: stale.summaryText },
-      untitledSummaryText: 'Plan the harbor exhibit.',
-      roomName: field === 'room' ? 'Invoices workshop' : 'Studio',
-      tags: field === 'tag' ? ['invoices'] : [],
-      participantNames: field === 'participant' ? ['Invoices team'] : [],
-      recentVisitRank: 0,
-      onSelect: vi.fn(),
-    };
-    const control = { ...historyTitle(2, 'Budget discussion'), roomName: 'Invoices workshop' };
-    const props = { source: { ...FIXTURE_SOURCE, threads: [quick, control] } };
-    setMessages({ status: 'loading' });
-    const view = renderPalette(props);
-    await type(view, 'invoices');
-    expect(sectionOptionIds(view, 'threads')).toEqual([quick.id, control.id]);
-    await chooseHistoryRow(view, quick.id, 'arrow');
-
-    setMessages({
-      status: 'done',
-      items: [{ ...messageHit(1), snippet: 'Invoices are ready', threadTitleKey: quick.id }],
-      titleRevisions: new Map([
-        [quick.id, [{ eventId: '$notice', replacingEventId: '$ordinary', eventTs: 3 }]],
-      ]),
-    });
-    await act(async () => view.update(paletteElement(props)));
-    if (field === 'title only') {
-      expect(sectionOptionIds(view, 'threads')).toEqual([control.id]);
-      expect(optionIds(view)).not.toContain(quick.id);
-    } else {
-      expect(sectionOptionIds(view, 'threads')).toEqual([quick.id, control.id]);
-      expect(selectedId(view)).toBe(quick.id);
-      const row = view.root.findByProps({ role: 'option', 'data-item-id': quick.id });
-      const title = row.findByProps({ 'data-palette-title': true });
-      expect(textOf(title)).toBe(quick.untitledSummaryText);
-      expect(title.findAllByType('mark')).toHaveLength(0);
-      expect(row.findAllByType('mark').map(textOf)).toEqual(field === 'room' ? ['Invoices'] : []);
-      await press(view, 'Enter');
-      expect(quick.onSelect).toHaveBeenCalledOnce();
-    }
-  }
-);
-
-it.each([true, false])(
-  'shares the current quick title with a distinct reply (newer server: %s)',
-  async (serverNewer) => {
-    const draft = 'Blue spark draft';
-    const approved = 'Blue \u200f spark approved';
-    const summaryText = serverNewer ? draft : approved;
-    const quick = {
-      ...historyTitle(1, summaryText),
-      titleInfo: { eventId: '$quick', eventTs: serverNewer ? 2 : 3, summaryText },
-      openRecall: undefined,
-      onSelect: vi.fn(),
-    };
-    const props = { source: { ...FIXTURE_SOURCE, threads: [quick] } };
-    setMessages({ status: 'loading' });
-    const view = renderPalette(props);
-    await type(view, '"blue spark"');
-    await chooseHistoryRow(view, quick.id, 'arrow');
-    const serverText = serverNewer ? approved : draft;
-    const reply = {
-      ...messageHit(1),
-      snippet: 'Blue spark server-only reply',
-      threadName: serverText,
-      threadTitleKey: quick.id,
-      titleInfo: { eventId: '$server', eventTs: serverNewer ? 3 : 2, summaryText: serverText },
-    };
-    setMessages({ status: 'done', items: [reply], titles: new Map() });
-    await act(async () => view.update(paletteElement(props)));
-    expect(sectionOptionIds(view, 'threads')).toEqual([quick.id]);
-    expect(selectedId(view)).toBe(quick.id);
-    const title = view.root.findByProps({ role: 'option', 'data-item-id': quick.id });
-    expect(textOf(title).replace(/\s+/g, ' ')).toContain('Blue <U+200F> spark approved');
-    expect(title.findAllByType('mark').map(textOf)).toEqual(['Blue', 'spark']);
-    const item = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
-    expect(item.findAllByType('bdi').map(textOf)).toContain('Blue <U+200F> spark approved');
-    expect(textOf(item)).toContain(reply.snippet);
-    await press(view, 'Enter');
-    expect(quick.onSelect).toHaveBeenCalledOnce();
-    expect(reply.onSelect).not.toHaveBeenCalled();
-  }
-);
-
-it.each([
-  ['all', 5],
-  ['threads', 50],
-] as const)(
-  'backfills the %s quick thread limit after a stale title stops matching',
-  async (tab, limit) => {
-    const quick = Array.from({ length: limit + 1 }, (_, i) => {
-      const row = historyTitle(i, `Invoices plan ${i}`);
-      return {
-        ...row,
-        openRecall: undefined,
-        sortRank: limit - i,
-        titleInfo: { eventId: `$notice-${i}`, eventTs: 1, summaryText: row.summaryText },
-        onSelect: vi.fn(),
-      };
-    });
-    const props = { initialTab: tab, source: { ...FIXTURE_SOURCE, threads: quick } };
-    setMessages({ status: 'loading' });
-    const view = renderPalette(props);
-    await type(view, 'invoices');
-    expect(sectionOptionIds(view, 'threads')).toEqual(quick.slice(0, limit).map(({ id }) => id));
-    await chooseHistoryRow(view, quick[2]!.id, 'arrow');
-
-    setMessages({
-      status: 'done',
-      ...(tab === 'threads'
-        ? { canUseTitle: (_key, info) => info?.eventId !== '$notice-0' }
-        : {
-            items: [
-              {
-                ...messageHit(1),
-                snippet: 'Invoices are ready',
-                threadTitleKey: quick[0]!.id,
-                titleInfo: {
-                  eventId: '$current-notice',
-                  eventTs: 2,
-                  summaryText: 'Budget approved',
-                },
-              },
-            ],
-          }),
-    });
-    await act(async () => view.update(paletteElement(props)));
-    expect(sectionOptionIds(view, 'threads')).toEqual(quick.slice(1).map(({ id }) => id));
-    expect(selectedId(view)).toBe(quick[2]!.id);
-    const backfill = view.root.findByProps({ role: 'option', 'data-item-id': quick[limit]!.id });
-    expect(backfill.findAllByType('mark').map(textOf)).toEqual(['Invoices']);
-    await act(async () => backfill.props.onClick());
-    expect(quick[limit]!.onSelect).toHaveBeenCalledOnce();
-    if (tab === 'threads')
-      expect(useMessages).toHaveBeenLastCalledWith(expect.anything(), false, expect.anything());
-  }
-);
-
-it.each(['hover', 'untouched', 'unverified'] as const)(
-  'reuses the existing quick slot for a Recall-only retitle (%s)',
-  async (variant) => {
-    const title = historyTitle(1, 'Photography draft');
-    const old = {
-      ...title,
-      titleInfo: { eventId: '$draft', eventTs: 2, summaryText: title.summaryText },
-    };
-    const quick = {
-      ...old,
-      openRecall: undefined,
-      fromRecentVisit: true as const,
-      onSelect: vi.fn(),
-    };
-    const control = {
-      ...historyTitle(0, 'Photography references'),
-      openRecall: undefined,
-      sortRank: -1,
-    };
-    const history = paletteHistory([old]);
-    const props = { source: { ...FIXTURE_SOURCE, threads: [quick, control] }, useRecall: history };
-    const replies = Array.from({ length: 3 }, (_, i) => messageHit(i));
-    setMessages({ status: 'done', items: replies });
-    const view = renderPalette(props);
-    await type(view, 'photography');
-    expect(sectionOptionIds(view, 'messages')).toHaveLength(4);
-    expect(sectionOptionIds(view, 'threads')).toEqual([quick.id, control.id]);
-    const option = () => view.root.findByProps({ role: 'option', 'data-item-id': quick.id });
-    expect(option().findAllByType('mark').map(textOf)).toEqual(['Photography']);
-    if (variant === 'hover') await chooseHistoryRow(view, quick.id, 'hover');
-
-    const openTitle = vi.fn(async () => true);
-    const newer = { eventId: '$winter', eventTs: 3, summaryText: 'Winter plans: Photo' };
-    const newcomer = historyTitle(2, 'Photography notes');
-    if (variant === 'hover') history.add([newcomer]);
-    setMessages({
-      titles: new Map([[quick.id, { ...newer, ...(variant !== 'unverified' && { openTitle }) }]]),
-    });
-    await act(async () => view.update(paletteElement(props)));
-    if (variant === 'unverified') {
-      expect(optionIds(view)).not.toContain(quick.id);
-    } else {
-      expect(optionIds(view).filter((id) => id === quick.id)).toHaveLength(1);
-      expect(optionIds(view)).not.toContain(newcomer.id);
-      expect(option().findAllByType('mark')).toHaveLength(0);
-      expect(textOf(option())).toContain(newer.summaryText);
-      expect(sectionOptionIds(view, 'threads')).toEqual([quick.id, control.id]);
-      if (variant === 'hover') {
-        expect(selectedId(view)).toBe(quick.id);
-        await press(view, 'Enter');
-        expect(openTitle).toHaveBeenCalledOnce();
-      }
-    }
-    if (variant === 'unverified') expect(openTitle).not.toHaveBeenCalled();
-    expect(title.openRecall).not.toHaveBeenCalled();
-    expect(quick.onSelect).not.toHaveBeenCalled();
-  }
-);
-
-it('keeps a fresher downloaded title and its verified open when server search is behind', async () => {
-  const title = historyTitle(1, 'Blue spark approved');
-  const newer = {
-    ...title,
-    titleInfo: { eventId: '$new-title', eventTs: 3, summaryText: title.summaryText },
-  };
-  const props = { initialTab: 'messages' as const, useRecall: paletteHistory([newer]) };
-  const view = renderPalette(props);
-  await type(view, '"blue spark"');
-  expect(optionIds(view)).toContain(title.id);
-  setMessages({
-    status: 'done',
-    titles: new Map([
-      [title.id, { summaryText: 'Blue glass', eventId: '$older-title', eventTs: 2 }],
-    ]),
-  });
-  await act(async () => view.update(paletteElement(props)));
-  expect(optionIds(view)).toContain(title.id);
-  await chooseHistoryRow(view, title.id, 'arrow');
-  await press(view, 'Enter');
-  expect(title.openRecall).toHaveBeenCalledOnce();
-});
-
-it('keeps an equally current verified title when only the ordinary root matched the server', async () => {
-  const title = historyTitle(1, 'Blue spark');
-  const titleInfo = { eventId: '$title', eventTs: 3, summaryText: title.summaryText };
-  const props = {
-    initialTab: 'messages' as const,
-    useRecall: () => ({ items: [{ ...title, titleInfo }] }),
-  };
-  const view = renderPalette(props);
-  await type(view, '"blue spark"');
-  expect(optionIds(view)).toContain(title.id);
-  setMessages({
-    status: 'done',
-    items: [{ ...messageHit(1), snippet: 'Blue spark release checklist' }],
-    titles: new Map([[title.id, { ...titleInfo }]]),
-  });
-  await act(async () => view.update(paletteElement(props)));
-  expect(optionIds(view)).toContain(title.id);
-  await chooseHistoryRow(view, title.id, 'arrow');
-  await press(view, 'Enter');
-  expect(title.openRecall).toHaveBeenCalledOnce();
-});
-
-it.each([
-  ['Blue spark approved', 'Blue spark approved'],
-  ['Blue \u200f spark approved', 'Blue <U+200F> spark approved'],
-  ['New budget', undefined],
-] as const)(
-  'replaces a stale lexical title only with an eligible executable revision (%s)',
-  async (summaryText, displayed) => {
-    const title = historyTitle(1, 'Blue spark draft');
-    const titleInfo = { eventId: '$older', eventTs: 2, summaryText: title.summaryText };
-    const props = {
-      initialTab: 'messages' as const,
-      useRecall: paletteHistory([{ ...title, titleInfo }]),
-    };
-    const view = renderPalette(props);
-    await type(view, '"blue spark"');
-    expect(optionIds(view)).toContain(title.id);
-    const openTitle = vi.fn(async () => true);
-    const newer = { eventId: '$newer', eventTs: 3, summaryText, openTitle };
-    setMessages({
-      status: 'done',
-      items: [{ ...messageHit(1), snippet: 'Blue spark release checklist' }],
-      titles: new Map([[title.id, newer]]),
-    });
-    await act(async () => view.update(paletteElement(props)));
-    if (displayed) {
-      expect(optionIds(view)).toContain(title.id);
-      expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
-        displayed
-      );
-      await chooseHistoryRow(view, title.id, 'arrow');
-      await press(view, 'Enter');
-      expect(openTitle).toHaveBeenCalledOnce();
-    } else {
-      expect(optionIds(view)).not.toContain(title.id);
-      expect(openTitle).not.toHaveBeenCalled();
-    }
-    expect(title.openRecall).not.toHaveBeenCalled();
-  }
-);
-
-it.each([
-  ['threads', 'Photo lighting notes', 'Photo lighting checklist', 'arrow', false],
-  ['threads', 'Photo lighting notes', 'Pho lighting checklist', 'hover', false],
-  ['messages', 'Pho lighting notes', 'Photo lighting checklist', 'arrow', false],
-  ['threads', 'Photo lighting notes', 'Photo lighting checklist', 'hover', true],
-] as const)(
-  'keeps a selected title in %s when %s becomes %s by %s (direct hit: %s)',
-  async (section, before, after, method, direct) => {
-    const title = historyTitle(1, before);
-    const titleInfo = { eventId: '$old-photo-title', eventTs: 2, summaryText: before };
-    const props = { useRecall: paletteHistory([{ ...title, titleInfo }]) };
-    const replies = Array.from({ length: section === 'threads' ? 3 : 2 }, (_, n) => ({
-      ...messageHit(n),
-      snippet: `Photography reference ${n}`,
-    }));
-    setMessages({ status: 'done', items: replies });
-    const view = renderPalette(props);
-    await type(view, 'photography');
-    expect(sectionOptionIds(view, 'messages')).toHaveLength(4);
-    expect(sectionOptionIds(view, section)).toContain(title.id);
-    await chooseHistoryRow(view, title.id, method);
-    const shown = optionIds(view);
-
-    const openTitle = vi.fn(async () => true);
-    const newer = { eventId: '$new-photo-title', eventTs: 3, summaryText: after, openTitle };
-    const directHit = { ...messageHit(5), id: title.id, snippet: after };
-    setMessages({
-      titles: new Map([[title.id, newer]]),
-      ...(direct && { items: [...replies, directHit] }),
-    });
-    await act(async () => view.update(paletteElement(props)));
-    expect(optionIds(view)).toEqual(shown);
-    expect(sectionOptionIds(view, section)).toContain(title.id);
-    expect(selectedId(view)).toBe(title.id);
-    expect(textOf(view.root.findByProps({ role: 'option', 'data-item-id': title.id }))).toContain(
-      after
-    );
-    await press(view, 'Enter');
-    expect(openTitle).toHaveBeenCalledOnce();
-    expect(title.openRecall).not.toHaveBeenCalled();
-    expect(directHit.onSelect).not.toHaveBeenCalled();
-  }
-);
-
-it('keeps the indexed label, rank and verified open together in Related', async () => {
-  const title = historyTitle(1, 'River sampling');
-  const recallRank = { key: title.id, start: 0, tier: 0, ts: 1, score: 0.81 };
-  const related = {
-    ...title,
-    related: true,
-    recallRank,
-    titleInfo: { summaryText: title.summaryText, eventTs: 9 },
-  };
-  const reply = { ...messageHit(1), threadTitleKey: title.id, threadName: 'Payroll' };
-  const view = renderPalette({ initialTab: 'messages', useRecall: () => ({ items: [related] }) });
-  await type(view, 'water quality');
-  setMessages({
-    status: 'done',
-    items: [reply],
-    titles: new Map([[title.id, { summaryText: 'Payroll', eventTs: 5 }]]),
-  });
-  await act(async () =>
-    view.update(paletteElement({ initialTab: 'messages', useRecall: () => ({ items: [related] }) }))
-  );
-  const sections: CommandPaletteListSection[] =
-    view.root.findByType(CommandPaletteList).props.sections;
-  expect(sections.find(({ id }) => id === 'related')?.items[0]).toMatchObject({
-    summaryText: 'River sampling',
-    recallRank,
-    openRecall: title.openRecall,
-  });
-  const replyRow = view.root.findByProps({ role: 'option', 'data-item-id': reply.id });
-  expect(replyRow.findAllByType('bdi').map(textOf)).toContain('Payroll');
-  await chooseHistoryRow(view, title.id, 'arrow');
   await press(view, 'Enter');
   expect(title.openRecall).toHaveBeenCalledOnce();
 });

@@ -197,20 +197,20 @@ const getDescriptionField = (
   }
 };
 
-/** Reveal controls only after slicing the searched text, so expansion cannot move the marks. */
-const markField = (
-  shown: string,
-  field?: MarkedField,
-  kind: 'plain' | 'thread' | 'message' = 'plain'
-): ReactNode => {
-  const display = kind === 'plain' ? (text: string) => text : revealDirectionControls;
+/**
+ * Mark the ranges only when `shown` is the text the search read. Titles revealed before this
+ * step may differ and get no marks. For Recall messages, reveal controls after taking slices
+ * at the original offsets, so the displayed expansion cannot displace the marks.
+ */
+const markField = (shown: string, field?: MarkedField, message = false): ReactNode => {
+  const display = message ? revealDirectionControls : (text: string) => text;
   if (!field?.ranges?.length || field.text !== shown) return display(shown);
   const parts: ReactNode[] = [];
   let last = 0;
   field.ranges.forEach(([start, end]) => {
     if (start > last) parts.push(display(shown.slice(last, start)));
     parts.push(
-      <mark key={start} className={kind === 'message' ? css.Match : css.TitleMatch} data-match="">
+      <mark key={start} className={message ? css.Match : css.TitleMatch} data-match="">
         {display(shown.slice(start, end))}
       </mark>
     );
@@ -290,7 +290,7 @@ function MessageRowText({ item }: { item: CommandPaletteMessageItem }) {
       </span>
       <span className={css.RowDescription} {...ownDirectionLine}>
         {item.ranges
-          ? markField(item.snippet, { text: item.snippet, ranges: item.ranges }, 'message')
+          ? markField(item.snippet, { text: item.snippet, ranges: item.ranges }, true)
           : markMatches(revealDirectionControls(item.snippet), item.highlights)}
       </span>
       {namedThread && location}
@@ -365,11 +365,7 @@ function ItemText({
     );
   }
   const description = getItemDescription(item, t);
-  const title = markField(
-    getItemTitle(item, t),
-    getTitleField(item, marks),
-    item.kind === 'thread' && item.titleInfo ? 'thread' : undefined
-  );
+  const title = markField(getItemTitle(item, t), getTitleField(item, marks));
   return (
     <span className={css.RowText}>
       <span className={css.RowHeading}>

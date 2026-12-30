@@ -1,4 +1,3 @@
-import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import type { RecallWordRank } from '../search/recallIndex';
 import type { IconSrc } from 'folds';
 import type { ShortcutId } from '../shortcuts/shortcuts';
@@ -112,17 +111,12 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   roomId: string;
   threadId: string;
   summaryText: string;
-  /** Existing root or room label, independent of any saved title. */
-  untitledSummaryText?: string;
-  titleInfo?: ThreadSummaryInfo;
   isFallbackSummary?: boolean;
   roomName: string;
   participantNames?: string[];
   tags?: string[];
   isResolved?: boolean;
   messageCount?: number;
-  /** Uses the admitted Recent action, even if the open thread is not boosted in history. */
-  fromRecentVisit?: true;
   /** Promoted in All while nothing is typed. */
   recentVisit?: boolean;
   /** Newest visit is zero; the dedicated tab exposes the whole history. */
@@ -136,9 +130,6 @@ export type CommandPaletteMessageItem = CommandPaletteBaseItem & {
   roomName: string;
   /** Set for a message in a thread: the thread's title, or empty when it is not known. */
   threadName?: string;
-  /** Canonical thread-title key for a known breadcrumb, even when it is a fallback label. */
-  threadTitleKey?: string;
-  titleInfo?: ThreadSummaryInfo;
   /** One line of the message around its first match. */
   snippet: string;
   timestamp: number;

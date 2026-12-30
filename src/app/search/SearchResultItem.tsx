@@ -29,7 +29,7 @@ export function SearchResultItem({ onOpen, ...props }: SearchResultItemProps) {
   const { event } = item;
   const sender =
     getMemberDisplayName(room, event.sender) ?? getMxIdLocalPart(event.sender) ?? event.sender;
-  const target = item.target ?? getSearchResultOpenTarget(event);
+  const target = getSearchResultOpenTarget(event);
 
   return (
     <SequenceCard

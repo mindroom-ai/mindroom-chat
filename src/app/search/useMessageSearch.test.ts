@@ -1,18 +1,10 @@
-import {
-  ClientEvent,
-  createClient,
-  IResultContext,
-  ISearchResult,
-  MatrixEvent,
-  Room,
-} from 'matrix-js-sdk';
-import { keepSyncedEdits } from '../matrix/client/syncedEdits';
+import { IResultContext, ISearchResult } from 'matrix-js-sdk';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { parseRecallQuery } from './recallIndex';
 import {
-  projectSearchPages,
-  deduplicateSearchHits,
+  collapseThreadTitleHits,
+  deduplicateResults,
   projectMessageSearchPage,
   type MessageSearchPage,
   type ResultItem,
@@ -26,15 +18,6 @@ type SearchResultOptions = {
   content?: Record<string, unknown>;
   sender?: string;
 };
-
-const collapseThreadTitleHits = (
-  pages: readonly MessageSearchPage[],
-  query: ReturnType<typeof parseRecallQuery>,
-  titles: import('../event-store/threads/threadSummaryState').ThreadSummaryStateMaps
-) =>
-  projectSearchPages(pages, query, () => null, undefined, {
-    localTitle: (roomId, rootId) => titles.get(roomId)?.get(rootId),
-  }).pages;
 
 const makeSearchResult = ({
   eventId,
@@ -73,9 +56,6 @@ const makeSearchResult = ({
 
 const getEventIds = (results: ISearchResult[]): string[] =>
   results.map((result) => result.result.event_id);
-
-const deduplicateResults = (results: ISearchResult[]) =>
-  deduplicateSearchHits(results, (hit) => hit.result);
 
 describe('deduplicateResults', () => {
   it('passes through results without edits', () => {
@@ -228,7 +208,7 @@ describe('edits in the message search page', () => {
 
   const visible = (results: ISearchResult[], term: string) =>
     collapseThreadTitleHits(
-      [projectMessageSearchPage({ results, count: results.length })],
+      [projectMessageSearchPage({ results, count: results.length }, term)],
       parseRecallQuery(term),
       new Map()
     ).flatMap(({ groups }) =>
@@ -252,14 +232,11 @@ describe('edits in the message search page', () => {
     const approval = makeSearchResult({ eventId: '$card', ts: 150, content: notice });
     const edit = makeSearchResult({ eventId: '$edit', ts: 200, editTargetId: '$original' });
     edit.result.content['m.new_content'] = notice;
-    const input = projectMessageSearchPage({
-      results: [original, approval, edit],
-      count: 20,
-      next_batch: 'older',
-    });
-    const [page] = collapseThreadTitleHits([input], parseRecallQuery('approval'), new Map());
-    expect(page).toBeDefined();
-    expect(page?.groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))).toEqual([
+    const page = projectMessageSearchPage(
+      { results: [original, approval, edit], count: 20, next_batch: 'older' },
+      'approval'
+    );
+    expect(page.groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))).toEqual([
       '$original',
     ]);
     expect(page).toMatchObject({ count: 20, nextToken: 'older', hidden: 2 });
@@ -379,12 +356,13 @@ describe('collapseThreadTitleHits', () => {
     eventId: string,
     rootId: string,
     roomId = '!a:example.org',
-    text = 'Roadmap for the beta'
+    text = 'Roadmap for the beta',
+    ts = 1
   ): ResultItem => {
     const { result, rank, context } = makeSearchResult({
       eventId,
       roomId,
-      ts: 1,
+      ts,
       sender: '@mindroom_helper:example.org',
       content: {
         msgtype: 'm.notice',
@@ -406,7 +384,13 @@ describe('collapseThreadTitleHits', () => {
   };
   const page = (items: ResultItem[]): MessageSearchPage => ({
     highlights: ['roadmap'],
-    items,
+    // As the server's order groups them: a new group whenever the room changes.
+    groups: items.reduce<MessageSearchPage['groups']>((groups, item) => {
+      const last = groups.at(-1);
+      if (last?.roomId === item.event.room_id) last.items.push(item);
+      else groups.push({ roomId: item.event.room_id, items: [item] });
+      return groups;
+    }, []),
     hidden: 0,
   });
   const collapse = (...pages: MessageSearchPage[]) =>
@@ -421,20 +405,12 @@ describe('collapseThreadTitleHits', () => {
     expect(
       collapse(
         page([title('$t3', '$root'), message('$said', '!a:example.org', inThread('$root'))]),
-        {
-          ...page([
-            message('$same'),
-            title('$t2', '$root'),
-            title('$t1', '$root'),
-            message('$next'),
-          ]),
-          hidden: 1,
-        },
+        page([message('$same'), title('$t2', '$root'), title('$t1', '$root'), message('$next')]),
         page([title('$other', '$root', '!b:example.org'), title('$t4', '$another')])
       )
     ).toEqual([
       { groups: [['!a:example.org', ['$t3', '$said']]], hidden: 0 },
-      { groups: [['!a:example.org', ['$same', '$next']]], hidden: 3 },
+      { groups: [['!a:example.org', ['$same', '$next']]], hidden: 2 },
       // The same root id in another room is another thread.
       {
         groups: [
@@ -446,126 +422,22 @@ describe('collapseThreadTitleHits', () => {
     ]);
   });
 
-  it.each([false, true])(
-    'uses newer evidence without moving a ranked row (next page: %s)',
-    (later) => {
-      const old = { ...title('$old', '$root', undefined, 'Blue spark draft'), rank: 9 };
-      const newer = title('$new', '$root', undefined, 'Blue spark approved');
-      newer.event.origin_server_ts = 2;
-      const reply = message('$reply', undefined, {
-        body: 'Blue spark reply',
-        ...inThread('$root'),
-      });
-      const first = { ...page(later ? [old, reply] : [old, reply, newer]), nextToken: 'more' };
-      const pages = later ? [first, { ...page([newer]), hidden: 1 }] : [first];
-      const [shown, second] = collapseThreadTitleHits(
-        pages,
-        parseRecallQuery('"blue spark"'),
-        new Map()
-      );
-      expect(shown?.groups[0]?.items).toMatchObject([
-        {
-          ...old,
-          target: { mainEventId: '$old', threadRootId: '$root', threadTitle: true },
-          threadSummary: expect.objectContaining({
-            eventId: '$new',
-            summaryText: 'Blue spark approved',
-          }),
-        },
-        reply,
-      ]);
-      expect(shown).toMatchObject({ hidden: later ? 0 : 1, nextToken: 'more' });
-      if (later) expect(second).toMatchObject({ groups: [], hidden: 2 });
-    }
-  );
-
-  it.each([
-    ['roadmap', 'Roadmap draft', 'Budget approved', undefined, undefined],
-    ['roadmap', 'Roadmap draft', 'Budget approved', 'Still roadmap', 'Still roadmap'],
-    ['roadmap', 'Roadmap draft', 'Budget approved', 'Roadmaps', undefined],
-    ['研究', '研究計画', '予算承認', '研究成果', '研究成果'],
-    ['"resume"', 'Resume', 'Résumé', undefined, 'Résumé'],
-  ])(
-    'checks %s against an edited-away title and current snapshot (%s → %s; %s)',
-    (term, original, edit, snapshot, expected) => {
-      const { event, rank, context } = title('$notice', '$root', undefined, original);
-      event.unsigned = {
-        'm.relations': {
-          'm.replace': {
-            event_id: '$edit',
-            sender: event.sender,
-            origin_server_ts: 3,
-            content: { 'm.new_content': title('$edit', '$root', undefined, edit).event.content },
-          },
-        },
-      };
-      const input = projectMessageSearchPage({ results: [{ result: event, rank, context }] });
-      const titles = snapshot
-        ? new Map([[event.room_id, new Map([['$root', { summaryText: snapshot, eventTs: 4 }]])]])
-        : new Map();
-      const [shown] = collapseThreadTitleHits([input], parseRecallQuery(term), titles);
-      expect(shown?.groups[0]?.items[0]?.threadSummary?.summaryText).toBe(expected);
-      expect(shown?.hidden).toBe(expected ? 0 : 1);
-    }
-  );
-
-  it.each(['page', 'palette'] as const)(
-    'matches the synced replacement of an unloaded original notice on %s',
-    (surface) => {
-      const stale = title('$notice', '$root', undefined, 'Blue spark draft');
-      const { room_id: roomId, sender } = stale.event;
-      const client = createClient({ baseUrl: 'https://example.org' });
-      const room = new Room(roomId, client, '@me:example.org');
-      const stop = keepSyncedEdits(client);
-      const replacement = title('$edit', '$root', roomId, 'Budget approved');
-      try {
-        client.emit(
-          ClientEvent.Event,
-          new MatrixEvent({
-            ...replacement.event,
-            sender,
-            origin_server_ts: stale.event.origin_server_ts + 1,
-            content: {
-              'm.new_content': replacement.event.content,
-              'm.relates_to': { rel_type: 'm.replace', event_id: stale.event.event_id },
-            },
-          })
-        );
-        expect(room.findEventById(stale.event.event_id)).toBeUndefined();
-        const project = (term: string) =>
-          projectSearchPages([page([stale])], parseRecallQuery(term), () => room, undefined, {
-            surface,
-            localTitle: () => undefined,
-          });
-        expect(project('"blue spark"').pages[0]?.groups).toEqual([]);
-        expect(project('"budget approved"').pages[0]?.groups[0]?.items[0]).toMatchObject({
-          target: { mainEventId: stale.event.event_id, threadRootId: '$root', threadTitle: true },
-          threadSummary: { summaryText: 'Budget approved', replacingEventId: '$edit' },
-        });
-      } finally {
-        stop();
-      }
-    }
-  );
-
   it('checks quotes against the title a thread has now', () => {
     const room = '!a:example.org';
     const pages = [
       page([
         title('$old', '$root', room, 'Roadmap sketch'),
-        title('$new', '$root', room, 'Launch'),
+        title('$new', '$root', room, 'Launch', 2),
       ]),
     ];
-    const now = new Map([
-      [room, new Map([['$root', { summaryText: 'Launch plan', messageCount: 2 }]])],
-    ]);
+    const now = new Map([[room, new Map([['$root', { summaryText: 'Launch plan', eventTs: 3 }]])]]);
     const shown = (term: string, titles = now) =>
       collapseThreadTitleHits(pages, parseRecallQuery(term), titles).flatMap(({ groups }) =>
         groups.flatMap(({ items }) => items.map(({ event }) => event.event_id))
       );
     expect(shown('"roadmap sketch"')).toEqual([]);
-    expect(shown('roadmap sketch')).toEqual(['$old']);
     expect(shown('"launch plan"')).toEqual(['$old']);
     expect(shown('"roadmap sketch"', new Map())).toEqual([]);
+    expect(shown('"launch"', new Map())).toEqual(['$old']);
   });
 });

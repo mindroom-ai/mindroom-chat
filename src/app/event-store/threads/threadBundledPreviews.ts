@@ -42,12 +42,11 @@ export type ThreadBundleEvidence = {
   sdkReply?: MatrixEvent;
 };
 
-/** Detached presentation events; the observer also sees titles withdrawn by a validated edit. */
+/** Detached presentation events: reading a bundle must not load a thread or advance receipts. */
 export const getBundledThreadPreviews = (
   room: Room,
   root: MatrixEvent | undefined,
-  evidence?: ThreadBundleEvidence,
-  observeTitle?: (event: MatrixEvent) => void
+  evidence?: ThreadBundleEvidence
 ): {
   title?: MatrixEvent;
   /** Another valid title whose notice or edit has a distinct redaction identity. */
@@ -129,8 +128,8 @@ export const getBundledThreadPreviews = (
         if (threadEditRevision(room, raw.event_id, raw.sender, edit, raw.type))
           built.makeReplaced(edit);
       }
-      // Keep a withdrawn title as evidence, but do not promote replies edited into titles.
-      if (title || !isThreadSummaryEvent(built)) {
+      // The client's own title rule reads the edited content, as it does for loaded events.
+      if (isThreadSummaryEvent(built) === title) {
         event = built;
       }
     }
@@ -148,17 +147,11 @@ export const getBundledThreadPreviews = (
     });
     return event;
   };
-  const readTitle = (from: unknown) => {
-    const notice = read(from, 'io.mindroom.title');
-    if (!notice) return undefined;
-    observeTitle?.(notice);
-    return isThreadSummaryEvent(notice) ? notice : undefined;
-  };
-  let title = readTitle(bundle);
+  let title = read(bundle, 'io.mindroom.title');
   let fallbackTitle: MatrixEvent | undefined;
   if (!evidence) {
     const server = room.getThread?.(rootId)?.serverThreadSummary;
-    const listed = server === bundle ? undefined : readTitle(server);
+    const listed = server === bundle ? undefined : read(server, 'io.mindroom.title');
     if (!title) title = listed;
     else if (listed && listed !== title) {
       const rootInfo = getNoticeTitle(room, rootId, title, true);

@@ -54,7 +54,6 @@ import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import {
   getThreadSummaryEventInfo,
   isThreadSummaryContent,
-  type ThreadSummaryInfo,
 } from '../matrix/protocol/threadSummary';
 import { isAiRunStreaming } from '../matrix/protocol/aiRun';
 import { readAgentNotice } from '../matrix/protocol/agentNotices';
@@ -70,7 +69,6 @@ export type RecallDocument = {
   timestamp: number;
   sourceIds: string[];
   revision: string;
-  titleInfo?: ThreadSummaryInfo;
   encrypted: boolean;
   text: string;
 };
@@ -126,7 +124,7 @@ const visibleHtml = (nodes: readonly ChildNode[], tools: boolean) => {
   return text;
 };
 
-export const recallPlainText = (text: string) =>
+const clean = (text: string) =>
   text
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/(?:\*\*|__|~~|`+)/g, '')
@@ -181,14 +179,14 @@ const visibleProse = (content: Record<string, unknown>, mode: ProseMode, fromAge
     const html = getFormattedMessageBody(content);
     const dom = html ? parseHtml(html) : [];
     if (!dom.some(isTag)) return undefined;
-    const text = recallPlainText(visibleHtml(dom, fromAgent));
+    const text = clean(visibleHtml(dom, fromAgent));
     // A formatted copy of the external-call wire fallback is not formatted notes.
     return text.includes(EXTERNAL_CALL_TRANSCRIPT_HEADING) ? undefined : text;
   }
   const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
   const display = fromAgent ? withTextBodyHtmlFallback({ ...content, body }, true) : content;
   const html = getFormattedMessageBody(display);
-  return recallPlainText(html ? visibleHtml(parseHtml(html), fromAgent) : body);
+  return clean(html ? visibleHtml(parseHtml(html), fromAgent) : body);
 };
 const eligibleText = (content: Record<string, unknown>, ts: number) =>
   !isThreadSummaryContent(content) && !isAiRunStreaming(content) && !readAgentNotice(content, ts);
@@ -345,12 +343,11 @@ export function projectRecallTitle(
     getTs: () => notice.getTs(),
     replacingEvent: () => shown ?? null,
   });
-  const text = recallPlainText(info?.summaryText ?? '');
+  const text = clean(info?.summaryText ?? '');
   if (!info || !text) return undefined;
   const eventId = root.getId()!;
   const document: RecallDocument = {
     kind: 'title',
-    titleInfo: info,
     roomId: room.roomId,
     eventId,
     threadRootId: eventId,

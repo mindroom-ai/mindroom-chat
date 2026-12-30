@@ -1,12 +1,12 @@
 import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
-import type { RecallQuery } from '../search/recallIndex';
+import { recallTextTier, type RecallQuery } from '../search/recallIndex';
 import { useEffect, useMemo, useState } from 'react';
+import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { type IEventWithRoomId, MsgType, type Room } from 'matrix-js-sdk';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import type { TFunction } from 'i18next';
-import { sameTitleRevision, type ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useLoadedRoomMembers } from '../matrix/hooks/useLoadedRoomMembers';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -18,11 +18,7 @@ import {
   getThreadSummaryStateSnapshot,
   useThreadSummaryStateMaps,
 } from '../event-store/threads/threadSummaryState';
-import {
-  getThreadRootCandidate,
-  getVisibleThreadEventBodyPreviewText,
-} from '../event-store/threads/threadUtils';
-import { hasRedactedThreadDiscussion } from '../event-store/threads/compactThreadRootData';
+import { getVisibleThreadEventBodyPreviewText } from '../event-store/threads/threadUtils';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -30,13 +26,10 @@ import {
 } from '../threads/cross-room/crossRoomThreadIndex';
 import { findFirstHighlight } from '../search/highlightRegex';
 import {
-  canUseSearchTitle,
+  fetchSearchHitThread,
   getSearchResultOpenTarget,
-  searchSources,
-  type SearchOriginals,
-  searchEditOriginalRefs,
-  withSearchOriginal,
-  type SearchHitOriginal,
+  projectSearchHit,
+  searchThreadTitles,
   resolveSyncSearchHitThread,
 } from '../search/searchResultOpenTarget';
 import {
@@ -44,14 +37,13 @@ import {
   getSearchResultPreviewText,
 } from '../search/searchResultPreview';
 import {
-  projectSearchPages,
+  matchesEditedSearchTitle,
   useMessageSearch,
-  useSearchProjectionRevision,
+  useSearchRemovalRevision,
 } from '../search/useMessageSearch';
-import { useOpenSearchResult, useSearchSelection } from '../search/useOpenSearchResult';
-import { useSearchOriginalQueries } from '../search/useSearchOriginalQueries';
+import { useOpenSearchResult } from '../search/useOpenSearchResult';
 import { useOpenDestination } from '../navigation/destinationContext';
-import type { CommandPaletteMessageItem, CommandPaletteThreadItem } from './commandPaletteTypes';
+import type { CommandPaletteMessageItem } from './commandPaletteTypes';
 import { snippetLeadStart } from './snippetLead';
 
 /** How long typing has to pause before the server is asked. */
@@ -63,8 +55,7 @@ const SNIPPET_CHARS = 120;
 const PLAIN_SOURCE_CHARS = 2000;
 const PLAIN_TEXT_TYPES: readonly unknown[] = [MsgType.Text, MsgType.Notice, MsgType.Emote];
 
-type ServerTitle = ThreadSummaryInfo & { openTitle?: () => Promise<boolean> };
-const EMPTY_TITLES = new Map<string, ServerTitle>();
+const collectQueryData = <T>(results: UseQueryResult<T>[]) => results.map((r) => r.data);
 
 const getRootPreview = (room: Room | null | undefined, rootId: string, fallback?: string) => {
   const root = room?.getThread?.(rootId)?.rootEvent ?? room?.findEventById?.(rootId);
@@ -110,32 +101,16 @@ export type CommandPaletteMessageStatus = 'idle' | 'loading' | 'error' | 'done';
 export type CommandPaletteMessages = {
   status: CommandPaletteMessageStatus;
   /** The first page of hits for the current text, newest first; never an older text's hits. */
-  items: (CommandPaletteMessageItem & {
-    onSelect: () => void;
-    openRecall?: () => Promise<boolean>;
-  })[];
+  items: (CommandPaletteMessageItem & { onSelect: () => void })[];
   /** The user is in encrypted rooms, whose messages the server cannot search. */
   encryptedRooms: boolean;
-  /** Resolved titles for roots named by server hits, even if the old text alone matched. */
-  titles?: ReadonlyMap<string, ServerTitle>;
-  /** Per-notice display evidence, including edits that withdrew a title. */
-  titleRevisions?: ReadonlyMap<string, readonly ThreadSummaryInfo[]>;
-  /** Whether this canonical root and optional title revision are still available. */
-  canUseTitle?: (key: string, info?: ThreadSummaryInfo) => boolean;
-  /** Retain an existing quick action without its unavailable title or root preview. */
-  canKeepUntitledThread?: (
-    row: Pick<CommandPaletteThreadItem, 'roomId' | 'threadId' | 'fromRecentVisit'>
-  ) => boolean;
-  /** The validity stamp for paint-only rows from a previous projection. */
-  readPaintRevision?: () => string;
   /** Opens the full message search page for `term`. */
   openSearchPage: (term: string) => void;
 };
 
 export type UseCommandPaletteMessages = (
   query: RecallQuery,
-  enabled: boolean,
-  paint?: { localRoomIds: readonly string[]; pending: boolean }
+  enabled: boolean
 ) => CommandPaletteMessages;
 
 /** `text` once it has stayed the same for `delayMs`; emptied text settles at once. */
@@ -161,8 +136,9 @@ export const hasEncryptedRooms = (
  * Messages section is on screen, and reports a newer text as loading instead of showing the
  * hits of an older one; the query it replaces aborts its request.
  */
-export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enabled, paint) => {
+export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enabled) => {
   const client = useMatrixClient();
+  const userId = client.getUserId();
   const sessionId = useActiveSession()?.sessionId;
   const { t } = useTranslation();
   const openDestination = useOpenDestination();
@@ -183,184 +159,123 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   else if (search.isError) status = 'error';
 
   const page = status === 'done' ? search.data?.pages[0] : undefined;
-  const pageRoomIds = useMemo(
-    () => [...new Set(page?.items.map(({ event }) => event.room_id))],
-    [page]
-  );
+  const pageRoomIds = useMemo(() => [...new Set(page?.groups.map((g) => g.roomId))], [page]);
   useLoadedRoomMembers(client, pageRoomIds);
   const summaryMaps = useThreadSummaryStateMaps(sessionId, pageRoomIds);
 
-  const removalRoomIds = useMemo(
-    () => [...new Set([...pageRoomIds, ...(paint?.localRoomIds ?? [])])],
-    [pageRoomIds, paint?.localRoomIds]
-  );
-  const { readPaintRevision } = useSearchProjectionRevision(
-    client,
-    sessionId,
-    pageRoomIds,
-    removalRoomIds,
-    paint?.pending
-  );
-  const source =
-    page?.items.filter(({ event }) => {
-      const room = client.getRoom(event.room_id);
-      return (
-        room &&
-        roomIds.includes(event.room_id) &&
-        recallRoomVisible(client, room) &&
-        !ignored.includes(event.sender)
-      );
-    }) ?? [];
-  const place = (event: IEventWithRoomId, room: Room | null, original?: SearchHitOriginal) => {
-    const target = getSearchResultOpenTarget(event);
-    const { room_id: roomId } = event;
-    const id = target.mainEventId;
-    const summaries = summaryMaps.get(roomId) ?? getThreadSummaryStateSnapshot(sessionId, roomId);
-    const isRoot =
-      threadIndex.entries.has(getCrossRoomThreadIndexKey(roomId, id)) || summaries.has(id);
-    const sync = resolveSyncSearchHitThread(event, target, room, isRoot, original);
-    if (!sync.needsFetch) return sync;
-    const [root] = getCrossRoomThreadRootsForEvent(threadIndex, roomId, id);
-    if (!root) return sync;
-    return summaries.get(root)?.eventId === id
-      ? { threadRootId: root, threadTitle: true as const, needsFetch: true as const }
-      : { threadRootId: root };
-  };
-  const { original } = searchSources(source);
-  const refs = searchEditOriginalRefs(
-    source,
-    (event, id) =>
-      original(event.room_id, id) === undefined &&
-      !!place(event, client.getRoom(event.room_id)).needsFetch
-  );
-  const { originals, readOriginal } = useSearchOriginalQueries(refs, true);
-  const entryFor = (roomId: string, rootId: string) =>
-    threadIndex.entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
-  const project = (evidence: SearchOriginals = originals) =>
-    projectSearchPages(
-      page ? [{ ...page, items: source }] : [],
-      query,
-      (id) => client.getRoom(id),
-      sessionId,
-      {
-        originals: evidence,
-        surface: 'palette',
-        place,
-        localTitle: (roomId, rootId) =>
-          entryFor(roomId, rootId)?.threadRecord.presentation.summaryInfo,
-      }
-    );
-  const visit = useMemo(
-    () => ({ client, sessionId, enabled, term, strict: query.strict }),
-    [client, sessionId, enabled, term, query.strict]
-  );
-  const canOpen = (room: Room, sender: string) =>
-    recallRoomVisible(client, room) && !client.isUserIgnored(sender);
-  const select = useSearchSelection(visit, (roomId, eventId, mainId, original) => {
-    const hit = project(withSearchOriginal(originals, roomId, mainId, original)).openHit(
-      roomId,
-      eventId
-    );
-    return hit?.room && canOpen(hit.room, hit.event.sender) ? hit.target : undefined;
+  const { syncHits, editFetches } = useMemo(() => {
+    const seen = new Map<string, number>();
+    const fetches: [string, string][] = [];
+    if (!page) return { syncHits: [], editFetches: fetches };
+    const hits = page.groups.flatMap(({ roomId, items: groupHits }) => {
+      const room = client.getRoom(roomId);
+      const summaries = summaryMaps.get(roomId) ?? getThreadSummaryStateSnapshot(sessionId, roomId);
+      return groupHits.map(({ event, editedAway }) => {
+        const target = getSearchResultOpenTarget(event);
+        const { mainEventId: id } = target;
+        const editKey = getCrossRoomThreadIndexKey(roomId, id);
+        const isRoot = threadIndex.entries.has(editKey) || summaries.has(id);
+        let sync = resolveSyncSearchHitThread(event, target, room, isRoot);
+        let fetchIdx: number | undefined;
+        if (sync.needsFetch) {
+          const [rev] = getCrossRoomThreadRootsForEvent(threadIndex, roomId, id);
+          if (rev) sync = { threadRootId: rev };
+          else {
+            fetchIdx = seen.get(editKey) ?? fetches.push([roomId, id]) - 1;
+            seen.set(editKey, fetchIdx);
+          }
+        }
+        return { roomId, room, event, target, sync, fetchIdx, editedAway };
+      });
+    });
+    return { syncHits: hits, editFetches: fetches };
+  }, [client, page, sessionId, summaryMaps, threadIndex]);
+
+  const editData = useQueries({
+    queries: editFetches.map(([roomId, eventId]) => ({
+      queryKey: ['search-edit-thread', userId, roomId, eventId] as const,
+      enabled: typeof client.fetchRoomEvent === 'function',
+      staleTime: Infinity,
+      retry: false,
+      queryFn: () => fetchSearchHitThread(client, roomId, eventId, sessionId),
+    })),
+    combine: collectQueryData,
   });
 
-  const { items, titles, titleRevisions } = (() => {
+  useSearchRemovalRevision(sessionId, pageRoomIds);
+  const items = (() => {
     const highlights = page?.highlights ?? [];
-    const { matches, hits, getSummary, getTitleEvidence } = project();
+    const hits = syncHits.flatMap(({ roomId, room, event, target, sync, fetchIdx, editedAway }) => {
+      if (!room || !roomIds.includes(roomId) || ignored.includes(event.sender)) return [];
+      const place = (fetchIdx === undefined ? undefined : editData[fetchIdx]) ?? sync;
+      const { titleSender, threadRootId, threadTitle } = place;
+      const hit = projectSearchHit(
+        event,
+        threadRootId ? { ...target, threadRootId, ...(threadTitle && { threadTitle }) } : target,
+        room,
+        sessionId,
+        titleSender
+      );
+      if (!hit) return [];
+      const authorize = () =>
+        recallRoomVisible(client, room) && !client.isUserIgnored(event.sender) && !hit.isRemoved();
+      if (!authorize()) return [];
+      return [{ ...hit, roomId, room, editedAway: hit.event === event && editedAway, authorize }];
+    });
+    const entryFor = (roomId: string, rootId: string) =>
+      threadIndex.entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
+    const getSummary = searchThreadTitles(
+      hits,
+      sessionId,
+      (roomId) => client.getRoom(roomId),
+      (roomId, rootId) => [
+        entryFor(roomId, rootId)?.threadRecord.presentation.summaryInfo,
+        (summaryMaps.get(roomId) ?? getThreadSummaryStateSnapshot(sessionId, roomId)).get(rootId),
+      ]
+    );
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
-    for (const { hit, title, tier } of matches[0] ?? []) {
-      const { room, event, target, content } = hit;
-      if (!room) continue;
-      const roomId = event.room_id;
+    for (const { roomId, room, event, target, content, editedAway, authorize } of hits) {
       const { mainEventId: id, threadRootId: rootId, threadTitle: isTitle } = target;
+      const title = rootId ? getSummary(roomId, rootId)?.summaryText : undefined;
+      const titleText = isTitle ? title : undefined;
+      if (
+        editedAway &&
+        (!titleText || (!query.strict && !matchesEditedSearchTitle(query, titleText)))
+      )
+        continue;
       const rowId =
         isTitle && rootId
           ? recallTargetKey('title', roomId, rootId)
           : recallTargetKey('message', roomId, id);
       if (candidates.has(rowId)) continue;
       const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
+      const tier = recallTextTier(query, titleText ?? body, !!isTitle);
+      if (query.strict && !tier) continue;
       const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;
-      const snippet = title?.summaryText ?? getPlainSnippet(event, content, body, anchors, t);
-      const breadcrumbRoot = isTitle ? undefined : rootId;
-      const breadcrumbTitle = breadcrumbRoot ? getSummary(roomId, breadcrumbRoot) : undefined;
-      const pendingEdit = id !== event.event_id && !rootId;
-      const openHit = () =>
-        open(
-          roomId,
-          target,
-          pendingEdit
-            ? {
-                readOriginal,
-                resolveTarget: (original) => select(roomId, event.event_id, id, original),
-              }
-            : {
-                authorize: () => canOpen(room, event.sender) && hit.authorize(title),
-              }
-        );
+      const snippet = titleText ?? getPlainSnippet(event, content, body, anchors, t);
       candidates.set(rowId, {
         id: rowId,
         kind: 'message',
         recallRank: { key: rowId, start: 0, ts: event.origin_server_ts, tier, score: 0 },
-        onSelect: () => void openHit(),
-        ...(pendingEdit && { openRecall: openHit }),
+        onSelect: () => void open(roomId, target, { authorize }),
         senderName:
           getMemberDisplayName(room, event.sender) ??
           getMxIdLocalPart(event.sender) ??
           event.sender,
         roomName: room.name,
-        threadName: breadcrumbRoot
-          ? breadcrumbTitle?.summaryText ||
-            (breadcrumbRoot === id
-              ? ''
-              : getRootPreview(
-                  room,
-                  breadcrumbRoot,
-                  entryFor(roomId, breadcrumbRoot)?.threadRecord.presentation.rootPreviewText
-                ))
-          : undefined,
-        ...(breadcrumbRoot && {
-          threadTitleKey: recallTargetKey('title', roomId, breadcrumbRoot),
-          titleInfo: breadcrumbTitle,
-        }),
+        threadName:
+          rootId && !isTitle
+            ? title ||
+              (rootId === id
+                ? ''
+                : getRootPreview(room, rootId, entryFor(roomId, rootId)?.rootPreviewText))
+            : undefined,
         snippet,
         highlights,
         timestamp: event.origin_server_ts,
       });
     }
-    const titles = new Map<string, ServerTitle>();
-    const titleRevisions = new Map<string, readonly ThreadSummaryInfo[]>();
-    for (const hit of hits) {
-      const { room, event, target } = hit;
-      const { threadRootId: rootId, mainEventId, threadTitle } = target;
-      if (!room || !rootId) continue;
-      const roomId = event.room_id;
-      const id = recallTargetKey('title', roomId, rootId);
-      const evidence = getTitleEvidence(roomId, rootId);
-      if (evidence?.revisions.length) titleRevisions.set(id, evidence.revisions);
-      if ((!threadTitle && rootId !== mainEventId) || titles.has(id)) continue;
-      const title = evidence?.title;
-      if (!title?.summaryText) continue;
-      titles.set(id, {
-        ...title,
-        openTitle: () =>
-          open(
-            roomId,
-            { mainEventId: title.eventId ?? rootId, threadRootId: rootId, threadTitle: true },
-            {
-              authorize: () => {
-                if (!canOpen(room, event.sender) || !hit.authorize(title)) return false;
-                const current = project().getSummary(roomId, rootId);
-                return sameTitleRevision(current, title) && current?.eventTs === title.eventTs;
-              },
-            }
-          ),
-      });
-    }
-    return {
-      items: [...candidates.values()],
-      titles: titles.size ? titles : EMPTY_TITLES,
-      titleRevisions,
-    };
+    return [...candidates.values()];
   })();
 
   const encryptedRooms = useMemo(
@@ -371,21 +286,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   return {
     status,
     items,
-    titles,
-    titleRevisions,
-    readPaintRevision,
-    canUseTitle: (key, info) => {
-      if (!key.startsWith('["title",')) return true;
-      const [, roomId, rootId] = JSON.parse(key) as ['title', string, string];
-      return canUseSearchTitle(client.getRoom(roomId), sessionId, roomId, rootId, info);
-    },
-    canKeepUntitledThread: ({ roomId, threadId, fromRecentVisit }) => {
-      const room = client.getRoom(roomId);
-      if (!room) return false;
-      const thread = room.getThread(threadId);
-      const root = getThreadRootCandidate(room, threadId, thread);
-      return root ? hasRedactedThreadDiscussion(thread, root) : fromRecentVisit === true;
-    },
     encryptedRooms,
     openSearchPage: (searchTerm) =>
       openDestination({

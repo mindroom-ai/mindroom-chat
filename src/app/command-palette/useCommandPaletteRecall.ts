@@ -197,16 +197,11 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       if (!room) return [];
       let threadRootId = entry.threadRootId;
       let threadName: string | undefined;
-      let threadTitleKey: string | undefined;
-      let titleInfo: RecallEntry['titleInfo'];
       if (entry.kind === 'message') {
         const rootId = threadRootId ?? entry.eventId;
-        const titleKey = recallTargetKey('title', entry.roomId, rootId);
-        const title = history.entries.get(titleKey);
-        if (title && history.current(title)) {
-          threadName = title.text;
-          titleInfo = title.titleInfo;
-        } else if (rootId !== entry.eventId) {
+        const title = history.entries.get(recallTargetKey('title', entry.roomId, rootId));
+        if (title && history.current(title)) threadName = title.text;
+        else if (rootId !== entry.eventId) {
           const root = history.entries.get(recallTargetKey('message', entry.roomId, rootId));
           threadName =
             root && history.current(root)
@@ -217,10 +212,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
           if (threadRootId || room.getThread(rootId) || indexedThreads.has(indexKey))
             threadName = '';
         }
-        if (threadName !== undefined) {
-          threadRootId = rootId;
-          if (!byMeaning) threadTitleKey = titleKey;
-        }
+        if (threadName !== undefined) threadRootId = rootId;
       }
       const select = async () => {
         const opened = await open(
@@ -247,7 +239,6 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
             {
               ...row,
               kind: 'thread',
-              titleInfo: entry.titleInfo,
               roomId: entry.roomId,
               threadId: entry.eventId,
               summaryText:
@@ -259,7 +250,6 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
               ...row,
               kind: 'message',
               threadName,
-              ...(threadTitleKey && { threadTitleKey, titleInfo }),
               senderName: getMemberDisplayName(room, entry.sender) ?? entry.sender,
               ...preview(start, byMeaning),
               timestamp: entry.timestamp,

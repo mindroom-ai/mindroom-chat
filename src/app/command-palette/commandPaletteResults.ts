@@ -28,7 +28,6 @@ export type CommandPaletteLocalSection = {
   phrase: number;
   /** By row ID. */
   marks: ReadonlyMap<string, CommandPaletteMarks>;
-  overflow?: () => Iterable<CommandPaletteMatch<ExecutableCommandPaletteItem>>;
 };
 
 type Source = Pick<CommandPaletteSource, 'actions' | 'commands' | 'rooms' | 'threads' | 'getUsers'>;
@@ -53,8 +52,7 @@ const getSearchedActions = ({ actions, commands }: Source): Source['actions'] =>
 const matchSection = (
   sectionId: LocalSectionId,
   { source, tab, query }: SearchOptions,
-  representedDmRooms: ReadonlySet<string> = new Set(),
-  onOverflow?: (remaining: NonNullable<CommandPaletteLocalSection['overflow']>) => void
+  representedDmRooms: ReadonlySet<string> = new Set()
 ): CommandPaletteMatch<ExecutableCommandPaletteItem>[] => {
   const limit = getCommandPaletteSectionLimit(sectionId, tab);
   const typed = query.text.length > 0;
@@ -72,7 +70,6 @@ const matchSection = (
         historyFirst: tab === 'threads',
         query,
         config: { ...commandPaletteSearchConfig.threads, limit },
-        onOverflow,
       });
     case 'rooms': {
       const matches = matchCommandPaletteSection({
@@ -150,24 +147,20 @@ export const getCommandPaletteLocalSections = (
   );
   const sections = getCommandPaletteSectionOrder(tab, typed)
     .filter((id): id is LocalSectionId => id !== 'messages')
-    .map((id) => {
-      let overflow: CommandPaletteLocalSection['overflow'];
-      const matches =
+    .map((id) => ({
+      id,
+      matches:
         (id === preferred ? preferredMatches : undefined) ??
-        matchSection(id, options, representedDmRooms, (remaining) => {
-          overflow = remaining;
-        });
-      return { id, matches, overflow };
-    });
+        matchSection(id, options, representedDmRooms),
+    }));
   if (tab === 'all' && typed) {
     // Array sort is stable: equal grades keep the order above.
     sections.sort((left, right) => gradeOf(right.matches) - gradeOf(left.matches));
   }
   return sections
     .filter(({ id, matches }) => matches.length > 0 || (id === 'users' && typed))
-    .map(({ id, matches, overflow }) => ({
+    .map(({ id, matches }) => ({
       id,
-      ...(overflow && { overflow }),
       items: matches.map(({ item }) => item),
       phrase: Math.max(0, ...matches.map(({ phrase = 0 }) => phrase)),
       marks: new Map(matches.map(({ item, marks }) => [item.id, marks])),

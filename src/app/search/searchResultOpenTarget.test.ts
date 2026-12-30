@@ -5,13 +5,12 @@ import {
   getThreadSummaryStateSnapshot,
 } from '../event-store/threads/threadSummaryState';
 import {
-  loadSearchHitOriginal,
-  resolveSearchOriginalThread,
+  fetchSearchHitThread,
   getSearchResultOpenTarget,
+  projectSearchHit,
+  searchThreadTitles,
   resolveSyncSearchHitThread,
 } from './searchResultOpenTarget';
-import { parseRecallQuery } from './recallIndex';
-import { projectSearchPages } from './useMessageSearch';
 
 vi.mock('../event-store/cache/db', () => ({
   loadCachedThreadSummaries: vi.fn().mockResolvedValue(new Map()),
@@ -167,54 +166,41 @@ describe('search hit thread resolution', () => {
     expect(sync(edit('$missing'), room, true)).toEqual({ threadRootId: '$missing' });
   });
 
-  it('reads raw originals without publishing a bundle that arrives after a cache clear', async () => {
+  it('fetchSearchHitThread checks room first, stores bundled titles, and propagates errors', async () => {
     const fetchRoomEvent = vi.fn();
-    const loaded = ev('$loaded', THREAD_REL);
-    const room = mkRoom({ $loaded: new MatrixEvent(loaded) });
+    const room = mkRoom({ $loaded: new MatrixEvent(ev('$loaded', THREAD_REL)) });
     const client = { getRoom: () => room, fetchRoomEvent } as unknown as MatrixClient;
-    const run = (id: string, s?: string) => loadSearchHitOriginal(client, ROOM, id, s);
-    expect(await run('$loaded')).toEqual(loaded);
+    const run = (id: string, s?: string) => fetchSearchHitThread(client, ROOM, id, s);
+    expect(await run('$loaded')).toEqual({ threadRootId: ROOT });
     expect(fetchRoomEvent).not.toHaveBeenCalled();
 
-    const notice = ev('$title', titleOf('Plan'));
-    fetchRoomEvent.mockResolvedValueOnce(notice);
-    const original = await run('$title');
-    expect(original).toEqual(notice);
-    expect(resolveSearchOriginalThread(room, '$title', original || undefined)).toEqual({
+    fetchRoomEvent.mockResolvedValueOnce(ev('$reply', THREAD_REL));
+    expect(await run('$reply')).toEqual({ threadRootId: ROOT });
+    fetchRoomEvent.mockResolvedValueOnce(ev('$title', titleOf('Plan')));
+    expect(await run('$title')).toEqual({
       threadRootId: ROOT,
       threadTitle: true,
       titleSender: BASE.sender,
     });
-    const root = ev(ROOT, {}, bundled('$t2', 'Bundled', 5000));
-    let finish!: (event: typeof root) => void;
-    fetchRoomEvent.mockReturnValueOnce(
-      new Promise<typeof root>((resolve) => {
-        finish = resolve;
-      })
-    );
-    const lookup = run(ROOT, 's1');
-    clearThreadSummarySharedState();
-    finish(root);
-    expect(await lookup).toEqual(root);
-    expect(getThreadSummaryStateSnapshot('s1', ROOM).get(ROOT)).toBeUndefined();
-    fetchRoomEvent.mockResolvedValueOnce(ev('$removed', {}, { redacted_because: {} }));
-    expect(await run('$removed')).toBe(false);
+    fetchRoomEvent.mockResolvedValueOnce(ev(ROOT, {}, bundled('$t2', 'Bundled', 5000)));
+    expect(await run(ROOT, 's1')).toEqual({ threadRootId: ROOT });
+    expect(getThreadSummaryStateSnapshot('s1', ROOM).get(ROOT)?.summaryText).toBe('Bundled');
+    fetchRoomEvent.mockResolvedValueOnce(ev('$solo'));
+    expect(await run('$solo')).toBeNull();
     fetchRoomEvent.mockRejectedValueOnce(new Error('503'));
     await expect(run('$err')).rejects.toThrow('503');
   });
 
   it('compares index, cache, local root, and hit bundles chronologically', () => {
     const hit = ev(ROOT, {}, bundled('$s2', 'Newer hit', 5000));
-    const context = { events_before: [], events_after: [], profile_info: {} };
     const cache = { summaryText: 'Older cache', eventTs: 2000 };
     const resolve = (ts: number, text: string, index?: typeof cache) =>
-      projectSearchPages(
-        [{ items: [{ event: hit, rank: 1, context }], highlights: [], hidden: 0 }],
-        parseRecallQuery(''),
-        () => mkRoom({ [ROOT]: new MatrixEvent(ev(ROOT, {}, bundled('$loc', text, ts))) }),
+      searchThreadTitles(
+        [projectSearchHit(hit, getSearchResultOpenTarget(hit), mkRoom())],
         undefined,
-        { localTitle: () => index ?? cache }
-      ).getSummary(ROOM, ROOT)?.summaryText;
+        () => mkRoom({ [ROOT]: new MatrixEvent(ev(ROOT, {}, bundled('$loc', text, ts))) }),
+        () => [index, cache]
+      )(ROOM, ROOT)?.summaryText;
     expect(resolve(1000, 'Old')).toBe('Newer hit');
     expect(resolve(9000, 'New')).toBe('New');
     expect(resolve(9000, 'New', { summaryText: 'Index latest', eventTs: 20000 })).toBe(

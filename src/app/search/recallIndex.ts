@@ -151,22 +151,6 @@ const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uin
 };
 export const recallTextTier = (query: RecallQuery, text: string, title = false) =>
   match(query, folded(text), title).tier;
-const titlePromotion = (query: RecallQuery) => {
-  const term = query.terms.length === 1 ? query.terms[0] : undefined;
-  const fourLetters =
-    term && /^ ?\p{L}{4}/u.test(term.exact)
-      ? { ...query, terms: [{ ...term, reverse: term.reverse.slice(1) }] }
-      : undefined;
-  return (tier: number, words: string) =>
-    tier >= 2 &&
-    tier < PHRASE_TIER &&
-    (tier !== 2 || !term || (!!fourLetters && match(fourLetters, words, true).tier > 0));
-};
-export const recallTitleMatch = (query: RecallQuery, text: string) => {
-  const words = folded(text);
-  const { tier } = match(query, words, true);
-  return { tier, promoteTitle: titlePromotion(query)(tier, words) ? (true as const) : undefined };
-};
 export const compareRecallWords = (a: RecallWordRank, b: RecallWordRank) =>
   b.tier - a.tier ||
   (a.tier === 1 ? b.score - a.score : 0) ||
@@ -260,11 +244,18 @@ export class RecallIndex {
     }
     const ranked = winners.sort(compareRecallWords);
     if (titlesOnly) return ranked.slice(0, limit);
-    const promotes = titlePromotion(query);
+    const term = query.terms.length === 1 ? query.terms[0] : undefined;
+    const fourLetters =
+      term && /^ ?\p{L}{4}/u.test(term.exact)
+        ? { ...query, terms: [{ ...term, reverse: term.reverse.slice(1) }] }
+        : undefined;
     let remaining = limit;
     for (const hit of ranked) {
       if (hit.tier < 2) break;
-      if (!isTitle(hit.key) || !promotes(hit.tier, this.docs.get(hit.key)!.text)) continue;
+      if (hit.tier >= PHRASE_TIER || !isTitle(hit.key)) continue;
+      const text = this.docs.get(hit.key)!.text;
+      if (hit.tier === 2 && term && (!fourLetters || !match(fourLetters, text, true).tier))
+        continue;
       hit.promoteTitle = true;
       if (--remaining === 0) break;
     }
