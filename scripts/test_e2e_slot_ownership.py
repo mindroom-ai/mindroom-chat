@@ -237,10 +237,12 @@ touch "$STATE/fail-down"
         self.install("npx", '#!/bin/sh\ntouch "$STATE/hang-probe"\nexit 1\n')
         self.cancel_suite_probe()
 
-    def test_refused_agent_root_is_named_and_claim_is_retained(self) -> None:
-        scripts = self.app / "scripts"
+    def use_real_agent_stack(self) -> None:
         for name in ("agent-stack/stack.py", "matrix_http.py"):
-            (scripts / name).write_bytes((REPOSITORY / "scripts" / name).read_bytes())
+            (self.app / "scripts" / name).write_bytes((REPOSITORY / "scripts" / name).read_bytes())
+
+    def test_refused_agent_root_is_named_and_claim_is_retained(self) -> None:
+        self.use_real_agent_stack()
         elsewhere = self.tmp / "elsewhere"
         elsewhere.mkdir()
         agents = self.tmp / "agents"
@@ -303,18 +305,25 @@ esac
         self.assertEqual(self.log.read_text().count("down --volumes"), 2)
         self.assertFalse((self.tmp / "down-too-soon").exists())
 
-    def test_benchmarks_do_not_delete_a_concurrent_or_lost_claims_data(self) -> None:
-        # Run the actual remote payload locally in the fixture; restrict its /tmp roots to our directory.
-        self.install("remote", r'''#!/bin/bash
+    def install_benchmark_runner(self) -> None:
+        # Run the actual remote payload in this fixture, with private roots and runner artifacts.
+        self.install("remote", '''#!/bin/bash
 while [[ "$1" = -* ]]; do
   case "$1" in
-    --env) export "${2/\/tmp\/rw-/$STATE/rw-}"; shift ;;
+    --env) export "$2"; shift ;;
     --timeout) shift ;;
   esac
   shift
 done
 shift 3
-exec "$@"
+rc=0
+"$@" || rc=$?
+if [[ -d test-results/perf/real-work ]]; then
+  artifacts=$(mktemp -d "$STATE/artifacts.XXXXXXXX")
+  mv test-results "$artifacts/"
+  printf 'mrc: test results in %s/test-results\\n' "$artifacts"
+fi
+exit "$rc"
 ''')
         self.install("mktemp", '''#!/bin/bash
 if [[ "$1" = -d && "$2" = /tmp/rw-* ]]; then set -- -d "$STATE/${2##*/}"; fi
@@ -323,6 +332,43 @@ exec "$REAL_MKTEMP" "$@"
         mktemp = shutil.which("mktemp")
         assert mktemp is not None
         self.env.update(MRC_REMOTE_TEST=str(self.tmp / "bin/remote"), REAL_MKTEMP=mktemp)
+
+    def test_benchmark_success_collects_artifacts_and_reclaims_private_roots(self) -> None:
+        self.install_benchmark_runner()
+        self.use_real_agent_stack()
+        self.install("npx", FAKE_NPX.replace("out=", '''if [ "$1" = playwright ]; then
+  mkdir -p test-results/perf/real-work "$E2E_AGENT_STACK_ROOT/slot-3"
+  printf '{}\\n' > "$E2E_AGENT_STACK_ROOT/slot-3/state.json"
+  printf '%s\\n' "$MINDROOM_BUILD_VERSION" > test-results/perf/real-work/measured-commit
+  printf '%s\\n' "$E2E_AGENT_STACK_ROOT" > "$STATE/benchmark-root"
+  exit 0
+fi
+out=''', 1) + 'mkdir -p "$out/assets"\nprintf "served" > "$out/assets/app.js"\n')
+        matrix = self.command("perf/real-work/matrix", self.sha)
+        for slot in ("3", "03"):
+            with self.subTest(slot=slot):
+                out = self.tmp / f"success-{slot}"
+                result = subprocess.run([*matrix, str(out), f"dev:{slot}"], cwd=self.app, env=self.env,
+                                        capture_output=True, text=True, timeout=15)
+                agent_root = Path((self.tmp / "benchmark-root").read_text().strip())
+                self.assertFalse((agent_root / "slot-3").exists(), "real stack.py did not remove its state directory")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((out / "dev-3/measured-commit").read_text().strip(), self.sha)
+                self.assertEqual((out / "dev-3/served-build/assets/app.js").read_text(), "served")
+                self.assertFalse(agent_root.parent.exists(), f"retained private root, lock exists: {(agent_root / 'slot-3.lock').is_file()}")
+
+    def test_benchmark_rejects_duplicate_and_out_of_range_slots(self) -> None:
+        self.env["MRC_REMOTE_TEST"] = str(self.tmp / "unexpected-remote")
+        matrix = self.command("perf/real-work/matrix", self.sha, str(self.tmp / "invalid"))
+        for targets, diagnostic in (("dev:03,dev:3", "dev-3 given twice"), ("dev:100", "bad host:slot")):
+            with self.subTest(targets=targets):
+                result = subprocess.run([*matrix, targets], cwd=self.app, env=self.env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(diagnostic, result.stderr)
+
+    def test_benchmarks_do_not_delete_a_concurrent_or_lost_claims_data(self) -> None:
+        self.install_benchmark_runner()
         (self.app / "scripts/agent-stack/stack.py").write_text(
             'import os\nfrom pathlib import Path\nPath(os.environ["STATE"], "stack-down").touch()\n'
         )

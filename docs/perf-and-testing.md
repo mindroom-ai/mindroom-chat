@@ -122,7 +122,9 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   ```bash
   scripts/perf/real-work/matrix.sh <commit> <out-dir> <host>:<slot>[,<host>:<slot>...] [-- NAME=VALUE...]
   ```
-  Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
+  Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`).
+  Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
+  Benchmarks run the requested commit's slot script; older scripts without exclusive slot claims require isolated runners with idle slots, not shared hosts.
 - **`compare.mjs`**: computes per-label, per-metric medians, percent change, and range overlap across run directories:
   ```bash
   node scripts/perf/real-work/compare.mjs --base <dir>... --head <dir>... [--json]

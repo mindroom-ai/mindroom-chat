@@ -38,6 +38,7 @@
 # The slot runner owns teardown; this wrapper only collects artifacts and removes its private
 # directory after success with no agent state left.
 # On failure or abrupt interruption, inspect the retained directory before cleaning up.
+# Older archived slot scripts do not claim slots; use isolated runners with idle slots, not shared hosts.
 # Exits non-zero when any run failed or left no results, and lists which.
 set -euo pipefail
 
@@ -84,8 +85,11 @@ IFS=',' read -r -a entries <<<"$targets"
 for entry in "${entries[@]}"; do
   host=${entry%%:*}
   slot=${entry#*:}
-  case "$slot" in '' | *[!0-9]*) echo "matrix: bad host:slot entry: $entry" >&2; exit 2 ;; esac
-  [ "$host" != "$entry" ] || { echo "matrix: bad host:slot entry: $entry" >&2; exit 2; }
+  if [[ "$host" = "$entry" || ! "$slot" =~ ^[0-9]{1,2}$ ]]; then
+    echo "matrix: bad host:slot entry: $entry (slot must be 0-99)" >&2
+    exit 2
+  fi
+  slot=$((10#$slot))
   # The host goes into paths and the run directory's name.
   [[ "$host" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "matrix: bad host:slot entry: $entry" >&2; exit 2; }
   name=$host-$slot
@@ -118,7 +122,9 @@ finish() {
     mkdir -p test-results/perf/real-work/served-build/assets
     cp \"\$E2E_SNAPSHOT_ROOT/builds/$commit/assets/\"*.js test-results/perf/real-work/served-build/assets/ || true
   fi
-  if [ \"\$rc\" = 0 ] && ! compgen -G \"\$E2E_AGENT_STACK_ROOT/slot-*\" >/dev/null; then
+  # stack.py removes slot-$slot on down but deliberately leaves slot-$slot.lock.
+  state=\"\$E2E_AGENT_STACK_ROOT/slot-$slot\"
+  if [[ \"\$rc\" = 0 && ! -e \"\$state\" && ! -L \"\$state\" ]]; then
     cd / && rm -rf -- \"\$run_dir\"
   else
     echo \"matrix: keeping \$run_dir for recovery\" >&2
