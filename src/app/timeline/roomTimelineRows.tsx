@@ -344,9 +344,9 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     dayDivider: false,
   };
   const projection = {
-    turnFolds: o.turnFolds,
+    // The caller already includes folded tails in hiddenIds, alongside its other hidden rows.
+    turnFolds: o.turnFolds && { breaks: o.turnFolds.breaks },
     membershipFolds: o.silentRuns,
-    threadLoadOlderAt: o.threadLoadOlderAt,
     isMessageHidden: isMessageHidden(o),
   };
   const getEvent = (index: number) => o.threadEvents[index];
@@ -365,8 +365,9 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         ? THREAD_ONE_LINE_ESTIMATE_PX.compact
         : THREAD_ONE_LINE_ESTIMATE_PX.comfortable;
     }
-    const row = timelineRow(event, projection, eventIndex);
-    const { id, loadOlder, turn, silent, hasMessage } = row;
+    const row = getRow(event);
+    const { id, turn, silent, hasMessage } = row;
+    const loadOlder = eventIndex === o.threadLoadOlderAt;
     const breakPx = turn ? disclosureMin(o) : 0;
     const tilePx = breakPx + (loadOlder ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0);
     if (!hasMessage && !row.fold) return tilePx;
@@ -493,19 +494,25 @@ const ROW_HIDING_PLANS = [
 ] as const;
 
 type RowHidingPlan = (typeof ROW_HIDING_PLANS)[number];
-type RowHidingData = Partial<Pick<TimelineMessageData, RowHidingPlan>>;
+type RowHidingData = Pick<TimelineMessageData, 'approvalTimeline'> &
+  Partial<Pick<TimelineMessageData, Exclude<RowHidingPlan, 'approvalTimeline'>>>;
 
-const planHidesRow = (plan: RowHidingPlan, data: RowHidingData, id: string) =>
-  data[plan]?.hiddenEventIds.has(id) &&
-  (plan !== 'pasteAttachments' || !data.attachmentSends?.byAnchor.has(id));
+const planCanHideRow = (plan: RowHidingPlan, data: RowHidingData, id: string) =>
+  plan !== 'pasteAttachments' || !data.attachmentSends?.byAnchor.has(id);
 
-/** The existing measurement resets need IDs; mounted reads need only membership in these plans. */
-export function* plannedHiddenTimelineRowIds(data: RowHidingData): Iterable<string> {
+/** Sizing needs the union; reuse the approval set when no other plan hides a row. */
+export function plannedHiddenTimelineRowIds(data: RowHidingData): ReadonlySet<string> {
+  const approvalIds = data.approvalTimeline.hiddenEventIds;
+  let ids: Set<string> | undefined;
   for (const plan of ROW_HIDING_PLANS) {
-    for (const id of data[plan]?.hiddenEventIds ?? []) {
-      if (planHidesRow(plan, data, id)) yield id;
+    if (plan === 'approvalTimeline') continue;
+    const hidden = data[plan]?.hiddenEventIds;
+    if (!hidden?.size) continue;
+    for (const id of hidden) {
+      if (planCanHideRow(plan, data, id)) (ids ??= new Set(approvalIds)).add(id);
     }
   }
+  return ids ?? approvalIds;
 }
 
 /** Message visibility before the caller applies summaries, secret cards, canvases or folds. */
@@ -525,7 +532,8 @@ export const isTimelineRowHidden = (
 ): boolean => {
   const id = event.getId() ?? '';
   for (const plan of ROW_HIDING_PLANS) {
-    if (planHidesRow(plan, messageData, id)) return true;
+    if (messageData[plan]?.hiddenEventIds.has(id) && planCanHideRow(plan, messageData, id))
+      return true;
   }
   const sender = event.getSender();
   if (sender && ignoredUsersSet.has(sender)) return true;
@@ -785,7 +793,6 @@ export const renderTimelineTiles = (p: {
   const projection = {
     turnFolds: turnView,
     membershipFolds: threadId ? p.silentRuns : membershipFolds?.view,
-    threadLoadOlderAt: p.threadLoadOlderAt,
   };
   const mountedProjection = {
     ...projection,
@@ -861,6 +868,10 @@ export const renderTimelineTiles = (p: {
     const eventIndex = item.index - leadingOffset;
     const event = getRowEvent(eventIndex);
     if (!event) return p.captureRowEvents?.run(item.key, () => null) ?? null;
+    const loadOlder = eventIndex === p.threadLoadOlderAt;
+    if (item.size === 0 && omitsEmptyTimelineTile(event, turnView?.hiddenIds, loadOlder)) {
+      return p.captureRowEvents?.run(item.key, () => null) ?? null;
+    }
     const {
       id,
       turn: turnBreak,
@@ -868,11 +879,7 @@ export const renderTimelineTiles = (p: {
       membershipDisclosure: membershipFold,
       silent: silentRunFold,
       hasMessage,
-      loadOlder,
-    } = timelineRow(event, projection, eventIndex);
-    if (item.size === 0 && !loadOlder && omitsEmptyTimelineTile(event, turnView?.hiddenIds)) {
-      return p.captureRowEvents?.run(item.key, () => null) ?? null;
-    }
+    } = timelineRow(event, projection);
     const context = rowContexts.get(eventIndex);
     let row: TimelineMessageRow | undefined;
     if (hasMessage && context && !context.inQuietRun) {

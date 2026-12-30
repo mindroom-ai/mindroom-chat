@@ -759,7 +759,7 @@ it('counts visible attachments across both edges of sparse mounted author groups
   }
 });
 
-it('reads a scheduled break, its represented tail and the pre-fold messages independently', () => {
+it('uses hidden IDs for a scheduled tail without looking up its closed anchor', () => {
   const event = (id: string, minute: number) =>
     toEvent({ id, minute, sender: '@maya:x', type: 'm.room.message' });
   const head = event('$schedule', 1);
@@ -769,19 +769,21 @@ it('reads a scheduled break, its represented tail and the pre-fold messages inde
     hiddenIds: ['$schedule', '$later-prompt'],
     scheduled: { firstTs: head.getTs(), lastTs: tail.getTs() },
   };
-  const turnFolds = viewThreadTurnFolds([scheduled], () => false);
-  const projection = { turnFolds, threadLoadOlderAt: 1 };
-  expect(timelineRow(head, projection, 0)).toMatchObject({
+  const turnFolds = {
+    ...viewThreadTurnFolds([scheduled], () => false),
+    get closedAnchorById(): never {
+      throw new Error('Closed anchor lookup belongs to reply and unread policies');
+    },
+  };
+  const projection = { turnFolds };
+  expect(timelineRow(head, projection)).toMatchObject({
     hasMessage: false,
     skipsContext: false,
     fold: { dated: true, unread: true, replyAnchorId: '$later-prompt' },
-    loadOlder: false,
   });
-  expect(timelineRow(tail, projection, 1)).toMatchObject({
+  expect(timelineRow(tail, projection)).toMatchObject({
     hasMessage: false,
     skipsContext: true,
-    foldedInto: '$schedule',
-    loadOlder: true,
   });
   expect(
     timelineRow(head, { turnFolds: viewThreadTurnFolds([scheduled], () => true) })

@@ -152,15 +152,9 @@ describe('the tiles of a folded turn', () => {
     expect(mounted(false, [40, 42, 40, 40]).map(([id]) => id)).toEqual([ROOT, '$a1', '$a2', '$a3']);
   });
 
-  it('keep the Load Older line that stands at a hidden row', () => {
-    const { estimateSize } = threadTimelineRowSizing({
-      compactLayout: false,
-      threadEvents: events,
-      hiddenIds: new Set(['$a2']),
-      threadLoadOlderAt: 2,
-    });
+  it('keeps the inline Load Older control on a zero-height folded tail', () => {
     const loadOlder = { threadLoadOlderAt: 2, threadLoadOlderNode: <p data-row="true">line</p> };
-    expect(mounted(false, [40, 42, estimateSize(2), 40], events, loadOlder)).toEqual([
+    expect(mounted(false, [40, 42, 0, 40], events, loadOlder)).toEqual([
       [ROOT, [ROOT]],
       ['$a1', ['break']],
       ['$a2', ['line']],
@@ -176,6 +170,7 @@ describe('the tiles of a folded turn', () => {
       compactLayout: false,
       threadEvents: rows,
       turnFolds,
+      hiddenIds: turnFolds.hiddenIds,
       threadLoadOlderAt: 2,
       threadUnreadId: '$a1',
     });
@@ -213,10 +208,12 @@ describe('the tiles of a folded turn', () => {
 
 describe('the estimates of a folded turn', () => {
   const estimates = (open: boolean) => {
+    const turnFolds = viewThreadTurnFolds([fold], () => open);
     const { estimateSize } = threadTimelineRowSizing({
       compactLayout: false,
       threadEvents: events,
-      turnFolds: viewThreadTurnFolds([fold], () => open),
+      turnFolds,
+      hiddenIds: turnFolds.hiddenIds,
     });
     return events.map((_, index) => estimateSize(index));
   };
@@ -237,11 +234,16 @@ describe('the estimates of a folded turn', () => {
         threadEvents: events,
       };
       const closedTurn = viewThreadTurnFolds([fold], () => false);
-      const closed = threadTimelineRowSizing({ ...baseline, turnFolds: closedTurn }).estimateSize;
+      const closed = threadTimelineRowSizing({
+        ...baseline,
+        turnFolds: closedTurn,
+        hiddenIds: closedTurn.hiddenIds,
+      }).estimateSize;
       const withControl = threadTimelineRowSizing({
         ...baseline,
         threadLoadOlderAt: 1,
         turnFolds: closedTurn,
+        hiddenIds: closedTurn.hiddenIds,
       }).estimateSize;
       const withoutFold = threadTimelineRowSizing(baseline).estimateSize;
       const open = threadTimelineRowSizing({
@@ -270,11 +272,14 @@ describe('the estimates of a folded turn', () => {
         threadEvents,
         isScheduledPromptRow: (event: MatrixEvent) => event === first || event === second,
       };
-      const sizes = (open: boolean) =>
-        threadTimelineRowSizing({
+      const sizes = (open: boolean) => {
+        const turnFolds = viewThreadTurnFolds([{ ...fold, scheduled }], () => open);
+        return threadTimelineRowSizing({
           ...sizing,
-          turnFolds: viewThreadTurnFolds([{ ...fold, scheduled }], () => open),
+          turnFolds,
+          hiddenIds: turnFolds.hiddenIds,
         }).estimateSize;
+      };
       const standalone = (row: MatrixEvent) =>
         estimateThreadRowHeight(row, undefined, { compact, compactRhythm: true });
       const open = sizes(true);
@@ -303,11 +308,13 @@ describe('the estimates of a folded turn', () => {
         },
       },
     });
+    const turnFolds = viewThreadTurnFolds([{ ...fold, scheduled }], () => false);
     const size = (after: MatrixEvent) =>
       threadTimelineRowSizing({
         compactLayout: false,
         threadEvents: [root!, first!, last!, after],
-        turnFolds: viewThreadTurnFolds([{ ...fold, scheduled }], () => false),
+        turnFolds,
+        hiddenIds: turnFolds.hiddenIds,
       }).estimateSize(3);
 
     expect(size(reply) - size(human)).toBe(24);
