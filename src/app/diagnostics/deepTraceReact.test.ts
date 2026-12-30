@@ -133,6 +133,10 @@ it('bounds duplicate samples, drops abandoned chains, and forgets pending sample
   expect(samples().map((data) => data?.depth)).toEqual([50, 51]);
   schedule(48);
   await clearDeepTrace();
+  schedule(51);
+  expect(samples().map((data) => data?.depth)).toEqual([51]);
+
+  await clearDeepTrace();
   schedule(49);
   const stale = observe();
   await setDeepTraceEnabled(false);

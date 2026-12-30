@@ -335,7 +335,7 @@ export const readKeyboardTraceSnapshot = (doc: Document) => ({
 
 // Keep the synchronous V8 probe out of web and mobile bundles.
 const TRACE_REACT =
-  import.meta.env.VITE_MINDROOM_DESKTOP === '1' || import.meta.env.MODE === 'test';
+  import.meta.env?.VITE_MINDROOM_DESKTOP === '1' || import.meta.env?.MODE === 'test';
 const STATIC_EVENT_NAMES = new Set([
   'calls.agent_camera.interrupted',
   'calls.agent_camera.recovered',
