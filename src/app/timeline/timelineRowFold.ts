@@ -60,9 +60,6 @@ export const genuineReplyEventId = (event: MatrixEvent): string | undefined => {
   return replyEventId;
 };
 
-/** An explicit reply to an in-place scheduled prompt still quotes it, except for automatic answers. */
-export const quotesInPlaceScheduledPrompt = (trustedAgent: boolean): boolean => !trustedAgent;
-
 /** Whether `event` continues the group of the row above it: same sender, kind, day, and soon after. */
 export const continuesGroup = (above: MatrixEvent, event: MatrixEvent): boolean =>
   inSameDay(above.getTs(), event.getTs()) &&

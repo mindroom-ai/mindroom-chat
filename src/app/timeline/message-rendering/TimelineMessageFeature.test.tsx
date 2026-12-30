@@ -50,6 +50,7 @@ import { PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { attachmentSendRows } from '../attachmentSendRows';
+import { projectTimelineReply } from '../timelineReply';
 
 vi.mock('../../messages/edit/MessageEditor', () => ({ MessageEditor: () => null }));
 
@@ -220,7 +221,7 @@ const rowFor = (event: MatrixEvent, index = 0, previousEventId?: string): Timeli
   eventId: event.getId()!,
   event,
   index,
-  previousEventId,
+  reply: projectTimelineReply(event, previousEventId),
   timelineSet: {} as EventTimelineSet,
   collapse: false,
   highlighted: true,
@@ -237,6 +238,7 @@ const mountFeature = async (
     focusEventId?: string;
     scheduledTiles?: boolean;
     isHiddenByPluginId?: (id: string) => boolean;
+    ignoredUsersSet?: Set<string>;
     replyCards?: TimelineMessageData['replyCards'];
     attachmentSends?: TimelineMessageData['attachmentSends'];
     pasteAttachments?: TimelineMessageData['pasteAttachments'];
@@ -328,7 +330,7 @@ const mountFeature = async (
             size: options?.scheduledTiles ? estimateSize(index) : 40,
             lane: 0,
           })),
-          ignoredUsersSet: new Set(),
+          ignoredUsersSet: options?.ignoredUsersSet ?? new Set(),
           showHiddenEvents: false,
           timelineSet,
           turnFolds,
@@ -2055,6 +2057,7 @@ describe('timeline message feature', () => {
   });
 
   it('reveals a scheduled member for Find and a direct jump, without echoing hidden prompts', async () => {
+    const { threadTimelineRowSizing } = await import('../roomTimelineRows');
     const { Message } = await import('../../messages/Message');
     const { timelineFindEntries } = await import('../find/timelineFindEntries');
     const { buildTimelineFindIndex } = await import('../find/timelineFindIndex');
@@ -2140,6 +2143,32 @@ describe('timeline message feature', () => {
       .find(({ props }) => props.mEvent === events[4]);
     expect(humanAfterHidden).toBeDefined();
     expect(humanAfterHidden?.props.reply).toBeUndefined();
+
+    const root = message('$thread', '@alice:example.org');
+    const prompt = events[3]!;
+    const ignoredUsersSet = new Set([agent]);
+    const ignored = await mountFeature(
+      [root, prompt, events[4]!].map((event, index) => rowFor(event, index)),
+      '$thread',
+      undefined,
+      {
+        tilePlacement: { start: 0 },
+        ignoredUsersSet,
+      }
+    );
+    const ignoredReply = ignored.renderer.root
+      .findAllByType(Message)
+      .find(({ props }) => props.mEvent === events[4]);
+    expect(ignoredReply).toBeDefined();
+    expect(ignoredReply?.props.reply).toBeUndefined();
+    const estimate = (reply: MatrixEvent) =>
+      threadTimelineRowSizing({
+        compactLayout: true,
+        threadEvents: [root, prompt, reply],
+        isHiddenForContext: (event) => ignoredUsersSet.has(event.getSender() ?? ''),
+        replyContext: ignored.data,
+      }).estimateSize(2);
+    expect(estimate(events[4]!)).toBe(estimate(message('$human', '@alice:example.org')));
 
     const entries = timelineFindEntries({
       events,

@@ -28,6 +28,8 @@ import {
   resolveTimelineLayoutMetrics,
 } from './timelineRowEstimate';
 
+import { projectTimelineReply } from './timelineReply';
+
 trustAgentsOfViewer('@viewer:example.org');
 
 const BASE_TS = 1_700_000_000_000;
@@ -114,11 +116,11 @@ type ThreadOpts = Parameters<typeof estimateThreadRowHeight>[2];
 type RoomOpts = Parameters<typeof estimateRoomRowHeight>[2];
 const collapse = { collapse: true };
 const continuedH = (e: MatrixEvent, o: ThreadOpts = { compact: false }) =>
-  estimateThreadRowHeight(e, undefined, { ...o, ...collapse });
+  estimateThreadRowHeight(e, projectTimelineReply(e), { ...o, ...collapse });
 const threadH = (e: MatrixEvent, a?: MatrixEvent, o: ThreadOpts = { compact: false }) =>
-  estimateThreadRowHeight(e, a?.getId(), o);
+  estimateThreadRowHeight(e, projectTimelineReply(e, a?.getId()), o);
 const roomH = (e: MatrixEvent, a?: MatrixEvent, o?: RoomOpts) =>
-  estimateRoomRowHeight(e, a?.getId(), o);
+  estimateRoomRowHeight(e, projectTimelineReply(e, a?.getId()), o);
 
 const relSet = (targetId: string, relType: string, eventType: string, list: MatrixEvent[]) => {
   const bucket = { getRelations: () => list };

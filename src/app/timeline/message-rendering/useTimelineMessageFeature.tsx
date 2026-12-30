@@ -131,7 +131,7 @@ import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
 import { renderAttachmentSendContent } from './renderAttachmentSendContent';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
-import { quotesInPlaceScheduledPrompt } from '../timelineRowFold';
+import { projectTimelineReply, visibleTimelineReply } from '../timelineReply';
 
 const roomStateVersions = new WeakMap<RoomState, number>();
 const getRoomStateVersion = (state: RoomState | undefined) => {
@@ -179,24 +179,6 @@ const latestConfirmedOwnMessage = (
 ): MatrixEvent | undefined => {
   const latest = [...events].reverse().find((event) => canEditMessageEvent(client, event));
   return latest && isConfirmedMatrixEventId(latest.getId()) ? latest : undefined;
-};
-
-/**
- * Whether the row quotes what it replies to: a genuine reply (not a thread fallback) to a message
- * that does not show right above it (`previousEventId`, from `foldTimelineRowContexts`). A shelf
- * anchor can stand for multiple runs, so it does not replace a quote of the individual receipt.
- */
-const shouldShowReply = (
-  row: TimelineMessageRow,
-  { workflowRunShelves, pluginGroups }: TimelineMessageData
-): string | undefined => {
-  const replyEventId = genuineReplyEventId(row.event);
-  return replyEventId !== undefined &&
-    (replyEventId !== row.previousEventId ||
-      workflowRunShelves?.byAnchor.has(replyEventId) ||
-      pluginGroups?.byAnchor.has(replyEventId))
-    ? replyEventId
-    : undefined;
 };
 
 /**
@@ -901,13 +883,11 @@ export const useTimelineMessageFeature = ({
         </CollapsibleMessage>
       );
       const cards = data.replyCards?.byReply.get(eventId);
-      let replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
-      // Quote an in-place prompt for an explicit human reply, but not an automatic answer.
-      const localTarget =
-        kind !== 'sticker' && !replyEventId && quotesInPlaceScheduledPrompt(isAgentReply)
-          ? row.scheduledReplyTarget
-          : undefined;
-      replyEventId ??= localTarget?.getId();
+      const reply = visibleTimelineReply(
+        row.reply === undefined ? projectTimelineReply(event) : row.reply,
+        isAgentReply
+      );
+      const replyEventId = reply?.eventId;
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -1104,7 +1084,7 @@ export const useTimelineMessageFeature = ({
                 <Reply
                   room={eventRoom}
                   replyEventId={replyEventId}
-                  localTarget={localTarget}
+                  localTarget={reply?.localTarget}
                   threadRootId={event.threadRootId}
                   timelineSet={timelineSet}
                   data-event-id={replyEventId}

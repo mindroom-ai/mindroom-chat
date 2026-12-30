@@ -9,7 +9,6 @@ import {
   type Ref,
 } from 'react';
 import { InlineCanvasPlacementContext } from '../messages/canvas/inlineCanvasPlacement';
-import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
 import { countTimelineAttachments, visibleSendAttachments } from './timelineAttachmentCount';
 import { historicalActivityBoundary, historicalActivityText } from '../plugins/historicalActivity';
 import {
@@ -53,21 +52,20 @@ import {
   estimateThreadRowHeight,
   type MessageRowEstimateOptions,
 } from './timelineRowEstimate';
-import { replyNeedingNoQuote } from './pluginHiddenRows';
+import { projectTimelineReply, type TimelineReplyContext } from './timelineReply';
 import {
   continuesTimelineAuthor,
   foldMountedTimelineRowContexts,
   genuineReplyEventId,
   omitsEmptyTimelineTile,
   previousTimelineRow,
-  quotesInPlaceScheduledPrompt,
   rowOwnsDate,
   rowOwnsUnread,
   startsTimelineDay,
   timelineRow,
   type ThreadAuthorContinuation,
 } from './timelineRowFold';
-import { closedTurnRow, type ThreadTurnFold, type ThreadTurnFoldView } from './threadTurnFolds';
+import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
   heldFoldHeight,
@@ -182,7 +180,7 @@ export type ThreadRowSizingOptions = SharedRowSizingOptions & {
   silentRuns?: MembershipFoldView;
   getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
   continuesAfterMetadata?: ThreadAuthorContinuation;
-  isScheduledPromptRow?: TimelineMessageData['isScheduledPromptRow'];
+  replyContext?: TimelineReplyContext;
   groupStartIndex?: number;
 };
 
@@ -302,7 +300,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     );
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
-    const bodyPx = estimateRoomRowHeight(event, prior?.row.id, {
+    const bodyPx = estimateRoomRowHeight(event, projectTimelineReply(event, prior?.row.id), {
       historicalActivityBody,
       collapse,
       ...estimateOpts,
@@ -343,8 +341,9 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
   };
   const getEvent = (index: number) => o.threadEvents[index];
   const getRow = (event: MatrixEvent) => timelineRow(event, projection);
+  const replyProjection = { ...o.replyContext, turnFolds: o.turnFolds, getRow };
   const authorOptions = {
-    breaksAuthorGroup: o.isScheduledPromptRow,
+    breaksAuthorGroup: o.replyContext?.isScheduledPromptRow,
     continuesAfterMetadata: o.continuesAfterMetadata,
     groupStartIndex: o.groupStartIndex,
   };
@@ -384,23 +383,15 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         eventIndex,
         authorOptions
       );
-    const scheduledPromptId =
-      prior?.row.fold?.replyAnchorId ??
-      (prior?.row.hasMessage &&
-      prior.row.id === genuineReplyEventId(event) &&
-      o.isScheduledPromptRow?.(prior.event)
-        ? prior.row.id
-        : undefined);
-    const replyAbove = scheduledPromptId
-      ? (trustedAgent: boolean) =>
-          quotesInPlaceScheduledPrompt(trustedAgent) ? undefined : scheduledPromptId
-      : prior?.row.fold
-        ? undefined
-        : prior?.row.id;
+    const reply = projectTimelineReply(
+      event,
+      prior?.row.fold ? prior.row.fold.replyAnchorId : prior?.row.id,
+      replyProjection
+    );
     return (
       chromePx +
       pastePx +
-      estimateThreadRowHeight(event, replyAbove, {
+      estimateThreadRowHeight(event, reply, {
         ...estimateOpts,
         ...contentOpts,
         collapse,
@@ -590,8 +581,8 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
     a.collapse === b.collapse &&
     a.multiAttachmentGroup === b.multiAttachmentGroup &&
     a.highlighted === b.highlighted &&
-    a.previousEventId === b.previousEventId &&
-    a.scheduledReplyTarget === b.scheduledReplyTarget &&
+    a.reply?.eventId === b.reply?.eventId &&
+    a.reply?.localTarget === b.reply?.localTarget &&
     quiet?.length === nextQuiet?.length &&
     // Run markers share the parent's timelineSet and never collapse or highlight.
     !quiet?.some((marker, index) => {
@@ -812,6 +803,13 @@ export const renderTimelineTiles = (p: {
       isTimelineRowHidden(event, p),
   };
   const getRow = (event: MatrixEvent) => timelineRow(event, mountedProjection);
+  const replyProjection = {
+    ...messageData,
+    threadEventMap: threadId ? messageData.threadEventMap : undefined,
+    turnFolds: turnView,
+    getRow,
+    isHiddenByPluginId: p.isHiddenByPluginId,
+  };
   const getRoomAbsoluteIndex = (index: number): number | undefined => {
     for (let position = (p.windowStart ?? 0) + index; position >= 0; position -= 1) {
       const entry = p.roomRowEntries?.[position];
@@ -900,26 +898,6 @@ export const renderTimelineTiles = (p: {
           ? [{ eventId, event: marker, index, timelineSet, collapse: false, highlighted: false }]
           : [];
       });
-      const isHiddenReply = (replyId: string) => {
-        const target = messageData.threadEventMap?.get(replyId);
-        return (
-          (p.isHiddenByPluginId ?? NEVER_HIDDEN)(replyId) ||
-          messageData.voiceTranscripts.hiddenEventIds.has(replyId) ||
-          captionShowsHiddenPaste(messageData.pasteAttachments, id, replyId) ||
-          (!!target &&
-            !closedTurnRow(turnView, replyId)?.row?.replyAnchorId &&
-            messageData.isScheduledPromptRow?.(target) === true &&
-            getRow(target).skipsContext)
-        );
-      };
-      const inPlaceId = context.inPlaceReplyEventId;
-      const inPlaceTarget =
-        threadId &&
-        inPlaceId &&
-        genuineReplyEventId(event) === inPlaceId &&
-        !isHiddenReply(inPlaceId)
-          ? messageData.threadEventMap?.get(inPlaceId)
-          : undefined;
       row = {
         eventId: id,
         event,
@@ -928,11 +906,7 @@ export const renderTimelineTiles = (p: {
         collapse: context.collapse,
         multiAttachmentGroup: context.multiAttachmentGroup,
         highlighted: p.focusItem?.eventId === id && p.focusItem.highlight,
-        previousEventId: replyNeedingNoQuote(event, inPlaceId, isHiddenReply),
-        scheduledReplyTarget:
-          inPlaceTarget && messageData.isScheduledPromptRow?.(inPlaceTarget)
-            ? inPlaceTarget
-            : undefined,
+        reply: projectTimelineReply(event, context.inPlaceReplyEventId, replyProjection),
         quietRun,
       };
     }

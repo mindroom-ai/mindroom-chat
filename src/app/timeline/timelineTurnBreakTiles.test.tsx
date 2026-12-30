@@ -10,6 +10,7 @@ import { estimateThreadRowHeight, resolveTimelineLayoutMetrics } from './timelin
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
+import { projectTimelineReply } from './timelineReply';
 
 // A folded turn's rows mount no tile once sized as nothing; its first row draws the break, alone
 // while the turn is folded and above its own row while it is open.
@@ -267,7 +268,9 @@ describe('the estimates of a folded turn', () => {
       const sizing = {
         compactLayout: compact,
         threadEvents,
-        isScheduledPromptRow: (event: MatrixEvent) => event === first || event === second,
+        replyContext: {
+          isScheduledPromptRow: (event: MatrixEvent) => event === first || event === second,
+        },
       };
       const sizes = (open: boolean) => {
         const turnFolds = viewThreadTurnFolds([{ ...fold, scheduled }], () => open);
@@ -333,7 +336,10 @@ describe('the estimates of a folded turn', () => {
               threadEvents: [...before, after],
               turnFolds,
               hiddenIds: turnFolds.hiddenIds,
-              isScheduledPromptRow: (event) => scheduled.hiddenIds.includes(event.getId() ?? ''),
+              replyContext: {
+                threadEventMap: new Map(before.map((event) => [event.getId()!, event])),
+                isScheduledPromptRow: (event) => scheduled.hiddenIds.includes(event.getId() ?? ''),
+              },
               getRowTimelineSet: () => room.getUnfilteredTimelineSet(),
             }).estimateSize(before.length);
           expect.soft(size(reply) - size(plain), `scheduled run open=${open}`).toBe(quotePx);
@@ -348,11 +354,27 @@ describe('the estimates of a folded turn', () => {
     const [root, first, second, answer] = events;
     const options = { compact: false, compactRhythm: true };
     const rootPx = estimateThreadRowHeight(root!, undefined, options);
-    const firstPx = estimateThreadRowHeight(first!, root?.getId(), options);
+    const firstPx = estimateThreadRowHeight(
+      first!,
+      projectTimelineReply(first!, root?.getId()),
+      options
+    );
     const grouped = { ...options, collapse: true };
-    const secondOpenPx = estimateThreadRowHeight(second!, first?.getId(), grouped);
-    const answerOpenPx = estimateThreadRowHeight(answer!, second?.getId(), grouped);
-    const answerClosedPx = estimateThreadRowHeight(answer!, root?.getId(), options);
+    const secondOpenPx = estimateThreadRowHeight(
+      second!,
+      projectTimelineReply(second!, first?.getId()),
+      grouped
+    );
+    const answerOpenPx = estimateThreadRowHeight(
+      answer!,
+      projectTimelineReply(answer!, second?.getId()),
+      grouped
+    );
+    const answerClosedPx = estimateThreadRowHeight(
+      answer!,
+      projectTimelineReply(answer!, root?.getId()),
+      options
+    );
     expect(estimates(false)).toEqual([rootPx, 34, 0, answerClosedPx]);
     expect(estimates(true)).toEqual([rootPx, firstPx + 34, secondOpenPx, answerOpenPx]);
   });

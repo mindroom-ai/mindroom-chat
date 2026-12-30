@@ -1258,6 +1258,22 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');
   const groupStartIndex = forkPrefix.parent ? ownStartIndex : undefined;
+  const replyContext = useMemo(
+    () => ({
+      ...rowHidingPlans,
+      pasteAttachments,
+      threadEventMap: threadState.threadEventMap,
+      isScheduledPromptRow,
+      isHiddenByPluginId,
+    }),
+    [
+      rowHidingPlans,
+      pasteAttachments,
+      threadState.threadEventMap,
+      isScheduledPromptRow,
+      isHiddenByPluginId,
+    ]
+  );
   const { estimateSize, getItemKey } = useMemo(() => {
     void rowDataRevision; // SDK events and relations can change in place.
     return threadTimelineRowSizing({
@@ -1268,7 +1284,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadLoadOlderAt,
       threadUnreadId,
       continuesAfterMetadata,
-      isScheduledPromptRow,
+      replyContext,
       groupStartIndex,
       disclosureMinPx,
       isHiddenForContext: isHiddenBeforeTurnFolds,
@@ -1292,7 +1308,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     disclosureMinPx,
     groupStartIndex,
     isHiddenBeforeTurnFolds,
-    isScheduledPromptRow,
+    replyContext,
     env.compactLayout,
     env.foldedBodyPx,
     feature.manualExpansionState,
@@ -1821,24 +1837,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const messageData = useMemo(
     () => ({
-      ...rowHidingPlans,
-      pasteAttachments,
+      ...replyContext,
       threadSummaryTimeline,
       secretRequestTimeline: { hiddenEventIds: drawnSecretRequestIds },
       handleOpenReply,
       forkPrefixEventIds,
-      threadEventMap: threadState.threadEventMap,
-      isScheduledPromptRow,
     }),
     [
-      rowHidingPlans,
-      pasteAttachments,
+      replyContext,
       threadSummaryTimeline,
       drawnSecretRequestIds,
       handleOpenReply,
       forkPrefixEventIds,
-      threadState.threadEventMap,
-      isScheduledPromptRow,
     ]
   );
 

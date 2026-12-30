@@ -73,7 +73,7 @@ import {
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
 import type { MessageLinkCard } from '../plugins/messageLinks';
-import { genuineReplyEventId } from './timelineRowFold';
+import { visibleTimelineReply, type TimelineReply } from './timelineReply';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { coarseDisclosureQuery, disclosure } from './TimelineDisclosure.css';
 
@@ -736,12 +736,11 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
 /** Intrinsic message height, including its quote and author chrome but not timeline dividers. */
 export const estimateThreadRowHeight = (
   event: MatrixEvent,
-  replyAbove: string | ((trustedAgent: boolean) => string | undefined) | undefined,
+  reply: TimelineReply | null | undefined,
   opts: MessageRowEstimateOptions
 ): number => {
   const entry = resolveRowEstimate(event, opts);
   if (entry.px === 0) return 0;
-  const replyId = event.getType() !== 'm.sticker' ? genuineReplyEventId(event) : undefined;
   let bodyPx = entry.px;
   const caption = opts.attachmentCaption;
   if (caption) {
@@ -753,9 +752,7 @@ export const estimateThreadRowHeight = (
     const filePx = file ? (file.event === event ? entry.px : memberPx(file)) - base : 0;
     bodyPx = memberPx(caption) + filePx;
   }
-  const replyAboveId =
-    typeof replyAbove === 'function' ? replyAbove(entry.trustedAgent) : replyAbove;
-  if (replyId && replyId !== replyAboveId) bodyPx += ROW.reply;
+  if (visibleTimelineReply(reply, entry.trustedAgent)) bodyPx += ROW.reply;
   if (opts.compact || entry.isSummaryMarker) return bodyPx;
   // Compact rhythm trims 2 px on each side of the body and halves the default
   // 16 px author-group gap. The same sender's rows already had no gap to halve.
@@ -777,7 +774,7 @@ export const estimateThreadRowHeight = (
 /** Intrinsic room row height, including state notices and the thread badge. */
 export const estimateRoomRowHeight = (
   event: MatrixEvent,
-  replyAboveId: string | undefined,
+  reply: TimelineReply | null | undefined,
   opts: Omit<MessageRowEstimateOptions, 'compact'> & {
     threadBadge?: boolean;
     historicalActivityBody?: string;
@@ -790,6 +787,6 @@ export const estimateRoomRowHeight = (
   const rowPx = opts.historicalActivityBody
     ? (opts.chronologicalRoom ? 4 : ROW.base) +
       20 * countWrappedLines(opts.historicalActivityBody, opts.wrapChars ?? COL.wrap)
-    : estimateThreadRowHeight(event, replyAboveId, { ...opts, compact: false });
+    : estimateThreadRowHeight(event, reply, { ...opts, compact: false });
   return rowPx === 0 ? 0 : rowPx + (opts.threadBadge ? EXTRA.badge : 0);
 };
