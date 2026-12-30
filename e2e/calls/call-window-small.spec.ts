@@ -21,12 +21,6 @@ import { defined } from '../../src/test/utils/defined';
 test.use({
   viewport: { width: 1280, height: 800 },
   video: 'off',
-  launchOptions: {
-    ...CHROMIUM_WITH_SCROLLBARS,
-    args: [
-      '--disable-features=IsolateSandboxedIframes,OverlayScrollbar,OverlayScrollbars,FluentOverlayScrollbar',
-    ],
-  },
 });
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -261,30 +255,64 @@ test('a short group stage fits one row and lets the keyboard reach the remaining
   await expect(last).toBeInViewport();
 });
 
-test('the native group scrollbar thumb can be dragged at the face floor', async ({ page }) => {
-  const callWindow = await openVoiceCall(page, 340, 259, true, true, 'two');
-  const list = callWindow.getByRole('list', { name: 'People in the call' });
-  const last = list.getByRole('listitem', { name: 'Quinn Ellis' });
-  await expect(last).not.toBeInViewport();
-  const rail = await list.evaluate((row) => {
+const scrollbar = (list: Locator) =>
+  list.evaluate((row) => {
     const { x, y, height } = row.getBoundingClientRect();
+    const css = getComputedStyle(row);
     return {
       x: x + row.clientWidth / 4,
       y: y + (row.clientHeight + height) / 2,
-      thickness: height - row.clientHeight,
       travel: row.clientWidth / 2,
+      thickness: height - row.clientHeight,
+      color: css.scrollbarColor,
+      width: css.scrollbarWidth,
+      ruleHeight: getComputedStyle(row, '::-webkit-scrollbar').height,
     };
   });
-  // Assert a classic scrollbar is present, then drag from inside its start-position thumb.
-  // Do not click the track or use a wheel: those can work even when the thumb is clipped.
-  expect(rail.thickness).toBeGreaterThan(0);
-  await page.mouse.move(rail.x, rail.y);
-  await page.mouse.down();
-  expect(await list.evaluate((row) => row.scrollLeft)).toBe(0);
-  await page.mouse.move(rail.x + rail.travel, rail.y, { steps: 12 });
-  await page.mouse.up();
-  await expect(last).toBeInViewport({ ratio: 1, timeout: 1500 });
+
+test('the short group row uses the 8 px scrollbar rule with standard headless Chromium', async ({
+  page,
+}) => {
+  const callWindow = await openVoiceCall(page, 340, 259, true, true, 'two');
+  const list = callWindow.getByRole('list', { name: 'People in the call' });
+  const rail = await scrollbar(list);
+  // Headless can suppress a native rail. The custom track, when present, must still be 8 px.
+  expect(rail).toMatchObject({ width: 'auto', color: 'auto', ruleHeight: '8px' });
+  expect([0, 8]).toContain(rail.thickness);
 });
+
+const classicScrollbarTest = test.extend({
+  launchOptions: [
+    {
+      ...CHROMIUM_WITH_SCROLLBARS,
+      args: [
+        '--disable-features=IsolateSandboxedIframes,OverlayScrollbar,OverlayScrollbars,FluentOverlayScrollbar',
+      ],
+    },
+    { scope: 'worker' },
+  ],
+});
+
+classicScrollbarTest(
+  'the native group scrollbar thumb can be dragged at the face floor',
+  async ({ page }) => {
+    const callWindow = await openVoiceCall(page, 340, 259, true, true, 'two');
+    const list = callWindow.getByRole('list', { name: 'People in the call' });
+    const last = list.getByRole('listitem', { name: 'Quinn Ellis' });
+    await expect(last).not.toBeInViewport();
+    const rail = await scrollbar(list);
+    // Drag from the starting thumb, without a track click or wheel that could bypass clipping.
+    expect(rail.thickness).toBe(8);
+    const stage = await boxOf(callWindow.locator('[data-call-stage="voice"]'));
+    expect(rail.y + rail.thickness / 2).toBeLessThanOrEqual(stage.y + stage.height);
+    await page.mouse.move(rail.x, rail.y);
+    await page.mouse.down();
+    expect(await list.evaluate((row) => row.scrollLeft)).toBe(0);
+    await page.mouse.move(rail.x + rail.travel, rail.y, { steps: 12 });
+    await page.mouse.up();
+    await expect(last).toBeInViewport({ ratio: 1, timeout: 1500 });
+  }
+);
 
 /** The call view's code: its chunk in the production build, its module on the dev server. */
 const CALL_PANEL_CODE = /\/(assets\/CallPanel-[^/]*\.js|src\/app\/calls\/CallPanel\.tsx)(\?|$)/;

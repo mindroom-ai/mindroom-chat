@@ -199,7 +199,9 @@ export const VoiceGroupFaces = style([
         overflowX: 'auto',
         overflowY: 'hidden',
         // Blink/WebKit use the app's 8 px track, even with the OS set to classic scrollbars.
-        '@supports': { 'selector(::-webkit-scrollbar)': { scrollbarWidth: 'auto' } },
+        '@supports': {
+          'selector(::-webkit-scrollbar)': { scrollbarWidth: 'auto', scrollbarColor: 'auto' },
+        },
       },
     },
     selectors: {
