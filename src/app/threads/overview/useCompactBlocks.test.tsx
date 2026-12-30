@@ -270,36 +270,79 @@ it('places the oldest cold Back window from saved rows, not from the old pixel i
   expect(visibleSpacerKeys(view)).toEqual([]);
 });
 
-it.each([10, 250])('prepares End and reverses above groups with %i px cards', (tailHeight) => {
-  layout = setupLayout({
-    gap: 0,
-    clampScrollTop: true,
-    rowHeight: (row) =>
-      ids.slice(60).includes(row.dataset.scrollAnchor ?? '') ? tailHeight : getHeight(row),
-  });
-  let end = () => {};
-  const { view } = mount({
-    shown: [
-      ...cardGroup(ids.slice(0, 60)),
-      ...ids.slice(60).map((id) => ({ key: id, rootIds: [id] })),
-    ],
-    rowGap: 0,
-    estimateHeight: 100,
-    onEnd: (prepare) => {
-      end = prepare;
-    },
-  });
-  tick(2);
-  act(() => end());
-  view.scrollTop = view.scrollHeight;
-  layout.scroll(view, view.scrollTop);
-  expect(view.scrollTop + view.clientHeight).toBeCloseTo(view.scrollHeight);
-  expect(anchor(view, '$row95')?.getBoundingClientRect().bottom).toBeCloseTo(clientHeight);
-  expect(visibleSpacerKeys(view)).toEqual([]);
-  layout.scroll(view, view.scrollTop - clientHeight / 2);
-  expect(visibleSpacerKeys(view)).toEqual([]);
-  expect(captureScrollAnchors(view).anchors.length).toBeGreaterThan(0);
-});
+it.each([
+  { input: 'scrollbar', tailHeight: 10 },
+  { input: 'scrollbar', tailHeight: 250 },
+  { input: 'native', tailHeight: 10 },
+  { input: 'native', tailHeight: 250 },
+  { input: 'takeover', tailHeight: 250 },
+  { input: 'typing', tailHeight: 250 },
+  { input: 'resize', tailHeight: 250 },
+])(
+  'handles a $input scroll to the end of groups with $tailHeight px cards',
+  ({ input, tailHeight }) => {
+    let extra = 0;
+    layout = setupLayout({
+      gap: 0,
+      clampScrollTop: true,
+      rowHeight: (row) => {
+        const id = row.dataset.scrollAnchor;
+        return ids.slice(60).includes(id ?? '')
+          ? tailHeight + (id === '$row95' ? extra : 0)
+          : getHeight(row);
+      },
+    });
+    let end = () => {};
+    const takingOver = input === 'takeover';
+    const { view } = mount({
+      shown: [
+        ...cardGroup(ids.slice(0, 60)),
+        ...ids.slice(60).map((id) => ({ key: id, rootIds: [id] })),
+      ],
+      rowGap: 0,
+      estimateHeight: 100,
+      indexPending: takingOver,
+      memory: takingOver
+        ? new Map([['!room', { scrollTop: 7200, anchors: [{ key: '$pending', offset: 0 }] }]])
+        : undefined,
+      onEnd: (prepare) => {
+        end = prepare;
+      },
+    });
+    tick(2);
+    expect(anchor(view, '$row95')).toBeNull();
+    if (input === 'scrollbar') act(() => end());
+    if (takingOver) expect(view.dataset.ready).toBe('false');
+    if (input === 'typing') {
+      const editor = view.appendChild(document.createElement('textarea'));
+      editor.focus();
+    }
+    if (input === 'resize') {
+      width = 320;
+      layout.resize();
+    }
+    // Simulate the browser's native scroll write and event, without preparing End first.
+    view.scrollTop = view.scrollHeight;
+    const requested = view.scrollTop;
+    layout.scroll(view, requested);
+    if (takingOver || input === 'typing' || input === 'resize') {
+      expect(view.scrollTop).toBe(requested);
+      expect(view.scrollHeight - view.clientHeight).toBeGreaterThan(requested);
+      return;
+    }
+    expect(view.scrollTop + view.clientHeight).toBeCloseTo(view.scrollHeight);
+    expect(anchor(view, '$row95')?.getBoundingClientRect().bottom).toBeCloseTo(clientHeight);
+    expect(visibleSpacerKeys(view)).toEqual([]);
+    const bottom = view.scrollTop;
+    extra = 75;
+    layout.resize();
+    tick(2);
+    expect(view.scrollTop).toBe(bottom);
+    layout.scroll(view, view.scrollTop - clientHeight / 2);
+    expect(visibleSpacerKeys(view)).toEqual([]);
+    expect(captureScrollAnchors(view).anchors.length).toBeGreaterThan(0);
+  }
+);
 
 it('measures in blocks, slides without detaching staying cards, and remounts evicted rows without shifting', () => {
   const { view } = mount();

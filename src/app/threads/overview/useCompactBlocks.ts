@@ -100,7 +100,8 @@ export function useCompactBlocks(options: Options) {
       end: false,
       input: 0,
       onWrite: undefined as (() => void) | undefined,
-      measure: undefined as ((reason?: 'scroll' | 'advance' | 'check') => boolean) | undefined,
+      measure: undefined as
+        ((reason: 'scroll' | 'advance' | 'check', allowNativeEnd?: boolean) => boolean) | undefined,
       wake: undefined as (() => void) | undefined,
       clearResizeTimer: undefined as (() => void) | undefined,
       gesture: undefined as { id: string; pointer?: number } | undefined,
@@ -353,7 +354,7 @@ export function useCompactBlocks(options: Options) {
       if (takeover) state.placed = state.left = true;
       const wake = takeover || state.end;
       state.end = false;
-      if (state.measure() || wake) flushSync(render);
+      if (state.measure('scroll', !wake && !isRestoredScroll) || wake) flushSync(render);
     };
     const onResize = () => {
       if (!state.measure) return;
@@ -620,8 +621,41 @@ export function useCompactBlocks(options: Options) {
         render();
       else if (hasWork()) state.wake?.();
     };
-    state.measure = (reason = 'scroll') => {
-      if (reason === 'scroll') return runLayout(reason);
+    state.measure = (reason, allowNativeEnd) => {
+      if (reason === 'scroll') {
+        const before = snapshot;
+        const previousTop = measuredTop;
+        const changed = runLayout(reason);
+        // Only a new scroll into the provisional last screen counts, not a resize or Back write.
+        if (
+          allowNativeEnd &&
+          estimate !== undefined &&
+          changed &&
+          hole &&
+          before === snapshot &&
+          previousTop !== undefined &&
+          measuredTop !== undefined &&
+          measuredTop > previousTop
+        ) {
+          const bottom = measuredTop + geometry.viewportHeight + 1; // Native extent is rounded.
+          if (
+            (before?.rows.at(-1)?.bottom ?? Infinity) <= bottom &&
+            view.scrollHeight <= bottom &&
+            geometry.visible.some((id) => !heights.has(id))
+          ) {
+            const active = view.ownerDocument.activeElement;
+            if (!(
+              view.contains(active) &&
+              active?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')
+            )) {
+              prepareEnd();
+              view.scrollTop = view.scrollHeight - view.clientHeight;
+              return false;
+            }
+          }
+        }
+        return changed;
+      }
       state.end = false;
       // Advance from the last pass; only an external invalidation needs fresh geometry.
       if (reason === 'check') runLayout(reason);
