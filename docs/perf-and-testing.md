@@ -210,6 +210,7 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
 - **Options (before `<command>`):** `--snapshot[=<rev>]` runs in a clean archive copy (`$E2E_SNAPSHOT_ROOT/slot-<n>`, default `/tmp/mindroom-client-e2e`, implies `--fresh`); `--preview` builds and serves via `vite preview` (implies `--snapshot`; specs importing `/src/` need the dev server); `--fresh` starts an empty homeserver and deletes it on exit; `--rtc` starts/stops `scripts/e2e-rtc.sh` around the homeserver.
 - **Concurrency and live-slot contract:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up`, `down`, and `build` take none).
   An ordinary run exclusively claims `/tmp/mindroom-slots/<n>.live.json`, the same path used by `live.py` in `mindroom-ai/dev`, regardless of `E2E_SNAPSHOT_ROOT`.
+  `E2E_LIVE_SLOTS_DIR` overrides that directory only for isolated tests and must not be set on shared hosts.
   `up` and `down` are explicit operator commands and bypass claims for `live.py`; do not run them by hand on someone else's slot.
   `scripts/e2e-slot.sh build [<rev>]` prepares the shared commit preview without a slot.
 - **Manual recovery:** If a run is killed abruptly or teardown fails, its claim stays and shows the runner PID and command in non-JSON text.
@@ -253,7 +254,7 @@ scripts/push-gate.sh <checkout> --slot <n> [--rev <commit>] [--base <rev>]
 
 Runs all checks in parallel against a clean archive of `--rev` (default `HEAD`, `--base` default `origin/main`; `--slot` accepts a single slot or comma list like `46,47`; auto-enters `nix develop` if Node < 24):
 
-- `build`: `e2e-slot --preview` production build plus `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
+- `build`: slot-free `e2e-slot.sh build <rev>` production build plus `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
 - `tsc` and `strict`: `config/tsconfig.app.json` and `config/tsconfig.strict.json`.
 - `lint`: ESLint on changed files in `base...rev` (or full `npm run lint` when `eslint.config.mjs`, `scripts/eslint-shared.mjs`, `scripts/eslint-raw-folds-elements.mjs`, `tsconfig.json`, or `config/tsconfig.strict.json` changed).
 - `vitest`: full unit suite with one automatic rerun of failed test files.

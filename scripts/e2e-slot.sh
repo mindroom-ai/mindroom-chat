@@ -62,7 +62,8 @@ main() {
     unset E2E_PLUGIN_DIRS MINDROOM_CLIENT_PLUGINS
     tree="$(mktemp -d "$snapshots/build-source.XXXXXXXX")"
     trap 'rm -rf -- "$tree"' EXIT
-    prepare_snapshot "${1:-HEAD}"
+    resolve_snapshot "${1:-HEAD}"
+    run_child unpack_snapshot
     run_child build_preview "$sha"
     exit
   fi
@@ -121,6 +122,7 @@ main() {
     exit
   fi
 
+  # A separate reservation directory is only for isolated tests.
   live_dir="${E2E_LIVE_SLOTS_DIR:-/tmp/mindroom-slots}"
   [[ "$live_dir" = /* ]] || live_dir="$repo/$live_dir"
   live="$live_dir/$slot.live.json"
@@ -146,11 +148,12 @@ main() {
   if [ "$fresh" = 1 ]; then run_child check_idle; fi
 
   if [ -n "$snapshot_rev" ]; then
+    resolve_snapshot "$snapshot_rev"
     tree="$snapshots/slot-$slot"
     require_slot
     rm -rf -- "$tree"
     mkdir -p "$tree"
-    prepare_snapshot "$snapshot_rev"
+    run_child unpack_snapshot
     # A server already listening on the slot port serves other code: do not reuse it.
     export E2E_REUSE_EXISTING_SERVER=0
     echo "e2e-slot $slot: snapshot of ${sha:0:12} in $tree" >&2
@@ -228,9 +231,8 @@ setup_snapshots() {
   private_dir "$snapshots"
 }
 
-prepare_snapshot() {
+resolve_snapshot() {
   sha="$(git rev-parse --verify --quiet --end-of-options "$1^{commit}")" || fail "$1 is not a commit"
-  run_child unpack_snapshot
   export MINDROOM_BUILD_VERSION="$sha"
 }
 
@@ -348,7 +350,11 @@ stop_owned() {
       E2E_LIVEKIT_SERVICE_URL='' step compose --progress quiet up -d --wait
     fi
   fi
-  if [ "${cleanup_agents:-0}" = 1 ]; then step agent_stack_down; fi
+  if [ "${cleanup_agents:-0}" = 1 ]; then
+    step agent_stack_down
+    step check_ports --wait "$E2E_APP_PORT" "${E2E_PORT-$E2E_APP_PORT}"
+    if [ "${forced_abort:-0}" = 1 ]; then failed=1; fi
+  fi
   [ "$failed" = 0 ]
 }
 
@@ -379,16 +385,20 @@ run_child() {
 
 interrupt_slot() {
   trap '' INT TERM
-  local pid sig i
+  local pid sig i rounds delay
   pid=$(jobs -p)
   if [ -n "$pid" ]; then
-    # Give Playwright time to stop its detached web server before escalating.
     for sig in INT TERM KILL; do
       kill "-$sig" -- "-$pid" 2>/dev/null || break
       [ "$sig" != KILL ] || break
-      for ((i = 0; i < 20; i++)); do
+      rounds=20 delay=0.1
+      if [ "${cleanup_agents:-0}" = 1 ]; then
+        # Allow Playwright's default 60s hook timeout plus time to stop its detached web server.
+        if [ "$sig" = INT ]; then rounds=65 delay=1; else forced_abort=1; fi
+      fi
+      for ((i = 0; i < rounds; i++)); do
         kill -0 -- "-$pid" 2>/dev/null || break 2
-        sleep 0.1
+        sleep "$delay"
       done
     done
     wait "$pid" || true

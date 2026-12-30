@@ -6,6 +6,7 @@ import errno
 import json
 import re
 import shutil
+import socket
 import subprocess
 import time
 import unittest
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from scripts.test_e2e_plugin_dirs import FAKE_NPX, HAS_FLOCK, REPOSITORY, PluginDirTestCase
 
-DOCKER = """#!/bin/bash
+DOCKER = """#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 case "$1" in
   ps)
@@ -39,6 +40,43 @@ touch "$STATE/command-running"
 while [ ! -e "$STATE/finish-command" ]; do sleep 0.1; done
 rm -f "$STATE/command-running"
 """
+# The listener starts in a separate session, as Playwright's web server does.
+DETACHED_WORKLOAD = '''
+import os, signal, socket, subprocess, sys, time
+from pathlib import Path
+
+mode, port = sys.argv[1:]
+state = Path(os.environ["STATE"])
+ready = state / "listener-ready"
+if mode == "listener":
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", int(port)))
+        listener.listen()
+        ready.touch()
+        deadline = time.monotonic() + 25
+        while not (state / "stop-listener").exists() and time.monotonic() < deadline:
+            time.sleep(0.025)
+    sys.exit()
+
+server = subprocess.Popen([sys.executable, __file__, "listener", port], start_new_session=True,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def interrupt(*_):
+    time.sleep(2.8)  # Model a worker finishing afterAll before webServer teardown.
+    server.terminate()
+    server.wait(timeout=4)
+    (state / "finished-gracefully").touch()
+    sys.exit(130)
+
+signal.signal(signal.SIGINT, interrupt)
+while not ready.exists():
+    if server.poll() is not None:
+        sys.exit(1)
+    time.sleep(0.025)
+(state / "command-running").touch()
+if mode == "graceful":
+    signal.pause()
+'''
 PASS_REPORT = '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[{"status":"passed","duration":0}]}]}]}]}'
 
 
@@ -85,8 +123,8 @@ class SlotOwnershipTests(PluginDirTestCase):
 
     @contextmanager
     def running(self, *command: str) -> Iterator[subprocess.Popen[str]]:
-        with subprocess.Popen(command, cwd=self.app, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True) as run:
+        with subprocess.Popen(command, cwd=self.app, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as run:
             try:
                 yield run
             finally:
@@ -156,6 +194,58 @@ class SlotOwnershipTests(PluginDirTestCase):
                 self.assertEqual(live.read_text(), '{"status":"starting"}')
                 self.assertEqual(self.log.read_text() if self.log.exists() else "", before)
                 live.unlink()
+
+    @contextmanager
+    def detached_workload(self, mode: str) -> Iterator[list[str]]:
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = str(reservation.getsockname()[1])
+        self.env.update(E2E_PORT=port, SLOT_TEST_REAL_PORT=port)
+        workload = self.tmp / "detached-workload.py"
+        workload.write_text(DETACHED_WORKLOAD)
+        try:
+            yield ["python3", str(workload), mode, port]
+        finally:
+            (self.tmp / "stop-listener").touch()
+
+    def test_interrupt_allows_delayed_detached_listener_teardown(self) -> None:
+        with self.detached_workload("graceful") as workload:
+            with self.running(*self.command("e2e-slot", "98", "--fresh", *workload)) as runner:
+                self.wait_for_command(runner)
+                runner.terminate()
+                self.assertEqual(runner.wait(timeout=12), 130)
+                self.assertTrue((self.tmp / "finished-gracefully").exists())
+                self.assertEqual(list(self.live.iterdir()), [])
+
+    def test_fresh_run_keeps_claim_when_effective_app_listener_survives(self) -> None:
+        with self.detached_workload("linger") as workload:
+            result = self.run_slot("98", "--fresh", *workload)
+            with socket.create_connection(("127.0.0.1", int(workload[-1])), timeout=1):
+                self.assertEqual(result.returncode, 125, result.stderr)
+                self.assertIn(f"port {workload[-1]}", result.stderr)
+                self.assertIn("manual recovery", result.stderr)
+                self.assertTrue((self.live / "98.live.json").exists())
+
+    def test_forced_fresh_abort_keeps_claim_even_without_listener(self) -> None:
+        # Accelerate the grace-period polling, not the workload or its signal delivery.
+        self.install("sleep", "#!/bin/sh\nexit 0\n")
+        workload = ('import os, signal; from pathlib import Path; signal.signal(signal.SIGINT, signal.SIG_IGN); '
+                    'Path(os.environ["STATE"], "command-running").touch(); signal.pause()')
+        with self.running(*self.command("e2e-slot", "98", "--fresh", "python3", "-c", workload)) as runner:
+            self.wait_for_command(runner)
+            runner.terminate()
+            self.assertEqual(runner.wait(timeout=15), 125)
+            self.assertTrue((self.live / "98.live.json").exists())
+
+    def test_invalid_snapshot_preserves_previous_trace(self) -> None:
+        trace = self.snapshots / "slot-98/test-results/trace.zip"
+        trace.parent.mkdir(parents=True)
+        trace.touch()
+        result = self.run_slot("98", "--snapshot=not-a-revision", "true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not a commit", result.stderr)
+        self.assertTrue(trace.is_file())
+        self.assertEqual(list(self.live.iterdir()), [])
 
     def test_fresh_checks_slot_zero_ports_and_compose_before_reset(self) -> None:
         for port in (4200, 28008):
@@ -307,7 +397,7 @@ esac
 
     def install_benchmark_runner(self) -> None:
         # Run the actual remote payload in this fixture, with private roots and runner artifacts.
-        self.install("remote", '''#!/bin/bash
+        self.install("remote", '''#!/usr/bin/env bash
 while [[ "$1" = -* ]]; do
   case "$1" in
     --env) export "$2"; shift ;;
@@ -325,7 +415,7 @@ if [[ -d test-results/perf/real-work ]]; then
 fi
 exit "$rc"
 ''')
-        self.install("mktemp", '''#!/bin/bash
+        self.install("mktemp", '''#!/usr/bin/env bash
 if [[ "$1" = -d && "$2" = /tmp/rw-* ]]; then set -- -d "$STATE/${2##*/}"; fi
 exec "$REAL_MKTEMP" "$@"
 ''')

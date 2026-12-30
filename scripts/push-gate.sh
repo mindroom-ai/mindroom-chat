@@ -356,9 +356,11 @@ check_e2e() {
   # Test counts come from the TSV, but the suite status also reports slot infrastructure failures.
   local cancelled=0
   trap 'cancelled=1' INT TERM
+  set -m # Do not pass ignored SIGINT into the suite's runners.
   bash "$checkout/scripts/e2e-suite.sh" --rev "$sha" --slots "$slot" --out "$work/e2e.tsv" \
     "${SMOKE_SPECS[@]}" >"$logs/e2e.log" 2>&1 &
   e2e_pid=$!
+  set +m
   trap interrupted INT TERM
   if [ "$cancelled" = 1 ]; then interrupted; fi
   wait "$e2e_pid" || rc=$?

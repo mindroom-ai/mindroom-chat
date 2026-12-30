@@ -41,6 +41,7 @@ def fake_slot_ports(directory: Path) -> str:
     directory.mkdir()
     (directory / "sitecustomize.py").write_text("""
 import errno
+import os
 import socket
 import sys
 from pathlib import Path
@@ -48,6 +49,8 @@ from pathlib import Path
 if sys.argv[0] == "-":
     class Probe(socket.socket):
         def connect_ex(self, address):
+            if str(address[1]) == os.environ.get("SLOT_TEST_REAL_PORT"):
+                return super().connect_ex(address)
             busy = Path(__file__).with_name(f"busy-{address[1]}")
             return 0 if busy.exists() else errno.ECONNREFUSED
 
