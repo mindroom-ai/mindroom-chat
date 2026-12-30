@@ -69,10 +69,11 @@ export type QuietUpdateRules = FoldRules & {
 const hasWakeSource = (content: Record<string, unknown>) => {
   const kind = content[SOURCE_KIND_KEY];
   // For these sources, original_sender authorizes a wake; it does not attribute a human relay.
-  return (
-    isScheduleOrTriggerKind(kind) ||
-    (kind === 'hook_dispatch' && content[HOOK_SOURCE_KEY] === 'todo_poke')
-  );
+  if (isScheduleOrTriggerKind(kind)) return true;
+  const hook = content[HOOK_SOURCE_KEY];
+  if (kind !== 'hook_dispatch' || typeof hook !== 'string') return false;
+  const separator = hook.indexOf(':');
+  return hook === 'todo_poke' || (separator > 0 && hook.slice(separator + 1) === 'bot:ready');
 };
 const isRelay = (content: Record<string, unknown>) =>
   content[SOURCE_KIND_KEY] === 'trusted_internal_relay' ||

@@ -541,7 +541,10 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
     }
   );
 
-  it.each([
+  it.each<[string | undefined, string | undefined, boolean?, boolean?]>([
+    ['hook_dispatch', 'service-check:bot:ready', true, true],
+    ['hook_dispatch', 'service-check:bot:ready:extra'],
+    ['hook_dispatch', ':bot:ready'],
     ['hook_dispatch', 'slack/channel/1.2'],
     ['hook_dispatch', 'slack-watch/sample-watch'],
     ['hook_dispatch', 'another-service/comment'],
@@ -549,11 +552,12 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
     ['hook', 'generic-hook', false],
     ['hook', 'sample/comment'],
     ['trusted_internal_relay', undefined],
+    ['trusted_internal_relay', 'service-check:bot:ready'],
     ['unknown', undefined],
     [undefined, undefined],
   ])(
-    'keeps a human relay visible beside its quiet answer (%s, %s)',
-    (kind, source, originalSender = true) => {
+    'requires authorized wake provenance to pair a prompt and quiet answer (%s, %s)',
+    (kind, source, originalSender = true, paired = false) => {
       const { room } = fixture();
       const relation = thread ? { rel_type: RelationType.Thread, event_id: ROOT } : undefined;
       const prompt = event('$relayed-prompt', 1, 'm.room.message', {
@@ -569,7 +573,7 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
       });
       const rows = [event(ROOT, 0), prompt, result];
       const { container } = render(<QuietTimeline room={room} rows={rows} thread={thread} />);
-      expect(shownSourceIds(container)).toEqual([ROOT, '$relayed-prompt']);
+      expect(shownSourceIds(container)).toEqual(paired ? [ROOT] : [ROOT, '$relayed-prompt']);
       expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
     }
   );
