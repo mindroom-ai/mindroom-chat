@@ -220,10 +220,6 @@
       "empty": "No visible read receipts yet.",
       "privacyNote": "Only shows people whose public read receipt reached this message or later. People with private or disabled read receipts aren't listed, and a receipt doesn't guarantee they read or acknowledged the content."
     },
-    "imagePackContent": {
-      "uploadFailed": "Couldn't upload the images. Try again.",
-      "noImages": "No images yet."
-    },
     "imagePackView": {
       "close": "Close",
       "back": "Back"
@@ -949,7 +945,7 @@
     },
     "spaceNav": {
       "openingPage": "Open space to",
-      "resumeOpeningPage": "Resume where I left off",
+      "resumeOpeningPage": "Last view",
       "toggleSpaceRooms": "Toggle rooms in {{name}}",
       "allThreadsIn": "All threads in {{name}}",
       "overview": "Overview",

@@ -8298,7 +8298,7 @@
       "question": "Can I hide a thread until tomorrow morning?"
     },
     {
-      "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Resume where I left off”, “All threads”, or “Overview” for the next time you open it.",
+      "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Last view”, “All threads”, or “Overview” for the next time you open it.",
       "group": "rooms-and-spaces",
       "id": "sort-room-list",
       "keywords": [

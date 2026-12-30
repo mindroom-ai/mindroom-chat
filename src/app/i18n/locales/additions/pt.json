@@ -226,6 +226,8 @@
       "privacyNote": "Só aparecem pessoas com um recibo de leitura público para esta mensagem ou para uma posterior. Quem mantém os recibos de leitura privados ou os desativou não aparece na lista. Um recibo não garante que a pessoa tenha lido o conteúdo ou tomado conhecimento dele."
     },
     "imagePackContent": {
+      "staleDraft": "Este pacote foi alterado em outro lugar. Selecione «Repor» para ver a versão mais recente e descartar suas alterações.",
+      "staleForm": "Este pacote foi alterado noutro local. Selecione «Cancelar» no editor para manter as alterações pendentes do pacote.",
       "uploadFailed": "Não foi possível carregar as imagens. Tente novamente.",
       "noImages": "Ainda não há imagens."
     },
@@ -965,7 +967,7 @@
     },
     "spaceNav": {
       "openingPage": "Abrir o espaço em",
-      "resumeOpeningPage": "Continuar de onde parei",
+      "resumeOpeningPage": "Última visualização",
       "toggleSpaceRooms": "Mostrar ou ocultar as salas de {{name}}",
       "allThreadsIn": "Todas as conversas em {{name}}",
       "overview": "Visão geral",

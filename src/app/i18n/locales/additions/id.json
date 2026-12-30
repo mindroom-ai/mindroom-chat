@@ -216,6 +216,8 @@
       "privacyNote": "Hanya orang dengan tanda dibaca publik pada pesan ini atau pesan setelahnya yang ditampilkan. Orang yang merahasiakan atau menonaktifkan tanda dibaca tidak tercantum. Tanda ini tidak menjamin bahwa mereka telah membaca atau mengonfirmasi isi pesan."
     },
     "imagePackContent": {
+      "staleDraft": "Paket ini diubah di tempat lain. Pilih Reset untuk melihat versi terbaru dan membuang perubahan Anda.",
+      "staleForm": "Paket ini diubah di tempat lain. Pilih Batal di editor untuk mempertahankan perubahan paket yang tertunda.",
       "uploadFailed": "Gambar tidak dapat diunggah. Coba lagi.",
       "noImages": "Belum ada gambar."
     },
@@ -933,7 +935,7 @@
     },
     "spaceNav": {
       "openingPage": "Saat membuka ruang",
-      "resumeOpeningPage": "Lanjutkan dari tempat terakhir",
+      "resumeOpeningPage": "Tampilan terakhir",
       "toggleSpaceRooms": "Tampilkan atau sembunyikan ruang di {{name}}",
       "allThreadsIn": "Semua utas di {{name}}",
       "overview": "Ikhtisar",

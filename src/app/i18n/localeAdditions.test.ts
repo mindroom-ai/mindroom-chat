@@ -5,6 +5,7 @@ import type { LocaleTree } from './englishResources';
 import { APP_LANGUAGE_CODES, DEFAULT_LANGUAGE_CODE } from './i18nLanguages';
 import { loadLocaleAdditions } from './localeAdditions';
 import enAdditions from './locales/additions/en.json';
+import imagePackAdditions from './imagePackContent.additions.en.json';
 
 const LOCALES_DIR = fileURLToPath(new URL('./locales/', import.meta.url));
 const ADDITIONS_DIR = `${LOCALES_DIR}additions/`;
@@ -31,7 +32,12 @@ const markupTags = (value: string): string[] =>
 // Names and protocol words that stay as they are in every language.
 const LITERAL_TOKENS = ['MindRoom', 'Matrix', 'JSON'];
 
-const english = new Map(leaves(enAdditions));
+const english = new Map(
+  leaves({
+    ...enAdditions,
+    sharedUi: { ...enAdditions.sharedUi, imagePackContent: imagePackAdditions },
+  })
+);
 const englishKeys = [...new Set([...english.keys()].map(logicalKey))];
 const englishPlurals = new Set(
   [...english.keys()].filter((path) => PLURAL_SUFFIX.test(path)).map(logicalKey)

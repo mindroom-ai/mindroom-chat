@@ -155,6 +155,43 @@ const fixtureApi = new Map<string, object>([
       service_account: false,
     },
   ]),
+  [
+    '/api/connections/egress',
+    {
+      agents: [
+        {
+          agent_name: 'archive',
+          agent_display_name: 'Archive agent',
+          shared: false,
+          scope: 'user_agent',
+          scope_agents: [],
+          managers: [],
+          can_manage: true,
+          inactive_services: [],
+          services: [
+            {
+              name: 'coastal',
+              display_name: 'Coastal monitoring station',
+              description: 'Read tide and wave forecasts.',
+              source: 'config',
+              rules: [{ host: 'tide.example', port: null, path_prefix: '/', auth_type: 'bearer' }],
+              restrict_only: false,
+              read_only_supported: false,
+              admin_key: false,
+              github_app_repositories: null,
+              is_shared: false,
+              can_manage: true,
+              configured: false,
+              active_source: null,
+              key_configured: false,
+              key_updated_at: null,
+              oauth: null,
+            },
+          ],
+        },
+      ],
+    },
+  ],
   ['/api/connections/model-accounts', { accounts: [] }],
   ['/api/connections/mcp/selection', { enabled: !rooms, agents: {} }],
   [
@@ -253,7 +290,7 @@ function Fixture() {
               display_name: matrix ? 'River Moss' : 'Alice',
               email: null,
               is_administrator: false,
-              egress_enabled: false,
+              egress_enabled: params.has('keys'),
               contacts_enabled: false,
               dashboard_url: '/dashboard',
             }}
