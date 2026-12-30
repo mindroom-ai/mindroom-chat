@@ -74,7 +74,8 @@ const serve = (
   beforePage?: (room: Room) => void,
   fail?: (request: ListRequest) => Failure | undefined,
   pageRoots?: (roots: IEvent[], start: number) => Partial<IEvent>[],
-  threadCount = THREADS
+  threadCount = THREADS,
+  beforeResponse?: (request: ListRequest) => Promise<void> | undefined
 ) => {
   const all = Array.from({ length: threadCount }, (_, index) => listedRoot(index));
   const lists: Record<string, IEvent[]> = {
@@ -100,6 +101,8 @@ const serve = (
       open[include ?? 'all'] = (open[include ?? 'all'] ?? 0) + 1;
       const request = { include, from, at: Date.now(), open: open[include ?? 'all'] ?? 0 };
       requests.push(request);
+      const responseWait = beforeResponse?.(request);
+      if (responseWait) await responseWait;
       if (from) {
         const listedRoom = client.getRoom(ROOM);
         if (listedRoom) beforePage?.(listedRoom);
@@ -238,6 +241,47 @@ describe('room thread list pages', () => {
     ).toEqual(['$thread-0']);
     expect(room.getThread('$thread-0')?.hasCurrentUserParticipated).toBe(true);
   });
+
+  it.each(['all', 'participated'])(
+    'discards a late %s page after the client stops',
+    async (held) => {
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { room, requests } = serve(undefined, undefined, undefined, 31, ({ include }) =>
+        include === held ? pending : undefined
+      );
+      await room.createThreadsTimelineSets();
+      const onPage = vi.fn();
+      const updates = room.listenerCount(ThreadEvent.Update);
+      const fetching = room.fetchRoomThreads(onPage);
+      await vi.waitFor(() => expect(requests.at(-1)?.include).toBe(held));
+
+      room.client.stopClient();
+      // startClient would renew the signal; don't start the unrelated sync loop in this test.
+      vi.spyOn(room.client, 'getBackgroundAbortSignal').mockReturnValue(
+        new AbortController().signal
+      );
+      release();
+
+      await expect(fetching).rejects.toMatchObject({ name: 'AbortError' });
+      const beforeRetry = held === 'all' ? ['all'] : ['all', 'participated'];
+      expect(requests.map(({ include }) => include)).toEqual(beforeRetry);
+      expect(onPage).toHaveBeenCalledTimes(held === 'all' ? 0 : 1);
+      expect(room.getThread(held === 'all' ? '$thread-0' : '$thread-30')).toBeNull();
+      expect(room.listenerCount(ThreadEvent.Update)).toBe(updates);
+
+      await room.fetchRoomThreads();
+
+      expect(requests.map(({ include }) => include)).toEqual([
+        ...beforeRetry,
+        'all',
+        'participated',
+      ]);
+      expect(room.getThread('$thread-30')?.hasCurrentUserParticipated).toBe(true);
+    }
+  );
 
   it('lists every thread when a page starts with a thread the reader’s own list showed', async () => {
     // The reader's list holds thread 30, the newest of the room list's second page, before that
