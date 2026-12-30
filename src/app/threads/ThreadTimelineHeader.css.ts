@@ -40,12 +40,6 @@ export const GapAbove = style({
   background: `linear-gradient(${color.Surface.Container}, ${color.Surface.Container}) top / 100% ${config.space.S300} no-repeat`,
 });
 
-// Without :has(), offset the focus reveal box past the padding while the control stays put.
-globalStyle(`${Header} *`, {
-  scrollMarginTop: `calc(-1 * ${headerHeight})`,
-  scrollMarginBottom: headerHeight,
-});
-
 // Chromium treats scroll padding as an autoscroll zone during mouse selection. Leave text in the
 // transparent gap below the painted banner outside that zone, without changing the normal inset.
 globalStyle(`[${THREAD_HEADER_SCROLLER_ATTRIBUTE}][${TIMELINE_SELECTION_DRAG_ATTRIBUTE}]`, {

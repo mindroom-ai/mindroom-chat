@@ -1,4 +1,4 @@
-import { ReactNode, RefObject, useEffect, useRef } from 'react';
+import { ReactNode, RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
   THREAD_HEADER_ATTRIBUTE,
@@ -28,6 +28,21 @@ export function ThreadTimelineHeader({
 }) {
   const headerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!header) return undefined;
+    const { ownerDocument } = header;
+    const style = ownerDocument.createElement('style');
+    const headerHeight = `var(${THREAD_HEADER_HEIGHT}, 0px)`;
+    // Without :has(), offset the focus reveal box past the padding while the control stays put.
+    style.textContent = `[${THREAD_HEADER_ATTRIBUTE}] * {
+      scroll-margin-top: calc(-1 * ${headerHeight});
+      scroll-margin-bottom: ${headerHeight};
+    }`;
+    ownerDocument.head.append(style);
+    return () => style.remove();
+  }, []);
 
   // The scroll container is an ancestor; its ref attaches after child layout effects.
   useEffect(() => {

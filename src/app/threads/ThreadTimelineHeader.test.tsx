@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { createClient, Room } from 'matrix-js-sdk';
-import { act, createRef } from 'react';
+import { act, createRef, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   readVisibleTopInset,
   ROOM_AREA_ATTRIBUTE,
+  THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_VAR,
@@ -60,6 +61,39 @@ describe('ThreadTimelineHeader', () => {
     host.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('keeps the scroll-margin rule in the head only while headers are mounted', () => {
+    const scrollRefs = ['first', 'second'].map((key) => ({
+      key,
+      ref: createRef<HTMLDivElement>(),
+    }));
+    const sheets = () =>
+      [...document.head.querySelectorAll('style')].filter((style) =>
+        style.textContent?.includes(`[${THREAD_HEADER_ATTRIBUTE}] *`)
+      );
+    const renderHeaders = (count: number) =>
+      act(() =>
+        root.render(
+          <StrictMode>
+            {scrollRefs.slice(0, count).map(({ key, ref }) => (
+              <div key={key} ref={ref}>
+                <ThreadTimelineHeader scrollRef={ref} onResize={vi.fn()}>
+                  <button type="button">Header action</button>
+                </ThreadTimelineHeader>
+              </div>
+            ))}
+          </StrictMode>
+        )
+      );
+
+    expect(sheets()).toHaveLength(0);
+    renderHeaders(2);
+    expect(sheets()).toHaveLength(2);
+    renderHeaders(1);
+    expect(sheets()).toHaveLength(1);
+    renderHeaders(0);
+    expect(sheets()).toHaveLength(0);
   });
 
   it('keeps its height until the next frame and reports each change before it', () => {
