@@ -22,6 +22,7 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { onReceiptProofHydrated } from '../../matrix/receiptReadTs';
+import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { makeRecentThreadsAtom } from '../../event-store/threads/recentThreads';
@@ -766,6 +767,14 @@ export const useCrossRoomThreadIndex = () => {
       const room = mx.getRoom(roomId);
       if (room) enqueueRoomThreads(room);
     });
+    // The card is unread if either the root or its replies are unread. A locally seen root
+    // can change after the reply receipt, with no SDK event to refresh the live entry.
+    const unsubscribeSeenRoots = onSeenThreadRootsChange((roomId, rootId) => {
+      const room = roomDisposers.get(roomId)?.room;
+      if (!room) return;
+      if (rootId) enqueueThread(roomId, rootId);
+      else enqueueRoomThreads(room);
+    });
 
     const refreshBackgroundJobs = (room: Room, reconcileEntries = true) => {
       const states = roomThreadBackgroundJobs(room);
@@ -900,6 +909,7 @@ export const useCrossRoomThreadIndex = () => {
       unsubscribePendingPins();
       unsubscribePendingTags();
       unsubscribeReceiptProof();
+      unsubscribeSeenRoots();
       unsubscribeTrust();
       stopWaitingForActiveRuns();
       if (controllerRef.current?.syncJoinedRooms === syncJoinedRooms) {

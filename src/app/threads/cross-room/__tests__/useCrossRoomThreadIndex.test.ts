@@ -30,6 +30,7 @@ import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../../matrix/protocol/schedule
 import { allRoomsAtom } from '../../../matrix/state/roomList';
 import { markClientClosed, onClientClose } from '../../../matrix/client/closeClient';
 import { keepUnthreadedReceiptEvents } from '../../../matrix/receiptReadTs';
+import { clearSeenThreadRoots, rememberSeenThreadRoot } from '../../../matrix/seenThreadRoots';
 import { clearThreadReceiptTargets } from '../../../matrix/threadReceiptTargets';
 import * as cacheDb from '../../../event-store/cache/db';
 import * as eventRepository from '../../../event-store/cache/eventRepository';
@@ -2023,6 +2024,39 @@ describe('useCrossRoomThreadIndex', () => {
     });
     await flushScheduledWork();
     expect(room.getThread).not.toHaveBeenCalled();
+  });
+
+  it('clears only the locally seen root without a receipt event', async () => {
+    const userId = '@me:example.org';
+    const { room, roots } = makeRoomWithThreads('!room:example.org', [
+      { id: '$seen', body: 'Read thread' },
+      { id: '$other', body: 'Unread thread' },
+    ]);
+    matrixClientMock.mockReturnValue(makeClient(room));
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    await act(async () => {
+      const view = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+      onTestFinished(() => {
+        act(() => view.unmount());
+        clearSeenThreadRoots(userId);
+      });
+    });
+    await flushScheduledWork();
+
+    const entry = (id: string) =>
+      store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(room.roomId, id));
+    expect(entry('$seen')?.isUnread).toBe(true);
+    const other = entry('$other');
+    expect(other?.isUnread).toBe(true);
+    room.getThread.mockClear();
+
+    rememberSeenThreadRoot(userId, room.roomId, roots[0]!, -Infinity);
+    await flushScheduledWork();
+
+    expect(entry('$seen')?.isUnread).toBe(false);
+    expect(entry('$other')).toBe(other);
+    expect(new Set(room.getThread.mock.calls.map(([id]) => id))).toEqual(new Set(['$seen']));
   });
 
   it('enqueues the affected room when a receipt target is learned in another tab', async () => {
