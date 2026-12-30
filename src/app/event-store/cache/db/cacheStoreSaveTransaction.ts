@@ -147,7 +147,8 @@ type SchedulePutsOptions = {
   probeKey: 'roomEventPuts' | 'threadEventPuts';
   attachmentOwners: readonly SnapshotAttachmentOwner[];
   onComplete: (earliestPersistedEventId: string | undefined) => void;
-  onChanged?: (raw: Partial<IEvent>, previous?: Partial<IEvent>) => void;
+  /** Reports a thread reply change under the existing, order-sensitive JSON comparison. */
+  onChanged?: (raw: Partial<IEvent>, previous?: Partial<IEvent>) => boolean;
   onAttachmentOwner: (owner: SnapshotAttachmentOwner) => void;
 };
 
@@ -194,10 +195,12 @@ const scheduleEventPutsWithLedger = ({
         previous,
         relationSnapshotMode
       );
-      onChanged?.(eventRecord.rawEvent, previous?.rawEvent);
-      countCacheProbe(probeKey);
+      const threadChanged = onChanged?.(eventRecord.rawEvent, previous?.rawEvent);
       if (ledger) ledger.notePut(eventRecord, previous);
-      eventStore.put(eventRecord);
+      if (threadChanged || !arePlainValuesEqual(previous, eventRecord)) {
+        countCacheProbe(probeKey);
+        eventStore.put(eventRecord);
+      }
       const replacement = standaloneReplacementKey(roomId, eventRecord.rawEvent);
       if (replacement) embeddedStore.put(1, replacement);
       listEmbeddedEvents(
@@ -427,12 +430,14 @@ export const runSaveRoomAndThreadBatchTxn = (
         probeKey: thread ? 'threadEventPuts' : 'roomEventPuts',
         onComplete: scheduleMetaPut,
         onChanged: (raw, previous) => {
-          if (thread && JSON.stringify(previous) !== JSON.stringify(raw)) changed.add(scope);
-          if (!rootRevisionChanged(previous, raw)) return;
+          const threadChanged = !!thread && JSON.stringify(previous) !== JSON.stringify(raw);
+          if (threadChanged) changed.add(scope);
+          if (!rootRevisionChanged(previous, raw)) return threadChanged;
           if (raw.event_id) historyChanges.add(raw.event_id);
           const relation = raw.content?.['m.relates_to'];
           if (relation?.rel_type === 'm.replace' && typeof relation.event_id === 'string')
             historyChanges.add(relation.event_id);
+          return threadChanged;
         },
       });
     };
