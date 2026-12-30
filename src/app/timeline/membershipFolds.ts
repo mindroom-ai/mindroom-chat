@@ -1,5 +1,8 @@
 import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { buildThreadReplyCountMap } from '../event-store/threads/threadUtils';
+import {
+  buildThreadReplyCountMap,
+  getThreadReplyEventsForRoot,
+} from '../event-store/threads/threadUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
@@ -10,6 +13,7 @@ import {
   type SilentRun,
 } from '../matrix/protocol/silentScheduleRun';
 import { parseThreadForkRef } from '../matrix/protocol/threadFork';
+import { isThreadSummaryEvent } from '../matrix/protocol/threadSummary';
 import { rowOwnsUnread, timelineRow, type FoldBreakRow } from './timelineRowFold';
 import {
   quietReplyTarget,
@@ -278,8 +282,15 @@ export const planSilentRunFolds = (
         ((run.taskId === undefined
           ? !response.isRelation(RelationType.Thread) || response.threadRootId !== target
           : target !== rootId ||
-            loadedRootReplies !== undefined ||
-            silentRunWireReference(response) !== target) ||
+            silentRunWireReference(response) !== target ||
+            getThreadReplyEventsForRoot(events, target).some(
+              (reply) =>
+                reply.status ||
+                reply.getType() !== 'm.room.message' ||
+                reply.isRedacted() ||
+                !isThreadSummaryEvent(reply) ||
+                !trustedInRoom(reply, context.room)
+            )) ||
           parseThreadForkRef(trigger.getOriginalContent()) ||
           context.forksByThread?.has(target))
       )

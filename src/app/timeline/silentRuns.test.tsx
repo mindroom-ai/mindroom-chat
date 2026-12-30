@@ -64,6 +64,7 @@ import {
   readSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
+import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { RoomProvider } from '../matrix/hooks/useRoom';
@@ -1798,8 +1799,8 @@ describe('silent scheduled audits', () => {
     const audit = run('$audit', 40, metadata, reference());
     const wrongReference = run('$audit-other-thread', 40, metadata, reference('$other-thread'));
 
-    const project = (response: MatrixEvent) =>
-      projectThreadSilentRuns([root], [response], ROOT, undefined, new Set(), room);
+    const project = (response: MatrixEvent, ...replies: MatrixEvent[]) =>
+      projectThreadSilentRuns([root, ...replies], [response], ROOT, undefined, new Set(), room);
     const projected = project(audit);
     expect(projected.rows).toEqual([audit]);
     expect(projected.foldedRows.get(ROOT)).toBe(0);
@@ -1814,6 +1815,39 @@ describe('silent scheduled audits', () => {
     fireEvent.click(screen.getByRole('button', { name: /checked once/i }));
     fireEvent.click(screen.getByRole('button', { name: /sample check/i, expanded: false }));
     expect(screen.getAllByText(body)).toHaveLength(1);
+
+    const nativeRelation = {
+      rel_type: RelationType.Thread,
+      event_id: ROOT,
+      is_falling_back: true,
+      ...replyTo(ROOT),
+    };
+    const title = event('$title', 50, 'm.room.message', {
+      msgtype: 'm.notice',
+      body: 'Sample report',
+      [THREAD_SUMMARY_METADATA_KEY]: { version: 1, summary: 'Sample report', message_count: 1 },
+      'm.relates_to': nativeRelation,
+    });
+    const child = event('$child', 60, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'A real reply',
+      'm.relates_to': nativeRelation,
+    });
+    root.event.unsigned = { 'm.relations': { 'm.thread': { count: 1 } } };
+    expect(project(audit, title).rows).toEqual([audit, title]);
+    const untrustedTitle = new MatrixEvent({ ...wire(title), sender: MEMBER });
+    expect(project(audit, untrustedTitle).rows).toContain(root);
+    expect(
+      projectRoom([root, audit, title], { room, showThreadRepliesInRoom: true }).projection.rows
+    ).toContain(root);
+
+    root.event.unsigned = { 'm.relations': { 'm.thread': { count: 2 } } };
+    expect(project(audit, title, child).rows).toEqual([root, audit, title, child]);
+    expect(project(audit, title).rows).toEqual([root, audit, title]);
+
+    root.event.unsigned = { 'm.relations': { 'm.thread': { count: 1 } } };
+    child.setStatus(EventStatus.SENDING);
+    expect(project(audit, title, child).rows).toContain(root);
   });
 
   it.each([
