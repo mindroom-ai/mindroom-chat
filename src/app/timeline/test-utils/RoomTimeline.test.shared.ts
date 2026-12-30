@@ -773,7 +773,10 @@ vi.mock('../../matrix/room', async (importOriginal) => ({
   trimReplyFromBody: (body: string) => body,
 }));
 
-vi.mock('../../messages/content/MsgTypeRenderers', () => ({
+vi.mock('../../messages/content/MsgTypeRenderers', async (importOriginal) => ({
+  visibleAttachmentFilename: (
+    await importOriginal<typeof import('../../messages/content/MsgTypeRenderers')>()
+  ).visibleAttachmentFilename,
   MSticker: passthrough,
   hasTextFilePreview: (content: { info?: { mimetype?: string } }) =>
     content.info?.mimetype === 'text/plain',

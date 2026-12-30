@@ -1,22 +1,16 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import { isTimelineRowHidden, plannedHiddenTimelineRowIds } from './roomTimelineRows';
-import { EMPTY_ATTACHMENT_SEND_ROWS } from './attachmentSendRows';
-import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
-import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 
 const NONE = new Set<string>();
 const hidden = (id: string, replyCardIds?: Set<string>) =>
   isTimelineRowHidden(new MatrixEvent({ event_id: id, type: 'm.room.message' }), {
     messageData: {
-      approvalTimeline: { hiddenEventIds: NONE } as never,
-      voiceTranscripts: NO_VOICE_TRANSCRIPTS,
-      modelChanges: NO_MODEL_CHANGES,
-      replyCards: replyCardIds && { hiddenEventIds: replyCardIds, byReply: new Map() },
+      approvalTimeline: { hiddenEventIds: NONE },
+      replyCards: replyCardIds && { hiddenEventIds: replyCardIds },
     },
     ignoredUsersSet: NONE,
     showHiddenEvents: false,
-    isHiddenByPlugin: () => false,
   });
 
 describe('a canvas notice drawn as a card under its reply', () => {
@@ -31,11 +25,10 @@ it('reuses approval-only hidden IDs and applies the same paste exception to sizi
   const anchor = new MatrixEvent({ event_id: '$send', type: 'm.room.message' });
   const approvalIds = new Set(['$approval']);
   const plans = {
-    approvalTimeline: { hiddenEventIds: approvalIds } as never,
-    voiceTranscripts: NO_VOICE_TRANSCRIPTS,
-    pasteAttachments: { byCaption: new Map(), hiddenEventIds: new Set(['$send']) },
+    approvalTimeline: { hiddenEventIds: approvalIds },
+    pasteAttachments: { hiddenEventIds: new Set(['$send']) },
     attachmentSends: {
-      ...EMPTY_ATTACHMENT_SEND_ROWS,
+      hiddenEventIds: NONE,
       byAnchor: new Map([['$send', { anchor, caption: undefined, members: [anchor] }]]),
     },
   };

@@ -75,9 +75,7 @@ test('a reminder the agent schedules is listed, counted down and posted on time'
   await expect(previous).toBeEnabled();
   if (!(await row.isVisible())) await previous.click();
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-  await expect(
-    breakTile.locator(`[data-message-id="${fired.event_id}"]`).getByText(prompt)
-  ).toBeVisible();
+  await expect(breakTile.locator(row).getByText(prompt)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Scheduled tasks (0)' })).toBeVisible({
     timeout: 60_000,
   });
