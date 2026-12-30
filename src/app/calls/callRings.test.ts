@@ -8,6 +8,7 @@ import {
   MatrixEvent,
   MatrixEventEvent,
   RoomEvent,
+  RoomStateEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { recordRecentLiveEvents } from '../matrix/client/recentLiveEvents';
@@ -17,7 +18,6 @@ import {
   declinedRingId,
   MAX_RING_JOINED_MEMBERS,
   readRing,
-  rememberHandledRing,
   watchRings,
   type IncomingRing,
 } from './callRings';
@@ -140,15 +140,16 @@ describe('watchRings', () => {
             getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => state }) }),
             findEventById: () => undefined,
           };
+    const session = Object.assign(new EventEmitter(), {
+      memberships,
+      ensureRecalculateSessionMembers: () => Promise.resolve(),
+    });
     const mx = Object.assign(new EventEmitter(), {
       getSafeUserId: () => userId,
       decryptEventIfNeeded: vi.fn(async () => undefined),
       getRoom,
       matrixRTC: {
-        getRoomSession: () => ({
-          memberships,
-          ensureRecalculateSessionMembers: () => Promise.resolve(),
-        }),
+        getRoomSession: () => session,
       },
     }) as unknown as MatrixClient & EventEmitter;
     left.forEach((id) => rooms.set(id, KnownMembership.Leave));
@@ -212,9 +213,9 @@ describe('watchRings', () => {
   /** Watches `mx` for rings, writing down what it hears in order. */
   const watchHeard = (mx: MatrixClient) => {
     const heard: string[] = [];
-    const stop = watchRings(mx, {
+    const { stop } = watchRings(mx, {
       onRing: (ring) => heard.push(`ring ${ring.eventId}`),
-      onDeclined: (ringEventId) => heard.push(`declined ${ringEventId}`),
+      onCleared: (ringEventId) => heard.push(`cleared ${ringEventId}`),
     });
     return { heard, stop };
   };
@@ -223,8 +224,8 @@ describe('watchRings', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW + 1000);
     const { mx, deliver } = syncingClient();
-    const onRing = vi.fn();
-    const stop = watchRings(mx, { onRing, onDeclined: vi.fn() });
+    const onRing = vi.fn<(ring: IncomingRing) => void>();
+    const { stop } = watchRings(mx, { onRing });
     const ring = undecrypted(notification({}));
 
     await deliver(ring.event);
@@ -242,14 +243,15 @@ describe('watchRings', () => {
 
   it('stops ringing for a decline from another device whose key came late', async () => {
     const { mx, deliver } = syncingClient();
-    const onDeclined = vi.fn();
-    const stop = watchRings(mx, { onRing: vi.fn(), onDeclined });
+    const onCleared = vi.fn();
+    const { stop } = watchRings(mx, { onRing: vi.fn(), onCleared });
+    await deliver(notification({}, '@caller:example.org', Date.now()));
     const decline = undecrypted(declineIn('!direct:example.org', '$ring', Date.now()));
 
     await deliver(decline.event);
     decline.keyArrives();
 
-    expect(onDeclined).toHaveBeenCalledWith('$ring');
+    expect(onCleared).toHaveBeenCalledWith('$ring');
     stop();
   });
 
@@ -257,7 +259,7 @@ describe('watchRings', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
     const { mx } = syncingClient();
-    const stop = watchRings(mx, { onRing: vi.fn(), onDeclined: vi.fn() });
+    const { stop } = watchRings(mx, { onRing: vi.fn() });
     const late = undecrypted(notification({}));
 
     mx.emit(RoomEvent.Timeline, late.event, undefined, false, false, { liveEvent: true });
@@ -277,8 +279,8 @@ describe('watchRings', () => {
 
   it('rings at once for a ring that arrives readable, and ignores history', async () => {
     const { mx, deliver } = syncingClient();
-    const onRing = vi.fn();
-    const stop = watchRings(mx, { onRing, onDeclined: vi.fn() });
+    const onRing = vi.fn<(ring: IncomingRing) => void>();
+    const { stop } = watchRings(mx, { onRing });
     const ring = notification({}, '@caller:example.org', Date.now());
 
     mx.emit(RoomEvent.Timeline, ring, undefined, true, false, { liveEvent: false });
@@ -315,7 +317,7 @@ describe('watchRings', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     // A decline caught up in the same batch takes effect before the ring can be announced.
-    expect(heard).toEqual(['declined $declined', 'ring $older', 'ring $newest']);
+    expect(heard).toEqual(['ring $older', 'ring $newest']);
     expect(mx.decryptEventIfNeeded).not.toHaveBeenCalledWith(history);
     expect(mx.decryptEventIfNeeded).toHaveBeenCalledTimes(5);
     stop();
@@ -378,7 +380,7 @@ describe('watchRings', () => {
     // Newer than every caught-up ring, but read after a ring sync delivered live.
     newestKeyLate.keyArrives();
 
-    expect(heard).toEqual(['declined $declinedKeyLate', 'ring $newer', 'ring $live']);
+    expect(heard).toEqual(['ring $newer', 'ring $live']);
     stop();
   });
 
@@ -396,7 +398,7 @@ describe('watchRings', () => {
     await decrypted(older);
     await decrypted(declined);
 
-    expect(heard).toEqual(['ring $newer', 'declined $declined', 'ring $older']);
+    expect(heard).toEqual(['ring $newer', 'ring $older']);
     stop();
   });
 
@@ -417,6 +419,7 @@ describe('watchRings', () => {
     expect(heard).toEqual([]);
 
     storeRoom(invited, KnownMembership.Invite);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     storeRoom(invited, KnownMembership.Join);
     storeRoom(joined, KnownMembership.Join);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -447,12 +450,11 @@ describe('watchRings', () => {
     const roomId = '!direct:example.org';
     const ignored = ringIn(roomId, '$ignored', NOW);
     const first = syncingClient();
-    const stopFirst = watchRings(first.mx, {
-      onRing: (ring) => rememberHandledRing(ME, ring),
-      onDeclined: vi.fn(),
-    });
+    const onRing = vi.fn<(ring: IncomingRing) => void>();
+    const firstWatch = watchRings(first.mx, { onRing });
     await first.deliver(ignored);
-    stopFirst();
+    firstWatch.handle(onRing.mock.calls[0]![0]);
+    firstWatch.stop();
 
     const next = syncingClient();
     await next.deliver(ignored);
@@ -473,6 +475,45 @@ describe('watchRings', () => {
     reload.stop();
   });
 
+  it('remembers a same-room connection before clearing, but not empty memberships or plain expiry', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const { mx, memberships } = syncingClient();
+    const roomId = '!direct:example.org';
+    const key = `mindroom.call.handledRings:${ME}`;
+    const onRing = vi.fn();
+    const onCleared = vi.fn((id: string) => {
+      if (id === '$answered')
+        expect(sessionStorage.getItem(key)).toBe(`{"$answered":${NOW + 30_000}}`);
+      else expect(sessionStorage.getItem(key)).not.toContain('$fresh');
+    });
+    const watcher = watchRings(mx, { onRing, onCleared });
+    const live = (id: string) => {
+      mx.emit(RoomEvent.Timeline, ringIn(roomId, id, Date.now()), undefined, false, false, {
+        liveEvent: true,
+      });
+      return vi.advanceTimersByTimeAsync(0);
+    };
+    try {
+      await live('$answered');
+      expect(onRing).toHaveBeenCalledOnce();
+      expect(memberships).toHaveLength(0);
+      watcher.setConnectedRoom('!another:example.org');
+      expect(onCleared).not.toHaveBeenCalled();
+      expect(sessionStorage.length).toBe(0);
+      watcher.setConnectedRoom(roomId);
+      expect(onCleared.mock.calls).toEqual([['$answered']]);
+      watcher.setConnectedRoom(undefined);
+      await live('$fresh');
+      expect(onRing).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(onCleared.mock.calls).toEqual([['$answered'], ['$fresh']]);
+      expect(mx.listenerCount(RoomStateEvent.Events)).toBe(0);
+    } finally {
+      watcher.stop();
+    }
+  });
+
   it('still rings when the browser blocks access to session storage', async () => {
     vi.stubGlobal('sessionStorage', {
       getItem: () => {
@@ -483,11 +524,12 @@ describe('watchRings', () => {
       },
     });
     const { mx, deliver } = syncingClient();
-    const onRing = vi.fn((ring: IncomingRing) => rememberHandledRing(ME, ring));
-    const stop = watchRings(mx, { onRing, onDeclined: vi.fn() });
+    const onRing = vi.fn<(ring: IncomingRing) => void>();
+    const watcher = watchRings(mx, { onRing });
     await deliver(notification({}, '@caller:example.org', Date.now()));
     expect(onRing).toHaveBeenCalledOnce();
-    stop();
+    watcher.handle(onRing.mock.calls[0]![0]);
+    watcher.stop();
   });
 
   it('does not announce an answered ring or a ring with a confirmed caller withdrawal', async () => {

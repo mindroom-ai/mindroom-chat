@@ -19,7 +19,10 @@ type Sync = {
   rooms?: { join?: Record<string, { timeline?: { events: SyncEvent[] } }> };
 };
 
-const verifyRingReplay = async (page: Page, action: 'ignore' | 'answer elsewhere') => {
+const verifyRingReplay = async (
+  page: Page,
+  action: 'ignore' | 'answer elsewhere' | 'join locally' | 'caller redials'
+) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Requires a disposable Matrix homeserver');
   const suffix = randomUUID().slice(0, 8);
   const password = 'synthetic-ring-test-password';
@@ -68,7 +71,7 @@ const verifyRingReplay = async (page: Page, action: 'ignore' | 'answer elsewhere
       );
   };
   const joinCaller = await membership(caller);
-  const { event_id: parent } = await joinCaller(true);
+  let { event_id: parent } = await joinCaller(true);
   const sendRing = () =>
     send(`${room}/send/org.matrix.msc4075.rtc.notification/${randomUUID()}`, {
       notification_type: 'ring',
@@ -161,6 +164,25 @@ const verifyRingReplay = async (page: Page, action: 'ignore' | 'answer elsewhere
   if (action === 'ignore') {
     await card.getByRole('button', { name: 'Ignore' }).click();
     await expect(card).toHaveCount(0);
+  } else if (action === 'join locally') {
+    // Drive the actual app's call store at the connection boundary without requesting a device.
+    await page.evaluate(
+      async ({ roomId, fixture }) => {
+        const { connectAndLeave } = (await import(
+          fixture
+        )) as typeof import('../fixtures/incoming-ring-local-call');
+        connectAndLeave(roomId);
+      },
+      { roomId, fixture: '/e2e/fixtures/incoming-ring-local-call.ts' }
+    );
+  } else if (action === 'caller redials') {
+    await joinCaller(false);
+    await expect(card).toHaveCount(0);
+    ({ event_id: parent } = await joinCaller(true));
+    await sendRing();
+    await expect(card).toBeVisible();
+    await card.getByRole('button', { name: 'Ignore' }).click();
+    await expect(card).toHaveCount(0);
   } else {
     // The listener's API login is a different device from the browser login.
     const answerElsewhere = await membership(listener);
@@ -213,4 +235,14 @@ test('a ring answered and left on another device stays quiet when replayed after
   page,
 }) => {
   await verifyRingReplay(page, 'answer elsewhere');
+});
+
+test('a locally joined ring stays quiet after leaving and reloading', async ({ page }) => {
+  await verifyRingReplay(page, 'join locally');
+});
+
+test('an ended ring stays quiet after the caller redials, is ignored and reloads', async ({
+  page,
+}) => {
+  await verifyRingReplay(page, 'caller redials');
 });

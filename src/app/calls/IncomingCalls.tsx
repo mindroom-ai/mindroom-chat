@@ -2,10 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
-import {
-  MatrixRTCSessionEvent,
-  type MatrixRTCSessionEventHandlerMap,
-} from 'matrix-js-sdk/lib/matrixrtc';
 import { Box, Icon, Icons, Text } from 'folds';
 import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -21,8 +17,7 @@ import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
 import { Surface } from '../ui/glass/GlassPrimitives';
 import { MINDROOM_FAVICON_SRC } from '../ui/branding/branding';
-import { activeMemberships } from './callMemberships';
-import { declineRing, rememberHandledRing, watchRings, type IncomingRing } from './callRings';
+import { declineRing, watchRings, type IncomingRing } from './callRings';
 import {
   desktopBridge,
   isAppWindowFocused,
@@ -32,7 +27,13 @@ import {
 import { useNativeAndroidPushConfigured } from '../native/androidPushConfig';
 import { isNativeAndroid, isNativeIOS } from '../native/nativeSso';
 import { startRingtone } from './ringtone';
-import { callPanelRoomAtom, noteCallStart, useActiveCall, useCallActions } from './callStore';
+import {
+  activeCallAtom,
+  callPanelRoomAtom,
+  noteCallStart,
+  useActiveCall,
+  useCallActions,
+} from './callStore';
 import { CallMemberAvatar } from './CallTile';
 import * as css from './IncomingCalls.css';
 import { revealDirectionControls } from '../ui/directional';
@@ -72,32 +73,18 @@ export const useRingLine = (
   };
 };
 
-const ringCallStatus = (
-  mx: ReturnType<typeof useMatrixClient>,
-  room: Room,
-  expiresAt: number
-): 'ringing' | 'answered' | 'inactive' => {
-  if (Date.now() >= expiresAt) return 'inactive';
-  const members = activeMemberships(mx.matrixRTC.getRoomSession(room));
-  const myUserId = mx.getSafeUserId();
-  if (members.some((member) => member.userId === myUserId)) return 'answered';
-  return members.length ? 'ringing' : 'inactive';
-};
-
 /**
  * While a ring shows: the ringtone (when notification sounds are on) and, when the window is in
  * the background and `notify` is set, a system notification (when desktop notifications are on
  * and allowed) that brings the window and the ring forward. Both stop with the ring.
  */
 function RingAlerts({
-  room,
   ring,
   line,
   notify,
   muted,
   onOpen,
 }: {
-  room: Room;
   ring: IncomingRing;
   line: string;
   notify: boolean;
@@ -105,7 +92,6 @@ function RingAlerts({
   onOpen: () => void;
 }) {
   const { t } = useTranslation();
-  const mx = useMatrixClient();
   const [sound] = useSetting(settingsAtom, 'isNotificationSounds');
   const [desktop] = useSetting(settingsAtom, 'showNotifications');
   const androidPushConfigured = useNativeAndroidPushConfigured();
@@ -125,15 +111,10 @@ function RingAlerts({
     return () => document.removeEventListener('visibilitychange', syncVisibility);
   }, [suppressHiddenRingtone]);
 
-  const startedRingId = useRef<string>(undefined);
-
   useEffect(() => {
     if (hiddenOnNative || !sound || muted || Date.now() >= ring.expiresAt) return undefined;
-    const isReplay = startedRingId.current === ring.eventId;
-    if (isReplay && ringCallStatus(mx, room, ring.expiresAt) !== 'ringing') return undefined;
-    startedRingId.current = ring.eventId;
     return startRingtone();
-  }, [sound, muted, hiddenOnNative, mx, room, ring.eventId, ring.expiresAt]);
+  }, [sound, muted, hiddenOnNative, ring.eventId, ring.expiresAt]);
 
   useEffect(() => {
     const SystemNotification = typeof window === 'undefined' ? undefined : window.Notification;
@@ -189,7 +170,6 @@ export function RingCard({ room, ring, onAnswer, onDecline, onIgnore, onOpen }: 
       data-incoming-call={room.roomId}
     >
       <RingAlerts
-        room={room}
         ring={ring}
         line={line(caller)}
         notify={membersSettled}
@@ -255,54 +235,40 @@ export function IncomingCalls() {
   const { navigateRoom } = useRoomNavigate();
   const [ring, setRing] = useState<IncomingRing>();
 
-  useEffect(
-    () =>
-      watchRings(mx, {
-        onRing: setRing,
-        // Rejected on another of this account's devices: this one stops ringing too.
-        onDeclined: (declined) =>
-          setRing((current) => (current?.eventId === declined ? undefined : current)),
-      }),
-    [mx]
-  );
-
-  // Stops ringing when the ring expires, the call it rang for has nobody left in it, or this
-  // account answered on another device.
+  const rings = useRef<ReturnType<typeof watchRings>>(undefined);
   useEffect(() => {
-    if (!ring) return undefined;
-    const room = mx.getRoom(ring.roomId);
-    if (!room) return undefined;
-    const session = mx.matrixRTC.getRoomSession(room);
-    const check = () => {
-      const status = ringCallStatus(mx, room, ring.expiresAt);
-      if (status === 'ringing') return;
-      // The answer still counts if the other device leaves while the caller stays in the call.
-      if (status === 'answered') rememberHandledRing(mx.getSafeUserId(), ring);
-      setRing((current) => (current === ring ? undefined : current));
-    };
-    const onMemberships: MatrixRTCSessionEventHandlerMap[MatrixRTCSessionEvent.MembershipsChanged] =
-      (before, after) => {
-        if (before.length || after.length) check();
+    const watcher = watchRings(mx, {
+      onRing: setRing,
+      onCleared: (id) => setRing((current) => (current?.eventId === id ? undefined : current)),
+    });
+    rings.current = watcher;
+    let stopCall: (() => void) | undefined;
+    const onActiveCall = () => {
+      stopCall?.();
+      const call = store.get(activeCallAtom)?.call;
+      const onPhase = () => {
+        // The store publishes the active call before it joins; only connection is evidence.
+        watcher.setConnectedRoom(
+          call?.getState().phase === 'connected' ? call.room.roomId : undefined
+        );
       };
-    session.on(MatrixRTCSessionEvent.MembershipsChanged, onMemberships);
-    const timer = window.setInterval(check, 1000);
-    return () => {
-      window.clearInterval(timer);
-      session.off(MatrixRTCSessionEvent.MembershipsChanged, onMemberships);
+      stopCall = call?.subscribe(onPhase);
+      onPhase();
     };
-  }, [mx, ring]);
-
-  useEffect(() => {
-    if (ring && active?.call.room.roomId === ring.roomId) setRing(undefined);
-  }, [active, ring]);
+    const stopStore = store.sub(activeCallAtom, onActiveCall);
+    onActiveCall();
+    return () => {
+      stopStore();
+      stopCall?.();
+      watcher.stop();
+      rings.current = undefined;
+    };
+  }, [mx, store]);
 
   const room = ring ? mx.getRoom(ring.roomId) : undefined;
   if (!ring || !room || active) return null;
 
-  const dismiss = () => {
-    rememberHandledRing(mx.getSafeUserId(), ring);
-    setRing(undefined);
-  };
+  const dismiss = () => rings.current?.handle(ring);
   const answer = () => {
     dismiss();
     navigateRoom(room.roomId);

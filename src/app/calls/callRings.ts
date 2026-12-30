@@ -5,11 +5,13 @@ import {
   KnownMembership,
   RelationType,
   RoomEvent,
+  RoomStateEvent,
   type MatrixClient,
   type MatrixEvent,
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { MatrixRTCSessionEvent, type MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
 import { createDecryptionWaits } from '../matrix/decryptionWaits';
 import { RECENT_LIVE_EVENTS_MS, takeRecentLiveEvents } from '../matrix/client/recentLiveEvents';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -167,7 +169,7 @@ const readHandledRings = (store: Storage | undefined, key: string) => {
 };
 
 /** Keeps a handled ring from replaying on this tab's next load, without forcing a sync save. */
-export const rememberHandledRing = (userId: string, ring: IncomingRing): void => {
+const rememberHandledRing = (userId: string, ring: IncomingRing): void => {
   if (ring.expiresAt <= Date.now()) return;
   const store = ringStorage();
   const key = handledRingKey(userId);
@@ -176,38 +178,33 @@ export const rememberHandledRing = (userId: string, ring: IncomingRing): void =>
   writeHandledRings(store, key, rings);
 };
 
-/** Empty RTC memberships alone say nothing: their first calculation can lag the notification. */
-const callerWithdrew = (room: Room, ring: IncomingRing, event: MatrixEvent): boolean => {
-  const relation = event.getContent()['m.relates_to'] as
+/** A withdrawal must belong to the call that rang, not an earlier call in the same room. */
+const callerWithdrawal = (room: Room, ring: IncomingRing, notification: MatrixEvent) => {
+  const relation = notification.getContent()['m.relates_to'] as
     { rel_type?: unknown; event_id?: unknown } | undefined;
   const parentId =
     relation?.rel_type === RelationType.Reference && typeof relation.event_id === 'string'
       ? relation.event_id
       : undefined;
-  const parentKey = parentId ? room.findEventById(parentId)?.getStateKey() : undefined;
-  return (
-    room
-      .getLiveTimeline()
-      .getState(EventTimeline.FORWARDS)
-      ?.getStateEvents(EventType.GroupCallMemberPrefix)
-      .some(
-        (state) =>
-          state.getSender() === ring.sender &&
-          state.getTs() >= event.getTs() &&
-          !state.isRedacted() &&
-          Object.keys(state.getContent()).length === 0 &&
-          (!parentId ||
-            state.getUnsigned().replaces_state === parentId ||
-            (parentKey !== undefined && state.getStateKey() === parentKey))
-      ) ?? false
-  );
+  const matches = (event: MatrixEvent) => {
+    if (
+      !matchesEnum(event.getType(), EventType.GroupCallMemberPrefix) ||
+      event.getSender() !== ring.sender ||
+      event.getTs() < notification.getTs() ||
+      event.isRedacted() ||
+      Object.keys(event.getContent()).length > 0
+    )
+      return false;
+    if (!parentId || event.getUnsigned().replaces_state === parentId) return true;
+    const key = room.findEventById(parentId)?.getStateKey();
+    return key !== undefined && event.getStateKey() === key;
+  };
+  return { linked: parentId !== undefined, matches };
 };
 
-/** What a {@link watchRings} caller hears about. */
 export type RingWatcher = {
   onRing: (ring: IncomingRing) => void;
-  /** This account said no to the ring with this event ID, on this device or another. */
-  onDeclined: (ringEventId: string) => void;
+  onCleared?: (eventId: string) => void;
 };
 
 /**
@@ -215,9 +212,9 @@ export type RingWatcher = {
  * delivered before this started, as the client's recorder kept them. An encrypted one whose
  * room key comes late (to-device lag, a forwarded or backed-up key) is read when the SDK decrypts it
  * again: a failed attempt announces itself as decrypted too, so the wait lasts until an attempt
- * works or no ring sent then could still be ringing. Returns what stops following.
+ * works or no ring sent then could still be ringing. Owns completion of the displayed ring.
  */
-export const watchRings = (mx: MatrixClient, watcher: RingWatcher): (() => void) => {
+export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
   const myUserId = mx.getSafeUserId();
   let stopped = false;
   const decryptions = createDecryptionWaits();
@@ -248,6 +245,67 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher): (() => void)
     !declinedRings.has(ring.eventId) &&
     !readHandledRings(ringStorage(), handledRingKey(myUserId)).has(ring.eventId);
 
+  let current: IncomingRing | undefined;
+  let stopCurrent = () => {};
+  let connectedRoom: string | undefined;
+  const finish = (ring: IncomingRing, handled: boolean) => {
+    if (stopped) return;
+    if (handled) rememberHandledRing(myUserId, ring);
+    if (current?.eventId !== ring.eventId) return;
+    stopCurrent();
+    stopCurrent = () => {};
+    current = undefined;
+    watcher.onCleared?.(ring.eventId);
+  };
+
+  const follow = (
+    room: Room,
+    session: MatrixRTCSession,
+    ring: IncomingRing,
+    event: MatrixEvent
+  ) => {
+    const withdrawal = callerWithdrawal(room, ring, event);
+    const confirmed = () => {
+      const members = activeMemberships(session);
+      if (connectedRoom === room.roomId || members.some((member) => member.userId === myUserId))
+        return true;
+      // An empty list can mean the SDK has not loaded memberships yet, not that the call ended.
+      if (!withdrawal.linked && members.some((member) => member.userId === ring.sender))
+        return false;
+      return (
+        room
+          .getLiveTimeline()
+          .getState(EventTimeline.FORWARDS)
+          ?.getStateEvents(EventType.GroupCallMemberPrefix)
+          .some(withdrawal.matches) ?? false
+      );
+    };
+    if (confirmed()) {
+      finish(ring, true);
+      return false;
+    }
+    stopCurrent();
+    current = ring;
+    const check = () => {
+      if (confirmed()) finish(ring, true);
+    };
+    const onState = (change: MatrixEvent) => {
+      // A linked withdrawal can be overwritten by a redial before RTC recalculates.
+      if (withdrawal.linked && change.getRoomId() === room.roomId && withdrawal.matches(change)) {
+        finish(ring, true);
+      }
+    };
+    session.on(MatrixRTCSessionEvent.MembershipsChanged, check);
+    mx.on(RoomStateEvent.Events, onState);
+    const timeout = setTimeout(() => finish(ring, false), ring.expiresAt - Date.now());
+    stopCurrent = () => {
+      clearTimeout(timeout);
+      session.off(MatrixRTCSessionEvent.MembershipsChanged, check);
+      mx.off(RoomStateEvent.Events, onState);
+    };
+    return true;
+  };
+
   const announce = async (
     room: Room,
     ring: IncomingRing,
@@ -255,23 +313,19 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher): (() => void)
     deliveredAt: number,
     waitedForRoom: boolean
   ) => {
-    if (!matchesEnum(room.getMyMembership(), KnownMembership.Join)) return;
     const session = mx.matrixRTC.getRoomSession(room);
-    // Wait for the SDK's pending state calculation before deciding whether the call was answered.
+    // Sync can emit the ring while a room still says invite, then apply the join in that batch.
     await session.ensureRecalculateSessionMembers().catch(() => undefined);
+    if (declinedRings.has(ring.eventId)) {
+      finish(ring, true);
+      return;
+    }
     if (
       !couldRing(ring, deliveredAt, waitedForRoom) ||
       !matchesEnum(room.getMyMembership(), KnownMembership.Join)
     )
       return;
-    const members = activeMemberships(session);
-    if (
-      members.some((member) => member.userId === myUserId) ||
-      (!members.length && callerWithdrew(room, ring, event))
-    ) {
-      rememberHandledRing(myUserId, ring);
-      return;
-    }
+    if (!follow(room, session, ring, event)) return;
     newestRung = Math.max(newestRung, deliveredAt);
     watcher.onRing(ring);
   };
@@ -281,12 +335,18 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher): (() => void)
     const declined = declinedRingId(event, myUserId);
     if (declined) {
       declinedRings.add(declined);
+      const ring = current?.eventId === declined ? current : pendingRooms.get(declined)?.ring;
+      if (ring) finish(ring, true);
       removePending(declined);
-      watcher.onDeclined(declined);
       return;
     }
     const ring = readRing(event, myUserId);
-    if (!ring || !couldRing(ring, deliveredAt, waitedForRoom)) return;
+    if (!ring) return;
+    if (declinedRings.has(ring.eventId)) {
+      finish(ring, true);
+      return;
+    }
+    if (!couldRing(ring, deliveredAt, waitedForRoom)) return;
     const room = mx.getRoom(ring.roomId);
     if (room) {
       void announce(room, ring, event, deliveredAt, waitedForRoom).catch(() => undefined);
@@ -331,15 +391,23 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher): (() => void)
   // Rings of rooms the user has left since do not ring.
   caughtUp.forEach((event, index) => {
     const room = mx.getRoom(event.getRoomId());
-    if (!room || matchesEnum(room.getMyMembership(), KnownMembership.Join)) {
+    if (!room || !matchesEnum(room.getMyMembership(), KnownMembership.Leave)) {
       consider(event, index).catch(() => undefined);
     }
   });
-  return () => {
-    stopped = true;
-    decryptions.stop();
-    mx.off(RoomEvent.Timeline, onTimeline);
-    mx.off(ClientEvent.Room, onRoomStored);
-    for (const id of pendingRooms.keys()) removePending(id);
+  return {
+    handle: (ring: IncomingRing) => finish(ring, true),
+    setConnectedRoom: (roomId: string | undefined) => {
+      connectedRoom = roomId;
+      if (current && current.roomId === roomId) finish(current, true);
+    },
+    stop: () => {
+      stopped = true;
+      stopCurrent();
+      decryptions.stop();
+      mx.off(RoomEvent.Timeline, onTimeline);
+      mx.off(ClientEvent.Room, onRoomStored);
+      for (const id of pendingRooms.keys()) removePending(id);
+    },
   };
 };

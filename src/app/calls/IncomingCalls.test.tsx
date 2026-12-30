@@ -6,7 +6,7 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IPushRules } from 'matrix-js-sdk';
 import { mDirectAtom } from '../matrix/state/mDirectList';
-import { rememberHandledRing, type IncomingRing } from './callRings';
+import type { IncomingRing, RingWatcher } from './callRings';
 import { callPanelRoomAtom, callStartProblemAtom, type StartCallResult } from './callStore';
 import { IncomingCalls } from './IncomingCalls';
 
@@ -22,14 +22,13 @@ const calls = vi.hoisted(() => ({
   stopRingtone: vi.fn(),
   startRingtone: vi.fn(),
   navigateRoom: vi.fn(),
-  members: [{ userId: '@maya:calls.test' }] as { userId: string }[],
+  handleRing: vi.fn(),
 }));
 const client = vi.hoisted(() => ({
   clientRunning: true,
   pushRules: undefined as IPushRules | undefined,
   getRoom: (roomId: string) => ({ roomId, getMember: () => null, membersLoaded: () => true }),
   getSafeUserId: () => '@me:calls.test',
-  matrixRTC: { getRoomSession: () => ({ on: () => undefined, off: () => undefined }) },
 }));
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
@@ -55,16 +54,20 @@ vi.mock('./ringtone', () => ({
   },
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('./callRings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./callRings')>()),
-  rememberHandledRing: vi.fn(),
-  watchRings: (_mx: unknown, { onRing }: { onRing: (ring: IncomingRing) => void }) => {
+vi.mock('./callRings', () => ({
+  watchRings: (_mx: unknown, { onRing, onCleared }: RingWatcher) => {
     calls.ring = onRing;
-    return () => undefined;
+    return {
+      handle: (ring: IncomingRing) => {
+        calls.handleRing(ring);
+        onCleared?.(ring.eventId);
+      },
+      setConnectedRoom: () => undefined,
+      stop: () => undefined,
+    };
   },
   declineRing: vi.fn(async () => undefined),
 }));
-vi.mock('./callMemberships', () => ({ activeMemberships: () => calls.members }));
 vi.mock('./CallTile', () => ({ CallMemberAvatar: () => null }));
 vi.mock('./callStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./callStore')>()),
@@ -130,8 +133,7 @@ afterEach(() => {
   calls.androidPushConfigured = false;
   calls.startRingtone.mockClear();
   calls.stopRingtone.mockClear();
-  calls.members = [{ userId: '@maya:calls.test' }];
-  vi.mocked(rememberHandledRing).mockClear();
+  calls.handleRing.mockClear();
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -189,16 +191,18 @@ const mountAndRing = (store: ReturnType<typeof createStore>, eventId = '$ring') 
   return renderer;
 };
 
-it.each(['ignore', 'answer', 'reject'])('remembers the ring when the user chooses %s', (action) => {
-  const renderer = mountAndRing(createStore());
-  pressRingButton(renderer, action);
-  expect(rememberHandledRing).toHaveBeenCalledExactlyOnceWith(
-    client.getSafeUserId(),
-    expect.objectContaining({ eventId: '$ring' })
-  );
-  expect(renderer.toJSON()).toBeNull();
-  act(() => renderer.unmount());
-});
+it.each(['ignore', 'answer', 'reject'])(
+  'handles the exact ring when the user chooses %s',
+  (action) => {
+    const renderer = mountAndRing(createStore());
+    pressRingButton(renderer, action);
+    expect(calls.handleRing).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ eventId: '$ring' })
+    );
+    expect(renderer.toJSON()).toBeNull();
+    act(() => renderer.unmount());
+  }
+);
 
 describe('IncomingCalls ring alerts', () => {
   it('stops the web ringtone on native iOS on hide and restarts on resume only while the ring is still live', () => {
@@ -226,7 +230,7 @@ describe('IncomingCalls ring alerts', () => {
     });
     expect(calls.startRingtone).toHaveBeenCalledTimes(2);
 
-    // Hide again, let the ring expire without running the 1 s cleanup interval, then resume.
+    // Hide again, let the ring expire without running the expiry timer, then resume.
     act(() => {
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -248,7 +252,6 @@ describe('IncomingCalls ring alerts', () => {
     (nativeIOS) => {
       calls.settings = true;
       calls.nativeIOS = nativeIOS;
-      calls.members = [];
 
       const renderer = mountAndRing(createStore(), `$empty-members-${nativeIOS}`);
       expect(calls.startRingtone).toHaveBeenCalledTimes(1);
@@ -260,7 +263,6 @@ describe('IncomingCalls ring alerts', () => {
   it('starts the ringtone on first resume when a ring arrived while hidden before memberships loaded', () => {
     calls.settings = true;
     calls.nativeIOS = true;
-    calls.members = [];
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
 
     const renderer = mountAndRing(createStore(), '$hidden-first');
