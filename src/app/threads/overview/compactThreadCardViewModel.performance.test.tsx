@@ -98,7 +98,9 @@ function mount(
     );
     renders += 1;
     latest = useCompactThreadCardViewModels({ room: active, threadRootIds, threadRecordMap });
-    useLayoutEffect(() => beforeSubscribe?.(), [beforeSubscribe]);
+    useLayoutEffect(() => {
+      beforeSubscribe?.();
+    }, []);
     return null;
   };
   const tree = (values: ThreadRecord[], active = room, hidden = false) => (
