@@ -457,7 +457,7 @@ describe('useCommandPaletteMessages', () => {
     expect(result.current.items.map(({ snippet }) => snippet)).toEqual(newer ? ['Blue spark'] : []);
   });
 
-  it.each(['Blue spark', '"Blue spark"', '"New harbor"'])(
+  it.each(['Blue spark', '"Blue spark"', '"New harbor"', 'new harbor'])(
     'matches %s against the newest title revision',
     async (query) => {
       const titleContent = (summary: string) => ({
@@ -468,14 +468,15 @@ describe('useCommandPaletteMessages', () => {
       });
       const title = hitOf('$notice', 'Blue spark', titleContent('Blue spark'));
       storeThreadSummaryInState('test-session', ROOM, '$root', {
-        summaryText: 'Old harbor',
+        summaryText: 'Old lighthouse',
         eventId: '$known',
         eventTs: title.result.origin_server_ts + 1,
       });
+      const editId = query === 'new harbor' ? '$unquoted-title-edit' : '$title-edit';
       const edited = hitOf('$notice', 'Blue spark', title.result.content, {
         'm.relations': {
           'm.replace': {
-            event_id: '$title-edit',
+            event_id: editId,
             sender: title.result.sender,
             origin_server_ts: title.result.origin_server_ts + 2,
             content: { 'm.new_content': titleContent('New harbor') },
@@ -486,10 +487,11 @@ describe('useCommandPaletteMessages', () => {
       await waitFor(() => expect(pending).toHaveLength(1));
       await act(async () => pending.shift()?.resolve(responseOf(edited)));
       await waitFor(() => expect(result.current.status).toBe('done'));
+      const matchesEdit = query.toLowerCase().includes('harbor');
       expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
-        query === '"New harbor"' ? ['New harbor'] : []
+        matchesEdit ? ['New harbor'] : []
       );
-      if (query === '"New harbor"') {
+      if (matchesEdit) {
         result.current.items[0]?.onSelect();
         expect(openResult).toHaveBeenCalledWith(
           ROOM,
@@ -498,8 +500,9 @@ describe('useCommandPaletteMessages', () => {
         );
         const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
         expect(authorize()).toBe(true);
-        act(() => recordRedaction('$title-edit'));
+        act(() => recordRedaction(editId));
         expect(authorize()).toBe(false);
+        expect(result.current.items).toEqual([]);
       }
     }
   );

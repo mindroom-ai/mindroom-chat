@@ -440,4 +440,74 @@ describe('collapseThreadTitleHits', () => {
     expect(shown('"roadmap sketch"', new Map())).toEqual([]);
     expect(shown('"launch"', new Map())).toEqual(['$old']);
   });
+
+  const editedTitlePage = (
+    original: ResultItem,
+    content: Record<string, unknown>,
+    term: string,
+    unsigned?: object
+  ) =>
+    projectMessageSearchPage(
+      {
+        results: [
+          {
+            rank: original.rank,
+            result: {
+              ...original.event,
+              unsigned: {
+                'm.relations': {
+                  'm.replace': {
+                    event_id: '$title-edit',
+                    sender: original.event.sender,
+                    origin_server_ts: 2,
+                    content: { 'm.new_content': content },
+                    unsigned,
+                  },
+                },
+              },
+            },
+            context: original.context,
+          },
+        ],
+      },
+      term
+    );
+
+  it.each([
+    ['$notice', 1, undefined, []],
+    ['$notice', 2, '$title-edit', []],
+    ['$independent', 1, undefined, ['Blue spark']],
+    ['$notice', 3, '$restored', ['Blue spark']],
+  ] as const)(
+    'withdraws only superseded cached evidence for %s at %s (%s)',
+    (eventId, eventTs, replacingEventId, expected) => {
+      const room = '!a:example.org';
+      const term = '"Blue spark"';
+      const notice = title('$notice', '$root', room, 'Blue spark');
+      const edited = editedTitlePage(notice, { msgtype: 'm.text', body: 'New harbor' }, term);
+      const known = { eventId, eventTs, replacingEventId, summaryText: 'Blue spark' };
+      const cache = new Map([[room, new Map([['$root', known]])]]);
+      const [projected] = collapseThreadTitleHits([edited], parseRecallQuery(term), cache);
+      expect(
+        projected?.groups.flatMap(({ items }) =>
+          items.map((item) => item.threadSummary?.summaryText)
+        )
+      ).toEqual(expected);
+      expect(projected?.hidden).toBe(expected.length === 0 ? 1 : 0);
+    }
+  );
+
+  it.each([
+    ['Blue spark', 'new harbor', []],
+    ['Roadmaps draft', 'roadmap', ['Roadmaps draft']],
+  ] as const)('rechecks the restored title %s for %s', (original, term, expected) => {
+    const notice = title('$notice', '$root', '!a:example.org', original);
+    const edited = editedTitlePage(notice, { ...notice.event.content, body: 'New harbor' }, term, {
+      redacted_because: {},
+    });
+    const [projected] = collapseThreadTitleHits([edited], parseRecallQuery(term), new Map());
+    expect(
+      projected?.groups.flatMap(({ items }) => items.map((item) => item.threadSummary?.summaryText))
+    ).toEqual(expected);
+  });
 });

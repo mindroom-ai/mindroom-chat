@@ -206,17 +206,16 @@ export const collapseThreadTitleHits = (
     const kept = items.flatMap((item) => {
       const hit = placed.get(item);
       if (!hit) return [];
-      const { event, target } = hit;
+      const { event, target, strippedEdit } = hit;
       const root = target.threadTitle ? target.threadRootId : undefined;
       const key = root && searchThreadKey(event.room_id, root);
       if (key && listed.has(key)) return [];
       const threadSummary = root ? getSummary(event.room_id, root) : undefined;
       const title = threadSummary?.summaryText;
-      const editedAway = event === item.event && item.editedAway;
+      const editedAway = !strippedEdit && item.editedAway;
       if (
-        query.strict
-          ? !recallTextTier(query, title ?? (editedAway ? '' : searchHitText(hit)))
-          : editedAway && !matchesEditedSearchTitle(query, title)
+        (query.strict || editedAway || strippedEdit) &&
+        !matchesEditedSearchTitle(query, title ?? (editedAway ? '' : searchHitText(hit)))
       )
         return [];
       if (key) listed.add(key);

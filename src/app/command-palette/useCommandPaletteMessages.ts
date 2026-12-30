@@ -220,7 +220,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const authorize = () =>
         recallRoomVisible(client, room) && !client.isUserIgnored(event.sender) && !hit.isRemoved();
       if (!authorize()) return [];
-      return [{ ...hit, roomId, room, editedAway: hit.event === event && editedAway, authorize }];
+      return [{ ...hit, roomId, room, editedAway: !hit.strippedEdit && editedAway, authorize }];
     });
     const entryFor = (roomId: string, rootId: string) =>
       threadIndex.entries.get(getCrossRoomThreadIndexKey(roomId, rootId));
@@ -234,13 +234,23 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       ]
     );
     const candidates = new Map<string, CommandPaletteMessages['items'][number]>();
-    for (const { roomId, room, event, target, content, editedAway, authorize } of hits) {
+    for (const {
+      roomId,
+      room,
+      event,
+      target,
+      content,
+      editedAway,
+      strippedEdit,
+      authorize,
+    } of hits) {
       const { mainEventId: id, threadRootId: rootId, threadTitle: isTitle } = target;
       const title = rootId ? getSummary(roomId, rootId)?.summaryText : undefined;
       const titleText = isTitle ? title : undefined;
+      const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
       if (
-        editedAway &&
-        (!titleText || (!query.strict && !matchesEditedSearchTitle(query, titleText)))
+        (editedAway || strippedEdit) &&
+        !matchesEditedSearchTitle(query, titleText ?? (editedAway ? '' : body))
       )
         continue;
       const rowId =
@@ -248,7 +258,6 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
           ? recallTargetKey('title', roomId, rootId)
           : recallTargetKey('message', roomId, id);
       if (candidates.has(rowId)) continue;
-      const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
       const tier = recallTextTier(query, titleText ?? body, !!isTitle);
       if (query.strict && !tier) continue;
       const anchors = findFirstHighlight(body, query.phrase) >= 0 ? query.phrase : highlights;

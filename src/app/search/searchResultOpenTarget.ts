@@ -5,9 +5,11 @@ import { resolveThreadSummaryInfo } from '../event-store/threads/threadPresentat
 import { storeThreadSummaryInState } from '../event-store/threads/threadSummaryState';
 import { isRecord } from '../lib/isRecord';
 import {
+  compareReplacementRevision,
   getReplacementRevision,
   isKnownRedactedEventId,
   withoutRawReplacement,
+  type ReplacementRevision,
 } from '../matrix/eventRevision';
 import {
   getThreadSummaryEventInfo,
@@ -176,29 +178,47 @@ export const projectSearchHit = (
   const removed = (eventId?: string) =>
     isSearchEventRemoved(room, sessionId, event.room_id, eventId);
   const editRemoved = () => !!edit?.unsigned?.redacted_because || removed(edit?.event_id);
-  const strip = threadTitle && edit && editRemoved();
-  const current = strip ? { ...event, unsigned: withoutRawReplacement(event).unsigned } : event;
+  const strippedEdit = Boolean(threadTitle && edit && editRemoved());
+  const current = strippedEdit
+    ? { ...event, unsigned: withoutRawReplacement(event).unsigned }
+    : event;
   const isRemoved = () =>
     !!event.unsigned?.redacted_because ||
     [event.event_id, id, threadTitle && threadRootId].some(removed) ||
-    (!strip && editRemoved());
+    (!strippedEdit && editRemoved());
   const standalone = id !== event.event_id;
   const revision = standalone
     ? getReplacementRevision(originalSender, event)
-    : getReplacementRevision(event.sender, strip ? undefined : edit);
+    : getReplacementRevision(event.sender, strippedEdit ? undefined : edit);
   if (threadTitle && (isRemoved() || (standalone && (!originalSender || !revision))))
     return undefined;
-  const effective = strip ? getSearchResultRevision(current).content : content;
-  const summary =
-    threadTitle && isThreadSummaryContent(effective)
-      ? getThreadSummaryEventInfo({
-          getContent: () => effective,
-          getId: () => id,
-          getTs: () => revision?.ts ?? event.origin_server_ts,
-          replacingEvent: () => (revision ? { getId: () => revision.eventId } : null),
-        })
+  const effective = strippedEdit ? getSearchResultRevision(current).content : content;
+  const isTitle = threadTitle && isThreadSummaryContent(effective);
+  const summary = isTitle
+    ? getThreadSummaryEventInfo({
+        getContent: () => effective,
+        getId: () => id,
+        getTs: () => revision?.ts ?? event.origin_server_ts,
+        replacingEvent: () => (revision ? { getId: () => revision.eventId } : null),
+      })
+    : undefined;
+  // A complete accepted replacement can withdraw a title; abbreviated wire text cannot.
+  const withdrawal =
+    threadTitle &&
+    !isTitle &&
+    typeof effective.msgtype === 'string' &&
+    isRecord((standalone ? event : edit)?.content?.['m.new_content'])
+      ? revision
       : undefined;
-  return { event: current, target, content: effective, summary, isRemoved };
+  return {
+    event: current,
+    target,
+    content: effective,
+    summary,
+    withdrawal,
+    strippedEdit,
+    isRemoved,
+  };
 };
 
 type PlacedSearchHit = NonNullable<ReturnType<typeof projectSearchHit>>;
@@ -235,6 +255,14 @@ export const searchThreadTitles = (
     const thread = room?.getThread?.(rootId);
     const localRoot = thread?.rootEvent ?? room?.findEventById?.(rootId);
     const batch = evidence.get(key) ?? [];
+    const withdrawals = new Map<string, ReplacementRevision>();
+    for (const {
+      target: { mainEventId },
+      withdrawal,
+    } of batch) {
+      if (withdrawal && compareReplacementRevision(withdrawal, withdrawals.get(mainEventId)) > 0)
+        withdrawals.set(mainEventId, withdrawal);
+    }
     const info = pickLatestThreadSummaryInfo(
       ...[
         ...batch.map(({ summary }) => summary),
@@ -246,7 +274,19 @@ export const searchThreadTitles = (
             ? getBundledTitle(room, new MatrixEvent(event), removed)
             : undefined
         ),
-      ].filter((title) => !removed(title?.eventId) && !removed(title?.replacingEventId))
+      ].filter((title) => {
+        if (!title || removed(title.eventId) || removed(title.replacingEventId)) return false;
+        const withdrawal = title.eventId ? withdrawals.get(title.eventId) : undefined;
+        return (
+          !withdrawal ||
+          compareReplacementRevision(
+            title.eventTs === undefined
+              ? undefined
+              : { ts: title.eventTs, eventId: title.replacingEventId ?? '' },
+            withdrawal
+          ) > 0
+        );
+      })
     );
     selected.set(key, info);
     return info;
