@@ -1605,6 +1605,13 @@ def start(
         (slot_dir / "state.json").write_text(json.dumps(state, indent=1))
         wait_until("the stub model", lambda: http_json("GET", f"{stub_url}/models")[0] == 200, 60, 0.5)
 
+    runner = None
+
+    def runner_alive() -> None:
+        if runner is not None and not alive(runner.pid, str(slot_dir), process=runner):
+            tail = (slot_dir / "runner.log").read_text(errors="replace")[-4000:]
+            raise StackError(f"the sandbox runner exited while starting{exit_status(runner)}\n--- runner.log ---\n{tail}")
+
     if runner_token:
         (slot_dir / "runner").mkdir()
         # No config and no .env, as MindRoom's docs ask of a runner; its storage is the backend's (the docstring).
@@ -1627,11 +1634,7 @@ def start(
         runner_url = f"http://127.0.0.1:{port['runner']}/healthz"
 
         def runner_ready() -> bool:
-            if not alive(runner.pid, str(slot_dir), process=runner):
-                tail = (slot_dir / "runner.log").read_text(errors="replace")[-4000:]
-                raise StackError(
-                    f"the sandbox runner exited while starting{exit_status(runner)}\n--- runner.log ---\n{tail}"
-                )
+            runner_alive()
             return http_json("GET", runner_url)[0] == 200
 
         wait_until("the sandbox runner", runner_ready, 120, 0.5)
@@ -1671,18 +1674,19 @@ def start(
             tail = tail.replace(secret, "[key]")
         return "\n--- backend.log ---\n" + tail
 
-    def backend_alive() -> None:
+    def startup_alive() -> None:
+        runner_alive()
         if not alive(backend.pid, str(slot_dir), process=backend):
             raise StackError(f"MindRoom exited while starting{exit_status(backend)}{backend_log_tail()}")
 
     def healthy() -> bool:
-        backend_alive()
+        startup_alive()
         return http_json("GET", f"{api_url}/api/health", timeout=5)[0] == 200
 
     wait_until("the MindRoom API", healthy, 240, 1, backend_log_tail)
 
     def matrix_state() -> dict | None:
-        backend_alive()
+        startup_alive()
         path = slot_dir / "storage" / "matrix_state.yaml"
         if not path.exists():
             return None
@@ -1721,7 +1725,7 @@ def start(
     join_answers: dict[str, str] = {}
 
     def joined() -> bool:
-        backend_alive()
+        startup_alive()
         return join_rooms(
             homeserver,
             {"lobby": lobby, "space": space},
@@ -1739,13 +1743,14 @@ def start(
     )
 
     def agents_in_lobby() -> bool:
-        backend_alive()
+        startup_alive()
         status, body = matrix(
             homeserver, "GET", f"/rooms/{urllib.request.quote(lobby)}/joined_members", token=tester_token
         )
         return status == 200 and all(agent in body.get("joined", {}) for agent in agent_ids.values())
 
     wait_until("the agents to join the lobby", agents_in_lobby, 120, 1, backend_log_tail)
+    startup_alive()
 
     state.update(
         {

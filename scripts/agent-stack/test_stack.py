@@ -526,13 +526,19 @@ class CommandLineTests(unittest.TestCase):
         runner_pid, backend_pid = 31, 32
         pids = {"runner": runner_pid, "backend": backend_pid}
         args = ("7", "up", "--model", "real")
+        def is_alive(pid, _marker, *, process=None):
+            return process.poll() is None if process is not None else pid in live_pids
+
+        live_pids = set(pids.values())
         with (
             self.starting(),
             mock.patch.object(stack, "provider_keys", return_value=dict.fromkeys(stack.REQUIRED_REAL_KEYS, "test")),
             mock.patch.object(stack, "stop_process") as stop_process,
-            mock.patch.object(stack, "alive", side_effect=lambda pid, _marker: pid in pids.values()) as alive,
+            mock.patch.object(stack, "alive", side_effect=is_alive),
         ):
-            self.start_process.side_effect = [mock.Mock(pid=pid) for pid in list(pids.values()) * 3]
+            self.start_process.side_effect = [
+                mock.Mock(pid=pid, **{"poll.return_value": None}) for pid in list(pids.values()) * 3
+            ]
             self.assertEqual(self.main(*args), 0)
             state_path = self.slot_dir / "state.json"
             state = stack.read_state(self.slot_dir)
@@ -551,7 +557,7 @@ class CommandLineTests(unittest.TestCase):
             state_path.write_text(json.dumps({**state, "pids": {"backend": backend_pid}}))
             self.assertEqual(self.main(*args), 0)
             self.assertEqual(self.start_process.call_count, 4)
-            alive.side_effect = lambda pid, _marker: pid == backend_pid
+            live_pids.remove(runner_pid)
             self.assertEqual(self.main(*args), 0)
             self.assertEqual(self.start_process.call_count, 6)
 
@@ -573,10 +579,42 @@ class CommandLineTests(unittest.TestCase):
             mock.patch.object(stack, "provider_keys", return_value=dict.fromkeys(stack.REQUIRED_REAL_KEYS, "test")),
             mock.patch.object(stack, "wait_until", side_effect=wait),
         ):
+            runner = self.start_process.return_value
+            runner.poll.return_value = runner.returncode = 1
             self.assertEqual(self.main("7", "up", "--model", "real"), 1)
             self.start_process.assert_called_once()
         self.assertIn("the sandbox runner exited while starting (exit 1)", self.stderr.getvalue())
         self.assertIn("Address already in use", self.stderr.getvalue())
+
+    def test_real_stack_is_not_ready_if_its_healthy_runner_exits_during_lobby_join(self) -> None:
+        with (
+            self.starting(),
+            mock.patch.object(stack, "provider_keys", return_value=dict.fromkeys(stack.REQUIRED_REAL_KEYS, "test")),
+        ):
+            backend_state = stack.wait_until.return_value
+            runner = mock.Mock(pid=0, returncode=7, **{"poll.return_value": None})
+            backend = mock.Mock(pid=0, **{"poll.return_value": None})
+            self.start_process.side_effect = [runner, backend]
+
+            def matrix(_homeserver, _method, path, *_args, **_kwargs):
+                if path.endswith("/joined_members"):
+                    (self.slot_dir / "runner.log").write_text("Lost the runner")
+                    runner.poll.return_value = 7
+                    members = {f"@mindroom_{name}:matrix.localhost": {} for name in ("router", "helper")}
+                    return 200, {"joined": members}
+                return 200, {}
+
+            def wait(description, check, *_args, **_kwargs):
+                if description in ("the sandbox runner", "the agents to join the lobby"):
+                    self.assertTrue(check())
+                return backend_state
+
+            stack.matrix.side_effect = matrix
+            stack.wait_until.side_effect = wait
+            self.assertEqual(self.main("7", "up", "--model", "real"), 1)
+        self.assertFalse(stack.read_state(self.slot_dir).get("ready"))
+        self.assertIn("the sandbox runner exited while starting (exit 7)", self.stderr.getvalue())
+        self.assertIn("Lost the runner", self.stderr.getvalue())
 
     def config_of_a_start(self, has_settings: bool, *, has_transcripts: bool = False) -> str:
         """The config a start writes for a commit with or without optional newer settings."""
@@ -748,8 +786,8 @@ class CommandLineTests(unittest.TestCase):
         account = {"user_id": TESTER, "access_token": "tester-token"}
         self.register = patches.enter_context(mock.patch.object(stack, "register", return_value=account))
         patches.enter_context(mock.patch.object(stack, "matrix", return_value=(200, {})))
-        stopped = mock.Mock(pid=0, returncode=1, **{"poll.return_value": 1})
-        self.start_process = patches.enter_context(mock.patch.object(stack, "start_process", return_value=stopped))
+        process = mock.Mock(pid=0, returncode=None, **{"poll.return_value": None})
+        self.start_process = patches.enter_context(mock.patch.object(stack, "start_process", return_value=process))
         patches.enter_context(mock.patch.object(stack, "wait_until", return_value=backend_state))
         return patches
 
