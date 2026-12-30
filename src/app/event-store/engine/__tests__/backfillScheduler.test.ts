@@ -6,6 +6,7 @@ import {
   type BackfillJobKind,
 } from '../backfillScheduler';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
+import { deferred } from '../../../threads/open/test-utils/deferred';
 
 /**
  * The scheduler is a pure queue + dedup + cap; these tests exercise the
@@ -478,7 +479,7 @@ describe('BackfillScheduler (ISSUE-207 P4.1)', () => {
     it('runs a promoted replacement before other queued work once the aborted request settles', async () => {
       const scheduler = createBackfillScheduler({ maxConcurrent: 1 });
       const job = { roomId: '!room', threadId: '$thread', kind: 'thread-backfill' } as const;
-      const request = Promise.withResolvers<void>();
+      const request = deferred<void>();
       const first = scheduler.enqueue({
         ...job,
         priority: 0,
