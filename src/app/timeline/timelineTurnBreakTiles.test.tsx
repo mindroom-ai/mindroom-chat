@@ -170,10 +170,11 @@ describe('the tiles of a folded turn', () => {
       compactLayout: false,
       threadEvents: rows,
       turnFolds,
+      hiddenIds: turnFolds.hiddenIds,
       threadLoadOlderAt: 2,
       threadUnreadId: '$a1',
     });
-    expect(sizing.estimateSize(2)).toBeGreaterThan(0);
+    expect(sizing.estimateSize(2)).toBe(40);
     expect(
       mounted(
         false,
@@ -206,10 +207,12 @@ describe('the tiles of a folded turn', () => {
 
 describe('the estimates of a folded turn', () => {
   const estimates = (open: boolean) => {
+    const turnFolds = viewThreadTurnFolds([fold], () => open);
     const { estimateSize } = threadTimelineRowSizing({
       compactLayout: false,
       threadEvents: events,
-      turnFolds: viewThreadTurnFolds([fold], () => open),
+      turnFolds,
+      hiddenIds: turnFolds.hiddenIds,
     });
     return events.map((_, index) => estimateSize(index));
   };

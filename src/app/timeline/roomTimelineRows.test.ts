@@ -148,9 +148,7 @@ describe('timeline row sizing', () => {
 
     const zoom = { foldedBodyPx: 220 };
     expect(roomTimelineRowSizing({ ...room, ...zoom }).estimateSize(0)).toBe(68.5 + 220);
-    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(
-      threadChrome + 220
-    );
+    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(threadChrome + 220);
   });
 });
 

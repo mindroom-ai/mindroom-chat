@@ -83,10 +83,9 @@ export type FoldBreakRow = {
 };
 
 type TimelineRowProjection = {
-  turnFolds?: ThreadTurnFoldView;
+  turnFolds?: Pick<ThreadTurnFoldView, 'breaks' | 'hiddenIds'>;
   membershipFolds?: MembershipFoldView;
   isMessageHidden?: (event: MatrixEvent, id: string) => boolean;
-  threadLoadOlderAt?: number;
 };
 
 /** The same zero-height tile rule is used when waiting for the last tile on open. */
@@ -100,22 +99,19 @@ export const omitsEmptyTimelineTile = (
 /** Read a single physical row, without indexing or walking the event list. */
 export const timelineRow = (
   event: MatrixEvent,
-  { turnFolds, membershipFolds, isMessageHidden, threadLoadOlderAt }: TimelineRowProjection = {},
-  index?: number
+  { turnFolds, membershipFolds, isMessageHidden }: TimelineRowProjection = {}
 ) => {
   const id = event.getId() ?? '';
   const turn = turnFolds?.breaks.get(id);
   const membership = membershipFolds?.breaks.get(id);
   const fold = turn?.row ?? membership?.row;
   const silent = membership && 'runs' in membership.fold ? membership.fold : undefined;
-  const anchorId = turnFolds?.closedAnchorById.get(id);
-  const foldedInto = anchorId !== id ? anchorId : undefined;
   // A scheduled or audit break is part of the context even if a plan hides the event.
   // An ordinary closed turn has a tile but is transparent to the context walk.
   const skipsContext =
     !silent &&
     !turn?.row &&
-    (!!foldedInto || turn?.open === false || !!isMessageHidden?.(event, id));
+    (turn?.open === false || !!turnFolds?.hiddenIds.has(id) || !!isMessageHidden?.(event, id));
   const rowless = !skipsContext && !fold && isRowlessTimelineEvent(event);
   return {
     id,
@@ -123,11 +119,9 @@ export const timelineRow = (
     membership,
     fold,
     silent,
-    foldedInto,
     skipsContext,
     rowless,
     hasMessage: !!id && !skipsContext && !fold && !rowless,
-    loadOlder: index !== undefined && index === threadLoadOlderAt,
   };
 };
 

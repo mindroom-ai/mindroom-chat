@@ -988,12 +988,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     useMemo(
       () => ({
         ...shelfRows,
+        ...baseRowPlans,
         threadId,
-        approvalTimeline,
-        voiceTranscripts,
         pasteAttachments,
         attachmentSends,
-        replyCards,
         secretRequestPlan,
         workflowRunShelves,
         editingEventId: feature.editingEventId,
@@ -1007,12 +1005,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       [
         secretRequestTimeline.hiddenEventIds,
         shelfRows,
+        baseRowPlans,
         threadId,
-        approvalTimeline,
-        voiceTranscripts,
         pasteAttachments,
         attachmentSends,
-        replyCards,
         secretRequestPlan,
         workflowRunShelves,
         feature.editingEventId,
@@ -1123,11 +1119,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [baseRowPlans, pasteAttachments, attachmentSends, workflowRunShelves, pluginGroups]
   );
   const [threadHiddenIds, nonTurnHiddenIds] = useMemo(() => {
-    const ids = new Set(plannedHiddenTimelineRowIds(messagePlans));
-    pluginHiddenThreadIds.forEach((id) => ids.add(id));
-    secretRequestTimeline.hiddenEventIds.forEach((id) => {
-      if (!turnFolds.view.breaks.has(id)) ids.add(id);
-    });
+    const planned = plannedHiddenTimelineRowIds(messagePlans);
+    let extra: Set<string> | undefined;
+    for (const id of pluginHiddenThreadIds) (extra ??= new Set(planned)).add(id);
+    for (const id of secretRequestTimeline.hiddenEventIds) {
+      if (!turnFolds.view.breaks.has(id)) (extra ??= new Set(planned)).add(id);
+    }
+    const ids = extra ?? planned;
     const folded = turnFolds.view.hiddenIds;
     return [folded.size ? new Set([...ids, ...folded]) : ids, ids] as const;
   }, [messagePlans, pluginHiddenThreadIds, secretRequestTimeline.hiddenEventIds, turnFolds.view]);
@@ -1135,12 +1133,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (secretRequestPlan.byReply.size === 0 || drawnSecretRequestIds.size === 0) return;
     const staleCardIds: string[] = [];
     for (const [replyId, calls] of secretRequestPlan.byReply) {
-      if (threadHiddenIds.has(replyId) || turnFolds.view.breaks.get(replyId)?.open === false) {
+      if (threadHiddenIds.has(replyId) || turnFolds.view.closedBreakKeys.has(replyId)) {
         calls.forEach(({ eventId: id }) => staleCardIds.push(id));
       }
     }
     secretRequestPlan.drawn.reconcile(staleCardIds);
-  }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
+  }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.closedBreakKeys]);
 
   const isCanvasRowHidden = useCallback(
     (event: MatrixEvent) =>
@@ -1154,11 +1152,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       const id = event.getId() ?? '';
       return (
         isCanvasRowHidden(event) ||
-        turnFolds.view.breaks.get(id)?.open === false ||
+        turnFolds.view.closedBreakKeys.has(id) ||
         feature.editingEventId === id
       );
     },
-    [feature.editingEventId, forkAt, isCanvasRowHidden, turnFolds.view.breaks]
+    [feature.editingEventId, forkAt, isCanvasRowHidden, turnFolds.view.closedBreakKeys]
   );
   const {
     placement: canvasPlacement,
