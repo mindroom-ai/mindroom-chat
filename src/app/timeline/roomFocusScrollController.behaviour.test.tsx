@@ -178,6 +178,8 @@ describe('thread focus divider', () => {
     ['stationary', true],
     ['near the end', true],
     ['oversized message', true],
+    ['bottom clipped', false],
+    ['native scroll moved', false],
     ['reader scrolled', false],
     ['scroll held', false],
     ['superseded', false],
@@ -196,14 +198,16 @@ describe('thread focus divider', () => {
       const readableTop = 56;
       area.style.scrollPaddingTop = `${readableTop}px`;
       const scrollTop = 340;
+      const nearEnd = state === 'near the end';
+      const sizes = { clientHeight: 700, scrollHeight: nearEnd ? 1050 : 1700 };
+      const messageHeight = oversized ? 740 : 64;
       let messageInset = 10;
       let tileTop = oversized ? scrollTop + readableTop - messageInset - 0.5 : 570;
-      const messageHeight = oversized ? 740 : 64;
+      if (state === 'bottom clipped')
+        tileTop = scrollTop + sizes.clientHeight - messageInset - messageHeight / 2;
       const tileHeight = () => messageInset + messageHeight + 26;
       const oldTileHeight = tileHeight();
       vi.spyOn(tile, 'offsetHeight', 'get').mockImplementation(tileHeight);
-      const nearEnd = state === 'near the end';
-      const sizes = { clientHeight: 700, scrollHeight: nearEnd ? 1050 : 1700 };
       stubScrollGeometry(area, sizes, scrollTop);
       vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 700));
       vi.spyOn(tile, 'getBoundingClientRect').mockImplementation(
@@ -244,6 +248,7 @@ describe('thread focus divider', () => {
         generation += 1;
         area.scrollTop += 60;
       }
+      if (state === 'native scroll moved') area.scrollTop += 12;
       held = state === 'scroll held';
       if (state === 'superseded') options.focusItem = { ...focus };
       const before = row.getBoundingClientRect().top;

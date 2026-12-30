@@ -512,6 +512,7 @@ const useThreadFocusDivider = (o: Options) => {
     focus: RoomTimelineFocusItem;
     tile: HTMLElement;
     offset: number;
+    scrollTop: number;
     remeasured?: true;
   }>(undefined);
   useLayoutEffect(() => {
@@ -540,7 +541,8 @@ const useThreadFocusDivider = (o: Options) => {
       const indexes = o.threadEventIndexMapRef.current;
       const dividerIndex = indexes.get(unreadId);
       const targetIndex = indexes.get(eventId);
-      // Removing a divider above the target already offsets the insertion at the target.
+      // Removing an earlier visible divider already offsets the insertion at the target.
+      // The ledger handles changes above the viewport.
       if (dividerIndex === undefined || targetIndex === undefined || dividerIndex <= targetIndex)
         return;
     }
@@ -550,11 +552,13 @@ const useThreadFocusDivider = (o: Options) => {
     const rect = row.getBoundingClientRect();
     // The virtualizer already accounts for changes above the tile.
     const offset = rect.top - tile.getBoundingClientRect().top;
+    const { scrollTop } = scroller;
     if (inserted) {
-      if (previous?.tile !== tile) return;
+      // A native scroll or ledger adjustment may have moved the viewport since the snapshot.
+      if (previous?.tile !== tile || previous.scrollTop !== scrollTop) return;
       const delta = offset - previous.offset;
       if (delta <= 0) return;
-      const roomBelow = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+      const roomBelow = scroller.scrollHeight - scroller.clientHeight - scrollTop;
       if (!previous.remeasured && delta > roomBelow) {
         // The tile grew, but later tiles can keep the old scroll range in place.
         // Commit the measured list height before paint instead of waiting for the row observer.
@@ -566,14 +570,16 @@ const useThreadFocusDivider = (o: Options) => {
       return;
     }
     const view = readableScrollBounds(scroller);
-    // An instant jump can land a fraction of a pixel above the readable top.
+    const fullyReadable = rect.top >= view.top && rect.bottom <= view.bottom;
+    // A tall reply aligns at the readable start, with subpixel error.
+    const tallAtStart =
+      rect.height > view.bottom - view.top && Math.abs(rect.top - view.top) <= 1;
     if (
       rect.height > 0 &&
-      rect.top >= view.top - 1 &&
-      rect.top < view.bottom &&
+      (fullyReadable || tallAtStart) &&
       getComputedStyle(row).visibility !== 'hidden'
     )
-      anchor.current = { focus: focusItem, tile, offset };
+      anchor.current = { focus: focusItem, tile, offset, scrollTop };
   });
 };
 
