@@ -48,6 +48,11 @@ describe('InsetScrollbar', () => {
     track.dispatchEvent(event);
     return event;
   };
+  const pointerAt = (type: string, clientY: number, target: HTMLElement = track) => {
+    const event = new MouseEvent(type, { button: 0, clientY, bubbles: true, cancelable: true });
+    Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 } });
+    target.dispatchEvent(event);
+  };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -171,7 +176,7 @@ describe('InsetScrollbar', () => {
     expect(scroll.scrollTop).toBe(300);
   });
 
-  it('runs beforeEnd only on unmodified End and preserves an active drag across prop changes', () => {
+  it('prepares keyboard End and preserves an active drag across prop changes', () => {
     const beforeEnd = vi.fn(() => {
       contentHeight = 2100;
     });
@@ -188,20 +193,61 @@ describe('InsetScrollbar', () => {
     mountBar();
     track.setPointerCapture = vi.fn();
     track.hasPointerCapture = vi.fn(() => false);
-    const pointer = (type: string, clientY: number) => {
-      const event = new MouseEvent(type, { button: 0, clientY, bubbles: true, cancelable: true });
-      Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 } });
-      track.dispatchEvent(event);
-    };
     const blocked = () => document.documentElement.hasAttribute('data-drag-no-select');
-    pointer('pointerdown', 100);
+    pointerAt('pointerdown', 100);
     const pressed = scroll.scrollTop;
     mountBar(() => {});
     expect(blocked()).toBe(true);
-    pointer('pointermove', 200);
+    pointerAt('pointermove', 200);
     expect(scroll.scrollTop).toBeGreaterThan(pressed);
-    pointer('pointerup', 200);
+    pointerAt('pointerup', 200);
     expect(blocked()).toBe(false);
+  });
+
+  it.each([
+    { input: 'thumb', measured: 2000 },
+    { input: 'track', measured: 2000 },
+    { input: 'thumb', measured: 1100 },
+  ])('prepares a $input gesture to the measured end ($measured px)', ({ input, measured }) => {
+    contentHeight = 1400;
+    resize();
+    flush();
+    const beforeEnd = vi.fn(() => {
+      expect(scroll.scrollTop).toBe(input === 'thumb' ? 400 : 0);
+      contentHeight = measured;
+    });
+    mountBar(beforeEnd);
+    track.setPointerCapture = vi.fn();
+    track.hasPointerCapture = vi.fn(() => false);
+
+    const endY = input === 'thumb' ? 245 : 300;
+    if (input === 'thumb') {
+      // With a 75 px thumb grabbed 20 px from its top, the travel ends at y = 245.
+      pointerAt('pointerdown', 20, thumb);
+      pointerAt('pointermove', 120);
+      expect(scroll.scrollTop).toBe(400);
+      expect(beforeEnd).not.toHaveBeenCalled();
+      pointerAt('pointermove', endY);
+    } else {
+      pointerAt('pointerdown', endY);
+    }
+    const maximum = measured - scroll.clientHeight;
+    expect(scroll.scrollTop).toBe(maximum);
+    pointerAt('pointermove', endY);
+    expect(beforeEnd).toHaveBeenCalledOnce();
+
+    if (measured < 1400) {
+      // The thumb got taller, but a one-pixel reversal still moves immediately.
+      pointerAt('pointermove', endY - 1);
+      expect(scroll.scrollTop).toBeLessThan(maximum);
+    }
+    const releasedAt = scroll.scrollTop;
+    pointerAt('pointerup', measured < 1400 ? endY - 1 : endY);
+    expect(scroll.scrollTop).toBe(releasedAt);
+    contentHeight += 100;
+    resize();
+    flush();
+    expect(scroll.scrollTop).toBe(releasedAt);
   });
 
   it.each([0, -1] as const)('preserves composite focus when tabIndex is %s', (tabIndex) => {

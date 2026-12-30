@@ -10,7 +10,7 @@ type InsetScrollbarProps = {
   className: string;
   /** Composite widgets retain their own arrow-key focus order. */
   tabIndex?: 0 | -1;
-  /** Runs before End reads the extent: a list that mounts a window of its rows shows its end. */
+  /** Lets a windowed list measure its last screen before the scrollbar jumps to the end. */
   beforeEnd?: () => void;
 };
 
@@ -26,7 +26,7 @@ export function InsetScrollbar({
   const id = useId();
   const trackRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
-  // Read at the key: a change of it must not reinstall the listeners under a drag.
+  // Read on demand without reinstalling listeners in the middle of a drag.
   const beforeEndRef = useRef(beforeEnd);
   beforeEndRef.current = beforeEnd;
 
@@ -42,7 +42,9 @@ export function InsetScrollbar({
     track.setAttribute('aria-controls', scroll.id);
     let frame = 0;
     let hideTimer: ReturnType<typeof setTimeout> | undefined;
-    let drag: { pointerId: number; grabOffset: number; unblock: () => void } | undefined;
+    let drag:
+      | { pointerId: number; grabOffset: number; unblock: () => void; preparedEnd?: boolean }
+      | undefined;
 
     const geometry = () => {
       const height = track.clientHeight;
@@ -92,16 +94,26 @@ export function InsetScrollbar({
       reveal();
       schedule();
     };
-    const moveTo = (clientY: number, grabOffset: number) => {
+    const moveTo = (clientY: number) => {
+      const held = drag;
+      if (!held) return;
       const { maximum, travel } = geometry();
       if (travel <= 0) return;
-      scroll.scrollTop = Math.max(
-        0,
-        Math.min(
-          maximum,
-          ((clientY - track.getBoundingClientRect().top - grabOffset) / travel) * maximum
-        )
-      );
+      const offset = clientY - track.getBoundingClientRect().top - held.grabOffset;
+      if (offset < travel) {
+        held.preparedEnd = false;
+        scroll.scrollTop = Math.max(0, (offset / travel) * maximum);
+      } else {
+        const prepare = beforeEndRef.current;
+        if (!held.preparedEnd && prepare) {
+          held.preparedEnd = true;
+          prepare();
+          const measured = geometry();
+          // Keep the same pointer position at the boundary even if the thumb changed size.
+          held.grabOffset += travel - measured.travel;
+          scroll.scrollTop = measured.maximum;
+        } else scroll.scrollTop = maximum;
+      }
     };
     const onPointerDown = (event: PointerEvent) => {
       if (drag || !event.isPrimary || event.button !== 0) return;
@@ -129,11 +141,11 @@ export function InsetScrollbar({
         drag = undefined;
       });
       drag = { pointerId: event.pointerId, grabOffset, unblock };
-      moveTo(event.clientY, grabOffset);
+      moveTo(event.clientY);
       reveal();
     };
     const onPointerMove = (event: PointerEvent) => {
-      if (drag?.pointerId === event.pointerId) moveTo(event.clientY, drag.grabOffset);
+      if (drag?.pointerId === event.pointerId) moveTo(event.clientY);
     };
     const onPointerEnd = (event: PointerEvent) => {
       if (drag?.pointerId !== event.pointerId) return;

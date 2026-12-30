@@ -252,18 +252,15 @@ describe('AllThreadsList', () => {
     expect(view.hasAttribute('inert')).toBe(true);
     for (let frame = 0; frame < 16 && view.hasAttribute('inert'); frame += 1) tickFrames(1);
     expect(view.hasAttribute('inert')).toBe(false);
-    if (id === '$60') {
-      // The unvisited prefix may use estimates, so the card's viewport offset is the invariant.
-      expect(shellOf(ROOM_A, id).getBoundingClientRect().top).toBe(0);
-      tickFrames(16);
-      expect(onViewport.mock.calls[0]?.[0].anchors[0]).toEqual({
-        key: entries[60]!.key,
-        offset: 0,
-      });
-      expect(shellOf(ROOM_A, id).getBoundingClientRect().top).toBe(0);
-    } else {
-      expect(layout.scrollTop).toBe(6000);
-    }
+    const expectPlacement = () => {
+      // A named card can use estimates above it; only the deleted card needs the exact old pixel.
+      if (id === '$gone') expect(layout.scrollTop).toBe(6000);
+      expect(shellOf(ROOM_A, '$60').getBoundingClientRect().top).toBe(0);
+    };
+    expectPlacement();
+    tickFrames(16);
+    expect(onViewport.mock.calls[0]?.[0].anchors[0]).toEqual({ key: entries[60]!.key, offset: 0 });
+    expectPlacement();
   });
 
   it('does not measure untouched offscreen cards on an offline launch or after reconnecting', async () => {

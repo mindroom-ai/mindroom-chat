@@ -44,7 +44,6 @@ export type AllThreadsEmptyKey = 'no-rooms' | 'no-threads' | 'no-matching' | 'ou
 
 // About one two-line card at the default text size, until the card is measured in the window.
 const PROVISIONAL_CARD_HEIGHT = 96;
-const estimateCardHeight = () => PROVISIONAL_CARD_HEIGHT;
 const EMPTY_MESSAGE_KEYS = {
   'outside-needs-you': 'threadNav.live.outsideEmpty',
   'no-rooms': 'spaceThreads.empty.noRooms',
@@ -274,7 +273,7 @@ export function AllThreadsList({
       getRecord={getRecord}
       getActivityTs={getActivityTs}
       hasCard={(id) => !!cardEntry(id)}
-      estimateCardHeight={appWide ? estimateCardHeight : undefined}
+      estimateCardHeight={appWide ? PROVISIONAL_CARD_HEIGHT : undefined}
       resolveRoom={resolveRoom}
       getRowId={getSpaceRowId}
       getCardId={getCrossRoomThreadIndexKey}

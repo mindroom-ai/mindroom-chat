@@ -53,7 +53,7 @@ type Props = {
   roomId?: string;
   blank?: (id: string) => boolean;
   hasCard?: (id: string) => boolean;
-  estimateHeight?: (id: string) => number | undefined;
+  estimateHeight?: number;
   onReady?: (snapshot: ScrollAnchorSnapshot) => void;
   renderCard?: (id: string) => ReactNode;
 };
@@ -87,12 +87,7 @@ function List(props: Props) {
   props.onEnd?.(block.prepareEnd);
   const rows = block.groups.flatMap((group) => group.rows);
   return (
-    <div
-      ref={scrollRef}
-      data-view=""
-      data-complete={block.extentComplete}
-      data-ready={block.placeReady}
-    >
+    <div ref={scrollRef} data-view="" data-sized={block.extentSized} data-ready={block.placeReady}>
       <div ref={contentRef} style={{ rowGap: props.rowGap ?? gap, fontSize }}>
         {rows.map((row) =>
           // eslint-disable-next-line no-nested-ternary
@@ -180,12 +175,12 @@ it('reaches distant cards without mounting untouched offscreen history', () => {
   layout = setupLayout({ clampScrollTop: true });
   const seen = new Set<string>();
   const { view } = mount({
-    estimateHeight: () => 100,
+    estimateHeight: 100,
     onIds: (live) => live.forEach((id) => seen.add(id)),
   });
   tick(12);
   expect(seen.has('$row48')).toBe(false);
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('true');
   expect(visibleSpacerKeys(view)).toEqual([]);
 
   layout.scroll(view, 6000);
@@ -224,7 +219,7 @@ it('waits for pending saved rooms, then uses the surviving card after filters se
   const { view, rerender } = mount({
     blank: (id) => !hasCard(id),
     hasCard,
-    estimateHeight: (id) => (hasCard(id) ? 100 : undefined),
+    estimateHeight: 100,
     indexPending: true,
     memory,
     records,
@@ -258,7 +253,7 @@ it('places the oldest cold Back window from saved rows, not from the old pixel i
   const ready = vi.fn<(snapshot: ScrollAnchorSnapshot) => void>();
   const { view } = mount({
     shown: cardGroup(history),
-    estimateHeight: () => 140,
+    estimateHeight: 140,
     memory: new Map([['!room', { scrollTop, anchors }]]),
     restoreAnchors: true,
     onReady: ready,
@@ -289,7 +284,7 @@ it.each([10, 250])('prepares End and reverses above groups with %i px cards', (t
       ...ids.slice(60).map((id) => ({ key: id, rootIds: [id] })),
     ],
     rowGap: 0,
-    estimateHeight: () => 100,
+    estimateHeight: 100,
     onEnd: (prepare) => {
       end = prepare;
     },
@@ -308,9 +303,9 @@ it.each([10, 250])('prepares End and reverses above groups with %i px cards', (t
 
 it('measures in blocks, slides without detaching staying cards, and remounts evicted rows without shifting', () => {
   const { view } = mount();
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   expect(anchor(view, '$row60')).toBeNull();
 
   const stays = anchor(view, '$row12');
@@ -361,7 +356,7 @@ it.each([-1, 1])(
     const blank = (id: string) => id === '$row37';
     const { view } = mount({ shown, blank });
     tick(12);
-    expect(view.dataset.complete).toBe('true');
+    expect(view.dataset.sized).toBe('true');
     const boundary = shown[0]!.rootIds.reduce(
       (top, id) => top + (blank(id) ? 0 : height(id) + gap),
       0
@@ -387,7 +382,7 @@ it('only admits the next offscreen probe on a frame, even when the parent rerend
     expect(anchor(view, id)).not.toBeNull();
   }
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
 });
 
 it('discovers hundreds of cards without a commit and passive-effect update loop', () => {
@@ -418,12 +413,12 @@ it('discovers hundreds of cards without a commit and passive-effect update loop'
   const { container } = render(<Parent />);
   const view = container.querySelector<HTMLElement>('[data-view]')!;
   expect(mounts).toBe(24);
-  for (let i = 0; i < cards.length / 12 && view.dataset.complete !== 'true'; i += 1) {
+  for (let i = 0; i < cards.length / 12 && view.dataset.sized !== 'true'; i += 1) {
     const before = mounts;
     tick(1);
     expect(mounts - before).toBeLessThanOrEqual(12);
   }
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   expect(mounts).toBe(cards.length);
 });
 
@@ -520,12 +515,12 @@ it('bounds two distant runs, ignores no-op scrolls, and settles when empty', () 
   onIds.mockClear();
   const idle = mount({ onIds });
   tick(2);
-  expect(idle.view.dataset.complete).toBe('false');
+  expect(idle.view.dataset.sized).toBe('false');
   const before = onIds.mock.calls.length;
   for (const top of [1, 2, 3]) layout.scroll(idle.view, top);
   expect(onIds.mock.calls.length).toBe(before);
   tick(12);
-  expect(idle.view.dataset.complete).toBe('true');
+  expect(idle.view.dataset.sized).toBe('true');
   idle.unmount();
 
   onIds.mockClear();
@@ -540,7 +535,7 @@ it('keeps 8 idle rooms plus saved-Back rooms, and ignores thrown-away renders', 
   const memory: ScrollAnchorMemory = new Map();
   const visit = (roomId: string) => {
     const r = mount({ memory, roomId });
-    const warm = r.view.dataset.complete;
+    const warm = r.view.dataset.sized;
     tick(12);
     r.unmount();
     return warm;
@@ -569,7 +564,7 @@ it('keeps 8 idle rooms plus saved-Back rooms, and ignores thrown-away renders', 
 
   const back = mount({ memory, roomId: '!deep' });
   expect(back.view.dataset.ready).toBe('true');
-  expect(back.view.dataset.complete).toBe('true');
+  expect(back.view.dataset.sized).toBe('true');
   expect(anchor(back.view, '$row60')).not.toBeNull();
 });
 
@@ -578,19 +573,19 @@ it('handles late blank-card models, ignores rebuilt records, and bounds bulk arr
   const onIds = vi.fn();
   const rebuilt = mount({ blank: (id) => id === '$row60', records: records(), onIds });
   tick(12);
-  expect(rebuilt.view.dataset.complete).toBe('true');
+  expect(rebuilt.view.dataset.sized).toBe('true');
   rebuilt.rerender({ records: records() });
-  expect(rebuilt.view.dataset.complete).toBe('true');
+  expect(rebuilt.view.dataset.sized).toBe('true');
   expect(onIds.mock.lastCall?.[0]).not.toContain('$row60');
   rebuilt.unmount();
 
   const bulk = mount({ blank: () => true });
   tick(12);
-  expect(bulk.view.dataset.complete).toBe('true');
+  expect(bulk.view.dataset.sized).toBe('true');
   bulk.rerender({ blank: undefined, records: records() });
   expect(bulk.view.querySelectorAll('[data-scroll-anchor]').length).toBeLessThanOrEqual(36);
   tick(12);
-  expect(bulk.view.dataset.complete).toBe('true');
+  expect(bulk.view.dataset.sized).toBe('true');
   expect(bulk.view.querySelectorAll('[data-scroll-anchor]').length).toBeLessThanOrEqual(36);
   const extent = ([...bulk.view.firstElementChild!.children] as HTMLElement[]).reduce(
     (s, r) => s + getHeight(r) + gap,
@@ -615,19 +610,19 @@ it('keeps observer, liveIds, and spacer stable on index refreshes, and rediscove
   });
   expect(onIds.mock.lastCall?.[0]).toBe(lastIds);
   expect(layout.observers).toBe(measuredObservers);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   expect(anchor(view, id)).toBeNull();
   expect(view.querySelector('[data-compact-spacer]')).toBe(spacer);
 
   const filtered = cardGroup(ids.filter((key) => key !== id));
   rerender({ records, shown: filtered });
   rerender({ records, shown: cardGroup(ids) });
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   rerender({ records: new Map(), shown: filtered });
   rerender({ records, shown: cardGroup(ids) });
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
   tick(2);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
 });
 
 it('parks discovery and preserves extent while hidden, and ignores inert leave copies', () => {
@@ -640,12 +635,12 @@ it('parks discovery and preserves extent while hidden, and ignores inert leave c
   const renders = onIds.mock.calls.length;
   tick(30);
   expect(onIds.mock.calls.length).toBe(renders);
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
 
   width = 390;
   layout.resize();
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   const measured = spacerHeight(view);
   width = 0;
   layout.resize();
@@ -819,7 +814,7 @@ it('advances probes from commit measurements and remeasures after a real resize'
   tick(2);
   expect(rects.mock.contexts.filter((node) => node === view)).toHaveLength(1);
   tick(14);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   expect(spacerHeight(view)).toBe(10602.3);
 });
 
@@ -833,7 +828,7 @@ it('cancels pending measurement while collapsed and catches up on current rows a
   const { container, rerender } = render(tree(false));
   const view = container.querySelector<HTMLElement>('[data-view]')!;
   const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
   rects.mockClear();
   rerender(tree(true));
   width = 320;
@@ -842,12 +837,12 @@ it('cancels pending measurement while collapsed and catches up on current rows a
   layout.resize();
   tick(12);
   expect(rects).not.toHaveBeenCalled();
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
 
   rerender(tree(false, cards));
   expect(rects.mock.contexts).toContain(view);
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   const top = cards.slice(0, 59).reduce((sum, id) => sum + height(id) + gap, 0);
   layout.scroll(view, top);
   expect(anchor(view, '$row60')?.getBoundingClientRect().top).toBeCloseTo(0, 0);
@@ -929,7 +924,7 @@ it('shows the new first card on a passive Back peek when the list was left at th
   const { container, rerender } = render(tree('active'));
   const view = container.querySelector<HTMLElement>('[data-view]')!;
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
 
   rerender(tree('hidden'));
   const reordered = [...ids.slice(-24), ...ids.slice(0, -24)];
@@ -958,7 +953,7 @@ it('shows no spacers in the viewport on a warm passive Back remount at the top',
   // At zero there is nothing to restore, so isolate Compact from anchor restoration.
   const active = mount({ shown });
   tick(12);
-  expect(active.view.dataset.complete).toBe('true');
+  expect(active.view.dataset.sized).toBe('true');
   expect(active.view.scrollTop).toBe(0);
   expect(anchor(active.view, '$row2')!.getBoundingClientRect().top).toBeLessThan(
     active.view.getBoundingClientRect().bottom
@@ -1025,7 +1020,7 @@ it('freezes a warm passive Back peek but discovers enough to show an explicit co
   expect(coldView.dataset.ready).toBe('true');
   expect(anchor(coldView, '$row30')).not.toBeNull();
   expect(anchor(coldView, '$row31')).not.toBeNull();
-  expect(coldView.dataset.complete).toBe('false');
+  expect(coldView.dataset.sized).toBe('false');
   rects.mockClear();
   tick(6);
   expect(rects).not.toHaveBeenCalled();

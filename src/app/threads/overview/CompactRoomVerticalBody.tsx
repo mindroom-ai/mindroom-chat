@@ -63,7 +63,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   filterBarShown?: boolean;
   indexPending?: boolean;
   deferRestore: boolean;
-  estimateCardHeight?: (id: string) => number | undefined;
+  estimateCardHeight?: number;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
@@ -138,7 +138,7 @@ export function CompactRoomVerticalBody({
     indexPending,
     deferRestore,
     estimateHeight: estimateCardHeight,
-    hasCard: estimateCardHeight ? cards.hasCard : undefined,
+    hasCard: estimateCardHeight === undefined ? undefined : cards.hasCard,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({

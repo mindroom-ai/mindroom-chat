@@ -106,7 +106,7 @@ type CompactThreadListShellProps = {
   getActivityTs: (id: string) => number | undefined;
   hasCard?: (id: string) => boolean;
   /** A place to hold for a card the list has not measured, or undefined to measure it first. */
-  estimateCardHeight?: (id: string) => number | undefined;
+  estimateCardHeight?: number;
   renderCard: (
     id: string,
     ref: RefObject<HTMLDivElement | null>,

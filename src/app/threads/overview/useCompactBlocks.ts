@@ -70,7 +70,7 @@ type Options = {
   peekTarget?: string;
   getRowId?: (row: Element) => string | undefined;
   /** A provisional size for a card that was never measured: its place, not proof of the card. */
-  estimateHeight?: (id: string) => number | undefined;
+  estimateHeight?: number;
   /** Cross-room cards also need their SDK room, which can arrive without a record change. */
   hasCard?: (id: string) => boolean;
 };
@@ -138,53 +138,54 @@ export function useCompactBlocks(options: Options) {
   // cards that are shown stay mounted, also one that joins the order later. Warm ones were in
   // view when the list was left and place on their cached heights. With none shown, Back waits
   // for cards the index may still bring, then needs real heights down to the saved pixel.
-  const { hasCard } = options;
+  const { hasCard, estimateHeight } = options;
   const follows = !!saved?.scrollTop && !state.left;
   const back = follows && !state.placed;
-  const savedKeys = saved?.anchors.map(({ key }) => key) ?? [];
-  const survivors = savedKeys.filter((id) => index.has(id) && hasCard?.(id) !== false);
-  const backSlots = slots(survivors);
+  const anchors = saved?.anchors ?? [];
+  const survivors = anchors.filter(({ key }) => index.has(key) && hasCard?.(key) !== false);
+  const survivorIds = survivors.map(({ key }) => key);
+  const backSlots = slots(survivorIds);
   const backSlot = backSlots.at(-1);
-  const warm = survivors.some((id) => geometry.visible.includes(id));
+  const warm = survivorIds.some((id) => geometry.visible.includes(id));
   const arriving =
+    backSlot === undefined &&
     indexPending &&
-    savedKeys.some((id) => (index.has(id) ? hasCard?.(id) === false : !records?.has(id)));
+    anchors.some(({ key }) => (index.has(key) ? hasCard?.(key) === false : !records?.has(key)));
   const exactPixel = back && !options.deferRestore && !arriving && backSlot === undefined;
-  const estimateHeight = exactPixel ? undefined : options.estimateHeight;
+  const estimate = exactPixel ? undefined : estimateHeight;
   // Use drawable cards, not just records, where that information is available. Otherwise a card
   // that rendered blank must be tried again if its record comes or goes.
-  const drawn = (id: string) => hasCard?.(id) ?? state.blank.get(id) !== !!records?.has(id);
-  const missing = blocks.findIndex((block) => block.some((id) => !heights.has(id) && drawn(id)));
-  const sizeOf = (id: string) =>
-    drawn(id) ? (heights.get(id) ?? estimateHeight?.(id)) : undefined;
+  const drawn = hasCard ?? ((id: string) => state.blank.get(id) !== !!records?.has(id));
+  const sizeOf = (id: string) => {
+    if (hasCard) return hasCard(id) ? (heights.get(id) ?? estimate) : undefined;
+    return heights.get(id) ?? (estimate !== undefined && drawn(id) ? estimate : undefined);
+  };
   const sizeWithGap = (id: string) => {
     const height = sizeOf(id);
     return height ? height + geometry.gap : 0;
   };
-  const isUnsized = (id: string) => sizeOf(id) === undefined && drawn(id);
-  const unsized = estimateHeight ? blocks.findIndex((block) => block.some(isUnsized)) : missing;
   const small = index.size <= 2 * BLOCK_CARDS;
-  const sized = small || unsized < 0;
-  const extentComplete = small || missing < 0;
+  const isUnmeasured = (id: string) => !heights.has(id) && drawn(id);
+  const unsized =
+    !small && estimate === undefined ? blocks.findIndex((block) => block.some(isUnmeasured)) : -1;
+  const extentSized = unsized < 0;
   const known = (slot: number | undefined) =>
-    slot !== undefined && (sized || slot + BUFFER_BLOCKS < unsized);
+    slot !== undefined && (extentSized || slot + BUFFER_BLOCKS < unsized);
 
   const reached = state.reachable === order;
-  const first = blocks[unsized]?.find(isUnsized);
-  const namedBack = !!estimateHeight && back && backSlot !== undefined;
+  const first = backSlot === undefined ? blocks[unsized]?.find(isUnmeasured) : undefined;
+  const namedBack = estimate !== undefined && back && backSlot !== undefined;
   const metricsReady = !namedBack || warm || !!geometry.metrics;
-  const savedAnchor = options.estimateHeight
-    ? saved?.anchors.find(({ key }) => survivors.includes(key))
-    : saved?.anchors[0];
+  const savedAnchor = (estimateHeight === undefined ? anchors : survivors)[0];
   const placeReady =
     !(back && options.deferRestore) &&
     metricsReady &&
     (!follows ||
       warm ||
       (backSlot === undefined
-        ? !back || (!arriving && (sized || reached))
+        ? !back || (!arriving && (extentSized || reached))
         : known(backSlot) &&
-          (!indexPending || (hasCard ? survivors : savedKeys).length > 1 || reached)));
+          (!indexPending || (hasCard ? survivors : anchors).length > 1 || reached)));
   const targetSlot = target === undefined ? undefined : index.get(target);
   const targetReady = known(targetSlot);
   // A room Back peek with an explicit target needs its prefix and a placeable window, not the
@@ -198,20 +199,22 @@ export function useCompactBlocks(options: Options) {
   // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
   const moved = state.order !== order;
   const seen = moved && !freezeDiscovery ? [] : slots(geometry.visible);
-  const savedTop = savedScrollTopRef.current;
-  const liveScrollTop =
-    (savedTop?.roomId === roomId ? savedTop.scrollTop : undefined) ??
-    (freezeDiscovery ? undefined : scrollRef.current?.scrollTop);
-  const offset = (back && placeReady && !namedBack ? saved?.scrollTop : liveScrollTop) ?? 0;
   let here = 0;
-  for (let end = 0; offset > 0 && here < blocks.length - 1; here += 1) {
-    for (const id of blocks[here]!) end += sizeWithGap(id);
-    if (end > offset) break;
+  if ((!seen.length && !namedBack) || (freezeDiscovery && moved)) {
+    const savedTop = savedScrollTopRef.current;
+    const liveScrollTop =
+      (savedTop?.roomId === roomId ? savedTop.scrollTop : undefined) ??
+      (freezeDiscovery ? undefined : scrollRef.current?.scrollTop);
+    const offset = (back && placeReady && !namedBack ? saved?.scrollTop : liveScrollTop) ?? 0;
+    for (let end = 0; offset > 0 && here < blocks.length - 1; here += 1) {
+      for (const id of blocks[here]!) end += sizeWithGap(id);
+      if (end > offset) break;
+    }
   }
   let reader = seen.length ? seen : namedBack ? backSlots : [here];
   if (freezeDiscovery && moved && !reader.includes(here))
     reader = [here, ...reader].sort((a, b) => a - b);
-  const held = [...(follows ? survivors : []), ...(moved && state.order ? geometry.visible : [])];
+  const held = [...(follows ? survivorIds : []), ...(moved && state.order ? geometry.visible : [])];
   // Beside them stay the target's block and, for End, the blocks that fill the last screen.
   const wanted = targetReady ? [...reader, targetSlot!] : [...reader];
   const endStart = (room: number) => {
@@ -259,9 +262,9 @@ export function useCompactBlocks(options: Options) {
   // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
   // Refresh occupied heights at the top, or measure the shells as they enter the window.
   let probe = -1;
-  if (!paused || previewNeedsLayout) {
+  if (!small && estimate === undefined && (!paused || previewNeedsLayout)) {
     probe =
-      unsized >= 0 || reader[0]! > 0 || estimateHeight
+      unsized >= 0 || reader[0]! > 0
         ? unsized
         : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
   }
@@ -277,11 +280,12 @@ export function useCompactBlocks(options: Options) {
       // Unknown cards outside the active window wait for their discovery probe.
       const inProbe = state.allowProbe && slot === probe;
       for (const id of blocks[slot]!) {
-        const height = sizeOf(id);
         if (small || inProbe || windowIds.has(id) || retained.has(id)) {
           projectedIds.push(id);
           rows.push(id);
-        } else if (height) {
+        } else {
+          const height = sizeOf(id);
+          if (!height) continue;
           const tail = rows.at(-1);
           if (tail && typeof tail !== 'string') {
             tail.ids.push(id);
@@ -553,7 +557,7 @@ export function useCompactBlocks(options: Options) {
           : firstUnknownTop - clientHeight;
       // On estimates, a saved card that is shown but not drawn yet is not a place to go to.
       const waitingForAnchor =
-        options.estimateHeight &&
+        estimateHeight !== undefined &&
         (backSlot === undefined ? arriving : savedAnchorTop === undefined);
       hole =
         follows &&
@@ -655,8 +659,7 @@ export function useCompactBlocks(options: Options) {
   return {
     groups: projectedGroups,
     liveIds,
-    extentComplete,
-    extentSized: sized,
+    extentSized,
     placeReady,
     targetReady,
     prepareEnd,
