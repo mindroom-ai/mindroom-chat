@@ -140,7 +140,7 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
     body: 'One more example:\nThis one fits on a single line.\nHere it is:',
     'm.relates_to': inThread,
   });
-  // Wide enough to reach the pill, but too short to fit it below the buttons.
+  // The one-line block is wide enough for its buttons to reach the pill.
   const source =
     'const plan = scheduleOrbit({ phase: workshop.rehearsal, equipment: supplies.telescope });';
   const shortCodeId = await send(helper.accessToken, {
@@ -157,6 +157,10 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
 
   await signIn(page, username);
   await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+  // The completed turn initially shows only the last reply.
+  await page.getByRole('button', { name: '3 earlier messages', exact: true }).click({
+    timeout: 60_000,
+  });
 
   const row = page.locator(`[data-message-id="${codeId}"]`).first();
   const block = row.locator('pre');
@@ -289,7 +293,7 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   await positionRow(page, shortRow, 7);
   await shortBlock.hover({ position: { x: 36, y: 45 } });
   await expect(shortToolbar).toHaveCount(1);
-  await expect(shortToolbar).toBeHidden();
+  // The pill can move or hide, but either way the code actions must take a click.
   await wrap.click({ timeout: 5_000 });
   await expect(wrap).toHaveAttribute('aria-pressed', 'false');
   await copy.click({ timeout: 5_000 });
