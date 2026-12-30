@@ -522,7 +522,46 @@ class CommandLineTests(unittest.TestCase):
         self.assertTrue(state["terminals"])
         self.assertEqual(state["logs"]["runner"], str(self.slot_dir / "runner.log"))
 
-    def test_a_runner_that_exits_while_starting_stops_the_start_with_its_log(self) -> None:
+    def test_plain_real_stack_starts_reuses_and_stops_its_shell_runner(self) -> None:
+        runner_pid, backend_pid = 31, 32
+        pids = {"runner": runner_pid, "backend": backend_pid}
+        args = ("7", "up", "--model", "real")
+        with (
+            self.starting(),
+            mock.patch.object(stack, "provider_keys", return_value=dict.fromkeys(stack.REQUIRED_REAL_KEYS, "test")),
+            mock.patch.object(stack, "stop_process") as stop_process,
+            mock.patch.object(stack, "alive", side_effect=lambda pid, _marker: pid in pids.values()) as alive,
+        ):
+            self.start_process.side_effect = [mock.Mock(pid=pid) for pid in list(pids.values()) * 3]
+            self.assertEqual(self.main(*args), 0)
+            state_path = self.slot_dir / "state.json"
+            state = stack.read_state(self.slot_dir)
+            self.assertEqual(state["pids"], pids)
+            self.assertEqual(state["logs"]["runner"], str(self.slot_dir / "runner.log"))
+            self.assertFalse(state["clientSessions"])
+            env = self.slot_env()
+            self.assertEqual(env["MINDROOM_WORKER_BACKEND"], "static_runner")
+            self.assertEqual(env["MINDROOM_SANDBOX_PROXY_URL"], "http://127.0.0.1:29907")
+            runner = self.start_process.call_args_list[0]
+            self.assertEqual(runner.kwargs["env"]["MINDROOM_SANDBOX_PROXY_TOKEN"], env["MINDROOM_SANDBOX_PROXY_TOKEN"])
+            self.assertEqual(self.main(*args), 0)
+            self.assertEqual(self.start_process.call_count, 2)
+
+            # A pre-fix stack and a stack whose runner died both need a fresh start.
+            state_path.write_text(json.dumps({**state, "pids": {"backend": backend_pid}}))
+            self.assertEqual(self.main(*args), 0)
+            self.assertEqual(self.start_process.call_count, 4)
+            alive.side_effect = lambda pid, _marker: pid == backend_pid
+            self.assertEqual(self.main(*args), 0)
+            self.assertEqual(self.start_process.call_count, 6)
+
+            stop_process.reset_mock()
+            self.assertEqual(self.main("7", "down"), 0)
+            for pid in pids.values():
+                stop_process.assert_any_call(pid, str(self.slot_dir))
+        self.assertFalse(self.slot_dir.exists())
+
+    def test_a_real_shell_runner_that_exits_while_starting_stops_the_start_with_its_log(self) -> None:
         def wait(description, check, *_args, **_kwargs):
             if description == "the sandbox runner":
                 (self.slot_dir / "runner.log").write_text("Address already in use")
@@ -531,10 +570,11 @@ class CommandLineTests(unittest.TestCase):
 
         with (
             self.starting(),
-            mock.patch.object(stack, "commit_has", return_value=True),
+            mock.patch.object(stack, "provider_keys", return_value=dict.fromkeys(stack.REQUIRED_REAL_KEYS, "test")),
             mock.patch.object(stack, "wait_until", side_effect=wait),
         ):
-            self.assertEqual(self.main("7", "up", "--terminals"), 1)
+            self.assertEqual(self.main("7", "up", "--model", "real"), 1)
+            self.start_process.assert_called_once()
         self.assertIn("the sandbox runner exited while starting (exit 1)", self.stderr.getvalue())
         self.assertIn("Address already in use", self.stderr.getvalue())
 
@@ -850,10 +890,15 @@ class CommandLineTests(unittest.TestCase):
         build.assert_called_once_with(Path("/mindroom"), "a" * 40, tag)
         self.assertEqual(env["MINDROOM_DOCKER_WORKER_IMAGE"], tag)
         self.assertEqual(state["computers"], {"image": tag, "tools": ["browser_mcp"]})
-        env, state, build = self.started_with_computers("--computer-image", "worker:given")
+        with mock.patch.object(stack, "provider_keys", return_value=dict.fromkeys(stack.REQUIRED_REAL_KEYS, "test")):
+            env, state, build = self.started_with_computers("--model", "real", "--computer-image", "worker:given")
         build.assert_not_called()
         self.assertEqual(env["MINDROOM_DOCKER_WORKER_IMAGE"], "worker:given")
+        self.assertEqual(env["MINDROOM_WORKER_BACKEND"], "docker")
         self.assertEqual(state["computers"], {"image": "worker:given", "tools": ["browser_mcp"]})
+        self.assertNotIn("runner", state["pids"])
+        config = (self.slot_dir / "config.yaml").read_text()
+        self.assertIn('  worker_tools: ["browser_mcp"]\n  worker_scope: user_agent\n', config)
 
     def fake_docker(self, rm_error: str = "") -> Path:
         """A docker CLI on PATH that logs each call, lists two containers and fails `rm` with `rm_error`; returns its
@@ -1119,10 +1164,13 @@ class OptionTests(unittest.TestCase):
             self.assertEqual(allowed.replace("  allow_shell_without_worker: true\n", ""), plain, options)
             self.assertNotIn("allow_shell_without_worker", plain, options)
 
-    def test_a_real_model_keeps_mindrooms_default_for_shells_outside_a_worker(self) -> None:
-        for options in ({}, {"terminals": True}):
-            config = stack.config_yaml("real", TESTER, STUB_URL, 0.0003, shell_without_worker=True, **options)
-            self.assertNotIn("allow_shell_without_worker", config, options)
+    def test_plain_real_shells_run_in_a_worker_and_keep_approval_review(self) -> None:
+        config = stack.config_yaml("real", TESTER, STUB_URL, 0.0003, shell_without_worker=True)
+        self.assertIn("  worker_tools: [shell]\n", config)
+        self.assertIn("    - match: run_shell_command\n      script: ./approval_scripts/shell_review.py\n", config)
+        self.assertNotIn("allow_shell_without_worker", config)
+        self.assertNotIn("      - terminal\n", config)
+        self.assertNotIn("    terminals: type\n", config)
 
     def test_terminals_give_the_helper_a_terminal_it_types_in_beside_its_shell_in_the_runner(self) -> None:
         for mode in ("stub", "real"):

@@ -36,7 +36,8 @@ one. Exit codes: 3 no MindRoom checkout, 4 no homeserver, 5 no provider keys for
 
 --model real (or $E2E_AGENT_MODEL=real) runs the helper on Claude Haiku 5.5, with GPT-6 Luna as the thread's other
 model, the router's and the thread summaries' model. The helper's instructions turn the stub's hashtags into a script
-the model follows, so the same specs drive it. The keys (ANTHROPIC_API_KEY and OPENAI_API_KEY) come from this script's
+the model follows, so the same specs drive it. Without --computers, its shell runs in the slot's sandbox runner;
+without --terminals, it keeps the shell approval script. The keys (ANTHROPIC_API_KEY and OPENAI_API_KEY) come from this script's
 environment only: the caller sources them into the command that runs it (`set -a; . <key file>; set +a; ...`), and
 they reach the backend's process environment and nothing else; no file this script writes holds one. The backend may
 still put them in its own state, so set $E2E_AGENT_STACK_ROOT to a private directory for a real-model stack. `down`
@@ -610,9 +611,12 @@ def option_env(slot: int, client_sessions: bool, image: str | None, *, connectio
     return lines
 
 
+def uses_slot_runner(mode: str | None, *, terminals: bool, computers: bool) -> bool:
+    return terminals or (mode == "real" and not computers)
+
+
 def runner_env(slot: int, token: str) -> list[str]:
-    """The .env lines of --terminals: the agents' shells run in the slot's sandbox runner, which mounts the agents'
-    storage."""
+    """Route worker tools to the slot's sandbox runner, which shares the agents' storage."""
     return [
         "MINDROOM_WORKER_BACKEND=static_runner",
         f"MINDROOM_SANDBOX_PROXY_URL=http://127.0.0.1:{ports(slot)['runner']}",
@@ -931,13 +935,14 @@ def config_yaml(
     if computers:
         worker_defaults = f"  worker_tools: {json.dumps(computers['tools'])}\n  worker_scope: user_agent\n"
         agent_tools += "\n      - browser_mcp"
+    if uses_slot_runner(mode, terminals=terminals, computers=bool(computers)):
+        worker_defaults = "  worker_tools: [shell]\n"
     helper_terminals = ""
     shell_review = "    - match: run_shell_command\n      script: ./approval_scripts/shell_review.py\n"
     if terminals:
         # Terminals run beside the shells in the slot's sandbox runner, and people may type in them (the docstring);
         # an agent types in its terminals only while no rule may ask for its shell calls.
         agent_tools += "\n      - terminal"
-        worker_defaults = "  worker_tools: [shell]\n"
         helper_terminals = "    terminals: type\n"
         shell_review = ""
     if mode == "real":
@@ -1093,7 +1098,10 @@ def running(state: dict | None, slot_dir: Path) -> bool:
     marker = str(slot_dir)
     pids = state.get("pids") or {}
     stub_ok = state.get("model") in ("real", "live") or alive(pids.get("stub"), marker)
-    runner_ok = not state.get("terminals") or alive(pids.get("runner"), marker)
+    needs_runner = uses_slot_runner(
+        state.get("model"), terminals=state.get("terminals", False), computers=bool(state.get("computers"))
+    )
+    runner_ok = not needs_runner or alive(pids.get("runner"), marker)
     return alive(pids.get("backend"), marker) and stub_ok and runner_ok
 
 
@@ -1497,7 +1505,9 @@ def start(
     )
     api_url = f"http://127.0.0.1:{port['api']}"
     origin_port = port["origin"] if any(d["origins"] for d in plugin_dirs) else None
-    runner_token = secrets.token_hex(16) if args.terminals else None
+    runner_token = (
+        secrets.token_hex(16) if uses_slot_runner(args.model, terminals=args.terminals, computers=bool(computers)) else None
+    )
     (slot_dir / ".env").write_text(
         "\n".join(
             [
@@ -1562,7 +1572,7 @@ def start(
         "logs": {
             "backend": str(slot_dir / "backend.log"),
             "stub": str(slot_dir / "stub.log"),
-            **({"runner": str(slot_dir / "runner.log")} if args.terminals else {}),
+            **({"runner": str(slot_dir / "runner.log")} if runner_token else {}),
         },
         "stubRequests": str(slot_dir / "stub" / "requests.jsonl"),
         "pids": {},
