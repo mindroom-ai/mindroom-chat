@@ -1134,7 +1134,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     backgroundState,
     readingMemory: threadReadingMemory,
     scheduled: scheduledTurns,
-    revealTarget: focusToken.current?.item ?? routeFoldTarget,
+    // A saved quiet tile may still be an ordinary scheduled group until audits load.
+    revealTarget:
+      focusToken.current?.item ?? (restoring && restore?.preserveFold ? restore : routeFoldTarget),
   });
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
     threadId,
