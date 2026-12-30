@@ -44,9 +44,10 @@ const belowViewport = (page: Page) =>
 const scrollbar = (page: Page) => page.getByRole('scrollbar', { name: 'Scroll example page' });
 const thumb = (page: Page) => scrollbar(page).locator('[data-scrollbar-thumb]');
 
-const hitAt = (page: Page, x: number, y: number) =>
+const hitAt = (page: Page, x: number, y: number, { requireActive = false } = {}) =>
   scrollbar(page).evaluate(
     (bar, point) => {
+      if (point.requireActive && bar.getAttribute('data-active') !== 'true') return 'inactive';
       const hit = document.elementFromPoint(point.x, point.y);
       if (hit?.matches('[data-scrollbar-thumb]')) return 'thumb';
       if (bar.contains(hit)) return 'track';
@@ -55,8 +56,17 @@ const hitAt = (page: Page, x: number, y: number) =>
       }
       return 'outside';
     },
-    { x, y }
+    { x, y, requireActive }
   );
+
+const expectThumbAtEnd = (page: Page) =>
+  expect
+    .poll(() =>
+      scrollbar(page).evaluate(
+        (bar) => bar.getAttribute('aria-valuenow') === bar.getAttribute('aria-valuemax')
+      )
+    )
+    .toBe(true);
 
 test.describe('touch scrollbar', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -136,8 +146,8 @@ test.describe('touch scrollbar', () => {
     await track.press('End');
     await expect(track).toBeFocused();
     await expect.poll(() => belowViewport(page)).toBeLessThan(1);
-    await expect(track).toHaveAttribute('data-active', 'true');
-    await expect.poll(() => hitAt(page, x, top)).toBe('content');
+    await expectThumbAtEnd(page);
+    expect(await hitAt(page, x, top, { requireActive: true })).toBe('content');
   });
 
   for (const direction of ['ltr', 'rtl'] as const) {
@@ -155,14 +165,7 @@ test.describe('touch scrollbar', () => {
       expect(await hitAt(page, edge, hiddenThumb.y + hiddenThumb.height / 2)).toBe('content');
 
       await track.press('End');
-      await expect(track).toHaveAttribute('data-active', 'true');
-      await expect
-        .poll(() =>
-          track.evaluate(
-            (bar) => bar.getAttribute('aria-valuenow') === bar.getAttribute('aria-valuemax')
-          )
-        )
-        .toBe(true);
+      await expectThumbAtEnd(page);
       const revealedThumb = (await thumb(page).boundingBox())!;
       const y = revealedThumb.y + revealedThumb.height / 2;
       expect(await hitAt(page, revealedThumb.x + revealedThumb.width / 2, y)).toBe('thumb');
@@ -170,7 +173,9 @@ test.describe('touch scrollbar', () => {
       expect(await hitAt(page, inwardX, y)).toBe('content');
       expect(await hitAt(page, edge, revealedThumb.y - 2)).toBe('content');
       expect(
-        await hitAt(page, direction === 'ltr' ? trackX : page.viewportSize()!.width - trackX, top)
+        await hitAt(page, direction === 'ltr' ? trackX : page.viewportSize()!.width - trackX, top, {
+          requireActive: true,
+        })
       ).toBe('content');
 
       // A stationary touch can leave :hover set until the next tap on some touch browsers.
