@@ -704,6 +704,33 @@ it('places opening unread on an unrelated reply above a later fold that absorbed
   expect([...contexts.values()].map((row) => row.unreadDivider)).toEqual([true, false]);
   expect(unread).toEqual({ candidateId: '$unrelated', covered: true });
 
+  const closed = message('$closed', 5);
+  const folds = viewThreadTurnFolds([{ hiddenIds: ['$break', '$closed'], count: 2 }], () => false);
+  const handoff = (wakeAtOpen: boolean) =>
+    projectThreadUnreadAtOpen(
+      {
+        covered: true,
+        candidates: new Map(
+          [closed, ...replies].map((row) => [
+            row.getId()!,
+            { row, atOpen: row === closed || (row === prompt && wakeAtOpen) },
+          ])
+        ),
+        splitGroupBefore: () => false,
+      },
+      isHidden,
+      folds,
+      {
+        projection: quiet,
+        rowIndexes: new Map([
+          ['$unrelated', 1],
+          ['$quiet', 2],
+        ]),
+      }
+    );
+  expect(handoff(false)).toEqual({ candidateId: '$unrelated', covered: true });
+  expect(handoff(true)).toMatchObject({ candidateId: '$wake', dividerId: '$quiet' });
+
   // The quiet answer drives the badge, but opening placement uses the already-projected divider.
   vi.spyOn(thread, 'events', 'get').mockReturnValue(replies);
   const scroller = document.createElement('div');
@@ -762,6 +789,27 @@ it('opens partial history at the mounted fold of the reply that finished last', 
   };
   const openingRow = () => getUnreadThreadOpeningRow(thread, viewer, scroller, isHidden, options);
   expect(openingRow()).toBe(tile);
+
+  document.body.append(scroller);
+  onTestFinished(() => scroller.remove());
+  Object.defineProperty(scroller, 'clientHeight', { value: 500 });
+  scroller.style.scrollPaddingTop = '64px';
+  vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 100, 60));
+  const quietUnread = projectQuietUnread(replies, quiet);
+  const { result } = renderHook(() =>
+    useThreadJumpToUnread({
+      visit: rootId,
+      threadId: rootId,
+      bare: true,
+      active: true,
+      unread: quietUnread && { ...quietUnread, covered: false },
+      scrollElement: scroller,
+      range: { startIndex: 0, endIndex: 1 },
+      indexOf: () => 0,
+      queue: vi.fn(),
+    })
+  );
+  expect(result.current.shown).toBe(true);
   tile.remove();
   expect(openingRow()).toBeNull();
 });

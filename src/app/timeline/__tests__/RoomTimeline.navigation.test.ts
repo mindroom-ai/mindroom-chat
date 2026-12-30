@@ -588,6 +588,7 @@ describe('RoomTimeline', () => {
           'opens and jumps to the drawn unread boundary when the wake folds: %j',
           async ({ read, between, target }) => {
             const { RoomTimeline } = await import('../RoomTimeline');
+            const { RoomRowsTimeline } = await import('../RoomRowsTimeline');
             const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
             const sender = '@mindroom_scout:example.org';
             const previous = makeEvent('$previous', { ts: 1, sender: '@alice:example.org' });
@@ -629,6 +630,19 @@ describe('RoomTimeline', () => {
               expect
                 .soft(scrollToItemMock)
                 .toHaveBeenCalledWith(target, expect.objectContaining({ stopInView: true }));
+              const state = () =>
+                renderer!.root.findByType(RoomRowsTimeline).props.state as React.ComponentProps<
+                  typeof RoomRowsTimeline
+                >['state'];
+              await act(async () => {
+                state().setFocusItem({
+                  index: 0,
+                  eventId: '$previous',
+                  scrollTo: true,
+                  highlight: true,
+                });
+              });
+              expect(state().focusItem?.scrollTo).toBe(true);
               scrollToItemMock.mockClear();
               await act(async () => {
                 jump.props.onClick();
@@ -638,6 +652,7 @@ describe('RoomTimeline', () => {
                 target,
                 expect.objectContaining({ align: 'start' })
               );
+              expect(state().focusItem).toBeUndefined();
             } finally {
               await act(async () => renderer?.unmount());
             }

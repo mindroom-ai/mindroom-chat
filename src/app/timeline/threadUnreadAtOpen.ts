@@ -41,8 +41,9 @@ export const projectThreadUnreadAtOpen = (
   let foldedUnread = false;
   let first: ThreadUnreadAtOpen | undefined;
   let firstIndex = Infinity;
+  let firstAtOpen = false;
   for (const [id, { row, atOpen }] of candidates) {
-    if (!atOpen && (!foldedUnread || first)) continue;
+    if (!atOpen && (!foldedUnread || firstAtOpen)) continue;
     if (isHidden(row, id)) continue;
     const anchor = foldedRowAnchor(quiet?.projection, id);
     const quietDivider = anchor && quiet?.projection.view.breaks.get(anchor)?.row?.unread;
@@ -59,9 +60,10 @@ export const projectThreadUnreadAtOpen = (
     if (!quiet) return candidate;
     // An absorbed prompt can move past a reply that still has its own visible row.
     const index = quiet.rowIndexes.get(dividerId ?? id) ?? Infinity;
-    if (!first || index < firstIndex) {
+    if (!first || (atOpen && !firstAtOpen) || index < firstIndex) {
       first = candidate;
       firstIndex = index;
+      firstAtOpen = atOpen;
     }
   }
   return first ?? { candidateId: undefined, covered };

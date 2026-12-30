@@ -3,6 +3,7 @@ import { getEventElementById } from '../event-store/timeline/timelineScrollUtils
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
+import { getQuietFoldElement } from './roomTimelineScroll';
 import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadUnreadAtOpen } from './threadUnreadAtOpen';
 
@@ -36,10 +37,12 @@ export const useThreadJumpToUnread = (options: {
   const refresh = useLatestRef(() => {
     if (!active || !id || marker.dismissed || marker.jumping || !scrollElement?.clientHeight)
       return;
+    const rowId = unread.dividerId ?? id;
     const row =
       (unread.dividerId && options.unreadMarkerRef?.current) ||
-      getEventElementById(scrollElement, unread.dividerId ?? id);
-    const index = options.indexOf(unread.dividerId ?? id);
+      (unread.quiet && getQuietFoldElement(scrollElement, rowId)) ||
+      getEventElementById(scrollElement, rowId);
+    const index = options.indexOf(rowId);
     const above = row
       ? row.getBoundingClientRect().top < readableScrollBounds(scrollElement).top - 1
       : range && index >= 0 && index < range.startIndex;

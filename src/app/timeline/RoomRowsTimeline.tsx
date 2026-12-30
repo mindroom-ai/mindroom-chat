@@ -1015,6 +1015,8 @@ export function RoomRowsTimeline({
   });
   const handleJumpToUnread = () => {
     if (drawnUnreadIndex !== undefined) {
+      state.setFocusItem(undefined);
+      cancelRowJump();
       scrollToItem(drawnUnreadIndex, { behavior: 'instant', align: 'start' });
     } else jumpToReadAnchor();
   };
