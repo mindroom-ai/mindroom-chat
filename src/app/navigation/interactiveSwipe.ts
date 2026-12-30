@@ -880,10 +880,12 @@ const handleWindowTouchStartCapture = (event: TouchEvent) => {
   abortActiveGesture();
 };
 
-// Thumb drags can start in the edge band or inside a swipe-away panel. The rest of the
-// touch-only track is click-through and still lets a swipe start on the content underneath.
-const startsOnScrollbarThumb = (event: TouchEvent) =>
-  event.target instanceof Element && !!event.target.closest('[data-scrollbar-thumb]');
+// Reserve the revealed thumb on touch-only devices, matching InsetScrollbar's media query.
+// Hybrid thumbs are still hit-testable when faded and must not block navigation swipes.
+const startsOnTouchOnlyScrollbarThumb = (event: TouchEvent) =>
+  event.target instanceof Element &&
+  !!event.target.closest('[data-scrollbar-thumb]') &&
+  window.matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches;
 
 const handleWindowTouchStart = (event: TouchEventWithFlag) => {
   if (claimedTouchStartEvents.has(event)) return;
@@ -898,8 +900,13 @@ const handleWindowTouchStart = (event: TouchEventWithFlag) => {
     abortActiveGesture();
   }
   if (activeSettle || interactivePhoneSlideClaimed) return;
-  if (event[HANDLED_EVENT_FLAG] || event.touches.length !== 1 || startsOnScrollbarThumb(event))
+  if (
+    event[HANDLED_EVENT_FLAG] ||
+    event.touches.length !== 1 ||
+    startsOnTouchOnlyScrollbarThumb(event)
+  ) {
     return;
+  }
 
   const touch = event.touches[0];
   if (!touch) return;
@@ -1147,7 +1154,7 @@ export const useInteractiveSwipe = ({
         abortActiveGesture();
       }
       if (activeSettle) return;
-      if (event.touches.length !== 1 || startsOnScrollbarThumb(event)) return;
+      if (event.touches.length !== 1 || startsOnTouchOnlyScrollbarThumb(event)) return;
 
       const touch = event.touches[0];
       if (!touch) return;

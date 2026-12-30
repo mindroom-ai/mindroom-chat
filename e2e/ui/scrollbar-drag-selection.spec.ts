@@ -224,7 +224,7 @@ test.describe('touch scrollbar', () => {
   });
 });
 
-test('a coarse-primary hybrid still supports mouse dragging on the scrollbar', async ({
+test('a coarse-primary hybrid supports an edge swipe on the faded thumb and mouse dragging', async ({
   playwright,
   browserName,
   launchOptions,
@@ -248,11 +248,24 @@ test('a coarse-primary hybrid still supports mouse dragging on the scrollbar', a
     ).toBe(true);
     const track = page.getByRole('scrollbar', { name: 'Scroll example page' });
     await expect(track).toHaveCSS('pointer-events', 'auto');
+    await expect(track).toHaveCSS('opacity', '0');
+    const box = (await thumb(page).boundingBox())!;
+    const y = box.y + box.height / 2;
+    expect(await hitAt(page, x, y)).toBe('thumb');
+    const touch = await fingersOn(page);
+    await touch('touchStart', [[0, x, y]]);
+    for (const distance of [30, 60, 90, 120, 150]) {
+      await touch('touchMove', [[0, x - distance, y]]);
+    }
+    await touch('touchEnd', []);
+    await expect(page.locator('html')).toHaveAttribute('data-end-edge-swiped', 'true');
+
+    const beforeMouseDrag = await scrollTop(page);
     await page.mouse.move(x, top);
     await page.mouse.down();
     await page.mouse.move(x, bottom, { steps: 5 });
     await page.mouse.up();
-    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(beforeMouseDrag);
     await expect(track).toBeFocused();
   } finally {
     await browser.close();
