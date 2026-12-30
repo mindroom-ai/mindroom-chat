@@ -49,6 +49,7 @@ import { RelationType } from 'matrix-js-sdk';
 import type { IEvent, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import {
   createPreferLiveEventMapper,
+  createThreadReaderEventMapper,
   persistThreadEventCacheSnapshotCommitted,
 } from '../cache/eventRepository';
 import {
@@ -56,6 +57,7 @@ import {
   hydrateCachedEvents,
   reconcileRelationEventsWithAggregation,
 } from '../cache/eventCacheEditUtils';
+import { forgetThreadReaderRetry } from '../cache/threadReaderRetry';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { countCacheProbe } from '../cache/cacheProbe';
 import { mergeThreadRenderEvents } from '../threads/threadRenderUtils';
@@ -432,6 +434,18 @@ const runThreadReconcilePass = async ({
   );
   const mapper = mx.getEventMapper();
   const preferLive = createPreferLiveEventMapper(room, mapper);
+  const pageTimestamps = new Map<MatrixEvent, number>();
+  const mapObservation = createThreadReaderEventMapper(
+    mx,
+    room,
+    threadId,
+    'reconcile',
+    mapper,
+    (event, raw) => {
+      const age = raw.unsigned?.age;
+      pageTimestamps.set(event, age === undefined ? event.getTs() : Date.now() - age);
+    }
+  );
 
   const scan = await scanThreadRelations({
     mx,
@@ -443,7 +457,7 @@ const runThreadReconcilePass = async ({
     cachedEventIds: new Set(cachedRevisions.keys()),
     signal,
     debugTraceId,
-    preferLive,
+    preferLive: mapObservation,
     continuationStore,
   });
   const {
@@ -536,6 +550,10 @@ const runThreadReconcilePass = async ({
     });
     return { repaired: false, fetchedCount, iterations, aborted: false };
   }
+
+  // A comparison does not mutate a reoffered event. A real repair inherits the page's age.
+  for (const [event, localTimestamp] of pageTimestamps) event.localTimestamp = localTimestamp;
+  allMapped.forEach(forgetThreadReaderRetry);
 
   // Inject the fetched tail before hydration so SDK thread indices and the
   // cache-first render fallback converge on the same MatrixEvent instances.

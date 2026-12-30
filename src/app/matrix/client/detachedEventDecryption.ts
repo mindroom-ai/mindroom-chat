@@ -5,6 +5,9 @@ type PendingKeyQueue = {
   removeEventFromPendingList(event: MatrixEvent): void;
 };
 
+export const getPendingKeyQueue = (mx: MatrixClient): PendingKeyQueue | undefined =>
+  (mx.getCrypto?.() as { eventDecryptor?: PendingKeyQueue } | undefined)?.eventDecryptor;
+
 /** Keep SDK key retries for detached copies only for the lifetime of their reader. */
 export const releaseDetachedDecryptionsOnAbort = (
   mx: MatrixClient,
@@ -12,9 +15,7 @@ export const releaseDetachedDecryptionsOnAbort = (
   signal: AbortSignal
 ) => {
   // SDK 45.2 has no public cancellation API. Its remover uses MatrixEvent identity, not ID.
-  const { eventDecryptor: queue } = (mx.getCrypto?.() ?? {}) as {
-    eventDecryptor?: PendingKeyQueue;
-  };
+  const queue = getPendingKeyQueue(mx);
   if (!queue?.getEventsPendingRoomKey || !queue.removeEventFromPendingList) return;
 
   const release = (copy: MatrixEvent) => {
