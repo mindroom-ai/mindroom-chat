@@ -380,7 +380,6 @@ time.sleep(12)
                 claim.unlink()
                 private.unlink()
 
-    @requires_flock
     def test_managing_stack_owns_the_default_agent_root_including_recovery(self) -> None:
         (self.repo / "scripts/agent-stack/stack.py").write_text('''import os, sys
 with open(os.environ["EVENTS"], "a") as events:
@@ -409,6 +408,7 @@ with open(os.environ["EVENTS"], "a") as events:
                     for claim in self.slots.iterdir():
                         claim.unlink()
 
+    @requires_flock
     def test_passing_playwright_report_does_not_hide_suite_or_gate_stop_failure(self) -> None:
         # Both invocations must be independent even when they start in the same second.
         date = self.tmp / "bin/date"
