@@ -467,8 +467,11 @@ const ROW_HIDING_PLANS = [
 ] as const;
 
 type RowHidingPlan = (typeof ROW_HIDING_PLANS)[number];
-type RowHidingData = Pick<TimelineMessageData, 'approvalTimeline'> &
-  Partial<Pick<TimelineMessageData, Exclude<RowHidingPlan, 'approvalTimeline'>>>;
+type HiddenRowIds = { hiddenEventIds: ReadonlySet<string> };
+type RowHidingData = Partial<Record<RowHidingPlan, HiddenRowIds>> & {
+  approvalTimeline: HiddenRowIds;
+  attachmentSends?: HiddenRowIds & Pick<AttachmentSendRows, 'byAnchor'>;
+};
 
 const planCanHideRow = (plan: RowHidingPlan, data: RowHidingData, id: string) =>
   plan !== 'pasteAttachments' || !data.attachmentSends?.byAnchor.has(id);
@@ -840,9 +843,11 @@ export const renderTimelineTiles = (p: {
     }
     const eventIndex = item.index - leadingOffset;
     const event = getRowEvent(eventIndex);
-    if (!event) return p.captureRowEvents?.run(item.key, () => null) ?? null;
     const loadOlder = eventIndex === p.threadLoadOlderAt;
-    if (item.size === 0 && omitsEmptyTimelineTile(event, turnView?.hiddenIds, loadOlder)) {
+    if (
+      !event ||
+      (item.size === 0 && omitsEmptyTimelineTile(event, turnView?.hiddenIds, loadOlder))
+    ) {
       return p.captureRowEvents?.run(item.key, () => null) ?? null;
     }
     const {

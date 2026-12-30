@@ -1,7 +1,10 @@
+import { EventEmitter } from 'node:events';
 import React from 'react';
 import { Direction } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
+import { PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { useFindTarget } from '../../shortcuts/findTarget';
 import type { useTimelineFind } from '../find/useTimelineFind';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -9,10 +12,14 @@ import {
   create,
   createControlledRoomTimelineHarness,
   flushAsyncWork,
+  getRenderedEventIds,
   makeEvent,
   makeRoom,
+  makeThread,
   makeTimeline,
   matrixClientMock,
+  messageContentMock,
+  roomTimelineVirtualizerState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 
@@ -233,4 +240,139 @@ describe('ThreadTimeline Find during cold open', () => {
       });
     }
   });
+});
+
+it('remeasures hidden paste rows only when encrypted Find changes which files are visible', async () => {
+  const { RoomTimeline } = await import('../RoomTimeline');
+  const { TimelineViewport } = await import('../TimelineViewport');
+  const threadId = '$root';
+  const event = (id: string, ts: number, content: Record<string, unknown>) =>
+    Object.assign(makeEvent(id, { ts, threadRootId: threadId, content }), {
+      shouldAttemptDecryption: () => false,
+      isBeingDecrypted: () => false,
+    });
+  const paste = (name: string, ts: number) => {
+    const id = `paste-${name}`;
+    const fileName = `mindroom-${id}.txt`;
+    return {
+      file: event(`$file-${name}`, ts, {
+        msgtype: 'm.file',
+        body: fileName,
+        url: 'mxc://example.org/paste',
+      }),
+      content: { msgtype: 'm.text', body: createPasteMarker({ id, chars: 24000, fileName }) },
+    };
+  };
+  const first = paste('aabbcc', 2);
+  const second = paste('ddeeff', 4);
+  const root = Object.assign(makeEvent(threadId, { isThreadRoot: true, ts: 1 }), {
+    shouldAttemptDecryption: () => false,
+    isBeingDecrypted: () => false,
+  });
+  const sealed = {
+    ts: 5,
+    threadRootId: threadId,
+    type: 'm.room.encrypted',
+    encrypted: true,
+    content: {},
+  };
+  const caption = Object.assign(new EventEmitter(), makeEvent('$encrypted-caption', sealed), {
+    shouldAttemptDecryption: () => sealed.type === 'm.room.encrypted',
+    isBeingDecrypted: () => false,
+    getClearContent: () => (sealed.type === 'm.room.message' ? sealed.content : undefined),
+  });
+  const events = [root, first.file, event('$caption', 3, first.content), second.file, caption];
+  threadRenderStateMock.threadEvents = events;
+  threadRenderStateMock.ownThreadEvents = events;
+  threadRenderStateMock.threadEventIndexMapRef.current = new Map(
+    events.map((row, index) => [row.getId(), index])
+  );
+  const thread = makeThread(threadId, root, events.slice(1));
+  const room = Object.assign(makeRoom({ liveEvents: [root], threads: [thread] }), {
+    hasEncryptionStateEvent: () => true,
+  });
+  let reacted = true;
+  Object.assign(thread.getUnfilteredTimelineSet(), {
+    relations: {
+      getChildEventsForEvent: (id: string) =>
+        id === second.file.getId() && reacted
+          ? { getRelations: () => [makeEvent('$reaction', { type: 'm.reaction' })] }
+          : undefined,
+    },
+  });
+  const keyReady = deferred();
+  matrixClientMock.decryptEventIfNeeded.mockImplementation(async () => {
+    await keyReady.promise;
+    Object.assign(sealed, { type: 'm.room.message', content: second.content });
+  });
+  function CaptionPaste() {
+    const pastes = React.useContext(PasteAttachmentsContext)?.pastes;
+    return React.createElement('span', {
+      'data-embedded-paste': pastes?.get('paste-ddeeff')?.event.getId(),
+    });
+  }
+  messageContentMock.render = (id) =>
+    id === caption.getId() ? React.createElement(CaptionPaste) : null;
+  const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+  const tree = () =>
+    React.createElement(Harness, { room, threadId, extraProps: { findEnabled: true } });
+  const previousHTMLElement = globalThis.HTMLElement;
+  const { addEventListener, removeEventListener } = document;
+  Object.assign(globalThis, { HTMLElement: class {} });
+  Object.assign(document, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => {
+      renderer = create(tree());
+      await flushAsyncWork();
+    });
+    const getFind = () =>
+      renderer!.root.findByType(TimelineViewport).props.find as ReturnType<typeof useTimelineFind>;
+    act(() => {
+      expect(vi.mocked(useFindTarget).mock.lastCall?.[0].handlers.open()).toBe(true);
+    });
+    act(() => getFind().bar.onQueryChange('no match'));
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+      await flushAsyncWork();
+    });
+    expect(matrixClientMock.decryptEventIfNeeded).toHaveBeenCalledWith(caption);
+    expect(getRenderedEventIds(renderer!)).not.toContain(first.file.getId());
+    expect(getRenderedEventIds(renderer!)).toContain(second.file.getId());
+    expect(
+      renderer!.root.findAllByProps({ 'data-embedded-paste': second.file.getId() })
+    ).toHaveLength(0);
+    const resize = vi.spyOn(
+      roomTimelineVirtualizerState.lastInstance as {
+        resizeItem(index: number, size: number): void;
+      },
+      'resizeItem'
+    );
+
+    await act(async () => {
+      keyReady.resolve();
+      await flushAsyncWork();
+    });
+    expect(
+      renderer!.root.findAllByProps({ 'data-embedded-paste': second.file.getId() })
+    ).toHaveLength(1);
+    expect(getRenderedEventIds(renderer!)).toContain(second.file.getId());
+    // A visibility walk would always resize the already-hidden file, even if its size is still 0.
+    expect(resize).not.toHaveBeenCalled();
+
+    reacted = false;
+    await act(async () => {
+      renderer!.update(tree());
+      await flushAsyncWork();
+    });
+    expect(getRenderedEventIds(renderer!)).not.toContain(second.file.getId());
+    expect(resize).toHaveBeenCalledWith(events.indexOf(second.file), 0);
+  } finally {
+    if (renderer) {
+      act(() => renderer?.unmount());
+      renderer = undefined;
+    }
+    Object.assign(globalThis, { HTMLElement: previousHTMLElement });
+    Object.assign(document, { addEventListener, removeEventListener });
+  }
 });
