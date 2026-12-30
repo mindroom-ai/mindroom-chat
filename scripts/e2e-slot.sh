@@ -175,7 +175,7 @@ main() {
         # Builds nobody used for a day go.
         find "$snapshots/builds" -mindepth 1 -maxdepth 1 -type d -mmin +1440 -exec rm -rf {} +
       ) 9>"$build.lock"
-      export E2E_SERVER_COMMAND="npx vite preview --host 127.0.0.1 --port $E2E_APP_PORT --strictPort --outDir $build"
+      export E2E_SERVER_COMMAND="npx vite preview --host 127.0.0.1 --port $E2E_APP_PORT --strictPort --outDir $(printf '%q' "$build")"
     fi
     cd "$tree"
     compose_file="$tree/e2e/docker-compose.yaml"

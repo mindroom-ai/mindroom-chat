@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from shlex import split
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 HAS_FLOCK = shutil.which("flock") is not None
@@ -177,6 +178,15 @@ class SlotPreviewTests(PluginDirTestCase):
         commit_build = self.snapshots / "builds" / self.sha
         self.assertIn(f"--outDir {commit_build}", server)
         self.assertEqual((commit_build / "plugins").read_text(), "\n")
+
+    def test_preview_passes_a_build_path_with_spaces_as_one_argument(self) -> None:
+        root = self.tmp / "snapshots with spaces"
+        plugin = self.plugin("plugin fixture")
+        result, report = self.run_slot(E2E_SNAPSHOT_ROOT=str(root), MINDROOM_CLIENT_PLUGINS=str(plugin))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, _, server = report
+        args = split(server)
+        self.assertEqual(args[args.index("--outDir") + 1], str(root / "builds/slot-98"))
 
     def test_a_directory_in_both_variables_is_copied_once(self) -> None:
         plugin = self.plugin("plugin")
