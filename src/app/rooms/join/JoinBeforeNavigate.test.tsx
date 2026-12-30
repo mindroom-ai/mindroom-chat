@@ -28,6 +28,7 @@ import {
   THREADS_ROOM_PATH,
 } from '../../routes/paths';
 import { getHomeRoomPath, getSpaceRoomPath, getThreadsRoomPath } from '../../routes/pathUtils';
+import { declineInvite } from '../../notifications/inbox/declineInvite';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 
 const summaryLoaderMock = vi.hoisted(() => ({
@@ -438,6 +439,10 @@ describe('invite handoff in the existing room and Space routes', () => {
       };
     });
     let lookups = 0;
+    const deleteRoom = (id: string) => {
+      if (id === cachedId) cached = false;
+      events.emit(ClientEvent.DeleteRoom, id);
+    };
     const client = {
       ...mx,
       getRoom: (id: string) => (cached && id === cachedId ? room : null),
@@ -458,6 +463,7 @@ describe('invite handoff in the existing room and Space routes', () => {
       joinRoom: vi.fn(() => result),
       knockRoom: vi.fn(),
       leave: vi.fn(),
+      forget: vi.fn(async (id: string) => deleteRoom(id)),
       on: events.on.bind(events),
       removeListener: events.removeListener.bind(events),
     } as unknown as MatrixClient;
@@ -556,6 +562,7 @@ describe('invite handoff in the existing room and Space routes', () => {
       hasText: (text: string) =>
         view.root.findAll((node) => node.children.includes(text)).length > 0,
       client,
+      deleteRoom,
       finish,
       landed,
       pathname,
@@ -747,6 +754,32 @@ describe('invite handoff in the existing room and Space routes', () => {
     }
   );
 
+  it('withdraws Join after a target-only DeleteRoom and accepts a later invite', async () => {
+    const f = await open('invite-room');
+    try {
+      act(() => f.sync('invite'));
+      expect(f.button('Join')?.props.disabled).toBe(false);
+      act(() => f.deleteRoom('!other:example.org'));
+      expect(f.button('Join')?.props.disabled).toBe(false);
+      // The Activity popover uses this helper without navigating the preview or delivering Leave sync.
+      await act(async () => {
+        await declineInvite(f.client, roomId);
+      });
+      expect(f.client.leave).toHaveBeenCalledExactlyOnceWith(roomId);
+      expect(f.client.forget).toHaveBeenCalledExactlyOnceWith(roomId);
+      expect(f.client.getRoom(roomId)).toBeNull();
+      expect(f.button('Join')).toBeUndefined();
+      expect(f.button('Decline')).toBeUndefined();
+      expect(f.replaces).toEqual([]);
+      act(() => f.sync('invite'));
+      expect(f.button('Join')?.props.disabled).toBe(false);
+      await act(() => f.button('Join')?.props.onClick());
+      expect(f.client.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers: [via] });
+    } finally {
+      f.close();
+    }
+  });
+
   it('cannot accept a late invite while its Decline request is pending', async () => {
     const f = await open('invite-room');
     let deny = (_error: Error) => {};
@@ -758,7 +791,10 @@ describe('invite handoff in the existing room and Space routes', () => {
     act(() => f.sync('invite'));
     await act(() => f.button('Decline')?.props.onClick());
     expect(f.button('Join')?.props.disabled).toBe(true);
+    expect(f.button('Decline')?.props.disabled).toBe(true);
+    await act(() => f.button('Decline')?.props.onClick());
     await act(() => f.button('Join')?.props.onClick());
+    expect(f.client.leave).toHaveBeenCalledExactlyOnceWith(roomId);
     expect(f.client.joinRoom).not.toHaveBeenCalled();
     await act(async () => {
       deny(new Error('Decline failed'));

@@ -8,7 +8,15 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EventType, JoinRule, MatrixEvent, Room, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  EventType,
+  JoinRule,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+} from 'matrix-js-sdk';
 import { Box, Spinner, Text, color, config } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
@@ -174,9 +182,16 @@ function RoomAccessSession({
       if (isTarget(room.roomId)) signal(membership, true);
     };
 
+    // Forget can remove an invite without any corresponding membership event.
+    const onDeleteRoom = (roomId: string) => {
+      if (isTarget(roomId)) signal(Membership.Leave, true);
+    };
+
+    mx.on(ClientEvent.DeleteRoom, onDeleteRoom);
     mx.on(RoomStateEvent.Events, onMemberState);
     mx.on(RoomEvent.MyMembership, onMyMembership);
     return () => {
+      mx.removeListener(ClientEvent.DeleteRoom, onDeleteRoom);
       mx.removeListener(RoomStateEvent.Events, onMemberState);
       mx.removeListener(RoomEvent.MyMembership, onMyMembership);
     };

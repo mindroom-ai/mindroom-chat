@@ -138,7 +138,7 @@ function KnownRoomActions({
 }: {
   roomId: string;
   address: string;
-  controls?: { disabled: boolean; setBusy: (busy: boolean) => void };
+  controls?: { disabled: boolean; busy: [boolean, (busy: boolean) => void] };
 }) {
   const { t } = useTranslation();
   const client = useMatrixClient();
@@ -146,13 +146,13 @@ function KnownRoomActions({
   const forgetRoom = useForgetRoom();
   const pending = usePendingRoomExit();
   const alive = useAlive();
-  const [busy, setBusy] = useState(false);
+  const localBusy = useState(false);
+  const [busy, setBusy] = controls?.busy ?? localBusy;
   const [failed, setFailed] = useState(false);
   const { membership } = useMyMembership(roomId);
 
   const run = (request: () => Promise<unknown>) => {
     if (busy || controls?.disabled) return;
-    controls?.setBusy(true);
     setBusy(true);
     setFailed(false);
     void request()
@@ -160,8 +160,7 @@ function KnownRoomActions({
         if (alive()) setFailed(true);
       })
       .finally(() => {
-        controls?.setBusy(false);
-        if (alive()) setBusy(false);
+        if (controls || alive()) setBusy(false);
       });
   };
 
@@ -433,7 +432,7 @@ function SummaryCard({
   const invited = summary.membership === Membership.Invite;
   const inviteOnly = !invited && (joinRule === JoinRule.Invite || joinRule === JoinRule.Private);
   const unverified = inviteOnly && (!isRoomId(verifiedRoomId) || roomId !== verifiedRoomId);
-  const [exitBusy, setExitBusy] = useState(false);
+  const exitBusy = useState(false);
   const unavailable = (
     <Text size="T300" style={{ color: color.Critical.Main }}>
       {t('sharedUi.roomCard.accessUnavailable')}
@@ -523,7 +522,7 @@ function SummaryCard({
           membership={summary.membership as Membership | undefined}
           viaServers={viaServers}
           fallback={inviteOnly ? unavailable : undefined}
-          disabled={exitBusy}
+          disabled={exitBusy[0]}
           syncJoinVisit={canCompleteRoute ? unresolvedAlias.location.key : undefined}
           after={(busy, joinedOnVisit) => (
             <>
@@ -531,7 +530,7 @@ function SummaryCard({
               <KnownRoomActions
                 roomId={roomId}
                 address={roomIdOrAlias}
-                controls={{ disabled: busy, setBusy: setExitBusy }}
+                controls={{ disabled: busy, busy: exitBusy }}
               />
             </>
           )}
