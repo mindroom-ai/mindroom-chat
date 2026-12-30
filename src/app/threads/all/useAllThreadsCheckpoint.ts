@@ -280,7 +280,7 @@ export function useAllThreadsCheckpoint({
       const owns = (held: RoomSnapshot) => owners.get(held.room.roomId) === held && held.current();
       const retainedRows = (room: Room) => {
         const held = visit.rooms.get(room.roomId);
-        if (held?.room === room && current() && owns(held)) return held.read();
+        return held?.room === room && current() && owns(held) ? held.read() : undefined;
       };
       void read([], retainedFacts, {
         ...options(),

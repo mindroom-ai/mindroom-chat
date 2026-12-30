@@ -3380,7 +3380,10 @@ it.each(['same wire', 'new unsigned', 'bundled edit', 'missing key', 'missing ci
       ),
     });
     const current = () => view.result.current;
+    const preview = () =>
+      current().checkpoint.entries[0]?.threadRecord.presentation.latestReplyPreviewText;
     await waitFor(() => expect(current().checkpoint.restored).toBe(true));
+    if (mode === 'bundled edit') expect(preview()).toBe('Grow mint here');
     expect(current().displayKeys).toHaveLength(missing ? 0 : 1);
     paused = true;
     view.rerender();
@@ -3427,6 +3430,7 @@ it.each(['same wire', 'new unsigned', 'bundled edit', 'missing key', 'missing ci
       });
       expect(readCount()[0]?.[2]).toEqual(['$root', '$detail']);
       expect(current().displayKeys).toHaveLength(1);
+      if (mode === 'bundled edit') expect(preview()).toBe('New text');
       expect(decrypt.mock.calls.map(([event]) => event.getId()).sort()).toEqual(
         mode === 'same wire' ? [] : mode === 'bundled edit' ? ['$detail', '$new-edit'] : ['$detail']
       );
