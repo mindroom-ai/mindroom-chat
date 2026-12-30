@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { EventEmitter } from 'node:events';
 import { createStore, Provider } from 'jotai';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import {
   ClientEvent,
@@ -37,6 +38,7 @@ const summaryLoaderMock = vi.hoisted(() => ({
   retry: vi.fn(),
   resolvedViaServers: undefined as string[] | undefined,
   verifiedRoomId: undefined as string | undefined,
+  useRealLoader: false,
 }));
 
 vi.mock('folds', async () => {
@@ -82,29 +84,23 @@ vi.mock('../RoomCard.css', () => ({
   RoomCardTopic: 'RoomCardTopic',
 }));
 
-vi.mock('../RoomSummaryLoader', () => ({
-  RoomSummaryLoader: ({
-    children,
-    ...props
-  }: {
-    children: (
-      state: unknown,
-      retry: () => void,
-      viaServers?: string[],
-      roomId?: string
-    ) => React.ReactNode;
-    roomIdOrAlias: string;
-    viaServers?: string[];
-  }) => {
-    summaryLoaderMock.props = props;
-    return children(
-      summaryLoaderMock.state,
-      summaryLoaderMock.retry,
-      summaryLoaderMock.resolvedViaServers,
-      summaryLoaderMock.verifiedRoomId
-    );
-  },
-}));
+vi.mock('../RoomSummaryLoader', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../RoomSummaryLoader')>();
+  return {
+    ...actual,
+    RoomSummaryLoader: (props: React.ComponentProps<typeof actual.RoomSummaryLoader>) => {
+      if (summaryLoaderMock.useRealLoader) return <actual.RoomSummaryLoader {...props} />;
+      const { children, ...request } = props;
+      summaryLoaderMock.props = request;
+      return children(
+        summaryLoaderMock.state as Parameters<typeof children>[0],
+        summaryLoaderMock.retry,
+        summaryLoaderMock.resolvedViaServers,
+        summaryLoaderMock.verifiedRoomId
+      );
+    },
+  };
+});
 
 vi.mock('../../room/RoomTopicViewer', () => ({
   RoomTopicViewer: () => null,
@@ -390,7 +386,8 @@ describe('invite handoff in the existing room and Space routes', () => {
       | 'local-invite'
       | 'wrong-target'
       | 'knock-refresh',
-    unresolved?: 'event' | 'section' | 'space'
+    unresolved?: 'event' | 'section' | 'space',
+    refreshSummary = false
   ) {
     const local = scenario === 'local-invite';
     const space = scenario === 'invite-space';
@@ -399,7 +396,9 @@ describe('invite handoff in the existing room and Space routes', () => {
     const wrong = scenario === 'wrong-target';
     const cachedId = wrong ? '!unrelated:example.org' : roomId;
     let membership = local ? 'invite' : knock ? 'knock' : 'leave';
+    let serverMembership = membership;
     let cached = local;
+    summaryLoaderMock.useRealLoader = refreshSummary;
     summaryLoaderMock.verifiedRoomId = roomId;
     summaryLoaderMock.resolvedViaServers = [via];
     summaryLoaderMock.state = local
@@ -433,17 +432,29 @@ describe('invite handoff in the existing room and Space routes', () => {
     } as unknown as Room;
     let finish = () => {};
     const result = new Promise<Room>((resolve) => {
-      finish = () => resolve(room);
+      finish = () => {
+        serverMembership = 'join';
+        resolve(room);
+      };
     });
+    let lookups = 0;
     const client = {
       ...mx,
       getRoom: (id: string) => (cached && id === cachedId ? room : null),
       getRooms: () => (cached ? [room] : []),
       getSafeUserId: () => '@me:example.org',
-      getRoomIdForAlias: async () => {
-        if (local || refetch || unresolved) throw new Error('Initial route lookup failed');
+      getRoomIdForAlias: vi.fn(async () => {
+        if ((local || refetch || unresolved) && (!refreshSummary || lookups++ === 0)) {
+          throw new Error('Initial route lookup failed');
+        }
         return { room_id: roomId, servers: [via] };
-      },
+      }),
+      getRoomSummary: vi.fn(async () => ({
+        room_id: roomId,
+        name: 'Target preview',
+        membership: serverMembership,
+        join_rule: knock ? JoinRule.Knock : JoinRule.Invite,
+      })),
       joinRoom: vi.fn(() => result),
       knockRoom: vi.fn(),
       leave: vi.fn(),
@@ -520,16 +531,19 @@ describe('invite handoff in the existing room and Space routes', () => {
     const replaces: string[] = [];
     const stop = router.subscribe(({ location }) => replaces.push(location.pathname));
     const store = createStore();
+    const queryClient = new QueryClient();
     let view!: ReturnType<typeof create>;
     await act(async () => {
       view = create(
         <Provider store={store}>
-          <MatrixClientProvider value={client}>
-            <ClientStartupProvider hasCompletedInitialSync>
-              <BindMembership />
-              <RouterProvider router={router} />
-            </ClientStartupProvider>
-          </MatrixClientProvider>
+          <QueryClientProvider client={queryClient}>
+            <MatrixClientProvider value={client}>
+              <ClientStartupProvider hasCompletedInitialSync>
+                <BindMembership />
+                <RouterProvider router={router} />
+              </ClientStartupProvider>
+            </MatrixClientProvider>
+          </QueryClientProvider>
         </Provider>
       );
     });
@@ -539,10 +553,13 @@ describe('invite handoff in the existing room and Space routes', () => {
         .find((node) => node.findAll((child) => child.children.includes(label)).length > 0);
     return {
       button,
+      hasText: (text: string) =>
+        view.root.findAll((node) => node.children.includes(text)).length > 0,
       client,
       finish,
       landed,
       pathname,
+      queryClient,
       replaces,
       router,
       storeRoom,
@@ -562,6 +579,8 @@ describe('invite handoff in the existing room and Space routes', () => {
       close: () => {
         stop();
         act(() => view.unmount());
+        queryClient.clear();
+        summaryLoaderMock.useRealLoader = false;
       },
     };
   }
@@ -632,6 +651,70 @@ describe('invite handoff in the existing room and Space routes', () => {
         expect(f.replaces).toEqual([pathname]);
       } finally {
         f.close();
+      }
+    }
+  );
+
+  it.each([
+    ['knock-event', false],
+    ['invite-room', false],
+    ['invite-room', true],
+  ] as const)(
+    'handles a focus-refreshed joined summary before SDK sync for %s (cancelled: %s)',
+    async (scenario, cancelled) => {
+      const f = await open(scenario, 'event', true);
+      const expectSummary = async (membership: string) => {
+        await act(async () => {
+          await vi.waitFor(() => {
+            const summary = f.queryClient.getQueryData(['room-summary', alias, [via]]);
+            expect(summary).toMatchObject({ membership });
+          });
+        });
+      };
+      try {
+        await expectSummary(scenario === 'knock-event' ? 'knock' : 'leave');
+        // The query cache can update before its observer renders the preview and subscribes to sync.
+        await vi.waitFor(async () => {
+          await act(async () => {});
+          expect(
+            f.hasText(scenario === 'knock-event' ? 'Request sent' : 'Access unavailable')
+          ).toBe(true);
+        });
+        act(() => f.sync('invite'));
+        await act(() => f.button('Join')?.props.onClick());
+        expect(f.client.joinRoom).toHaveBeenCalledExactlyOnceWith(roomId, { viaServers: [via] });
+        await act(async () => {
+          f.finish();
+        });
+        expect(f.replaces).toEqual([]);
+        act(() => {
+          focusManager.setFocused(false);
+          focusManager.setFocused(true);
+        });
+        await expectSummary('join');
+        await vi.waitFor(async () => {
+          await act(async () => {});
+          expect(f.button('Join')).toBeUndefined();
+        });
+        expect(f.client.getRoomSummary).toHaveBeenCalledTimes(2);
+        expect(f.client.getRoomIdForAlias).toHaveBeenCalledTimes(2);
+        expect(f.replaces).toEqual([]);
+        const declineWasDisabled = f.button('Decline')?.props.disabled;
+        if (cancelled) act(() => f.sync('leave'));
+        act(() => f.sync('join'));
+        if (cancelled) {
+          expect(f.replaces).toEqual([]);
+          expect(f.landed).not.toHaveBeenCalled();
+        } else {
+          const pathname = getHomeRoomPath(roomId, eventId);
+          expect(f.router.state.location).toMatchObject({ pathname, search, hash, state });
+          expect(f.replaces).toEqual([pathname]);
+          expect(f.landed).toHaveBeenCalledOnce();
+          expect(declineWasDisabled).toBe(true);
+        }
+      } finally {
+        f.close();
+        focusManager.setFocused(undefined);
       }
     }
   );

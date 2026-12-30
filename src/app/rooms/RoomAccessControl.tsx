@@ -128,12 +128,13 @@ function RoomAccessSession({
       const current = attemptRef.current;
       if (matchesEnum(next, Membership.Join)) {
         if (
-          fromSync &&
           current?.syncJoinVisit !== undefined &&
           current.kind === 'join' &&
           current.status !== 'failed'
         ) {
-          setSyncedJoin(current);
+          if (fromSync) setSyncedJoin(current);
+          // A refreshed summary must not consume this visit's handoff before sync.
+          else if (current.syncJoinVisit === syncJoinVisit) return;
         }
         setAttempt(undefined);
         setDialogOpen(false);
@@ -151,7 +152,7 @@ function RoomAccessSession({
         setAttempt(undefined);
       }
     },
-    [setAttempt]
+    [setAttempt, syncJoinVisit]
   );
 
   const summaryRef = useRef(summaryMembership);
