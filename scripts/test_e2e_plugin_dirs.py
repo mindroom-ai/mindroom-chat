@@ -367,7 +367,7 @@ exec "{shutil.which('unlink')}" "$@"
         ready, release = self.tmp / "ready", self.tmp / "release"
         find = self.tmp / "bin/find"
         find.write_text(f'''#!/bin/sh
-if [ "$1" = "$E2E_SNAPSHOT_ROOT" ] && [ -n "${{REFRESHED:-}}" ]; then
+if [ "$1" = "$E2E_SNAPSHOT_ROOT" ] && [ "$2" = -mindepth ] && [ -n "${{REFRESHED:-}}" ]; then
     "{shutil.which('find')}" "$@" > "$FIND_OUTPUT" || exit $?
     touch "$REFRESHED"
     exec cat "$FIND_OUTPUT"
@@ -404,7 +404,10 @@ exec "{shutil.which('node')}" "$@"
                         (other / "run.lock").touch()
                     os.utime(other, (past, past))
                 os.utime(run, (past, past))
-                self.runs("e2e/a.spec.ts", FIND_OUTPUT=str(self.tmp / "found"), REFRESHED=str(refreshed))
+                found = self.tmp / "found"
+                self.runs("e2e/a.spec.ts", FIND_OUTPUT=str(found), REFRESHED=str(refreshed))
+                self.assertIn(os.fsencode(refreshed), found.read_bytes().split(b"\0"),
+                              "refreshed run never reached the retention age recheck")
                 self.assertTrue(report.exists(), "retention deleted a locked run's report")
                 self.assertEqual(report.read_bytes(), before)
                 self.assertTrue((refreshed / "json/keep").is_file())
