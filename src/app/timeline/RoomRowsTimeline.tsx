@@ -382,6 +382,10 @@ export function RoomRowsTimeline({
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, importHistory, returnEventId]);
+  const keepIds = useMemo(
+    () => (findResultId ? new Set([...membershipPinnedIds, findResultId]) : membershipPinnedIds),
+    [findResultId, membershipPinnedIds]
+  );
   const attachmentPins = relatedAttachments ? pinnedEventIds : undefined;
   const attachmentThreadRecords = relatedAttachments ? threadIndex.threadRecordMap : undefined;
   const attachmentEditId = relatedAttachments ? feature.editingEventId : undefined;
@@ -413,16 +417,15 @@ export function RoomRowsTimeline({
         voiceTranscripts.byVoiceId.has(event.getId() ?? '') ||
         voiceTranscripts.pendingVoiceIds.has(event.getId() ?? ''),
       editingEventId: attachmentEditId,
-      keepIds: findResultId ? new Set([...membershipPinnedIds, findResultId]) : membershipPinnedIds,
+      keepIds,
     });
   }, [
     attachmentEditId,
     attachmentPins,
     attachmentThreadRecords,
-    findResultId,
     findSearching,
     isHiddenWithoutPastes,
-    membershipPinnedIds,
+    keepIds,
     readHistoricalActivity,
     relatedAttachments,
     renderableEvents,
@@ -510,9 +513,9 @@ export function RoomRowsTimeline({
       room,
       timelineSet: rowTimelineSet,
       config: pluginConfig,
-      keepIds: membershipPinnedIds,
+      keepIds,
     }),
-    [membershipPinnedIds, pluginConfig, room, rowTimelineSet]
+    [keepIds, pluginConfig, room, rowTimelineSet]
   );
   const membershipFolds = useMembershipFolds({
     mx,

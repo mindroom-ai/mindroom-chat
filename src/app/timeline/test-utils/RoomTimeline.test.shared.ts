@@ -30,6 +30,7 @@ import {
   SyncEngineProvider,
   type SyncEngine,
 } from '../../event-store/engine';
+import type { useThreadRenderState } from '../useThreadRenderState';
 import type { useThreadAwareTimelineRefresh } from '../useThreadAwareTimelineRefresh';
 import type { useVirtualPaginator } from '../useVirtualPaginator';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -128,6 +129,11 @@ const {
   threadRenderStateMock: {
     threadEventIndexMapRef: { current: new Map() },
     threadEvents: [] as unknown[],
+    projectQuiet: undefined as
+      | ((
+          options: Parameters<typeof useThreadRenderState>[0]
+        ) => Partial<ReturnType<typeof useThreadRenderState>>)
+      | undefined,
     // The thread's own rows without a fork's prefix; the rows themselves when left unset.
     ownThreadEvents: undefined as ReturnType<typeof makeEvent>[] | undefined,
     // In a fork draft, the row of its fork point, the last row shown.
@@ -1191,7 +1197,7 @@ vi.mock('../../matrix/protocol/threadSummary', async (importOriginal) => {
 });
 
 vi.mock('../useThreadRenderState', () => ({
-  useThreadRenderState: () => ({
+  useThreadRenderState: (options: Parameters<typeof useThreadRenderState>[0]) => ({
     ...threadRenderStateMock,
     getThreadRenderEvents: () =>
       threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
@@ -1205,6 +1211,7 @@ vi.mock('../useThreadRenderState', () => ({
         }
       : threadRenderStateMock.threadEventIndexMapRef,
     threadEventIndexMap: threadRenderStateMock.threadEventIndexMapRef.current,
+    ...threadRenderStateMock.projectQuiet?.(options),
   }),
 }));
 
@@ -1697,6 +1704,7 @@ beforeEach(() => {
   clearThreadOpenSeedSnapshotsForTests();
   threadRenderStateMock.threadEventIndexMapRef.current = new Map();
   threadRenderStateMock.threadEvents = [];
+  threadRenderStateMock.projectQuiet = undefined;
   threadRenderStateMock.ownThreadEvents = undefined;
   threadRenderStateMock.forkPointIndex = undefined;
   threadRenderStateMock.threadInitialRenderMode = 'live';

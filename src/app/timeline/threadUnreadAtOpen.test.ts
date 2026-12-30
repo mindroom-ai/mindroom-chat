@@ -15,6 +15,7 @@ import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import { viewThreadTurnFolds } from './threadTurnFolds';
+import { projectThreadSilentRuns } from './useThreadSilentRuns';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { projectThreadUnreadAtOpen, useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 
@@ -543,3 +544,45 @@ it.each([false, true])(
     expect(result.current?.candidateId).toBe('$earlier');
   }
 );
+
+it('places the opening divider on a single unread quiet reply at its own anchor', () => {
+  const { room } = fixture(false);
+  const reply = message(
+    '$quiet',
+    10,
+    {
+      body: 'NO_REPLY',
+      'io.mindroom.stream_status': 'completed',
+    },
+    '@mindroom_scout:example.org'
+  );
+  const next = message('$next', 20);
+  const quietProjection = projectThreadSilentRuns(
+    [reply, next],
+    [],
+    rootId,
+    undefined,
+    new Set(),
+    room
+  );
+  expect(quietProjection.view.breaks.has('$quiet')).toBe(true);
+  expect(
+    projectThreadUnreadAtOpen(
+      {
+        covered: true,
+        candidates: new Map([
+          ['$quiet', { row: reply, atOpen: true }],
+          ['$next', { row: next, atOpen: true }],
+        ]),
+        splitGroupBefore: () => false,
+      },
+      isHidden,
+      undefined,
+      quietProjection
+    )
+  ).toEqual({
+    covered: true,
+    candidateId: '$quiet',
+    dividerId: '$quiet',
+  });
+});

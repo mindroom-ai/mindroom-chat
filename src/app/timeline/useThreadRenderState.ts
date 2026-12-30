@@ -46,7 +46,11 @@ import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import type { QuietReplyContext } from './quietReply';
 import { useQuietFoldRevision } from './useQuietFoldRevision';
-import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
+import {
+  projectThreadSilentRuns,
+  useThreadSilentRuns,
+  type ThreadSilentRunProjection,
+} from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
   room: Room;
@@ -229,7 +233,8 @@ export const useThreadRenderState = ({
   /** Visible own history, indexed without the fork prefix or display-only rows. */
   ownThreadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   threadEventIndexMap: Map<string, number>;
-  silentRuns?: ReturnType<typeof projectThreadSilentRuns>['view'];
+  quietProjection?: ThreadSilentRunProjection;
+  silentRuns?: ThreadSilentRunProjection['view'];
   /** The rows: a fork's prefix, then the thread's own events. */
   threadEvents: MatrixEvent[];
   /** The thread's own events, without a fork's prefix: what it reads, counts and loads. */
@@ -626,6 +631,7 @@ export const useThreadRenderState = ({
     ownThreadEvents,
     loadedReplyCount,
     ownThreadRows,
+    quietProjection: audits,
     silentRuns: audits?.view,
     forkPointIndex,
     threadInitialRenderMode,

@@ -60,6 +60,8 @@ import {
 } from '../matrix/protocol/silentScheduleRun';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { RoomProvider } from '../matrix/hooks/useRoom';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import * as messageCopyText from '../messages/messageCopyText';
 import { settingsAtom } from '../preferences/settings';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
@@ -956,6 +958,76 @@ describe('silent scheduled audits', () => {
     expect(result.current.view.breaks.has('$answer')).toBe(false);
     act(() => setKnownMindroomAgents(ME, new Set([ROSTER_AGENT])));
     expect(result.current.view.breaks.has('$answer')).toBe(true);
+  });
+
+  it('does not scan formatted tool markers for completed replies with a visible finding', () => {
+    const { room } = fixture();
+    const scan = vi.spyOn(messageCopyText, 'scanToolMarkerLines');
+    try {
+      const answer = quietAnswer({
+        body: '🔧 `sample_lookup` [1]\nNO_REPLY\nA real finding',
+        formatted_body:
+          '<p>🔧 <code>sample_lookup</code> [1]</p><p>NO_REPLY</p><p>A real finding</p>',
+        'io.mindroom.tool_trace': { version: 2, events: [toolCall] },
+      });
+      expect(planSilentRunFolds([answer], () => false, { room })).toEqual([]);
+      expect(scan).not.toHaveBeenCalled();
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
+  it('keeps a Slack follow-up visible but pairs a room-mode answer with an automated todo wake', () => {
+    const { room } = fixture();
+    const roomReply = (id: string) => ({ 'io.mindroom.in_reply_to': { event_id: id } });
+    const hook = (id: string, source: string) =>
+      event(id, 10, 'm.room.message', {
+        msgtype: 'm.text',
+        body: 'Review the sample change',
+        'com.mindroom.source_kind': 'hook_dispatch',
+        'com.mindroom.hook_source': source,
+        'com.mindroom.original_sender': MEMBER,
+      });
+    const slack = hook('$slack', 'slack/C123/123.456');
+    const todo = hook('$todo', 'todo_poke');
+    const slackAnswer = quietAnswer({ 'm.relates_to': replyTo('$slack') });
+    const todoAnswer = quietAnswer({ 'm.relates_to': roomReply('$todo') });
+    const plan = (events: MatrixEvent[]) => planSilentRunFolds(events, () => false, { room });
+    expect.soft(plan([slack, slackAnswer])[0]?.runs[0]?.wake).toBeUndefined();
+    expect.soft(plan([todo, todoAnswer])[0]?.runs[0]?.wake?.event).toBe(todo);
+    const finding = event('$finding', 40, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'A real finding',
+      'm.relates_to': roomReply('$todo'),
+    });
+    expect(plan([todo, todoAnswer, finding])[0]?.runs[0]?.wake).toBeUndefined();
+    expect(
+      plan([todo, quietAnswer({ 'm.relates_to': replyTo('$todo') }), finding])[0]?.runs[0]?.wake
+    ).toBeUndefined();
+  });
+
+  it('renders formatted links in an expanded generic wake', () => {
+    const { mx, room } = fixture();
+    const prompt = event('$hook', 10, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Read the sample report',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>Read the <a href="https://example.org/report">sample report</a></p>',
+      'com.mindroom.source_kind': 'hook_dispatch',
+      'com.mindroom.hook_source': 'webhook',
+    });
+    const answer = quietAnswer({ 'm.relates_to': replyTo('$hook') });
+    const [fold] = planSilentRunFolds([prompt, answer], () => false, { room });
+    render(
+      <MatrixClientProvider value={mx}>
+        <SilentRunBreak runs={fold!.runs} viewerId={ME} />
+      </MatrixClientProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
+    fireEvent.click(screen.getByRole('button', { name: /hook dispatch/i }));
+    expect(screen.getByRole('link', { name: 'sample report' }).getAttribute('href')).toBe(
+      'https://example.org/report'
+    );
   });
 
   it('only strips tool markers verified against the body, HTML and trace', () => {

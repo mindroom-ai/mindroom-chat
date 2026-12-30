@@ -7,11 +7,12 @@ export const getUnreadThreadOpeningRow = (
   thread: Thread | null | undefined,
   viewerId: string | undefined,
   scroller: HTMLElement,
-  isHidden: (reply: MatrixEvent, id: string) => boolean
+  isHidden: (reply: MatrixEvent, id: string) => boolean,
+  foldedElement?: (id: string) => HTMLElement | null
 ): HTMLElement | null => {
   if (!thread || !viewerId) return null;
   const reply = getUnreadThreadReply(thread, viewerId);
   const id = reply?.getId();
   if (!reply || !id || isHidden(reply, id)) return null;
-  return getEventElementById(scroller, id);
+  return foldedElement?.(id) ?? getEventElementById(scroller, id);
 };

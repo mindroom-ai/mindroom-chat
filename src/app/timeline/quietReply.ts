@@ -1,5 +1,5 @@
 import { isTag, isText, type ChildNode } from 'domhandler';
-import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import { RelationType, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
@@ -22,6 +22,7 @@ import { getLongTextSource } from '../matrix/protocol/longText';
 import { ORIGINAL_SENDER_KEY } from '../matrix/protocol/originalSender';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
 import { getContentToolTraceEvents, MINDROOM_TOOL_TRACE_KEY } from '../matrix/protocol/toolTrace';
+import { HOOK_SOURCE_KEY } from '../matrix/protocol/todoPoke';
 import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
 import {
   type TriggerWakeInfo,
@@ -32,6 +33,7 @@ import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { MODEL_SELECTION, MODEL_RESULT } from '../models/modelProtocol';
 import { TRIGGER_HEALTH_KEY } from '../matrix/protocol/triggerHealth';
 import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../matrix/room';
+import { MINDROOM_TOOL_REF_ICON, parseToolRefText } from '../messages/html/blocks';
 import { withoutLeadingToolBlocks } from '../messages/agent-run/toolRefDom';
 import { scanToolMarkerLines, stripToolMarkerLines } from '../messages/messageCopyText';
 import { getReplyTiming } from '../messages/replyTiming';
@@ -113,10 +115,35 @@ const readCandidate = (
   return { id, original, content, edit };
 };
 
+// Fold attribution only: room-mode agent replies omit the quote and use the unquoted link.
+export const quietReplyTarget = (event: MatrixEvent): string | undefined => {
+  const relation =
+    event.getWireContent()['m.relates_to'] ??
+    event.getOriginalContent<Record<string, unknown>>()['m.relates_to'];
+  if (
+    !isRecord(relation) ||
+    relation.is_falling_back ||
+    (relation.rel_type !== undefined && relation.rel_type !== RelationType.Thread)
+  )
+    return undefined;
+  const explicitId = (link: unknown) =>
+    isRecord(link) && typeof link.event_id === 'string' ? link.event_id : undefined;
+  const quoted = explicitId(relation['m.in_reply_to']);
+  const unquoted = explicitId(relation['io.mindroom.in_reply_to']);
+  return quoted && unquoted && quoted !== unquoted ? undefined : (quoted ?? unquoted);
+};
+
 // A hook carrying a person's message is different from a dispatch authorized by that person.
-const isUserRelay = (content: Record<string, unknown>) =>
-  (content[SOURCE_KIND_KEY] === 'hook' && ORIGINAL_SENDER_KEY in content) ||
-  content[SOURCE_KIND_KEY] === 'trusted_internal_relay';
+const isUserRelay = (content: Record<string, unknown>) => {
+  const kind = content[SOURCE_KIND_KEY];
+  const source = content[HOOK_SOURCE_KEY];
+  return (
+    kind === 'trusted_internal_relay' ||
+    (ORIGINAL_SENDER_KEY in content &&
+      (kind === 'hook' ||
+        (kind === 'hook_dispatch' && typeof source === 'string' && source.startsWith('slack/'))))
+  );
+};
 
 const INPUT_KINDS = new Set([
   'message',
@@ -162,6 +189,16 @@ export const readQuietWake = (
 };
 
 const isQuietToken = (body: string) => body.trim().toLowerCase() === 'no_reply';
+const isQuietWithMarkerLines = (body: string) => {
+  if (!body.includes(MINDROOM_TOOL_REF_ICON)) return false;
+  let token = false;
+  for (const line of body.split(/\r\n?|\n/)) {
+    if (!line.trim()) continue;
+    if (!token && isQuietToken(line)) token = true;
+    else if (!parseToolRefText(line)) return false;
+  }
+  return token;
+};
 const plainProse = (nodes: ChildNode[], stripTools: boolean): string | undefined => {
   let text = '';
   for (const node of nodes) {
@@ -187,9 +224,11 @@ export const readQuietReply = (event: MatrixEvent, context: QuietReplyContext) =
   if (!candidate) return undefined;
   const { id, original, content, edit } = candidate;
   const { body, formatted_body: html, msgtype } = content;
+  if ((msgtype !== 'm.text' && msgtype !== 'm.notice') || typeof body !== 'string')
+    return undefined;
+  const exact = isQuietToken(body);
+  if (!exact && !isQuietWithMarkerLines(body)) return undefined;
   if (
-    (msgtype !== 'm.text' && msgtype !== 'm.notice') ||
-    typeof body !== 'string' ||
     isUserRelay(original) ||
     isUserRelay(content) ||
     getLongTextSource(content) ||
@@ -210,8 +249,7 @@ export const readQuietReply = (event: MatrixEvent, context: QuietReplyContext) =
   const trace = getContentToolTraceEvents(content);
   if (trace?.some((call) => call.is_error === true)) return undefined;
   const markers =
-    !isQuietToken(body) &&
-    scanToolMarkerLines(body, typeof html === 'string' ? html : undefined, true, true);
+    !exact && scanToolMarkerLines(body, typeof html === 'string' ? html : undefined, true, true);
   if (
     markers &&
     markers.toolRefs.some(
@@ -220,7 +258,7 @@ export const readQuietReply = (event: MatrixEvent, context: QuietReplyContext) =
     )
   )
     return undefined;
-  if (!isQuietToken(markers ? stripToolMarkerLines(markers) : body)) return undefined;
+  if (!exact && (!markers || !isQuietToken(stripToolMarkerLines(markers)))) return undefined;
   if (typeof html === 'string' && !isQuietToken(plainProse(parseHtmlToDom(html), !!markers) ?? ''))
     return undefined;
   const start = event.getTs();

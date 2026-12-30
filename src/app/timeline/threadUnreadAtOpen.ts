@@ -8,6 +8,8 @@ import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk'
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { captureThreadReceipts } from '../matrix/threadReceiptSnapshot';
+import { foldedRowAnchor } from './membershipFolds';
+import type { ThreadSilentRunProjection } from './useThreadSilentRuns';
 import { useViewScopedState } from './roomTimelineViewScope';
 import { closedTurnRow, type ThreadTurnFoldView } from './threadTurnFolds';
 
@@ -29,7 +31,8 @@ type OpeningUnreadEvidence = {
 export const projectThreadUnreadAtOpen = (
   evidence: OpeningUnreadEvidence | undefined,
   isHidden: (event: MatrixEvent, id: string) => boolean,
-  folds?: ThreadTurnFoldView
+  folds?: ThreadTurnFoldView,
+  quietProjection?: ThreadSilentRunProjection
 ): ThreadUnreadAtOpen | undefined => {
   if (!evidence) return undefined;
   const { candidates, covered } = evidence;
@@ -37,6 +40,9 @@ export const projectThreadUnreadAtOpen = (
   for (const [id, { row, atOpen }] of candidates) {
     if (!atOpen && !foldedUnread) continue;
     if (isHidden(row, id)) continue;
+    const anchor = foldedRowAnchor(quietProjection, id);
+    if (anchor && quietProjection?.view.breaks.get(anchor)?.row?.unread)
+      return { candidateId: id, covered, dividerId: anchor };
     const closed = closedTurnRow(folds, id);
     if (!closed) return { candidateId: id, covered };
     if (closed.row?.unread) return { candidateId: id, covered, dividerId: closed.anchorId };

@@ -111,6 +111,7 @@ import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJo
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { UnreadActions } from './roomTimelineUnread';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
+import { foldedRowAnchor } from './membershipFolds';
 import { projectThreadUnreadAtOpen, useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 import { getUnreadThreadOpeningRow } from './threadOpeningReply';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
@@ -353,8 +354,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const revealed = pluginRevealedRef.current;
   const forksByPoint = useThreadForks(room, threadId);
   const keepIds = useMemo(
-    () => new Set([...revealed, ...forksByPoint.keys()]),
-    [revealed, forksByPoint]
+    () => new Set([...revealed, ...forksByPoint.keys(), ...(findResultId ? [findResultId] : [])]),
+    [revealed, forksByPoint, findResultId]
   );
 
   const liveThreadRoot = getThreadRootCandidate(room, threadId);
@@ -381,6 +382,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const {
     threadEvents,
     silentRuns,
+    quietProjection,
     ownThreadEvents,
     ownThreadRows,
     forkPointIndex,
@@ -1023,13 +1025,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [getRowContent, pluginGroups]
   );
   const groupedTailIds = pluginGroups?.hiddenEventIds;
-  const isHiddenBeforeTurnFolds = useCallback(
+  const isHiddenForThreadRead = useCallback(
     (event: MatrixEvent) =>
-      !!silentRuns?.breaks.has(event.getId() ?? '') ||
       threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
       workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
       isHiddenBeforeFolding(event),
-    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
+    [isHiddenBeforeFolding, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
+  );
+  const isHiddenBeforeTurnFolds = useCallback(
+    (event: MatrixEvent) =>
+      !!silentRuns?.breaks.has(event.getId() ?? '') || isHiddenForThreadRead(event),
+    [isHiddenForThreadRead, silentRuns]
   );
   const isTurnRowSkipped = useMemo(
     () =>
@@ -1186,16 +1192,20 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       nonTurnHiddenIds.has(id) ||
       hiddenCanvasIds.has(id) ||
       ignoredUsersSet.has(event.getSender() ?? '') ||
-      isHiddenBeforeTurnFolds(event) ||
+      isHiddenForThreadRead(event) ||
       isTurnQuietMarker(event),
-    [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
+    [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenForThreadRead, isTurnQuietMarker]
   );
-  const unreadAtOpen = useMemo(() => {
-    const unread = projectThreadUnreadAtOpen(openingUnread, isHiddenOutsideTurn, turnFolds.view);
-    if (!unread?.candidateId || unread.dividerId) return unread;
-    const anchor = threadEvents[threadEventIndexMap.get(unread.candidateId) ?? -1]?.getId();
-    return anchor && anchor !== unread.candidateId ? { ...unread, dividerId: anchor } : unread;
-  }, [openingUnread, isHiddenOutsideTurn, threadEventIndexMap, threadEvents, turnFolds.view]);
+  const unreadAtOpen = useMemo(
+    () =>
+      projectThreadUnreadAtOpen(
+        openingUnread,
+        isHiddenOutsideTurn,
+        turnFolds.view,
+        quietProjection
+      ),
+    [openingUnread, isHiddenOutsideTurn, quietProjection, turnFolds.view]
+  );
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const threadUnreadId = unreadAtOpen?.covered
     ? (unreadAtOpen.dividerId ?? unreadAtOpen.candidateId)
@@ -1478,7 +1488,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         threadState.thread,
         viewerId,
         scroller,
-        (event, id) => turnFolds.view.closedAnchorById.has(id) || isHiddenOutsideTurn(event, id)
+        (event, id) => turnFolds.view.closedAnchorById.has(id) || isHiddenOutsideTurn(event, id),
+        (id) => {
+          const anchor = foldedRowAnchor(quietProjection, id);
+          const tile = anchor ? virtualizer.elementsCache.get(anchor) : undefined;
+          return tile instanceof HTMLElement && scroller.contains(tile) ? tile : null;
+        }
       );
       if (!row) return;
       const { top } = readableScrollBounds(scroller);
@@ -1500,10 +1515,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     (event: MatrixEvent) => {
       const id = event.getId() ?? '';
       return (
-        isHiddenBeforeTurnFolds(event) || drawnSecretRequestIds.has(id) || hiddenCanvasIds.has(id)
+        isHiddenForThreadRead(event) || drawnSecretRequestIds.has(id) || hiddenCanvasIds.has(id)
       );
     },
-    [isHiddenBeforeTurnFolds, drawnSecretRequestIds, hiddenCanvasIds]
+    [isHiddenForThreadRead, drawnSecretRequestIds, hiddenCanvasIds]
   );
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
@@ -1530,6 +1545,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     indexOffset: threadLeadingOffset,
     isHidden: isHiddenForDiscovery,
     folds: turnFolds.view,
+    quietProjection,
     runningAgents,
     displayOnlyEvent,
     // After landing on an unread reply, defer partial-visibility finish receipts until Latest

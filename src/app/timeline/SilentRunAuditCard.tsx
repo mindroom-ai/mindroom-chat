@@ -10,6 +10,11 @@ import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { trimReplyFromBody } from '../matrix/room';
+import { getFormattedMessageBody } from '../messages/content/bodyUrls';
+import { RenderBody } from '../messages/content/RenderBody';
+import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../messages/html/react-custom-html-parser';
 import { Time } from '../messages/Time';
 import { readAgentNoticeMarker } from '../messages/agentNoticeMarker';
 import { TriggerWakeDetails, triggerWakeNameKey } from '../messages/TriggerWakeMarker';
@@ -17,6 +22,7 @@ import { settingsAtom } from '../preferences/settings';
 import { useHour24Clock } from '../preferences/useHour24Clock';
 import { useSettingValue } from '../preferences/useSettingValue';
 import { revealDirectionControls } from '../ui/directional';
+import type { FoldedWake } from './quietReply';
 import type { FoldedSilentRun } from './membershipFolds';
 import {
   getContentToolTraceEvents,
@@ -204,6 +210,36 @@ function SilentRunAuditCard({
   );
 }
 
+function WakeBody({ wake }: { wake: FoldedWake }) {
+  const mx = useMatrixClient();
+  const roomId = wake.event.getRoomId();
+  const parserOptions = useMemo(
+    () =>
+      getReactCustomHtmlParser(mx, roomId, {
+        linkifyOpts: LINKIFY_OPTS,
+        matrixReferences: true,
+      }),
+    [mx, roomId]
+  );
+  const { body } = wake.content;
+  if (typeof body !== 'string') return null;
+  const customBody = getFormattedMessageBody(wake.content);
+  return (
+    <div
+      dir="auto"
+      className={css.AuditPrompt}
+      style={customBody ? { whiteSpace: 'normal' } : undefined}
+    >
+      <RenderBody
+        body={trimReplyFromBody(body)}
+        customBody={customBody}
+        htmlReactParserOptions={parserOptions}
+        linkifyOpts={LINKIFY_OPTS}
+      />
+    </div>
+  );
+}
+
 function AuditRunRow({
   audit,
   sharedTitle,
@@ -285,12 +321,7 @@ function AuditRunRow({
                 wake.event.getRoomId(),
                 undefined,
                 wake.event.getSender()
-              ) ??
-              (typeof wake.content.body === 'string' && (
-                <div dir="auto" className={css.AuditPrompt}>
-                  {wake.content.body}
-                </div>
-              )))
+              ) ?? <WakeBody wake={wake} />)
             ))}
           <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />
         </>

@@ -2,7 +2,12 @@ import { EventEmitter } from 'node:events';
 import React from 'react';
 import { Direction } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { projectThreadSilentRuns } from '../useThreadSilentRuns';
+import { collectPaneFindRanges } from '../find/timelineFindHighlights';
+import * as findViewport from '../find/useFindViewport';
+import { JSDOM } from 'jsdom';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { useFindTarget } from '../../shortcuts/findTarget';
@@ -380,3 +385,138 @@ it('remeasures hidden paste rows only when encrypted Find changes which files ar
     Object.assign(document, { addEventListener, removeEventListener });
   }
 });
+
+it.each([false, true])(
+  'reveals and highlights an absorbed quiet prompt in Find (thread=%s)',
+  async (threadView) => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const { TimelineViewport } = await import('../TimelineViewport');
+    const threadId = '$root';
+    const root = makeEvent(threadId, { ts: 1, isThreadRoot: threadView });
+    const relation = threadView ? { rel_type: 'm.thread', event_id: threadId } : undefined;
+    const makeAgentEvent = (id: string, ts: number, content: Record<string, unknown>) =>
+      makeEvent(id, {
+        ts,
+        sender: '@mindroom_scout:example.org',
+        threadRootId: threadView ? threadId : undefined,
+        relation,
+        content: { msgtype: 'm.text', ...content },
+      });
+    const wake = makeAgentEvent('$wake', 2, {
+      body: 'Inspect the sample dispatch',
+      'com.mindroom.source_kind': 'hook_dispatch',
+      'm.relates_to': relation,
+    });
+    const answer = makeAgentEvent('$quiet', 3, {
+      body: 'NO_REPLY',
+      'io.mindroom.stream_status': 'completed',
+      'm.relates_to': { ...relation, 'm.in_reply_to': { event_id: '$wake' } },
+    });
+    Object.assign(answer, { replyEventId: '$wake' });
+    const events = [root, wake, answer];
+    const room = makeRoom(
+      threadView
+        ? { liveEvents: [root], threads: [makeThread(threadId, root, [wake, answer])] }
+        : { liveEvents: events }
+    );
+    Object.assign(room, { myUserId: '@alice:example.org' });
+    if (threadView) {
+      threadRenderStateMock.threadEvents = events;
+      threadRenderStateMock.ownThreadEvents = events;
+      threadRenderStateMock.projectQuiet = (options) => {
+        const projection = projectThreadSilentRuns(
+          events as never,
+          [],
+          threadId,
+          undefined,
+          new Set(),
+          options.room,
+          false,
+          0,
+          options.keepIds
+        );
+        const indexes = new Map(projection.foldedRows);
+        projection.rows.forEach((row, i) => indexes.set(row.getId()!, i));
+        return {
+          threadEvents: projection.rows,
+          threadEventIndexMap: indexes,
+          threadEventIndexMapRef: { current: indexes },
+          silentRuns: projection.view,
+        };
+      };
+    }
+    const viewportSpy = vi.spyOn(findViewport, 'useFindViewport');
+    const { window } = new JSDOM();
+    const previousAdd = document.addEventListener;
+    const previousRemove = document.removeEventListener;
+    Object.assign(document, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const constructors = {
+      HTMLElement: globalThis.HTMLElement,
+      Element: globalThis.Element,
+      Text: globalThis.Text,
+    };
+    Object.assign(globalThis, {
+      HTMLElement: window.HTMLElement,
+      Element: window.Element,
+      Text: window.Text,
+    });
+    onTestFinished(() => {
+      Object.assign(document, {
+        addEventListener: previousAdd,
+        removeEventListener: previousRemove,
+      });
+      Object.assign(globalThis, constructors);
+      viewportSpy.mockRestore();
+      window.close();
+    });
+    messageContentMock.render = (id, props) =>
+      id === '$wake'
+        ? React.createElement(
+            'span',
+            {
+              'data-find-searchable': 'body',
+            },
+            props.getContent<{ body: string }>().body
+          )
+        : null;
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    await act(async () => {
+      renderer = create(
+        React.createElement(Harness, {
+          room,
+          threadId: threadView ? threadId : undefined,
+          initialViewMode: threadView ? 'threaded' : 'classic',
+          extraProps: { findEnabled: true },
+        })
+      );
+      await flushAsyncWork();
+    });
+    expect(getRenderedEventIds(renderer!)).not.toContain('$wake');
+    const find = () =>
+      renderer!.root.findByType(TimelineViewport).props.find as ReturnType<typeof useTimelineFind>;
+    act(() => {
+      expect(vi.mocked(useFindTarget).mock.lastCall?.[0].handlers.open()).toBe(true);
+    });
+    expect(find().open).toBe(true);
+    act(() => find().bar.onQueryChange('sample dispatch'));
+    const request = find().revealRequest;
+    expect(request?.eventId).toBe('$wake');
+    expect(getRenderedEventIds(renderer!)).toContain('$wake');
+    const match = renderer!.root.findByProps({ 'data-find-searchable': 'body' });
+    const scroller = window.document.createElement('div');
+    scroller.innerHTML = renderToStaticMarkup(
+      React.createElement(
+        'div',
+        { 'data-message-id': '$wake' },
+        React.createElement('span', { 'data-find-searchable': 'body' }, match.children.join(''))
+      )
+    );
+    expect(
+      collectPaneFindRanges(
+        scroller,
+        'sample dispatch',
+        viewportSpy.mock.lastCall?.[0].active
+      ).activeRange?.toString()
+    ).toBe('sample dispatch');
+  }
+);

@@ -398,5 +398,7 @@ export const projectThreadSilentRuns = (
   const events =
     !auditEvents.length && own.length + prefix.length === rows.length ? rows : [...prefix, ...own];
   const view = viewMembershipFolds([], () => false, folds);
-  return { ...projectRoomRows(events, [], view), view };
+  return { ...projectRoomRows(events, [], view), view, unfoldedEvents: events };
 };
+
+export type ThreadSilentRunProjection = ReturnType<typeof projectThreadSilentRuns>;

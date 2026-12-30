@@ -3,8 +3,9 @@ import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
-import { genuineReplyEventId, type FoldBreakRow } from './timelineRowFold';
+import type { FoldBreakRow } from './timelineRowFold';
 import {
+  quietReplyTarget,
   readQuietReply,
   readQuietWake,
   trustedInRoom,
@@ -229,7 +230,7 @@ export const planSilentRunFolds = (
     if (!id || isRowlessTimelineEvent(event)) continue;
     byId.set(id, event);
     const audit = readSilentRun(event);
-    const target = audit?.triggerEventId ?? genuineReplyEventId(event);
+    const target = audit?.triggerEventId ?? (context && quietReplyTarget(event));
     // A second response keeps its prompt visible, even if that response has its own fold.
     if (target && !event.isRedacted()) responses.set(target, responses.has(target) ? null : event);
     if (isSkipped(event)) continue;
@@ -382,6 +383,12 @@ export const projectRoomRows = (
     loadedStarts,
     foldedRows,
   };
+};
+
+/** The drawn row of a closed fold member, including the member that anchors it. */
+export const foldedRowAnchor = (projection: RoomRowProjection | undefined, id: string) => {
+  const row = projection?.foldedRows.get(id);
+  return row === undefined ? undefined : projection?.rows[row]?.getId();
 };
 
 /** The row that holds the loaded row at `loadedIndex`; past the last loaded row, the row count. */

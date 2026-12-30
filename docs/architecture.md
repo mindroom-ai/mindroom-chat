@@ -504,4 +504,6 @@ of message folds. The `mindroom_` prefix alone does not establish this trust.
 In rooms and threads, Chat presents a trusted agent's finished standalone `NO_REPLY` response in the same expandable Nothing to report row as silent audits.
 The fold uses the latest readable content and stays open as a regular message while a newer edit is still encrypted.
 Chat pairs a trusted automated prompt with its quiet answer only when the audit or original reply explicitly identifies that prompt and no other loaded response needs it.
-Human prompts, controls, and findings stay visible; the fold does not change event admission, notifications, or read state.
+Relayed human prompts, controls, and findings stay visible.
+Find can restore an absorbed prompt as a standalone row, and a quiet disclosure stands in for its replies when placing the unread divider or checking whether the reader saw a finish.
+The fold does not change event admission, notifications, or read receipt rules.
