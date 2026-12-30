@@ -1,25 +1,16 @@
 import {
-  ClientEvent,
-  EventTimeline,
   EventType,
   KnownMembership,
   RelationType,
   RoomEvent,
   type MatrixClient,
   type MatrixEvent,
-  type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
-import { MatrixRTCSessionEvent } from 'matrix-js-sdk/lib/matrixrtc';
 import { createDecryptionWaits } from '../matrix/decryptionWaits';
 import { RECENT_LIVE_EVENTS_MS, takeRecentLiveEvents } from '../matrix/client/recentLiveEvents';
 import { matchesEnum } from '../lib/matchesEnum';
-import {
-  getStorageItemSafe,
-  removeStorageItemSafe,
-  setStorageItemSafe,
-} from '../lib/safeLocalStorage';
-import { activeMemberships } from './callMemberships';
+import { getStorageItemSafe, setStorageItemSafe } from '../lib/safeLocalStorage';
 
 /** A ring this device has not answered yet. */
 export type IncomingRing = {
@@ -140,66 +131,39 @@ const ringStorage = (): Storage | undefined => {
   }
 };
 
-const writeHandledRings = (store: Storage | undefined, key: string, rings: Map<string, number>) => {
-  if (rings.size) setStorageItemSafe(store, key, JSON.stringify(Object.fromEntries(rings)));
-  else removeStorageItemSafe(store, key);
-};
-
-const readHandledRings = (store: Storage | undefined, key: string) => {
+const readHandledRings = (store: Storage | undefined, key: string, now = Date.now()) => {
   const rings = new Map<string, number>();
   const raw = getStorageItemSafe(store, key);
   if (!raw) return rings;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      const entries = Object.entries(parsed) as [string, unknown][];
-      const now = Date.now();
-      for (const [id, expiry] of entries) {
-        if (typeof expiry === 'number' && Number.isFinite(expiry) && expiry > now)
-          rings.set(id, expiry);
-      }
-      if (rings.size === entries.length) return rings;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return rings;
+    for (const [id, expiry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof expiry === 'number' && Number.isFinite(expiry) && expiry > now)
+        rings.set(id, expiry);
     }
   } catch {
     // Unreadable storage does not prevent incoming rings.
   }
-  writeHandledRings(store, key, rings);
   return rings;
 };
 
-/** Keeps a handled ring from replaying on this tab's next load, without forcing a sync save. */
-const rememberHandledRing = (userId: string, ring: IncomingRing): void => {
-  if (ring.expiresAt <= Date.now()) return;
+/** Keeps a handled ring quiet on this account's next load in the same tab. */
+export const rememberHandledRing = (userId: string, eventId: string, expiresAt: number): void => {
+  const now = Date.now();
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) return;
   const store = ringStorage();
   const key = handledRingKey(userId);
-  const rings = readHandledRings(store, key);
-  rings.set(ring.eventId, ring.expiresAt);
-  writeHandledRings(store, key, rings);
+  const rings = readHandledRings(store, key, now);
+  rings.set(eventId, Math.max(expiresAt, rings.get(eventId) ?? 0));
+  setStorageItemSafe(store, key, JSON.stringify(Object.fromEntries(rings)));
 };
 
-/** Only an exact replacement proves the device linked by this ring withdrew. */
-const hasLinkedWithdrawal = (room: Room, ring: IncomingRing, notification: MatrixEvent) => {
-  const relation = notification.getContent()['m.relates_to'] as
-    { rel_type?: unknown; event_id?: unknown } | undefined;
-  if (relation?.rel_type !== RelationType.Reference || typeof relation.event_id !== 'string')
-    return false;
-  // The same device key can be reused, and a delayed ring can arrive after its withdrawal.
-  return room
-    .getLiveTimeline()
-    .getState(EventTimeline.FORWARDS)
-    ?.getStateEvents(EventType.GroupCallMemberPrefix)
-    .some(
-      (event) =>
-        event.getSender() === ring.sender &&
-        event.getUnsigned().replaces_state === relation.event_id &&
-        !event.isRedacted() &&
-        Object.keys(event.getContent()).length === 0
-    );
-};
-
+/** What a {@link watchRings} caller hears about. */
 export type RingWatcher = {
   onRing: (ring: IncomingRing) => void;
-  onCleared?: (eventId: string) => void;
+  /** This account said no to the ring with this event ID, on this device or another. */
+  onDeclined: (ringEventId: string) => void;
 };
 
 /**
@@ -207,146 +171,36 @@ export type RingWatcher = {
  * delivered before this started, as the client's recorder kept them. An encrypted one whose
  * room key comes late (to-device lag, a forwarded or backed-up key) is read when the SDK decrypts it
  * again: a failed attempt announces itself as decrypted too, so the wait lasts until an attempt
- * works or no ring sent then could still be ringing. Owns completion of the displayed ring.
+ * works or no ring sent then could still be ringing. Returns what stops following.
  */
-export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
+export const watchRings = (mx: MatrixClient, watcher: RingWatcher): (() => void) => {
   const myUserId = mx.getSafeUserId();
+  const handledKey = handledRingKey(myUserId);
   let stopped = false;
   const decryptions = createDecryptionWaits();
   // A ring read after its decline (its room key came late) does not ring. The catch-up below reads
   // rings as their decryption ends: one that sync delivered before a ring that rang would replace a
-  // newer ring, and does not ring either. The same applies when the SDK stores a room late.
-  // Live rings that did not need to wait for their room still ring as their decryption ends.
+  // newer ring, and does not ring either. Live rings all come after the caught-up ones.
   const declinedRings = new Set<string>();
-  const caughtUp = takeRecentLiveEvents(mx);
-  const caughtUpCount = caughtUp.length;
-  let nextDelivery = caughtUpCount;
   let newestRung = -1;
 
-  const pendingRooms = new Map<
-    string,
-    { ring: IncomingRing; read: () => void; timer: ReturnType<typeof setTimeout> }
-  >();
-  const removePending = (eventId: string) => {
-    const pending = pendingRooms.get(eventId);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    pendingRooms.delete(eventId);
-  };
-  const couldRing = (ring: IncomingRing, deliveredAt: number, waitedForRoom: boolean) =>
-    !stopped &&
-    ring.expiresAt > Date.now() &&
-    ((!waitedForRoom && deliveredAt >= caughtUpCount) || deliveredAt >= newestRung) &&
-    !readHandledRings(ringStorage(), handledRingKey(myUserId)).has(ring.eventId);
-
-  let current: IncomingRing | undefined;
-  let stopCurrent = () => {};
-  let connectedRoom: string | undefined;
-  const finish = (ring: IncomingRing, handled: boolean) => {
-    if (stopped) return;
-    if (handled) rememberHandledRing(myUserId, ring);
-    if (current?.eventId !== ring.eventId) return;
-    stopCurrent();
-    stopCurrent = () => {};
-    current = undefined;
-    watcher.onCleared?.(ring.eventId);
-  };
-
-  const announce = async (
-    room: Room,
-    ring: IncomingRing,
-    event: MatrixEvent,
-    deliveredAt: number,
-    waitedForRoom: boolean
-  ) => {
-    const session = mx.matrixRTC.getRoomSession(room);
-    // Sync can emit the ring while a room still says invite, then apply the join in that batch.
-    const recalculated = await session.ensureRecalculateSessionMembers().then(
-      () => true,
-      () => false
-    );
-    if (declinedRings.has(ring.eventId)) {
-      finish(ring, true);
-      return;
-    }
-    if (
-      !couldRing(ring, deliveredAt, waitedForRoom) ||
-      !matchesEnum(room.getMyMembership(), KnownMembership.Join)
-    )
-      return;
-    const members = activeMemberships(session);
-    if (
-      connectedRoom === room.roomId ||
-      members.some((member) => member.userId === myUserId) ||
-      // The withdrawal is for one device. If any RTC member remains, Answer still joins the room.
-      (recalculated && members.length === 0 && hasLinkedWithdrawal(room, ring, event))
-    ) {
-      finish(ring, true);
-      return;
-    }
-    stopCurrent();
-    current = ring;
-    // Once displayed, Answer joins the room call, not the device that sent the ring.
-    // An initially empty list can mean memberships have not loaded yet.
-    let sawMembers = members.length > 0;
-    const check = () => {
-      const remaining = activeMemberships(session);
-      if (
-        remaining.some((member) => member.userId === myUserId) ||
-        (sawMembers && remaining.length === 0)
-      )
-        finish(ring, true);
-      else if (remaining.length > 0) sawMembers = true;
-    };
-    session.on(MatrixRTCSessionEvent.MembershipsChanged, check);
-    const timeout = setTimeout(() => finish(ring, false), ring.expiresAt - Date.now());
-    stopCurrent = () => {
-      clearTimeout(timeout);
-      session.off(MatrixRTCSessionEvent.MembershipsChanged, check);
-    };
-    newestRung = Math.max(newestRung, deliveredAt);
-    watcher.onRing(ring);
-  };
-
-  /** `deliveredAt` places a caught-up event in the order sync delivered it. */
-  const read = (event: MatrixEvent, deliveredAt: number, waitedForRoom = false) => {
+  /** `deliveredAt` places a caught-up event in the order sync delivered them. */
+  const read = (event: MatrixEvent, deliveredAt = Infinity) => {
     const declined = declinedRingId(event, myUserId);
     if (declined) {
       declinedRings.add(declined);
-      const ring = current?.eventId === declined ? current : pendingRooms.get(declined)?.ring;
-      if (ring) finish(ring, true);
-      removePending(declined);
+      rememberHandledRing(myUserId, declined, event.getTs() + MAX_RING_LIFETIME_MS);
+      watcher.onDeclined(declined);
       return;
     }
     const ring = readRing(event, myUserId);
-    if (!ring) return;
-    if (declinedRings.has(ring.eventId)) {
-      finish(ring, true);
-      return;
-    }
-    if (!couldRing(ring, deliveredAt, waitedForRoom)) return;
-    const room = mx.getRoom(ring.roomId);
-    if (room) {
-      void announce(room, ring, event, deliveredAt, waitedForRoom).catch(() => undefined);
-    } else if (!pendingRooms.has(ring.eventId)) {
-      pendingRooms.set(ring.eventId, {
-        ring,
-        read: () => read(event, deliveredAt, true),
-        timer: setTimeout(() => removePending(ring.eventId), ring.expiresAt - Date.now()),
-      });
-    }
+    if (!ring || declinedRings.has(ring.eventId) || deliveredAt < newestRung) return;
+    if (readHandledRings(ringStorage(), handledKey).has(ring.eventId)) return;
+    newestRung = deliveredAt;
+    watcher.onRing(ring);
   };
 
-  const onRoomStored = (room: Room) => {
-    // The SDK can deliver timeline events before it stores the room and announces it here.
-    for (const [id, pending] of pendingRooms) {
-      if (pending.ring.roomId !== room.roomId) continue;
-      removePending(id);
-      pending.read();
-    }
-  };
-
-  const consider = async (event: MatrixEvent, deliveredAt: number) => {
+  const consider = async (event: MatrixEvent, deliveredAt?: number) => {
     await mx.decryptEventIfNeeded(event).catch(() => undefined);
     if (stopped) return;
     if (!event.isDecryptionFailure()) {
@@ -360,32 +214,22 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
   const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (event, _room, older, gone, at) => {
     // Back-pagination and removals are history; only what the sync just delivered rings.
     if (older || gone || at?.liveEvent !== true) return;
-    consider(event, nextDelivery++).catch(() => undefined);
+    consider(event).catch(() => undefined);
   };
   mx.on(RoomEvent.Timeline, onTimeline);
-  mx.on(ClientEvent.Room, onRoomStored);
-  // Sync may have delivered rings before this started, while the app's pages still loaded.
-  // The recorder was taken in the same step as the subscription, so no ring reaches both.
-  // Rings of rooms the user has left since do not ring.
-  caughtUp.forEach((event, index) => {
-    const room = mx.getRoom(event.getRoomId());
-    if (!room || !matchesEnum(room.getMyMembership(), KnownMembership.Leave)) {
+  // Sync may have delivered rings before this started, while the app's pages still loaded. Taken
+  // in the same step as the subscription, none of them reaches the listener too. Rings of rooms the
+  // user has left since do not ring.
+  takeRecentLiveEvents(mx)
+    .filter((event) =>
+      matchesEnum(mx.getRoom(event.getRoomId())?.getMyMembership(), KnownMembership.Join)
+    )
+    .forEach((event, index) => {
       consider(event, index).catch(() => undefined);
-    }
-  });
-  return {
-    handle: (ring: IncomingRing) => finish(ring, true),
-    setConnectedRoom: (roomId: string | undefined) => {
-      connectedRoom = roomId;
-      if (current && current.roomId === roomId) finish(current, true);
-    },
-    stop: () => {
-      stopped = true;
-      stopCurrent();
-      decryptions.stop();
-      mx.off(RoomEvent.Timeline, onTimeline);
-      mx.off(ClientEvent.Room, onRoomStored);
-      for (const id of pendingRooms.keys()) removePending(id);
-    },
+    });
+  return () => {
+    stopped = true;
+    decryptions.stop();
+    mx.off(RoomEvent.Timeline, onTimeline);
   };
 };
