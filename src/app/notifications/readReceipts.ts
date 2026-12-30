@@ -477,8 +477,9 @@ const markThreadRootAsRead = (
   hideActivity: boolean
 ) => {
   const root = room.findEventById(rootId) ?? room.getThread(rootId)?.rootEvent;
-  if (isConfirmed(root)) return queueMainTimelineRead(mx, room, hideActivity, root);
-  return undefined;
+  // The reader's own root is already read; only the replies need a receipt.
+  if (!isConfirmed(root) || root.getSender() === mx.getUserId()) return undefined;
+  return queueMainTimelineRead(mx, room, hideActivity, root);
 };
 
 /**
