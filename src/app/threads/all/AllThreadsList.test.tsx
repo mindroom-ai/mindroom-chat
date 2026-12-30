@@ -68,6 +68,11 @@ const makeEntry = (
     ...extra,
   });
 
+const coldBackEntries = () =>
+  Array.from({ length: 144 }, (_, i) =>
+    makeEntry(i < 48 ? ROOM_B : ROOM_A, `$${i}`, `Thread ${i}`, NOW - i)
+  );
+
 const renderList = (
   entries: readonly ReturnType<typeof makeSpaceThreadEntry>[],
   overrides: Partial<AllThreadsListProps> = {}
@@ -293,9 +298,7 @@ describe('AllThreadsList', () => {
           return id === '$97' ? 150 : 120;
         },
       });
-      const entries = Array.from({ length: 144 }, (_, i) =>
-        makeEntry(i < 48 ? ROOM_B : ROOM_A, `$${i}`, `Thread ${i}`, NOW - i)
-      );
+      const entries = coldBackEntries();
       const onRoomMounted = vi.fn();
       const { shellOf } = renderList(entries, {
         appWide: true,
@@ -336,9 +339,7 @@ describe('AllThreadsList', () => {
         return id === '$96' || id === '$97' ? 150 : 144;
       },
     });
-    const entries = Array.from({ length: 144 }, (_, i) =>
-      makeEntry(i < 48 ? ROOM_B : ROOM_A, `$${i}`, `Thread ${i}`, NOW - i)
-    );
+    const entries = coldBackEntries();
     const session = 'ordinal-checkpoint';
     const lease = captureCacheStoreWriteLease(session, ALL_THREADS_LOCATION_ROOM);
     let saved: Promise<boolean> | undefined;
@@ -362,11 +363,7 @@ describe('AllThreadsList', () => {
       first.unmount();
       expect(await saved).toBe(true);
       const { location } = await loadAllThreadsCheckpoint(session, [ROOM_A, ROOM_B]);
-      expect(location?.anchors.map(({ rootId, offset }) => [rootId, offset])).toEqual([
-        ['$96', 0],
-        ['$97', 150],
-      ]);
-      expect.soft(location?.anchors).toEqual([
+      expect(location?.anchors).toEqual([
         { roomId: ROOM_A, rootId: '$96', offset: 0, index: 96 },
         { roomId: ROOM_A, rootId: '$97', offset: 150, index: 97 },
       ]);

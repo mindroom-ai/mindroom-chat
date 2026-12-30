@@ -1,5 +1,6 @@
 import { type RefObject, useEffect, useId, useRef } from 'react';
 import classNames from 'classnames';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import * as css from './InsetScrollbar.css';
 import { blockSelection } from './dragSelection';
 
@@ -10,8 +11,10 @@ type InsetScrollbarProps = {
   className: string;
   /** Composite widgets retain their own arrow-key focus order. */
   tabIndex?: 0 | -1;
-  /** Lets a windowed list measure its last screen before the scrollbar jumps to the end. */
+  /** Lets a windowed list measure its last screen before keyboard End. */
   beforeEnd?: () => void;
+  /** Opts a projected list into end preparation and fixed thumb height during pointer drags. */
+  beforeDragEnd?: () => void;
 };
 
 /** Keep native scrolling, with an indicator bounded by the unobscured viewport. */
@@ -22,13 +25,13 @@ export function InsetScrollbar({
   className,
   tabIndex = 0,
   beforeEnd,
+  beforeDragEnd,
 }: InsetScrollbarProps) {
   const id = useId();
   const trackRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
   // Read on demand without reinstalling listeners in the middle of a drag.
-  const beforeEndRef = useRef(beforeEnd);
-  beforeEndRef.current = beforeEnd;
+  const endCallbacks = useLatestRef({ beforeEnd, beforeDragEnd });
 
   // Ancestor scroll refs are attached after child layout effects.
   useEffect(() => {
@@ -109,10 +112,10 @@ export function InsetScrollbar({
       const fraction = Math.max(0, Math.min(1, offset / travel));
       let extent = maximum;
       if (fraction < 1) held.preparedEnd = false;
-      else if (!held.preparedEnd && beforeEndRef.current) {
+      else if (!held.preparedEnd && endCallbacks.current.beforeDragEnd) {
         held.thumbHeight ??= thumbHeight;
         held.preparedEnd = true;
-        beforeEndRef.current();
+        endCallbacks.current.beforeDragEnd();
         extent = geometry().maximum;
       }
       scroll.scrollTop = fraction * extent;
@@ -147,7 +150,7 @@ export function InsetScrollbar({
       drag = {
         pointerId: event.pointerId,
         grabOffset,
-        thumbHeight: beforeEndRef.current ? thumbHeight : undefined,
+        thumbHeight: endCallbacks.current.beforeDragEnd ? thumbHeight : undefined,
         unblock,
       };
       moveTo(event.clientY);
@@ -166,7 +169,7 @@ export function InsetScrollbar({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      if (event.key === 'End') beforeEndRef.current?.();
+      if (event.key === 'End') endCallbacks.current.beforeEnd?.();
       const { maximum } = geometry();
       const page = track.clientHeight;
       const positions: Record<string, number> = {
@@ -209,7 +212,7 @@ export function InsetScrollbar({
       track.removeEventListener('keydown', onKeyDown);
       if (!previousId && scroll.id === id) scroll.removeAttribute('id');
     };
-  }, [scrollRef, contentRef, id, tabIndex]);
+  }, [scrollRef, contentRef, endCallbacks, id, tabIndex]);
 
   return (
     <div

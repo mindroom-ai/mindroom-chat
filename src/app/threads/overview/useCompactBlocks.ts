@@ -157,7 +157,7 @@ export function useCompactBlocks(options: Options) {
   const arriving =
     backSlot === undefined &&
     indexPending &&
-    anchors.some(({ key }) => (index.has(key) ? hasCard?.(key) === false : !records?.has(key)));
+    anchors.some(({ key }) => index.has(key) || !records?.has(key));
   // Use drawable cards, not just records, where that information is available. Otherwise a card
   // that rendered blank must be tried again if its record comes or goes.
   const drawn = hasCard ?? ((id: string) => state.blank.get(id) !== !!records?.has(id));
@@ -176,9 +176,9 @@ export function useCompactBlocks(options: Options) {
     return height ? height + geometry.gap : 0;
   };
   const small = index.size <= 2 * BLOCK_CARDS;
+  const discoverExact = !small && estimate === undefined;
   const isUnmeasured = (id: string) => !heights.has(id) && drawn(id);
-  const unsized =
-    !small && estimate === undefined ? blocks.findIndex((block) => block.some(isUnmeasured)) : -1;
+  const unsized = discoverExact ? blocks.findIndex((block) => block.some(isUnmeasured)) : -1;
   const extentSized = unsized < 0;
   const known = (slot: number | undefined) =>
     slot !== undefined && (extentSized || slot + BUFFER_BLOCKS < unsized);
@@ -186,7 +186,8 @@ export function useCompactBlocks(options: Options) {
   const reached = state.reachable === order;
   const first = backSlot === undefined ? blocks[unsized]?.find(isUnmeasured) : undefined;
   const namedBack = estimate !== undefined && back && backSlot !== undefined;
-  const metricsReady = !namedBack || warm || !!geometry.metrics;
+  const coldNamedBack = namedBack && !warm;
+  const metricsReady = !coldNamedBack || !!geometry.metrics;
   const savedAnchor = (estimateHeight === undefined ? anchors : survivors)[0];
   const placeReady =
     !(back && options.deferRestore) &&
@@ -273,7 +274,7 @@ export function useCompactBlocks(options: Options) {
   // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
   // Refresh occupied heights at the top, or measure the shells as they enter the window.
   let probe = -1;
-  if (!small && estimate === undefined && (!paused || previewNeedsLayout)) {
+  if (discoverExact && (!paused || previewNeedsLayout)) {
     probe =
       unsized >= 0 || reader[0]! > 0
         ? unsized
@@ -515,7 +516,7 @@ export function useCompactBlocks(options: Options) {
           if (estimate === undefined && !heights.has(id)) changed = true;
           heights.set(id, rect.height);
           if (id === savedAnchor?.key) savedAnchorTop = at;
-          if (id === first && backSlot === undefined) firstUnknownTop = at;
+          if (id === first) firstUnknownTop = at;
           measuredRows.push({ id, top: at, bottom });
         } else {
           const spacerKeys = spacers.get(row.dataset.compactSpacer ?? '');
@@ -586,7 +587,7 @@ export function useCompactBlocks(options: Options) {
       return changed || hole || back || (!!visible.length && `${slots(visible)}` !== `${reader}`);
     };
     let canMeasure = false;
-    let pending = !small && probe >= 0;
+    let pending = probe >= 0;
     const runLayout = (reason?: 'scroll' | 'check') =>
       measureDeepTracePhase('compactBlocks.layout', () => {
         const { width, height } = content.getBoundingClientRect();
@@ -622,9 +623,9 @@ export function useCompactBlocks(options: Options) {
     // Only the anchor vote can request exact pixels for legacy rows. Agreement and ranked
     // ties do not depend on a provisional prefix, so they never need this discovery pass.
     state.onPixelTie =
-      namedBack && !warm && !small
+      coldNamedBack && !small
         ? () => {
-            if (state.placed || !saved || backSlot === undefined) return false;
+            if (state.placed) return false;
             if (state.reachable === saved) return true;
             if (
               !blocks
@@ -650,41 +651,37 @@ export function useCompactBlocks(options: Options) {
       else if (hasWork()) state.wake?.();
     };
     state.measure = (reason, allowNativeEnd) => {
-      if (reason === 'scroll') {
-        const previousTop = measuredTop;
-        const changed = runLayout(reason);
-        // Only a new scroll exposing an unmounted last screen counts, not a resize or Back write.
-        if (
-          allowNativeEnd &&
-          estimate !== undefined &&
-          changed &&
-          hole &&
-          previousTop !== undefined &&
-          measuredTop !== undefined &&
-          measuredTop > previousTop
-        ) {
-          const bottom = measuredTop + geometry.viewportHeight + 1; // Native extent is rounded.
-          if (
-            (snapshot?.rows.at(-1)?.bottom ?? Infinity) <= bottom &&
-            view.scrollHeight <= bottom
-          ) {
-            const active = view.ownerDocument.activeElement;
-            if (!(
-              view.contains(active) &&
-              active?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')
-            )) {
-              prepareEnd();
-              view.scrollTop = view.scrollHeight - view.clientHeight;
-              return false;
-            }
-          }
-        }
-        return changed;
+      if (reason !== 'scroll') {
+        state.end = false;
+        // Advance from the last pass; only an external invalidation needs fresh geometry.
+        if (reason === 'check') runLayout(reason);
+        return hasWork();
       }
-      state.end = false;
-      // Advance from the last pass; only an external invalidation needs fresh geometry.
-      if (reason === 'check') runLayout(reason);
-      return hasWork();
+      const previousTop = measuredTop;
+      const changed = runLayout(reason);
+      // Only a new scroll exposing an unmounted last screen counts, not a resize or Back write.
+      if (
+        !allowNativeEnd ||
+        estimate === undefined ||
+        !changed ||
+        !hole ||
+        previousTop === undefined ||
+        measuredTop === undefined ||
+        measuredTop <= previousTop
+      )
+        return changed;
+      const bottom = measuredTop + geometry.viewportHeight + 1; // Native extent is rounded.
+      if ((snapshot?.rows.at(-1)?.bottom ?? Infinity) > bottom || view.scrollHeight > bottom)
+        return changed;
+      const active = view.ownerDocument.activeElement;
+      if (
+        view.contains(active) &&
+        active?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')
+      )
+        return changed;
+      prepareEnd();
+      view.scrollTop = view.scrollHeight - view.clientHeight;
+      return false;
     };
     if (hole) render();
     else if (hasWork() || (back && placeReady)) state.wake?.();
@@ -701,12 +698,13 @@ export function useCompactBlocks(options: Options) {
     if (small || paused) return;
     state.clearResizeTimer?.();
     state.end = true;
+    // Compare the same live screen on both sides of measurement, even before resize delivery.
+    const height = scrollRef.current?.clientHeight ?? 0;
     let start: number;
-    const needed = () => endStart(geometry.viewportHeight);
     do {
-      start = needed();
+      start = endStart(height);
       flushSync(render);
-    } while (needed() < start);
+    } while (endStart(height) < start);
     state.wake?.();
   };
   // Retires a waiting Back with a real state update so React commits `placeReady` before any

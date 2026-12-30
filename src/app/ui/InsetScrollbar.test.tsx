@@ -17,7 +17,7 @@ describe('InsetScrollbar', () => {
   let scrollRef = createRef<HTMLDivElement>();
   let contentRef = createRef<HTMLDivElement>();
   const disconnect = vi.fn();
-  const mountBar = (beforeEnd?: () => void) =>
+  const mountBar = (beforeEnd?: () => void, beforeDragEnd?: () => void) =>
     act(() =>
       root.render(
         <div ref={scrollRef}>
@@ -28,6 +28,7 @@ describe('InsetScrollbar', () => {
             label="Messages"
             className="placement"
             beforeEnd={beforeEnd}
+            beforeDragEnd={beforeDragEnd}
           />
         </div>
       )
@@ -52,6 +53,10 @@ describe('InsetScrollbar', () => {
     const event = new MouseEvent(type, { button: 0, clientY, bubbles: true, cancelable: true });
     Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 } });
     target.dispatchEvent(event);
+  };
+  const capturePointer = () => {
+    track.setPointerCapture = vi.fn();
+    track.hasPointerCapture = vi.fn(() => false);
   };
 
   beforeEach(() => {
@@ -204,8 +209,7 @@ describe('InsetScrollbar', () => {
     expect(scroll.scrollTop).toBe(0);
 
     mountBar();
-    track.setPointerCapture = vi.fn();
-    track.hasPointerCapture = vi.fn(() => false);
+    capturePointer();
     const blocked = () => document.documentElement.hasAttribute('data-drag-no-select');
     pointerAt('pointerdown', 100);
     const pressed = scroll.scrollTop;
@@ -217,12 +221,13 @@ describe('InsetScrollbar', () => {
     expect(blocked()).toBe(false);
   });
 
-  it('tracks the changing thumb travel during a drag without end preparation', () => {
+  it.each([false, true])('keeps live thumb travel with keyboard End preparation %s', (prepare) => {
+    const beforeEnd = vi.fn();
+    mountBar(prepare ? beforeEnd : undefined);
     contentHeight = 1400;
     resize();
     flush();
-    track.setPointerCapture = vi.fn();
-    track.hasPointerCapture = vi.fn(() => false);
+    capturePointer();
     pointerAt('pointerdown', 20, thumb);
     pointerAt('pointermove', 120);
     expect(scroll.scrollTop).toBe(400);
@@ -236,7 +241,12 @@ describe('InsetScrollbar', () => {
     scroll.dispatchEvent(new Event('scroll'));
     flush();
     expect(thumb.style.transform).toBe('translateY(100px)');
-    pointerAt('pointerup', 120);
+    pointerAt('pointermove', 300);
+    pointerAt('pointerup', 300);
+    expect(beforeEnd).not.toHaveBeenCalled();
+    expect(scroll.scrollTop).toBe(600);
+    key('End');
+    expect(beforeEnd).toHaveBeenCalledTimes(Number(prepare));
   });
 
   it.each([
@@ -248,13 +258,13 @@ describe('InsetScrollbar', () => {
     resize();
     flush();
     let beforeJump = input === 'thumb' ? 400 : 0;
-    const beforeEnd = vi.fn(() => {
+    const prepare = () => {
       expect(scroll.scrollTop).toBe(beforeJump);
       contentHeight = measured;
-    });
-    mountBar(beforeEnd);
-    track.setPointerCapture = vi.fn();
-    track.hasPointerCapture = vi.fn(() => false);
+    };
+    const beforeDragEnd = vi.fn(prepare);
+    mountBar(undefined, beforeDragEnd);
+    capturePointer();
 
     const endY = input === 'thumb' ? 245 : 300;
     if (input === 'thumb') {
@@ -262,7 +272,7 @@ describe('InsetScrollbar', () => {
       pointerAt('pointerdown', 20, thumb);
       pointerAt('pointermove', 120);
       expect(scroll.scrollTop).toBe(400);
-      expect(beforeEnd).not.toHaveBeenCalled();
+      expect(beforeDragEnd).not.toHaveBeenCalled();
       pointerAt('pointermove', endY);
     } else {
       pointerAt('pointerdown', endY);
@@ -270,7 +280,7 @@ describe('InsetScrollbar', () => {
     const maximum = measured - scroll.clientHeight;
     expect(scroll.scrollTop).toBe(maximum);
     pointerAt('pointermove', endY);
-    expect(beforeEnd).toHaveBeenCalledOnce();
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
     resize();
     flush();
     expect(track.getAttribute('aria-valuemax')).toBe(String(maximum));
@@ -286,13 +296,16 @@ describe('InsetScrollbar', () => {
     }
     pointerAt('pointermove', 0);
     expect(scroll.scrollTop).toBe(0);
-    expect(beforeEnd).toHaveBeenCalledOnce();
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
 
+    const latest = vi.fn(prepare);
+    mountBar(undefined, latest);
     beforeJump = 0;
     pointerAt('pointermove', endY);
     expect(scroll.scrollTop).toBe(maximum);
     pointerAt('pointermove', endY);
-    expect(beforeEnd).toHaveBeenCalledTimes(2);
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
+    expect(latest).toHaveBeenCalledOnce();
     scroll.dispatchEvent(new Event('scroll'));
     flush();
     pointerAt('pointerup', endY);

@@ -461,6 +461,43 @@ it.each([
   }
 );
 
+it('measures the last screen on End immediately after the viewport shrinks', () => {
+  const liveHeight = 1100;
+  let viewport = 1400;
+  layout = stubCompactLayout({
+    viewAttr: 'data-view',
+    clientHeight: liveHeight,
+    clampScrollTop: true,
+    rowHeight: (row) => {
+      const id = row.dataset.scrollAnchor;
+      if (!id) return getHeight(row);
+      return Number(id.slice(4)) < 83 ? 130 : 70;
+    },
+  });
+  // Only the first layout uses the old clientHeight; the simulated End clamps to the new one.
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => viewport);
+  let end = () => {};
+  const { view } = mount({
+    shown: [
+      ...cardGroup(ids.slice(0, 83)),
+      { key: 'one', rootIds: ids.slice(83, 84) },
+      { key: 'last', rootIds: ids.slice(84) },
+    ],
+    rowGap: 0,
+    estimateHeight: 96,
+    onEnd: (prepare) => {
+      end = prepare;
+    },
+  });
+  tick(2);
+  expect(anchor(view, '$row82')).toBeNull();
+  viewport = liveHeight;
+  act(end);
+  view.scrollTop = view.scrollHeight;
+  expect(visibleSpacerKeys(view)).toEqual([]);
+  expect(anchor(view, '$row82')).not.toBeNull();
+});
+
 it('measures in blocks, slides without detaching staying cards, and remounts evicted rows without shifting', () => {
   const { view } = mount();
   expect(view.dataset.sized).toBe('false');

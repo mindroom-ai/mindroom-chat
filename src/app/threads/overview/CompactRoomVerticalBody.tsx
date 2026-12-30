@@ -204,6 +204,8 @@ export function CompactRoomVerticalBody({
     idOf: blocks.idOf,
   });
 
+  const beforeEnd = blocks.extentSized ? blocks.prepareEnd : undefined;
+
   // Network discovery and local placement are separate: offline still measures the saved window.
   const placingCheckpoint =
     onViewport &&
@@ -262,7 +264,8 @@ export function CompactRoomVerticalBody({
           contentRef={contentRef}
           className={scrollbarClassName}
           label={t('threadNav.messages')}
-          beforeEnd={blocks.extentSized ? blocks.prepareEnd : undefined}
+          beforeEnd={beforeEnd}
+          beforeDragEnd={estimateCardHeight === undefined ? undefined : beforeEnd}
         />
       )}
     </Box>
