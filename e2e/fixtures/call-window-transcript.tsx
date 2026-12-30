@@ -42,6 +42,7 @@ const ROOM_ID = '!standup-call:matrix.localhost';
 const ME = '@robin:matrix.localhost';
 const MEMBER = '@avery:matrix.localhost';
 const group = params.get('group') === 'true';
+const notices = params.get('notices') === 'true';
 const NAMES: Record<string, string> = {
   [ME]: 'Robin Reader',
   [MEMBER]: 'Avery Quinn',
@@ -116,7 +117,9 @@ const state: CallState = {
   camera: false,
   screenShare: false,
   sound: true,
-  audioBlocked: false,
+  audioBlocked: notices,
+  microphoneStopped: notices,
+  cameraStopped: notices,
   devices: {},
   participants: Object.keys(NAMES).map((userId) => participant(userId, userId === ME)),
 };

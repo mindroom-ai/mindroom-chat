@@ -25,6 +25,7 @@ const UNSEEN = toRem(1);
 const SUBTITLE_LINES = 2;
 const SUBTITLE_EDGE = space.S300;
 const SUBTITLE_PADDING = space.S100;
+const TIGHT_SUBTITLE_PADDING = toRem(1);
 /** How far up from the stage's end the subtitle reaches when it is two lines long. */
 const SUBTITLE_REACH = `calc(${SUBTITLE_EDGE} + 2 * ${SUBTITLE_PADDING} + ${SUBTITLE_LINES} * ${lineHeight.T300})`;
 // Below the room needed for the overlaid subtitle and a full face, stack them instead.
@@ -48,7 +49,9 @@ export const Split = style({
     [SHORT_VOICE_BODY]: {
       selectors: {
         [`&${VOICE_SUBTITLE}`]: {
-          minHeight: 0,
+          // Notices may take all the remaining height. Keep either the face or the whole
+          // caption visible at a time; the split only scrolls if it cannot fit both.
+          minHeight: `max(${TIGHT_VOICE_STAGE_MIN_HEIGHT}, calc(${SUBTITLE_LINES} * ${lineHeight.T300} + 2 * ${TIGHT_SUBTITLE_PADDING}))`,
           marginBlock: 0,
           overflowY: 'auto',
           vars: { [stageEndRoom]: '0px' },
@@ -60,7 +63,11 @@ export const Split = style({
   selectors: {
     '&[data-call-transcript-layout="side"]': { flexFlow: 'row nowrap' },
     '&[data-call-transcript-layout="subtitle"]': { vars: { [stageEndRoom]: SUBTITLE_REACH } },
-    [`&${VOICE_SUBTITLE}`]: { marginBlock: space.S300 },
+    [`&${VOICE_SUBTITLE}`]: {
+      // With notices the outer body scrolls; the overlay must still leave the face room.
+      minHeight: `calc(${STAGE_MIN_HEIGHT} + ${SUBTITLE_REACH})`,
+      marginBlock: space.S300,
+    },
     '&[tabindex="0"]:focus-visible': {
       outline: `${toRem(2)} solid ${color.Primary.Main}`,
       outlineOffset: toRem(-2),
@@ -179,7 +186,7 @@ globalStyle(`${Split}${VOICE_SUBTITLE} > ${Subtitle}`, {
       position: 'static',
       flex: 'none',
       marginInline: SUBTITLE_EDGE,
-      paddingBlock: toRem(1),
+      paddingBlock: TIGHT_SUBTITLE_PADDING,
     },
   },
 });

@@ -184,6 +184,48 @@ test.describe("a voice call's face in a short window", () => {
   });
 });
 
+test('the compact stage and subtitle remain keyboard reachable below stacked call notices', async ({
+  page,
+}) => {
+  await page.goto(
+    '/e2e/fixtures/call-window-transcript.html?width=340&height=260&notices=true&subtitle=two'
+  );
+  const callWindow = page.getByTestId('call-window');
+  const scrollport = callWindow.locator('[data-call-transcript-layout="subtitle"]');
+  const subtitle = scrollport.locator('[data-call-window-subtitle]');
+  await expect(callWindow.getByRole('button', { name: 'Play sound' })).toBeVisible();
+  await expect(callWindow.getByRole('button', { name: 'Turn back on' })).toHaveCount(2);
+  const viewport = await boxOf(scrollport);
+  expect(viewport.height).toBeGreaterThanOrEqual((await boxOf(subtitle)).height);
+
+  await callWindow.getByRole('button', { name: 'Turn back on' }).last().focus();
+  await page.keyboard.press('Tab'); // The last notice's Dismiss action.
+  await page.keyboard.press('Tab'); // The call stage under the notices.
+  await expect(scrollport).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(subtitle).toBeInViewport({ ratio: 1 });
+  expect(await subtitleLayout(callWindow)).toEqual({ clipped: false, lines: 2, scrolls: true });
+  await page.keyboard.press('Home');
+  await expect(avatar(callWindow)).toBeInViewport({ ratio: 1 });
+});
+
+test('a roomier window keeps overlay room for the face even with stacked notices', async ({
+  page,
+}) => {
+  await page.goto(
+    '/e2e/fixtures/call-window-transcript.html?width=340&height=320&notices=true&subtitle=two'
+  );
+  const callWindow = page.getByTestId('call-window');
+  const face = avatar(callWindow);
+  const subtitle = callWindow.locator('[data-call-window-subtitle]');
+  await expect(subtitle).toHaveCSS('position', 'absolute');
+  await face.scrollIntoViewIfNeeded();
+  await expect(face).toBeInViewport({ ratio: 1 });
+  await expect(subtitle).toBeInViewport({ ratio: 1 });
+  const faceBox = await boxOf(face);
+  expect(faceBox.y + faceBox.height).toBeLessThanOrEqual((await boxOf(subtitle)).y);
+});
+
 test('a short group stage fits one row and lets the keyboard reach the remaining faces', async ({
   page,
 }) => {
