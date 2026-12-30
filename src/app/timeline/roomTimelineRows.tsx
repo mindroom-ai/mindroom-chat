@@ -712,7 +712,12 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     <div
       data-room-row-index={p.roomRowIndex}
       data-quiet-fold-id={p.silentRunFold ? p.eventId : undefined}
-      data-quiet-reading-id={p.silentRunFold?.runs.find(({ taskId }) => taskId === undefined)?.id}
+      data-quiet-reading-id={
+        p.silentRunFold?.runs.find(({ taskId }) => taskId === undefined)?.id ??
+        (p.roomRowIndex !== undefined
+          ? p.silentRunFold?.runs.find(({ wake }) => wake)?.wake?.event.getId()
+          : undefined)
+      }
     >
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />

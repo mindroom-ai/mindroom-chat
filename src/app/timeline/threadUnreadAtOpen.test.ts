@@ -44,15 +44,16 @@ const message = (
       ...content,
     },
   });
-const finish = (id: string, ts: number) =>
-  message(`$finish-${id}-${ts}`, ts, {
-    'm.relates_to': { rel_type: RelationType.Replace, event_id: id },
-    'm.new_content': {
-      msgtype: 'm.text',
-      body: 'Ready',
-      'io.mindroom.stream_status': 'completed',
+const finish = (id: string, ts: number, body = 'Ready', sender?: string) =>
+  message(
+    `$finish-${id}-${ts}`,
+    ts,
+    {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: id },
+      'm.new_content': { msgtype: 'm.text', body, 'io.mindroom.stream_status': 'completed' },
     },
-  });
+    sender
+  );
 
 const isHidden = (event: MatrixEvent) => event.getId() === '$hidden';
 const projectQuietUnread = (rows: MatrixEvent[], projection: ThreadSilentRunProjection) =>
@@ -712,6 +713,7 @@ it('places opening unread on an unrelated reply above a later fold that absorbed
   const rows = quiet.rows.map((event, index) => {
     const tile = document.createElement('div');
     tile.dataset.eventId = event.getId();
+    if (event.getId() === '$quiet') tile.dataset.quietFoldId = '$quiet';
     if (contexts.get(index)?.unreadDivider) {
       const separator = document.createElement('div');
       separator.setAttribute('role', 'separator');
@@ -723,10 +725,46 @@ it('places opening unread on an unrelated reply above a later fold that absorbed
   const marker = scroller.querySelector<HTMLElement>('[role="separator"]');
   const openingRow = () =>
     getUnreadThreadOpeningRow(thread, viewer, scroller, isHidden, {
-      foldedRows: quiet.foldedRows,
+      projection: quiet,
       unreadMarker: marker,
+      partial: unread?.covered === false,
     });
   expect(openingRow()?.parentElement?.dataset.eventId).toBe('$unrelated');
   marker?.remove();
+  expect(openingRow()).toBeNull();
+});
+
+it('opens partial history at the mounted fold of the reply that finished last', () => {
+  const { room, thread, render } = fixture();
+  assert(thread);
+  const agent = '@mindroom_scout:example.org';
+  const earlier = message(
+    '$earlier',
+    8,
+    { body: 'NO_REPLY', 'io.mindroom.stream_status': 'completed' },
+    agent
+  );
+  const answer = message('$quiet', 10, { body: 'Working' }, agent);
+  answer.makeReplaced(finish('$quiet', 25, 'NO_REPLY', agent));
+  const replies = [earlier, answer, message('$newer', 20)];
+  vi.spyOn(thread, 'events', 'get').mockReturnValue(replies);
+  expect(getUnreadThreadReply(thread, viewer)?.getId()).toBe('$quiet');
+  const unread = render(replies).result.current;
+  expect(unread?.covered).toBe(false);
+  const quiet = projectThreadSilentRuns(replies, [], rootId, undefined, new Set(), room);
+  expect(quiet.rows.map((row) => row.getId())).toEqual(['$earlier', '$newer']);
+
+  const scroller = document.createElement('div');
+  const tile = document.createElement('div');
+  tile.dataset.quietFoldId = '$earlier';
+  scroller.append(tile);
+  const options = {
+    projection: quiet,
+    unreadMarker: null,
+    partial: unread?.covered === false,
+  };
+  const openingRow = () => getUnreadThreadOpeningRow(thread, viewer, scroller, isHidden, options);
+  expect(openingRow()).toBe(tile);
+  tile.remove();
   expect(openingRow()).toBeNull();
 });

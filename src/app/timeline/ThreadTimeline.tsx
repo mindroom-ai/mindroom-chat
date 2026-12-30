@@ -1586,8 +1586,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         scroller,
         isOpeningReplyHidden,
         quietProjection && {
-          foldedRows: quietProjection.foldedRows,
+          projection: quietProjection,
           unreadMarker: unreadMarkerRef.current,
+          partial: unreadAtOpen?.covered === false,
         }
       );
       if (!row) return;

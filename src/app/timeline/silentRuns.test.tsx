@@ -95,6 +95,7 @@ import {
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useCommitRoomWindow } from './roomTimelinePaginationWindow';
+import { useThreadReturnPlace, type RoomRowsPlace } from './roomTimelineScroll';
 import handoff from '../messages/__fixtures__/nested-tool-handoff.json';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
@@ -2337,6 +2338,38 @@ describe('silent scheduled audits', () => {
       'io.mindroom.scheduled_task_id': 'sample-task',
       ...extra,
     });
+
+  it('saves the absorbed prompt as the room Back anchor for an audit-only fold', () => {
+    const { room } = fixture();
+    const projected = projectRoom([scheduledPrompt(), run('$audit', 40)], { room });
+    const { container } = renderProjectedRoom(room, projected);
+    const tile = screen
+      .getByRole('button', { name: /Checked once/ })
+      .closest('[data-room-row-index]')!;
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 120));
+    vi.spyOn(container, 'clientHeight', 'get').mockReturnValue(120);
+    vi.spyOn(container, 'scrollHeight', 'get').mockReturnValue(800);
+    vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -10, 320, 40));
+    const memoryRef = { current: undefined as RoomRowsPlace | undefined };
+    const scrollRef = { current: container };
+    const capture = renderHook(() =>
+      useThreadReturnPlace({
+        memoryRef,
+        roomId: room.roomId,
+        eventId: undefined,
+        roomRowsShown: true,
+        latestAtTop: false,
+        scrollRef,
+      })
+    );
+    capture.unmount();
+    expect(memoryRef.current).toEqual({
+      roomId: room.roomId,
+      eventId: '$trigger',
+      offset: -10,
+      preserveFold: true,
+    });
+  });
 
   it('restores encrypted inline images when expanding a paired schedule', async ({
     onTestFinished,
