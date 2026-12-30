@@ -513,4 +513,15 @@ export const isFinishedAgentReply = (content: Record<string, unknown>): boolean 
   return !!status && FINISHED_AI_RUN_STATUSES.has(status) && hasSuccessfulStreamStatus(content);
 };
 
+/** A reply that participates in the run protocol but has no clean finish for this revision. */
+export const isIncompleteAgentReply = (content: Record<string, unknown>): boolean => {
+  const hasMetadata = (candidate: Record<string, unknown>) =>
+    candidate[AI_RUN_METADATA_KEY] !== undefined || candidate[STREAM_STATUS_KEY] !== undefined;
+  const inner = content['m.new_content'];
+  return (
+    (hasMetadata(content) || (isRecord(inner) && hasMetadata(inner))) &&
+    !isFinishedAgentReply(content)
+  );
+};
+
 export { AI_RUN_METADATA_KEY };

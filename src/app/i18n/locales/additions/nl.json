@@ -3962,7 +3962,17 @@
     "showDiagram": "Diagram tonen",
     "showSource": "Bron tonen",
     "mermaidDiagram": "Mermaid-diagram",
-    "diagramUnavailable": "Bron wordt getoond"
+    "showingSource": "Bron wordt getoond",
+    "diagramUnavailable": "Diagram niet beschikbaar",
+    "askToFix": "Vraag om correctie",
+    "diagramSyntax": "Dit diagram bevat een syntaxisfout.",
+    "diagramSyntaxLine": "Dit diagram bevat een syntaxisfout op regel {{line}}.",
+    "diagramRenderFailed": "Dit diagram kon niet worden weergegeven.",
+    "fixSending": "Bezig met verzenden…",
+    "fixRequested": "Verzoek verstuurd",
+    "fixTooLarge": "Dit diagram is te groot voor één verzoek.",
+    "fixPrompt": "Antwoord alleen met een gecorrigeerd Mermaid-diagram dat de oorspronkelijke betekenis behoudt.",
+    "fixContext": "Oorspronkelijke bron en parserdetails"
   },
   "timelineFind": {
     "label": "Zoeken in gesprek",

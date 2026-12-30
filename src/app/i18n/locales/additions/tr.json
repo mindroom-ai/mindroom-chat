@@ -3962,7 +3962,17 @@
     "showDiagram": "Diyagramı göster",
     "showSource": "Kaynağı göster",
     "mermaidDiagram": "Mermaid diyagramı",
-    "diagramUnavailable": "Kaynak gösteriliyor"
+    "showingSource": "Kaynak gösteriliyor",
+    "diagramUnavailable": "Diyagram kullanılamıyor",
+    "askToFix": "Düzeltmesini iste",
+    "diagramSyntax": "Bu diyagramda bir sözdizimi hatası var.",
+    "diagramSyntaxLine": "Bu diyagramın {{line}}. satırında bir sözdizimi hatası var.",
+    "diagramRenderFailed": "Bu diyagram görüntülenemedi.",
+    "fixSending": "Gönderiliyor…",
+    "fixRequested": "İstek gönderildi",
+    "fixTooLarge": "Bu diyagram tek bir istekte gönderilemeyecek kadar büyük.",
+    "fixPrompt": "Lütfen yalnızca özgün anlamı koruyan düzeltilmiş bir Mermaid diyagramıyla yanıt ver.",
+    "fixContext": "Özgün kaynak ve ayrıştırıcı ayrıntıları"
   },
   "timelineFind": {
     "label": "Sohbette bul",

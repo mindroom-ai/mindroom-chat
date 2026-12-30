@@ -3836,7 +3836,17 @@
     "showDiagram": "図を表示",
     "showSource": "ソースを表示",
     "mermaidDiagram": "Mermaid 図",
-    "diagramUnavailable": "ソースを表示中"
+    "showingSource": "ソースを表示中",
+    "diagramUnavailable": "図を表示できません",
+    "askToFix": "修正を依頼",
+    "diagramSyntax": "この図には構文エラーがあります。",
+    "diagramSyntaxLine": "この図の {{line}} 行目に構文エラーがあります。",
+    "diagramRenderFailed": "この図は描画できませんでした。",
+    "fixSending": "送信中…",
+    "fixRequested": "依頼済み",
+    "fixTooLarge": "この図は大きすぎるため、1 件の依頼では送信できません。",
+    "fixPrompt": "元の意味を保った修正版の Mermaid 図だけを返信してください。",
+    "fixContext": "元のソースと構文解析の詳細"
   },
   "timelineFind": {
     "label": "会話内を検索",

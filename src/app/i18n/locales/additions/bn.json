@@ -3962,7 +3962,17 @@
     "showDiagram": "ডায়াগ্রাম দেখান",
     "showSource": "সোর্স দেখান",
     "mermaidDiagram": "Mermaid ডায়াগ্রাম",
-    "diagramUnavailable": "সোর্স দেখানো হচ্ছে"
+    "showingSource": "সোর্স দেখানো হচ্ছে",
+    "diagramUnavailable": "ডায়াগ্রামটি উপলব্ধ নয়",
+    "askToFix": "সংশোধন করতে বলুন",
+    "diagramSyntax": "এই ডায়াগ্রামের সিনট্যাক্সে ত্রুটি আছে।",
+    "diagramSyntaxLine": "এই ডায়াগ্রামের {{line}} নম্বর লাইনে সিনট্যাক্স ত্রুটি আছে।",
+    "diagramRenderFailed": "এই ডায়াগ্রামটি দেখানো যায়নি।",
+    "fixSending": "পাঠানো হচ্ছে…",
+    "fixRequested": "অনুরোধ পাঠানো হয়েছে",
+    "fixTooLarge": "এই ডায়াগ্রামটি একটি অনুরোধে পাঠানোর জন্য খুব বড়।",
+    "fixPrompt": "অনুগ্রহ করে মূল অর্থ বজায় রেখে শুধু সংশোধিত Mermaid ডায়াগ্রাম দিয়ে উত্তর দিন।",
+    "fixContext": "মূল সোর্স ও পার্সারের বিবরণ"
   },
   "timelineFind": {
     "label": "কথোপকথনে খুঁজুন",

@@ -3836,7 +3836,17 @@
     "showDiagram": "다이어그램 보기",
     "showSource": "소스 보기",
     "mermaidDiagram": "Mermaid 다이어그램",
-    "diagramUnavailable": "소스 표시 중"
+    "showingSource": "소스 표시 중",
+    "diagramUnavailable": "다이어그램을 표시할 수 없음",
+    "askToFix": "수정 요청",
+    "diagramSyntax": "이 다이어그램에 구문 오류가 있습니다.",
+    "diagramSyntaxLine": "이 다이어그램의 {{line}}번째 줄에 구문 오류가 있습니다.",
+    "diagramRenderFailed": "이 다이어그램을 렌더링하지 못했습니다.",
+    "fixSending": "보내는 중…",
+    "fixRequested": "요청함",
+    "fixTooLarge": "이 다이어그램은 한 번의 요청으로 보내기에 너무 큽니다.",
+    "fixPrompt": "원래 의미를 유지한 수정된 Mermaid 다이어그램만 답장으로 보내 주세요.",
+    "fixContext": "원본 소스 및 파서 세부 정보"
   },
   "timelineFind": {
     "label": "대화에서 찾기",

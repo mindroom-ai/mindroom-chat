@@ -31,6 +31,7 @@ import {
   type CanvasTarget,
 } from './canvasMessages';
 import type { CanvasTheme } from './canvasTheme';
+import { useUndoCountdown } from '../useUndoCountdown';
 import { useLocalEchoStatus } from '../useLocalEchoStatus';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { isDesktopApp } from '../../lib/nativeShell';
@@ -41,7 +42,7 @@ import { useReportUnsavedAnswer } from '../../navigation/unsavedMessageAnswers';
 export const CANVAS_SEND_ARM_DELAY_MS = 500;
 
 /** Grace window to undo a gesture-triggered submission before it sends automatically. */
-export const CANVAS_UNDO_DELAY_MS = 2500;
+export { SEND_UNDO_DELAY_MS as CANVAS_UNDO_DELAY_MS } from '../useUndoCountdown';
 
 /** Cooldown after Undo or a gesture send, longer than Chromium's ~5 s transient user activation. */
 export const CANVAS_GESTURE_COOLDOWN_MS = 5500;
@@ -604,6 +605,7 @@ export function useCanvasHost({
   ]);
 
   const sendNow = useLatestRef(handleSend);
+  const { start: startUndoCountdown } = useUndoCountdown();
   const stagedSubmission = staged?.submission;
   const timerPhase = staged?.phase === 'arming' ? 'arming' : countingDown ? 'countdown' : undefined;
   const pauseForLink = timerPhase === 'countdown' && linkRequest?.key === frameKey;
@@ -614,18 +616,30 @@ export function useCanvasHost({
       pauseCountdown(stagedSubmission);
       return undefined;
     }
-    const delay = timerPhase === 'arming' ? CANVAS_SEND_ARM_DELAY_MS : CANVAS_UNDO_DELAY_MS;
+    if (timerPhase === 'countdown') {
+      return startUndoCountdown(() => {
+        const current = stagedNow.current;
+        if (current?.submission === stagedSubmission && current.phase === 'countdown') {
+          sendNow.current();
+        }
+      });
+    }
     const timer = window.setTimeout(() => {
       const current = stagedNow.current;
-      if (current?.submission !== stagedSubmission || current.phase !== timerPhase) return;
-      if (timerPhase === 'arming') {
+      if (current?.submission === stagedSubmission && current.phase === 'arming') {
         updateStaged({ ...current, phase: 'ready' });
-      } else {
-        sendNow.current();
       }
-    }, delay);
+    }, CANVAS_SEND_ARM_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [pauseCountdown, pauseForLink, sendNow, stagedSubmission, timerPhase, updateStaged]);
+  }, [
+    pauseCountdown,
+    pauseForLink,
+    sendNow,
+    stagedSubmission,
+    startUndoCountdown,
+    timerPhase,
+    updateStaged,
+  ]);
 
   const reportStatus = useLocalEchoStatus(pageErrors.report?.echo);
   const reportState =

@@ -137,6 +137,7 @@ function PinnedContent({
       getContent={(() => content) as <T>() => T}
       {...options}
       canvasAsNotice
+      readOnly
       mEvent={shown}
     />
   );

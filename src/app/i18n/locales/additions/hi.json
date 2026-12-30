@@ -3962,7 +3962,17 @@
     "showDiagram": "आरेख दिखाएं",
     "showSource": "स्रोत दिखाएं",
     "mermaidDiagram": "Mermaid आरेख",
-    "diagramUnavailable": "स्रोत दिखाया जा रहा है"
+    "showingSource": "स्रोत दिखाया जा रहा है",
+    "diagramUnavailable": "आरेख उपलब्ध नहीं है",
+    "askToFix": "ठीक करने को कहें",
+    "diagramSyntax": "इस आरेख के सिंटैक्स में त्रुटि है।",
+    "diagramSyntaxLine": "इस आरेख की पंक्ति {{line}} में सिंटैक्स त्रुटि है।",
+    "diagramRenderFailed": "यह आरेख प्रदर्शित नहीं हो सका।",
+    "fixSending": "भेजा जा रहा है…",
+    "fixRequested": "अनुरोध भेजा गया",
+    "fixTooLarge": "यह आरेख एक अनुरोध में भेजने के लिए बहुत बड़ा है।",
+    "fixPrompt": "कृपया मूल अर्थ बनाए रखते हुए केवल सुधारे गए Mermaid आरेख से उत्तर दें।",
+    "fixContext": "मूल स्रोत और पार्सर का विवरण"
   },
   "timelineFind": {
     "label": "बातचीत में खोजें",

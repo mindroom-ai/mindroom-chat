@@ -3836,7 +3836,17 @@
     "showDiagram": "Tampilkan diagram",
     "showSource": "Tampilkan sumber",
     "mermaidDiagram": "Diagram Mermaid",
-    "diagramUnavailable": "Menampilkan sumber"
+    "showingSource": "Menampilkan sumber",
+    "diagramUnavailable": "Diagram tidak tersedia",
+    "askToFix": "Minta perbaikan",
+    "diagramSyntax": "Diagram ini memiliki kesalahan sintaks.",
+    "diagramSyntaxLine": "Diagram ini memiliki kesalahan sintaks pada baris {{line}}.",
+    "diagramRenderFailed": "Diagram ini tidak dapat ditampilkan.",
+    "fixSending": "Mengirim…",
+    "fixRequested": "Permintaan terkirim",
+    "fixTooLarge": "Diagram ini terlalu besar untuk dikirim dalam satu permintaan.",
+    "fixPrompt": "Balas hanya dengan diagram Mermaid yang sudah diperbaiki dan tetap mempertahankan makna aslinya.",
+    "fixContext": "Sumber asli dan detail parser"
   },
   "timelineFind": {
     "label": "Cari dalam percakapan",

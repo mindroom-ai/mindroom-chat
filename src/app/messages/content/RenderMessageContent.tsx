@@ -48,6 +48,11 @@ import {
   getEventAttachmentOwnerForEdit,
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
+import {
+  isAiRunStreaming,
+  isIncompleteAgentReply,
+  readOwnReplyPhase,
+} from '../../matrix/protocol/aiRun';
 import { isVisibleRouterVoiceEcho } from '../../matrix/protocol/transcribingPlaceholder';
 import { hasMindroomAgentMessageMetadata } from '../../matrix/protocol/agentIdentity';
 import { MessageEvent } from '../../matrix/types/room';
@@ -213,16 +218,40 @@ function CoreMessageContent({
   const toolThreadId = threadId ?? mEvent?.threadRootId;
   const toolRoomId = roomId ?? mEvent?.getRoomId();
   const toolSender = mEvent?.getSender();
+  const toolReadOnly = Boolean(
+    readOnly ||
+    passive ||
+    disableRunErrorUi ||
+    highlightRegex !== undefined ||
+    mEvent?.isRedacted?.()
+  );
+  const toolStreaming =
+    (fromMindroomAgent || !mEvent) &&
+    (isAiRunStreaming(content) || readOwnReplyPhase(content) === 'live');
+  const incompleteAgentReply = fromMindroomAgent && isIncompleteAgentReply(content);
   const toolCallMessage = useMemo(
     () => ({
       eventId: toolEventId,
       roomId: toolRoomId,
       threadId: toolThreadId,
       sender: toolSender,
+      readOnly: toolReadOnly,
+      streaming: toolStreaming,
+      incompleteAgentReply,
       passive,
       passiveApprovals,
     }),
-    [toolEventId, toolRoomId, toolThreadId, toolSender, passive, passiveApprovals]
+    [
+      toolEventId,
+      toolRoomId,
+      toolThreadId,
+      toolSender,
+      toolReadOnly,
+      toolStreaming,
+      incompleteAgentReply,
+      passive,
+      passiveApprovals,
+    ]
   );
 
   if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {

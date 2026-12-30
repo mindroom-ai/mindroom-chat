@@ -3836,7 +3836,17 @@
     "showDiagram": "顯示圖表",
     "showSource": "顯示原始碼",
     "mermaidDiagram": "Mermaid 圖表",
-    "diagramUnavailable": "正在顯示原始碼"
+    "showingSource": "正在顯示原始碼",
+    "diagramUnavailable": "無法使用圖表",
+    "askToFix": "要求修正",
+    "diagramSyntax": "此圖表有語法錯誤。",
+    "diagramSyntaxLine": "此圖表第 {{line}} 行有語法錯誤。",
+    "diagramRenderFailed": "無法繪製此圖表。",
+    "fixSending": "傳送中…",
+    "fixRequested": "已提出要求",
+    "fixTooLarge": "此圖表太大，無法在單一請求中傳送。",
+    "fixPrompt": "請只回覆一份保留原意的修正版 Mermaid 圖表。",
+    "fixContext": "原始碼與剖析詳情"
   },
   "timelineFind": {
     "label": "在對話中尋找",

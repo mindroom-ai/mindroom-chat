@@ -4088,7 +4088,17 @@
     "showDiagram": "Afficher le diagramme",
     "showSource": "Afficher la source",
     "mermaidDiagram": "Diagramme Mermaid",
-    "diagramUnavailable": "Affichage de la source"
+    "showingSource": "Affichage de la source",
+    "diagramUnavailable": "Diagramme indisponible",
+    "askToFix": "Demander une correction",
+    "diagramSyntax": "Ce diagramme contient une erreur de syntaxe.",
+    "diagramSyntaxLine": "Ce diagramme contient une erreur de syntaxe à la ligne {{line}}.",
+    "diagramRenderFailed": "Ce diagramme n’a pas pu être affiché.",
+    "fixSending": "Envoi…",
+    "fixRequested": "Demande envoyée",
+    "fixTooLarge": "Ce diagramme est trop volumineux pour être envoyé en une seule demande.",
+    "fixPrompt": "Réponds uniquement avec un diagramme Mermaid corrigé qui conserve le sens d’origine.",
+    "fixContext": "Source d’origine et détails d’analyse"
   },
   "timelineFind": {
     "label": "Rechercher dans la conversation",

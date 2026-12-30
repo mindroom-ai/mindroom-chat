@@ -3962,7 +3962,17 @@
     "showDiagram": "Diagramm anzeigen",
     "showSource": "Quelltext anzeigen",
     "mermaidDiagram": "Mermaid-Diagramm",
-    "diagramUnavailable": "Quelltext wird angezeigt"
+    "showingSource": "Quelltext wird angezeigt",
+    "diagramUnavailable": "Diagramm nicht verfügbar",
+    "askToFix": "Um Korrektur bitten",
+    "diagramSyntax": "Dieses Diagramm enthält einen Syntaxfehler.",
+    "diagramSyntaxLine": "Dieses Diagramm enthält einen Syntaxfehler in Zeile {{line}}.",
+    "diagramRenderFailed": "Dieses Diagramm konnte nicht angezeigt werden.",
+    "fixSending": "Wird gesendet…",
+    "fixRequested": "Angefragt",
+    "fixTooLarge": "Dieses Diagramm ist zu groß für eine einzelne Anfrage.",
+    "fixPrompt": "Bitte antworte nur mit einem korrigierten Mermaid-Diagramm, das die ursprüngliche Bedeutung beibehält.",
+    "fixContext": "Originalquelltext und Parserdetails"
   },
   "timelineFind": {
     "label": "In der Unterhaltung suchen",

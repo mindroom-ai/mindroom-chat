@@ -363,7 +363,6 @@ describe('RunErrorCard', () => {
 
     expect(sendMessage).toHaveBeenCalledWith(
       ROOM_ID,
-      THREAD_ID,
       {
         msgtype: MsgType.Text,
         body: `${AGENT} Continue.`,
@@ -386,7 +385,7 @@ describe('RunErrorCard', () => {
       makeEvent('$sent', {
         sender: VIEWER,
         status: null,
-        content: sendMessage.mock.calls[0]?.[2] as Record<string, unknown>,
+        content: sendMessage.mock.calls[0]?.[1] as Record<string, unknown>,
       })
     );
     act(() => root.render(null));
@@ -440,7 +439,6 @@ describe('RunErrorCard', () => {
 
     expect(sendMessage).toHaveBeenCalledWith(
       ROOM_ID,
-      null,
       {
         msgtype: MsgType.Text,
         body: `${AGENT} Please try again.`,
@@ -484,7 +482,6 @@ describe('RunErrorCard', () => {
 
     expect(sendMessage).toHaveBeenCalledWith(
       ROOM_ID,
-      THREAD_ID,
       {
         msgtype: MsgType.Text,
         body: '/compact',

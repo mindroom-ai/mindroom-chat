@@ -23,6 +23,9 @@ export type ToolCallMessage = {
   threadId?: string;
   sender?: string;
   passive?: boolean;
+  readOnly?: boolean;
+  streaming?: boolean;
+  incompleteAgentReply?: boolean;
   passiveApprovals?: Pick<ThreadApprovals, 'records' | 'now'>;
 };
 export const ToolCallMessageContext = createContext<ToolCallMessage | undefined>(undefined);

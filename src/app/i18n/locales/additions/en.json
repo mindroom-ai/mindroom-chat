@@ -3962,7 +3962,17 @@
     "showDiagram": "Show diagram",
     "showSource": "Show source",
     "mermaidDiagram": "Mermaid diagram",
-    "diagramUnavailable": "Showing source"
+    "showingSource": "Showing source",
+    "diagramUnavailable": "Diagram unavailable",
+    "askToFix": "Ask to fix",
+    "diagramSyntax": "This diagram has a syntax error.",
+    "diagramSyntaxLine": "This diagram has a syntax error on line {{line}}.",
+    "diagramRenderFailed": "This diagram could not be rendered.",
+    "fixSending": "Sending…",
+    "fixRequested": "Requested",
+    "fixTooLarge": "This diagram is too large to send in one request.",
+    "fixPrompt": "Please reply only with a corrected Mermaid diagram that preserves the original meaning.",
+    "fixContext": "Original source and parser details"
   },
   "timelineFind": {
     "label": "Find in conversation",

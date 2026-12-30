@@ -4088,7 +4088,17 @@
     "showDiagram": "Mostrar diagrama",
     "showSource": "Mostrar código",
     "mermaidDiagram": "Diagrama Mermaid",
-    "diagramUnavailable": "Mostrando código"
+    "showingSource": "Mostrando código",
+    "diagramUnavailable": "Diagrama indisponível",
+    "askToFix": "Pedir correção",
+    "diagramSyntax": "Este diagrama tem um erro de sintaxe.",
+    "diagramSyntaxLine": "Este diagrama tem um erro de sintaxe na linha {{line}}.",
+    "diagramRenderFailed": "Não foi possível exibir este diagrama.",
+    "fixSending": "Enviando…",
+    "fixRequested": "Solicitação enviada",
+    "fixTooLarge": "Este diagrama é grande demais para ser enviado em uma única solicitação.",
+    "fixPrompt": "Responda apenas com um diagrama Mermaid corrigido que preserve o significado original.",
+    "fixContext": "Código-fonte original e detalhes do analisador"
   },
   "timelineFind": {
     "label": "Buscar na conversa",
