@@ -7,11 +7,13 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventType, MatrixEvent, RoomEvent, type IPushRules } from 'matrix-js-sdk';
 import { mDirectAtom } from '../matrix/state/mDirectList';
+import type { CallMember } from './callMemberships';
 import * as callRings from './callRings';
 import type { IncomingRing } from './callRings';
 import {
   activeCallAtom,
   callPanelRoomAtom,
+  callStartingAtom,
   callStartProblemAtom,
   type ActiveCall,
   type StartCallResult,
@@ -21,6 +23,8 @@ import type { CallPhase } from './RoomCall';
 
 const ROOM_ID = '!direct:calls.test';
 const ME = '@me:calls.test';
+const THIS_DEVICE = 'DESKTOP';
+const PHONE = 'PHONE';
 
 const calls = vi.hoisted(() => ({
   ring: undefined as ((ring: IncomingRing) => void) | undefined,
@@ -33,13 +37,14 @@ const calls = vi.hoisted(() => ({
   startRingtone: vi.fn(),
   navigateRoom: vi.fn(),
   rememberHandledRing: vi.fn(),
-  members: [{ userId: '@maya:calls.test' }] as { userId: string }[],
+  members: [{ userId: '@maya:calls.test', deviceId: 'CALLER' }] as Omit<CallMember, 'createdTs'>[],
 }));
 const client = Object.assign(new EventEmitter(), {
   clientRunning: true,
   pushRules: undefined as IPushRules | undefined,
   getRoom: (roomId: string) => ({ roomId, getMember: () => null, membersLoaded: () => true }),
   getSafeUserId: () => ME,
+  getDeviceId: (): string | null => THIS_DEVICE,
   decryptEventIfNeeded: async () => undefined,
   matrixRTC: { getRoomSession: () => ({}) },
 });
@@ -142,7 +147,7 @@ afterEach(() => {
   calls.stopRingtone.mockClear();
   calls.rememberHandledRing.mockReset();
   sessionStorage.clear();
-  calls.members = [{ userId: '@maya:calls.test' }];
+  calls.members = [{ userId: '@maya:calls.test', deviceId: 'CALLER' }];
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -216,16 +221,35 @@ describe('IncomingCalls handling', () => {
     act(() => renderer.unmount());
   });
 
-  it('remembers a ring when another device of this account joins', () => {
+  it.each([
+    { label: 'same device', deviceId: THIS_DEVICE },
+    { label: 'unknown member device', deviceId: '' },
+    { label: 'unknown current device', deviceId: PHONE, currentDevice: null },
+    { label: 'screen only', deviceId: 'DESKTOP-screen', screenOnly: true },
+    { label: 'screen companion', deviceId: 'DESKTOP-screen', screenParentDeviceId: THIS_DEVICE },
+    { label: 'different device', deviceId: PHONE, handled: true },
+  ])('clears the card during startup with $label, persisting only a proven answer', (row) => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
-    const renderer = mountAndRing(createStore());
-    calls.members.push({ userId: ME });
+    if (row.currentDevice === null) vi.spyOn(client, 'getDeviceId').mockReturnValue(null);
+    const store = createStore();
+    store.set(callStartingAtom, { roomId: ROOM_ID });
+    const renderer = mountAndRing(store);
+    calls.members.push({
+      userId: ME,
+      deviceId: row.deviceId,
+      screenOnly: row.screenOnly,
+      screenParentDeviceId: row.screenParentDeviceId,
+    });
     act(() => {
       vi.advanceTimersByTime(1000);
     });
-    expect(calls.rememberHandledRing).toHaveBeenCalledExactlyOnceWith(ME, '$ring', 1_030_000);
     expect(renderer.toJSON()).toBeNull();
+    if (row.handled) {
+      expect(calls.rememberHandledRing).toHaveBeenCalledExactlyOnceWith(ME, '$ring', 1_030_000);
+    } else {
+      expect(calls.rememberHandledRing).not.toHaveBeenCalled();
+    }
     act(() => renderer.unmount());
   });
 
@@ -246,9 +270,15 @@ describe('IncomingCalls handling', () => {
     act(() => renderer.unmount());
   });
 
-  it.each(['failed', 'connected'] as const)(
-    'replays the callback after reload only if setup fails (phase: %s)',
-    async (phase) => {
+  it.each([
+    { label: 'fails with a provisional local row', phase: 'failed', rosterDevice: THIS_DEVICE },
+    { label: 'connects before the roster echo', phase: 'connected', rosterDevice: undefined },
+    { label: 'fails after another device answers', phase: 'failed', rosterDevice: PHONE },
+  ] as const)(
+    'keeps a callback eligible only without proof when setup $label',
+    async ({ phase, rosterDevice }) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000_000);
       const actual = await vi.importActual<typeof callRings>('./callRings');
       vi.spyOn(callRings, 'watchRings').mockImplementation(actual.watchRings);
       calls.rememberHandledRing.mockImplementation(actual.rememberHandledRing);
@@ -281,11 +311,16 @@ describe('IncomingCalls handling', () => {
           client.emit(RoomEvent.Timeline, callback, undefined, false, false, { liveEvent: true });
         });
 
+      const callerRoster = calls.members;
       const first = mountIncomingCalls(store);
       let handlingDuringSetup: number;
       try {
         await deliver();
         expect(first.toJSON()).toBeNull();
+        calls.members = rosterDevice ? [{ userId: ME, deviceId: rosterDevice }] : [];
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
         handlingDuringSetup = calls.rememberHandledRing.mock.calls.length;
         act(() => {
           state = { phase };
@@ -301,15 +336,16 @@ describe('IncomingCalls handling', () => {
         act(() => first.unmount());
       }
 
-      // The call panel does not survive reload, but the tab's session storage does.
+      // Any provisional membership has been withdrawn by the time the tab reloads.
+      calls.members = callerRoster;
       const reloaded = mountIncomingCalls(createStore());
       try {
         await deliver();
         const answers = reloaded.root.findAllByProps({
           children: 'sharedUi.callEmbedProvider.answer',
         });
-        expect(answers.length > 0).toBe(phase === 'failed');
-        expect(handlingDuringSetup).toBe(0);
+        expect(answers.length > 0).toBe(rosterDevice === THIS_DEVICE);
+        expect(handlingDuringSetup).toBe(rosterDevice === PHONE ? 1 : 0);
       } finally {
         act(() => reloaded.unmount());
       }
@@ -319,7 +355,7 @@ describe('IncomingCalls handling', () => {
   it('keeps Answer while another device remains, then clears without remembering an empty roster', () => {
     vi.useFakeTimers();
     const renderer = mountAndRing(createStore());
-    calls.members = [{ userId: '@other:calls.test' }];
+    calls.members = [{ userId: '@other:calls.test', deviceId: 'OTHER' }];
     act(() => {
       vi.advanceTimersByTime(1000);
     });

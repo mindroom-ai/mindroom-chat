@@ -259,6 +259,7 @@ export function IncomingCalls() {
   const { phase } = useCallState(matchingCall);
   const connected = !!matchingCall && phase === 'connected';
   const finished = !!matchingCall && (phase === 'failed' || phase === 'ended');
+  const pending = !!matchingCall && !connected && !finished;
   const clear = useCallback((eventId: string) => {
     setRing((current) => (current?.eventId === eventId ? undefined : current));
   }, []);
@@ -279,7 +280,7 @@ export function IncomingCalls() {
     [clear, mx]
   );
 
-  // A matching call hides the card during setup, but only joining handles the ring.
+  // Local membership can appear before the media connection succeeds.
   useEffect(() => {
     if (!ring) return undefined;
     const room = mx.getRoom(ring.roomId);
@@ -289,11 +290,17 @@ export function IncomingCalls() {
         return;
       }
       const members = activeMemberships(mx.matrixRTC.getRoomSession(room));
-      if (connected || members.some((member) => member.userId === mx.getSafeUserId())) {
-        dismiss(ring);
-      } else if (finished || !members.length) {
-        clear(ring.eventId);
-      }
+      const myUserId = mx.getSafeUserId();
+      const myDeviceId = mx.getDeviceId();
+      const own = members.filter((member) => member.userId === myUserId);
+      const answeredElsewhere =
+        myDeviceId &&
+        own.some(
+          ({ deviceId, screenOnly, screenParentDeviceId }) =>
+            deviceId && deviceId !== myDeviceId && !screenOnly && !screenParentDeviceId
+        );
+      if (connected || answeredElsewhere) dismiss(ring);
+      else if (finished || (!pending && (!members.length || own.length))) clear(ring.eventId);
     };
     if (connected || finished) {
       check();
@@ -301,7 +308,7 @@ export function IncomingCalls() {
     }
     const timer = window.setInterval(check, 1000);
     return () => window.clearInterval(timer);
-  }, [clear, connected, dismiss, finished, mx, ring]);
+  }, [clear, connected, dismiss, finished, mx, pending, ring]);
 
   const room = ring ? mx.getRoom(ring.roomId) : undefined;
   if (!ring || !room || active) return null;
