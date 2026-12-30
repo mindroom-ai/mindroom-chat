@@ -342,10 +342,11 @@ describe('compact card formatting work', () => {
     }
   );
 
-  it('only looks up the edited card and does no card work on a read receipt', () => {
+  it('only looks up the edited card even when sync replays its sender', () => {
     const mx = state.mx!;
     mx.store.storeRoom(room);
     const agent = '@mindroom_larch:server';
+    setMember(room, agent, 'Larch');
     const run = (provider: string) => ({
       [AI_RUN_METADATA_KEY]: { version: 1, model: { provider } },
     });
@@ -396,6 +397,7 @@ describe('compact card formatting work', () => {
     readUntouchedId.mockClear();
 
     act(() => {
+      setMember(room, agent, 'Larch');
       older.makeReplaced(
         new MatrixEvent({
           room_id: room.roomId,
@@ -496,9 +498,10 @@ describe('compact card formatting work', () => {
     expect(harness.models[0]!.previewText).toContain('@bob:server');
     const oldAvatar = harness.models[0]!.participants[0]!.avatarUrl;
 
-    setMember(room, '@alice:server', 'Alicia', 'mxc://server/new-avatar');
-    setMember(room, '@bob:server', 'Bob');
-    harness.update([structuredClone(first)]);
+    act(() => {
+      setMember(room, '@alice:server', 'Alicia', 'mxc://server/new-avatar');
+      setMember(room, '@bob:server', 'Bob');
+    });
     expect(harness.models[0]!.titleText).toContain('Alicia');
     expect(harness.models[0]!.previewText).toContain('Bob');
     expect(harness.models[0]!.resolvedByDisplayName).toBe('Alicia');
@@ -506,8 +509,8 @@ describe('compact card formatting work', () => {
     harness.unmount();
   });
 
-  it('invalidates on out-of-band member loading and subscribes only once per RoomState', () => {
-    const listeners = () => room.currentState.listenerCount(RoomStateEvent.Members);
+  it('invalidates on out-of-band member loading with one SDK observer per room', () => {
+    const listeners = () => room.listenerCount(RoomStateEvent.Members);
     const initial = listeners();
     const records = [record('$a')];
     const first = mount(room, records);
@@ -516,10 +519,10 @@ describe('compact card formatting work', () => {
     expect(first.models[0]!.previewText).toContain('@bob:server');
     expect(other.models[0]!.previewText).toContain('@bob:server');
 
-    room.currentState.markOutOfBandMembersStarted();
-    room.currentState.setOutOfBandMembers([memberEvent(room, '@bob:server', 'Bob')]);
-    first.update(records);
-    other.update(records);
+    act(() => {
+      room.currentState.markOutOfBandMembersStarted();
+      room.currentState.setOutOfBandMembers([memberEvent(room, '@bob:server', 'Bob')]);
+    });
     expect(first.models[0]!.previewText).toContain('Bob');
     expect(other.models[0]!.previewText).toContain('Bob');
     first.unmount();
