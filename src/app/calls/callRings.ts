@@ -190,14 +190,14 @@ const callerWithdrawal = (room: Room, ring: IncomingRing, notification: MatrixEv
     if (
       !matchesEnum(event.getType(), EventType.GroupCallMemberPrefix) ||
       event.getSender() !== ring.sender ||
-      event.getTs() < notification.getTs() ||
       event.isRedacted() ||
       Object.keys(event.getContent()).length > 0
     )
       return false;
-    if (parentId === undefined) return allowStateKey;
-    if (event.getUnsigned().replaces_state === parentId) return true;
-    if (!allowStateKey) return false;
+    // A retried ring can reach the server after its exact linked withdrawal.
+    if (parentId !== undefined && event.getUnsigned().replaces_state === parentId) return true;
+    if (!allowStateKey || event.getTs() < notification.getTs()) return false;
+    if (parentId === undefined) return true;
     const key = room.findEventById(parentId)?.getStateKey();
     return key !== undefined && event.getStateKey() === key;
   };

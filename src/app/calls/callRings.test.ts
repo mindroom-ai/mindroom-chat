@@ -574,9 +574,10 @@ describe('watchRings', () => {
     stop();
   });
 
-  it('keeps an ended ring quiet when the caller redials before the watcher starts', async () => {
+  it.each([false, true])('keeps an ended ring quiet (retried=%s)', async (retried) => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(NOW + 1000);
+    const redialAt = retried ? NOW + 1001 : NOW + 1000;
+    vi.setSystemTime(redialAt);
     const { mx, deliver, memberships, state } = syncingClient();
     const sender = '@caller:example.org';
     const callMember = (id: string, ts: number, previous?: string) =>
@@ -590,21 +591,26 @@ describe('watchRings', () => {
         content: id === '$withdrawn' ? {} : { device_id: 'DEVICE' },
         unsigned: { replaces_state: previous },
       });
-    const ring = (parent: string, ts: number) =>
-      notification({ 'm.relates_to': { rel_type: 'm.reference', event_id: parent } }, sender, ts);
+    const ring = (parent: string, ts: number, sentAt = ts) =>
+      notification(
+        { 'm.relates_to': { rel_type: 'm.reference', event_id: parent }, sender_ts: sentAt },
+        sender,
+        ts
+      );
 
     await deliver(callMember('$first', NOW));
-    await deliver(ring('$first', NOW));
+    if (!retried) await deliver(ring('$first', NOW));
     await deliver(callMember('$withdrawn', NOW + 1000, '$first'));
-    const redial = callMember('$redial', NOW + 1000, '$withdrawn');
+    if (retried) await deliver(ring('$first', redialAt, NOW));
+    const redial = callMember('$redial', redialAt, '$withdrawn');
     await deliver(redial);
     state.push(redial);
     memberships.push({ userId: sender, createdTs: () => redial.getTs(), isExpired: () => false });
 
     const { heard, stop } = watchHeard(mx);
     try {
-      // The withdrawal shares the fresh ring's timestamp and state key, but not its parent.
-      const fresh = new MatrixEvent({ ...ring('$redial', NOW + 1000).event, event_id: '$fresh' });
+      // The withdrawal shares the fresh ring's state key, but not its parent.
+      const fresh = new MatrixEvent({ ...ring('$redial', redialAt).event, event_id: '$fresh' });
       await deliver(fresh);
       expect(heard).toEqual(['ring $fresh']);
     } finally {
