@@ -3,6 +3,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { parseRecallQuery } from './recallIndex';
 import {
+  getSearchResultOpenTarget,
+  projectSearchHit,
+  searchThreadTitles,
+} from './searchResultOpenTarget';
+import {
   collapseThreadTitleHits,
   deduplicateResults,
   projectMessageSearchPage,
@@ -474,10 +479,10 @@ describe('collapseThreadTitleHits', () => {
     );
 
   it.each([
-    ['$notice', 1, undefined, []],
-    ['$notice', 2, '$title-edit', []],
-    ['$independent', 1, undefined, ['Blue spark']],
-    ['$notice', 3, '$restored', ['Blue spark']],
+    ['$notice', 1, undefined, undefined],
+    ['$notice', 2, '$title-edit', undefined],
+    ['$independent', 1, undefined, 'Blue spark'],
+    ['$notice', 3, '$restored', 'Blue spark'],
   ] as const)(
     'withdraws only superseded cached evidence for %s at %s (%s)',
     (eventId, eventTs, replacingEventId, expected) => {
@@ -488,12 +493,16 @@ describe('collapseThreadTitleHits', () => {
       const known = { eventId, eventTs, replacingEventId, summaryText: 'Blue spark' };
       const cache = new Map([[room, new Map([['$root', known]])]]);
       const [projected] = collapseThreadTitleHits([edited], parseRecallQuery(term), cache);
-      expect(
-        projected?.groups.flatMap(({ items }) =>
-          items.map((item) => item.threadSummary?.summaryText)
-        )
-      ).toEqual(expected);
-      expect(projected?.hidden).toBe(expected.length === 0 ? 1 : 0);
+      expect(projected?.groups).toEqual([]);
+      expect(projected?.hidden).toBe(1);
+      const event = edited.groups[0]!.items[0]!.event;
+      const pick = searchThreadTitles(
+        [projectSearchHit(event, getSearchResultOpenTarget(event), null)],
+        undefined,
+        () => null,
+        () => [known]
+      );
+      expect(pick(room, '$root')?.summaryText).toBe(expected);
     }
   );
 

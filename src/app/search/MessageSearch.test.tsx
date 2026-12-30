@@ -8,9 +8,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { deferred } from '../threads/open/test-utils/deferred';
+import { revealHomeRoomOptions } from '../routes/roomNavigateState';
 import { MessageSearch } from './MessageSearch';
 
 const viewport = vi.hoisted(() => ({ indices: [] as number[] }));
+const navigateRoomThread = vi.hoisted(() => vi.fn());
+vi.mock('../navigation/useRoomNavigate', () => ({
+  useRoomNavigate: () => ({ navigateRoom: vi.fn(), navigateRoomThread }),
+}));
 
 // JSDOM has no layout, so feed the consumer the virtual rows a measurement would produce.
 vi.mock('@tanstack/react-virtual', async (original) => ({
@@ -65,15 +70,16 @@ const mount = () => {
   return { container, roomIds, scroll: scrollRef.current!, search, redraw: () => rerender(view()) };
 };
 
-const submitOrbit = () => {
+const submitOrbit = (term = 'orbit') => {
   const input = screen.getByRole('searchbox', { name: 'Search Messages' });
-  fireEvent.change(input, { target: { value: 'orbit' } });
+  fireEvent.change(input, { target: { value: term } });
   fireEvent.submit(input.closest('form')!);
 };
 
 afterEach(() => {
   cleanup();
   viewport.indices = [];
+  navigateRoomThread.mockClear();
   vi.restoreAllMocks();
 });
 
@@ -192,4 +198,58 @@ it('shows a later page title at the first ranked position without losing ordinar
       .getAllByRole('button', { name: 'Open' })
       .map((button) => button.getAttribute('data-event-id'))
   ).toEqual(['$first', '$reply']);
+});
+
+it('renders and opens a matching ordinary revision independently of a root title', async () => {
+  const {
+    roomIds: [roomId],
+    search,
+  } = mount();
+  const hit = (eventId: string, body: string, ts: number): ISearchResult => ({
+    rank: 4 - ts,
+    context: { events_before: [], events_after: [], profile_info: {} },
+    result: {
+      event_id: eventId,
+      room_id: roomId!,
+      sender: USER,
+      origin_server_ts: ts,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body },
+    },
+  });
+  const notice = hit('$notice', 'New harbor draft', 1);
+  const titleContent = {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': true,
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+  };
+  Object.assign(notice.result.content, titleContent);
+  const edit = hit('$edit', '* New harbor checklist', 2).result;
+  Object.assign(edit.content, {
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+    'm.new_content': { msgtype: 'm.text', body: 'New harbor checklist' },
+  });
+  notice.result.unsigned = { 'm.relations': { 'm.replace': edit } };
+  const root = hit('$root', 'New harbor context', 0);
+  const bundled = hit('$independent', 'Budget approved', 3).result;
+  Object.assign(bundled.content, titleContent);
+  root.result.unsigned = { 'm.relations': { 'm.thread': { 'io.mindroom.title': bundled } } };
+  search.mockResolvedValueOnce(response([notice, root]));
+  submitOrbit('"new harbor"');
+  await screen.findByText(/context/);
+  expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
+  expect(screen.getByText(/checklist/)).toBeTruthy();
+  expect(screen.queryByText(/Budget approved/)).toBeNull();
+  const buttons = screen.getAllByRole('button', { name: 'Open' });
+  expect(buttons.map((button) => button.getAttribute('data-event-id'))).toEqual([
+    '$notice',
+    '$root',
+  ]);
+  fireEvent.click(buttons[0]!);
+  expect(navigateRoomThread).toHaveBeenCalledExactlyOnceWith(
+    roomId,
+    '$root',
+    '$notice',
+    revealHomeRoomOptions
+  );
 });

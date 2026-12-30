@@ -158,7 +158,7 @@ export function SearchResultBody({
     return <MarkedText text={preview} highlightRegex={highlightRegex} />;
   }
 
-  const target = getSearchResultOpenTarget(event);
+  const target = item.openTarget ?? getSearchResultOpenTarget(event);
   const { threadRootId } = resolveSyncSearchHitThread(event, target, room);
   const edited = isSearchResultEdited(event);
   let body: React.ReactNode;

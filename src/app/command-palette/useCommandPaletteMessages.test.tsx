@@ -653,6 +653,81 @@ describe('useCommandPaletteMessages', () => {
     );
   });
 
+  it('keeps a matching ordinary title revision separate from the bundled title in Messages', async () => {
+    const titleContent = {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': true,
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    };
+    const edit = hitOf('$withdrawal', '* New harbor checklist', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+      'm.new_content': { msgtype: 'm.text', body: 'New harbor checklist' },
+    }).result;
+    edit.origin_server_ts++;
+    const notice = hitOf('$notice', 'New harbor draft', titleContent, {
+      'm.relations': { 'm.replace': edit },
+    });
+    const root = hitOf('$root', 'New harbor context', undefined, {
+      'm.relations': {
+        'm.thread': {
+          'io.mindroom.title': hitOf('$independent', 'Budget approved', titleContent).result,
+        },
+      },
+    });
+    const { result } = renderMessages('"new harbor"');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending.shift()?.resolve(responseOf(notice, root)));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    expect(result.current.items.map(({ id, snippet }) => [id, snippet])).toEqual([
+      [recallTargetKey('message', ROOM, '$notice'), 'New harbor checklist'],
+      [recallTargetKey('message', ROOM, '$root'), 'New harbor context'],
+    ]);
+    result.current.items[0]?.onSelect();
+    expect(openResult).toHaveBeenCalledWith(
+      ROOM,
+      {
+        mainEventId: '$notice',
+        threadRootId: '$root',
+      },
+      { authorize: expect.any(Function) }
+    );
+  });
+
+  it.each(['same', 'foreign'] as const)(
+    'does not reuse a legacy cached title placement without the original sender (%s)',
+    async (sender) => {
+      const titleContent = {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      };
+      const notice = hitOf('$notice', 'New harbor draft', titleContent).result;
+      const edit = hitOf('$edit', '* New harbor checklist', {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+        'm.new_content': { ...titleContent, body: 'New harbor checklist' },
+      });
+      edit.result.origin_server_ts++;
+      if (sender === 'foreign') edit.result.sender = '@mallory:example.org';
+      client.fetchRoomEvent.mockResolvedValueOnce(notice);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(['search-edit-thread', client.getUserId(), ROOM, '$notice'], {
+        threadRootId: '$root',
+        threadTitle: true,
+      });
+      const { result } = renderMessages('"new harbor"', true, qc);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(edit)));
+      await waitFor(() =>
+        expect(client.fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(ROOM, '$notice')
+      );
+      await waitFor(() =>
+        expect(result.current.items.map(({ id }) => id)).toEqual(
+          sender === 'same' ? [recallTargetKey('title', ROOM, '$root')] : []
+        )
+      );
+    }
+  );
+
   it('reports a failed search as an error', async () => {
     const { result } = renderMessages('walrus');
     await waitFor(() => expect(pending).toHaveLength(1));

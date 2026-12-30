@@ -212,7 +212,7 @@ export const projectSearchHit = (
       : undefined;
   return {
     event: current,
-    target,
+    target: withdrawal ? { mainEventId: id, threadRootId } : target,
     content: effective,
     summary,
     withdrawal,
@@ -236,9 +236,10 @@ export const searchThreadTitles = (
   for (const hit of hits) {
     if (!hit) continue;
     const { event, target } = hit;
-    const root = target.threadTitle
-      ? target.threadRootId
-      : hasBundledThread(event.unsigned) && event.event_id;
+    const root =
+      target.threadTitle || hit.withdrawal
+        ? target.threadRootId
+        : hasBundledThread(event.unsigned) && event.event_id;
     if (!root) continue;
     const key = searchThreadKey(event.room_id, root);
     const batch = evidence.get(key);
@@ -269,8 +270,8 @@ export const searchThreadTitles = (
         ...localTitles(roomId, rootId),
         resolveThreadSummaryInfo({ thread }),
         getBundledTitle(room, localRoot, removed),
-        ...batch.map(({ event, target, isRemoved }) =>
-          !target.threadTitle && !isRemoved()
+        ...batch.map(({ event, target, withdrawal, isRemoved }) =>
+          !target.threadTitle && !withdrawal && !isRemoved()
             ? getBundledTitle(room, new MatrixEvent(event), removed)
             : undefined
         ),

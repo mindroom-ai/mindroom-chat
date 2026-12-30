@@ -37,7 +37,7 @@ import {
   getSearchResultPreviewText,
 } from '../search/searchResultPreview';
 import {
-  matchesEditedSearchTitle,
+  matchesEditedSearchText,
   useMessageSearch,
   useSearchRemovalRevision,
 } from '../search/useMessageSearch';
@@ -193,7 +193,8 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
 
   const editData = useQueries({
     queries: editFetches.map(([roomId, eventId]) => ({
-      queryKey: ['search-edit-thread', userId, roomId, eventId] as const,
+      // Older cached placements did not carry the sender needed to verify title edits.
+      queryKey: ['search-edit-thread', 2, userId, roomId, eventId] as const,
       enabled: typeof client.fetchRoomEvent === 'function',
       staleTime: Infinity,
       retry: false,
@@ -242,6 +243,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       content,
       editedAway,
       strippedEdit,
+      withdrawal,
       authorize,
     } of hits) {
       const { mainEventId: id, threadRootId: rootId, threadTitle: isTitle } = target;
@@ -249,8 +251,8 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       const titleText = isTitle ? title : undefined;
       const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
       if (
-        (editedAway || strippedEdit) &&
-        !matchesEditedSearchTitle(query, titleText ?? (editedAway ? '' : body))
+        (editedAway || strippedEdit || withdrawal) &&
+        !matchesEditedSearchText(query, titleText ?? (editedAway ? '' : body))
       )
         continue;
       const rowId =

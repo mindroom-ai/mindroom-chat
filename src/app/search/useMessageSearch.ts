@@ -26,6 +26,7 @@ import {
   projectSearchHit,
   searchThreadKey,
   searchThreadTitles,
+  type SearchResultOpenTarget,
 } from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
 import { recallTextTier, type RecallQuery } from './recallIndex';
@@ -40,6 +41,7 @@ export type ResultItem = {
   rank: number;
   editedAway?: boolean;
   threadSummary?: ThreadSummaryInfo;
+  openTarget?: SearchResultOpenTarget;
 };
 
 /** Consecutive hits from one room, in the order the server returned them. */
@@ -206,7 +208,7 @@ export const collapseThreadTitleHits = (
     const kept = items.flatMap((item) => {
       const hit = placed.get(item);
       if (!hit) return [];
-      const { event, target, strippedEdit } = hit;
+      const { event, target, strippedEdit, withdrawal } = hit;
       const root = target.threadTitle ? target.threadRootId : undefined;
       const key = root && searchThreadKey(event.room_id, root);
       if (key && listed.has(key)) return [];
@@ -214,11 +216,12 @@ export const collapseThreadTitleHits = (
       const title = threadSummary?.summaryText;
       const editedAway = !strippedEdit && item.editedAway;
       if (
-        (query.strict || editedAway || strippedEdit) &&
-        !matchesEditedSearchTitle(query, title ?? (editedAway ? '' : searchHitText(hit)))
+        (query.strict || editedAway || strippedEdit || withdrawal) &&
+        !matchesEditedSearchText(query, title ?? (editedAway ? '' : searchHitText(hit)))
       )
         return [];
       if (key) listed.add(key);
+      if (withdrawal) return [{ ...item, event, openTarget: target }];
       return [threadSummary || event !== item.event ? { ...item, event, threadSummary } : item];
     });
     const dropped = items.length - kept.length;
@@ -228,9 +231,9 @@ export const collapseThreadTitleHits = (
   });
 };
 
-/** The effective title must still match; normal word prefixes remain searchable. */
-export const matchesEditedSearchTitle = (query: RecallQuery, title?: string) =>
-  !!title && recallTextTier(query, title) > 0;
+/** The effective text must still match; normal word prefixes remain searchable. */
+export const matchesEditedSearchText = (query: RecallQuery, text: string) =>
+  recallTextTier(query, text) > 0;
 
 export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>
   useSyncExternalStore(
