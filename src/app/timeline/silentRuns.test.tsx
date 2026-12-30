@@ -454,7 +454,6 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
         { prompt_preview: 'Inspect audit one' },
         {
           'io.mindroom.tool_trace': {
-            version: 3,
             events: [
               { ...call, type: 'tool_call_started' },
               { ...call, type: 'tool_call_completed' },
