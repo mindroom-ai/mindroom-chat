@@ -73,7 +73,7 @@ import {
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
 import type { MessageLinkCard } from '../plugins/messageLinks';
-import { genuineReplyEventId, startsAuthorGroup, startsTimelineDay } from './timelineRowFold';
+import { genuineReplyEventId, startsTimelineDay } from './timelineRowFold';
 import { coarseDisclosureQuery, disclosure } from './TimelineDisclosure.css';
 
 /* Pre-mount row height estimates from CSS/component invariants (Folds T400 22 px, MessageBase 8 px,
@@ -353,6 +353,7 @@ export type MessageRowEstimateOptions = {
   /** Open threads share the compact room gaps and collapse explicit paragraph separators. */
   compactRhythm?: boolean;
   chronologicalRoom?: boolean;
+  /** Set by the timeline context when a row shares its predecessor’s author line. */
   collapse?: boolean;
   dayDivider?: boolean;
   readingLayout?: boolean;
@@ -761,7 +762,7 @@ export const estimateThreadRowHeight = (
   const compactRhythm = opts.compactRhythm || opts.chronologicalRoom;
   const paddingSaved = compactRhythm ? 4 : 0;
   const rowPx = bodyPx - paddingSaved;
-  if ((opts.collapse ?? !startsAuthorGroup(above, event)) && !entry.ownRun) return rowPx + dayPx;
+  if (opts.collapse && !entry.ownRun) return rowPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
   const gapSaved = compactRhythm ? 8 : 0;
   // The full-width body sits below the header; the inline model badge doesn't add height.

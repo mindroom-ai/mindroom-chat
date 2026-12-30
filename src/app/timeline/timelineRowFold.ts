@@ -67,13 +67,6 @@ export const continuesGroup = (above: MatrixEvent, event: MatrixEvent): boolean 
   groupKind(above) === groupKind(event) &&
   minuteDifference(above.getTs(), event.getTs()) < GROUP_MINUTES;
 
-/**
- * Whether a message right after `above` shows its own author line. An event without a row above
- * ends the group, as it does in the fold below.
- */
-export const startsAuthorGroup = (above: MatrixEvent | undefined, event: MatrixEvent): boolean =>
-  !above || isRowlessTimelineEvent(above) || !continuesGroup(above, event);
-
 /** How a closed break participates in the mounted row context instead of its event. */
 export type FoldBreakRow = {
   dated?: true;

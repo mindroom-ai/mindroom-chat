@@ -264,10 +264,9 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
   };
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
-    const rows = o.roomRowsRef.current;
     const rowIndex = index === undefined ? undefined : index - leadingOffset;
     const windowStart = o.activeRangeRef?.current.start ?? 0;
-    const event = rowIndex === undefined ? undefined : rows[windowStart + rowIndex];
+    const event = rowIndex === undefined ? undefined : getEvent(windowStart + rowIndex);
     if (!event || rowIndex === undefined) {
       return o.compactLayout
         ? ROOM_ROW_ESTIMATE_PX.compact
@@ -301,7 +300,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     if (o.compactLayout && !historicalActivityBody) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
     // Only date context may reach back before the room's active slice.
     const prior = previousTimelineRow(
-      (i) => rows[windowStart + i],
+      (i) => getEvent(windowStart + i),
       rowIndex,
       getRow,
       (row) => !row.skipsContext
@@ -359,7 +358,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_ESTIMATE_PX;
     const eventIndex = index === undefined ? undefined : index - leadingOffset;
-    const event = eventIndex === undefined ? undefined : o.threadEvents[eventIndex];
+    const event = eventIndex === undefined ? undefined : getEvent(eventIndex);
     if (eventIndex === undefined || !event) {
       return o.compactLayout
         ? THREAD_ONE_LINE_ESTIMATE_PX.compact

@@ -325,8 +325,9 @@ describe('the estimates of a folded turn', () => {
     const options = { compact: false, compactRhythm: true };
     const rootPx = estimateThreadRowHeight(root!, undefined, options);
     const firstPx = estimateThreadRowHeight(first!, root, options);
-    const secondOpenPx = estimateThreadRowHeight(second!, first, options);
-    const answerOpenPx = estimateThreadRowHeight(answer!, second, options);
+    const grouped = { ...options, collapse: true };
+    const secondOpenPx = estimateThreadRowHeight(second!, first, grouped);
+    const answerOpenPx = estimateThreadRowHeight(answer!, second, grouped);
     const answerClosedPx = estimateThreadRowHeight(answer!, root, options);
     expect(estimates(false)).toEqual([rootPx, 34, 0, answerClosedPx]);
     expect(estimates(true)).toEqual([rootPx, firstPx + 34, secondOpenPx, answerOpenPx]);

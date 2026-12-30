@@ -113,10 +113,9 @@ const editEv = (
 
 type ThreadOpts = Parameters<typeof estimateThreadRowHeight>[2];
 type RoomOpts = Parameters<typeof estimateRoomRowHeight>[2];
-const sameGroupAbove = (e: MatrixEvent) =>
-  ev({ id: '$prev-same-group', sender: e.getSender() ?? USER, ts: e.getTs() - 1_000 });
+const collapse = { collapse: true };
 const continuedH = (e: MatrixEvent, o: ThreadOpts = { compact: false }) =>
-  estimateThreadRowHeight(e, sameGroupAbove(e), o);
+  estimateThreadRowHeight(e, undefined, { ...o, ...collapse });
 const threadH = (e: MatrixEvent, a?: MatrixEvent, o: ThreadOpts = { compact: false }) =>
   estimateThreadRowHeight(e, a, o);
 const roomH = (e: MatrixEvent, a?: MatrixEvent, o?: RoomOpts) => estimateRoomRowHeight(e, a, o);
@@ -454,7 +453,7 @@ describe('message row estimation', () => {
     (lines, bodyPx) => {
       const message = ev({ content: text(seq(lines, (i) => `line ${i + 1}`)) });
       // The body is capped by 11em at the default 16px font. The toggle overlays it.
-      expect(roomH(message, sameGroupAbove(message))).toBe(8 + bodyPx);
+      expect(roomH(message, undefined, collapse)).toBe(8 + bodyPx);
       expect(continuedH(message)).toBe(8 + bodyPx);
     }
   );
@@ -480,9 +479,9 @@ describe('message row estimation', () => {
       { data: { answer: 'line '.repeat(200) }, label: 'Saved' }
     );
     const message = ev({ content });
-    const full = { manualExpanded: true, wrapChars: 38 };
+    const full = { ...collapse, manualExpanded: true, wrapChars: 38 };
     expect(roomH(message, above, full)).toBe(8 + 22);
-    expect(roomH(message, above)).toBe(8 + 22);
+    expect(roomH(message, above, collapse)).toBe(8 + 22);
 
     const body = seq(12, (i) => `ordinary line ${i + 1}`);
     message.makeReplaced(
@@ -731,7 +730,7 @@ describe('message row estimation', () => {
     const inReply = { 'm.relates_to': { 'm.in_reply_to': { event_id: '$target' } } };
 
     const genuine = agentEv('$rh', html(fbHtml, fbBody, inReply), BASE_TS + 2000);
-    expect(threadH(genuine, agentEv('$target', text('hi'), BASE_TS + 1000))).toBe(8 + 22);
+    expect(threadH(genuine, agentEv('$target', text('hi')), { ...FINE, ...collapse })).toBe(30);
     expect(threadH(genuine, other)).toBe(8 + 22 + 24 + 38);
     expect(threadH(genuine, target)).toBe(68);
 
@@ -948,11 +947,9 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
 
   it('handles room group continuation, agent ownRun separation, column width wrapping, and state events', () => {
     expect(roomH(ev({ id: '$3', content: text('a\nb\nc') }))).toBe(8 + 3 * 22 + 38);
-    expect(roomH(ev({ id: '$next', ts: BASE_TS + 1_000 }), first)).toBe(30);
-    expect(roomH(ev({ id: '$later', ts: BASE_TS + 5 * MIN }), first)).toBe(68);
-    expect(roomH(ev({ id: '$other', sender: '@bob:example.org', ts: BASE_TS + 1 }), first)).toBe(
-      68
-    );
+    const next = ev({ id: '$next', ts: BASE_TS + 1_000 });
+    expect(roomH(next, first)).toBe(68);
+    expect(roomH(next, first, collapse)).toBe(30);
 
     const ownRun = ev({
       id: '$run',
@@ -964,8 +961,8 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
       text('hi', { 'io.mindroom.stream_status': 'streaming' }),
       BASE_TS + 1_000
     );
-    expect(roomH(ownRun, first)).toBe(68);
-    expect(roomH(stream, agentEv('$a1', text('hi')))).toBe(68);
+    expect(roomH(ownRun, first, collapse)).toBe(68);
+    expect(roomH(stream, undefined, collapse)).toBe(68);
 
     const four = agentEv(
       '$step',
@@ -1007,9 +1004,9 @@ describe('phone reading layout row estimates', () => {
 
   it('wraps follow-ups at full width without adding a header or grid gap', () => {
     const followUp = ev({ id: '$next', ts: BASE_TS + 1_000, content: text(line) });
-    expect(threadH(followUp, first, PHONE)).toBe(8 + 2 * 22);
-    expect(threadH(followUp, first, readingPhone)).toBe(8 + 22);
-    expect(roomH(followUp, first, readingPhone)).toBe(8 + 22);
+    expect(threadH(followUp, first, { ...PHONE, ...collapse })).toBe(8 + 2 * 22);
+    expect(threadH(followUp, first, { ...readingPhone, ...collapse })).toBe(8 + 22);
+    expect(roomH(followUp, first, { ...readingPhone, ...collapse })).toBe(8 + 22);
   });
 
   it('estimates fewer wrapped lines in a list report at 390 px', () => {
