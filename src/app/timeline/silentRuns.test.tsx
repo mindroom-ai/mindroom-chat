@@ -95,7 +95,12 @@ import {
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useCommitRoomWindow } from './roomTimelinePaginationWindow';
-import { useThreadReturnPlace, type RoomRowsPlace } from './roomTimelineScroll';
+import {
+  useThreadReadingPlace,
+  useThreadReturnPlace,
+  type RoomRowsPlace,
+  type ThreadReadingMemory,
+} from './roomTimelineScroll';
 import handoff from '../messages/__fixtures__/nested-tool-handoff.json';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
@@ -2339,37 +2344,59 @@ describe('silent scheduled audits', () => {
       ...extra,
     });
 
-  it('saves the absorbed prompt as the room Back anchor for an audit-only fold', () => {
-    const { room } = fixture();
-    const projected = projectRoom([scheduledPrompt(), run('$audit', 40)], { room });
-    const { container } = renderProjectedRoom(room, projected);
-    const tile = screen
-      .getByRole('button', { name: /Checked once/ })
-      .closest('[data-room-row-index]')!;
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 120));
-    vi.spyOn(container, 'clientHeight', 'get').mockReturnValue(120);
-    vi.spyOn(container, 'scrollHeight', 'get').mockReturnValue(800);
-    vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -10, 320, 40));
-    const memoryRef = { current: undefined as RoomRowsPlace | undefined };
-    const scrollRef = { current: container };
-    const capture = renderHook(() =>
-      useThreadReturnPlace({
-        memoryRef,
-        roomId: room.roomId,
-        eventId: undefined,
-        roomRowsShown: true,
-        latestAtTop: false,
-        scrollRef,
-      })
-    );
-    capture.unmount();
-    expect(memoryRef.current).toEqual({
-      roomId: room.roomId,
-      eventId: '$trigger',
-      offset: -10,
-      preserveFold: true,
-    });
-  });
+  it.each(['room', 'thread'] as const)(
+    'saves the absorbed prompt in a %s audit-only fold',
+    (surface) => {
+      const { room } = fixture();
+      const thread = surface === 'thread';
+      const prompt = scheduledPrompt(
+        thread ? { 'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT } } : {}
+      );
+      const audit = run('$audit', 40, {}, thread ? reference() : {});
+      const quiet = thread
+        ? projectThreadSilentRuns([prompt], [audit], ROOT, undefined, new Set(), room)
+        : undefined;
+      const { container } = quiet
+        ? renderProjectedRoom(
+            room,
+            { entries: [], projection: quiet, view: quiet.view },
+            {
+              overrides: { threadId: ROOT, threadEvents: quiet.rows, silentRuns: quiet.view },
+            }
+          )
+        : renderProjectedRoom(room, projectRoom([prompt, audit], { room }));
+      const pill = screen.getByRole('button', { name: /Checked once/ });
+      fireEvent.click(pill);
+      expect(pill.getAttribute('aria-expanded')).toBe('true');
+      const tile = pill.closest('[data-quiet-fold-id="$audit"]')!;
+      vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 120));
+      vi.spyOn(container, 'clientHeight', 'get').mockReturnValue(120);
+      vi.spyOn(container, 'scrollHeight', 'get').mockReturnValue(800);
+      vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -50, 320, 240));
+      const place = { eventId: '$trigger', offset: -50, preserveFold: true };
+      if (thread) {
+        const memory: ThreadReadingMemory = {};
+        renderHook(() => useThreadReadingPlace(memory, container, false, { current: false }));
+        memory.capture?.();
+        expect(memory.place).toEqual(place);
+        return;
+      }
+      const memoryRef = { current: undefined as RoomRowsPlace | undefined };
+      const scrollRef = { current: container };
+      const capture = renderHook(() =>
+        useThreadReturnPlace({
+          memoryRef,
+          roomId: room.roomId,
+          eventId: undefined,
+          roomRowsShown: true,
+          latestAtTop: false,
+          scrollRef,
+        })
+      );
+      capture.unmount();
+      expect(memoryRef.current).toEqual({ roomId: room.roomId, ...place });
+    }
+  );
 
   it('restores encrypted inline images when expanding a paired schedule', async ({
     onTestFinished,
