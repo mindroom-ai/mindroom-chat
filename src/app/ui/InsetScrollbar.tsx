@@ -51,6 +51,8 @@ export function InsetScrollbar({
           grabOffset: number;
           thumbFraction?: number;
           requestedFraction?: number;
+          extent?: number;
+          pivot?: { fraction: number; position: number };
           unblock: () => void;
           preparedEnd?: boolean;
         }
@@ -113,12 +115,19 @@ export function InsetScrollbar({
     const moveTo = (clientY: number) => {
       const held = drag;
       if (!held) return;
-      const { height, maximum, thumbHeight, travel } = geometry();
+      const { height, maximum, thumbHeight, travel, position } = geometry();
       if (travel <= 0) return;
       const grip =
         held.thumbFraction === undefined ? held.grabOffset : held.grabOffset * thumbHeight;
       const offset = clientY - track.getBoundingClientRect().top - grip;
       const fraction = Math.max(0, Math.min(1, offset / travel));
+      const previous = held.requestedFraction;
+      if (previous !== undefined && held.extent !== maximum) {
+        // Rebase only when the extent changes so subpixel rounding cannot move the pivot.
+        held.pivot = { fraction: previous, position };
+        held.extent = maximum;
+      }
+      if (fraction === previous) return;
       let extent = maximum;
       if (fraction < 1) held.preparedEnd = false;
       else if (!held.preparedEnd && endCallbacks.current.beforeDragEnd) {
@@ -130,11 +139,23 @@ export function InsetScrollbar({
         endCallbacks.current.beforeDragEnd();
         extent = geometry().maximum;
       }
-      scroll.scrollTop = fraction * extent;
+      let target = fraction * extent;
       if (held.thumbFraction !== undefined) {
+        // End preparation may change the extent again; the new endpoint is exact.
+        if (extent !== maximum) held.pivot = undefined;
+        const pivot = held.pivot;
+        if (pivot && fraction > 0 && fraction < 1) {
+          target =
+            fraction <= pivot.fraction
+              ? (fraction / pivot.fraction) * pivot.position
+              : pivot.position +
+                ((fraction - pivot.fraction) / (1 - pivot.fraction)) * (extent - pivot.position);
+        }
         held.requestedFraction = fraction;
+        held.extent = extent;
         schedule();
       }
+      scroll.scrollTop = target;
     };
     const onPointerDown = (event: PointerEvent) => {
       if (drag || !event.isPrimary || event.button !== 0) return;

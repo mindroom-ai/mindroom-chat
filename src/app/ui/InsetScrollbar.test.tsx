@@ -355,6 +355,53 @@ describe('InsetScrollbar', () => {
     );
   });
 
+  it.each([
+    { measured: 1700, direction: -1, perPixel: 4 },
+    { measured: 1100, direction: 1, perPixel: 1.6 },
+  ])(
+    'keeps projected movement continuous after measuring $measured px',
+    ({ measured, direction, perPixel }) => {
+      const beforeDragEnd = vi.fn();
+      mountBar(undefined, beforeDragEnd);
+      capturePointer();
+      contentHeight = 1400;
+      resize();
+      flush();
+      pointerAt('pointerdown', 20, thumb);
+      pointerAt('pointermove', 120);
+      expect(scroll.scrollTop).toBe(400);
+
+      contentHeight = measured;
+      resize();
+      flush();
+      expect(scroll.scrollTop).toBe(400);
+      pointerAt('pointermove', 120);
+      expect.soft(scroll.scrollTop).toBe(400);
+      for (let distance = 1; distance <= 5; distance++) {
+        pointerAt('pointermove', 120 + direction * distance);
+        expect.soft(scroll.scrollTop).toBeCloseTo(400 + direction * distance * perPixel);
+      }
+      pointerAt('pointermove', 120);
+      expect.soft(scroll.scrollTop).toBe(400);
+      expect(beforeDragEnd).not.toHaveBeenCalled();
+
+      const maximum = measured - viewportHeight;
+      pointerAt('pointermove', 245);
+      expect(scroll.scrollTop).toBe(maximum);
+      expect(beforeDragEnd).toHaveBeenCalledOnce();
+      pointerAt('pointermove', 20);
+      expect(scroll.scrollTop).toBe(0);
+      pointerAt('pointermove', 120);
+      expect.soft(scroll.scrollTop).toBe(400);
+      pointerAt('pointerup', 120);
+      flush();
+      const liveTravel = trackHeight - (trackHeight * trackHeight) / (maximum + trackHeight);
+      expect(Number.parseFloat(thumb.style.transform.slice('translateY('.length))).toBeCloseTo(
+        (400 / maximum) * liveTravel
+      );
+    }
+  );
+
   it('keeps an opted-in thumb draggable when its track shrinks mid-drag', () => {
     const beforeDragEnd = vi.fn();
     mountBar(undefined, beforeDragEnd);
