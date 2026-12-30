@@ -4,6 +4,7 @@ import {
   Direction,
   EventType,
   RelationType,
+  type Room,
   RoomEvent,
   ThreadEvent,
 } from 'matrix-js-sdk';
@@ -351,8 +352,8 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         await act(async () => {
           renderer = create(
             wrapWithSyncEngine(
-              React.createElement(RoomTimeline as never, {
-                room,
+              React.createElement(RoomTimeline, {
+                room: room as unknown as Room,
                 editor,
                 summaryMap: new Map(),
                 onStoreThreadSummary: vi.fn(),
@@ -365,7 +366,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
                 onRemoveTag: vi.fn(),
                 onReset: vi.fn(),
                 onSearchQueryChange: vi.fn(),
-                viewMode: 'default',
+                viewMode: 'threaded',
               })
             )
           );
@@ -882,8 +883,8 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         await act(async () => {
           renderer = create(
             wrapWithSyncEngine(
-              React.createElement(RoomTimeline as never, {
-                room,
+              React.createElement(RoomTimeline, {
+                room: room as unknown as Room,
                 editor,
                 summaryMap: new Map(),
                 onStoreThreadSummary: vi.fn(),
@@ -896,7 +897,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
                 onRemoveTag: vi.fn(),
                 onReset: vi.fn(),
                 onSearchQueryChange: vi.fn(),
-                viewMode: 'default',
+                viewMode: 'threaded',
               })
             )
           );

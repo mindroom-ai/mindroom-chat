@@ -183,8 +183,9 @@ describe('VoiceRecordingCapsule', () => {
       'Discard voice recording',
       'Pause voice recording',
     ]);
-    expect(renderer.toJSON()).toEqual(expect.not.stringContaining('Add to uploads'));
-    expect(renderer.toJSON()).toEqual(expect.not.stringContaining('Record again'));
+    const markup = JSON.stringify(renderer.toJSON());
+    expect(markup).not.toContain('Add to uploads');
+    expect(markup).not.toContain('Record again');
     expect(renderer.root.findAllByType('rect')).toHaveLength(48);
 
     renderer.unmount();

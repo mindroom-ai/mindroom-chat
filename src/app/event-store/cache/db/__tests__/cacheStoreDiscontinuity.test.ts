@@ -14,8 +14,13 @@ import {
 } from '../cacheStoreDiscontinuity';
 import { enqueueCacheWork } from '../cacheScheduler';
 import { resetCacheStoreForTesting, revokeCacheStoreWrites } from '../cacheStoreDb';
-import { updateRoomOfflineProgress } from '../cacheStoreMeta';
-import { saveThreadEventsToCache, saveThreadEventsToCacheCommitted } from '../cacheStoreSaves';
+import { readMetaRecord, updateRoomOfflineProgress } from '../cacheStoreMeta';
+import { ROOM_SCOPE } from '../cacheStoreSchema';
+import {
+  saveRoomEventsToCache,
+  saveThreadEventsToCache,
+  saveThreadEventsToCacheCommitted,
+} from '../cacheStoreSaves';
 import { deferred } from '../../../../threads/open/test-utils/deferred';
 
 const SESSION_ID = 'session-p32';
@@ -106,23 +111,22 @@ describe('cacheStoreDiscontinuity (ISSUE-207 P3.2)', () => {
   );
 
   it('preserves other meta fields when marking (additive write)', async () => {
-    // Prime a meta row via mark, then re-open through openCacheStore to
-    // add an unrelated field, then re-mark and verify the field
-    // survives. (Full flow uses saveRoomEventsToCache; here we just
-    // ensure our mark path does not stomp fields it does not know.)
-    await markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, {
-      markedAt: 1000,
-      prevBatch: 'batch-1',
+    await saveRoomEventsToCache(
+      SESSION_ID,
+      ROOM_ID,
+      [{ event_id: '$cached', origin_server_ts: 500 }],
+      'older-page'
+    );
+    const before = await readMetaRecord(SESSION_ID, ROOM_ID, ROOM_SCOPE);
+    expect(before?.beforeTokens?.['$cached']?.token).toBe('older-page');
+
+    const marker = { markedAt: 1500, prevBatch: 'batch-2' };
+    await markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, marker);
+
+    expect(await readMetaRecord(SESSION_ID, ROOM_ID, ROOM_SCOPE)).toMatchObject({
+      beforeTokens: before?.beforeTokens,
+      tailDiscontinuity: marker,
     });
-    // Re-mark; ensure the mark is updated and no other fields appear
-    // stripped.
-    await markRoomTailDiscontinuity(SESSION_ID, ROOM_ID, {
-      markedAt: 1500,
-      prevBatch: 'batch-2',
-    });
-    const marker = await loadRoomTailDiscontinuity(SESSION_ID, ROOM_ID);
-    expect(marker?.markedAt).toBe(1500);
-    expect(marker?.prevBatch).toBe('batch-2');
   });
 
   it('keeps a marker noted during a scan when the engine stops amid the saves waiting there', async () => {
