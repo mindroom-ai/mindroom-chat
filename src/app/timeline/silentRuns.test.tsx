@@ -30,6 +30,8 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { planThreadApprovalTimeline } from '../approvals/threadApprovalTimeline';
 import { collectThreadApprovals } from '../matrix/protocol/threadApprovalModel';
+import { restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
+import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -50,7 +52,7 @@ import {
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
 import { getThreadLastActivityTs } from '../event-store/threads/useThreadLastActivityTs';
-import { roomHaveUnread } from '../matrix/room';
+import { getEventReactions, roomHaveUnread } from '../matrix/room';
 import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
@@ -62,6 +64,7 @@ import {
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { RoomProvider } from '../matrix/hooks/useRoom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import * as messageCopyText from '../messages/messageCopyText';
@@ -70,6 +73,7 @@ import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
 import { scanStandaloneThreadEntries } from '../threads/all/standaloneThreadEntries';
 import { createThreadOpenSeedSession } from '../threads/open/threadOpenSeedController';
+import { attachmentSendRows, hiddenBeforeAttachmentSendFolding } from './attachmentSendRows';
 import {
   heldFoldHeight,
   planMembershipFolds,
@@ -1016,6 +1020,124 @@ describe('silent scheduled audits', () => {
       mx.emit(MatrixEventEvent.Decrypted, edit);
     });
     expect(result.current.view.breaks.has('$answer')).toBe(true);
+  });
+
+  it('keeps a reacted-to thread reply visible when its stream ends quietly', async () => {
+    const { add, thread, renderThread } = await liveThread();
+    const { result } = renderThread({ threadTimelineSet: thread.timelineSet });
+    const reply = quietAnswer({
+      body: 'Thinking...',
+      'io.mindroom.stream_status': 'pending',
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
+    });
+    const reaction = event('$reaction', 40, 'm.reaction', {
+      'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$answer', key: '👍' },
+    });
+    reaction.event.sender = MEMBER;
+    await act(() => add(reply));
+    await act(() => add(reaction));
+    expect(getEventReactions(thread.timelineSet, '$answer')?.getRelations()).toEqual([reaction]);
+    await act(() =>
+      add(
+        event('$finish', 50, 'm.room.message', {
+          ...completion,
+          'm.new_content': completion,
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
+        })
+      )
+    );
+    expect(reply.replacingEvent()?.getId()).toBe('$finish');
+    expect(result.current.quietProjection?.view.breaks.has('$answer') ?? false).toBe(false);
+    expect(result.current.threadEvents).toContain(reply);
+  });
+
+  it('keeps an automated room wake visible when a thread reply is restored from cache', async () => {
+    const { mx, room } = fixture();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const trigger = wake('$wake', 10, '$wake');
+    const answer = quietAnswer({ 'm.relates_to': replyTo('$wake') });
+    await room.addLiveEvents([trigger, answer], { addToState: false });
+    const rows = [trigger, answer];
+    expect(projectRoom(rows, { room }).projection.rows).toEqual([answer]);
+
+    const latestReply = event('$reply', 50, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Inspect this follow-up',
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: '$wake' },
+    });
+    const record = buildThreadRecord({
+      room,
+      threadRootId: '$wake',
+      threadRootEvent: trigger,
+      history: { messageCount: 1 },
+    });
+    expect(room.getThread('$wake')).toBeNull();
+    const threadRecords = new Map([['$wake', record]]);
+    expect.soft(projectRoom(rows, { room, threadRecords }).projection.rows).toEqual(rows);
+
+    restoreCachedRoomThreads(room, [{ rootEvent: trigger, latestReply }]);
+    expect(room.getThread('$wake')?.length).toBe(0);
+    const { projection, view } = projectRoom(rows, { room });
+    expect(projection.rows).toEqual(rows);
+    expect(view.breaks.has('$answer')).toBe(true);
+  });
+
+  it('keeps an automated related attachment caption above its folded answer', () => {
+    const { room } = fixture();
+    const key = 'org.example.source_id';
+    const caption = event('$wake', 10, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Check this attached report',
+      'com.mindroom.source_kind': 'scheduled',
+      [key]: 'report',
+    });
+    const file = event('$file', 10, 'm.room.message', {
+      msgtype: 'm.file',
+      body: 'Report',
+      url: 'mxc://example.org/report',
+      [key]: 'report',
+    });
+    const answer = quietAnswer({ 'm.relates_to': replyTo('$wake') });
+    const rows = [caption, file, answer];
+    const relatedAttachments = { keys: [key] };
+    const sends = attachmentSendRows({ room, rows, relatedAttachments });
+    expect(sends.byAnchor.get('$wake')?.members).toEqual([caption, file]);
+    expect(projectRoom(rows, { room }).projection.rows).not.toContain(caption);
+    const isSkipped = hiddenBeforeAttachmentSendFolding(sends, () => false);
+    const { view, projection } = projectRoom(
+      rows,
+      { room, relatedAttachmentKeys: [key] },
+      isSkipped
+    );
+    expect(projection.rows).toContain(caption);
+    expect(view.breaks.has('$answer')).toBe(true);
+  });
+
+  it('lets a native attachment send own its completed quiet caption', async () => {
+    const { add, renderThread, room } = await liveThread();
+    const relation = { rel_type: RelationType.Thread, event_id: ROOT };
+    const part = { id: 'report', version: 2, total: 2 };
+    const file = event('$file', 20, 'm.room.message', {
+      msgtype: 'm.file',
+      body: 'Report',
+      url: 'mxc://example.org/report',
+      'm.relates_to': relation,
+      [SUBMISSION_CONTENT_KEY]: { ...part, index: 0, role: 'attachment', more: true },
+    });
+    const caption = quietAnswer({
+      'm.relates_to': relation,
+      [SUBMISSION_CONTENT_KEY]: { ...part, index: 1, role: 'caption', more: false },
+    });
+    const { result } = renderThread();
+    const other = event('$other', 25, 'm.room.message', {
+      ...completion,
+      'm.relates_to': relation,
+    });
+    await act(() => add(file, other, caption));
+    const { threadEvents, quietProjection } = result.current;
+    const sends = attachmentSendRows({ room, rows: threadEvents });
+    expect(sends.byAnchor.get('$file')?.caption).toBe(caption);
+    expect(quietProjection?.view.breaks.get('$other')?.fold.eventIds).toEqual(['$other']);
   });
 
   it.each<readonly [string, Record<string, unknown>]>([

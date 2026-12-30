@@ -382,6 +382,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const liveThreadRoot = getThreadRootCandidate(room, threadId);
   const cachedThreadRoot = useCachedThreadRoot(room, threadId, liveThreadRoot);
   const forkPrefix = useThreadForkPrefix(room, liveThreadRoot ?? cachedThreadRoot);
+  const relatedKeys = useRelatedAttachmentKeys();
   const threadState = useThreadTimelineState({
     onSyncGapRecovered: session.commands.confirmBackwardRecovery,
     room,
@@ -398,6 +399,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     showHiddenEvents: settings.showHiddenEvents,
     keepIds,
     quietConfig: pluginConfig,
+    relatedAttachmentKeys: relatedKeys,
+    quietRowRevision: dataRevision,
     keepWakeId: findResultId,
     keepWakes: findSearching,
   });
@@ -516,7 +519,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { threadTimelineSet } = threadState;
   // The feature revision includes trust changes in this room and cross-room fork prefixes.
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
-  const relatedKeys = useRelatedAttachmentKeys();
   // Find the root by ID rather than assuming it is the first own event.
   const roomRoot = relatedKeys.length
     ? ownThreadEvents.find(

@@ -74,6 +74,8 @@ type UseThreadRenderStateOpts = {
   showHiddenEvents?: boolean;
   keepIds?: ReadonlySet<string>;
   quietConfig?: QuietReplyContext['config'];
+  relatedAttachmentKeys?: QuietReplyContext['relatedAttachmentKeys'];
+  quietRowRevision?: number;
   keepWakeId?: string;
   keepWakes?: boolean;
 };
@@ -231,6 +233,8 @@ export const useThreadRenderState = ({
   showHiddenEvents = false,
   keepIds,
   quietConfig,
+  relatedAttachmentKeys,
+  quietRowRevision,
   keepWakeId,
   keepWakes,
 }: UseThreadRenderStateOpts): {
@@ -546,7 +550,7 @@ export const useThreadRenderState = ({
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];
   const quietRevision = useQuietFoldRevision(room.client, room.roomId, events);
   const quietProjection = useMemo(() => {
-    void [quietRevision, trustVersion];
+    void [quietRevision, quietRowRevision, timelineRevision, trustVersion];
     if (events.length === 0) return undefined;
     const projection = projectThreadSilentRuns(
       events,
@@ -561,6 +565,7 @@ export const useThreadRenderState = ({
       {
         timelineSet: threadTimelineSet ?? roomTimelineSet,
         config: quietConfig,
+        relatedAttachmentKeys,
         keepWakeId,
         keepWakes,
       }
@@ -576,12 +581,15 @@ export const useThreadRenderState = ({
     prefixLength,
     quietConfig,
     quietRevision,
+    quietRowRevision,
+    relatedAttachmentKeys,
     room,
     roomTimelineSet,
     runs,
     showHiddenEvents,
     threadId,
     threadTimelineSet,
+    timelineRevision,
     trustVersion,
   ]);
   const threadEvents = quietProjection?.rows ?? events;

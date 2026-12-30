@@ -26,7 +26,7 @@ export const memberTimelineSet = (room: Room, event: MatrixEvent, fallback: Even
     : room.getUnfilteredTimelineSet();
 };
 
-export const hasAttachmentSendRowOwner = (
+export const hasReplyOrReaction = (
   room: Room,
   event: MatrixEvent,
   timelineSet: EventTimelineSet,
@@ -95,7 +95,7 @@ export const projectAttachmentSends = (
         pins.has(id) ||
         related?.forksByThread?.get(file.threadRootId ?? id)?.has(id) ||
         (related?.keepIgnoredFilesStandalone && status?.isIgnored) ||
-        hasAttachmentSendRowOwner(room, file, roomSet, status?.replyCount) ||
+        hasReplyOrReaction(room, file, roomSet, status?.replyCount) ||
         isSilentScheduledEvent(file, room)
       )
         continue;

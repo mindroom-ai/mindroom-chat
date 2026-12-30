@@ -8,7 +8,7 @@ import {
   getThreadTimelineEvents,
 } from '../event-store/timeline/linkedTimelines';
 import {
-  hasAttachmentSendRowOwner,
+  hasReplyOrReaction,
   projectAttachmentSends,
   type RelatedAttachmentContext,
 } from '../event-store/timeline/attachmentSendPresentation';
@@ -142,7 +142,7 @@ export const attachmentSendRows = ({
         return (
           excluded(event) ||
           forksByPoint?.has(memberId) ||
-          hasAttachmentSendRowOwner(room, event, timelineSet, room.getThread(memberId)?.length ?? 0)
+          hasReplyOrReaction(room, event, timelineSet, room.getThread(memberId)?.length ?? 0)
         );
       })
     )

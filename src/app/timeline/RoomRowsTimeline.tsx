@@ -284,7 +284,7 @@ export function RoomRowsTimeline({
     viewerId,
     pluginConfig
   );
-  const { threadReplyCountMap, pinnedEventIds, relatedAttachments } = threadIndex;
+  const { threadReplyCountMap, threadRecordMap, pinnedEventIds, relatedAttachments } = threadIndex;
   // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(
     () =>
@@ -518,11 +518,22 @@ export function RoomRowsTimeline({
       room,
       timelineSet: rowTimelineSet,
       config: pluginConfig,
+      threadRecords: threadRecordMap,
+      relatedAttachmentKeys: relatedAttachments?.keys,
       keepIds: membershipPinnedIds,
       keepWakeId: findResultId,
       keepWakes: findSearching,
     }),
-    [findResultId, findSearching, membershipPinnedIds, pluginConfig, room, rowTimelineSet]
+    [
+      findResultId,
+      findSearching,
+      membershipPinnedIds,
+      pluginConfig,
+      relatedAttachments?.keys,
+      room,
+      rowTimelineSet,
+      threadRecordMap,
+    ]
   );
   const membershipFolds = useMembershipFolds({
     mx,

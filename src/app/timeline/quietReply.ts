@@ -2,6 +2,12 @@ import { isTag, isText, type ChildNode } from 'domhandler';
 import { RelationType, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadUtils';
+import type { ThreadRecord } from '../event-store/threads/types';
+import { hasReplyOrReaction } from '../event-store/timeline/attachmentSendPresentation';
+import {
+  isPossibleNativeAttachmentCaption,
+  relatedAttachmentIdentity,
+} from '../event-store/timeline/completeAttachmentSends';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { isRecord } from '../lib/isRecord';
 import { isEventOrderedAfter } from '../matrix/editEvent';
@@ -50,6 +56,8 @@ export type QuietReplyContext = {
   room: Room;
   timelineSet?: EventTimelineSet;
   config?: ClientConfig;
+  threadRecords?: ReadonlyMap<string, ThreadRecord>;
+  relatedAttachmentKeys?: readonly string[];
   keepIds?: ReadonlySet<string>;
   keepWakes?: boolean;
   keepWakeId?: string;
@@ -70,7 +78,7 @@ export const trustedInRoom = (event: MatrixEvent, room: Room) =>
 
 const readCandidate = (
   event: MatrixEvent,
-  { room, timelineSet, config, keepIds }: QuietReplyContext,
+  { room, timelineSet, config, keepIds, threadRecords, relatedAttachmentKeys }: QuietReplyContext,
   resolve: (
     original: Record<string, unknown>,
     latest: Record<string, unknown>
@@ -97,6 +105,13 @@ const readCandidate = (
     !trustedInRoom(event, room) ||
     (getKnownThreadReplyCount(event) ?? 0) > 0 ||
     (room.getThread?.(id)?.length ?? 0) > 0 ||
+    (threadRecords?.get(id)?.status.replyCount ?? 0) > 0 ||
+    hasReplyOrReaction(room, event, timelineSet ?? room.getUnfilteredTimelineSet()) ||
+    (original.msgtype === 'm.text' &&
+      (latest.msgtype === 'm.text' || latest.msgtype === 'm.file') &&
+      relatedAttachmentKeys?.length &&
+      relatedAttachmentIdentity(event, relatedAttachmentKeys, original)) ||
+    isPossibleNativeAttachmentCaption(original, latest) ||
     edit?.status ||
     getPendingEdits(id, event, set).some((pending) => !edit || isEventOrderedAfter(pending, edit))
   )

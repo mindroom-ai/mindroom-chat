@@ -57,6 +57,14 @@ const rendersAs = (content: Record<string, unknown>, role: SubmissionPart['role'
   );
 };
 
+export const isPossibleNativeAttachmentCaption = (
+  original: Record<string, unknown>,
+  latest: Record<string, unknown>
+) =>
+  readSubmissionPart(original[SUBMISSION_CONTENT_KEY])?.role === 'caption' &&
+  rendersAs(original, 'caption') &&
+  rendersAs(latest, 'caption');
+
 /** Read an external identity from the original content, never from a replacement. */
 export const relatedAttachmentIdentity = (
   event: MatrixEvent,
