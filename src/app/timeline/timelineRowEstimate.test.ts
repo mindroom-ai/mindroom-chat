@@ -30,7 +30,6 @@ import {
 
 trustAgentsOfViewer('@viewer:example.org');
 
-const MIN = 60_000;
 const BASE_TS = 1_700_000_000_000;
 const USER = '@alice:example.org';
 const AGENT = '@mindroom_helper:example.org';

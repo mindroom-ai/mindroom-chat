@@ -290,55 +290,59 @@ describe('the estimates of a folded turn', () => {
   );
 
   it.each([
+    ['human to singleton', '@sam:x', '$a1', 1, 24],
     ['human to first', '@sam:x', '$a1', 2, 24],
     ['human to last', '@sam:x', '$a2', 2, 24],
     ['trusted agent to singleton', '@mindroom_ops:x', '$a1', 1, 0],
     ['trusted agent to last', '@mindroom_ops:x', '$a2', 2, 0],
     ['trusted agent to earlier', '@mindroom_ops:x', '$a1', 2, 24],
     ['remote lookalike to last', '@mindroom_ops:remote', '$a2', 2, 24],
-  ] as const)('prices a closed scheduled reply from %s', (_, sender, target, count, quotePx) => {
-    const viewerId = '@sam:x';
-    const client = createClient({ baseUrl: 'https://x.test', userId: viewerId });
-    const room = new Room('!room:x', client, viewerId);
-    const unregister = registerTrustClient(client);
-    try {
-      const before = events.slice(0, count + 1);
-      const turnFolds = viewThreadTurnFolds(
-        [
-          {
-            count,
-            hiddenIds: fold.hiddenIds.slice(0, count),
-            scheduled: { firstTs: before[1]!.getTs(), lastTs: before.at(-1)!.getTs() },
+  ] as const)(
+    'prices an open or closed scheduled reply from %s',
+    (_, sender, target, count, quotePx) => {
+      const viewerId = '@sam:x';
+      const client = createClient({ baseUrl: 'https://x.test', userId: viewerId });
+      const room = new Room('!room:x', client, viewerId);
+      const unregister = registerTrustClient(client);
+      try {
+        const before = events.slice(0, count + 1);
+        const scheduled = {
+          ...fold,
+          count,
+          hiddenIds: fold.hiddenIds.slice(0, count),
+          scheduled: { firstTs: before[1]!.getTs(), lastTs: before.at(-1)!.getTs() },
+        };
+        const plain = new MatrixEvent({ ...event('$a3', 3).event, sender });
+        const reply = new MatrixEvent({
+          ...plain.event,
+          content: {
+            ...plain.getContent(),
+            'm.relates_to': {
+              rel_type: 'm.thread',
+              event_id: ROOT,
+              is_falling_back: false,
+              'm.in_reply_to': { event_id: target },
+            },
           },
-        ],
-        () => false
-      );
-      const plain = new MatrixEvent({ ...event('$a3', 3).event, sender });
-      const reply = new MatrixEvent({
-        ...plain.event,
-        content: {
-          ...plain.getContent(),
-          'm.relates_to': {
-            rel_type: 'm.thread',
-            event_id: ROOT,
-            is_falling_back: false,
-            'm.in_reply_to': { event_id: target },
-          },
-        },
-      });
-      const size = (after: MatrixEvent) =>
-        threadTimelineRowSizing({
-          compactLayout: false,
-          threadEvents: [...before, after],
-          turnFolds,
-          hiddenIds: turnFolds.hiddenIds,
-          getRowTimelineSet: () => room.getUnfilteredTimelineSet(),
-        }).estimateSize(before.length);
-      expect(size(reply) - size(plain)).toBe(quotePx);
-    } finally {
-      unregister();
+        });
+        for (const open of [false, true]) {
+          const turnFolds = viewThreadTurnFolds([scheduled], () => open);
+          const size = (after: MatrixEvent) =>
+            threadTimelineRowSizing({
+              compactLayout: false,
+              threadEvents: [...before, after],
+              turnFolds,
+              hiddenIds: turnFolds.hiddenIds,
+              isScheduledPromptRow: (event) => scheduled.hiddenIds.includes(event.getId() ?? ''),
+              getRowTimelineSet: () => room.getUnfilteredTimelineSet(),
+            }).estimateSize(before.length);
+          expect.soft(size(reply) - size(plain), `scheduled run open=${open}`).toBe(quotePx);
+        }
+      } finally {
+        unregister();
+      }
     }
-  });
+  );
 
   it('price the break alone while folded and above its row once open', () => {
     const [root, first, second, answer] = events;

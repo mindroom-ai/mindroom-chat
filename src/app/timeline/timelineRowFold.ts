@@ -60,6 +60,9 @@ export const genuineReplyEventId = (event: MatrixEvent): string | undefined => {
   return replyEventId;
 };
 
+/** An explicit reply to an in-place scheduled prompt still quotes it, except for automatic answers. */
+export const quotesInPlaceScheduledPrompt = (trustedAgent: boolean): boolean => !trustedAgent;
+
 /** Whether `event` continues the group of the row above it: same sender, kind, day, and soon after. */
 export const continuesGroup = (above: MatrixEvent, event: MatrixEvent): boolean =>
   inSameDay(above.getTs(), event.getTs()) &&
@@ -299,8 +302,14 @@ const authorGroupRow = (index: number, event: MatrixEvent, hasRow: boolean, o: A
   };
 };
 type AuthorRow = ReturnType<typeof authorGroupRow>;
-const joinsAuthorGroup = (above: AuthorRow | undefined, row: AuthorRow) =>
-  !!above?.joinsNext && row.joinsPrevious && continuesGroup(above.event, row.event);
+const joinsAuthorGroup = (
+  above: AuthorRow | undefined,
+  row: AuthorRow,
+  continuesAfterMetadata?: ThreadAuthorContinuation
+) =>
+  row.joinsPrevious &&
+  ((!!above?.joinsNext && continuesGroup(above.event, row.event)) ||
+    !!continuesAfterMetadata?.(row.index, row.event));
 
 /** Both rows must be messages; callers pass no predecessor at a fold or rowless event. */
 export const continuesTimelineAuthor = (
@@ -312,8 +321,11 @@ export const continuesTimelineAuthor = (
   const row = authorGroupRow(index, event, true, opts);
   return (
     row.joinsPrevious &&
-    ((!!above && joinsAuthorGroup(authorGroupRow(above.index, above.event, true, opts), row)) ||
-      !!opts.continuesAfterMetadata?.(index, event))
+    joinsAuthorGroup(
+      above && authorGroupRow(above.index, above.event, true, opts),
+      row,
+      opts.continuesAfterMetadata
+    )
   );
 };
 
@@ -490,9 +502,7 @@ export const foldTimelineRowContexts = ({
       const hasRow = !rowless;
       const row = authorGroupRow(index, event, hasRow, authorOptions);
       const groupsWithAbove =
-        !dayChanged &&
-        (joinsAuthorGroup(authorAbove, row) ||
-          (row.joinsPrevious && !!continuesAfterMetadata?.(index, event)));
+        !dayChanged && joinsAuthorGroup(authorAbove, row, continuesAfterMetadata);
       const unreadDivider = rowOwnsUnread(facts) && unreadAt(event, absoluteIndex);
       const context: TimelineRowContext = {
         collapse: groupsWithAbove && !unreadDivider,

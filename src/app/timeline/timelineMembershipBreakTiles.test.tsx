@@ -164,6 +164,18 @@ describe('the tiles of a folded membership run', () => {
     ]);
   });
 
+  it('prices the new day after an undated membership break on that day', () => {
+    const loaded = [...events.slice(0, -1), msgEvent('$next', DAY_1 + DAY_MS + 120_000)];
+    const { projection, view } = windowTiles(loaded);
+    const { estimateSize } = roomTimelineRowSizing({
+      compactLayout: false,
+      roomRowsRef: { current: projection.rows },
+      membershipFoldsRef: { current: view },
+    });
+    expect(mounted(loaded).at(-1)).toEqual(['$next', ['day', '$next']]);
+    expect(estimateSize(2)).toBe(102.5);
+  });
+
   it('gives every row of the window an element the paginator finds, a closed fold of 35 too', () => {
     const run = Array.from({ length: 35 }, (_, index) =>
       joinEvent(`$j${index}`, `@guest${index}:example.org`, DAY_1 + index * 1000)

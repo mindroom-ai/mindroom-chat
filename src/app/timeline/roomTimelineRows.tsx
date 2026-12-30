@@ -60,6 +60,7 @@ import {
   genuineReplyEventId,
   omitsEmptyTimelineTile,
   previousTimelineRow,
+  quotesInPlaceScheduledPrompt,
   rowOwnsDate,
   rowOwnsUnread,
   startsTimelineDay,
@@ -119,7 +120,6 @@ const ROOM_ROW_ESTIMATE_PX = { compact: 96, comfortable: 68 } as const;
 const ROOM_ROW_UNMEASURED_PX = 0.5;
 const THREAD_ONE_LINE_ESTIMATE_PX = { compact: 28, comfortable: 30 } as const;
 const UNREAD_DIVIDER_ESTIMATE_PX = 34;
-const SILENT_BREAK_ESTIMATE_PX = 26 + ROOM_ROW_UNMEASURED_PX;
 const estimateDayDivider = (
   event: MatrixEvent,
   above: MatrixEvent | undefined,
@@ -283,9 +283,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membership.fold)
         : 0;
       if (heldPx > 0) return heldPx;
-      return silent
-        ? SILENT_BREAK_ESTIMATE_PX + dayPx()
-        : disclosureMin(o) + ROOM_ROW_UNMEASURED_PX;
+      return disclosureMin(o) + ROOM_ROW_UNMEASURED_PX + (silent ? dayPx() : 0);
     }
     if (o.hiddenIds?.has(id)) return 0;
     if (!hasMessage) return ROOM_ROW_UNMEASURED_PX;
@@ -312,8 +310,14 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
       threadBadge,
     });
     const rowDayPx =
-      !o.chronologicalRoom && bodyPx > 0 && event.getStateKey() === undefined
-        ? estimateDayDivider(event, prior?.event)
+      !o.chronologicalRoom && bodyPx > 0 && event.getStateKey() === undefined && prior
+        ? estimateDayDivider(
+            event,
+            rowOwnsDate(prior.row)
+              ? prior.event
+              : (previousTimelineRow(getEvent, prior.index, getRow, rowOwnsDate, windowStart)
+                  ?.event ?? prior.event)
+          )
         : 0;
     return bodyPx + ROOM_ROW_UNMEASURED_PX + extraPx + rowDayPx;
   };
@@ -356,7 +360,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     const row = getRow(event);
     const { id, turn, silent, hasMessage } = row;
     const tilePx =
-      (turn ? disclosureMin(o) : 0) +
+      (turn || silent ? disclosureMin(o) : 0) +
       (eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0);
     const prior = hasMessage ? previousTimelineRow(getEvent, eventIndex, getRow) : undefined;
     const dayPx = rowOwnsDate(row)
@@ -369,7 +373,6 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       : 0;
     const unread = rowOwnsUnread(row) && id === o.threadUnreadId;
     const chromePx = tilePx + dayPx + (unread ? UNREAD_DIVIDER_ESTIMATE_PX : 0);
-    if (silent) return chromePx + SILENT_BREAK_ESTIMATE_PX;
     if (!hasMessage) return chromePx;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
     const collapse =
@@ -381,10 +384,23 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         eventIndex,
         authorOptions
       );
+    const scheduledPromptId =
+      prior?.row.fold?.replyAnchorId ??
+      (prior?.row.hasMessage &&
+      prior.row.id === genuineReplyEventId(event) &&
+      o.isScheduledPromptRow?.(prior.event)
+        ? prior.row.id
+        : undefined);
+    const replyAbove = scheduledPromptId
+      ? (trustedAgent: boolean) =>
+          quotesInPlaceScheduledPrompt(trustedAgent) ? undefined : scheduledPromptId
+      : prior?.row.fold
+        ? undefined
+        : prior?.row.id;
     return (
       chromePx +
       pastePx +
-      estimateThreadRowHeight(event, prior?.row.fold ?? prior?.row.id, {
+      estimateThreadRowHeight(event, replyAbove, {
         ...estimateOpts,
         ...contentOpts,
         collapse,

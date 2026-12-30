@@ -131,6 +131,7 @@ import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
 import { renderAttachmentSendContent } from './renderAttachmentSendContent';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
+import { quotesInPlaceScheduledPrompt } from '../timelineRowFold';
 
 const roomStateVersions = new WeakMap<RoomState, number>();
 const getRoomStateVersion = (state: RoomState | undefined) => {
@@ -903,7 +904,9 @@ export const useTimelineMessageFeature = ({
       let replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
       // Quote an in-place prompt for an explicit human reply, but not an automatic answer.
       const localTarget =
-        kind !== 'sticker' && !isAgentReply && !replyEventId ? row.scheduledReplyTarget : undefined;
+        kind !== 'sticker' && !replyEventId && quotesInPlaceScheduledPrompt(isAgentReply)
+          ? row.scheduledReplyTarget
+          : undefined;
       replyEventId ??= localTarget?.getId();
       const {
         encrypted: eventEncrypted,

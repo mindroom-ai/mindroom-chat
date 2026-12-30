@@ -73,7 +73,7 @@ import {
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
 import type { MessageLinkCard } from '../plugins/messageLinks';
-import { genuineReplyEventId, type FoldBreakRow } from './timelineRowFold';
+import { genuineReplyEventId } from './timelineRowFold';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { coarseDisclosureQuery, disclosure } from './TimelineDisclosure.css';
 
@@ -736,7 +736,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
 /** Intrinsic message height, including its quote and author chrome but not timeline dividers. */
 export const estimateThreadRowHeight = (
   event: MatrixEvent,
-  replyAbove: string | Pick<FoldBreakRow, 'replyAnchorId'> | undefined,
+  replyAbove: string | ((trustedAgent: boolean) => string | undefined) | undefined,
   opts: MessageRowEstimateOptions
 ): number => {
   const entry = resolveRowEstimate(event, opts);
@@ -753,13 +753,8 @@ export const estimateThreadRowHeight = (
     const filePx = file ? (file.event === event ? entry.px : memberPx(file)) - base : 0;
     bodyPx = memberPx(caption) + filePx;
   }
-  // A closed scheduled break stands in for its last prompt only for automatic answers.
   const replyAboveId =
-    typeof replyAbove === 'string'
-      ? replyAbove
-      : entry.trustedAgent
-        ? replyAbove?.replyAnchorId
-        : undefined;
+    typeof replyAbove === 'function' ? replyAbove(entry.trustedAgent) : replyAbove;
   if (replyId && replyId !== replyAboveId) bodyPx += ROW.reply;
   if (opts.compact || entry.isSummaryMarker) return bodyPx;
   // Compact rhythm trims 2 px on each side of the body and halves the default
