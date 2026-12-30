@@ -172,15 +172,17 @@ time.sleep(12)
 
     def test_busy_ports_block_gate_and_fresh_runner(self) -> None:
         has_flock = shutil.which("flock") is not None
-        cases = (("1", "28101"), ("0", "4200"), ("0", "28008"))
-        for n, port in cases:
+        cases = (("1", "4301", "28101", "28101"), ("0", "4200", "28008", "4200"), ("0", "4200", "28008", "28008"))
+        probes = []
+        for n, app, matrix, port in cases:
             with self.subTest(slot=n, port=port):
                 if has_flock:
                     self.assertIn(f"port {port}", self.done(self.start(
                         SUITE, "--slots", n, "e2e/shell/smoke.live.spec.ts", BUSY_PORT=port), 2))
+                    probes.append(f"{n} {app} new {app} {matrix}")
                 self.done(self.start(SLOT, n, "--fresh", "true", BUSY_PORT=port), 2)
-        calls = 2 if has_flock else 1
-        self.assertEqual(self.ports_log.read_text().splitlines(), ["1 4301 28101 4301"] * calls + ["0 4200 28008 4200"] * (2 * calls))
+                probes.append(f"{n} {app} reuse {app} {matrix}")
+        self.assertEqual(self.ports_log.read_text().splitlines(), probes)
         if has_flock:
             gate = self.start(GATE, ".", "--base", "HEAD", "--slot", "1", BUSY_PORT="28101")
             self.done(gate, 1)
@@ -223,6 +225,23 @@ time.sleep(12)
                     self.assertEqual(list(self.slots.iterdir()), [])
         self.done(self.start(SLOT, "1", "true", E2E_PORT="28101", E2E_REUSE_EXISTING_SERVER="1"))
         self.assertEqual(self.journal(), [])
+
+    def test_fresh_validates_inherited_app_port_even_when_reusing(self) -> None:
+        for port, error in (("28008", "matches the Matrix port"), ("0028008", "matches the Matrix port"),
+                            ("", "invalid TCP port")):
+            with self.subTest(port=port):
+                out = self.done(self.start(SLOT, "0", "--fresh", "true", E2E_PORT=port,
+                                           E2E_REUSE_EXISTING_SERVER="1", PROJECT_STATE="exited"), 2)
+                self.assertIn(error, out)
+                self.assertFalse((self.tmp / "projects").exists())
+                self.assertEqual(self.journal(), [])
+                self.assertEqual(list(self.slots.iterdir()), [])
+
+    def test_fresh_can_reuse_a_distinct_occupied_app_port(self) -> None:
+        self.done(self.start(SLOT, "1", "--fresh", "true", E2E_PORT="47123", E2E_REUSE_EXISTING_SERVER="1",
+                             PROJECT_STATE="exited", BUSY_PORT="47123"))
+        self.assertEqual(self.journal(), ["matrix-down", "matrix-up", "matrix-down", "agent-down"])
+        self.assertEqual(list(self.slots.iterdir()), [])
 
     def test_snapshot_refuses_listener_in_another_agent_root_before_reset(self) -> None:
         other = self.tmp / "other-agents/slot-1"
@@ -1171,8 +1190,15 @@ fi
         self.assertEqual(self.journal(), events)
 
     def test_backend_vacancy_is_checked_by_stack_owner(self) -> None:
-        for script in ("agent-stack/stack.py", "matrix_http.py"):
-            shutil.copy(REPOSITORY / "scripts" / script, self.repo / "scripts" / script)
+        shutil.copy(REPOSITORY / "scripts/matrix_http.py", self.repo / "scripts/matrix_http.py")
+        stack = "scripts/agent-stack/stack.py"
+        source = (REPOSITORY / stack).read_text()
+        # Keep real lock, state and PID checks without opening the fixed service ports.
+        probe = "                    with socket.socket() as probe:"
+        self.assertEqual(source.count(probe), 1)
+        (self.repo / stack).write_text(source.replace(probe, """                    from unittest.mock import Mock
+                    vacant_socket = Mock(connect_ex=Mock(return_value=errno.ECONNREFUSED))
+                    with contextlib.nullcontext(vacant_socket) as probe:"""))
         root = self.tmp / "relative-agents"
         state = root / "slot-1/state.json"
         state.parent.mkdir(parents=True)

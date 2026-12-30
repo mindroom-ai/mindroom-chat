@@ -112,10 +112,11 @@ main() {
 
   unset E2E_SLOT_CLAIM E2E_SLOT_AGENT_STACK
   unset E2E_SLOT_DEV_SERVER_COMMAND E2E_SLOT_VITE_COMMAND
+  local app_port="${E2E_PORT-$E2E_APP_PORT}" listener=reuse
   case "$1" in
     preflight)
       refuse_reserved
-      check_ports "$E2E_APP_PORT" "$E2E_MATRIX_PORT" "${E2E_PORT-$E2E_APP_PORT}"
+      check_ports "$app_port" new "$E2E_APP_PORT" "$E2E_MATRIX_PORT"
       exit
       ;;
     down)
@@ -130,9 +131,8 @@ main() {
     exit
   fi
 
-  app_port="$E2E_APP_PORT"
   if [[ -n "$snapshot_rev" || "${E2E_REUSE_EXISTING_SERVER:-}" = 0 ]]; then
-    app_port="${E2E_PORT-$E2E_APP_PORT}"
+    listener=new
   fi
   refuse_reserved
   setup_snapshots
@@ -149,8 +149,8 @@ main() {
   export E2E_SLOT_CLAIM="$claim" E2E_SLOT_AGENT_STACK="$helpers/agent-stack/stack.py"
   if [ "$fresh" = 1 ] && { [ -n "$snapshot_rev" ] || [ "$rtc" = 1 ]; }; then
     fresh_preflight
-  elif [[ "$fresh" = 0 && "${E2E_REUSE_EXISTING_SERVER:-}" = 0 ]]; then
-    check_ports "$app_port"
+  elif [[ "$fresh" = 0 && "$listener" = new ]]; then
+    check_ports "$app_port" "$listener"
   fi
 
   if [ -n "$snapshot_rev" ]; then
@@ -311,14 +311,13 @@ refuse_reserved() {
 }
 
 check_ports() {
-  # The last argument is the effective app port; any earlier ports are canonical probes.
   python3 - "$slot" "$@" <<'PYTHON'
 import errno
 import os
 import socket
 import sys
 
-slot, *canonical, value = sys.argv[1:]
+slot, value, listener, *canonical = sys.argv[1:]
 digits = value.lstrip("0")
 if not (digits.isascii() and digits.isdecimal() and len(digits) <= 5 and int(digits) <= 65535):
     print(f"e2e-slot: invalid TCP port {value!r} for slot {slot}", file=sys.stderr)
@@ -327,7 +326,10 @@ app_port = int(digits)
 if app_port == int(os.environ["E2E_MATRIX_PORT"]):
     print(f"e2e-slot: app port {app_port} matches the Matrix port for slot {slot}", file=sys.stderr)
     sys.exit(2)
-for port in dict.fromkeys([*map(int, canonical), app_port]):
+ports = list(map(int, canonical))
+if listener == "new":
+    ports.append(app_port)
+for port in dict.fromkeys(ports):
     with socket.socket() as probe:
         probe.settimeout(0.2)
         if probe.connect_ex(("127.0.0.1", port)) != errno.ECONNREFUSED:
@@ -340,7 +342,7 @@ PYTHON
 fresh_preflight() {
   local states
   require_slot
-  check_ports "$E2E_APP_PORT" "$E2E_MATRIX_PORT" "$app_port"
+  check_ports "$app_port" "$listener" "$E2E_APP_PORT" "$E2E_MATRIX_PORT"
   states=$(docker ps --all --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --format 'state={{.State}}') ||
     fail "cannot inspect Compose project $COMPOSE_PROJECT_NAME"
   [[ -z "$states" || "$states" =~ ^state=exited($'\n'state=exited)*$ ]] ||

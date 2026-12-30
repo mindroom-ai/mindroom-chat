@@ -213,6 +213,10 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
 ```
 
 - **Ports (`slot 0-99`):** slot `n` (`1-99`) uses homeserver `28100+n` and app `4300+n`; slot `0` is `just hs-up` (`28008` / `4200`).
+  Set `E2E_PORT` before invoking the runner to override the default Playwright app port.
+  A fresh run rejects an invalid app port or one that matches the slot's homeserver port, even when app reuse is allowed.
+  Fresh runs probe the canonical app and homeserver ports, and require a distinct override to be vacant only for a new app listener (a snapshot or `E2E_REUSE_EXISTING_SERVER=0`).
+  Preflight cannot see a port set only by the child command; managed Vite uses `--strictPort` to refuse a busy port at launch.
 - **Options (before `<command>`):** `--snapshot[=<rev>]` runs in a clean archive copy (`$E2E_SNAPSHOT_ROOT/slot-<n>`, default `/tmp/mindroom-client-e2e`, implies `--fresh`); `--preview` builds and serves via `vite preview` (implies `--snapshot`; specs importing `/src/` need the dev server); `--fresh` starts an empty homeserver and deletes it on exit; `--rtc` starts/stops `scripts/e2e-rtc.sh` around the homeserver.
 - **Concurrency:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up` and `down` take none).
 - **Slot ownership:** Command runs and throwaway live deployments (`live.py` in `mindroom-ai/dev`) claim `/tmp/mindroom-slots/<n>.live.json` exclusively, independently of the snapshot root.
@@ -220,6 +224,7 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
   Suite preflight checks the claim and app and homeserver ports without acquiring the slot; each fresh runner claims and checks again before startup.
   Before resetting Matrix, fresh runs also check the exact Compose project label, even for containers on nondefault ports, and refuse any state other than absent or exited.
   Fresh runs check the agent stack under its slot lock using the same root as the test and its cleanup.
+  They also probe the slot's fixed backend API, model stub, origin and sandbox runner ports, regardless of the agent stack root.
   A relative `E2E_AGENT_STACK_ROOT` resolves from the checkout, not the snapshot.
   `--rtc` refuses an existing call service rather than adopting and stopping it.
   On interruption the suite and gate signal and wait for the runner, which cleans up its disposable services only while it still holds the claim.
