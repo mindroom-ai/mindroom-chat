@@ -1319,7 +1319,7 @@ it.each(['addition', 'open form', 'saved draft', 'validation'])(
   'binds room metadata edits to the pack lifetime (%s)',
   async (phase) => {
     const original = { images: { cat } };
-    const { sync, read, write, expectWrite } = openPack('room', original);
+    const { client, sync, read, write, expectWrite } = openPack('room', original);
     click('Edit');
     const form = formField('Name', 'Name for original');
     const beforeSave = phase === 'open form' || phase === 'addition';
@@ -1339,6 +1339,10 @@ it.each(['addition', 'open form', 'saved draft', 'validation'])(
       }
     });
     if (phase === 'validation') await act(async () => checked.finish(original));
+    if (phase === 'open form') {
+      expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+      expect(form.getByRole('button', { name: 'Save' }).matches(':disabled')).toBe(true);
+    }
     if (beforeSave) fireEvent.click(form.getByRole('button', { name: 'Save' }));
     if (screen.queryByRole('button', { name: 'Apply Changes' })) await apply();
 
@@ -1351,6 +1355,13 @@ it.each(['addition', 'open form', 'saved draft', 'validation'])(
       click(phase === 'open form' ? 'Cancel' : 'Reset');
       expect(screen.queryByRole('alert')).toBeNull();
       expect(screen.queryByText('Name for original')).toBeNull();
+      if (phase === 'open form') {
+        const finish = await beginUpload(client);
+        await finish();
+        await apply();
+        expect(write).toHaveBeenCalledOnce();
+        expectWrite({ images: { dog, bird } });
+      }
     }
   }
 );

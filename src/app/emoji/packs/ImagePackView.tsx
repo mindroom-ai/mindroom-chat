@@ -134,7 +134,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
   const deleted = (pack: PackContent) =>
     !!address && isDeletedPack(pack) && (!placeholder || placeholder.event !== submission.event());
   const missing = deleted(base);
-  const canEdit = mayEdit() && !missing;
+  const canEdit = mayEdit() && !missing && editLifetime(pending, tombstone) === tombstone;
   const busy = submission.busy();
   const waiting = submission.waiting();
   const active = useRef<{ kind: Operation }>(undefined);
@@ -275,7 +275,7 @@ function PackEditor({ address, createIfMissing, requestClose }: ImagePackViewPro
   const handleUpload = () =>
     run('images', async (isCurrent) => {
       const start = readLatest();
-      if (!mayEdit() || deleted(start)) return;
+      if (!canEdit || !mayEdit() || deleted(start)) return;
       const startedAt = submission.tombstone();
       if (startedAt !== tombstone) return;
       const files = await selectFile('image/*', true);
