@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider as JotaiProvider, createStore, useAtomValue } from 'jotai';
 import {
   ClientEvent,
+  ConnectionError,
   HTTPError,
   JoinRule,
   KnownMembership,
@@ -807,17 +808,21 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
   });
 
   const recoveryCases = [
-    ['startup', 'early'],
-    ['startup', 'late'],
-    ['reconnect', 'early'],
-    ['reconnect', 'late'],
-    ['reconnect', 'manual'],
-    ['warm startup', 'early'],
-    ['startup', 'hopeless'],
+    ['startup', 'early', 503],
+    ['startup', 'late', 503],
+    ['reconnect', 'early', 503],
+    ['reconnect', 'late', 503],
+    ['reconnect', 'manual', 503],
+    ['warm startup', 'early', 503],
+    ['startup', 'hopeless', 503],
+    ['startup', 'late', 500],
+    ['startup', 'late', 502],
+    ['startup', 'hopeless', 504],
+    ['reconnect', 'late', 'connection'],
   ] as const;
   it.each(recoveryCases)(
-    'recovers an initial routed 503 once on %s (%s)',
-    async (scenario, outcome) => {
+    'recovers an initial routed directory failure once on %s (%s, %s)',
+    async (scenario, outcome, failure) => {
       signIn();
       const sync = new EventEmitter();
       const startup = scenario === 'startup';
@@ -827,10 +832,13 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       const alias = '#recover:example.org';
       const roomId = '!recover:example.org';
       const answer = { room_id: roomId, servers: ['relay.example.org'] };
-      const unavailable = startup
-        ? new MatrixError({ errcode: 'M_UNKNOWN', error: 'Unavailable' }, 503)
-        : new HTTPError('Directory unavailable', 503);
-      let failFirst!: (error: HTTPError) => void;
+      const unavailable =
+        failure === 'connection'
+          ? new ConnectionError('Directory request failed')
+          : startup && failure === 503
+            ? new MatrixError({ errcode: 'M_UNKNOWN', error: 'Unavailable' }, failure)
+            : new HTTPError('Directory unavailable', failure);
+      let failFirst!: (error: Error) => void;
       let finishRetry!: (value: typeof answer | Promise<never>) => void;
       getRoomIdForAlias
         .mockImplementationOnce(() =>
@@ -905,16 +913,27 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
     }
   );
 
-  it.each(['forbidden', 'left', 'deactivated'] as const)(
+  const manualCases = [
+    ['forbidden', 403],
+    ['not found', 404],
+    ['rate-limited', 429],
+    ['malformed', undefined],
+    ['left', 503],
+    ['deactivated', 503],
+  ] as const;
+  it.each(manualCases)(
     'does not automatically retry a %s directory lookup',
-    async (scenario) => {
+    async (scenario, status) => {
       signIn();
       const alias = '#no-recovery:example.org';
-      let finish!: (error: HTTPError) => void;
+      let finish!: () => void;
       getRoomIdForAlias.mockImplementationOnce(
         () =>
-          new Promise((_, reject) => {
-            finish = reject;
+          new Promise((resolve, reject) => {
+            finish = () => {
+              if (status === undefined) resolve({ room_id: '#not-an-id:example.org' });
+              else reject(new HTTPError('Directory failed', status));
+            };
           })
       );
       const sync = new EventEmitter();
@@ -935,16 +954,16 @@ describe('ClientLayout + RoomRoute + JoinBeforeNavigate alias handoff', () => {
       if (scenario === 'left') await act(async () => void navigate('/home/'));
       if (scenario === 'deactivated') deactivate();
       await act(async () => completeStartup());
-      await act(async () =>
-        finish(new HTTPError('Directory failed', scenario === 'forbidden' ? 403 : 503))
-      );
+      await act(async () => finish());
       await act(async () => {
         sync.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
         await flush();
       });
       expect(getRoomIdForAlias.mock.calls).toEqual([[alias]]);
       expect(mockClientState.getRoomSummary).not.toHaveBeenCalled();
-      if (scenario === 'forbidden') await waitForButton(renderer, 'Retry room info');
+      if (scenario !== 'left' && scenario !== 'deactivated') {
+        await waitForButton(renderer, 'Retry room info');
+      }
       act(() => renderer.unmount());
       queryClient.clear();
     }

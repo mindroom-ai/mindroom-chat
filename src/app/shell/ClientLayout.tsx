@@ -12,7 +12,7 @@ import {
   useNavigationType,
 } from 'react-router-dom';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { ClientEvent, HTTPError, SyncState } from 'matrix-js-sdk';
+import { ClientEvent, ConnectionError, HTTPError, SyncState } from 'matrix-js-sdk';
 import {
   roomAliasDirectoryQuery,
   roomAliasDirectoryVisitKey,
@@ -154,8 +154,11 @@ export function ClientLayout({
             dataUpdateCount === 1 &&
             fetchStatus === 'idle' &&
             isRecord(data) &&
-            data.error instanceof HTTPError &&
-            data.error.httpStatus === 503 &&
+            (data.error instanceof ConnectionError ||
+              (data.error instanceof HTTPError &&
+                data.error.httpStatus !== undefined &&
+                data.error.httpStatus >= 500 &&
+                data.error.httpStatus < 600)) &&
             typeof alias === 'string' &&
             !resolveJoinedAlias(mx, alias),
         },
