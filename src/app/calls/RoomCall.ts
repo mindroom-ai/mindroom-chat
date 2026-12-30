@@ -1076,8 +1076,8 @@ export class RoomCall {
 
   private onMembershipError = () => this.fail('connection');
 
-  /** Left, or given up: a join still on its way stops at its next step. */
-  private get stopped(): boolean {
+  /** Leaving or failed, even while the membership withdrawal is still in flight. */
+  get stopped(): boolean {
     return this.leaving !== undefined || this.state.phase === 'failed';
   }
 
@@ -1942,9 +1942,16 @@ export class RoomCall {
   /** Leaves the call; resolves once the membership is withdrawn (or the wait timed out). */
   leave(): Promise<void> {
     if (!this.leaving) {
-      this.leaving = this.teardown().finally(() => {
-        if (this.state.phase !== 'failed') this.update({ phase: 'ended' });
+      // Publish the leave before teardown notifies subscribers that it cleared the media.
+      let finish!: (result: Promise<void>) => void;
+      this.leaving = new Promise((resolve) => {
+        finish = resolve;
       });
+      finish(
+        this.teardown().finally(() => {
+          if (this.state.phase !== 'failed') this.update({ phase: 'ended' });
+        })
+      );
     }
     return this.leaving;
   }

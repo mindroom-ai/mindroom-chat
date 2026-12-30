@@ -482,6 +482,29 @@ afterEach(() => {
 });
 
 describe('RoomCall leave', () => {
+  it('shares the pending leave before notifying subscribers', async () => {
+    const { call, session } = setup();
+    await call.join();
+    const withdrawal = pending<boolean>();
+    session.leave.mockReturnValue(withdrawal.promise);
+    let reentered: Promise<void> | undefined;
+    const unsubscribe = call.subscribe(() => {
+      unsubscribe();
+      reentered = call.leave();
+    });
+    const leaving = call.leave();
+
+    try {
+      expect(reentered).toBe(leaving);
+      expect(call.getState().phase).toBe('connected');
+      expect(session.leave).toHaveBeenCalledOnce();
+    } finally {
+      withdrawal.resolve(true);
+      await leaving;
+    }
+    expect(call.getState().phase).toBe('ended');
+  });
+
   it('releases the encryption worker and the device lock when LiveKit fails to disconnect', async () => {
     const { call } = setup({ encrypted: true });
     await call.join();

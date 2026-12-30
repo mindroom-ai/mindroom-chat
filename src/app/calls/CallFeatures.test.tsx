@@ -78,13 +78,16 @@ const mount = (store: ReturnType<typeof createStore>) => {
   return () => act(() => renderer?.unmount());
 };
 
-const runningCall = () => {
-  const leave = vi.fn(async () => undefined);
+const runningCall = (withdrawal = Promise.resolve()) => {
+  const leave = vi.fn(() => withdrawal);
   const active = {
     kind: 'room',
     call: {
       room: { roomId: '!call:calls.test' },
       leave,
+      get stopped() {
+        return leave.mock.calls.length > 0;
+      },
       getState: () => ({ phase: 'connected', microphone: true, camera: false, devices: {} }),
       getResumeInputs: () => ({ microphone: true, camera: false }),
     },
@@ -172,6 +175,27 @@ describe('CallFeatures', () => {
     expect(leave).toHaveBeenCalledTimes(1);
     expect(JSON.parse(sessionStorage.getItem(RESUME_KEY) ?? '{}').roomId).toBe('!call:calls.test');
     unmount();
+  });
+
+  it('does not remember the call on pagehide after End starts', async () => {
+    const store = createStore();
+    const unmount = mount(store);
+    let finishLeave!: () => void;
+    const withdrawal = new Promise<void>((resolve) => {
+      finishLeave = resolve;
+    });
+    const { active } = runningCall(withdrawal);
+    act(() => store.set(activeCallAtom, active));
+    const leaving = active.call.leave();
+
+    try {
+      pageTransition('pagehide', false);
+      expect(sessionStorage.getItem(RESUME_KEY)).toBeNull();
+    } finally {
+      finishLeave();
+      await leaving;
+      unmount();
+    }
   });
 
   it('forgets a remembered call when the page comes back from the back/forward cache', () => {
