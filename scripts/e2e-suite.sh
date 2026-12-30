@@ -208,14 +208,19 @@ main() {
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$report" "$run/logs/$key.log" "$server" \
         "$status" "$load" >>"$run/manifest.tsv"
       echo "e2e-suite: slot $slot $spec ($server) exit $status in $((SECONDS - started)) s" >&2
+      if [ "$status" -ne 0 ] && ! bash "$helpers/e2e-slot.sh" "$slot" preflight; then
+        echo "e2e-suite: retiring slot $slot after a failed attempt" >&2
+        return 1
+      fi
     done
   }
 
+  local workers=() worker worker_failed=0
   trap stop_jobs INT TERM
   set -m
-  for slot in "${slots[@]}"; do work "$slot" & done
+  for slot in "${slots[@]}"; do work "$slot" & workers+=("$!"); done
   set +m
-  wait
+  for worker in "${workers[@]}"; do wait "$worker" || worker_failed=1; done
 
   node "$helpers/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
   if [ -n "$out" ]; then cp "$run/results.tsv" "$out"; fi
@@ -224,7 +229,8 @@ main() {
       if ($10 > 0) lacking = lacking " " $1 }
     END { printf "e2e-suite: %d passed, %d failed in %d spec files, %d flaky, %d skipped", p, f, files, k, s
       if (n > 0) printf ", %d skipped for a missing service:%s", n, lacking
-      printf "\n"; exit (f > 0) }' "$run/results.tsv" >&2
+      printf "\n"; exit (f > 0) }' "$run/results.tsv" >&2 || return
+  return "$worker_failed"
 }
 
 lock_run() {

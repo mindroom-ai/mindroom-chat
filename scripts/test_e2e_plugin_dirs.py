@@ -323,6 +323,37 @@ os.execv(args[0], args)
         runs = self.runs("e2e/a.spec.ts", "./e2e/a.spec.ts")
         self.assertEqual(runs, [("./e2e/a.spec.ts", True), ("e2e/a.spec.ts", True)])
 
+    @unittest.skipUnless(shutil.which("flock"), "needs flock")
+    def test_resume_publishes_partial_results_when_report_unlink_fails(self) -> None:
+        self.runs("e2e/a.spec.ts", "e2e/b.spec.ts")
+        run, = self.snapshots.glob("suite-*")
+        out = self.tmp / "partial.tsv"
+        stale = run / "json/b.spec.ts.json"
+        stale.write_text("{invalid")
+        manifest = run / "manifest.tsv"
+        completed, _ = manifest.read_text().splitlines(keepends=True)
+        # Fail only the stale report unlink, even on a host where the test runs as root.
+        unlink = self.tmp / "bin/unlink"
+        unlink.write_text(f'''#!/bin/sh
+if [ "$1" = "$BLOCKED_REPORT" ]; then echo 'unlink fixture: Permission denied' >&2; exit 1; fi
+exec "{shutil.which('unlink')}" "$@"
+''')
+        unlink.chmod(0o755)
+        self.log.unlink()
+        result = subprocess.run(
+            ["bash", str(self.repo / "scripts/e2e-suite.sh"), "--slots", "98", "--resume", str(run), "--out", str(out)],
+            env={**self.env, "SLOT_LOG": str(self.log), "BLOCKED_REPORT": str(stale)},
+            capture_output=True, text=True, timeout=20,
+        )
+        self.assertIn("unlink fixture: Permission denied", result.stderr)
+        self.assertEqual(manifest.read_text(), completed)
+        self.assertEqual(stale.read_text(), "{invalid")
+        self.assertFalse(self.log.exists())
+        row, = (run / "results.tsv").read_text().splitlines()[1:]
+        self.assertEqual(row.split("\t")[:3], ["a.spec.ts", "1", "0"])
+        self.assertEqual(out.read_bytes(), (run / "results.tsv").read_bytes())
+        self.assertEqual(result.returncode, 1, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

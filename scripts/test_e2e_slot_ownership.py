@@ -359,13 +359,74 @@ fi
 ''' + FAKE_NPX.split("\n", 1)[1])
         tsv = self.tmp / "results.tsv"
         self.done(self.start(SUITE, "--slots", "1", "--out", str(tsv), "e2e/shell/smoke.live.spec.ts",
-                             MATRIX_STOP_FAIL="1"), 1)
-        self.assertEqual(tsv.read_text().splitlines()[1].split("\t")[1:3], ["1", "1"])
+                             "e2e/later.spec.ts", MATRIX_STOP_FAIL="1"), 1)
+        row, = tsv.read_text().splitlines()[1:]
+        self.assertEqual(row.split("\t")[1:3], ["1", "1"])
+        run, = self.snapshots.glob("suite-*")
+        self.assertEqual((run / "queue").read_text(), "preview\te2e/later.spec.ts\n")
         for claim in self.slots.iterdir():
             claim.unlink()  # The fixture intercepts all mutations and has no services to recover.
         out = self.done(self.start(GATE, ".", "--base", "HEAD", "--slot", "1", MATRIX_STOP_FAIL="1"), 1, timeout=90)
         self.assertRegex(out, r"(?m)^e2e\s+FAIL.*1 passed, [1-9]\d* failed")
         self.assertEqual(len(list(self.snapshots.glob("suite-*-20261228T213212*"))), 2)
+
+    @requires_flock
+    def test_suite_retires_only_unavailable_worker_after_failure(self) -> None:
+        docker = self.tmp / "bin/docker"
+        docker.write_text(docker.read_text().replace("    compose) for arg;", '''    compose)
+        [ ! -e "$READY.$COMPOSE_PROJECT_NAME.fail" ] || exit 7
+        for arg;'''))
+        slot = self.repo / SLOT
+        slot.rename(slot.with_name("e2e-slot-real.sh"))
+        slot.write_text('''#!/bin/bash
+if [ -e "$E2E_LIVE_SLOTS_DIR/$1.live.json" ]; then touch "$READY.refused"; fi
+exec bash "$(dirname "$0")/e2e-slot-real.sh" "$@"
+''')
+        npx = self.tmp / "bin/npx"
+        npx.write_text('''#!/bin/bash
+if [ "$1" = playwright ]; then
+    await() {
+        for ((i=0; i<600; i++)); do [ ! -e "$1" ] || return 0; sleep .05; done
+        return 1
+    }
+    result=expected status=0
+    case "$3" in
+        e2e/a.spec.ts)
+            await "$READY.healthy" || exit 97
+            touch "$READY.$COMPOSE_PROJECT_NAME.fail"
+            ;;
+        e2e/b.spec.ts)
+            touch "$READY.healthy"
+            await "$READY.refused" || exit 98
+            result=unexpected status=1
+            ;;
+    esac
+    printf '{"suites":[{"specs":[{"tests":[{"status":"%s","results":[]}]}]}]}\\n' "$result" > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+    exit "$status"
+fi
+''' + FAKE_NPX.split("\n", 1)[1])
+        specs = [f"e2e/{name}.spec.ts" for name in "abcd"]
+        self.done(self.start(SUITE, "--slots", "1,2", *specs), 1, timeout=55)
+        run, = self.snapshots.glob("suite-*")
+        results = (run / "results.tsv").read_text().splitlines()[1:]
+        rows = {row[0]: row[1:3] for row in (line.split("\t") for line in results)}
+        self.assertEqual(rows, {"a.spec.ts": ["1", "1"], "b.spec.ts": ["0", "1"],
+                                "c.spec.ts": ["1", "0"], "d.spec.ts": ["1", "0"]})
+        self.assertEqual((run / "queue").read_text(), "")
+        claim, private = sorted(self.slots.iterdir(), reverse=True)
+        self.assertTrue(claim.samefile(private))
+        self.assertRegex(claim.name, r"^[12]\.live\.json$")
+
+    @requires_flock
+    def test_suite_wait_cancellation_stops_worker_and_releases_slot(self) -> None:
+        suite = self.start(SUITE, "--slots", "1", "e2e/a.spec.ts", "e2e/b.spec.ts")
+        self.started(suite)
+        suite.send_signal(signal.SIGTERM)
+        self.done(suite, 130)
+        self.assertEqual(list(self.slots.iterdir()), [])
+        self.assertIn("playwright-reaped", self.journal())
+        run, = self.snapshots.glob("suite-*")
+        self.assertEqual((run / "queue").read_text(), "preview\te2e/b.spec.ts\n")
 
     @requires_flock
     def test_suite_resumes_the_named_run_without_a_report(self) -> None:
