@@ -1,9 +1,8 @@
-import { createVar, fallbackVar, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
-export const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
+const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
 const mouseOrHybrid = 'not all and (pointer: coarse), (any-pointer: fine)';
-export const thumbTouchInset = createVar();
 
 /** A scroll container that keeps native scrolling but hides the platform scrollbar. */
 export const Viewport = style({
@@ -47,7 +46,8 @@ export const Track = style({
   '@media': {
     // A touch can leave :hover set after the thumb stops accepting hits.
     [mouseOrHybrid]: { selectors: { '&:hover': { opacity: 1 } } },
-    [touchOnly]: { pointerEvents: 'none' },
+    // Move the touch thumb out into the gutter rather than taking space from nearby controls.
+    [touchOnly]: { insetInlineEnd: 0, width: toRem(8), pointerEvents: 'none' },
     // Keep overflowing scrollbars visible in forced-colors mode where native bars are hidden.
     '(forced-colors: active)': {
       opacity: 1,
@@ -75,13 +75,12 @@ export const Thumb = style({
     [touchOnly]: {
       selectors: {
         [`${Track}[data-overflow="true"][data-active="true"] &`]: { pointerEvents: 'auto' },
-        // Only the thumb's height intercepts touch, even in the transparent area inward of it.
+        // Use the whole gutter at the thumb's height, without reaching into the content.
         '&::before': {
           content: '',
           position: 'absolute',
           insetBlock: 0,
-          insetInlineStart: fallbackVar(thumbTouchInset, toRem(-16)),
-          insetInlineEnd: 0,
+          insetInline: toRem(-1),
         },
       },
     },

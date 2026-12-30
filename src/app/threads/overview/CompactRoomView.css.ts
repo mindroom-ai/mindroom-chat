@@ -9,7 +9,7 @@ import {
 import { DefaultReset, color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
-import { thumbTouchInset, touchOnly, Viewport } from '../../ui/InsetScrollbar.css';
+import { Viewport } from '../../ui/InsetScrollbar.css';
 import { ButtonFace } from '../../ui/kit/Button.css';
 import {
   footerInset,
@@ -61,17 +61,7 @@ const pageTopInset = {
   transitionProperty: 'none',
 };
 
-// Reserve a gutter for the revealed thumb so its touch target never covers card controls.
-const touchScrollbarGutter = style({
-  '@media': {
-    [touchOnly]: {
-      paddingInlineEnd: toRem(20),
-      vars: { [thumbTouchInset]: toRem(-8) },
-    },
-  },
-});
-
-export const View = style([ViewBase, ScrollViewport, roomInsets, touchScrollbarGutter]);
+export const View = style([ViewBase, ScrollViewport, roomInsets]);
 export const ViewPage = style([
   ViewBase,
   Viewport,
@@ -84,7 +74,6 @@ export const ViewPage = style([
     // WebKit can keep the expanded toolbar's scroll adjustment after it closes.
     overflowAnchor: 'none',
   },
-  touchScrollbarGutter,
 ]);
 export const ViewColumns = style([
   ViewBase,

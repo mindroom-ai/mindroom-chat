@@ -102,7 +102,7 @@ test.describe('touch scrollbar', () => {
         const { top, right, height } = button.getBoundingClientRect();
         const y = top + height / 2;
         if (y > thumbBox.top + 1 && y < thumbBox.bottom - 1) {
-          const x = right - 2;
+          const x = right - 6;
           return {
             x,
             y,
@@ -137,11 +137,11 @@ test.describe('touch scrollbar', () => {
     await expect(track).toBeFocused();
     await expect.poll(() => belowViewport(page)).toBeLessThan(1);
     await expect(track).toHaveAttribute('data-active', 'true');
-    expect(await hitAt(page, x, top)).toBe('content');
+    await expect.poll(() => hitAt(page, x, top)).toBe('content');
   });
 
   for (const direction of ['ltr', 'rtl'] as const) {
-    test(`only the revealed thumb and its inward hit area intercept touch (${direction}) @webkit`, async ({
+    test(`only the revealed thumb's edge gutter intercepts touch (${direction}) @webkit`, async ({
       page,
     }) => {
       const { x: trackX, top } = await open(page);
@@ -149,9 +149,10 @@ test.describe('touch scrollbar', () => {
         document.documentElement.dir = dir;
       }, direction);
       const track = scrollbar(page);
-      const inwardX = direction === 'ltr' ? page.viewportSize()!.width - 20 : 20;
+      const edge = direction === 'ltr' ? page.viewportSize()!.width - 1 : 1;
+      const inwardX = edge + (direction === 'ltr' ? -11 : 11);
       const hiddenThumb = (await thumb(page).boundingBox())!;
-      expect(await hitAt(page, inwardX, hiddenThumb.y + hiddenThumb.height / 2)).toBe('content');
+      expect(await hitAt(page, edge, hiddenThumb.y + hiddenThumb.height / 2)).toBe('content');
 
       await track.press('End');
       await expect(track).toHaveAttribute('data-active', 'true');
@@ -165,19 +166,19 @@ test.describe('touch scrollbar', () => {
       const revealedThumb = (await thumb(page).boundingBox())!;
       const y = revealedThumb.y + revealedThumb.height / 2;
       expect(await hitAt(page, revealedThumb.x + revealedThumb.width / 2, y)).toBe('thumb');
-      expect(await hitAt(page, inwardX, y)).toBe('thumb');
-      expect(await hitAt(page, inwardX + (direction === 'ltr' ? -8 : 8), y)).toBe('content');
-      expect(await hitAt(page, inwardX, revealedThumb.y - 2)).toBe('content');
+      expect(await hitAt(page, edge, y)).toBe('thumb');
+      expect(await hitAt(page, inwardX, y)).toBe('content');
+      expect(await hitAt(page, edge, revealedThumb.y - 2)).toBe('content');
       expect(
         await hitAt(page, direction === 'ltr' ? trackX : page.viewportSize()!.width - trackX, top)
       ).toBe('content');
 
       // A stationary touch can leave :hover set until the next tap on some touch browsers.
       await page.getByRole('textbox', { name: 'Example draft' }).focus();
-      await page.touchscreen.tap(inwardX, y);
+      await page.touchscreen.tap(edge, y);
       await expect(track).toHaveAttribute('data-active', 'false');
       await expect(track).toHaveCSS('opacity', '0');
-      expect(await hitAt(page, inwardX, y)).toBe('content');
+      expect(await hitAt(page, edge, y)).toBe('content');
     });
   }
 
@@ -195,7 +196,7 @@ test.describe('touch scrollbar', () => {
     });
     await expect(track).toHaveAttribute('aria-valuenow', '120');
     const box = (await thumb(page).boundingBox())!;
-    const x = page.viewportSize()!.width - 20;
+    const x = page.viewportSize()!.width - 2;
     const y = box.y + box.height * 0.75;
     expect(await hitAt(page, x, y)).toBe('thumb');
 
