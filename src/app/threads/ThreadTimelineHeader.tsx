@@ -12,6 +12,10 @@ import {
 import { THREAD_HEADER_BOTTOM_GAP } from '../ui/styles/threadHeaderSpacing';
 import * as css from './ThreadTimelineHeader.css';
 
+// Keep this rule dynamic so removing it after the last header unmounts can limit
+// WebKit memory growth across visits.
+const focusMarginSheets = new WeakMap<Document, { style: HTMLStyleElement; owners: number }>();
+
 /** Keep the banner in the scrollable content so messages can pass behind its glass. */
 export function ThreadTimelineHeader({
   children,
@@ -33,15 +37,26 @@ export function ThreadTimelineHeader({
     const header = headerRef.current;
     if (!header) return undefined;
     const { ownerDocument } = header;
-    const style = ownerDocument.createElement('style');
-    const headerHeight = `var(${THREAD_HEADER_HEIGHT}, 0px)`;
-    // Without :has(), offset the focus reveal box past the padding while the control stays put.
-    style.textContent = `[${THREAD_HEADER_ATTRIBUTE}] * {
-      scroll-margin-top: calc(-1 * ${headerHeight});
-      scroll-margin-bottom: ${headerHeight};
-    }`;
-    ownerDocument.head.append(style);
-    return () => style.remove();
+    let sheet = focusMarginSheets.get(ownerDocument);
+    if (!sheet) {
+      const style = ownerDocument.createElement('style');
+      const headerHeight = `var(${THREAD_HEADER_HEIGHT}, 0px)`;
+      // Without :has(), offset the focus reveal box past the padding while the control stays put.
+      style.textContent = `[${THREAD_HEADER_ATTRIBUTE}] * {
+        scroll-margin-top: calc(-1 * ${headerHeight});
+        scroll-margin-bottom: ${headerHeight};
+      }`;
+      ownerDocument.head.append(style);
+      sheet = { style, owners: 0 };
+      focusMarginSheets.set(ownerDocument, sheet);
+    }
+    sheet.owners += 1;
+    return () => {
+      sheet.owners -= 1;
+      if (sheet.owners !== 0) return;
+      sheet.style.remove();
+      focusMarginSheets.delete(ownerDocument);
+    };
   }, []);
 
   // The scroll container is an ancestor; its ref attaches after child layout effects.
