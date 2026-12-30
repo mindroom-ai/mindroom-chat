@@ -34,7 +34,11 @@ import { areMessageSearchRoomsEqual, normalizeMessageSearchRooms } from './messa
 import { SearchResultItem } from './SearchResultItem';
 import { SearchRoomPicker } from './MessageSearchFilters';
 import { parseRecallQuery } from './recallIndex';
-import { projectSearchPages, useMessageSearch, useSearchRemovalRevision } from './useMessageSearch';
+import {
+  projectSearchPages,
+  useMessageSearch,
+  useSearchProjectionRevision,
+} from './useMessageSearch';
 import { useOpenSearchResult, useSearchSelection } from './useOpenSearchResult';
 import { useSearchOriginalQueries } from './useSearchOriginalQueries';
 import {
@@ -135,7 +139,7 @@ export function MessageSearch({
   );
   const sessionId = useActiveSession()?.sessionId;
   const titles = useThreadSummaryStateMaps(sessionId, roomIds);
-  const removalRevision = useSearchRemovalRevision(sessionId, roomIds);
+  const projectionRevision = useSearchProjectionRevision(client, sessionId, roomIds);
   const editRefs = useMemo(
     () => searchEditOriginalRefs(found?.flatMap(({ items }) => items) ?? []),
     [found]
@@ -156,9 +160,9 @@ export function MessageSearch({
     [client, found, term, titles, sessionId, originals]
   );
   const pages = useMemo(() => {
-    void removalRevision;
+    void projectionRevision;
     return project().pages;
-  }, [project, removalRevision]);
+  }, [project, projectionRevision]);
   const roomScope = rooms?.join('\u0000');
   const visit = useMemo(
     () => ({ client, sessionId, term, roomScope, order }),

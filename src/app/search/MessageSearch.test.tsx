@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   Room,
@@ -19,6 +20,7 @@ import {
 import { storeThreadSummaryInState } from '../event-store/threads/threadSummaryState';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { MessageSearch } from './MessageSearch';
 
@@ -257,6 +259,57 @@ it.each(['notice', 'edit', 'root', 'fallback'] as const)(
     expect(search).toHaveBeenCalledTimes(1);
   }
 );
+
+it('withdraws a displayed detached title on sync without disturbing the matching reply', async () => {
+  const { rooms, search, fetchRoomEvent } = mount();
+  const room = rooms[0]!;
+  const { roomId } = room;
+  const root = '$retained-sync-root';
+  const relation = { rel_type: 'm.thread', event_id: root };
+  const notice = hit('$retained-sync-title', roomId, 'Purple lantern draft', 2, {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': true,
+    'm.relates_to': relation,
+  });
+  const reply = hit('$retained-sync-reply', roomId, 'Purple lantern checklist', 1, {
+    'm.relates_to': relation,
+  });
+  const edit = hit('$retained-sync-edit', roomId, '* Budget approved', 3, {
+    'm.new_content': { ...notice.result.content, body: 'Budget approved' },
+    'm.relates_to': { rel_type: 'm.replace', event_id: notice.result.event_id },
+  });
+  const stop = keepSyncedEdits(room.client);
+  try {
+    search.mockResolvedValueOnce(response([notice, reply]));
+    submit('"purple lantern"');
+    expect(await screen.findAllByRole('button', { name: 'Open' })).toHaveLength(2);
+    expect(screen.getByRole('status').textContent).toMatch(/^2 results/);
+    expect(screen.getByRole('group', { name: 'AI thread summary' }).textContent).toContain(
+      'Purple lantern draft'
+    );
+    expect(room.findEventById(notice.result.event_id)).toBeUndefined();
+
+    act(() => {
+      room.client.emit(ClientEvent.Event, new MatrixEvent(edit.result));
+    });
+
+    expect(screen.queryByRole('group', { name: 'AI thread summary' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toMatch(/^1 result/);
+    const open = screen.getByRole('button', { name: 'Open' });
+    expect(open.closest('article')?.textContent).toContain('Purple lantern checklist');
+    fireEvent.click(open);
+    expect(openRoom.thread).toHaveBeenCalledExactlyOnceWith(
+      roomId,
+      root,
+      reply.result.event_id,
+      expect.anything()
+    );
+    expect(search).toHaveBeenCalledOnce();
+    expect(fetchRoomEvent).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
 
 it.each([
   'superseded',

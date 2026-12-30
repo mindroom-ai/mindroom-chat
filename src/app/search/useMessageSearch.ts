@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import {
   EventType,
@@ -6,6 +6,7 @@ import {
   type IResultContext,
   type ISearchRequestBody,
   type ISearchResponse,
+  type MatrixClient,
   RelationType,
   type Room,
   SearchOrderBy,
@@ -14,6 +15,7 @@ import {
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
 } from '../event-store/cache/eventRepository';
+import { onSyncedEdit } from '../matrix/client/syncedEdits';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
@@ -263,14 +265,37 @@ const searchHitTier = (
   return matches(latest ?? body) ? tier : undefined;
 };
 
-export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>
-  useSyncExternalStore(
+export const useSearchProjectionRevision = (
+  client: MatrixClient,
+  sessionId: string | undefined,
+  roomIds: string[]
+) => {
+  const edits = useRef(0);
+  return useSyncExternalStore(
     useCallback(
-      (notify) => (sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {}),
-      [sessionId]
+      (notify) => {
+        const stopRemovals = sessionId
+          ? subscribeAllThreadsInvalidation(sessionId, notify)
+          : undefined;
+        const stopEdits = roomIds.length
+          ? onSyncedEdit((owner, edit) => {
+              // An ordinary reply can borrow its title from a different event in this room.
+              const roomId = edit.getRoomId();
+              if (owner !== client || !roomId || !roomIds.includes(roomId)) return;
+              edits.current += 1;
+              notify();
+            })
+          : undefined;
+        return () => {
+          stopEdits?.();
+          stopRemovals?.();
+        };
+      },
+      [client, roomIds, sessionId]
     ),
-    () => sessionId && getAllThreadsRevision(sessionId, roomIds)
+    () => `${edits.current}:${sessionId ? getAllThreadsRevision(sessionId, roomIds) : ''}`
   );
+};
 
 /** Server-side message search (`POST /search`), one page at a time. */
 export const useMessageSearch = ({

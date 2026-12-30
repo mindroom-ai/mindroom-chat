@@ -42,7 +42,7 @@ import {
 import {
   projectSearchPages,
   useMessageSearch,
-  useSearchRemovalRevision,
+  useSearchProjectionRevision,
 } from '../search/useMessageSearch';
 import { useOpenSearchResult, useSearchSelection } from '../search/useOpenSearchResult';
 import { useSearchOriginalQueries } from '../search/useSearchOriginalQueries';
@@ -179,7 +179,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   useLoadedRoomMembers(client, pageRoomIds);
   const summaryMaps = useThreadSummaryStateMaps(sessionId, pageRoomIds);
 
-  useSearchRemovalRevision(sessionId, pageRoomIds);
+  useSearchProjectionRevision(client, sessionId, pageRoomIds);
   const source =
     page?.items.filter(({ event }) => {
       const room = client.getRoom(event.room_id);

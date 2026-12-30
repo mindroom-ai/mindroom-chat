@@ -4,7 +4,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import {
+  ClientEvent,
   createClient,
+  type MatrixClient,
   MatrixEvent,
   Room,
   SearchOrderBy,
@@ -24,6 +26,7 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../threads/cross-room/crossRoomThreadIndex';
+import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { parseRecallQuery } from '../search/recallIndex';
@@ -100,7 +103,10 @@ const { accountData, client, navigate, openResult, pending, roomEvents, rooms } 
 });
 
 vi.mock('../matrix/hooks/useIgnoredUsers', () => ({ useIgnoredUsers: () => accountData.ignored }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
+const matrix = vi.hoisted(() => ({ override: undefined as MatrixClient | undefined }));
+vi.mock('../matrix/hooks/useMatrixClient', () => ({
+  useMatrixClient: () => matrix.override ?? client,
+}));
 vi.mock('../matrix/session/useSessionStore', () => ({
   useActiveSession: () => ({ sessionId: 'test-session' }),
 }));
@@ -199,6 +205,7 @@ const searchHits = async (res: ISearchResponse, qc?: QueryClient, text = 'walrus
 
 afterEach(() => {
   cleanup();
+  matrix.override = undefined;
   pending.length = 0;
   roomEvents.clear();
   rooms.clear();
@@ -1027,6 +1034,60 @@ it.each([
     }
   }
 );
+
+it('refreshes a retained reply breadcrumb when a detached title is edited on sync', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: client.getUserId() });
+  const room = new Room(ROOM, mx, client.getUserId());
+  vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+  vi.spyOn(room, 'membersLoaded').mockReturnValue(true);
+  const search = vi.spyOn(mx, 'search').mockImplementation(client.search);
+  const fetch = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockRejectedValue(new Error('Unexpected event fetch'));
+  mx.store.storeRoom(room);
+  matrix.override = mx;
+  const stop = keepSyncedEdits(mx);
+  try {
+    const root = '$breadcrumb-sync-root';
+    const title = hitOf(
+      '$breadcrumb-sync-title',
+      'Purple lantern draft',
+      titleContent('Purple lantern draft', root)
+    );
+    const reply = hitOf('$breadcrumb-sync-reply', 'Purple lantern checklist', {
+      'm.relates_to': threadRelation(root),
+    });
+    const edit = hitOf('$breadcrumb-sync-edit', '* Budget approved', {
+      'm.new_content': titleContent('Budget approved', root),
+      'm.relates_to': { rel_type: 'm.replace', event_id: title.result.event_id },
+    });
+    edit.result.origin_server_ts += 1;
+    const { result } = await searchHits(responseOf(title, reply), undefined, '"purple lantern"');
+    const id = recallTargetKey('message', ROOM, reply.result.event_id);
+    const breadcrumb = () => result.current.items.find((row) => row.id === id);
+    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    expect(breadcrumb()?.threadName).toBe('Purple lantern draft');
+    expect(room.findEventById(title.result.event_id)).toBeUndefined();
+
+    act(() => {
+      mx.emit(ClientEvent.Event, new MatrixEvent(edit.result));
+    });
+
+    expect(result.current.items.map((row) => row.id)).toEqual([id]);
+    expect(breadcrumb()?.threadName).toBe('Budget approved');
+    expect(breadcrumb()?.snippet).toBe('Purple lantern checklist');
+    breadcrumb()?.onSelect();
+    expect(openResult).toHaveBeenCalledExactlyOnceWith(
+      ROOM,
+      { mainEventId: reply.result.event_id, threadRootId: root },
+      { authorize: expect.any(Function) }
+    );
+    expect(search).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
 
 it('shares a pending original lookup when the cold edit is selected', async () => {
   client.fetchRoomEvent.mockReturnValueOnce(new Promise<never>(() => {}));
