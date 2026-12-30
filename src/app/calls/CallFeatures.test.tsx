@@ -6,6 +6,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ClientBindAtoms } from '../shell/ClientBindAtoms';
 import { CallFeatures } from './CallFeatures';
+import type { CallPhase } from './RoomCall';
+import { withdrawLeftoverMemberships } from './callResume';
 import { activeCallAtom, callPanelRoomAtom, type ActiveCall } from './callStore';
 import { getCallWindowSettingsAtom } from './window/callWindowState';
 import { CallTranscription } from './transcription/CallTranscription';
@@ -78,7 +80,11 @@ const mount = (store: ReturnType<typeof createStore>) => {
   return () => act(() => renderer?.unmount());
 };
 
-const runningCall = (withdrawal = Promise.resolve(), microphone = true) => {
+const runningCall = (
+  withdrawal = Promise.resolve(),
+  microphone = true,
+  phase: CallPhase = 'connected'
+) => {
   const leave = vi.fn(() => withdrawal);
   const active = {
     kind: 'room',
@@ -86,9 +92,9 @@ const runningCall = (withdrawal = Promise.resolve(), microphone = true) => {
       room: { roomId: '!call:calls.test' },
       leave,
       get stopped() {
-        return leave.mock.calls.length > 0;
+        return phase === 'failed' || leave.mock.calls.length > 0;
       },
-      getState: () => ({ phase: 'connected', microphone, camera: false, devices: {} }),
+      getState: () => ({ phase, microphone, camera: false, devices: {} }),
       getResumeInputs: () => ({ microphone, camera: false }),
     },
   } as unknown as ActiveCall;
@@ -299,6 +305,40 @@ describe('CallFeatures', () => {
       withdrawn();
     }
   });
+
+  it.each([
+    { phase: 'failed', leaving: false, keepRoom: false },
+    { phase: 'connected', leaving: false, keepRoom: true },
+    { phase: 'connected', leaving: true, keepRoom: true },
+  ] as const)(
+    'cleans up on first sync with a $phase replacement call (leaving: $leaving)',
+    async ({ phase, leaving, keepRoom }) => {
+      vi.mocked(withdrawLeftoverMemberships).mockClear();
+      rememberAgentCall();
+      let finishLeave!: () => void;
+      const withdrawal = new Promise<void>((resolve) => {
+        finishLeave = resolve;
+      });
+      const { active, leave } = runningCall(withdrawal, true, phase);
+      if (leaving) void leave();
+      const store = createStore();
+      store.set(activeCallAtom, active);
+      client.syncState = 'SYNCING';
+      const unmount = mount(store);
+      try {
+        await vi.waitFor(() =>
+          expect(withdrawLeftoverMemberships).toHaveBeenCalledWith(
+            client,
+            keepRoom ? active.call.room.roomId : undefined
+          )
+        );
+        expect(sessionStorage.getItem(RESUME_KEY)).toBeNull();
+      } finally {
+        finishLeave();
+        unmount();
+      }
+    }
+  );
 
   it('takes an agent call up again without restoring its old camera', async () => {
     rememberAgentCall();
