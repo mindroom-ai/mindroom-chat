@@ -127,14 +127,10 @@ function RoomAccessSession({
       setLiveMembership(next);
       const current = attemptRef.current;
       if (matchesEnum(next, Membership.Join)) {
-        if (
-          current?.syncJoinVisit !== undefined &&
-          current.kind === 'join' &&
-          current.status !== 'failed'
-        ) {
-          if (fromSync) setSyncedJoin(current);
-          // A refreshed summary must not consume this visit's handoff before sync.
-          else if (current.syncJoinVisit === syncJoinVisit) return;
+        if (current?.kind === 'join' && current.status !== 'failed') {
+          // Keep Join busy until the SDK catches up, even if the summary knows we joined.
+          if (!fromSync) return;
+          if (current.syncJoinVisit !== undefined) setSyncedJoin(current);
         }
         setAttempt(undefined);
         setDialogOpen(false);
@@ -152,7 +148,7 @@ function RoomAccessSession({
         setAttempt(undefined);
       }
     },
-    [setAttempt, syncJoinVisit]
+    [setAttempt]
   );
 
   const summaryRef = useRef(summaryMembership);

@@ -483,7 +483,7 @@ describe('invite handoff in the existing room and Space routes', () => {
       return null;
     }
     const pathname =
-      local || knock || unresolved === 'event'
+      local || knock || unresolved === 'event' || refreshSummary
         ? `/room/${encodeURIComponent(local || refetch || unresolved ? alias : roomId)}/${encodeURIComponent(eventId)}`
         : unresolved === 'section'
           ? getThreadsRoomPath(alias, eventId)
@@ -656,17 +656,23 @@ describe('invite handoff in the existing room and Space routes', () => {
   );
 
   it.each([
-    ['knock-event', false],
-    ['invite-room', false],
-    ['invite-room', true],
+    ['knock-event', 'alias', false],
+    ['invite-room', 'alias', false],
+    ['invite-room', 'alias', true],
+    ['invite-room', 'room ID', false],
   ] as const)(
-    'handles a focus-refreshed joined summary before SDK sync for %s (cancelled: %s)',
-    async (scenario, cancelled) => {
-      const f = await open(scenario, 'event', true);
+    'handles a focus-refreshed joined summary before SDK sync for %s via %s (cancelled: %s)',
+    async (scenario, address, cancelled) => {
+      const byId = address === 'room ID';
+      const f = await open(scenario, byId ? undefined : 'event', true);
       const expectSummary = async (membership: string) => {
         await act(async () => {
           await vi.waitFor(() => {
-            const summary = f.queryClient.getQueryData(['room-summary', alias, [via]]);
+            const summary = f.queryClient.getQueryData([
+              'room-summary',
+              byId ? roomId : alias,
+              [via],
+            ]);
             expect(summary).toMatchObject({ membership });
           });
         });
@@ -687,6 +693,8 @@ describe('invite handoff in the existing room and Space routes', () => {
           f.finish();
         });
         expect(f.replaces).toEqual([]);
+        const decline = f.button('Decline');
+        expect(decline?.props.disabled).toBe(true);
         act(() => {
           focusManager.setFocused(false);
           focusManager.setFocused(true);
@@ -697,9 +705,10 @@ describe('invite handoff in the existing room and Space routes', () => {
           expect(f.button('Join')).toBeUndefined();
         });
         expect(f.client.getRoomSummary).toHaveBeenCalledTimes(2);
-        expect(f.client.getRoomIdForAlias).toHaveBeenCalledTimes(2);
+        expect(f.client.getRoomIdForAlias).toHaveBeenCalledTimes(byId ? 0 : 2);
         expect(f.replaces).toEqual([]);
-        const declineWasDisabled = f.button('Decline')?.props.disabled;
+        expect(f.button('Decline')).toBe(decline);
+        expect(decline?.props.disabled).toBe(true);
         if (cancelled) act(() => f.sync('leave'));
         act(() => f.sync('join'));
         if (cancelled) {
@@ -710,7 +719,6 @@ describe('invite handoff in the existing room and Space routes', () => {
           expect(f.router.state.location).toMatchObject({ pathname, search, hash, state });
           expect(f.replaces).toEqual([pathname]);
           expect(f.landed).toHaveBeenCalledOnce();
-          expect(declineWasDisabled).toBe(true);
         }
       } finally {
         f.close();
