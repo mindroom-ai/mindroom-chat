@@ -245,7 +245,7 @@ function AgentRenderBody({
               );
           } else if (slot) {
             return slot.kind === 'restartSeam' ? (
-              <RestartSeam count={slot.count} />
+              <RestartSeam count={slot.count} groupAdjacent />
             ) : (
               (renderQuestionCard?.(true) ?? null)
             );
