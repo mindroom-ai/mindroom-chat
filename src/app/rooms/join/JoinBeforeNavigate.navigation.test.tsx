@@ -154,6 +154,18 @@ it.each([
     direct: true,
   },
   {
+    label: 'Direct event updated during Join',
+    pathname: canonical,
+    landing: directEvent,
+    directUpdate: 'before-response',
+  },
+  {
+    label: 'Home event when Direct is updated after Join',
+    pathname: canonical,
+    landing: homeEvent,
+    directUpdate: 'after-response',
+  },
+  {
     label: 'offline alias',
     pathname: canonicalAliasEvent,
     landing: homeEvent,
@@ -174,6 +186,13 @@ it.each([
     landing: directEvent,
     retry: true,
     direct: true,
+  },
+  {
+    label: 'bare Direct alias updated during Join',
+    pathname: bareAliasEvent,
+    landing: directEvent,
+    retry: true,
+    directUpdate: 'before-response',
   },
   {
     label: 'Home space alias retry',
@@ -214,6 +233,7 @@ it.each([
     retry,
     lateInviteRule,
     direct,
+    directUpdate,
     offline,
     space = label === 'Space threads',
     cached,
@@ -223,9 +243,18 @@ it.each([
     const store = createStore();
     const queryClient = makeQueryClient();
     const events = new EventEmitter();
-    const joinRoom = vi.fn(async () => ({}));
+    let finishJoin = () => {};
+    const joinRoom = vi.fn(async () => {
+      if (directUpdate)
+        await new Promise<void>((resolve) => {
+          finishJoin = resolve;
+        });
+      return {};
+    });
     const knockRoom = vi.fn();
-    if (direct) store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([joinedId]) });
+    const markDirect = () =>
+      store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([joinedId]) });
+    if (direct) markDirect();
     let membership = 'leave';
     let storedAtReplacement = false;
     const room = {
@@ -419,7 +448,15 @@ it.each([
       });
       expect(join?.props.disabled).toBe(false);
       const activate = join?.props.onClick;
+      const navigate = directUpdate ? vi.spyOn(router, 'navigate') : undefined;
       await act(async () => activate());
+      if (directUpdate) {
+        expect(joinRoom).toHaveBeenCalledOnce();
+        expect(router.state.location).toBe(beforeJoin);
+        expect(navigate).not.toHaveBeenCalled();
+        if (directUpdate === 'before-response') await act(async () => markDirect());
+        await act(async () => finishJoin());
+      }
       if (atReplacement) {
         // The receipt moved while the destination was loading, with neither preview listening.
         await act(async () => {
@@ -431,6 +468,11 @@ it.each([
       const handoff = router.state.location;
       expect(handoff).toMatchObject({ ...entry, pathname: httpPath });
       if (beforeJoin.pathname !== httpPath) expect(router.state.historyAction).toBe('REPLACE');
+      if (navigate) expect(navigate).toHaveBeenCalledOnce();
+      if (directUpdate === 'after-response') {
+        await act(async () => markDirect());
+        expect(router.state.location).toBe(handoff);
+      }
       if (atReplacement === 'ban') {
         await vi.waitFor(async () => {
           await act(async () => undefined);
@@ -477,6 +519,7 @@ it.each([
         pathname: finalPath,
       });
       if (finalPath === httpPath) expect(router.state.location).toBe(handoff);
+      if (navigate) expect(navigate).toHaveBeenCalledOnce();
       expect(router.state.historyAction).toBe(finalPath === pathname ? 'POP' : 'REPLACE');
       expect(getRoomIdForAlias.mock.calls).toHaveLength(aliasRoute ? (retry ? 2 : 1) : 0);
       expect(joinRoom).toHaveBeenCalledOnce();

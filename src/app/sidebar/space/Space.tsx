@@ -1,7 +1,7 @@
 import { type ReactNode, useRef } from 'react';
 import { Box, Icon, Icons, Text, type IconSrc } from 'folds';
 import { Navigate, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { PageNav, PageNavContent, PageNavHeader } from '../../ui/page/Page';
@@ -69,6 +69,7 @@ import * as spaceSectionCss from './SpaceRoomSection.css';
  */
 export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const mx = useMatrixClient();
+  const store = useStore();
   const directs = useAtomValue(mDirectAtom);
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const { hasCompletedInitialSync } = useClientStartupContext();
@@ -115,7 +116,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
         viaServers={viaServers}
         joinedPath={(id, isSpace) =>
           !isSpace && (eventId || !routeSegment(pathname, 2))
-            ? canonicalRoomLinkPath(id, eventId, isSpace, directs.has(id))
+            ? canonicalRoomLinkPath(id, eventId, isSpace, store.get(mDirectAtom).has(id))
             : undefined
         }
       />

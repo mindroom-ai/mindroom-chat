@@ -150,7 +150,7 @@ export function RoomRoute({
         viaServers={viaServers}
         joinedPath={(id, isSpace) =>
           redirectToCanonical || isSpace
-            ? canonicalRoomLinkPath(id, eventId, isSpace, directs.has(id))
+            ? canonicalRoomLinkPath(id, eventId, isSpace, store.get(mDirectAtom).has(id))
             : undefined
         }
       />
