@@ -1,6 +1,7 @@
 import {
   ClientEvent,
   EventStatus,
+  EventType,
   MatrixEventEvent,
   RelationType,
   type IEvent,
@@ -236,15 +237,18 @@ export const getFinishingEdit = (
 /**
  * Unread evidence from sync, not the reply's displayed revision.
  * A later checkpoint can replace the text without retracting the server notification.
+ * Opaque listings require encrypted evidence; only callers with SDK placement opt into plaintext.
  */
 export const getSyncedWireFinish = (
   room: Room,
-  { event_id: id, sender }: Partial<Pick<IEvent, 'event_id' | 'sender'>>
+  { event_id: id, sender }: Partial<Pick<IEvent, 'event_id' | 'sender'>>,
+  allowPlaintext = false
 ): MatrixEvent | undefined => {
   if (!id || room.client !== client) return undefined;
   const finish = finishingEdits.get(id);
   if (
-    finish?.isEncrypted() &&
+    (finish?.isEncrypted() ||
+      (allowPlaintext && finish?.getWireType() === EventType.RoomMessage)) &&
     (!finish.status || finish.status === EventStatus.SENT) &&
     finish.getRoomId() === room.roomId &&
     finish.getSender() === sender &&

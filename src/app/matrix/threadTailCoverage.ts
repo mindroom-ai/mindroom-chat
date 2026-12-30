@@ -205,7 +205,7 @@ export const hasThreadActivity = (
       follows(finish.event, parent);
     if (uncovered(edit)) return true;
     // A newer same-sender checkpoint can replace the finish in the SDK buffer, not the count.
-    const finish = getSyncedWireFinish(room, { event_id: parent, sender: edit.getSender() });
+    const finish = getSyncedWireFinish(room, { event_id: parent, sender: edit.getSender() }, true);
     return !!finish && uncovered(finish);
   };
   const summaryActivity = (reply: MatrixEvent | null | undefined) =>

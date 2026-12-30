@@ -1037,6 +1037,12 @@ describe('unread counts of an encrypted room', () => {
       plaintext: true,
     },
     {
+      order: 'displaced plaintext finish then same-sender retry before the receipt',
+      relistAt: 'after',
+      plaintext: true,
+      resume: true,
+    },
+    {
       order: 'displaced finish then same-sender retry after the receipt',
       relistAt: 'after',
       decryptFinish: true,
@@ -1183,13 +1189,34 @@ describe('unread counts of an encrypted room', () => {
         expect(getFinishingEdit(detached)).toBe(f.find(finish.event_id));
       }
       if (resume) {
-        const newer = encrypted('$listed-later', AGENT, 50, replacesParent);
-        if (bundledOnly || refresh) newer.content['io.mindroom.stream_status'] = 'streaming';
+        const newer = wireEvent('$listed-later', AGENT, 50, replacesParent);
+        if (plaintext) {
+          newer.content = { ...editContent('streaming'), 'm.relates_to': replacesParent };
+          f.serverHolds([{ ...parent, unsigned: { 'm.relations': { 'm.replace': newer } } }]);
+          fetchParent.mockClear();
+        }
+        if (bundledOnly || refresh || plaintext)
+          newer.content['io.mindroom.stream_status'] = 'streaming';
         await deliver([newer]);
-        await f.decrypt(f.find(newer.event_id), {
-          ...editContent('streaming'),
-          'm.relates_to': replacesParent,
-        });
+        const retry = f.find(newer.event_id);
+        if (plaintext) {
+          expect(fetchParent).toHaveBeenCalledWith(ROOM, parent.event_id);
+          expect(findReply(thread, parent.event_id)).toBeUndefined();
+          expect(room.findEventById(parent.event_id)).toBeUndefined();
+          expect(thread.replayEvents).toEqual([retry]);
+          expect(retry.getThread()).toBe(thread);
+          expect(getFinishingEdit(detached)).toBe(f.find(finish.event_id));
+          // The same finish must not become evidence for opaque listing callers.
+          expect(getSyncedWireFinish(room, parent)).toBeUndefined();
+          expect(
+            hasThreadActivity(thread, threadActivityOrder(thread, finish.origin_server_ts))
+          ).toBe(false);
+        } else {
+          await f.decrypt(retry, {
+            ...editContent('streaming'),
+            'm.relates_to': replacesParent,
+          });
+        }
         expect(thread.findEventById(newer.event_id)).toBeUndefined();
         if (refresh) {
           const updated = { ...parent, unsigned: { 'm.relations': { 'm.replace': newer } } };
