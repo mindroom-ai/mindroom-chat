@@ -2583,6 +2583,8 @@
       "compactCount_other": "{{count}} taken",
       "jobCountShowing": "{{count}} achtergrondtaken ({{shown}} getoond)",
       "finished": "Voltooid: {{tool}}",
+      "ended": "Beëindigd",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Wacht op jouw antwoord: {{tool}}",
       "jobCountFinished": "{{count}} achtergrondtaken voltooid",
       "groupWorkflows": "Workflows · {{number}}",

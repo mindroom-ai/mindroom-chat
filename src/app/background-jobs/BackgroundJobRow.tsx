@@ -19,14 +19,14 @@ import { getAiRunCompactModelLabel, getAiRunModelLabel } from '../matrix/protoco
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
-import { RunLogo } from '../subagents/RunLogo';
+import { RunLogo, runLogoState } from '../subagents/RunLogo';
 import { useUsageCells } from '../subagents/runUsage';
 import { useAgentProfile } from '../subagents/AgentAvatar';
 import { workflowRunCountsLine } from '../messages/workflow-run/workflowRunLabels';
 import { useThreadTitle } from '../threads/fork/ThreadForkDivider';
 import * as css from './BackgroundJobsBar.css';
 import { VisuallyHidden } from './InlineTyping.css';
-import type { BackgroundJobsBarItem } from './backgroundJobsPresentation';
+import { heldJobLabel, type BackgroundJobsBarItem } from './backgroundJobsPresentation';
 
 /**
  * A job's logo: its run's model, else a sub-agent's agent or a tool's terminal, on a tile with a
@@ -46,12 +46,13 @@ export function JobLogo({
   className?: string;
 }) {
   const agent = useAgentProfile(room, item.agent ?? '');
+  const { heldSubagentOutcome: outcome, run, state } = item;
   return (
     <RunLogo
-      model={item.run?.meta.model}
+      model={run?.meta.model}
       agent={agent}
       kind={item.subagent ? 'agent' : 'tool'}
-      state={item.state}
+      state={outcome && outcome !== 'ended' && run ? runLogoState(run.meta) : state}
       small={small}
       dot={dot}
       className={className}
@@ -216,7 +217,8 @@ export function BackgroundJobRow({
   const [calls, tokens, cost] = useUsageCells(workflowMeta?.usage ?? meta?.usage);
   const described = meta?.title || task;
   const isWorkflow = item.workflow !== undefined;
-  const { headline } = item;
+  const { headline, heldSubagentOutcome: outcome } = item;
+  const failed = outcome === 'failed' || outcome === 'denied';
   const nested = item.depth > 0;
   // A sub-agent names the tool it calls; a tool job's headline is its tool already.
   const tool = item.subagent ? item.activity?.tool : undefined;
@@ -350,8 +352,11 @@ export function BackgroundJobRow({
               </span>
             ))}
           {item.finished && (
-            <span className={css.Pill.done} data-job-done>
-              {t('mindroomUi.subagents.completed')}
+            <span
+              className={failed ? css.Pill.failed : css.Pill.ended}
+              data-job-done={outcome === undefined || outcome === 'completed' ? '' : undefined}
+            >
+              {heldJobLabel(t, outcome)}
             </span>
           )}
           {item.stopping && (

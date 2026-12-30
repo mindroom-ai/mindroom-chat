@@ -2705,6 +2705,8 @@
       "compactCount_other": "{{count}} задачи",
       "jobCountShowing": "Фоновых задач: {{count}} (показано: {{shown}})",
       "finished": "Завершено: {{tool}}",
+      "ended": "Завершено",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Ждёт вашего ответа: {{tool}}",
       "jobCountFinished": "Завершено фоновых задач: {{count}}",
       "groupWorkflows": "Рабочие процессы · {{number}}",

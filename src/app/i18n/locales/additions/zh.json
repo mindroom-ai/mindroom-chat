@@ -2522,6 +2522,8 @@
       "compactCount_other": "{{count}} 个任务",
       "jobCountShowing": "{{count}} 个后台任务（显示 {{shown}} 个）",
       "finished": "已完成：{{tool}}",
+      "ended": "已结束",
+      "heldStatus": "{{status}}：{{tool}}",
       "awaitingAnswer": "等待你的回答：{{tool}}",
       "jobCountFinished": "{{count}} 个后台任务已完成",
       "groupWorkflows": "工作流 · {{number}}",

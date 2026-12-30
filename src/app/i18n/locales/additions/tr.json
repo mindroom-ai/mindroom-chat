@@ -2583,6 +2583,8 @@
       "compactCount_other": "{{count}} iş",
       "jobCountShowing": "{{count}} arka plan işi ({{shown}} tanesi gösteriliyor)",
       "finished": "Tamamlandı: {{tool}}",
+      "ended": "Sona erdi",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Yanıtınız bekleniyor: {{tool}}",
       "jobCountFinished": "{{count}} arka plan işi tamamlandı",
       "groupWorkflows": "İş akışları · {{number}}",

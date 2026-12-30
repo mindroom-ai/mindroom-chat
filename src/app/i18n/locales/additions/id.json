@@ -2522,6 +2522,8 @@
       "compactCount_other": "{{count}} tugas",
       "jobCountShowing": "{{count}} tugas latar belakang (menampilkan {{shown}})",
       "finished": "Selesai: {{tool}}",
+      "ended": "Berakhir",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Menunggu jawaban Anda: {{tool}}",
       "jobCountFinished": "{{count}} tugas latar belakang selesai",
       "groupWorkflows": "Alur kerja · {{number}}",

@@ -2583,6 +2583,8 @@
       "compactCount_other": "{{count}} Aufgaben",
       "jobCountShowing": "{{count}} Hintergrundaufgaben ({{shown}} angezeigt)",
       "finished": "Abgeschlossen: {{tool}}",
+      "ended": "Beendet",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Wartet auf deine Antwort: {{tool}}",
       "jobCountFinished": "{{count}} Hintergrundaufgaben abgeschlossen",
       "groupWorkflows": "Workflows · {{number}}",

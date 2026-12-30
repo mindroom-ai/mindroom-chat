@@ -1,5 +1,5 @@
 import { Icon, Icons, Text } from 'folds';
-import { IconAlertCircle } from '@tabler/icons-react';
+import { IconAlertCircle, IconCircle } from '@tabler/icons-react';
 import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import { JobLogo } from './BackgroundJobRow';
@@ -25,6 +25,9 @@ export function BackgroundJobsTitle({
   const { t } = useTranslation();
   const { summary } = model;
   const finished = model.items.every((item) => item.finished);
+  const hasOtherOutcome = model.items.some(
+    ({ heldSubagentOutcome }) => heldSubagentOutcome && heldSubagentOutcome !== 'completed'
+  );
   const logos = model.items.filter((item) => item.subagent).slice(0, STACKED_LOGOS);
   const counts = [
     summary.subagents > 0 && t('mindroomUi.subagents.nested', { count: summary.subagents }),
@@ -39,7 +42,11 @@ export function BackgroundJobsTitle({
   return (
     <>
       <span className={css.TitleIcon}>
-        <Icon src={finished ? Icons.Check : Icons.Clock} size="100" aria-hidden />
+        {finished && hasOtherOutcome ? (
+          <IconCircle size="1rem" aria-hidden />
+        ) : (
+          <Icon src={finished ? Icons.Check : Icons.Clock} size="100" aria-hidden />
+        )}
       </span>
       <Text as="span" size="T200" truncate title={model.heading} className={css.Title}>
         {model.heading}

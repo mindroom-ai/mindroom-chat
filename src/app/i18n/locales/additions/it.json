@@ -2644,6 +2644,8 @@
       "compactCount_other": "{{count}} attività",
       "jobCountShowing": "{{count}} attività in background ({{shown}} mostrate)",
       "finished": "Completato: {{tool}}",
+      "ended": "Terminato",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "In attesa della tua risposta: {{tool}}",
       "jobCountFinished": "{{count}} attività in background completate",
       "groupWorkflows": "Flussi di lavoro · {{number}}",

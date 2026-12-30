@@ -7,6 +7,12 @@ import {
   type BackgroundJob,
   type BackgroundJobWaitingOn,
 } from '../matrix/protocol/backgroundJobsContract';
+import {
+  isActiveSubagentStatus,
+  isFailedRun,
+  isRestartInterrupted,
+  type SubagentMeta,
+} from '../matrix/protocol/subagentFrame';
 import type { SubagentRun } from '../messages/live/subagentRunStore';
 import type { WorkflowRunEntry } from '../messages/live/workflowRunStore';
 import { workflowRunHeading } from '../messages/workflow-run/workflowRunLabels';
@@ -26,6 +32,8 @@ export type BackgroundJobsBarItem = {
   stopping: boolean;
   // It ended, and the bar keeps it while the agent's reply goes on; nothing is left to stop.
   finished: boolean;
+  // A held sub-agent job's outcome, distinct from its removal from the live jobs list.
+  heldSubagentOutcome?: HeldSubagentOutcome;
   // A sub-agent's run, which the room's Sub-agents panel shows: its row's name opens the panel.
   subagent: boolean;
   headline: string;
@@ -56,6 +64,19 @@ export type JobActivity = ToolActivity;
 export type JobKind = 'workflow' | 'subagent' | 'tool';
 
 export type JobState = 'running' | 'waiting' | 'stopping' | 'finished';
+
+type HeldSubagentOutcome =
+  'ended' | 'completed' | 'failed' | 'denied' | 'interrupted' | 'cancelled';
+
+const heldSubagentOutcomeOf = (meta?: SubagentMeta): HeldSubagentOutcome => {
+  if (!meta || isActiveSubagentStatus(meta.status)) return 'ended';
+  if (isFailedRun(meta)) return meta.status === 'denied' ? 'denied' : 'failed';
+  if (isRestartInterrupted(meta)) return 'interrupted';
+  return meta.status === 'completed' || meta.status === 'cancelled' ? meta.status : 'ended';
+};
+
+export const heldJobLabel = (t: TFunction, outcome: HeldSubagentOutcome = 'completed'): string =>
+  outcome === 'ended' ? t('mindroomUi.backgroundJobs.ended') : t(`mindroomUi.subagents.${outcome}`);
 
 export type BackgroundJobsBarModel = {
   // How the jobs stand, the bar's name: one job's state and name, or how many run.
@@ -160,7 +181,7 @@ const joinJob = (
   }
   if (job.kind === 'subagent') {
     const run = runOfJob(runs, job);
-    // A job the bar holds after it ended is done, though its run's last frame may not be in yet.
+    // Don't show activity once the job ends, even if the run's last frame hasn't arrived yet.
     const activity =
       details && run && job.status !== FINISHED_JOB_STATUS ? runToolCall(run) : undefined;
     return {
@@ -256,6 +277,9 @@ export const presentBackgroundJobs = (
       ...(isWorkflow ? { workflow: job.workflow ?? '' } : {}),
       stopping,
       finished,
+      ...(subagent && finished
+        ? { heldSubagentOutcome: heldSubagentOutcomeOf(joined.run?.meta) }
+        : {}),
       state,
       subagent,
       ...(hint ? { hint } : {}),
@@ -350,7 +374,14 @@ export const presentBackgroundJobs = (
       ? t('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 })
       : t('mindroomUi.backgroundJobs.jobTotal', { count: 1 }));
   const one = { heading, ...model };
-  if (finished) return { title: t('mindroomUi.backgroundJobs.finished', { tool }), ...one };
+  if (finished) {
+    const outcome = item.heldSubagentOutcome;
+    const title =
+      outcome === undefined || outcome === 'completed'
+        ? t('mindroomUi.backgroundJobs.finished', { tool })
+        : t('mindroomUi.backgroundJobs.heldStatus', { status: heldJobLabel(t, outcome), tool });
+    return { title, ...one };
+  }
   if (item.stopping) return { title: t('mindroomUi.backgroundJobs.stoppingJob', { tool }), ...one };
   if (item.waitingOn !== undefined)
     return { title: t(waitingTitles[item.waitingOn], { tool }), ...one };

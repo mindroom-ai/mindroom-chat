@@ -2522,6 +2522,8 @@
       "compactCount_other": "작업 {{count}}개",
       "jobCountShowing": "백그라운드 작업 {{count}}개 ({{shown}}개 표시)",
       "finished": "완료됨: {{tool}}",
+      "ended": "종료됨",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "답변 대기 중: {{tool}}",
       "jobCountFinished": "백그라운드 작업 {{count}}개 완료됨",
       "groupWorkflows": "워크플로 · {{number}}",

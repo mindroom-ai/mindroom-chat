@@ -86,7 +86,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   Resumed: 'Resumed',
   Activity: 'Activity',
   Preview: 'Preview',
-  Pill: { waiting: 'Pill', stopping: 'Pill', done: 'Pill' },
+  Pill: { waiting: 'Pill', stopping: 'Pill', ended: 'Pill', failed: 'Pill' },
   PillButton: 'PillButton',
   PillHint: 'PillHint',
   PillText: 'PillText',
@@ -944,6 +944,86 @@ const continuation = subagentJob('next', {
 });
 const jobModelText = () => container.querySelector('[data-job-model]')?.textContent;
 
+it("updates a held sub-agent's unknown outcome when its failure arrives and still opens the run", async () => {
+  const subagent = 'session-empty';
+  ingestRun('previous-pass', {
+    subagent,
+    status: 'failed',
+    interruptedByRestart: true,
+    endedAt: 2,
+  });
+  state.jobs = [subagentJob('empty', { subagent, run: 'run-empty' })];
+  render();
+  state.jobs = [];
+  render();
+  expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
+    'mindroomUi.backgroundJobs.ended'
+  );
+  expect(container.querySelector('[data-job-done], [data-cancel-job], [data-job-open]')).toBeNull();
+
+  const task = 'Summarize the release notes';
+  ingestRun('empty', { subagent, task, startedAt: 3 });
+  expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
+    'mindroomUi.backgroundJobs.ended'
+  );
+  expand();
+  ingestRun(
+    'empty',
+    {
+      subagent,
+      task,
+      startedAt: 3,
+      status: 'failed',
+      endedAt: 4,
+      result: 'No answer was returned.',
+    },
+    [],
+    1
+  );
+  const failure = 'mindroomUi.subagents.failed';
+  expect(container.querySelector('li')?.textContent).toContain(failure);
+  const label = tr('mindroomUi.backgroundJobs.heldStatus', { status: failure, tool: task });
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(label);
+  expect(title()).toBe(label);
+
+  expand();
+  const row = container.querySelector('[data-job-folded]');
+  expect(row?.textContent).toContain(failure);
+  expect(row?.querySelector('[data-job-done], [data-cancel-job]')).toBeNull();
+  expect(row?.querySelector('[data-job-state]')?.getAttribute('data-job-state')).toBe('stopped');
+  await click(tr('mindroomUi.backgroundJobs.openFor', { name: task }));
+  expect(getDefaultStore().get(pendingRoomDestinationAtom)).toEqual({
+    roomId: room.roomId,
+    threadId: '$thread',
+    id: 'subagents',
+    request: 'run-empty',
+  });
+});
+
+it.each([
+  ['completed', false, 'completed', 'finished'],
+  ['denied', false, 'denied', 'stopped'],
+  ['cancelled', false, 'cancelled', 'stopped'],
+  ['failed', true, 'interrupted', 'finished'],
+] as const)(
+  'labels a held %s run with its actual outcome (restart: %s)',
+  (status, restart, label, dot) => {
+    ingestRun('ended', {
+      status,
+      ...(restart ? { interruptedByRestart: true as const } : {}),
+      endedAt: 2,
+    });
+    state.jobs = [subagentJob('ended', { subagent: 'ended', run: 'run-ended' })];
+    render();
+    state.jobs = [];
+    render();
+    expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
+      `mindroomUi.subagents.${label}`
+    );
+    expect(container.querySelector('[data-job-state]')?.getAttribute('data-job-state')).toBe(dot);
+  }
+);
+
 it('marks a folded resumed turn and only borrows the prior title and previous model', () => {
   showUsageDetails(true);
   ingestRun(session, {
@@ -1053,6 +1133,9 @@ it.each(['frame first', 'removal first'] as const)(
       if (order === 'removal first') {
         removeJob();
         expect(elapsed()).toBe('13s');
+        expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
+          'mindroomUi.backgroundJobs.ended'
+        );
       }
       ingestRun(
         'restarted',
@@ -1073,6 +1156,9 @@ it.each(['frame first', 'removal first'] as const)(
         removeJob();
       }
       expect(elapsed()).toBe('7s');
+      expect(container.querySelector('[data-job-done]')?.textContent).toBe(
+        'mindroomUi.subagents.completed'
+      );
 
       state.jobs = [restarted];
       render();

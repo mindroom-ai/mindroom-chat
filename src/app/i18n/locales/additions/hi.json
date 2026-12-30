@@ -2583,6 +2583,8 @@
       "compactCount_other": "{{count}} कार्य",
       "jobCountShowing": "{{count}} बैकग्राउंड कार्य ({{shown}} दिखाए गए)",
       "finished": "पूरा हुआ: {{tool}}",
+      "ended": "समाप्त",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "आपके उत्तर की प्रतीक्षा में: {{tool}}",
       "jobCountFinished": "{{count}} बैकग्राउंड कार्य पूरे हुए",
       "groupWorkflows": "वर्कफ़्लो · {{number}}",

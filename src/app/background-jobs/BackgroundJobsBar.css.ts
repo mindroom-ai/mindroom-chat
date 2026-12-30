@@ -443,7 +443,8 @@ export const Pill = styleVariants({
     hiddenOnPhone,
   ],
   // A held job's word, at every width: its time has stopped and it has no Stop.
-  done: [pill, { background: color.Secondary.Container, color: color.Secondary.OnContainer }],
+  ended: [pill, { background: color.Secondary.Container, color: color.Secondary.OnContainer }],
+  failed: [pill, { background: color.Critical.Container, color: color.Critical.OnContainer }],
 });
 
 // A waiting pill that acts as its own button (on the folded bar or an openable row), above the row's reach.

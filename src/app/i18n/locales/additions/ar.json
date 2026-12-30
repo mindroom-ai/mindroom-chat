@@ -2827,6 +2827,8 @@
       "compactCount_other": "⁨{{count}}⁩ مهمة",
       "jobCountShowing": "مهام في الخلفية: ⁨{{count}}⁩ (المعروض: ⁨{{shown}}⁩)",
       "finished": "انتهى: ⁨{{tool}}⁩",
+      "ended": "انتهى",
+      "heldStatus": "⁨{{status}}⁩: ⁨{{tool}}⁩",
       "awaitingAnswer": "بانتظار إجابتك: ⁨{{tool}}⁩",
       "jobCountFinished": "مهام منتهية في الخلفية: ⁨{{count}}⁩",
       "groupWorkflows": "سير العمل · ⁨{{number}}⁩",
