@@ -4279,6 +4279,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "فتح المهام المجدولة: ⁨{{schedules}}⁩",
     "thisThread": "سلسلة المحادثة هذه",
     "elsewhereInRoom": "في مواضع أخرى من هذه الغرفة",
     "filterAll": "الكل",

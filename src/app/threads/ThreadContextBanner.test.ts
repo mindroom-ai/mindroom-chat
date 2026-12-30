@@ -25,6 +25,7 @@ import {
   pendingIgnoredThreadsAtom,
 } from '../preferences/roamingIgnoredThreads';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
+import { roomSchedulesDialogAtom } from '../navigation/roomDestinationDialogs';
 import { keepActionForDrag, readThreadDragData } from '../navigation/secondThread';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
@@ -189,7 +190,7 @@ vi.mock('./tags/ThreadTagPicker', () => ({
 vi.mock('./ThreadContextBanner.css', () => ({
   Banner: 'Banner',
   BannerLater: 'BannerLater',
-  TriggerChip: 'TriggerChip',
+  MetadataChip: 'MetadataChip',
   BannerResolved: 'BannerResolved',
   BannerSnoozed: 'BannerSnoozed',
   Collapsed: 'Collapsed',
@@ -2017,10 +2018,10 @@ describe('ThreadContextBanner rendering', () => {
     const tree = JSON.stringify(renderer.toJSON());
 
     expect(tree).toContain('2 scheduled tasks');
-    expect(renderer.root.findByProps({ 'aria-label': '2 pending scheduled tasks' })).toBeTruthy();
+    expect(renderer.root.findByProps({ title: '2 pending scheduled tasks' })).toBeTruthy();
   });
 
-  it('renders the backend cron description when it is the only scheduled task detail', () => {
+  it('opens schedules from the cron chip and keeps the opener', async () => {
     bannerMocks.useThreadHeaderInfo.mockReturnValue({
       scheduledTaskCount: 1,
       nextScheduledTs: undefined,
@@ -2033,9 +2034,18 @@ describe('ThreadContextBanner rendering', () => {
 
     expect(tree).toContain('At 09:00');
     expect(tree).not.toContain('1 scheduled task');
-    expect(
-      renderer.root.findByProps({ 'aria-label': '1 pending scheduled task, At 09:00' })
-    ).toBeTruthy();
+    const chip = renderer.root.findByProps({
+      'aria-label': 'Open scheduled tasks: 1 pending scheduled task, At 09:00',
+    });
+    expect(chip.type).toBe('button');
+    expect(chip.props.title).toBe('1 pending scheduled task, At 09:00');
+    const opener = {} as HTMLButtonElement;
+    await act(async () => chip.props.onClick({ currentTarget: opener }));
+    expect(store.get(roomSchedulesDialogAtom)).toMatchObject({
+      roomId: '!room:example.org',
+      threadId: '$root',
+      opener,
+    });
   });
 
   it('offers Stop ignoring in the banner even without permission to edit tags', async () => {

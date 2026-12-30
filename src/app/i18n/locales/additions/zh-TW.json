@@ -3659,6 +3659,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "開啟排程任務：{{schedules}}",
     "thisThread": "此討論串",
     "elsewhereInRoom": "此房間中的其他位置",
     "filterAll": "全部",

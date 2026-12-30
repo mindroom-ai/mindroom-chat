@@ -3,6 +3,7 @@ import { DestinationTestProvider } from '../navigation/test-utils/DestinationTes
 import { fireEvent } from '@testing-library/react';
 import { act as actInDom, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { createStore, Provider } from 'jotai';
+import { openLocalRoomAction } from '../navigation/destinationContext';
 import { createRoot } from 'react-dom/client';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import {
@@ -259,10 +260,11 @@ const renderDomHeader = (props: RoomViewHeaderProps, viewport = 390, extra?: () 
   host.id = 'root';
   document.body.append(host);
   const root = createRoot(host);
+  const atomStore = createStore();
   const rerender = () =>
     actInDom(() =>
       root.render(
-        <Provider>
+        <Provider store={atomStore}>
           <DestinationTestProvider>
             <PopOutContainerProvider value={host}>
               <RoomViewHeader openThreadId={THREAD} {...props} />
@@ -275,6 +277,7 @@ const renderDomHeader = (props: RoomViewHeaderProps, viewport = 390, extra?: () 
   rerender();
   return {
     host,
+    atomStore,
     rerender,
     resize: (next: number) => {
       width.mockReturnValue(next);
@@ -668,19 +671,52 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     }
   );
 
-  it('groups the room schedules when opened from a desktop thread', () => {
+  it('groups schedules from the thread chip without expanding the header shortcut', () => {
     schedules.events = [schedule('orchard', THREAD), schedule('seeds', null)];
-    const { host, unmount } = renderDomHeader({ hasMindroomAgents: true, threadId: THREAD });
+    const { host, atomStore, unmount } = renderDomHeader(
+      { hasMindroomAgents: true, threadId: THREAD },
+      390,
+      () => <button type="button" data-thread-schedule-chip />
+    );
     try {
       const clock = host.querySelector<HTMLButtonElement>(
         'button[aria-label="Scheduled tasks (2)"]'
       )!;
-      actInDom(() => clock.click());
+      const opener = host.querySelector<HTMLButtonElement>('[data-thread-schedule-chip]')!;
+      actInDom(() =>
+        openLocalRoomAction(atomStore, {
+          id: 'schedules',
+          roomId: ROOM_ID,
+          threadId: THREAD,
+          opener,
+        })
+      );
+      expect(clock.getAttribute('aria-expanded')).toBe('false');
       const headings = document.querySelectorAll('[role="dialog"] h3');
       expect(Array.from(headings, (heading) => heading.textContent)).toEqual([
         'This thread',
         'Elsewhere in this room',
       ]);
+    } finally {
+      unmount();
+    }
+  });
+
+  it('shows the side thread first when pending schedules are present without active agents', () => {
+    const side = '$side:example.org';
+    schedules.events = [schedule('orchard', THREAD), schedule('seeds', side)];
+    const { atomStore, unmount } = renderDomHeader({ hasMindroomAgents: false });
+    try {
+      actInDom(() => {
+        openLocalRoomAction(
+          atomStore,
+          { id: 'schedules', roomId: ROOM_ID, threadId: side },
+          THREAD
+        );
+      });
+      const rows = document.querySelectorAll('[role="dialog"] article');
+      expect(rows[0]?.getAttribute('data-schedule-task-id')).toBe('seeds');
+      expect(rows[0]?.previousElementSibling?.textContent).toBe('This thread');
     } finally {
       unmount();
     }

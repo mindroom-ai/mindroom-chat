@@ -3783,6 +3783,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Geplande taken openen: {{schedules}}",
     "thisThread": "Deze thread",
     "elsewhereInRoom": "Elders in deze ruimte",
     "filterAll": "Alle",

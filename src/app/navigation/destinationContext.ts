@@ -50,7 +50,7 @@ export const openJobPanel = (
 
 export type LocalRoomAction = {
   roomId: string;
-  id: JobPanelId | 'triggers';
+  id: JobPanelId | 'triggers' | 'schedules';
   threadId?: string | null;
   request?: string;
   opener?: HTMLButtonElement;
@@ -62,19 +62,19 @@ export const LocalRoomActionContext = createContext<
 
 export function openLocalRoomAction(
   store: ReturnType<typeof createStore>,
-  { id, roomId, threadId, request, opener }: LocalRoomAction
+  { id, roomId, threadId, request, opener }: LocalRoomAction,
+  hostThreadId = threadId
 ) {
-  if (id !== 'triggers') openJobPanel(store, id, roomId, threadId, request);
-  else
+  if (id === 'schedules' || id === 'triggers')
     openRoomDestinationDialog(
       store,
       roomId,
-      {
-        id: 'room/dialog/triggers',
-        params: request === undefined ? {} : { triggerId: request },
-      },
-      opener
+      { id: `room/dialog/${id}`, params: request === undefined ? {} : { triggerId: request } },
+      opener,
+      hostThreadId ?? undefined,
+      threadId ?? undefined
     );
+  else openJobPanel(store, id, roomId, threadId, request);
 }
 
 export function useLocalRoomAction() {

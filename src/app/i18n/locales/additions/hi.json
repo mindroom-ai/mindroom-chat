@@ -3783,6 +3783,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "निर्धारित कार्य खोलें: {{schedules}}",
     "thisThread": "यह थ्रेड",
     "elsewhereInRoom": "इस रूम में कहीं और",
     "filterAll": "सभी",

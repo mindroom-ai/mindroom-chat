@@ -429,7 +429,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'scheduled-tasks',
       'automation',
       'Can I schedule a message to send automatically tomorrow at 9?',
-      `Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “${t('roomSchedules.title')}” and its count in the room header or ${roomMenu} to see scheduled tasks.`,
+      `Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “${t('roomSchedules.title')}” and its count in the room header or ${roomMenu} to see scheduled tasks. Click the schedule in a thread’s header to find its tasks directly.`,
       ['send later', 'recurring', 'reminder', 'delay'],
       link('room/dialog/schedules', t('roomSchedules.title'))
     ),

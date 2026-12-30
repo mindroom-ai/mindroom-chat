@@ -171,24 +171,35 @@ describe('RoomSchedulesDialog', () => {
     expect(single.host.querySelector('code.inline-code')?.textContent).toBe('db');
     expect(single.host.querySelector('bdi.prompt-mention')?.textContent).toBe('@bot');
     single.unmount();
-
-    const grouped = mountDialog({
-      roomId: '!r:example.org',
-      openThreadId: '$t1',
-      tasks: [
-        makeTask({ taskId: 'in-t', threadId: '$t1', description: 'In thread' }),
-        makeTask({ taskId: 'in-r', threadId: null, description: 'In room' }),
-      ],
-      onClose: vi.fn(),
-      onOpenThread: vi.fn(),
-    });
-    cleanup = grouped.unmount;
-    expect([...grouped.host.querySelectorAll('h3')].map((h) => h.textContent)).toEqual([
-      'This thread',
-      'Elsewhere in this room',
-    ]);
-    expect(grouped.host.querySelector('[role="heading"]')?.getAttribute('aria-level')).toBe('4');
   });
+
+  it.each([true, false])(
+    'groups the open thread and only expands a single match (%s)',
+    (single) => {
+      const grouped = mountDialog({
+        roomId: '!r:example.org',
+        openThreadId: '$t1',
+        tasks: [
+          makeTask({ taskId: 'in-r', description: 'In room' }),
+          makeTask({ taskId: 'in-t', threadId: '$t1', description: 'In thread' }),
+          ...(!single ? [makeTask({ taskId: 'other-in-t', threadId: '$t1' })] : []),
+        ],
+        onClose: vi.fn(),
+        onOpenThread: vi.fn(),
+      });
+      cleanup = grouped.unmount;
+      expect([...grouped.host.querySelectorAll('h3')].map((h) => h.textContent)).toEqual([
+        'This thread',
+        'Elsewhere in this room',
+      ]);
+      expect(grouped.host.querySelector('[role="heading"]')?.getAttribute('aria-level')).toBe('4');
+      const rows = [...grouped.host.querySelectorAll('article')];
+      expect(rows[0]?.textContent).toContain('In thread');
+      expect(rows.filter((row) => row.getAttribute('data-expanded') === 'true')).toEqual(
+        single ? [rows[0]] : []
+      );
+    }
+  );
 
   it('filters by type, auto-expands single filtered match, and resets filter when a category disappears', async () => {
     const once = makeTask({
