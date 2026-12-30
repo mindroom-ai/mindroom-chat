@@ -91,10 +91,10 @@ const runHasProblem = (content: Record<string, unknown>) =>
 
 // Only plain block wrappers and matched tool markers may surround the token in HTML.
 const BLOCK_WRAPPER = /<\/?(?:p|div|br)\s*\/?>/gi;
-const isToken = (text: string) => text.trim() === 'NO_REPLY';
+const isToken = (text: string) => /^NO_REPLY$/i.test(text.trim());
 const isQuietReply = (content: Record<string, unknown>, ts: number): boolean => {
   const { body } = content;
-  if (typeof body !== 'string' || !body.includes('NO_REPLY')) return false;
+  if (typeof body !== 'string' || !/NO_REPLY/i.test(body)) return false;
   const info = getAiRunInfo(content);
   const stream = readOwnStreamStatus(content);
   const finished = isFinishedAgentReply(content);

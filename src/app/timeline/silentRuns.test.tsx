@@ -442,15 +442,24 @@ const shownSourceIds = (container: HTMLElement) =>
 
 describe.each([false, true])('quiet updates in source order (thread=%s)', (thread) => {
   it('counts two audits and an explicitly answered todo once each, and opens the original rows', () => {
-    const { room } = fixture();
+    const { mx, room } = fixture();
     const audits = [run('$one', 1, { prompt_preview: 'Inspect audit one' }), run('$two', 2)];
     const reply = quietReply(6, '$todo', {
-      body: '🔧 `read_item` [1]\n\nNO_REPLY',
-      format: 'org.matrix.custom.html',
-      formatted_body: '<p>🔧 <code>read_item</code> [1]</p><p>NO_REPLY</p>',
-      'io.mindroom.tool_trace': {
-        version: 2,
-        events: [{ type: 'tool_call_completed', tool_name: 'read_item' }],
+      body: 'Checking the sample',
+      'io.mindroom.stream_status': 'streaming',
+    });
+    const completion = event('$finish', 8, 'm.room.message', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: '🔧 `read_item` [1]\n\nNo_Reply',
+        format: 'org.matrix.custom.html',
+        formatted_body: '<p>🔧 <code>read_item</code> [1]</p><p>no_reply</p>',
+        'io.mindroom.stream_status': 'completed',
+        'io.mindroom.tool_trace': {
+          version: 2,
+          events: [{ type: 'tool_call_completed', tool_name: 'read_item' }],
+        },
       },
     });
     const reaction = event('$reaction', 5, 'm.reaction', {
@@ -458,6 +467,11 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
     });
     const rows = [event(ROOT, 0), ...audits, todoWake(), reaction, reply, event('$after', 7)];
     const { container } = render(<QuietTimeline room={room} rows={rows} thread={thread} />);
+    expect(shownSourceIds(container)).toEqual([ROOT, '$todo', '$answer', '$after']);
+    act(() => {
+      reply.makeReplaced(completion);
+      mx.emit(MatrixEventEvent.Replaced, reply);
+    });
     const fold = screen.getByRole('button', { name: 'Checked 3 updates · nothing to report' });
     expect(shownSourceIds(container)).toEqual([ROOT, '$after']);
     fireEvent.click(fold);
@@ -584,7 +598,7 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
         );
         mx.emit(MatrixEventEvent.Replaced, reply);
       });
-    edit(1, 'NO_REPLY');
+    edit(1, 'no_reply');
     expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
     expect(shownSourceIds(container)).toEqual([ROOT]);
     edit(2, 'A finding arrived');

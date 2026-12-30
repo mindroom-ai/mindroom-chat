@@ -1116,12 +1116,12 @@ export function RoomRowsTimeline({
     void rowDataRevision;
     if (!findSearching) return [];
     return timelineFindEntries({
-      events: roomRows,
+      // Index messages before folding so Find can reveal the original row.
+      events: loadedRoomRows,
       hasContentAfter: hasContentAfterRoomRow,
       readHistoricalActivity,
       isSkipped: (event) =>
         isHiddenBeforeFolding(event) || hiddenCanvasIds.has(event.getId() ?? ''),
-      membershipFolds: membershipFolds.view,
       roomFor: () => room,
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
@@ -1129,7 +1129,7 @@ export function RoomRowsTimeline({
       chronologicalRoom,
       sanitizeOptions,
       canvasTitlesFor,
-      getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
+      getAbsoluteIndex: (index) => loadedRoomEntries[index]?.absoluteIndex,
       readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
     });
   }, [
@@ -1141,10 +1141,9 @@ export function RoomRowsTimeline({
     hiddenCanvasIds,
     hasContentAfterRoomRow,
     latestAtTop,
-    membershipFolds.view,
+    loadedRoomEntries,
+    loadedRoomRows,
     room,
-    roomProjection.entries,
-    roomRows,
     readHistoricalActivity,
     rowDataRevision,
     sanitizeOptions,

@@ -7,6 +7,9 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
+import { useFindTarget } from '../../shortcuts/findTarget';
+import type { useTimelineFind } from '../find/useTimelineFind';
 import { workflowContent } from '../../messages/workflow-run/workflowRunEvents.test-utils';
 import {
   create,
@@ -24,6 +27,11 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
+
+vi.mock('../../shortcuts/findTarget', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../shortcuts/findTarget')>()),
+  useFindTarget: vi.fn(),
+}));
 
 vi.mock('../../plugins/pluginEntries', () => ({
   pluginEntries: [
@@ -189,6 +197,72 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       expect(getRenderedEventIds(renderer)).toEqual(['$native-root', '$quiet', '$after']);
     } finally {
       act(() => renderer.unmount());
+    }
+  });
+
+  it('finds and reveals a quiet reply whose room fold starts on an audit', async () => {
+    const { TimelineViewport } = await import('../TimelineViewport');
+    const sender = '@mindroom_fixture:example.org';
+    const audit = makeEvent('$audit', {
+      ts: 1,
+      sender,
+      type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+      content: {
+        'io.mindroom.scheduled_run': {
+          version: 1,
+          task_id: 'sample-check',
+          trigger_event_id: '$trigger',
+          agent_name: 'fixture',
+          outcome: 'no_report',
+          started_at_ms: 0,
+          ended_at_ms: 1,
+          prompt_preview: 'Audit-only text',
+        },
+      },
+    });
+    const prompt = makeEvent('$wake', {
+      ts: 2,
+      sender,
+      content: { msgtype: 'm.text', body: 'Check sample', 'com.mindroom.source_kind': 'scheduled' },
+    });
+    const reply = makeEvent('$quiet', {
+      ts: 3,
+      sender,
+      content: {
+        msgtype: 'm.text',
+        body: 'NO_REPLY',
+        'io.mindroom.stream_status': 'completed',
+        'm.relates_to': { 'm.in_reply_to': { event_id: prompt.getId() } },
+      },
+    });
+    const room = Object.assign(makeRoom({ liveEvents: [audit, prompt, reply] }), {
+      myUserId: '@alice:example.org',
+    });
+    const renderer = await renderThreadedView(false, undefined, { room, viewMode: 'classic' });
+    const previousHTMLElement = globalThis.HTMLElement;
+    const { addEventListener, removeEventListener } = document;
+    Object.assign(globalThis, { HTMLElement: class {} });
+    Object.assign(document, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    try {
+      expect(getRenderedEventIds(renderer)).toEqual([]);
+      expect(renderer.root.findAllByProps({ 'data-message-disclosure-toggle': '' })).toHaveLength(
+        1
+      );
+      const find = () =>
+        renderer.root.findByType(TimelineViewport).props.find as ReturnType<typeof useTimelineFind>;
+      act(() => {
+        expect(vi.mocked(useFindTarget).mock.lastCall?.[0].handlers.open()).toBe(true);
+      });
+      act(() => find().bar.onQueryChange('Audit-only text'));
+      expect(find().bar.matchCount).toBe(0);
+      act(() => find().bar.onQueryChange('NO_REPLY'));
+      expect(find().bar.matchCount).toBe(1);
+      expect(find().revealRequest?.eventId).toBe('$quiet');
+      expect(getRenderedEventIds(renderer)).toContain('$quiet');
+    } finally {
+      act(() => renderer.unmount());
+      Object.assign(globalThis, { HTMLElement: previousHTMLElement });
+      Object.assign(document, { addEventListener, removeEventListener });
     }
   });
 
