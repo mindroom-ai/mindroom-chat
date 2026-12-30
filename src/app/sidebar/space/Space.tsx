@@ -173,45 +173,50 @@ function SpaceHeader({ parents, sort }: SpaceHeaderProps) {
             label={t('featureUi.spaceNav.backToParent', { name: t('nav.home') })}
           />
         )}
-        <Box grow="Yes">
-          {/* Not a heading: the lobby's hero names the space as its h2 (page-header-glass). */}
-          <Text truncate size="H5" title={name} {...ownDirectionLine}>
-            {name}
-          </Text>
-        </Box>
-        <Box alignItems="Center" gap="100" shrink="No">
-          {permissions.canAdd && (
-            <NavOptionsMenu
-              icon={Icons.Plus}
-              label={t('featureUi.spaceNav.addToSpace', { name })}
-              width={220}
-              buttonClassName={spaceHeaderCss.SpaceHeaderPairedAction}
-            >
-              {(close) => (
-                <MenuGroup>
-                  <SpaceAddMenuEntries
-                    spaceId={space.roomId}
-                    onClose={close}
-                    onAddRooms={dialogs.openAddRooms}
-                    onAddSpaces={dialogs.openAddSpaces}
-                  />
-                </MenuGroup>
+        <NavOptionsMenu
+          label={t('featureUi.spaceNav.options')}
+          width={SPACE_MENU_WIDTH}
+          menuRole="menu"
+          wrapButton={(button) => (
+            <Box alignItems="Center" gap="100" shrink="No">
+              {permissions.canAdd && (
+                <NavOptionsMenu
+                  icon={Icons.Plus}
+                  label={t('featureUi.spaceNav.addToSpace', { name })}
+                  width={220}
+                  buttonClassName={spaceHeaderCss.SpaceHeaderPairedAction}
+                >
+                  {(close) => (
+                    <MenuGroup>
+                      <SpaceAddMenuEntries
+                        spaceId={space.roomId}
+                        onClose={close}
+                        onAddRooms={dialogs.openAddRooms}
+                        onAddSpaces={dialogs.openAddSpaces}
+                      />
+                    </MenuGroup>
+                  )}
+                </NavOptionsMenu>
               )}
-            </NavOptionsMenu>
+              {button}
+            </Box>
           )}
-          <NavOptionsMenu
-            label={t('featureUi.spaceNav.options')}
-            width={SPACE_MENU_WIDTH}
-            menuRole="menu"
-            buttonClassName={
-              permissions.canAdd
-                ? spaceHeaderCss.SpaceHeaderPairedAction
-                : spaceHeaderCss.SpaceHeaderLoneAction
-            }
-          >
-            {(close) => <SpaceMenu space={space} sort={sort} dialogs={dialogs} onClose={close} />}
-          </NavOptionsMenu>
-        </Box>
+          contextTarget={(trigger) => (
+            <Box grow="Yes" {...trigger}>
+              {/* The overview hero, not the navigation title, names the page as a heading. */}
+              <Text truncate size="H5" title={name} tabIndex={0} {...ownDirectionLine}>
+                {name}
+              </Text>
+            </Box>
+          )}
+          buttonClassName={
+            permissions.canAdd
+              ? spaceHeaderCss.SpaceHeaderPairedAction
+              : spaceHeaderCss.SpaceHeaderLoneAction
+          }
+        >
+          {(close) => <SpaceMenu space={space} sort={sort} dialogs={dialogs} onClose={close} />}
+        </NavOptionsMenu>
       </Box>
       {dialogs.dialog}
     </PageNavHeader>

@@ -14,6 +14,7 @@ import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils'
 import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
+import { viewThreadTurnFolds } from './threadTurnFolds';
 import { useThreadJumpToUnread } from './threadJumpToUnread';
 import { projectThreadUnreadAtOpen, useThreadUnreadAtOpen } from './threadUnreadAtOpen';
 
@@ -50,7 +51,6 @@ const finish = (id: string, ts: number) =>
   });
 
 const isHidden = (event: MatrixEvent) => event.getId() === '$hidden';
-const isClosedTurnRow = () => false;
 type Rows = {
   rows: MatrixEvent[];
   hasOlder: boolean;
@@ -95,7 +95,7 @@ const fixture = (withThread = true) => {
       hasOlder,
       revision,
     });
-    return projectThreadUnreadAtOpen(evidence, isHidden, isClosedTurnRow);
+    return projectThreadUnreadAtOpen(evidence, isHidden);
   };
   const render = (rows: MatrixEvent[], hasOlder = true) =>
     renderHook<ReturnType<typeof useOpening>, Rows>(useOpening, {
@@ -103,6 +103,80 @@ const fixture = (withThread = true) => {
     });
   return { client, room, thread, read, render, useOpening };
 };
+
+it('hands opening unread past a closed ordinary turn to a later arrival', () => {
+  const evidence = {
+    candidates: new Map([
+      ['$closed', { row: message('$closed', 20), atOpen: true }],
+      ['$arrived', { row: message('$arrived', 30), atOpen: false }],
+    ]),
+    covered: true,
+    splitGroupBefore: () => false,
+  };
+  const folds = viewThreadTurnFolds([{ hiddenIds: ['$break', '$closed'], count: 2 }], () => false);
+  expect(projectThreadUnreadAtOpen(evidence, isHidden, folds)).toEqual({
+    candidateId: '$arrived',
+    covered: true,
+  });
+});
+
+it('shows unread at the closed schedule but jumps to its actual unread member', async () => {
+  const firstUnread = message('$unread-member', 20);
+  const unread = projectThreadUnreadAtOpen(
+    {
+      candidates: new Map([['$unread-member', { row: firstUnread, atOpen: true }]]),
+      covered: true,
+      splitGroupBefore: () => false,
+    },
+    () => false,
+    viewThreadTurnFolds(
+      [
+        {
+          hiddenIds: ['$break', '$unread-member'],
+          count: 2,
+          scheduled: { firstTs: 10, lastTs: 20 },
+        },
+      ],
+      () => false
+    )
+  );
+  const scrollElement = document.createElement('div');
+  document.body.append(scrollElement);
+  onTestFinished(() => scrollElement.remove());
+  Object.defineProperty(scrollElement, 'clientHeight', { value: 500 });
+  const unreadMarker = document.createElement('div');
+  scrollElement.append(unreadMarker);
+  let markerTop = -20;
+  vi.spyOn(unreadMarker, 'getBoundingClientRect').mockImplementation(
+    () => new DOMRect(0, markerTop, 100, 20)
+  );
+  const unreadMarkerRef = { current: unreadMarker };
+  const queue = vi.fn<ThreadTargetCommands['queue']>();
+  const { result } = renderHook(() =>
+    useThreadJumpToUnread({
+      visit: 'scheduled',
+      threadId: rootId,
+      bare: true,
+      active: true,
+      unread,
+      unreadMarkerRef,
+      scrollElement,
+      range: { startIndex: 10, endIndex: 15 },
+      indexOf: (id) => (id === '$break' ? 10 : 11),
+      queue,
+    })
+  );
+  expect(result.current.shown).toBe(true);
+  await act(() => result.current.jump());
+  expect(queue).toHaveBeenCalledWith(expect.objectContaining({ eventId: '$unread-member' }));
+  expect(unread).toEqual({ candidateId: '$unread-member', dividerId: '$break', covered: true });
+
+  markerTop = 5;
+  act(() => {
+    scrollElement.dispatchEvent(new Event('scroll'));
+  });
+  expect(result.current.shown).toBe(false);
+});
 
 it('chooses the first eligible reply even when a different reply produces the badge', () => {
   const { thread, read, render } = fixture();

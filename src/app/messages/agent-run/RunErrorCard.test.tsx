@@ -17,7 +17,13 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ButtonFace } from '../../ui/kit/Button.css';
 import { LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { formatRunErrorCode } from './aiRunDisplay';
-import { RestartSeam, RunErrorCard, type RunErrorCardProps, getRunErrorTone } from './RunErrorCard';
+import {
+  ReplyRestartSeam,
+  RestartSeam,
+  RunErrorCard,
+  type RunErrorCardProps,
+  getRunErrorTone,
+} from './RunErrorCard';
 import { RunErrorReceiptsContext, useRunErrorReceipts } from './runErrorReceipts';
 
 function LoadedConversation({
@@ -852,5 +858,19 @@ describe('RunErrorCard', () => {
     expect(seams).toHaveLength(2);
     expect(seams[0]?.textContent).toBe('Service restarted · context preserved');
     expect(seams[1]?.textContent).toBe('Service restarted (3×) · context preserved');
+  });
+
+  it('joins across a hidden sibling but splits when that sibling becomes visible', () => {
+    const group = (hidden: boolean) => (
+      <>
+        <ReplyRestartSeam count={2} />
+        <hr hidden={hidden} />
+        <ReplyRestartSeam count={1} />
+      </>
+    );
+    act(() => root.render(group(true)));
+    expect(container.querySelectorAll('[data-restart-seam="3"]')).toHaveLength(1);
+    act(() => root.render(group(false)));
+    expect(container.querySelectorAll('[data-restart-seam]')).toHaveLength(2);
   });
 });

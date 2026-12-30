@@ -22,6 +22,7 @@ import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
 import { Menu } from '../../ui/glass/GlassPrimitives';
 import { useRoomOrders } from '../room-nav/roomOrder';
+import { RemoveSpaceListingEntry } from '../../spaces/lobby/HierarchyItemMenu';
 import { SpaceMenu } from './SpaceMenu';
 
 vi.unmock('../../ui/glass/GlassPrimitives');
@@ -135,7 +136,15 @@ function renderMenu(targetMembership = KnownMembership.Join) {
           <Menu>
             <SpaceMenu
               space={space}
-              parentSpace={parentSpace}
+              removeListing={
+                parentSpace && (
+                  <RemoveSpaceListingEntry
+                    parent={parentSpace}
+                    roomId={space.roomId}
+                    onClose={() => setOpen(false)}
+                  />
+                )
+              }
               dialogs={dialogs}
               onClose={() => setOpen(false)}
               sort={{

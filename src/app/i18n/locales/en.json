@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "Another attachment send is still in progress or needs attention. Wait for it, or retry or remove failed attachments, then send this message again."
   },
   "threadActions": {
+    "pinInRoom": "Pin in room",
+    "unpinInRoom": "Unpin from room",
+    "pinToMySidebar": "Pin to my sidebar",
+    "unpinFromMySidebar": "Unpin from my sidebar",
     "more": "Thread options",
     "open": "Open thread",
     "tags": "Edit tags",
@@ -1681,10 +1685,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Remove",
-        "invite": "Invite",
-        "settings": "Settings",
-        "leave": "Leave",
         "pinToSidebar": "Pin to Sidebar",
         "setSuggested": "Set Suggested",
         "unpinFromSidebar": "Unpin from Sidebar",

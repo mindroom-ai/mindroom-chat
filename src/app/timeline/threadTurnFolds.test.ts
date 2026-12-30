@@ -24,6 +24,7 @@ const toEvent = (row: Row, index: number): MatrixEvent => {
   const id = `$${index}${row}`;
   return {
     getId: () => id,
+    getTs: () => index,
     getType: () => 'm.room.message',
     getStateKey: () => undefined,
     getRelation: () => (kind === 'e' ? { rel_type: 'm.replace', event_id: '$0p' } : null),
@@ -54,6 +55,32 @@ const plan = (rows: Row[], rules: Partial<ThreadTurnRules> = {}) => {
 };
 
 describe('planThreadTurnFolds', () => {
+  it('plans scheduled runs independently of completion, passing edits and hidden rows but not an audit or fork', () => {
+    expect(
+      plan(['p', 'w', 'e', 'wh', 'w', 'mh', 'w', 'w', 'as', 'w'], {
+        scheduled: {
+          qualifies: (event) => rowOf(event).startsWith('w'),
+          isSkipped: (event) => rowOf(event).includes('h'),
+          breakBefore: (event) => ['$5mh', '$7w'].includes(event.getId() ?? ''),
+        },
+        lastTurnBusy: true,
+      })
+    ).toEqual(['1,4 (2)', '6 (1)', '7 (1)', '9 (1)']);
+  });
+
+  it('does not fold across a history gap before a rowless edit', () => {
+    const loadOlderAt = 2;
+    expect(
+      plan(['p', 'w', 'w', 'e', 'w', 'w'], {
+        scheduled: {
+          qualifies: (event) => rowOf(event).startsWith('w'),
+          isSkipped: () => false,
+          breakBefore: (_event, index) => index - 1 === loadOlderAt,
+        },
+      })
+    ).toEqual(['1,2 (2)', '4,5 (2)']);
+  });
+
   it.each<[string, Row[], string[]]>([
     [
       'folds the rows between the question and the last agent message',
@@ -159,10 +186,24 @@ describe('viewThreadTurnFolds', () => {
   it('hides closed groups after the row where they draw the break', () => {
     const view = viewThreadTurnFolds(folds, (fold) => fold === folds[1]);
     expect([...view.hiddenIds]).toEqual(['$2']);
+    expect([...view.closedAnchorById]).toEqual([
+      ['$1', '$1'],
+      ['$2', '$1'],
+    ]);
     expect([...view.breaks]).toEqual([
       ['$1', { fold: folds[0], open: false }],
       ['$5', { fold: folds[1], open: true }],
     ]);
+  });
+
+  it('lets a closed scheduled break keep unread and stand in for its last reply target', () => {
+    const fold = { hiddenIds: ['$first', '$last'], count: 2, scheduled: { firstTs: 0, lastTs: 1 } };
+    const view = viewThreadTurnFolds([fold], () => false);
+    expect(view.breaks.get(view.closedAnchorById.get('$last')!)?.row).toMatchObject({
+      dated: true,
+      unread: true,
+      replyAnchorId: '$last',
+    });
   });
 
   it('shows nothing without folds', () => {

@@ -12,9 +12,24 @@ import {
 } from '../../matrix/protocol/threadFork';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
+import { getSummaryLatestEvent } from '../cache/cachedThreadSummary';
 import { compareThreadRenderOrder } from './threadRenderUtils';
 import { isConfirmedMatrixEventId } from './threadRouteUtils';
-import { eventBelongsToThread } from './threadUtils';
+import {
+  countLoadedThreadReplies,
+  eventBelongsToThread,
+  hasLoadedEveryThreadReply,
+} from './threadUtils';
+import {
+  confirmedSdkThreadReplyCount,
+  pendingThreadReplyCount,
+  reconcileThreadReplyCount,
+  serverThreadReplyBoundary,
+} from '../../matrix/client/threadReplyCounts';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
+import { isThreadEventRemoved, type ThreadSource } from './threadRevision';
+import { getBundledThreadPreviews } from './threadBundledPreviews';
 
 export { parseThreadForkRef, type ThreadForkRef } from '../../matrix/protocol/threadFork';
 
@@ -115,17 +130,117 @@ export const forkTargetFor = (
  * "Fork thread": the latest message of the thread the room holds, the fork point of its copy. A
  * title notice is the thread's title, not part of the conversation, and often hidden in it.
  */
-export const latestForkPoint = (room: Room, threadId: string): ThreadForkRef | undefined => {
+export const latestForkPoint = (
+  room: Room,
+  threadId: string,
+  list?: { knownReplies: readonly (ThreadSource | undefined)[]; replyCount: number }
+): ThreadForkRef | undefined => {
   const thread = room.getThread(threadId);
   const root = thread?.rootEvent ?? room.findEventById(threadId);
-  const events = [...(root ? [root] : []), ...(thread ? getThreadTimelineEvents(thread) : [])];
-  events.sort((a, b) => compareThreadRenderOrder(a, b, threadId));
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]!;
+  const rootRoomId = root?.getRoomId();
+  if (
+    root?.getId() !== threadId ||
+    !isConfirmedMatrixEventId(threadId) ||
+    (rootRoomId && rootRoomId !== room.roomId) ||
+    (root.threadRootId && root.threadRootId !== threadId)
+  )
+    return undefined;
+  const summary = getThreadSummaryReply(thread);
+  const linked = thread ? getThreadTimelineEvents(thread) : [];
+  const events = [root, ...(summary ? [summary] : []), ...linked];
+  const eligible = (event: MatrixEvent) => {
     const ref = isThreadSummaryEvent(event) ? undefined : forkTargetFor(event, room.roomId);
-    if (ref?.threadId === threadId) return ref;
-  }
-  return undefined;
+    return ref?.threadId === threadId && !ref.roomId && !isThreadEventRemoved(room, ref.eventId)
+      ? ref
+      : undefined;
+  };
+  events.sort((a, b) => compareThreadRenderOrder(a, b, threadId));
+  const event = events.findLast(
+    (candidate) => (!list || !isUnreadableYet(candidate)) && eligible(candidate)
+  );
+  const ref = event && eligible(event);
+  if (!event || !ref || !list) return ref;
+  const inHistory = (candidate: MatrixEvent) =>
+    isConfirmedMatrixEventId(candidate.getId()) &&
+    (candidate.getRoomId() ?? room.roomId) === room.roomId &&
+    isThreadHistoryEvent(candidate, threadId);
+  const couldFollow = (candidate: MatrixEvent) =>
+    candidate.getId() !== ref.eventId &&
+    (!Number.isFinite(candidate.getTs()) ||
+      !Number.isFinite(event.getTs()) ||
+      compareThreadRenderOrder(candidate, event, threadId) > 0);
+  const unresolved = (candidate: MatrixEvent) =>
+    isUnreadableYet(candidate) &&
+    inHistory(candidate) &&
+    !candidate.isRedacted() &&
+    !isThreadEventRemoved(room, candidate.getId()!);
+  // The list may preview an older readable reply. Only copies of the same event can settle
+  // an unreadable candidate; detached evidence can rule out a point but cannot supply it.
+  const unresolvedTail = events.some((candidate) => {
+    if (!unresolved(candidate) || !couldFollow(candidate)) return false;
+    return !events.some(
+      (copy) => copy.getId() === candidate.getId() && inHistory(copy) && !isUnreadableYet(copy)
+    );
+  });
+  const wire = thread?.serverThreadSummary;
+  const saved = !wire && getSummaryLatestEvent(root.event);
+  // A saved encrypted bundle can veto a point, but only the wire observation proves coverage.
+  const latest =
+    wire?.latest_event ?? (saved && saved.type === 'm.room.encrypted' ? saved : undefined);
+  const detachedTail = [
+    ...list.knownReplies,
+    { eventId: latest?.event_id, ts: latest?.origin_server_ts },
+  ].some((reply) => {
+    if (!isConfirmedMatrixEventId(reply?.eventId) || isThreadEventRemoved(room, reply.eventId))
+      return false;
+    if (events.some((candidate) => candidate.getId() === reply.eventId)) return false;
+    const known = room.findEventById(reply.eventId);
+    return known?.getId() === reply.eventId
+      ? (unresolved(known) || !!eligible(known)) && couldFollow(known)
+      : reply.ts === undefined || !(reply.ts < event.getTs());
+  });
+  if (unresolvedTail || detachedTail) return undefined;
+  const replyCount = Math.max(
+    list.replyCount - pendingThreadReplyCount(thread),
+    confirmedSdkThreadReplyCount(thread) ?? 0,
+    wire?.count ?? 0
+  );
+  const loaded = countLoadedThreadReplies(threadId, [], events);
+  if (loaded >= replyCount || (loaded >= (wire?.count ?? 0) && hasLoadedEveryThreadReply(thread)))
+    return ref;
+
+  // Only a wire count plus confirmed suffix can cover replies absent from the linked history.
+  const through = serverThreadReplyBoundary(thread);
+  if (!through || (reconcileThreadReplyCount(thread)?.count ?? 0) < replyCount) return undefined;
+  const boundary = events.find((candidate) => candidate.getId() === through.eventId);
+  if (boundary ? !couldFollow(boundary) : through.ts < event.getTs()) return ref;
+
+  // MindRoom can prove a conversational boundary before its latest event when that event is a
+  // title. The wire previews certify linked rows; a detached preview never supplies a fork point.
+  const title = linked.find((candidate) => candidate.getId() === through.eventId);
+  if (
+    wire?.latest_event?.type !== 'm.room.message' ||
+    ref.eventId === threadId ||
+    !linked.includes(event) ||
+    event.status != null ||
+    !inHistory(event) ||
+    !title ||
+    title.status != null ||
+    !inHistory(title) ||
+    title.getTs() !== through.ts ||
+    isUnreadableYet(title) ||
+    title.isRedacted() ||
+    !isThreadSummaryEvent(title)
+  )
+    return undefined;
+  const previews = getBundledThreadPreviews(room, root, { bundle: wire });
+  const matches = (preview: MatrixEvent | undefined, row: MatrixEvent) =>
+    preview &&
+    preview.getId() === row.getId() &&
+    preview.getTs() === row.getTs() &&
+    preview.getSender() === row.getSender() &&
+    preview.getType() === row.getType();
+  return matches(previews.title, title) && matches(previews.reply, event) ? ref : undefined;
 };
 
 export type CrossRoomForkDraftParams = {

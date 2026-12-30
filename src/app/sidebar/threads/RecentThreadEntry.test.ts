@@ -1,5 +1,11 @@
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
+import { createStore, Provider } from 'jotai';
+import { makeSpaceThreadEntry } from '../../threads/all/allThreads.test.shared';
+import {
+  crossRoomThreadIndexAtom,
+  emptyCrossRoomThreadIndexSnapshot,
+} from '../../threads/cross-room/crossRoomThreadIndex';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const {
@@ -27,7 +33,10 @@ vi.mock('react-i18next', async () => {
   };
 });
 
-vi.mock('folds', () => ({
+vi.mock('folds', async (original) => ({
+  ...(await original<typeof import('folds')>()),
+  Icons: { HorizontalDots: 'HorizontalDots' },
+  Icon: () => null,
   Box: ({
     children,
     direction,
@@ -74,7 +83,7 @@ vi.mock('folds', () => ({
 
 vi.mock('../../ui/nav/NavItem', () => ({
   NavButton: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) =>
-    React.createElement('button', props, children),
+    React.createElement('button', { ...props, 'data-recent-nav': true }, children),
   NavItem: ({
     children,
     className,
@@ -112,14 +121,16 @@ vi.mock('../../i18n/useRelativeTime', () => ({
   useRelativeTime: () => '1m ago',
 }));
 
-vi.mock('../../matrix/hooks/useRoomMeta', () => ({
-  useRoomName: () => 'Room Name',
-}));
-
 vi.mock('../../event-store/threads/recentThreads', () => ({
   updateRecentThreadSummary: updateRecentThreadSummaryMock,
   rekeyRecentThread: rekeyRecentThreadMock,
 }));
+
+const fallback = makeSpaceThreadEntry({
+  roomId: '!room:example.org',
+  threadRootId: '$resolved',
+  summaryText: 'Raw full summary',
+});
 
 vi.mock('../../event-store/threads/recentThreadViewModel', () => ({
   useRecentThreadViewModel: () => ({
@@ -132,12 +143,15 @@ vi.mock('../../event-store/threads/recentThreadViewModel', () => ({
     roomName: 'Room Name',
     summaryText: summaryTextState.value,
     persistableSummaryText: 'Thread summary',
+    record: fallback.threadRecord,
     shouldRekey: true,
   }),
 }));
 
 vi.mock('./threadNav.css', () => ({
   RecentlyOpenedEntry: 'RecentlyOpenedEntry',
+  Entry: 'Entry',
+  EntryActions: 'EntryActions',
 }));
 
 import { RecentThreadEntry } from './RecentThreadEntry';
@@ -157,18 +171,28 @@ describe('RecentThreadEntry', () => {
     vi.clearAllMocks();
   });
 
-  it('navigates recent-thread clicks directly to the target thread route', () => {
+  const openMenu = vi.fn();
+  const renderEntry = (store = createStore()) => {
     act(() => {
       renderer = create(
-        React.createElement(RecentThreadEntry, {
-          room: { roomId: '!room:example.org', hasEncryptionStateEvent: () => false } as never,
-          threadId: '$thread',
-          openedAt: Date.now(),
-        })
+        React.createElement(
+          Provider,
+          { store },
+          React.createElement(RecentThreadEntry, {
+            room: { roomId: '!room:example.org', hasEncryptionStateEvent: () => false } as never,
+            threadId: '$thread',
+            openedAt: Date.now(),
+            openMenu,
+          })
+        )
       );
     });
+  };
 
-    const button = renderer!.root.findByType('button');
+  it('navigates recent-thread clicks directly to the target thread route', () => {
+    renderEntry();
+
+    const button = renderer!.root.findByProps({ 'data-recent-nav': true });
 
     act(() => {
       button.props.onClick();
@@ -179,15 +203,7 @@ describe('RecentThreadEntry', () => {
   });
 
   it('marks its row as a scroll anchor with the same key as its list entry', () => {
-    act(() => {
-      renderer = create(
-        React.createElement(RecentThreadEntry, {
-          room: { roomId: '!room:example.org', hasEncryptionStateEvent: () => false } as never,
-          threadId: '$thread',
-          openedAt: Date.now(),
-        })
-      );
-    });
+    renderEntry();
 
     expect(renderer!.root.findByType('div').props['data-scroll-anchor']).toBe(
       '!room:example.org|$thread'
@@ -196,18 +212,10 @@ describe('RecentThreadEntry', () => {
 
   it('uses room navigation when the effective view policy resolves classic mode', () => {
     roomViewModeState.value = 'classic';
-    act(() => {
-      renderer = create(
-        React.createElement(RecentThreadEntry, {
-          room: { roomId: '!room:example.org', hasEncryptionStateEvent: () => false } as never,
-          threadId: '$thread',
-          openedAt: Date.now(),
-        })
-      );
-    });
+    renderEntry();
 
     act(() => {
-      renderer!.root.findByType('button').props.onClick();
+      renderer!.root.findByProps({ 'data-recent-nav': true }).props.onClick();
     });
 
     expect(navigateRoomMock).toHaveBeenCalledWith('!room:example.org', '$resolved');
@@ -215,15 +223,7 @@ describe('RecentThreadEntry', () => {
   });
 
   it('persists a resolved summary snapshot without waiting for room view state', () => {
-    act(() => {
-      renderer = create(
-        React.createElement(RecentThreadEntry, {
-          room: { roomId: '!room:example.org', hasEncryptionStateEvent: () => false } as never,
-          threadId: '$thread',
-          openedAt: Date.now(),
-        })
-      );
-    });
+    renderEntry();
 
     expect(updateRecentThreadSummaryMock).toHaveBeenCalledWith(
       '!room:example.org',
@@ -234,15 +234,7 @@ describe('RecentThreadEntry', () => {
 
   it('renders the title before metadata without losing content or accessibility context', () => {
     summaryTextState.value = '🧵 Thread summary';
-    act(() => {
-      renderer = create(
-        React.createElement(RecentThreadEntry, {
-          room: { roomId: '!room:example.org', hasEncryptionStateEvent: () => false } as never,
-          threadId: '$thread',
-          openedAt: Date.now(),
-        })
-      );
-    });
+    renderEntry();
 
     const textNodes = renderer!.root.findAll((node) => node.props['data-folds'] === 'Text');
     const boxNodes = renderer!.root.findAll((node) => node.props['data-folds'] === 'Box');
@@ -253,7 +245,7 @@ describe('RecentThreadEntry', () => {
     const title = textNodes.find((node) => node.children.join('') === '🧵 Thread summary')!;
     const roomName = textNodes.find((node) => node.children.join('') === 'Room Name')!;
     const timestamp = textNodes.find((node) => node.children.join('') === '1m ago')!;
-    const button = renderer!.root.findByType('button');
+    const button = renderer!.root.findByProps({ 'data-recent-nav': true });
     const navItem = renderer!.root.findByType('div');
 
     expect
@@ -276,7 +268,7 @@ describe('RecentThreadEntry', () => {
       'data-size': 'T200',
       'data-truncate': false,
     });
-    expect.soft(navItem.props.className).toBe('RecentlyOpenedEntry');
+    expect.soft(navItem.props.className.split(' ')).toContain('RecentlyOpenedEntry');
     expect(renderer!.root.findAllByType('span').map((node) => node.children.join(''))).toEqual(
       expect.arrayContaining(['🧵 Thread summary', 'Room Name', '1m ago'])
     );
@@ -286,21 +278,51 @@ describe('RecentThreadEntry', () => {
   });
 
   it('exposes a stable accessible label for browser navigation tests and assistive tech', () => {
-    act(() => {
-      renderer = create(
-        React.createElement(RecentThreadEntry, {
-          room: { roomId: '!room:example.org', hasEncryptionStateEvent: () => false } as never,
-          threadId: '$thread',
-          openedAt: Date.now(),
-        })
-      );
-    });
+    renderEntry();
 
-    const button = renderer!.root.findByType('button');
+    const button = renderer!.root.findByProps({ 'data-recent-nav': true });
 
     expect(button.props['aria-label']).toBe(
       'Open thread: Thread summary. Room Name. Opened 1m ago'
     );
     expect(button.findAllByType('div')).toHaveLength(0);
+  });
+
+  it('opens at the canonical root with current index evidence or the existing view record', () => {
+    const store = createStore();
+    renderEntry(store);
+    const more = renderer!.root
+      .findAllByType('button')
+      .find((button) => button.props['aria-label'] === 'Thread options')!;
+    const trigger = { getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }) };
+    const activate = () => more.props.onClick({ currentTarget: trigger });
+    activate();
+    expect(openMenu).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        thread: expect.objectContaining({
+          rootId: '$resolved',
+          threadRecord: fallback.threadRecord,
+          summaryText: 'Raw full summary',
+        }),
+      })
+    );
+    const index = emptyCrossRoomThreadIndexSnapshot();
+    const entry = makeSpaceThreadEntry({
+      roomId: fallback.roomId,
+      threadRootId: fallback.threadRootId,
+      replyCount: 4,
+    });
+    index.entries.set(entry.key, entry);
+    store.set(crossRoomThreadIndexAtom, index);
+    activate();
+    expect(openMenu).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        thread: expect.objectContaining({
+          rootId: '$resolved',
+          threadRecord: entry.threadRecord,
+          summaryText: 'Raw full summary',
+        }),
+      })
+    );
   });
 });

@@ -86,6 +86,22 @@ it('skips controls and does not index markup or hidden payloads', () => {
   expect(projectRecallMessage(room, formatted, [], new Set())?.text).toBe('Visible');
 });
 
+it('still indexes the prose of a scheduled wake', () => {
+  const wake = event(
+    '$wake',
+    'Check the local weather',
+    {
+      'com.mindroom.source_kind': 'scheduled',
+      'io.mindroom.scheduled_task_id': 'task-weather',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+    '@mindroom_helper:example.test'
+  );
+  expect(projectRecallMessage(room, wake, [], new Set(), client)?.text).toBe(
+    'Check the local weather'
+  );
+});
+
 it('bounds even unbroken passages and preserves the original range', () => {
   const text = 'a'.repeat(1600);
   expect(splitRecallText(text)).toEqual([

@@ -20,6 +20,7 @@ import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import {
+  isLiveThreadCandidate,
   isLiveThreadRoom,
   matchesSidebarThreadInvolvement,
   partitionLiveThreadWorkflow,
@@ -49,11 +50,10 @@ export function useLiveThreadWorkflow(
     return Array.from(index.entries.values()).filter((thread) => {
       const { roomId, threadRootId, threadRecord } = thread;
       return (
-        !threadRecord.status.isResolved &&
-        visibleRoomIds.has(roomId) &&
-        !(thread.rootSenderId && ignoredUserIds.has(thread.rootSenderId)) &&
         (thread.cachedOwnRoot || matchesSidebarThreadInvolvement(thread, involvedOnly, pins)) &&
-        !isThreadIgnoredIn(mx, ignored, roomId, threadRootId, threadRecord)
+        isLiveThreadCandidate(thread, visibleRoomIds.has(roomId), ignoredUserIds, () =>
+          isThreadIgnoredIn(mx, ignored, roomId, threadRootId, threadRecord)
+        )
       );
     });
   }, [enabled, ignored, ignoredUserIds, index.entries, involvedOnly, mx, pins, visibleRoomIds]);

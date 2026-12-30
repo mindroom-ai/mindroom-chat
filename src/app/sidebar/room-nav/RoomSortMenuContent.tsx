@@ -1,8 +1,9 @@
 import type { ComponentProps } from 'react';
+import { Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { CollapsibleMenuChoices, MenuRadioItem } from '../../ui/CollapsibleMenuChoices';
-import { MenuGroup } from '../../ui/MenuEntry';
-import type { RoomSortMode } from './roomOrder';
+import { MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
+import { useRoomOrders, type RoomSortMode } from './roomOrder';
 
 const SORT_MODES = [
   { id: 'recent', labelKey: 'featureUi.roomOrder.recentActivity' },
@@ -105,5 +106,18 @@ export function RoomSortDisclosure({
     >
       <RoomSortChoices {...choices} />
     </CollapsibleMenuChoices>
+  );
+}
+
+export function ActivityTimesMenuEntry() {
+  const { t } = useTranslation();
+  const { showTimes, setShowTimes } = useRoomOrders();
+  return (
+    <MenuSwitchEntry
+      label={t('featureUi.roomOrder.showActivityTimes')}
+      icon={Icons.Clock}
+      checked={showTimes}
+      onToggle={() => setShowTimes(!showTimes)}
+    />
   );
 }

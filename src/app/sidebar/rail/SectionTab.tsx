@@ -33,6 +33,7 @@ type SectionTabProps = {
   rooms: string[];
   /** The local menu's content, including any groups; `close` dismisses it. */
   menu: (close: () => void) => ReactNode;
+  menuWidth?: number;
   /** Direct messages are personal, so any unread one stands out like a mention. */
   personal?: boolean;
   /**
@@ -56,6 +57,7 @@ export function SectionTab({
   atRoot,
   rooms,
   menu,
+  menuWidth,
   personal,
   onSelect,
   contextMenuProps,
@@ -112,7 +114,7 @@ export function SectionTab({
         </SidebarItemBadge>
       )}
       {!contextMenuProps && (
-        <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu}>
+        <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu} width={menuWidth}>
           {menu(closeMenu)}
         </SidebarContextMenu>
       )}

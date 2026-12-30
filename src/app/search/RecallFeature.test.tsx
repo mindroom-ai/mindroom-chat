@@ -47,6 +47,7 @@ import {
 import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import * as selectedRoom from '../navigation/useSelectedRoom';
 import { RecallFeature, useRecallRuntime, type RecallRuntime } from './RecallFeature';
 import { parseRecallQuery, RecallIndex } from './recallIndex';
 import {
@@ -1204,6 +1205,52 @@ const saveInventedHistory = (session: string, rooms: Room[], count: number) =>
       return saveRoomEventsToCacheCommitted(session, roomId, events);
     })
   );
+
+it('updates Settings but not RecallFeature after a burst of redactions', async () => {
+  const { mx, sessionId, result, cleanup } = mountRecall(false, {
+    authority: () => 'unavailable',
+    displayed: {},
+    settings: true,
+    prepare(client) {
+      const room = new Room('!redaction-burst:example.test', client, client.getSafeUserId());
+      client.store.storeRoom(room);
+      room.updateMyMembership(KnownMembership.Join);
+    },
+  });
+  // Only RecallFeature calls this hook in this fixture, and the spy calls through.
+  const featureRenders = vi.spyOn(selectedRoom, 'useSelectedRoom');
+  try {
+    await act(async () => {
+      expect(await saveInventedHistory(sessionId, mx.getRooms(), 3)).toEqual([true]);
+    });
+    await screen.findByText(/Indexed rooms: 1.*Messages: 3/);
+    const entries = [...result.current!.history.entries.values()];
+    featureRenders.mockClear();
+    act(() => {
+      entries.forEach(({ eventId, roomId }, i) => {
+        mx.emit(
+          ClientEvent.Event,
+          new MatrixEvent({
+            event_id: `$redaction-${i}`,
+            room_id: roomId,
+            type: 'm.room.redaction',
+            redacts: eventId,
+            content: { redacts: eventId },
+          })
+        );
+      });
+    });
+    expect(screen.getByText(/Indexed rooms: 1.*Messages: 0/)).toBeDefined();
+    expect(featureRenders).not.toHaveBeenCalled();
+
+    act(() => markClientDeactivated(mx));
+    expect(screen.queryByText(/Indexed rooms:/)).toBeNull();
+    expect(featureRenders).toHaveBeenCalled();
+  } finally {
+    featureRenders.mockRestore();
+    cleanup();
+  }
+});
 
 it('bounds joined-room walks during ranking and does not publish after authority is revoked', async () => {
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);

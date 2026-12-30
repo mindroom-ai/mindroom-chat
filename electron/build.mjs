@@ -1,5 +1,6 @@
 // @ts-check
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,18 @@ const CANVAS_FRAME_HTML = [
   '</script></body></html>',
 ].join('\n');
 
+if (!fs.existsSync(distDir)) {
+  throw new Error(`Missing built web bundle at ${distDir}: run \`npm run build:ios\` first`);
+}
+
+// Deep trace identifies scripts by zero-based index in this exact build's sorted file list.
+const files = fs
+  .readdirSync(path.join(distDir, 'assets'), { withFileTypes: true })
+  .filter((file) => file.isFile() && file.name.endsWith('.js'))
+  .map((file) => file.name)
+  .sort();
+const build = createHash('sha256').update(JSON.stringify(files)).digest().readUIntBE(0, 6);
+
 /** @type {esbuild.BuildOptions} */
 const bundleOptions = {
   outdir: shellDir,
@@ -29,6 +42,7 @@ const bundleOptions = {
   target: 'node22',
   external: ['electron'],
   define: {
+    __MINDROOM_SCRIPT_TABLE__: JSON.stringify({ build, files }),
     __MINDROOM_CANVAS_LIBRARIES__: JSON.stringify(CANVAS_LIBRARY_DIR),
   },
   sourcemap: true,
@@ -58,9 +72,6 @@ fs.copyFileSync(
   path.join(shellDir, 'icon.png')
 );
 
-if (!fs.existsSync(distDir)) {
-  throw new Error(`Missing built web bundle at ${distDir}: run \`npm run build:ios\` first`);
-}
 fs.writeFileSync(path.join(distDir, 'canvas-frame.html'), CANVAS_FRAME_HTML, 'utf8');
 
 if (process.platform === 'darwin') {

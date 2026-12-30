@@ -11,6 +11,7 @@ import type { ModelChangePlan } from '../../messages/modelChanges';
 import type { WorkflowRunShelfPlan } from '../../messages/workflow-run/workflowRunShelves';
 import type { PluginMessageGroupPlan } from '../pluginMessageGroups';
 import type { AttachmentSendRows } from '../attachmentSendRows';
+import type { TimelineReply } from '../timelineReply';
 
 export type TimelineMessageRow = Readonly<{
   eventId: string;
@@ -20,7 +21,8 @@ export type TimelineMessageRow = Readonly<{
   collapse: boolean;
   multiAttachmentGroup?: boolean;
   highlighted: boolean;
-  previousEventId?: string;
+  /** Undefined for unprojected rows; null if projection suppressed the quote. */
+  reply?: TimelineReply | null;
   /** A quiet marker row's earlier markers of its run, shown beside it in one row (timelineRowFold). */
   quietRun?: readonly TimelineMessageRow[];
 }>;
@@ -44,6 +46,11 @@ export type TimelineMessageData = {
   /** Applied model changes: one line at the acknowledgement, the command's row hidden. */
   modelChanges: ModelChangePlan;
   handleOpenReply: MouseEventHandler;
+  /** A loaded reply hidden by an extension or an ignored room thread is not quoteable. */
+  isHiddenByPluginId?: (eventId: string) => boolean;
+  /** Exact visible-history targets, including supplemental rows the SDK does not own. */
+  threadEventMap?: ReadonlyMap<string, MatrixEvent>;
+  isScheduledPromptRow?: (event: MatrixEvent) => boolean;
   /** In a fork, the IDs of its parent's messages shown before its own: rows read-only here. */
   forkPrefixEventIds?: ReadonlySet<string>;
 };

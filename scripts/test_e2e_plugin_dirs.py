@@ -137,6 +137,8 @@ class SlotTokenTests(PluginDirTestCase):
 class SlotPreviewTests(PluginDirTestCase):
     def setUp(self) -> None:
         super().setUp()
+        self.snapshots = self.tmp / "snapshots café"
+        self.env["E2E_SNAPSHOT_ROOT"] = str(self.snapshots)
         self.app, self.sha = self.repository(
             {"scripts/e2e-slot.sh": "", "scripts/private-dir.sh": "", "e2e/docker-compose.yaml": "services: {}\n"},
         )
@@ -155,6 +157,10 @@ class SlotPreviewTests(PluginDirTestCase):
         )
         return result, report.read_text().splitlines() if report.exists() else []
 
+    def preview_build_dir(self, command: str) -> Path:
+        # The archived Playwright specs read --outDir as one literal token.
+        return (self.tree / command.split("--outDir ", 1)[1].split()[0]).resolve()
+
     def test_client_plugins_are_built_from_copies_into_the_runs_own_build(self) -> None:
         plugin = self.plugin("plugin", link_to=self.app)
         result, (plugins, plugin_dirs, server) = self.run_slot(MINDROOM_CLIENT_PLUGINS=str(plugin))
@@ -162,7 +168,7 @@ class SlotPreviewTests(PluginDirTestCase):
         copy = self.copies / "plugin"
         self.assertEqual((plugins, plugin_dirs), (str(copy), ""))
         build = self.snapshots / "builds/slot-98"
-        self.assertIn(f"--outDir {build}", server)
+        self.assertEqual(self.preview_build_dir(server), build)
         self.assertEqual((build / "plugins").read_text(), f"{copy}\n")
         self.assertFalse((self.snapshots / "builds" / self.sha).exists())
         # The copy has the lockfile and the installed packages, and its link to the app leads to the snapshot.
@@ -175,7 +181,7 @@ class SlotPreviewTests(PluginDirTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(plugins, "")
         commit_build = self.snapshots / "builds" / self.sha
-        self.assertIn(f"--outDir {commit_build}", server)
+        self.assertEqual(self.preview_build_dir(server), commit_build)
         self.assertEqual((commit_build / "plugins").read_text(), "\n")
 
     def test_a_directory_in_both_variables_is_copied_once(self) -> None:
@@ -271,6 +277,40 @@ class SuiteTests(PluginDirTestCase):
             (line.split(" npx playwright test ")[1].split(" --reporter")[0], " --preview " in line)
             for line in self.log.read_text().splitlines()
         )
+
+    def test_relative_snapshot_root_and_resume_keep_artifacts_in_the_run_directory(self) -> None:
+        snapshot = self.tmp / "snapshot"
+        snapshot.mkdir()
+        (self.repo / "scripts/e2e-slot.sh").write_text("""#!/bin/sh
+set -eu
+[ "$2" != preflight ] || exit 0
+printf '%s\\n' "$*" >> "$SLOT_LOG"
+cd "$SLOT_CHECKOUT"
+while [ "$1" != --output ]; do shift; done
+mkdir -p "$(dirname "$PLAYWRIGHT_JSON_OUTPUT_FILE")" "$2"
+printf '%s\\n' '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[{"status":"passed","duration":0}]}]}]}]}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+printf '%s\\n' "$E2E_SNAPSHOT_ROOT" > "$2/artifact"
+""")
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                root = self.repo / ("resume artifacts" if resume else "fresh artifacts")
+                env = {"E2E_SNAPSHOT_ROOT": str(root) if resume else root.name, "SLOT_CHECKOUT": str(snapshot)}
+                self.assertEqual(self.runs("e2e/a.spec.ts", **env), [("e2e/a.spec.ts", True)])
+                run, = root.glob("suite-*")
+                names = ["a.spec.ts"]
+                if resume:
+                    # Model an interruption after only the first spec finished.
+                    with (run / "specs.txt").open("a") as specs:
+                        specs.write("e2e/b.spec.ts\n")
+                    self.assertEqual(self.runs("--resume", str(run.relative_to(self.repo)), **env), [("e2e/b.spec.ts", True)])
+                    names.append("b.spec.ts")
+                self.assertEqual(
+                    [line.split("\t")[:3] for line in (run / "results.tsv").read_text().splitlines()[1:]],
+                    [[name, "1", "0"] for name in names],
+                )
+                for name in names:
+                    self.assertTrue((run / "json" / f"{name}.json").is_file())
+                    self.assertEqual((run / "output" / name / "artifact").read_text().strip(), str(root))
 
     def test_the_suite_runs_the_plugin_directories_specs_in_their_projects_on_the_production_build(self) -> None:
         # A name with characters that mean something to sed and to regular expressions.

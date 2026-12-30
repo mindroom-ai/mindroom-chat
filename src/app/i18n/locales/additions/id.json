@@ -3079,6 +3079,7 @@
       "hint": "Ketik untuk mencari pesan di semua ruang Anda.",
       "encrypted": "Server tidak dapat mencari di ruang terenkripsi.",
       "seeAll": "Lihat semua hasil",
+      "showMore": "Tampilkan lebih banyak pesan",
       "seeAllDescription": "Buka pencarian pesan dengan filter",
       "thread": "Utas"
     },
@@ -3484,7 +3485,7 @@
       },
       "pinAndTag": {
         "title": "Sematkan dan beri tag",
-        "text": "Tekan pin pada kartu, atau Sematkan utas di Opsi utas (⋯), untuk menjaga utas tetap di atas. Edit tag di Opsi utas memberi tag pada utas, dan Anda bisa memfilter menurut tag."
+        "text": "Tekan pin pada kartu, atau Sematkan di ruang di Opsi utas (⋯), untuk menjaga utas tetap di atas. Edit tag di Opsi utas memberi tag pada utas, dan Anda bisa memfilter menurut tag."
       },
       "filters": {
         "title": "Filter menyembunyikan utas yang sudah selesai",

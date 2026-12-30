@@ -8,11 +8,10 @@ import {
 import { isRecord } from '../lib/isRecord';
 
 /**
- * Thread roots the user opened while other messages in the main timeline were still unread. A
- * root lives in the main timeline, and a main receipt would read every message there on the
- * server (see `getThreadRootReadAction`), so such a root counts as read on this device only, until
- * the user's receipts read it too. Kept in localStorage, per account: room ID to root event ID to
- * the root's timestamp.
+ * Thread roots the user opened when a main receipt could not safely read them on the server:
+ * other main-timeline messages were unread, or no loaded receipt target reached the root.
+ * They count as read on this device until a receipt reads them too. Kept in localStorage, per
+ * account: room ID to root event ID to the root's timestamp.
  */
 type SeenRoots = Record<string, Record<string, number>>;
 

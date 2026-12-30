@@ -4,6 +4,7 @@ import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEve
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
 import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
+import type { FoldBreakRow } from './timelineRowFold';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -44,7 +45,14 @@ export type MembershipFoldRules = {
   pinnedIds: ReadonlySet<string>;
 };
 
-export type MembershipFoldState = { fold: MembershipFold | SilentRunFold; open: boolean };
+type MembershipFoldState = {
+  fold: MembershipFold | SilentRunFold;
+  open: boolean;
+  row?: FoldBreakRow;
+};
+
+const MEMBERSHIP_BREAK: FoldBreakRow = { unread: true };
+const AUDIT_BREAK: FoldBreakRow = { dated: true };
 
 /** Timeline folds keyed by their first event. Audit folds always project to one row. */
 export type MembershipFoldView = {
@@ -123,14 +131,16 @@ export const summarizeMembershipRun = (events: readonly MatrixEvent[]): Membersh
 };
 
 /**
- * Plans folds for consecutive visible `m.room.member` events across the full loaded room rows.
- * Day changes do not split a run; room state changes (name, topic, avatar) and messages do.
- * Rowless and skipped events pass through unless pinned. A pinned ID splits a run, preserving
- * the target's own row or, if it has none, the position where the jump lands.
+ * Groups consecutive matching visible rows, across dates and rowless or skipped events.
+ * A structural break ends the current run before reading the row; a pin leaves it out entirely.
  */
-const planFolds = <T>(
+export const planFolds = <T>(
   events: readonly MatrixEvent[],
-  rules: MembershipFoldRules,
+  rules: {
+    isSkipped: MembershipFoldRules['isSkipped'];
+    pinnedIds?: ReadonlySet<string>;
+    breakBefore?: (event: MatrixEvent, index: number) => boolean;
+  },
   min: number,
   read: (event: MatrixEvent) => T | undefined
 ): (FoldSpan & { values: T[] })[] => {
@@ -156,10 +166,11 @@ const planFolds = <T>(
     passedIds = [];
   };
 
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
+    if (rules.breakBefore?.(event, index)) flush();
     const id = event.getId();
     if (!id) continue;
-    if (rules.pinnedIds.has(id)) {
+    if (rules.pinnedIds?.has(id)) {
       flush();
       continue;
     }
@@ -189,12 +200,11 @@ export const planMembershipFolds = (events: readonly MatrixEvent[], rules: Membe
   }));
 
 const MIN_FOLDED = 1;
-const NO_PINS = new Set<string>();
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
   isSkipped: MembershipFoldRules['isSkipped']
 ) =>
-  planFolds(events, { isSkipped, pinnedIds: NO_PINS }, MIN_FOLDED, readSilentRun).map(
+  planFolds(events, { isSkipped }, MIN_FOLDED, readSilentRun).map(
     ({ values, ...span }): SilentRunFold => ({ ...span, runs: values })
   );
 
@@ -205,8 +215,11 @@ export const viewMembershipFolds = (
 ): MembershipFoldView => {
   if (folds.length === 0 && silentFolds.length === 0) return EMPTY_MEMBERSHIP_FOLD_VIEW;
   const breaks = new Map<string, MembershipFoldState>();
-  for (const fold of folds) breaks.set(fold.key, { fold, open: isOpen(fold) });
-  for (const fold of silentFolds) breaks.set(fold.key, { fold, open: false });
+  for (const fold of folds) {
+    const open = isOpen(fold);
+    breaks.set(fold.key, open ? { fold, open } : { fold, open, row: MEMBERSHIP_BREAK });
+  }
+  for (const fold of silentFolds) breaks.set(fold.key, { fold, open: false, row: AUDIT_BREAK });
   return { breaks };
 };
 

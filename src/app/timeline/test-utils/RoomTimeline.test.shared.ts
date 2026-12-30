@@ -35,6 +35,7 @@ import type { useVirtualPaginator } from '../useVirtualPaginator';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { MatchedRenderer, MessageRenderer, PluginEvent } from '../../plugins/messageRenderers';
 import type { RenderMessageContent } from '../../messages/content/RenderMessageContent';
+import type { MessageLayout } from '../../preferences/settings';
 
 type PaginatorRangeChange = Parameters<typeof useVirtualPaginator>[0]['onRangeChange'];
 
@@ -127,6 +128,7 @@ const {
   threadRenderStateMock: {
     threadEventIndexMapRef: { current: new Map() },
     threadEvents: [] as unknown[],
+    loadedReplyCount: undefined as number | undefined,
     // The thread's own rows without a fork's prefix; the rows themselves when left unset.
     ownThreadEvents: undefined as ReturnType<typeof makeEvent>[] | undefined,
     // In a fork draft, the row of its fork point, the last row shown.
@@ -170,6 +172,7 @@ const {
     typeof import('../../event-store/timeline/timelineScrollUtils').isTimelineAtLiveEnd
   >(() => true),
   settingsState: {
+    messageLayout: undefined as MessageLayout | undefined,
     prefetchDepth: 300,
     showHiddenEvents: false,
     mediaAutoLoad: false,
@@ -312,7 +315,7 @@ vi.mock('../../preferences/useSetting', () => ({
   useSetting: (_atom: unknown, key: string) => {
     switch (key) {
       case 'messageLayout':
-        return ['Compact'];
+        return [settingsState.messageLayout ?? 'Compact'];
       case 'messageSpacing':
         return ['400'];
       case 'dateFormatString':
@@ -902,7 +905,8 @@ vi.mock('../../lib/dom', async (importOriginal) => ({
   scrollToBottom: vi.fn(),
 }));
 
-vi.mock('../../lib/time', () => ({
+vi.mock('../../lib/time', async (importOriginal) => ({
+  dateTimeFormat: (await importOriginal<typeof import('../../lib/time')>()).dateTimeFormat,
   inSameDay: inSameDayMock,
   minuteDifference: () => 0,
   timeDayMonthYear: timeDayMonthYearMock,
@@ -1694,12 +1698,14 @@ beforeEach(() => {
   clearThreadOpenSeedSnapshotsForTests();
   threadRenderStateMock.threadEventIndexMapRef.current = new Map();
   threadRenderStateMock.threadEvents = [];
+  threadRenderStateMock.loadedReplyCount = undefined;
   threadRenderStateMock.ownThreadEvents = undefined;
   threadRenderStateMock.forkPointIndex = undefined;
   threadRenderStateMock.threadInitialRenderMode = 'live';
   pluginRowHiddenMock.test = undefined;
   groupRendererMock.renderer = undefined;
   messageContentMock.render = undefined;
+  settingsState.messageLayout = undefined;
   settingsState.showHiddenEvents = false;
   settingsState.mediaAutoLoad = false;
   settingsState.urlPreview = false;

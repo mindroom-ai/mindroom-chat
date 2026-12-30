@@ -23,7 +23,7 @@ export const agentGuideGroups = (t: Translate) =>
     {
       id: 'threads',
       title: 'Threads',
-      summary: `“${t('thread.resolve')}” marks a thread done for the room; “${t('threadActions.ignore')}” hides it only for you until you reply or are mentioned. “${t('thread.snooze')}” defers only unpinned, unresolved threads. “${t('threadFork.forkThread')}” branches; “${t('threadNav.pin')}” keeps it atop the list and pins its first message; “${t('thread.keepOnSide')}” keeps it open beside another.`,
+      summary: `“${t('thread.resolve')}” marks a thread done for the room; “${t('threadActions.ignore')}” hides it only for you until you reply or are mentioned. “${t('thread.snooze')}” defers only unpinned, unresolved threads. “${t('threadFork.forkThread')}” branches; “${t('threadActions.pinInRoom')}” keeps it atop the room’s list and pins its first message; “${t('threadActions.pinToMySidebar')}” is only for you; “${t('thread.keepOnSide')}” keeps it open beside another.`,
     },
     {
       id: 'messages',
@@ -33,7 +33,7 @@ export const agentGuideGroups = (t: Translate) =>
     {
       id: 'rooms-and-spaces',
       title: 'Rooms & spaces',
-      summary: `Spaces group rooms. “${t('archivedRooms.archive')}” hides a room without leaving; “${t('mindroomUi.threads.mindroomRoomViewHeader.leaveRoom')}” ends membership. In the room menu, ${t('mindroomUi.threads.mindroomRoomViewHeader.notifications')} → ${t('sharedUi.roomNotificationSwitcher.option3')} silences alerts.`,
+      summary: `Find “${t('mindroomUi.threads.mindroomRoomViewHeader.moreOptions')}” on a room’s sidebar row, its header, or its card in a space overview. “${t('archivedRooms.archive')}” hides a room without leaving; “${t('mindroomUi.threads.mindroomRoomViewHeader.leaveRoom')}” ends membership. In the room menu, ${t('mindroomUi.threads.mindroomRoomViewHeader.notifications')} → ${t('sharedUi.roomNotificationSwitcher.option3')} silences alerts.`,
     },
     {
       id: 'agent-replies',
@@ -167,7 +167,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'pin-and-tag-thread',
       'threads',
       'How do I pin or tag a thread?',
-      `When you can pin a thread, choose “${t('threadNav.pin')}” in ${threadMenu} to keep it at the top of its list or section. To label a thread you can edit, use “${t('threadActions.tags')}” or the tag controls in that menu, then use the tag filter to find labeled threads. When tags are read-only, look for “${t('thread.stats.tags')}”. To undo a thread pin, choose “${t('threadNav.unpin')}”.`,
+      `If you can pin for the room, choose “${t('threadActions.pinInRoom')}” in ${threadMenu}, or use the card’s “${t('threadNav.pin')}” button. To undo it, choose “${t('threadActions.unpinInRoom')}” or “${t('threadNav.unpin')}”. To label a thread you can edit, open “${t('threadActions.tags')}” or use the tag controls in that menu, then select a tag. When tags are read-only, look for “${t('thread.stats.tags')}”.`,
       ['label', 'categorize', 'prioritize', 'unpin'],
     ],
     views: [
@@ -249,7 +249,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'leave-room',
       'rooms-and-spaces',
       'How do I leave a room or a space?',
-      `Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.leaveRoom')}” in the ${roomMenu} and confirm with “${t('sharedUi.leaveRoomPrompt.leave')}” (or “${t('sharedUi.leaveRoomPrompt.leaveAndForget')}” if you turned on forgetting). For a space, choose “${t('sharedUi.space.leaveSpace')}” in its menu, or “${t('featureUi.lobby.lobbyHeader.leaveSpace')}” in the header menu of its overview, then confirm with “${t('sharedUi.leaveSpacePrompt.leave')}”. An individual room’s menu in the space overview also offers “${t('featureUi.lobby.hierarchyItemMenu.leave')}” when you’re a member. If you just want to hide the room without leaving it, use “${t('archivedRooms.archive')}” instead.`,
+      `Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.leaveRoom')}” in the ${roomMenu} and confirm with “${t('sharedUi.leaveRoomPrompt.leave')}” (or “${t('sharedUi.leaveRoomPrompt.leaveAndForget')}” if you turned on forgetting). For a space, choose “${t('sharedUi.space.leaveSpace')}” in its menu, or “${t('featureUi.lobby.lobbyHeader.leaveSpace')}” in the header menu of its overview, then confirm with “${t('sharedUi.leaveSpacePrompt.leave')}”. You can also leave a joined room from its card menu in the space overview. If you just want to hide the room without leaving it, use “${t('archivedRooms.archive')}” instead.`,
       ['quit', 'exit', 'member', 'membership']
     ),
     guide(
@@ -258,6 +258,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'How do I log out of Chat?',
       `Open your account menu by clicking your avatar in the sidebar or tapping it in the phone’s top bar. Choose “${t('featureUi.accountMenu.logOut')}” and confirm with “${t('sharedUi.logoutDialog.logout')}”. You can also choose “${t('settings.logout')}” at the bottom of ${t('settings.title')} and confirm.`,
       ['sign out', 'session', 'disconnect']
+    ),
+    guide(
+      'drag-scrollbar-on-phone',
+      'navigation',
+      'Can I drag the scrollbar on my phone?',
+      'Scroll a little to reveal the scrollbar at the edge of a room, thread, or page. Then press and drag the visible thumb up or down before it fades.',
+      ['scroll bar', 'thumb', 'touch', 'iOS', 'Compact']
     ),
     guide(
       'share-link',
@@ -279,7 +286,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'mark-as-read',
       'navigation',
       'How do I mark one room or all rooms as read?',
-      `For one room and its threads, choose “${t('mindroomUi.notifications.mindroomMarkRoomReadMenuItem.markAsRead')}” in the ${roomMenu}. To mark the rooms listed across Home as read, choose “${t('mindroomUi.notifications.mindroomMarkRoomsReadMenuItem.markAsRead')}” in “${t('featureUi.homeNav.options')}” (⋮). Chat also marks an open conversation as read when you are at its latest messages and the app is in focus.`,
+      `For one room and its threads, choose “${t('mindroomUi.notifications.mindroomMarkRoomReadMenuItem.markAsRead')}” in the ${roomMenu}. To mark the rooms listed across Home as read, choose “${t('mindroomUi.notifications.mindroomMarkRoomsReadMenuItem.markAsRead')}” in Home’s “${t('featureUi.homeNav.options')}” (⋮), or right-click or hold the “${t('nav.home')}” rail button to open the same menu. Chat also marks an open conversation as read when you are at its latest messages and the app is in focus.`,
       ['unread', 'clear badge']
     ),
     guide(
@@ -301,8 +308,8 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
     guide(
       'fork-thread',
       'threads',
-      'How do I branch a thread from an earlier message?',
-      `When offered in an open thread, “${t('threadFork.forkThread')}” under “${t('threadActions.more')}” (⋮) branches from the latest message. To branch from an earlier sent message, look for “${t('threadFork.forkFromHere')}” in its ${messageMenu} menu. To branch into another room, choose “${t('threadFork.forkToRoom')}” in either menu when offered and select the destination room. Send the draft’s first message to create a separate thread without changing the original.`,
+      'How do I fork a thread or branch from an earlier message?',
+      `Choose “${t('threadFork.forkThread')}” in ${threadMenu} on a list row, card, or open thread to branch from the latest eligible message. A list hides the fork actions if it can’t verify the latest messages. To branch from an earlier sent message, choose “${t('threadFork.forkFromHere')}” in its ${messageMenu} menu. To branch into another room, choose “${t('threadFork.forkToRoom')}” when offered and select a room you can post threads in; encrypted threads can only go to encrypted rooms. Write the draft’s first message and press “${t('composer.sendMessage')}” to create the fork without changing the original.`,
       ['split', 'alternate', 'copy', 'direction']
     ),
     guide(
@@ -445,7 +452,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'pin-message',
       'messages',
       'What is the difference between pinning a message and pinning a thread?',
-      `If you have permission, choose “${t('mindroomUi.messages.messageModerationActions.pinMessage')}” in the message’s ${messageMenu} to add it to “${t('mindroomUi.threads.mindroomRoomViewHeader.pinnedMessages')}” in the room header or ${roomMenu}. To remove the pin, choose “${t('mindroomUi.messages.messageModerationActions.unpinMessage')}” in the message menu. “${t('threadNav.pin')}” in ${threadMenu} instead keeps the whole thread at the top of its list or section, and adds its first message to the pinned messages.`,
+      `If you have permission, choose “${t('mindroomUi.messages.messageModerationActions.pinMessage')}” in the message’s ${messageMenu} to add it to “${t('mindroomUi.threads.mindroomRoomViewHeader.pinnedMessages')}” in the room header or ${roomMenu}. To remove the pin, choose “${t('mindroomUi.messages.messageModerationActions.unpinMessage')}” in the message menu. “${t('threadActions.pinInRoom')}” in ${threadMenu} keeps the thread at the top of its room list or section and pins its first message. A personal sidebar pin doesn’t add anything to the room’s pinned messages.`,
       ['stick', 'bookmark', 'highlight', 'unpin'],
       link('room/dialog/pins', t('mindroomUi.messages.mindroomRoomPinMenu.pinnedMessages'))
     ),
@@ -463,7 +470,10 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'command-palette',
       'navigation',
       'How do I open the command palette and what can it find?',
-      `Press ${keys('palette')} or select the “${t('commandPalette.findAnything')}” search field. Type a room or thread name, message text, a setting, or an action.`,
+      `Press ${keys('palette')} or select the “${t('commandPalette.findAnything')}” search field. ` +
+        'Type a room or thread name, message text, a setting, or an action. ' +
+        `If offered, choose “${t('commandPalette.messageSearch.showMore')}” in “${t('commandPalette.all')}” to open the “${t('commandPalette.sections.messages')}” tab, then select a result. ` +
+        `Choose “${t('commandPalette.messageSearch.seeAll')}” if available for a filtered server search.`,
       ['launcher', 'global', 'jump'],
       link('dialog/command-palette', t('commandPalette.inputAria'))
     ),
@@ -471,7 +481,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'invite-to-room',
       'rooms-and-spaces',
       'How do I invite a person or an agent to a room?',
-      `If you have permission to invite, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.invite')}” in the ${roomMenu}. Search by name or Matrix ID, use ${t('sharedUi.inviteUserPrompt.filterPeople')} or ${t('sharedUi.inviteUserPrompt.filterAgents')} to narrow the list, and choose “${t('featureUi.room.membersDrawer.invite')}” beside the result. For a space, choose “${t('sharedUi.space.invite')}” in its menu; in a space overview, the header menu has “${t('featureUi.lobby.lobbyHeader.invite')}” and an individual room’s menu has “${t('featureUi.lobby.hierarchyItemMenu.invite')}” if you can invite there. Find the room’s member list with “${t('mindroomUi.threads.mindroomRoomViewHeader.showMembers')}” in its header or room menu.`,
+      `If you have permission to invite, choose “${t('mindroomUi.threads.mindroomRoomViewHeader.invite')}” in the ${roomMenu}. Search by name or Matrix ID, use ${t('sharedUi.inviteUserPrompt.filterPeople')} or ${t('sharedUi.inviteUserPrompt.filterAgents')} to narrow the list, and choose “${t('featureUi.room.membersDrawer.invite')}” beside the result. For a space, choose “${t('sharedUi.space.invite')}” in its menu; in a space overview, the header menu has “${t('featureUi.lobby.lobbyHeader.invite')}” and a joined room’s card menu has the same room “${t('mindroomUi.threads.mindroomRoomViewHeader.invite')}” action if you can invite there. Find the room’s member list with “${t('mindroomUi.threads.mindroomRoomViewHeader.showMembers')}” in its header or room menu.`,
       ['add', 'coworker', 'bot', 'member'],
       link('room/dialog/invite', t('mindroomUi.threads.mindroomRoomViewHeader.invite'))
     ),
@@ -601,7 +611,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'sidebar-buttons',
       'navigation',
       'How do I choose which buttons show in the sidebar?',
-      `Open ${t('settings.title')} → ${t('featureUi.settings.sidebar.title')} and toggle the buttons you want to see. On desktop you can also open a sidebar button’s context menu and use the switches under “${t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}” or choose “${t('mindroomUi.sidebar.visibilityMenu.sidebarSettings')}”. Choose “${t('featureUi.lobby.hierarchyItemMenu.pinToSidebar')}” in a space’s menu or in a thread card’s menu in “${t('home.recent.allThreads')}” (global or inside a space), when offered. Use “${t('featureUi.lobby.hierarchyItemMenu.unpinFromSidebar')}” to remove just that shortcut.`,
+      `Open ${t('settings.title')} → ${t('featureUi.settings.sidebar.title')} and toggle the buttons you want to see. On desktop you can also open a sidebar button’s context menu and use the switches under “${t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}” or choose “${t('mindroomUi.sidebar.visibilityMenu.sidebarSettings')}”. In a space menu, choose “${t('featureUi.lobby.hierarchyItemMenu.pinToSidebar')}” or “${t('featureUi.lobby.hierarchyItemMenu.unpinFromSidebar')}”. For a thread that qualifies for “${t('threadNav.live.title')}”, choose “${t('threadActions.pinToMySidebar')}” in ${threadMenu} when offered. It doesn’t need room pin permission; choose “${t('threadActions.unpinFromMySidebar')}” to remove only your pin.`,
       ['rail', 'customize', 'layout', 'navigation', 'pin'],
       link('settings/sidebar', t('featureUi.settings.sidebar.title'))
     ),
@@ -684,7 +694,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'space-contents',
       'rooms-and-spaces',
       'How do I add an existing room or create a subspace inside a space?',
-      `If you can manage what’s in the space, open its menu and expand “${t('featureUi.spaceNav.addToSpaceMenu')}”, or use the “${t('featureUi.spaceNav.add')}” chip by an editable subspace in the overview. Choose “${t('featureUi.spaceNav.addExistingRoom')}” or “${t('featureUi.spaceNav.addExistingSubspace')}” to link one you already have: tick it and press “${t('featureUi.addExisting.applyChanges')}”. Choose “${t('featureUi.spaceNav.newRoom')}” or “${t('featureUi.spaceNav.newSubspace')}” to make one there, enter a name, and press “${t('featureUi.createRoom.create')}”. If you can edit the space, “${t('featureUi.lobby.hierarchyItemMenu.remove')}” in a room’s overview row menu only unlinks it; it does not make you leave the room. To take a sub-room off its parent room, open the sub-room’s ${roomMenu}, select the removal entry that names the parent, when offered, then confirm with “${t('featureUi.subRooms.removeListing')}”; this removes the listing without deleting the room. If you can edit the space, use “${t('featureUi.lobby.hierarchyItemMenu.setSuggested')}” in a room’s overview row menu to show a “${t('featureUi.lobby.roomItem.suggested')}” badge, or “${t('featureUi.lobby.hierarchyItemMenu.unsetSuggested')}” to take it off.`,
+      `If you can manage what’s in the space, open its menu and expand “${t('featureUi.spaceNav.addToSpaceMenu')}”, or choose “${t('sharedUi.space.overview')}” in the space menu and use the “${t('featureUi.spaceNav.add')}” chip by an editable subspace. Choose “${t('featureUi.spaceNav.addExistingRoom')}” or “${t('featureUi.spaceNav.addExistingSubspace')}” to link one you already have: tick it and press “${t('featureUi.addExisting.applyChanges')}”. Choose “${t('featureUi.spaceNav.newRoom')}” or “${t('featureUi.spaceNav.newSubspace')}” to make one there, enter a name, and press “${t('featureUi.createRoom.create')}”. If you can edit the space, choose the removal entry that names the space in the card’s menu to unlink the listing without leaving the room. To take a sub-room off its parent room, open the sub-room’s ${roomMenu}, select the removal entry that names the parent, when offered, then confirm with “${t('featureUi.subRooms.removeListing')}”; this removes the listing without deleting the room. If you can edit the space, use “${t('featureUi.lobby.hierarchyItemMenu.setSuggested')}” in a room’s overview row menu to show a “${t('featureUi.lobby.roomItem.suggested')}” badge, or “${t('featureUi.lobby.hierarchyItemMenu.unsetSuggested')}” to take it off.`,
       ['space hierarchy', 'nest subspace', 'put', 'move', 'remove']
     ),
     guide(
@@ -729,7 +739,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'sort-room-list',
       'rooms-and-spaces',
       'How do I sort the room list or choose where a space opens?',
-      `On Home’s “${t('nav.rooms')}” tab, use the menu by “${t('featureUi.homeNav.outsideSpaces')}” to sort those rooms when offered, or open “${t('featureUi.roomOrder.sortHeading')}” in a space’s menu; choose “${t('featureUi.roomOrder.recentActivity')}”, “${t('featureUi.roomOrder.aToZ')}”, or “${t('featureUi.roomOrder.customOrder')}”. Toggle “${t('featureUi.roomOrder.showActivityTimes')}” in the Home header menu or the space’s menu to show or hide timestamps. In the space’s menu, “${t('featureUi.spaceNav.openingPage')}” lets you choose “${t('featureUi.spaceNav.resumeOpeningPage')}”, “${t('home.recent.allThreads')}”, or “${t('featureUi.spaceNav.overview')}” for the next time you open it.`,
+      `On Home’s “${t('nav.rooms')}” tab, use the menu by “${t('featureUi.homeNav.outsideSpaces')}” to sort those rooms when offered, or open “${t('featureUi.roomOrder.sortHeading')}” in a space’s menu; choose “${t('featureUi.roomOrder.recentActivity')}”, “${t('featureUi.roomOrder.aToZ')}”, or “${t('featureUi.roomOrder.customOrder')}”. Toggle “${t('featureUi.roomOrder.showActivityTimes')}” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “${t('featureUi.spaceNav.openingPage')}” lets you choose “${t('featureUi.spaceNav.resumeOpeningPage')}”, “${t('home.recent.allThreads')}”, or “${t('featureUi.spaceNav.overview')}” for the next time you open it.`,
       ['sort rooms', 'activity times', 'space opening page', 'active', 'alphabetical']
     ),
     guide(

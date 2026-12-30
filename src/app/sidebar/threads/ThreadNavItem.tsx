@@ -4,12 +4,12 @@ import { IconActivity, IconMessageCircle } from '@tabler/icons-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { MatrixEvent, RoomStateEvent, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { NavigateOptions } from 'react-router-dom';
 import { Box, Icon, Icons, Text, Tooltip } from 'folds';
 import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { useRoomMemberPresentationVersion } from '../../matrix/hooks/useRoomMemberPresentationVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSyncEngine } from '../../event-store/engine/engineContext';
 import {
@@ -23,6 +23,7 @@ import {
   resolveThreadPreview,
   type ThreadPreview,
 } from '../../event-store/threads/threadMessagePreview';
+import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { requestCachedThreadRoot, saveThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
@@ -44,11 +45,22 @@ import { useToggleThreadIgnore } from '../../threads/ignore/useThreadIgnoreActio
 import { useToggleThreadResolution } from '../../threads/tags/useRoomThreadTags';
 import * as css from './threadNav.css';
 import './threadNavReveal.css';
+import { useThreadRowMenu, type ThreadRowMenuControl } from './ThreadRowMenu';
+import { PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
 import { CompactTouchNavRows, rowControlsShift } from '../../ui/nav/NavItem.css';
 
-type ThreadNavItemProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
-  focusDockHeading: () => void;
-  selected: boolean;
+type RowMenuProps = {
+  menuExpanded: boolean;
+  openMenu: ThreadRowMenuControl['open'];
+};
+
+type ThreadNavRowInput = RowMenuProps &
+  Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
+    focusDockHeading: () => void;
+    selected: boolean;
+  };
+
+type ThreadNavItemProps = ThreadNavRowInput & {
   /** Hint-only rows may display a saved root but must not give it to the SDK. */
   rootFallback?: 'adopt' | 'display' | 'none';
 };
@@ -107,12 +119,7 @@ export const useThreadEntryRow = (
   }, [request]);
   const preview = cached && cached.request === request ? cached.preview : undefined;
   // Titles and participants show member names, which the index entry does not hold.
-  const [memberVersion, refreshMembers] = useForceUpdate();
-  useEffect(() => {
-    if (typeof room?.on !== 'function') return undefined;
-    room.on(RoomStateEvent.Members, refreshMembers);
-    return () => void room.removeListener(RoomStateEvent.Members, refreshMembers);
-  }, [room, refreshMembers]);
+  const memberVersion = useRoomMemberPresentationVersion(room);
   const viewModel = useMemo(() => {
     void memberVersion;
     if (!room) return undefined;
@@ -149,63 +156,51 @@ export const useThreadEntryRow = (
 /**
  * One thread in the Live threads dock, with hover details and quick Ignore and Resolve actions.
  */
-export const ThreadNavItem = memo(
-  ({
+export const ThreadNavItem = memo(({ rootFallback = 'adopt', ...props }: ThreadNavItemProps) => {
+  const { entry } = props;
+  const { t } = useTranslation();
+  const mx = useMatrixClient();
+  const { engine, room, rootEvent, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(
     entry,
-    section,
-    waitingKind,
-    focusDockHeading,
-    selected,
-    rootFallback = 'adopt',
-  }: ThreadNavItemProps) => {
-    const { t } = useTranslation();
-    const mx = useMatrixClient();
-    const { engine, room, rootEvent, viewModel, relativeTime, shownRef, open } = useThreadEntryRow(
-      entry,
-      rootFallback === 'display',
-      { state: preserveHomeRoomsScrollState }
-    );
+    rootFallback === 'display',
+    { state: preserveHomeRoomsScrollState }
+  );
 
-    // The row's title is its root's text. A root the SDK has is saved for offline starts; a thread
-    // known only from its replies (an offline start) takes its root from the event cache.
-    useEffect(() => {
-      if (!room) return;
-      if (rootEvent) saveThreadRoot(engine.persist, room, entry.threadRootId, rootEvent);
-      else if (rootFallback === 'adopt')
-        requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
-    }, [engine, entry.threadRootId, mx, room, rootEvent, rootFallback]);
+  // The row's title is its root's text. A root the SDK has is saved for offline starts; a thread
+  // known only from its replies (an offline start) takes its root from the event cache.
+  useEffect(() => {
+    if (!room) return;
+    if (rootEvent) saveThreadRoot(engine.persist, room, entry.threadRootId, rootEvent);
+    else if (rootFallback === 'adopt')
+      requestCachedThreadRoot(mx, engine.sessionId, room, entry.threadRootId);
+  }, [engine, entry.threadRootId, mx, room, rootEvent, rootFallback]);
 
-    if (!room) return null;
-    return (
-      <ThreadNavItemRow
-        entry={entry}
-        section={section}
-        waitingKind={waitingKind}
-        room={room}
-        title={viewModel?.displayTitleText ?? entry.summaryText}
-        streaming={viewModel?.isStreaming === true}
-        triggerLabel={viewModel?.triggerLabel}
-        agentNames={
-          viewModel?.participants
-            .filter((participant) => participant.userId !== mx.getUserId())
-            .map((participant) => participant.displayName) ?? []
-        }
-        messageCountLabel={viewModel?.messageCountLabel}
-        activityTitle={viewModel?.lastActivityTitle}
-        relativeTime={relativeTime}
-        shownRef={shownRef}
-        focusDockHeading={focusDockHeading}
-        selected={selected}
-        onOpen={open}
-        t={t}
-      />
-    );
-  }
-);
+  if (!room) return null;
+  return (
+    <ThreadNavItemRow
+      {...props}
+      room={room}
+      title={viewModel?.displayTitleText ?? entry.summaryText}
+      streaming={viewModel?.isStreaming === true}
+      triggerLabel={viewModel?.triggerLabel}
+      agentNames={
+        viewModel?.participants
+          .filter((participant) => participant.userId !== mx.getUserId())
+          .map((participant) => participant.displayName) ?? []
+      }
+      messageCountLabel={viewModel?.messageCountLabel}
+      activityTitle={viewModel?.lastActivityTitle}
+      relativeTime={relativeTime}
+      shownRef={shownRef}
+      onOpen={open}
+      t={t}
+    />
+  );
+});
 
 ThreadNavItem.displayName = 'ThreadNavItem';
 
-type RowProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'> & {
+type RowProps = ThreadNavRowInput & {
   room: Room;
   title: string;
   /** An agent streams a reply in the thread, which its Compact card shows too. */
@@ -216,8 +211,6 @@ type RowProps = Pick<LiveThreadWorkflowRow, 'entry' | 'section' | 'waitingKind'>
   activityTitle?: string;
   relativeTime?: string;
   shownRef: ReturnType<typeof useInitializeShownThread>;
-  focusDockHeading: () => void;
-  selected: boolean;
   onOpen: () => void;
   t: TFunction;
 };
@@ -236,6 +229,8 @@ function ThreadNavItemRow({
   relativeTime,
   shownRef,
   focusDockHeading,
+  menuExpanded,
+  openMenu,
   selected,
   onOpen,
   t,
@@ -250,6 +245,18 @@ function ThreadNavItemRow({
   const working = section === 'working';
   const waitingCue = waitingKind ? THREAD_WAITING_CUES[waitingKind] : undefined;
   const StatusIcon = waitingCue?.Icon ?? (working ? IconActivity : IconMessageCircle);
+
+  const { rowMenu, more } = useThreadRowMenu(
+    () => ({
+      room,
+      rootId: entry.threadRootId,
+      threadRecord: entry.threadRecord,
+      summaryText: getThreadPrimarySummaryText(entry.threadRecord.presentation),
+      onOpenThread: onOpen,
+    }),
+    { expanded: menuExpanded, open: openMenu },
+    confirmed || canResolve
+  );
 
   const details = (
     <Box direction="Column" gap="200">
@@ -317,6 +324,7 @@ function ThreadNavItemRow({
           aria-selected={selected}
         >
           <NavButton
+            {...rowMenu}
             type="button"
             onClick={onOpen}
             aria-label={[
@@ -363,49 +371,51 @@ function ThreadNavItemRow({
               </Box>
             </NavItemContent>
           </NavButton>
-          {(confirmed || canResolve) && (
-            <Box
-              as="span"
-              alignItems="Center"
-              gap="100"
-              className={classNames(css.EntryActions, rowControlsShift)}
-            >
-              {confirmed && (
-                <IconButton
-                  type="button"
-                  size="300"
-                  radii="300"
-                  variant="Background"
-                  aria-label={t('threadActions.ignore')}
-                  onClick={({ currentTarget, detail }) =>
-                    toggleIgnore((nextIgnored) => {
-                      if (
-                        nextIgnored &&
-                        detail === 0 &&
-                        currentTarget.ownerDocument.activeElement === currentTarget
-                      ) {
-                        focusDockHeading();
-                      }
-                    })
-                  }
-                >
-                  <Icon size="100" src={Icons.EyeBlind} />
-                </IconButton>
-              )}
-              {canResolve && (
-                <IconButton
-                  size="300"
-                  radii="300"
-                  variant="Background"
-                  aria-label={t('thread.resolve')}
-                  disabled={updating}
-                  onClick={() => void setResolved(entry.threadRootId, true)}
-                >
-                  <Icon size="100" src={Icons.CheckTwice} />
-                </IconButton>
-              )}
-            </Box>
-          )}
+          <Box
+            as="span"
+            alignItems="Center"
+            gap="100"
+            className={classNames(css.EntryActions, rowControlsShift)}
+            data-shown={menuExpanded || undefined}
+          >
+            {confirmed && (
+              <IconButton
+                type="button"
+                size="300"
+                radii="300"
+                variant="Background"
+                className={PairedTouchTarget}
+                aria-label={t('threadActions.ignore')}
+                onClick={({ currentTarget, detail }) =>
+                  toggleIgnore((nextIgnored) => {
+                    if (
+                      nextIgnored &&
+                      detail === 0 &&
+                      currentTarget.ownerDocument.activeElement === currentTarget
+                    ) {
+                      focusDockHeading();
+                    }
+                  })
+                }
+              >
+                <Icon size="100" src={Icons.EyeBlind} />
+              </IconButton>
+            )}
+            {canResolve && (
+              <IconButton
+                size="300"
+                radii="300"
+                variant="Background"
+                className={PairedTouchTarget}
+                aria-label={t('thread.resolve')}
+                disabled={updating}
+                onClick={() => void setResolved(entry.threadRootId, true)}
+              >
+                <Icon size="100" src={Icons.CheckTwice} />
+              </IconButton>
+            )}
+            {more}
+          </Box>
         </NavItem>
       )}
     </TooltipProvider>

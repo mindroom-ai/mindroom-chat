@@ -17,6 +17,7 @@ import {
 import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { ownDirectionLine } from '../../ui/directional';
 import { onCssTransitionDone, restartCssAnimation } from '../../ui/cssMotion';
+import { touchOnly } from '../../ui/styles/pointerMedia';
 import { transition } from '../../ui/styles/transition';
 import { LONGEST_PLAY_MS, motionAllowed } from '../../ui/listMotion';
 import { answerQuestion } from '../reactions/answerQuestion';
@@ -267,7 +268,7 @@ export function QuestionCard({
     const list = optionsRef.current;
     if (!list || recommendation === undefined || typeof ResizeObserver === 'undefined')
       return undefined;
-    const touch = typeof matchMedia === 'function' ? matchMedia(css.touchOnly) : undefined;
+    const touch = typeof matchMedia === 'function' ? matchMedia(touchOnly) : undefined;
     const measure = () => {
       if (touch?.matches) {
         list.toggleAttribute('data-question-stacked', true);
