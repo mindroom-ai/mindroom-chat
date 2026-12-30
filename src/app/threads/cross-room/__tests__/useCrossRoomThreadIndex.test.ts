@@ -2126,55 +2126,88 @@ describe('useCrossRoomThreadIndex', () => {
     expect(entryUnread()).toBe(false);
   });
 
-  it('clears a root-only unread stripe when an own main receipt reaches it', async () => {
-    const userId = '@me:example.org';
-    const { room } = makeRoomWithThreads('!room:example.org', [
-      { id: '$covered', body: 'Read thread', ts: 100 },
-      { id: '$later', body: 'Unread thread', ts: 300 },
-    ]);
-    matrixClientMock.mockReturnValue(makeClient(room));
-    const store = createStore();
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
-    await act(async () => {
-      const view = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
-      onTestFinished(() => {
-        act(() => view.unmount());
+  it.each([
+    { targetTs: 50, rebuildBeforePagination: false },
+    { targetTs: 50, rebuildBeforePagination: true },
+    { targetTs: 150, rebuildBeforePagination: false },
+  ])(
+    'uses the paginated main receipt target ($targetTs, prior rebuild: $rebuildBeforePagination)',
+    async ({ targetTs, rebuildBeforePagination }) => {
+      const userId = '@me:example.org';
+      const roomId = '!room:example.org';
+      const mx = createClient({ baseUrl: 'https://example.org', userId });
+      onTestFinished(keepUnthreadedReceiptEvents(mx));
+      const room = new SdkRoom(roomId, mx, userId, { timelineSupport: true });
+      room.updateMyMembership('join');
+      mx.store.storeRoom(room);
+      mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+      const message = (id: string, ts: number) =>
+        new StateMatrixEvent({
+          event_id: id,
+          room_id: roomId,
+          sender: '@bob:example.org',
+          origin_server_ts: ts,
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body: id },
+        });
+      const root = message('$root', 100);
+      const later = message('$later', 300);
+      const timeline = room.getUnfilteredTimelineSet();
+      timeline.addLiveEvent(later, { addToState: false });
+      const thread = room.createThread('$root', root, [], false);
+      room.createThread('$later', later, [], false);
+      matrixClientMock.mockReturnValue(mx);
+      const store = createStore();
+      store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+      await act(async () => {
+        const view = create(
+          React.createElement(Provider, { store }, React.createElement(HookProbe))
+        );
+        onTestFinished(() => {
+          act(() => view.unmount());
+        });
       });
-    });
-    await flushScheduledWork();
-
-    const entry = (id: string) =>
-      store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(room.roomId, id));
-    expect(entry('$covered')?.isUnread).toBe(true);
-    const later = entry('$later');
-    expect(later?.isUnread).toBe(true);
-    room.getThread.mockClear();
-    // The replies are already read. A main receipt can clear the root even when it names a
-    // later main-timeline event rather than that root.
-    const data = { ts: 200, thread_id: 'main' };
-    room.getReadReceiptForUserId.mockImplementation((_userId, _ignore, type) =>
-      type === ReceiptType.ReadPrivate ? { eventId: '$main-event', data } : null
-    );
-    await act(async () => {
-      room.emit(
-        RoomEvent.Receipt,
-        makeEvent({
-          id: '$receipt-main',
-          eventType: 'm.receipt',
-          content: {
-            '$main-event': { [ReceiptType.ReadPrivate]: { [userId]: data } },
+      await flushScheduledWork();
+      const entry = (id: string) =>
+        store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(roomId, id));
+      expect(entry('$root')?.isUnread).toBe(true);
+      expect(entry('$later')?.isUnread).toBe(true);
+      const laterEntry = entry('$later');
+      const getThread = vi.spyOn(room, 'getThread');
+      const receipt = new StateMatrixEvent({
+        type: 'm.receipt',
+        room_id: roomId,
+        content: {
+          '$main-event': {
+            [ReceiptType.ReadPrivate]: { [userId]: { ts: 500, thread_id: 'main' } },
           },
-          roomId: room.roomId,
-        }),
-        room
+        },
+      });
+      room.addReceipt(receipt);
+      await flushScheduledWork();
+      expect(entry('$root')?.isUnread).toBe(true);
+      expect(entry('$later')).toBe(laterEntry);
+      expect(getThread).not.toHaveBeenCalled();
+
+      if (rebuildBeforePagination) {
+        // A separate refresh can still use the shared projection's estimated read boundary.
+        room.emit(ThreadEvent.Update, thread);
+        await flushScheduledWork();
+        expect(entry('$root')?.isUnread).toBe(false);
+        getThread.mockClear();
+      }
+
+      // Only the unrelated main message arrives, not another receipt or thread update.
+      const target = message('$main-event', targetTs);
+      timeline.addEventsToTimeline([target], true, false, room.getLiveTimeline());
+      await flushScheduledWork();
+      expect(entry('$root')?.isUnread).toBe(targetTs < 100);
+      expect(entry('$later')).toBe(laterEntry);
+      expect(new Set(getThread.mock.calls.map(([id]) => id))).toEqual(
+        new Set(targetTs > 100 || rebuildBeforePagination ? ['$root'] : [])
       );
-      await Promise.resolve();
-    });
-    await flushScheduledWork();
-    expect(entry('$covered')?.isUnread).toBe(false);
-    expect(entry('$later')).toBe(later);
-    expect(new Set(room.getThread.mock.calls.map(([id]) => id))).toEqual(new Set(['$covered']));
-  });
+    }
+  );
 
   it('clears only the locally seen root without a receipt event', async () => {
     const userId = '@me:example.org';

@@ -22,8 +22,13 @@ import { RoomEvent, RoomStateEvent, type RoomEventHandlerMap } from 'matrix-js-s
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
-import { onReceiptProofHydrated, ownReceipts } from '../../matrix/receiptReadTs';
+import {
+  onReceiptProofHydrated,
+  ownReceipts,
+  readTypes,
+  receiptReadTs,
+  seenReceipt,
+} from '../../matrix/receiptReadTs';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -147,14 +152,14 @@ const getReplaceRelationTargetId = (event: MatrixEvent | undefined): string | un
  */
 const getOwnReceiptTargets = (event: MatrixEvent, userId: string) => {
   const threadRootIds = new Set<string>();
-  let hasMainReceipt = false;
+  const mainEventIds: string[] = [];
   let hasUnthreadedReceipt = false;
-  for (const { data } of ownReceipts(event, userId)) {
-    if (data.thread_id === MAIN_ROOM_TIMELINE) hasMainReceipt = true;
+  for (const { eventId, data } of ownReceipts(event, userId)) {
+    if (data.thread_id === MAIN_ROOM_TIMELINE) mainEventIds.push(eventId);
     else if (typeof data.thread_id === 'string') threadRootIds.add(data.thread_id);
     else hasUnthreadedReceipt = true;
   }
-  return { threadRootIds, hasMainReceipt, hasUnthreadedReceipt };
+  return { threadRootIds, mainEventIds, hasUnthreadedReceipt };
 };
 
 const isPendingThreadRootEvent = (event: MatrixEvent | undefined): boolean => {
@@ -478,13 +483,26 @@ export const useCrossRoomThreadIndex = () => {
           return removeCrossRoomThreadIndexEntry(current, room.roomId, threadRootId);
         });
       };
+      const enqueueMainReceiptRoots = (userId: string, readTs: number, guessedTs = readTs) => {
+        store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
+          if (entry.roomId !== room.roomId || entry.rootSenderId === userId) return;
+          const ts = entry.rootTs;
+          if (ts === undefined) return;
+          if (entry.isUnread ? ts <= readTs : ts > readTs && ts <= guessedTs) {
+            enqueueThread(room.roomId, entry.threadRootId);
+          }
+        });
+      };
+      // A receipt's send time does not prove that it reads a root. Use the named event.
+      const mainTargetTs = (id: string, userId: string) =>
+        receiptReadTs(room, room, id, -Infinity, undefined, userId);
       const handleReceipt = (event: MatrixEvent) => {
-        const currentUserId = userIdRef.current;
-        if (!currentUserId || !isEffectCurrent() || mx.getRoom(room.roomId) !== room) return;
+        const userId = userIdRef.current;
+        if (!userId || !isEffectCurrent() || mx.getRoom(room.roomId) !== room) return;
 
-        const { threadRootIds, hasMainReceipt, hasUnthreadedReceipt } = getOwnReceiptTargets(
+        const { threadRootIds, mainEventIds, hasUnthreadedReceipt } = getOwnReceiptTargets(
           event,
-          currentUserId
+          userId
         );
         if (hasUnthreadedReceipt) {
           enqueueRoomThreads(room);
@@ -492,21 +510,23 @@ export const useCrossRoomThreadIndex = () => {
         }
 
         threadRootIds.forEach((threadRootId) => enqueueThread(room.roomId, threadRootId));
-        if (!hasMainReceipt) return;
-
-        // The target can be a later main message, not the root of an unread card.
-        const readTs = getMainTimelineReadTs(room, currentUserId);
-        store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
-          if (
-            entry.roomId === room.roomId &&
-            entry.isUnread &&
-            entry.rootTs !== undefined &&
-            entry.rootTs <= readTs &&
-            entry.rootSenderId !== currentUserId
-          ) {
-            enqueueThread(room.roomId, entry.threadRootId);
-          }
-        });
+        if (!mainEventIds.length) return;
+        const readTs = Math.max(...mainEventIds.map((id) => mainTargetTs(id, userId)));
+        if (readTs > -Infinity) enqueueMainReceiptRoots(userId, readTs);
+      };
+      const handleMainReceiptTarget = (eventId: string | undefined) => {
+        const userId = userIdRef.current;
+        if (!eventId || !userId || !isEffectCurrent() || mx.getRoom(room.roomId) !== room) return;
+        for (const type of readTypes) {
+          const receipt = seenReceipt(room, userId, type, MAIN_ROOM_TIMELINE);
+          if (receipt?.eventId !== eventId) continue;
+          const readTs = mainTargetTs(eventId, userId);
+          // A card rebuilt for another reason may already reflect the timestamp fallback.
+          if (readTs > -Infinity) enqueueMainReceiptRoots(userId, readTs, receipt.ts);
+        }
+      };
+      const handleKnownEvents = (_room: Room, eventIds: readonly string[]) => {
+        eventIds.forEach(handleMainReceiptTarget);
       };
       const handleTimeline = (event: MatrixEvent) => {
         const threadRootId = getThreadRelationRootId(event);
@@ -543,6 +563,7 @@ export const useCrossRoomThreadIndex = () => {
       ) => {
         if (mx.getRoom(room.roomId) !== room) return;
         if (!older && !removed && data?.liveEvent) observePendingThreadTagEcho(room, event, true);
+        if (!removed) handleMainReceiptTarget(event.getId());
         handleTimeline(event);
       };
 
@@ -612,6 +633,7 @@ export const useCrossRoomThreadIndex = () => {
       room.on(RoomEvent.Redaction, handleActiveRunsRoomChange);
       room.on(RoomEvent.Receipt, handleReceipt);
       room.on(RoomEvent.Timeline, handleTimelineEvent);
+      room.on(RoomEvent.KnownEventsChanged, handleKnownEvents);
       room.on(RoomEvent.LocalEchoUpdated, handleTimeline);
       room.on(ThreadEvent.New, handleThread);
       room.on(ThreadEvent.Update, handleThread);
@@ -658,6 +680,7 @@ export const useCrossRoomThreadIndex = () => {
           room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
           room.removeListener(RoomEvent.Receipt, handleReceipt);
           room.removeListener(RoomEvent.Timeline, handleTimelineEvent);
+          room.removeListener(RoomEvent.KnownEventsChanged, handleKnownEvents);
           room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
           room.removeListener(ThreadEvent.New, handleThread);
           room.removeListener(ThreadEvent.Update, handleThread);
