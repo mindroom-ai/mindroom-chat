@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
 import { seedSettings } from '../helpers/designChoices';
 import {
@@ -12,15 +12,22 @@ import { createPrivateRoom, joinRoom, matrixFetch } from '../helpers/matrix';
 test.use({ video: 'off', trace: 'off', serviceWorkers: 'block' });
 test.afterEach(({ context }) => context.unrouteAll({ behavior: 'ignoreErrors' }));
 
-test('an ignored incoming ring stays quiet when sync replays it after reload', async ({ page }) => {
+const callMemberEvent = 'org.matrix.msc3401.call.member';
+type SyncEvent = { event_id: string; sender: string; type: string; content: object };
+type Sync = {
+  next_batch: string;
+  rooms?: { join?: Record<string, { timeline?: { events: SyncEvent[] } }> };
+};
+
+const verifyRingReplay = async (page: Page, action: 'ignore' | 'answer elsewhere') => {
   test.skip(!(await disposableHomeserverIsUp()), 'Requires a disposable Matrix homeserver');
   const suffix = randomUUID().slice(0, 8);
   const password = 'synthetic-ring-test-password';
   const caller = await registerDisposableUser(`maya_${suffix}`, password);
   const listener = await registerDisposableUser(`rowan_${suffix}`, password);
-  const send = (path: string, body: object) =>
+  const send = (path: string, body: object, accessToken = caller.accessToken) =>
     matrixFetch<{ event_id: string }>(hs, path, {
-      accessToken: caller.accessToken,
+      accessToken,
       method: 'PUT',
       body: JSON.stringify(body),
     });
@@ -29,27 +36,39 @@ test('an ignored incoming ring stays quiet when sync replays it after reload', a
   });
   const roomId = await createPrivateRoom(hs, caller.accessToken, {
     name: 'Studio planning',
+    preset: 'trusted_private_chat',
     invite: [listener.userId],
   });
   await joinRoom(hs, listener.accessToken, roomId);
-  const { device_id: deviceId } = await matrixFetch<{ device_id: string }>(hs, '/account/whoami', {
-    accessToken: caller.accessToken,
-  });
   const room = `/rooms/${encodeURIComponent(roomId)}`;
-  const membershipKey = encodeURIComponent(`_${caller.userId}_${deviceId}_m.call`);
-  // Only state and ring events are sent. No RTC service, media or device permissions are used.
-  const { event_id: parent } = await send(
-    `${room}/state/org.matrix.msc3401.call.member/${membershipKey}`,
-    {
-      application: 'm.call',
-      call_id: '',
-      scope: 'm.room',
-      device_id: deviceId,
-      expires: 120_000,
-      focus_active: { type: 'livekit', focus_selection: 'oldest_membership' },
-      foci_preferred: [],
-    }
-  );
+  const membership = async ({ userId, accessToken }: typeof caller) => {
+    const { device_id: deviceId } = await matrixFetch<{ device_id: string }>(
+      hs,
+      '/account/whoami',
+      { accessToken }
+    );
+    const key = encodeURIComponent(`_${userId}_${deviceId}_m.call`);
+    const path = `${room}/state/${callMemberEvent}/${key}`;
+    // Only state and ring events are sent. No RTC service, media or device permissions are used.
+    return (joined: boolean) =>
+      send(
+        path,
+        joined
+          ? {
+              application: 'm.call',
+              call_id: '',
+              scope: 'm.room',
+              device_id: deviceId,
+              expires: 120_000,
+              focus_active: { type: 'livekit', focus_selection: 'oldest_membership' },
+              foci_preferred: [],
+            }
+          : {},
+        accessToken
+      );
+  };
+  const joinCaller = await membership(caller);
+  const { event_id: parent } = await joinCaller(true);
   const sendRing = () =>
     send(`${room}/send/org.matrix.msc4075.rtc.notification/${randomUUID()}`, {
       notification_type: 'ring',
@@ -112,21 +131,18 @@ test('an ignored incoming ring stays quiet when sync replays it after reload', a
   let since: string | null = null;
   let replay: { since: string; id: string } | undefined;
   let replayBatch: string | undefined;
-  let consumedReplay = false;
+  const requestedBatches = new Set<string>();
   let replayedId: string | undefined;
   await page.route('**/_matrix/client/v3/sync?**', async (route) => {
     const url = new URL(route.request().url());
     since = url.searchParams.get('since');
-    if (replayBatch && since === replayBatch) consumedReplay = true;
+    if (since) requestedBatches.add(since);
     if (!since || !replay) return route.continue();
     const requestedReplay = replay;
     replay = undefined;
     url.searchParams.set('since', requestedReplay.since);
     const response = await route.fetch({ url: url.href });
-    const body = (await response.json()) as {
-      next_batch: string;
-      rooms?: { join?: Record<string, { timeline?: { events: { event_id: string }[] } }> };
-    };
+    const body = (await response.json()) as Sync;
     replayBatch = body.next_batch;
     replayedId = body.rooms?.join?.[roomId]?.timeline?.events.find(
       (event) => event.event_id === requestedReplay.id
@@ -137,20 +153,48 @@ test('an ignored incoming ring stays quiet when sync replays it after reload', a
   await loginWithPassword(page, { homeserver: hs, username: listener.username, password });
   await expect.poll(() => since).toBeTruthy();
   const beforeRing = since!;
-  const { event_id: ignored } = await sendRing();
+  const { event_id: handled } = await sendRing();
   const card = page.getByRole('alertdialog', { name: 'Incoming Call' });
   await expect(card).toContainText('Maya Rivers is calling in Studio planning');
   await expect.poll(async () => (await alerts()).notes).toBeGreaterThan(0);
   await expect.poll(async () => (await alerts()).notifications).toBe(1);
-  await card.getByRole('button', { name: 'Ignore' }).click();
-  await expect(card).toHaveCount(0);
+  if (action === 'ignore') {
+    await card.getByRole('button', { name: 'Ignore' }).click();
+    await expect(card).toHaveCount(0);
+  } else {
+    // The listener's API login is a different device from the browser login.
+    const answerElsewhere = await membership(listener);
+    await answerElsewhere(true);
+    await expect(card).toHaveCount(0);
+
+    // Wait until the browser has applied the withdrawal, while the caller remains in the call.
+    const withdrawalSync = page.waitForResponse(async (response) => {
+      if (!response.ok() || !new URL(response.url()).pathname.endsWith('/sync')) return false;
+      const body = (await response.json()) as Sync;
+      return (
+        body.rooms?.join?.[roomId]?.timeline?.events.some(
+          (event) =>
+            event.type === callMemberEvent &&
+            event.sender === listener.userId &&
+            Object.keys(event.content).length === 0
+        ) ?? false
+      );
+    });
+    await answerElsewhere(false);
+    const sync = await withdrawalSync;
+    const body = (await sync.json()) as Sync;
+    await expect.poll(() => requestedBatches.has(body.next_batch)).toBe(true);
+  }
   page.once('framenavigated', () => {
-    replay = { since: beforeRing, id: ignored };
+    requestedBatches.clear();
+    replay = { since: beforeRing, id: handled };
   });
   await page.reload();
   await waitForLoggedInShell(page);
-  await expect.poll(() => replayedId).toBe(ignored);
-  await expect.poll(() => consumedReplay).toBe(true);
+  await expect.poll(() => replayedId).toBe(handled);
+  await expect
+    .poll(() => replayBatch !== undefined && requestedBatches.has(replayBatch))
+    .toBe(true);
   await expect(card).toHaveCount(0);
   expect(await alerts()).toEqual({ cards: 0, notes: 0, notifications: 0 });
 
@@ -159,4 +203,14 @@ test('an ignored incoming ring stays quiet when sync replays it after reload', a
   await expect.poll(async () => (await alerts()).notifications).toBe(1);
   await expect.poll(async () => (await alerts()).notes).toBeGreaterThan(0);
   expect((await alerts()).cards).toBe(1);
+};
+
+test('an ignored incoming ring stays quiet when sync replays it after reload', async ({ page }) => {
+  await verifyRingReplay(page, 'ignore');
+});
+
+test('a ring answered and left on another device stays quiet when replayed after reload', async ({
+  page,
+}) => {
+  await verifyRingReplay(page, 'answer elsewhere');
 });

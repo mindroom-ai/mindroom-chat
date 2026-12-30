@@ -72,15 +72,16 @@ export const useRingLine = (
   };
 };
 
-const isRingCallLive = (
+const ringCallStatus = (
   mx: ReturnType<typeof useMatrixClient>,
-  room: Room | null | undefined,
+  room: Room,
   expiresAt: number
-): boolean => {
-  if (!room || Date.now() >= expiresAt) return false;
+): 'ringing' | 'answered' | 'inactive' => {
+  if (Date.now() >= expiresAt) return 'inactive';
   const members = activeMemberships(mx.matrixRTC.getRoomSession(room));
   const myUserId = mx.getSafeUserId();
-  return members.length > 0 && !members.some((member) => member.userId === myUserId);
+  if (members.some((member) => member.userId === myUserId)) return 'answered';
+  return members.length ? 'ringing' : 'inactive';
 };
 
 /**
@@ -129,7 +130,7 @@ function RingAlerts({
   useEffect(() => {
     if (hiddenOnNative || !sound || muted || Date.now() >= ring.expiresAt) return undefined;
     const isReplay = startedRingId.current === ring.eventId;
-    if (isReplay && !isRingCallLive(mx, room, ring.expiresAt)) return undefined;
+    if (isReplay && ringCallStatus(mx, room, ring.expiresAt) !== 'ringing') return undefined;
     startedRingId.current = ring.eventId;
     return startRingtone();
   }, [sound, muted, hiddenOnNative, mx, room, ring.eventId, ring.expiresAt]);
@@ -273,9 +274,11 @@ export function IncomingCalls() {
     if (!room) return undefined;
     const session = mx.matrixRTC.getRoomSession(room);
     const check = () => {
-      if (!isRingCallLive(mx, room, ring.expiresAt)) {
-        setRing((current) => (current === ring ? undefined : current));
-      }
+      const status = ringCallStatus(mx, room, ring.expiresAt);
+      if (status === 'ringing') return;
+      // The answer still counts if the other device leaves while the caller stays in the call.
+      if (status === 'answered') rememberHandledRing(mx.getSafeUserId(), ring);
+      setRing((current) => (current === ring ? undefined : current));
     };
     const onMemberships: MatrixRTCSessionEventHandlerMap[MatrixRTCSessionEvent.MembershipsChanged] =
       (before, after) => {
