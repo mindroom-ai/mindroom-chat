@@ -1,7 +1,17 @@
 import React from 'react';
-import { RoomEvent, ThreadEvent, type MatrixEvent, type Room, type Thread } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  EventType,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  ThreadEvent,
+  type Thread,
+} from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import { isPendingLocalEchoThreadRoot } from '../event-store/threads/threadRouteUtils';
 import { useThreadRootEvent } from './useThreadRootEvent';
 
 const makeEvent = (
@@ -97,7 +107,7 @@ describe('useThreadRootEvent', () => {
   });
 
   it('updates a pending local-echo thread root id when LocalEchoUpdated confirms it', async () => {
-    const pendingRoot = makeEvent('~pending-root', {
+    const pendingRoot = makeEvent('~!room:example.org:txn-1', {
       txnId: 'txn-1',
       isSending: true,
     });
@@ -120,13 +130,17 @@ describe('useThreadRootEvent', () => {
     let renderer: ReturnType<typeof create> | undefined;
 
     await act(async () => {
-      renderer = create(React.createElement(HookProbe, { threadId: '~pending-root' }));
+      renderer = create(React.createElement(HookProbe, { threadId: '~!room:example.org:txn-1' }));
     });
 
     events.splice(0, events.length, confirmedRoot);
 
     await act(async () => {
-      room.__listeners.get(RoomEvent.LocalEchoUpdated)?.(confirmedRoot, room, '~pending-root');
+      room.__listeners.get(RoomEvent.LocalEchoUpdated)?.(
+        confirmedRoot,
+        room,
+        '~!room:example.org:txn-1'
+      );
     });
 
     expect(observedRootIds.at(-1)).toBe('$confirmed-root');
@@ -135,6 +149,59 @@ describe('useThreadRootEvent', () => {
       renderer?.unmount();
     });
   });
+
+  it.each(['$root', '~!room:example.org:root'])(
+    'renders when sync confirms the root the send response already named, routed as %s',
+    async (route) => {
+      const userId = '@paper:example.org';
+      const mx = createClient({ baseUrl: 'https://example.org', userId });
+      const room = new Room('!room:example.org', mx, userId);
+      const message = (id: string, txnId: string) =>
+        new MatrixEvent({
+          event_id: id,
+          room_id: room.roomId,
+          sender: userId,
+          type: EventType.RoomMessage,
+          content: { msgtype: 'm.text', body: txnId },
+          unsigned: { transaction_id: txnId },
+        });
+      const send = (txnId: string) => {
+        const event = message(`~${room.roomId}:${txnId}`, txnId);
+        event.setTxnId(txnId);
+        event.setStatus(EventStatus.SENDING);
+        room.addPendingEvent(event, txnId);
+        return event;
+      };
+      const confirm = (txnId: string) =>
+        act(() => room.addLiveEvents([message(`$${txnId}`, txnId)], { addToState: false }));
+
+      const root = send('root');
+      const observed: Array<{ rootId: string | undefined; pending: boolean }> = [];
+      const HookProbe = ({ threadId }: { threadId: string }) => {
+        const rootId = useThreadRootEvent(room, threadId);
+        observed.push({ rootId, pending: isPendingLocalEchoThreadRoot(room, rootId) });
+        return null;
+      };
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(React.createElement(HookProbe, { threadId: root.getId()! }));
+      });
+      // The send response names the root, which stays pending until sync returns it.
+      await act(async () => room.updatePendingEvent(root, EventStatus.SENT, '$root'));
+      await act(async () => renderer.update(React.createElement(HookProbe, { threadId: route })));
+      expect(observed.at(-1)).toEqual({ rootId: '$root', pending: true });
+
+      await confirm('root');
+      expect(observed.at(-1)).toEqual({ rootId: '$root', pending: false });
+
+      const renders = observed.length;
+      const reply = send('reply');
+      await act(async () => room.updatePendingEvent(reply, EventStatus.SENT, '$reply'));
+      await confirm('reply');
+      expect(observed).toHaveLength(renders);
+      await act(async () => renderer.unmount());
+    }
+  );
 
   it('resolves a stale local-echo route id on mount when the confirmed event is already live', async () => {
     const confirmedRoot = makeEvent('$confirmed-root', {
