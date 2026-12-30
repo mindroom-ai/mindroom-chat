@@ -671,14 +671,27 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     }
   );
 
-  it('groups the room schedules when opened from a desktop thread', () => {
+  it('groups schedules from the thread chip without expanding the header shortcut', () => {
     schedules.events = [schedule('orchard', THREAD), schedule('seeds', null)];
-    const { host, unmount } = renderDomHeader({ hasMindroomAgents: true, threadId: THREAD });
+    const { host, atomStore, unmount } = renderDomHeader(
+      { hasMindroomAgents: true, threadId: THREAD },
+      390,
+      () => <button type="button" data-thread-schedule-chip />
+    );
     try {
       const clock = host.querySelector<HTMLButtonElement>(
         'button[aria-label="Scheduled tasks (2)"]'
       )!;
-      actInDom(() => clock.click());
+      const opener = host.querySelector<HTMLButtonElement>('[data-thread-schedule-chip]')!;
+      actInDom(() =>
+        openLocalRoomAction(atomStore, {
+          id: 'schedules',
+          roomId: ROOM_ID,
+          threadId: THREAD,
+          opener,
+        })
+      );
+      expect(clock.getAttribute('aria-expanded')).toBe('false');
       const headings = document.querySelectorAll('[role="dialog"] h3');
       expect(Array.from(headings, (heading) => heading.textContent)).toEqual([
         'This thread',

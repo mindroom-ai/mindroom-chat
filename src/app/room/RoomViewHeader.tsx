@@ -262,6 +262,8 @@ export function RoomViewHeader({
     passive,
     fixedPluginSlots
   );
+  const openedFromThisRow = (opener?: HTMLButtonElement) =>
+    headerRef.current?.contains(opener ?? null) === true && openedFromRow(opener);
   const mx = useMatrixClient();
   const { viewMode, setViewMode, availableViewModes, storedViewMode } = useHeaderRoomView(
     room.roomId,
@@ -341,22 +343,6 @@ export function RoomViewHeader({
   useEffect(() => {
     if (triggersOpen) void refetchRoomTriggers();
   }, [triggersOpen, triggersDialog, refetchRoomTriggers]);
-  useEffect(() => {
-    if (passive) return undefined;
-    return () => {
-      if (store.get(roomTriggersDialogAtom)?.roomId === room.roomId) {
-        store.set(roomTriggersDialogAtom, undefined);
-      }
-    };
-  }, [passive, room.roomId, store]);
-  useLayoutEffect(() => {
-    if (passive) return undefined;
-    return () => {
-      const current = store.get(roomSchedulesDialogAtom);
-      if (current?.roomId === room.roomId && current.threadId === conversationThreadId)
-        store.set(roomSchedulesDialogAtom, undefined);
-    };
-  }, [conversationThreadId, passive, room.roomId, store]);
   // The dialogs open from an entry of the menu, which is gone once they close; lib/overlayFocus.ts
   // then gives focus back to the menu's button.
   const { dialog, showDialog } = useRoomActionDialog();
@@ -591,7 +577,7 @@ export function RoomViewHeader({
       row: (
         <RoomSchedulesButton
           total={displayedScheduleCount}
-          open={schedulesOpen && openedFromRow(schedules?.opener)}
+          open={schedulesOpen && openedFromThisRow(schedules?.opener)}
           onOpen={openSchedules}
         />
       ),
@@ -611,7 +597,9 @@ export function RoomViewHeader({
           icon={TriggersIcon}
           label={triggersLabel}
           total={activeTriggerCount}
-          open={triggersOpen && !triggersDialog?.triggerId && openedFromRow(triggersDialog?.opener)}
+          open={
+            triggersOpen && !triggersDialog?.triggerId && openedFromThisRow(triggersDialog?.opener)
+          }
           onOpen={openTriggers}
         />
       ),

@@ -1705,13 +1705,14 @@ describe('the second thread beside the open one', () => {
     expect(localStorage.getItem(storageKey)).toBe(pin);
   });
 
-  it.each(
-    ['/home/!other', '/threads/', '/home/!r'].flatMap((source) =>
-      (['triggers', 'schedules'] as const).map((id) => ({ source, id }))
-    )
-  )(
-    'opens $id from a side thread at $source without leaking its dialog',
-    async ({ source, id }) => {
+  it.each([
+    ...['/home/!other', '/threads/', '/home/!r'].flatMap((source) =>
+      (['triggers', 'schedules'] as const).map((id) => ({ source, id, main: '$a' }))
+    ),
+    { source: '/home/!r', id: 'schedules' as const, main: undefined },
+  ])(
+    'opens $id from a side thread at $source with main $main without leaking its dialog',
+    async ({ source, id, main }) => {
       const { Room } = await import('./Room');
       const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
       const { TriggerHealthNotice } = await import('../messages/TriggerHealthNotice');
@@ -1748,7 +1749,7 @@ describe('the second thread beside the open one', () => {
       );
       localStorage.setItem(storageKey, JSON.stringify(storedPick('$b')));
       state.pathname = source;
-      state.thread = '$a';
+      state.thread = main;
       let editing = true;
       const ui = () => (
         <ScreenSizeProvider value={ScreenSize.Desktop}>
@@ -1771,7 +1772,7 @@ describe('the second thread beside the open one', () => {
         expect(state.navigateRoomThread).not.toHaveBeenCalled();
         expect(readDialog()).toMatchObject({
           roomId: room.roomId,
-          ...(isSchedule ? { threadId: '$a', openThreadId: '$b' } : { triggerId }),
+          ...(isSchedule ? { threadId: main, openThreadId: '$b' } : { triggerId }),
         });
         expect(readDialog()?.opener).toBe(opener);
         return;
