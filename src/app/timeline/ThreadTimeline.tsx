@@ -366,7 +366,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
   const pendingTarget = session.targets.getPending();
   const newlyRevealed = [
-    eventId ?? restore?.eventId,
+    eventId ?? (restore?.preserveFold ? undefined : restore?.eventId),
     focusEventId,
     pendingTarget?.preserveFold ? undefined : pendingTarget?.eventId,
   ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));
@@ -1503,13 +1503,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomOverviewOrderActive: false,
     threadId,
   });
-  const getThreadFoldElement = useCallback(
-    (id: string) => {
-      const element = virtualizer.elementsCache.get(id);
-      return element instanceof HTMLElement && element.isConnected ? element : null;
-    },
-    [virtualizer]
-  );
   const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
@@ -1517,7 +1510,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
-    getThreadFoldElement,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,
@@ -1525,6 +1517,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     setFocusItem,
     threadEventIndexMapRef,
     threadId,
+    threadFilteredEvents: threadEvents,
     threadTimelineTick: session.snapshot.timelineRevision,
     threadFocusDivider:
       eventId && focusEventId === eventId

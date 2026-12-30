@@ -699,7 +699,10 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     captureRowEvents?.run(tileKey, () => null)
   );
   return (
-    <div data-room-row-index={p.roomRowIndex}>
+    <div
+      data-room-row-index={p.roomRowIndex}
+      data-quiet-fold-id={p.silentRunFold ? p.eventId : undefined}
+    >
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />
       )}

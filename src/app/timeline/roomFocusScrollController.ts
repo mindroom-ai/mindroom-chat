@@ -16,7 +16,12 @@ import {
   type ScrollToItem,
 } from './useVirtualPaginator';
 import { scrollToBottom } from '../lib/dom';
-import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
+import {
+  getQuietFoldElement,
+  isLatestAnchorInReach,
+  QUIET_FOLD_ATTRIBUTE,
+  scrollToLatestEnd,
+} from './roomTimelineScroll';
 import { isAtHeldListEnd } from './timelineLiveEnd';
 import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -51,6 +56,7 @@ export type RoomTimelineFocusItem = {
    * depends on its position in the rows (`getRoomFocusScrollOptions`).
    */
   offset?: number;
+  preserveFold?: boolean;
 };
 
 export interface RoomFocusScrollControllerOptions {
@@ -76,7 +82,6 @@ export interface RoomFocusScrollControllerOptions {
   onBottomPin?: () => void;
   ownsHeldOffset?: () => boolean;
   bottomFollow?: BottomFollowOwner;
-  getThreadFoldElement?: (eventId: string) => HTMLElement | null;
   scrollThreadEventIntoView?: (eventId: string, align?: 'start' | 'center') => boolean;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Cancels any active far-row alignment loop when a live/explicit bottom pin takes over. */
@@ -214,7 +219,7 @@ const useUnreadMarkerOpening = (o: Options) => {
  */
 const waitForEventRow = (
   scrollArea: HTMLElement,
-  eventId: string,
+  findRow: () => HTMLElement | null,
   handlers: {
     stillWanted: () => boolean;
     onRow: (row: HTMLElement) => void;
@@ -227,7 +232,7 @@ const waitForEventRow = (
       handlers.onGiveUp();
       return;
     }
-    const row = getEventElementById(scrollArea, eventId);
+    const row = findRow();
     if (!row) return;
     stop();
     handlers.onRow(row);
@@ -244,7 +249,7 @@ const waitForEventRow = (
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['data-message-id'],
+    attributeFilter: ['data-message-id', QUIET_FOLD_ATTRIBUTE],
   });
   return stop;
 };
@@ -338,13 +343,16 @@ const useRoomFocusJump = ({
     const position = focusedRoomRow(rows, foldedRowsRef.current, focus);
     // `scrollToElement` aligns a row's start below the scroll padding, as it is at each call.
     const { offset } = focus;
-    const rowPlacement = () =>
+    const rowPlacement = (row?: HTMLElement) =>
       offset === undefined
         ? getRoomFocusScrollOptions(position, rows.length)
         : {
             behavior: 'instant' as const,
             align: 'start' as const,
-            offset: offset - (scrollRef.current ? readScrollPadding(scrollRef.current).top : 0),
+            offset:
+              focus.preserveFold && row && offset <= -row.getBoundingClientRect().height
+                ? 0
+                : offset - (scrollRef.current ? readScrollPadding(scrollRef.current).top : 0),
           };
 
     const finish = (resumePagination: boolean) => {
@@ -355,7 +363,7 @@ const useRoomFocusJump = ({
 
     // Aims at the row, then again at every size change of it or the scroll area until they rest.
     const landOn = (row: HTMLElement) => {
-      scrollToElement(row, rowPlacement());
+      scrollToElement(row, rowPlacement(row));
       const scrollContainer = scrollRef.current;
       if (!scrollContainer) {
         finish(true);
@@ -366,7 +374,7 @@ const useRoomFocusJump = ({
         scrollContainer,
         target: row,
         onRecenter: () => {
-          scrollToElement(row, rowPlacement());
+          scrollToElement(row, rowPlacement(row));
         },
         onDone: () => {
           if (!cancelled) finish(true);
@@ -389,12 +397,22 @@ const useRoomFocusJump = ({
 
     const { eventId } = focus;
     const scrollArea = scrollRef.current;
-    const mountedRow = eventId ? getEventElementById(scrollArea, eventId) : null;
+    const findRow = () => {
+      if (!eventId) return null;
+      if (!focus.preserveFold) return getEventElementById(scrollArea, eventId);
+      const index = foldedRowsRef.current?.get(eventId);
+      return getQuietFoldElement(
+        scrollArea,
+        (index === undefined ? undefined : threadFilteredEventsRef.current[index]?.getId()) ??
+          eventId
+      );
+    };
+    const mountedRow = findRow();
     if (mountedRow) {
       landOn(mountedRow);
     } else if (eventId && scrollArea && typeof MutationObserver !== 'undefined') {
       stops.push(
-        waitForEventRow(scrollArea, eventId, {
+        waitForEventRow(scrollArea, findRow, {
           stillWanted: () => alive() && memory.jumping === focus,
           onRow: landOn,
           onGiveUp: () => finish(false),
@@ -430,13 +448,13 @@ const useThreadJumpTarget = (o: Options) => {
   const {
     cancelThreadBottomSettle,
     bottomFollow,
-    getThreadFoldElement,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
     threadId,
     threadUserScrolled,
     threadEventIndexMapRef,
+    threadFilteredEvents,
     scrollRef,
     pendingThreadOpenTick,
     threadTimelineTick,
@@ -466,7 +484,10 @@ const useThreadJumpTarget = (o: Options) => {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
     const row = target.preserveFold
-      ? getThreadFoldElement?.(eventId)
+      ? getQuietFoldElement(
+          scrollRef.current,
+          (index === undefined ? undefined : threadFilteredEvents[index]?.getId()) ?? eventId
+        )
       : getEventElementById(scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
@@ -493,7 +514,6 @@ const useThreadJumpTarget = (o: Options) => {
   }, [
     bottomFollow,
     cancelThreadBottomSettle,
-    getThreadFoldElement,
     pendingThreadOpenTick,
     threadUserScrolled,
     scrollRef,
@@ -501,6 +521,7 @@ const useThreadJumpTarget = (o: Options) => {
     scrollToElement,
     setFocusItem,
     threadEventIndexMapRef,
+    threadFilteredEvents,
     threadId,
     threadTargets,
     threadTimelineTick,

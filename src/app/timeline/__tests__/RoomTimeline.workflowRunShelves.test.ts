@@ -397,7 +397,7 @@ it('returns from a thread to the later receipt at the top of an expanded shelf',
     scrollTop: 800,
     scrollHeight: 2000,
     clientHeight: 500,
-    getBoundingClientRect: () => ({ top: 100 }),
+    getBoundingClientRect: () => ({ top: 100, bottom: 600 }),
     querySelectorAll: () =>
       renderer!.root
         .findAll(
@@ -408,7 +408,12 @@ it('returns from a thread to the later receipt at the top of an expanded shelf',
           if (id !== '$run1' && id !== '$run2') return [];
           const top = id === '$run2' ? 95 : -300;
           const bottom = node.type === MessageAside || id === '$run2' ? 260 : 80;
-          return [{ getAttribute: () => id, getBoundingClientRect: () => ({ top, bottom }) }];
+          return [
+            {
+              getAttribute: (name: string) => (name === 'data-message-id' ? id : null),
+              getBoundingClientRect: () => ({ top, bottom }),
+            },
+          ];
         }),
   } as unknown as HTMLElement;
   const scrollRef = { current: scroller };

@@ -19,7 +19,11 @@ import { COMPACTIONS_CONTENT_KEY, readReplyCompactions } from '../matrix/protoco
 import { LIVE_COMPACTIONS_KEY } from '../messages/live/useLiveReplyContent';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { readInteractiveQuestion } from '../matrix/protocol/interactiveQuestion';
-import { getLongTextSource } from '../matrix/protocol/longText';
+import {
+  getCachedLongTextContent,
+  getLongTextSource,
+  hasLongTextMetadata,
+} from '../matrix/protocol/longText';
 import { ORIGINAL_SENDER_KEY } from '../matrix/protocol/originalSender';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
 import { getContentToolTraceEvents, MINDROOM_TOOL_TRACE_KEY } from '../matrix/protocol/toolTrace';
@@ -67,7 +71,10 @@ export const trustedInRoom = (event: MatrixEvent, room: Room) =>
 const readCandidate = (
   event: MatrixEvent,
   { room, timelineSet, config, keepIds }: QuietReplyContext,
-  matches: (original: Record<string, unknown>, latest: Record<string, unknown>) => boolean
+  resolve: (
+    original: Record<string, unknown>,
+    latest: Record<string, unknown>
+  ) => Record<string, unknown> | undefined
 ) => {
   const id = event.getId();
   if (
@@ -83,9 +90,10 @@ const readCandidate = (
   const original = event.getOriginalContent<Record<string, unknown>>();
   const set = room.getThread?.(event.threadRootId ?? '')?.timelineSet ?? timelineSet;
   const edit = getEditedEvent(id, event, set);
-  const content = getLatestMessageContent(event, edit);
+  const latest = getLatestMessageContent(event, edit);
+  const content = resolve(original, latest);
   if (
-    !matches(original, content) ||
+    !content ||
     !trustedInRoom(event, room) ||
     (getKnownThreadReplyCount(event) ?? 0) > 0 ||
     (room.getThread?.(id)?.length ?? 0) > 0 ||
@@ -94,7 +102,7 @@ const readCandidate = (
   )
     return undefined;
   if (
-    [original, content].some(
+    (latest === content ? [original, content] : [original, latest, content]).some(
       (revision) =>
         [
           CHAT_UI_ACTION_KEY,
@@ -118,10 +126,11 @@ const readCandidate = (
           room.myUserId
         )
     ) ||
-    readInteractiveQuestion(content, original)
+    readInteractiveQuestion(latest, original) ||
+    (latest !== content && readInteractiveQuestion(content))
   )
     return undefined;
-  return { id, original, content, edit };
+  return { id, original, latest, content, edit };
 };
 
 // Fold attribution only: room-mode agent replies omit the quote and use the unquoted link.
@@ -169,13 +178,12 @@ export const readQuietWake = (
   context: QuietReplyContext
 ): FoldedWake | undefined => {
   if (event.getId() === context.keepWakeId) return undefined;
-  const candidate = readCandidate(
-    event,
-    context,
-    (original) =>
-      AUTOMATION_KINDS.has(original[SOURCE_KIND_KEY]) ||
-      (original[SOURCE_KIND_KEY] === undefined &&
-        (REACTIVE_TRIGGER_ID_KEY in original || EXTERNAL_TRIGGER_ID_KEY in original))
+  const candidate = readCandidate(event, context, (original, latest) =>
+    AUTOMATION_KINDS.has(original[SOURCE_KIND_KEY]) ||
+    (original[SOURCE_KIND_KEY] === undefined &&
+      (REACTIVE_TRIGGER_ID_KEY in original || EXTERNAL_TRIGGER_ID_KEY in original))
+      ? latest
+      : undefined
   );
   if (!candidate) return undefined;
   const { original, content } = candidate;
@@ -239,37 +247,56 @@ const plainProse = (nodes: ChildNode[], stripTools: boolean): string | undefined
   return text;
 };
 
-export const readQuietReply = (event: MatrixEvent, context: QuietReplyContext) => {
-  const candidate = readCandidate(
-    event,
-    context,
-    (_, { body, msgtype }) =>
-      (msgtype === 'm.text' || msgtype === 'm.notice') &&
-      typeof body === 'string' &&
-      (isQuietToken(body) || isQuietWithMarkerLines(body))
-  );
-  if (!candidate) return undefined;
-  const { id, original, content, edit } = candidate;
-  const { body, formatted_body: html } = content;
-  if (typeof body !== 'string') return undefined;
-  const exact = isQuietToken(body);
+// The renderer (or thread warmup) owns hydration. Classify only the current complete revision.
+const resolveQuietReply = (latest: Record<string, unknown>, room: Room) => {
+  const source = latest.msgtype === 'm.file' ? getLongTextSource(latest) : undefined;
+  const content = source ? getCachedLongTextContent(source, room.client) : latest;
+  if (!content) return undefined;
+  const { body, msgtype } = content;
   if (
-    isUserRelay(original) ||
+    (msgtype === 'm.text' || msgtype === 'm.notice') &&
+    typeof body === 'string' &&
+    (isQuietToken(body) || isQuietWithMarkerLines(body)) &&
+    !hasLongTextMetadata(content)
+  )
+    return content;
+  return undefined;
+};
+
+// A sidecar's wrapper may veto folding, but cannot supply missing completion evidence.
+const readQuietRun = (content: Record<string, unknown>, ts: number, requireFinish: boolean) => {
+  const info = getAiRunInfo(content);
+  const trace = getContentToolTraceEvents(content);
+  if (
     isUserRelay(content) ||
-    getLongTextSource(content) ||
-    readAgentNotice(content, event.getTs()) ||
+    readAgentNotice(content, ts) ||
+    info?.error ||
+    info?.endedFor ||
+    (info?.status ? !isFinishedAgentReply(content) : !hasSuccessfulStreamStatus(content)) ||
+    (requireFinish && !info?.status && !readStreamStatus(content)) ||
     readReplyCompactions(content[LIVE_COMPACTIONS_KEY] ?? content[COMPACTIONS_CONTENT_KEY]).some(
       ({ status }) => status !== 'success'
-    )
+    ) ||
+    trace?.some((call) => call.is_error === true)
   )
     return undefined;
-  const info = getAiRunInfo(content);
-  const finished = info?.status
-    ? isFinishedAgentReply(content)
-    : !!readStreamStatus(content) && hasSuccessfulStreamStatus(content);
-  if (!finished || info?.error || info?.endedFor) return undefined;
-  const trace = getContentToolTraceEvents(content);
-  if (trace?.some((call) => call.is_error === true)) return undefined;
+  return { trace };
+};
+
+export const readQuietReply = (event: MatrixEvent, context: QuietReplyContext) => {
+  const candidate = readCandidate(event, context, (_, latest) =>
+    resolveQuietReply(latest, context.room)
+  );
+  if (!candidate) return undefined;
+  const { id, original, latest, content, edit } = candidate;
+  const { body, formatted_body: html } = content;
+  if (typeof body !== 'string') return undefined;
+  const start = event.getTs();
+  const exact = isQuietToken(body);
+  if (isUserRelay(original) || (latest !== content && !readQuietRun(latest, start, false)))
+    return undefined;
+  const run = readQuietRun(content, start, true);
+  if (!run) return undefined;
   if (!exact) {
     const markers = scanToolMarkerLines(
       body,
@@ -281,14 +308,13 @@ export const readQuietReply = (event: MatrixEvent, context: QuietReplyContext) =
       !markers ||
       markers.toolRefs.some(
         (marker) =>
-          marker && (marker.pending || trace?.[marker.index - 1]?.tool_name !== marker.toolName)
+          marker && (marker.pending || run.trace?.[marker.index - 1]?.tool_name !== marker.toolName)
       )
     )
       return undefined;
   }
   if (typeof html === 'string' && !isQuietToken(plainProse(parseHtmlToDom(html), !exact) ?? ''))
     return undefined;
-  const start = event.getTs();
   const finish = getReplyTiming(start, content, edit)?.endTs;
   const rawTrace = content[MINDROOM_TOOL_TRACE_KEY];
   return {

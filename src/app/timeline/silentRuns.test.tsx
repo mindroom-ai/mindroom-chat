@@ -51,6 +51,7 @@ import {
 } from '../event-store/timeline/timelineRowTypes';
 import { getThreadLastActivityTs } from '../event-store/threads/useThreadLastActivityTs';
 import { roomHaveUnread } from '../matrix/room';
+import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
@@ -1009,6 +1010,87 @@ describe('silent scheduled audits', () => {
     expect(planSilentRunFolds([quietAnswer(content)], () => false, { room })).toEqual([]);
   });
 
+  it('reprojects a hydrated latest reply sidecar without taking its reply relation', async () => {
+    const { mx, room } = fixture();
+    const prompt = event('$wake', 10, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Sample automated prompt',
+      'com.mindroom.source_kind': 'scheduled',
+    });
+    const answer = quietAnswer({ body: 'Starting check', 'm.relates_to': replyTo('$wake') });
+    const preview = (file: string) => ({
+      ...completion,
+      msgtype: 'm.file',
+      url: `mxc://example.org/${file}`,
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    });
+    const replace = (id: string, ts: number, content: Record<string, unknown>) => {
+      answer.makeReplaced(
+        event(id, ts, 'm.room.message', {
+          ...content,
+          'm.new_content': content,
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
+        })
+      );
+      mx.emit(MatrixEventEvent.Replaced, answer);
+    };
+    const latest = preview('latest');
+    replace('$latest-edit', 40, latest);
+    const { result } = renderQuietRoomFolds(room, [prompt, answer]);
+    const folded = () => {
+      const fold = result.current.view.breaks.get('$answer')?.fold;
+      return fold && 'runs' in fold ? fold : undefined;
+    };
+    expect(folded()).toBeUndefined();
+    const full = {
+      ...completion,
+      body: '🔧 `sample_lookup` [1]\n\nNO_REPLY',
+      formatted_body: '<p>🔧 <code>sample_lookup</code> [1]</p><p>NO_REPLY</p>',
+      'io.mindroom.tool_trace': { version: 2, events: [toolCall] },
+      'm.relates_to': replyTo('$other'),
+    };
+    await act(async () => {
+      await hydrateLongTextSource(getLongTextSource(latest)!, async () => JSON.stringify(full), mx);
+    });
+    expect(folded()?.runs[0]?.wake?.event).toBe(prompt);
+    expect(folded()?.runs[0]?.content).toEqual(full);
+    render(
+      <MatrixClientProvider value={mx}>
+        <SilentRunBreak runs={folded()!.runs} />
+      </MatrixClientProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
+    fireEvent.click(screen.getByRole('button', { name: /no reply/i }));
+    expect(screen.getByText('sample_lookup')).toBeTruthy();
+    expect(screen.queryByText('NO_REPLY', { exact: true, normalizer: (text) => text })).toBeNull();
+
+    const newer = preview('newer');
+    act(() => replace('$newer-edit', 50, newer));
+    expect(folded()).toBeUndefined();
+    await act(async () => {
+      await hydrateLongTextSource(getLongTextSource(newer)!, async () => 'invalid json', mx);
+    });
+    expect(folded()).toBeUndefined();
+  });
+
+  it.each([
+    { ...completion, body: 'A finding' },
+    {
+      ...completion,
+      'io.mindroom.tool_trace': { version: 2, events: [{ ...toolCall, is_error: true }] },
+    },
+  ])('keeps a finding or failure in a hydrated reply visible: %j', async (full) => {
+    const { mx, room } = fixture();
+    const answer = quietAnswer({
+      msgtype: 'm.file',
+      url: 'mxc://example.org/visible',
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    });
+    const source = getLongTextSource(answer.getContent<Record<string, unknown>>())!;
+    await hydrateLongTextSource(source, async () => JSON.stringify(full), mx);
+    expect(planSilentRunFolds([answer], () => false, { room })).toEqual([]);
+  });
+
   it('reprojects an unchanged reply when room-aware trust changes', () => {
     const { room } = fixture();
     const answer = quietAnswer();
@@ -1574,7 +1656,9 @@ describe('silent scheduled audits', () => {
       expect(pill.closest('[data-index]')?.textContent).not.toContain('New Messages');
       fireEvent.click(pill);
       expect(pill.getAttribute('aria-expanded')).toBe('true');
-      expect(screen.getByText('Inspect the sample sensor')).toBeTruthy();
+      const foldAnchor = pill.closest('[data-quiet-fold-id="$solo"]');
+      expect(foldAnchor?.contains(screen.getByText('Inspect the sample sensor'))).toBe(true);
+      expect(foldAnchor?.querySelector('[data-message-id]')).toBeNull();
       expect(screen.getByText('Some details were truncated.')).toBeTruthy();
       expect(screen.getByText('No reply')).toBeTruthy();
       expect(screen.getByText('fixture-$solo')).toBeTruthy();

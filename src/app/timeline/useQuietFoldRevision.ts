@@ -1,9 +1,10 @@
 import { useEffect, useReducer } from 'react';
 import { MatrixEventEvent, RelationType, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import { onSyncedEdit } from '../matrix/client/syncedEdits';
+import { subscribeLongTextHydration } from '../matrix/protocol/longText';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 
-/** An edit can arrive or decrypt without replacing a mounted event (e.g. cached history). */
+/** Edits and hydrated sidecars can change the displayed revision without replacing a row. */
 export const useQuietFoldRevision = (
   mx: MatrixClient,
   roomId: string,
@@ -34,10 +35,12 @@ export const useQuietFoldRevision = (
     const stop = onSyncedEdit((client, event, target) => {
       if (client === mx) changed(event, target);
     });
+    const stopHydration = subscribeLongTextHydration(mx, refresh);
     return () => {
       mx.removeListener(MatrixEventEvent.Replaced, onReplaced);
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       stop();
+      stopHydration();
     };
   }, [enabled, eventsRef, mx, roomId]);
   return revision;

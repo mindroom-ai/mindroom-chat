@@ -223,7 +223,7 @@ export function RoomRowsTimeline({
   });
 
   const revealedIdsRef = useRef(new Set<string>());
-  const focusEventId = state.focusItem?.eventId;
+  const focusEventId = state.focusItem?.preserveFold ? undefined : state.focusItem?.eventId;
   if (eventId) revealedIdsRef.current.add(eventId);
   if (focusEventId) revealedIdsRef.current.add(focusEventId);
 
@@ -372,7 +372,7 @@ export function RoomRowsTimeline({
   const isSameRoomViewSwitch =
     sameRoomViewChanged || sameRoomSwitchViewRef.current === state.committedView;
   const membershipRevealedRef = useRef(new Set<string>());
-  const returnEventId = threadReturnPlace?.eventId;
+  const returnEventId = threadReturnPlace?.preserveFold ? undefined : threadReturnPlace?.eventId;
   const membershipPinnedIds = useMemo(() => {
     for (const id of [eventId, focusEventId, returnEventId]) {
       if (id) membershipRevealedRef.current.add(id);
@@ -1079,7 +1079,8 @@ export function RoomRowsTimeline({
   );
 
   const returnRowIndex = threadReturnPlace
-    ? roomRows.findIndex((e) => e.getId() === threadReturnPlace.eventId)
+    ? (roomProjection.foldedRows.get(threadReturnPlace.eventId) ??
+      roomRows.findIndex((e) => e.getId() === threadReturnPlace.eventId))
     : -1;
   useLayoutEffect(() => {
     if (!threadReturnPlace || returnRowIndex === -1 || returnedRef.current) return;
@@ -1090,6 +1091,7 @@ export function RoomRowsTimeline({
       scrollTo: true,
       highlight: false,
       offset: threadReturnPlace.offset,
+      preserveFold: threadReturnPlace.preserveFold,
     });
   }, [returnRowIndex, returnedRef, setFocusItem, threadReturnPlace]);
 

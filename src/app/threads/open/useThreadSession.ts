@@ -642,7 +642,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const restorePlace = async (cacheWork: Promise<unknown>) => {
           if (!initialPlace || !isCurrentTarget() || runtime.readInitialPlace?.() !== initialPlace)
             return;
-          const { eventId, offset, finish } = initialPlace;
+          const { eventId, offset, preserveFold, finish } = initialPlace;
           const loaded = () => readRows().some((row) => row.getId() === eventId);
           if (nextRequestId === initialRequest && !loaded()) {
             if (!liveProgressed) await cacheWork;
@@ -660,6 +660,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             eventId,
             highlight: false,
             restoreOffset: offset,
+            preserveFold,
             onScroll: finish,
           });
         };
