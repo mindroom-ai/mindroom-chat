@@ -35,6 +35,7 @@ import type { useVirtualPaginator } from '../useVirtualPaginator';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { MatchedRenderer, MessageRenderer, PluginEvent } from '../../plugins/messageRenderers';
 import type { RenderMessageContent } from '../../messages/content/RenderMessageContent';
+import type { MessageLayout } from '../../preferences/settings';
 
 type PaginatorRangeChange = Parameters<typeof useVirtualPaginator>[0]['onRangeChange'];
 
@@ -170,7 +171,7 @@ const {
     typeof import('../../event-store/timeline/timelineScrollUtils').isTimelineAtLiveEnd
   >(() => true),
   settingsState: {
-    messageLayout: 'Compact' as string | number,
+    messageLayout: undefined as MessageLayout | undefined,
     prefetchDepth: 300,
     showHiddenEvents: false,
     mediaAutoLoad: false,
@@ -313,7 +314,7 @@ vi.mock('../../preferences/useSetting', () => ({
   useSetting: (_atom: unknown, key: string) => {
     switch (key) {
       case 'messageLayout':
-        return [settingsState.messageLayout];
+        return [settingsState.messageLayout ?? 'Compact'];
       case 'messageSpacing':
         return ['400'];
       case 'dateFormatString':
@@ -1702,7 +1703,7 @@ beforeEach(() => {
   pluginRowHiddenMock.test = undefined;
   groupRendererMock.renderer = undefined;
   messageContentMock.render = undefined;
-  settingsState.messageLayout = 'Compact';
+  settingsState.messageLayout = undefined;
   settingsState.showHiddenEvents = false;
   settingsState.mediaAutoLoad = false;
   settingsState.urlPreview = false;
