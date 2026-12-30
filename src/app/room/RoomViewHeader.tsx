@@ -432,9 +432,8 @@ export function RoomViewHeader({
     [focusHeader]
   );
   const restoreOverlayFocus = (opener: HTMLElement | undefined, dismissed?: boolean) => {
-    if (dismissed || (dismissed === false && !opener?.isConnected)) {
-      restoreFocusAfterDismiss(opener);
-    }
+    // A remounted dialog may no longer have an opener in the global focus manager.
+    if (dismissed !== undefined) restoreFocusAfterDismiss(opener);
   };
 
   const canvasesHere = showCanvases ? canvases : [];

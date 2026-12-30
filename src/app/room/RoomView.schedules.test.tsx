@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode, RefObject } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { createClient, Room } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
@@ -66,9 +66,6 @@ vi.mock(import('./RoomViewHeader'), async (original) => {
   };
 });
 vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: ReactNode }) => children,
-}));
 vi.mock('../navigation/useRoomViewMode', () => ({
   useRoomViewMode: () => ({
     viewMode: 'compact',
@@ -96,7 +93,12 @@ vi.mock('./ThreadView', () => ({
     roomHeader,
   }: {
     roomHeader?: (headerRef: RefObject<HTMLElement | null>) => ReactNode;
-  }) => roomHeader?.({ current: null }) ?? null,
+  }) => (
+    <>
+      {roomHeader?.({ current: null })}
+      <button type="button">Thread action</button>
+    </>
+  ),
 }));
 vi.mock('../timeline/RoomTimeline', () => ({ RoomTimeline: () => null }));
 vi.mock('../timeline/typing/RoomViewTyping', () => ({ RoomViewTyping: () => null }));
@@ -124,6 +126,10 @@ const tree = (
 );
 
 beforeEach(() => {
+  // The real focus trap checks for rendered controls; jsdom does not lay them out.
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+    new DOMRect(0, 0, 40, 40),
+  ] as unknown as DOMRectList);
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -136,6 +142,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   capturedHeaderProps.length = 0;
   threadRouteState.effectiveThreadId = undefined;
@@ -164,24 +171,31 @@ describe('RoomView schedule wiring', () => {
 });
 
 it.each(['Scheduled tasks', 'Triggers'])(
-  'keeps %s open when a widening page swaps its room header',
-  (name) => {
+  'keeps %s open across a header swap and returns focus after backdrop dismissal',
+  async (name) => {
     threadRouteState.effectiveThreadId = '$thread-1';
     threadLayoutState.layout = 'beside';
     const store = createStore();
     const { rerender } = render(tree(store));
     const oldHeader = screen.getByRole('banner');
+    const opener = screen.getByRole<HTMLButtonElement>('button', { name: 'Thread action' });
     act(() => {
       if (name === 'Scheduled tasks')
-        store.set(roomSchedulesDialogAtom, { roomId: room.roomId, threadId: '$thread-1' });
-      else store.set(roomTriggersDialogAtom, { roomId: room.roomId });
+        store.set(roomSchedulesDialogAtom, { roomId: room.roomId, threadId: '$thread-1', opener });
+      else store.set(roomTriggersDialogAtom, { roomId: room.roomId, opener });
     });
     expect(screen.getByRole('dialog', { name })).toBeTruthy();
 
     threadLayoutState.roomy = true;
     rerender(tree(store));
     expect(oldHeader.isConnected).toBe(false);
-    expect(screen.getByRole('dialog', { name })).toBeTruthy();
+    expect(opener.isConnected).toBe(true);
+    const dialog = screen.getByRole('dialog', { name });
+    const backdrop = dialog.parentElement?.previousElementSibling;
+    expect(backdrop).toBeInstanceOf(HTMLElement);
+    fireEvent.mouseDown(backdrop!);
+    expect(screen.queryByRole('dialog', { name })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   }
 );
 
