@@ -57,6 +57,49 @@ class MemoryStorage implements Storage {
   }
 }
 
+const FINISHED_WORK_CONTACT = 'interaction.finished_work.contact';
+
+const finishedWorkFixture = (extraInnerPadding = 0) => {
+  const row = document.createElement('article');
+  row.setAttribute('data-message-id', 'fixture-private-id');
+  const body = row.appendChild(document.createElement('div'));
+  body.innerHTML = `
+    <div>
+      <button data-work-fold aria-expanded="true"><span>Worked</span></button>
+      <div><div>
+        <div data-compaction-seam>Earlier seam</div>
+        <div data-compaction-seam><button aria-expanded="false">Latest seam</button></div>
+      </div></div>
+    </div>
+    <p>Fixture private answer</p>
+  `;
+  const wrapper = body.firstElementChild!;
+  const toggle = wrapper.querySelector('button')!;
+  const grid = toggle.nextElementSibling!;
+  const inner = grid.firstElementChild!;
+  const seam = inner.lastElementChild!;
+  const answer = body.lastElementChild!;
+  // Real replies can have hundreds of separate whitespace nodes between and after seams.
+  const spaces = () => Array.from({ length: 300 }, () => document.createTextNode('\n'));
+  seam.before(...spaces());
+  seam.after(...spaces());
+  const rect = (el: Element, top: number, bottom: number) =>
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(45, top, 100, bottom - top));
+  const reads = [
+    rect(seam, 470.25, 500.25),
+    rect(inner, 30, 500.25 + extraInnerPadding),
+    rect(grid, 30, 500.25 + extraInnerPadding),
+    rect(wrapper, 5, 500.25 + extraInnerPadding),
+    rect(answer, 510.25 + extraInnerPadding, 528.25 + extraInnerPadding),
+  ];
+  return { row, wrapper, toggle, inner, grid, seam, answer, reads };
+};
+
+const touchFinishedWork = (target: Element) =>
+  target.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', isPrimary: true })
+  );
+
 describe('opt-in deep diagnostic trace', () => {
   let storage: MemoryStorage;
   let dispose: (() => void) | undefined;
@@ -773,6 +816,162 @@ describe('opt-in deep diagnostic trace', () => {
       layer.remove();
       root.remove();
     }
+  });
+
+  it.each([0, 1200])('exports finished-work spacing with %dpx of inner padding', async (extra) => {
+    await setDeepTraceEnabled(true, storage);
+    const { row, inner } = finishedWorkFixture(extra);
+    document.body.append(row);
+    touchFinishedWork(inner);
+    row.remove();
+
+    // Remounting the row later cannot overwrite the evidence sampled at contact time.
+    const { events } = await readDeepTraceSnapshot();
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'interaction.pointer.surface.timeline',
+          data: expect.objectContaining({ hit_tag: 'div', pointer_count: 1, primary: true }),
+        }),
+        expect.objectContaining({
+          name: FINISHED_WORK_CONTACT,
+          data: {
+            expanded: true,
+            toggle_contact: false,
+            opening: false,
+            closing: false,
+            nested_disclosure_open: false,
+            trailing_work_element: false,
+            seam_to_inner_bottom_px: extra,
+            inner_to_grid_bottom_px: 0,
+            grid_to_wrapper_bottom_px: 0,
+            wrapper_to_answer_top_px: 10,
+          },
+        }),
+      ])
+    );
+    expect(JSON.stringify(events)).not.toMatch(/fixture-private-id|Fixture private answer/);
+  });
+
+  it('captures finished-work pre-click state, nested disclosure and signed motion geometry', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const { row, toggle, inner, grid, seam, reads, answer } = finishedWorkFixture();
+    document.body.append(row);
+    try {
+      // A closing grid can clip its contents. The positive parts do not describe an empty gap.
+      grid.setAttribute('data-motion', 'closing');
+      toggle.setAttribute('aria-expanded', 'false');
+      seam.firstElementChild!.setAttribute('aria-expanded', 'true');
+      inner.appendChild(document.createElement('p')).textContent = 'Trailing work';
+      reads[1]!.mockReturnValue(new DOMRect(0, 30, 100, 500.31));
+      reads[2]!.mockReturnValue(new DOMRect(0, 30, 100, 200));
+      reads[3]!.mockReturnValue(new DOMRect(0, 5, 100, 235.31));
+      touchFinishedWork(toggle.firstElementChild!);
+      toggle.click();
+      toggle.setAttribute('aria-expanded', 'true');
+      grid.setAttribute('data-motion', 'opening');
+      touchFinishedWork(answer);
+      grid.remove();
+      toggle.setAttribute('aria-expanded', 'false');
+      touchFinishedWork(toggle);
+
+      const { events } = await readDeepTraceSnapshot();
+      expect(
+        events.filter(({ name }) => name === FINISHED_WORK_CONTACT).map(({ data }) => data)
+      ).toEqual([
+        {
+          expanded: false,
+          toggle_contact: true,
+          opening: false,
+          closing: true,
+          nested_disclosure_open: true,
+          trailing_work_element: true,
+          seam_to_inner_bottom_px: 30,
+          inner_to_grid_bottom_px: -300,
+          grid_to_wrapper_bottom_px: 10,
+          wrapper_to_answer_top_px: 270,
+        },
+        expect.objectContaining({
+          expanded: true,
+          toggle_contact: false,
+          opening: true,
+          closing: false,
+        }),
+        { expanded: false, toggle_contact: true, opening: false, closing: false },
+      ]);
+      expect(
+        events.filter(({ name }) => name === 'interaction.pointer.button.timeline')
+      ).toHaveLength(2);
+    } finally {
+      row.remove();
+    }
+  });
+
+  it('skips disabled, unrelated, and ambiguous finished-work geometry', async () => {
+    const { row, wrapper, inner, answer, reads } = finishedWorkFixture();
+    const toolbar = row.appendChild(document.createElement('button'));
+    const outer = document.createElement('article');
+    outer.setAttribute('data-message-id', 'fixture-outer');
+    const sibling = outer.appendChild(document.createElement('div'));
+    outer.append(row);
+    const nested = document.createElement('div');
+    nested.setAttribute('data-message-id', 'fixture-nested');
+    inner.append(nested);
+    document.body.append(outer);
+    try {
+      touchFinishedWork(inner);
+      await setDeepTraceEnabled(true, storage);
+      touchFinishedWork(sibling);
+      touchFinishedWork(toolbar);
+      touchFinishedWork(nested);
+      touchFinishedWork(inner);
+      nested.remove();
+      answer.before('bare answer prefix');
+      touchFinishedWork(wrapper);
+      for (const read of reads) expect(read).not.toHaveBeenCalled();
+      const { events } = await readDeepTraceSnapshot();
+      const contacts = events.filter(({ name }) => name === FINISHED_WORK_CONTACT);
+      expect(contacts).toHaveLength(2);
+      for (const contact of contacts) {
+        expect(contact.data).toMatchObject({ expanded: true, toggle_contact: false });
+        expect(contact.data).not.toHaveProperty('wrapper_to_answer_top_px');
+      }
+    } finally {
+      outer.remove();
+    }
+  });
+
+  it('allows only the declared boolean and bounded numeric finished-work fields', async () => {
+    await setDeepTraceEnabled(true, storage);
+    recordDeepTraceEvent(FINISHED_WORK_CONTACT, {
+      expanded: true,
+      opening: 1,
+      closing: 'false',
+      toggle_contact: null,
+      nested_disclosure_open: false,
+      trailing_work_element: Number.NaN,
+      seam_to_inner_bottom_px: 1200.49,
+      inner_to_grid_bottom_px: -123_456_789,
+      grid_to_wrapper_bottom_px: true,
+      wrapper_to_answer_top_px: Number.POSITIVE_INFINITY,
+      id: 'fixture-private-id',
+      client_y: 488,
+      layout_height: 400,
+      editor_focused: true,
+    });
+    recordDeepTraceEvent(`${FINISHED_WORK_CONTACT}.extra`);
+    const { events } = await readDeepTraceSnapshot();
+    expect(events.filter(({ name }) => name.startsWith('interaction.finished_work.'))).toEqual([
+      expect.objectContaining({
+        name: FINISHED_WORK_CONTACT,
+        data: {
+          expanded: true,
+          nested_disclosure_open: false,
+          seam_to_inner_bottom_px: 1200,
+          inner_to_grid_bottom_px: -100_000,
+        },
+      }),
+    ]);
   });
 
   it('captures range-control interactions through the categorical allowlist', async () => {

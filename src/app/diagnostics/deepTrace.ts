@@ -4,6 +4,11 @@ import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { APP_BUILD_VERSION } from '../config/appVersion';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
 import { isTextEditor } from '../lib/textEditor';
+import {
+  FINISHED_WORK_CONTACT_EVENT,
+  readFinishedWorkContact,
+  sanitizeFinishedWorkContact,
+} from './deepTraceFinishedWork';
 import { LOAF_INVOKER_TYPES, startLongAnimationFrameCapture } from './deepTraceLoaf';
 import { REACT_DEPTH_EVENT, startReactDepthCapture } from './deepTraceReact';
 import { SCHEDULER_WAKEUP_REPLACED_EVENT } from './schedulerWakeup';
@@ -355,6 +360,7 @@ const STATIC_EVENT_NAMES = new Set([
   'dictation.start.recording_ready',
   'error.global',
   'error.unhandled_rejection',
+  FINISHED_WORK_CONTACT_EVENT,
   ...Object.values(KEYBOARD_TRACE_EVENTS),
   'lifecycle.hidden',
   'lifecycle.pagehide',
@@ -436,6 +442,7 @@ const safeEventName = (value: string): string | undefined => {
 
 const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData | undefined => {
   if (!value) return undefined;
+  if (name === FINISHED_WORK_CONTACT_EVENT) return sanitizeFinishedWorkContact(value);
 
   if (TRACE_REACT && name === REACT_DEPTH_EVENT) {
     // Only the depth, build discriminator and twelve script/line/column triples.
@@ -1193,6 +1200,14 @@ const startGlobalCapture = (target: Runtime): void => {
       primary: event.isPrimary,
       pointer_count: event.pointerType === 'touch' ? 1 : 0,
     });
+    if (
+      action.surface === 'timeline' &&
+      event.target instanceof Element &&
+      isDeepTraceRecording()
+    ) {
+      const contact = readFinishedWorkContact(event.target);
+      if (contact) recordDeepTraceEvent(FINISHED_WORK_CONTACT_EVENT, contact);
+    }
   };
 
   for (const [type, name] of Object.entries(KEYBOARD_TRACE_EVENTS)) {
