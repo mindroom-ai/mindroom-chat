@@ -121,13 +121,14 @@ export function InsetScrollbar({
         held.thumbFraction === undefined ? held.grabOffset : held.grabOffset * thumbHeight;
       const offset = clientY - track.getBoundingClientRect().top - grip;
       const fraction = Math.max(0, Math.min(1, offset / travel));
+      const atEndpoint = fraction === 0 || fraction === 1;
       const previous = held.requestedFraction;
       if (previous !== undefined && held.extent !== maximum) {
         // Rebase only when the extent changes so subpixel rounding cannot move the pivot.
         held.pivot = { fraction: previous, position };
         held.extent = maximum;
       }
-      if (fraction === previous) return;
+      if (fraction === previous && !atEndpoint) return;
       let extent = maximum;
       if (fraction < 1) held.preparedEnd = false;
       else if (!held.preparedEnd && endCallbacks.current.beforeDragEnd) {
@@ -141,10 +142,11 @@ export function InsetScrollbar({
       }
       let target = fraction * extent;
       if (held.thumbFraction !== undefined) {
-        // End preparation may change the extent again; the new endpoint is exact.
-        if (extent !== maximum) held.pivot = undefined;
+        // Reattaining a stale endpoint replaces its pivot, but preserves an interior pivot.
+        if (extent !== maximum || (atEndpoint && held.pivot?.fraction === fraction))
+          held.pivot = undefined;
         const pivot = held.pivot;
-        if (pivot && fraction > 0 && fraction < 1) {
+        if (pivot && !atEndpoint) {
           target =
             fraction <= pivot.fraction
               ? (fraction / pivot.fraction) * pivot.position

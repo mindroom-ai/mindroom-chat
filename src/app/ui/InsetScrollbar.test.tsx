@@ -402,6 +402,29 @@ describe('InsetScrollbar', () => {
     }
   );
 
+  it('reattains the projected bottom on pointer input after the extent grows', () => {
+    const beforeDragEnd = vi.fn();
+    mountBar(undefined, beforeDragEnd);
+    capturePointer();
+    contentHeight = 1400;
+    resize();
+    flush();
+    pointerAt('pointerdown', 20, thumb);
+    pointerAt('pointermove', 245);
+    expect(scroll.scrollTop).toBe(900);
+
+    contentHeight = 1700;
+    resize();
+    flush();
+    expect(scroll.scrollTop).toBe(900);
+    pointerAt('pointermove', 246);
+    expect.soft(scroll.scrollTop).toBe(1200);
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
+    pointerAt('pointermove', 244);
+    expect(scroll.scrollTop).toBeCloseTo((224 / 225) * 1200);
+    pointerAt('pointerup', 244);
+  });
+
   it('keeps an opted-in thumb draggable when its track shrinks mid-drag', () => {
     const beforeDragEnd = vi.fn();
     mountBar(undefined, beforeDragEnd);
