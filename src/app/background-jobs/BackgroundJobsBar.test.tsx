@@ -1083,6 +1083,31 @@ it('updates the folded group heading and announcement when a held job fails', ()
   );
 });
 
+it('keeps a held job with only a session key neutral when a newer turn fails', () => {
+  const startedAt = Date.parse(turnStart) / 1_000;
+  const partialJob = subagentJob('partial', { subagent: session, startedAt: turnStart });
+  ingestRun(session, { startedAt, title: 'First turn' });
+  state.jobs = [partialJob, job('tool')];
+  render();
+  state.jobs = [];
+  render();
+  const ended = tr('mindroomUi.backgroundJobs.jobCountEnded', { count: 2 });
+  expect(title()).toBe(ended);
+
+  ingestRun('newer', {
+    subagent: session,
+    title: 'Newer turn',
+    status: 'failed',
+    startedAt: startedAt + 1,
+    endedAt: startedAt + 2,
+  });
+  expect(title()).toBe(ended);
+  expand();
+  const row = container.querySelector('.Jobs li');
+  expect(row?.textContent).toContain('Newer turn');
+  expect(row?.querySelector('.Pill')?.textContent).toBe('mindroomUi.backgroundJobs.ended');
+});
+
 it('marks a folded resumed turn and only borrows the prior title and previous model', () => {
   showUsageDetails(true);
   ingestRun(session, {

@@ -9,8 +9,8 @@ import {
 } from '../matrix/protocol/backgroundJobsContract';
 import {
   isActiveSubagentStatus,
+  isFailedRun,
   isRestartInterrupted,
-  type SubagentMeta,
 } from '../matrix/protocol/subagentFrame';
 import type { SubagentRun } from '../messages/live/subagentRunStore';
 import type { WorkflowRunEntry } from '../messages/live/workflowRunStore';
@@ -67,8 +67,14 @@ export type JobState = 'running' | 'waiting' | 'stopping' | 'finished';
 type HeldSubagentOutcome =
   'ended' | 'completed' | 'failed' | 'denied' | 'interrupted' | 'cancelled';
 
-const heldSubagentOutcomeOf = (meta?: SubagentMeta): HeldSubagentOutcome => {
-  if (!meta || isActiveSubagentStatus(meta.status)) return 'ended';
+const heldSubagentOutcomeOf = (
+  runId: string | undefined,
+  run: SubagentRun | undefined
+): HeldSubagentOutcome => {
+  // The newest turn in the session can describe the job, but cannot settle it.
+  if (!run || run.run !== runId) return 'ended';
+  const { meta } = run;
+  if (isActiveSubagentStatus(meta.status)) return 'ended';
   return isRestartInterrupted(meta) ? 'interrupted' : meta.status;
 };
 
@@ -80,8 +86,11 @@ export const isCompletedJob = ({
   heldSubagentOutcome = 'completed',
 }: BackgroundJobsBarItem): boolean => finished && heldSubagentOutcome === 'completed';
 
-export const isFailedJob = ({ heldSubagentOutcome }: BackgroundJobsBarItem): boolean =>
-  heldSubagentOutcome === 'failed' || heldSubagentOutcome === 'denied';
+export const isFailedJob = ({ heldSubagentOutcome, run }: BackgroundJobsBarItem): boolean =>
+  heldSubagentOutcome !== undefined &&
+  heldSubagentOutcome !== 'ended' &&
+  !!run &&
+  isFailedRun(run.meta);
 
 export type BackgroundJobsBarModel = {
   // How the jobs stand, the bar's name: one job's state and name, or how many run.
@@ -283,7 +292,7 @@ export const presentBackgroundJobs = (
       stopping,
       finished,
       ...(subagent && finished
-        ? { heldSubagentOutcome: heldSubagentOutcomeOf(joined.run?.meta) }
+        ? { heldSubagentOutcome: heldSubagentOutcomeOf(job.run, joined.run) }
         : {}),
       state,
       subagent,
