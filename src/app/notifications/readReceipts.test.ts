@@ -94,6 +94,14 @@ const makeClient = (room: unknown) => ({
 });
 
 describe('markMainTimelineAsRead', () => {
+  const expectMainPost = (mx: ReturnType<typeof makeClient>, eventId: string) =>
+    expect(mx.http.authedRequest).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/m.read/${encodeURIComponent(eventId)}`,
+      undefined,
+      { thread_id: MAIN_ROOM_TIMELINE }
+    );
+
   it('filters hidden thread replies and sends a main-timeline receipt', async () => {
     const visibleMainEvent = makeMessageEvent('$main', 1);
     const hiddenThreadReply = makeThreadReplyEvent('$thread-reply', 2);
@@ -102,12 +110,7 @@ describe('markMainTimelineAsRead', () => {
 
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
 
-    expect(mx.http.authedRequest).toHaveBeenCalledExactlyOnceWith(
-      'POST',
-      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/m.read/%24main`,
-      undefined,
-      { thread_id: MAIN_ROOM_TIMELINE }
-    );
+    expectMainPost(mx, '$main');
     expect(mx.sendReadReceipt).not.toHaveBeenCalled();
   });
 
@@ -122,12 +125,7 @@ describe('markMainTimelineAsRead', () => {
     });
     await Promise.all(reads);
 
-    expect(mx.http.authedRequest).toHaveBeenCalledExactlyOnceWith(
-      'POST',
-      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/m.read/%24gap-3`,
-      undefined,
-      { thread_id: MAIN_ROOM_TIMELINE }
-    );
+    expectMainPost(mx, '$gap-3');
   });
 
   it('shares a main receipt still in flight for the same target', async () => {
@@ -172,12 +170,7 @@ describe('markMainTimelineAsRead', () => {
     const later = makeMessageEvent('$later', 12);
     room.getLiveTimeline.mockReturnValue({ getEvents: () => [later] });
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(mx.http.authedRequest).toHaveBeenCalledExactlyOnceWith(
-      'POST',
-      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/m.read/%24later`,
-      undefined,
-      { thread_id: MAIN_ROOM_TIMELINE }
-    );
+    expectMainPost(mx, '$later');
   });
 });
 

@@ -200,13 +200,7 @@ const queueMainTimelineRead = (
     const provenTs = batch.roots.size ? getProvenMainTimelineReadTs(room, userId) : readTs;
     const receiptRoots: MatrixEvent[] = [];
     for (const root of batch.roots) {
-      // A guess could hide this root or another unread message. Remember only what was opened.
-      const action =
-        readTs > provenTs
-          ? isMainTimelineMessageUnread(room, root, userId, provenTs)
-            ? 'seen'
-            : undefined
-          : getThreadRootReadAction(mx, room, root, provenTs);
+      const action = getThreadRootReadAction(mx, room, root, provenTs, readTs);
       if (action === 'seen') rememberSeenThreadRoot(userId, roomId, root, provenTs);
       else if (action === 'receipt') receiptRoots.push(root);
     }
@@ -565,13 +559,11 @@ export const markThreadAsRead = async (
   const known = newer(tail?.target, isConfirmed(seen) ? seen : undefined);
   const shownTarget = shown ? reachedReply(shown, thread, room) : undefined;
   // The root first, so views that update on the thread receipt find the root read too.
-  await markThreadRootAsRead(
-    mx,
-    room,
-    userId,
-    room.findEventById(rootId) ?? thread?.rootEvent,
-    hideActivity
-  );
+  const root =
+    room.findEventById(rootId) ??
+    thread?.rootEvent ??
+    shown?.find((event) => event.getId() === rootId && event.getRoomId() === roomId);
+  await markThreadRootAsRead(mx, room, userId, root, hideActivity);
   const isCurrent = () => isReadContextCurrent(mx, room, userId);
   if (!isCurrent()) return;
   let fetched: Awaited<ReturnType<typeof fetchThreadTail>>;

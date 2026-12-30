@@ -83,9 +83,8 @@ const setup = (events: MatrixEvent[], readEventId: string | null = null) => {
  */
 const receiptTarget = (mx: ReturnType<typeof setup>) => {
   expect(mx.sendReceipt).toHaveBeenCalledTimes(1);
-  const [event, , body] = mx.sendReceipt.mock.calls[0] as [MatrixEvent, unknown, unknown];
-  if ((body as { thread_id?: string } | undefined)?.thread_id === THREAD_ID)
-    expect(event.threadRootId).toBe(THREAD_ID);
+  const [event] = mx.sendReceipt.mock.calls[0] as [MatrixEvent];
+  expect(event.threadRootId).toBe(THREAD_ID);
   return event.getId();
 };
 
@@ -357,34 +356,23 @@ describe('markMainTimelineAsRead, streamed thread replies', () => {
     });
     const mx = setup([]);
     const room = mx.getRoom();
-    room.getLiveTimeline.mockReturnValue({ getEvents: () => [question, finish] });
-
-    await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(room.addLocalEchoReceipt).toHaveBeenCalledExactlyOnceWith(
-      USER_ID,
-      question,
-      ReceiptType.Read
-    );
+    const check = async (events: MatrixEvent[], expected: MatrixEvent) => {
+      room.addLocalEchoReceipt.mockClear();
+      room.getLiveTimeline.mockReturnValue({ getEvents: () => events });
+      await markMainTimelineAsRead(mx as never, ROOM_ID, false);
+      expect(room.addLocalEchoReceipt).toHaveBeenCalledExactlyOnceWith(
+        USER_ID,
+        expected,
+        ReceiptType.Read
+      );
+    };
+    await check([question, finish], question);
 
     // The same when the reply is there, but in its thread.
-    room.addLocalEchoReceipt.mockClear();
     const answer = reply('$unloaded-reply', 2);
-    room.getLiveTimeline.mockReturnValue({ getEvents: () => [question, answer, finish] });
-    await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(room.addLocalEchoReceipt).toHaveBeenCalledExactlyOnceWith(
-      USER_ID,
-      question,
-      ReceiptType.Read
-    );
+    await check([question, answer, finish], question);
 
     // An edit of a message the main timeline holds is still read.
-    room.addLocalEchoReceipt.mockClear();
-    room.getLiveTimeline.mockReturnValue({ getEvents: () => [question, finish, ownEdit] });
-    await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(room.addLocalEchoReceipt).toHaveBeenCalledExactlyOnceWith(
-      USER_ID,
-      ownEdit,
-      ReceiptType.Read
-    );
+    await check([question, finish, ownEdit], ownEdit);
   });
 });

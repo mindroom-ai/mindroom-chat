@@ -378,11 +378,12 @@ export const unthreadedReceiptReadTs = (
   room: Room,
   userId: string,
   context: Room | Thread = room,
-  lookup?: RoomReceiptLookup
+  lookup?: RoomReceiptLookup,
+  includeUnresolved = true
 ): number | undefined =>
   maxOf(
     ...unthreadedReceipts(room, userId).map(({ eventId, ts }) =>
-      receiptReadTs(room, context, eventId, ts, lookup, userId)
+      receiptReadTs(room, context, eventId, includeUnresolved ? ts : -Infinity, lookup, userId)
     )
   );
 
@@ -394,11 +395,10 @@ export const contextReceiptReadTs = (
   includeUnresolved = true
 ) =>
   maxOf(
-    ...unthreadedReceipts(room, userId)
-      .concat(seenReceipts(room, userId, MAIN_ROOM_TIMELINE))
-      .map(({ eventId, ts }) =>
-        receiptReadTs(room, room, eventId, includeUnresolved ? ts : -Infinity, lookup, userId)
-      )
+    unthreadedReceiptReadTs(room, userId, room, lookup, includeUnresolved),
+    ...seenReceipts(room, userId, MAIN_ROOM_TIMELINE).map(({ eventId, ts }) =>
+      receiptReadTs(room, room, eventId, includeUnresolved ? ts : -Infinity, lookup, userId)
+    )
   );
 
 /** Only the user's acknowledged receipts in this scope, not the SDK's local echoes. */

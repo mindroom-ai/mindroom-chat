@@ -947,12 +947,16 @@ export const getThreadRootReadAction = (
   mx: MatrixClient,
   room: Room,
   root: MatrixEvent,
-  readTs?: number
+  readTs?: number,
+  estimateTs?: number
 ): ThreadRootReadAction | undefined => {
   const selfId = mx.getUserId();
   if (!selfId) return undefined;
   readTs ??= getMainTimelineReadTs(room, selfId);
   if (!isMainTimelineMessageUnread(room, root, selfId, readTs)) return undefined;
+  estimateTs ??= readTs;
+  // A root behind an unresolved receipt may be remembered, but cannot justify a main receipt.
+  if (root.getTs() <= estimateTs) return 'seen';
   const readUpToId = room.getEventReadUpTo(selfId);
   const timeline = room.getLiveTimeline();
   const events = timeline.getEvents();
@@ -973,7 +977,8 @@ export const getThreadRootReadAction = (
   if (!olderNotLoaded) return 'receipt';
   const known =
     (mx.getPushActionsForEvent(root)?.notify ? 1 : 0) +
-    countSeenThreadRootsAfter(selfId, room.roomId, readTs);
+    // The server count may already exclude seen roots at or before the estimate.
+    countSeenThreadRootsAfter(selfId, room.roomId, estimateTs);
   const counted = room.getRoomUnreadNotificationCount(NotificationCountType.Total) ?? 0;
   return counted <= known ? 'receipt' : 'seen';
 };
