@@ -1090,13 +1090,19 @@ describe('silent scheduled audits', () => {
       const projection = projectRoomRows(rows, entries, view);
       const thread = surface === 'thread';
       const sizing = thread
-        ? threadTimelineRowSizing({ threadEvents: rows, silentRuns: view, compactLayout: false })
+        ? threadTimelineRowSizing({
+            replyPolicy: {},
+            threadEvents: rows,
+            silentRuns: view,
+            compactLayout: false,
+          })
         : roomTimelineRowSizing({
+            replyPolicy: {},
             roomRowsRef: { current: rows },
             membershipFoldsRef: { current: view },
             compactLayout: false,
           });
-      expect(sizing.estimateSize(1)).toBe(26.5);
+      expect(sizing.estimateSize(1)).toBe(thread ? 34 : 34.5);
       const tiles = renderTimelineTiles({
         virtualItems: rows.map((event, index) => ({
           index,
@@ -1183,6 +1189,7 @@ describe('silent scheduled audits', () => {
         '$tuesday-message',
       ]);
       const { estimateSize } = roomTimelineRowSizing({
+        replyPolicy: {},
         compactLayout: false,
         roomRowsRef: { current: projection.rows },
         activeRangeRef: { current: { start, end: projection.rows.length } },
@@ -1195,7 +1202,7 @@ describe('silent scheduled audits', () => {
         .getByRole('button', { name: /Checked once/ })
         .closest('[data-room-row-index]');
       expect(date.closest('[data-room-row-index]')).toBe(auditRow);
-      expect(estimateSize(2 - start)).toBe(26.5 + DAY_DIVIDER_ESTIMATE_PX);
+      expect(estimateSize(2 - start)).toBe(34.5 + DAY_DIVIDER_ESTIMATE_PX);
     }
   );
 
@@ -1205,7 +1212,7 @@ describe('silent scheduled audits', () => {
       const audit = run('$day-fold', new Date(2026, 10, 12, 12).getTime() - now);
       const previous = (day: number) =>
         event('$previous-day', new Date(2026, 10, day, 10).getTime() - now);
-      const estimate = (day?: number, chronologicalRoom = false) => {
+      const estimate = (day?: number, chronologicalRoom = false, coarsePointer = false) => {
         const rows = day === undefined ? [audit] : [previous(day), audit];
         const view = viewMembershipFolds(
           [],
@@ -1215,12 +1222,16 @@ describe('silent scheduled audits', () => {
         return (
           surface === 'thread'
             ? threadTimelineRowSizing({
+                replyPolicy: {},
                 compactLayout: false,
+                coarsePointer,
                 threadEvents: rows,
                 silentRuns: view,
               })
             : roomTimelineRowSizing({
+                replyPolicy: {},
                 compactLayout: false,
+                coarsePointer,
                 chronologicalRoom,
                 roomRowsRef: { current: rows },
                 membershipFoldsRef: { current: view },
@@ -1228,7 +1239,9 @@ describe('silent scheduled audits', () => {
         ).estimateSize(rows.length - 1);
       };
       const sameDay = estimate(12);
-      expect(sameDay).toBe(26.5);
+      expect(sameDay).toBe(surface === 'room' ? 34.5 : 34);
+      expect(estimate(12, false, true)).toBe(sameDay + 10);
+      expect(estimate(11, false, true)).toBe(sameDay + 10 + DAY_DIVIDER_ESTIMATE_PX);
       expect(estimate(11)).toBe(sameDay + DAY_DIVIDER_ESTIMATE_PX);
       expect(estimate()).toBe(sameDay);
       if (surface === 'room') expect(estimate(undefined, true)).toBe(sameDay + 26);

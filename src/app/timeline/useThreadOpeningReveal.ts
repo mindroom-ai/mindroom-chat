@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useLayoutEffect, useMemo } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadViewportTrace } from './threadViewportTrace';
-import { reactionOrEditEvent } from '../matrix/room';
+import { omitsEmptyTimelineTile } from './timelineRowFold';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 
 /** The longest a thread's rows stay hidden while it opens, whatever holds them back. */
@@ -81,9 +81,7 @@ export const useThreadOpeningReveal = ({
       revealed
         ? -1
         : rows.findLastIndex(
-            (row, index) =>
-              index === loadOlderAt ||
-              (!reactionOrEditEvent(row) && !hiddenIds?.has(row.getId() ?? ''))
+            (row, index) => !omitsEmptyTimelineTile(row, hiddenIds, index === loadOlderAt)
           ),
     [revealed, rows, hiddenIds, loadOlderAt]
   );

@@ -1,6 +1,6 @@
 import { useImportHistory, usePinHistoryRows, hiddenRoomHistoryIds } from './usePinHistoryRows';
 import { requestBottomPin } from './bottomFollowOwner';
-import { useHistoricalActivity } from '../plugins/historicalActivity';
+import { historicalActivityBoundary, useHistoricalActivity } from '../plugins/historicalActivity';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
@@ -474,9 +474,7 @@ export function RoomRowsTimeline({
       viewerId,
       timelineSetFor: timelineSetForRow,
       isHidden: isHiddenBeforeFolding,
-      isGroupingBoundary: readHistoricalActivity
-        ? (event: MatrixEvent) => readHistoricalActivity(event) !== undefined
-        : undefined,
+      isGroupingBoundary: historicalActivityBoundary(readHistoricalActivity),
       pinnedIds: membershipPinnedIds,
       findResultId,
       hasThreadReplies: (id: string) =>
@@ -705,10 +703,28 @@ export function RoomRowsTimeline({
   const showRoomFrontSentinel = activeTimelineRange.end < roomRows.length || canPaginateRoomFront;
   const [showToolCalls] = useToolCallsShown(room.roomId);
   const readingLayout = usePhoneReadingLayout(settings.messageLayout);
-  const { coarsePointer, wrapChars } = resolveTimelineLayoutMetrics(
+  const { coarsePointer, disclosureMinPx, wrapChars } = resolveTimelineLayoutMetrics(
     scrollElement?.clientWidth,
     phone,
-    { readingLayout }
+    { readingLayout, rootFontPx: env.rootFontPx }
+  );
+  const replyPolicy = useMemo(
+    () => ({
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
+      isHiddenByPluginId: isHiddenByThreadIgnoreId,
+    }),
+    [
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      pluginGroups,
+      isHiddenByThreadIgnoreId,
+    ]
   );
   const { estimateSize, getItemKey } = useMemo(() => {
     // The estimates read live refs; a change to their inputs still invalidates cached estimates.
@@ -717,8 +733,7 @@ export function RoomRowsTimeline({
     void membershipFolds.view;
     void rowDataRevision;
     const sizing = roomTimelineRowSizing({
-      attachmentSendsByAnchor: attachmentSends.byAnchor,
-      pasteAttachments,
+      replyPolicy,
       compactLayout: env.compactLayout,
       chronologicalRoom,
       showThreadRepliesInRoom,
@@ -730,7 +745,9 @@ export function RoomRowsTimeline({
       threadRecordMapRef,
       membershipFoldsRef,
       hiddenIds: rowHiddenIds,
-      isHiddenForDate: (event) =>
+      disclosureMinPx,
+      hasContentAfter: hasContentAfterRoomRow,
+      isHiddenForContext: (event) =>
         isHiddenBeforeFolding(event) ||
         !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
       renderedRoomRowsRef,
@@ -761,6 +778,7 @@ export function RoomRowsTimeline({
     activeTimelineRange.start,
     chronologicalRoom,
     coarsePointer,
+    disclosureMinPx,
     env.compactLayout,
     env.foldedBodyPx,
     extraHeight,
@@ -768,13 +786,13 @@ export function RoomRowsTimeline({
     feature.matchMessageLink,
     feature.showUrlPreview,
     groupedTailIds,
+    hasContentAfterRoomRow,
     hasRoomLeadingTile,
     isHiddenBeforeFolding,
     membershipFolds.view,
     membershipFoldsRef,
     mx,
-    attachmentSends.byAnchor,
-    pasteAttachments,
+    replyPolicy,
     rowHiddenIds,
     readingLayout,
     readHistoricalActivity,
@@ -1062,25 +1080,10 @@ export function RoomRowsTimeline({
     () => ({
       threadRecordMap: threadIndex.threadRecordMap,
       approvalTimeline,
-      voiceTranscripts,
-      pasteAttachments,
-      attachmentSends,
-      workflowRunShelves,
-      pluginGroups,
       readHistoricalActivity,
       handleOpenReply,
     }),
-    [
-      threadIndex.threadRecordMap,
-      approvalTimeline,
-      voiceTranscripts,
-      pasteAttachments,
-      attachmentSends,
-      workflowRunShelves,
-      pluginGroups,
-      readHistoricalActivity,
-      handleOpenReply,
-    ]
+    [threadIndex.threadRecordMap, approvalTimeline, readHistoricalActivity, handleOpenReply]
   );
 
   const sanitizeOptions = useBodySanitizeOptions();
@@ -1093,7 +1096,7 @@ export function RoomRowsTimeline({
       readHistoricalActivity,
       isSkipped: (event) =>
         isHiddenBeforeFolding(event) || hiddenCanvasIds.has(event.getId() ?? ''),
-      getFoldRow: (event) => membershipFolds.view.breaks.get(event.getId() ?? '')?.row,
+      membershipFolds: membershipFolds.view,
       roomFor: () => room,
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
@@ -1210,7 +1213,7 @@ export function RoomRowsTimeline({
         focusItem: state.focusItem,
         // Use the row renderer's hide hook so the loaded window keeps its paging indices.
         isHiddenByPlugin: isHiddenByThreadIgnore,
-        isHiddenByPluginId: isHiddenByThreadIgnoreId,
+        replyPolicy,
         messageData,
         rowDataRevision,
         membershipFolds,

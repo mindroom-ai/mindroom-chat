@@ -1,4 +1,7 @@
 import { RelationType, type MatrixEvent } from 'matrix-js-sdk';
+import { reactionOrEditEvent } from '../matrix/room';
+import type { MembershipFoldView } from './membershipFolds';
+import type { ThreadTurnFoldView } from './threadTurnFolds';
 import { inSameDay, minuteDifference } from '../lib/time';
 import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
 import {
@@ -13,10 +16,10 @@ type TimelineRowContext = {
   /** This row shows attachments and its author group has more than one visible attachment. */
   multiAttachmentGroup?: boolean;
   /**
-   * A reply to this event needs no quote on this row, because it shows right above: the row
+   * A reply to this displayed row needs no quote, because it shows right above: the row
    * above, or the message that every row between it and this one replies to (see `ReplyRun`).
    */
-  inPlaceReplyEventId?: string;
+  replyAboveId?: string;
   /** The day changed since the last row with output: a date divider goes above this row. */
   dayDivider: boolean;
   /** The first row after the reader's read marker. */
@@ -64,19 +67,6 @@ export const continuesGroup = (above: MatrixEvent, event: MatrixEvent): boolean 
   groupKind(above) === groupKind(event) &&
   minuteDifference(above.getTs(), event.getTs()) < GROUP_MINUTES;
 
-/**
- * Whether a message right after `above` shows its own author line. An event without a row above
- * ends the group, as it does in the fold below.
- */
-export const startsAuthorGroup = (above: MatrixEvent | undefined, event: MatrixEvent): boolean =>
-  !above || isRowlessTimelineEvent(above) || !continuesGroup(above, event);
-
-/** Whether `event` is a row with output: not skipped, and with a row of its own. */
-const showsRow = (
-  event: MatrixEvent | undefined,
-  isSkipped: (event: MatrixEvent) => boolean
-): event is MatrixEvent => !!event?.getId() && !isSkipped(event) && !isRowlessTimelineEvent(event);
-
 /** How a closed break participates in the mounted row context instead of its event. */
 export type FoldBreakRow = {
   dated?: true;
@@ -85,13 +75,80 @@ export type FoldBreakRow = {
   replyAnchorId?: string;
 };
 
-type GetFoldRow = (event: MatrixEvent) => FoldBreakRow | undefined;
+type TimelineRowProjection = {
+  turnFolds?: ThreadTurnFoldView;
+  membershipFolds?: MembershipFoldView;
+  isMessageHidden?: (event: MatrixEvent, id: string) => boolean;
+};
 
-export const rowOwnsDate = (
-  event: MatrixEvent | undefined,
-  fold: FoldBreakRow | undefined
-): event is MatrixEvent =>
-  (!fold || !!fold.dated) && !!event?.getId() && !isRowlessTimelineEvent(event);
+/** The same zero-height tile rule is used when waiting for the last tile on open. */
+export const omitsEmptyTimelineTile = (
+  event: MatrixEvent,
+  foldedIds: ReadonlySet<string> | undefined,
+  hasLoadOlder: boolean
+): boolean =>
+  !hasLoadOlder && (reactionOrEditEvent(event) || !!foldedIds?.has(event.getId() ?? ''));
+
+/** Read a single physical row, without indexing or walking the event list. */
+export const timelineRow = (
+  event: MatrixEvent,
+  { turnFolds, membershipFolds, isMessageHidden }: TimelineRowProjection = {}
+) => {
+  const id = event.getId() ?? '';
+  const turn = turnFolds?.breaks.get(id);
+  const membership = membershipFolds?.breaks.get(id);
+  const fold = turn?.row ?? membership?.row;
+  const silent = membership && 'runs' in membership.fold ? membership.fold : undefined;
+  const membershipDisclosure =
+    membership && 'summary' in membership.fold ? membership.fold : undefined;
+  // A scheduled or audit break is part of the context even if a plan hides the event.
+  // An ordinary closed turn has a tile but is transparent to the context walk.
+  const skipsContext =
+    !silent &&
+    !turn?.row &&
+    (turn?.open === false || !!turnFolds?.hiddenIds?.has(id) || !!isMessageHidden?.(event, id));
+  const rowless = !skipsContext && !fold && isRowlessTimelineEvent(event);
+  return {
+    id,
+    turn,
+    membership,
+    membershipDisclosure,
+    fold,
+    silent,
+    skipsContext,
+    rowless,
+    hasMessage: !!id && !skipsContext && !fold && !rowless,
+  };
+};
+
+type ContextRow = Pick<ReturnType<typeof timelineRow>, 'id' | 'fold' | 'rowless' | 'skipsContext'>;
+type ReadContextRow = (event: MatrixEvent) => ContextRow;
+const participates = (row: ContextRow): boolean => !!row.id && !row.skipsContext;
+
+/** Look back only as far as the next row that can supply the requested context. */
+export const previousTimelineRow = <T extends ContextRow>(
+  getEvent: FoldOptions['getEvent'],
+  index: number,
+  read: (event: MatrixEvent) => T,
+  accepts: (row: T, event: MatrixEvent) => boolean = participates,
+  start = 0
+) => {
+  for (let i = index - 1; i >= start; i -= 1) {
+    const event = getEvent(i);
+    if (!event) continue;
+    const row = read(event);
+    if (accepts(row, event)) return { index: i, event, row };
+  }
+  return undefined;
+};
+
+const showsRow = (row: ContextRow): boolean => participates(row) && !row.rowless;
+
+export const rowOwnsDate = (row: ContextRow): boolean =>
+  showsRow(row) && (!row.fold || !!row.fold.dated);
+
+export const rowOwnsUnread = (row: ContextRow): boolean =>
+  showsRow(row) && (!row.fold || !!row.fold.unread);
 
 export const startsTimelineDay = (
   event: MatrixEvent,
@@ -109,32 +166,37 @@ export const startsTimelineDay = (
  */
 type ReplyRun = { rowId?: string; targetId?: string; markerIds?: readonly string[] };
 
-type ReplyTargetResolver = (eventId: string) => string;
+type AttachmentReplyAnchors = ReadonlyMap<string, string>;
+
+export const displayedReplyTarget = (eventId: string, anchors?: AttachmentReplyAnchors) =>
+  anchors?.get(eventId) ?? eventId;
+
+const readDisplayedReplyTarget = (event: MatrixEvent, anchors?: AttachmentReplyAnchors) => {
+  const id = genuineReplyEventId(event);
+  return id === undefined ? undefined : displayedReplyTarget(id, anchors);
+};
 
 /** Whether the reply's target row shows right above, possibly past other replies or markers. */
 const showsAbove = (run: ReplyRun, targetId: string | undefined): boolean =>
   targetId !== undefined &&
   (targetId === run.rowId || targetId === run.targetId || !!run.markerIds?.includes(targetId));
 
-/** Keep the original reply ID when its target shows above, so the renderer can match it. */
-const inPlaceReplyEventId = (
+/** The represented row right above, or the matching displayed target of the reply run. */
+const replyAboveId = (
   run: ReplyRun,
   event: MatrixEvent,
-  resolveReplyTarget: ReplyTargetResolver
+  attachmentReplyAnchors: AttachmentReplyAnchors | undefined
 ): string | undefined => {
-  const replyId = genuineReplyEventId(event);
-  return replyId !== undefined && showsAbove(run, resolveReplyTarget(replyId))
-    ? replyId
-    : run.rowId;
+  const targetId = readDisplayedReplyTarget(event, attachmentReplyAnchors);
+  return showsAbove(run, targetId) ? targetId : run.rowId;
 };
 
 const continueReplyRun = (
   run: ReplyRun,
   event: MatrixEvent,
-  resolveReplyTarget: ReplyTargetResolver
+  attachmentReplyAnchors: AttachmentReplyAnchors | undefined
 ): ReplyRun => {
-  const replyId = genuineReplyEventId(event);
-  const targetId = replyId === undefined ? undefined : resolveReplyTarget(replyId);
+  const targetId = readDisplayedReplyTarget(event, attachmentReplyAnchors);
   return { rowId: event.getId(), targetId: showsAbove(run, targetId) ? targetId : undefined };
 };
 
@@ -152,19 +214,20 @@ const passMarker = (run: ReplyRun, event: MatrixEvent): ReplyRun => ({
 const primeReplyRun = (
   getEvent: (index: number) => MatrixEvent | undefined,
   index: number,
-  isSkipped: (event: MatrixEvent) => boolean,
+  getRow: ReadContextRow,
   isQuietMarker: (event: MatrixEvent) => boolean,
   hasContentAfter: (event: MatrixEvent) => boolean,
-  resolveReplyTarget: ReplyTargetResolver,
-  getFoldRow: GetFoldRow
+  attachmentReplyAnchors: AttachmentReplyAnchors | undefined
 ): ReplyRun => {
   const markerIds: string[] = [];
   let rowId: string | undefined;
   let targetId: string | undefined;
   for (let above = index - 1; above >= 0; above -= 1) {
     const event = getEvent(above);
-    if (!showsRow(event, isSkipped)) continue;
-    const fold = getFoldRow(event);
+    if (!event) continue;
+    const row = getRow(event);
+    if (!showsRow(row)) continue;
+    const { fold } = row;
     if (fold) {
       const anchor = fold.replyAnchorId;
       if (anchor) {
@@ -180,8 +243,7 @@ const primeReplyRun = (
     if (isQuietMarker(event)) {
       if (rowId === undefined) markerIds.push(event.getId() ?? '');
     } else {
-      const replyId = genuineReplyEventId(event);
-      const resolvedTargetId = replyId === undefined ? undefined : resolveReplyTarget(replyId);
+      const resolvedTargetId = readDisplayedReplyTarget(event, attachmentReplyAnchors);
       if (rowId === undefined) {
         rowId = event.getId();
         targetId = resolvedTargetId;
@@ -198,8 +260,7 @@ type FoldOptions = {
   /** The virtual indexes that render, ascending. */
   indexes: readonly number[];
   getEvent: (index: number) => MatrixEvent | undefined;
-  /** Events that render nothing and do not count as the row above the next one. */
-  isSkipped: (event: MatrixEvent) => boolean;
+  getRow?: ReadContextRow;
   /** Visible content after a row interrupts grouping, but has no timeline position of its own. */
   hasContentAfter?: (event: MatrixEvent) => boolean;
   /** An independent row with no speech chrome. It keeps its date and reply placement. */
@@ -208,8 +269,8 @@ type FoldOptions = {
   continuesAfterMetadata?: ThreadAuthorContinuation;
   /** Number of visible attachments on a row, including members of a grouped send. */
   countAttachments?: (event: MatrixEvent) => number;
-  /** The row that displays a reply's target, possibly a grouped attachment send's anchor. */
-  resolveReplyTarget?: ReplyTargetResolver;
+  /** Grouped attachment members are represented by their send's anchor row. */
+  attachmentReplyAnchors?: AttachmentReplyAnchors;
   /** Position of a row's event in the loaded timeline, for the unread divider. */
   getAbsoluteIndex?: (index: number) => number | undefined;
   readUptoAbsoluteIndex?: number;
@@ -223,23 +284,50 @@ type FoldOptions = {
   isQuietMarker?: (event: MatrixEvent) => boolean;
   /** Of the quiet marker rows, those that show beside others (`quietRunIndexes`). */
   joinsQuietRun?: (event: MatrixEvent) => boolean;
-  getFoldRow?: GetFoldRow;
   getDatedRowBeforeWindow?: () => MatrixEvent | undefined;
   /** Put a date over the first day, even if the room only has one day of messages. */
   showFirstDate?: boolean;
 };
 
-/** The next row with output after `index`, or undefined past the loaded events. */
-const nextRowIndex = (
-  getEvent: (index: number) => MatrixEvent | undefined,
+type AuthorOptions = Pick<FoldOptions, 'groupStartIndex' | 'breaksAuthorGroup' | 'hasContentAfter'>;
+
+const authorGroupRow = (index: number, event: MatrixEvent, hasRow: boolean, o: AuthorOptions) => {
+  const canGroup = hasRow && !o.breaksAuthorGroup?.(event);
+  const insertsAfter = hasRow && !!o.hasContentAfter?.(event);
+  return {
+    index,
+    event,
+    insertsAfter,
+    joinsPrevious: canGroup && index !== o.groupStartIndex,
+    joinsNext: canGroup && !insertsAfter,
+  };
+};
+type AuthorRow = ReturnType<typeof authorGroupRow>;
+const joinsAuthorGroup = (
+  above: AuthorRow | undefined,
+  row: AuthorRow,
+  continuesAfterMetadata?: ThreadAuthorContinuation
+) =>
+  row.joinsPrevious &&
+  ((!!above?.joinsNext && continuesGroup(above.event, row.event)) ||
+    !!continuesAfterMetadata?.(row.index, row.event));
+
+/** Both rows must be messages; callers pass no predecessor at a fold or rowless event. */
+export const continuesTimelineAuthor = (
+  above: Pick<AuthorRow, 'index' | 'event'> | undefined,
+  event: MatrixEvent,
   index: number,
-  isSkipped: (event: MatrixEvent) => boolean
-): number | undefined => {
-  for (let next = index + 1; ; next += 1) {
-    const event = getEvent(next);
-    if (!event) return undefined;
-    if (showsRow(event, isSkipped)) return next;
-  }
+  opts: AuthorOptions & Pick<FoldOptions, 'continuesAfterMetadata'>
+): boolean => {
+  const row = authorGroupRow(index, event, true, opts);
+  return (
+    row.joinsPrevious &&
+    joinsAuthorGroup(
+      above && authorGroupRow(above.index, above.event, true, opts),
+      row,
+      opts.continuesAfterMetadata
+    )
+  );
 };
 
 /**
@@ -263,19 +351,18 @@ const nextRowIndex = (
 export const foldTimelineRowContexts = ({
   indexes,
   getEvent,
-  isSkipped,
+  getRow = timelineRow,
   hasContentAfter = () => false,
   breaksAuthorGroup,
   continuesAfterMetadata,
   countAttachments = () => 0,
-  resolveReplyTarget = (eventId) => eventId,
+  attachmentReplyAnchors,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
   threadUnreadId,
   groupStartIndex,
   isQuietMarker: readsAsQuietMarker = () => false,
   joinsQuietRun = () => true,
-  getFoldRow = () => undefined,
   getDatedRowBeforeWindow,
   showFirstDate = false,
 }: FoldOptions): Map<number, TimelineRowContext> => {
@@ -301,48 +388,31 @@ export const foldTimelineRowContexts = ({
     }
     return joins;
   };
-  const isMarkerRow = (index: number): boolean => {
-    const event = getEvent(index);
-    return showsRow(event, isSkipped) && isRunMarker(event);
-  };
-  const previousRowIndex = (index: number): number => {
-    let above = index - 1;
-    while (above >= 0 && !showsRow(getEvent(above), isSkipped)) above -= 1;
-    return above;
-  };
-  const foldAt = (index: number) => {
-    const event = getEvent(index);
-    return event && getFoldRow(event);
-  };
-  const previousDatedRow = (index: number) => {
-    for (let i = index - 1; i >= 0; i -= 1) {
-      const event = getEvent(i);
-      if (event && rowOwnsDate(event, getFoldRow(event)) && !isSkipped(event)) return event;
-    }
-    return getDatedRowBeforeWindow?.();
-  };
+  const previousDatedRow = (index: number) =>
+    previousTimelineRow(getEvent, index, getRow, rowOwnsDate)?.event ?? getDatedRowBeforeWindow?.();
   // The last row with output above the window, above the run of markers the window starts in,
   // and above a closed fold's break right over the window, which keeps that row as the row above
   // the next. Without one (-1), the row before these rows stands for it: a read marker above that
   // row puts no unread divider over the first row here.
-  let before = previousRowIndex(firstIndex);
-  while (before >= 0) {
-    const fold = foldAt(before);
-    if ((!fold || fold.dated) && !isMarkerRow(before)) break;
-    before = previousRowIndex(before);
-  }
+  const seed = previousTimelineRow(
+    getEvent,
+    firstIndex,
+    getRow,
+    (row, event) => rowOwnsDate(row) && !isRunMarker(event)
+  );
+  const before = seed?.index ?? -1;
   // The window's last row, or the last marker of the run it ends in.
   let lastIndex = windowLastIndex;
-  for (
-    let next = nextRowIndex(getEvent, lastIndex, isSkipped);
-    next !== undefined && isMarkerRow(next);
-    next = nextRowIndex(getEvent, next, isSkipped)
-  ) {
+  for (let next = windowLastIndex + 1; ; next += 1) {
+    const event = getEvent(next);
+    if (!event) break;
+    if (!showsRow(getRow(event))) continue;
+    if (!isRunMarker(event)) break;
     lastIndex = next;
   }
   const absoluteIndexAt = (index: number, fold: FoldBreakRow | undefined) =>
     !fold || fold.unread ? getAbsoluteIndex?.(index) : undefined;
-  let lastRowAbsoluteIndex = absoluteIndexAt(before, foldAt(before));
+  let lastRowAbsoluteIndex = absoluteIndexAt(before, seed?.row.fold);
   const unreadAt = (event: MatrixEvent, absoluteIndex: number | undefined) =>
     event.getId() === threadUnreadId ||
     shouldRenderUnreadDividerAt({
@@ -354,8 +424,9 @@ export const foldTimelineRowContexts = ({
   // the nearest earlier row with a position; the walk below replays any rows after `before`.
   if (getAbsoluteIndex) {
     for (let i = before; i >= 0 && lastRowAbsoluteIndex === undefined;) {
-      i = previousRowIndex(i);
-      lastRowAbsoluteIndex = absoluteIndexAt(i, foldAt(i));
+      const prior = previousTimelineRow(getEvent, i, getRow, rowOwnsUnread);
+      i = prior?.index ?? -1;
+      lastRowAbsoluteIndex = absoluteIndexAt(i, prior?.row.fold);
     }
   }
   let above: MatrixEvent | undefined;
@@ -364,11 +435,10 @@ export const foldTimelineRowContexts = ({
   let replyRun = primeReplyRun(
     getEvent,
     before,
-    isSkipped,
+    getRow,
     isQuietMarker,
     hasContentAfter,
-    resolveReplyTarget,
-    getFoldRow
+    attachmentReplyAnchors
   );
   let quietRun: number[] = [];
   const endQuietRun = () => {
@@ -384,33 +454,19 @@ export const foldTimelineRowContexts = ({
     quietRun = [];
   };
 
-  const authorGroupRow = (index: number, event: MatrixEvent, fold?: FoldBreakRow) => {
-    const hasRow = !fold && !isRowlessTimelineEvent(event);
-    const canGroup = hasRow && !breaksAuthorGroup?.(event);
-    const insertsAfter = hasRow && hasContentAfter(event);
-    return {
-      index,
-      event,
-      hasRow,
-      insertsAfter,
-      joinsPrevious: canGroup && index !== groupStartIndex,
-      joinsNext: canGroup && !insertsAfter,
-    };
-  };
-  type GroupRow = ReturnType<typeof authorGroupRow>;
-  const joinsAuthorGroup = (prev: GroupRow | undefined, next: GroupRow) =>
-    !!prev?.joinsNext && next.joinsPrevious && continuesGroup(prev.event, next.event);
-  let aboveGroup: GroupRow | undefined;
+  const authorOptions = { breaksAuthorGroup, groupStartIndex, hasContentAfter };
+  let authorAbove: AuthorRow | undefined;
 
   // Read past the window edges, but ignore the unread line. It repeats the author heading
   // without changing which previews open automatically.
-  const hasAttachmentNeighbor = (start: GroupRow, step: -1 | 1): boolean => {
+  const hasAttachmentNeighbor = (start: AuthorRow, step: -1 | 1): boolean => {
     let current = start;
     for (let index = start.index + step; index >= 0; index += step) {
       const event = getEvent(index);
       if (!event) break;
-      if (!event.getId() || isSkipped(event)) continue;
-      const next = authorGroupRow(index, event, getFoldRow(event));
+      const { id, skipsContext, rowless, fold } = getRow(event);
+      if (!id || skipsContext) continue;
+      const next = authorGroupRow(index, event, !fold && !rowless, authorOptions);
       if (!(step < 0 ? joinsAuthorGroup(next, current) : joinsAuthorGroup(current, next))) break;
       if (countAttachments(event) > 0) return true;
       current = next;
@@ -419,21 +475,20 @@ export const foldTimelineRowContexts = ({
   };
 
   for (let index = Math.max(before, 0); index <= lastIndex; index += 1) {
-    const event = getEvent(index);
-    if (!event?.getId() || isSkipped(event)) continue;
-    const fold = getFoldRow(event);
+    const seeded = index === seed?.index ? seed : undefined;
+    const event = seeded?.event ?? getEvent(index);
+    if (!event) continue;
+    const facts = seeded?.row ?? getRow(event);
+    const { id, skipsContext, rowless, fold } = facts;
+    if (!id || skipsContext) continue;
     const absoluteIndex = absoluteIndexAt(index, fold);
     if (fold) {
       endQuietRun();
-      const previous = fold.dated
-        ? showFirstDate
-          ? dateAbove
-          : previousDatedRow(index)
-        : undefined;
+      if (fold.dated && !showFirstDate) dateAbove ??= previousDatedRow(index);
       contexts.set(index, {
         collapse: false,
-        dayDivider: !!fold.dated && startsTimelineDay(event, previous, showFirstDate),
-        unreadDivider: !!fold.unread && unreadAt(event, absoluteIndex),
+        dayDivider: !!fold.dated && startsTimelineDay(event, dateAbove, showFirstDate),
+        unreadDivider: rowOwnsUnread(facts) && unreadAt(event, absoluteIndex),
       });
       if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
       if (fold.dated) {
@@ -441,22 +496,18 @@ export const foldTimelineRowContexts = ({
         above = event;
         dayChanged = false;
       } else above ??= event;
-      aboveGroup = undefined;
+      authorAbove = undefined;
       replyRun = { rowId: fold.replyAnchorId };
     } else {
       if (above && !inSameDay(above.getTs(), event.getTs())) dayChanged = true;
-      const row = authorGroupRow(index, event);
-      const { hasRow, insertsAfter } = row;
+      const hasRow = !rowless;
+      const row = authorGroupRow(index, event, hasRow, authorOptions);
       const groupsWithAbove =
-        !dayChanged &&
-        (joinsAuthorGroup(aboveGroup, row) ||
-          (row.joinsPrevious && !!continuesAfterMetadata?.(index, event)));
-      const unreadDivider = hasRow && unreadAt(event, absoluteIndex);
+        !dayChanged && joinsAuthorGroup(authorAbove, row, continuesAfterMetadata);
+      const unreadDivider = rowOwnsUnread(facts) && unreadAt(event, absoluteIndex);
       const context: TimelineRowContext = {
         collapse: groupsWithAbove && !unreadDivider,
-        inPlaceReplyEventId: hasRow
-          ? inPlaceReplyEventId(replyRun, event, resolveReplyTarget)
-          : undefined,
+        replyAboveId: hasRow ? replyAboveId(replyRun, event, attachmentReplyAnchors) : undefined,
         dayDivider:
           hasRow && (showFirstDate ? startsTimelineDay(event, dateAbove, true) : dayChanged),
         unreadDivider,
@@ -482,17 +533,17 @@ export const foldTimelineRowContexts = ({
         if (marker) quietRun.push(index);
         dayChanged = false;
         if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
-        if (insertsAfter) {
+        if (row.insertsAfter) {
           endQuietRun();
           replyRun = {};
         } else {
           replyRun = isQuietMarker(event)
             ? passMarker(replyRun, event)
-            : continueReplyRun(replyRun, event, resolveReplyTarget);
+            : continueReplyRun(replyRun, event, attachmentReplyAnchors);
         }
       }
       above = event;
-      aboveGroup = row;
+      authorAbove = row;
     }
   }
   endQuietRun();
