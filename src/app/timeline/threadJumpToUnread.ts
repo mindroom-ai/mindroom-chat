@@ -74,7 +74,7 @@ export const useThreadJumpToUnread = (options: {
       if (!currentVisit() || !current.active || !candidateId) return;
       current.queue({
         threadId: options.threadId,
-        eventId: current.unread?.quiet ? (current.unread.dividerId ?? candidateId) : candidateId,
+        eventId: candidateId,
         ...(current.unread?.quiet && { preserveFold: true }),
         align: 'start',
         highlight: false,

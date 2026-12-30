@@ -144,7 +144,7 @@ it('hands opening unread past a closed ordinary turn to a later arrival', () => 
 });
 
 it.each([false, true])(
-  'jumps to the actual unread member except in a quiet fold (quiet=%s)',
+  'jumps to the stable unread member rather than its divider row (quiet=%s)',
   async (quiet) => {
     const firstUnread = message('$unread-member', 20);
     const scheduled = projectThreadUnreadAtOpen(
@@ -196,11 +196,8 @@ it.each([false, true])(
     );
     expect(result.current.shown).toBe(true);
     await act(() => result.current.jump());
-    expect(queue).toHaveBeenCalledWith(
-      expect.objectContaining(
-        quiet ? { eventId: '$break', preserveFold: true } : { eventId: '$unread-member' }
-      )
-    );
+    expect(queue.mock.calls[0]?.[0].eventId).toBe('$unread-member');
+    expect(queue.mock.calls[0]?.[0].preserveFold).toBe(quiet || undefined);
     expect(scheduled).toEqual({
       candidateId: '$unread-member',
       dividerId: '$break',
