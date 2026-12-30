@@ -226,11 +226,12 @@ describe('AllThreadsList', () => {
     const entries = Array.from({ length: 120 }, (_, i) =>
       makeEntry(ROOM_A, `$${i}`, `Thread ${i}`, NOW - i)
     );
-    const { container, rerenderProps } = renderAllThreadsList({
+    const onViewport = vi.fn<NonNullable<AllThreadsListProps['onViewport']>>();
+    const { container, rerenderProps, shellOf } = renderAllThreadsList({
       mx,
       rooms: [new Room(ROOM_A, mx, ME)],
       entries: [],
-      props: { appWide: true, isSettled: false, onViewport: vi.fn() },
+      props: { appWide: true, isSettled: false, onViewport },
     });
     rerenderProps({
       entryKeys: entries.map(({ key }) => key),
@@ -249,9 +250,75 @@ describe('AllThreadsList', () => {
     const view = container.querySelector('[data-space-threads-list]')!;
     expect(layout.scrollTop).toBe(0);
     expect(view.hasAttribute('inert')).toBe(true);
-    tickFrames(16);
+    for (let frame = 0; frame < 16 && view.hasAttribute('inert'); frame += 1) tickFrames(1);
     expect(view.hasAttribute('inert')).toBe(false);
-    expect(layout.scrollTop).toBe(6000);
+    if (id === '$60') {
+      // The unvisited prefix may use estimates, so the card's viewport offset is the invariant.
+      expect(shellOf(ROOM_A, id).getBoundingClientRect().top).toBe(0);
+      tickFrames(16);
+      expect(onViewport.mock.calls[0]?.[0].anchors[0]).toEqual({
+        key: entries[60]!.key,
+        offset: 0,
+      });
+      expect(shellOf(ROOM_A, id).getBoundingClientRect().top).toBe(0);
+    } else {
+      expect(layout.scrollTop).toBe(6000);
+    }
+  });
+
+  it('does not measure untouched offscreen cards on an offline launch or after reconnecting', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const fetch = vi.fn().mockRejectedValue(new TypeError('offline'));
+    const connection = createHomeserverReachability(fetch, mx.baseUrl);
+    bindHomeserverReachability(mx, connection);
+    await expect(connection.fetchFn('/sync')).rejects.toThrow('offline');
+    await vi.waitFor(() => expect(connection.isUnreachable()).toBe(true));
+    vi.useFakeTimers();
+    stubCompactLayout({ viewAttr: 'data-space-threads-list' });
+    const onRoomMounted = vi.fn();
+    const { container } = renderAllThreadsList({
+      mx,
+      rooms: [new Room(ROOM_A, mx, ME), new Room(ROOM_B, mx, ME)],
+      entries: Array.from({ length: 120 }, (_, i) =>
+        makeEntry(i < 84 ? ROOM_A : ROOM_B, `$${i}`, `Thread ${i}`, NOW - i)
+      ),
+      props: { appWide: true, onRoomMounted },
+    });
+    tickFrames(16);
+    expect(onRoomMounted).not.toHaveBeenCalledWith(ROOM_B);
+    fetch.mockResolvedValue(new Response());
+    await act(() => connection.fetchFn('/sync'));
+    expect(connection.isUnreachable()).toBe(false);
+    tickFrames(16);
+    expect(onRoomMounted).not.toHaveBeenCalledWith(ROOM_B);
+    expect(
+      container.querySelector('[data-space-threads-list]')?.getAttribute('data-compact-card-count')
+    ).toBe('120');
+  });
+
+  it('adds space when a previously missing SDK room arrives without changing its records', () => {
+    vi.useFakeTimers();
+    stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const entries = Array.from({ length: 120 }, (_, i) =>
+      makeEntry(i === 100 ? ROOM_B : ROOM_A, `$${i}`, `Thread ${i}`, NOW - i)
+    );
+    const { container, rerenderProps, roomsById, shellOf } = renderAllThreadsList({
+      mx,
+      rooms: [new Room(ROOM_A, mx, ME)],
+      entries,
+      props: { appWide: true },
+    });
+    tickFrames(16);
+    const view = container.querySelector<HTMLElement>('[data-space-threads-list]')!;
+    const before = view.scrollHeight;
+    const room = new Room(ROOM_B, mx, ME);
+    rerenderProps({
+      roomsById: new Map([...roomsById, [ROOM_B, { room, name: room.name, kind: 'room' }]]),
+    });
+    tickFrames(4);
+    expect(view.scrollHeight - before).toBeGreaterThanOrEqual(96);
+    expect(shellOf(ROOM_B, '$100')).toBeNull();
   });
 
   it.each([8, 60])('defers warm Space Back during a press (%i provisional cards)', (liveCount) => {

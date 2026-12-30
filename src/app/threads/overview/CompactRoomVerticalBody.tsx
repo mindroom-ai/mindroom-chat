@@ -138,6 +138,7 @@ export function CompactRoomVerticalBody({
     indexPending,
     deferRestore,
     estimateHeight: estimateCardHeight,
+    hasCard: estimateCardHeight ? cards.hasCard : undefined,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({

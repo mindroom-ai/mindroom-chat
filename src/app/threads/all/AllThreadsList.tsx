@@ -44,6 +44,7 @@ export type AllThreadsEmptyKey = 'no-rooms' | 'no-threads' | 'no-matching' | 'ou
 
 // About one two-line card at the default text size, until the card is measured in the window.
 const PROVISIONAL_CARD_HEIGHT = 96;
+const estimateCardHeight = () => PROVISIONAL_CARD_HEIGHT;
 const EMPTY_MESSAGE_KEYS = {
   'outside-needs-you': 'threadNav.live.outsideEmpty',
   'no-rooms': 'spaceThreads.empty.noRooms',
@@ -227,12 +228,6 @@ export function AllThreadsList({
     const entry = entryByKey.get(id);
     return entry && roomsById.has(entry.roomId) ? entry : undefined;
   };
-  // The app-wide list holds a place for every card it can draw and measures each one on entry.
-  const estimateCardHeight = (id: string) => (cardEntry(id) ? PROVISIONAL_CARD_HEIGHT : undefined);
-  // Offline recovery places a cold list on measured offsets, as it did. The choice is made once,
-  // with the first cards, so a later connection change neither drops held places nor sweeps.
-  const estimated = useRef<boolean | undefined>(undefined);
-  if (estimated.current === undefined && entryKeys.length > 0) estimated.current = !unreachable;
   const listHost = useRef<HTMLDivElement>(null);
   const listOpen = useLatestRef({ onOpenThread, cardEntry });
   const openFromList = useCallback(
@@ -279,7 +274,7 @@ export function AllThreadsList({
       getRecord={getRecord}
       getActivityTs={getActivityTs}
       hasCard={(id) => !!cardEntry(id)}
-      estimateCardHeight={appWide && estimated.current ? estimateCardHeight : undefined}
+      estimateCardHeight={appWide ? estimateCardHeight : undefined}
       resolveRoom={resolveRoom}
       getRowId={getSpaceRowId}
       getCardId={getCrossRoomThreadIndexKey}

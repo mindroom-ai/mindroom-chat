@@ -6,7 +6,12 @@ import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePan
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { applyAppTheme } from '../../theme/appliedTheme';
 import { LightTheme, resolveDeploymentThemes } from '../../theme/useTheme';
-import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import {
+  captureScrollAnchors,
+  type ScrollAnchorMemory,
+  type ScrollAnchorSnapshot,
+  useScrollAnchorMemory,
+} from '../../ui/scrollAnchorMemory';
 import { stubCompactLayout, tickFrames as tick } from './compactBlocks.test.shared';
 import type { CompactBlockGroup } from './compactBlockGroups';
 import { takeCompactFocusRequest } from './compactFocusRequest';
@@ -47,7 +52,9 @@ type Props = {
   onEnd?: (prepareEnd: () => void) => void;
   roomId?: string;
   blank?: (id: string) => boolean;
+  hasCard?: (id: string) => boolean;
   estimateHeight?: (id: string) => number | undefined;
+  onReady?: (snapshot: ScrollAnchorSnapshot) => void;
   renderCard?: (id: string) => ReactNode;
 };
 
@@ -71,6 +78,10 @@ function List(props: Props) {
     contentRef,
     progress: block.progress,
     ready: props.restoreAnchors === true && block.placeReady,
+  });
+  useEffect(() => {
+    if (block.placeReady && scrollRef.current)
+      props.onReady?.(captureScrollAnchors(scrollRef.current));
   });
   props.onIds?.(block.liveIds);
   props.onEnd?.(block.prepareEnd);
@@ -135,7 +146,9 @@ const visibleSpacerKeys = (view: HTMLElement) => {
     .map((spacer) => spacer.dataset.compactSpacer);
 };
 
-const setupLayout = (options: { gap?: number; clampScrollTop?: boolean } = {}) =>
+const setupLayout = (
+  options: { gap?: number; clampScrollTop?: boolean; rowHeight?: typeof getHeight } = {}
+) =>
   stubCompactLayout({
     viewAttr: 'data-view',
     width: () => width,
@@ -158,8 +171,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  // A second layout in one test stacks spies, and restoring them in order reinstalls the first.
-  // Element owns all four, so dropping the overrides leaves the next test the real ones.
+  // Element owns these descriptors, so remove any remaining overrides from stacked spies.
   for (const key of ['clientHeight', 'getBoundingClientRect', 'scrollHeight', 'scrollTop'])
     Reflect.deleteProperty(HTMLElement.prototype, key);
 });
@@ -189,30 +201,109 @@ it('reaches distant cards without mounting untouched offscreen history', () => {
   expect(visibleSpacerKeys(view)).toEqual([]);
 });
 
-it('restores a named row only once its room can draw it', () => {
+it('waits for pending saved rooms, then uses the surviving card after filters settle', () => {
   layout = setupLayout({ clampScrollTop: true });
   const key = '$row72';
+  const second = '$row73';
   const records = new Map(ids.map((id) => [id, {} as ThreadRecord]));
-  const memory = new Map([['!room', { scrollTop: 7100, anchors: [{ key, offset: 135 }] }]]);
+  const memory = new Map([
+    [
+      '!room',
+      {
+        scrollTop: 7100,
+        anchors: [
+          { key, offset: 20 },
+          { key: second, offset: 105.5 },
+        ],
+      },
+    ],
+  ]);
   let eligible = false;
-  const hasCard = (id: string) => id !== key || eligible;
+  const hasCard = (id: string) => (id !== key && id !== second) || eligible;
+  const ready = vi.fn<(snapshot: ScrollAnchorSnapshot) => void>();
   const { view, rerender } = mount({
     blank: (id) => !hasCard(id),
+    hasCard,
     estimateHeight: (id) => (hasCard(id) ? 100 : undefined),
     indexPending: true,
     memory,
     records,
     restoreAnchors: true,
+    onReady: ready,
   });
   tick(12);
   expect(view.scrollTop).toBe(0);
   expect(view.dataset.ready).toBe('false');
+  expect(ready).not.toHaveBeenCalled();
   expect(anchor(view, key)).toBeNull();
 
   eligible = true;
-  rerender({ indexPending: false });
-  expect(anchor(view, key)?.getBoundingClientRect().top).toBeCloseTo(135);
+  // The first saved card is filtered, even though its record still exists.
+  rerender({ indexPending: false, shown: cardGroup(ids.filter((id) => id !== key)) });
+  expect(ready.mock.calls[0]?.[0].anchors).toContainEqual({ key: second, offset: 105.5 });
+  expect(anchor(view, second)?.getBoundingClientRect().top).toBeCloseTo(105.5);
   expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
+it('places the oldest cold Back window from saved rows, not from the old pixel in estimates', () => {
+  layout = setupLayout({ clampScrollTop: true });
+  fontSize = 8;
+  const history = Array.from({ length: 5040 }, (_, i) => `$row${i}`);
+  const first = 5028;
+  const anchors = [
+    { key: history[first]!, offset: -15 },
+    { key: history[first + 1]!, offset: height(history[first]!) + gap - 15 },
+  ];
+  const scrollTop = history.slice(0, first).reduce((top, id) => top + height(id) + gap, 15);
+  const ready = vi.fn<(snapshot: ScrollAnchorSnapshot) => void>();
+  const { view } = mount({
+    shown: cardGroup(history),
+    estimateHeight: () => 140,
+    memory: new Map([['!room', { scrollTop, anchors }]]),
+    restoreAnchors: true,
+    onReady: ready,
+  });
+  for (let frame = 0; frame < 4 && view.dataset.ready === 'false'; frame += 1) {
+    expect(view.scrollTop).toBe(0);
+    tick(1);
+  }
+  expect(ready.mock.calls[0]?.[0].anchors.slice(0, 2)).toEqual(anchors);
+  expect(captureScrollAnchors(view).anchors.slice(0, 2)).toEqual(anchors);
+  layout.resize();
+  tick(2);
+  expect(captureScrollAnchors(view).anchors.slice(0, 2)).toEqual(anchors);
+  expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
+it.each([10, 250])('prepares End and reverses above groups with %i px cards', (tailHeight) => {
+  layout = setupLayout({
+    gap: 0,
+    clampScrollTop: true,
+    rowHeight: (row) =>
+      ids.slice(60).includes(row.dataset.scrollAnchor ?? '') ? tailHeight : getHeight(row),
+  });
+  let end = () => {};
+  const { view } = mount({
+    shown: [
+      ...cardGroup(ids.slice(0, 60)),
+      ...ids.slice(60).map((id) => ({ key: id, rootIds: [id] })),
+    ],
+    rowGap: 0,
+    estimateHeight: () => 100,
+    onEnd: (prepare) => {
+      end = prepare;
+    },
+  });
+  tick(2);
+  act(() => end());
+  view.scrollTop = view.scrollHeight;
+  layout.scroll(view, view.scrollTop);
+  expect(view.scrollTop + view.clientHeight).toBeCloseTo(view.scrollHeight);
+  expect(anchor(view, '$row95')?.getBoundingClientRect().bottom).toBeCloseTo(clientHeight);
+  expect(visibleSpacerKeys(view)).toEqual([]);
+  layout.scroll(view, view.scrollTop - clientHeight / 2);
+  expect(visibleSpacerKeys(view)).toEqual([]);
+  expect(captureScrollAnchors(view).anchors.length).toBeGreaterThan(0);
 });
 
 it('measures in blocks, slides without detaching staying cards, and remounts evicted rows without shifting', () => {
