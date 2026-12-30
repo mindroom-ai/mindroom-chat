@@ -77,6 +77,38 @@ for (const dark of [false, true]) {
   });
 }
 
+for (const width of [2000, 1100]) {
+  test(`keeps Agent Keys service text readable at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    await page.goto('/e2e/fixtures/connections-workspace.html?keys');
+    const workspace = page.locator('.mr-connections-root');
+    const sections = workspace.getByRole('navigation', { name: 'Connections sections' });
+    await sections.getByRole('button', { name: 'Agent Keys', exact: true }).click();
+    const pane = workspace.getByRole('region', { name: 'Connections', exact: true });
+    await pane.getByRole('button', { name: 'Expand Archive agent' }).click();
+
+    const service = 'Coastal monitoring station';
+    const row = pane.getByLabel(service, { exact: true });
+    const title = row.getByText(service, { exact: true });
+    await expect(title).toBeVisible();
+    expect(
+      await title.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return { lines: range.getClientRects().length, overflow: el.scrollWidth - el.clientWidth };
+      })
+    ).toEqual({ lines: 1, overflow: 0 });
+    if (width === 1100) {
+      await expect(row.locator('th')).toHaveCSS('display', 'block');
+    } else {
+      const description = row.getByText('Read tide and wave forecasts.', { exact: true });
+      await expect(description).toBeVisible();
+      expect(await description.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    expect(await pane.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  });
+}
+
 test('turns encrypted rooms on from the packaged agent row', async ({ page }) => {
   await page.goto('/e2e/fixtures/connections-workspace.html?rooms=off');
   await page.getByRole('button', { name: 'Expand Mind' }).click();
