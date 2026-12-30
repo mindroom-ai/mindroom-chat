@@ -23,12 +23,16 @@ import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { untilAborted } from '../lib/mindroomRequestError';
 import { isClientClosed, isClientDeactivated } from '../matrix/client/closeClient';
-import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../matrix/mainTimelineRead';
+import {
+  getMainTimelineReadTs,
+  getProvenMainTimelineReadTs,
+  isMainTimelineMessageUnread,
+} from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import {
   exactThreadReceiptState,
-  receiptReadTs,
+  provenRoomReceiptTs,
   setThreadReceiptFailed,
 } from '../matrix/receiptReadTs';
 import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
@@ -193,10 +197,17 @@ const queueMainTimelineRead = (
     if (!isReadContextCurrent(mx, room, userId)) return;
 
     const readTs = getMainTimelineReadTs(room, userId);
+    const provenTs = batch.roots.size ? getProvenMainTimelineReadTs(room, userId) : readTs;
     const receiptRoots: MatrixEvent[] = [];
     for (const root of batch.roots) {
-      const action = getThreadRootReadAction(mx, room, root, readTs);
-      if (action === 'seen') rememberSeenThreadRoot(userId, roomId, root, readTs);
+      // A guess could hide this root or another unread message. Remember only what was opened.
+      const action =
+        readTs > provenTs
+          ? isMainTimelineMessageUnread(room, root, userId, provenTs)
+            ? 'seen'
+            : undefined
+          : getThreadRootReadAction(mx, room, root, provenTs);
+      if (action === 'seen') rememberSeenThreadRoot(userId, roomId, root, provenTs);
       else if (action === 'receipt') receiptRoots.push(root);
     }
     if (!batch.wholeTimeline && !receiptRoots.length) return;
@@ -231,7 +242,7 @@ const queueMainTimelineRead = (
       ) {
         readsRoot = true;
       } else {
-        rememberSeenThreadRoot(userId, roomId, root, readTs);
+        rememberSeenThreadRoot(userId, roomId, root, provenTs);
       }
     }
     const eventId = target?.getId();
@@ -314,11 +325,12 @@ const fetchNewestRelation = async (
 const fetchThreadTail = async (
   mx: MatrixClient,
   roomId: string,
-  rootId: string
+  rootId: string,
+  isCurrent: () => boolean
 ): Promise<{ target: MatrixEvent; reply: MatrixEvent } | undefined> => {
   const reply = await fetchNewestRelation(mx, roomId, rootId, RelationType.Thread);
   const replyId = reply?.getId();
-  if (!reply || !replyId) return undefined;
+  if (!reply || !replyId || !isCurrent()) return undefined;
   // The server bundles the reply's newest edit with it; only without one is it asked for.
   const bundled = getFinishingEdit(reply);
   if (bundled) return { target: bundled, reply };
@@ -486,7 +498,7 @@ const markThreadRootAsRead = (
   if (!isConfirmed(root) || !isMainTimelineMessageUnread(room, root, userId, -Infinity)) return;
   // Don't wait a task for an already-read root, but a receipt time estimate can retreat.
   const readId = room.getEventReadUpTo(userId) ?? undefined;
-  if (root.getTs() <= receiptReadTs(room, room, readId, -Infinity, undefined, userId)) return;
+  if (root.getTs() <= provenRoomReceiptTs(room, userId, readId)) return;
   return queueMainTimelineRead(mx, room, userId, hideActivity, root);
 };
 
@@ -560,11 +572,12 @@ export const markThreadAsRead = async (
     room.findEventById(rootId) ?? thread?.rootEvent,
     hideActivity
   );
-  if (!isReadContextCurrent(mx, room, userId)) return;
+  const isCurrent = () => isReadContextCurrent(mx, room, userId);
+  if (!isCurrent()) return;
   let fetched: Awaited<ReturnType<typeof fetchThreadTail>>;
   if (!shown && !known) {
-    fetched = await fetchThreadTail(mx, roomId, rootId);
-    if (!isReadContextCurrent(mx, room, userId)) return;
+    fetched = await fetchThreadTail(mx, roomId, rootId, isCurrent);
+    if (!isCurrent()) return;
   }
   const target = shown
     ? shownTarget

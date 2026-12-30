@@ -11,6 +11,7 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { SAVED_RECEIPT_EVENT_TS_KEY } from './client/savedSyncReceipts';
+import { getMainTimelineReadTs, getProvenMainTimelineReadTs } from './mainTimelineRead';
 import { clearThreadReceiptTargets, getRoomReceiptTargetTs } from './threadReceiptTargets';
 import {
   contextReceiptReadTs,
@@ -390,4 +391,34 @@ describe('receiptEventsVersion', () => {
       stop();
     }
   });
+
+  it.each(['main', undefined])(
+    'uses saved public proof despite a higher private estimate (%s)',
+    (scope) => {
+      mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+      onTestFinished(keepUnthreadedReceiptEvents(mx));
+      const userId = room.myUserId;
+      room.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: room.roomId,
+          content: {
+            $saved: {
+              'm.read': {
+                [userId]: {
+                  ts: 200,
+                  ...(scope && { thread_id: scope }),
+                  [SAVED_RECEIPT_EVENT_TS_KEY]: 100,
+                },
+              },
+            },
+            $missing: { 'm.read.private': { [userId]: { ts: 500, thread_id: 'main' } } },
+          },
+        })
+      );
+
+      expect(getMainTimelineReadTs(room, userId)).toBe(500);
+      expect(getProvenMainTimelineReadTs(room, userId)).toBe(100);
+    }
+  );
 });

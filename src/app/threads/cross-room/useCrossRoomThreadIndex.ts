@@ -28,7 +28,7 @@ import {
   onMainReceiptTargetChanged,
   onReceiptProofHydrated,
   ownReceipts,
-  receiptReadTs,
+  provenRoomReceiptTs,
 } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot, onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
@@ -520,9 +520,7 @@ export const useCrossRoomThreadIndex = () => {
         if (!mainEventIds.length) return;
         // Send time does not prove that a receipt reads a root. Use its named event instead.
         const readTs = Math.max(
-          ...mainEventIds.map((id) =>
-            receiptReadTs(room, room, id, -Infinity, undefined, effectUserId)
-          )
+          ...mainEventIds.map((id) => provenRoomReceiptTs(room, effectUserId, id))
         );
         if (readTs > -Infinity) enqueueMainReceiptRoots(room, readTs);
       };

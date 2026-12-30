@@ -457,6 +457,7 @@ describe('markThreadAsRead', () => {
     tail.resolve({ chunk: [reply.event] });
     await read;
 
+    expect(mx.fetchRelations).toHaveBeenCalledTimes(1);
     expect(mx.sendReceipt).not.toHaveBeenCalled();
   });
 

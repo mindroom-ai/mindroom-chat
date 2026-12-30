@@ -33,7 +33,11 @@ import { getThreadUnread } from '../../../event-store/threads/roomThreadList';
 import { markClientClosed, onClientClose } from '../../../matrix/client/closeClient';
 import { getMainTimelineReadTs } from '../../../matrix/mainTimelineRead';
 import { keepUnthreadedReceiptEvents } from '../../../matrix/receiptReadTs';
-import { clearSeenThreadRoots, rememberSeenThreadRoot } from '../../../matrix/seenThreadRoots';
+import {
+  clearSeenThreadRoots,
+  isSeenThreadRoot,
+  rememberSeenThreadRoot,
+} from '../../../matrix/seenThreadRoots';
 import { clearThreadReceiptTargets } from '../../../matrix/threadReceiptTargets';
 import * as cacheDb from '../../../event-store/cache/db';
 import * as eventRepository from '../../../event-store/cache/eventRepository';
@@ -382,7 +386,7 @@ const sdkMessage = (roomId: string, id: string, ts: number, extraContent = {}) =
     content: { msgtype: 'm.text', body: id, ...extraContent },
   });
 
-const mountIndex = async (mx: MatrixClient, roomId: string) => {
+const mountIndex = async (mx: MatrixClient | ReturnType<typeof makeClient>, roomId: string) => {
   matrixClientMock.mockReturnValue(mx);
   const store = createStore();
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
@@ -395,6 +399,34 @@ const mountIndex = async (mx: MatrixClient, roomId: string) => {
   await flushScheduledWork();
   return (id: string) =>
     store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(roomId, id));
+};
+
+const makeSdkReceiptRoom = () => {
+  const userId = '@me:example.org';
+  const roomId = '!room:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const previousSupport = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  onTestFinished(() => {
+    Thread.hasServerSideSupport = previousSupport;
+    clearThreadReceiptTargets(userId);
+    clearSeenThreadRoots(userId);
+  });
+  onTestFinished(keepUnthreadedReceiptEvents(mx));
+  const room = new SdkRoom(roomId, mx, userId, { timelineSupport: true });
+  room.updateMyMembership('join');
+  mx.store.storeRoom(room);
+  mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+  const requests = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({});
+  const expectReceiptPost = (eventId: string, threadId: string) =>
+    expect(requests).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      expect.stringContaining(`/receipt/m.read/${encodeURIComponent(eventId)}`),
+      undefined,
+      { thread_id: threadId }
+    );
+  return { mx, room, userId, roomId, requests, expectReceiptPost };
 };
 
 describe('useCrossRoomThreadIndex', () => {
@@ -2037,21 +2069,7 @@ describe('useCrossRoomThreadIndex', () => {
   });
 
   it('keeps the root stripe after a failed main receipt and clears it on a same-room retry', async () => {
-    const userId = '@me:example.org';
-    const roomId = '!room:example.org';
-    const mx = createClient({ baseUrl: 'https://example.org', userId });
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    const previousSupport = Thread.hasServerSideSupport;
-    Thread.hasServerSideSupport = FeatureSupport.Stable;
-    onTestFinished(() => {
-      Thread.hasServerSideSupport = previousSupport;
-      clearThreadReceiptTargets(userId);
-      clearSeenThreadRoots(userId);
-    });
-    const room = new SdkRoom(roomId, mx, userId);
-    room.updateMyMembership('join');
-    mx.store.storeRoom(room);
-    const requests = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({});
+    const { mx, room, userId, roomId, requests, expectReceiptPost } = makeSdkReceiptRoom();
     const root = sdkMessage(roomId, '$root', 100);
     const reply = sdkMessage(roomId, '$reply', 200, {
       'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
@@ -2088,28 +2106,16 @@ describe('useCrossRoomThreadIndex', () => {
     const shown = [reply, finish];
     await act(async () => markThreadFinishAsRead(mx, thread, finish, false, shown));
     await flushScheduledWork();
-    expect(requests).toHaveBeenCalledExactlyOnceWith(
-      'POST',
-      expect.stringContaining('/receipt/m.read/%24finish'),
-      undefined,
-      { thread_id: '$root' }
-    );
+    expectReceiptPost('$finish', '$root');
     expect(getThreadUnread(thread, userId)).toBe(false);
     expect(entryUnread()).toBe(true);
 
-    const expectMainPost = () =>
-      expect(requests).toHaveBeenCalledExactlyOnceWith(
-        'POST',
-        expect.stringContaining('/receipt/m.read/%24root'),
-        undefined,
-        { thread_id: 'main' }
-      );
     const post = deferred<object>();
     requests.mockClear().mockReturnValueOnce(post.promise);
     const failedRead = markThreadAsRead(mx, roomId, '$root', false, undefined, shown);
     await flushScheduledWork();
     await flushScheduledWork();
-    expectMainPost();
+    expectReceiptPost('$root', 'main');
     expect(entryUnread()).toBe(true);
     await act(async () => {
       post.reject(new Error('Main receipt failed'));
@@ -2123,9 +2129,58 @@ describe('useCrossRoomThreadIndex', () => {
     await flushScheduledWork();
     await retry;
     await flushScheduledWork();
-    expectMainPost();
+    expectReceiptPost('$root', 'main');
     expect(entryUnread()).toBe(false);
   });
+
+  it.each([100, 550])(
+    'keeps a thread read after an estimated main boundary retreats (root: %s)',
+    async (rootTs) => {
+      const { mx, room, userId, roomId, expectReceiptPost } = makeSdkReceiptRoom();
+      const root = sdkMessage(roomId, '$root', rootTs);
+      const reply = sdkMessage(roomId, '$reply', 600, {
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      });
+      const timeline = room.getUnfilteredTimelineSet();
+      if (rootTs > 500) {
+        timeline.addLiveEvent(sdkMessage(roomId, '$unrelated', 300), { addToState: false });
+        rememberSeenThreadRoot(userId, roomId, sdkMessage(roomId, '$seen', 200), -Infinity);
+      }
+      timeline.addLiveEvent(root, { addToState: false });
+      const thread = room.createThread('$root', root, [reply], false);
+      await vi.waitFor(() => expect(thread.events.at(-1)?.getId()).toBe('$reply'));
+      room.addReceipt(
+        new StateMatrixEvent({
+          type: 'm.receipt',
+          room_id: roomId,
+          content: {
+            $older: { [ReceiptType.ReadPrivate]: { [userId]: { ts: 500, thread_id: 'main' } } },
+          },
+        })
+      );
+      expect(getMainTimelineReadTs(room, userId)).toBe(500);
+      const entry = await mountIndex(mx, roomId);
+      expect(getThreadUnread(thread, userId)).toBe(true);
+      expect(entry('$root')?.isUnread).toBe(true);
+
+      const read = markThreadAsRead(mx, roomId, '$root', false, undefined, [reply]);
+      await flushScheduledWork();
+      await read;
+      await flushScheduledWork();
+      expect(entry('$root')?.isUnread).toBe(false);
+
+      // No new activity: only the receipt's old target arrives through pagination.
+      const older = sdkMessage(roomId, '$older', 50);
+      timeline.addEventsToTimeline([older], true, false, room.getLiveTimeline());
+      await flushScheduledWork();
+      expect(getThreadUnread(thread, userId)).toBe(false);
+      expect(entry('$root')?.isUnread).toBe(false);
+      expect(getMainTimelineReadTs(room, userId)).toBe(50);
+      expect(isSeenThreadRoot(userId, roomId, '$root')).toBe(true);
+      if (rootTs > 500) expect(isSeenThreadRoot(userId, roomId, '$seen')).toBe(true);
+      expectReceiptPost('$reply', '$root');
+    }
+  );
 
   it.each([
     { source: 'pagination', targetTs: 50, rebuild: false, refreshed: false },
