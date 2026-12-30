@@ -225,3 +225,46 @@ export const handleCardArrowKey = (event: ReactKeyboardEvent<HTMLElement>): void
   if (key === 'End') navigation.prepareEnd?.();
   navigation.focus(navigation.ids[next]);
 };
+
+/** Finish a projected view's End before native scrolling can aim at an estimated extent. */
+export const handleProjectedViewEnd = (event: ReactKeyboardEvent<HTMLElement>): void => {
+  const { currentTarget: view, target } = event;
+  if (
+    event.defaultPrevented ||
+    event.key !== 'End' ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    !(target instanceof HTMLElement) ||
+    compactViewOf(target) !== view
+  )
+    return;
+  if (
+    target !== view &&
+    !target.matches('button[type="button"]:enabled:not([data-thread-root-id])')
+  )
+    return;
+  if (
+    target.closest(
+      'dialog, [role="dialog"], [role="menu"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
+    return;
+  for (
+    let parent = target.parentElement;
+    target !== view && parent && parent !== view;
+    parent = parent.parentElement
+  ) {
+    if (
+      /^(auto|scroll)$/.test(getComputedStyle(parent).overflowY) &&
+      parent.scrollHeight > parent.clientHeight
+    )
+      return;
+  }
+  const prepareEnd = compactCardNavigation.get(view)?.prepareEnd;
+  if (!prepareEnd) return;
+  event.preventDefault();
+  prepareEnd();
+  view.scrollTop = view.scrollHeight - view.clientHeight;
+};

@@ -27,6 +27,7 @@ import {
 } from './compactFocusRequest';
 import { type CompactBodyCards, useCompactBodyCards } from './useCompactBodyCards';
 import type { CompactBlockGroup } from './compactBlockGroups';
+import { handleProjectedViewEnd } from './compactCardKeys';
 import { sectionOfRow, sectionRowKey } from './compactShownOrder';
 import type { CompactThreadSectionId } from './compactThreadSections';
 import { useCompactFocusRecovery } from './useCompactFocusRecovery';
@@ -239,6 +240,7 @@ export function CompactRoomVerticalBody({
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentSized || undefined}
       tabIndex={-1}
+      onKeyDown={estimateCardHeight === undefined ? undefined : handleProjectedViewEnd}
       style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
       inert={placingCheckpoint || undefined}
     >
