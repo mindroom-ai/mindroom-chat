@@ -12,7 +12,7 @@ import { SWIPE_LOCK_SLOP_PX } from '../../navigation/interactiveSwipeMath';
 
 /** Nearby rows and the viewport bottom in the same padding-adjusted coordinates. */
 type RowsInView = {
-  anchors: { id: string; top: number }[];
+  anchors: { id: string; top: number; segmentStart: number }[];
   scrollTop: number;
   viewTop: number;
   anchorLimit: number;
@@ -23,7 +23,7 @@ type RowsInView = {
 };
 
 const readAnchorLayout = (view: HTMLElement) => {
-  const elements = Array.from(view.querySelectorAll<HTMLElement>(ANCHOR_ROWS));
+  const elements = Array.from(view.querySelectorAll<HTMLElement>(LAYOUT_ROWS));
   const style = elements.length ? getComputedStyle(view) : undefined;
   return {
     elements,
@@ -38,10 +38,11 @@ type AnchorLayout = ReturnType<typeof readAnchorLayout>;
 
 type SectionRowKey = (section: string) => string;
 
-/** How many rows in view are tried, from the top, for one that kept its place. */
+/** How many nearby rows are tried, from the top, for one that kept its place. */
 const ANCHOR_CANDIDATES = 8;
 // Prepended leave rows do not follow the list's layout order.
-const ANCHOR_ROWS = '[data-scroll-anchor]:not([inert]), [data-compact-section]:not([inert])';
+const LAYOUT_ROWS =
+  '[data-scroll-anchor]:not([inert]), [data-compact-section]:not([inert]), [data-compact-spacer]:not([inert])';
 
 const anchorKey = (
   element: HTMLElement,
@@ -78,13 +79,16 @@ const rowsInView = (
   const anchors: RowsInView['anchors'] = [];
   const prevBottom = bottom(low - 1);
   let firstBottom = Infinity;
+  let segmentStart = 0;
   for (let index = low; index < elements.length && anchors.length < ANCHOR_CANDIDATES; index += 1) {
     const element = elements[index]!;
-    const id = anchorKey(element, sectionRowKey, getRowId);
+    const spacer = element.hasAttribute('data-compact-spacer');
+    if (spacer) segmentStart = anchors.length;
+    const id = spacer ? undefined : anchorKey(element, sectionRowKey, getRowId);
     if (!id && index !== low) continue;
     const rect = element.getBoundingClientRect();
     if (index === low) firstBottom = rect.bottom;
-    if (id) anchors.push({ id, top: rect.top - paddingTop });
+    if (id) anchors.push({ id, top: rect.top - paddingTop, segmentStart });
   }
   return anchors.length > 0
     ? {
@@ -172,9 +176,12 @@ export const useCompactScrollFallback = (
     if (before && view.scrollTop === before.scrollTop) {
       const stationary =
         before.order === rows ? undefined : stationaryRows(before.order, rows, sectionOfRow);
-      // Cache neighbors for in-card scrolls, but only anchor rows that were actually visible.
+      // A visible row can hand off to its contiguous neighbors, but not across an unseen gap.
       const anchor = before.anchors
-        .filter(({ id, top }) => top < before.anchorLimit && (stationary?.has(id) ?? true))
+        .filter(
+          ({ id, segmentStart }) =>
+            before.anchors[segmentStart]!.top < before.anchorLimit && (stationary?.has(id) ?? true)
+        )
         .map(({ id, top }) => ({
           top,
           element: elements.find((element) => anchorKey(element, sectionRowKey, getRowId) === id),

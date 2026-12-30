@@ -16,7 +16,12 @@ describe('useCompactScrollFallback', () => {
   const sectionRowKey = (id: string) => `#${id}`;
 
   /** A list scrolled `scrollTop` down, with optional section headers in the order `ids`. */
-  const list = (ids: string[], scrollTop: number, contentTop = 0) => {
+  const list = (
+    ids: string[],
+    scrollTop: number,
+    contentTop = 0,
+    heightOf?: (id: string) => number | undefined
+  ) => {
     const view = document.createElement('div');
     document.body.append(view);
     let offset = scrollTop;
@@ -37,8 +42,10 @@ describe('useCompactScrollFallback', () => {
           const row = document.createElement('div');
           const section = sectionOfRow(id);
           if (section) row.setAttribute('data-compact-section', section);
-          else if (id !== 'spacer') row.setAttribute('data-scroll-anchor', id);
-          const height = id === 'spacer' ? 330 : section ? SECTION_HEADER : CARD;
+          else if (id === 'spacer') row.dataset.compactSpacer = 'gap';
+          else row.setAttribute('data-scroll-anchor', id);
+          const height =
+            heightOf?.(id) ?? (id === 'spacer' ? 330 : section ? SECTION_HEADER : CARD);
           const start = rowTop;
           rowTop += height;
           row.getBoundingClientRect = () => {
@@ -158,6 +165,44 @@ describe('useCompactScrollFallback', () => {
       expect(writes).toEqual(expected);
     }
   );
+
+  it('anchors the contiguous successor below a removed tall card', () => {
+    const order = ['$above', '$resolved', '$next', '$last'];
+    const { view, show, writes } = list(order, 750, 0, (id) =>
+      id === '$resolved' ? 500 : id === '$above' || id === '$last' ? 700 : undefined
+    );
+    const { rerender } = renderHook(
+      ({ rows }) => useCompactScrollFallback(rows, { current: view }),
+      { initialProps: { rows: order } }
+    );
+    const nextTop = () =>
+      view.querySelector('[data-scroll-anchor="$next"]')!.getBoundingClientRect().top;
+    expect(nextTop()).toBe(450);
+    const rows = order.filter((id) => id !== '$resolved');
+    show(rows);
+    rerender({ rows });
+    expect(writes).toEqual([250]);
+    expect(nextTop()).toBe(450);
+  });
+
+  it('does not anchor across a spacer covering the entire scrolled viewport', () => {
+    const order = ['$above', '$retained', '$last'];
+    const { view, show, writes, scrollBy } = list(
+      ['$above', 'spacer', '$retained', '$last'],
+      150,
+      0,
+      (id) => (id === 'spacer' ? 600 : undefined)
+    );
+    const { rerender } = renderHook(
+      ({ rows }) => useCompactScrollFallback(rows, { current: view }),
+      { initialProps: { rows: order } }
+    );
+    scrollBy(30);
+    view.dispatchEvent(new Event('scroll'));
+    show(['$new', '$above', 'spacer', '$retained', '$last']);
+    rerender({ rows: ['$new', ...order] });
+    expect(writes).toEqual([]);
+  });
 
   it("does not undo the reader's scroll that a render sees before its scroll event", () => {
     const ids = ['$a', '$b', '$c', '$d', '$e', '$f'];
