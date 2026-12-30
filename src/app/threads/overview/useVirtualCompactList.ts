@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   compactCardNavigation,
   findCompactCard,
@@ -16,6 +16,15 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
   const { groups, scrollRef, contentRef, memory, roomId, target, getRowId } = options;
   const scope = keyScope ?? roomId;
   const ids = useMemo(() => groups.flatMap(({ rootIds }) => rootIds), [groups]);
+  const rankedIds = options.estimateHeight === undefined ? undefined : ids;
+  const committedIds = useRef(rankedIds);
+  useLayoutEffect(() => {
+    committedIds.current = rankedIds;
+  }, [rankedIds]);
+  const getRowIndex = useCallback((id: string) => {
+    const index = committedIds.current?.indexOf(id) ?? -1;
+    return index < 0 ? undefined : index;
+  }, []);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const [intent, setIntent] = useState<{
     id: string;
@@ -61,6 +70,7 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
     contentRef,
     progress: blocks.progress,
     getRowId,
+    getRowIndex: rankedIds && getRowIndex,
   };
   return { ids, idOf, scrollAnchorProps, ...blocks };
 }

@@ -80,7 +80,7 @@ function List(props: Props) {
     ready: props.restoreAnchors === true && block.placeReady,
   });
   useEffect(() => {
-    if (block.placeReady && scrollRef.current)
+    if (block.placeReady && block.progress.placed && scrollRef.current)
       props.onReady?.(captureScrollAnchors(scrollRef.current));
   });
   props.onIds?.(block.liveIds);
@@ -316,7 +316,7 @@ it.each([
   { disruption: 'separated within a block', start: 61, count: 2, move: [0], to: 60 },
   { disruption: 'two tied pairs in different groups', start: 96, count: 4, move: [2, 3], to: 52 },
 ])(
-  'lets exact geometry decide cold Back with anchors $disruption',
+  'lets exact geometry decide legacy cold Back with anchors $disruption',
   ({ start, count, move, to }) => {
     const history = Array.from({ length: 240 }, (_, i) => `$row${i}`);
     const savedIds = history.slice(start, start + count);

@@ -7,6 +7,7 @@ import { clearRoomCachedContent, runCacheEvictionIfOverBudget } from './cacheEvi
 import {
   SCOPE,
   ALL_THREADS_LOCATION_ROOM,
+  normalizeLocation,
   type AllThreadsFact,
   replaceFact,
 } from './cacheStoreThreadFacts';
@@ -110,6 +111,23 @@ describe('All threads checkpoint', () => {
     expect([...facts]).toEqual([[GARDEN, [fact('$bench', false)]]]);
     expect(loaded).toEqual(location);
     expect((await loadAllThreadsCheckpoint('other-session', [GARDEN])).facts.size).toBe(0);
+  });
+
+  it('round-trips safe anchor ordinals and omits invalid ordinals without dropping anchors', async () => {
+    const anchor = { roomId: GARDEN, rootId: '$bench', offset: -12 };
+    const indexes = [0, 6001, -1, 2.5, Number.MAX_SAFE_INTEGER + 1, Infinity, '9', undefined];
+    const anchors = indexes.map((index, i) => ({ ...anchor, rootId: `$bench${i}`, index }));
+    const lease = captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM);
+    const location = { scrollTop: 527, anchors };
+    const normalized = {
+      scrollTop: location.scrollTop,
+      anchors: anchors.map(({ index, ...row }) =>
+        index === 0 || index === 6001 ? { ...row, index } : row
+      ),
+    };
+    expect(normalizeLocation(location)).toEqual(normalized);
+    expect(await saveAllThreadsLocation(lease, normalized)).toBe(true);
+    expect((await load(GARDEN)).location).toEqual(normalized);
   });
 
   it('keeps only approved column IDs and numeric viewport fields', async () => {

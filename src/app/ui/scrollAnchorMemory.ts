@@ -7,6 +7,8 @@ type ScrollAnchor = {
   key: string;
   /** The row's top relative to the viewport's top when the list was left. */
   offset: number;
+  /** Zero-based position in logical card order when saved, if available. */
+  index?: number;
 };
 
 export type ColumnViewport = {
@@ -33,6 +35,9 @@ export type ScrollAnchorSnapshot = {
 export type ScrollAnchorMemory = Map<string, ScrollAnchorSnapshot>;
 
 type RowKey = (row: Element) => string | undefined;
+type RowIndex = (key: string) => number | undefined;
+const isIndex = (index: number | undefined): index is number =>
+  index !== undefined && Number.isSafeInteger(index) && index >= 0;
 const getAnchorKey: RowKey = (row) => row.getAttribute(SCROLL_ANCHOR_ATTRIBUTE) ?? undefined;
 const readPaddingTop = (view: HTMLElement) =>
   Number.parseFloat(getComputedStyle(view).paddingTop) || 0;
@@ -43,7 +48,8 @@ export const scrollAnchorPaddingDelta = (view: HTMLElement, snapshot?: ScrollAnc
 // Rows render top to bottom, so the rows in view end at the first one below it.
 export const captureScrollAnchors = (
   view: HTMLElement,
-  getRowId: RowKey = getAnchorKey
+  getRowId: RowKey = getAnchorKey,
+  getRowIndex?: RowIndex
 ): ScrollAnchorSnapshot => {
   const { top, bottom } = view.getBoundingClientRect();
   const anchors: ScrollAnchor[] = [];
@@ -51,7 +57,10 @@ export const captureScrollAnchors = (
     const key = getRowId(row);
     const rect = row.getBoundingClientRect();
     if (rect.top >= bottom) break;
-    if (key !== undefined && rect.bottom > top) anchors.push({ key, offset: rect.top - top });
+    if (key !== undefined && rect.bottom > top) {
+      const index = getRowIndex?.(key);
+      anchors.push({ key, offset: rect.top - top, ...(isIndex(index) && { index }) });
+    }
   }
   if (anchors.length === 0) return { scrollTop: view.scrollTop, anchors };
   return { scrollTop: view.scrollTop, paddingTop: readPaddingTop(view), anchors };
@@ -61,32 +70,37 @@ type RowPlacement = {
   scrollTop: number;
   /** The saved rows that sit where they were at this scroll position. */
   rows: string[];
+  pixelTie?: boolean;
 };
 
 // Rows that kept their order agree on one scroll position. A row that moved,
 // such as the thread just opened now sorting first, points somewhere else, so
-// take the position most rows agree on, and on a tie the nearer one. Once a
+// take the position most rows agree on, then prefer the least movement in
+// logical order (or the nearest saved pixel without complete ranks). Once a
 // write has placed rows, later steps keep those rows, or none if they no
 // longer agree; until then (no saved row rendered yet), each step votes.
 const placeRows = (
   view: HTMLElement,
   snapshot: ScrollAnchorSnapshot,
   placedRows: string[],
-  getRowId: RowKey
+  getRowId: RowKey,
+  getRowIndex: RowIndex | undefined
 ): RowPlacement | undefined => {
   const fallback = { scrollTop: snapshot.scrollTop, rows: [] };
   if (snapshot.anchors.length === 0) return fallback;
 
-  const offsets = new Map(snapshot.anchors.map((anchor) => [anchor.key, anchor.offset]));
+  const saved = new Map(
+    snapshot.anchors.map((anchor, order) => [anchor.key, { ...anchor, order }])
+  );
   const viewTop = view.getBoundingClientRect().top;
   const paddingDelta = scrollAnchorPaddingDelta(view, snapshot);
   const candidates: RowPlacement[] = [];
   view.querySelectorAll(SCROLL_ANCHOR_SELECTOR).forEach((row) => {
     const key = getRowId(row);
-    const offset = key === undefined ? undefined : offsets.get(key);
-    if (key === undefined || offset === undefined) return;
+    const anchor = key === undefined ? undefined : saved.get(key);
+    if (key === undefined || !anchor) return;
     const scrollTop =
-      view.scrollTop + row.getBoundingClientRect().top - viewTop - offset - paddingDelta;
+      view.scrollTop + row.getBoundingClientRect().top - viewTop - anchor.offset - paddingDelta;
     const candidate = candidates.find((entry) => Math.abs(entry.scrollTop - scrollTop) <= 1);
     if (candidate) candidate.rows.push(key);
     else candidates.push({ scrollTop, rows: [key] });
@@ -95,16 +109,39 @@ const placeRows = (
   if (placedRows.length > 0) {
     return candidates.find((candidate) => placedRows.every((key) => candidate.rows.includes(key)));
   }
-  const distance = (scrollTop: number) => Math.abs(scrollTop - snapshot.scrollTop);
-  return candidates.reduce<RowPlacement>(
-    (best, candidate) =>
-      candidate.rows.length > best.rows.length ||
-      (candidate.rows.length === best.rows.length &&
-        distance(candidate.scrollTop) < distance(best.scrollTop))
-        ? candidate
-        : best,
-    fallback
+  const votes = Math.max(0, ...candidates.map(({ rows }) => rows.length));
+  const tied = candidates.filter(({ rows }) => rows.length === votes);
+  if (tied.length < 2) return tied[0] ?? fallback;
+
+  // Missing evidence on any participating row makes the whole vote pixel-based.
+  const ranked =
+    getRowIndex &&
+    candidates.map((candidate) => {
+      let drift = Infinity;
+      let order = Infinity;
+      for (const key of candidate.rows) {
+        const anchor = saved.get(key)!;
+        const current = getRowIndex(key);
+        if (!isIndex(anchor.index) || !isIndex(current)) return undefined;
+        drift = Math.min(drift, Math.abs(anchor.index - current));
+        order = Math.min(order, anchor.order);
+      }
+      return { candidate, drift, order };
+    });
+  if (ranked?.every((rank) => rank !== undefined)) {
+    return ranked
+      .filter(({ candidate }) => candidate.rows.length === votes)
+      .reduce((best, rank) =>
+        rank.drift < best.drift || (rank.drift === best.drift && rank.order < best.order)
+          ? rank
+          : best
+      ).candidate;
+  }
+  const distance = ({ scrollTop }: RowPlacement) => Math.abs(scrollTop - snapshot.scrollTop);
+  const best = tied.reduce((best, candidate) =>
+    distance(candidate) < distance(best) ? candidate : best
   );
+  return { ...best, pixelTie: true };
 };
 
 const getRowKeys = (view: HTMLElement, getRowId: RowKey): string[] =>
@@ -175,8 +212,15 @@ type ScrollAnchorMemoryOptions = {
   /** Opt in to saving on departure into a live passive layer, before Activity hides it. */
   passive?: boolean;
   /** Optional handoff for a window that waits for the first write. */
-  progress?: { placed?: boolean; left?: boolean; onWrite?: () => void };
+  progress?: {
+    placed?: boolean;
+    left?: boolean;
+    onWrite?: () => void;
+    /** True when exact geometry must be discovered before writing a legacy pixel tie. */
+    onPixelTie?: () => boolean;
+  };
   getRowId?: RowKey;
+  getRowIndex?: RowIndex;
   /** Read the actual visible rows as the reader scrolls or the list resizes. */
   onViewport?: ReportScrollViewport;
   /** Content can change without changing the layout, e.g. an edit to a fixed-height card. */
@@ -201,6 +245,7 @@ export function useScrollAnchorMemory({
   passive,
   progress,
   getRowId = getAnchorKey,
+  getRowIndex,
   onViewport,
   viewportRevision,
 }: ScrollAnchorMemoryOptions): (place: ScrollAnchorSnapshot) => void {
@@ -208,11 +253,13 @@ export function useScrollAnchorMemory({
   const [restarts, setRestarts] = useState(0);
   const readyRef = useRef(ready);
   const progressRef = useRef(progress);
+  const rowIndexRef = useRef(getRowIndex);
   const savedOnDeparture = useRef(false);
   useLayoutEffect(() => {
     readyRef.current = ready;
     progressRef.current = progress;
-  }, [progress, ready]);
+    rowIndexRef.current = getRowIndex;
+  }, [getRowIndex, progress, ready]);
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
@@ -240,7 +287,7 @@ export function useScrollAnchorMemory({
     const restore = () => {
       const { snapshot } = state;
       if (!snapshot) return;
-      const placement = placeRows(view, snapshot, state.placedRows, getRowId);
+      const placement = placeRows(view, snapshot, state.placedRows, getRowId, rowIndexRef.current);
       const rowOrder = getRowKeys(view, getRowId);
       // A reader who left at the top stays at the top, where rows that moved
       // up show; one who scrolled since the last write keeps their place.
@@ -257,6 +304,7 @@ export function useScrollAnchorMemory({
         stopFollowing();
         return;
       }
+      if (placement.pixelTie && progress?.onPixelTie?.()) return;
       view.scrollTop = placement.scrollTop;
       state.placedRows = placement.rows;
       state.rowOrder = rowOrder;
@@ -283,7 +331,8 @@ export function useScrollAnchorMemory({
     const { schedule, stop } = watchScrollViewport(
       view,
       () => {
-        if (view.clientHeight > 0) onViewport(captureScrollAnchors(view, getRowId));
+        if (view.clientHeight > 0)
+          onViewport(captureScrollAnchors(view, getRowId, rowIndexRef.current));
       },
       contentRef.current
     );
@@ -304,7 +353,7 @@ export function useScrollAnchorMemory({
       const rect = view?.getBoundingClientRect();
       const hidden = typeof rect?.height === 'number' && rect.height <= 0;
       if (view && readyRef.current && !hidden) {
-        const snapshot = captureScrollAnchors(view, getRowId);
+        const snapshot = captureScrollAnchors(view, getRowId, rowIndexRef.current);
         memory.set(memoryKey, snapshot);
         report?.(snapshot, true);
       }

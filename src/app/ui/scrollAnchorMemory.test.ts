@@ -63,6 +63,7 @@ function AnchoredList({
   progress,
   onViewport,
   viewportRevision,
+  getRowIndex,
 }: {
   memory: ScrollAnchorMemory;
   memoryKey: string;
@@ -72,6 +73,7 @@ function AnchoredList({
   progress?: { placed: boolean; left: boolean };
   onViewport?: ReportScrollViewport;
   viewportRevision?: number;
+  getRowIndex?: (key: string) => number | undefined;
 }) {
   useScrollAnchorMemory({
     memory,
@@ -83,6 +85,7 @@ function AnchoredList({
     progress,
     onViewport,
     viewportRevision,
+    getRowIndex,
   });
   return null;
 }
@@ -226,6 +229,47 @@ describe('useScrollAnchorMemory', () => {
     mount(memory, layout);
 
     expect(layout.offsetOf('row-7')).toBe(0);
+  });
+
+  it.each([
+    { vote: 'majority', rows: [15, 16, 9], indexes: [7, 8, 9], oldTop: 280, restoredTop: 600 },
+    {
+      vote: 'minimum drift',
+      rows: [15, 16, 9, 10],
+      indexes: [7, 8, 9, 10],
+      oldTop: 600,
+      restoredTop: 280,
+    },
+    { vote: 'saved order', rows: [15, 10], indexes: [12, 13], oldTop: 360, restoredTop: 600 },
+    {
+      vote: 'missing rank',
+      rows: [15, 10],
+      indexes: [15, undefined],
+      oldTop: 360,
+      restoredTop: 360,
+    },
+    { vote: 'invalid rank', rows: [15, 10], indexes: [15, -1], oldTop: 360, restoredTop: 360 },
+  ])('uses $vote to decide a Back vote', ({ rows, indexes, oldTop, restoredTop }) => {
+    const keys = rowKeys(22);
+    const layout = createLayout(keys);
+    const anchors = rows.map((row, i) => ({
+      key: keys[row]!,
+      offset: i * ROW_HEIGHT,
+      index: indexes[i],
+    }));
+    const memory = new Map([['list', { scrollTop: oldTop, anchors }]]);
+    act(() => {
+      renderer = create(
+        React.createElement(AnchoredList, {
+          memory,
+          memoryKey: 'list',
+          layout: refsOf(layout),
+          ready: true,
+          getRowIndex: (key) => keys.indexOf(key),
+        })
+      );
+    });
+    expect(layout.view.scrollTop).toBe(restoredTop);
   });
 
   it('keeps following the rows it placed when the tie would now go the other way', () => {
@@ -445,7 +489,7 @@ describe('useScrollAnchorMemory', () => {
     expect(progress).toEqual({ placed: true, left: false });
   });
 
-  it('samples through fixed-height revisions and reports departure before the next sample', () => {
+  it('samples the latest ranks and reports departure without restarting tracking', () => {
     vi.useFakeTimers();
     const memory: ScrollAnchorMemory = new Map();
     const layout = createLayout(rowKeys(20));
@@ -461,23 +505,36 @@ describe('useScrollAnchorMemory', () => {
         passive,
         onViewport: passive ? undefined : onViewport,
         viewportRevision,
+        getRowIndex: (key) => (viewportRevision === 2 ? 25 : 0) + Number(key.slice(4)),
       });
     act(() => {
       renderer = create(list(false));
     });
+    const connected = [...observers.keys()];
+    const remove = vi.spyOn(layout.view, 'removeEventListener');
     scrollReaderTo(layout, 200);
     vi.advanceTimersByTime(100);
     act(() => renderer?.update(list(false, 1)));
+    expect([...observers.keys()]).toEqual(connected);
+    expect(remove).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+    remove.mockRestore();
     vi.advanceTimersByTime(100);
     layout.setRows(rowKeys(20).reverse());
     act(() => renderer?.update(list(false, 2)));
     vi.advanceTimersByTime(150);
-    expect(onViewport.mock.calls.map(([s]) => s.anchors[0]?.key)).toEqual(['row-5', 'row-14']);
+    expect(onViewport.mock.calls.map(([s]) => s.anchors[0])).toEqual([
+      { key: 'row-5', offset: 0, index: 5 },
+      { key: 'row-14', offset: 0, index: 39 },
+    ]);
     onViewport.mockClear();
     scrollReaderTo(layout, 280);
     act(() => renderer?.update(list(true)));
     expect(onViewport).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ scrollTop: 280 }),
+      expect.objectContaining({
+        scrollTop: 280,
+        anchors: expect.arrayContaining([{ key: 'row-12', offset: 0, index: 37 }]),
+      }),
       true
     );
   });

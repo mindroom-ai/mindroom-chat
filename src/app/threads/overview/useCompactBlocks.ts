@@ -3,7 +3,11 @@ import { flushSync } from 'react-dom';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { subscribeAppliedTheme } from '../../theme/appliedThemeListeners';
-import { scrollAnchorPaddingDelta, type ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import {
+  scrollAnchorPaddingDelta,
+  type ScrollAnchorMemory,
+  type ScrollAnchorSnapshot,
+} from '../../ui/scrollAnchorMemory';
 import type { CompactBlockGroup } from './compactBlockGroups';
 import { compactFlickBuffer } from './compactFlickBuffer';
 
@@ -93,13 +97,15 @@ export function useCompactBlocks(options: Options) {
       saved: memory.get(roomId),
       order: undefined as string | undefined,
       blank: new Map<string, boolean>(),
-      reachable: undefined as string | undefined,
+      // The order that reached the saved pixel, or the legacy snapshot that needs exact pixels.
+      reachable: undefined as string | ScrollAnchorSnapshot | undefined,
       placed: false,
       left: false,
       allowProbe: true,
       end: false,
       input: 0,
       onWrite: undefined as (() => void) | undefined,
+      onPixelTie: undefined as (() => boolean) | undefined,
       measure: undefined as
         ((reason: 'scroll' | 'advance' | 'check', allowNativeEnd?: boolean) => boolean) | undefined,
       wake: undefined as (() => void) | undefined,
@@ -155,32 +161,11 @@ export function useCompactBlocks(options: Options) {
   // Use drawable cards, not just records, where that information is available. Otherwise a card
   // that rendered blank must be tried again if its record comes or goes.
   const drawn = hasCard ?? ((id: string) => state.blank.get(id) !== !!records?.has(id));
-  const nextDrawn = (key: string) => {
-    const start = index.get(key)!;
-    for (let slot = start; slot < blocks.length; slot += 1) {
-      const block = blocks[slot]!;
-      const first = slot === start ? block.indexOf(key) + 1 : 0;
-      for (let row = first; row < block.length; row += 1) {
-        const id = block[row]!;
-        if (drawn(id)) return id;
-      }
-    }
-    return undefined;
-  };
-  const disrupted = () => {
-    if (survivors.length < 2) return false;
-    const start = anchors.indexOf(survivors[0]!);
-    return survivors.some(
-      (anchor, i) =>
-        i > 0 && (anchors[start + i] !== anchor || nextDrawn(survivors[i - 1]!.key) !== anchor.key)
-    );
-  };
-  // A disrupted cold run can tie the anchor vote, where estimated prefixes can pick the wrong row.
   const exactBack =
     back &&
     !options.deferRestore &&
     !arriving &&
-    (backSlot === undefined || (estimateHeight !== undefined && !warm && disrupted()));
+    (backSlot === undefined || state.reachable === saved);
   const estimate = exactBack ? undefined : estimateHeight;
   const sizeOf = (id: string) => {
     if (hasCard) return hasCard(id) ? (heights.get(id) ?? estimate) : undefined;
@@ -634,6 +619,24 @@ export function useCompactBlocks(options: Options) {
       });
     runLayout();
     const hasWork = () => canMeasure && (pending || (back && state.placed));
+    // Only the anchor vote can request exact pixels for legacy rows. Agreement and ranked
+    // ties do not depend on a provisional prefix, so they never need this discovery pass.
+    state.onPixelTie =
+      namedBack && !warm && !small
+        ? () => {
+            if (state.placed || !saved || backSlot === undefined) return false;
+            if (state.reachable === saved) return true;
+            if (
+              !blocks
+                .slice(0, backSlot + BUFFER_BLOCKS + 1)
+                .some((block) => block.some(isUnmeasured))
+            )
+              return false;
+            state.reachable = saved;
+            render();
+            return true;
+          }
+        : undefined;
     state.onWrite = () => {
       // Measure the first cold peek write even if clamping kept scrollTop unchanged, then freeze
       // with the band that is actually visible.
@@ -687,6 +690,7 @@ export function useCompactBlocks(options: Options) {
     else if (hasWork() || (back && placeReady)) state.wake?.();
     return () => {
       state.onWrite = undefined;
+      state.onPixelTie = undefined;
       state.measure = undefined;
     };
   });
