@@ -357,8 +357,10 @@ export const readQuietReply = (event: MatrixEvent, context: QuietReplyContext) =
     return undefined;
   const finish = getReplyTiming(start, content, edit)?.endTs;
   const rawTrace = content[MINDROOM_TOOL_TRACE_KEY];
+  const nativeThreadId = event.isRelation(RelationType.Thread) ? event.threadRootId : undefined;
   return {
     id,
+    ...(nativeThreadId && nativeThreadId !== id && { nativeThreadId }),
     sender: event.getSender()!,
     content,
     outcome: 'no_report' as const,

@@ -49,7 +49,7 @@ type FoldSpan = {
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
 export type FoldedSilentRun = (
-  | SilentRun
+  | (SilentRun & { nativeThreadId?: undefined })
   | (NonNullable<ReturnType<typeof readQuietReply>> & {
       taskId?: undefined;
       agent?: undefined;

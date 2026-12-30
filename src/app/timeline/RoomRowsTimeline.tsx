@@ -1164,14 +1164,22 @@ export function RoomRowsTimeline({
     />
   );
 
+  const openFoldedReplyThread = showThreadRepliesInRoom ? state.openThread : undefined;
   const messageData = useMemo(
     () => ({
       threadRecordMap: threadIndex.threadRecordMap,
       approvalTimeline,
       readHistoricalActivity,
       handleOpenReply,
+      openFoldedReplyThread,
     }),
-    [threadIndex.threadRecordMap, approvalTimeline, readHistoricalActivity, handleOpenReply]
+    [
+      threadIndex.threadRecordMap,
+      approvalTimeline,
+      readHistoricalActivity,
+      handleOpenReply,
+      openFoldedReplyThread,
+    ]
   );
 
   const sanitizeOptions = useBodySanitizeOptions();

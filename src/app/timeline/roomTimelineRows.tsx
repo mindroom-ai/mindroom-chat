@@ -77,6 +77,7 @@ import {
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { ApprovalHistory } from '../approvals/ThreadApprovalControls';
 import { ReplyCards } from '../messages/content/ReplyCards';
+import { InlineAction } from '../ui/kit/InlineAction';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { MembershipBreak } from './MembershipBreak';
 
@@ -614,6 +615,11 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
   );
 };
 
+function OpenFoldedThreadAction({ open }: { open: () => void }) {
+  const { t } = useTranslation();
+  return <InlineAction onClick={open}>{t('threadActions.open')}</InlineAction>;
+}
+
 function TimelineRowContent(p: TimelineRowContentProps) {
   const { row, turnBreakFold, membershipFold, captureRowEvents, tileKey } = p;
   const chronologicalRoom = useContext(ChronologicalRoom);
@@ -675,13 +681,17 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       <SilentRunBreak
         runs={p.silentRunFold.runs}
         viewerId={p.silentRunViewerId}
-        renderReplyDetails={(id) => {
-          const history = p.messageData.approvalTimeline.historyByResponseId.get(id);
-          const cards = p.messageData.replyCards?.byReply.get(id);
+        renderReplyDetails={({ id, nativeThreadId }) => {
+          const { approvalTimeline, replyCards, openFoldedReplyThread } = p.messageData;
+          const history = approvalTimeline.historyByResponseId.get(id);
+          const cards = replyCards?.byReply.get(id);
           return (
             <>
               {cards && <ReplyCards cards={cards} />}
               {history && <ApprovalHistory records={history} />}
+              {nativeThreadId && openFoldedReplyThread && (
+                <OpenFoldedThreadAction open={() => openFoldedReplyThread(nativeThreadId)} />
+              )}
             </>
           );
         }}

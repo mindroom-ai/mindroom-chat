@@ -288,7 +288,7 @@ function AuditRunRow({
   audit: Audit;
   sharedTitle?: string;
   sharedSender?: string;
-  renderReplyDetails?: (id: string) => ReactNode;
+  renderReplyDetails?: (run: FoldedSilentRun) => ReactNode;
 }) {
   const { run, title, calls, errors } = audit;
   const { t } = useTranslation();
@@ -367,7 +367,7 @@ function AuditRunRow({
               <WakeBody wake={wake} />
             ))}
           <SilentRunAuditCard {...audit} embedded showSender={!sharedSender}>
-            {renderReplyDetails?.(run.id)}
+            {renderReplyDetails?.(run)}
           </SilentRunAuditCard>
         </>
       )}
@@ -382,7 +382,7 @@ export function SilentRunBreak({
 }: {
   runs: readonly FoldedSilentRun[];
   viewerId?: string;
-  renderReplyDetails?: (id: string) => ReactNode;
+  renderReplyDetails?: (run: FoldedSilentRun) => ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const [hour24Clock] = useHour24Clock();
@@ -465,7 +465,7 @@ export function SilentRunBreak({
       {open && (
         <div className={css.AuditPanel}>
           {only ? (
-            <SilentRunAuditCard {...only}>{renderReplyDetails?.(only.run.id)}</SilentRunAuditCard>
+            <SilentRunAuditCard {...only}>{renderReplyDetails?.(only.run)}</SilentRunAuditCard>
           ) : (
             <>
               {sharedTitle && (
