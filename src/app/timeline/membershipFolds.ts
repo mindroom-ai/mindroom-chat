@@ -6,6 +6,7 @@ import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import {
   isSilentScheduledEvent,
   readSilentRun,
+  silentRunWireReference,
   type SilentRun,
 } from '../matrix/protocol/silentScheduleRun';
 import { parseThreadForkRef } from '../matrix/protocol/threadFork';
@@ -274,9 +275,11 @@ export const planSilentRunFolds = (
         target === rootId || (context.showThreadRepliesInRoom && loadedRootReplies !== undefined);
       if (
         isRoot &&
-        (run.taskId !== undefined ||
-          !response.isRelation(RelationType.Thread) ||
-          response.threadRootId !== target ||
+        ((run.taskId === undefined
+          ? !response.isRelation(RelationType.Thread) || response.threadRootId !== target
+          : target !== rootId ||
+            loadedRootReplies !== undefined ||
+            silentRunWireReference(response) !== target) ||
           parseThreadForkRef(trigger.getOriginalContent()) ||
           context.forksByThread?.has(target))
       )

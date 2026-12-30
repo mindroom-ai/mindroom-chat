@@ -1780,6 +1780,25 @@ describe('silent scheduled audits', () => {
     expect(result.current.quietProjection?.foldedRows.has(ROOT)).toBe(false);
   });
 
+  it('folds a new-thread scheduled prompt with its standalone quiet audit', () => {
+    const { room } = fixture();
+    const root = event(ROOT, 0, 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Check the sample report',
+      'com.mindroom.source_kind': 'scheduled',
+      'com.mindroom.per_fire_thread_root': true,
+    });
+    const metadata = { task_id: ROOT, trigger_event_id: ROOT, thread_id: ROOT };
+    const audit = run('$audit', 40, metadata, reference());
+    const wrongReference = run('$audit-other-thread', 40, metadata, reference('$other-thread'));
+
+    const project = (response: MatrixEvent) =>
+      projectThreadSilentRuns([root], [response], ROOT, undefined, new Set(), room);
+    expect(project(audit).rows).toEqual([audit]);
+    expect(project(audit).foldedRows.get(ROOT)).toBe(0);
+    expect(project(wrongReference).rows).toContain(root);
+  });
+
   it.each([
     'fallback',
     'human',
