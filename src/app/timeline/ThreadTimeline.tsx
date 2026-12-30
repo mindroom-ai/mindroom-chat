@@ -153,7 +153,10 @@ import {
 } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
-import { showThreadLoadOlderMessages } from './roomTimelineWindowController';
+import {
+  hasKnownOlderThreadReplies,
+  showThreadLoadOlderMessages,
+} from './roomTimelineWindowController';
 import {
   focusReplyAboveTarget,
   ReplyAboveAction,
@@ -446,7 +449,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => getThreadReplyEventsForRoot(ownThreadEvents, threadId),
     [ownThreadEvents, threadId]
   );
-  const showThreadLoadOlder = showThreadLoadOlderMessages({
+  const threadOlderHistoryCheck = {
     token: threadState.threadBackwardPaginationToken,
     history: session.snapshot.history,
     thread: threadState.thread,
@@ -454,7 +457,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     cachedRoot: cachedThreadRoot,
     loadedReplyCount: threadState.loadedReplyCount,
     targetedOpen: !!eventId,
-  });
+  };
+  const showThreadLoadOlder = showThreadLoadOlderMessages(threadOlderHistoryCheck);
   const gapThread = session.snapshot.history.cacheCoverage?.hasSyncGap ? threadState.thread : null;
   const threadLoadOlderAt = useMemo(() => {
     if (!showThreadLoadOlder) return undefined;
@@ -1223,10 +1227,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     committedAlignment === undefined &&
     opensAtLatest &&
     ownReplies.some((event) => !isOpeningRowHidden(event, event.getId() ?? ''));
-  const hasVisibleOpeningRow =
-    committedAlignment === undefined &&
-    opensAtLatest &&
-    threadEvents.some((event) => !isOpeningRowHidden(event, event.getId() ?? ''));
+  const canCommitOpeningAlignment =
+    hasOpeningReply ||
+    (committedAlignment === undefined &&
+      opensAtLatest &&
+      threadEvents.some((event) => !isOpeningRowHidden(event, event.getId() ?? '')) &&
+      !hasKnownOlderThreadReplies(threadOlderHistoryCheck));
   const { initialCacheHydrated } = session.snapshot.open;
   const choosingTailAlignment = hasOpeningReply && !threadState.canPaginateThreadFront;
   const missingOpeningReplies =
@@ -1542,11 +1548,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [renderTrace, renderedRows]);
   const holdFinishUntilLatest = useViewScopedFlag(visit);
   const commitOpeningAlignment = useCallback(() => {
-    // Keep the revealed layout, including a root-only thread, as replies arrive or follow ends.
+    // Keep the revealed layout once a reply or a root without known older replies is visible.
     const alignment = openingAlignment.current;
-    if (alignment?.visit === visit && alignment.startAligned === undefined && hasVisibleOpeningRow)
+    if (
+      alignment?.visit === visit &&
+      alignment.startAligned === undefined &&
+      canCommitOpeningAlignment
+    )
       alignment.startAligned = startAligned;
-  }, [hasVisibleOpeningRow, startAligned, visit]);
+  }, [canCommitOpeningAlignment, startAligned, visit]);
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: openingAtLatest,

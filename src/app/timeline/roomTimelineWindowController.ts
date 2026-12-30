@@ -1,7 +1,10 @@
 import type { ThreadSessionSnapshot } from '../threads/open/threadSessionTypes';
 import { useMemo } from 'react';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
-import { confirmedSdkThreadReplyCount } from '../matrix/client/threadReplyCounts';
+import {
+  confirmedSdkThreadReplyCount,
+  reconcileThreadReplyCount,
+} from '../matrix/client/threadReplyCounts';
 import {
   getAuthoritativeCachedThreadReplyCount,
   resolveExpectedThreadReplyCount,
@@ -29,8 +32,7 @@ import {
 import { collectPriorityThreadSeedPrewarmRoots } from '../threads/open/threadBootstrap';
 import { hasUnloadedOlderThreadSlice } from '../event-store/cache/threadCacheCoverage';
 
-/** Transport cursors and a count-proven missing slice are independent reasons to paginate. */
-export const showThreadLoadOlderMessages = (o: {
+type ThreadOlderHistoryCheck = {
   token: string | null;
   history: ThreadSessionSnapshot['history'];
   thread: Thread | null;
@@ -38,31 +40,60 @@ export const showThreadLoadOlderMessages = (o: {
   cachedRoot?: MatrixEvent;
   loadedReplyCount: number;
   targetedOpen: boolean;
-}): boolean => {
-  const { backwardBoundaryConfirmed, loadError, cacheCoverage, hasMoreCachedBack } = o.history;
+};
+
+const expectedOlderHistoryReplyCount = (o: ThreadOlderHistoryCheck): number | undefined => {
+  const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
+    rootEvent: o.liveRoot,
+    cachedRootEvent: o.cachedRoot,
+    expectedReplyCount: o.history.cacheCoverage?.expectedReplyCount,
+  });
+  return resolveExpectedThreadReplyCount(
+    knownReplyCount,
+    o.history.confirmedSdkReplyCount ??
+      resolveExpectedThreadReplyCount(
+        reconcileThreadReplyCount(o.thread)?.count,
+        confirmedSdkThreadReplyCount(o.thread)
+      )
+  );
+};
+
+const hasMissingOlderThreadSlice = (
+  o: ThreadOlderHistoryCheck,
+  expectedReplyCount: number | undefined,
+  firstPageLoaded: boolean
+): boolean =>
+  hasUnloadedOlderThreadSlice({
+    coverage: o.history.cacheCoverage,
+    loadedReplyCount: o.loadedReplyCount,
+    expectedReplyCount,
+    firstPageLoaded,
+    targetedOpen: o.targetedOpen,
+  });
+
+/** Known older replies, not merely an unconfirmed transport cursor on a new thread. */
+export const hasKnownOlderThreadReplies = (o: ThreadOlderHistoryCheck): boolean =>
+  !o.history.backwardBoundaryConfirmed &&
+  (o.history.hasOlderCachedPages ||
+    // An initial SDK page can be partial, so its arrival alone does not settle alignment.
+    hasMissingOlderThreadSlice(o, expectedOlderHistoryReplyCount(o), false));
+
+/** Transport cursors and a count-proven missing slice are independent reasons to paginate. */
+export const showThreadLoadOlderMessages = (o: ThreadOlderHistoryCheck): boolean => {
+  const { backwardBoundaryConfirmed, loadError, hasMoreCachedBack } = o.history;
   if (backwardBoundaryConfirmed) return false;
   if (loadError)
     return o.history.hasOlderCachedPages || (!!o.history.retryableLoadError && o.token !== null);
   if (o.token !== null) return true;
-  const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
-    rootEvent: o.liveRoot,
-    cachedRootEvent: o.cachedRoot,
-    expectedReplyCount: cacheCoverage?.expectedReplyCount,
-  });
-  const expectedReplyCount = resolveExpectedThreadReplyCount(
-    knownReplyCount,
-    o.history.confirmedSdkReplyCount ?? confirmedSdkThreadReplyCount(o.thread)
-  );
+  const expectedReplyCount = expectedOlderHistoryReplyCount(o);
   if (expectedReplyCount === 0 && o.loadedReplyCount === 0) return false;
   return (
     hasMoreCachedBack ||
-    hasUnloadedOlderThreadSlice({
-      coverage: cacheCoverage,
-      loadedReplyCount: o.loadedReplyCount,
+    hasMissingOlderThreadSlice(
+      o,
       expectedReplyCount,
-      firstPageLoaded: !!o.thread && hasLoadedFirstThreadPage(o.thread),
-      targetedOpen: o.targetedOpen,
-    })
+      !!o.thread && hasLoadedFirstThreadPage(o.thread)
+    )
   );
 };
 

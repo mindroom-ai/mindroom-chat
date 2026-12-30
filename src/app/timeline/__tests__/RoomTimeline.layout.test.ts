@@ -108,6 +108,63 @@ describe('RoomTimeline layout', () => {
     }
   );
 
+  it.each(['server summary', 'root bundle'])(
+    'chooses End for a delayed partial page after revealing a root with a %s',
+    async (countSource) => {
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+      const latest = makeEvent('$latest', {
+        ts: 1,
+        threadRootId: '$root',
+        relation: { rel_type: 'm.thread', event_id: '$root' },
+      });
+      const summary = { count: 5, latest_event: latest.event };
+      const root = makeEvent('$root', {
+        isThreadRoot: true,
+        ...(countSource === 'root bundle' && {
+          unsigned: { 'm.relations': { 'm.thread': summary } },
+        }),
+      });
+      const thread = Object.assign(makeThread('$root', root), {
+        initialize: vi.fn(() => new Promise<void>(() => {})),
+        ...(countSource === 'server summary' && { serverThreadSummary: summary }),
+      });
+      const room = makeRoom({ liveEvents: [root], threads: [thread] });
+      Object.assign(thread, { room });
+      const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
+      live.setPaginationToken('initial', Direction.Backward);
+      threadRenderStateMock.threadEvents = [root];
+      threadRenderStateMock.loadedReplyCount = 0;
+      const timeline = React.createElement(Harness, { room, threadId: '$root' });
+      let renderer: ReturnType<typeof create> | undefined;
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          renderer = create(timeline);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+        });
+        const rows = renderer!.root.findByProps({ 'data-timeline-rows': '' });
+        expect(rows.props.style.visibility).toBeUndefined();
+        expect(findTimelineContentBox(renderer!)!.props.justifyContent).toBe('Start');
+
+        await act(async () => {
+          thread.addEvents([latest], false);
+          live.setPaginationToken('older', Direction.Backward);
+          thread.initialEventsFetched = true;
+          threadRenderStateMock.threadEvents = [root, latest];
+          threadRenderStateMock.loadedReplyCount = 1;
+          renderer!.update(React.cloneElement(timeline));
+        });
+        expect(findTimelineContentBox(renderer!)!.props.justifyContent).toBe('End');
+      } finally {
+        act(() => renderer?.unmount());
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it.each([
     { opening: 'the root', alignment: 'Start' },
     { opening: 'a hidden reply', alignment: 'End' },
@@ -138,7 +195,8 @@ describe('RoomTimeline layout', () => {
       'a hidden reply and its reaction': [hidden, reaction],
       'no rows': [],
     }[testCase.opening];
-    const thread = Object.assign(makeThread('$root', hasRoot ? root : undefined, openingRows), {
+    const replies = openingRows.filter((event) => event.isRelation('m.thread'));
+    const thread = Object.assign(makeThread('$root', hasRoot ? root : undefined, replies), {
       initialize: vi.fn(() => new Promise<void>(() => {})),
     });
     const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
@@ -146,6 +204,7 @@ describe('RoomTimeline layout', () => {
     const room = makeRoom({ liveEvents: hasRoot ? [root] : [], threads: [thread] });
     pluginRowHiddenMock.test = (event) => event.eventId === '$hidden';
     threadRenderStateMock.threadEvents = openingRows;
+    threadRenderStateMock.loadedReplyCount = replies.length;
     const timeline = React.createElement(Harness, { room, threadId: '$root' });
     let renderer: ReturnType<typeof create> | undefined;
     vi.useFakeTimers();
@@ -166,6 +225,7 @@ describe('RoomTimeline layout', () => {
       await act(async () => {
         thread.addEvents([latest], false);
         threadRenderStateMock.threadEvents = [...openingRows, latest];
+        threadRenderStateMock.loadedReplyCount = replies.length + 1;
         renderer!.update(React.cloneElement(timeline));
       });
       expect(live.getPaginationToken(Direction.Backward)).toBe('older');
@@ -299,6 +359,7 @@ describe('RoomTimeline layout', () => {
       initialize: vi.fn(() => new Promise<void>(() => {})),
     });
     const room = makeRoom({ liveEvents: [root], threads: [thread] });
+    Object.assign(thread, { room });
     saveThreadOpenSeedSnapshot(room as never, '$root', [seed] as never);
     threadRenderStateMock.threadEvents = [root, seed, latest];
     threadRenderStateMock.loadedReplyCount = 2;
