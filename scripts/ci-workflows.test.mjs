@@ -61,6 +61,46 @@ test('trusted CI and Agent Contract runs request all four AWS labels for their a
   assert.ok(resolve.run.includes(forkGuard));
 });
 
+test('CI enforces separate budgets for the bare and shipped bundles', () => {
+  const { steps } = ci.jobs.e2e;
+  const bare = steps.find((step) => step.id === 'build');
+  const budgets = steps.filter((step) =>
+    step.run?.includes('node scripts/perf/bundle-report.mjs ')
+  );
+  assert.equal(
+    budgets.length,
+    2,
+    'expected separate budgets for the bare and default-plugin builds'
+  );
+  const [bareBudget, bundledBudget] = budgets;
+  assert.equal(bare.run, 'npx vite build');
+  assert.equal(bare.env.MINDROOM_CLIENT_PLUGINS, '');
+  assert.equal(
+    bareBudget.run,
+    'node scripts/perf/bundle-report.mjs dist --budget scripts/perf/bundle-budget.json'
+  );
+  assert.deepEqual(bundledBudget.run.trim().split('\n'), [
+    'unset MINDROOM_CLIENT_PLUGINS',
+    'bash scripts/build.sh --outDir build/bundled-web',
+    'node scripts/perf/bundle-report.mjs build/bundled-web --budget scripts/perf/bundle-budget-bundled.json',
+  ]);
+  // A bare budget failure must not suppress the bundled budget or the bare smoke specs.
+  assert.equal(bundledBudget.if, "${{ !cancelled() && steps.build.outcome != 'skipped' }}");
+  assert.equal(
+    steps.find((step) => step.name === 'Smoke specs').if,
+    "${{ !cancelled() && steps.build.outcome == 'success' }}"
+  );
+  for (const budget of budgets) {
+    assert.equal(budget['continue-on-error'] ?? false, false);
+  }
+  const limits = JSON.parse(
+    readFileSync(new URL('./perf/bundle-budget-bundled.json', import.meta.url), 'utf8')
+  );
+  for (const key of ['initialJsGzipBytes', 'entryJsGzipBytes', 'initialCssGzipBytes']) {
+    assert.ok(Number.isSafeInteger(limits[key]) && limits[key] > 0, `missing limit: ${key}`);
+  }
+});
+
 test('phone touch targets run unsharded after the contract specs on Chat PRs only', () => {
   const { steps } = contract.jobs['agent-contract'];
   const spec = 'e2e/ui/agent-phone-a11y.spec.ts';
