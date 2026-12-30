@@ -177,8 +177,9 @@ describe('InsetScrollbar', () => {
   });
 
   it('prepares keyboard End and preserves an active drag across prop changes', () => {
+    let measured = 2100;
     const beforeEnd = vi.fn(() => {
-      contentHeight = 2100;
+      contentHeight = measured;
     });
     mountBar(beforeEnd);
     key('PageDown');
@@ -189,6 +190,18 @@ describe('InsetScrollbar', () => {
     expect(scroll.scrollTop).toBe(1600);
     key('End', { ctrlKey: true });
     expect(beforeEnd).toHaveBeenCalledTimes(1);
+    key('ArrowUp');
+    expect(scroll.scrollTop).toBe(1560);
+    key('Home');
+    expect(scroll.scrollTop).toBe(0);
+    measured = 1100;
+    key('End');
+    expect(scroll.scrollTop).toBe(600);
+    expect(beforeEnd).toHaveBeenCalledTimes(2);
+    key('ArrowUp');
+    expect(scroll.scrollTop).toBe(560);
+    key('Home');
+    expect(scroll.scrollTop).toBe(0);
 
     mountBar();
     track.setPointerCapture = vi.fn();
@@ -212,8 +225,9 @@ describe('InsetScrollbar', () => {
     contentHeight = 1400;
     resize();
     flush();
+    let beforeJump = input === 'thumb' ? 400 : 0;
     const beforeEnd = vi.fn(() => {
-      expect(scroll.scrollTop).toBe(input === 'thumb' ? 400 : 0);
+      expect(scroll.scrollTop).toBe(beforeJump);
       contentHeight = measured;
     });
     mountBar(beforeEnd);
@@ -236,18 +250,26 @@ describe('InsetScrollbar', () => {
     pointerAt('pointermove', endY);
     expect(beforeEnd).toHaveBeenCalledOnce();
 
-    if (measured < 1400) {
-      // The thumb got taller, but a one-pixel reversal still moves immediately.
+    if (input === 'thumb') {
+      // A one-pixel reversal still moves immediately after the thumb changes size.
       pointerAt('pointermove', endY - 1);
       expect(scroll.scrollTop).toBeLessThan(maximum);
     }
-    const releasedAt = scroll.scrollTop;
-    pointerAt('pointerup', measured < 1400 ? endY - 1 : endY);
-    expect(scroll.scrollTop).toBe(releasedAt);
+    pointerAt('pointermove', 0);
+    expect(scroll.scrollTop).toBe(0);
+    expect(beforeEnd).toHaveBeenCalledOnce();
+
+    beforeJump = 0;
+    pointerAt('pointermove', endY);
+    expect(scroll.scrollTop).toBe(maximum);
+    pointerAt('pointermove', endY);
+    expect(beforeEnd).toHaveBeenCalledTimes(2);
+    pointerAt('pointerup', endY);
+    expect(scroll.scrollTop).toBe(maximum);
     contentHeight += 100;
     resize();
     flush();
-    expect(scroll.scrollTop).toBe(releasedAt);
+    expect(scroll.scrollTop).toBe(maximum);
   });
 
   it.each([0, -1] as const)('preserves composite focus when tabIndex is %s', (tabIndex) => {

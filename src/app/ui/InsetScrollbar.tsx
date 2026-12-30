@@ -43,7 +43,13 @@ export function InsetScrollbar({
     let frame = 0;
     let hideTimer: ReturnType<typeof setTimeout> | undefined;
     let drag:
-      | { pointerId: number; grabOffset: number; unblock: () => void; preparedEnd?: boolean }
+      | {
+          pointerId: number;
+          grabOffset: number;
+          travel: number;
+          unblock: () => void;
+          preparedEnd?: boolean;
+        }
       | undefined;
 
     const geometry = () => {
@@ -96,24 +102,16 @@ export function InsetScrollbar({
     };
     const moveTo = (clientY: number) => {
       const held = drag;
-      if (!held) return;
-      const { maximum, travel } = geometry();
-      if (travel <= 0) return;
+      if (!held || held.travel <= 0) return;
+      // Measuring the end can resize the thumb, but it must not move the gesture's endpoints.
       const offset = clientY - track.getBoundingClientRect().top - held.grabOffset;
-      if (offset < travel) {
-        held.preparedEnd = false;
-        scroll.scrollTop = Math.max(0, (offset / travel) * maximum);
-      } else {
-        const prepare = beforeEndRef.current;
-        if (!held.preparedEnd && prepare) {
-          held.preparedEnd = true;
-          prepare();
-          const measured = geometry();
-          // Keep the same pointer position at the boundary even if the thumb changed size.
-          held.grabOffset += travel - measured.travel;
-          scroll.scrollTop = measured.maximum;
-        } else scroll.scrollTop = maximum;
+      const fraction = Math.max(0, Math.min(1, offset / held.travel));
+      if (fraction < 1) held.preparedEnd = false;
+      else if (!held.preparedEnd && beforeEndRef.current) {
+        held.preparedEnd = true;
+        beforeEndRef.current();
       }
+      scroll.scrollTop = fraction * geometry().maximum;
     };
     const onPointerDown = (event: PointerEvent) => {
       if (drag || !event.isPrimary || event.button !== 0) return;
@@ -131,7 +129,7 @@ export function InsetScrollbar({
           sel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
         }
       }
-      const { thumbHeight } = geometry();
+      const { thumbHeight, travel } = geometry();
       const grabOffset =
         event.target === thumb
           ? event.clientY - thumb.getBoundingClientRect().top
@@ -140,7 +138,7 @@ export function InsetScrollbar({
       const unblock = blockSelection(() => {
         drag = undefined;
       });
-      drag = { pointerId: event.pointerId, grabOffset, unblock };
+      drag = { pointerId: event.pointerId, grabOffset, travel, unblock };
       moveTo(event.clientY);
       reveal();
     };
