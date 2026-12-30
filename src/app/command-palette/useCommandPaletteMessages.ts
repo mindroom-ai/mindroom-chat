@@ -126,13 +126,16 @@ export type CommandPaletteMessages = {
   canKeepUntitledThread?: (
     row: Pick<CommandPaletteThreadItem, 'roomId' | 'threadId' | 'fromRecentVisit'>
   ) => boolean;
+  /** The validity stamp for paint-only rows from a previous projection. */
+  readPaintRevision?: () => string;
   /** Opens the full message search page for `term`. */
   openSearchPage: (term: string) => void;
 };
 
 export type UseCommandPaletteMessages = (
   query: RecallQuery,
-  enabled: boolean
+  enabled: boolean,
+  paint?: { localRoomIds: readonly string[]; pending: boolean }
 ) => CommandPaletteMessages;
 
 /** `text` once it has stayed the same for `delayMs`; emptied text settles at once. */
@@ -158,7 +161,7 @@ export const hasEncryptedRooms = (
  * Messages section is on screen, and reports a newer text as loading instead of showing the
  * hits of an older one; the query it replaces aborts its request.
  */
-export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enabled) => {
+export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enabled, paint) => {
   const client = useMatrixClient();
   const sessionId = useActiveSession()?.sessionId;
   const { t } = useTranslation();
@@ -187,7 +190,17 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   useLoadedRoomMembers(client, pageRoomIds);
   const summaryMaps = useThreadSummaryStateMaps(sessionId, pageRoomIds);
 
-  useSearchProjectionRevision(client, sessionId, pageRoomIds);
+  const removalRoomIds = useMemo(
+    () => [...new Set([...pageRoomIds, ...(paint?.localRoomIds ?? [])])],
+    [pageRoomIds, paint?.localRoomIds]
+  );
+  const { readPaintRevision } = useSearchProjectionRevision(
+    client,
+    sessionId,
+    pageRoomIds,
+    removalRoomIds,
+    paint?.pending
+  );
   const source =
     page?.items.filter(({ event }) => {
       const room = client.getRoom(event.room_id);
@@ -374,6 +387,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
     items,
     titles,
     titleRevisions,
+    readPaintRevision,
     canUseTitle: (key, info) => {
       if (!key.startsWith('["title",')) return true;
       const [, roomId, rootId] = JSON.parse(key) as ['title', string, string];

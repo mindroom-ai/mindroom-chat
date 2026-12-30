@@ -268,14 +268,22 @@ const searchHitTier = (
 export const useSearchProjectionRevision = (
   client: MatrixClient,
   sessionId: string | undefined,
-  roomIds: string[]
+  roomIds: string[],
+  removalRoomIds: readonly string[] = roomIds,
+  watchPaint = false
 ) => {
   const edits = useRef(0);
-  return useSyncExternalStore(
+  const removals = useRef(0);
+  // Paint-only rows can outlive their query's room scope, so any removal expires that snapshot.
+  const readPaintRevision = () => `${sessionId ?? ''}:${removals.current}`;
+  const revision = useSyncExternalStore(
     useCallback(
       (notify) => {
         const stopRemovals = sessionId
-          ? subscribeAllThreadsInvalidation(sessionId, notify)
+          ? subscribeAllThreadsInvalidation(sessionId, () => {
+              removals.current += 1;
+              notify();
+            })
           : undefined;
         const stopEdits = roomIds.length
           ? onSyncedEdit((owner, edit) => {
@@ -293,8 +301,10 @@ export const useSearchProjectionRevision = (
       },
       [client, roomIds, sessionId]
     ),
-    () => `${edits.current}:${sessionId ? getAllThreadsRevision(sessionId, roomIds) : ''}`
+    () =>
+      `${edits.current}:${sessionId ? getAllThreadsRevision(sessionId, removalRoomIds) : ''}:${watchPaint ? readPaintRevision() : ''}`
   );
+  return { revision, readPaintRevision };
 };
 
 /** Server-side message search (`POST /search`), one page at a time. */

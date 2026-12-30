@@ -139,7 +139,7 @@ export function MessageSearch({
   );
   const sessionId = useActiveSession()?.sessionId;
   const titles = useThreadSummaryStateMaps(sessionId, roomIds);
-  const projectionRevision = useSearchProjectionRevision(client, sessionId, roomIds);
+  const { revision: projectionRevision } = useSearchProjectionRevision(client, sessionId, roomIds);
   const editRefs = useMemo(
     () => searchEditOriginalRefs(found?.flatMap(({ items }) => items) ?? []),
     [found]

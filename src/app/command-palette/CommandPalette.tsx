@@ -312,7 +312,10 @@ export function CommandPalette({
   const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<CommandPaletteTab>(initialTab);
   const [snapshot, setSnapshot] = useState(emptySnapshot);
-  const [previousSections, setPreviousSections] = useState<CommandPaletteListSection[]>([]);
+  const [previous, setPrevious] = useState<{
+    sections: CommandPaletteListSection[];
+    revision?: string;
+  }>();
   const { cursor } = snapshot;
   const [chatStart, setChatStart] = useState<ChatStart>();
   const [page, setPage] = useState<OpenPage>();
@@ -331,7 +334,15 @@ export function CommandPalette({
   const pageId = page?.id;
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
-  const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'));
+  const localRoomIds = useMemo(
+    () => [...new Set(source.threads.map(({ roomId }) => roomId))],
+    [source.threads]
+  );
+  const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'), {
+    localRoomIds,
+    pending: !!previous,
+  });
+  const paintRevision = messages.readPaintRevision?.();
   const recall = useRecall(
     parsed,
     !page && (tab === 'all' || tab === 'messages' || tab === 'threads'),
@@ -596,10 +607,15 @@ export function CommandPalette({
   const items = visibleSections.flatMap((section) => section.items);
   const pin = !!searchText && !page && !chatStart;
   // Bridge the worker's reply with paint-only rows, never with an old keyboard target.
-  const canBridge = pin && recall?.ready === false && previousSections.length > 0;
-  const bridging = canBridge && items.every(({ kind }) => kind === 'search-page');
-  const displayedSections = bridging ? previousSections : visibleSections;
-  const visibleItems = bridging ? [] : items;
+  const bridge =
+    pin &&
+    recall?.ready === false &&
+    previous?.revision === paintRevision &&
+    items.every(({ kind }) => kind === 'search-page')
+      ? previous
+      : undefined;
+  const displayedSections = bridge?.sections ?? visibleSections;
+  const visibleItems = bridge ? [] : items;
   const rowIds = visibleItems.map((item) => item.id);
   const selectedIndex = !pin
     ? getCommandPaletteHighlightIndex(rowIds, cursor.id, chatStart ? 0 : cursor.index)
@@ -630,10 +646,10 @@ export function CommandPalette({
     inputRef.current?.focus();
   }, []);
   useEffect(() => {
-    if (!previousSections.length) return undefined;
-    const timer = setTimeout(() => setPreviousSections([]), 600);
+    if (!previous) return undefined;
+    const timer = setTimeout(() => setPrevious(undefined), 600);
     return () => clearTimeout(timer);
-  }, [previousSections]);
+  }, [previous]);
 
   // A page's highlighted choice shows what it would do (the Theme page: the theme), taken back
   // as the highlight moves on, the page closes or the palette goes. A row that typed text finds
@@ -652,19 +668,19 @@ export function CommandPalette({
     if (startingRef.current) return;
     setChatStart(undefined);
     setTab(nextTab);
-    setPreviousSections([]);
+    setPrevious(undefined);
     startOver();
   };
 
   const changeQuery = (next: string) => {
-    setPreviousSections(
+    const sections =
       pin && recall
         ? displayedSections.flatMap(({ id, title, items, marks }) => {
             const rows = items.filter(({ kind }) => kind !== 'search-page');
             return id !== 'related' && rows.length ? [{ id, title, items: rows, marks }] : [];
           })
-        : []
-    );
+        : [];
+    setPrevious(sections.length ? { sections, revision: paintRevision } : undefined);
     setChatStart(undefined);
     setQuery(next);
     navigatingRef.current = false;
@@ -691,7 +707,7 @@ export function CommandPalette({
   const openPage = (id: CommandPalettePageId, row: string) => {
     const current = source.pages[id].items.find((choice) => choice.current === true);
     setPage({ id, query, cursor: { id: row, index: rowIds.indexOf(row) } });
-    setPreviousSections([]);
+    setPrevious(undefined);
     setQuery('');
     // Without a choice in effect, the index puts the highlight on the first one.
     setSnapshot({ ...emptySnapshot, cursor: { id: current?.id, index: 0 } });
@@ -709,7 +725,7 @@ export function CommandPalette({
   };
 
   const handleSelect = (item: ExecutableCommandPaletteItem) => {
-    if (bridging) return;
+    if (bridge) return;
     if (item.kind === 'start-chat') {
       void confirmChat();
       return;
@@ -938,7 +954,7 @@ export function CommandPalette({
           selectedItemId={selectedItem?.id}
           onHighlight={(itemId) => {
             // The question's row must not take the person's highlight away.
-            if (bridging || chatStart || (cursor.interacted && cursor.id === itemId)) return;
+            if (bridge || chatStart || (cursor.interacted && cursor.id === itemId)) return;
             chooseRow(itemId, rowIds.indexOf(itemId));
           }}
           onSelect={handleSelect}

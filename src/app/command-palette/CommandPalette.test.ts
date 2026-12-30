@@ -303,6 +303,14 @@ const useMessages = vi.fn((text: RecallQuery, enabled: boolean): CommandPaletteM
   return messageState.current;
 });
 
+const expectMessageQuery = (text: string, enabled: boolean) => {
+  expect(useMessages).toHaveBeenLastCalledWith(
+    expect.objectContaining({ text }),
+    enabled,
+    expect.objectContaining({ localRoomIds: ['!general:example.org', '!product:example.org'] })
+  );
+};
+
 const setMessages = (change: Partial<CommandPaletteMessages>) => {
   messageState.current = { ...messageState.current, ...change };
 };
@@ -444,7 +452,7 @@ describe('CommandPalette', () => {
   it('opens on the tab it is given, such as Messages from the search shortcut', () => {
     const renderer = renderPalette({ initialTab: 'messages' });
     expect(selectedTab(renderer)).toBe('messages');
-    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: '' }), true);
+    expectMessageQuery('', true);
     expect(JSON.stringify(renderer.toJSON())).toContain(
       'Type to search messages in all your rooms.'
     );
@@ -604,17 +612,16 @@ describe('CommandPalette', () => {
   it('asks the server only while messages are on screen', async () => {
     const renderer = renderPalette();
     await type(renderer, 'walrus');
-    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'walrus' }), true);
+    expectMessageQuery('walrus', true);
     await press(renderer, 'Tab');
-    expect(useMessages).toHaveBeenLastCalledWith(
-      expect.objectContaining({ text: 'walrus' }),
-      false
-    );
+    expectMessageQuery('walrus', false);
     await press(renderer, 'Tab', { shiftKey: true });
     await press(renderer, 'Tab', { shiftKey: true });
     await press(renderer, 'Tab', { shiftKey: true });
     expect(selectedTab(renderer)).toBe('messages');
-    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'walrus' }), true);
+    expectMessageQuery('walrus', true);
+    await type(renderer, '');
+    expectMessageQuery('', true);
   });
 
   it('shows local results at once, with a spinner beside Messages', async () => {
@@ -918,10 +925,7 @@ describe('CommandPalette', () => {
     await type(renderer, 'walrus');
     await press(renderer, 'Enter');
     expect(selectedId(renderer)).toBeUndefined();
-    expect(useMessages).toHaveBeenLastCalledWith(
-      expect.objectContaining({ text: 'walrus' }),
-      false
-    );
+    expectMessageQuery('walrus', false);
     expect(messageState.current.openSearchPage).not.toHaveBeenCalled();
   });
 
@@ -1931,13 +1935,13 @@ describe('CommandPalette pages and rows that keep it open', () => {
   it('messages and people are not asked in a page', async () => {
     const renderer = renderPalette();
     await type(renderer, 'theme');
-    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'theme' }), true);
+    expectMessageQuery('theme', true);
     expect(usePeople).toHaveBeenLastCalledWith('theme', true);
     await openThemePage(renderer);
-    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: '' }), false);
+    expectMessageQuery('', false);
     expect(usePeople).toHaveBeenLastCalledWith('', false);
     await type(renderer, 'drac');
-    expect(useMessages).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'drac' }), false);
+    expectMessageQuery('drac', false);
     expect(usePeople).toHaveBeenLastCalledWith('drac', false);
   });
 });

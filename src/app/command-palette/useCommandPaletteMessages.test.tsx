@@ -944,6 +944,7 @@ it.each([
   ['all', 'root', 'recent'],
   ['all', 'root', 'unloaded recent with reply'],
   ['all', 'root', 'unloaded recent'],
+  ['all', 'root', 'unloaded recent transition'],
   ['threads', 'root', 'unloaded recent'],
   ['threads', 'root', 'unloaded current recent'],
   ['threads', 'root', 'empty recent'],
@@ -966,13 +967,17 @@ it.each([
     const genericOnly = match === 'unloaded recent title only';
     const title = genericOnly ? 'Walrus thread plan' : 'Walrus indexed title';
     const hasRecent = match.includes('recent');
-    const hasRoomMatch = match.includes('room match') || match === 'unloaded recent with reply';
+    const transition = match === 'unloaded recent transition';
+    const hasRoomMatch =
+      match.includes('room match') || match === 'unloaded recent with reply' || transition;
+    const unindexed = match.startsWith('unloaded recent') && !hasRoomMatch && !genericOnly;
     const hasReplies = ['room match', 'title only with replies', 'recent'].includes(match);
     const survive = [
       'room match',
       'recent',
       'unloaded recent with reply',
       'unloaded recent',
+      'unloaded recent transition',
       'unloaded current recent',
     ].includes(match);
     room.updateMyMembership('join');
@@ -987,10 +992,13 @@ it.each([
       evidence: {},
       summaryInfo: { eventId: noticeId, replacingEventId: editId, eventTs: 2, summaryText: title },
     })!;
-    setIndex([entry]);
+    const index = unindexed ? [] : [entry];
+    setIndex(index);
     const threads = buildCommandPaletteThreadItems({
-      index: new Map([[entry.key, entry]]),
-      visits: hasRecent ? [{ roomId: ROOM, threadId: rootId, openedAt: 1 }] : [],
+      index: new Map(index.map((row) => [row.key, row])),
+      visits: hasRecent
+        ? [{ roomId: ROOM, threadId: rootId, openedAt: 1, summaryText: title }]
+        : [],
       getRoom: () => room,
       isVisible: () => true,
       onOpenThread,
@@ -1029,6 +1037,9 @@ it.each([
                 source={source}
                 useMessages={useCommandPaletteMessages}
                 usePeople={() => ({ status: 'idle', items: [] })}
+                useRecall={
+                  transition ? (parsed) => ({ items: [], ready: parsed.text === query }) : undefined
+                }
               />
             </DestinationTestProvider>
           </QueryClientProvider>
@@ -1048,6 +1059,12 @@ it.each([
       if (option) expect(option.textContent).toContain(title);
       const titleRow = () => view.queryByRole('option', { name: (name) => name.startsWith(title) });
       if (tab !== 'messages') expect(titleRow()).toBeTruthy();
+      if (transition) {
+        fireEvent.change(view.getByRole('combobox'), { target: { value: 'unsettled query' } });
+        expect(titleRow()).toBeTruthy();
+        fireEvent.keyDown(view.getByRole('combobox'), { key: 'Enter' });
+        expect(onOpenRecentThread).not.toHaveBeenCalled();
+      }
       act(() => {
         if (hasReplies || match === 'empty recent') {
           const root = new MatrixEvent({
@@ -1073,7 +1090,10 @@ it.each([
         }
         recordRedaction({ root: rootId, notice: noticeId, edit: editId }[removed]);
       });
-      if (!query) view.rerender(renderPalette());
+      if (transition) {
+        expect(titleRow()).toBeNull();
+        fireEvent.change(view.getByRole('combobox'), { target: { value: '' } });
+      }
       if (survive) {
         const quick = view.getByRole('option', { name: /^Thread/ });
         expect(quick.textContent).not.toContain('Cached original context');
@@ -1088,7 +1108,7 @@ it.each([
       if (removed === 'root') expect(titleRow()).toBeNull();
       expect(client.search).toHaveBeenCalledTimes(query ? 1 : 0);
       expect(client.fetchRoomEvent).not.toHaveBeenCalled();
-      if (!option) return;
+      if (!option || transition) return;
       expect(option.textContent).not.toContain(title);
       if (removed === 'root') {
         expect(option.textContent).not.toContain('Cached original context');
