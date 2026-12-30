@@ -12,7 +12,7 @@ afterEach(() => {
   vi.doUnmock('./ThreadActionsMenu');
 });
 
-it.each(['pointerdown', 'Escape', 'Tab', 'pointerup'] as const)(
+it.each(['pointerdown', 'Escape', 'Tab', 'pointer release click', 'activation click'] as const)(
   'handles %s before the menu chunk loads',
   async (action) => {
     vi.resetModules();
@@ -23,11 +23,19 @@ it.each(['pointerdown', 'Escape', 'Tab', 'pointerup'] as const)(
     });
     const { LazyThreadActionsMenu } = await import('./LazyThreadActionsMenu');
     const onClose = vi.fn<ThreadActionsMenuProps['onClose']>();
+    const navigate = vi.fn();
     function Harness() {
       const [open, setOpen] = useState(true);
       return (
         <>
-          <button type="button" onPointerDown={(event) => event.stopPropagation()}>
+          <button
+            type="button"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              navigate();
+            }}
+          >
             Outside
           </button>
           {open && (
@@ -66,16 +74,20 @@ it.each(['pointerdown', 'Escape', 'Tab', 'pointerup'] as const)(
       container.removeAttribute('inert');
 
       expect(screen.queryByRole('menu')).toBeNull();
+      const pointerRelease = action === 'pointer release click';
       if (action === 'pointerdown') fireEvent.pointerDown(outside);
-      else if (action === 'pointerup') fireEvent.pointerUp(outside);
-      else fireEvent.keyDown(outside, { key: action });
+      else if (pointerRelease || action === 'activation click') {
+        if (pointerRelease) fireEvent.pointerUp(outside);
+        expect(fireEvent.click(outside, { detail: pointerRelease ? 1 : 0 })).toBe(true);
+        expect(navigate).toHaveBeenCalledOnce();
+      } else fireEvent.keyDown(outside, { key: action });
       const openAfterAction = hasOpenOverlay();
       await act(async () => {
         chunk.resolve();
         await vi.dynamicImportSettled();
       });
 
-      if (action === 'pointerup') {
+      if (pointerRelease) {
         expect(screen.getByRole('menu')).toBeDefined();
         fireEvent.keyDown(outside, { key: 'Escape' });
         expect(onClose).not.toHaveBeenCalled();
@@ -85,8 +97,8 @@ it.each(['pointerdown', 'Escape', 'Tab', 'pointerup'] as const)(
       }
       expect(drawerClosed).not.toHaveBeenCalled();
       expect(pendingWasOpen).toBe(true);
-      expect(openAfterAction).toBe(action === 'pointerup');
-      expect(hasOpenOverlay()).toBe(action === 'pointerup');
+      expect(openAfterAction).toBe(pointerRelease);
+      expect(hasOpenOverlay()).toBe(pointerRelease);
       expect(document.querySelector('[data-pending-overlay]')).toBeNull();
       if (action === 'Escape') expect(bubbled).not.toHaveBeenCalled();
       if (action === 'Tab') expect(bubbled).toHaveBeenCalledOnce();

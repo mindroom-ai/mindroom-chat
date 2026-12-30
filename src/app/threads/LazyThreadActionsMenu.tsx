@@ -11,17 +11,22 @@ function PendingThreadActionsMenu({ onClose }: Pick<ThreadActionsMenuProps, 'onC
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return undefined;
     const dismiss = () => onClose();
+    const onClick = (event: MouseEvent) => {
+      if (event.detail === 0) dismiss();
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && stopPropagation(event)) {
         event.preventDefault();
         dismiss();
       } else if (event.key === 'Tab' && !event.defaultPrevented) dismiss();
     };
-    // A new press dismisses the pending menu, not the release that opened it.
+    // A new press or keyboard activation dismisses the menu, not the release that opened it.
     document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('click', onClick, true);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [onClose]);
