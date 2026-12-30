@@ -25,7 +25,7 @@ function PendingThreadActionsMenu({ onClose }: Pick<ThreadActionsMenuProps, 'onC
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [onClose]);
-  return null;
+  return <span hidden data-pending-overlay="" />;
 }
 
 /** Open on demand; cards and sidebar entries outside the room provide the actual row's power. */
