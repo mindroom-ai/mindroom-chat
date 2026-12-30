@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
@@ -29,7 +29,14 @@ import type { DictationSession } from '../composer/dictation/dictationSession';
 import type { TUploadItem } from '../matrix/state/upload';
 import { agentCallFailureAtom } from '../calls/agent/agentCaller';
 import { initClient } from '../account/lifecycle/initMatrix';
-import { removeCurrentClientSessionAndReload } from '../account/lifecycle/sessionLifecycle';
+import {
+  clearAllCacheAndReload,
+  removeCurrentClientSessionAndReload,
+  removeSessionAndReload,
+} from '../account/lifecycle/sessionLifecycle';
+import { markClientDeactivated } from '../matrix/client/closeClient';
+import { deferred } from '../threads/open/test-utils/deferred';
+import { leavePage } from '../../boot/inviteFragment';
 import { startClient } from '../matrix/client/clientSyncPolicy';
 
 // What ClientRoot leaves behind when an account's session ends: a switch to another account
@@ -49,9 +56,27 @@ vi.mock('folds', async (importOriginal) => ({
 vi.mock('../ui/glass/GlassPrimitives', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ui/glass/GlassPrimitives')>()),
   Dialog: 'div',
+  IconButton: 'button',
   Menu: 'div',
   MenuItem: 'div',
 }));
+vi.mock('../ui/directional', () => ({
+  PopOut: ({
+    anchor,
+    children,
+    content,
+  }: {
+    anchor?: object;
+    children: React.ReactNode;
+    content: React.ReactNode;
+  }) => (
+    <>
+      {children}
+      {anchor && content}
+    </>
+  ),
+}));
+vi.mock('../../boot/inviteFragment', () => ({ leavePage: vi.fn() }));
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -133,7 +158,7 @@ const stagedFile = (): TUploadItem => {
 };
 
 type Rendered = ReturnType<ReactTestRenderer['toJSON']>;
-const textOf = (node: Rendered | string): string => {
+const textOf = (node: Rendered | ReactTestInstance | string): string => {
   if (node === null) return '';
   if (typeof node === 'string') return node;
   if (Array.isArray(node)) return node.map(textOf).join(' ');
@@ -162,6 +187,28 @@ describe('ClientRoot when an account session ends', () => {
       </MemoryRouter>
     </Provider>
   );
+
+  const findButton = (label: string) =>
+    renderer!.root.findAllByType('button').find((node) => textOf(node) === label);
+
+  const clickButton = async (label: string) => {
+    const button = findButton(label);
+    if (!button) throw new Error(`${label} was not shown`);
+    expect(button.props.disabled).toBe(false);
+    await act(async () => button.props.onClick());
+  };
+
+  const clickStartupMenu = async (label: string) => {
+    const trigger = renderer!.root.findByProps({ 'aria-label': 'Startup recovery options' });
+    await act(async () =>
+      trigger.props.onClick({ currentTarget: { getBoundingClientRect: () => ({}) } })
+    );
+    const item = renderer!.root
+      .findAllByType('div')
+      .find((node) => node.props.onClick && textOf(node) === label);
+    if (!item) throw new Error(`${label} was not shown`);
+    await act(async () => item.props.onClick());
+  };
 
   beforeEach(() => {
     store = createStore();
@@ -436,30 +483,90 @@ describe('ClientRoot when an account session ends', () => {
     expect(removeCurrentClientSessionAndReload).toHaveBeenCalledWith(client, active);
   });
 
-  it('shows the startup failure when removing the logged-out account fails', async () => {
-    const client = createClient();
-    vi.mocked(initClient).mockResolvedValue(client as never);
-    vi.mocked(removeCurrentClientSessionAndReload).mockRejectedValue(
-      new Error('The account list could not be saved')
-    );
-    active = sessionFor('alice');
-    await act(async () => {
-      renderer = create(tree());
-      await flush();
-    });
-    await act(async () => {
-      client.emit('sync', 'SYNCING', 'PREPARED');
-      await flush();
-    });
-    expect(textOf(renderer?.toJSON() ?? null)).toContain('pages');
+  it.each(['rejects after deactivation', 'throws synchronously'])(
+    'keeps Reload and manual Remove when server logout cleanup %s',
+    async (outcome) => {
+      const client = createClient();
+      const starting = deferred<void>();
+      vi.mocked(initClient).mockResolvedValue(client as never);
+      vi.mocked(startClient).mockReturnValueOnce(starting.promise);
+      vi.mocked(removeCurrentClientSessionAndReload).mockImplementationOnce(() => {
+        const error = new Error('The account list could not be saved');
+        if (outcome === 'throws synchronously') throw error;
+        markClientDeactivated(client as never);
+        return Promise.reject(error);
+      });
+      vi.mocked(removeSessionAndReload).mockRejectedValueOnce(new Error('Still unavailable'));
+      active = sessionFor('alice');
+      await act(async () => {
+        renderer = create(tree());
+        await flush();
+      });
+      await act(async () => {
+        client.emit('sync', 'SYNCING', 'PREPARED');
+        await flush();
+      });
+      expect(textOf(renderer!.toJSON())).toContain('pages');
 
-    await act(async () => {
-      client.emit('Session.logged_out');
-      await flush();
-    });
+      await act(async () => client.emit('Session.logged_out'));
+      const rendered = textOf(renderer!.toJSON());
+      expect(rendered).not.toContain('pages');
+      expect(rendered).toContain('The account list could not be saved');
 
-    const rendered = textOf(renderer?.toJSON() ?? null);
-    expect(rendered).not.toContain('pages');
-    expect(rendered).toContain('The account list could not be saved');
-  });
+      await clickButton('Remove Account');
+      expect(removeSessionAndReload).toHaveBeenCalledExactlyOnceWith(active, client);
+      await act(async () => starting.resolve());
+      expect(initClient).toHaveBeenCalledOnce();
+      expect(startClient).toHaveBeenCalledOnce();
+      expect(findButton('Retry')).toBeUndefined();
+      await clickButton('Reload page');
+      expect(leavePage).toHaveBeenCalledExactlyOnceWith();
+    }
+  );
+
+  it.each(['queued', 'not yet requested'])(
+    'suppresses a %s rollback while server logout cleanup is pending',
+    async (rollback) => {
+      const client = createClient();
+      const starting = deferred<void>();
+      const removing = deferred<void>();
+      const preflight = deferred<void>();
+      const serverCleanup = deferred<void>();
+      vi.mocked(initClient).mockResolvedValue(client as never);
+      vi.mocked(startClient).mockReturnValueOnce(starting.promise);
+      vi.mocked(removeSessionAndReload).mockImplementationOnce(async () => {
+        markClientDeactivated(client as never);
+        return removing.promise;
+      });
+      vi.mocked(clearAllCacheAndReload).mockReturnValueOnce(preflight.promise);
+      vi.mocked(removeCurrentClientSessionAndReload).mockReturnValueOnce(serverCleanup.promise);
+      active = sessionFor('alice');
+      await act(async () => {
+        renderer = create(tree());
+        await flush();
+      });
+
+      await clickStartupMenu('Remove Account');
+      const failRemove = () => act(async () => removing.reject(new Error('Registry write failed')));
+      if (rollback === 'queued') {
+        await failRemove();
+        await clickStartupMenu('Clear Cache and Reload');
+        await act(async () => starting.resolve());
+      }
+      await act(async () => client.emit('Session.logged_out'));
+      expect(removeCurrentClientSessionAndReload).toHaveBeenCalledExactlyOnceWith(client, active);
+      if (rollback === 'queued') {
+        await act(async () => preflight.reject(new Error('Meeting capture in progress')));
+      } else {
+        await failRemove();
+        await act(async () => starting.resolve());
+      }
+      expect(initClient).toHaveBeenCalledOnce();
+      expect(startClient).toHaveBeenCalledOnce();
+      await act(async () => serverCleanup.reject(new Error('Server logout cleanup failed')));
+      expect(textOf(renderer!.toJSON())).toContain('Server logout cleanup failed');
+      expect(findButton('Reload page')).toBeDefined();
+      expect(findButton('Retry')).toBeUndefined();
+    }
+  );
 });

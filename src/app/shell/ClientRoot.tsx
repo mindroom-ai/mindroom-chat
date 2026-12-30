@@ -519,6 +519,9 @@ type Opening = {
 /** Clients whose account is being removed after the server ended its session. */
 const clientsLeavingAfterLogout = new WeakSet<MatrixClient>();
 
+const isClientLeaving = (client: MatrixClient) =>
+  isClientDeactivated(client) || clientsLeavingAfterLogout.has(client);
+
 // A replacement must not open the same stores while a revoked opening or an outgoing live
 // client is still using them. Other accounts may start immediately.
 const closingSessions = new Map<string, Promise<unknown>>();
@@ -579,11 +582,15 @@ function ClientSession({ session, children }: ClientSessionProps) {
       return;
     if (!current.revoked && !(current.client && isClientDeactivated(current.client))) return;
     const { settled } = current;
-    const isCurrent = () => opening.current === current && current.settled === settled;
+    const canResume = () =>
+      opening.current === current &&
+      current.settled === settled &&
+      !(current.client && clientsLeavingAfterLogout.has(current.client));
+    if (!canResume()) return;
     const resume = (failure?: StartupError) => {
-      if (!isCurrent()) return;
+      if (!canResume()) return;
       const apply = () => {
-        if (!isCurrent()) return;
+        if (!canResume()) return;
         if (current.revoked || !failure) opening.current = undefined;
         if (failure) {
           setStartup(failure);
@@ -596,14 +603,16 @@ function ClientSession({ session, children }: ClientSessionProps) {
     };
     void settled?.then(resume, () => resume());
   };
-  const reportLogoutFailure = (client: MatrixClient, error: unknown) => {
+  const reportLogoutFailure = useCallback((client: MatrixClient, error: unknown) => {
     const current = opening.current;
-    if (current?.client !== client || !isClientDeactivated(client)) return;
+    if (current?.client !== client || !isClientLeaving(client)) return;
     // The server may already have signed out this device. Supersede any earlier rollback.
     const failure: StartupError = { status: 'error', mx: client, error, reload: 'page' };
     current.settled = Promise.resolve(failure);
-    setStartup(failure);
-  };
+    setStartup((known) =>
+      known.status === 'error' && known.mx === client && known.reload ? known : failure
+    );
+  }, []);
   const keysLost = startup.status === 'error' && startup.error instanceof MissingCryptoStoreError;
   const recovery = useRecoveryActions(
     session,
@@ -736,13 +745,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       // A failure that throws before its promise exists is shown the same way.
       Promise.resolve()
         .then(() => removeCurrentClientSessionAndReload(mx, latestSession.current))
-        .catch((error: unknown) =>
-          setStartup((known) =>
-            known.status === 'error' && known.mx === mx && known.reload
-              ? known
-              : { status: 'error', mx, error }
-          )
-        );
+        .catch((error: unknown) => reportLogoutFailure(mx, error));
     };
     noteSync(mx.getSyncState());
     mx.on(ClientEvent.Sync, noteSync);
@@ -751,7 +754,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       mx.removeListener(ClientEvent.Sync, noteSync);
       mx.removeListener(HttpApiEvent.SessionLoggedOut, leaveAfterServerLogout);
     };
-  }, [mx]);
+  }, [mx, reportLogoutFailure]);
 
   // The deep trace's memory samples count this client's rooms and events while it runs.
   useEffect(
@@ -770,12 +773,12 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   useEffect(() => {
     const current = opening.current;
-    if (!mx || current?.client !== mx || isClientDeactivated(mx)) return undefined;
+    if (!mx || current?.client !== mx || isClientLeaving(mx)) return undefined;
     let abandoned = false;
     // Deactivation suppresses stale UI, not the reload-only outcome needed by rollback.
     current.settled = startClient(mx, isNavigationMotionActive, isInteractionActive).then(
       () => {
-        if (abandoned || isClientDeactivated(mx)) return undefined;
+        if (abandoned || isClientLeaving(mx)) return undefined;
         clientStartupMarks.get(mx)?.('sync.started');
         const hasRooms = hasCachedClientShell(mx);
         setSync((known) => noteStoreRestored(known, hasRooms));
@@ -785,7 +788,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
       (error: unknown): StartupError | undefined => {
         if (abandoned) return undefined;
         const failure: StartupError = { status: 'error', mx, error };
-        if (!isClientDeactivated(mx)) setStartup(failure);
+        if (!isClientLeaving(mx)) setStartup(failure);
         return startupReload(error) ? failure : undefined;
       }
     );
