@@ -91,6 +91,12 @@ import { useThreadRenderState } from './useThreadRenderState';
 import { useThreadTurnFolds } from './useThreadTurnFolds';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
+import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
+import {
+  getLongTextSource,
+  hydrateLongTextSource,
+  withLongTextSidecarMetadata,
+} from '../matrix/protocol/longText';
 
 const ROOT = '$thread';
 const ROOM = '!fixture:example.org';
@@ -574,6 +580,60 @@ describe.each([false, true])('quiet updates in source order (thread=%s)', (threa
       events: [{ type, tool_name: 'check_sample', is_error }],
     },
   });
+  it.each([
+    { name: 'completed quiet reply', folded: true },
+    { name: 'a finding', payload: { body: 'The sample changed' } },
+    { name: 'no completion evidence', payload: { 'io.mindroom.stream_status': undefined } },
+    { name: 'pending wrapper', wrapper: { 'io.mindroom.stream_status': 'streaming' } },
+    { name: 'wrapper action', wrapper: { [CHAT_UI_ACTION_KEY]: { kind: 'canvas' } } },
+    { name: 'wrapper tool error', wrapper: trace('tool_call_completed', true) },
+  ])('classifies the hydrated current revision: $name', async (scenario) => {
+    const { mx, room } = fixture();
+    const reply = quietReply(6, { body: 'Checking', 'io.mindroom.stream_status': 'streaming' });
+    const { container } = render(
+      <QuietTimeline room={room} rows={[event(ROOT, 0), todoWake(), reply]} thread={thread} />
+    );
+    const wrapper = withLongTextSidecarMetadata(
+      {
+        msgtype: 'm.file',
+        body: 'Short preview',
+        url: 'mxc://example.org/quiet-reply',
+        'io.mindroom.stream_status': 'completed',
+        ...scenario.wrapper,
+      },
+      80_000
+    );
+    act(() => {
+      reply.makeReplaced(
+        event('$sidecar', 7, 'm.room.message', {
+          'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
+          'm.new_content': wrapper,
+        })
+      );
+      mx.emit(MatrixEventEvent.Replaced, reply);
+    });
+    const visible = [ROOT, '$todo', '$answer'];
+    expect(shownSourceIds(container)).toEqual(visible);
+    await act(() =>
+      hydrateLongTextSource(
+        getLongTextSource(wrapper)!,
+        async () =>
+          JSON.stringify({
+            msgtype: 'm.text',
+            body: '🔧 `check_sample` [1]\n\nNO_REPLY',
+            'io.mindroom.stream_status': 'completed',
+            ...trace('tool_call_completed'),
+            ...scenario.payload,
+          }),
+        mx
+      )
+    );
+    expect(shownSourceIds(container)).toEqual(scenario.folded ? [ROOT] : visible);
+    expect(!!screen.queryByRole('button', { name: /^nothing to report$/i })).toBe(
+      !!scenario.folded
+    );
+  });
+
   it.each([
     { name: 'visible row', interrupted: true },
     { name: 'untrusted wake', wakeSender: MEMBER },

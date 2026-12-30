@@ -18,13 +18,20 @@ import {
   getAiRunInfo,
   isFinishedAgentReply,
   readOwnStreamStatus,
+  RUN_ERROR_ACTION_KEY,
   SUCCESSFUL_STREAM_STATUSES,
 } from '../matrix/protocol/aiRun';
+import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { COMPACTIONS_CONTENT_KEY, readReplyCompactions } from '../matrix/protocol/compactions';
 import { BORROWED_AI_RUN_KEY } from '../matrix/protocol/editMetadata';
 import { readExplicitReplyEventId } from '../matrix/protocol/explicitReply';
 import { readInteractiveQuestion } from '../matrix/protocol/interactiveQuestion';
-import { hasLongTextMetadata } from '../matrix/protocol/longText';
+import {
+  getCachedLongTextContent,
+  getLongTextSource,
+  hasLongTextMetadata,
+  subscribeLongTextHydration,
+} from '../matrix/protocol/longText';
 import { ORIGINAL_SENDER_KEY } from '../matrix/protocol/originalSender';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
 import type { SilentRun } from '../matrix/protocol/silentScheduleRun';
@@ -86,25 +93,28 @@ const runHasProblem = (content: Record<string, unknown>, isAudit = false) => {
   );
 };
 
+const runAllowsQuiet = (content: Record<string, unknown>, ts: number, requireFinish = true) => {
+  const info = getAiRunInfo(content);
+  const stream = readOwnStreamStatus(content);
+  const finished = isFinishedAgentReply(content);
+  const notice = readAgentNotice(content, ts);
+  return (
+    !info?.error &&
+    !info?.endedFor &&
+    (!info?.status || finished) &&
+    (stream
+      ? SUCCESSFUL_STREAM_STATUSES.has(stream)
+      : !requireFinish || (content[BORROWED_AI_RUN_KEY] !== true && finished)) &&
+    (!notice || notice.kind === 'trigger-wake')
+  );
+};
+
 // Only plain block wrappers and matched tool markers may surround the token in HTML.
 const BLOCK_WRAPPER = /<\/?(?:p|div|br)\s*\/?>/gi;
 const isToken = (text: string) => /^NO_REPLY$/i.test(text.trim());
 const isQuietReply = (content: Record<string, unknown>, ts: number): boolean => {
   const { body } = content;
-  if (typeof body !== 'string' || !/NO_REPLY/i.test(body)) return false;
-  const info = getAiRunInfo(content);
-  const stream = readOwnStreamStatus(content);
-  const finished = isFinishedAgentReply(content);
-  const notice = readAgentNotice(content, ts);
-  if (
-    info?.error ||
-    info?.endedFor ||
-    (info?.status && !finished) ||
-    !(stream
-      ? SUCCESSFUL_STREAM_STATUSES.has(stream)
-      : content[BORROWED_AI_RUN_KEY] !== true && finished) ||
-    (notice && notice.kind !== 'trigger-wake')
-  )
+  if (typeof body !== 'string' || !/NO_REPLY/i.test(body) || !runAllowsQuiet(content, ts))
     return false;
   const text = trimReplyFromBody(body);
   const html = getFormattedMessageBody(content)?.replace(/^\s*<mx-reply>[\s\S]*?<\/mx-reply>/i, '');
@@ -150,10 +160,24 @@ const planQuietUpdates = (
     const original = event.getOriginalContent<Record<string, unknown>>();
     const set = rules.timelineSetFor(event);
     const edit = getEditedEvent(id, event, set);
-    const content = getLatestMessageContent(event, edit);
-    if (edit?.status || (content.msgtype !== 'm.text' && content.msgtype !== 'm.notice'))
+    const latest = getLatestMessageContent(event, edit);
+    const source = !wake && latest.msgtype === 'm.file' && getLongTextSource(latest);
+    const content = source ? getCachedLongTextContent(source, room.client) : latest;
+    if (
+      edit?.status ||
+      !content ||
+      (content.msgtype !== 'm.text' && content.msgtype !== 'm.notice')
+    )
       return false;
     const ts = event.getTs();
+    // A preview can veto the cached reply, but cannot supply completion evidence.
+    if (
+      source &&
+      (!runAllowsQuiet(latest, ts, false) ||
+        CHAT_UI_ACTION_KEY in latest ||
+        RUN_ERROR_ACTION_KEY in latest)
+    )
+      return false;
     if (wake) {
       const notice = readAgentNotice(content, ts);
       if (
@@ -164,23 +188,27 @@ const planQuietUpdates = (
         return false;
     } else if (!isQuietReply(content, ts)) return false;
 
+    const revisions = source ? [latest, content] : [content];
     return (
       event.getStateKey() === undefined &&
       !event.isThreadRoot &&
       !getKnownThreadReplyCount(event) &&
       !rules.protects(event, id) &&
       !hasLongTextMetadata(content) &&
-      !runHasProblem(content) &&
-      !readInteractiveQuestion(content, original) &&
-      ![original, content].some(
+      !revisions.some(
+        (revision) =>
+          runHasProblem(revision) ||
+          readInteractiveQuestion(revision, original) ||
+          parseWorkflowRunQuestion(revision) ||
+          isTurnCard(event, revision, config, room.myUserId, room)
+      ) &&
+      ![original, ...revisions].some(
         (revision) =>
           isRelay(revision) ||
           MINDROOM_SECRET_REQUEST_KEY in revision ||
           isToolApprovalContent(event.getType(), revision) ||
           isThreadSummaryContent(revision)
       ) &&
-      !parseWorkflowRunQuestion(content) &&
-      !isTurnCard(event, content, config, room.myUserId, room) &&
       !getPendingEdits(id, event, set).some(
         (pending) => !edit || isEventOrderedAfter(pending, edit)
       )
@@ -242,7 +270,11 @@ export const useQuietUpdates = (
     };
     const signals = [MatrixEventEvent.Decrypted, MatrixEventEvent.Replaced] as const;
     signals.forEach((signal) => mx.on(signal, change));
-    return () => signals.forEach((signal) => mx.removeListener(signal, change));
+    const unsubscribeHydration = subscribeLongTextHydration(mx, repaint);
+    return () => {
+      unsubscribeHydration();
+      signals.forEach((signal) => mx.removeListener(signal, change));
+    };
   }, [mx, room]);
   return useMemo(() => {
     void [revision, trustVersion];
