@@ -4,6 +4,7 @@ import {
   type IEvent,
   type MatrixClient,
   MatrixEvent,
+  Method,
   NotificationCountType,
   ReceiptType,
   RelationType,
@@ -163,6 +164,7 @@ const queuedMainReads = new WeakMap<
   Room,
   { wholeTimeline: boolean; roots: Set<MatrixEvent>; read: Promise<void> }
 >();
+const pendingMainReceipts = new WeakMap<Room, { eventId: string; sent: Promise<void> }>();
 
 const queueMainTimelineRead = (
   mx: MatrixClient,
@@ -230,14 +232,34 @@ const queueMainTimelineRead = (
         }
       }
     }
-    if (!target || (!batch.wholeTimeline && !readsRoot)) return;
+    const eventId = target?.getId();
+    if (!target || !eventId || (!batch.wholeTimeline && !readsRoot) || mx.isGuest()) return;
+
+    let receipt = pendingMainReceipts.get(room);
+    if (receipt?.eventId !== eventId) {
+      const type = receiptTypeFor(hideActivity);
+      const path = `/rooms/${encodeURIComponent(roomId)}/receipt/${type}/${encodeURIComponent(eventId)}`;
+      const tail = events.at(-1);
+      // The SDK's sendReceipt echoes before the POST succeeds and cannot undo a failed echo.
+      const sent = mx.http
+        .authedRequest(Method.Post, path, undefined, { thread_id: MAIN_ROOM_TIMELINE })
+        .then(() => {
+          if (!userId || !isCurrent()) return;
+          const echo = () => room.addLocalEchoReceipt(userId, target, type);
+          // Do not clear fresh counts if the timeline advanced while the request was in flight.
+          if (room.getLiveTimeline().getEvents().at(-1) === tail) sendOwnReceipt(echo);
+          else echo();
+        })
+        .finally(() => {
+          if (pendingMainReceipts.get(room)?.sent === sent) pendingMainReceipts.delete(room);
+        });
+      receipt = { eventId, sent };
+      pendingMainReceipts.set(room, receipt);
+    }
     try {
-      await sendOwnReceipt(() =>
-        mx.sendReceipt(target, receiptTypeFor(hideActivity), { thread_id: MAIN_ROOM_TIMELINE })
-      );
+      await receipt.sent;
     } catch {
-      // Even on failure the SDK echoes the receipt. Do not persist or prune root proof for it.
-      return;
+      return; // The root stays unread and retryable; a network failure is not local read proof.
     }
     if (userId && readsRoot && isCurrent()) forgetReadThreadRoots(userId, roomId, target.getTs());
   });

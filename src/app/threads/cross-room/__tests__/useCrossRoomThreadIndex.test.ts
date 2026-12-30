@@ -24,11 +24,12 @@ import {
   MatrixEvent as StateMatrixEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
+import { FeatureSupport, ThreadEvent, Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import slot from '../../../matrix/protocol/__fixtures__/schedule-slot.json';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../../matrix/protocol/scheduledTaskContract';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
+import { getThreadUnread } from '../../../event-store/threads/roomThreadList';
 import { markClientClosed, onClientClose } from '../../../matrix/client/closeClient';
 import { keepUnthreadedReceiptEvents } from '../../../matrix/receiptReadTs';
 import { clearSeenThreadRoots, rememberSeenThreadRoot } from '../../../matrix/seenThreadRoots';
@@ -67,6 +68,7 @@ import {
   getPowersLevelFromMatrixEvent,
 } from '../../../matrix/hooks/usePowerLevels';
 import { deferred } from '../../open/test-utils/deferred';
+import { markThreadAsRead, markThreadFinishAsRead } from '../../../notifications/readReceipts';
 import { writeThreadTag } from '../../tags/useMutateThreadTags';
 import { useRoomThreadResolutionMap } from '../../tags/useRoomThreadTags';
 import { useThreadTags } from '../../tags/useThreadTags';
@@ -2007,6 +2009,121 @@ describe('useCrossRoomThreadIndex', () => {
     });
     await flushScheduledWork();
     expect(new Set(room.getThread.mock.calls.map(([threadId]) => threadId))).toEqual(allRootIds);
+  });
+
+  it('keeps the root stripe after a failed main receipt and clears it on a same-room retry', async () => {
+    const userId = '@me:example.org';
+    const roomId = '!room:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const previousSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    onTestFinished(() => {
+      Thread.hasServerSideSupport = previousSupport;
+      clearThreadReceiptTargets(userId);
+      clearSeenThreadRoots(userId);
+    });
+    const room = new SdkRoom(roomId, mx, userId);
+    room.updateMyMembership('join');
+    mx.store.storeRoom(room);
+    const requests = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({});
+    const message = (id: string, ts: number, extraContent = {}) =>
+      new StateMatrixEvent({
+        event_id: id,
+        room_id: roomId,
+        sender: '@bob:example.org',
+        origin_server_ts: ts,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: id, ...extraContent },
+      });
+    const root = message('$root', 100);
+    const reply = message('$reply', 200, {
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      'io.mindroom.stream_status': 'streaming',
+    });
+    const finish = message('$finish', 300, {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Done',
+        'io.mindroom.stream_status': 'completed',
+      },
+    });
+    finish.setThreadId('$root');
+    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+    root.setUnsigned({
+      'm.relations': { [RelationType.Thread]: { count: 1, latest_event: reply.event } },
+    });
+    reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
+    const thread = room.createThread('$root', root, [], false);
+    await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$reply'));
+    room.addReceipt(
+      new StateMatrixEvent({
+        type: 'm.receipt',
+        room_id: roomId,
+        content: { $reply: { [ReceiptType.Read]: { [userId]: { ts: 200, thread_id: '$root' } } } },
+      })
+    );
+    matrixClientMock.mockReturnValue(mx);
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+    await act(async () => {
+      const view = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+      onTestFinished(() => {
+        act(() => view.unmount());
+      });
+    });
+    await flushScheduledWork();
+    const entryUnread = () =>
+      store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(roomId, '$root'))
+        ?.isUnread;
+    expect(entryUnread()).toBe(true);
+
+    expect(getThreadUnread(thread, userId)).toBe(true);
+    const shown = [reply, finish];
+    await act(async () => markThreadFinishAsRead(mx, thread, finish, false, shown));
+    await flushScheduledWork();
+    expect(requests).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      expect.stringContaining('/receipt/m.read/%24finish'),
+      undefined,
+      { thread_id: '$root' }
+    );
+    expect(getThreadUnread(thread, userId)).toBe(false);
+    expect(entryUnread()).toBe(true);
+
+    const post = deferred<object>();
+    requests.mockClear().mockReturnValueOnce(post.promise);
+    const failedRead = markThreadAsRead(mx, roomId, '$root', false, undefined, shown);
+    await flushScheduledWork();
+    await flushScheduledWork();
+    expect(requests).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      expect.stringContaining('/receipt/m.read/%24root'),
+      undefined,
+      { thread_id: 'main' }
+    );
+    const unreadWhileSending = entryUnread();
+    await act(async () => {
+      post.reject(new Error('Main receipt failed'));
+      await failedRead;
+    });
+    await flushScheduledWork();
+    expect(entryUnread()).toBe(true);
+    expect(unreadWhileSending).toBe(true);
+
+    requests.mockClear();
+    const retry = markThreadAsRead(mx, roomId, '$root', false, undefined, shown);
+    await flushScheduledWork();
+    await retry;
+    await flushScheduledWork();
+    expect(requests).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      expect.stringContaining('/receipt/m.read/%24root'),
+      undefined,
+      { thread_id: 'main' }
+    );
+    expect(entryUnread()).toBe(false);
   });
 
   it('clears a root-only unread stripe when an own main receipt reaches it', async () => {

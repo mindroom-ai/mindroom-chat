@@ -18,6 +18,7 @@ import {
   rememberSeenThreadRoot,
 } from '../matrix/seenThreadRoots';
 import * as roomUnread from '../matrix/state/roomToUnread';
+import { deferred } from '../threads/open/test-utils/deferred';
 import {
   markMainTimelineAsRead,
   markRoomAndThreadsAsRead,
@@ -68,6 +69,7 @@ const makeThreadReplyEvent = (eventId: string, ts = 1) =>
 
 const makeRoom = (events: MatrixEvent[]) => ({
   roomId: ROOM_ID,
+  addLocalEchoReceipt: vi.fn(),
   findEventById: vi.fn(),
   getEventReadUpTo: vi.fn((): string | null | undefined => null),
   getLiveTimeline: vi.fn(() => ({
@@ -84,6 +86,8 @@ const makeClient = (room: unknown) => ({
   ),
   getRoom: vi.fn(() => room),
   getUserId: vi.fn(() => USER_ID),
+  isGuest: vi.fn(() => false),
+  http: { authedRequest: vi.fn().mockResolvedValue({}) },
   sendReadReceipt: vi.fn(),
   sendReceipt: vi.fn(),
 });
@@ -97,9 +101,12 @@ describe('markMainTimelineAsRead', () => {
 
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
 
-    expect(mx.sendReceipt).toHaveBeenCalledWith(visibleMainEvent, ReceiptType.Read, {
-      thread_id: MAIN_ROOM_TIMELINE,
-    });
+    expect(mx.http.authedRequest).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/m.read/%24main`,
+      undefined,
+      { thread_id: MAIN_ROOM_TIMELINE }
+    );
     expect(mx.sendReadReceipt).not.toHaveBeenCalled();
   });
 
@@ -114,10 +121,29 @@ describe('markMainTimelineAsRead', () => {
     });
     await Promise.all(reads);
 
-    expect(mx.sendReceipt).toHaveBeenCalledTimes(1);
-    expect(mx.sendReceipt).toHaveBeenCalledWith(events[2], ReceiptType.Read, {
-      thread_id: MAIN_ROOM_TIMELINE,
-    });
+    expect(mx.http.authedRequest).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/m.read/%24gap-3`,
+      undefined,
+      { thread_id: MAIN_ROOM_TIMELINE }
+    );
+  });
+
+  it('shares a main receipt still in flight for the same target', async () => {
+    const room = makeRoom([makeMessageEvent('$main')]);
+    const mx = makeClient(room);
+    const post = deferred<object>();
+    mx.http.authedRequest.mockReturnValueOnce(post.promise);
+    const first = markMainTimelineAsRead(mx as never, ROOM_ID, false);
+    await vi.waitFor(() => expect(mx.http.authedRequest).toHaveBeenCalledTimes(1));
+    const second = markMainTimelineAsRead(mx as never, ROOM_ID, false);
+    // Wait for the second batch to choose the target while the first POST is still pending.
+    await vi.waitFor(() => expect(room.getLiveTimeline).toHaveBeenCalledTimes(2));
+    post.resolve({});
+    await Promise.all([first, second]);
+
+    expect(mx.http.authedRequest).toHaveBeenCalledTimes(1);
+    expect(room.addLocalEchoReceipt).toHaveBeenCalledTimes(1);
   });
 
   it('sends no receipt on an event before the reader’s receipt', async () => {
@@ -127,7 +153,7 @@ describe('markMainTimelineAsRead', () => {
     const mx = makeClient(room);
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
 
-    expect(mx.sendReceipt).not.toHaveBeenCalled();
+    expect(mx.http.authedRequest).not.toHaveBeenCalled();
   });
 
   it('sends no receipt on an event older than a receipt whose event is not loaded', async () => {
@@ -139,15 +165,18 @@ describe('markMainTimelineAsRead', () => {
     };
     const mx = makeClient(room);
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(mx.sendReceipt).not.toHaveBeenCalled();
+    expect(mx.http.authedRequest).not.toHaveBeenCalled();
 
     // A message sent after that receipt is read.
     const later = makeMessageEvent('$later', 12);
     room.getLiveTimeline.mockReturnValue({ getEvents: () => [later] });
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(mx.sendReceipt).toHaveBeenCalledWith(later, ReceiptType.Read, {
-      thread_id: MAIN_ROOM_TIMELINE,
-    });
+    expect(mx.http.authedRequest).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/m.read/%24later`,
+      undefined,
+      { thread_id: MAIN_ROOM_TIMELINE }
+    );
   });
 });
 

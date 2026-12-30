@@ -14,6 +14,7 @@ import { markClientDeactivated } from '../matrix/client/closeClient';
 import { getThreadRootReadAction, roomHaveUnread } from '../matrix/room';
 import { clearSeenThreadRoots, isSeenThreadRoot } from '../matrix/seenThreadRoots';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { markThreadAsRead } from './readReceipts';
 
 // Reading a thread reads its root, which belongs to the main timeline. A main receipt reads all of
@@ -172,8 +173,9 @@ describe('reading the root of an opened thread', () => {
     }
   );
 
-  it('neither remembers the opened root nor forgets prior seen roots on a failed main receipt', async () => {
-    const { mx, requests } = await setupRoom();
+  it('keeps prior read proof and retries a failed main receipt in the same room', async () => {
+    const { mx, room, requests, roots } = await setupRoom();
+    const [first] = roots as [MatrixEvent, MatrixEvent];
     await markThreadAsRead(mx, ROOM_ID, '$second', false);
     expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$second')).toBe(true);
     requests.mockClear();
@@ -187,15 +189,16 @@ describe('reading the root of an opened thread', () => {
     ]);
     expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$first')).toBe(false);
     expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$second')).toBe(true);
+    expect(room.getEventReadUpTo(USER_ID)).toBe('$older');
+    expect(isMainTimelineMessageUnread(room, first, USER_ID)).toBe(true);
 
-    // With just the receipts the server acknowledged, the failed root read can be retried.
-    const reloaded = await setupRoom();
-    await markThreadAsRead(reloaded.mx, ROOM_ID, '$first', false);
-    expect(receipts(reloaded.requests)).toContainEqual({
-      type: ReceiptType.Read,
-      eventId: '$second',
-      body: { thread_id: 'main' },
-    });
+    requests.mockClear();
+    await markThreadAsRead(mx, ROOM_ID, '$first', false);
+    expect(receipts(requests)).toEqual([
+      { type: ReceiptType.Read, eventId: '$second', body: { thread_id: 'main' } },
+    ]);
+    expect(isMainTimelineMessageUnread(room, first, USER_ID)).toBe(false);
+    expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$second')).toBe(false);
   });
 
   it.each(['account', 'room'])(
@@ -217,6 +220,30 @@ describe('reading the root of an opened thread', () => {
 
       expect(receipts(requests)).toEqual([]);
       expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$first')).toBe(false);
+      expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$second')).toBe(true);
+    }
+  );
+
+  it.each(['account', 'room'])(
+    'does not publish an acknowledged main receipt after %s replacement',
+    async (kind) => {
+      const { mx, room, requests } = await setupRoom();
+      await markThreadAsRead(mx, ROOM_ID, '$second', false);
+      requests.mockClear();
+      const post = deferred<object>();
+      requests.mockReturnValueOnce(post.promise);
+      const read = markThreadAsRead(mx, ROOM_ID, '$first', false);
+      await vi.waitFor(() => expect(receipts(requests)).toHaveLength(1));
+      if (kind === 'account') markClientDeactivated(mx);
+      else mx.store.storeRoom(new Room(ROOM_ID, mx, USER_ID));
+
+      post.resolve({});
+      await read;
+
+      expect(receipts(requests)).toEqual([
+        { type: ReceiptType.Read, eventId: '$second', body: { thread_id: 'main' } },
+      ]);
+      expect(room.getEventReadUpTo(USER_ID)).toBe('$older');
       expect(isSeenThreadRoot(USER_ID, ROOM_ID, '$second')).toBe(true);
     }
   );

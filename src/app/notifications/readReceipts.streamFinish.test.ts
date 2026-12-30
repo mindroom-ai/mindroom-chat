@@ -55,6 +55,7 @@ const setup = (events: MatrixEvent[], readEventId: string | null = null) => {
   };
   const room = {
     roomId: ROOM_ID,
+    addLocalEchoReceipt: vi.fn(),
     findEventById: vi.fn(),
     getEventReadUpTo: vi.fn(() => null),
     getLiveTimeline: vi.fn(() => ({ getEvents: (): MatrixEvent[] => [] })),
@@ -68,6 +69,8 @@ const setup = (events: MatrixEvent[], readEventId: string | null = null) => {
     ),
     getRoom: vi.fn(() => room),
     getUserId: vi.fn(() => USER_ID),
+    isGuest: vi.fn(() => false),
+    http: { authedRequest: vi.fn().mockResolvedValue({}) },
     sendReadReceipt: vi.fn(),
     sendReceipt: vi.fn(),
   };
@@ -357,19 +360,31 @@ describe('markMainTimelineAsRead, streamed thread replies', () => {
     room.getLiveTimeline.mockReturnValue({ getEvents: () => [question, finish] });
 
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(receiptTarget(mx)).toBe('$question');
+    expect(room.addLocalEchoReceipt).toHaveBeenCalledExactlyOnceWith(
+      USER_ID,
+      question,
+      ReceiptType.Read
+    );
 
     // The same when the reply is there, but in its thread.
-    mx.sendReceipt.mockClear();
+    room.addLocalEchoReceipt.mockClear();
     const answer = reply('$unloaded-reply', 2);
     room.getLiveTimeline.mockReturnValue({ getEvents: () => [question, answer, finish] });
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(receiptTarget(mx)).toBe('$question');
+    expect(room.addLocalEchoReceipt).toHaveBeenCalledExactlyOnceWith(
+      USER_ID,
+      question,
+      ReceiptType.Read
+    );
 
     // An edit of a message the main timeline holds is still read.
-    mx.sendReceipt.mockClear();
+    room.addLocalEchoReceipt.mockClear();
     room.getLiveTimeline.mockReturnValue({ getEvents: () => [question, finish, ownEdit] });
     await markMainTimelineAsRead(mx as never, ROOM_ID, false);
-    expect(receiptTarget(mx)).toBe('$own-edit');
+    expect(room.addLocalEchoReceipt).toHaveBeenCalledExactlyOnceWith(
+      USER_ID,
+      ownEdit,
+      ReceiptType.Read
+    );
   });
 });
