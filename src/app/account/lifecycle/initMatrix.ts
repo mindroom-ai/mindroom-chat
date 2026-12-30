@@ -339,8 +339,9 @@ const openClientStores = async (
     localStorage: globalThis.localStorage,
     dbName: storeNames.sync,
   });
-  if (store.backend instanceof LocalIndexedDBStoreBackend) {
-    store.backend.startSyncSaveTrace = startSyncStoreSaveTrace;
+  const { backend }: IndexedDBStore = store;
+  if (backend instanceof LocalIndexedDBStoreBackend) {
+    backend.startSyncSaveTrace = startSyncStoreSaveTrace;
   }
   // What happened to the saved sync shows in the next diagnostics export.
   (['failed', 'stopped', 'degraded'] as const).forEach((outcome) =>

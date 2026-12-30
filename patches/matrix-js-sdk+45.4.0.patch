@@ -5536,7 +5536,7 @@ index bc64d17..22a4a33 100644
      isNewlyCreated(): Promise<boolean>;
      /**
 diff --git a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
-index 42c0c4b..cc4bbcf 100644
+index 42c0c4b..c960587 100644
 --- a/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
 +++ b/node_modules/matrix-js-sdk/lib/store/indexeddb-local-backend.js
 @@ -94,8 +94,14 @@ function txnAsPromise(txn) {
@@ -5711,7 +5711,6 @@ index 42c0c4b..cc4bbcf 100644
      }
 +    const enqueuedAt = finishTrace ? performance.now() : 0;
      await txnAsPromise(txn);
-     logger.log("Persisted sync data up to", syncData.nextBatch);
 +    if (finishTrace) {
 +      try {
 +        const settledAt = performance.now();
@@ -5725,6 +5724,7 @@ index 42c0c4b..cc4bbcf 100644
 +        // A diagnostic observer must not turn a commit into a failed save.
 +      }
 +    }
+     logger.log("Persisted sync data up to", syncData.nextBatch);
    }
  
    /**
@@ -11902,7 +11902,7 @@ index 4cd5e8c..1b058f8 100644
      setOutOfBandMembers(roomId: string, membershipEvents: IStateEventWithRoomId[]): Promise<void>;
      clearOutOfBandMembers(roomId: string): Promise<void>;
 diff --git a/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts b/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
-index acd4dd8..b6f3246 100644
+index acd4dd8..188e099 100644
 --- a/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
 +++ b/node_modules/matrix-js-sdk/src/store/indexeddb-local-backend.ts
 @@ -95,8 +95,14 @@ function txnAsPromise(txn: IDBTransaction): Promise<Event> {
@@ -12107,7 +12107,6 @@ index acd4dd8..b6f3246 100644
          }
 +        const enqueuedAt = finishTrace ? performance.now() : 0;
          await txnAsPromise(txn);
-         logger.log("Persisted sync data up to", syncData.nextBatch);
 +        if (finishTrace) {
 +            try {
 +                const settledAt = performance.now();
@@ -12121,6 +12120,7 @@ index acd4dd8..b6f3246 100644
 +                // A diagnostic observer must not turn a commit into a failed save.
 +            }
 +        }
+         logger.log("Persisted sync data up to", syncData.nextBatch);
      }
  
      /**
