@@ -23,6 +23,8 @@ const scaleOf = (el: Element | null | undefined) =>
 
 describe('VoiceWaveformBars', () => {
   let contexts: FakeAudioContext[] = [];
+  let sinks: FakeAudio[] = [];
+  let rejectPlay = false;
   let bins = new Uint8Array(512);
   let startState: AudioContextState | 'interrupted' = 'running';
   let resumeSucceeds = true;
@@ -32,6 +34,23 @@ describe('VoiceWaveformBars', () => {
 
   class FakeMediaStream {
     constructor(readonly tracks: MediaStreamTrack[]) {}
+  }
+
+  class FakeAudio {
+    muted = false;
+    stream: MediaStream | null = null;
+    mutedAtAssignment = false;
+    set srcObject(stream: MediaStream | null) {
+      this.stream = stream;
+      if (stream) this.mutedAtAssignment = this.muted;
+    }
+    play = vi.fn(async () => {
+      if (rejectPlay) throw new DOMException('Autoplay blocked', 'NotAllowedError');
+    });
+    pause = vi.fn();
+    constructor() {
+      sinks.push(this);
+    }
   }
 
   class FakeAudioContext {
@@ -52,7 +71,7 @@ describe('VoiceWaveformBars', () => {
       getByteFrequencyData: vi.fn((out: Uint8Array) => out.set(bins.subarray(0, out.length))),
     };
     createAnalyser = vi.fn(() => this.analyser);
-    createMediaStreamSource = vi.fn(() => {
+    createMediaStreamSource = vi.fn((_stream: MediaStream) => {
       const source = { connect: vi.fn(), disconnect: vi.fn() };
       this.sources.push(source);
       return source;
@@ -85,6 +104,9 @@ describe('VoiceWaveformBars', () => {
 
   beforeEach(() => {
     contexts = [];
+    sinks = [];
+    rejectPlay = false;
+    vi.stubGlobal('Audio', FakeAudio);
     bins = new Uint8Array(512);
     startState = 'running';
     resumeSucceeds = true;
@@ -123,6 +145,7 @@ describe('VoiceWaveformBars', () => {
       container.querySelector('[data-call-voice-bars]')?.getAttribute('data-audio-active')
     ).toBe('false');
     expect(contexts).toHaveLength(0);
+    expect(sinks).toHaveLength(0);
     expect(rafs.size).toBe(0);
     bars.forEach((bar) => expect(bar.style.transform).toBe(''));
   });
@@ -164,6 +187,44 @@ describe('VoiceWaveformBars', () => {
     unmount();
     expect(ctx.sources[1]?.disconnect).toHaveBeenCalledTimes(1);
     expect(ctx.close).toHaveBeenCalledTimes(1);
+    expect(trackB.stop).not.toHaveBeenCalled();
+  });
+
+  it('only plays a muted, detached sink for a live remote track and cleans it up independently', async () => {
+    const trackA = makeTrack('a');
+    const trackB = makeTrack('b');
+    rejectPlay = true;
+    const { rerender, unmount, container } = render(
+      <VoiceWaveformBars track={trackA} source="local" speaking />
+    );
+    expect(sinks).toHaveLength(0);
+
+    rerender(<VoiceWaveformBars track={trackA} source="remote" speaking />);
+    const sinkA = sinks[0]!;
+    expect(sinkA.mutedAtAssignment).toBe(true);
+    expect(sinkA.muted).toBe(true);
+    expect(sinkA.stream).toBe(contexts[0]?.createMediaStreamSource.mock.calls[1]?.[0]);
+    expect(sinkA.play).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('audio')).toBeNull();
+    await Promise.resolve();
+
+    rerender(<VoiceWaveformBars track={trackB} source="remote" speaking />);
+    expect(sinkA.pause).toHaveBeenCalledTimes(1);
+    expect(sinkA.stream).toBeNull();
+    const sinkB = sinks[1]!;
+    expect(sinkB.mutedAtAssignment).toBe(true);
+    trackB.readyState = 'ended';
+    trackB.dispatchEvent(new Event('ended'));
+    expect(sinkB.pause).toHaveBeenCalledTimes(1);
+    expect(sinkB.stream).toBeNull();
+
+    rerender(<VoiceWaveformBars track={trackA} source="remote" speaking />);
+    expect(sinkB.pause).toHaveBeenCalledTimes(1);
+    const sinkC = sinks[2]!;
+    unmount();
+    expect(sinkC.pause).toHaveBeenCalledTimes(1);
+    expect(sinkC.stream).toBeNull();
+    expect(trackA.stop).not.toHaveBeenCalled();
     expect(trackB.stop).not.toHaveBeenCalled();
   });
 

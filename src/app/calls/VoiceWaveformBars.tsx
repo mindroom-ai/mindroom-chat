@@ -97,13 +97,24 @@ export function VoiceWaveformBars({ track, source, speaking }: VoiceWaveformBars
     }
     audioRef.current = engine;
 
+    let stream: MediaStream;
     let sourceNode: MediaStreamAudioSourceNode | null = null;
     try {
-      sourceNode = engine.context.createMediaStreamSource(new globalThis.MediaStream([track]));
+      stream = new globalThis.MediaStream([track]);
+      sourceNode = engine.context.createMediaStreamSource(stream);
       sourceNode.connect(engine.analyser);
     } catch {
       resetWaveformDom(container, bars, engine);
       return undefined;
+    }
+
+    // Chromium can stop feeding remote audio to Web Audio when no media element plays it.
+    // Keep a muted sink outside LiveKit: only RoomCall owns audible playback.
+    const sink = source === 'remote' ? new Audio() : null;
+    if (sink) {
+      sink.muted = true;
+      sink.srcObject = stream;
+      void sink.play().catch(() => undefined);
     }
 
     let activeTrack = true;
@@ -188,7 +199,12 @@ export function VoiceWaveformBars({ track, source, speaking }: VoiceWaveformBars
       }
     };
     const teardownTrack = () => {
+      if (!activeTrack) return;
       activeTrack = false;
+      if (sink) {
+        sink.pause();
+        sink.srcObject = null;
+      }
       stopLoop();
       if (sourceNode) {
         try {
@@ -211,7 +227,7 @@ export function VoiceWaveformBars({ track, source, speaking }: VoiceWaveformBars
       track.removeEventListener('ended', teardownTrack);
       motionQuery?.removeEventListener?.('change', onMotionChange);
     };
-  }, [track]);
+  }, [source, track]);
 
   useEffect(
     () => () => {

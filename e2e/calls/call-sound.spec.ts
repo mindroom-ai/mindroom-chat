@@ -24,12 +24,27 @@ type SoundProbe = {
   setHidden(hidden: boolean): void;
   allowPlayback(): void;
   inboundAudioTracks(): Promise<number>;
+  detachedOutput(): boolean;
   restarts: number;
   unmutedStarts: number;
 };
-type SoundProbeWindow = typeof window & { soundProbe: SoundProbe };
+type ProbeWindow = typeof window & {
+  soundProbe: SoundProbe;
+  setSyntheticSignal(frequency: number, gain?: number): void;
+};
 
 const installSyntheticMedia = (listener: boolean) => {
+  let frequency = 500;
+  let amplitude = 0.1;
+  const inputs: { signal: OscillatorNode; gain: GainNode }[] = [];
+  (window as ProbeWindow).setSyntheticSignal = (hz, level = 0.1) => {
+    frequency = hz;
+    amplitude = level;
+    inputs.forEach(({ signal, gain }) => {
+      signal.frequency.value = frequency;
+      gain.gain.value = amplitude;
+    });
+  };
   navigator.mediaDevices.enumerateDevices = async () => [];
   navigator.mediaDevices.getUserMedia = async (constraints) => {
     if (!constraints?.audio || constraints.video)
@@ -38,7 +53,9 @@ const installSyntheticMedia = (listener: boolean) => {
     const input = audio.createMediaStreamDestination();
     const signal = audio.createOscillator();
     const gain = audio.createGain();
-    gain.gain.value = 0.1;
+    signal.frequency.value = frequency;
+    gain.gain.value = amplitude;
+    inputs.push({ signal, gain });
     signal.connect(gain).connect(input);
     signal.start();
     await audio.resume();
@@ -47,6 +64,7 @@ const installSyntheticMedia = (listener: boolean) => {
 
   if (!listener) return;
   const receivers = new Set<RTCRtpReceiver>();
+  const played = new Set<HTMLAudioElement>();
   window.RTCPeerConnection = class extends RTCPeerConnection {
     constructor(config?: RTCConfiguration) {
       super(config);
@@ -78,10 +96,15 @@ const installSyntheticMedia = (listener: boolean) => {
       );
       return receiving.filter(Boolean).length;
     },
+    detachedOutput() {
+      return [...played].some(
+        (element) => !element.isConnected && !element.paused && !element.muted && element.volume > 0
+      );
+    },
     restarts: 0,
     unmutedStarts: 0,
   };
-  (window as SoundProbeWindow).soundProbe = probe;
+  (window as ProbeWindow).soundProbe = probe;
   Object.defineProperty(document, 'hidden', { get: () => hidden });
   Object.defineProperty(document, 'visibilityState', {
     get: () => (hidden ? 'hidden' : 'visible'),
@@ -93,8 +116,12 @@ const installSyntheticMedia = (listener: boolean) => {
         // LiveKit plays its silent iOS element on each startAudio call, even without attached peers.
         probe.restarts += 1;
       } else {
-        if (blocked) return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'));
-        if (!this.muted) probe.unmutedStarts += 1;
+        played.add(this);
+        if (!this.muted) {
+          if (blocked)
+            return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'));
+          probe.unmutedStarts += 1;
+        }
       }
     }
     return play.call(this);
@@ -168,11 +195,11 @@ const playingSignal = (page: Page) =>
 
 const probeState = (page: Page) =>
   page.evaluate(() => {
-    const { restarts, unmutedStarts } = (window as SoundProbeWindow).soundProbe;
+    const { restarts, unmutedStarts } = (window as ProbeWindow).soundProbe;
     return { restarts, unmutedStarts };
   });
 
-test('Sound Off survives audio unlock, tab return and another speaker', async ({
+test('Sound Off stays silent with a live remote waveform through unlock, tab return and another speaker', async ({
   browser,
   baseURL,
 }) => {
@@ -202,7 +229,7 @@ test('Sound Off survives audio unlock, tab return and another speaker', async ({
   );
 
   const { page, panel } = await openCall(browser, baseURL, listener, roomId, { listener: true });
-  await openCall(browser, baseURL, first, roomId);
+  const { page: firstPage } = await openCall(browser, baseURL, first, roomId);
   const unlock = panel.getByRole('button', { name: 'Play sound', exact: true });
   await expect(unlock).toBeVisible({ timeout: 60_000 });
   await panel.getByRole('button', { name: 'Turn Off Sound' }).click();
@@ -213,20 +240,48 @@ test('Sound Off survives audio unlock, tab return and another speaker', async ({
     ).toBe(true);
     expect(await playingSignal(page), after).toEqual([]);
     expect((await probeState(page)).unmutedStarts, after).toBe(0);
+    expect(
+      await page.evaluate(() => (window as ProbeWindow).soundProbe.detachedOutput()),
+      after
+    ).toBe(false);
   };
 
-  await page.evaluate(() => (window as SoundProbeWindow).soundProbe.allowPlayback());
+  await page.evaluate(() => (window as ProbeWindow).soundProbe.allowPlayback());
   await unlock.click();
   await expect(unlock).toBeHidden();
+  const inboundAudioTracks = () =>
+    page.evaluate(() => (window as ProbeWindow).soundProbe.inboundAudioTracks());
+  const remoteBars = panel.locator('[data-call-voice-bars][data-audio-source="remote"]');
+  const expectRemoteBand = async (band: number, after: string) => {
+    // A new dominant band proves the rendered FFT sampled new audio, not a stale active flag.
+    await expect
+      .poll(
+        () =>
+          remoteBars.evaluateAll(([bars]) => {
+            if (!(bars instanceof HTMLElement) || bars.dataset.audioActive !== 'true') return -1;
+            const scales = Array.from(
+              bars.querySelectorAll<HTMLElement>('[data-call-voice-bar]'),
+              (bar) => Number(bar.style.transform.match(/^scaleY\(([^)]+)\)$/)?.[1])
+            );
+            const peak = Math.max(...scales);
+            return peak > 0.5 ? scales.indexOf(peak) : -1;
+          }),
+        { message: `Remote waveform ${after}`, timeout: 15_000 }
+      )
+      .toBe(band);
+  };
+  await expect.poll(inboundAudioTracks).toBe(1);
   await expectSilence('after Play sound');
+  await firstPage.evaluate(() => (window as ProbeWindow).setSyntheticSignal(160));
+  await expectRemoteBand(0, 'after Play sound with audio packets and no playback');
+  await expectSilence('with the first remote waveform active');
 
   let { restarts } = await probeState(page);
-  await page.evaluate(() => {
-    const { soundProbe } = window as SoundProbeWindow;
-    soundProbe.setHidden(true);
-    soundProbe.setHidden(false);
-  });
+  await page.evaluate(() => (window as ProbeWindow).soundProbe.setHidden(true));
+  await firstPage.evaluate(() => (window as ProbeWindow).setSyntheticSignal(2500));
+  await page.evaluate(() => (window as ProbeWindow).soundProbe.setHidden(false));
   await expect.poll(async () => (await probeState(page)).restarts).toBeGreaterThan(restarts);
+  await expectRemoteBand(3, 'after the tab is visible again');
   await expectSilence('after the tab is visible again');
 
   ({ restarts } = await probeState(page));
@@ -235,18 +290,27 @@ test('Sound Off survives audio unlock, tab return and another speaker', async ({
   await expectSilence('after LiveKit acquired audio input');
 
   // Joining and publishing are separate: let the second speaker connect with their mic off.
-  const { panel: secondPanel } = await openCall(browser, baseURL, second, roomId, {
-    startMuted: true,
-  });
+  const { page: secondPage, panel: secondPanel } = await openCall(
+    browser,
+    baseURL,
+    second,
+    roomId,
+    {
+      startMuted: true,
+    }
+  );
   await expect(panel.locator('[data-call-tile][data-connected="true"]')).toHaveCount(3, {
     timeout: 60_000,
   });
-  const inboundAudioTracks = () =>
-    page.evaluate(() => (window as SoundProbeWindow).soundProbe.inboundAudioTracks());
   await expect.poll(inboundAudioTracks).toBe(1);
+  await secondPage.evaluate(() => (window as ProbeWindow).setSyntheticSignal(900));
+  await firstPage.evaluate(() => (window as ProbeWindow).setSyntheticSignal(2500, 0));
   await secondPanel.getByRole('button', { name: 'Turn On Microphone' }).click();
   await expect.poll(inboundAudioTracks, { timeout: 30_000 }).toBe(2);
   await expectSilence('after receiving audio from the new speaker');
+  await expectRemoteBand(2, 'after receiving audio from the new speaker');
+  await expectSilence('with the new remote waveform active');
+  await firstPage.evaluate(() => (window as ProbeWindow).setSyntheticSignal(2500));
   await panel.getByRole('button', { name: 'Turn On Sound' }).click();
   await expect
     .poll(() => output(page))
