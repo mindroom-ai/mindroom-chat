@@ -16,7 +16,6 @@ export const arePlainValuesEqual = (left: unknown, right: unknown): boolean => {
   if (leftKeys.length !== rightKeys.length) return false;
   return leftKeys.every(
     (key) =>
-      Object.prototype.propertyIsEnumerable.call(rightRecord, key) &&
-      arePlainValuesEqual(leftRecord[key], rightRecord[key])
+      Object.hasOwn(rightRecord, key) && arePlainValuesEqual(leftRecord[key], rightRecord[key])
   );
 };
