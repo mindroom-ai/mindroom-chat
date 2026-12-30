@@ -93,7 +93,7 @@ describe('foldTimelineRowContexts', () => {
       foldMountedTimelineRowContexts({
         indexes,
         getEvent: (index) => events[index],
-        unreadDividerId: '$unread',
+        threadUnreadId: '$unread',
       });
     for (const indexes of [
       [0, 1, 2],
@@ -156,7 +156,8 @@ describe('foldTimelineRowContexts', () => {
         indexes: [0],
         getEvent: (index) => (index === 0 ? first : undefined),
         getDatedRowBeforeWindow: () => before,
-        unreadDividerId: before.getId(),
+        getAbsoluteIndex: (index) => [9, 10][index + 1],
+        readUptoAbsoluteIndex: 8,
         showFirstDate: true,
       });
 
@@ -173,28 +174,29 @@ describe('foldTimelineRowContexts', () => {
     // The room's rows by their place in the loaded timeline; the window mounts the last three.
     const loaded = [10, 20, 30, 40, 50];
     const windowStart = 2;
-    const unreadAt = (unreadDividerId: string) => {
+    const unreadAt = (readUptoAbsoluteIndex: number) => {
       const events = loaded.map((absolute) =>
         toEvent({ id: `$${absolute}`, sender: '@maya:x', type: 'm.room.message', minute: 0 })
       );
       const contexts = foldTimelineRowContexts({
         indexes: [0, 1, 2],
         getEvent: (index) => events[windowStart + index],
-        unreadDividerId,
+        getAbsoluteIndex: (index) => loaded[windowStart + index],
+        readUptoAbsoluteIndex,
       });
       return [0, 1, 2].filter((index) => contexts.get(index)?.unreadDivider);
     };
 
     it('goes nowhere while the first unread row is above the window', () => {
-      expect(unreadAt('$20')).toEqual([]);
+      expect(unreadAt(10)).toEqual([]);
     });
 
     it('goes above the first row when the read marker is the row just before the window', () => {
-      expect(unreadAt('$30')).toEqual([0]);
+      expect(unreadAt(20)).toEqual([0]);
     });
 
     it('goes above the first unread row inside the window', () => {
-      expect(unreadAt('$40')).toEqual([1]);
+      expect(unreadAt(30)).toEqual([1]);
     });
   });
 
@@ -214,7 +216,8 @@ describe('foldTimelineRowContexts', () => {
         getEvent: (index) => events[index],
         getRow: (event) =>
           timelineRow(event, { isMessageHidden: (_, id) => id.startsWith('$hidden') }),
-        unreadDividerId: '$answer',
+        getAbsoluteIndex: (index) => index,
+        readUptoAbsoluteIndex: 0,
       }).get(answer);
     for (const firstIndex of [0, 10, answer]) {
       expect([firstIndex, contextOfAnswer(firstIndex)]).toEqual([
@@ -234,12 +237,14 @@ describe('foldTimelineRowContexts', () => {
       { id: '$b', sender: '@maya:x', type: 'm.room.message', minute: day + 1, replyTo: '$a' },
       { id: '$c', sender: '@maya:x', type: 'm.room.message', minute: day + 2 },
     ];
+    const places = [0, 5, 6, 7];
     const events = rows.map(toEvent);
-    const contextsFrom = (firstIndex: number, unreadDividerId?: string) => {
+    const contextsFrom = (firstIndex: number, readUptoAbsoluteIndex: number) => {
       const contexts = foldTimelineRowContexts({
         indexes: Array.from({ length: events.length - firstIndex }, (_, n) => firstIndex + n),
         getEvent: (index) => events[index],
-        unreadDividerId,
+        getAbsoluteIndex: (index) => places[index],
+        readUptoAbsoluteIndex,
         getRow: (event) => ({
           ...timelineRow(event),
           fold: event === events[1] ? { unread: true } : undefined,
@@ -252,7 +257,7 @@ describe('foldTimelineRowContexts', () => {
     // Read up to an event inside the fold: the unread divider is the break's. The break takes no
     // date divider and ends the group and the reply run above it: the day that changed shows
     // above the next row, which keeps its author line and its quote.
-    expect(contextsFrom(0, '$fold')).toEqual([
+    expect(contextsFrom(0, 3)).toEqual([
       ['$a', expect.objectContaining({ collapse: false, dayDivider: false, unreadDivider: false })],
       ['$fold', { collapse: false, dayDivider: false, unreadDivider: true }],
       [
@@ -267,14 +272,14 @@ describe('foldTimelineRowContexts', () => {
       ['$c', expect.objectContaining({ collapse: true, dayDivider: false })],
     ]);
     // Read to the fold's last event, the next row is the first unread one.
-    expect(contextsFrom(0, '$b')[1]?.[1]).toMatchObject({ unreadDivider: false });
-    expect(contextsFrom(0, '$b')[2]?.[1]).toMatchObject({ unreadDivider: true });
+    expect(contextsFrom(0, 5)[1]?.[1]).toMatchObject({ unreadDivider: false });
+    expect(contextsFrom(0, 5)[2]?.[1]).toMatchObject({ unreadDivider: true });
     // The rows read the same when the list mounts from the break or from the row after it: the
     // row above the fold stays the row above the next row.
-    for (const divider of ['$fold', '$b', '$c']) {
-      const whole = contextsFrom(0, divider);
+    for (const readUpto of [0, 3, 5, 6]) {
+      const whole = contextsFrom(0, readUpto);
       for (let firstIndex = 1; firstIndex < rows.length; firstIndex += 1) {
-        expect(contextsFrom(firstIndex, divider)).toEqual(whole.slice(firstIndex));
+        expect(contextsFrom(firstIndex, readUpto)).toEqual(whole.slice(firstIndex));
       }
     }
   });
@@ -291,7 +296,8 @@ describe('foldTimelineRowContexts', () => {
           ...timelineRow(row),
           fold: row === events[1] ? { dated: true } : undefined,
         }),
-        unreadDividerId: '$unread',
+        getAbsoluteIndex: (index) => index,
+        readUptoAbsoluteIndex: 0,
       });
     expect(contexts([0, 1, 2]).get(1)).toMatchObject({ dayDivider: true, unreadDivider: false });
     expect(contexts([2]).get(2)).toMatchObject({ dayDivider: false, unreadDivider: true });
@@ -317,28 +323,29 @@ describe('foldTimelineRowContexts', () => {
       { id: '$e', sender: '@code:x', type: 'm.room.message', minute: 3 * day },
     ];
     const events = rows.map(toEvent);
-    const contextsFrom = (firstIndex: number, unreadDividerId?: string) => {
+    const contextsFrom = (firstIndex: number, readUptoAbsoluteIndex: number) => {
       const contexts = foldTimelineRowContexts({
         indexes: Array.from({ length: events.length - firstIndex }, (_, n) => firstIndex + n),
         getEvent: (index) => events[index],
-        unreadDividerId,
+        getAbsoluteIndex: (index) => index,
+        readUptoAbsoluteIndex,
       });
       return rows
         .slice(firstIndex)
         .map((row, n) => [row.id, contexts.get(firstIndex + n)] as const);
     };
-    for (const divider of ['$b', '$c', '$d', '$e', undefined]) {
-      const whole = contextsFrom(0, divider);
+    for (let readUpto = 0; readUpto < rows.length; readUpto += 1) {
+      const whole = contextsFrom(0, readUpto);
       for (let firstIndex = 1; firstIndex < rows.length; firstIndex += 1) {
-        expect(contextsFrom(firstIndex, divider)).toEqual(whole.slice(firstIndex));
+        expect(contextsFrom(firstIndex, readUpto)).toEqual(whole.slice(firstIndex));
       }
     }
     // The dividers skip the events that render nothing.
-    const withDivider = (key: 'dayDivider' | 'unreadDivider', divider?: string) =>
-      contextsFrom(0, divider).flatMap(([id, context]) => (context?.[key] ? [id] : []));
-    expect(withDivider('dayDivider')).toEqual(['$b', '$c', '$e']);
-    expect(withDivider('unreadDivider', '$c')).toEqual(['$c']);
-    expect(withDivider('unreadDivider', '$e')).toEqual(['$e']);
+    const withDivider = (divider: 'dayDivider' | 'unreadDivider', readUpto: number) =>
+      contextsFrom(0, readUpto).flatMap(([id, context]) => (context?.[divider] ? [id] : []));
+    expect(withDivider('dayDivider', 0)).toEqual(['$b', '$c', '$e']);
+    expect(withDivider('unreadDivider', 3)).toEqual(['$c']);
+    expect(withDivider('unreadDivider', 6)).toEqual(['$e']);
   });
 
   describe('reply quotes', () => {
@@ -571,12 +578,12 @@ describe('foldTimelineRowContexts', () => {
       {
         indexes = rows.map((_, index) => index),
         groupStartIndex,
-        unreadDividerId,
+        readUptoAbsoluteIndex,
         alone = [],
       }: {
         indexes?: number[];
         groupStartIndex?: number;
-        unreadDividerId?: string;
+        readUptoAbsoluteIndex?: number;
         /** Markers that never join a run, as a snooze ending. */
         alone?: string[];
       } = {}
@@ -586,7 +593,8 @@ describe('foldTimelineRowContexts', () => {
       const contexts = foldTimelineRowContexts({
         indexes,
         getEvent: (index) => events[index],
-        unreadDividerId,
+        getAbsoluteIndex: (index) => index,
+        readUptoAbsoluteIndex,
         groupStartIndex,
         isQuietMarker: (event) => quiet.has(event.getId() ?? ''),
         joinsQuietRun: (event) => !alone.includes(event.getId() ?? ''),
@@ -638,8 +646,8 @@ describe('foldTimelineRowContexts', () => {
       const rows = [marker('$a', 0), marker('$b', 24 * 60)];
       expect(shown(rows)).toEqual(['$a', '$b']);
       const sameDay = [marker('$a', 0), marker('$b', 1), marker('$c', 2)];
-      expect(shown(sameDay, { unreadDividerId: '$b' })).toEqual(['$a', '$b+$c', '']);
-      expect(shown(sameDay, { unreadDividerId: '$c' })).toEqual(['$a+$b', '', '$c']);
+      expect(shown(sameDay, { readUptoAbsoluteIndex: 0 })).toEqual(['$a', '$b+$c', '']);
+      expect(shown(sameDay, { readUptoAbsoluteIndex: 1 })).toEqual(['$a+$b', '', '$c']);
       expect(shown(sameDay, { groupStartIndex: 1 })).toEqual(['$a', '$b+$c', '']);
     });
 
@@ -725,7 +733,8 @@ it('counts visible attachments across both edges of sparse mounted author groups
   ]);
   const foldOptions = {
     getEvent: (index: number) => events[index],
-    unreadDividerId: '$audio',
+    getAbsoluteIndex: (index: number) => index,
+    readUptoAbsoluteIndex: 2,
     getRow: (event: MatrixEvent) =>
       timelineRow(event, {
         isMessageHidden: (_, id) => id === '$grouped-file' || id === '$hidden-paste',

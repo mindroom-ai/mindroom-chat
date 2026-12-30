@@ -28,10 +28,6 @@ import {
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
-import { planThreadApprovalTimeline } from '../approvals/threadApprovalTimeline';
-import { collectThreadApprovals } from '../matrix/protocol/threadApprovalModel';
-import { restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
-import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -52,9 +48,7 @@ import {
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
 import { getThreadLastActivityTs } from '../event-store/threads/useThreadLastActivityTs';
-import { getEventReactions, roomHaveUnread } from '../matrix/room';
-import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
-import { INLINE_MEDIA_CONTENT_KEY } from '../matrix/protocol/inlineMedia';
+import { getEditedEvent, getLatestMessageContent, roomHaveUnread } from '../matrix/room';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
@@ -64,29 +58,21 @@ import {
   readSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
-import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
-import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { RoomProvider } from '../matrix/hooks/useRoom';
-import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import { loadedImage } from '../messages/content/__tests__/imageFixtures';
-import * as imageOriginal from '../messages/content/imageOriginal';
-import * as messageCopyText from '../messages/messageCopyText';
-import * as messageRenderers from '../plugins/messageRenderers';
 import { settingsAtom } from '../preferences/settings';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
 import { scanStandaloneThreadEntries } from '../threads/all/standaloneThreadEntries';
 import { createThreadOpenSeedSession } from '../threads/open/threadOpenSeedController';
-import { attachmentSendRows, hiddenBeforeAttachmentSendFolding } from './attachmentSendRows';
 import {
-  heldFoldHeight,
   planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
-  roomUnreadBoundary,
   rowRangeOfLoaded,
   viewMembershipFolds,
+  type MembershipFoldView,
+  type RoomRowProjection,
 } from './membershipFolds';
 import {
   renderTimelineTiles,
@@ -96,18 +82,13 @@ import {
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useCommitRoomWindow } from './roomTimelinePaginationWindow';
-import {
-  useThreadReadingPlace,
-  useThreadReturnPlace,
-  type RoomRowsPlace,
-  type ThreadReadingMemory,
-} from './roomTimelineScroll';
 import handoff from '../messages/__fixtures__/nested-tool-handoff.json';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
-import { useThreadRenderState } from './useThreadRenderState';
 import { useMembershipFolds } from './useMembershipFolds';
+import { useThreadRenderState } from './useThreadRenderState';
+import { useThreadTurnFolds } from './useThreadTurnFolds';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
 
@@ -150,16 +131,6 @@ const run = (id: string, offset: number, metadata = {}, extra = {}) =>
     },
     ...extra,
   });
-const completion = {
-  msgtype: 'm.text',
-  body: 'NO_REPLY',
-  'io.mindroom.stream_status': 'completed',
-};
-const toolCall = { type: 'tool_call_completed', tool_name: 'sample_lookup', result_preview: 'OK' };
-const replyTo = (id: string) => ({ 'm.in_reply_to': { event_id: id } });
-const quietAnswer = (extra: Record<string, unknown> = {}) =>
-  event('$answer', 30, 'm.room.message', { ...completion, ...extra });
-
 const wake = (id: string, offset: number, root = ROOT) =>
   event(id, offset, 'm.room.message', {
     msgtype: 'm.notice',
@@ -314,44 +285,22 @@ function ThreadAuditHistory({ room }: { room: Room }) {
 }
 const empty = { hiddenEventIds: new Set<string>() };
 const messageData = {
-  approvalTimeline: { ...empty, historyByResponseId: new Map() },
+  approvalTimeline: empty,
   threadSummaryTimeline: empty,
   secretRequestTimeline: empty,
   voiceTranscripts: empty,
 } as unknown as TimelineMessageData;
 
-const projectRoom = (
-  rows: MatrixEvent[],
-  context?: Parameters<typeof planSilentRunFolds>[2],
-  isSkipped: (event: MatrixEvent) => boolean = () => false,
-  membership: ReturnType<typeof planMembershipFolds> = []
-) => {
-  const entries = rows.map((event, absoluteIndex) => ({ event, absoluteIndex }));
-  const view = viewMembershipFolds(
-    membership,
-    () => false,
-    planSilentRunFolds(rows, isSkipped, context)
-  );
-  return { entries, view, projection: projectRoomRows(rows, entries, view) };
-};
-
 const renderProjectedRoom = (
   room: Room,
-  { entries, projection, view }: ReturnType<typeof projectRoom>,
-  {
-    indexes = projection.rows.map((_, index) => index),
-    windowStart = 0,
-    readUpto,
-    overrides,
-  }: {
-    indexes?: number[];
-    windowStart?: number;
-    readUpto?: number;
-    overrides?: Partial<Parameters<typeof renderTimelineTiles>[0]>;
-  } = {}
+  projection: RoomRowProjection,
+  view: MembershipFoldView,
+  indexes: number[],
+  windowStart: number,
+  readUptoAbsoluteIndex?: number
 ) =>
   render(
-    <MatrixClientProvider value={room.client}>
+    <>
       {renderTimelineTiles({
         virtualItems: indexes.map((index) => ({
           index,
@@ -364,15 +313,7 @@ const renderProjectedRoom = (
         roomWindowRows: projection.rows.slice(windowStart),
         windowStart,
         roomRowEntries: projection.entries,
-        unreadDividerId: roomUnreadBoundary(
-          // These fixtures need the unprojected evidence, including absorbed wakes.
-          entries,
-          projection,
-          view,
-          readUpto,
-          () => false,
-          room
-        ).divider?.id,
+        readUptoAbsoluteIndex,
         membershipFolds: { view, toggle: vi.fn() },
         ignoredUsersSet: new Set(),
         showHiddenEvents: false,
@@ -382,50 +323,274 @@ const renderProjectedRoom = (
         renderEvent: ({ eventId }) => <span>{eventId}</span>,
         isQuietMarkerRow: () => false,
         measureElement: vi.fn(),
-        ...overrides,
       })}
-    </MatrixClientProvider>
+    </>
   );
-
-const renderQuietRoomFolds = (
-  room: Room,
-  events: MatrixEvent[],
-  timelineSet?: ReturnType<Room['getUnfilteredTimelineSet']>
-) =>
-  renderHook(() =>
-    useMembershipFolds({
-      mx: room.client,
-      roomId: room.roomId,
-      enabled: true,
-      events,
-      entries: [],
-      isSkipped: () => false,
-      pinnedIds: new Set(),
-      quietContext: { room, timelineSet },
-    })
-  );
-
-const liveThread = async (root = event(ROOT, 0)) => {
-  const { mx, room } = fixture();
-  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-  vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
-  const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
-  await add(root);
-  const thread = room.createThread(ROOT, root, [], false);
-  thread.initialEventsFetched = true;
-  const seed = { room, roomTimelineSet: room.getUnfilteredTimelineSet(), threadId: ROOT };
-  const renderThread = (options?: Partial<Parameters<typeof useThreadRenderState>[0]>) =>
-    renderHook(() =>
-      useThreadRenderState({ ...seed, thread, threadInitialCacheHydrated: true, ...options })
-    );
-  return { mx, room, add, thread, seed, renderThread };
-};
 
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
   setKnownMindroomAgents(ME, new Set());
+});
+
+const neverSkip = () => false;
+const quietReply = (offset: number, target = '$todo', extra = {}) =>
+  event('$answer', offset, 'm.room.message', {
+    msgtype: 'm.text',
+    body: 'NO_REPLY',
+    'io.mindroom.stream_status': 'completed',
+    'm.relates_to': { 'io.mindroom.in_reply_to': { event_id: target } },
+    ...extra,
+  });
+const todoWake = (extra = {}) =>
+  event('$todo', 4, 'm.room.message', {
+    msgtype: 'm.text',
+    body: 'Review the sample item',
+    'com.mindroom.source_kind': 'hook_dispatch',
+    'com.mindroom.hook_source': 'todo_poke',
+    'com.mindroom.original_sender': MEMBER,
+    'io.mindroom.todo_poke': {
+      version: 1,
+      items: [{ id: 'sample', title: 'Review the sample item', priority: 'low' }],
+    },
+    ...extra,
+  });
+
+function QuietTimeline({
+  room,
+  rows,
+  thread,
+}: {
+  room: Room;
+  rows: MatrixEvent[];
+  thread: boolean;
+}) {
+  const timelineSet = room.getUnfilteredTimelineSet();
+  const audits = useMemo(
+    () =>
+      thread ? projectThreadSilentRuns(rows, rows, ROOT, undefined, new Set(), room) : undefined,
+    [room, rows, thread]
+  );
+  const events = audits?.rows ?? rows;
+  const pinnedIds = useMemo(() => new Set([ROOT]), []);
+  const timelineSetFor = () => timelineSet;
+  const getContent = (event: MatrixEvent) =>
+    getLatestMessageContent(event, getEditedEvent(event.getId()!, event, timelineSet));
+  const quiet = {
+    room,
+    mx: room.client,
+    timelineSetFor,
+    pinnedIds,
+    isSkipped: neverSkip,
+    audits: audits?.view,
+  };
+  const membership = useMembershipFolds({
+    mx: room.client,
+    roomId: room.roomId,
+    enabled: !thread,
+    events: rows,
+    entries: [],
+    pinnedIds,
+    isSkipped: neverSkip,
+    ...(!thread && { quiet }),
+  });
+  const turnFolds = useThreadTurnFolds({
+    room,
+    threadId: thread ? ROOT : undefined,
+    viewerId: ME,
+    events,
+    getContent,
+    timelineSet,
+    pinnedIds,
+    isSkipped: (event) => audits?.view.breaks.has(event.getId()!) ?? false,
+    isQuietMarker: neverSkip,
+    backgroundState: undefined,
+    ...(thread && { quiet }),
+  });
+  return (
+    <>
+      {renderTimelineTiles({
+        virtualItems: (thread ? events : membership.rows.rows).map((event, index) => ({
+          index,
+          key: event.getId()!,
+          start: index * 40,
+          end: (index + 1) * 40,
+          size: 40,
+          lane: 0,
+        })),
+        ...(thread
+          ? { threadId: ROOT, threadEvents: events, silentRuns: audits?.view, turnFolds }
+          : { roomWindowRows: membership.rows.rows, membershipFolds: membership }),
+        ignoredUsersSet: new Set(),
+        showHiddenEvents: false,
+        timelineSet,
+        focusItem: undefined,
+        messageData,
+        renderEvent: ({ event, eventId }) => (
+          <div data-quiet-test-row={eventId}>{String(getContent(event).body)}</div>
+        ),
+        isQuietMarkerRow: neverSkip,
+        measureElement: vi.fn(),
+      })}
+    </>
+  );
+}
+
+const shownSourceIds = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll('[data-quiet-test-row]'), (row) =>
+    row.getAttribute('data-quiet-test-row')
+  );
+
+describe.each([false, true])('quiet updates in source order (thread=%s)', (thread) => {
+  it('counts two audits and an explicitly answered todo once each, and opens the original rows', () => {
+    const { room } = fixture();
+    const audits = [run('$one', 1, { prompt_preview: 'Inspect audit one' }), run('$two', 2)];
+    const reply = quietReply(6, '$todo', {
+      body: '🔧 `read_item` [1]\n\nNO_REPLY',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>🔧 <code>read_item</code> [1]</p><p>NO_REPLY</p>',
+      'io.mindroom.tool_trace': {
+        version: 2,
+        events: [{ type: 'tool_call_completed', tool_name: 'read_item' }],
+      },
+    });
+    const reaction = event('$reaction', 5, 'm.reaction', {
+      'm.relates_to': { rel_type: 'm.annotation', event_id: ROOT, key: '👍' },
+    });
+    const rows = [event(ROOT, 0), ...audits, todoWake(), reaction, reply, event('$after', 7)];
+    const { container } = render(<QuietTimeline room={room} rows={rows} thread={thread} />);
+    const fold = screen.getByRole('button', { name: 'Checked 3 updates · nothing to report' });
+    expect(shownSourceIds(container)).toEqual([ROOT, '$after']);
+    fireEvent.click(fold);
+    expect(shownSourceIds(container)).toEqual([ROOT, '$todo', '$answer', '$after']);
+    expect(screen.getByText('Review the sample item')).toBeTruthy();
+    expect(screen.getByText(/read_item/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: /Checked (once|2 times)/ })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: /Sample check \$one/ }));
+    expect(screen.getByText('Inspect audit one')).toBeTruthy();
+    fireEvent.click(fold);
+    expect(shownSourceIds(container)).toEqual([ROOT, '$after']);
+  });
+
+  it.each([
+    'visible row',
+    'human relay',
+    'untrusted wake',
+    'untrusted reply',
+    'fallback',
+    'tool error',
+    'HTML finding',
+    'pending tool',
+  ])('keeps an unsafe pair separate: %s', (scenario) => {
+    const { room } = fixture();
+    const wake = todoWake(
+      scenario === 'human relay' ? { 'com.mindroom.hook_source': 'slack/channel/1.2' } : {}
+    );
+    const reply = quietReply(
+      6,
+      '$todo',
+      scenario === 'fallback'
+        ? {
+            'm.relates_to': {
+              rel_type: 'm.thread',
+              event_id: ROOT,
+              is_falling_back: true,
+              'm.in_reply_to': { event_id: '$todo' },
+            },
+          }
+        : scenario === 'tool error' || scenario === 'pending tool'
+          ? {
+              'io.mindroom.tool_trace': {
+                version: 2,
+                events: [
+                  {
+                    type: scenario === 'tool error' ? 'tool_call_completed' : 'tool_call_started',
+                    is_error: scenario === 'tool error',
+                  },
+                ],
+              },
+            }
+          : scenario === 'HTML finding'
+            ? {
+                format: 'org.matrix.custom.html',
+                formatted_body: '<p>NO_REPLY</p><p>A finding</p>',
+              }
+            : {}
+    );
+    if (scenario === 'untrusted wake') wake.event.sender = MEMBER;
+    if (scenario === 'untrusted reply') reply.event.sender = MEMBER;
+    const other =
+      scenario === 'visible row'
+        ? [
+            event('$interruption', 5, 'm.room.message', {
+              msgtype: 'm.text',
+              body: 'A visible interruption',
+            }),
+          ]
+        : [];
+    const { container } = render(
+      <QuietTimeline room={room} rows={[event(ROOT, 0), wake, ...other, reply]} thread={thread} />
+    );
+    const isFolded = ['visible row', 'human relay', 'untrusted wake', 'fallback'].includes(
+      scenario
+    );
+    expect(shownSourceIds(container)).toEqual([
+      ROOT,
+      '$todo',
+      ...ids(other),
+      ...(isFolded ? [] : ['$answer']),
+    ]);
+    expect(!!screen.queryByRole('button', { name: /nothing to report/i })).toBe(isFolded);
+  });
+
+  it('replans a decrypted quiet result when sender trust changes', async () => {
+    const { mx, room } = fixture();
+    const sender = '@unbound_fixture:example.org';
+    const encrypted = cipher('$answer', 6);
+    encrypted.event.sender = sender;
+    const clear = quietReply(6, '$todo', {
+      body: '> <@member:example.org> Old prompt\n\nNO_REPLY',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<mx-reply><blockquote>Old prompt</blockquote></mx-reply><p>NO_REPLY</p>',
+    });
+    const { container } = render(
+      <QuietTimeline room={room} rows={[event(ROOT, 0), todoWake(), encrypted]} thread={thread} />
+    );
+    expect(shownSourceIds(container)).toEqual([ROOT, '$todo', '$answer']);
+    await act(async () => {
+      await mockAuditDecrypt(mx, () => clear)(encrypted);
+    });
+    expect(shownSourceIds(container)).toEqual([ROOT, '$todo', '$answer']);
+    act(() => setKnownMindroomAgents(ME, new Set([sender, '@mindroom_fixture:example.org'])));
+    expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
+    expect(shownSourceIds(container)).toEqual([ROOT]);
+    act(() => setKnownMindroomAgents(ME, new Set()));
+    expect(shownSourceIds(container)).toEqual([ROOT, '$todo', '$answer']);
+  });
+
+  it('folds only after a live reply finishes, and restores a finding edited onto that same row', () => {
+    const { mx, room } = fixture();
+    const reply = quietReply(6, '$todo', { 'io.mindroom.stream_status': 'streaming' });
+    const { container } = render(
+      <QuietTimeline room={room} rows={[event(ROOT, 0), todoWake(), reply]} thread={thread} />
+    );
+    expect(shownSourceIds(container)).toEqual([ROOT, '$todo', '$answer']);
+    const edit = (n: number, body: string) =>
+      act(() => {
+        reply.makeReplaced(
+          event(`$edit-${n}`, 10 + n, 'm.room.message', {
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$answer' },
+            'm.new_content': { msgtype: 'm.text', body, 'io.mindroom.stream_status': 'completed' },
+          })
+        );
+        mx.emit(MatrixEventEvent.Replaced, reply);
+      });
+    edit(1, 'NO_REPLY');
+    expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
+    expect(shownSourceIds(container)).toEqual([ROOT]);
+    edit(2, 'A finding arrived');
+    expect(shownSourceIds(container)).toEqual([ROOT, '$todo', '$answer']);
+    expect(screen.getByText('A finding arrived')).toBeTruthy();
+  });
 });
 
 describe('silent scheduled audits', () => {
@@ -737,7 +902,15 @@ describe('silent scheduled audits', () => {
   });
 
   it('keeps a missing-key link marker out of a thread seeded from the SDK room timeline', async () => {
-    const { mx, room, thread, seed, renderThread } = await liveThread();
+    const { mx, room } = fixture();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
+    const roomTimelineSet = room.getUnfilteredTimelineSet();
+    const root = event(ROOT, 0);
+    await room.addLiveEvents([root], { addToState: false });
+    const thread = room.createThread(ROOT, root, [], false);
+    thread.initialEventsFetched = true;
 
     const map = mx.getEventMapper({ decrypt: false });
     const encrypted = (id: string, offset: number, content: object) =>
@@ -762,10 +935,13 @@ describe('silent scheduled audits', () => {
     expect(thread.events).not.toContain(marker);
     expect(reply.isDecryptionFailure()).toBe(true);
 
-    const { result } = renderThread();
+    const options = { room, roomTimelineSet, threadId: ROOT };
+    const { result } = renderHook(() =>
+      useThreadRenderState({ ...options, thread, threadInitialCacheHydrated: true })
+    );
     act(() =>
       createThreadOpenSeedSession({
-        ...seed,
+        ...options,
         debugTraceId: undefined,
         setSupplementalThreadEvents: result.current.setSupplementalThreadEvents,
         shouldScrollToLatestOnOpen: true,
@@ -773,7 +949,7 @@ describe('silent scheduled audits', () => {
     );
     expect(ids(result.current.threadEvents)).toEqual([ROOT, '$reply', '$audit']);
     expect(isRowlessTimelineEvent(reply)).toBe(false);
-    expect(result.current.quietProjection?.view.breaks.has('$audit')).toBe(true);
+    expect(result.current.silentRuns?.breaks.has('$audit')).toBe(true);
   });
 
   it.each([
@@ -784,15 +960,32 @@ describe('silent scheduled audits', () => {
   ])(
     'projects live silent runs around $scenario',
     async ({ scenario, showHiddenEvents, split }) => {
-      const { add, renderThread } = await liveThread();
-      const { result } = renderThread({ ignoredUsersSet: new Set([MEMBER]), showHiddenEvents });
+      const { mx, room } = fixture();
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+      vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
+      const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
+      const root = event(ROOT, 0);
+      await add(root);
+      const thread = room.createThread(ROOT, root, [], false);
+      thread.initialEventsFetched = true;
+      const options = {
+        room,
+        roomTimelineSet: room.getUnfilteredTimelineSet(),
+        threadId: ROOT,
+        thread,
+        threadInitialCacheHydrated: true,
+        ignoredUsersSet: new Set([MEMBER]),
+        showHiddenEvents,
+      };
+      const { result } = renderHook(() => useThreadRenderState(options));
       const reply = (id: string, offset: number) =>
         event(id, offset, 'm.room.message', {
           msgtype: 'm.text',
           body: 'Sample reply',
           'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
         });
-      const folds = () => [...(result.current.quietProjection?.view.breaks.values() ?? [])];
+      const folds = () => [...(result.current.silentRuns?.breaks.values() ?? [])];
       const addRun = async (n: number) => {
         const temp = reply(`$thinking-${n}`, n * 10);
         await act(() => add(temp));
@@ -824,767 +1017,27 @@ describe('silent scheduled audits', () => {
     }
   );
 
-  it.each([0, 2])('folds a live todo wake and its edited quiet reply with %i audits', async (n) => {
-    const root = event(ROOT, 0);
-    root.event.sender = MEMBER;
-    const { room, add, renderThread } = await liveThread(root);
-    const { result } = renderThread();
-    const relation = { rel_type: RelationType.Thread, event_id: ROOT };
-    const todo = event('$todo', 30, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Check the sample task',
-      'com.mindroom.source_kind': 'hook_dispatch',
-      'com.mindroom.hook_source': 'todo_poke',
-      'io.mindroom.todo_poke': {
-        version: 1,
-        assigned_agent: 'fixture',
-        items: [{ id: 'todo-sample', title: 'Check the sample task', priority: 'high' }],
-        total_count: 1,
-      },
-      'com.mindroom.original_sender': MEMBER,
-      'm.relates_to': relation,
-    });
-    const reply = event('$answer', 40, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Thinking...',
-      'io.mindroom.stream_status': 'pending',
-      'm.relates_to': { ...relation, 'm.in_reply_to': { event_id: '$todo' } },
-    });
-    const checks = Array.from({ length: n }, (_, i) =>
-      run(
-        `$audit-${i}`,
-        10 + i,
-        {},
-        { ...reference(), 'com.mindroom.source_kind': 'reactive_trigger' }
-      )
-    );
-    await act(() => add(...checks, todo, reply));
-    expect(ids(result.current.threadEvents)).toContain('$todo');
-    expect(ids(result.current.threadEvents)).toContain('$answer');
-    const answer = {
-      msgtype: 'm.text',
-      body: '  no_reply  ',
-      'io.mindroom.stream_status': 'completed',
-      'io.mindroom.ai_run': {
-        version: 1,
-        status: 'completed',
-        model: { display_name: 'Sample Model' },
-      },
-      'io.mindroom.tool_trace': {
-        version: 3,
-        events: [toolCall],
-      },
-    };
-    const edit = (id: string, ts: number, content: typeof answer) =>
-      event(id, ts, 'm.room.message', {
-        msgtype: 'm.text',
-        body: `* ${content.body}`,
-        'm.new_content': content,
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
-      });
-    await act(() => add(edit('$quiet', 50, answer)));
-    const { threadEvents, threadEventIndexMap, quietProjection, getThreadRenderEvents } =
-      result.current;
-    expect(ids(getThreadRenderEvents(ROOT))).toContain('$answer');
-    if (n) expect(ids(getThreadRenderEvents(ROOT))).not.toContain('$audit-0');
-    expect(ids(threadEvents.filter((row) => !isRowlessTimelineEvent(row)))).toEqual([
-      ROOT,
-      checks[0]?.getId() ?? '$answer',
-    ]);
-    for (const id of [...ids(checks), '$todo', '$answer']) {
-      expect(threadEventIndexMap.get(id!)).toBe(1);
-    }
-    const fold = [...quietProjection!.view.breaks.values()][0]!.fold;
-    expect('runs' in fold && fold.runs).toHaveLength(n + 1);
-    if (!('runs' in fold)) throw new Error('Expected a quiet fold');
-    renderProjectedRoom(
-      room,
-      { entries: [], projection: quietProjection!, view: quietProjection!.view },
-      {
-        indexes: [1],
-        overrides: { threadId: ROOT, threadEvents, silentRuns: quietProjection!.view },
-      }
-    );
-    const pill = screen.getByRole('button', {
-      name: new RegExp(`Checked ${n + 1} updates? · nothing to report`, 'i'),
-    });
-    expect(pill.closest('[data-quiet-reading-id]')?.getAttribute('data-quiet-reading-id')).toBe(
-      '$answer'
-    );
-    fireEvent.click(pill);
-    fireEvent.click(screen.getByRole('button', { name: /1 todo ready/i }));
-    expect(screen.getByText('Check the sample task')).toBeTruthy();
-    expect(screen.getByText('todo-sample')).toBeTruthy();
-    expect(screen.getByText('sample_lookup')).toBeTruthy();
-    expect(screen.getByText('Sample Model')).toBeTruthy();
-    expect(screen.queryByText('fixture-$answer')).toBeNull();
-    await act(() => add(edit('$findings', 60, { ...answer, body: 'A real finding' })));
-    expect(ids(result.current.threadEvents)).toContain('$todo');
-    expect(ids(result.current.threadEvents)).toContain('$answer');
-  });
-
-  it.each([false, true])(
-    'keeps recorded work and approval history after an edit into NO_REPLY (thread=%s)',
-    async (threadView) => {
-      const { room } = fixture();
-      const approval = event('$approval', 10, 'io.mindroom.tool_approval', {
-        approval_id: 'approval-1',
-        tool_name: 'shell',
-        arguments: { command: 'inspect checklist' },
-        agent_name: 'fixture',
-        status: 'approved',
-        response_event_id: '$answer',
-        requested_at: '2026-11-01T18:00:00Z',
-        expires_at: '2026-11-01T18:30:00Z',
-        ...(threadView && { thread_id: ROOT }),
-      });
-      const answer = event('$answer', 20, 'm.room.message', {
-        msgtype: 'm.text',
-        body: 'Thinking…',
-        'io.mindroom.stream_status': 'approval_pending',
-      });
-      const finished = {
-        ...completion,
-        'io.mindroom.reasoning': { text: 'Checking the sample source.', duration_ms: 3000 },
-        'io.mindroom.compactions': [
-          {
-            id: 'sample-compact',
-            phase: 'mid_turn',
-            after_tool: 1,
-            status: 'success',
-            before_tokens: 120,
-            after_tokens: 60,
-          },
-        ],
-        'io.mindroom.tool_trace': { version: 2, events: [toolCall] },
-      };
-      answer.makeReplaced(
-        event('$finish', 30, 'm.room.message', {
-          ...finished,
-          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
-          'm.new_content': finished,
-        })
-      );
-      const events = [approval, answer];
-      const records = collectThreadApprovals(events, ROOM, threadView ? ROOT : null);
-      const approvalTimeline = planThreadApprovalTimeline(records, events, new Set(), new Set());
-      expect(approvalTimeline.hiddenEventIds.has('$approval')).toBe(true);
-      expect(approvalTimeline.historyByResponseId.get('$answer')).toHaveLength(1);
-      const projected = projectRoom(events, { room });
-      const { projection, view } = projected;
-      renderProjectedRoom(room, projected, {
-        indexes: [0, 1],
-        overrides: {
-          ...(threadView && { threadId: ROOT, threadEvents: projection.rows, silentRuns: view }),
-          messageData: { ...messageData, approvalTimeline },
-          renderEvent: () => null,
-        },
-      });
-      expect(screen.queryByRole('button', { name: /thought for/i })).toBeNull();
-      expect(screen.queryByRole('button', { name: /compacted context/i })).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
-      const reasoning = await screen.findByRole('button', { name: /thought for/i });
-      const seam = screen.queryByRole('button', { name: /compacted context/i });
-      expect(seam, 'successful compaction seam').not.toBeNull();
-      expect(screen.queryByText('Checking the sample source.')).toBeNull();
-      fireEvent.click(reasoning);
-      expect(screen.getByText('Checking the sample source.')).toBeTruthy();
-      fireEvent.click(seam!);
-      expect(screen.getByText('Context compacted')).toBeTruthy();
-      expect(screen.getAllByText('sample_lookup')).toHaveLength(1);
-      expect(
-        screen.queryByText('NO_REPLY', { exact: true, normalizer: (text) => text })
-      ).toBeNull();
-      expect(screen.getByText(/approved/i)).toBeTruthy();
-    }
-  );
-
-  it('keeps the human room prompt, and unfolds when a newer encrypted edit is pending', async () => {
-    const { mx, room } = fixture();
-    const prompt = event('$human', 10, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Check the sample',
-      'com.mindroom.source_kind': 'hook_dispatch',
-    });
-    prompt.event.sender = MEMBER;
-    const answer = quietAnswer({ 'm.relates_to': replyTo('$human') });
-    const timelineSet = room.getUnfilteredTimelineSet();
-    const { result } = renderQuietRoomFolds(room, [prompt, answer], timelineSet);
-    expect(result.current.view.breaks.has('$answer')).toBe(true);
-    expect(result.current.rows.rows).toContain(prompt);
-    const relation = { rel_type: RelationType.Replace, event_id: '$answer' };
-    const edit = event('$pending-edit', 40, 'm.room.encrypted', { 'm.relates_to': relation });
-    act(() => {
-      answer.makeReplaced(edit);
-      mx.emit(MatrixEventEvent.Replaced, answer);
-    });
-    expect(result.current.view.breaks.has('$answer')).toBe(false);
-    await act(async () => {
-      await edit.attemptDecryption({
-        decryptEvent: async () => ({
-          clearEvent: {
-            type: 'm.room.message',
-            content: { ...completion, 'm.new_content': completion, 'm.relates_to': relation },
-          },
-        }),
-      } as never);
-      mx.emit(MatrixEventEvent.Decrypted, edit);
-    });
-    expect(result.current.view.breaks.has('$answer')).toBe(true);
-  });
-
-  it('keeps a reacted-to thread reply visible when its stream ends quietly', async () => {
-    const { add, thread, renderThread } = await liveThread();
-    const { result } = renderThread({ threadTimelineSet: thread.timelineSet });
-    const reply = quietAnswer({
-      body: 'Thinking...',
-      'io.mindroom.stream_status': 'pending',
-      'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
-    });
-    const reaction = event('$reaction', 40, 'm.reaction', {
-      'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$answer', key: '👍' },
-    });
-    reaction.event.sender = MEMBER;
-    await act(() => add(reply));
-    await act(() => add(reaction));
-    expect(getEventReactions(thread.timelineSet, '$answer')?.getRelations()).toEqual([reaction]);
-    await act(() =>
-      add(
-        event('$finish', 50, 'm.room.message', {
-          ...completion,
-          'm.new_content': completion,
-          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
-        })
-      )
-    );
-    expect(reply.replacingEvent()?.getId()).toBe('$finish');
-    expect(result.current.quietProjection?.view.breaks.has('$answer') ?? false).toBe(false);
-    expect(result.current.threadEvents).toContain(reply);
-  });
-
-  it('keeps an automated room wake visible when a thread reply is restored from cache', async () => {
-    const { mx, room } = fixture();
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    const trigger = wake('$wake', 10, '$wake');
-    const answer = quietAnswer({ 'm.relates_to': replyTo('$wake') });
-    await room.addLiveEvents([trigger, answer], { addToState: false });
-    const rows = [trigger, answer];
-    expect(projectRoom(rows, { room }).projection.rows).toEqual([answer]);
-
-    const latestReply = event('$reply', 50, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Inspect this follow-up',
-      'm.relates_to': { rel_type: RelationType.Thread, event_id: '$wake' },
-    });
-    const record = buildThreadRecord({
-      room,
-      threadRootId: '$wake',
-      threadRootEvent: trigger,
-      history: { messageCount: 1 },
-    });
-    expect(room.getThread('$wake')).toBeNull();
-    const threadRecords = new Map([['$wake', record]]);
-    expect.soft(projectRoom(rows, { room, threadRecords }).projection.rows).toEqual(rows);
-
-    restoreCachedRoomThreads(room, [{ rootEvent: trigger, latestReply }]);
-    expect(room.getThread('$wake')?.length).toBe(0);
-    const { projection, view } = projectRoom(rows, { room });
-    expect(projection.rows).toEqual(rows);
-    expect(view.breaks.has('$answer')).toBe(true);
-  });
-
-  it('keeps an automated related attachment caption above its folded answer', () => {
-    const { room } = fixture();
-    const key = 'org.example.source_id';
-    const caption = event('$wake', 10, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Check this attached report',
-      'com.mindroom.source_kind': 'scheduled',
-      [key]: 'report',
-    });
-    const file = event('$file', 10, 'm.room.message', {
-      msgtype: 'm.file',
-      body: 'Report',
-      url: 'mxc://example.org/report',
-      [key]: 'report',
-    });
-    const answer = quietAnswer({ 'm.relates_to': replyTo('$wake') });
-    const rows = [caption, file, answer];
-    const relatedAttachments = { keys: [key] };
-    const sends = attachmentSendRows({ room, rows, relatedAttachments });
-    expect(sends.byAnchor.get('$wake')?.members).toEqual([caption, file]);
-    expect(projectRoom(rows, { room }).projection.rows).not.toContain(caption);
-    const isSkipped = hiddenBeforeAttachmentSendFolding(sends, () => false);
-    const { view, projection } = projectRoom(
-      rows,
-      { room, relatedAttachmentKeys: [key] },
-      isSkipped
-    );
-    expect(projection.rows).toContain(caption);
-    expect(view.breaks.has('$answer')).toBe(true);
-  });
-
-  it('lets a native attachment send own its completed quiet caption', async () => {
-    const { add, renderThread, room } = await liveThread();
-    const relation = { rel_type: RelationType.Thread, event_id: ROOT };
-    const part = { id: 'report', version: 2, total: 2 };
-    const file = event('$file', 20, 'm.room.message', {
-      msgtype: 'm.file',
-      body: 'Report',
-      url: 'mxc://example.org/report',
-      'm.relates_to': relation,
-      [SUBMISSION_CONTENT_KEY]: { ...part, index: 0, role: 'attachment', more: true },
-    });
-    const caption = quietAnswer({
-      'm.relates_to': relation,
-      [SUBMISSION_CONTENT_KEY]: { ...part, index: 1, role: 'caption', more: false },
-    });
-    const { result } = renderThread();
-    const other = event('$other', 25, 'm.room.message', {
-      ...completion,
-      'm.relates_to': relation,
-    });
-    await act(() => add(file, other, caption));
-    const { threadEvents, quietProjection } = result.current;
-    const sends = attachmentSendRows({ room, rows: threadEvents });
-    expect(sends.byAnchor.get('$file')?.caption).toBe(caption);
-    expect(quietProjection?.view.breaks.get('$other')?.fold.eventIds).toEqual(['$other']);
-  });
-
-  it.each<readonly [string, Record<string, unknown>]>([
-    ...['failed', 'timeout', 'running'].map(
-      (status) =>
-        [
-          `a ${status} compaction`,
-          {
-            'io.mindroom.compactions': [
-              { id: 'compaction', phase: 'pre_turn', after_tool: 0, before_tokens: 120, status },
-            ],
-          },
-        ] as const
-    ),
-    ['a live stream', { 'io.mindroom.stream_status': 'streaming' }],
-    ['an interrupted stream', { 'io.mindroom.stream_status': 'interrupted' }],
-    ['an errored run', { 'io.mindroom.ai_run': { version: 1, status: 'error' } }],
-    [
-      'a failed tool',
-      { 'io.mindroom.tool_trace': { version: 2, events: [{ ...toolCall, is_error: true }] } },
-    ],
-    ['an approval', { 'io.mindroom.stream_status': 'approval_pending' }],
-    [
-      'a notice control',
-      { msgtype: 'm.notice', 'io.mindroom.ui_action': { type: 'open_settings' } },
-    ],
-    ['no finish evidence', { 'io.mindroom.stream_status': undefined }],
-    ['real prose', { body: 'NO_REPLY because of a finding' }],
-    ['real formatted prose', { formatted_body: '<p>Finding</p>' }],
-    ['an unverified marker', { body: '🔧 `sample_lookup` [1]\nNO_REPLY' }],
-  ])('keeps %s visible in the room', (_label, content) => {
-    const { room } = fixture();
-    expect(planSilentRunFolds([quietAnswer(content)], () => false, { room })).toEqual([]);
-  });
-
-  it('reprojects a hydrated latest reply sidecar without taking its reply relation', async () => {
-    const { mx, room } = fixture();
-    const prompt = event('$wake', 10, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Sample automated prompt',
-      'com.mindroom.source_kind': 'scheduled',
-    });
-    const answer = quietAnswer({ body: 'Starting check', 'm.relates_to': replyTo('$wake') });
-    const preview = (file: string) => ({
-      ...completion,
-      msgtype: 'm.file',
-      url: `mxc://example.org/${file}`,
-      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-    });
-    const replace = (id: string, ts: number, content: Record<string, unknown>) => {
-      answer.makeReplaced(
-        event(id, ts, 'm.room.message', {
-          ...content,
-          'm.new_content': content,
-          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
-        })
-      );
-      mx.emit(MatrixEventEvent.Replaced, answer);
-    };
-    const latest = preview('latest');
-    replace('$latest-edit', 40, latest);
-    const { result } = renderQuietRoomFolds(room, [prompt, answer]);
-    const folded = () => {
-      const fold = result.current.view.breaks.get('$answer')?.fold;
-      return fold && 'runs' in fold ? fold : undefined;
-    };
-    expect(folded()).toBeUndefined();
-    const full = {
-      ...completion,
-      body: '🔧 `sample_lookup` [1]\n\nNO_REPLY',
-      formatted_body: '<p>🔧 <code>sample_lookup</code> [1]</p><p>NO_REPLY</p>',
-      'io.mindroom.tool_trace': { version: 2, events: [toolCall] },
-      'm.relates_to': replyTo('$other'),
-    };
-    await act(async () => {
-      await hydrateLongTextSource(getLongTextSource(latest)!, async () => JSON.stringify(full), mx);
-    });
-    expect(folded()?.runs[0]?.wake?.event).toBe(prompt);
-    expect(folded()?.runs[0]?.content).toEqual(full);
-    render(
-      <MatrixClientProvider value={mx}>
-        <SilentRunBreak runs={folded()!.runs} />
-      </MatrixClientProvider>
-    );
-    fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
-    fireEvent.click(screen.getByRole('button', { name: /no reply/i }));
-    expect(screen.getByText('sample_lookup')).toBeTruthy();
-    expect(screen.queryByText('NO_REPLY', { exact: true, normalizer: (text) => text })).toBeNull();
-
-    const newer = preview('newer');
-    act(() => replace('$newer-edit', 50, newer));
-    expect(folded()).toBeUndefined();
-    await act(async () => {
-      await hydrateLongTextSource(getLongTextSource(newer)!, async () => 'invalid json', mx);
-    });
-    expect(folded()).toBeUndefined();
-  });
-
-  it.each([
-    { ...completion, body: 'A finding' },
-    {
-      ...completion,
-      'io.mindroom.tool_trace': { version: 2, events: [{ ...toolCall, is_error: true }] },
-    },
-  ])('keeps a finding or failure in a hydrated reply visible: %j', async (full) => {
-    const { mx, room } = fixture();
-    const answer = quietAnswer({
-      msgtype: 'm.file',
-      url: 'mxc://example.org/visible',
-      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-    });
-    const source = getLongTextSource(answer.getContent<Record<string, unknown>>())!;
-    await hydrateLongTextSource(source, async () => JSON.stringify(full), mx);
-    expect(planSilentRunFolds([answer], () => false, { room })).toEqual([]);
-  });
-
-  it('reprojects an unchanged reply when room-aware trust changes', () => {
-    const { room } = fixture();
-    const answer = quietAnswer();
-    answer.event.sender = ROSTER_AGENT;
-    const { result } = renderQuietRoomFolds(room, [answer]);
-    expect(result.current.view.breaks.has('$answer')).toBe(false);
-    act(() => setKnownMindroomAgents(ME, new Set([ROSTER_AGENT])));
-    expect(result.current.view.breaks.has('$answer')).toBe(true);
-  });
-
-  it('does not scan formatted tool markers for completed replies with a visible finding', () => {
-    const { room } = fixture();
-    const scan = vi.spyOn(messageCopyText, 'scanToolMarkerLines');
-    try {
-      const answer = quietAnswer({
-        body: '🔧 `sample_lookup` [1]\nNO_REPLY\nA real finding',
-        formatted_body:
-          '<p>🔧 <code>sample_lookup</code> [1]</p><p>NO_REPLY</p><p>A real finding</p>',
-        'io.mindroom.tool_trace': { version: 2, events: [toolCall] },
-      });
-      expect(planSilentRunFolds([answer], () => false, { room })).toEqual([]);
-      expect(scan).not.toHaveBeenCalled();
-    } finally {
-      scan.mockRestore();
-    }
-  });
-
-  it('keeps a Slack follow-up visible but pairs a room-mode answer with an automated todo wake', () => {
-    const { room } = fixture();
-    const roomReply = (id: string) => ({ 'io.mindroom.in_reply_to': { event_id: id } });
-    const hook = (id: string, source: string) =>
-      event(id, 10, 'm.room.message', {
-        msgtype: 'm.text',
-        body: 'Review the sample change',
-        'com.mindroom.source_kind': 'hook_dispatch',
-        'com.mindroom.hook_source': source,
-        'com.mindroom.original_sender': MEMBER,
-      });
-    const slack = hook('$slack', 'slack/C123/123.456');
-    const todo = hook('$todo', 'todo_poke');
-    const slackAnswer = quietAnswer({ 'm.relates_to': replyTo('$slack') });
-    const todoAnswer = quietAnswer({ 'm.relates_to': roomReply('$todo') });
-    const plan = (events: MatrixEvent[]) => planSilentRunFolds(events, () => false, { room });
-    expect.soft(plan([slack, slackAnswer])[0]?.runs[0]?.wake).toBeUndefined();
-    expect.soft(plan([todo, todoAnswer])[0]?.runs[0]?.wake?.event).toBe(todo);
-    const finding = event('$finding', 40, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'A real finding',
-      'm.relates_to': roomReply('$todo'),
-    });
-    expect(plan([todo, todoAnswer, finding])[0]?.runs[0]?.wake).toBeUndefined();
-    expect(
-      plan([todo, quietAnswer({ 'm.relates_to': replyTo('$todo') }), finding])[0]?.runs[0]?.wake
-    ).toBeUndefined();
-  });
-
-  it.each([false, true])('gives an absorbed wake exactly one owner (owner first=%s)', (first) => {
-    const { room } = fixture();
-    const trigger = wake('$trigger', 20);
-    const skipped = event('$skipped', 25);
-    const left = event('$left', 10, 'm.room.message', completion);
-    const right = event('$right', 30, 'm.room.message', completion);
-    const other = event('$other', 35);
-    const audit = run('$audit', first ? 0 : 40);
-    const rows = first
-      ? [audit, other, left, trigger, skipped, right]
-      : [left, trigger, skipped, right, other, audit];
-    const folds = planSilentRunFolds(rows, (row) => row === skipped, { room });
-    const projection = projectRoomRows(
-      rows,
-      [],
-      viewMembershipFolds([], () => false, folds)
-    );
-    const auditIndex = first ? 0 : 2;
-    const quiet = folds.find(({ key }) => key === '$left');
-    expect(quiet?.spanIds).toEqual(['$left', '$skipped', '$right']);
-    expect(folds.map((fold) => heldFoldHeight(new Map([['$trigger', 100]]), fold))).toEqual(
-      first ? [100, 0] : [0, 100]
-    );
-    expect(projection.foldedRows.get('$trigger')).toBe(auditIndex);
-    expect(projection.foldedRows.get('$skipped')).toBe(first ? 2 : 0);
-  });
-
-  it('hydrates the long-text wake of a legacy audit and labels its actual trigger kind', async () => {
-    const { mx, room } = fixture();
-    const metadata = {
-      'com.mindroom.source_kind': 'external_trigger',
-      'io.mindroom.external_trigger.kind': 'custom.sample',
-    };
-    vi.spyOn(mx, 'getVersions').mockResolvedValue({ versions: [], unstable_features: {} });
-    const fullPrompt = 'Hydrated prompt with the full trigger context';
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        Response.json({
-          msgtype: 'm.text',
-          body: fullPrompt,
-          ...metadata,
-        })
-      )
-    );
-    const trigger = event('$trigger', 10, 'm.room.message', {
-      msgtype: 'm.file',
-      body: 'Prompt preview',
-      url: 'mxc://example.org/prompt',
-      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-      ...metadata,
-    });
-    const audit = run('$audit', 20, { description: undefined });
-    const [fold] = planSilentRunFolds([trigger, audit], () => false, { room });
-    expect(fold?.spanIds).toContain('$trigger');
-    render(
-      <MatrixClientProvider value={mx}>
-        <SilentRunBreak runs={fold!.runs} />
-      </MatrixClientProvider>
-    );
-    fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
-    fireEvent.click(screen.getByRole('button', { name: /custom\.sample/ }));
-    expect(await screen.findByText(fullPrompt)).toBeTruthy();
-  });
-
-  it.each([
-    ['plain automation', {}],
-    ['chat action', { 'io.mindroom.ui_action': {} }],
-    ['human relay', { 'com.mindroom.source_kind': 'trusted_internal_relay' }],
-    ['unmarked preview', {}],
-    ['plugin renderer', { 'sample.renderer': true }],
-  ] satisfies [string, Record<string, unknown>][])(
-    'validates the hydrated generic wake: %s',
-    async (kind, extra) => {
-      const { mx, room } = fixture();
-      const automation = { 'com.mindroom.source_kind': 'hook_dispatch' };
-      const preview = {
-        msgtype: 'm.file',
-        body: 'Short preview',
-        url: 'mxc://example.org/generic-wake',
-        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-        ...(kind !== 'unmarked preview' && automation),
-      };
-      const prompt = event('$hook', 10, 'm.room.message', preview);
-      const between = event('$human', 20, 'm.room.message', {
-        msgtype: 'm.text',
-        body: 'Keep this',
-      });
-      between.event.sender = MEMBER;
-      const answer = quietAnswer({ 'm.relates_to': replyTo('$hook') });
-      const { result } = renderQuietRoomFolds(room, [prompt, between, answer]);
-      expect(result.current.rows.rows).toContain(prompt);
-      const full = {
-        msgtype: 'm.text',
-        body: 'Review the entire sample report, including its final section.',
-        ...automation,
-        ...extra,
-      };
-      const renderer = vi.spyOn(messageRenderers, 'pickRenderer').mockImplementation((_, item) =>
-        item?.content['sample.renderer'] === true
-          ? {
-              id: 'sample',
-              tag: 'sample@1',
-              renderer: { match: () => true, Component: () => null },
-            }
-          : undefined
-      );
-      try {
-        await act(async () => {
-          await hydrateLongTextSource(
-            getLongTextSource(preview)!,
-            async () => JSON.stringify(full),
-            mx
-          );
-        });
-      } finally {
-        renderer.mockRestore();
-      }
-      if (kind !== 'plain automation') {
-        expect(result.current.rows.rows).toContain(prompt);
-        return;
-      }
-      expect(ids(result.current.rows.rows)).toEqual(['$human', '$answer']);
-      expect(result.current.rows.foldedRows.get('$hook')).toBe(1);
-      const fold = result.current.view.breaks.get('$answer')?.fold;
-      if (!fold || !('runs' in fold)) throw new Error('Expected a quiet fold');
-      render(
-        <MatrixClientProvider value={mx}>
-          <SilentRunBreak runs={fold.runs} />
-        </MatrixClientProvider>
-      );
-      fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: /no reply/i }));
-        await import('../messages/agent-run/Reasoning');
-      });
-      expect(screen.getByText(full.body)).toBeTruthy();
-      expect(screen.queryByText(preview.body)).toBeNull();
-      const newer = { ...preview, url: 'mxc://example.org/newer-wake' };
-      act(() => {
-        prompt.makeReplaced(
-          event('$newer', 40, 'm.room.message', {
-            ...newer,
-            'm.new_content': newer,
-            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$hook' },
-          })
-        );
-        mx.emit(MatrixEventEvent.Replaced, prompt);
-      });
-      expect(result.current.rows.rows).toContain(prompt);
-    }
-  );
-
-  it('renders formatted links in an expanded generic wake', () => {
-    const { mx, room } = fixture();
-    const prompt = event('$hook', 10, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Read the sample report',
-      format: 'org.matrix.custom.html',
-      formatted_body: '<p>Read the <a href="https://example.org/report">sample report</a></p>',
-      'com.mindroom.source_kind': 'hook_dispatch',
-      'com.mindroom.hook_source': 'webhook',
-    });
-    const answer = quietAnswer({ 'm.relates_to': replyTo('$hook') });
-    const [fold] = planSilentRunFolds([prompt, answer], () => false, { room });
-    render(
-      <MatrixClientProvider value={mx}>
-        <SilentRunBreak runs={fold!.runs} viewerId={ME} />
-      </MatrixClientProvider>
-    );
-    fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
-    fireEvent.click(screen.getByRole('button', { name: /no reply/i }));
-    expect(screen.getByRole('link', { name: 'sample report' }).getAttribute('href')).toBe(
-      'https://example.org/report'
-    );
-  });
-
-  it('only strips tool markers verified against the body, HTML and trace', () => {
-    const { room } = fixture();
-    const answer = quietAnswer({
-      body: '🔧 `sample_lookup` [1]\n\nNO_REPLY',
-      format: 'org.matrix.custom.html',
-      formatted_body: '<p>🔧 <code>sample_lookup</code> [1]</p><p>NO_REPLY</p>',
-      'io.mindroom.tool_trace': { version: 2, events: [toolCall] },
-    });
-    expect(planSilentRunFolds([answer], () => false, { room })).toMatchObject([
-      { eventIds: ['$answer'] },
-    ]);
-    answer.event.content!.formatted_body =
-      '<blockquote>🔧 <code>sample_lookup</code> [1]</blockquote><p>NO_REPLY</p>';
-    expect(planSilentRunFolds([answer], () => false, { room })).toEqual([]);
-  });
-
-  it.each([
-    'spoofed reply',
-    'spoofed wake',
-    'human relay',
-    'unknown source',
-    'fallback',
-    'another response',
-    'linked wake',
-    'linked reply',
-    'one answer',
-  ])('folds only the attributable rows: %s', (scenario) => {
-    const { room } = fixture();
-    const todo = event('$wake', 10, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Sample automated prompt',
-      'com.mindroom.source_kind':
-        scenario === 'human relay'
-          ? 'hook'
-          : scenario === 'unknown source'
-            ? 'unknown_dispatch'
-            : 'scheduled',
-      'com.mindroom.original_sender': MEMBER,
-    });
-    if (scenario === 'spoofed wake') todo.event.sender = MEMBER;
-    const answer = quietAnswer({
-      'm.relates_to':
-        scenario === 'fallback'
-          ? {
-              ...replyTo('$wake'),
-              rel_type: RelationType.Thread,
-              event_id: ROOT,
-              is_falling_back: true,
-            }
-          : replyTo('$wake'),
-    });
-    if (scenario === 'spoofed reply') answer.event.sender = MEMBER;
-    const unrelated = event('$unrelated', 20, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Keep visible',
-    });
-    const finding = event('$finding', 40, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Real finding',
-      'm.relates_to': replyTo('$wake'),
-    });
-    const rows = [todo, unrelated, answer, ...(scenario === 'another response' ? [finding] : [])];
-    const keepIds = new Set(
-      scenario === 'linked wake' ? ['$wake'] : scenario === 'linked reply' ? ['$answer'] : []
-    );
-    const folds = planSilentRunFolds(rows, () => false, { room, keepIds });
-    const view = viewMembershipFolds([], () => false, folds);
-    const projection = projectRoomRows(rows, [], view);
-    const showWake = scenario !== 'one answer';
-    expect(ids(projection.rows)).toEqual([
-      ...(showWake ? ['$wake'] : []),
-      '$unrelated',
-      '$answer',
-      ...(scenario === 'another response' ? ['$finding'] : []),
-    ]);
-    expect(view.breaks.has('$answer')).toBe(!['linked reply', 'spoofed reply'].includes(scenario));
-    expect(projection.foldedRows.get('$wake')).toBe(
-      showWake ? undefined : projection.foldedRows.get('$answer')
-    );
-  });
-
   it.each(['adjacent', 'visible reply', 'forged audit'])(
     'projects live checks: %s',
     async (scenario) => {
+      const { mx, room } = fixture();
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+      vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
+      const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
       const root = wake(ROOT, 0);
-      const { mx, room, add, renderThread } = await liveThread(root);
-      const { result } = renderThread();
+      await add(root);
+      const thread = room.createThread(ROOT, root, [], false);
+      thread.initialEventsFetched = true;
+      const { result } = renderHook(() =>
+        useThreadRenderState({
+          room,
+          roomTimelineSet: room.getUnfilteredTimelineSet(),
+          threadId: ROOT,
+          thread,
+          threadInitialCacheHydrated: true,
+        })
+      );
       const midnight = new Date(2026, 10, 2).getTime() - now;
       const visible = wake('$visible', midnight - 10);
       for (const [n, offset] of [
@@ -1655,13 +1108,13 @@ describe('silent scheduled audits', () => {
         redaction.event.redacts = thinking.getId();
         await act(() => add(redaction));
       }
-      const { threadEvents, threadEventIndexMap, quietProjection } = result.current;
+      const { threadEvents, threadEventIndexMap, silentRuns } = result.current;
       expect(threadEvents[0]).toBe(root);
       for (const n of [1, 2, 3, 4]) {
         const anchor = scenario !== 'adjacent' && n >= 3 ? '$audit-3' : '$audit-1';
         expect(threadEventIndexMap.get(`$wake-${n}`)).toBe(threadEventIndexMap.get(anchor));
       }
-      const audits = [...(quietProjection?.view.breaks.values() ?? [])].flatMap(({ fold }) =>
+      const audits = [...(silentRuns?.breaks.values() ?? [])].flatMap(({ fold }) =>
         'runs' in fold ? [fold.runs] : []
       );
       expect(audits.map((group) => group.length)).toEqual(
@@ -1693,7 +1146,7 @@ describe('silent scheduled audits', () => {
         removeRun.event.redacts = '$audit-4';
         await act(() => add(removeRun));
         expect(ids(result.current.threadEvents)).toContain('$wake-4');
-        expect(result.current.quietProjection?.view.breaks.get('$audit-1')?.fold.eventIds).toEqual([
+        expect(result.current.silentRuns?.breaks.get('$audit-1')?.fold.eventIds).toEqual([
           '$audit-1',
           '$audit-2',
           '$audit-3',
@@ -1720,221 +1173,6 @@ describe('silent scheduled audits', () => {
     );
     expect(ids(projected.rows)).toEqual([ROOT, '$target-wake', '$target-run']);
     expect(projected.foldedRows.has('$target-wake')).toBe(false);
-  });
-
-  it('projects a new-thread automation prompt only inside its own thread', async () => {
-    const root = event(ROOT, 0, 'm.room.message', {
-      msgtype: 'm.text',
-      body: '@fixture Check the sample report',
-      'com.mindroom.source_kind': 'hook_dispatch',
-      'com.mindroom.hook_source': 'automation/sample',
-      'com.mindroom.per_fire_thread_root': true,
-      'com.mindroom.original_sender': MEMBER,
-    });
-    const { add, renderThread, room } = await liveThread(root);
-    const answer = quietAnswer({
-      'm.relates_to': {
-        ...replyTo(ROOT),
-        rel_type: RelationType.Thread,
-        event_id: ROOT,
-        is_falling_back: false,
-      },
-    });
-    await add(answer);
-    const { result } = renderThread();
-    expect(result.current.ownThreadEvents).toEqual([root, answer]);
-    expect(result.current.threadEvents).toEqual([answer]);
-    expect(result.current.threadEventIndexMap.get(ROOT)).toBe(0);
-    expect(result.current.quietProjection?.source[0]).toBe(root);
-    expect(result.current.quietProjection?.foldedRows.get(ROOT)).toBe(0);
-    expect(projectRoom([root, answer], { room }).projection.rows).toContain(root);
-    const keepRoot = projectThreadSilentRuns(
-      [root, answer],
-      [],
-      ROOT,
-      undefined,
-      new Set(),
-      room,
-      false,
-      0,
-      new Set([ROOT])
-    );
-    expect(keepRoot.rows).toEqual([root, answer]);
-    const fork = projectThreadSilentRuns([root, answer], [], ROOT, answer, new Set(), room);
-    expect(fork.rows).toEqual([root, answer]);
-    expect(fork.foldedRows.size).toBe(0);
-
-    await act(() =>
-      add(
-        event('$second', 40, 'm.room.message', {
-          ...completion,
-          'm.relates_to': {
-            ...replyTo(ROOT),
-            rel_type: RelationType.Thread,
-            event_id: ROOT,
-            is_falling_back: false,
-          },
-        })
-      )
-    );
-    expect(result.current.threadEvents).toContain(root);
-    expect(result.current.quietProjection?.foldedRows.has(ROOT)).toBe(false);
-  });
-
-  it('folds a new-thread scheduled prompt with its standalone quiet audit', () => {
-    const { mx, room } = fixture();
-    const body = 'Check the sample report';
-    const root = event(ROOT, 0, 'm.room.message', {
-      msgtype: 'm.text',
-      body,
-      'com.mindroom.source_kind': 'scheduled',
-      'com.mindroom.per_fire_thread_root': true,
-    });
-    const metadata = {
-      task_id: ROOT,
-      trigger_event_id: ROOT,
-      thread_id: ROOT,
-      prompt_preview: body.slice(0, 200),
-    };
-    const audit = run('$audit', 40, metadata, reference());
-    const wrongReference = run('$audit-other-thread', 40, metadata, reference('$other-thread'));
-
-    const project = (response: MatrixEvent, ...replies: MatrixEvent[]) =>
-      projectThreadSilentRuns([root, ...replies], [response], ROOT, undefined, new Set(), room);
-    const projected = project(audit);
-    expect(projected.rows).toEqual([audit]);
-    expect(projected.foldedRows.get(ROOT)).toBe(0);
-    expect(project(wrongReference).rows).toContain(root);
-    const fold = projected.view.breaks.get('$audit')?.fold;
-    if (!fold || !('runs' in fold)) throw new Error('Expected a quiet fold');
-    render(
-      <MatrixClientProvider value={mx}>
-        <SilentRunBreak runs={fold.runs} />
-      </MatrixClientProvider>
-    );
-    fireEvent.click(screen.getByRole('button', { name: /checked once/i }));
-    fireEvent.click(screen.getByRole('button', { name: /sample check/i, expanded: false }));
-    expect(screen.getAllByText(body)).toHaveLength(1);
-
-    const nativeRelation = {
-      rel_type: RelationType.Thread,
-      event_id: ROOT,
-      is_falling_back: true,
-      ...replyTo(ROOT),
-    };
-    const title = event('$title', 50, 'm.room.message', {
-      msgtype: 'm.notice',
-      body: 'Sample report',
-      [THREAD_SUMMARY_METADATA_KEY]: { version: 1, summary: 'Sample report', message_count: 1 },
-      'm.relates_to': nativeRelation,
-    });
-    const child = event('$child', 60, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'A real reply',
-      'm.relates_to': nativeRelation,
-    });
-    root.event.unsigned = { 'm.relations': { 'm.thread': { count: 1 } } };
-    expect(project(audit, title).rows).toEqual([audit, title]);
-    const untrustedTitle = new MatrixEvent({ ...wire(title), sender: MEMBER });
-    expect(project(audit, untrustedTitle).rows).toContain(root);
-    expect(
-      projectRoom([root, audit, title], { room, showThreadRepliesInRoom: true }).projection.rows
-    ).toContain(root);
-
-    root.event.unsigned = { 'm.relations': { 'm.thread': { count: 2 } } };
-    expect(project(audit, title, child).rows).toEqual([root, audit, title, child]);
-    expect(project(audit, title).rows).toEqual([root, audit, title]);
-
-    root.event.unsigned = { 'm.relations': { 'm.thread': { count: 1 } } };
-    child.setStatus(EventStatus.SENDING);
-    expect(project(audit, title, child).rows).toContain(root);
-  });
-
-  it.each([
-    'fallback',
-    'human',
-    'unloaded reply',
-    'reaction',
-    'attachment',
-    'fork',
-    'child fork',
-    'another response',
-    'non-native response',
-  ])('leaves a thread root in place when it has %s', async (reason) => {
-    const { room } = fixture();
-    const root = event(ROOT, 0, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Sample prompt',
-      'com.mindroom.source_kind': 'hook_dispatch',
-      ...(reason === 'fork' && {
-        'io.mindroom.fork': { thread_id: '$parent', event_id: '$point' },
-      }),
-      ...(reason === 'attachment' && {
-        [SUBMISSION_CONTENT_KEY]: {
-          id: 'report',
-          version: 2,
-          total: 2,
-          index: 1,
-          role: 'caption',
-          more: false,
-        },
-      }),
-    });
-    if (reason === 'human') root.event.sender = MEMBER;
-    if (reason === 'unloaded reply')
-      root.event.unsigned = { 'm.relations': { 'm.thread': { count: 2 } } };
-    if (reason === 'non-native response')
-      root.event.unsigned = { 'm.relations': { 'm.thread': { count: 1 } } };
-    const answer = quietAnswer({
-      'm.relates_to': {
-        ...replyTo(ROOT),
-        ...(reason !== 'non-native response' && { rel_type: RelationType.Thread, event_id: ROOT }),
-        is_falling_back: reason === 'fallback',
-      },
-    });
-    if (reason === 'reaction') {
-      const timeline = room.getUnfilteredTimelineSet();
-      await timeline.relations.aggregateChildEvent(
-        event('$reaction', 40, 'm.reaction', {
-          'm.relates_to': { rel_type: RelationType.Annotation, event_id: ROOT, key: '👍' },
-        }),
-        timeline,
-        root
-      );
-      expect(getEventReactions(timeline, ROOT)?.getRelations()).toHaveLength(1);
-    }
-    const events = [root, answer];
-    if (reason === 'another response')
-      events.push(
-        event('$finding', 40, 'm.room.message', {
-          msgtype: 'm.text',
-          body: 'A real finding',
-          'm.relates_to': answer.getWireContent()['m.relates_to'],
-        })
-      );
-    const forksByThread = reason === 'child fork' ? new Map([[ROOT, new Map()]]) : undefined;
-    const thread = projectThreadSilentRuns(
-      events,
-      [],
-      ROOT,
-      undefined,
-      new Set(),
-      room,
-      false,
-      0,
-      undefined,
-      { forksByThread }
-    );
-    const classic = projectRoom(events, {
-      room,
-      showThreadRepliesInRoom: true,
-      forksByThread,
-    }).projection;
-    for (const { rows, foldedRows } of [thread, classic]) {
-      expect(rows).toEqual(events);
-      expect(foldedRows.has(ROOT)).toBe(false);
-      expect(foldedRows.has('$answer')).toBe(true);
-    }
   });
 
   it('keeps the fork point when its audit sorts earlier at the same timestamp', () => {
@@ -2106,8 +1344,13 @@ describe('silent scheduled audits', () => {
         ),
       ];
       const rows = [event(ROOT, 0), ...audits, event('$after', 20)];
-      const projected = projectRoom(rows);
-      const { view } = projected;
+      const entries = rows.map((event, absoluteIndex) => ({ event, absoluteIndex }));
+      const view = viewMembershipFolds(
+        [],
+        () => false,
+        planSilentRunFolds(rows, () => false)
+      );
+      const projection = projectRoomRows(rows, entries, view);
       const thread = surface === 'thread';
       const sizing = thread
         ? threadTimelineRowSizing({
@@ -2123,20 +1366,40 @@ describe('silent scheduled audits', () => {
             compactLayout: false,
           });
       expect(sizing.estimateSize(1)).toBe(thread ? 34 : 34.5);
-      renderProjectedRoom(room, projected, {
-        readUpto: thread ? undefined : 0,
-        overrides: thread ? { threadId: ROOT, threadEvents: rows, silentRuns: view } : undefined,
+      const tiles = renderTimelineTiles({
+        virtualItems: rows.map((event, index) => ({
+          index,
+          key: event.getId()!,
+          size: 40,
+          start: index * 40,
+          end: (index + 1) * 40,
+          lane: 0,
+        })),
+        ...(thread
+          ? { threadId: ROOT, threadEvents: rows, silentRuns: view }
+          : {
+              roomWindowRows: rows,
+              membershipFolds: { view, toggle: vi.fn() },
+              roomRowEntries: projection.entries,
+              readUptoAbsoluteIndex: 0,
+            }),
+        ignoredUsersSet: new Set(),
+        showHiddenEvents: false,
+        timelineSet: room.getUnfilteredTimelineSet(),
+        focusItem: undefined,
+        messageData,
+        renderEvent: ({ eventId }) => <div>{eventId}</div>,
+        isQuietMarkerRow: () => false,
+        measureElement: vi.fn(),
       });
+      render(<>{tiles}</>);
       const pill = screen.getByRole('button', { name: /Checked once.*1 tool error/ });
       expect(pill.getAttribute('aria-expanded')).toBe('false');
       expect(screen.queryByText('Inspect the sample sensor')).toBeNull();
       expect(pill.closest('[data-index]')?.textContent).not.toContain('New Messages');
       fireEvent.click(pill);
       expect(pill.getAttribute('aria-expanded')).toBe('true');
-      const foldAnchor = pill.closest('[data-quiet-fold-id="$solo"]');
-      expect(foldAnchor?.contains(screen.getByText('Inspect the sample sensor'))).toBe(true);
-      expect(foldAnchor?.querySelector('[data-message-id]')).toBeNull();
-      expect(foldAnchor?.hasAttribute('data-quiet-reading-id')).toBe(false);
+      expect(screen.getByText('Inspect the sample sensor')).toBeTruthy();
       expect(screen.getByText('Some details were truncated.')).toBeTruthy();
       expect(screen.getByText('No reply')).toBeTruthy();
       expect(screen.getByText('fixture-$solo')).toBeTruthy();
@@ -2172,13 +1435,16 @@ describe('silent scheduled audits', () => {
         event('$tuesday-message', tuesday + 20),
       ];
       const isSkipped = () => false;
-      const projected = projectRoom(
-        rows,
-        undefined,
-        isSkipped,
-        planMembershipFolds(rows, { isSkipped, pinnedIds: new Set() })
+      const view = viewMembershipFolds(
+        planMembershipFolds(rows, { isSkipped, pinnedIds: new Set() }),
+        () => false,
+        planSilentRunFolds(rows, isSkipped)
       );
-      const { projection, view } = projected;
+      const projection = projectRoomRows(
+        rows,
+        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
+        view
+      );
       expect(ids(projection.rows)).toEqual([
         '$monday',
         '$member-1',
@@ -2192,7 +1458,7 @@ describe('silent scheduled audits', () => {
         activeRangeRef: { current: { start, end: projection.rows.length } },
         membershipFoldsRef: { current: view },
       });
-      renderProjectedRoom(room, projected, { indexes: [2 - start, 3 - start], windowStart: start });
+      renderProjectedRoom(room, projection, view, [2 - start, 3 - start], start);
 
       const date = screen.getByRole('separator');
       const auditRow = screen
@@ -2395,203 +1661,24 @@ describe('silent scheduled audits', () => {
         audit,
         event('$mounted-message', 40),
       ];
-      const projected = projectRoom(rows, undefined, (event) => skippedAudit && event === audit);
+      const view = viewMembershipFolds(
+        [],
+        () => false,
+        planSilentRunFolds(rows, (event) => skippedAudit && event === audit)
+      );
+      const projection = projectRoomRows(
+        rows,
+        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
+        view
+      );
       const wireContent = vi.spyOn(audit, 'getWireContent');
-      renderProjectedRoom(room, projected, { indexes: [3 - windowStart], windowStart, readUpto });
+      renderProjectedRoom(room, projection, view, [3 - windowStart], windowStart, readUpto);
       if (windowStart && !skippedAudit) expect(wireContent).not.toHaveBeenCalled();
       expect(!!screen.queryByText('New Messages')).toBe(showsDivider);
       expect(screen.getByText('$mounted-message')).toBeTruthy();
       expect(screen.queryByRole('button', { name: /Checked/ })).toBeNull();
     }
   );
-
-  const scheduledPrompt = (extra = {}) =>
-    event('$trigger', 20, 'm.room.message', {
-      msgtype: 'm.text',
-      body: 'Check the sample',
-      'com.mindroom.source_kind': 'scheduled',
-      'io.mindroom.scheduled_task_id': 'sample-task',
-      ...extra,
-    });
-
-  it.each(['room', 'thread'] as const)(
-    'saves the absorbed prompt in a %s audit-only fold',
-    (surface) => {
-      const { room } = fixture();
-      const thread = surface === 'thread';
-      const prompt = scheduledPrompt(
-        thread ? { 'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT } } : {}
-      );
-      const audit = run('$audit', 40, {}, thread ? reference() : {});
-      const quiet = thread
-        ? projectThreadSilentRuns([prompt], [audit], ROOT, undefined, new Set(), room)
-        : undefined;
-      const { container } = quiet
-        ? renderProjectedRoom(
-            room,
-            { entries: [], projection: quiet, view: quiet.view },
-            {
-              overrides: { threadId: ROOT, threadEvents: quiet.rows, silentRuns: quiet.view },
-            }
-          )
-        : renderProjectedRoom(room, projectRoom([prompt, audit], { room }));
-      const pill = screen.getByRole('button', { name: /Checked once/ });
-      fireEvent.click(pill);
-      expect(pill.getAttribute('aria-expanded')).toBe('true');
-      const tile = pill.closest('[data-quiet-fold-id="$audit"]')!;
-      vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 120));
-      vi.spyOn(container, 'clientHeight', 'get').mockReturnValue(120);
-      vi.spyOn(container, 'scrollHeight', 'get').mockReturnValue(800);
-      vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -50, 320, 240));
-      const place = { eventId: '$trigger', offset: -50, preserveFold: true };
-      if (thread) {
-        const memory: ThreadReadingMemory = {};
-        renderHook(() => useThreadReadingPlace(memory, container, false, { current: false }));
-        memory.capture?.();
-        expect(memory.place).toEqual(place);
-        return;
-      }
-      const memoryRef = { current: undefined as RoomRowsPlace | undefined };
-      const scrollRef = { current: container };
-      const capture = renderHook(() =>
-        useThreadReturnPlace({
-          memoryRef,
-          roomId: room.roomId,
-          eventId: undefined,
-          roomRowsShown: true,
-          latestAtTop: false,
-          scrollRef,
-        })
-      );
-      capture.unmount();
-      expect(memoryRef.current).toEqual({ roomId: room.roomId, ...place });
-    }
-  );
-
-  it('restores encrypted inline images when expanding a paired schedule', async ({
-    onTestFinished,
-  }) => {
-    const { mx, room } = fixture();
-    const valid = 'mxc://example.org/sample-image';
-    const malformed = 'mxc://example.org/invalid-image';
-    const prompt = scheduledPrompt({
-      format: 'org.matrix.custom.html',
-      formatted_body: `<p><img src="${valid}" alt="Sample image"><img src="${malformed}" alt="Invalid image"></p>`,
-      [INLINE_MEDIA_CONTENT_KEY]: {
-        [valid]: {
-          url: valid,
-          v: 'v2',
-          key: {
-            kty: 'oct',
-            key_ops: ['encrypt', 'decrypt'],
-            alg: 'A256CTR',
-            k: 'sample',
-            ext: true,
-          },
-          iv: 'sample',
-          hashes: { sha256: 'sample' },
-          mimetype: 'image/png',
-        },
-        [malformed]: { url: malformed, v: 'v1' },
-      },
-    });
-    const audit = run('$audit-inline-images', 40, { description: 'Check sample images' });
-    const projected = projectRoom([prompt, audit], { room });
-    expect(projected.projection.rows).toEqual([audit]);
-
-    const blobUrl = 'blob:sample-image';
-    const load = vi
-      .spyOn(imageOriginal, 'loadImageOriginal')
-      .mockResolvedValue(loadedImage(blobUrl));
-    onTestFinished(() => {
-      load.mockRestore();
-    });
-    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
-    vi.stubGlobal('fetch', fetch);
-    renderProjectedRoom(room, projected);
-    fireEvent.click(screen.getByRole('button', { name: /nothing to report/i }));
-    expect(load).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /check sample images/i, expanded: false }));
-
-    expect.soft(screen.queryByRole('button', { name: 'Invalid image' })).toBeNull();
-    const image = await screen.findByRole('img', { name: 'Sample image' });
-    expect(image.getAttribute('src')).toBe(blobUrl);
-    expect(load).toHaveBeenCalledExactlyOnceWith(
-      mx,
-      expect.objectContaining({
-        url: valid,
-        encInfo: expect.objectContaining({ url: valid, v: 'v2' }),
-        owner: {
-          roomId: ROOM,
-          eventId: '$trigger',
-          revisionTs: prompt.getTs(),
-          revisionId: '',
-          redacted: false,
-        },
-      })
-    );
-    expect(screen.getByText('Invalid image')).toBeTruthy();
-    expect(screen.queryByRole('img', { name: 'Invalid image' })).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it.each([false, true])(
-    'places room unread on an audit holding an unread scheduled prompt (later message=%s)',
-    (later) => {
-      const { room } = fixture();
-      const rows = [
-        event('$read', 10),
-        scheduledPrompt(),
-        run('$audit', 40, { task_id: 'sample-task' }),
-        ...(later ? [event('$later', 50)] : []),
-      ];
-      const projected = projectRoom(rows, { room });
-      const { projection } = projected;
-      expect(ids(projection.rows)).toEqual(['$read', '$audit', ...(later ? ['$later'] : [])]);
-      renderProjectedRoom(room, projected, { readUpto: 0 });
-      expect(
-        screen
-          .getByText('New Messages')
-          .closest('[data-room-row-index]')
-          ?.querySelector('[data-silent-run-break]')
-      ).toBeTruthy();
-    }
-  );
-
-  it.each([0, 2])(
-    'seeds room unread past a fold whose prompt precedes an unread message (window start=%s)',
-    (windowStart) => {
-      const { room } = fixture();
-      const rows = [
-        scheduledPrompt(),
-        event('$unread', 30),
-        run('$audit', 40, { task_id: 'sample-task' }),
-        event('$later', 50),
-      ];
-      const projected = projectRoom(rows, { room });
-      const { projection } = projected;
-      expect(ids(projection.rows)).toEqual(['$unread', '$audit', '$later']);
-      renderProjectedRoom(room, projected, {
-        indexes: [2 - windowStart],
-        windowStart,
-        readUpto: 0,
-      });
-      expect(screen.getByText('$later')).toBeTruthy();
-      expect(screen.queryByText('New Messages')).toBeNull();
-    }
-  );
-
-  it('does not advance room unread past an already-read reply with a bare audit in its fold', () => {
-    const { room } = fixture();
-    const rows = [quietAnswer(), run('$audit', 40), event('$later', 50)];
-    const projected = projectRoom(rows, { room });
-    const { projection } = projected;
-    expect(ids(projection.rows)).toEqual(['$answer', '$later']);
-    renderProjectedRoom(room, projected, { readUpto: 0 });
-    expect(
-      screen.getByText('New Messages').closest('[data-room-row-index]')?.textContent
-    ).toContain('$later');
-  });
 
   it('folds the window as a unit and shows the newest ten runs before the full list and inline sub-disclosure', () => {
     const { room } = fixture();
@@ -2610,11 +1697,31 @@ describe('silent scheduled audits', () => {
             }
       )
     );
-    const projected = projectRoom(rows);
-    const { projection } = projected;
+    const view = viewMembershipFolds(
+      [],
+      () => false,
+      planSilentRunFolds(rows, () => false)
+    );
+    const projection = projectRoomRows(rows, [], view);
     expect(ids(projection.rows)).toEqual(['$0']);
     expect(rowRangeOfLoaded(projection, { start: 3, end: 6 })).toEqual({ start: 0, end: 1 });
-    renderProjectedRoom(room, projected);
+    render(
+      <>
+        {renderTimelineTiles({
+          virtualItems: [{ index: 0, key: '$0', size: 26, start: 0, end: 26, lane: 0 }],
+          roomWindowRows: projection.rows,
+          membershipFolds: { view, toggle: vi.fn() },
+          ignoredUsersSet: new Set(),
+          showHiddenEvents: false,
+          timelineSet: room.getUnfilteredTimelineSet(),
+          focusItem: undefined,
+          messageData,
+          renderEvent: () => null,
+          isQuietMarkerRow: () => false,
+          measureElement: vi.fn(),
+        })}
+      </>
+    );
     fireEvent.click(screen.getByRole('button', { name: /Checked 12 times.*1 tool error/ }));
     expect(screen.getAllByRole('button', { name: /Sample check/ })).toHaveLength(10);
     expect(screen.getAllByRole('button', { name: /Sample check/ })[0]?.textContent).toContain(
@@ -2745,17 +1852,6 @@ describe('silent scheduled audits', () => {
     fireEvent.click(screen.getByRole('button', { name: /Checked 2 updates/ }));
     expect(screen.getAllByRole('button', { name: /^Trigger/ })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: /fixture-\$/ })).toBeNull();
-  });
-
-  it('counts senders by Matrix ID when an audit has a short label and its quiet reply does not', () => {
-    const { room } = fixture();
-    const [quiet] = planSilentRunFolds([quietAnswer()], () => false, { room });
-    const audit = readSilentRun(run('$audit', 40))!;
-    const other = { ...audit, id: '$other', sender: '@mindroom_other:example.org', agent: 'other' };
-    render(<SilentRunBreak runs={[audit, ...quiet!.runs, other]} viewerId={ME} />);
-    const label = screen.getByRole('button', { name: /nothing to report/i });
-    expect(label.textContent).toContain('@fixture, @other');
-    expect(label.textContent).not.toContain('@mindroom_fixture:example.org');
   });
 
   it('shows a shared task and sender once in the panel and leaves only times and stats on its run buttons', () => {

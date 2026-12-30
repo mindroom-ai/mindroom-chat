@@ -22,6 +22,10 @@ import { getCurrentThreadIgnoreEntry } from '../event-store/threads/threadIgnore
 import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
 import { resolveOrderedRoomOverviewEvents } from '../threads/threadRoomFocus';
+import {
+  getEventEntryIndex,
+  getNextRenderableEntryIndex,
+} from '../event-store/timeline/timelineScrollUtils';
 import { collectPriorityThreadSeedPrewarmRoots } from '../threads/open/threadBootstrap';
 import { hasUnloadedOlderThreadSlice } from '../event-store/cache/threadCacheCoverage';
 
@@ -196,6 +200,15 @@ export const useRoomTimelineWindowController = (o: {
     [o.timeline.linkedTimelines, readUptoEventId]
   );
 
+  const unreadScrollAnchorIndex = useMemo(() => {
+    if (!readUptoEventId) return undefined;
+    const visibleIndex = getEventEntryIndex(threadFilteredEventEntries, readUptoEventId);
+    if (visibleIndex !== -1) return visibleIndex;
+    return readUptoAbsoluteIndex === undefined
+      ? undefined
+      : getNextRenderableEntryIndex(threadFilteredEventEntries, readUptoAbsoluteIndex);
+  }, [threadFilteredEventEntries, readUptoEventId, readUptoAbsoluteIndex]);
+
   const { classic, filteredRoomThreadActive, liveTimelineLinked, prefetchDepth, roomEntryCount } =
     o;
   const { window } = o.timeline;
@@ -248,5 +261,6 @@ export const useRoomTimelineWindowController = (o: {
     isPinThreadHidden,
     threadFilteredEventEntries,
     threadFilteredEvents,
+    unreadScrollAnchorIndex,
   };
 };

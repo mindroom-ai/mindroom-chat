@@ -30,7 +30,6 @@ import {
   SyncEngineProvider,
   type SyncEngine,
 } from '../../event-store/engine';
-import type { useThreadRenderState } from '../useThreadRenderState';
 import type { useThreadAwareTimelineRefresh } from '../useThreadAwareTimelineRefresh';
 import type { useVirtualPaginator } from '../useVirtualPaginator';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -129,11 +128,6 @@ const {
   threadRenderStateMock: {
     threadEventIndexMapRef: { current: new Map() },
     threadEvents: [] as unknown[],
-    projectQuiet: undefined as
-      | ((
-          options: Parameters<typeof useThreadRenderState>[0]
-        ) => Partial<ReturnType<typeof useThreadRenderState>>)
-      | undefined,
     loadedReplyCount: undefined as number | undefined,
     // The thread's own rows without a fork's prefix; the rows themselves when left unset.
     ownThreadEvents: undefined as ReturnType<typeof makeEvent>[] | undefined,
@@ -706,7 +700,6 @@ vi.mock('../../messages/html/react-custom-html-parser', () => ({
 
 vi.mock('../../rich-text/CustomHtml.css', () => ({
   Code: 'Code',
-  CodeBlockActionIcon: 'CodeBlockActionIcon',
 }));
 
 vi.mock('../RoomTimeline.css', () => ({
@@ -1199,7 +1192,7 @@ vi.mock('../../matrix/protocol/threadSummary', async (importOriginal) => {
 });
 
 vi.mock('../useThreadRenderState', () => ({
-  useThreadRenderState: (options: Parameters<typeof useThreadRenderState>[0]) => ({
+  useThreadRenderState: () => ({
     ...threadRenderStateMock,
     getThreadRenderEvents: () =>
       threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
@@ -1213,7 +1206,6 @@ vi.mock('../useThreadRenderState', () => ({
         }
       : threadRenderStateMock.threadEventIndexMapRef,
     threadEventIndexMap: threadRenderStateMock.threadEventIndexMapRef.current,
-    ...threadRenderStateMock.projectQuiet?.(options),
   }),
 }));
 
@@ -1706,7 +1698,6 @@ beforeEach(() => {
   clearThreadOpenSeedSnapshotsForTests();
   threadRenderStateMock.threadEventIndexMapRef.current = new Map();
   threadRenderStateMock.threadEvents = [];
-  threadRenderStateMock.projectQuiet = undefined;
   threadRenderStateMock.loadedReplyCount = undefined;
   threadRenderStateMock.ownThreadEvents = undefined;
   threadRenderStateMock.forkPointIndex = undefined;

@@ -113,29 +113,7 @@ export const isLatestAnchorInReach = (
 /**
  * A place in the room's rows: the row of `eventId` starts `offset` px below the scroll area's top.
  */
-export type ThreadReadingPlace = { eventId: string; offset: number; preserveFold?: boolean };
-export type RoomRowsPlace = ThreadReadingPlace & { roomId: string };
-
-export const QUIET_FOLD_ATTRIBUTE = 'data-quiet-fold-id';
-const QUIET_FOLD_SELECTOR = `[${QUIET_FOLD_ATTRIBUTE}]`;
-const MESSAGE_ANCHOR_SELECTOR = '[data-message-id]';
-// A tile can start with a detached audit, which cannot restore an ordinary reading place.
-const QUIET_READING_ATTRIBUTE = 'data-quiet-reading-id';
-const QUIET_READING_SELECTOR = `[${QUIET_READING_ATTRIBUTE}]`;
-const READING_ANCHOR_SELECTOR = `${MESSAGE_ANCHOR_SELECTOR}, ${QUIET_READING_SELECTOR}`;
-
-export const getQuietFoldElement = (area: HTMLElement | null, eventId: string) => {
-  for (const row of area?.querySelectorAll<HTMLElement>(QUIET_FOLD_SELECTOR) ?? []) {
-    if (row.getAttribute(QUIET_FOLD_ATTRIBUTE) === eventId) return row;
-  }
-  return null;
-};
-
-const readRowAnchor = (row: HTMLElement) => {
-  const replyId = row.getAttribute(QUIET_READING_ATTRIBUTE);
-  const eventId = replyId ?? row.getAttribute('data-message-id');
-  return eventId ? { eventId, ...(replyId && { preserveFold: true }) } : undefined;
-};
+export type RoomRowsPlace = { roomId: string; eventId: string; offset: number };
 
 /**
  * The room's row that starts highest among those in view. Measured from the scroll area's own top,
@@ -146,22 +124,20 @@ const readRoomRowsPlace = (
   scrollElement: HTMLElement,
   roomId: string
 ): RoomRowsPlace | undefined => {
-  const view = scrollElement.getBoundingClientRect();
+  const viewTop = scrollElement.getBoundingClientRect().top;
   let place: RoomRowsPlace | undefined;
   scrollElement
-    .querySelectorAll<HTMLElement>(
-      `[data-room-row-index] ${MESSAGE_ANCHOR_SELECTOR}, [data-room-row-index]${QUIET_READING_SELECTOR}`
-    )
+    .querySelectorAll<HTMLElement>('[data-room-row-index] [data-message-id]')
     .forEach((row) => {
       const { top, bottom } = row.getBoundingClientRect();
-      const offset = top - view.top;
-      if (bottom <= view.top || top >= view.bottom || (place && offset >= place.offset)) return;
-      const anchor = readRowAnchor(row);
-      if (anchor) place = { roomId, ...anchor, offset };
+      const eventId = row.getAttribute('data-message-id');
+      if (!eventId || bottom <= viewTop || (place && top - viewTop >= place.offset)) return;
+      place = { roomId, eventId, offset: top - viewTop };
     });
   return place;
 };
 
+export type ThreadReadingPlace = { eventId: string; offset: number };
 export type ThreadReadingMemory = {
   place?: ThreadReadingPlace;
   /** Event IDs of rows in groups the reader opened. */
@@ -201,12 +177,12 @@ export const useThreadReadingPlace = (
         return;
       }
       const top = view.top + readScrollPadding(scrollElement).top;
-      for (const row of scrollElement.querySelectorAll<HTMLElement>(READING_ANCHOR_SELECTOR)) {
-        const anchor = readRowAnchor(row);
-        if (!anchor?.eventId.startsWith('$')) continue;
+      for (const row of scrollElement.querySelectorAll<HTMLElement>('[data-message-id]')) {
+        const eventId = row.dataset.messageId;
+        if (!eventId?.startsWith('$')) continue;
         const box = row.getBoundingClientRect();
         if (box.bottom > top && box.top < view.bottom) {
-          memory.place = { ...anchor, offset: box.top - top };
+          memory.place = { eventId, offset: box.top - top };
           return;
         }
       }

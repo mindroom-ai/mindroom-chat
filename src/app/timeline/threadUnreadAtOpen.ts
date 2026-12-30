@@ -8,8 +8,6 @@ import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk'
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { exactThreadReceiptState, isAfterThreadReceipt } from '../matrix/receiptReadTs';
 import { captureThreadReceipts } from '../matrix/threadReceiptSnapshot';
-import { foldedRowAnchor } from './membershipFolds';
-import type { ThreadSilentRunProjection } from './useThreadSilentRuns';
 import { useViewScopedState } from './roomTimelineViewScope';
 import { closedTurnRow, type ThreadTurnFoldView } from './threadTurnFolds';
 
@@ -20,8 +18,6 @@ export type ThreadUnreadAtOpen = {
   covered: boolean;
   /** The row drawing the divider if the actual unread reply is folded. */
   dividerId?: string;
-  /** A quiet tile stands in for this unread event without revealing it. */
-  quiet?: boolean;
 };
 
 type OpeningUnreadEvidence = {
@@ -33,40 +29,21 @@ type OpeningUnreadEvidence = {
 export const projectThreadUnreadAtOpen = (
   evidence: OpeningUnreadEvidence | undefined,
   isHidden: (event: MatrixEvent, id: string) => boolean,
-  folds?: ThreadTurnFoldView,
-  quiet?: { projection: ThreadSilentRunProjection; rowIndexes: ReadonlyMap<string, number> }
+  folds?: ThreadTurnFoldView
 ): ThreadUnreadAtOpen | undefined => {
   if (!evidence) return undefined;
   const { candidates, covered } = evidence;
   let foldedUnread = false;
-  let first: ThreadUnreadAtOpen | undefined;
-  let firstIndex = Infinity;
-  let firstAtOpen = false;
   for (const [id, { row, atOpen }] of candidates) {
-    if (!atOpen && (!foldedUnread || firstAtOpen)) continue;
+    if (!atOpen && !foldedUnread) continue;
     if (isHidden(row, id)) continue;
-    const anchor = foldedRowAnchor(quiet?.projection, id);
-    const quietDivider = anchor && quiet?.projection.view.breaks.get(anchor)?.row?.unread;
-    const closed = quietDivider ? undefined : closedTurnRow(folds, id);
-    if (closed && !closed.row?.unread) {
-      // Only a closed ordinary turn can hand opening unread off to a later arrival.
-      foldedUnread = true;
-      continue;
-    }
-    const dividerId = quietDivider ? anchor : closed?.anchorId;
-    const candidate = dividerId
-      ? { candidateId: id, covered, dividerId, ...(quietDivider && { quiet: true }) }
-      : { candidateId: id, covered };
-    if (!quiet) return candidate;
-    // An absorbed prompt can move past a reply that still has its own visible row.
-    const index = quiet.rowIndexes.get(dividerId ?? id) ?? Infinity;
-    if (!first || (atOpen && !firstAtOpen) || index < firstIndex) {
-      first = candidate;
-      firstIndex = index;
-      firstAtOpen = atOpen;
-    }
+    const closed = closedTurnRow(folds, id);
+    if (!closed) return { candidateId: id, covered };
+    if (closed.row?.unread) return { candidateId: id, covered, dividerId: closed.anchorId };
+    // Only a closed turn can hand opening unread off to a reply that arrived later.
+    foldedUnread = true;
   }
-  return first ?? { candidateId: undefined, covered };
+  return { candidateId: undefined, covered };
 };
 
 /** One opening receipt boundary for both the divider and Jump, even as receipts advance. */

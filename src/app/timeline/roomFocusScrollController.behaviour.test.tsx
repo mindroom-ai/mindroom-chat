@@ -16,8 +16,6 @@ import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import {
   useReaderGestureNotification,
   useThreadReadingPlace,
-  useThreadReturnPlace,
-  type RoomRowsPlace,
   useTimelineRowJumps,
   type ThreadReadingMemory,
 } from './roomTimelineScroll';
@@ -1010,121 +1008,6 @@ it('treats the bottom of a history window as a reading place, not the live end',
   expect(memory.place).toBeUndefined();
 });
 
-it.each(['room', 'thread'] as const)(
-  'saves the reply rather than the detached audit at the top of a mixed fold: %s',
-  (surface) => {
-    const area = makeScrollArea();
-    area.style.scrollPaddingTop = '20px';
-    stubScrollGeometry(area, { scrollHeight: 1200, clientHeight: 200 }, 400);
-    vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
-    const tile = document.createElement('div');
-    tile.setAttribute('data-quiet-fold-id', '$audit');
-    tile.setAttribute('data-quiet-reading-id', '$quiet');
-    if (surface === 'room') tile.setAttribute('data-room-row-index', '0');
-    area.append(tile);
-    vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -160, 320, 640));
-    const roomMemory = { current: undefined as RoomRowsPlace | undefined };
-    const threadMemory: ThreadReadingMemory = {};
-    const scrollRef = { current: area };
-    const atLiveEnd = { current: false };
-    function ReadingPlace({ opening }: { opening?: boolean }) {
-      const place = useThreadReturnPlace({
-        memoryRef: roomMemory,
-        roomId: ROOM,
-        eventId: undefined,
-        roomRowsShown: surface === 'room',
-        latestAtTop: false,
-        scrollRef,
-      });
-      useThreadReadingPlace(
-        surface === 'thread' ? threadMemory : undefined,
-        area,
-        false,
-        atLiveEnd
-      );
-      if (opening)
-        expect(place).toMatchObject({ eventId: '$quiet', offset: -160, preserveFold: true });
-      return null;
-    }
-    const reading = render(<ReadingPlace />);
-    act(() => reading.unmount());
-    const place = surface === 'room' ? roomMemory.current : threadMemory.place;
-    expect(place).toMatchObject({
-      eventId: '$quiet',
-      offset: surface === 'room' ? -160 : -180,
-      preserveFold: true,
-    });
-    if (!place) throw new Error('Expected a saved reading place');
-    if (surface === 'room') render(<ReadingPlace opening />);
-    const threadTargets = makeTargets(
-      surface === 'thread'
-        ? {
-            ...place,
-            requestId: 6,
-            threadId: '$thread',
-            highlight: false,
-            attempts: 0,
-            restoreOffset: place.offset,
-          }
-        : undefined
-    );
-    const foldedRows = new Map([['$quiet', 0]]);
-    const { options, mocks } = setup(area, {
-      threadId: surface === 'thread' ? '$thread' : undefined,
-      threadTargets,
-      foldedRows,
-      threadEventIndexMapRef: { current: foldedRows },
-      threadFilteredEvents: [{ getId: () => '$audit' } as MatrixEvent],
-      ...(surface === 'room' && {
-        focusItem: { ...place, index: 0, scrollTo: true, highlight: false },
-      }),
-    });
-    render(<Harness options={options} />);
-    expect(mocks.scrollToElement).toHaveBeenCalledWith(tile, {
-      align: 'start',
-      behavior: 'instant',
-      offset: -180,
-    });
-    expect(mocks.setFocusItem).not.toHaveBeenCalled();
-    expect(area.querySelector('[data-message-id]')).toBeNull();
-  }
-);
-
-it.each(['room', 'thread'] as const)(
-  'returns to the same reply after an edit replaces NO_REPLY with a finding: %s',
-  (surface) => {
-    const area = makeScrollArea('$reply');
-    const row = firstRow(area);
-    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 50));
-    const place = { eventId: '$reply', offset: -180, preserveFold: true };
-    const threadTargets = makeTargets({
-      ...place,
-      requestId: 6,
-      threadId: '$thread',
-      highlight: false,
-      attempts: 0,
-      restoreOffset: place.offset,
-    });
-    const { options, mocks } = setup(area, {
-      threadId: surface === 'thread' ? '$thread' : undefined,
-      threadTargets,
-      threadEventIndexMapRef: { current: new Map([['$reply', 0]]) },
-      threadFilteredEvents: [{ getId: () => '$reply' } as MatrixEvent],
-      ...(surface === 'room' && {
-        focusItem: { ...place, index: 0, scrollTo: true, highlight: false },
-      }),
-    });
-    render(<Harness options={options} />);
-    expect(mocks.scrollToElement).toHaveBeenCalledWith(row, {
-      align: 'start',
-      behavior: 'instant',
-      offset: 0,
-    });
-    expect(mocks.setFocusItem).not.toHaveBeenCalled();
-    if (surface === 'thread') expect(threadTargets.complete).toHaveBeenCalledWith(6, true);
-  }
-);
-
 describe('jump target in an open thread', () => {
   const target: PendingThreadTarget = {
     requestId: 5,
@@ -1158,33 +1041,6 @@ describe('jump target in an open thread', () => {
     expect(cancelThreadBottomSettle).toHaveBeenCalledBefore(mocks.scrollToElement);
     expect(mocks.scrollToElement).toHaveBeenCalledBefore(threadTargets.complete);
     expect(threadTargets.advanceAttempt).not.toHaveBeenCalled();
-  });
-
-  it('scrolls to the quiet tile without focusing the underlying message', () => {
-    const area = makeScrollArea();
-    const tile = document.createElement('div');
-    tile.setAttribute('data-quiet-fold-id', target.eventId);
-    area.append(tile);
-    const threadTargets = makeTargets({
-      ...target,
-      highlight: false,
-      align: 'start',
-      preserveFold: true,
-    });
-    const { options, mocks } = setup(area, {
-      threadId: '$thread',
-      threadTargets,
-      threadEventIndexMapRef: { current: new Map([['$reply-3', 3]]) },
-    });
-    render(<Harness options={options} />);
-
-    expect(mocks.setFocusItem).not.toHaveBeenCalled();
-    expect(mocks.scrollToElement).toHaveBeenCalledWith(tile, {
-      align: 'start',
-      behavior: 'instant',
-      stopInView: false,
-    });
-    expect(threadTargets.complete).toHaveBeenCalledWith(5, true);
   });
 
   it.each([true, false])('only hides rows during the virtual restore jump (lands: %s)', (lands) => {

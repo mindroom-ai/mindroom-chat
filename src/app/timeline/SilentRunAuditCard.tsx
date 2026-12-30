@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
@@ -10,21 +10,12 @@ import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
-import { useMatrixClient, useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { useRoomOptionally } from '../matrix/hooks/useRoom';
-import { trimReplyFromBody } from '../matrix/room';
-import { getFormattedMessageBody } from '../messages/content/bodyUrls';
-import { RenderBody } from '../messages/content/RenderBody';
-import { useInlineMedia } from '../messages/content/useInlineMedia';
-import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../messages/html/react-custom-html-parser';
 import { Time } from '../messages/Time';
-import { TodoPokeMarker } from '../messages/TodoPokeMarker';
 import { TriggerWakeDetails, triggerWakeNameKey } from '../messages/TriggerWakeMarker';
 import { settingsAtom } from '../preferences/settings';
 import { useHour24Clock } from '../preferences/useHour24Clock';
 import { useSettingValue } from '../preferences/useSettingValue';
 import { revealDirectionControls } from '../ui/directional';
-import type { FoldedWake } from './quietReply';
 import type { FoldedSilentRun } from './membershipFolds';
 import {
   getContentToolTraceEvents,
@@ -36,7 +27,6 @@ import {
 } from '../matrix/protocol/toolTrace';
 import { isToolHandoff } from '../matrix/protocol/toolHandoff';
 import { formatCostUsd, getAiRunTokenParts } from '../messages/agent-run/aiRunDisplay';
-import { ToolCallMessageContext } from '../messages/agent-run/toolCallStatus';
 import {
   extractPrimaryArg,
   extractStepDetail,
@@ -51,14 +41,9 @@ import * as css from './SilentRunAuditCard.css';
 
 const KEY = 'mindroomUi.messages.silentRun';
 const DEFAULT_RUNS = 10;
-// Reasoning pulls in the full rich-text renderer; load it only when quiet work is opened.
-const ReplyReasoning = lazy(async () => ({
-  default: (await import('../messages/agent-run/Reasoning')).ReplyReasoning,
-}));
-const isTriggerCheck = ({ content, wake, taskId }: FoldedSilentRun) => {
+const isTriggerCheck = ({ content, wake }: FoldedSilentRun) => {
   const source = content[SOURCE_KIND_KEY];
   return (
-    taskId === undefined ||
     source === 'reactive_trigger' ||
     source === 'external_trigger' ||
     (source === undefined && !!wake)
@@ -117,43 +102,11 @@ const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
 };
 type Audit = ReturnType<typeof summarizeAudit>;
 const started = (run: FoldedSilentRun, locale: string) =>
-  new Date(run.startedAt ?? run.endedAt).toLocaleString(locale, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+  new Date(run.startedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 const duration = (run: FoldedSilentRun, locale: string) =>
-  run.startedAt === undefined ? undefined : formatWorkDuration(run.endedAt - run.startedAt, locale);
+  formatWorkDuration(run.endedAt - run.startedAt, locale);
 const MIDDOT = ' · ';
 const Dot = () => <span aria-hidden>·</span>;
-
-function QuietReplyWork({ run, children }: { run: FoldedSilentRun; children: ReactNode }) {
-  const mx = useOptionalMatrixClient();
-  const roomId = useRoomOptionally()?.roomId;
-  const parserOptions = useMemo(
-    () =>
-      mx
-        ? getReactCustomHtmlParser(mx, roomId, {
-            linkifyOpts: LINKIFY_OPTS,
-            matrixReferences: true,
-          })
-        : {},
-    [mx, roomId]
-  );
-  return (
-    <ToolCallMessageContext value={{ roomId, eventId: run.id }}>
-      <Suspense fallback={null}>
-        <ReplyReasoning
-          content={run.content}
-          html={undefined}
-          htmlReactParserOptions={parserOptions}
-        >
-          {null}
-        </ReplyReasoning>
-      </Suspense>
-      {children}
-    </ToolCallMessageContext>
-  );
-}
 
 function SilentRunAuditCard({
   run,
@@ -162,17 +115,14 @@ function SilentRunAuditCard({
   senderLabel,
   embedded,
   showSender = true,
-  children,
 }: Audit & {
   embedded?: boolean;
   showSender?: boolean;
-  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const info = getAiRunInfo(run.content);
   const tokens = info && getAiRunTokenParts(info)?.total;
-  const taskId = run.taskId ?? run.wake?.content['io.mindroom.scheduled_task_id'];
   const metadata = [
     !embedded && started(run, locale),
     !embedded && duration(run, locale),
@@ -180,33 +130,13 @@ function SilentRunAuditCard({
     tokens && t('mindroomUi.messages.compactionSeam.value.tokens', { n: tokens }),
     info?.costUsd !== undefined && formatCostUsd(info.costUsd, locale),
   ].filter(Boolean);
-  const tools = calls.length > 0 && (
-    <div className={css.AuditTools}>
-      {calls.map(([id, call]) => {
-        const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
-        return (
-          <LiveStepRow
-            key={id}
-            state={auditStepState(call)}
-            toolName={call.name}
-            arg={extractPrimaryArg(args)}
-            detailText={extractStepDetail(call.name, args)}
-            startedAt={toolStartedAt(call)}
-            endedAt={toolEndedAt(call)}
-            output={normalizeToolOutput(call.progress)}
-            result={normalizeToolOutput(call.result_preview)}
-          />
-        );
-      })}
-    </div>
-  );
   return (
     <div
       className={embedded ? `${css.AuditCard} ${css.AuditInset}` : css.AuditCard}
       data-silent-run-card=""
     >
       <div className={css.AuditLine}>
-        {!embedded && (title || run.taskId) && (
+        {!embedded && (
           <strong>
             <bdi>{title ?? t('roomTriggers.kind.unknown')}</bdi>
           </strong>
@@ -220,64 +150,48 @@ function SilentRunAuditCard({
           )}
         </span>
       </div>
-      {(metadata.length > 0 || typeof taskId === 'string') && (
-        <div className={css.AuditMeta}>
-          {metadata.length > 0 && <bdi>{metadata.join(MIDDOT)}</bdi>}
-          {typeof taskId === 'string' && (
-            <>
-              {metadata.length > 0 && <Dot />}
-              <span className={css.AuditId}>
-                <bdi>
-                  <code>{taskId}</code>
-                </bdi>
-                <StepCopyButton text={taskId} copyLabel={t('roomSchedules.copyId')} />
-              </span>
-            </>
-          )}
-        </div>
-      )}
-      {run.prompt && (!run.wake || run.wake.notice) && (
+      <div className={css.AuditMeta}>
+        {metadata.length > 0 && (
+          <>
+            <bdi>{metadata.join(MIDDOT)}</bdi>
+            <Dot />
+          </>
+        )}
+        <span className={css.AuditId}>
+          <bdi>
+            <code>{run.taskId}</code>
+          </bdi>
+          <StepCopyButton text={run.taskId} copyLabel={t('roomSchedules.copyId')} />
+        </span>
+      </div>
+      {run.prompt && (
         <div dir="auto" className={css.AuditPrompt}>
           {run.prompt}
         </div>
       )}
-      {run.taskId === undefined ? <QuietReplyWork run={run}>{tools}</QuietReplyWork> : tools}
+      {calls.length > 0 && (
+        <div className={css.AuditTools}>
+          {calls.map(([id, call]) => {
+            const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
+            return (
+              <LiveStepRow
+                key={id}
+                state={auditStepState(call)}
+                toolName={call.name}
+                arg={extractPrimaryArg(args)}
+                detailText={extractStepDetail(call.name, args)}
+                startedAt={toolStartedAt(call)}
+                endedAt={toolEndedAt(call)}
+                output={normalizeToolOutput(call.progress)}
+                result={normalizeToolOutput(call.result_preview)}
+              />
+            );
+          })}
+        </div>
+      )}
       {run.truncated && (
         <div className={css.AuditMuted}>{t('mindroomUi.messages.silentRun.truncated')}</div>
       )}
-      {children}
-    </div>
-  );
-}
-
-function WakeBody({ wake }: { wake: FoldedWake }) {
-  const mx = useMatrixClient();
-  const roomId = wake.event.getRoomId();
-  const inlineMedia = useInlineMedia(wake.content, wake.event);
-  const parserOptions = useMemo(
-    () =>
-      getReactCustomHtmlParser(mx, roomId, {
-        linkifyOpts: LINKIFY_OPTS,
-        matrixReferences: true,
-      }),
-    [mx, roomId]
-  );
-  const { body } = wake.content;
-  if (typeof body !== 'string') return null;
-  const customBody = getFormattedMessageBody(wake.content);
-  return (
-    <div
-      dir="auto"
-      className={css.AuditPrompt}
-      style={customBody ? { whiteSpace: 'normal' } : undefined}
-    >
-      <RenderBody
-        body={trimReplyFromBody(body)}
-        customBody={customBody}
-        htmlReactParserOptions={parserOptions}
-        linkifyOpts={LINKIFY_OPTS}
-        inlineMedia={inlineMedia}
-      />
     </div>
   );
 }
@@ -286,31 +200,22 @@ function AuditRunRow({
   audit,
   sharedTitle,
   sharedSender,
-  renderReplyDetails,
 }: {
   audit: Audit;
   sharedTitle?: string;
   sharedSender?: string;
-  renderReplyDetails?: (run: FoldedSilentRun) => ReactNode;
 }) {
   const { run, title, calls, errors } = audit;
   const { t } = useTranslation();
   const [hour24Clock] = useHour24Clock();
   const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
   const wake = run.wake;
-  const notice = wake?.notice;
-  const trigger = notice?.kind === 'trigger-wake' ? notice.wake : undefined;
-  const nameKey = triggerWakeNameKey(trigger);
+  const nameKey = triggerWakeNameKey(wake?.info);
   const name = nameKey
     ? t(nameKey)
-    : notice?.kind === 'todo-poke'
-      ? t('mindroomUi.messages.todoPokeMarker.readyCount', { count: notice.poke.totalCount })
-      : revealDirectionControls(
-          run.description ??
-            trigger?.kind ??
-            title ??
-            t(run.taskId ? 'roomTriggers.kind.unknown' : `${KEY}.noReport`)
-        );
+    : revealDirectionControls(
+        run.description ?? wake?.info.kind ?? title ?? t('roomTriggers.kind.unknown')
+      );
   const locale = useAppLanguageCode();
   const [open, setOpen] = usePersistedDisclosure(`${DISCLOSURE_KEY_PREFIX}silent-card:${run.id}`);
   return (
@@ -353,25 +258,14 @@ function AuditRunRow({
       </button>
       {open && (
         <>
-          {wake &&
-            (notice?.kind === 'trigger-wake' ? (
-              <TriggerWakeDetails
-                wake={notice.wake}
-                roomId={wake.event.getRoomId()}
-                event={wake.event}
-              />
-            ) : notice?.kind === 'todo-poke' ? (
-              <TodoPokeMarker
-                poke={notice.poke}
-                ts={wake.event.getTs()}
-                senderId={wake.event.getSender()}
-              />
-            ) : (
-              <WakeBody wake={wake} />
-            ))}
-          <SilentRunAuditCard {...audit} embedded showSender={!sharedSender}>
-            {renderReplyDetails?.(run)}
-          </SilentRunAuditCard>
+          {wake && (
+            <TriggerWakeDetails
+              wake={wake.info}
+              roomId={wake.event.getRoomId()}
+              event={wake.event}
+            />
+          )}
+          <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />
         </>
       )}
     </div>
@@ -381,11 +275,9 @@ function AuditRunRow({
 export function SilentRunBreak({
   runs,
   viewerId,
-  renderReplyDetails,
 }: {
   runs: readonly FoldedSilentRun[];
   viewerId?: string;
-  renderReplyDetails?: (run: FoldedSilentRun) => ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const [hour24Clock] = useHour24Clock();
@@ -403,12 +295,7 @@ export function SilentRunBreak({
   const name = first?.run.description;
   const sharedTitle =
     name && audits.every(({ run }) => run.description === name) ? name : undefined;
-  const labelsBySender = new Map<string, string>();
-  for (const { run, senderLabel } of audits) {
-    if (!labelsBySender.has(run.sender) || senderLabel !== run.sender)
-      labelsBySender.set(run.sender, senderLabel);
-  }
-  const senders = [...labelsBySender.values()];
+  const senders = [...new Set(audits.map(({ senderLabel }) => senderLabel))];
   const sharedSender = sharedTitle && senders.length === 1 ? senders[0] : undefined;
   const latest = audits.reduce((ts, { run }) => Math.max(ts, run.endedAt), 0);
   const errors = audits.reduce((total, audit) => total + audit.errors, 0);
@@ -468,7 +355,7 @@ export function SilentRunBreak({
       {open && (
         <div className={css.AuditPanel}>
           {only ? (
-            <SilentRunAuditCard {...only}>{renderReplyDetails?.(only.run)}</SilentRunAuditCard>
+            <SilentRunAuditCard {...only} />
           ) : (
             <>
               {sharedTitle && (
@@ -492,7 +379,6 @@ export function SilentRunBreak({
                     audit={audit}
                     sharedTitle={sharedTitle}
                     sharedSender={sharedSender}
-                    renderReplyDetails={renderReplyDetails}
                   />
                 ))}
               {!all && count > DEFAULT_RUNS && (

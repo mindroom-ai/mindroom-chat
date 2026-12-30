@@ -1,4 +1,12 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
+import type { ClientConfig } from '../config/useClientConfig';
+import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
+import {
+  parseWorkflowRunCard,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../matrix/protocol/workflowRunContent';
+import { readTriggerHealth } from '../matrix/protocol/triggerHealth';
+import { pickRenderer } from '../plugins/messageRenderers';
 import {
   getTimelineMessageKind,
   isRowlessTimelineEvent,
@@ -32,6 +40,38 @@ export const threadRowAuthor = (
   return fromAgent ? 'agent' : 'person';
 };
 
+/**
+ * Whether a row stays visible in a folded turn (`ThreadTurnRules.keepsRow`): plugin cards,
+ * notices with buttons, and agent trigger health notices.
+ */
+export const isTurnCard = (
+  event: MatrixEvent,
+  content: Record<string, unknown>,
+  config: ClientConfig | undefined,
+  viewerId: string | undefined,
+  room?: RoomTrustContext
+): boolean => {
+  // As RenderMessageContent hands the row to its renderers.
+  const row = {
+    eventId: event.getId(),
+    roomId: event.getRoomId(),
+    type: event.getType(),
+    sender: event.getSender() ?? '',
+    content,
+  };
+  // As renderAgentMessageContent draws a notice's action as a button. It keeps an edited one too,
+  // whose action may no longer draw: a row in view that need not be beats a card folded away.
+  const action = content.msgtype === 'm.notice' && !!content[CHAT_UI_ACTION_KEY];
+  return (
+    action ||
+    (WORKFLOW_RUN_CONTENT_KEY in content &&
+      isTrustedMindroomAgent(event.getSender(), viewerId, room) &&
+      !!parseWorkflowRunCard(content)) ||
+    (readTriggerHealth(content) !== null && threadRowAuthor(event, viewerId, room) === 'agent') ||
+    !!pickRenderer(config, row, viewerId)
+  );
+};
+
 /** A finished turn's intermediate rows or a run of scheduled prompts. */
 export type ThreadTurnFold = {
   /** The group's rows in order; the first draws the break. */
@@ -39,6 +79,7 @@ export type ThreadTurnFold = {
   /** How many of them are messages, not quiet markers: what the break counts. */
   count: number;
   scheduled?: { firstTs: number; lastTs: number };
+  quiet?: { lastTs: number };
 };
 
 export type ScheduledTurnRules = {
@@ -205,12 +246,12 @@ export const viewThreadTurnFolds = (
       closedAnchorById.set(id, breakRowId);
       if (id !== breakRowId) hiddenIds.add(id);
     }
-    if (fold.scheduled) {
+    if (fold.scheduled || fold.quiet) {
       state.row = {
         dated: true,
         unread: true,
-        replyAnchorId: fold.hiddenIds.at(-1) ?? breakRowId,
-        lastTs: fold.scheduled.lastTs,
+        replyAnchorId: fold.scheduled && (fold.hiddenIds.at(-1) ?? breakRowId),
+        lastTs: (fold.scheduled ?? fold.quiet!).lastTs,
       };
     }
   }

@@ -15,7 +15,6 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
 import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { readThreadSignals } from '../threads/cross-room/threadSignals';
-import { projectThreadSilentRuns } from './useThreadSilentRuns';
 import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
 import { threadReplyAboveCandidates, useThreadReplyAbove } from './useThreadReplyAbove';
@@ -39,11 +38,11 @@ const event = (id: string, ts: number, content = {}) =>
     },
   });
 
-const edit = (reply: MatrixEvent, id: string, ts: number, status?: string, body = 'Revised') =>
+const edit = (reply: MatrixEvent, id: string, ts: number, status?: string) =>
   reply.makeReplaced(
     event(id, ts, {
       'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
-      'm.new_content': { msgtype: 'm.text', body, 'io.mindroom.stream_status': status },
+      'm.new_content': { msgtype: 'm.text', body: 'Revised', 'io.mindroom.stream_status': status },
     })
   );
 
@@ -587,49 +586,6 @@ describe('a reply above newer rows', () => {
         focus.mockRestore();
         unmount();
         scroller.remove();
-      }
-    }
-  );
-
-  it.each([1, 2])(
-    'reads the latest visible finish in a %s-reply quiet fold above Latest',
-    async (count) => {
-      const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
-      const room = new Room(ROOM_ID, mx, VIEWER);
-      const replies = [100, 105].slice(0, count).map((ts, i) => {
-        const reply = event(`$quiet-${i}`, ts, { 'io.mindroom.stream_status': 'streaming' });
-        edit(reply, `$finish-${i}`, ts + 5, 'completed', 'NO_REPLY');
-        return reply;
-      });
-      const later = event('$latest', 200);
-      const quietProjection = projectThreadSilentRuns(
-        [...replies, later],
-        [],
-        '$root',
-        undefined,
-        new Set(),
-        room
-      );
-      expect(quietProjection.rows.map((row) => row.getId())).toEqual(['$quiet-0', '$latest']);
-      const viewport = offscreenViewport();
-      document.body.append(viewport.scroller);
-      const disclosure = mountRow(viewport, '$quiet-0', -65, true);
-      mountRow(viewport, '$latest', 450);
-      const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-      const { onVisibleFinish, unmount } = renderViewport(viewport, quietProjection.rows, {
-        quietProjection,
-      });
-      try {
-        expect(onVisibleFinish).not.toHaveBeenCalled();
-        disclosure.getBoundingClientRect = () => new DOMRect(0, 50, 200, 30);
-        await act(async () => {
-          viewport.scroller.dispatchEvent(new Event('scroll'));
-        });
-        expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(replies.at(-1)!.replacingEvent());
-      } finally {
-        focus.mockRestore();
-        unmount();
-        viewport.scroller.remove();
       }
     }
   );

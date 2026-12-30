@@ -1436,7 +1436,7 @@ describe('thread session opening', () => {
         mode === 'missing' ? undefined : fixture.cache()
       );
       const finish = vi.fn();
-      const place = { eventId: '$reply', offset: -41, preserveFold: true, finish };
+      const place = { eventId: '$reply', offset: -41, finish };
       let initial: typeof place | undefined = place;
       const runtime = { ...fixture.runtime, readInitialPlace: () => initial };
       const route = { roomId: runtime.room.roomId, threadId: '$a' };
@@ -1454,12 +1454,7 @@ describe('thread session opening', () => {
       expect(fixture.bootstrap).toHaveBeenCalledTimes(1);
       const target = view.session.targets.getPending();
       if (mode === 'cached') {
-        expect(target).toMatchObject({
-          eventId: '$reply',
-          restoreOffset: -41,
-          preserveFold: true,
-          highlight: false,
-        });
+        expect(target).toMatchObject({ eventId: '$reply', restoreOffset: -41, highlight: false });
         initial = undefined;
         act(() => view.session.targets.complete(target!.requestId, true));
       } else {

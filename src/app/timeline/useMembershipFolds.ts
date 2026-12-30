@@ -15,9 +15,6 @@ import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import { sameRange, type TimelineRange } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
-import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
-import type { QuietReplyContext } from './quietReply';
-import { useQuietFoldRevision } from './useQuietFoldRevision';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
   foldFormedOverRows,
@@ -32,6 +29,7 @@ import {
   type RenderedRoomRows,
   type RoomRowProjection,
 } from './membershipFolds';
+import { useQuietUpdates, type QuietUpdateFold, type QuietUpdateRules } from './quietUpdateFolds';
 
 type UseMembershipFoldsOptions = {
   mx: MatrixClient;
@@ -45,8 +43,7 @@ type UseMembershipFoldsOptions = {
   isSkipped: (event: MatrixEvent) => boolean;
   /** Event IDs that must remain visible (route or jump targets). */
   pinnedIds: ReadonlySet<string>;
-  quietContext?: QuietReplyContext;
-  rowDataRevision?: unknown;
+  quiet?: QuietUpdateRules;
   /** Persistent expanded-fold anchors shared across surface switches (e.g. RoomSurface ↔ Compact). */
   openState?: [ReadonlySet<string>, Dispatch<SetStateAction<ReadonlySet<string>>>];
 };
@@ -64,13 +61,12 @@ export const useMembershipFolds = ({
   entries,
   isSkipped,
   pinnedIds,
-  quietContext,
-  rowDataRevision,
   openState,
+  quiet,
 }: UseMembershipFoldsOptions): {
   view: MembershipFoldView;
   rows: RoomRowProjection;
-  toggle: (fold: MembershipFold) => void;
+  toggle: (fold: MembershipFold | QuietUpdateFold) => void;
 } => {
   // An event that decrypts in place brings no new rows. One that then draws nothing (a call
   // invite, an edit) no longer parts the membership events around it, wherever it is loaded.
@@ -95,30 +91,31 @@ export const useMembershipFolds = ({
     return enabled ? planMembershipFolds(events, { isSkipped, pinnedIds }) : [];
   }, [decryptions, enabled, events, isSkipped, pinnedIds]);
 
-  const trustVersion = useAgentTrustVersion(roomId);
-  const quietRevision = useQuietFoldRevision(mx, roomId, events, !!quietContext);
-  const silentFolds = useMemo(() => {
-    void [decryptions, quietRevision, rowDataRevision, trustVersion];
-    return planSilentRunFolds(events, isSkipped, quietContext);
-  }, [decryptions, events, isSkipped, quietContext, quietRevision, rowDataRevision, trustVersion]);
-
+  const quietFolds = useQuietUpdates(events, mx, quiet);
   const internalOpenState = useState<ReadonlySet<string>>(() => new Set());
   const [openAnchorIds, setOpenAnchorIds] = openState ?? internalOpenState;
-
-  const view = useMemo(
-    () =>
-      viewMembershipFolds(
-        folds,
-        (fold) => fold.eventIds.some((id) => openAnchorIds.has(id)),
-        silentFolds
-      ),
-    [folds, openAnchorIds, silentFolds]
-  );
+  const view = useMemo(() => {
+    void decryptions;
+    const isOpen = (fold: MembershipFold | QuietUpdateFold) =>
+      fold.eventIds.some((id) => openAnchorIds.has(id));
+    const closedIds = new Set<string>();
+    const openAnchors = new Set<string>();
+    for (const fold of quietFolds) {
+      if (isOpen(fold)) openAnchors.add(fold.key);
+      else fold.eventIds.forEach((id) => closedIds.add(id));
+    }
+    return viewMembershipFolds(
+      folds,
+      isOpen,
+      planSilentRunFolds(events, isSkipped, closedIds, openAnchors),
+      quietFolds
+    );
+  }, [decryptions, events, folds, isSkipped, openAnchorIds, quietFolds]);
 
   const rows = useMemo(() => projectRoomRows(events, entries, view), [events, entries, view]);
 
   const toggle = useCallback(
-    (fold: MembershipFold) => {
+    (fold: MembershipFold | QuietUpdateFold) => {
       setOpenAnchorIds((anchors) => {
         const next = new Set(anchors);
         const isOpen = fold.eventIds.some((id) => next.has(id));

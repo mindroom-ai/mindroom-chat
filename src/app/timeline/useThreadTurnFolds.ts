@@ -1,23 +1,11 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import type { ThreadBackgroundState } from '../matrix/protocol/threadBackgroundJobs';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
-import {
-  isTrustedMindroomAgent,
-  roomTrustContextFor,
-  type RoomTrustContext,
-} from '../matrix/protocol/agentTrustStore';
+import { roomTrustContextFor, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
-import {
-  parseWorkflowRunCard,
-  WORKFLOW_RUN_CONTENT_KEY,
-} from '../matrix/protocol/workflowRunContent';
-import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
-import { readTriggerHealth } from '../matrix/protocol/triggerHealth';
-import type { ClientConfig } from '../config/useClientConfig';
-import { pickRenderer } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
 import {
@@ -32,6 +20,7 @@ import {
 import {
   planThreadTurnFolds,
   threadRowAuthor,
+  isTurnCard,
   viewThreadTurnFolds,
   type ScheduledTurnRules,
   type ThreadTurnFold,
@@ -40,6 +29,8 @@ import {
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { ThreadReadingMemory } from './roomTimelineScroll';
 import { genuineReplyEventId } from './timelineRowFold';
+export { isTurnCard } from './threadTurnFolds';
+import { useQuietUpdates, type QuietUpdateRules } from './quietUpdateFolds';
 
 type TurnRowContext = {
   room: Room;
@@ -134,38 +125,6 @@ export const startsTurn = (
   return !isRowlessTimelineEvent(event) && threadRowAuthor(event, viewerId, room) === 'person';
 };
 
-/**
- * Whether a row stays visible in a folded turn (`ThreadTurnRules.keepsRow`): plugin cards,
- * notices with buttons, and agent trigger health notices.
- */
-export const isTurnCard = (
-  event: MatrixEvent,
-  content: Record<string, unknown>,
-  config: ClientConfig | undefined,
-  viewerId: string | undefined,
-  room?: RoomTrustContext
-): boolean => {
-  // As RenderMessageContent hands the row to its renderers.
-  const row = {
-    eventId: event.getId(),
-    roomId: event.getRoomId(),
-    type: event.getType(),
-    sender: event.getSender() ?? '',
-    content,
-  };
-  // As renderAgentMessageContent draws a notice's action as a button. It keeps an edited one too,
-  // whose action may no longer draw: a row in view that need not be beats a card folded away.
-  const action = content.msgtype === 'm.notice' && !!content[CHAT_UI_ACTION_KEY];
-  return (
-    action ||
-    (WORKFLOW_RUN_CONTENT_KEY in content &&
-      isTrustedMindroomAgent(event.getSender(), viewerId, room) &&
-      !!parseWorkflowRunCard(content)) ||
-    (readTriggerHealth(content) !== null && threadRowAuthor(event, viewerId, room) === 'agent') ||
-    !!pickRenderer(config, row, viewerId)
-  );
-};
-
 const isFoldOpen = (fold: ThreadTurnFold, openEventIds: ReadonlySet<string>): boolean =>
   fold.hiddenIds.some((id) => openEventIds.has(id));
 
@@ -189,6 +148,7 @@ type UseThreadTurnFoldsOptions = {
   backgroundState: ThreadBackgroundState | undefined;
   readingMemory?: ThreadReadingMemory;
   scheduled?: ScheduledTurnRules;
+  quiet?: QuietUpdateRules & { mx: MatrixClient };
   revealTarget?: { eventId?: string };
 };
 
@@ -209,6 +169,7 @@ export const useThreadTurnFolds = ({
   backgroundState,
   readingMemory,
   scheduled,
+  quiet,
   revealTarget,
 }: UseThreadTurnFoldsOptions): {
   view: ThreadTurnFoldView;
@@ -222,6 +183,7 @@ export const useThreadTurnFolds = ({
   const lastTurnBusy =
     !!backgroundState?.hasBackgroundJob || !!backgroundState?.hasBackgroundApproval;
   const trustVersion = useAgentTrustVersion();
+  const quietFolds = useQuietUpdates(events, quiet?.mx, quiet);
   const folds = useMemo(() => {
     void trustVersion;
     const roomFor = (event: MatrixEvent) => roomTrustContextFor(event.getRoomId?.(), room);
@@ -240,12 +202,18 @@ export const useThreadTurnFolds = ({
     const now = Date.now();
     const isAnswer = (event: MatrixEvent) =>
       isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event));
-    return planThreadTurnFolds(events, {
-      scheduled,
+    const quietIds = new Set(quietFolds.flatMap((fold) => fold.eventIds));
+    const inQuietFold = (event: MatrixEvent) => quietIds.has(event.getId() ?? '');
+    const turns = planThreadTurnFolds(events, {
+      scheduled: scheduled && {
+        ...scheduled,
+        qualifies: (event) => !inQuietFold(event) && scheduled.qualifies(event),
+      },
       startsTurn: (event) => startsTurn(event, viewerId, roomFor(event)),
       keepsRow: (event) => {
         const targetId = genuineReplyEventId(event);
         return (
+          inQuietFold(event) ||
           (!!targetId && !knownNonPersonIds.has(targetId) && isAnswer(event)) ||
           isTurnCard(event, getContent(event), config, viewerId, roomFor(event))
         );
@@ -259,6 +227,13 @@ export const useThreadTurnFolds = ({
       pinnedIds,
       lastTurnBusy,
     });
+    return turns.concat(
+      quietFolds.map(({ eventIds, count, lastTs }) => ({
+        hiddenIds: eventIds,
+        count,
+        quiet: { lastTs },
+      }))
+    );
   }, [
     config,
     events,
@@ -268,6 +243,7 @@ export const useThreadTurnFolds = ({
     lastTurnBusy,
     pendingApprovalIds,
     pinnedIds,
+    quietFolds,
     room,
     scheduled,
     threadId,
@@ -311,7 +287,8 @@ export const useThreadTurnFolds = ({
   useLayoutEffect(() => {
     const id = revealTarget?.eventId;
     if (!id || revealTarget === lastReveal.current) return;
-    if (!folds.some((fold) => fold.scheduled && fold.hiddenIds.includes(id))) return;
+    if (!folds.some((fold) => (fold.scheduled || fold.quiet) && fold.hiddenIds.includes(id)))
+      return;
     lastReveal.current = revealTarget;
     openForEvent(id);
   }, [folds, openForEvent, revealTarget]);

@@ -434,19 +434,19 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('room/dialog/schedules', t('roomSchedules.title'))
     ),
     guide(
-      'quiet-agent-replies',
-      'automation',
-      'How do I see what an agent did when there was nothing to report?',
-      `Open the “${t('mindroomUi.messages.silentRun.nothingToReport')}” row in the room or thread. If it lists an update, open it to see its tool work and any automated prompt paired with it. Your own prompt stays in the conversation.`,
-      ['quiet check', 'no reply', 'tool work']
-    ),
-    guide(
       'room-triggers',
       'automation',
       'How do I see or switch off triggers for an agent?',
       `In a room that has triggers, look for “${t('roomTriggers.title')}” and its count in the room header or ${roomMenu}. Triggers that are off are under “${t('roomTriggers.stateOff')}” or “${t('roomTriggers.filterAll')}”. Expand a trigger to see what it runs; if you can manage it, use “${t('roomTriggers.disable')}” or “${t('roomTriggers.enable')}” when offered.`,
       ['automation', 'event', 'webhook'],
       link('room/dialog/triggers', t('roomTriggers.title'))
+    ),
+    guide(
+      'quiet-agent-replies',
+      'automation',
+      'How do I see what an agent did when there was nothing to report?',
+      `Press the “${t('mindroomUi.messages.silentRun.nothingToReport')}” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.`,
+      ['quiet check', 'no reply', 'tool work']
     ),
     guide(
       'edit-delete-message',

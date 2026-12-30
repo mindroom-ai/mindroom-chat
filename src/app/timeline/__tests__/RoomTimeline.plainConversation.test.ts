@@ -16,7 +16,6 @@ import {
   ignoredUsersMock,
   makeEvent,
   makeRoom,
-  makeThread,
   reactionOrEditEventMock,
   roomThreadOverviewType,
   stateEventsByTypeMock,
@@ -73,7 +72,6 @@ const renderThreadedView = async (
     eventId?: string;
     viewMode?: RoomViewMode;
     focusEventInRoom?: boolean;
-    onOpenThread?: (id: string) => void;
   } = {}
 ) => {
   const { RoomTimeline } = await import('../RoomTimeline');
@@ -91,7 +89,6 @@ const renderThreadedView = async (
           viewMode: target.viewMode ?? 'threaded',
           ...(target.eventId ? { eventId: target.eventId } : {}),
           focusEventInRoom: target.focusEventInRoom,
-          onOpenThread: target.onOpenThread,
           editor: {} as never,
         })
       )
@@ -156,110 +153,40 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);
   });
 
-  it.each([
-    ['classic', false],
-    ['classic', true],
-    ['threaded', false],
-  ] as const)('keeps native discussions reachable in %s (mixed=%s)', async (viewMode, mixed) => {
-    const sender = '@mindroom_scout:example.org';
-    const rootId = '$automated-root';
-    const answerId = mixed ? '$quiet-mixed' : '$quiet';
-    const root = makeEvent(rootId, {
+  it('folds a quiet reply in place without absorbing its automated native thread root', async () => {
+    const sender = '@mindroom_fixture:example.org';
+    const root = makeEvent('$native-root', {
       ts: 1,
       sender,
       isThreadRoot: true,
       content: {
         msgtype: 'm.text',
         body: 'Check the sample',
-        format: 'org.matrix.custom.html',
-        formatted_body: '<p>Check the sample</p>',
-        'com.mindroom.source_kind': 'hook_dispatch',
+        'com.mindroom.source_kind': 'scheduled',
       },
     });
-    const human = makeEvent('$human', {
+    const reply = makeEvent('$quiet', {
       ts: 2,
-      isThreadRoot: mixed,
-      content: { msgtype: 'm.text', body: 'Keep this' },
+      sender,
+      content: {
+        msgtype: 'm.text',
+        body: 'NO_REPLY',
+        'io.mindroom.stream_status': 'completed',
+        'm.relates_to': { 'm.in_reply_to': { event_id: root.getId() } },
+      },
     });
-    const quiet = (id: string, ts: number, threadRootId?: string) => {
-      const relation = threadRootId ? { rel_type: 'm.thread', event_id: threadRootId } : undefined;
-      return makeEvent(id, {
-        ts,
-        sender,
-        threadRootId,
-        relation,
-        replyTo: threadRootId,
-        content: {
-          msgtype: 'm.text',
-          body: 'NO_REPLY',
-          'io.mindroom.stream_status': 'completed',
-          ...(relation && {
-            'm.relates_to': {
-              ...relation,
-              is_falling_back: false,
-              'm.in_reply_to': { event_id: threadRootId },
-            },
-          }),
-        },
-      });
-    };
-    const threadWithReply = (
-      root: ReturnType<typeof makeEvent>,
-      answer: ReturnType<typeof makeEvent>
-    ) => {
-      const thread = makeThread(root.getId(), root, [answer]);
-      return Object.assign(thread, {
-        liveTimeline: thread.getUnfilteredTimelineSet().getLiveTimeline(),
-      });
-    };
     const room = Object.assign(
-      makeRoom({
-        liveEvents: [root, human, ...(mixed ? [quiet('$room-quiet', 5)] : [])],
-        threads: [
-          threadWithReply(root, quiet(answerId, 3, rootId)),
-          ...(mixed ? [threadWithReply(human, quiet('$other-quiet', 4, '$human'))] : []),
-        ],
-      }),
+      makeRoom({ liveEvents: [root, reply, makeEvent('$after', { ts: 3 })] }),
       {
         myUserId: '@alice:example.org',
       }
     );
-    const onOpenThread = vi.fn();
-    const renderer = await renderThreadedView(false, undefined, { room, viewMode, onOpenThread });
+    const renderer = await renderThreadedView(false, undefined, { room, viewMode: 'classic' });
     try {
-      const ids = getRenderedEventIds(renderer);
-      if (!mixed) expect(ids).toContain('$human');
-      if (viewMode === 'classic') {
-        const { SilentRunBreak } = await import('../SilentRunAuditCard');
-        const fold = renderer.root.findByType(SilentRunBreak);
-        expect(fold.props.runs).toMatchObject([
-          { id: answerId, wake: { event: root } },
-          ...(mixed ? [{ id: '$other-quiet' }, { id: '$room-quiet' }] : []),
-        ]);
-        const disclosures = () => fold.findAllByProps({ 'data-message-disclosure-toggle': '' });
-        const openActions = () =>
-          fold.findAll((node) => node.type === 'button' && node.props.children === 'Open thread');
-        const click = (node: ReturnType<typeof disclosures>[number]) => {
-          act(() => (node.props.onClick as () => void)());
-        };
-        expect(openActions()).toHaveLength(0);
-        click(disclosures()[0]!);
-        expect(openActions()).toHaveLength(0);
-        if (mixed) {
-          // Newest first: the room-mode answer does not open a native thread.
-          click(disclosures()[1]!);
-          expect(openActions()).toHaveLength(0);
-          click(disclosures()[2]!);
-        }
-        click(disclosures()[mixed ? 3 : 1]!);
-        expect(openActions()).toHaveLength(mixed ? 2 : 1);
-        openActions().forEach(click);
-        expect(onOpenThread.mock.calls).toEqual(mixed ? [['$human'], [rootId]] : [[rootId]]);
-      }
-      expect(ids.includes(rootId)).toBe(viewMode === 'threaded');
-      expect(renderer.root.findAllByProps({ 'data-quiet-fold-id': answerId })).toHaveLength(
-        viewMode === 'classic' ? 1 : 0
-      );
+      expect(getRenderedEventIds(renderer)).toEqual(['$native-root', '$after']);
+      const fold = renderer.root.findByProps({ 'data-message-disclosure-toggle': '' });
+      act(() => (fold.props.onClick as () => void)());
+      expect(getRenderedEventIds(renderer)).toEqual(['$native-root', '$quiet', '$after']);
     } finally {
       act(() => renderer.unmount());
     }

@@ -992,14 +992,14 @@ describe('useThreadReturnPlace', () => {
    */
   const scrolledRoomRows = (scrollTop = 900) => {
     const row = (eventId: string, top: number) => ({
-      getAttribute: (name: string) => (name === 'data-message-id' ? eventId : null),
+      getAttribute: () => eventId,
       getBoundingClientRect: () => ({ top, bottom: top + 80 }),
     });
     return {
       scrollTop,
       scrollHeight: 9000,
       clientHeight: 600,
-      getBoundingClientRect: () => ({ top: 100, bottom: 700 }),
+      getBoundingClientRect: () => ({ top: 100 }),
       querySelectorAll: () => [row('$second', 170), row('$above', 10), row('$first', 90)],
     } as unknown as HTMLElement;
   };

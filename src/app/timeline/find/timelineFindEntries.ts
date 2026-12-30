@@ -38,7 +38,8 @@ type Options = {
   sanitizeOptions?: TimelineFindEntry['sanitizeOptions'];
   canvasTitlesFor?: (id: string) => TimelineFindEntry['canvasTitles'];
   groupStartIndex?: number;
-  unreadDividerId?: string;
+  getAbsoluteIndex?: (index: number) => number | undefined;
+  readUptoAbsoluteIndex?: number;
 };
 
 /** Project the loaded list with the same author grouping as the rows, before turn folding. */
@@ -59,9 +60,10 @@ export function timelineFindEntries({
   sanitizeOptions,
   canvasTitlesFor,
   groupStartIndex,
-  unreadDividerId,
+  getAbsoluteIndex,
+  readUptoAbsoluteIndex,
 }: Options): TimelineFindEntry[] {
-  // While searching, wake prompts have their ordinary rows; quiet answers still break groups.
+  // A silent audit is not searchable, but its break ends the preceding author group.
   const projection = { membershipFolds, isMessageHidden: isSkipped };
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
@@ -72,14 +74,13 @@ export function timelineFindEntries({
     breaksAuthorGroup: breaksAuthorGroup ?? historicalActivityBoundary(readHistoricalActivity),
     isQuietMarker,
     groupStartIndex,
-    unreadDividerId,
+    getAbsoluteIndex,
+    readUptoAbsoluteIndex,
   });
   return events.flatMap<TimelineFindEntry>((event, index) => {
     const id = event.getId();
     const context = contexts.get(index);
-    const fold = id ? membershipFolds?.breaks.get(id)?.fold : undefined;
     if (
-      (fold && 'runs' in fold) ||
       !id ||
       !context ||
       event.isRedacted() ||

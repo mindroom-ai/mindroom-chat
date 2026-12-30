@@ -17,7 +17,6 @@ export type PendingThreadTarget = Readonly<{
   highlight: boolean;
   restoreOffset?: number;
   align?: 'start';
-  preserveFold?: boolean;
   attempts: number;
 }>;
 export type ThreadSessionSnapshot = Readonly<{
@@ -57,7 +56,6 @@ export type ThreadTargetCommands = {
     highlight: boolean;
     restoreOffset?: number;
     align?: 'start';
-    preserveFold?: boolean;
     onScroll?: (success: boolean) => void;
   }): void;
   complete(requestId: number, success: boolean): void;
@@ -71,12 +69,7 @@ export type ThreadRenderPort = {
   /** The rows the timeline shows for the thread once its first paint is let through. */
   getEvents(threadId: string): MatrixEvent[];
 };
-export type InitialThreadPlace = {
-  eventId: string;
-  offset: number;
-  preserveFold?: boolean;
-  finish: () => void;
-};
+export type InitialThreadPlace = { eventId: string; offset: number; finish: () => void };
 export type ThreadOpenRuntime = {
   room: Room;
   mx: MatrixClient;

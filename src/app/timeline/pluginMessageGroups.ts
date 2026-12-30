@@ -115,7 +115,15 @@ type GroupRows = {
   | 'workflowRunShelves'
 >;
 
-const hasOverlay = (rows: GroupRows, id: string): boolean =>
+/** An original row that owns a card or stands at a structural boundary. */
+export const keepsGroupedSourceRow = (rows: GroupRows, event: MatrixEvent, id: string): boolean =>
+  rows.isGroupingBoundary?.(event) ||
+  id === rows.threadId ||
+  rows.hasThreadReplies?.(id) ||
+  rows.pinnedIds?.has(id) ||
+  rows.forksByPoint?.has(id) ||
+  id === rows.findResultId ||
+  id === rows.editingEventId ||
   rows.voiceTranscripts.byVoiceId.has(id) ||
   rows.voiceTranscripts.pendingVoiceIds.has(id) ||
   !!rows.pasteAttachments?.byCaption.has(id) ||
@@ -345,23 +353,16 @@ export const planPluginMessageGroups = (
     if (
       foldBreak ||
       automationTurnStart ||
-      rows.isGroupingBoundary?.(event) ||
       !sender ||
       event.getStateKey() !== undefined ||
       getTimelineMessageKind(event) !== 'message' ||
       event.isRedacted() ||
       isAwaitingDecryption(event) ||
-      eventId === rows.threadId ||
       eventId === event.threadRootId ||
       event.isThreadRoot ||
       (getKnownThreadReplyCount(event) ?? 0) > 0 ||
-      rows.hasThreadReplies?.(eventId) ||
       genuineReplyEventId(event) ||
-      rows.pinnedIds?.has(eventId) ||
-      rows.forksByPoint?.has(eventId) ||
-      eventId === rows.findResultId ||
-      eventId === rows.editingEventId ||
-      hasOverlay(rows, eventId)
+      keepsGroupedSourceRow(rows, event, eventId)
     )
       return flush();
 

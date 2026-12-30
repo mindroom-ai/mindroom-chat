@@ -302,7 +302,9 @@ export function TriggerWakeDetails({
           className={css.MetaLink}
           aria-haspopup="dialog"
           aria-label={t(`${KEY}.openTriggerLabel`, { id })}
-          onClick={(event) => openTriggers(roomId, event.currentTarget, triggerId)}
+          onClick={(event) =>
+            openTriggers(roomId, event.currentTarget, triggerId)
+          }
         >
           {label}
         </InlineAction>

@@ -370,10 +370,10 @@ export const TERMINAL_STREAM_STATUSES = new Set([
 ]);
 
 /** Run statuses of a reply that finished on its own; a failed or stopped one keeps its work open. */
-const FINISHED_AI_RUN_STATUSES = new Set(['completed', 'cached']);
+export const FINISHED_AI_RUN_STATUSES = new Set(['completed', 'cached']);
 
 /** The terminal stream statuses of a reply that finished on its own. */
-const SUCCESSFUL_STREAM_STATUSES = new Set(['complete', 'completed', 'done']);
+export const SUCCESSFUL_STREAM_STATUSES = new Set(['complete', 'completed', 'done']);
 
 export const getStreamStatusFromContent = (
   content: Record<string, unknown>

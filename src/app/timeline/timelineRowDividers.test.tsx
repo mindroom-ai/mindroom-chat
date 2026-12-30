@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { EMPTY_MEMBERSHIP_FOLD_VIEW, projectRoomRows, roomUnreadBoundary } from './membershipFolds';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +8,7 @@ import { I18nextProvider } from 'react-i18next';
 import { timeDayMonthYear } from '../lib/time';
 import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
 import { settingsAtom } from '../preferences/settings';
-import { isTimelineRowHidden, renderTimelineTiles } from './roomTimelineRows';
+import { renderTimelineTiles } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
@@ -64,18 +63,6 @@ const tileRows = (
   forkingIndex?: number,
   data: TimelineMessageData = messageData
 ) => {
-  const entries = events.map((event, absoluteIndex) => ({ event, absoluteIndex }));
-  const view = EMPTY_MEMBERSHIP_FOLD_VIEW;
-  const ignoredUsersSet = new Set<string>();
-  const unreadDividerId = roomUnreadBoundary(
-    entries,
-    projectRoomRows(events, entries, view),
-    view,
-    readUptoAbsoluteIndex,
-    (event) =>
-      isTimelineRowHidden(event, { messageData: data, ignoredUsersSet, showHiddenEvents: true }) ||
-      data.threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '')
-  ).divider?.id;
   const tiles = renderTimelineTiles({
     virtualItems: indexes.map((index) => ({
       index,
@@ -85,15 +72,18 @@ const tileRows = (
       end: index * 40 + 40,
       lane: 0,
     })),
+    threadId: undefined,
+    threadEvents: [],
     roomWindowRows: events,
-    roomRowEntries: entries,
+    roomRowEntries: events.map((rowEvent, absoluteIndex) => ({ event: rowEvent, absoluteIndex })),
     windowStart: 0,
-    unreadDividerId,
-    ignoredUsersSet,
+    readUptoAbsoluteIndex,
+    ignoredUsersSet: new Set(),
     showHiddenEvents: true,
     timelineSet: {} as EventTimelineSet,
     focusItem: undefined,
     messageData: data,
+    isHiddenByPlugin: () => false,
     renderEvent,
     isQuietMarkerRow: (rowEvent) => quiet.has(rowEvent.getId() ?? ''),
     forkingDivider:

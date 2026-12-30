@@ -46,7 +46,6 @@ export type TimelineMessageData = {
   /** Applied model changes: one line at the acknowledgement, the command's row hidden. */
   modelChanges: ModelChangePlan;
   handleOpenReply: MouseEventHandler;
-  openFoldedReplyThread?: (threadId: string) => void;
   /** A loaded reply hidden by an extension or an ignored room thread is not quoteable. */
   isHiddenByPluginId?: (eventId: string) => boolean;
   /** Exact visible-history targets, including supplemental rows the SDK does not own. */

@@ -501,9 +501,7 @@ trusts joined accounts whose exact Matrix IDs appear as strings in the `accounts
 state. An ignored account is not trusted; without a valid, unignored bound account, neither kind
 of message folds. The `mindroom_` prefix alone does not establish this trust.
 
-In rooms and threads, Chat presents a trusted agent's finished standalone `NO_REPLY` response in the same expandable Nothing to report row as silent audits.
-The fold uses the latest readable content and stays open as a regular message while a newer edit is still encrypted.
-Chat pairs a trusted automated prompt with its quiet answer only when the audit or original reply explicitly identifies that prompt and no other loaded response needs it.
-Relayed human prompts, controls, and findings stay visible.
-Find can restore an absorbed prompt as a standalone row, and a quiet disclosure stands in for its replies when placing the unread divider or checking whether the reader saw a finish.
-The fold does not change event admission, notifications, or read receipt rules.
+In rooms and threads, Chat folds a trusted agent's completed standalone `NO_REPLY` at its source position, alongside any adjacent quiet audits.
+An automated prompt joins only when the very next visible result explicitly names it and both senders are trusted.
+Opening the disclosure restores the original message rows in order and leaves the silent audit details inspectable.
+A subsequent edit that reports a finding restores the visible reply without changing delivery or receipt policy.

@@ -1,28 +1,11 @@
-import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import {
-  buildThreadReplyCountMap,
-  getThreadReplyEventsForRoot,
-} from '../event-store/threads/threadUtils';
+import type { MatrixEvent } from 'matrix-js-sdk';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import {
-  isSilentScheduledEvent,
-  readSilentRun,
-  silentRunWireReference,
-  type SilentRun,
-} from '../matrix/protocol/silentScheduleRun';
-import { parseThreadForkRef } from '../matrix/protocol/threadFork';
-import { isThreadSummaryEvent } from '../matrix/protocol/threadSummary';
-import { rowOwnsUnread, timelineRow, type FoldBreakRow } from './timelineRowFold';
-import {
-  quietReplyTarget,
-  readQuietReply,
-  readQuietWake,
-  trustedInRoom,
-  type FoldedWake,
-  type QuietReplyContext,
-} from './quietReply';
+import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
+import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
+import type { FoldBreakRow } from './timelineRowFold';
+import type { QuietUpdateFold } from './quietUpdateFolds';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -40,28 +23,20 @@ export type MembershipFoldSummary = {
   profileChanges: number;
 };
 
-type FoldSpan = {
+export type FoldSpan = {
   /** The ID of the run's first event, whose row draws the fold's break. */
   key: string;
   /** The IDs of the run's events, in timeline order. */
   eventIds: readonly string[];
   /**
-   * The events held by a closed fold: its members, intervening rowless and skipped events,
-   * and its own absorbed wakes (which can lie outside the contiguous span).
+   * The IDs of every loaded event from the run's first to its last: its events and the rowless
+   * and skipped ones between them, which a closed fold holds with them.
    */
   spanIds: readonly string[];
 };
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
-export type FoldedSilentRun = (
-  | (SilentRun & { nativeThreadId?: undefined })
-  | (NonNullable<ReturnType<typeof readQuietReply>> & {
-      taskId?: undefined;
-      agent?: undefined;
-      description?: undefined;
-      prompt?: undefined;
-    })
-) & { wake?: FoldedWake };
+export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
 export type SilentRunFold = FoldSpan & { runs: readonly FoldedSilentRun[] };
 
 export type MembershipFoldRules = {
@@ -72,14 +47,15 @@ export type MembershipFoldRules = {
 };
 
 type MembershipFoldState = {
-  fold: MembershipFold | SilentRunFold;
+  fold: MembershipFold | SilentRunFold | QuietUpdateFold;
+  /** An opened quiet disclosure can share its anchor with a legacy audit. */
+  audit?: SilentRunFold;
   open: boolean;
   row?: FoldBreakRow;
 };
 
 const MEMBERSHIP_BREAK: FoldBreakRow = { unread: true };
 const AUDIT_BREAK: FoldBreakRow = { dated: true };
-const QUIET_REPLY_BREAK: FoldBreakRow = { dated: true, unread: true };
 
 /** Timeline folds keyed by their first event. Audit folds always project to one row. */
 export type MembershipFoldView = {
@@ -167,54 +143,54 @@ export const planFolds = <T>(
     isSkipped: MembershipFoldRules['isSkipped'];
     pinnedIds?: ReadonlySet<string>;
     breakBefore?: (event: MatrixEvent, index: number) => boolean;
-    omit?: ReadonlySet<string>;
   },
   min: number,
-  read: (event: MatrixEvent) => T | undefined
+  read: (event: MatrixEvent, nextVisible?: MatrixEvent) => T | undefined
 ): (FoldSpan & { values: T[] })[] => {
   const folds: (FoldSpan & { values: T[] })[] = [];
   let values: T[] = [];
   let eventIds: string[] = [];
-  let spanIds: string[] = [];
-  let passedIds: string[] = [];
-
+  let first = 0;
+  let last = 0;
+  let previous = -1;
   const flush = () => {
     const key = eventIds[0];
     if (key && values.length >= min) {
-      folds.push({
-        key,
-        eventIds,
-        spanIds: spanIds.length === eventIds.length ? eventIds : spanIds,
-        values,
-      });
+      const spanIds =
+        last - first + 1 === eventIds.length
+          ? eventIds
+          : events.slice(first, last + 1).flatMap((event) => event.getId() ?? []);
+      folds.push({ key, eventIds, spanIds, values });
     }
     values = [];
     eventIds = [];
-    spanIds = [];
-    passedIds = [];
   };
 
+  // Hold one visible row so a classifier can recognize a pair without a second adjacency walk.
+  const consume = (next: number) => {
+    if (previous >= 0) {
+      const event = events[previous]!;
+      const value = read(event, events[next]);
+      if (value === undefined) flush();
+      else {
+        if (!values.length) first = previous;
+        last = previous;
+        values.push(value);
+        eventIds.push(event.getId()!);
+      }
+    }
+    previous = next;
+  };
   for (const [index, event] of events.entries()) {
-    if (rules.breakBefore?.(event, index)) flush();
     const id = event.getId();
-    if (!id || rules.omit?.has(id)) continue;
-    if (rules.pinnedIds?.has(id)) {
+    const pinned = !!id && rules.pinnedIds?.has(id);
+    if (pinned || rules.breakBefore?.(event, index)) {
+      consume(-1);
       flush();
-      continue;
     }
-    if (isRowlessTimelineEvent(event) || rules.isSkipped(event)) {
-      if (values.length > 0) passedIds.push(id);
-      continue;
-    }
-    const value = read(event);
-    if (value === undefined) flush();
-    else {
-      values.push(value);
-      eventIds.push(id);
-      spanIds.push(...passedIds, id);
-      passedIds = [];
-    }
+    if (id && !pinned && !isRowlessTimelineEvent(event) && !rules.isSkipped(event)) consume(index);
   }
+  consume(-1);
   flush();
   return folds;
 };
@@ -230,106 +206,40 @@ export const planMembershipFolds = (events: readonly MatrixEvent[], rules: Membe
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
   isSkipped: MembershipFoldRules['isSkipped'],
-  context?: QuietReplyContext,
-  threadRoot?: MatrixEvent
-) => {
-  const runs = new Map<string, FoldedSilentRun>();
-  const byId = new Map<string, MatrixEvent>();
-  const responses = new Map<string, MatrixEvent | null>();
-  const absorbed = new Set<string>();
-  const pairWakes = context && !context.keepWakes;
-  const rootId = threadRoot?.getId();
-  if (pairWakes && rootId && threadRoot) byId.set(rootId, threadRoot);
-  const loadedReplies =
-    pairWakes && (rootId || context.showThreadRepliesInRoom)
-      ? buildThreadReplyCountMap(
-          events.filter((event) => !event.status && event.isRelation(RelationType.Thread))
-        )
-      : undefined;
-  for (const event of events) {
-    const id = event.getId();
-    if (!id || isRowlessTimelineEvent(event)) continue;
-    const audit = readSilentRun(event);
-    if (pairWakes) {
-      byId.set(id, event);
-      const target = audit?.triggerEventId ?? quietReplyTarget(event);
-      // A second response keeps its prompt visible, even if that response has its own fold.
-      if (target && !event.isRedacted())
-        responses.set(target, responses.has(target) ? null : event);
-    }
-    if (isSkipped(event)) continue;
-    const run = audit ?? (context && readQuietReply(event, context));
-    if (run) runs.set(id, run);
-  }
-  if (context) {
-    for (const [target, response] of responses) {
-      if (!response) continue;
-      const run = runs.get(response.getId() ?? '');
-      const trigger = byId.get(target);
-      if (
-        !run ||
-        !trigger ||
-        runs.has(target) ||
-        isSkipped(trigger) ||
-        (run.taskId !== undefined && !trustedInRoom(response, context.room))
-      )
-        continue;
-      const loadedRootReplies = loadedReplies?.get(target);
-      const isRoot =
-        target === rootId || (context.showThreadRepliesInRoom && loadedRootReplies !== undefined);
-      if (
-        isRoot &&
-        ((run.taskId === undefined
-          ? !response.isRelation(RelationType.Thread) || response.threadRootId !== target
-          : target !== rootId ||
-            silentRunWireReference(response) !== target ||
-            getThreadReplyEventsForRoot(events, target).some(
-              (reply) =>
-                reply.status ||
-                reply.getType() !== 'm.room.message' ||
-                reply.isRedacted() ||
-                !isThreadSummaryEvent(reply) ||
-                !trustedInRoom(reply, context.room)
-            )) ||
-          parseThreadForkRef(trigger.getOriginalContent()) ||
-          context.forksByThread?.has(target))
-      )
-        continue;
-      // Only native replies loaded on this surface can count toward the root's ownership.
-      const wake = readQuietWake(trigger, context, isRoot ? loadedRootReplies : undefined);
-      if (!wake) continue;
-      absorbed.add(target);
-      run.wake = wake;
-    }
-  }
-  return planFolds(events, { isSkipped, omit: absorbed }, 1, (event) =>
-    runs.get(event.getId() ?? '')
-  ).map(({ values, ...span }): SilentRunFold => {
-    const wakes = values.flatMap(({ wake }) => (wake ? [wake.event.getId()!] : []));
-    return {
-      ...span,
-      spanIds: wakes.length ? [...span.spanIds, ...wakes] : span.spanIds,
-      runs: values,
-    };
-  });
-};
+  closedIds?: ReadonlySet<string>,
+  openAnchors?: ReadonlySet<string>
+) =>
+  planFolds(
+    events,
+    { isSkipped, breakBefore: (event) => !!openAnchors?.has(event.getId()!) },
+    1,
+    (event) => (closedIds?.has(event.getId()!) ? undefined : readSilentRun(event))
+  ).map(({ values, ...span }): SilentRunFold => ({ ...span, runs: values }));
 
 export const viewMembershipFolds = (
   folds: readonly MembershipFold[],
-  isOpen: (fold: MembershipFold) => boolean,
-  silentFolds: readonly SilentRunFold[] = []
+  isOpen: (fold: MembershipFold | QuietUpdateFold) => boolean,
+  silentFolds: readonly SilentRunFold[] = [],
+  quietFolds: readonly QuietUpdateFold[] = []
 ): MembershipFoldView => {
-  if (folds.length === 0 && silentFolds.length === 0) return EMPTY_MEMBERSHIP_FOLD_VIEW;
+  if (!folds.length && !silentFolds.length && !quietFolds.length) return EMPTY_MEMBERSHIP_FOLD_VIEW;
   const breaks = new Map<string, MembershipFoldState>();
   for (const fold of folds) {
     const open = isOpen(fold);
     breaks.set(fold.key, open ? { fold, open } : { fold, open, row: MEMBERSHIP_BREAK });
   }
+  for (const fold of quietFolds) {
+    const open = isOpen(fold);
+    breaks.set(fold.key, { fold, open, row: open ? undefined : { dated: true, unread: true } });
+  }
   for (const fold of silentFolds) {
-    const row = fold.runs.some(({ taskId, wake }) => taskId === undefined || wake)
-      ? QUIET_REPLY_BREAK
-      : AUDIT_BREAK;
-    breaks.set(fold.key, { fold, open: false, row });
+    const anchor = breaks.get(fold.key);
+    breaks.set(
+      fold.key,
+      anchor
+        ? { ...anchor, audit: fold, row: AUDIT_BREAK }
+        : { fold, open: false, row: AUDIT_BREAK }
+    );
   }
   return { breaks };
 };
@@ -340,12 +250,11 @@ export const viewMembershipFolds = (
  * The timeline resolves its message anchors in loaded-row order before projecting the window.
  */
 export type RoomRowProjection = {
-  /** The one unprojected list, in source order. */
-  source: readonly MatrixEvent[];
   /** A closed fold's row holds the fold's first event. */
   rows: MatrixEvent[];
   /**
-   * The rows' places in the loaded timeline. A closed fold's row stands at the end of its span.
+   * The rows' places in the loaded timeline. A closed fold's row stands at its last event: a
+   * read marker anywhere before that one leaves part of the fold unread.
    */
   entries: TimelineEventEntry[];
   /** How many loaded rows the rows stand for. */
@@ -371,22 +280,11 @@ export const projectRoomRows = (
   view: MembershipFoldView
 ): RoomRowProjection => {
   let closed = false;
-  const wakes = new Set<string>();
-  view.breaks.forEach(({ open, fold }) => {
-    if (open) return;
-    closed = true;
-    if ('runs' in fold) {
-      for (const { wake } of fold.runs) if (wake) wakes.add(wake.event.getId()!);
-    }
+  view.breaks.forEach(({ open, audit }) => {
+    if (!open || audit) closed = true;
   });
   if (!closed) {
-    return {
-      source: events,
-      rows: events,
-      entries,
-      loadedCount: events.length,
-      foldedRows: NO_FOLDED_ROWS,
-    };
+    return { rows: events, entries, loadedCount: events.length, foldedRows: NO_FOLDED_ROWS };
   }
   // As where the rows are read by their index: the entries pair with the events.
   const paired = entries.length === events.length;
@@ -397,16 +295,25 @@ export const projectRoomRows = (
   for (let index = 0; index < events.length; index += 1) {
     const event = events[index];
     if (!event) continue;
-    const id = event.getId() ?? '';
-    if (wakes.has(id)) continue;
-    const state = view.breaks.get(id);
-    const lastId = state && !state.open ? state.fold.eventIds.at(-1) : undefined;
+    const state = view.breaks.get(event.getId() ?? '');
+    const lastId = (state?.open ? state.audit : state?.fold)?.eventIds.at(-1);
     let last = index;
     if (state && lastId) {
       while (last < events.length && events[last]?.getId() !== lastId) last += 1;
       // A fold of other rows than these: its first event is a row of its own.
       if (last === events.length) last = index;
-      else for (const heldId of state.fold.spanIds) foldedRows.set(heldId, rows.length);
+      else {
+        for (let held = index; held <= last; held += 1) {
+          const heldId = events[held]?.getId();
+          if (heldId) foldedRows.set(heldId, rows.length);
+        }
+        if ('runs' in state.fold) {
+          for (const { wake } of state.fold.runs) {
+            const wakeId = wake?.event.getId();
+            if (wakeId) foldedRows.set(wakeId, rows.length);
+          }
+        }
+      }
     }
     loadedStarts.push(index);
     rows.push(event);
@@ -418,23 +325,12 @@ export const projectRoomRows = (
     index = last;
   }
   return {
-    source: events,
     rows,
     entries: paired ? rowEntries : entries,
     loadedCount: events.length,
     loadedStarts,
     foldedRows,
   };
-};
-
-/** Closed fold members, including their anchors, cannot host ordinary inline content. */
-export const isFoldMember = (projection: RoomRowProjection | undefined, id: string): boolean =>
-  projection?.foldedRows.has(id) ?? false;
-
-/** The drawn row of a closed fold member, including the member that anchors it. */
-export const foldedRowAnchor = (projection: RoomRowProjection | undefined, id: string) => {
-  const row = projection?.foldedRows.get(id);
-  return row === undefined ? undefined : projection?.rows[row]?.getId();
 };
 
 /** The row that holds the loaded row at `loadedIndex`; past the last loaded row, the row count. */
@@ -452,49 +348,6 @@ export const rowIndexOfLoaded = (
     else high = middle - 1;
   }
   return low;
-};
-
-/** Map a source event to its row; a geometric landing position is not fold membership. */
-export const projectedSourceIndex = (projection: RoomRowProjection, sourceIndex: number) => {
-  const event = projection.source[sourceIndex];
-  const id = event?.getId();
-  if (!id) return undefined;
-  const folded = projection.foldedRows.get(id);
-  if (folded !== undefined) return folded;
-  const index = rowIndexOfLoaded(projection, sourceIndex);
-  return projection.rows[index] === event ? index : undefined;
-};
-
-/** Project the original receipt evidence onto the first drawn row that represents unread. */
-export const roomUnreadBoundary = (
-  entries: readonly TimelineEventEntry[],
-  projection: RoomRowProjection,
-  view: MembershipFoldView,
-  readUpto: number | undefined,
-  isSkipped: (event: MatrixEvent) => boolean,
-  room?: Room
-) => {
-  let divider: { id: string; index: number } | undefined;
-  let firstSourceQuiet: boolean | undefined;
-  if (readUpto === undefined) return { divider, firstSourceQuiet };
-  const rowOptions = { membershipFolds: view, isMessageHidden: isSkipped };
-  for (const [sourceIndex, { event, absoluteIndex }] of entries.entries()) {
-    if (absoluteIndex <= readUpto) continue;
-    const index = projectedSourceIndex(projection, sourceIndex);
-    if (index === undefined || isSkipped(event)) continue;
-    const drawn = projection.rows[index]!;
-    const row = timelineRow(drawn, rowOptions);
-    if (
-      !rowOwnsUnread(row) ||
-      (event !== drawn && isRowlessTimelineEvent(event)) ||
-      isSilentScheduledEvent(event, room)
-    )
-      continue;
-    firstSourceQuiet ??= !!row.silent;
-    if (!divider || index < divider.index) divider = { id: row.id, index };
-    if (!projection.loadedStarts || index === 0) break;
-  }
-  return { divider, firstSourceQuiet };
 };
 
 /**
@@ -521,7 +374,7 @@ export const loadedRangeOfRows = (
   if (!loadedStarts) return range;
   const loadedIndex = (row: number) =>
     row >= loadedStarts.length ? loadedCount : (loadedStarts[Math.max(row, 0)] ?? loadedCount);
-  return { start: range.start === 0 ? 0 : loadedIndex(range.start), end: loadedIndex(range.end) };
+  return { start: loadedIndex(range.start), end: loadedIndex(range.end) };
 };
 
 /** The height the list gave each row of the window it last rendered, by event ID. */
@@ -529,7 +382,7 @@ export type FoldedRowSizes = ReadonlyMap<string, number>;
 
 /**
  * The height of the rows of the last render that a fold now holds, or 0 when it held none: the
- * members, including intervening events and any absorbed wakes, that had a row then.
+ * rows of its events, and those of the events between them that had a row then.
  */
 export const heldFoldHeight = (sizes: FoldedRowSizes, fold: FoldSpan): number => {
   if (sizes.size === 0) return 0;

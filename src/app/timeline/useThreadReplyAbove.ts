@@ -19,8 +19,6 @@ import { onReceiptProofHydrated } from '../matrix/receiptReadTs';
 import { getEditedEvent, getEventReactions } from '../matrix/room';
 import { receiptThreadIds } from '../threads/overview/threadOverviewRefreshCounter';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
-import { foldedRowAnchor, projectedSourceIndex } from './membershipFolds';
-import type { ThreadSilentRunProjection } from './useThreadSilentRuns';
 import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
@@ -32,7 +30,6 @@ type Candidate = {
   senderId: string;
   anchorId: string;
   index: number;
-  sourceIndex: number;
   ts: number;
 } & (
   | { kind: 'streaming' }
@@ -54,7 +51,6 @@ type CandidateOptions = {
   indexOffset: number;
   isHidden: (event: MatrixEvent) => boolean;
   folds: ThreadTurnFoldView;
-  quietProjection?: ThreadSilentRunProjection;
   /** The agents that report a run in this thread now, as its card reads them (`useRoomActiveRuns`). */
   runningAgents: ReadonlySet<string>;
 };
@@ -68,34 +64,28 @@ export const threadReplyAboveCandidates = ({
   indexOffset,
   isHidden,
   folds,
-  quietProjection,
   runningAgents,
 }: CandidateOptions): Candidate[] => {
   const anchors = new Map<string, number>();
   // A reply whose agent stopped mid-run says it streams for good: a run writes the newest such reply.
   const awaited = new Set(runningAgents);
   const candidates: Candidate[] = [];
-  const source = quietProjection?.source ?? events;
   let newestBelow = -Infinity;
-  for (let index = source.length - 1; index >= 0; index -= 1) {
-    const event = source[index]!;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!;
     const id = event.getId();
     if (!id || event.isRedacted() || isRowlessTimelineEvent(event) || isHidden(event)) continue;
-    const quietAnchor = foldedRowAnchor(quietProjection, id);
-    const rowIndex = quietProjection ? projectedSourceIndex(quietProjection, index) : index;
-    if (rowIndex === undefined) continue;
     const anchorId = folds.closedAnchorById.get(id);
     const breakRow = anchorId === id ? folds.breaks.get(id)?.row : undefined;
-    if (anchorId === id) anchors.set(id, rowIndex + indexOffset);
+    if (anchorId === id) anchors.set(id, index + indexOffset);
     const senderId = event.getSender();
     if (senderId && id !== threadId && event.threadRootId === threadId) {
       const base = {
         replyId: id,
         senderId,
-        index: rowIndex + indexOffset,
-        sourceIndex: index,
+        index: index + indexOffset,
         ts: event.getTs(),
-        anchorId: quietAnchor ?? id,
+        anchorId: id,
       };
       const finish = getFinishingEdit(event, thread);
       const finishId = finish?.getId();
@@ -153,7 +143,6 @@ export const useThreadReplyAbove = ({
   indexOffset,
   isHidden,
   folds,
-  quietProjection,
   runningAgents,
   displayOnlyEvent,
   canReadFinish,
@@ -192,24 +181,11 @@ export const useThreadReplyAbove = ({
             indexOffset,
             isHidden,
             folds,
-            quietProjection,
             runningAgents,
           })
         : [],
-    [
-      enabled,
-      events,
-      threadId,
-      thread,
-      timelineSet,
-      indexOffset,
-      isHidden,
-      folds,
-      quietProjection,
-      runningAgents,
-    ]
+    [enabled, events, threadId, thread, timelineSet, indexOffset, isHidden, folds, runningAgents]
   );
-  const source = quietProjection?.source ?? events;
   const { receiptEvents, finishByReply } = useMemo(() => {
     const byReply = new Map<string, MatrixEvent>();
     for (const candidate of candidates) {
@@ -217,7 +193,7 @@ export const useThreadReplyAbove = ({
     }
     const known =
       thread && byReply.size
-        ? source
+        ? events
             .filter(
               (event) =>
                 event !== displayOnlyEvent &&
@@ -231,9 +207,8 @@ export const useThreadReplyAbove = ({
             }))
         : [];
     return { receiptEvents: collectThreadReceiptEvents(known), finishByReply: byReply };
-  }, [candidates, displayOnlyEvent, eventRoom, source, thread, threadId]);
-  const foldAnchorFor = (id: string) =>
-    foldedRowAnchor(quietProjection, id) ?? folds.closedAnchorById.get(id);
+  }, [candidates, displayOnlyEvent, eventRoom, events, thread, threadId]);
+  const foldedAnchors = folds.closedAnchorById;
   const refresh = () => {
     const allowFinishRead = canReadFinish?.() ?? true;
     const inner = list.ledger.virtualInnerRef.current;
@@ -248,7 +223,7 @@ export const useThreadReplyAbove = ({
         return tile?.isConnected && inner.contains(tile) ? tile : undefined;
       };
       const replyBounds = (id: string, tile?: Element) =>
-        (foldAnchorFor(id) ? tile : getEventElementById(tile, id))?.getBoundingClientRect();
+        (foldedAnchors.has(id) ? tile : getEventElementById(tile, id))?.getBoundingClientRect();
       const isVisible = (row: DOMRect | undefined) =>
         !!row && row.bottom > row.top && row.bottom > top && row.top < bottom;
       const state =
@@ -258,8 +233,8 @@ export const useThreadReplyAbove = ({
       const hasUnseenReplyBelow = (candidate: Extract<Candidate, { finish: MatrixEvent }>) => {
         // A receipt on a finish also reads any intervening replies that precede that edit.
         // Don't advance the receipt over one the reader hasn't seen, even if its row is mounted.
-        for (let index = candidate.sourceIndex + 1; index < source.length; index += 1) {
-          const event = source[index]!;
+        for (let index = candidate.index - indexOffset + 1; index < events.length; index += 1) {
+          const event = events[index]!;
           const id = event.getId();
           if (
             !id ||
@@ -279,7 +254,7 @@ export const useThreadReplyAbove = ({
             finish.getTs() <= candidate.finish.getTs() &&
             (!thread || !viewerId || !isThreadFinishRead(thread, viewerId, finish, state));
           if (!unreadReply && !unreadFinish) continue;
-          const tile = mountedTile(foldAnchorFor(id) ?? id);
+          const tile = mountedTile(foldedAnchors.get(id) ?? id);
           if (!isVisible(replyBounds(id, tile) ?? tile?.getBoundingClientRect())) return true;
         }
         return false;
