@@ -221,7 +221,12 @@ main() {
   export PLAYWRIGHT_CHROMIUM_EXECUTABLE="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-$CHROMIUM_PATH}"
   require_slot
   cleanup_agents="$fresh"
-  if [[ -t 0 || -t 1 || -t 2 ]]; then without_token "$@"; else run_child "$@"; fi
+  if [[ -t 0 || -t 1 || -t 2 ]]; then
+    without_token "$@"
+  else
+    headless_workload=1
+    run_child "$@"
+  fi
 }
 
 setup_snapshots() {
@@ -353,9 +358,8 @@ stop_owned() {
   if [ "${cleanup_agents:-0}" = 1 ]; then
     step agent_stack_down
     step check_ports --wait "$E2E_APP_PORT" "${E2E_PORT-$E2E_APP_PORT}"
-    if [ "${forced_abort:-0}" = 1 ]; then failed=1; fi
   fi
-  [ "$failed" = 0 ]
+  [ "$failed" = 0 ] && [ "${forced_abort:-0}" = 0 ]
 }
 
 cleanup_slot() {
@@ -392,7 +396,7 @@ interrupt_slot() {
       kill "-$sig" -- "-$pid" 2>/dev/null || break
       [ "$sig" != KILL ] || break
       rounds=20 delay=0.1
-      if [ "${cleanup_agents:-0}" = 1 ]; then
+      if [ "${headless_workload:-0}" = 1 ]; then
         # Allow Playwright's default 60s hook timeout plus time to stop its detached web server.
         if [ "$sig" = INT ]; then rounds=65 delay=1; else forced_abort=1; fi
       fi

@@ -21,8 +21,8 @@
 # specs with tests in its last one, `skipped (no service)`.
 # Each start deletes the output/ and json/ of runs untouched for two days (logs and results stay).
 # --resume finishes an interrupted run in its directory: the same commit and spec list, every spec
-# it has no result for yet, including runs that left no report (pass the Playwright options again
-# if the run had its own).
+# it has no completed result for yet, including missing reports or failed teardown (pass the
+# Playwright options again if the run had its own).
 set -euo pipefail
 # Everything runs from main, which bash reads whole before it starts: editing this file while a
 # run is in progress (a shared checkout) cannot change what that run executes next.
@@ -134,9 +134,11 @@ main() {
     done
   if [ -n "$resume" ]; then
     run="$resume"
-    # A run that left no Playwright report (Docker or the app server failed first) has no result.
+    # An ownership or teardown failure is incomplete even if Playwright wrote a report.
     while IFS= read -r line; do
-      if [ -s "$(cut -f 2 <<<"$line")" ]; then printf '%s\n' "$line"; fi
+      if [ "$(cut -f 5 <<<"$line")" != 125 ] && [ -s "$(cut -f 2 <<<"$line")" ]; then
+        printf '%s\n' "$line"
+      fi
     done <"$run/manifest.tsv" >"$run/manifest.kept"
     mv "$run/manifest.kept" "$run/manifest.tsv"
     mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -vxF -f <(cut -f 1 "$run/manifest.tsv") || true)
@@ -172,7 +174,7 @@ main() {
   }
 
   work() {
-    local slot="$1" line server spec key started status load
+    local slot="$1" line server spec key report started status load
     trap stop_jobs INT TERM
     while line="$(next_spec)" && [ -n "$line" ]; do
       server="${line%%$'\t'*}"
@@ -204,11 +206,16 @@ main() {
           ;;
       esac
       if printf '%s\n' "${playwright_options[@]}" | grep -q '^--project'; then projects=(); fi
-      PLAYWRIGHT_JSON_OUTPUT_FILE="$run/json/$key.json" \
+      report="$run/json/$key.json"
+      if [ -n "$resume" ] && { [ -L "$run/json" ] || ! rm -f -- "$report"; }; then
+        echo "e2e-suite: cannot clear report before retry: $report" >&2
+        return 1
+      fi
+      PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
         run_slot "$slot" "${options[@]}" \
         npx playwright test "$filter" "${projects[@]}" --reporter=list,json --output "$run/output/$key" \
         "${playwright_options[@]}" >"$run/logs/$key.log" 2>&1 || status=$?
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$run/json/$key.json" "$run/logs/$key.log" "$server" \
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$report" "$run/logs/$key.log" "$server" \
         "$status" "$load" >>"$run/manifest.tsv"
       echo "e2e-suite: slot $slot $spec ($server) exit $status in $((SECONDS - started)) s" >&2
       if [ "$status" = 125 ] || { [ "$status" != 0 ] && ! run_slot "$slot" preflight; }; then

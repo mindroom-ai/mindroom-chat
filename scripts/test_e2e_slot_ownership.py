@@ -83,6 +83,7 @@ if mode == "graceful":
     signal.pause()
 '''
 PASS_REPORT = '{"suites":[{"specs":[{"tests":[{"status":"expected","results":[{"status":"passed","duration":0}]}]}]}]}'
+FAIL_REPORT = PASS_REPORT.replace('"expected"', '"unexpected"').replace('"passed"', '"failed"')
 
 
 @unittest.skipUnless(HAS_FLOCK, "flock is not installed")
@@ -225,14 +226,34 @@ class SlotOwnershipTests(PluginDirTestCase):
                     self.assertLess(time.monotonic(), deadline, "detached listener did not close its socket")
                     time.sleep(0.025)
 
-    def test_interrupt_allows_delayed_detached_listener_teardown(self) -> None:
+    def assert_delayed_detached_listener_teardown(self, *options: str) -> None:
         with self.detached_workload("graceful") as workload:
-            with self.running(*self.command("e2e-slot", "98", "--fresh", *workload)) as runner:
+            with self.running(*self.command("e2e-slot", "98", *options, *workload)) as runner:
                 self.wait_for_command(runner)
                 runner.terminate()
                 self.assertEqual(runner.wait(timeout=12), 130)
                 self.assertTrue((self.tmp / "finished-gracefully").exists())
                 self.assertEqual(list(self.live.iterdir()), [])
+
+    def test_interrupt_allows_delayed_detached_listener_teardown(self) -> None:
+        self.assert_delayed_detached_listener_teardown("--fresh")
+
+    def test_interrupt_allows_delayed_nonfresh_listener_teardown(self) -> None:
+        self.assert_delayed_detached_listener_teardown()
+
+    def test_nonfresh_interrupt_releases_claim_without_stopping_reused_listener(self) -> None:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            host, port = listener.getsockname()
+            self.env.update(E2E_PORT=str(port), SLOT_TEST_REAL_PORT=str(port))
+            with self.running(*self.command("e2e-slot", "98", "block")) as runner:
+                self.wait_for_command(runner)
+                runner.terminate()
+                self.assertEqual(runner.wait(timeout=8), 130)
+            with socket.create_connection((host, port), timeout=1):
+                self.assertEqual(list(self.live.iterdir()), [])
+        self.assertFalse(self.log.exists())
 
     def test_fresh_run_keeps_claim_when_effective_app_listener_survives(self) -> None:
         with self.detached_workload("linger") as workload:
@@ -243,16 +264,22 @@ class SlotOwnershipTests(PluginDirTestCase):
                 self.assertIn("manual recovery", result.stderr)
                 self.assertTrue((self.live / "98.live.json").exists())
 
-    def test_forced_fresh_abort_keeps_claim_even_without_listener(self) -> None:
+    def assert_forced_abort_keeps_claim(self, *options: str) -> None:
         # Accelerate the grace-period polling, not the workload or its signal delivery.
         self.install("sleep", "#!/bin/sh\nexit 0\n")
         workload = ('import os, signal; from pathlib import Path; signal.signal(signal.SIGINT, signal.SIG_IGN); '
                     'Path(os.environ["STATE"], "command-running").touch(); signal.pause()')
-        with self.running(*self.command("e2e-slot", "98", "--fresh", "python3", "-c", workload)) as runner:
+        with self.running(*self.command("e2e-slot", "98", *options, "python3", "-c", workload)) as runner:
             self.wait_for_command(runner)
             runner.terminate()
             self.assertEqual(runner.wait(timeout=15), 125)
             self.assertTrue((self.live / "98.live.json").exists())
+
+    def test_forced_fresh_abort_keeps_claim_even_without_listener(self) -> None:
+        self.assert_forced_abort_keeps_claim("--fresh")
+
+    def test_forced_nonfresh_abort_keeps_claim_even_without_listener(self) -> None:
+        self.assert_forced_abort_keeps_claim()
 
     def test_invalid_snapshot_preserves_previous_trace(self) -> None:
         trace = self.snapshots / "slot-98/test-results/trace.zip"
@@ -293,20 +320,53 @@ class SlotOwnershipTests(PluginDirTestCase):
         self.assertEqual(live.read_text(), '{"status":"starting"}')
         self.assertEqual(self.log.read_text().count("down --volumes"), 2)
 
-    def test_suite_fails_and_retires_slot_when_teardown_fails_after_a_pass(self) -> None:
+    def test_suite_retries_failed_teardown_without_using_a_stale_pass(self) -> None:
+        def suite(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(self.command("e2e-suite", "--dev", *args), env=self.env,
+                                  capture_output=True, text=True, timeout=15)
+
         self.install("npx", f"""#!/bin/sh
-printf '%s\n' '{PASS_REPORT}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+if [ "$3" = e2e/a.spec.ts ]; then
+  printf '%s\\n' '{FAIL_REPORT}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+  exit 1
+fi
+printf '%s\\n' '{PASS_REPORT}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
 touch "$STATE/fail-down"
 """)
-        result = subprocess.run(self.command("e2e-suite", "--dev", "--slots", "98", "e2e/a.spec.ts", "e2e/b.spec.ts"),
-                                env=self.env, capture_output=True, text=True, timeout=15)
+        result = suite("--slots", "98", "e2e/a.spec.ts", "e2e/b.spec.ts")
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("retiring slot 98", result.stderr)
         [run] = self.snapshots.glob("suite-*")
-        [row] = (run / "results.tsv").read_text().splitlines()[1:]
-        self.assertEqual(row.split("\t")[:3], ["a.spec.ts", "1", "0"])
-        self.assertIn("teardown failed", (run / "logs/a.spec.ts.log").read_text())
+        results = run / "results.tsv"
+        ordinary, incomplete = results.read_text().splitlines()[1:]
+        self.assertEqual(ordinary.split("\t")[:3], ["a.spec.ts", "0", "1"])
+        self.assertEqual(incomplete.split("\t")[:3], ["b.spec.ts", "1", "0"])
+        self.assertIn("teardown failed", (run / "logs/b.spec.ts.log").read_text())
         self.assertIn("command=e2e-slot.sh 98", (self.live / "98.live.json").read_text())
+
+        # Leave the original report at its derived path, but point the manifest elsewhere.
+        manifest = run / "manifest.tsv"
+        kept, failed = (line.split("\t") for line in manifest.read_text().splitlines())
+        self.assertEqual([kept[4], failed[4]], ["1", "125"])
+        stale = Path(failed[1])
+        sentinel = self.tmp / "unrelated.json"
+        sentinel.write_text(stale.read_text())
+        failed[1] = str(sentinel)
+        manifest.write_text("\t".join(kept) + "\n" + "\t".join(failed) + "\n")
+
+        (self.tmp / "fail-down").unlink()
+        self.install("npx", '#!/bin/sh\nprintf "%s\\n" "$3" >> "$STATE/retried"\nexit 1\n')
+        result = suite("--slots", "99", "--resume", str(run))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        retried = self.tmp / "retried"
+        self.assertTrue(retried.exists(), result.stderr)
+        self.assertEqual(retried.read_text(), "e2e/b.spec.ts\n")
+        self.assertEqual([p.name for p in self.live.glob("*.live.json")], ["98.live.json"])
+        self.assertEqual(sentinel.read_text().strip(), PASS_REPORT)
+        self.assertFalse(stale.exists())
+        self.assertEqual(manifest.read_text().splitlines()[0], "\t".join(kept))
+        self.assertEqual(results.read_text().splitlines()[1], ordinary)
+        self.assertEqual(results.read_text().splitlines()[2].split("\t")[:3], ["b.spec.ts", "0", "1"])
 
     def test_suite_waits_for_both_owned_cleanups(self) -> None:
         projects = [f"mindroom-client-e2e-{slot}" for slot in (98, 99)]
