@@ -39,15 +39,27 @@ describe('Matrix IndexedDB snapshot save trace', () => {
     backend.startSyncSaveTrace = startSyncStoreSaveTrace;
     client = createClient({ baseUrl: 'https://matrix.example', userId: '@alice:example', store });
     await store.startup();
+    const emptyJoinedRoom = () => ({
+      summary: { 'm.heroes': [] },
+      state: { events: [] },
+      timeline: { events: [], prev_batch: null },
+      ephemeral: { events: [] },
+      account_data: { events: [] },
+      unread_notifications: {},
+    });
     await store.setSyncData({
       next_batch: 'synthetic-sync-token',
+      account_data: { events: [] },
       rooms: {
-        join: { '!synthetic-joined:example': {}, '!another-joined:example': {} },
+        join: {
+          '!synthetic-joined:example': emptyJoinedRoom(),
+          '!another-joined:example': emptyJoinedRoom(),
+        },
         invite: { '!synthetic-invite:example': { invite_state: { events: [] } } },
         leave: {},
         knock: {},
       },
-    } as Parameters<IndexedDBStore['setSyncData']>[0]);
+    });
   });
 
   afterEach(async () => {
