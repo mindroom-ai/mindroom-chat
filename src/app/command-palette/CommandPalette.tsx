@@ -421,6 +421,45 @@ export function CommandPalette({
     const displayTitles = new Map(
       Array.from(evidence, ([key, versions]) => [key, pickSearchThreadTitle(versions)])
     );
+    const recallRows = (recall?.items ?? []).flatMap<ExecutableCommandPaletteItem>((row) => {
+      if (row.kind !== 'thread' || row.related) return [row];
+      if (!usable(row.id)) return [];
+      if (!row.titleInfo) return [row];
+      const latest = displayTitles.get(row.id);
+      if (!displayTitles.has(row.id) || sameTitleRevision(latest, row.titleInfo)) return [row];
+      const server = messages.titles?.get(row.id);
+      const rank = row.recallRank;
+      // Breadcrumb evidence can invalidate an older claim, but cannot open a title result.
+      if (!server?.openTitle || !rank || !server.summaryText || !sameTitleRevision(latest, server))
+        return [];
+      const text = recallPlainText(server.summaryText);
+      const match = recallTitleMatch(parsed, text);
+      if (!match.tier) return [];
+      return [
+        {
+          ...row,
+          titleInfo: server,
+          summaryText: text,
+          recallRank: { ...rank, ...match, ts: server.eventTs ?? rank.ts, start: 0, score: 0 },
+          openRecall: server.openTitle,
+        },
+      ];
+    });
+    const lexical = recallRows.filter(
+      (row) => !isRelated(row) && (ready || !recall?.busy || (row.recallRank?.tier ?? 0) >= 2)
+    );
+    const promotions =
+      tab === 'all' && searchText
+        ? new Map(
+            lexical
+              .filter(
+                ({ id, recallRank }) =>
+                  snapshot.orders.threads?.includes(id) ||
+                  (recallRank?.promoteTitle && !snapshot.orders.messages?.includes(id))
+              )
+              .map((row) => [row.id, row])
+          )
+        : undefined;
     const directoryLast = tab === 'all' && !!searchText;
     let directory: CommandPaletteListSection | undefined;
     const sections = localSections.flatMap((section): CommandPaletteListSection[] => {
@@ -463,7 +502,18 @@ export function CommandPalette({
           ? { ...updated, summaryText: t('commandPalette.messageSearch.thread') }
           : updated;
       };
-      const items = section.items.map(rematch).filter((row) => row !== undefined);
+      const items: ExecutableCommandPaletteItem[] = [];
+      for (const row of section.items) {
+        const match = rematch(row);
+        if (match) items.push(match);
+        else {
+          marks.delete(row.id);
+          // A verified Recall promotion with the same key fills this slot, not a new one.
+          const current = promotions?.get(row.id);
+          if (current?.kind === 'thread' && current.titleInfo?.summaryText && current.openRecall)
+            items.push(current);
+        }
+      }
       const limit = getCommandPaletteSectionLimit(section.id, tab);
       if (items.length < limit && section.overflow) {
         for (const match of section.overflow()) {
@@ -487,50 +537,22 @@ export function CommandPalette({
       ];
     });
     const listed = new Set(sections.flatMap(({ items }) => items.map(({ id }) => id)));
-    const extra = (recall?.items ?? []).flatMap<ExecutableCommandPaletteItem>((row) => {
-      if (listed.has(row.id)) return [];
-      if (row.kind !== 'thread' || row.related) return [row];
-      if (!usable(row.id)) return [];
-      if (!row.titleInfo) return [row];
-      const latest = displayTitles.get(row.id);
-      if (!displayTitles.has(row.id) || sameTitleRevision(latest, row.titleInfo)) return [row];
-      const server = messages.titles?.get(row.id);
-      const rank = row.recallRank;
-      // Breadcrumb evidence can invalidate an older claim, but cannot open a title result.
-      if (!server?.openTitle || !rank || !server.summaryText || !sameTitleRevision(latest, server))
-        return [];
-      const text = recallPlainText(server.summaryText);
-      const match = recallTitleMatch(parsed, text);
-      if (!match.tier) return [];
-      return [
-        {
-          ...row,
-          titleInfo: server,
-          summaryText: text,
-          recallRank: { ...rank, ...match, ts: server.eventTs ?? rank.ts, start: 0, score: 0 },
-          openRecall: server.openTitle,
-        },
-      ];
-    });
     if (tab === 'threads') {
-      const rows = hold('threads', extra, 20);
+      const rows = hold(
+        'threads',
+        recallRows.filter(({ id }) => !listed.has(id)),
+        20
+      );
       if (!rows.length) return sections;
       const threads = sections[0] ?? { id: 'threads', title: t(TAB_LABEL_KEYS.threads), items: [] };
       return [{ ...threads, items: [...threads.items, ...rows] }];
     }
     if (!getCommandPaletteSectionOrder(tab, !!searchText).includes('messages')) return sections;
-    const lexical = extra.filter(
-      (row) => !isRelated(row) && (ready || !recall?.busy || (row.recallRank?.tier ?? 0) >= 2)
-    );
-    if (tab === 'all' && lexical.length) {
+    if (promotions && lexical.some(({ id }) => !listed.has(id))) {
       const at = sections.findIndex(({ id }) => id === 'threads');
       const threads = sections[at];
       const limit = getCommandPaletteSectionLimit('threads', tab) - (threads?.items.length ?? 0);
-      const titles = lexical.filter(
-        ({ id, recallRank }) =>
-          snapshot.orders.threads?.includes(id) ||
-          (recallRank?.promoteTitle && !snapshot.orders.messages?.includes(id))
-      );
+      const titles = [...promotions.values()].filter(({ id }) => !listed.has(id));
       const rows = hold('threads', titles, limit, !cursor.interacted);
       if (rows.length) {
         for (const { id } of rows) listed.add(id);
@@ -570,7 +592,7 @@ export function CommandPalette({
     );
     for (const { id } of items) listed.add(id);
     const relatedCandidates = complete
-      ? extra.filter((item) => isRelated(item) && !listed.has(item.id))
+      ? recallRows.filter((item) => isRelated(item) && !listed.has(item.id))
       : [];
     const nothingElse = complete && !relatedCandidates.length;
     const notes = messageNotes(messages, parsed, recall, items.length, nothingElse, t);

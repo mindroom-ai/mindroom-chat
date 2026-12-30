@@ -3017,43 +3017,118 @@ it.each([true, false])(
   }
 );
 
-it('backfills the All quick thread limit after a stale title stops matching', async () => {
-  const quick = Array.from({ length: 6 }, (_, i) => {
-    const row = historyTitle(i, `Invoices plan ${i}`);
-    return {
-      ...row,
+it.each([
+  ['all', 5],
+  ['threads', 50],
+] as const)(
+  'backfills the %s quick thread limit after a stale title stops matching',
+  async (tab, limit) => {
+    const quick = Array.from({ length: limit + 1 }, (_, i) => {
+      const row = historyTitle(i, `Invoices plan ${i}`);
+      return {
+        ...row,
+        openRecall: undefined,
+        sortRank: limit - i,
+        titleInfo: { eventId: `$notice-${i}`, eventTs: 1, summaryText: row.summaryText },
+        onSelect: vi.fn(),
+      };
+    });
+    const props = { initialTab: tab, source: { ...FIXTURE_SOURCE, threads: quick } };
+    setMessages({ status: 'loading' });
+    const view = renderPalette(props);
+    await type(view, 'invoices');
+    expect(sectionOptionIds(view, 'threads')).toEqual(quick.slice(0, limit).map(({ id }) => id));
+    await chooseHistoryRow(view, quick[2]!.id, 'arrow');
+
+    setMessages({
+      status: 'done',
+      ...(tab === 'threads'
+        ? { canUseTitle: (_key, info) => info?.eventId !== '$notice-0' }
+        : {
+            items: [
+              {
+                ...messageHit(1),
+                snippet: 'Invoices are ready',
+                threadTitleKey: quick[0]!.id,
+                titleInfo: {
+                  eventId: '$current-notice',
+                  eventTs: 2,
+                  summaryText: 'Budget approved',
+                },
+              },
+            ],
+          }),
+    });
+    await act(async () => view.update(paletteElement(props)));
+    expect(sectionOptionIds(view, 'threads')).toEqual(quick.slice(1).map(({ id }) => id));
+    expect(selectedId(view)).toBe(quick[2]!.id);
+    const backfill = view.root.findByProps({ role: 'option', 'data-item-id': quick[limit]!.id });
+    expect(backfill.findAllByType('mark').map(textOf)).toEqual(['Invoices']);
+    await act(async () => backfill.props.onClick());
+    expect(quick[limit]!.onSelect).toHaveBeenCalledOnce();
+    if (tab === 'threads')
+      expect(useMessages).toHaveBeenLastCalledWith(expect.anything(), false, expect.anything());
+  }
+);
+
+it.each(['hover', 'untouched', 'unverified'] as const)(
+  'reuses the existing quick slot for a Recall-only retitle (%s)',
+  async (variant) => {
+    const title = historyTitle(1, 'Photography draft');
+    const old = {
+      ...title,
+      titleInfo: { eventId: '$draft', eventTs: 2, summaryText: title.summaryText },
+    };
+    const quick = {
+      ...old,
       openRecall: undefined,
-      sortRank: 6 - i,
-      titleInfo: { eventId: `$notice-${i}`, eventTs: 1, summaryText: row.summaryText },
+      fromRecentVisit: true as const,
       onSelect: vi.fn(),
     };
-  });
-  const props = { source: { ...FIXTURE_SOURCE, threads: quick } };
-  setMessages({ status: 'loading' });
-  const view = renderPalette(props);
-  await type(view, 'invoices');
-  expect(sectionOptionIds(view, 'threads')).toEqual(quick.slice(0, 5).map(({ id }) => id));
-  await chooseHistoryRow(view, quick[2]!.id, 'arrow');
+    const control = {
+      ...historyTitle(0, 'Photography references'),
+      openRecall: undefined,
+      sortRank: -1,
+    };
+    const history = paletteHistory([old]);
+    const props = { source: { ...FIXTURE_SOURCE, threads: [quick, control] }, useRecall: history };
+    const replies = Array.from({ length: 3 }, (_, i) => messageHit(i));
+    setMessages({ status: 'done', items: replies });
+    const view = renderPalette(props);
+    await type(view, 'photography');
+    expect(sectionOptionIds(view, 'messages')).toHaveLength(4);
+    expect(sectionOptionIds(view, 'threads')).toEqual([quick.id, control.id]);
+    const option = () => view.root.findByProps({ role: 'option', 'data-item-id': quick.id });
+    expect(option().findAllByType('mark').map(textOf)).toEqual(['Photography']);
+    if (variant === 'hover') await chooseHistoryRow(view, quick.id, 'hover');
 
-  setMessages({
-    status: 'done',
-    items: [
-      {
-        ...messageHit(1),
-        snippet: 'Invoices are ready',
-        threadTitleKey: quick[0]!.id,
-        titleInfo: { eventId: '$current-notice', eventTs: 2, summaryText: 'Budget approved' },
-      },
-    ],
-  });
-  await act(async () => view.update(paletteElement(props)));
-  expect(sectionOptionIds(view, 'threads')).toEqual(quick.slice(1).map(({ id }) => id));
-  expect(selectedId(view)).toBe(quick[2]!.id);
-  const backfill = view.root.findByProps({ role: 'option', 'data-item-id': quick[5]!.id });
-  expect(backfill.findAllByType('mark').map(textOf)).toEqual(['Invoices']);
-  await act(async () => backfill.props.onClick());
-  expect(quick[5]!.onSelect).toHaveBeenCalledOnce();
-});
+    const openTitle = vi.fn(async () => true);
+    const newer = { eventId: '$winter', eventTs: 3, summaryText: 'Winter plans: Photo' };
+    const newcomer = historyTitle(2, 'Photography notes');
+    if (variant === 'hover') history.add([newcomer]);
+    setMessages({
+      titles: new Map([[quick.id, { ...newer, ...(variant !== 'unverified' && { openTitle }) }]]),
+    });
+    await act(async () => view.update(paletteElement(props)));
+    if (variant === 'unverified') {
+      expect(optionIds(view)).not.toContain(quick.id);
+    } else {
+      expect(optionIds(view).filter((id) => id === quick.id)).toHaveLength(1);
+      expect(optionIds(view)).not.toContain(newcomer.id);
+      expect(option().findAllByType('mark')).toHaveLength(0);
+      expect(textOf(option())).toContain(newer.summaryText);
+      expect(sectionOptionIds(view, 'threads')).toEqual([quick.id, control.id]);
+      if (variant === 'hover') {
+        expect(selectedId(view)).toBe(quick.id);
+        await press(view, 'Enter');
+        expect(openTitle).toHaveBeenCalledOnce();
+      }
+    }
+    if (variant === 'unverified') expect(openTitle).not.toHaveBeenCalled();
+    expect(title.openRecall).not.toHaveBeenCalled();
+    expect(quick.onSelect).not.toHaveBeenCalled();
+  }
+);
 
 it('keeps a fresher downloaded title and its verified open when server search is behind', async () => {
   const title = historyTitle(1, 'Blue spark approved');

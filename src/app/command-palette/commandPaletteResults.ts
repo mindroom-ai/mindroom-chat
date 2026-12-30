@@ -72,7 +72,7 @@ const matchSection = (
         historyFirst: tab === 'threads',
         query,
         config: { ...commandPaletteSearchConfig.threads, limit },
-        onOverflow: tab === 'all' ? onOverflow : undefined,
+        onOverflow,
       });
     case 'rooms': {
       const matches = matchCommandPaletteSection({
