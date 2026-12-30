@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
-import { createClient, MatrixError } from 'matrix-js-sdk';
+import { ClientEvent, createClient, MatrixError, SyncState } from 'matrix-js-sdk';
 import { ClientRoot } from './ClientRoot';
 import { specVersions, type SpecVersions as ServerVersions } from '../matrix/cs-api';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
@@ -409,6 +409,55 @@ describe('ClientRoot when an account cannot start', () => {
         expect.any(Function)
       );
       expect(menuButton().props.disabled).toBe(false);
+    }
+  );
+
+  it.each([
+    { reveal: 'Continue', preflight: 'already accepted' },
+    { reveal: 'Retry', preflight: 'already accepted' },
+    { reveal: 'Continue', preflight: 'accepts later' },
+    { reveal: 'Continue', preflight: 'refuses later' },
+  ])(
+    'only shows pages on an active client via $reveal (Clear preflight $preflight)',
+    async ({ reveal, preflight }) => {
+      const mx = createClient({ baseUrl: SESSION.baseUrl });
+      const meetingCheck = deferred<void>();
+      const cleanup = deferred<void>();
+      const probe = deferred<ServerVersions>();
+      vi.mocked(initClient).mockResolvedValueOnce(mx);
+      vi.mocked(specVersions).mockReturnValueOnce(probe.promise);
+      const acceptedWith = vi.fn();
+      vi.mocked(clearAllCacheAndReload).mockImplementationOnce(async (take) => {
+        await meetingCheck.promise;
+        const client = typeof take === 'function' ? take() : take;
+        acceptedWith(client);
+        if (client) markClientDeactivated(client);
+        return cleanup.promise;
+      });
+      await mount();
+      await act(async () => {
+        mx.emit(ClientEvent.Sync, SyncState.Error, null);
+        probe.reject(new Error('Offline'));
+      });
+      const shown = () => textOf(renderer!.root).includes('pages');
+      expect(shown()).toBe(false);
+      await clickButton('Clear Cache and Reload');
+      if (preflight === 'already accepted') await act(async () => meetingCheck.resolve());
+      await clickButton(reveal);
+      expect(shown()).toBe(preflight !== 'already accepted');
+
+      if (preflight === 'refuses later') {
+        await act(async () => meetingCheck.reject(new Error('Meeting capture in progress')));
+        expect(acceptedWith).not.toHaveBeenCalled();
+        expect(shown()).toBe(true);
+      } else {
+        await act(async () => meetingCheck.resolve());
+        expect(acceptedWith).toHaveBeenCalledExactlyOnceWith(mx);
+        expect(shown()).toBe(false);
+        expect(menuButton().props.disabled).toBe(true);
+        await act(async () => cleanup.resolve());
+      }
+      expect(initClient).toHaveBeenCalledOnce();
     }
   );
 

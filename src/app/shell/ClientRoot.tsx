@@ -1,4 +1,12 @@
-import React, { ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Box, Icon, Icons, Spinner, Text, config, toRem, type RectCords } from 'folds';
 import { KitButton } from '../ui/kit/Button';
 import { PopOut } from '../ui/directional';
@@ -30,7 +38,11 @@ import {
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
-import { closeClientAndWait, isClientDeactivated } from '../matrix/client/closeClient';
+import {
+  closeClientAndWait,
+  isClientDeactivated,
+  onClientDeactivate,
+} from '../matrix/client/closeClient';
 import { registerThreadSeedMemoryGauge } from '../event-store/cache/threadOpenSeedCache';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
@@ -831,6 +843,15 @@ function ClientSession({ session, children }: ClientSessionProps) {
     setAttempt((count) => count + 1);
   }, []);
 
+  // Keep the client for recovery, but never publish providers after it deactivates.
+  const shellClient = useSyncExternalStore(
+    useCallback(
+      (notify: () => void) => (mx ? onClientDeactivate(mx, notify) : () => undefined),
+      [mx]
+    ),
+    () => (mx && !isClientDeactivated(mx) ? mx : undefined)
+  );
+
   if (!recovery.cancelling && startup.status === 'error') {
     if (keysLost) {
       return (
@@ -846,7 +867,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
     );
   }
 
-  const shellEngine = mx && engine?.mx === mx ? engine : undefined;
+  const shellEngine = shellClient && engine?.mx === shellClient ? engine : undefined;
   const shellReady = sync.reported || (startup.status === 'started' && sync.restoredRooms);
 
   return (
@@ -862,10 +883,10 @@ function ClientSession({ session, children }: ClientSessionProps) {
           clearCache: recovery.clearCache,
         }}
       >
-        {mx && shellEngine && shellReady ? (
+        {shellClient && shellEngine && shellReady ? (
           // The signed-in pages load as their own chunk (Router.tsx); the splash stays until then.
           <Suspense fallback={<StartupSplash recovery={recovery} />}>
-            <AccountProviders mx={mx} engine={shellEngine} sync={sync}>
+            <AccountProviders mx={shellClient} engine={shellEngine} sync={sync}>
               {children}
             </AccountProviders>
           </Suspense>
