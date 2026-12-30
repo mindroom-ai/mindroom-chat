@@ -294,7 +294,9 @@ const checkTitles = async (page: Page, world: World, label: string, phone: boole
   await expect(scheduleChip).toBeVisible({ timeout: 15_000 });
   await shot(page, `title-summary-${label}`);
   await expectReadableTitle(summary, `${label} AI title`, phone);
-  await press(page, scheduleChip, phone);
+  const { x, y, width, height } = (await scheduleChip.boundingBox())!;
+  if (phone) await page.touchscreen.tap(x + width / 2, y + height + 5);
+  else await press(page, scheduleChip, false);
   const dialog = page.getByRole('dialog', { name: 'Scheduled tasks', exact: true });
   await expect(dialog.getByRole('heading', { name: 'This thread' })).toBeVisible();
   await expect(dialog.getByRole('article').first()).toHaveAttribute('data-expanded', 'true');

@@ -462,6 +462,9 @@ export const MetadataChip = style([
     font: 'inherit',
     cursor: 'pointer',
     ':hover': { backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)' },
+    // On its own line, let the chip's padding hang so its icon aligns with the title.
+    '@container': { [narrowTitle]: { marginInlineStart: `calc(-1 * ${config.space.S100})` } },
+    ...whenCompact({ marginInlineStart: 0 }),
     selectors: {
       // A later subtitle may wrap below this chip. Leave its own box and half the gap clear.
       [`${ScheduledWrap}:not(:last-child) > &`]: { vars: { [metadataEndReach]: halfSubtitleGap } },
