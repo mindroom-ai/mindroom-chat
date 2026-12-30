@@ -127,9 +127,13 @@ export const findReply = (thread: Thread, eventId: string): MatrixEvent | undefi
   return retained?.getId() === eventId ? retained : undefined;
 };
 
+/** The SDK's replay buffer, without opening the thread or adopting any of its relations. */
+export const getBufferedThreadRelations = (thread: SummarizedThread): readonly MatrixEvent[] =>
+  thread.replayEvents ?? [];
+
 /** The edits waiting in an unopened thread for the given reply. */
 const waitingEditsFor = (thread: SummarizedThread, targetId: string): MatrixEvent[] =>
-  (thread.replayEvents ?? []).filter(
+  getBufferedThreadRelations(thread).filter(
     (event) => event.isRelation(RelationType.Replace) && event.getAssociatedId() === targetId
   );
 
@@ -199,7 +203,7 @@ const watchRoomEdits = (room: Room) => {
     let targets =
       redactedTarget && isHeldReply(thread, redactedTarget) ? new Set([redactedTarget]) : undefined;
     let pending: Set<MatrixEvent> | undefined;
-    thread.replayEvents?.forEach((edit) => {
+    getBufferedThreadRelations(thread).forEach((edit) => {
       if (!edit.isRelation(RelationType.Replace) || edit.isRedacted()) return;
       const targetId = edit.getAssociatedId();
       const target = targetId ? findReply(thread, targetId) : undefined;

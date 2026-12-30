@@ -209,7 +209,6 @@ describe('feature ownership architecture', () => {
         accesses: [
           { name: 'replayEvents', kind: 'read' },
           { name: 'initialEventsFetched', kind: 'read' },
-          { name: 'replayEvents', kind: 'read' },
           { name: 'initialEventsFetched', kind: 'read' },
           { name: 'initialEventsFetched', kind: 'read' },
         ],

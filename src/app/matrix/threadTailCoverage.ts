@@ -13,9 +13,14 @@ import {
   isFinishingEdit,
   isNonCountingWireActivity,
 } from './client/syncedEdits';
-import { getRetainedThreadSummaryReply } from './client/unopenedThreadEdits';
+import {
+  findReply,
+  getBufferedThreadRelations,
+  getRetainedThreadSummaryReply,
+} from './client/unopenedThreadEdits';
 import { getSameSenderBundledEdit } from './editEvent';
 import { isKnownRedactedEventId } from './eventRevision';
+import { hasOwnTerminalStreamMetadata } from './protocol/aiRun';
 import { isFoldedSecretRequestEvent } from './protocol/secretRequestPreview';
 import { isSilentScheduledEvent, isSilentScheduledRawEvent } from './protocol/silentScheduleRun';
 import { isThreadLinkMarker } from './protocol/threadLinks';
@@ -165,6 +170,25 @@ export const hasThreadActivity = (
         (isUndecrypted(copy) || isFinishingEdit(copy)))
     );
   };
+  const displacedFinish = (edit: MatrixEvent) => {
+    const parent = edit.relationEventId;
+    // A fresh listing can displace the original while the SDK still owns this relation.
+    // Without the original we cannot verify its sender; only veto clearing the server count.
+    return (
+      isEventId(parent) &&
+      parent !== thread.id &&
+      edit.getRoomId() === room.roomId &&
+      edit.threadRootId === thread.id &&
+      edit.getThread() === thread &&
+      confirmed(edit) &&
+      isOpaque(edit.event, RelationType.Replace, parent) &&
+      hasOwnTerminalStreamMetadata(edit.getWireContent()) &&
+      follows(edit.event, parent) &&
+      !isKnownRedactedEventId(room, parent) &&
+      !findReply(thread, parent) &&
+      !room.findEventById?.(parent)
+    );
+  };
   const summaryActivity = (reply: MatrixEvent | null | undefined) =>
     !!reply &&
     (isUndecrypted(reply)
@@ -189,6 +213,7 @@ export const hasThreadActivity = (
         const reply = readPlaintextThreadBundleEvent(room, thread.id, bundle, key);
         return !!reply && placedActivity(reply);
       })
-    )
+    ) ||
+    getBufferedThreadRelations(thread).some(displacedFinish)
   );
 };
