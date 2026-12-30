@@ -94,7 +94,7 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
     }
     publish();
   }
-  async function submit(build: (fresh: PackContent) => PackContent | false | undefined) {
+  async function submit(build: (fresh: PackContent) => PackContent | boolean | undefined) {
     if (busy || !mayEdit()) return false;
     const base = content();
     busy = true;
@@ -111,6 +111,7 @@ function packSubmission(client: MatrixClient, watch: () => void, address?: PackA
       )
         return false;
       const next = build(fresh);
+      if (next === true) return true; // The requested state is already satisfied.
       if (next === false && !matchesSync)
         preview = { content: fresh, since: after, checked: after };
       if (!next) return false;

@@ -282,9 +282,11 @@ export function RoomPacksPage({ room, requestClose }: { room: Room; requestClose
         const selected = () => submission.event()?.getId() === id;
         return (
           selected() &&
-          submission.submit((fresh) =>
-            selected() && arePlainValuesEqual(fresh, content) ? {} : undefined
-          )
+          submission.submit((fresh) => {
+            if (!selected()) return undefined;
+            if (isDeletedPack(fresh)) return true;
+            return arePlainValuesEqual(fresh, content) ? {} : undefined;
+          })
         );
       })
     ).then((results) => {

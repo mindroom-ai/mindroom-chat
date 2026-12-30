@@ -670,6 +670,40 @@ it('does not transfer a failed delete mark to a replacement at the first pack ke
   expect(send).toHaveBeenCalledExactlyOnceWith(room!.roomId, StateEvent.PoniesRoomEmotes, {}, '');
 });
 
+it.each(['deleted', 'replacement', 'revoked', 'read error'])(
+  'validates a second Delete before the first tombstone sync (%s)',
+  async (outcome) => {
+    const { client, room, send, showRoomPacks } = openPack('room', added, '');
+    showRoomPacks();
+    click('Delete Animals');
+    await act(async () => click('Delete'));
+    expect(send).toHaveBeenCalledExactlyOnceWith(room!.roomId, StateEvent.PoniesRoomEmotes, {}, '');
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+
+    const checked = deferred<PackContent>();
+    const get = vi.mocked(client.getStateEvent);
+    get.mockClear().mockReturnValueOnce(checked.promise);
+    click('Delete Animals');
+    await act(async () => click('Delete'));
+    expect(get).toHaveBeenCalledExactlyOnceWith(room!.roomId, StateEvent.PoniesRoomEmotes, '');
+    if (outcome === 'revoked') act(() => room!.updateMyMembership('leave'));
+    await act(async () => {
+      if (outcome === 'read error') checked.fail(new Error('Offline'));
+      else
+        checked.finish(outcome === 'replacement' ? { pack: { display_name: 'Replacement' } } : {});
+    });
+    expect(send).toHaveBeenCalledOnce();
+    if (outcome === 'deleted') {
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Delete Animals' })).toBeTruthy();
+    } else {
+      expect(screen.getByRole('alert').textContent).toContain('Failed to remove packs');
+      expect(screen.getByRole('button', { name: 'Undo' }).matches(':disabled')).toBe(false);
+    }
+  }
+);
+
 it('retries only failed selections before delete sync and after a same-key replacement', async () => {
   const { client, room, send, showRoomPacks, sync } = openPack('room', added, '');
   const second = { ...base, pack: { display_name: 'Second' } };
