@@ -206,6 +206,29 @@ describe('fresh-device bundled thread presentation', () => {
     expect(presentation(room, root).summaryText).toBe('Launch checklist');
   });
 
+  it('does not promote a withdrawn bundled title to a preview or a conversational reply', () => {
+    const shape = summaryShape();
+    shape['io.mindroom.title'].unsigned = {
+      'm.relations': {
+        'm.replace': {
+          ...reply('$withdraw-title', '* Ordinary note', 5000),
+          content: {
+            'm.new_content': { msgtype: 'm.text', body: 'Ordinary note' },
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$title' },
+          },
+        },
+      },
+    };
+    const { room, root } = fixture(shape);
+    const previews = getBundledThreadPreviews(room, root);
+    expect(previews.title).toBeUndefined();
+    expect(previews.reply?.getId()).toBe('$reply');
+    expect(
+      getBundledThreadPreviews(room, root, { bundle: { latest_event: shape.latest_event } }).reply
+    ).toBeUndefined();
+    expect(presentation(room, root).summaryText).toBeUndefined();
+  });
+
   it.each([
     { ts: 4000, expected: '$listed-title' },
     { ts: 2000, expected: '$title' },

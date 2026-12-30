@@ -1239,6 +1239,118 @@ it.each(['direct', 'old phrase', 'new phrase', 'withdrawn'] as const)(
   }
 );
 
+it.each(['accepted', 'different sender', 'redacted'] as const)(
+  'keeps the earlier direct title and clears a stale downloaded breadcrumb only for an accepted bundled withdrawal (%s)',
+  async (status) => {
+    const rootId = `$bundled-withdrawal-${status}`;
+    const staleTitle = 'Budget draft';
+    const stale = hitOf('$bundle-stale', staleTitle, titleContent(staleTitle, rootId)).result;
+    const edit = hitOf(`$bundle-withdrawal-edit-${status}`, '* Budget approved', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: stale.event_id },
+      'm.new_content': { msgtype: 'm.text', body: 'Budget approved' },
+    }).result;
+    edit.origin_server_ts++;
+    if (status === 'different sender') edit.sender = '@other:example.org';
+    if (status === 'redacted') recordRedaction(edit.event_id);
+    const root = hitOf(
+      rootId,
+      'Purple lantern context',
+      {},
+      {
+        'm.relations': {
+          'm.thread': {
+            'io.mindroom.title': { ...stale, unsigned: { 'm.relations': { 'm.replace': edit } } },
+          },
+        },
+      }
+    );
+    const earlier = hitOf(
+      '$bundle-earlier',
+      'Purple lantern plan',
+      titleContent('Purple lantern plan', rootId)
+    );
+    earlier.result.origin_server_ts--;
+    const downloaded = {
+      kind: 'message' as const,
+      id: recallTargetKey('message', ROOM, '$bundle-downloaded-reply'),
+      threadTitleKey: recallTargetKey('title', ROOM, rootId),
+      threadName: staleTitle,
+      titleInfo: {
+        eventId: stale.event_id,
+        eventTs: stale.origin_server_ts,
+        summaryText: staleTitle,
+      },
+      senderName: 'Alice',
+      roomName: 'Ops',
+      snippet: 'Purple lantern checklist',
+      timestamp: stale.origin_server_ts,
+      ranges: [],
+      openRecall: vi.fn(async () => false),
+    };
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM] });
+    try {
+      const view = render(
+        <Provider store={store}>
+          <QueryClientProvider client={new QueryClient()}>
+            <DestinationTestProvider navigate={navigate}>
+              <CommandPalette
+                initialTab="messages"
+                initialQuery={'"purple lantern"'}
+                requestClose={vi.fn()}
+                source={{
+                  actions: [],
+                  commands: [],
+                  rooms: [],
+                  threads: [],
+                  pages: {} as CommandPaletteSource['pages'],
+                  getUsers: () => [],
+                }}
+                useMessages={useCommandPaletteMessages}
+                usePeople={() => ({ status: 'idle', items: [] })}
+                useRecall={() => ({ ready: true, items: [downloaded] })}
+              />
+            </DestinationTestProvider>
+          </QueryClientProvider>
+        </Provider>
+      );
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(root, earlier)));
+      await view.findByRole('option', { name: /Purple lantern context/ });
+      const reply = view.getByRole('option', { name: /Purple lantern checklist/ });
+      const directTitle = view
+        .getAllByRole('option')
+        .find((row) => row.dataset.itemId === downloaded.threadTitleKey);
+      if (status === 'accepted') {
+        expect(directTitle?.textContent).toContain('Purple lantern plan');
+        expect(reply.textContent).toContain('Purple lantern plan');
+        expect(reply.textContent).not.toContain(staleTitle);
+        fireEvent.click(reply);
+        expect(downloaded.openRecall).toHaveBeenCalledOnce();
+        fireEvent.click(directTitle!);
+        expect(openResult).toHaveBeenCalledExactlyOnceWith(
+          ROOM,
+          { mainEventId: earlier.result.event_id, threadRootId: rootId, threadTitle: true },
+          { authorize: expect.any(Function) }
+        );
+        expect((openResult.mock.lastCall?.[2].authorize as () => boolean)()).toBe(true);
+      } else {
+        expect(directTitle).toBeUndefined();
+        expect(reply.textContent).toContain(staleTitle);
+      }
+      expect(client.search).toHaveBeenCalledOnce();
+      expect(client.fetchRoomEvent).not.toHaveBeenCalled();
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', descriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
+  }
+);
+
 it('shares a pending original lookup when the cold edit is selected', async () => {
   client.fetchRoomEvent.mockReturnValueOnce(new Promise<never>(() => {}));
   const edit = hitOf('$cold-edit', '* Walrus changed', {

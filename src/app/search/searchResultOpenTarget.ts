@@ -83,17 +83,18 @@ const getBundledTitleRevisions = (
   const visible = ids.size
     ? new MatrixEvent(stripRedactedRelationsFromRawEvent(root.event, ids))
     : root;
-  const { title, fallbackTitle } = getBundledThreadPreviews(room, visible);
-  return [title, fallbackTitle].flatMap((event) => {
-    const id = event?.getId();
-    if (!id || !event) return [];
+  const revisions: ThreadSummaryInfo[] = [];
+  getBundledThreadPreviews(room, visible, undefined, (event) => {
+    const id = event.getId();
+    if (!id) return;
     const view = resolveThreadRevision(room, id, [event], undefined, undefined, {
       isRemoved: removed,
     });
     const info =
       view?.content && searchNoticeInfo(id, event.getTs(), view.content, view.source.edit);
-    return info ? [info] : [];
+    if (info) revisions.push(info);
   });
+  return revisions;
 };
 
 const threadRelId = (rel: unknown) =>
