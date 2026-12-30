@@ -501,8 +501,8 @@ export function useCompactBlocks(options: Options) {
         const bottom = scrollTop + rect.bottom - top;
         const id = row.hasAttribute('data-scroll-anchor') ? getRowId(row) : undefined;
         if (id !== undefined) {
-          // A mounted card's height is in no spacer: only a discovered one changes the rows.
-          if (!heights.has(id)) changed = true;
+          // Only exact sizing needs to advance discovery when a mounted card gets its first height.
+          if (estimate === undefined && !heights.has(id)) changed = true;
           heights.set(id, rect.height);
           if (id === savedAnchor?.key) savedAnchorTop = at;
           if (id === first && backSlot === undefined) firstUnknownTop = at;
@@ -623,7 +623,6 @@ export function useCompactBlocks(options: Options) {
     };
     state.measure = (reason, allowNativeEnd) => {
       if (reason === 'scroll') {
-        const before = snapshot;
         const previousTop = measuredTop;
         const changed = runLayout(reason);
         // Only a new scroll exposing an unmounted last screen counts, not a resize or Back write.
@@ -632,13 +631,15 @@ export function useCompactBlocks(options: Options) {
           estimate !== undefined &&
           changed &&
           hole &&
-          before === snapshot &&
           previousTop !== undefined &&
           measuredTop !== undefined &&
           measuredTop > previousTop
         ) {
           const bottom = measuredTop + geometry.viewportHeight + 1; // Native extent is rounded.
-          if ((before?.rows.at(-1)?.bottom ?? Infinity) <= bottom && view.scrollHeight <= bottom) {
+          if (
+            (snapshot?.rows.at(-1)?.bottom ?? Infinity) <= bottom &&
+            view.scrollHeight <= bottom
+          ) {
             const active = view.ownerDocument.activeElement;
             if (!(
               view.contains(active) &&

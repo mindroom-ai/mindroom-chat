@@ -46,7 +46,7 @@ export function InsetScrollbar({
       | {
           pointerId: number;
           grabOffset: number;
-          travel: number;
+          thumbHeight?: number;
           unblock: () => void;
           preparedEnd?: boolean;
         }
@@ -57,7 +57,7 @@ export function InsetScrollbar({
       const maximum = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
       const thumbHeight = Math.min(
         height,
-        Math.max(24, (height * height) / (maximum + height || 1))
+        drag?.thumbHeight ?? Math.max(24, (height * height) / (maximum + height || 1))
       );
       const travel = height - thumbHeight;
       const position = Math.max(0, Math.min(maximum, scroll.scrollTop));
@@ -102,16 +102,20 @@ export function InsetScrollbar({
     };
     const moveTo = (clientY: number) => {
       const held = drag;
-      if (!held || held.travel <= 0) return;
-      // Measuring the end can resize the thumb, but it must not move the gesture's endpoints.
+      if (!held) return;
+      const { maximum, thumbHeight, travel } = geometry();
+      if (travel <= 0) return;
       const offset = clientY - track.getBoundingClientRect().top - held.grabOffset;
-      const fraction = Math.max(0, Math.min(1, offset / held.travel));
+      const fraction = Math.max(0, Math.min(1, offset / travel));
+      let extent = maximum;
       if (fraction < 1) held.preparedEnd = false;
       else if (!held.preparedEnd && beforeEndRef.current) {
+        held.thumbHeight ??= thumbHeight;
         held.preparedEnd = true;
         beforeEndRef.current();
+        extent = geometry().maximum;
       }
-      scroll.scrollTop = fraction * geometry().maximum;
+      scroll.scrollTop = fraction * extent;
     };
     const onPointerDown = (event: PointerEvent) => {
       if (drag || !event.isPrimary || event.button !== 0) return;
@@ -129,7 +133,7 @@ export function InsetScrollbar({
           sel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
         }
       }
-      const { thumbHeight, travel } = geometry();
+      const { thumbHeight } = geometry();
       const grabOffset =
         event.target === thumb
           ? event.clientY - thumb.getBoundingClientRect().top
@@ -137,8 +141,15 @@ export function InsetScrollbar({
       track.setPointerCapture(event.pointerId);
       const unblock = blockSelection(() => {
         drag = undefined;
+        schedule();
       });
-      drag = { pointerId: event.pointerId, grabOffset, travel, unblock };
+      // Keep the grip and painted thumb aligned when a windowed list measures its end.
+      drag = {
+        pointerId: event.pointerId,
+        grabOffset,
+        thumbHeight: beforeEndRef.current ? thumbHeight : undefined,
+        unblock,
+      };
       moveTo(event.clientY);
       reveal();
     };
@@ -151,6 +162,7 @@ export function InsetScrollbar({
       drag = undefined;
       if (track.hasPointerCapture(event.pointerId)) track.releasePointerCapture(event.pointerId);
       reveal();
+      schedule();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;

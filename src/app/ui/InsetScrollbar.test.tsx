@@ -217,6 +217,28 @@ describe('InsetScrollbar', () => {
     expect(blocked()).toBe(false);
   });
 
+  it('tracks the changing thumb travel during a drag without end preparation', () => {
+    contentHeight = 1400;
+    resize();
+    flush();
+    track.setPointerCapture = vi.fn();
+    track.hasPointerCapture = vi.fn(() => false);
+    pointerAt('pointerdown', 20, thumb);
+    pointerAt('pointermove', 120);
+    expect(scroll.scrollTop).toBe(400);
+
+    contentHeight = 1100;
+    resize();
+    flush();
+    expect(thumb.style.height).toBe('100px');
+    pointerAt('pointermove', 120);
+    expect(scroll.scrollTop).toBe(300);
+    scroll.dispatchEvent(new Event('scroll'));
+    flush();
+    expect(thumb.style.transform).toBe('translateY(100px)');
+    pointerAt('pointerup', 120);
+  });
+
   it.each([
     { input: 'thumb', measured: 2000 },
     { input: 'track', measured: 2000 },
@@ -249,11 +271,18 @@ describe('InsetScrollbar', () => {
     expect(scroll.scrollTop).toBe(maximum);
     pointerAt('pointermove', endY);
     expect(beforeEnd).toHaveBeenCalledOnce();
+    resize();
+    flush();
+    expect(track.getAttribute('aria-valuemax')).toBe(String(maximum));
+    expect(thumb.style.height).toBe('75px');
+    expect(thumb.style.transform).toBe('translateY(225px)');
 
     if (input === 'thumb') {
-      // A one-pixel reversal still moves immediately after the thumb changes size.
       pointerAt('pointermove', endY - 1);
-      expect(scroll.scrollTop).toBeLessThan(maximum);
+      expect(scroll.scrollTop).toBeCloseTo((224 / 225) * maximum);
+      scroll.dispatchEvent(new Event('scroll'));
+      flush();
+      expect(thumb.style.transform).toBe('translateY(224px)');
     }
     pointerAt('pointermove', 0);
     expect(scroll.scrollTop).toBe(0);
@@ -264,8 +293,14 @@ describe('InsetScrollbar', () => {
     expect(scroll.scrollTop).toBe(maximum);
     pointerAt('pointermove', endY);
     expect(beforeEnd).toHaveBeenCalledTimes(2);
+    scroll.dispatchEvent(new Event('scroll'));
+    flush();
     pointerAt('pointerup', endY);
     expect(scroll.scrollTop).toBe(maximum);
+    flush();
+    const liveHeight = 90_000 / (maximum + 300);
+    expect(Number.parseFloat(thumb.style.height)).toBeCloseTo(liveHeight);
+    expect(thumb.style.transform).toBe(`translateY(${300 - liveHeight}px)`);
     contentHeight += 100;
     resize();
     flush();

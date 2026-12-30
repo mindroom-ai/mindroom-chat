@@ -196,6 +196,46 @@ it('reaches distant cards without mounting untouched offscreen history', () => {
   expect(visibleSpacerKeys(view)).toEqual([]);
 });
 
+it('records first heights without rerendering a stable estimated window', () => {
+  const estimateHeight = 125;
+  const onIds = vi.fn();
+  const { view } = mount({ estimateHeight, onIds, shown: cardGroup(ids) });
+  tick(2);
+  const spacer = view.querySelector<HTMLElement>('[data-compact-spacer]')!;
+  const initialHeight = spacerHeight(view);
+  const newlyMeasured = ids.slice(36, 72);
+  onIds.mockClear();
+
+  layout.scroll(view, spacer.getBoundingClientRect().top + 24 * (estimateHeight + gap) + 150);
+  tick(3);
+  expect(visibleSpacerKeys(view)).toEqual([]);
+  expect(onIds).toHaveBeenCalledExactlyOnceWith(newlyMeasured);
+
+  layout.scroll(view, 0);
+  expect(anchor(view, '$row48')).toBeNull();
+  const measuredDelta = newlyMeasured.reduce((delta, id) => delta + height(id) - estimateHeight, 0);
+  expect(spacerHeight(view)).toBeCloseTo(initialHeight + measuredDelta);
+});
+
+it('expands the estimated buffer when measuring a short block reveals more fresh rows', () => {
+  const onIds = vi.fn();
+  const shown = [
+    { key: 'first', rootIds: ids.slice(0, 24) },
+    { key: 'short', rootIds: ids.slice(24, 25) },
+    { key: 'rest', rootIds: ids.slice(25) },
+  ];
+  const { view } = mount({ shown, estimateHeight: 100, onIds });
+  tick(2);
+  const next = view.querySelector<HTMLElement>('[data-compact-spacer="short:"]')!;
+  onIds.mockClear();
+
+  layout.scroll(view, next.getBoundingClientRect().top + 100 + gap + 150);
+  tick(3);
+  expect(onIds.mock.calls[0]?.[0]).not.toContain('$row23');
+  expect(anchor(view, '$row23')).not.toBeNull();
+  expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
 it('waits for pending saved rooms, then uses the surviving card after filters settle', () => {
   layout = setupLayout({ clampScrollTop: true });
   const key = '$row72';
@@ -264,6 +304,7 @@ it('places the oldest cold Back window from saved rows, not from the old pixel i
   }
   expect(ready.mock.calls[0]?.[0].anchors.slice(0, 2)).toEqual(anchors);
   expect(captureScrollAnchors(view).anchors.slice(0, 2)).toEqual(anchors);
+  layout.scroll(view, view.scrollTop);
   layout.resize();
   tick(2);
   expect(captureScrollAnchors(view).anchors.slice(0, 2)).toEqual(anchors);
@@ -279,9 +320,10 @@ it.each([
   { input: 'unmeasured overscan', tailHeight: 250 },
   { input: 'takeover', tailHeight: 250 },
   { input: 'typing', tailHeight: 250 },
-  { input: 'resize', tailHeight: 250 },
+  { input: 'native during width resize', tailHeight: 250 },
+  { input: 'native during font change', tailHeight: 250 },
 ])(
-  'handles a $input scroll to the end of groups with $tailHeight px cards',
+  'handles $input at the provisional end of groups with $tailHeight px cards',
   ({ input, tailHeight }) => {
     let extra = 0;
     layout = setupLayout({
@@ -336,15 +378,19 @@ it.each([
       const editor = view.appendChild(document.createElement('textarea'));
       editor.focus();
     }
-    if (input === 'resize') {
+    if (input === 'native during width resize') {
       width = 320;
       layout.resize();
+    }
+    if (input === 'native during font change') {
+      fontSize = 20;
+      (view.firstElementChild as HTMLElement).style.fontSize = `${fontSize}px`;
     }
     // Simulate the browser's native scroll write and event, without preparing End first.
     view.scrollTop = view.scrollHeight;
     const requested = view.scrollTop;
     layout.scroll(view, requested);
-    if (takingOver || input === 'typing' || input === 'resize') {
+    if (takingOver || input === 'typing') {
       expect(view.scrollTop).toBe(requested);
       expect(view.scrollHeight - view.clientHeight).toBeGreaterThan(requested);
       return;
@@ -355,8 +401,10 @@ it.each([
     const bottom = view.scrollTop;
     extra = 75;
     layout.resize();
+    layout.scroll(view, bottom);
     tick(2);
     expect(view.scrollTop).toBe(bottom);
+    expect(view.scrollHeight - view.clientHeight).toBeGreaterThan(bottom);
     layout.scroll(view, view.scrollTop - clientHeight / 2);
     expect(visibleSpacerKeys(view)).toEqual([]);
     expect(captureScrollAnchors(view).anchors.length).toBeGreaterThan(0);
