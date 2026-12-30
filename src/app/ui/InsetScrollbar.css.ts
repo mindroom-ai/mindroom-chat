@@ -64,13 +64,16 @@ export const Thumb = style({
   // The same theme variable as the patched folds scrollbars (a translucent color per theme).
   backgroundColor: `var(--mr-scrollbar-thumb-color, ${color.SurfaceVariant.ContainerLine})`,
   willChange: 'transform',
-  transition: 'width 120ms ease',
-  selectors: {
-    [`${Track}[data-active="true"] &`]: { width: toRem(6) },
-  },
   '@media': {
-    [mouseOrHybrid]: { selectors: { [`${Track}:hover &`]: { width: toRem(6) } } },
+    [mouseOrHybrid]: {
+      transition: 'width 120ms ease',
+      selectors: {
+        [`${Track}[data-active="true"] &, ${Track}:hover &`]: { width: toRem(6) },
+      },
+    },
     [touchOnly]: {
+      // The full hit area must be available as soon as the thumb accepts touches.
+      width: toRem(6),
       selectors: {
         [`${Track}[data-overflow="true"][data-active="true"] &`]: { pointerEvents: 'auto' },
         // Use the whole gutter at the thumb's height, without reaching into the content.

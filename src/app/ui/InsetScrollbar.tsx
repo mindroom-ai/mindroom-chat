@@ -180,6 +180,7 @@ export function InsetScrollbar({
       observer?.disconnect();
       cancelAnimationFrame(frame);
       clearTimeout(hideTimer);
+      track.dataset.active = 'false';
       scroll.removeEventListener('scroll', onScroll);
       track.removeEventListener('pointerdown', onPointerDown);
       track.removeEventListener('pointermove', onPointerMove);

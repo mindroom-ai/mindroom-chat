@@ -166,8 +166,7 @@ test.describe('touch scrollbar', () => {
       const revealedThumb = (await thumb(page).boundingBox())!;
       const y = revealedThumb.y + revealedThumb.height / 2;
       expect(await hitAt(page, revealedThumb.x + revealedThumb.width / 2, y)).toBe('thumb');
-      // The width transition can still be growing the hit area after the thumb reaches the end.
-      await expect.poll(() => hitAt(page, edge, y, { requireActive: true })).toBe('thumb');
+      expect(await hitAt(page, edge, y, { requireActive: true })).toBe('thumb');
       expect(await hitAt(page, inwardX, y)).toBe('content');
       expect(await hitAt(page, edge, revealedThumb.y - 2)).toBe('content');
       expect(
