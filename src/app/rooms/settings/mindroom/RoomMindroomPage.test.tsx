@@ -117,7 +117,7 @@ describe('RoomMindroomPage', () => {
   it('keeps the reveal wrapper out of layout so the frame spaces the sections', () => {
     render(<RoomMindroomPage room={ROOM} requestClose={vi.fn()} />);
 
-    const wrapper = screen.getByText('Agents').parentElement!.parentElement;
+    const wrapper = screen.getByText('Agents').parentElement!.parentElement!;
     expect(wrapper.style.display).toBe('contents');
   });
 });
