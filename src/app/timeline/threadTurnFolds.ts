@@ -122,7 +122,7 @@ const MIN_FOLDED_MESSAGES = 2;
  * A turn runs from a person's message or a wake-up to the next.
  * Its answer is the last agent message of the best `answerRank`, and everything after it stays visible.
  * Before the answer, visible anchors split the rows into groups that fold if they have at least two messages.
- * A quiet update is such an anchor, and a turn with one folds only before a run's real reply.
+ * A quiet update is such an anchor; before a non-run answer, it also caps the foldable range.
  * Unfinished turns and turns that would hide a pinned row stay unfolded.
  * Edits and reactions take no part.
  * Skipped rows can hold the turn but cannot be grouped.
@@ -165,7 +165,9 @@ export const planThreadTurnFolds = (
       answerAt = index;
       answerRank = rank;
     });
-    if (answerAt < 0 || (hasQuietUpdate && answerRank !== 0)) return;
+    const answer = rows[answerAt];
+    const answerIsRun = answerRank === 0;
+    if (!answer || (hasQuietUpdate && !answerIsRun && !rules.keepsRow(answer))) return;
     const groups: ThreadTurnFold[] = [];
     let group: MatrixEvent[] = [];
     const finishGroup = () => {
@@ -186,7 +188,9 @@ export const planThreadTurnFolds = (
     };
     for (const [index, event] of rows.entries()) {
       if (index === answerAt) break;
-      if (!rules.isQuietUpdate?.(event) && !rules.keepsRow(event)) group.push(event);
+      const quietUpdate = rules.isQuietUpdate?.(event);
+      if (quietUpdate && !answerIsRun) break;
+      if (!quietUpdate && !rules.keepsRow(event)) group.push(event);
       else if (!finishGroup()) return;
     }
     // A pin in any foldable group keeps the whole turn open.

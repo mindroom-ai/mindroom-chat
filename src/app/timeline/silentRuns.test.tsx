@@ -754,13 +754,20 @@ it.each([true, false])(
   }
 );
 
-it.each([1, 3, 7])('keeps the real answer beside a quiet reply at offset %i', (quietAt) => {
+it.each<[number, boolean]>([
+  [1, true],
+  [3, true],
+  [7, true],
+  [1, false],
+  [7, false],
+])('keeps the real answer (quiet at %i, run=%s)', (quietAt, hasRun) => {
   const { room } = fixture();
   const root = event(ROOT, 0);
   root.event.sender = MEMBER;
+  const runMetadata = { 'io.mindroom.ai_run': { version: 1, status: 'completed' } };
   const completedReply = {
     msgtype: 'm.text',
-    'io.mindroom.ai_run': { version: 1, status: 'completed' },
+    'io.mindroom.stream_status': 'completed',
     'm.relates_to': {
       rel_type: RelationType.Thread,
       event_id: ROOT,
@@ -770,18 +777,18 @@ it.each([1, 3, 7])('keeps the real answer beside a quiet reply at offset %i', (q
   const progress = [event('$progress1', 2), event('$progress2', 4)];
   const answer = event('$finished', 6, 'm.room.message', {
     ...completedReply,
+    ...(hasRun && runMetadata),
     body: 'Finished the requested work',
   });
-  const quiet = quietReply(quietAt, completedReply);
+  const quiet = quietReply(quietAt, { ...completedReply, ...runMetadata });
   quiet.event.sender = ROSTER_AGENT;
   setKnownMindroomAgents(ME, new Set([answer.getSender()!, ROSTER_AGENT]));
   const rows = [root, ...progress, answer, quiet].sort((a, b) => a.getTs() - b.getTs());
   const { container } = render(<QuietTimeline room={room} rows={rows} thread />);
   expect(screen.getByRole('button', { name: /^nothing to report$/i })).toBeTruthy();
-  // The disclosure itself separates progress rows when it falls between them.
-  const split = quietAt === 3;
-  expect(shownSourceIds(container)).toEqual([ROOT, ...(split ? ids(progress) : []), '$finished']);
-  expect(!!screen.queryByRole('button', { name: /2 earlier messages/ })).toBe(!split);
+  const folded = quietAt === 7 || (hasRun && quietAt === 1);
+  expect(shownSourceIds(container)).toEqual([ROOT, ...(folded ? [] : ids(progress)), '$finished']);
+  expect(!!screen.queryByRole('button', { name: /2 earlier messages/ })).toBe(folded);
 });
 
 describe('silent scheduled audits', () => {
