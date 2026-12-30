@@ -278,6 +278,10 @@ class SuiteTests(PluginDirTestCase):
             for line in self.log.read_text().splitlines()
         )
 
+    def test_the_suite_serves_browser_fixture_modules_in_dev(self) -> None:
+        self.repository({"e2e/fixture.spec.ts": "const path = '/e2e/fixtures/call.ts';\n"})
+        self.assertEqual(self.runs(), [("e2e/a.spec.ts", True), ("e2e/fixture.spec.ts", False)])
+
     def test_relative_snapshot_root_and_resume_keep_artifacts_in_the_run_directory(self) -> None:
         snapshot = self.tmp / "snapshot"
         snapshot.mkdir()

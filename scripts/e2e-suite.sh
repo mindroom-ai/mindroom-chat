@@ -8,9 +8,10 @@
 #
 # Every spec file is its own `scripts/e2e-slot.sh <slot> --snapshot=<rev> --preview` run: a clean
 # copy of the commit (default HEAD), its production build, and a homeserver that starts empty, so
-# rooms from earlier specs never crowd the account. Specs that import /src/ modules, and all of them
-# with --dev, get the dev server instead. Specs that name scripts/e2e-rtc.sh (the call specs) also
-# get the slot's call service (`e2e-slot.sh --rtc`). Each slot takes the next spec when it finishes one.
+# rooms from earlier specs never crowd the account. Specs that import /src/ or /e2e/fixtures/ source
+# modules, and all of them with --dev, get the dev server instead. Specs that name scripts/e2e-rtc.sh
+# (the call specs) also get the slot's call service (`e2e-slot.sh --rtc`). Each slot takes the next
+# spec when it finishes one.
 # Without specs, every e2e/**/*.spec.ts of the commit runs, and with E2E_PLUGIN_DIRS each one in
 # those directories, as e2e-plugins/<directory name>/e2e/<spec>, always on the production build,
 # whose snapshot has their copies. Playwright options default to `--retries 1`; a test that passes
@@ -131,7 +132,9 @@ main() {
       fi
     done
   fi
-  mapfile -t dev_specs < <(git grep -l "'/src/" "$sha" -- e2e | sed "s/^$sha://")
+  mapfile -t dev_specs < <(
+    git grep -l -E -e "'/src/" -e "'/e2e/fixtures/[^']+\.tsx?'" "$sha" -- e2e | sed "s/^$sha://"
+  )
   mapfile -t rtc_specs < <(git grep -l 'scripts/e2e-rtc\.sh' "$sha" -- e2e | sed "s/^$sha://")
   # Traces, videos and reports of runs untouched for two days go; their logs and results.tsv stay.
   find "$snapshots" -mindepth 1 -maxdepth 1 -type d -name 'suite-*' -mmin +2880 -print0 |
