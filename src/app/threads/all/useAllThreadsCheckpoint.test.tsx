@@ -3305,13 +3305,14 @@ it.each([
   }
 );
 
-const holdNextCheckpointRead = () => {
+const holdNextCheckpointRead = (limit?: number, fail = false) => {
   const load = eventRepository.loadAllThreadsCheckpoint;
   const { promise, resolve: release } = deferred<void>();
   const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
   read.mockImplementationOnce(async (...args) => {
     await promise;
-    return load(...args);
+    if (fail) throw new Error('offline');
+    return limit === undefined ? load(...args) : load(args[0], args[1], { ...args[2], limit });
   });
   return { read, release };
 };
@@ -3346,6 +3347,93 @@ const encryptedParticipationVisit = async () => {
   };
   return { ...visit, alice, mx, giveKey };
 };
+
+it.each(['full page', 'retained extra', 'failed catalogue', 'failed hydration', 'unreadable'])(
+  'hydrates the encrypted checkpoint once when the warm global catalogue is revealed (%s)',
+  async (mode) => {
+    const { store, wrapper: Wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
+    const extra = mode === 'retained extra';
+    const fallback =
+      mode === 'failed catalogue' || mode === 'failed hydration' || mode === 'unreadable';
+    if (extra) {
+      const event = decrypted(
+        new MatrixEvent({ ...root().event, event_id: '$extra', sender: alice })
+      );
+      await saveRoomEventsToCache(SESSION, ORCHARD, [event.event]);
+      await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+        {
+          ...(await savedRow())!,
+          id: '$extra',
+          activity: 299,
+          senderId: alice,
+          replyId: undefined,
+        },
+      ]);
+    }
+    store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+      ...createDefaultThreadFilterState(),
+      people: [alice],
+    });
+    const decrypt = vi
+      .spyOn(mx, 'decryptEventIfNeeded')
+      .mockImplementation(async (event) => giveKey(event));
+    let paused = false;
+    const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+      wrapper: ({ children }) => (
+        <Wrapper>
+          <PaneCollapsedContext.Provider value={paused}>{children}</PaneCollapsedContext.Provider>
+        </Wrapper>
+      ),
+    });
+    const current = () => view.result.current;
+    const count = extra ? 2 : 1;
+    await waitFor(() => expect(current().displayKeys).toHaveLength(count));
+    paused = true;
+    view.rerender();
+    decrypt.mockClear();
+    const { release } = holdNextCheckpointRead(extra ? 1 : undefined, mode === 'failed catalogue');
+    const readEvents = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+    if (mode === 'failed hydration') readEvents.mockRejectedValueOnce(new Error('offline'));
+    if (mode === 'unreadable') decrypt.mockImplementationOnce(async () => {});
+    const readWindow = windowReader.readCheckpointWindow;
+    const windows: Promise<unknown>[] = [];
+    vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation((...args) => {
+      const pending = readWindow(...args);
+      windows.push(pending.catch(() => undefined));
+      return pending;
+    });
+    const expected = [
+      ...(mode === 'failed catalogue' ? [] : [['interactive', '$root', '$detail']]),
+      ...(extra ? [['background', '$extra']] : []),
+      ...(fallback ? [['background', '$root', '$detail']] : []),
+    ];
+    try {
+      const { metaVersion } = current();
+      paused = false;
+      view.rerender();
+      await waitFor(() => expect(current().metaVersion).toBeGreaterThan(metaVersion));
+      expect(current().displayKeys).toHaveLength(count);
+      release();
+      await waitFor(() => expect(readEvents).toHaveBeenCalledTimes(expected.length));
+      await act(async () => {
+        for (const pending of windows) {
+          // eslint-disable-next-line no-await-in-loop
+          await pending;
+        }
+      });
+      expect(readEvents.mock.calls.map(([, , ids, lane]) => [lane, ...ids])).toEqual(expected);
+      if (mode === 'full page')
+        expect(decrypt.mock.calls.map(([event]) => event.getId()).sort()).toEqual([
+          '$detail',
+          '$root',
+        ]);
+      expect(current().displayKeys).toHaveLength(count);
+    } finally {
+      release();
+      view.unmount();
+    }
+  }
+);
 
 it.each([
   'people',

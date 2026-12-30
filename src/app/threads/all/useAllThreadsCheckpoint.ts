@@ -20,6 +20,7 @@ import {
   loadAllThreadsCheckpoint,
   recordAllThreadsRemovals,
   subscribeAllThreadsInvalidation,
+  type AllThreadsFact,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
 import { subscribeHistoryCacheChanges } from '../../event-store/cache/recallRepository';
@@ -28,6 +29,7 @@ import {
   waitForInteractionIdle,
 } from '../../navigation/interactionIdle';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isReplayingActiveRuns, onActiveRunsLive } from '../../matrix/protocol/activeRunsContract';
@@ -63,7 +65,11 @@ import {
   scrollSnapshot,
   storeWindow,
 } from './allThreadsCheckpointWindow';
-import { createAllThreadsRoomSnapshot, type AllThreadsRow } from './allThreadsRoomSnapshot';
+import {
+  createAllThreadsRoomSnapshot,
+  previewPointers,
+  type AllThreadsRow,
+} from './allThreadsRoomSnapshot';
 import type { StandaloneRoomEntries } from './standaloneThreadEntries';
 
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
@@ -73,6 +79,10 @@ const CHECKPOINT_INTERVAL_MS = 250;
 const NO_PRIORITY: readonly string[] = [];
 
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
+type RestoreCoverage = {
+  facts: ReadonlyMap<string, readonly AllThreadsFact[]>;
+  searched: ReadonlySet<string>;
+};
 
 /**
  * Fix or revert: #1921 sped up filtered All threads opening by searching up to four encrypted rooms at a time.
@@ -265,7 +275,9 @@ export function useAllThreadsCheckpoint({
       searchRoomIds: visit.searchRooms,
       signal: work.signal,
     });
-    onSearch.current = () => {
+    let warmSearch:
+      { rooms: ReadonlySet<string>; deferred?: true; covered?: RestoreCoverage } | undefined;
+    const searchRetained = (covered?: RestoreCoverage) => {
       work.abort();
       work = new AbortController();
       if (!visit.placement || !visit.searchRooms?.size) return;
@@ -275,7 +287,19 @@ export function useAllThreadsCheckpoint({
         const held = visit.rooms.get(id);
         if (!held) return [];
         owners.set(id, held);
-        return Array.from(held.read().values(), ({ fact }) => fact);
+        const facts = Array.from(held.read().values(), ({ fact }) => fact);
+        if (!covered?.searched.has(id)) return facts;
+        const page = new Map(covered.facts.get(id)?.map((fact) => [fact.id, fact]));
+        // Refresh can keep rows outside the page and unsaved changes to event pointers.
+        return facts.filter((fact) => {
+          const restored = page.get(fact.id);
+          return (
+            !restored ||
+            (restored !== fact &&
+              (!arePlainValuesEqual(previewPointers(restored), previewPointers(fact)) ||
+                !arePlainValuesEqual(restored.waitingIds, fact.waitingIds)))
+          );
+        });
       };
       const owns = (held: RoomSnapshot) => owners.get(held.room.roomId) === held && held.current();
       void read([], retainedFacts, { ...options(), includeOffscreenSignals: false })
@@ -289,6 +313,21 @@ export function useAllThreadsCheckpoint({
           if (storeWindow(visit, events, owns)) refreshWindow();
         })
         .catch(() => {});
+    };
+    onSearch.current = () => {
+      const rooms = visit.searchRooms;
+      const pending = warmSearch;
+      // Rebuilding the catalogue can create a new set without changing encrypted demand.
+      if (
+        pending &&
+        rooms?.size === pending.rooms.size &&
+        (rooms === pending.rooms || [...rooms].every((id) => pending.rooms.has(id)))
+      ) {
+        pending.deferred = true;
+        return;
+      }
+      warmSearch = undefined;
+      searchRetained();
     };
     const restore = async (after?: ThreadFactCursor) => {
       if (!current()) return;
@@ -382,14 +421,21 @@ export function useAllThreadsCheckpoint({
         if (after) forgetSpaceVisit(mx, space, visit);
         else if (first && complete) retainSpaceVisit(mx, space, visit, roomById);
       }
+      if (warmSearch && complete && hydrated?.searched)
+        warmSearch.covered = { facts: page.facts, searched: hydrated.searched };
       refreshWindow();
     };
     const load = (after?: ThreadFactCursor): Promise<void> => {
       more.current = undefined;
       opened.loading = true;
+      const rooms = visit.searchRooms;
+      if (!after && global && visit.placement && rooms?.size) warmSearch = { rooms };
       return restore(after).finally(() => {
+        const deferred = warmSearch;
+        warmSearch = undefined;
         if (!after && space && !work.signal.aborted) finishFirstRead(opened);
         if (!current()) return;
+        if (deferred?.deferred) searchRetained(deferred.covered);
         opened.loading = false;
         opened.wake?.();
         if (visit.next) more.current = () => load(visit.next);
