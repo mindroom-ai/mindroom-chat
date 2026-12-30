@@ -109,14 +109,14 @@ const placeRows = (
     const key = getRowId(row);
     if (ordinalFallback && key === ordinalFallback.key && !row.hasAttribute('inert')) {
       const rect = row.getBoundingClientRect();
-      // Keep a shorter replacement visible, then follow that same row and offset on resize.
-      const offset = placedRows.length
-        ? ordinalFallback.offset
-        : Math.max(ordinalFallback.offset, -Math.max(0, rect.height - 1));
+      // Clamp the viewport offset, but let later resizes start from the first placement.
+      const offset = Math.max(ordinalFallback.offset + paddingDelta, -Math.max(0, rect.height - 1));
       ordinalPlacement = {
-        scrollTop: view.scrollTop + rect.top - viewTop - offset - paddingDelta,
+        scrollTop: view.scrollTop + rect.top - viewTop - offset,
         rows: [key],
-        ordinalFallback: { key, offset },
+        ordinalFallback: placedRows.length
+          ? ordinalFallback
+          : { key, offset: offset - paddingDelta },
       };
     }
     const anchor = key === undefined ? undefined : saved.get(key);

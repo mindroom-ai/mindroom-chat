@@ -374,6 +374,42 @@ describe('useScrollAnchorMemory', () => {
     expect(layout.offsetOf('row-10')).toBe(before);
   });
 
+  it('keeps a shorter ordinal replacement visible without accumulating padding clamps', () => {
+    const key = 'row-10';
+    const offset = -250;
+    const memory: ScrollAnchorMemory = new Map([
+      ['list', { scrollTop: 810, paddingTop: 160, anchors: [{ key: 'gone', offset, index: 10 }] }],
+    ]);
+    const layout = createLayout(rowKeys(20));
+    layout.view.style.paddingTop = '60px';
+    const progress = { placed: false, left: false, ordinalFallback: { key, offset } };
+    act(() => {
+      renderer = create(
+        React.createElement(AnchoredList, {
+          memory,
+          memoryKey: 'list',
+          layout: refsOf(layout),
+          ready: true,
+          progress,
+        })
+      );
+    });
+    const visibleEdge = 1 - ROW_HEIGHT;
+    expect.soft(layout.offsetOf(key)).toBe(visibleEdge);
+    const firstScrollTop = layout.view.scrollTop;
+
+    const pad = (pixels: number) => {
+      layout.view.style.paddingTop = `${pixels}px`;
+      resize(layout.view);
+      return layout.offsetOf(key);
+    };
+    expect.soft(pad(40)).toBe(visibleEdge);
+    expect.soft(pad(60)).toBe(visibleEdge);
+    expect.soft(layout.view.scrollTop).toBe(firstScrollTop);
+    expect.soft(pad(160)).toBe(visibleEdge + 100);
+    expect(layout.view.scrollTop).toBe(firstScrollTop);
+  });
+
   it('keeps an explicit focus offset relative to the viewport as padding changes', () => {
     const memory: ScrollAnchorMemory = new Map([
       ['list', { scrollTop: 1, anchors: [{ key: 'row-10', offset: 160 }] }],
