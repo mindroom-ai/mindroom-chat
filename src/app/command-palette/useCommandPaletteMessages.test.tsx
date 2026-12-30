@@ -372,6 +372,7 @@ describe('useCommandPaletteMessages', () => {
       early,
       '请稍等片刻再看',
     ]);
+    expect(result.current.items.at(-1)?.recallRank?.tier).toBe(0);
   });
 
   it('leads to the first whole-word match, not to the word inside a longer one', async () => {
@@ -476,6 +477,25 @@ describe('useCommandPaletteMessages', () => {
     ]);
   });
 
+  it('selects the newest of two eligible title hits without local summary evidence', async () => {
+    const { result } = renderMessages('"blue spark"');
+    const notice = (id: string, body: string) =>
+      hitOf(id, body, {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1 },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      });
+    const old = notice('$old', 'Blue spark draft');
+    const newest = notice('$new', 'Blue spark approved');
+    newest.result.origin_server_ts++;
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending.shift()?.resolve(responseOf(old, newest)));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    expect(result.current.items.map(({ snippet, timestamp }) => [snippet, timestamp])).toEqual([
+      ['Blue spark approved', old.result.origin_server_ts],
+    ]);
+  });
+
   it.each(['blue spark', 'blue sparkle'])(
     'matches and ranks a title now named %s',
     async (name) => {
@@ -513,7 +533,7 @@ describe('useCommandPaletteMessages', () => {
     expect(result.current.items.map(({ snippet }) => snippet)).toEqual(newer ? ['Blue spark'] : []);
   });
 
-  it.each(['Blue spark', 'New harbor'])(
+  it.each(['Blue spark', '"Blue spark"', '"New harbor"', 'new harbor'])(
     'matches %s against the newest title revision',
     async (query) => {
       const titleContent = (summary: string) => ({
@@ -524,28 +544,30 @@ describe('useCommandPaletteMessages', () => {
       });
       const title = hitOf('$notice', 'Blue spark', titleContent('Blue spark'));
       storeThreadSummaryInState('test-session', ROOM, '$root', {
-        summaryText: 'Old harbor',
+        summaryText: 'Old lighthouse',
         eventId: '$known',
         eventTs: title.result.origin_server_ts + 1,
       });
+      const editId = query === 'new harbor' ? '$unquoted-title-edit' : '$title-edit';
       const edited = hitOf('$notice', 'Blue spark', title.result.content, {
         'm.relations': {
           'm.replace': {
-            event_id: '$title-edit',
+            event_id: editId,
             sender: title.result.sender,
             origin_server_ts: title.result.origin_server_ts + 2,
             content: { 'm.new_content': titleContent('New harbor') },
           },
         },
       });
-      const { result } = renderMessages(`"${query}"`);
+      const { result } = renderMessages(query);
       await waitFor(() => expect(pending).toHaveLength(1));
       await act(async () => pending.shift()?.resolve(responseOf(edited)));
       await waitFor(() => expect(result.current.status).toBe('done'));
+      const matchesEdit = query.toLowerCase().includes('harbor');
       expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
-        query === 'New harbor' ? [query] : []
+        matchesEdit ? ['New harbor'] : []
       );
-      if (query === 'New harbor') {
+      if (matchesEdit) {
         void result.current.items[0]?.openRecall();
         expect(openResult).toHaveBeenCalledWith(
           ROOM,
@@ -554,9 +576,90 @@ describe('useCommandPaletteMessages', () => {
         );
         const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
         expect(authorize()).toBe(true);
-        act(() => recordRedaction('$title-edit'));
+        act(() => recordRedaction(editId));
         expect(authorize()).toBe(false);
+        expect(result.current.items).toEqual([]);
       }
+    }
+  );
+
+  it.each(['author', 'foreign', 'withdrawn'] as const)(
+    'matches a cold prefix only against a verified title (%s)',
+    async (revision) => {
+      const titleContent = (summary: string) => ({
+        msgtype: 'm.notice',
+        body: summary,
+        'io.mindroom.thread_summary': { version: 1, summary },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      });
+      const title = hitOf('$prefix', 'Roadmap draft', titleContent('Roadmap draft'));
+      title.result.unsigned = {
+        'm.relations': {
+          'm.replace': {
+            event_id: '$prefix-edit',
+            sender: revision === 'foreign' ? '@other:example.org' : title.result.sender,
+            origin_server_ts: title.result.origin_server_ts + 1,
+            content: {
+              'm.new_content':
+                revision === 'withdrawn'
+                  ? { msgtype: 'm.text', body: 'Roadmaps approved' }
+                  : titleContent('Roadmaps approved'),
+            },
+          },
+        },
+      };
+      const { result } = renderMessages('roadmap');
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(title)));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      expect(result.current.items.map(({ snippet }) => snippet)).toEqual(
+        revision === 'withdrawn'
+          ? []
+          : [revision === 'foreign' ? 'Roadmap draft' : 'Roadmaps approved']
+      );
+    }
+  );
+
+  it.each([
+    ['title', 'roadmaps', true],
+    ['title', '"roadmaps"', false],
+    ['withdrawn', 'roadmaps', false],
+    ['ordinary', 'roadmaps', false],
+  ] as const)(
+    'ranks a cold %s edit for %s using its effective text',
+    async (kind, query, shown) => {
+      const title = {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      };
+      const hit = hitOf('$notice', 'Roadmaps draft', kind === 'ordinary' ? {} : title);
+      const replacement = {
+        ...(kind === 'title' ? title : { msgtype: 'm.text' }),
+        body: 'Roadmap approved',
+      };
+      hit.result.unsigned = {
+        'm.relations': {
+          'm.replace': {
+            ...hit.result,
+            event_id: '$edit',
+            origin_server_ts: hit.result.origin_server_ts + 1,
+            content: {
+              msgtype: replacement.msgtype,
+              body: '* Roadmap approved',
+              'm.new_content': replacement,
+              'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+            },
+          },
+        },
+      };
+      const { result } = renderMessages(query);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(hit)));
+      await waitFor(() => expect(result.current.status).toBe('done'));
+      expect(
+        result.current.items.map(({ id, snippet, recallRank }) => [id, snippet, recallRank?.tier])
+      ).toEqual(shown ? [[recallTargetKey('title', ROOM, '$root'), 'Roadmap approved', 2]] : []);
     }
   );
 
@@ -669,6 +772,95 @@ describe('useCommandPaletteMessages', () => {
       ])
     );
   });
+
+  it('keeps a matching ordinary title revision separate from the bundled title in Messages', async () => {
+    const titleContent = {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': true,
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    };
+    const edit = hitOf('$withdrawal', '* New harbor checklist', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+      'm.new_content': { msgtype: 'm.text', body: 'New harbor checklist' },
+    }).result;
+    edit.origin_server_ts++;
+    const notice = hitOf('$notice', 'New harbor draft', titleContent, {
+      'm.relations': { 'm.replace': edit },
+    });
+    const root = hitOf('$root', 'New harbor context', undefined, {
+      'm.relations': {
+        'm.thread': {
+          'io.mindroom.title': hitOf('$independent', 'Budget approved', titleContent).result,
+        },
+      },
+    });
+    const { result } = renderMessages('"new harbor"');
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending.shift()?.resolve(responseOf(notice, root)));
+    await waitFor(() => expect(result.current.status).toBe('done'));
+    expect(result.current.items.map(({ id, snippet }) => [id, snippet])).toEqual([
+      [recallTargetKey('message', ROOM, '$notice'), 'New harbor checklist'],
+      [recallTargetKey('message', ROOM, '$root'), 'New harbor context'],
+    ]);
+    const row = result.current.items[0]!;
+    let current = true;
+    const isCurrent = () => current;
+    await expect(row.openRecall(isCurrent)).resolves.toBe(true);
+    expect(openResult).toHaveBeenCalledWith(
+      ROOM,
+      {
+        mainEventId: '$notice',
+        threadRootId: '$root',
+      },
+      { authorize: expect.any(Function) }
+    );
+    const authorize = openResult.mock.lastCall?.[2].authorize as () => boolean;
+    expect(authorize()).toBe(true);
+    current = false;
+    expect(authorize()).toBe(false);
+    await expect(row.openRecall(isCurrent)).resolves.toBe(false);
+    expect(openHit).toHaveBeenCalledExactlyOnceWith(
+      ROOM,
+      '$root',
+      '$notice',
+      revealHomeRoomOptions
+    );
+  });
+
+  it.each(['same', 'foreign'] as const)(
+    'does not reuse a legacy cached title placement without the original sender (%s)',
+    async (sender) => {
+      const titleContent = {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': true,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      };
+      const notice = hitOf('$notice', 'New harbor draft', titleContent).result;
+      const edit = hitOf('$edit', '* New harbor checklist', {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$notice' },
+        'm.new_content': { ...titleContent, body: 'New harbor checklist' },
+      });
+      edit.result.origin_server_ts++;
+      if (sender === 'foreign') edit.result.sender = '@mallory:example.org';
+      client.fetchRoomEvent.mockResolvedValueOnce(notice);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(['search-edit-thread', client.getUserId(), ROOM, '$notice'], {
+        threadRootId: '$root',
+        threadTitle: true,
+      });
+      const { result } = renderMessages('"new harbor"', true, qc);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      await act(async () => pending.shift()?.resolve(responseOf(edit)));
+      await waitFor(() =>
+        expect(client.fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(ROOM, '$notice')
+      );
+      await waitFor(() =>
+        expect(result.current.items.map(({ id }) => id)).toEqual(
+          sender === 'same' ? [recallTargetKey('title', ROOM, '$root')] : []
+        )
+      );
+    }
+  );
 
   it('reports a failed search as an error', async () => {
     const { result } = renderMessages('walrus');
