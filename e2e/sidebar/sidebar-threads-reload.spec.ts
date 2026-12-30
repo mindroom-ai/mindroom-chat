@@ -187,7 +187,7 @@ test('startup finds Live and resolved threads without opening their room', async
   // A personal sidebar pin remains editable in All threads after the row leaves Live.
   await card(activeTitle).click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Thread options' });
-  await menu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'Pin to my sidebar', exact: true }).click();
   await page.goBack();
   await expectListed();
 
@@ -221,12 +221,219 @@ test('startup finds Live and resolved threads without opening their room', async
   await allThreads.click();
   await expect(card(activeTitle)).toHaveAccessibleName(/\bresolved\b/i);
   await card(activeTitle).click({ button: 'right' });
-  const roomPin = menu.getByRole('menuitem', { name: 'Pin thread', exact: true });
-  const sidebarUnpin = menu.getByRole('menuitem', { name: 'Unpin from Sidebar', exact: true });
+  const roomPin = menu.getByRole('menuitem', { name: 'Pin in room', exact: true });
+  const sidebarUnpin = menu.getByRole('menuitem', { name: 'Unpin from my sidebar', exact: true });
   await expect(roomPin).toBeVisible();
   await expect(sidebarUnpin).toBeVisible();
   await sidebarUnpin.click();
   await expect(sidebarUnpin).toHaveCount(0);
-  await expect(menu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: 'Pin to my sidebar', exact: true })).toHaveCount(
+    0
+  );
   await expect(roomPin).toBeVisible();
+});
+
+test('Live and Recent edit full summaries and restore More focus', async ({ page }) => {
+  test.setTimeout(180_000);
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const username = `sidebar_summary_${Date.now().toString(36)}`;
+  const { accessToken, userId } = await registerDisposableUser(username, PASSWORD);
+  const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: 'Summary editing' });
+  const summary = 'Review the maintenance plan. '.repeat(7).trim();
+  const { rootId } = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+    rootBody: 'Maintenance',
+    replyBody: 'The plan is ready.',
+  });
+  const publishSummary = (text: string) =>
+    sendRoomMessage(HOMESERVER, accessToken, roomId, {
+      msgtype: 'm.notice',
+      body: text,
+      'io.mindroom.thread_summary': {
+        version: 1,
+        summary: text,
+        model: 'manual',
+        pinned: true,
+        generated_at: new Date().toISOString(),
+      },
+      'm.relates_to': inThread(rootId, text)['m.relates_to'],
+    });
+  await publishSummary(summary);
+  await signIn(page, username);
+  await page.goto('/home/');
+  await openThreadsCategory(page);
+  // Reduced motion makes a lost :focus-within reveal fail without a fixed sleep.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.mouse.move(900, 10);
+  const live = page.getByTestId('live-threads-dock');
+  const recent = page.getByTestId('recently-opened-nav-category');
+  const row = (category: typeof live) => category.locator(`[data-scroll-anchor$="${rootId}"]`);
+  const menu = page.getByRole('menu', { name: 'Thread options' });
+  const edit = page.getByRole('dialog', { name: 'Edit summary' });
+  const editSummary = async (entry: typeof live, current: string, next: string) => {
+    const open = entry.getByRole('button', { name: /^Open thread:/ });
+    const more = entry.getByRole('button', {
+      name: 'Thread options',
+      exact: true,
+      includeHidden: true,
+    });
+    await open.focus();
+    await expect(open).toBeFocused();
+    await expect(more).toBeVisible();
+    // Live can have quick actions between Open and More; Recent has none.
+    for (let step = 0; step < 3; step += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await page.keyboard.press('Tab');
+      // eslint-disable-next-line no-await-in-loop
+      if (await more.evaluate((button) => button === document.activeElement)) break;
+    }
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Enter');
+    const firstItem = menu.getByRole('menuitem', { name: 'Open thread', exact: true });
+    await expect(firstItem).toBeFocused();
+    await expect(more.locator('..')).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeVisible();
+    // A second Matrix client changes the title while this menu stays open.
+    await publishSummary(current);
+    await expect(open).toHaveAccessibleName(new RegExp(`^Open thread: ${current.split(':')[0]}:`));
+    await menu.getByRole('menuitem', { name: 'Edit summary' }).click();
+    const text = edit.getByRole('textbox', { name: 'Summary', exact: true });
+    await expect(text).toHaveValue(current);
+    await text.fill(next);
+    const save = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        response.url().includes('/send/m.room.message/') &&
+        response.request().postDataJSON()?.['io.mindroom.thread_summary']?.summary === next &&
+        response.ok()
+    );
+    await edit.getByRole('button', { name: 'Save summary', exact: true }).click();
+    await save;
+    await expect(edit).toBeHidden();
+  };
+  const liveRow = row(live);
+  await expect(liveRow).toBeVisible({ timeout: 60_000 });
+  const revised = `${summary} Revised from Live.`;
+  await editSummary(liveRow, `Updated in Live: ${summary}`, revised);
+  await liveRow.getByRole('button', { name: /^Open thread:/ }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(rootId);
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('button', { name: 'Direct Messages', exact: true })
+    .click();
+  const category = page.locator('button[data-category-id="mindroom|recently-opened"]');
+  if (!(await page.getByTestId('recently-opened-nav-list').isVisible())) await category.click();
+  const recentRow = row(recent);
+  await editSummary(recentRow, `Updated in Recent: ${revised}`, `${revised} Revised from Recent.`);
+  const recentMore = recentRow.getByRole('button', {
+    name: 'Thread options',
+    exact: true,
+    includeHidden: true,
+  });
+  await recentMore.press('Enter');
+  const ignore = menu.getByRole('menuitem', { name: 'Not for me', exact: true });
+  await ignore.focus();
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeHidden();
+  await expect(recentMore).toBeFocused();
+  await recentMore.press('Enter');
+  await expect(menu.getByRole('menuitem', { name: 'Stop ignoring', exact: true })).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Edit summary', exact: true }).click();
+  await expect(edit).toBeVisible();
+  // Simulate another tab updating recents while this tab still owns the open dialog.
+  await page.evaluate((key) => {
+    localStorage.removeItem(key);
+    dispatchEvent(new StorageEvent('storage', { key }));
+  }, `recentThreads:${userId}`);
+  await expect(recentRow).toHaveCount(0);
+  await expect(edit).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(edit).toBeHidden();
+  await expect(category).toBeFocused();
+});
+
+test.describe('Live threads with a coarse pointer', () => {
+  test.use({ hasTouch: true });
+
+  test('More does not overlap its quick action neighbour', async ({ page }) => {
+    test.setTimeout(120_000);
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    const username = `sidebar_touch_${Date.now().toString(36)}`;
+    const { accessToken } = await registerDisposableUser(username, PASSWORD);
+    const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: 'Touch targets' });
+    const { rootId } = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+      rootBody: 'Review touch targets',
+      replyBody: 'Make the thread appear in Live.',
+    });
+    await signIn(page, username);
+    await page.goto('/home/');
+    await openThreadsCategory(page);
+    const row = page.getByTestId('live-threads-dock').locator(`[data-scroll-anchor$="${rootId}"]`);
+    await expect(row).toBeVisible({ timeout: 60_000 });
+    const more = row.getByRole('button', {
+      name: 'Thread options',
+      exact: true,
+      includeHidden: true,
+    });
+    await row.getByRole('button', { name: /^Open thread:/ }).focus();
+    await expect(more).toBeVisible();
+    expect(
+      await more.evaluate((button) => {
+        const neighbour = button.previousElementSibling!;
+        const { right } = neighbour.getBoundingClientRect();
+        const { left } = button.getBoundingClientRect();
+        const reach = parseFloat(getComputedStyle(button, '::after').insetInlineStart);
+        return matchMedia('(pointer: coarse)').matches && reach >= -(left - right) / 2;
+      })
+    ).toBe(true);
+  });
+});
+
+test('resolving from the Live menu prevents new pins but allows unpinning', async ({ page }) => {
+  test.setTimeout(180_000);
+  test.skip(
+    !(await disposableHomeserverIsUp()),
+    `No homeserver at ${HOMESERVER}; run \`just hs-up\``
+  );
+  const username = `sidebar_pin_${Date.now().toString(36)}`;
+  const { accessToken } = await registerDisposableUser(username, PASSWORD);
+  const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: 'Live pin eligibility' });
+  const title = 'Review the maintenance plan';
+  await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+    rootBody: title,
+    replyBody: 'Make the thread appear in Live.',
+  });
+  await signIn(page, username);
+  await page.goto('/home/');
+  await openThreadsCategory(page);
+
+  const row = page.getByTestId('live-threads-dock').getByRole('button', {
+    name: `Open thread: ${title}`,
+  });
+  await expect(row).toBeVisible({ timeout: 60_000 });
+  await row.press('Shift+F10');
+  const menu = page.getByRole('menu', { name: 'Thread options' });
+  const pin = menu.getByRole('menuitem', { name: 'Pin to my sidebar', exact: true });
+  const unpin = menu.getByRole('menuitem', { name: 'Unpin from my sidebar', exact: true });
+  const resolve = menu.getByRole('menuitem', { name: 'Resolve', exact: true });
+  const reopen = menu.getByRole('menuitem', { name: 'Reopen thread', exact: true });
+  await expect(pin).toBeVisible();
+  await resolve.click();
+  await expect(row).toHaveCount(0);
+  await expect(reopen).toBeVisible();
+  await expect(pin).toHaveCount(0);
+
+  await reopen.click();
+  await expect(row).toBeVisible();
+  await pin.click();
+  await expect(unpin).toBeVisible();
+  await resolve.click();
+  await expect(row).toHaveCount(0);
+  await unpin.click();
+  await expect(unpin).toHaveCount(0);
+  await expect(pin).toHaveCount(0);
+  await expect(reopen).toBeVisible();
 });

@@ -2120,7 +2120,8 @@ describe('the first paint of a thread', () => {
         expect.objectContaining({
           mxcUri: 'mxc://example.org/long',
           owner: expect.objectContaining({ revisionId: mode === 'sdk' ? '$edit' : '' }),
-        })
+        }),
+        expect.any(AbortSignal)
       );
       expect(view.bodies()).toEqual([]);
       await act(async () => finishSidecar());

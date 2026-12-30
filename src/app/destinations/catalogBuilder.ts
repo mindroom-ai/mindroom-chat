@@ -1,6 +1,7 @@
 import { englishCatalog, type LocaleTree } from '../i18n/englishResources';
 import { isRecord } from '../lib/isRecord';
 import { formatShortcut, type ShortcutId } from '../shortcuts/shortcuts';
+import { agentGuideGroups, agentGuides, destinationDescriptions } from './agentGuides';
 import {
   DESTINATION_DEFINITIONS,
   DESTINATION_PLATFORMS,
@@ -23,8 +24,11 @@ import {
 } from './destinationUrl';
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const crossPlatformShortcut = (id: ShortcutId) =>
-  `${formatShortcut(id, false)} or ${formatShortcut(id, true)}`;
+const crossPlatformShortcut = (id: ShortcutId) => {
+  const other = formatShortcut(id, false);
+  const apple = formatShortcut(id, true);
+  return other === apple ? other : `${other} or ${apple}`;
+};
 const publicInterpolation = new Map([
   ['sendKey', 'Ctrl/Cmd'],
   ['shortcut', crossPlatformShortcut('palette')],
@@ -47,10 +51,13 @@ const lookup = (key: string | undefined): string => {
     .replace(/ \("\{\{(?:username|userId)\}\}"\)/g, '')
     .replace(/\{\{([^{}]+)\}\}/g, (_match, name: string) => {
       const value = publicInterpolation.get(name);
-      if (value === undefined) throw new Error(`Unresolved public interpolation in ${key}: ${name}`);
+      if (value === undefined)
+        throw new Error(`Unresolved public interpolation in ${key}: ${name}`);
       return value;
     });
 };
+
+const descriptions = destinationDescriptions(lookup);
 
 const words = (value: string) => value.toLowerCase().match(/[a-z\d]+/g) ?? [];
 const metadata = (id: string, def: DestinationDefinition, fixed?: DestinationParams) => {
@@ -60,14 +67,17 @@ const metadata = (id: string, def: DestinationDefinition, fixed?: DestinationPar
     kind: def.kind,
     scope,
     title,
-    description: lookup(def.descriptionKey),
+    description: fixed ? lookup(def.descriptionKey) : (descriptions[id] ?? ''),
     keywords: [...new Set(words(`${title} ${id} ${lookup(def.keywordsKey)}`))].sort(compare),
     auto_openable: def.autoOpenable ?? true,
     params: destinationParameters(id, def).map((spec) => {
       const value = fixed?.[spec.name];
       return value === undefined ? spec : { ...spec, enum: [value] };
     }),
-    availability: { platforms: def.platforms ?? DESTINATION_PLATFORMS, requires: def.requires ?? [] },
+    availability: {
+      platforms: def.platforms ?? DESTINATION_PLATFORMS,
+      requires: def.requires ?? [],
+    },
   };
 };
 
@@ -90,14 +100,8 @@ const entry = (
   };
 };
 
-const pattern = (
-  id: string,
-  def: DestinationDefinition,
-  segments: Record<string, string>,
-  description: string
-) => ({
+const pattern = (id: string, def: DestinationDefinition, segments: Record<string, string>) => ({
   ...metadata(id, def),
-  description,
   id,
   url_template: `${DESTINATION_SCHEME}${id}`,
   segments,
@@ -122,29 +126,33 @@ export function buildDestinationsCatalog() {
   }
   const patterns = [
     {
-      ...pattern(
-        'page/plugin/{pluginId}',
-        PLUGIN_DESTINATIONS.plugin_page,
-        { pluginId: PLUGIN_ID_PATTERN },
-        'Open a static page contributed by an enabled client plugin.'
-      ),
+      ...pattern('page/plugin/{pluginId}', PLUGIN_DESTINATIONS.plugin_page, {
+        pluginId: PLUGIN_ID_PATTERN,
+      }),
       optional_tail_segments: {
         max: PLUGIN_PAGE_MAX_TAIL_SEGMENTS,
         pattern: PLUGIN_PAGE_SEGMENT_PATTERN,
       },
     },
-    pattern(
-      'room/panel/plugin/{pluginId}/{panelId}',
-      PLUGIN_DESTINATIONS.plugin_panel,
-      { pluginId: PLUGIN_ID_PATTERN, panelId: PLUGIN_ID_PATTERN },
-      'Open a side panel contributed by an enabled client plugin in a room.'
-    ),
+    pattern('room/panel/plugin/{pluginId}/{panelId}', PLUGIN_DESTINATIONS.plugin_panel, {
+      pluginId: PLUGIN_ID_PATTERN,
+      panelId: PLUGIN_ID_PATTERN,
+    }),
   ];
+  for (const id of Object.keys(descriptions)) {
+    if (
+      !Object.hasOwn(DESTINATION_DEFINITIONS, id) &&
+      !patterns.some((pattern) => pattern.id === id)
+    )
+      throw new Error(`Remove the description for unknown destination ${id} from agentGuides.ts`);
+  }
   return {
     schema_version: 1,
     scheme: DESTINATION_SCHEME,
     destinations: destinations.sort((a, b) => compare(a.id, b.id)),
     patterns,
+    guide_groups: agentGuideGroups(lookup),
+    guides: agentGuides(lookup, crossPlatformShortcut).sort((a, b) => compare(a.id, b.id)),
   };
 }
 

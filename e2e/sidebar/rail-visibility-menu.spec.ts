@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { activeAccountButton, loginWithPassword } from '../helpers/auth';
 import {
   CHROMIUM_WITH_SCROLLBARS,
@@ -152,6 +152,31 @@ test('customizes rail buttons from right-click menus on buttons and empty rail s
   await expect(threadsButton).toBeVisible();
   await expect(menu).toBeVisible();
 
+  const homeOptions = page.getByRole('button', { name: 'Home Options' });
+  await page.keyboard.press('Escape');
+  await homeOptions.focus();
+  await page.keyboard.press('Shift+F10');
+  const homeMenu = page.getByRole('menu', { name: 'Home Options' });
+  await expect(homeMenu.getByRole('menuitem').first()).toHaveText('Mark as Read');
+  const expectFullActivityLabel = async (parent: Locator) => {
+    const label = parent.getByText('Show activity times', { exact: true });
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((text) => text.scrollWidth <= text.clientWidth)).toBe(true);
+  };
+  await expectFullActivityLabel(homeMenu);
+  await expect(
+    homeMenu.getByRole('menuitem', { name: 'Direct Messages', exact: true })
+  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(homeOptions).toBeFocused();
+  const homeTitle = page.getByRole('heading', { name: 'Home', exact: true });
+  await homeTitle.click({ button: 'right' });
+  await expect(homeMenu).toBeVisible();
+  await homeMenu.getByRole('menuitem').first().focus();
+  await page.keyboard.press('Escape');
+  await expect(homeOptions).toBeFocused();
+  await directButton.click({ button: 'right' });
+
   // 6. Hide Direct Messages, then open its list from Home with the panel collapsed.
   await menu.getByRole('menuitemcheckbox', { name: 'Direct Messages', exact: true }).click();
   await expect(directButton).toHaveCount(0);
@@ -160,6 +185,7 @@ test('customizes rail buttons from right-click menus on buttons and empty rail s
   await rail(page).getByRole('button', { name: 'Collapse navigation panel' }).click();
   await expect(rail(page).getByRole('button', { name: 'Expand navigation panel' })).toBeVisible();
   await rail(page).getByRole('button', { name: 'Home', exact: true }).click({ button: 'right' });
+  await expectFullActivityLabel(menu);
   await menu.getByRole('menuitem', { name: 'Direct Messages', exact: true }).click();
   await expect(page).toHaveURL(/\/direct\/$/);
   await expect(page.getByRole('navigation', { name: 'Direct Messages', exact: true })).toBeVisible({

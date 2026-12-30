@@ -221,6 +221,47 @@ describe('serializeEventsForCache', () => {
     expect(serialized.map((event) => event.event_id)).toEqual(['$edit-1']);
   });
 
+  it('does not clone a superseded bundle when snapshotting the applied edit', () => {
+    const target = makeMessageEvent('$target', 1000);
+    const other = makeMessageEvent('$other', 900);
+    const stale = makeEditEvent('$stale', 2000, '$target');
+    const latest = makeEditEvent('$latest', 3000, '$target');
+    const metadata = { nested: { value: 'original' } };
+    target.event.content = { ...target.event.content, metadata };
+    other.event.content = { ...other.event.content, metadata };
+    latest.event.content = {
+      ...latest.event.content,
+      'm.new_content': { body: 'latest', msgtype: 'm.text', metadata },
+    };
+    target.setUnsigned({ 'm.relations': { 'm.replace': stale.event } });
+    target.makeReplaced(latest);
+
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      const rows = serializeEventsForCache(room, [target, other]);
+      expect(rows.map((row) => row.event_id)).toEqual(['$target', '$other']);
+      const bundled = rows[0]?.unsigned?.['m.relations']?.['m.replace'];
+      expect(bundled?.event_id).toBe('$latest');
+      const newContent = bundled?.content?.['m.new_content'] as { metadata: typeof metadata };
+      newContent.metadata.nested.value = 'changed';
+      expect(rows[0]?.content?.metadata).toEqual({ nested: { value: 'original' } });
+      expect(rows[1]?.content?.metadata).toEqual({ nested: { value: 'original' } });
+      expect(metadata.nested.value).toBe('original');
+      expect(target.getUnsigned()['m.relations']?.['m.replace']?.event_id).toBe('$stale');
+      expect(
+        clone.mock.calls.some(([value]) => {
+          const row = value as Partial<IEvent>;
+          return (
+            row.event_id === '$target' &&
+            row.unsigned?.['m.relations']?.['m.replace']?.event_id === '$stale'
+          );
+        })
+      ).toBe(false);
+    } finally {
+      clone.mockRestore();
+    }
+  });
+
   it('skips structuredClone without mutating raw events when clone is false', () => {
     const targetEvent = makeMessageEvent('$target', 1000);
     const sdkReplacement = makeEditEvent('$sdk', 3000, '$target', '@alice:example.org', 'latest');

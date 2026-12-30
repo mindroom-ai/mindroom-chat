@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { putSession } from '../../matrix/session/sessions';
+import { listSessions, putSession } from '../../matrix/session/sessions';
+import { pageNavWidthStorageKey } from '../../preferences/accountStorageKeys';
+import { recallNoticeKey } from '../../search/recallSettingsStorage';
 import { removeCurrentClientSessionAndReload, removeStoredSession } from './sessionLifecycle';
 
 // What happened, in order: a plugin forgetting an account (`forget <user>`, which
@@ -72,19 +74,28 @@ describe('the plugins forget an account with its local data', () => {
     expect(steps).toEqual([]);
   });
 
-  it('before the page reloads after a sign-out', async () => {
-    const alice = signIn(ALICE);
+  describe.each(['known', 'missing'])('with a %s device ID', (device) => {
+    it.each([false, true])(
+      'clears shared data only on last sign-out (other login: %s)',
+      async (keep) => {
+        const alice = signIn(ALICE);
+        const other = keep ? signIn(ALICE, 'https://other.example.org') : undefined;
+        const notice = recallNoticeKey(alice.sessionId);
+        const width = pageNavWidthStorageKey(ALICE);
+        localStorage.setItem(notice, 'seen');
+        localStorage.setItem(width, '320');
 
-    await removeCurrentClientSessionAndReload(clientOf(ALICE, alice.deviceId), alice);
+        await removeCurrentClientSessionAndReload(
+          clientOf(ALICE, device === 'known' ? alice.deviceId : null)
+        );
 
-    expect(steps).toEqual([`forget ${ALICE}`, 'reload']);
-  });
-
-  it('before the page reloads after a sign-out of a client without its device', async () => {
-    signIn(ALICE);
-
-    await removeCurrentClientSessionAndReload(clientOf(ALICE, null));
-
-    expect(steps).toEqual([`forget ${ALICE}`, 'reload']);
+        expect(listSessions().map(({ sessionId }) => sessionId)).toEqual(
+          other ? [other.sessionId] : []
+        );
+        expect(localStorage.getItem(notice)).toBeNull();
+        expect(localStorage.getItem(width)).toBe(keep ? '320' : null);
+        expect(steps).toEqual(keep ? ['reload'] : [`forget ${ALICE}`, 'reload']);
+      }
+    );
   });
 });

@@ -675,6 +675,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Tema ruang kerja",
+        "glassBlur": "Keburaman kaca",
+        "resetGlassBlur": "Atur ulang",
         "conversations": "Percakapan",
         "applyThemeToConversations": "Terapkan tema pada percakapan",
         "applyThemeDescription": "Gunakan palet ruang kerja di seluruh aplikasi, termasuk percakapan.",
@@ -798,6 +800,7 @@
       "keywords": {
         "theme": "mode gelap, mode terang, mode malam, warna",
         "zoom": "ukuran teks, ukuran huruf, skala, lebih besar, lebih kecil",
+        "glassBlur": "buram, kaca buram, transparansi, latar belakang, menu",
         "layout": "gelembung, ringkas, modern, kerapatan",
         "language": "terjemahan, lokal",
         "time": "jam, AM, PM, tanggal, waktu",
@@ -3076,6 +3079,7 @@
       "hint": "Ketik untuk mencari pesan di semua ruang Anda.",
       "encrypted": "Server tidak dapat mencari di ruang terenkripsi.",
       "seeAll": "Lihat semua hasil",
+      "showMore": "Tampilkan lebih banyak pesan",
       "seeAllDescription": "Buka pencarian pesan dengan filter",
       "thread": "Utas"
     },
@@ -3481,7 +3485,7 @@
       },
       "pinAndTag": {
         "title": "Sematkan dan beri tag",
-        "text": "Tekan pin pada kartu, atau Sematkan utas di Opsi utas (⋯), untuk menjaga utas tetap di atas. Edit tag di Opsi utas memberi tag pada utas, dan Anda bisa memfilter menurut tag."
+        "text": "Tekan pin pada kartu, atau Sematkan di ruang di Opsi utas (⋯), untuk menjaga utas tetap di atas. Edit tag di Opsi utas memberi tag pada utas, dan Anda bisa memfilter menurut tag."
       },
       "filters": {
         "title": "Filter menyembunyikan utas yang sudah selesai",

@@ -50,6 +50,7 @@ export const hasRecallLogin = (mx: MatrixClient, session: string) =>
   );
 const runtimes = new WeakMap<MatrixClient, RecallRuntime>();
 const revisions = new WeakMap<MatrixClient, number>();
+const runtimeRevisions = new WeakMap<MatrixClient, number>();
 const subscribers = new WeakMap<MatrixClient, Set<() => void>>();
 const approved = new WeakMap<
   MatrixClient,
@@ -60,10 +61,13 @@ const previousApproval = new WeakMap<
   (RecallApproval & { automatic?: true }) | null
 >();
 
-export const notifyRecall = (client: MatrixClient) => {
-  revisions.set(client, (revisions.get(client) ?? 0) + 1);
+const publishRecall = (client: MatrixClient, kind: 'runtime' | 'history') => {
+  const revision = (revisions.get(client) ?? 0) + 1;
+  revisions.set(client, revision);
+  if (kind === 'runtime') runtimeRevisions.set(client, revision);
   subscribers.get(client)?.forEach((fn) => fn());
 };
+export const notifyRecall = (client: MatrixClient) => publishRecall(client, 'runtime');
 export const rememberRecallProvider = (
   mx: MatrixClient,
   approval: RecallApproval,
@@ -75,7 +79,7 @@ export const retainedRecallProvider = (mx: MatrixClient, approval: RecallApprova
   const verified = approved.get(mx);
   return verified?.approval === approval ? verified.provider : undefined;
 };
-export const useRecallRuntime = (client: MatrixClient) => {
+const useRecallSnapshot = (client: MatrixClient, snapshot: WeakMap<MatrixClient, number>) => {
   const revision = useSyncExternalStore(
     useCallback(
       (listener) => {
@@ -88,11 +92,12 @@ export const useRecallRuntime = (client: MatrixClient) => {
       },
       [client]
     ),
-    () => revisions.get(client) ?? 0,
+    () => snapshot.get(client) ?? 0,
     () => 0
   );
   return { runtime: runtimes.get(client), revision };
 };
+export const useRecallRuntime = (client: MatrixClient) => useRecallSnapshot(client, revisions);
 
 /** Route discovery is shared with account services, but a discovered origin is not consent. */
 export const useRecallOrigins = (discover = true) => {
@@ -218,7 +223,8 @@ export function RecallFeature() {
   const mx = useMatrixClient();
   const session = recallSessionId(mx);
   const settings = useRecallSettings(session);
-  const { runtime } = useRecallRuntime(mx);
+  // This lifecycle owner does not render history entries or coverage.
+  const { runtime } = useRecallSnapshot(mx, runtimeRevisions);
   const enabled = settings.mode !== 'off';
   const authority = useAuthoritativeClientConfig();
   const approval = settings.mode === 'meaning' ? settings.approval : undefined;
@@ -232,7 +238,7 @@ export function RecallFeature() {
     const history = startRecallHistory(
       mx,
       session,
-      () => notifyRecall(mx),
+      () => publishRecall(mx, 'history'),
       (entry) => runtimes.get(mx)?.meaning?.put(entry),
       (key) => runtimes.get(mx)?.meaning?.remove(key),
       () => scanRoom()

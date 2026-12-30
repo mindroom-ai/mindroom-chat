@@ -3,6 +3,7 @@ import {
   normalizeThreadSearchText,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
 
 export const ALL_THREADS_TEST_USER_ID = '@me:example.org';
 export const SPACE_THREADS_TEST_NOW = 1_700_000_000_000;
@@ -18,6 +19,12 @@ export type SpaceThreadEntryOptions = Partial<CrossRoomThreadIndexEntry> & {
   lastSenderDisplayName?: string;
   latestReplyPreviewText?: string;
 };
+
+/** The text a search reads from an entry, folded like a query. */
+export const entrySearchText = (
+  { threadRecord }: CrossRoomThreadIndexEntry,
+  displayName?: (id: string) => string | undefined
+): string => normalizeThreadSearchText(threadRecordSearchText(threadRecord, displayName));
 
 /** Builds a cross-room thread index entry fixture with `rootSenderId` included in `peopleIds`. */
 export const makeSpaceThreadEntry = (opts: SpaceThreadEntryOptions): CrossRoomThreadIndexEntry => {
@@ -85,13 +92,6 @@ export const makeSpaceThreadEntry = (opts: SpaceThreadEntryOptions): CrossRoomTh
     isForUser: opts.isForUser ?? false,
     summaryText,
     rootPreviewText,
-    searchableText:
-      opts.searchableText ??
-      normalizeThreadSearchText(
-        [rootPreviewText, summaryText, opts.latestReplyPreviewText, ...tags]
-          .filter(Boolean)
-          .join(' ')
-      ),
     tags,
     generation: 1,
   };

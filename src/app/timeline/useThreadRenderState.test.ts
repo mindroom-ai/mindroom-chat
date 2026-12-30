@@ -18,6 +18,7 @@ import {
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { useThreadRenderState } from './useThreadRenderState';
+import { useMessageEditDraft } from '../messages/edit/useMessageEditDraft';
 import {
   createThreadFirstPaintGate,
   getTailLongTextSources,
@@ -149,7 +150,8 @@ const makeAiRunEditEvent = (eventId: string, ts: number, targetEventId: string, 
     type: 'm.room.message',
   });
 
-type HookSnapshot = ReturnType<typeof useThreadRenderState>;
+type HookSnapshot = ReturnType<typeof useThreadRenderState> &
+  ReturnType<typeof useMessageEditDraft>;
 
 type MockThread = Thread &
   EventEmitter & {
@@ -171,7 +173,8 @@ type HarnessProps = {
 
 function Harness({ onRender, ...props }: HarnessProps) {
   const snapshot = useThreadRenderState(props);
-  onRender(snapshot);
+  const edit = useMessageEditDraft(props.room, snapshot.ownThreadEvents);
+  onRender({ ...snapshot, ...edit });
   return null;
 }
 
@@ -240,7 +243,7 @@ const renderHookHarness = (
 };
 
 describe('useThreadRenderState', () => {
-  it('removes cached reply text only for an authorized live redaction', async () => {
+  it('removes a cached reply and ends its edit only for an authorized live redaction', async () => {
     const roomId = '!room:example.org';
     const author = '@alice:example.org';
     const visitor = '@visitor:elsewhere.org';
@@ -277,10 +280,12 @@ describe('useThreadRenderState', () => {
         sender,
         redacts: target,
       });
-      await room.addLiveEvents([event], { addToState: false });
-      expect(room.findEventById(id)).toBeUndefined();
-      expect(event.getAssociatedId()).toBe(target);
-      act(() => void mx.emit(ClientEvent.Event, event));
+      await act(async () => {
+        await room.addLiveEvents([event], { addToState: false });
+        expect(room.findEventById(id)).toBeUndefined();
+        expect(event.getAssociatedId()).toBe(target);
+        mx.emit(ClientEvent.Event, event);
+      });
     };
     const { getSnapshot, renderer } = renderHookHarness({
       room,
@@ -294,6 +299,8 @@ describe('useThreadRenderState', () => {
     const mapper = mx.getEventMapper({ decrypt: false });
     const remove = mapper(makeThreadReplyEvent('$remove', 1, threadId).event);
     const keep = mapper(makeThreadReplyEvent('$keep', 2, threadId).event);
+    const roomRedaction = vi.fn();
+    room.on(RoomEvent.Redaction, roomRedaction);
     const announcedRedactions: (string | undefined)[] = [];
     room.on(MatrixEventEvent.BeforeRedaction, (event) => {
       announcedRedactions.push(event.getId());
@@ -304,14 +311,26 @@ describe('useThreadRenderState', () => {
       expect(room.findEventById('$keep')).toBeUndefined();
       expect(room.currentState.maySendRedactionForEvent(remove, author)).toBe(true);
       expect(room.currentState.maySendRedactionForEvent(keep, visitor)).toBe(false);
-      expect(body('$remove')).toBe('$remove');
-      await redact('$remove', author);
-      expect(body('$remove')).toBeUndefined();
-      expect(row('$remove')?.isRedacted() ?? true).toBe(true);
-      expect(announcedRedactions).toEqual([]);
-      expect(body('$keep')).toBe('$keep');
+      act(() => getSnapshot().setEditingEventId('$keep'));
       await redact('$keep', visitor);
       expect(body('$keep')).toBe('$keep');
+      expect(getSnapshot().editingEventId).toBe('$keep');
+
+      act(() => getSnapshot().setEditingEventId('$remove'));
+      expect(getSnapshot().editingEventId).toBe('$remove');
+      const refreshed = mapper(makeThreadReplyEvent('$remove', 1, threadId).event);
+      act(() => getSnapshot().setSupplementalThreadEvents(threadId, [refreshed]));
+      expect(room.findEventById('$remove')).toBeUndefined();
+      expect(row('$remove')).toBe(refreshed);
+      expect(body('$remove')).toBe('$remove');
+
+      await redact('$remove', author);
+      expect(body('$remove')).toBeUndefined();
+      expect(refreshed.isRedacted()).toBe(true);
+      expect(remove.isRedacted()).toBe(false);
+      expect(roomRedaction).not.toHaveBeenCalled();
+      expect(announcedRedactions).toEqual([]);
+      expect(getSnapshot().editingEventId).toBeUndefined();
     } finally {
       act(() => renderer.unmount());
     }

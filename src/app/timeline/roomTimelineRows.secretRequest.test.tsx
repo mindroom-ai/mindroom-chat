@@ -177,7 +177,6 @@ function Thread({
       modelChanges: NO_MODEL_CHANGES,
     } as unknown as TimelineMessageData,
     isHiddenByPlugin: () => false,
-    isHiddenByPluginId: () => false,
     renderEvent,
     isQuietMarkerRow: () => false,
     unreadMarkerRef: () => undefined,

@@ -1,6 +1,6 @@
 import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
 import { recallTextTier, type RecallQuery } from '../search/recallIndex';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -43,7 +43,7 @@ import {
 } from '../search/useMessageSearch';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
 import { useOpenDestination } from '../navigation/destinationContext';
-import type { CommandPaletteMessageItem } from './commandPaletteTypes';
+import type { CommandPaletteMessageItem, OpenRecall } from './commandPaletteTypes';
 import { snippetLeadStart } from './snippetLead';
 
 /** How long typing has to pause before the server is asked. */
@@ -95,13 +95,26 @@ const getPlainSnippet = (
   );
 };
 
-export type CommandPaletteMessageStatus = 'idle' | 'loading' | 'error' | 'done';
+export const isPaletteServerOnline = () => navigator.onLine !== false;
+
+const subscribeBrowserConnectivity = (notify: () => void) => {
+  window.addEventListener('online', notify);
+  window.addEventListener('offline', notify);
+  return () => {
+    window.removeEventListener('online', notify);
+    window.removeEventListener('offline', notify);
+  };
+};
+
+export type CommandPaletteMessageStatus = 'idle' | 'loading' | 'error' | 'done' | 'offline';
 
 /** The server's message search for the palette's text, with what the Messages section shows. */
 export type CommandPaletteMessages = {
   status: CommandPaletteMessageStatus;
+  /** A retained first page can be shown while a refetch replaces it. */
+  refreshing?: boolean;
   /** The first page of hits for the current text, newest first; never an older text's hits. */
-  items: (CommandPaletteMessageItem & { onSelect: () => void })[];
+  items: (CommandPaletteMessageItem & { openRecall: OpenRecall })[];
   /** The user is in encrypted rooms, whose messages the server cannot search. */
   encryptedRooms: boolean;
   /** Opens the full message search page for `term`. */
@@ -147,16 +160,19 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
   const threadIndex = useAtomValue(crossRoomThreadIndexAtom);
   const term = query.text;
   const ignored = useIgnoredUsers();
+  const online = useSyncExternalStore(subscribeBrowserConnectivity, isPaletteServerOnline);
   const settled = useSettledText(term, COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS);
   // While the text has not settled no query is observed, so an older one still in flight aborts.
   const search = useMessageSearch({
-    term: enabled && settled === term ? term : undefined,
+    term: enabled && online && settled === term ? term : undefined,
   });
 
+  const refreshing = !!search.data && search.fetchStatus !== 'idle';
   let status: CommandPaletteMessageStatus = 'done';
-  if (!term) status = 'idle';
+  if (!enabled || !term) status = 'idle';
+  else if (!online) status = 'offline';
   else if (settled !== term || search.isPending) status = 'loading';
-  else if (search.isError) status = 'error';
+  else if (search.isError && !refreshing) status = 'error';
 
   const page = status === 'done' ? search.data?.pages[0] : undefined;
   const pageRoomIds = useMemo(() => [...new Set(page?.groups.map((g) => g.roomId))], [page]);
@@ -219,7 +235,10 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
       );
       if (!hit) return [];
       const authorize = () =>
-        recallRoomVisible(client, room) && !client.isUserIgnored(event.sender) && !hit.isRemoved();
+        isPaletteServerOnline() &&
+        recallRoomVisible(client, room) &&
+        !client.isUserIgnored(event.sender) &&
+        !hit.isRemoved();
       if (!authorize()) return [];
       return [{ ...hit, roomId, room, editedAway: !hit.strippedEdit && editedAway, authorize }];
     });
@@ -268,7 +287,8 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
         id: rowId,
         kind: 'message',
         recallRank: { key: rowId, start: 0, ts: event.origin_server_ts, tier, score: 0 },
-        onSelect: () => void open(roomId, target, { authorize }),
+        openRecall: (isCurrent) =>
+          open(roomId, target, { authorize: () => (!isCurrent || isCurrent()) && authorize() }),
         senderName:
           getMemberDisplayName(room, event.sender) ??
           getMxIdLocalPart(event.sender) ??
@@ -296,6 +316,7 @@ export const useCommandPaletteMessages: UseCommandPaletteMessages = (query, enab
 
   return {
     status,
+    refreshing: status === 'done' && refreshing,
     items,
     encryptedRooms,
     openSearchPage: (searchTerm) =>

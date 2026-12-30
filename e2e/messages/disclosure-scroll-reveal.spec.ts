@@ -3,7 +3,12 @@ import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
+import {
+  joinRoom,
+  postReadReceipt,
+  registerAgentAccount,
+  sendRoomMessage,
+} from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -444,7 +449,7 @@ test('opens and closes Markdown message details without scrolling', async ({ pag
     'Record any unexpected behavior.',
     'Mark the review complete.',
   ];
-  await reply(
+  const reportId = await reply(
     agent.accessToken,
     title,
     [
@@ -458,6 +463,8 @@ test('opens and closes Markdown message details without scrolling', async ({ pag
       '<p>Record any feedback in the sample review log before the next preview.</p>',
     ].join('')
   );
+  // A tall unread report opens at its top, but this test starts at Latest.
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, reportId, rootId);
 
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
   await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
@@ -491,6 +498,8 @@ test('opens and closes Markdown message details without scrolling', async ({ pag
   await summary.click();
   await expect(details).not.toHaveAttribute('open');
   await waitFrames(page, 6);
-  expect(Math.abs((await threadScroller(page))!.scrollTop - before.scrollTop)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await threadScroller(page))!.scrollTop - before.scrollTop)).toBeLessThanOrEqual(
+    1
+  );
   expect(Math.abs((await summary.boundingBox())!.y - summaryTop)).toBeLessThanOrEqual(1);
 });

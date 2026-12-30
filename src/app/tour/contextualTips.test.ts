@@ -53,7 +53,6 @@ const makeEntry = (
     isInvolved: false,
     summaryText: id,
     rootPreviewText: id,
-    searchableText: id,
     tags: [],
     generation: 1,
     ...overrides,

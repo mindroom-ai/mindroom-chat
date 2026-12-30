@@ -703,6 +703,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Tema do espaço de trabalho",
+        "glassBlur": "Desfoque do vidro",
+        "resetGlassBlur": "Redefinir",
         "conversations": "Conversas",
         "applyThemeToConversations": "Aplicar tema às conversas",
         "applyThemeDescription": "Usa as cores do espaço de trabalho em toda a aplicação, incluindo nas conversas.",
@@ -830,6 +832,7 @@
       "keywords": {
         "theme": "modo escuro, modo claro, modo noturno, cores",
         "zoom": "tamanho do texto, tamanho da letra, escala, maior, menor",
+        "glassBlur": "vidro fosco, translucidez, transparência, fundo, menus",
         "layout": "balões, compacto, moderno, densidade",
         "language": "tradução, localização",
         "time": "relógio, AM, PM, data, hora",
@@ -3268,6 +3271,7 @@
       "hint": "Escreva para pesquisar mensagens em todas as suas salas.",
       "encrypted": "O servidor não consegue pesquisar salas encriptadas.",
       "seeAll": "Ver todos os resultados",
+      "showMore": "Mostrar mais mensagens",
       "seeAllDescription": "Abrir a pesquisa de mensagens com filtros",
       "thread": "Tópico"
     },
@@ -3695,7 +3699,7 @@
       },
       "pinAndTag": {
         "title": "Fixar e etiquetar",
-        "text": "Prima o alfinete num cartão, ou Fixar tópico em Opções do tópico (⋯), para manter um tópico no topo. Editar etiquetas, em Opções do tópico, atribui etiquetas a um tópico, e pode filtrar por etiqueta."
+        "text": "Prima o alfinete num cartão, ou Fixar na sala em Opções do tópico (⋯), para manter um tópico no topo. Editar etiquetas, em Opções do tópico, atribui etiquetas a um tópico, e pode filtrar por etiqueta."
       },
       "filters": {
         "title": "Os filtros ocultam os tópicos resolvidos",

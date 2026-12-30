@@ -9,6 +9,7 @@ import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import type { RoomToParents } from '../../matrix/types/room';
 import { StateEvent } from '../../matrix/types/room';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { findSelectedDescendantSection } from '../../spaces/spaceSectionTree';
 import type { ClosedNavCategoriesAtom } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
 import { useSpaceRoomSections } from './SpaceRoomSection';
@@ -46,7 +47,8 @@ afterEach(() => {
 const renderSections = (
   rooms: Record<string, RoomFixture>,
   parentsByRoom: Record<string, string[]>,
-  accountData: Record<string, unknown> = {}
+  accountData: Record<string, unknown> = {},
+  selectedRoomId?: string
 ) => {
   const type = 'io.mindroom.room_order';
   let event = new MatrixEvent({ type, content: accountData });
@@ -72,16 +74,15 @@ const renderSections = (
     Object.entries(parentsByRoom).map(([id, list]) => [id, new Set(list)])
   );
   store.set(roomToParentsAtom, { type: 'INITIALIZE', roomToParents: parents, chatRooms: [] });
+  const closedCategories = atom(new Set<string>());
   const closedCategoriesAtom: ClosedNavCategoriesAtom = atom(
-    () => new Set<string>(),
-    () => {
-      // Categories stay expanded in these tests.
-    }
+    (get) => get(closedCategories),
+    () => {}
   );
 
   const result = {} as { latest: ReturnType<typeof useSpaceRoomSections> };
   const Harness = () => {
-    result.latest = useSpaceRoomSections('!root', undefined);
+    result.latest = useSpaceRoomSections('!root', selectedRoomId);
     return null;
   };
 
@@ -96,7 +97,12 @@ const renderSections = (
       </Provider>
     );
   });
-  return { result, setAccountData };
+  return {
+    result,
+    setAccountData,
+    setClosedCategories: (...categoryIds: string[]) =>
+      store.set(closedCategories, new Set(categoryIds)),
+  };
 };
 
 describe('useSpaceRoomSections room in a space and its sub-space', () => {
@@ -216,5 +222,93 @@ describe('useSpaceRoomSections inherited Custom snapshot', () => {
     await act(async () => result.latest.sort.onModeChange('manual'));
     expect(sectionOf('!sub').mode).toBe('manual');
     expect(sectionOf('!sub').orderedTop).toEqual(['!zebra', '!alder']);
+  });
+});
+
+describe('focused Space subspace order', () => {
+  it('preserves the retained active room owner when its siblings are reordered', async () => {
+    const { result, setClosedCategories } = renderSections(
+      {
+        '!root': { name: 'Root', space: true },
+        '!parent': { name: 'Parent', space: true },
+        '!a': { name: 'A', space: true },
+        '!b': { name: 'B', space: true },
+        '!shared': { name: 'Shared' },
+      },
+      {
+        '!parent': ['!root'],
+        '!a': ['!parent'],
+        '!b': ['!parent'],
+        '!shared': ['!a', '!b'],
+      },
+      {},
+      '!shared'
+    );
+    const parent = () =>
+      result.latest.sectionTree.find(({ section }) => section.spaceId === '!parent')!;
+    const retainedOwner = () => findSelectedDescendantSection(parent().children, '!shared');
+    const visibleSiblings = () => parent().children.map(({ section }) => section.spaceId);
+
+    act(() => setClosedCategories(parent().section.categoryId));
+    expect(retainedOwner()?.spaceId).toBe('!a');
+
+    act(() => setClosedCategories());
+    await act(async () => result.latest.onReorderSubspaces('subspaces:!parent', ['!b', '!a']));
+    expect(visibleSiblings()).toEqual(['!b', '!a']);
+
+    act(() => setClosedCategories(parent().section.categoryId));
+    expect(retainedOwner()?.spaceId).toBe('!a');
+    expect(result.latest.shortcutRoomIds).toEqual(['!shared']);
+
+    act(() => setClosedCategories());
+    expect(visibleSiblings()).toEqual(['!b', '!a']);
+  });
+
+  it('orders the attached tree and room shortcuts without changing shared subspace ownership', async () => {
+    const { result, setAccountData } = renderSections(
+      {
+        '!root': { name: 'Root', space: true },
+        '!a': { name: 'A', space: true },
+        '!z': { name: 'Z', space: true },
+        '!childA': { name: 'Child A', space: true },
+        '!childZ': { name: 'Child Z', space: true },
+        '!first': { name: 'First' },
+        '!sharedBranch': { name: 'Shared Branch', space: true },
+        '!shared': { name: 'Shared' },
+        '!one': { name: 'One' },
+        '!two': { name: 'Two' },
+      },
+      {
+        '!a': ['!root'],
+        '!z': ['!root'],
+        '!childA': ['!z'],
+        '!childZ': ['!z'],
+        '!first': ['!root'],
+        '!sharedBranch': ['!a', '!z'],
+        '!shared': ['!sharedBranch'],
+        '!one': ['!childA'],
+        '!two': ['!childZ'],
+      },
+      {
+        lists: {
+          'subspaces:!root': ['!z', '!hidden', '!a'],
+          'subspaces:!z': ['!childZ', '!childA'],
+        },
+        modes: { '!root': 'recent' },
+      }
+    );
+    const top = () => result.latest.sectionTree.map((node) => node.section.spaceId);
+    expect(top()).toEqual(['!root', '!z', '!a']);
+    expect(result.latest.shortcutRoomIds).toEqual(['!first', '!two', '!one', '!shared']);
+    expect(result.latest.sectionTree[2]?.children.map((node) => node.section.spaceId)).toEqual([
+      '!sharedBranch',
+    ]);
+
+    await act(async () => result.latest.onReorderSubspaces('subspaces:!root', ['!a', '!z']));
+    expect(top()).toEqual(['!root', '!a', '!z']);
+    expect(setAccountData).toHaveBeenCalledExactlyOnceWith('io.mindroom.room_order', {
+      lists: { 'subspaces:!root': ['!a', '!hidden', '!z'], 'subspaces:!z': ['!childZ', '!childA'] },
+      modes: { '!root': 'recent' },
+    });
   });
 });

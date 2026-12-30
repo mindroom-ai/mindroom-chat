@@ -330,6 +330,13 @@ describe('settings registry', () => {
     }
   });
 
+  it('finds the device-local Glass blur slider under Appearance > Display', () => {
+    const [match] = searchSettings('frosted', getShownSettings(WEB), translateFromEn);
+    expect(match?.setting).toMatchObject({ id: 'glassBlur', page: 'appearance', scope: 'device' });
+    expect(match?.label).toBe('Glass blur');
+    expect(match?.location).toEqual(['Appearance', 'Display']);
+  });
+
   it('labels the roaming settings with the account and keeps every other app setting on the device', () => {
     const scopeOf = (id: string) => SETTINGS.find((setting) => setting.id === id)?.scope;
     Object.keys(ROAMING_SETTINGS).forEach((id) => expect(scopeOf(id), id).toBe('account'));
@@ -341,6 +348,7 @@ describe('settings registry', () => {
       'lightTheme',
       'darkTheme',
       'pageZoom',
+      'glassBlur',
       'messageLayout',
       'messageSpacing',
       'iosMicrophonePriority',
@@ -368,6 +376,7 @@ describe('settings registry', () => {
       'useSystemTheme',
       'themeId',
       'pageZoom',
+      'glassBlur',
       'iosMicrophonePriority',
       'meetingDetection',
       'encUrlPreview',

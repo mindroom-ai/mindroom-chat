@@ -53,7 +53,7 @@ import {
 import { useJoinedParentSpaces } from '../../matrix/state/useSpaceSearchRooms';
 import { BackToListButton } from '../../ui/page/PhoneBackButton';
 import type { RoomSortOptions } from '../room-nav/RoomSortMenuContent';
-import { SortableRoomGroup } from '../room-nav/SortableRoomList';
+import { SortableRoomGroup, SortableSubspaceList } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, useSpaceRoomSections } from './SpaceRoomSection';
 import { SPACE_MENU_WIDTH, SpaceMenu } from './SpaceMenu';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
@@ -173,45 +173,50 @@ function SpaceHeader({ parents, sort }: SpaceHeaderProps) {
             label={t('featureUi.spaceNav.backToParent', { name: t('nav.home') })}
           />
         )}
-        <Box grow="Yes">
-          {/* Not a heading: the lobby's hero names the space as its h2 (page-header-glass). */}
-          <Text truncate size="H5" title={name} {...ownDirectionLine}>
-            {name}
-          </Text>
-        </Box>
-        <Box alignItems="Center" gap="100" shrink="No">
-          {permissions.canAdd && (
-            <NavOptionsMenu
-              icon={Icons.Plus}
-              label={t('featureUi.spaceNav.addToSpace', { name })}
-              width={220}
-              buttonClassName={spaceHeaderCss.SpaceHeaderPairedAction}
-            >
-              {(close) => (
-                <MenuGroup>
-                  <SpaceAddMenuEntries
-                    spaceId={space.roomId}
-                    onClose={close}
-                    onAddRooms={dialogs.openAddRooms}
-                    onAddSpaces={dialogs.openAddSpaces}
-                  />
-                </MenuGroup>
+        <NavOptionsMenu
+          label={t('featureUi.spaceNav.options')}
+          width={SPACE_MENU_WIDTH}
+          menuRole="menu"
+          wrapButton={(button) => (
+            <Box alignItems="Center" gap="100" shrink="No">
+              {permissions.canAdd && (
+                <NavOptionsMenu
+                  icon={Icons.Plus}
+                  label={t('featureUi.spaceNav.addToSpace', { name })}
+                  width={220}
+                  buttonClassName={spaceHeaderCss.SpaceHeaderPairedAction}
+                >
+                  {(close) => (
+                    <MenuGroup>
+                      <SpaceAddMenuEntries
+                        spaceId={space.roomId}
+                        onClose={close}
+                        onAddRooms={dialogs.openAddRooms}
+                        onAddSpaces={dialogs.openAddSpaces}
+                      />
+                    </MenuGroup>
+                  )}
+                </NavOptionsMenu>
               )}
-            </NavOptionsMenu>
+              {button}
+            </Box>
           )}
-          <NavOptionsMenu
-            label={t('featureUi.spaceNav.options')}
-            width={SPACE_MENU_WIDTH}
-            menuRole="menu"
-            buttonClassName={
-              permissions.canAdd
-                ? spaceHeaderCss.SpaceHeaderPairedAction
-                : spaceHeaderCss.SpaceHeaderLoneAction
-            }
-          >
-            {(close) => <SpaceMenu space={space} sort={sort} dialogs={dialogs} onClose={close} />}
-          </NavOptionsMenu>
-        </Box>
+          contextTarget={(trigger) => (
+            <Box grow="Yes" {...trigger}>
+              {/* The overview hero, not the navigation title, names the page as a heading. */}
+              <Text truncate size="H5" title={name} tabIndex={0} {...ownDirectionLine}>
+                {name}
+              </Text>
+            </Box>
+          )}
+          buttonClassName={
+            permissions.canAdd
+              ? spaceHeaderCss.SpaceHeaderPairedAction
+              : spaceHeaderCss.SpaceHeaderLoneAction
+          }
+        >
+          {(close) => <SpaceMenu space={space} sort={sort} dialogs={dialogs} onClose={close} />}
+        </NavOptionsMenu>
       </Box>
       {dialogs.dialog}
     </PageNavHeader>
@@ -277,6 +282,7 @@ export function Space() {
     closedCategories,
     onCategoryClick,
     onReorder,
+    onReorderSubspaces,
     canMoveRoom,
     onMoveRoom,
   } = useSpaceRoomSections(space.roomId, selectedRoomId, parents[0]?.roomId);
@@ -333,11 +339,20 @@ export function Space() {
         }
       >
         <Box direction="Column" gap="300" className={spaceSectionCss.RoomListRowSize}>
-          <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
+          <SortableRoomGroup
+            canMoveRoom={canMoveRoom}
+            onMoveRoom={onMoveRoom}
+            onReorderSubspaces={onReorderSubspaces}
+          >
             {rootNodes.map(renderSection)}
             {subspaceNodes.length > 0 && (
               <div className={spaceSectionCss.SpaceSectionStack}>
-                {subspaceNodes.map(renderSection)}
+                <SortableSubspaceList
+                  parentId={space.roomId}
+                  spaceIds={subspaceNodes.map((node) => node.section.spaceId)}
+                >
+                  {subspaceNodes.map(renderSection)}
+                </SortableSubspaceList>
               </div>
             )}
           </SortableRoomGroup>

@@ -590,6 +590,14 @@ export const SETTINGS = [
     scope: 'device',
   },
   {
+    id: 'glassBlur',
+    page: 'appearance',
+    group: 'featureUi.settings.sections.display',
+    labelKey: 'featureUi.settings.appearance.glassBlur',
+    keywordsKey: `${KEYWORDS}.glassBlur`,
+    scope: 'device',
+  },
+  {
     id: 'messageLayout',
     page: 'appearance',
     group: 'featureUi.settings.sections.display',

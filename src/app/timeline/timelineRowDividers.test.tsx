@@ -84,7 +84,6 @@ const tileRows = (
     focusItem: undefined,
     messageData: data,
     isHiddenByPlugin: () => false,
-    isHiddenByPluginId: () => false,
     renderEvent,
     isQuietMarkerRow: (rowEvent) => quiet.has(rowEvent.getId() ?? ''),
     forkingDivider:

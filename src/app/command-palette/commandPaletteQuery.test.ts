@@ -38,7 +38,7 @@ describe('getCommandPaletteSectionLimit', () => {
     expect(getCommandPaletteSectionLimit('rooms', 'all')).toBe(5);
     // Room for the 3 visited threads pinned first and 2 active ones below them.
     expect(getCommandPaletteSectionLimit('threads', 'all')).toBe(5);
-    expect(getCommandPaletteSectionLimit('messages', 'all')).toBe(3);
+    expect(getCommandPaletteSectionLimit('messages', 'all')).toBe(5);
     expect(getCommandPaletteSectionLimit('rooms', 'rooms')).toBe(50);
     expect(getCommandPaletteSectionLimit('messages', 'messages')).toBe(50);
   });

@@ -689,6 +689,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Arbeitsbereich-Design",
+        "glassBlur": "Glasunschärfe",
+        "resetGlassBlur": "Zurücksetzen",
         "conversations": "Unterhaltungen",
         "applyThemeToConversations": "Design auf Unterhaltungen anwenden",
         "applyThemeDescription": "Die Farben des Arbeitsbereichs in der ganzen App verwenden, auch in Unterhaltungen.",
@@ -814,6 +816,7 @@
       "keywords": {
         "theme": "Dunkelmodus, Hellmodus, Nachtmodus, Farben, dark mode",
         "zoom": "Textgröße, Schriftgröße, Skalierung, größer, kleiner",
+        "glassBlur": "Weichzeichnung, Milchglas, Transparenz, Hintergrund, Menüs",
         "layout": "Blasen, kompakt, modern, Dichte",
         "language": "Übersetzung, Gebietsschema",
         "time": "Uhr, AM, PM, Datum, Uhrzeit",
@@ -3172,6 +3175,7 @@
       "hint": "Tippe, um die Nachrichten in all deinen Räumen zu durchsuchen.",
       "encrypted": "Der Server kann verschlüsselte Räume nicht durchsuchen.",
       "seeAll": "Alle Ergebnisse anzeigen",
+      "showMore": "Weitere Nachrichten anzeigen",
       "seeAllDescription": "Nachrichtensuche mit Filtern öffnen",
       "thread": "Thread"
     },
@@ -3588,7 +3592,7 @@
       },
       "pinAndTag": {
         "title": "Anheften und Tags vergeben",
-        "text": "Drücke auf die Stecknadel auf einer Karte oder auf „Thread anheften“ in den Thread-Optionen (⋯), um einen Thread oben zu halten. Mit „Tags bearbeiten“ in den Thread-Optionen versiehst du einen Thread mit Tags, und du kannst nach Tags filtern."
+        "text": "Drücke auf die Stecknadel auf einer Karte oder auf „Im Raum anheften“ in den Thread-Optionen (⋯), um einen Thread oben zu halten. Mit „Tags bearbeiten“ in den Thread-Optionen versiehst du einen Thread mit Tags, und du kannst nach Tags filtern."
       },
       "filters": {
         "title": "Filter blenden gelöste Threads aus",

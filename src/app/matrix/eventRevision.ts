@@ -1,5 +1,9 @@
 import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
-import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEvent';
+import {
+  getSerializedReplacementEvent,
+  getShallowSerializedReplacementEvent,
+  isSameSenderEditEvent,
+} from './editEvent';
 import { getLatestEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -511,7 +515,7 @@ export const describeRawEventRevision = (rawEvent: Partial<IEvent>): EventRevisi
 export const describeMatrixEventRevision = (event: MatrixEvent): EventRevisionDescriptor => {
   const replacement = getLatestEdit(
     event,
-    [event.replacingEvent() ?? undefined, getSerializedReplacementEvent(event)].filter(
+    [event.replacingEvent() ?? undefined, getShallowSerializedReplacementEvent(event)].filter(
       (candidate): candidate is MatrixEvent => isSameSenderEditEvent(event, candidate)
     )
   );

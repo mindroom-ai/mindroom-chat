@@ -214,11 +214,12 @@ export function startRecallHistory(
   const process = async (scan: RoomScan, ids: string[]) => {
     const epoch = scan.epoch;
     const batchCurrent = () => epoch === scan.epoch;
+    const projectionCurrent = () => roomCurrent(scan) && batchCurrent();
     const bundledEdits = new Map<string, MatrixEvent>();
     const load = async (needed: string[]) =>
       scan.sources.adapt(needed, await scan.sources.read(needed), bundledEdits, batchCurrent);
     const initial = await load(ids);
-    if (!roomCurrent(scan) || !batchCurrent()) return false;
+    if (!projectionCurrent()) return false;
     const { dirty, candidates } = await projectRecallBatch(
       scan.projection,
       scan.room,
@@ -228,6 +229,7 @@ export function startRecallHistory(
       ignored,
       mx,
       load,
+      projectionCurrent,
       (source) => readDownloadedLongText(sessionId, source),
       bundledEdits
     );
@@ -235,7 +237,7 @@ export function startRecallHistory(
       if (roomCurrent(scan)) dirty.forEach((id) => scan.pending.add(id));
       return false;
     };
-    if (!roomCurrent(scan) || !batchCurrent()) return requeue();
+    if (!candidates || !projectionCurrent()) return requeue();
     const projected = await Promise.all(
       candidates
         .filter((doc) => doc.sourceIds.every((id) => !scan.removed.has(id)))
@@ -253,7 +255,7 @@ export function startRecallHistory(
           };
         })
     );
-    if (!roomCurrent(scan) || !batchCurrent()) return requeue();
+    if (!projectionCurrent()) return requeue();
     dirty.forEach((id) => {
       remove(scan, recallTargetKey('title', scan.room.roomId, id));
       remove(scan, recallTargetKey('message', scan.room.roomId, id));
@@ -279,7 +281,7 @@ export function startRecallHistory(
         const scan = rooms.get(entries.get(key)?.roomId ?? '');
         if (scan) remove(scan, key, true);
       }
-      if (!roomCurrent(scan) || !batchCurrent()) {
+      if (!projectionCurrent()) {
         admitted.forEach((key) => removes.add(key));
         flushRemoves();
         return requeue();

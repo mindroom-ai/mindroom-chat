@@ -130,7 +130,8 @@ export function CheckedMessageLink({
     <>
       <MessageLink
         {...props}
-        {...(inApp && { target: undefined, draggable: false, showFavicon: false })}
+        {...(inApp && { target: undefined, draggable: false })}
+        showFavicon={props.showFavicon && !passive && !inApp}
         data-checked-message-link=""
         data-message-link={host}
         title={href}

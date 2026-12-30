@@ -595,6 +595,26 @@ describe('RoomNavItem disclosure', () => {
     expect(tooltip?.props.anchor).toBe(anchor);
   });
 
+  it('opens room options only for an uncomposed, unmodified context-menu gesture', () => {
+    const view = render(<RoomNavItem room={room} selected={false} linkPath="/room" />);
+    const link = view.getByRole('link');
+    domAct(() => link.focus());
+    const options = view.container.querySelector('button[aria-haspopup="menu"]')!;
+    for (const ignored of [
+      { repeat: true },
+      { altKey: true },
+      { ctrlKey: true },
+      { metaKey: true },
+      { isComposing: true },
+      { keyCode: 229 },
+    ]) {
+      expect(fireEvent.keyDown(link, { key: 'F10', shiftKey: true, ...ignored })).toBe(true);
+    }
+    expect(options.getAttribute('aria-expanded')).toBe('false');
+    expect(fireEvent.keyDown(link, { key: 'ContextMenu' })).toBe(false);
+    expect(options.getAttribute('aria-expanded')).toBe('true');
+  });
+
   it.each(['right-click', 'long press'])(
     'opens room options by %s on the options button',
     (gesture) => {

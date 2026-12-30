@@ -19,16 +19,17 @@ type StructuredCloneGlobal = typeof globalThis & {
   structuredClone?: <T>(value: T) => T;
 };
 
-export const cloneRawEvent = <TRawEvent extends Partial<IEvent>>(
-  rawEvent: TRawEvent
-): TRawEvent => {
+export const cloneEventData = <T>(value: T): T => {
   const g = globalThis as StructuredCloneGlobal;
   if (typeof g.structuredClone === 'function') {
-    return g.structuredClone(rawEvent);
+    return g.structuredClone(value);
   }
 
-  return JSON.parse(JSON.stringify(rawEvent)) as TRawEvent;
+  return JSON.parse(JSON.stringify(value)) as T;
 };
+
+export const cloneRawEvent = <T extends Partial<IEvent>>(rawEvent: T): T =>
+  cloneEventData(rawEvent);
 
 const isValidSerializedRelationEvent = (
   relationEvent: unknown
@@ -77,10 +78,9 @@ export const getSerializedReplacementEvent = (mEvent: MatrixEvent): MatrixEvent 
   getSerializedRelationEvent(mEvent, RelationType.Replace);
 
 /**
- * The bundled replacement with only its event, content and `m.new_content`
- * copied, the objects getEditedEvent fills with fallback metadata. Far cheaper
- * than getSerializedReplacementEvent's deep copy of a large streamed edit, for
- * callers that only pass it to getEditedEvent; nested values stay shared.
+ * Shallow-copy the bundled edit's event, content and `m.relates_to` before the SDK interns strings in them.
+ * Also copy `m.new_content` so `getEditedEvent` can fill in fallback metadata.
+ * Other nested values stay shared, so callers must not mutate or retain them.
  */
 export const getShallowSerializedReplacementEvent = (
   mEvent: MatrixEvent
@@ -88,15 +88,18 @@ export const getShallowSerializedReplacementEvent = (
   const relationEvent = getRawSerializedRelationEvent(mEvent, RelationType.Replace);
   if (!relationEvent) return undefined;
 
-  const content = relationEvent.content ?? {};
-  const newContent = content['m.new_content'];
+  let content = relationEvent.content ?? {};
+  if (isRecord(content)) {
+    content = { ...content };
+    const relation = content['m.relates_to'];
+    if (isRecord(relation)) content['m.relates_to'] = { ...relation };
+    const newContent = content['m.new_content'];
+    if (isRecord(newContent)) content['m.new_content'] = { ...newContent };
+  }
   return new MatrixEvent({
     ...relationEvent,
     room_id: relationEvent.room_id ?? getEventTrustRoomId(mEvent),
-    content:
-      newContent && typeof newContent === 'object' && !Array.isArray(newContent)
-        ? { ...content, 'm.new_content': { ...newContent } }
-        : content,
+    content,
   });
 };
 

@@ -85,10 +85,11 @@ const abortError = (): DOMException => new DOMException('The operation was abort
 
 const awaitWithSignal = async <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => {
   if (!signal) return promise;
-  if (signal.aborted) throw abortError();
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(abortError());
-    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    // Observe work already started even if this consumer has aborted.
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
   });
 };
@@ -253,13 +254,15 @@ export const downloadCachedAttachment = async (
 ): Promise<Blob> => {
   if (options.signal?.aborted) throw abortError();
   options = { ...source.owner, ...options };
+  const { signal } = options;
   const sessionId = getSessionId(mx);
   const writeLease = options.writeLease ?? captureCacheStoreWriteLease(sessionId, options.roomId);
   const attachment = acquireAttachment(mx, sessionId, source, options.maxBytes);
   try {
-    const raw = await awaitWithSignal(attachment.promise, options.signal);
+    const raw = await awaitWithSignal(attachment.promise, signal);
+    if (signal?.aborted) throw abortError();
     enforceMaxBytes(raw.bytes.byteLength, options.maxBytes);
-    const consumerBlob = await awaitWithSignal(toConsumerBlob(raw, source), options.signal);
+    const consumerBlob = await awaitWithSignal(toConsumerBlob(raw, source), signal);
     if (
       options.essential &&
       source.isV2ContentJson &&
@@ -277,6 +280,7 @@ export const downloadCachedAttachment = async (
       metadata &&
       (!options.essential || metadata.essential) &&
       (!options.roomId || hasCachedReference(metadata, options));
+    if (signal?.aborted) throw abortError();
     if (options.roomId && options.eventId && !satisfied) {
       const status = await awaitWithSignal(
         putCachedAttachment(
@@ -284,9 +288,9 @@ export const downloadCachedAttachment = async (
           { bytes: raw.bytes, mimeType: raw.mimeType, mxcUri: source.mxcUri },
           { ...options, writeLease }
         ),
-        options.signal
+        signal
       );
-      if (options.signal?.aborted) throw abortError();
+      if (signal?.aborted) throw abortError();
       if (status === 'committed' && source.isV2ContentJson)
         notifyHistoryCacheChange(sessionId, { roomId: options.roomId, ids: [options.eventId] });
       if (!options.skipEvictionCheck) maybeScheduleEvictionCheck(sessionId);

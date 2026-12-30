@@ -260,6 +260,8 @@ describe('ThreadNavItem', () => {
               section,
               waitingKind,
               focusDockHeading: vi.fn(),
+              openMenu: vi.fn(),
+              menuExpanded: false,
               selected: false,
             })
           )
@@ -386,6 +388,8 @@ describe('ThreadNavItem', () => {
           entry: shown,
           section: 'idle',
           focusDockHeading: vi.fn(),
+          openMenu: vi.fn(),
+          menuExpanded: false,
           selected: false,
           rootFallback,
         })
@@ -421,6 +425,35 @@ describe('ThreadNavItem', () => {
     expect(getOpenButton().props['aria-label']).not.toContain('Saved title');
     expect(signal.aborted).toBe(true);
     expect(requestCachedThreadRootMock).not.toHaveBeenCalled();
+  });
+
+  it('renames a member mentioned in the title without a new index entry', async () => {
+    const { buildCompactThreadCardViewModelFromRecord } = await vi.importActual<
+      typeof import('../../threads/overview/compactThreadCardViewModel')
+    >('../../threads/overview/compactThreadCardViewModel');
+    buildViewModelMock.mockImplementation(buildCompactThreadCardViewModelFromRecord);
+    const rename = (displayname: string) =>
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          type: 'm.room.member',
+          state_key: '@alice:example.org',
+          sender: '@alice:example.org',
+          room_id: room.roomId,
+          content: { membership: 'join', displayname },
+        }),
+      ]);
+    rename('Alice');
+    const record = buildThreadRecord({ room, threadRootId: entry.threadRootId });
+    renderItem({
+      ...entry,
+      threadRecord: {
+        ...record,
+        presentation: { ...record.presentation, summaryText: 'Ask @alice:example.org' },
+      },
+    });
+    expect(getOpenButton().props['aria-label']).toContain('Ask Alice');
+    act(() => rename('Alicia'));
+    expect(getOpenButton().props['aria-label']).toContain('Ask Alicia');
   });
 
   it('saves the root the SDK holds through the engine', () => {

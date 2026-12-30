@@ -84,7 +84,8 @@ vi.mock('../room-nav/SubRoomRows', async (importOriginal) => ({
     return renderRow(parent, false);
   },
 }));
-vi.mock('../room-nav/SortableRoomList', () => ({
+vi.mock('../room-nav/SortableRoomList', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../room-nav/SortableRoomList')>()),
   SortableRoomGroup: passthrough,
   useRoomSectionDrop: () => ({}),
   SortableRoomList: passthrough,

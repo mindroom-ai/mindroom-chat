@@ -219,43 +219,56 @@ const makeRoom = (loadedRootIds: readonly string[] = []) => {
   } as unknown as Room;
 };
 
+const contextMenuEvent = (x: number, y: number, trigger?: { focus: () => void }) => {
+  const target = { closest: () => null };
+  return {
+    target,
+    currentTarget: {
+      contains: (node: typeof target) => node === target,
+      matches: () => false,
+      querySelector: () => trigger ?? null,
+    },
+    preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
+    clientX: x,
+    clientY: y,
+  };
+};
+
 describe('CompactRoomView', () => {
-  it('opens thread actions on right click and navigates only after Open thread is chosen', async () => {
-    useCompactThreadCardViewModelsMock.mockReturnValue([makeViewModel('$context')]);
-    const onThreadClick = vi.fn();
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        React.createElement(CompactRoomView, {
-          room: makeRoom(),
-          threadRootIds: ['$context'],
-          threadRecordMap: new Map(),
-          onThreadClick,
-          compactRoomScrollStateRef: { current: new Map() },
-        })
-      );
-    });
-    const shell = renderer.root.findByProps({ className: 'CardShell' });
-    const event = {
-      preventDefault: vi.fn(),
-      stopPropagation: vi.fn(),
-      clientX: 123,
-      clientY: 234,
-      currentTarget: { querySelector: () => null },
-    };
-    await act(async () => {
-      shell.props.onContextMenu(event);
-    });
-    expect(event.preventDefault).toHaveBeenCalled();
-    expect(event.stopPropagation).toHaveBeenCalled();
-    expect(onThreadClick).not.toHaveBeenCalled();
-    const selectedMenu = menuProps.mock.calls.at(-1)![0];
-    expect(selectedMenu.rootId).toBe('$context');
-    expect(selectedMenu.anchor).toEqual({ x: 123, y: 234, width: 0, height: 0 });
-    await act(() => selectedMenu.onOpenThread());
-    expect(onThreadClick).toHaveBeenCalledWith('$context', 'Recent summary', undefined);
-    renderer.unmount();
-  });
+  it.each(['$context', '~local-echo'])(
+    'opens thread actions on right click for %s and navigates only after Open thread is chosen',
+    async (rootId) => {
+      useCompactThreadCardViewModelsMock.mockReturnValue([makeViewModel(rootId)]);
+      const onThreadClick = vi.fn();
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(
+          React.createElement(CompactRoomView, {
+            room: makeRoom(),
+            threadRootIds: [rootId],
+            threadRecordMap: new Map(),
+            onThreadClick,
+            compactRoomScrollStateRef: { current: new Map() },
+          })
+        );
+      });
+      const shell = renderer.root.findByProps({ className: 'CardShell' });
+      const event = contextMenuEvent(123, 234);
+      await act(async () => {
+        shell.props.onContextMenu(event);
+      });
+      expect(event.preventDefault).toHaveBeenCalled();
+      expect(event.stopPropagation).toHaveBeenCalled();
+      expect(onThreadClick).not.toHaveBeenCalled();
+      const selectedMenu = menuProps.mock.calls.at(-1)![0];
+      expect(selectedMenu.rootId).toBe(rootId);
+      expect(selectedMenu.anchor).toEqual({ x: 123, y: 234, width: 0, height: 0 });
+      await act(() => selectedMenu.onOpenThread());
+      expect(onThreadClick).toHaveBeenCalledWith(rootId, 'Recent summary', undefined);
+      renderer.unmount();
+    }
+  );
 
   it('offers a keyboard and touch accessible menu button for resolved cards', () => {
     useCompactThreadCardViewModelsMock.mockReturnValue([
@@ -300,24 +313,12 @@ describe('CompactRoomView', () => {
     const [firstShell, secondShell] = renderer.root.findAllByProps({ className: 'CardShell' });
 
     await act(async () => {
-      firstShell!.props.onContextMenu({
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        clientX: 10,
-        clientY: 20,
-        currentTarget: { querySelector: () => firstTrigger },
-      });
+      firstShell!.props.onContextMenu(contextMenuEvent(10, 20, firstTrigger));
     });
     const firstMenu = menuProps.mock.calls.at(-1)![0];
 
     act(() => {
-      secondShell!.props.onContextMenu({
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        clientX: 30,
-        clientY: 40,
-        currentTarget: { querySelector: () => secondTrigger },
-      });
+      secondShell!.props.onContextMenu(contextMenuEvent(30, 40, secondTrigger));
     });
     const secondMenu = menuProps.mock.calls.at(-1)![0];
 

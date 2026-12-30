@@ -11,6 +11,8 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import * as roomUtils from '../matrix/room';
 import { buildPollEditContent, buildPollStartContent } from '../event-store/polls/pollProtocol';
+import { findPollObserver } from '../event-store/polls/pollHydration';
+import { derivePollResults } from '../event-store/polls/pollTally';
 import type { PollDraft } from '../event-store/polls/pollTypes';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { INTERACTIVE_INSTRUCTION_TEXT } from '../matrix/protocol/interactiveQuestion';
@@ -26,9 +28,10 @@ import {
   resolveTimelineLayoutMetrics,
 } from './timelineRowEstimate';
 
+import { projectTimelineReply } from './timelineReply';
+
 trustAgentsOfViewer('@viewer:example.org');
 
-const MIN = 60_000;
 const BASE_TS = 1_700_000_000_000;
 const USER = '@alice:example.org';
 const AGENT = '@mindroom_helper:example.org';
@@ -111,13 +114,13 @@ const editEv = (
 
 type ThreadOpts = Parameters<typeof estimateThreadRowHeight>[2];
 type RoomOpts = Parameters<typeof estimateRoomRowHeight>[2];
-const sameGroupAbove = (e: MatrixEvent) =>
-  ev({ id: '$prev-same-group', sender: e.getSender() ?? USER, ts: e.getTs() - 1_000 });
+const collapse = { collapse: true };
 const continuedH = (e: MatrixEvent, o: ThreadOpts = { compact: false }) =>
-  estimateThreadRowHeight(e, sameGroupAbove(e), o);
+  estimateThreadRowHeight(e, projectTimelineReply(e), { ...o, ...collapse });
 const threadH = (e: MatrixEvent, a?: MatrixEvent, o: ThreadOpts = { compact: false }) =>
-  estimateThreadRowHeight(e, a, o);
-const roomH = (e: MatrixEvent, a?: MatrixEvent, o?: RoomOpts) => estimateRoomRowHeight(e, a, o);
+  estimateThreadRowHeight(e, projectTimelineReply(e, a?.getId()), o);
+const roomH = (e: MatrixEvent, a?: MatrixEvent, o?: RoomOpts) =>
+  estimateRoomRowHeight(e, projectTimelineReply(e, a?.getId()), o);
 
 const relSet = (targetId: string, relType: string, eventType: string, list: MatrixEvent[]) => {
   const bucket = { getRelations: () => list };
@@ -212,22 +215,41 @@ describe('native poll row estimation', () => {
     expect(continuedH(poll, PHONE)).toBe(254 + 4 * 24 + 2 * (18 + 5 * 22 - 42));
   });
 
-  it('updates the hidden notice and footer for ends, votes, retractions, and redactions', async () => {
+  it('matches the tally when cached closes and ballots change, without fetching relations', async () => {
     const type = 'm.poll.start';
-    const content = buildPollStartContent({ ...pollDraft(), kind: 'undisclosed' }, type);
-    const poll = ev({ type, content });
-    const room = new Room('!r:x', {} as MatrixClient, USER);
+    const parsedStart = { ...pollDraft(), kind: 'undisclosed' } as const;
+    const poll = ev({ type, content: buildPollStartContent(parsedStart, type) });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
+    const fetchRelations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    const room = new Room('!r:x', mx, USER);
     const moderator = '@moderator:example.org';
     vi.spyOn(room.currentState, 'maySendRedactionForEvent').mockImplementation(
       (event, sender) => event === poll && sender === moderator
     );
     const timelineSet = room.getUnfilteredTimelineSet();
     const opts = { ...FINE, timelineSet };
-    const height = () => continuedH(poll, opts);
-    const add = async (type: string, offset: number, answers?: string[], sender = USER) => {
+    const candidateEvents: MatrixEvent[] = [];
+    const check = (height: number, isEnded: boolean, myAnswers: string[] = []) => {
+      expect(continuedH(poll, opts)).toBe(height);
+      expect(
+        derivePollResults({ parsedStart, rootEvent: poll, room, candidateEvents, viewerId: USER })
+      ).toMatchObject({
+        isEnded,
+        myAnswers,
+        totalVoters: Number(!!myAnswers.length),
+        winnerIds: isEnded ? myAnswers : [],
+      });
+    };
+    const add = async (
+      id: string,
+      type: string,
+      offset: number,
+      answers?: string[],
+      sender = USER
+    ) => {
       const event = ev({
         type,
-        id: `$${type}-${offset}`,
+        id,
         sender,
         ts: BASE_TS + offset,
         content: {
@@ -235,6 +257,7 @@ describe('native poll row estimation', () => {
           'm.relates_to': { rel_type: 'm.reference', event_id: '$e' },
         },
       });
+      candidateEvents.push(event);
       await timelineSet.relations.aggregateChildEvent(event, timelineSet, poll);
       expect(threadH(event)).toBe(0);
       expect(roomH(event)).toBe(0);
@@ -242,28 +265,34 @@ describe('native poll row estimation', () => {
     };
 
     const openPx = 254 + 9 + 18;
-    const noVotesPx = 254 - 36;
-    expect(height()).toBe(openPx);
-    await add('m.poll.end', 2, undefined, '@bob:example.org');
-    expect(height()).toBe(openPx);
-    const laterEnd = await add('org.matrix.msc3381.poll.end', 6, undefined, moderator);
-    expect(height()).toBe(noVotesPx);
-    const end = await add('m.poll.end', 4);
-    await add('m.poll.response', 5, ['0']); // After the earliest end.
-    await add('m.poll.response', 1, ['0', 'unknown'], '@bob:example.org');
-    expect(height()).toBe(noVotesPx);
-    const vote = await add('org.matrix.msc3381.poll.response', 3, ['0']);
-    expect(height()).toBe(254);
-    const retraction = await add('m.poll.response', 4, []);
-    expect(height()).toBe(noVotesPx);
+    const noVotesPx = 218;
+    check(openPx, false);
+    await add('$unauthorized', 'm.poll.end', 2, undefined, '@bob:example.org');
+    check(openPx, false);
+    const laterEnd = await add('$later', 'org.matrix.msc3381.poll.end', 6, undefined, moderator);
+    const end = await add('$end', 'm.poll.end', 4);
+    await add('$late', 'm.poll.response', 5, ['1']);
+    const spoiled = await add('$z', 'org.matrix.msc3381.poll.response', 4, ['0', 'unknown']);
+    const vote = await add('$a', 'org.matrix.msc3381.poll.response', 4, ['0']);
+    check(noVotesPx, true);
+    redact(spoiled, '$redact-spoiled');
+    check(254, true, ['0']);
+    const retraction = await add('$zz', 'm.poll.response', 4, []);
+    check(noVotesPx, true);
     redact(retraction, '$redact-retraction');
-    expect(height()).toBe(254);
+    check(254, true, ['0']);
     redact(vote, '$redact-vote');
-    expect(height()).toBe(noVotesPx);
+    check(noVotesPx, true);
+    expect(
+      derivePollResults({ parsedStart, rootEvent: poll, room, candidateEvents, viewerId: USER })
+        .hasResponses
+    ).toBe(true); // The only remaining response is after the cutoff.
     redact(end, '$redact-end');
-    expect(height()).toBe(254); // The later end now includes the vote at timestamp +5.
+    check(254, true, ['1']);
     redact(laterEnd, '$redact-later-end');
-    expect(height()).toBe(openPx);
+    check(openPx, false, ['1']);
+    expect(findPollObserver(room, '$e')).toBeUndefined();
+    expect(fetchRelations).not.toHaveBeenCalled();
   });
 
   it('reprices edited questions, options and visibility using m.new_content', () => {
@@ -426,7 +455,7 @@ describe('message row estimation', () => {
     (lines, bodyPx) => {
       const message = ev({ content: text(seq(lines, (i) => `line ${i + 1}`)) });
       // The body is capped by 11em at the default 16px font. The toggle overlays it.
-      expect(roomH(message, sameGroupAbove(message))).toBe(8 + bodyPx);
+      expect(roomH(message, undefined, collapse)).toBe(8 + bodyPx);
       expect(continuedH(message)).toBe(8 + bodyPx);
     }
   );
@@ -452,9 +481,9 @@ describe('message row estimation', () => {
       { data: { answer: 'line '.repeat(200) }, label: 'Saved' }
     );
     const message = ev({ content });
-    const full = { manualExpanded: true, wrapChars: 38 };
+    const full = { ...collapse, manualExpanded: true, wrapChars: 38 };
     expect(roomH(message, above, full)).toBe(8 + 22);
-    expect(roomH(message, above)).toBe(8 + 22);
+    expect(roomH(message, above, collapse)).toBe(8 + 22);
 
     const body = seq(12, (i) => `ordinary line ${i + 1}`);
     message.makeReplaced(
@@ -703,7 +732,7 @@ describe('message row estimation', () => {
     const inReply = { 'm.relates_to': { 'm.in_reply_to': { event_id: '$target' } } };
 
     const genuine = agentEv('$rh', html(fbHtml, fbBody, inReply), BASE_TS + 2000);
-    expect(threadH(genuine, agentEv('$target', text('hi'), BASE_TS + 1000))).toBe(8 + 22);
+    expect(threadH(genuine, agentEv('$target', text('hi')), { ...FINE, ...collapse })).toBe(30);
     expect(threadH(genuine, other)).toBe(8 + 22 + 24 + 38);
     expect(threadH(genuine, target)).toBe(68);
 
@@ -895,7 +924,7 @@ describe('resolveTimelineLayoutMetrics', () => {
 describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
   const first = ev({ id: '$first' });
 
-  it('applies author headers, coarse SenderLine, ModelBadge floor, compact mode, day dividers, and badges', () => {
+  it('applies author headers, coarse SenderLine, ModelBadge floor, compact mode, and badges', () => {
     expect(threadH(first, undefined, FINE)).toBe(68);
     expect(threadH(first, undefined, COARSE)).toBe(90);
     expect(threadH(first, undefined, { compact: true, coarsePointer: true })).toBe(6 + 22);
@@ -909,22 +938,15 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
     expect(threadH(agentShort, first, COARSE)).toBe(114);
     expect(threadH(agentShort, first, { ...COARSE, compactRhythm: true })).toBe(102);
 
-    const nextDay = ev({ id: '$next-day', ts: BASE_TS + 24 * 60 * MIN });
-    expect(threadH(nextDay, first, COARSE)).toBe(90 + 34);
-    expect(threadH(nextDay, first, { ...COARSE, compactRhythm: true })).toBe(78 + 34);
-    expect(threadH(nextDay, first, { compact: true, coarsePointer: true })).toBe(6 + 22 + 34);
-    expect(roomH(nextDay, first)).toBe(68 + 34);
     expect(roomH(first, undefined, { chronologicalRoom: true })).toBe(60);
     expect(roomH(first, undefined, { threadBadge: true })).toBe(68 + 31);
   });
 
   it('handles room group continuation, agent ownRun separation, column width wrapping, and state events', () => {
     expect(roomH(ev({ id: '$3', content: text('a\nb\nc') }))).toBe(8 + 3 * 22 + 38);
-    expect(roomH(ev({ id: '$next', ts: BASE_TS + 1_000 }), first)).toBe(30);
-    expect(roomH(ev({ id: '$later', ts: BASE_TS + 5 * MIN }), first)).toBe(68);
-    expect(roomH(ev({ id: '$other', sender: '@bob:example.org', ts: BASE_TS + 1 }), first)).toBe(
-      68
-    );
+    const next = ev({ id: '$next', ts: BASE_TS + 1_000 });
+    expect(roomH(next, first)).toBe(68);
+    expect(roomH(next, first, collapse)).toBe(30);
 
     const ownRun = ev({
       id: '$run',
@@ -936,8 +958,8 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
       text('hi', { 'io.mindroom.stream_status': 'streaming' }),
       BASE_TS + 1_000
     );
-    expect(roomH(ownRun, first)).toBe(68);
-    expect(roomH(stream, agentEv('$a1', text('hi')))).toBe(68);
+    expect(roomH(ownRun, first, collapse)).toBe(68);
+    expect(roomH(stream, undefined, collapse)).toBe(68);
 
     const four = agentEv(
       '$step',
@@ -979,9 +1001,9 @@ describe('phone reading layout row estimates', () => {
 
   it('wraps follow-ups at full width without adding a header or grid gap', () => {
     const followUp = ev({ id: '$next', ts: BASE_TS + 1_000, content: text(line) });
-    expect(threadH(followUp, first, PHONE)).toBe(8 + 2 * 22);
-    expect(threadH(followUp, first, readingPhone)).toBe(8 + 22);
-    expect(roomH(followUp, first, readingPhone)).toBe(8 + 22);
+    expect(threadH(followUp, first, { ...PHONE, ...collapse })).toBe(8 + 2 * 22);
+    expect(threadH(followUp, first, { ...readingPhone, ...collapse })).toBe(8 + 22);
+    expect(roomH(followUp, first, { ...readingPhone, ...collapse })).toBe(8 + 22);
   });
 
   it('estimates fewer wrapped lines in a list report at 390 px', () => {

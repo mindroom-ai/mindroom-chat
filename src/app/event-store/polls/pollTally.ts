@@ -52,8 +52,36 @@ export const collectPollStartEdits = (root: MatrixEvent, room: Room, pollId: str
     ?.getRelations() ?? []),
 ];
 
-const mayClose = (rootEvent: MatrixEvent, room: Room, userId: string) =>
-  rootEvent.getSender() === userId || room.currentState.maySendRedactionForEvent(rootEvent, userId);
+const mayClose = (
+  rootEvent: MatrixEvent,
+  room: Pick<Room, 'currentState'> | undefined,
+  userId: string
+): boolean =>
+  rootEvent.getSender() === userId ||
+  !!room?.currentState.maySendRedactionForEvent(rootEvent, userId);
+
+/** Select from poll references the caller already has, before validating ballot contents. */
+export const selectPollEvents = (
+  rootEvent: MatrixEvent,
+  room: Pick<Room, 'currentState'> | undefined,
+  ends: Iterable<MatrixEvent>,
+  responses: Iterable<MatrixEvent>
+) => {
+  let end: MatrixEvent | undefined;
+  for (const event of ends) {
+    const sender = event.getSender();
+    if (!sender || event.isRedacted() || !mayClose(rootEvent, room, sender)) continue;
+    if (!end || isEventOrderedAfter(end, event)) end = event;
+  }
+  const latestResponses = new Map<string, MatrixEvent>();
+  for (const event of responses) {
+    const sender = event.getSender();
+    if (!sender || event.isRedacted() || (end && event.getTs() > end.getTs())) continue;
+    const previous = latestResponses.get(sender);
+    if (!previous || isEventOrderedAfter(event, previous)) latestResponses.set(sender, event);
+  }
+  return { end, latestResponses };
+};
 
 export const derivePollResults = ({
   parsedStart,
@@ -76,9 +104,9 @@ export const derivePollResults = ({
 }): PollResults => {
   const pollId = rootEvent.getId();
   const responses: MatrixEvent[] = [];
+  const ends: MatrixEvent[] = [];
   const undecryptable = new Set<string | undefined>();
   const decrypted = new Set<string | undefined>();
-  let end: MatrixEvent | undefined;
   let readableStart = rootEvent;
   let unreadableStartEdit: MatrixEvent | undefined;
   if (pollId) {
@@ -108,28 +136,16 @@ export const derivePollResults = ({
         continue;
       }
       decrypted.add(event.getId());
-      const sender = event.getSender();
-      if (!sender) continue;
-      if (isPollResponseEventType(event.getType())) responses.push(event);
-      if (
-        isPollEndEventType(event.getType()) &&
-        mayClose(rootEvent, room, sender) &&
-        (!end || isEventOrderedAfter(end, event))
-      )
-        end = event;
+      const type = event.getType();
+      if (isPollResponseEventType(type) && event.getSender()) responses.push(event);
+      else if (isPollEndEventType(type)) ends.push(event);
     }
   }
   decrypted.forEach((id) => undecryptable.delete(id));
 
-  const newest = new Map<string, MatrixEvent>();
-  for (const event of responses) {
-    const sender = event.getSender();
-    if (!sender || (end && event.getTs() > end.getTs())) continue;
-    const previous = newest.get(sender);
-    if (!previous || isEventOrderedAfter(event, previous)) newest.set(sender, event);
-  }
+  const { end, latestResponses } = selectPollEvents(rootEvent, room, ends, responses);
   const votes = new Map<string, string[] | undefined>();
-  newest.forEach((event, sender) =>
+  latestResponses.forEach((event, sender) =>
     votes.set(sender, parsePollResponseContent(event.getOriginalContent()))
   );
   if (optimisticVote && !end) votes.set(optimisticVote.sender, optimisticVote.answers);

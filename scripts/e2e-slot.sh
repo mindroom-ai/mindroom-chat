@@ -175,7 +175,8 @@ main() {
         # Builds nobody used for a day go.
         find "$snapshots/builds" -mindepth 1 -maxdepth 1 -type d -mmin +1440 -exec rm -rf {} +
       ) 9>"$build.lock"
-      export E2E_SERVER_COMMAND="npx vite preview --host 127.0.0.1 --port $E2E_APP_PORT --strictPort --outDir $build"
+      # Playwright and archived specs read the build path from the snapshot, next to builds/.
+      export E2E_SERVER_COMMAND="npx vite preview --host 127.0.0.1 --port $E2E_APP_PORT --strictPort --outDir ../builds/${build##*/}"
     fi
     cd "$tree"
     compose_file="$tree/e2e/docker-compose.yaml"
@@ -286,6 +287,18 @@ without_token() {
   fi
 }
 
+# Only status 1 means the token is held by another run.
+# Other failures end the run because retrying would never succeed.
+lock_token() {
+  local status=0
+  flock "$@" "$token_fd" || status=$?
+  if [ "$status" -gt 1 ]; then
+    echo "e2e-slot $slot: could not lock a run token (flock exit status $status); slot runs need flock, part of util-linux" >&2
+    exit 2
+  fi
+  return "$status"
+}
+
 # Takes one of E2E_MAX_CONCURRENT lock files (token_fd stays open on it until this script exits).
 take_run_token() {
   local max="${E2E_MAX_CONCURRENT:-6}" tokens="$snapshots/tokens" i round=0 said=0
@@ -294,7 +307,7 @@ take_run_token() {
   while :; do
     for ((i = 1; i <= max; i++)); do
       exec {token_fd}<>"$tokens/token-$i"
-      if flock -n "$token_fd"; then
+      if lock_token -n; then
         printf 'slot %s, pid %s, since %s: %s\n' "$slot" "$$" "$(date +%H:%M:%S)" "$*" >"$tokens/token-$i"
         return 0
       fi
@@ -308,7 +321,7 @@ take_run_token() {
     i=$((round % max + 1))
     round=$((round + 1))
     exec {token_fd}<>"$tokens/token-$i"
-    if flock -w 1 "$token_fd"; then
+    if lock_token -w 1; then
       printf 'slot %s, pid %s, since %s: %s\n' "$slot" "$$" "$(date +%H:%M:%S)" "$*" >"$tokens/token-$i"
       return 0
     fi

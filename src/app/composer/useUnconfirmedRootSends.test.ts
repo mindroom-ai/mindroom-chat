@@ -15,6 +15,14 @@ const LOCAL_ID = `~${ROOM}:txn-root`;
 
 const paragraph = (text: string): Descendant[] => [{ type: 'paragraph', children: [{ text }] }];
 
+const message = (
+  options?: Omit<Extract<HeldSend, { kind: 'message' }>, 'kind' | 'intent'>
+): HeldSend => ({
+  kind: 'message',
+  intent: { document: '', attachments: [] },
+  ...options,
+});
+
 const makeRoom = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
   const room = new Room(ROOM, mx, USER, {
@@ -126,8 +134,8 @@ describe('useUnconfirmedRootSends', () => {
 
     let held = false;
     await act(async () => {
-      held = exposed!.hold({ kind: 'message' });
-      exposed!.hold({ kind: 'message' });
+      held = exposed!.hold(message());
+      exposed!.hold(message());
       exposed!.hold({ kind: 'sticker', mxc: 'mxc://example.org/wave', label: 'Wave' });
     });
     expect(held).toBe(true);
@@ -140,10 +148,10 @@ describe('useUnconfirmedRootSends', () => {
 
     await render(room, editor, '$root');
     expect(confirmed).toEqual([
-      [{ kind: 'message' }, { kind: 'sticker', mxc: 'mxc://example.org/wave', label: 'Wave' }],
+      [message(), { kind: 'sticker', mxc: 'mxc://example.org/wave', label: 'Wave' }],
     ]);
     expect(exposed!.waiting).toBe(false);
-    expect(exposed!.hold({ kind: 'message' })).toBe(false);
+    expect(exposed!.hold(message())).toBe(false);
   });
 
   it('replaces a held unknown-command approval on a new Send without reordering stickers', async () => {
@@ -153,16 +161,16 @@ describe('useUnconfirmedRootSends', () => {
     await render(room, editor, LOCAL_ID);
     const sticker = { kind: 'sticker', mxc: 'mxc://example.org/wave', label: 'Wave' } as const;
     await act(async () => {
-      exposed!.hold({ kind: 'message', sendAnyway: JSON.stringify(editor.children) });
+      exposed!.hold(message({ sendAnyway: JSON.stringify(editor.children) }));
       exposed!.hold(sticker);
     });
 
     Transforms.insertText(editor, 'Ordinary text.', { at: Editor.range(editor, []) });
-    await act(async () => void exposed!.hold({ kind: 'message', mode: 'queue' }));
+    await act(async () => void exposed!.hold(message({ mode: 'queue' })));
     await act(async () => room.updatePendingEvent(root, EventStatus.SENT, '$root'));
     await render(room, editor, '$root');
 
-    expect(confirmed).toEqual([[{ kind: 'message', mode: 'queue' }, sticker]]);
+    expect(confirmed).toEqual([[message({ mode: 'queue' }), sticker]]);
   });
 
   it('drops the wait when the root fails, and holds nothing for a failed root', async () => {
@@ -170,13 +178,13 @@ describe('useUnconfirmedRootSends', () => {
     const editor = withHistory(createEditor());
     editor.children = paragraph('');
     await render(room, editor, LOCAL_ID);
-    await act(async () => void exposed!.hold({ kind: 'message' }));
+    await act(async () => void exposed!.hold(message()));
 
     await act(async () => room.updatePendingEvent(root, EventStatus.NOT_SENT));
     await render(room, editor, LOCAL_ID);
 
     expect(exposed!.waiting).toBe(false);
-    await act(async () => expect(exposed!.hold({ kind: 'message' })).toBe(true));
+    await act(async () => expect(exposed!.hold(message())).toBe(true));
     expect(exposed!.waiting).toBe(false);
     expect(confirmed).toEqual([]);
   });
@@ -186,7 +194,7 @@ describe('useUnconfirmedRootSends', () => {
     const editor = withHistory(createEditor());
     editor.children = paragraph('');
     await render(room, editor, LOCAL_ID);
-    await act(async () => void exposed!.hold({ kind: 'message' }));
+    await act(async () => void exposed!.hold(message()));
 
     await render(room, editor, '$another-thread');
 

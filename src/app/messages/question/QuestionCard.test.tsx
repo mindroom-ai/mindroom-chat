@@ -494,6 +494,64 @@ describe('QuestionCard', () => {
     expect(text.indexOf('For example:')).toBeLessThan(text.indexOf('Now:'));
   });
 
+  const tool = (index: number) => `<p>🔧 <code>read_file</code> [${index}]</p>`;
+  const compactedQuestion = (html: string) => ({
+    ...questionContent(html),
+    'io.mindroom.stream_status': 'completed',
+    'io.mindroom.ai_run': { version: 1, status: 'completed' },
+    'io.mindroom.tool_trace': {
+      version: 2,
+      events: [1, 2].map(() => ({ type: 'tool_call_completed', tool_name: 'read_file' })),
+    },
+    'io.mindroom.reasoning': { text: 'Checking the sample.' },
+    'io.mindroom.compactions': [
+      { id: 'c1', phase: 'mid_turn', after_tool: 1, status: 'success', before_tokens: 100 },
+    ],
+  });
+  const workToggle = () => container.querySelector<HTMLButtonElement>('[data-work-fold]');
+  const seam = () => container.querySelector('[data-compaction-seam][data-state="success"]');
+
+  it.each(['placed', 'fallback', 'only answer'])(
+    'folds successful compaction above a question (%s)',
+    (placement) => {
+      const answer = placement === 'only answer' ? '' : '<p>The sample is ready.</p>';
+      const question = placement === 'fallback' ? '' : QUESTION_HTML;
+      render(compactedQuestion(`${tool(1)}${tool(2)}${answer}${question}`));
+
+      const worked = workToggle();
+      expect(worked?.getAttribute('aria-expanded')).toBe('false');
+      expect(seam()).toBeNull();
+      const options = card();
+      expect(options?.textContent?.includes('Which color?')).toBe(placement !== 'fallback');
+      expect(buttons().map((button) => [button.textContent, button.disabled])).toEqual([
+        ['🔴Red', false],
+        ['🟢Green', false],
+      ]);
+      const expectSingleAnswer = () => {
+        expect(container.querySelectorAll('[data-question-card]')).toHaveLength(1);
+        expect(container.textContent?.match(/The sample is ready\./g) ?? []).toHaveLength(
+          answer ? 1 : 0
+        );
+      };
+      expectSingleAnswer();
+
+      act(() => worked?.click());
+      expect(seam()).not.toBeNull();
+      expect(card()).toBe(options);
+      expectSingleAnswer();
+    }
+  );
+
+  it('keeps the work open when a later tool would put a placed question inside the fold', () => {
+    render(compactedQuestion(`${tool(1)}${QUESTION_HTML}${tool(2)}<p>The sample is ready.</p>`));
+
+    expect(workToggle()).toBeNull();
+    expect(seam()).not.toBeNull();
+    expect(card()?.textContent).toContain('Which color?');
+    expect(buttons().map((button) => button.textContent)).toEqual(['🔴Red', '🟢Green']);
+    expect(container.textContent).toContain('The sample is ready.');
+  });
+
   it('offers no answer where it is read-only, and renders no card for anyone but an agent', () => {
     render(questionContent(QUESTION_HTML), [], { readOnly: true });
     expect(buttons().every((button) => button.disabled)).toBe(true);

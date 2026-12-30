@@ -58,6 +58,17 @@ describe('settingsAtom with roaming settings', () => {
     expect(store.get(settingsAtom).encUrlPreview).toBe(false);
   });
 
+  it('keeps glass blur device-local through account sync and sign-in changes', () => {
+    storeDevice({ glassBlur: 125 });
+    const alice = signedIn(ALICE, { version: 1, glassBlur: 200 });
+    expect(alice.get(settingsAtom).glassBlur).toBe(125);
+
+    change(alice, 'glassBlur', 0);
+    expect(loadPendingRoamingSettings(ALICE)).toEqual({});
+    const bob = signedIn(BOB, { version: 1, glassBlur: 50 });
+    expect(bob.get(settingsAtom).glassBlur).toBe(0);
+  });
+
   it("puts a roaming change in the login's pending edits and leaves this device's value", () => {
     storeDevice({ hour24Clock: false });
     const store = signedIn(ALICE, { version: 1 });

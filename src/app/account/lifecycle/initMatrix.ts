@@ -2,6 +2,7 @@ import { type MatrixClient } from 'matrix-js-sdk';
 import { Method } from 'matrix-js-sdk/lib/http-api';
 import { IndexedDBStore } from 'matrix-js-sdk/lib/store/indexeddb';
 import { IndexedDBCryptoStore } from 'matrix-js-sdk/lib/crypto/store/indexeddb-crypto-store';
+import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import type { CryptoCallbacks } from 'matrix-js-sdk/lib/crypto-api';
 import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
 
@@ -35,6 +36,7 @@ import { createStoredSessionTokenRefresh } from '../../matrix/client/sessionToke
 import { cryptoCallbacks } from '../../matrix/client/secretStorageKeys';
 import { renewExpiredCloudflareAccess } from '../../native/cloudflareAccess';
 import { keepEveryReceiptInSavedSync } from '../../matrix/client/savedSyncReceipts';
+import { skipEmptyCryptoSyncs } from '../../matrix/client/skipEmptyCryptoSyncs';
 import type { MarkClientStartup } from '../../lib/startupTimeline';
 import { recordSyncStoreFailure } from '../../diagnostics/deepTrace';
 
@@ -408,7 +410,10 @@ const openClientStores = async (
     }
     return restoreCachedReplies(mx);
   });
-  const cryptoInit = mx.initRustCrypto({ cryptoDatabasePrefix });
+  const cryptoInit = mx.initRustCrypto({ cryptoDatabasePrefix }).then(() => {
+    // startClient passes this same backend to the sync loop as its crypto callbacks.
+    skipEmptyCryptoSyncs(mx.getCrypto() as CryptoBackend | undefined);
+  });
   if (markStartup) void onCompletion(cryptoInit, () => markStartup('crypto.init.done'));
   const results = await Promise.allSettled([storeStartup, cryptoInit]);
   const failure = results.find(
