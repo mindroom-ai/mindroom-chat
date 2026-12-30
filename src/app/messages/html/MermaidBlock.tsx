@@ -185,7 +185,7 @@ export function MermaidBlock({
       data-wrap={wrap}
       data-mermaid-view={showingDiagram ? 'diagram' : 'source'}
     >
-      <div className={css.CodeBlockHeader}>
+      <div className={css.CodeBlockHeader} data-find-ignore="true">
         {headerLabel}
         <div
           className={css.CodeBlockActions}

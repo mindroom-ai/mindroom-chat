@@ -1,13 +1,12 @@
-import { EventType, MsgType, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { MsgType, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import { discardFailedLocalEcho } from '../matrix/protocol/pendingLocalEcho';
-import { getMemberRawDisplayName } from '../matrix/room';
+import { canSendMessageInRoom, getMemberRawDisplayName } from '../matrix/room';
 import { getMessageRelation } from '../matrix/send/composeMessageRelation';
 import { sanitizeText } from '../rich-text/sanitize';
 
 export const canSendRoomMessage = (room: Room, viewerId: string) =>
-  room.getMyMembership() === 'join' &&
-  room.currentState.maySendEvent(EventType.RoomMessage, viewerId);
+  room.getMyMembership() === 'join' && canSendMessageInRoom(room, viewerId);
 
 export const buildTargetedAgentMessage = (
   room: Room,

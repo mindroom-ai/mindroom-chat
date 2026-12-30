@@ -1,10 +1,9 @@
 import {
   type ReactNode,
   useContext,
-  useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -12,6 +11,8 @@ import { Icon, Icons } from 'folds';
 import { IconArrowBackUp, IconSitemap } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { type MatrixClient } from 'matrix-js-sdk';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import { isMemberJoinedOrUnloaded } from '../../matrix/protocol/roomAgentTrust';
@@ -20,20 +21,29 @@ import { contentBytes, MAX_EVENT_CONTENT_BYTES } from '../../matrix/protocol/lon
 import { sanitizeText } from '../../rich-text/sanitize';
 import { KitButton } from '../../ui/kit/Button';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
-import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
+import { ToolCallMessageContext, type ToolCallMessage } from '../agent-run/toolCallStatus';
 import {
   buildTargetedAgentMessage,
   canSendRoomMessage,
   sendMatrixMessageOrDiscardEcho,
 } from '../targetedAgentMessage';
-import { SEND_UNDO_DELAY_MS, useUndoCountdown } from '../useUndoCountdown';
+import { SEND_UNDO_DELAY_MS } from '../undoCountdown';
 import { CountdownTrack } from '../UndoCountdown.css';
-import { MermaidSyntaxError } from './lazyMermaid';
+import { MAX_ERROR_DETAIL, MermaidSyntaxError } from './lazyMermaid';
 import * as css from './MermaidBlock.css';
 
-type Target = { roomId: string; eventId: string; threadId?: string; sender: string };
-
-function liveTarget(mx: MatrixClient, { roomId, eventId, sender }: Target) {
+function liveTarget(mx: MatrixClient, message: ToolCallMessage) {
+  const { roomId, eventId, sender, threadId, editedEvent, editTimelineSet } = message;
+  if (
+    !roomId ||
+    !eventId?.startsWith('$') ||
+    !sender ||
+    message.passive ||
+    message.readOnly ||
+    message.streaming ||
+    message.incompleteAgentReply
+  )
+    return undefined;
   const room = mx.getRoom(roomId);
   const viewer = mx.getUserId();
   if (
@@ -46,18 +56,26 @@ function liveTarget(mx: MatrixClient, { roomId, eventId, sender }: Target) {
   )
     return undefined;
   const event = room.findEventById(eventId);
+  const revisionId = editedEvent?.getId();
   if (
     !event ||
     event.isRedacted() ||
     event.getSender() !== sender ||
-    isIncompleteAgentReply(event.getContent())
+    editedEvent?.isRedacted() ||
+    (revisionId && isKnownRedactedEventId(room, revisionId))
   )
     return undefined;
-  return { room, event };
+  // Resolve with the same relation set as the row, not the SDK's possibly older applied edit.
+  const latestEdit = getEditedEvent(eventId, event, editTimelineSet);
+  if (
+    latestEdit?.getId() !== revisionId ||
+    isIncompleteAgentReply(getLatestMessageContent(event, latestEdit))
+  )
+    return undefined;
+  return { mx, room, eventId, threadId, sender, revisionId };
 }
 
-const fixAppendix = (source: string, detail: string, line: number | undefined, summary: string) => {
-  const parser = line ? `Line ${line}: ${detail}` : detail;
+const fixAppendix = (source: string, parser: string, summary: string) => {
   let longestRun = 2;
   for (const [run] of `${source}\n${parser}`.matchAll(/`+/g))
     longestRun = Math.max(longestRun, run.length);
@@ -69,128 +87,89 @@ const fixAppendix = (source: string, detail: string, line: number | undefined, s
   };
 };
 
-type FixStatus = 'idle' | 'pending' | 'sending' | 'requested' | 'failed' | 'tooLarge';
+const FIX_LABEL = {
+  idle: 'messageCodeBlock.askToFix',
+  pending: 'mindroomUi.canvas.undo',
+  sending: 'messageCodeBlock.fixSending',
+  requested: 'messageCodeBlock.fixRequested',
+  failed: 'mindroomUi.messages.runError.actions.retry',
+  tooLarge: 'messageCodeBlock.askToFix',
+} as const;
 
 function MermaidFixAction({
-  mx,
-  roomId,
-  eventId,
-  threadId,
-  sender,
+  readTarget,
   source,
-  error,
-  line,
-}: Target & {
-  mx: MatrixClient;
+  detail,
+}: {
+  readTarget: () => ReturnType<typeof liveTarget>;
   source: string;
-  error: MermaidSyntaxError;
-  line?: number;
+  detail: string;
 }) {
   const { t } = useTranslation();
-  const target = liveTarget(mx, { roomId, eventId, sender });
-  const eligible = target !== undefined;
-  const snapshot = useMemo(
-    () => ({ mx, roomId, eventId, threadId, sender, source, error, line, eligible }),
-    [mx, roomId, eventId, threadId, sender, source, error, line, eligible]
-  );
-  const [result, setResult] = useState<{ snapshot: typeof snapshot; status: FixStatus }>();
-  const status = result?.snapshot === snapshot ? result.status : 'idle';
-  const { start, cancel } = useUndoCountdown();
-  useLayoutEffect(() => cancel, [cancel, snapshot]);
-  useEffect(() => {
+  const [status, setStatus] = useState<keyof typeof FIX_LABEL>('idle');
+  const send = useEffectEvent(async () => {
+    const target = readTarget();
+    if (!target) return setStatus('idle');
+    if (source.length > MAX_EVENT_CONTENT_BYTES) return setStatus('tooLarge');
+    const { mx, room, sender, eventId, threadId } = target;
+    const content = buildTargetedAgentMessage(room, sender, t('messageCodeBlock.fixPrompt'), {
+      replyEventId: eventId,
+      threadId,
+      appendix: fixAppendix(source, detail, t('messageCodeBlock.fixContext')),
+    });
+    if (contentBytes(content) > MAX_EVENT_CONTENT_BYTES) return setStatus('tooLarge');
+    setStatus('sending');
+    try {
+      await sendMatrixMessageOrDiscardEcho(mx, room, content);
+      setStatus('requested');
+    } catch {
+      setStatus('failed');
+    }
+  });
+  // The key remounts this action on revision/source changes; cleanup must run before a send can fire.
+  useLayoutEffect(() => {
+    if (status === 'requested') {
+      const timer = window.setTimeout(() => setStatus('idle'), SEND_UNDO_DELAY_MS);
+      return () => window.clearTimeout(timer);
+    }
     if (status !== 'pending') return undefined;
-    // A pointer click need not focus the button (notably in WebKit).
+    const timer = window.setTimeout(() => {
+      void send();
+    }, SEND_UNDO_DELAY_MS);
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      cancel();
-      setResult(undefined);
+      window.clearTimeout(timer);
+      setStatus('idle');
     };
-    document.addEventListener('keydown', escape);
-    return () => document.removeEventListener('keydown', escape);
-  }, [cancel, status]);
-  useEffect(() => {
-    if (status !== 'requested') return undefined;
-    const timer = window.setTimeout(() => setResult(undefined), SEND_UNDO_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [status, snapshot]);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('keydown', escape, true);
+      window.clearTimeout(timer);
+    };
+  }, [status]);
 
-  if (!target) return null;
-  const setStatus = (status: FixStatus) => setResult({ snapshot, status });
-  const undo = () => {
-    cancel();
-    setStatus('idle');
-  };
-  const ask = () => {
-    const revisionId = target.event.replacingEventId();
-    setStatus('pending');
-    start(() => {
-      const next = liveTarget(mx, snapshot);
-      if (!next || next.event.replacingEventId() !== revisionId) {
-        setStatus('idle');
-        return;
-      }
-      if (source.length > MAX_EVENT_CONTENT_BYTES) {
-        setStatus('tooLarge');
-        return;
-      }
-      const content = buildTargetedAgentMessage(
-        next.room,
-        sender,
-        t('messageCodeBlock.fixPrompt'),
-        {
-          replyEventId: eventId,
-          threadId,
-          appendix: fixAppendix(source, error.message, line, t('messageCodeBlock.fixContext')),
-        }
-      );
-      if (contentBytes(content) > MAX_EVENT_CONTENT_BYTES) {
-        setStatus('tooLarge');
-        return;
-      }
-      setStatus('sending');
-      const finish = (status: FixStatus) =>
-        setResult((current) => (current?.snapshot === snapshot ? { snapshot, status } : current));
-      void sendMatrixMessageOrDiscardEcho(mx, next.room, content).then(
-        () => finish('requested'),
-        () => finish('failed')
-      );
-    });
-  };
   const waiting = status === 'pending';
-  const busy = status === 'sending' || status === 'requested';
+  const disabled = status === 'sending' || status === 'requested' || status === 'tooLarge';
   return (
     <>
+      {waiting && (
+        <span
+          className={CountdownTrack}
+          style={{ animationDuration: `${SEND_UNDO_DELAY_MS}ms` }}
+          aria-hidden
+        />
+      )}
       <KitButton
         size="sm"
         className={css.FixAction}
-        aria-disabled={busy || status === 'tooLarge' || undefined}
+        aria-disabled={disabled || undefined}
         before={status === 'idle' ? <IconArrowBackUp size={16} aria-hidden /> : undefined}
-        onClick={waiting ? undo : busy || status === 'tooLarge' ? undefined : ask}
-        onKeyDown={(event) => {
-          if (!waiting || event.key !== 'Escape') return;
-          event.preventDefault();
-          event.stopPropagation();
-          undo();
+        onClick={() => {
+          if (waiting) setStatus('idle');
+          else if (!disabled && readTarget()) setStatus('pending');
         }}
       >
-        {waiting && (
-          <span
-            className={CountdownTrack}
-            style={{ animationDuration: `${SEND_UNDO_DELAY_MS}ms` }}
-            aria-hidden
-          />
-        )}
-        <span aria-live="polite">
-          {waiting
-            ? t('mindroomUi.canvas.undo')
-            : status === 'sending'
-              ? t('messageCodeBlock.fixSending')
-              : status === 'requested'
-                ? t('messageCodeBlock.fixRequested')
-                : status === 'failed'
-                  ? t('mindroomUi.messages.runError.actions.retry')
-                  : t('messageCodeBlock.askToFix')}
-        </span>
+        <span aria-live="polite">{t(FIX_LABEL[status])}</span>
       </KitButton>
       {(status === 'failed' || status === 'tooLarge') && (
         <span role="alert" className={css.FixAlert}>
@@ -223,7 +202,7 @@ export function MermaidUnavailable({
   const drawerRef = useRef<HTMLDetailsElement>(null);
   const armReveal = useRevealOnOpen(open, toggleRef, drawerRef);
   const syntax = error instanceof MermaidSyntaxError ? error : undefined;
-  const rawDetail = error instanceof Error ? error.message.slice(0, 600) : undefined;
+  const rawDetail = error instanceof Error ? error.message.slice(0, MAX_ERROR_DETAIL) : undefined;
   // The renderer trims leading whitespace; the shown and sent source does not.
   const line =
     syntax?.line === undefined
@@ -231,16 +210,8 @@ export function MermaidUnavailable({
       : syntax.line +
         source.slice(0, source.length - source.trimStart().length).split('\n').length -
         1;
-  const eligible =
-    syntax &&
-    mx &&
-    message?.roomId &&
-    message.eventId?.startsWith('$') &&
-    message.sender &&
-    !message.passive &&
-    !message.readOnly &&
-    !message.streaming &&
-    !message.incompleteAgentReply;
+  const readTarget = () => (syntax && mx && message ? liveTarget(mx, message) : undefined);
+  const target = readTarget();
   return (
     <div className={css.FailedSurface}>
       <div className={css.FailedHeader} data-find-ignore="true">
@@ -261,16 +232,20 @@ export function MermaidUnavailable({
           <span className={css.FailedLabel}>{t('messageCodeBlock.diagramUnavailable')}</span>
           <Icon size="50" src={open ? Icons.ChevronTop : Icons.ChevronBottom} aria-hidden />
         </button>
-        {eligible && (
+        {target && syntax && (
           <MermaidFixAction
-            mx={mx}
-            roomId={message.roomId!}
-            eventId={message.eventId!}
-            threadId={message.threadId}
-            sender={message.sender!}
+            key={JSON.stringify([
+              target.room.roomId,
+              target.eventId,
+              target.threadId,
+              target.sender,
+              target.revisionId,
+              source,
+              syntax.message,
+            ])}
+            readTarget={readTarget}
             source={source}
-            error={syntax}
-            line={line}
+            detail={syntax.message}
           />
         )}
       </div>

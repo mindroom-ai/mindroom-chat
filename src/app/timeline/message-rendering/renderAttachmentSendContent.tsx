@@ -90,6 +90,8 @@ export const renderAttachmentSendContent = ({
         getContent={(() => content) as <T>() => T}
         edited={edited}
         attachmentEdit={edit}
+        editedEvent={edit}
+        editTimelineSet={memberSet}
         albumMore={albumMore}
         withinFileGroup={withinFileGroup}
         pendingSend={PENDING_SEND_STATUSES.has(sendState.status)}

@@ -9,13 +9,23 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { EventEmitter } from 'node:events';
 import { color } from 'folds';
 import parse from 'html-react-parser';
-import { EventStatus, MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  EventStatus,
+  MatrixEvent,
+  type EventTimelineSet,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAppTheme } from '../../theme/appliedTheme';
 import { LightTheme, MidnightTheme } from '../../theme/useTheme';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { sanitizeText } from '../../rich-text/sanitize';
@@ -693,7 +703,8 @@ const folded = () => screen.findByRole('button', { name: 'Diagram unavailable' }
 const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
 
 const actionFixture = () => {
-  const live = { join: 'join', canSend: true, redacted: false };
+  const live = { join: 'join', canSend: true, redacted: false, tombstoned: false };
+  const redactedEdits = new Set<string>();
   const makeEvent = (content: Record<string, unknown> = {}) =>
     new MatrixEvent({
       type: 'm.room.message',
@@ -702,7 +713,7 @@ const actionFixture = () => {
       room_id: ROOM,
       content,
     });
-  const event = makeEvent();
+  let event = makeEvent();
   vi.spyOn(event, 'isRedacted').mockImplementation(() => live.redacted);
   const echo = makeEvent();
   echo.setStatus(EventStatus.NOT_SENT);
@@ -713,19 +724,31 @@ const actionFixture = () => {
     getMyMembership: () => 'join',
     getMember: () => ({ membership: live.join, rawDisplayName: 'Diagrams <Agent>' }),
     currentState: { maySendEvent: () => live.canSend, getStateEvents: () => [] },
+    getLiveTimeline: () => ({
+      getState: () => ({
+        getStateEvents: (type: string) =>
+          type === 'm.room.power_levels' && !live.canSend
+            ? new MatrixEvent({ content: { events_default: 50 } })
+            : type === 'm.room.tombstone' && live.tombstoned
+              ? new MatrixEvent({ content: {} })
+              : null,
+      }),
+    }),
+    redactedBundledEdits: redactedEdits,
     getEventForTxnId: (id: string) => (id === 'txn-1' ? echo : undefined),
     findEventById: (id: string) => (id === EVENT ? event : undefined),
   } as unknown as Room;
   const sendMessage = vi
     .fn<(roomId: string, content: Record<string, unknown>, txnId: string) => Promise<unknown>>()
     .mockResolvedValue({ event_id: '$sent' });
-  const client = {
+  const emitter = new EventEmitter();
+  const client = Object.assign(emitter, {
     getUserId: () => VIEWER,
     getRoom: (roomId: string) => (roomId === ROOM ? room : null),
     makeTxnId: () => 'txn-1',
     cancelPendingEvent,
     sendMessage,
-  } as unknown as MatrixClient;
+  }) as unknown as MatrixClient;
   const makeTree = (
     source = basicSource,
     options: ToolCallMessage & { highlightRegex?: RegExp } = {}
@@ -742,12 +765,25 @@ const actionFixture = () => {
       </ToolCallMessageContext>
     </MatrixClientProvider>
   );
-  return { makeTree, makeEvent, client, live, echo, sendMessage, cancelPendingEvent };
+  return {
+    makeTree,
+    makeEvent,
+    client,
+    live,
+    echo,
+    sendMessage,
+    cancelPendingEvent,
+    redactedEdits,
+    emitter,
+    setEvent: (next: MatrixEvent) => {
+      event = next;
+    },
+  };
 };
 
 describe('unavailable Mermaid diagrams', () => {
   it.each([
-    [syntax, 'syntax', 2],
+    [{ ...syntax, errorLine: 1 }, 'syntax', 2],
     [{ error: 'Lexical error on line 4. Unrecognized text.' }, 'syntax', 4],
     [
       { error: 'Parsing failed: unexpected token', errorName: 'MermaidParseError', errorLine: 3 },
@@ -800,7 +836,9 @@ describe('unavailable Mermaid diagrams', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(drawer?.querySelector('code')?.textContent).toBe(basicSource);
     expect((drawer as HTMLDetailsElement | null)?.open).toBe(false);
-    expect(collectPaneFindRanges(container, 'Diagram unavailable', undefined).all).toEqual([]);
+    for (const chrome of ['Diagram unavailable', 'mermaid']) {
+      expect(collectPaneFindRanges(container, chrome, undefined).all).toEqual([]);
+    }
     const { activeRange } = collectPaneFindRanges(container, 'broken', {
       eventId: EVENT,
       field: 'body',
@@ -833,15 +871,16 @@ describe('unavailable Mermaid diagrams', () => {
     ['read-only', { readOnly: true }],
     ['unacknowledged event', { eventId: '~diagram' }],
     ['incomplete', { incompleteAgentReply: true }],
-    ['search (unmatched source)', { highlightRegex: /missing/i, readOnly: true }],
     ['departed', {}],
     ['no send permission', {}],
+    ['tombstoned room', {}],
     ['redacted', {}],
     ['non-syntax', {}],
   ] as const)('does not offer Ask to fix for %s', async (reason, options) => {
     const { makeTree, live } = actionFixture();
     if (reason === 'departed') live.join = 'leave';
     if (reason === 'no send permission') live.canSend = false;
+    if (reason === 'tombstoned room') live.tombstoned = true;
     if (reason === 'redacted') live.redacted = true;
     if (reason === 'non-syntax')
       sandboxRenderMock.mockRejectedValue(new Error('Unknown renderer exception'));
@@ -921,6 +960,7 @@ describe('unavailable Mermaid diagrams', () => {
       const details = html.querySelector('details');
       expect(details?.querySelector('pre > code')?.textContent).toBe(source);
       expect(details?.textContent).toContain(parserText);
+      expect(details?.textContent).not.toContain('Line 2:');
       expect(details?.open).toBe(false);
       expect(html.querySelectorAll('a')).toHaveLength(1);
       expect(html.querySelector('.language-mermaid')).toBeNull();
@@ -958,6 +998,84 @@ describe('unavailable Mermaid diagrams', () => {
     expect(screen.getByText('Requested')).toBeTruthy();
   });
 
+  it.each(['synced edit', 'new synced edit', 'new thread edit', 'redacted edit'])(
+    'checks the displayed revision against %s before sending',
+    async (change) => {
+      failSyntax();
+      const fixture = actionFixture();
+      const reply = (source: string, status = 'completed') => ({
+        msgtype: 'm.text',
+        body: source,
+        format: 'org.matrix.custom.html',
+        formatted_body: block(source),
+        'io.mindroom.ai_run': { version: 1, status },
+      });
+      const synced = change.endsWith('synced edit');
+      const event = fixture.makeEvent(reply('initial', synced ? 'running' : 'completed'));
+      fixture.setEvent(event);
+      const edit = (id: string, ts: number, source: string) =>
+        new MatrixEvent({
+          type: 'm.room.message',
+          event_id: id,
+          origin_server_ts: ts,
+          room_id: ROOM,
+          sender: AGENT,
+          content: {
+            ...reply(source),
+            'm.new_content': reply(source),
+            'm.relates_to': { rel_type: 'm.replace', event_id: EVENT },
+          },
+        });
+      const shown = edit('$first-edit', 10, basicSource);
+      const relations: MatrixEvent[] = [];
+      const timelineSet = {
+        relations: { getChildEventsForEvent: () => ({ getRelations: () => relations }) },
+      } as unknown as Pick<EventTimelineSet, 'relations'>;
+      const keep = keepSyncedEdits(fixture.client);
+      try {
+        if (synced) fixture.emitter.emit(ClientEvent.Event, shown);
+        else relations.push(shown);
+        expect(event.replacingEvent()).toBeNull();
+        const editedEvent = getEditedEvent(EVENT, event, timelineSet);
+        expect(editedEvent).toBe(shown);
+        render(
+          <ClientConfigProvider value={{}}>
+            <MatrixClientProvider value={fixture.client}>
+              <RenderMessageContent
+                mEvent={event}
+                editedEvent={editedEvent}
+                editTimelineSet={timelineSet}
+                eventId={EVENT}
+                roomId={ROOM}
+                threadId="$thread"
+                displayName="Diagrams"
+                msgType="m.text"
+                ts={0}
+                getContent={() => getLatestMessageContent(event, editedEvent) as never}
+                htmlReactParserOptions={getReactCustomHtmlParser(fixture.client, ROOM, {
+                  linkifyOpts: LINKIFY_OPTS,
+                })}
+                linkifyOpts={LINKIFY_OPTS}
+              />
+            </MatrixClientProvider>
+          </ClientConfigProvider>
+        );
+        await folded();
+        vi.useFakeTimers();
+        fireEvent.click(ask());
+        if (change === 'new thread edit') relations.push(edit('$second-edit', 20, 'new source'));
+        if (change === 'new synced edit')
+          fixture.emitter.emit(ClientEvent.Event, edit('$second-edit', 20, 'new source'));
+        if (change === 'redacted edit') fixture.redactedEdits.add('$first-edit');
+        await advance(2500);
+        expect(fixture.sendMessage).toHaveBeenCalledTimes(change === 'synced edit' ? 1 : 0);
+      } finally {
+        keep();
+        keepSyncedEdits(fixture.client)();
+      }
+    }
+  );
+
   it('targets only the selected block of a finished reply, not a regenerated streaming revision', async () => {
     failSyntax();
     const { makeEvent, client, sendMessage } = actionFixture();
@@ -971,7 +1089,7 @@ describe('unavailable Mermaid diagrams', () => {
     };
     const event = makeEvent(content);
     const parser = getReactCustomHtmlParser(client, undefined, { linkifyOpts: LINKIFY_OPTS });
-    const tree = (status: string, highlightRegex?: RegExp) => (
+    const tree = (status: string, highlightRegex?: RegExp, canvasAsNotice?: boolean) => (
       <ClientConfigProvider value={{}}>
         <MatrixClientProvider value={client}>
           <RenderMessageContent
@@ -983,6 +1101,7 @@ describe('unavailable Mermaid diagrams', () => {
             ts={1000}
             getContent={() => ({ ...content, 'io.mindroom.stream_status': { status } }) as never}
             highlightRegex={highlightRegex}
+            canvasAsNotice={canvasAsNotice}
             htmlReactParserOptions={parser}
             linkifyOpts={LINKIFY_OPTS}
           />
@@ -993,6 +1112,9 @@ describe('unavailable Mermaid diagrams', () => {
     expect(await screen.findAllByText('Showing source')).not.toHaveLength(0);
     expect(screen.queryByRole('button', { name: 'Ask to fix' })).toBeNull();
     view.rerender(tree('completed', /unmatched/i));
+    expect(screen.queryByRole('button', { name: 'Ask to fix' })).toBeNull();
+    view.rerender(tree('completed', undefined, true));
+    await screen.findAllByRole('button', { name: 'Diagram unavailable' });
     expect(screen.queryByRole('button', { name: 'Ask to fix' })).toBeNull();
     view.rerender(tree('completed'));
     const [, secondAsk] = await waitFor(() => {

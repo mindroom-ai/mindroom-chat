@@ -84,7 +84,7 @@ export type MermaidThemeConfig = {
   themeVariables: Record<string, string | boolean>;
 };
 
-const MAX_ERROR_DETAIL = 600;
+export const MAX_ERROR_DETAIL = 600;
 
 /** A recognized parser failure, not a broken sandbox, library or renderer. */
 export class MermaidSyntaxError extends Error {
@@ -113,10 +113,11 @@ const sandboxError = ({ error, errorName, errorLine }: SandboxResponse): Error =
     errorName === 'MermaidParseError' ||
     ((!errorName || errorName === 'Error') && (jison || langium))
   ) {
-    const line = errorLine ?? Number(jison?.[1] ?? langium?.[1]);
+    const messageLine = Number(jison?.[1] ?? langium?.[1]);
+    const line = Number.isSafeInteger(messageLine) && messageLine > 0 ? messageLine : errorLine;
     return new MermaidSyntaxError(
       detail,
-      Number.isSafeInteger(line) && line > 0 ? line : undefined
+      line !== undefined && Number.isSafeInteger(line) && line > 0 ? line : undefined
     );
   }
   return new Error(detail);

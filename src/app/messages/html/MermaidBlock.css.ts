@@ -68,6 +68,7 @@ export const MermaidStatus = style({
 export const FailedSurface = style([disclosure.Surface, MarginSpaced]);
 
 export const FailedHeader = style({
+  position: 'relative',
   display: 'flex',
   alignItems: 'center',
   flexWrap: 'wrap',
@@ -92,7 +93,6 @@ export const FailedLabel = style({ flex: 1 });
 export const FixAction = style([
   coarseTarget,
   {
-    position: 'relative',
     marginInline: 4,
     maxInlineSize: '100%',
   },

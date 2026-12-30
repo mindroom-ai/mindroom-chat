@@ -75,7 +75,6 @@ vi.mock('../app/messages/canvas/canvasHost.css', () => ({
   Notice: 'Notice',
   Staged: 'Staged',
   AnswerCard: 'AnswerCard',
-  CountdownTrack: 'CountdownTrack',
   StagedRow: 'StagedRow',
   StagedInfo: 'StagedInfo',
   IconLine: 'IconLine',

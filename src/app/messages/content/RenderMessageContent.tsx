@@ -2,7 +2,7 @@ import { MessageDestinationSourceContext } from '../../rich-text/messageDestinat
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
-import { MatrixEvent, MsgType } from 'matrix-js-sdk';
+import { MatrixEvent, MsgType, type EventTimelineSet } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { Box, Text } from 'folds';
@@ -102,6 +102,9 @@ type RenderMessageContentProps = BodyOptions & {
   ts: number;
   edited?: boolean;
   contentRevisionTs?: number;
+  /** The visible replacement and timeline used to resolve it. */
+  editedEvent?: MatrixEvent;
+  editTimelineSet?: Pick<EventTimelineSet, 'relations'>;
   pendingSend?: boolean;
   failedSend?: boolean;
   /** Load images and videos without a click. */
@@ -162,6 +165,8 @@ function CoreMessageContent({
   ts,
   edited,
   contentRevisionTs,
+  editedEvent,
+  editTimelineSet,
   content,
   mediaAutoLoad,
   autoPreview,
@@ -222,6 +227,7 @@ function CoreMessageContent({
     readOnly ||
     passive ||
     disableRunErrorUi ||
+    canvasAsNotice ||
     highlightRegex !== undefined ||
     mEvent?.isRedacted?.()
   );
@@ -235,9 +241,11 @@ function CoreMessageContent({
       roomId: toolRoomId,
       threadId: toolThreadId,
       sender: toolSender,
-      readOnly: toolReadOnly,
-      streaming: toolStreaming,
-      incompleteAgentReply,
+      readOnly: toolReadOnly || undefined,
+      streaming: toolStreaming || undefined,
+      incompleteAgentReply: incompleteAgentReply || undefined,
+      editedEvent,
+      editTimelineSet,
       passive,
       passiveApprovals,
     }),
@@ -249,6 +257,8 @@ function CoreMessageContent({
       toolReadOnly,
       toolStreaming,
       incompleteAgentReply,
+      editedEvent,
+      editTimelineSet,
       passive,
       passiveApprovals,
     ]

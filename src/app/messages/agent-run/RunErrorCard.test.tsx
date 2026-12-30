@@ -107,9 +107,14 @@ const createMockRoom = ({
   const room = {
     roomId: ROOM_ID,
     getMyMembership: () => membership,
-    currentState: {
-      maySendEvent: () => canSend,
-    },
+    getLiveTimeline: () => ({
+      getState: () => ({
+        getStateEvents: (type: string) =>
+          type === 'm.room.power_levels' && !canSend
+            ? new MatrixEvent({ content: { events_default: 50 } })
+            : null,
+      }),
+    }),
     getMember: (userId: string) =>
       userId === AGENT && memberDisplayName ? { rawDisplayName: memberDisplayName } : null,
     getEventForTxnId: () => pendingEcho,
