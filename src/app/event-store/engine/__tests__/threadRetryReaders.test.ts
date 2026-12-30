@@ -20,9 +20,14 @@ import {
 } from 'matrix-js-sdk';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import 'fake-indexeddb/auto';
+import { createElement } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 import type { HydratedThreadCachePage } from '../../threads/types';
 import { hydrateThreadFromCache } from '../../../threads/open/threadOpenCacheController';
+import { runThreadOpenCacheFirst } from '../../../threads/open/threadOpenCacheFirst';
+import { keepRecoveredEventsInLoadedSpan } from '../../../threads/open/useThreadGapRecovery';
+import { useThreadTimelineState } from '../../../timeline/useThreadTimelineState';
 import {
   captureCacheStoreWriteLease,
   readCachedThreadSnapshot,
@@ -39,7 +44,7 @@ import { deleteCacheStoreDb } from '../../cache/db/cacheStoreDb';
 import { buildThreadCacheCoverage } from '../../cache/threadCacheCoverage';
 import { getThreadOpenSeedSnapshot } from '../../cache/threadOpenSeedCache';
 import { createBackfillScheduler } from '../backfillScheduler';
-import { scheduleReconcile } from '../reconciler';
+import { scheduleReconcile, type ScheduleReconcileArgs } from '../reconciler';
 import { createSyncEngine } from '../syncEngine';
 import { enqueueThreadApprovalBackfill } from '../threadApprovalBackfill';
 
@@ -210,7 +215,8 @@ const fixture = async () => {
       events: [reply],
       hasMoreBefore: false,
       cacheCoverage: { eventCount: 2, tailLoaded: false, relationSnapshotComplete: false },
-    }
+    },
+    observe: ScheduleReconcileArgs['onRepaired'] = onRepaired
   ) =>
     scheduleReconcile({
       mx,
@@ -220,7 +226,7 @@ const fixture = async () => {
       threadId: ROOT,
       scheduler,
       cachedPage,
-      onRepaired,
+      onRepaired: observe,
       persistRepair,
     });
   return {
@@ -457,59 +463,137 @@ it('keeps one reconciliation retry when a shortfall drain only commits the confi
   }
 });
 
-it('preserves warm waiters on early Back and gives a later real repair its page-relative age', async () => {
+it('keeps unused reconciliation retries across Back and gap filtering until render accepts one', async () => {
   const f = await fixture();
+  let mounted: ReactTestRenderer | undefined;
+  let render!: ReturnType<typeof useThreadTimelineState>;
+  function View() {
+    render = useThreadTimelineState({
+      room: f.room,
+      threadId: ROOT,
+      threadInitialCacheHydrated: true,
+    });
+    return null;
+  }
   try {
     expect(await f.cache()).toBe(true);
-    const cached = await f.read();
-    await f.reconcile(cached);
+    const stale = await f.read();
+    await f.reconcile(stale);
     const warm = await f.settle();
     expect(warm).toHaveLength(2);
     const waiter = warm[1]!;
-    const peek = gate();
-    const release = gate();
-    f.deferRelations(async () => {
-      peek.resolve();
-      await release.promise;
-    });
-    const leaving = f.reconcile(cached);
-    await peek.promise;
+    const originalTimestamp = waiter.localTimestamp;
+    const holdRelations = () => {
+      const requested = gate();
+      const release = gate();
+      f.deferRelations(async () => {
+        requested.resolve();
+        await release.promise;
+      });
+      return { requested, release };
+    };
+
+    const early = holdRelations();
+    const cancelled = f.reconcile(stale);
+    await early.requested.promise;
     const aborted = f.scheduler.abort(ROOM, ROOT, 'reconcile');
-    release.resolve();
+    early.release.resolve();
     expect(aborted).toBe(true);
-    expect(await leaving).toMatchObject({ aborted: true, repaired: false });
+    expect(await cancelled).toMatchObject({ aborted: true, repaired: false });
     expect(await f.read(f.room, () => false)).toBeUndefined();
     expect((await f.settle()).every((event, index) => event === warm[index])).toBe(true);
     expect(f.onRepaired).not.toHaveBeenCalled();
 
     const age = 7000;
     f.replies[0] = { ...f.reply, unsigned: { ...f.reply.unsigned, age } };
-    f.replies.push({
+    const newer = {
       ...f.reply,
       event_id: '$new-thread-reply',
+      origin_server_ts: f.reply.origin_server_ts + 1,
       type: 'm.room.message',
       content: { msgtype: 'm.text', body: 'new', 'm.relates_to': RELATION },
+    };
+    f.replies.unshift(newer);
+    act(() => {
+      mounted = create(createElement(View));
     });
-    const before = Date.now();
-    expect(await f.reconcile(cached)).toMatchObject({ repaired: true, durable: true });
-    const persisted = f.persistRepair.mock.calls[0]?.[0].events.find(
-      (event) => event.getId() === REPLY
-    );
-    expect(persisted === waiter).toBe(true);
-    expect(waiter.localTimestamp).toBeGreaterThanOrEqual(before - age);
-    expect(waiter.localTimestamp).toBeLessThanOrEqual(Date.now() - age);
-    expect(waiter.getAge()).toBe(f.reply.unsigned.age);
+    let current = true;
+    let repair!: ReturnType<typeof f.reconcile>;
+    const append = vi.fn((...args: Parameters<typeof render.setSupplementalThreadEvents>) => {
+      act(() => render.setSupplementalThreadEvents(...args));
+    });
+    const open = () =>
+      runThreadOpenCacheFirst({
+        debugTraceId: undefined,
+        notifyEventsChanged: vi.fn(),
+        onCacheHydrated: vi.fn(),
+        hydrateThreadFromCache: async () => stale,
+        isCurrentThreadOpen: () => current,
+        scheduleReconcile: ({ cachedPage, onRepaired }) =>
+          (repair = f.reconcile(cachedPage, onRepaired)),
+        room: f.room,
+        threadId: ROOT,
+        setSupplementalThreadEvents: append,
+        shouldScrollToLatestOnOpen: true,
+      });
 
-    f.replies.splice(1);
+    const back = holdRelations();
+    await open();
+    await back.requested.promise;
+    current = false;
+    back.release.resolve();
+    expect(await repair).toMatchObject({ repaired: true, durable: true });
+    expect(append).not.toHaveBeenCalled();
+    expect(f.room.getThread(ROOT)).toBeNull();
+    expect(canPersistDecryptedEvent(waiter, f.sessionId)).toBe(false);
+    expect
+      .soft(waiter.localTimestamp, 'Back must not change the unused waiter')
+      .toBe(originalTimestamp);
+
+    const loaded = [new MatrixEvent(newer)];
+    expect(
+      await f.reconcile(stale, (events, ...handoff) => {
+        const kept = keepRecoveredEventsInLoadedSpan(ROOT, [...events], loaded);
+        expect(kept.map((event) => event.getId())).toContain(newer.event_id);
+        expect(kept.map((event) => event.getId())).not.toContain(REPLY);
+        append(ROOT, kept, ...handoff);
+      })
+    ).toMatchObject({ repaired: true, durable: true });
+    expect(render.getThreadRenderEvents(ROOT).map((event) => event.getId())).not.toContain(REPLY);
+    const pending = await f.settle();
+    expect.soft(pending.length, 'same stale page after Back and gap filtering').toBe(2);
+    expect(pending[1] === waiter).toBe(true);
+    expect.soft(waiter.localTimestamp).toBe(originalTimestamp);
+    expect(canPersistDecryptedEvent(waiter, f.sessionId)).toBe(false);
+
+    current = true;
+    const before = Date.now();
+    await open();
+    expect(await repair).toMatchObject({ repaired: true, durable: true });
+    const adopted = render.getThreadRenderEvents(ROOT).find((event) => event.getId() === REPLY)!;
+    expect(adopted === waiter, 'render adopts the original waiter').toBe(true);
+    const adoptedTimestamp = waiter.localTimestamp;
+    expect(adoptedTimestamp).toBeGreaterThanOrEqual(before - age);
+    expect(adoptedTimestamp).toBeLessThanOrEqual(Date.now() - age);
+    expect(waiter.getAge()).toBe(f.reply.unsigned.age);
+    expect(canPersistDecryptedEvent(waiter, f.sessionId)).toBe(false);
+
+    f.replies.shift();
     expect((await f.reconcile()).repaired).toBe(false);
-    expect(await f.settle()).toHaveLength(3);
+    expect.soft(await f.settle()).toHaveLength(3);
     await f.lateKey();
+    const lateRow = render.getThreadRenderEvents(ROOT).find((event) => event.getId() === REPLY);
+    expect(lateRow === waiter).toBe(true);
+    expect(waiter.getContent().body).toBe('invented reply');
+    expect(waiter.localTimestamp).toBe(adoptedTimestamp);
+    expect(waiter.getAge()).toBe(f.reply.unsigned.age);
   } finally {
+    act(() => mounted?.unmount());
     await f.close();
   }
 });
 
-it('keeps one cache retry and one SDK decryption listener per relation owner across render mounts', async () => {
+it('keeps one in-flight cache retry and one SDK decryption listener per relation owner across render mounts', async () => {
   const f = await fixture();
   try {
     expect(await f.cache()).toBe(true);
@@ -532,6 +616,16 @@ it('keeps one cache retry and one SDK decryption listener per relation owner acr
         if (!original) {
           original = reply;
           initialListeners = original.listenerCount(MatrixEventEvent.Decrypted);
+          await vi.waitFor(() => expect(f.pending()).toEqual([original]));
+          expect(original.isDecryptionFailure()).toBe(false);
+          const retry = vi.spyOn(original, 'attemptDecryption');
+          const overlapping = await f.read();
+          expect(
+            overlapping?.hydratedEvents?.find((event) => event.getId() === REPLY) === original
+          ).toBe(true);
+          expect(retry).not.toHaveBeenCalled();
+          expect(f.pending()).toEqual([original]);
+          retry.mockRestore();
         }
         aggregate(events);
       } finally {

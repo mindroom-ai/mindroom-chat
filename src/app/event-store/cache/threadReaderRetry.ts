@@ -19,9 +19,7 @@ export const invalidateThreadReaderRetries = (room: Room): void => {
   scopes.delete(room);
 };
 
-export const forgetThreadReaderRetry = (event: MatrixEvent): void => {
-  owners.delete(event);
-};
+export const forgetThreadReaderRetry = (event: MatrixEvent): boolean => owners.delete(event);
 
 const directEncryptedReply = (wire: Partial<IEvent>, threadId: string, roomId: string) => {
   const relation = wire.content?.['m.relates_to'];
@@ -58,7 +56,7 @@ export const createThreadRetryMapper = (
   threadId: string,
   domain: ThreadReaderDomain,
   mapEvent: (raw: Partial<IEvent>) => MatrixEvent,
-  onReuse?: (event: MatrixEvent, raw: Partial<IEvent>) => void
+  onObservation?: (event: MatrixEvent, localTimestamp: number) => void
 ) => {
   const scope = scopes.get(room) ?? Symbol();
   scopes.set(room, scope);
@@ -84,7 +82,7 @@ export const createThreadRetryMapper = (
         tag.domain === domain &&
         candidate.getId() === raw.event_id &&
         !candidate.status &&
-        candidate.isDecryptionFailure() &&
+        (candidate.isBeingDecrypted() || candidate.isDecryptionFailure()) &&
         !candidate.isRedacted() &&
         !candidate.replacingEvent() &&
         Number.isFinite(candidate.localTimestamp) &&
@@ -93,14 +91,18 @@ export const createThreadRetryMapper = (
       );
     });
     if (match) {
-      onReuse?.(match, raw);
+      const age = raw.unsigned?.age;
+      onObservation?.(match, age === undefined ? match.getTs() : Date.now() - age);
       // decryptEventIfNeeded skips failed events; approvals still join the in-flight attempt.
       if (!match.isBeingDecrypted()) void match.attemptDecryption(crypto, { isRetry: true });
       return match;
     }
     const event = mapEvent(raw);
     // The SDK can also return a held event. Only tag an actual construction from this observation.
-    if (event.event === raw && !event.status && pending) owners.set(event, owner);
+    if (event.event === raw && !event.status && pending) {
+      owners.set(event, owner);
+      onObservation?.(event, event.localTimestamp);
+    }
     return event;
   };
 };

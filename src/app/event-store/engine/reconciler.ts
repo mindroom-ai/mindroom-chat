@@ -64,7 +64,7 @@ import { mergeThreadRenderEvents } from '../threads/threadRenderUtils';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import type { BackfillScheduler } from './backfillScheduler';
 import { captureCacheStoreWriteLease } from '../cache/db';
-import type { HydratedThreadCachePage } from '../threads/types';
+import type { AdoptRepairEvent, HydratedThreadCachePage } from '../threads/types';
 import {
   collectEmbeddedRelationEventIds,
   collectExplicitRedactedEventIds,
@@ -103,10 +103,9 @@ export type ScheduleReconcileArgs = {
   readonly cachedPage?: HydratedThreadCachePage;
   /**
    * Fired at most once per pass, and only when the reconciler actually
-   * applied a repair. Receives the fully-mapped, prefer-live event
-   * batch the reconciler fetched — the SAME set that was injected
-   * into the SDK thread model via `addFetchedEventsToThread`
-   * on the SDK-side leg of the P5-GATE-FIX v3 dual-injection.
+   * applied a repair. Receives the repaired view, including cache-held
+   * targets and fetched events that may not have entered the SDK timeline.
+   * Pass `adopt` to the render sink so it can transfer accepted instances.
    *
    * Why the batch is handed to the callback (P5-GATE-FIX v3): the
    * complete-coverage cache-first path skips SDK bootstrap by design;
@@ -123,7 +122,7 @@ export type ScheduleReconcileArgs = {
    * The intent remains a single batched render tick — the caller does
    * not need to distinguish which repair changed what.
    */
-  readonly onRepaired?: (repairedEvents: readonly MatrixEvent[]) => void;
+  readonly onRepaired?: (repairedEvents: readonly MatrixEvent[], adopt?: AdoptRepairEvent) => void;
   /**
    * Optional debug trace id. When present, reconciler observability
    * events (`reconcile-scheduled`, `reconcile-complete`) attach it so
@@ -149,6 +148,8 @@ export type ReconcileResult = {
   /** Defined for repaired passes: whether the repaired cache transaction committed. */
   readonly durable?: boolean;
 };
+
+type ReconcilePassResult = ReconcileResult & { adopt?: AdoptRepairEvent };
 
 /**
  * ISSUE-207 P5-GATE-FIX v2 (AC2 instance-race): resolve the MatrixEvent
@@ -354,7 +355,11 @@ const detectDivergence = (
  * app. Pagination places that history, even when the fetched page does not
  * overlap the older segments.
  */
-const addFetchedEventsToThread = (thread: Thread, fetchedEvents: MatrixEvent[]): void => {
+const addFetchedEventsToThread = (
+  thread: Thread,
+  fetchedEvents: MatrixEvent[],
+  adopt: AdoptRepairEvent
+): void => {
   if (!hasLoadedFirstThreadPage(thread)) return;
   // A redacted event has lost its relation and is in no thread, though the server still lists it.
   const events = fetchedEvents.filter(
@@ -374,6 +379,9 @@ const addFetchedEventsToThread = (thread: Thread, fetchedEvents: MatrixEvent[]):
     newestElsewhereTs = Math.max(newestElsewhereTs, timeline.getNewestEventTs() ?? -Infinity);
   });
   const liveEvents = events.filter((event) => event.getTs() > newestElsewhereTs);
+  liveEvents.forEach((event) => {
+    if (!timelineSet.eventIdToTimeline(event.getId()!)) adopt(event);
+  });
   const [earliest] = thread.events;
   // A window that starts at the root already reaches the thread's start.
   if (earliest !== undefined && earliest.getId() === thread.id) {
@@ -422,7 +430,7 @@ const runThreadReconcilePass = async ({
   debugTraceId: string | undefined;
   persistRepair: typeof persistThreadEventCacheSnapshotCommitted;
   continuationStore: ThreadReconcileContinuationStore;
-}): Promise<ReconcileResult> => {
+}): Promise<ReconcilePassResult> => {
   const cachedRevisions = cachedPage
     ? buildCachedRevisionMap(cachedPage)
     : new Map<string, EventRevisionDescriptor>();
@@ -434,17 +442,18 @@ const runThreadReconcilePass = async ({
   );
   const mapper = mx.getEventMapper();
   const preferLive = createPreferLiveEventMapper(room, mapper);
-  const pageTimestamps = new Map<MatrixEvent, number>();
+  const pageTimestamps = new WeakMap<MatrixEvent, number>();
+  const adopt: AdoptRepairEvent = (event) => {
+    const timestamp = pageTimestamps.get(event);
+    if (timestamp !== undefined && forgetThreadReaderRetry(event)) event.localTimestamp = timestamp;
+  };
   const mapObservation = createThreadReaderEventMapper(
     mx,
     room,
     threadId,
     'reconcile',
     mapper,
-    (event, raw) => {
-      const age = raw.unsigned?.age;
-      pageTimestamps.set(event, age === undefined ? event.getTs() : Date.now() - age);
-    }
+    (event, timestamp) => pageTimestamps.set(event, timestamp)
   );
 
   const scan = await scanThreadRelations({
@@ -551,16 +560,12 @@ const runThreadReconcilePass = async ({
     return { repaired: false, fetchedCount, iterations, aborted: false };
   }
 
-  // A comparison does not mutate a reoffered event. A real repair inherits the page's age.
-  for (const [event, localTimestamp] of pageTimestamps) event.localTimestamp = localTimestamp;
-  allMapped.forEach(forgetThreadReaderRetry);
-
   // Inject the fetched tail before hydration so SDK thread indices and the
   // cache-first render fallback converge on the same MatrixEvent instances.
   // `addEvents` is idempotent by event id.
   const liveThread = room.getThread(threadId);
   if (liveThread && allMapped.length > 0) {
-    addFetchedEventsToThread(liveThread, allMapped);
+    addFetchedEventsToThread(liveThread, allMapped, adopt);
   } else if (!liveThread && allMapped.length > 0) {
     // Complete cache-first opens may intentionally have no SDK thread yet;
     // the repaired batch still reaches the render fallback via `onRepaired`.
@@ -658,6 +663,7 @@ const runThreadReconcilePass = async ({
     iterations,
     aborted: false,
     repairedEvents: mergedForHydrate,
+    adopt,
     durable,
   };
 };
@@ -704,7 +710,7 @@ export const scheduleReconcile = (args: ScheduleReconcileArgs): Promise<Reconcil
   });
 
   const writeLease = captureCacheStoreWriteLease(sessionId, roomId);
-  const reconcilePromise = scheduler.enqueue<ReconcileResult>({
+  const reconcilePromise = scheduler.enqueue<ReconcilePassResult>({
     roomId,
     threadId,
     kind: 'reconcile',
@@ -743,7 +749,7 @@ export const scheduleReconcile = (args: ScheduleReconcileArgs): Promise<Reconcil
   // repaired batch even if the old callback's mount guard declines it.
   return reconcilePromise.then((result) => {
     if (result.repaired && result.repairedEvents) {
-      onRepaired(result.repairedEvents);
+      onRepaired(result.repairedEvents, result.adopt);
       countCacheProbe('reconcilesOnRepairedFired');
     }
     return result;

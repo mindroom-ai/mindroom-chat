@@ -195,12 +195,12 @@ export const createThreadReaderEventMapper = (
   threadId: string,
   domain: ThreadReaderDomain,
   mapper = mx.getEventMapper(),
-  onReuse?: (event: MatrixEvent, raw: Partial<IEvent>) => void
+  onObservation?: (event: MatrixEvent, localTimestamp: number) => void
 ) =>
   createPreferLiveEventMapper(
     room,
     mapper,
-    createThreadRetryMapper(mx, room, threadId, domain, mapper, onReuse)
+    createThreadRetryMapper(mx, room, threadId, domain, mapper, onObservation)
   );
 
 type SaveThreadEventsToCache = (
