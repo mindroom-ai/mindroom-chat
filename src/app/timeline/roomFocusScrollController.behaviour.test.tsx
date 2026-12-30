@@ -263,6 +263,75 @@ describe('thread focus divider', () => {
       expect(scrollBy).toHaveBeenCalledTimes(preserves ? 1 : 0);
     }
   );
+
+  it.each([
+    ['earlier', 3],
+    ['later', 5],
+  ] as const)('only compensates a moved divider if its old row was later (%s)', (place, index) => {
+    const target = '$search-hit';
+    const priorUnread = '$prior-unread';
+    const earlier = place === 'earlier';
+    const area = makeScrollArea();
+    const makeTile = (id: string, tileIndex: number) => {
+      const tile = document.createElement('div');
+      tile.dataset.index = String(tileIndex);
+      const row = makeRow(id);
+      tile.append(row);
+      return { tile, row };
+    };
+    const prior = makeTile(priorUnread, index);
+    const hit = makeTile(target, 4);
+    area.append(...(earlier ? [prior.tile, hit.tile] : [hit.tile, prior.tile]));
+    stubScrollGeometry(area, { clientHeight: 700, scrollHeight: 1700 }, 340);
+    vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 700));
+    const dividerHeight = 34;
+    let targetTileTop = 570;
+    let moved = false;
+    const rect = (top: number, height: number) => new DOMRect(0, top - area.scrollTop, 800, height);
+    vi.spyOn(prior.row, 'getBoundingClientRect').mockImplementation(() =>
+      rect((earlier ? 450 : 690) + (moved ? 0 : dividerHeight), 64)
+    );
+    vi.spyOn(hit.tile, 'getBoundingClientRect').mockImplementation(() =>
+      rect(targetTileTop, 64 + (moved ? dividerHeight : 0))
+    );
+    vi.spyOn(hit.row, 'getBoundingClientRect').mockImplementation(() =>
+      rect(targetTileTop + (moved ? dividerHeight : 0), 64)
+    );
+    const scrollBy = vi.fn((options?: ScrollToOptions | number, y = 0) => {
+      area.scrollTop += typeof options === 'number' ? y : (options?.top ?? 0);
+    });
+    area.scrollBy = scrollBy;
+    const threadFocusDivider = {
+      unreadId: priorUnread,
+      canPreserve: () => true,
+      commitTileSize: vi.fn(),
+    };
+    const { options } = setup(area, {
+      focusItem: { ...jumpTo(target, 4), scrollTo: false },
+      threadId: '$thread',
+      threadEventIndexMapRef: {
+        current: new Map([
+          [priorUnread, index],
+          [target, 4],
+        ]),
+      },
+      threadFocusDivider,
+    });
+    const renderer = render(<Harness options={options} />);
+    const before = hit.row.getBoundingClientRect().top;
+    moved = true;
+    act(() =>
+      renderer.update(
+        <Harness
+          options={{ ...options, threadFocusDivider: { ...threadFocusDivider, unreadId: target } }}
+        />
+      )
+    );
+    // The earlier tile's shrink may not reach the virtualizer until after the correction.
+    if (earlier) targetTileTop -= dividerHeight;
+    expect(hit.row.getBoundingClientRect().top).toBe(before);
+    expect(scrollBy).toHaveBeenCalledTimes(earlier ? 0 : 1);
+  });
 });
 
 describe('unread marker opening', () => {

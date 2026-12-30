@@ -533,8 +533,17 @@ const useThreadFocusDivider = (o: Options) => {
       !threadFocusDivider.canPreserve()
     )
       return;
-    const inserted = threadFocusDivider.unreadId === eventId;
+    const { unreadId } = threadFocusDivider;
+    const inserted = unreadId === eventId;
     if (inserted && previous?.focus !== focusItem) return;
+    if (!inserted && unreadId !== undefined) {
+      const indexes = o.threadEventIndexMapRef.current;
+      const dividerIndex = indexes.get(unreadId);
+      const targetIndex = indexes.get(eventId);
+      // Removing a divider above the target already offsets the insertion at the target.
+      if (dividerIndex === undefined || targetIndex === undefined || dividerIndex <= targetIndex)
+        return;
+    }
     const row = getEventElementById(scroller, eventId);
     const tile = row?.closest<HTMLElement>('[data-index]');
     if (!row || !tile) return;
