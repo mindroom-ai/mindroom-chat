@@ -1,16 +1,21 @@
-import { expect, test, type Page } from '@playwright/test';
-import { activeAccountButtonNamePattern } from '../helpers/auth';
+import { randomUUID } from 'node:crypto';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { activeAccountButtonNamePattern, loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
 import { buildLoginPath } from '../env';
 import {
   createPrivateRoom,
   joinRoom,
   matrixFetch,
   registerAgentAccount,
+  seedRoomOverviewState,
   sendRoomMessage,
 } from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
+  registerDisposableUser,
 } from '../helpers/disposableAccounts';
 
 // In a thread, a reply that continues the one above shows no sender line, and one that starts
@@ -251,3 +256,115 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   expect(end.top).toBeLessThan(start!.pill - 1);
   expect(end.bottom).toBeLessThanOrEqual(rowBottom + 1);
 });
+
+/** Scroll a continuation partly under its header, or back into the clear. */
+async function positionShortCodeRow(row: Locator, offset: number) {
+  await expect(async () => {
+    const distance = await row.evaluate((element, by) => {
+      const scroller = element.closest('[data-message-scrollport]');
+      if (!scroller) throw new Error('Message has no timeline scrollport');
+      const edge =
+        scroller.getBoundingClientRect().top +
+        parseFloat(getComputedStyle(scroller).scrollPaddingTop);
+      scroller.scrollBy({
+        top: element.getBoundingClientRect().top - edge + by,
+        behavior: 'instant',
+      });
+      return edge - element.getBoundingClientRect().top;
+    }, offset);
+    expect(Math.abs(distance - offset)).toBeLessThan(1);
+  }).toPass({ timeout: 15_000 });
+}
+
+for (const surface of ['room', 'thread'] as const) {
+  test(`the hover toolbar leaves short code controls reachable under the ${surface} header`, async ({
+    page,
+  }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await seedSettings(page, { isPeopleDrawer: false, messageLayout: 0 });
+    const user = await registerDisposableUser(`short_code_${randomUUID()}`, PASSWORD);
+    const roomId = await createRoom(HOMESERVER, user.accessToken, { name: 'Orbit workshop' });
+    const send = (content: Record<string, unknown>) =>
+      sendRoomMessage(HOMESERVER, user.accessToken, roomId, { msgtype: 'm.text', ...content });
+    const root = await send({ body: 'Workshop notes' });
+    const relation =
+      surface === 'thread'
+        ? {
+            'm.relates_to': {
+              rel_type: 'm.thread',
+              event_id: root,
+              is_falling_back: true,
+              'm.in_reply_to': { event_id: root },
+            },
+          }
+        : {};
+    await send({ body: 'Example orbit plan:', ...relation });
+    // Wide enough to reach the pill horizontally, but short enough not to fit it below the buttons.
+    const source =
+      'const plan = scheduleOrbit({ phase: workshop.rehearsal, equipment: supplies.telescope });';
+    const target = await send({
+      ...relation,
+      body: `\`\`\`js\n${source}\n\`\`\``,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<pre><code class="language-javascript">${source}\n</code></pre>`,
+    });
+    const adjacent = await send({
+      ...relation,
+      body: 'Workshop reference',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<a href="https://example.invalid/workshop">Workshop reference</a>',
+    });
+    // Give the timeline enough history to scroll the example past the header.
+    for (let index = 0; index < 32; index += 1) {
+      // eslint-disable-next-line no-await-in-loop -- Ordered Matrix history.
+      await send({ body: `Notebook entry ${index + 1}\nAnother sample note`, ...relation });
+    }
+
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...user });
+    await seedRoomOverviewState({ page, roomId, userId: user.userId, viewMode: 'classic' });
+    const query = surface === 'thread' ? `?threadId=${encodeURIComponent(root)}` : '';
+    await page.goto(`/home/${encodeURIComponent(roomId)}/${encodeURIComponent(target)}/${query}`, {
+      waitUntil: 'domcontentloaded',
+    });
+    const scope = surface === 'thread' ? page.locator('[data-thread-header-scroller]') : page;
+    const row = scope.locator(`[data-message-id="${target}"]`).first();
+    const block = row.locator('pre');
+    const wrap = block.getByRole('button', { name: 'Wrap lines', exact: true });
+    const copy = block.getByRole('button', { name: 'Copy code', exact: true });
+    const toolbar = row.locator('[data-message-toolbar]');
+    await expect(copy).toBeVisible();
+    await expect(row.locator('[data-message-sender-line]')).toHaveCount(0);
+
+    await positionShortCodeRow(row, 7);
+    await block.hover({ position: { x: 36, y: 45 } });
+    await expect(toolbar).toHaveCount(1);
+    await expect(toolbar).toBeHidden();
+    await wrap.click();
+    await expect(wrap).toHaveAttribute('aria-pressed', 'false');
+    await copy.click();
+    await expect(block.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+
+    await page.mouse.move(4, 4);
+    await row.focus();
+    await expect(toolbar).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(toolbar.locator('button:focus')).toHaveCount(1);
+    await page.keyboard.press('Shift+Tab');
+    await expect(row).toBeFocused();
+    await page.keyboard.press('Shift+F10');
+    await expect(page.getByRole('menuitem', { name: 'Copy Text', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    await row.blur();
+
+    await positionShortCodeRow(row, -65);
+    await block.hover({ position: { x: 36, y: 45 } });
+    await expect(toolbar).toBeVisible();
+    await scope
+      .locator(`[data-message-id="${adjacent}"]`)
+      .first()
+      .getByRole('link', { name: 'Workshop reference', exact: true })
+      .click({ trial: true });
+  });
+}

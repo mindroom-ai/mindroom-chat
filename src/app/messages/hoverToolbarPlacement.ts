@@ -67,9 +67,9 @@ const FOLD_BUTTON = '[data-message-fold] > * > [data-message-disclosure] > butto
 const WORKING_TOGGLE = '[data-collapsed-turn] > * > [data-message-disclosure-toggle]';
 const CANVAS_CARD = `[${INLINE_CANVAS_ATTRIBUTE}]`;
 const PRECEDING_CONTROLS = `${CANVAS_CARD}, ${WORKING_TOGGLE}`;
-const OBSTRUCTING_ACTIONS = `[data-file-actions], ${CANVAS_CARD}`;
+const OBSTRUCTING_ACTIONS = `[data-code-block-actions], [data-file-actions], ${CANVAS_CARD}`;
 // Controls within the row that the toolbar must clear as it travels.
-const CONTENT_ACTIONS = `[data-code-block-actions], ${OBSTRUCTING_ACTIONS}, [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`;
+const CONTENT_ACTIONS = `${OBSTRUCTING_ACTIONS}, [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`;
 /**
  * The tight wrapper around a message's sender name and timestamp at the start of its header row.
  * When wide enough to reach under the toolbar (narrow viewports or long names), the toolbar keeps
