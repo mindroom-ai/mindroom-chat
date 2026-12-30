@@ -273,18 +273,24 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher) => {
     const members = activeMemberships(session);
     const callerStillHere =
       !withdrawal.linked && members.some((member) => member.userId === ring.sender);
+    const hasOtherParticipant = members.some(
+      (member) => member.userId !== ring.sender && member.userId !== myUserId
+    );
     // A redial can already have replaced the withdrawal in room state. In the loaded timeline,
     // require the exact replaced event: the same state key can belong to several calls.
-    if (
-      connectedRoom === room.roomId ||
-      members.some((member) => member.userId === myUserId) ||
+    const callerWithdrew = () =>
       (!callerStillHere &&
         room
           .getLiveTimeline()
           .getState(EventTimeline.FORWARDS)
           ?.getStateEvents(EventType.GroupCallMemberPrefix)
           .some(withdrawal.matchesState)) ||
-      (withdrawal.linked && room.getLiveTimeline().getEvents().some(withdrawal.matchesLink))
+      (withdrawal.linked && room.getLiveTimeline().getEvents().some(withdrawal.matchesLink));
+    if (
+      connectedRoom === room.roomId ||
+      members.some((member) => member.userId === myUserId) ||
+      // The caller's withdrawal does not establish that another participant's call ended.
+      (!hasOtherParticipant && callerWithdrew())
     ) {
       finish(ring, true);
       return false;

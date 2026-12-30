@@ -679,6 +679,52 @@ describe('watchRings', () => {
     }
   });
 
+  it.each([
+    { evidence: 'current state only', bobPresent: true, handled: false, rings: true },
+    { evidence: 'loaded timeline only', bobPresent: true, handled: false, rings: true },
+    { evidence: 'current state only', bobPresent: false, handled: false, rings: false },
+    { evidence: 'current state only', bobPresent: true, handled: true, rings: false },
+  ])(
+    'catches up to a group ring ($evidence, Bob=$bobPresent, handled=$handled)',
+    async ({ evidence, bobPresent, handled, rings }) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(NOW + 1000);
+      const alice = '@alice:example.org';
+      const bob = '@bob:example.org';
+      const carol = '@carol:example.org';
+      const { mx, deliver, memberships, state } = syncingClient([], carol);
+      const ring = notification(
+        { 'm.relates_to': { rel_type: 'm.reference', event_id: '$alice-membership' } },
+        alice
+      );
+      const withdrawal = new MatrixEvent({
+        type: EventType.GroupCallMemberPrefix,
+        room_id: ring.getRoomId(),
+        event_id: '$alice-withdrawal',
+        state_key: `_${alice}_DEVICE_m.call`,
+        sender: alice,
+        origin_server_ts: NOW + 1000,
+        content: {},
+        unsigned: { replaces_state: '$alice-membership' },
+      });
+      await deliver(ring);
+      if (evidence === 'loaded timeline only') await deliver(withdrawal);
+      else state.push(withdrawal);
+      if (bobPresent)
+        memberships.push({ userId: bob, createdTs: () => NOW, isExpired: () => false });
+      if (handled)
+        sessionStorage.setItem(`mindroom.call.handledRings:${carol}`, `{"$ring":${NOW + 30_000}}`);
+
+      const { heard, stop } = watchHeard(mx);
+      try {
+        await deliver(ringIn('!direct:example.org', '$fresh', Date.now()));
+        expect(heard).toEqual(rings ? ['ring $ring', 'ring $fresh'] : ['ring $fresh']);
+      } finally {
+        stop();
+      }
+    }
+  );
+
   it('reads each event once, whether sync delivered it before or after it started', async () => {
     const { mx, deliver } = syncingClient();
     await deliver(ringIn('!a:example.org', '$before', Date.now()));
