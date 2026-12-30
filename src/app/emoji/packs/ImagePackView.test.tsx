@@ -1413,6 +1413,34 @@ it.each(['picker', 'media'])(
   }
 );
 
+it.each(['picker', 'media'])('reserves the edit lifetime during a stale %s', async (phase) => {
+  const { client, sync, write, expectWrite } = openPack('room', base);
+  const picker = deferred<File[]>();
+  vi.spyOn(dom, 'selectFile').mockReturnValueOnce(picker.promise);
+  const media = mockMedia(client);
+  await act(async () => click('Select'));
+  if (phase === 'media') await act(async () => picker.finish([birdFile()]));
+  const replacement = { images: { dog } };
+  act(() => {
+    sync({}, '$deleted');
+    sync(replacement, '$replacement');
+  });
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  expect(screen.getByRole('alert').textContent).toMatch(/Pack changed.*Reset/);
+  click('Reset');
+  click('Edit');
+  fireEvent.click(formField('Name', 'Replacement name').getByRole('button', { name: 'Save' }));
+  await act(async () => {
+    if (phase === 'picker') picker.finish([birdFile()]);
+    media.finish({ content_uri: bird.url });
+  });
+  expect(client.uploadContent).toHaveBeenCalledTimes(phase === 'picker' ? 0 : 1);
+  expect(screen.queryByText(':bird:')).toBeNull();
+  await apply();
+  expect(write).toHaveBeenCalledOnce();
+  expectWrite({ ...replacement, pack: { display_name: 'Replacement name' } });
+});
+
 it.each(['personal', 'room'])('can upload the first image in an empty %s pack', async (kind) => {
   const empty = kind === 'room' ? { pack: { display_name: 'Empty' }, images: {} } : {};
   const { client, expectWrite } = openPack(kind, empty);
