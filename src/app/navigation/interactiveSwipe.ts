@@ -5,6 +5,7 @@ import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepT
 import { hasOpenOverlay, OVERLAY_SELECTOR } from '../lib/openOverlay';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { isIOSStandaloneWebApp } from '../native/nativeSso';
+import { touchOnly } from '../ui/styles/pointerMedia';
 import {
   createSwipeTracker,
   EDGE_DISCRETE_MIN_PX,
@@ -885,7 +886,7 @@ const handleWindowTouchStartCapture = (event: TouchEvent) => {
 const startsOnTouchOnlyScrollbarThumb = (event: TouchEvent) =>
   event.target instanceof Element &&
   !!event.target.closest('[data-scrollbar-thumb]') &&
-  window.matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches;
+  window.matchMedia(touchOnly).matches;
 
 const handleWindowTouchStart = (event: TouchEventWithFlag) => {
   if (claimedTouchStartEvents.has(event)) return;

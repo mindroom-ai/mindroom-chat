@@ -1,8 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-
-const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
-const mouseOrHybrid = 'not all and (pointer: coarse), (any-pointer: fine)';
+import { mouseOrHybrid, touchOnly } from './styles/pointerMedia';
 
 /** A scroll container that keeps native scrolling but hides the platform scrollbar. */
 export const Viewport = style({

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { touchOnly } from '../../src/app/ui/styles/pointerMedia';
 import { loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -136,11 +137,7 @@ test.describe('touch scrollbar', () => {
   }) => {
     const { x, top } = await open(page);
     const track = page.getByRole('scrollbar', { name: 'Scroll example page' });
-    expect(
-      await page.evaluate(
-        () => matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches
-      )
-    ).toBe(true);
+    expect(await page.evaluate((query) => matchMedia(query).matches, touchOnly)).toBe(true);
     expect(await hitAt(page, x, top)).toBe('content');
 
     await track.press('End');
@@ -169,7 +166,8 @@ test.describe('touch scrollbar', () => {
       const revealedThumb = (await thumb(page).boundingBox())!;
       const y = revealedThumb.y + revealedThumb.height / 2;
       expect(await hitAt(page, revealedThumb.x + revealedThumb.width / 2, y)).toBe('thumb');
-      expect(await hitAt(page, edge, y)).toBe('thumb');
+      // The width transition can still be growing the hit area after the thumb reaches the end.
+      await expect.poll(() => hitAt(page, edge, y, { requireActive: true })).toBe('thumb');
       expect(await hitAt(page, inwardX, y)).toBe('content');
       expect(await hitAt(page, edge, revealedThumb.y - 2)).toBe('content');
       expect(
