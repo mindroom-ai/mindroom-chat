@@ -183,6 +183,7 @@ vi.mock('./RoomViewHeader', () => ({
         data-open-thread-id={props.openThreadId ?? ''}
         data-thread-id={props.threadId ?? ''}
       >
+        <h1 tabIndex={props.linkRoomName ? undefined : 0}>Room title</h1>
         {props.openPoll && !props.passive && (
           <button type="button" onClick={props.openPoll}>
             Run poll command
@@ -780,7 +781,7 @@ it('leaves the focus alone on a phone as the thread closes, which would raise th
   expect(document.activeElement).toBe(document.body);
 });
 
-it('does not focus the room composer on Back from a filling thread on a wide iPad', () => {
+it('focuses the room title on Back from a filling thread on a wide iPad', async () => {
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
   vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
   const { rerender } = renderView();
@@ -791,8 +792,11 @@ it('does not focus the room composer on Back from a filling thread on a wide iPa
   state.thread = undefined;
   rerenderView(rerender);
 
-  expect(document.activeElement).toBe(document.body);
-  fireEvent.keyDown(document.body, { key: 'a', code: 'KeyA' });
+  const title = screen.getByRole('heading', { name: 'Room title' });
+  expect(document.activeElement).toBe(title);
+  await act(async () => {
+    fireEvent.keyDown(title, { key: 'a', code: 'KeyA' });
+  });
   expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
 });
 

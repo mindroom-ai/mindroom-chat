@@ -626,7 +626,7 @@ export function RoomView(props: RoomViewProps) {
   const { setLayout } = threadLayout;
   const showBeside = useCallback(() => setLayout('beside'), [setLayout]);
   const showFull = useCallback(() => setLayout('full'), [setLayout]);
-  // Don't raise the keyboard on phones, or on touch tablets after a passive exit.
+  // On touch tablets a passive exit keeps focus in the room without raising the keyboard.
   const hadColumn = useRef(false);
   useEffect(() => {
     const closed = hadColumn.current && !columnOpen;
@@ -634,9 +634,22 @@ export function RoomView(props: RoomViewProps) {
     if (!closed || phone) return;
     // Not before the card of a thread the keys left had its pass to show: the focus moves once.
     unlessCardTakesFocus((byKey) => {
-      if (phoneOrMobileTouch && !byKey) return;
-      const doc = areaRef.current?.ownerDocument;
-      if (doc && (!doc.activeElement || doc.activeElement === doc.body)) focusConversation();
+      const area = areaRef.current;
+      if (!area) return;
+      const doc = area.ownerDocument;
+      if (doc.activeElement && doc.activeElement !== doc.body) return;
+      if (byKey || !phoneOrMobileTouch) {
+        focusConversation();
+        return;
+      }
+      const title = area.querySelector<HTMLElement>('[data-room-header="true"] h1[tabindex="0"]');
+      if (
+        title &&
+        !title.closest('[inert], [hidden], [aria-hidden="true"]') &&
+        title.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false
+      ) {
+        title.focus({ preventScroll: true });
+      }
     });
   }, [columnOpen, focusConversation, phone, phoneOrMobileTouch, unlessCardTakesFocus]);
 
