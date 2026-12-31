@@ -860,7 +860,15 @@ test('capture: saves SDK-style previews and favicon media, including links from 
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
   const article = 'https://replay-fixture.test/article?a=1&b=2';
   const sidecar = 'https://replay-fixture.com/long-text';
+  const sealedLink = 'https://replay-fixture.com/sealed';
   const favicon = 'https://replay-fixture.com/favicon.ico';
+  const key = Buffer.alloc(32, 7);
+  const iv = Buffer.alloc(16, 5);
+  const cipher = crypto.createCipheriv('aes-256-ctr', key, iv);
+  const sealed = Buffer.concat([
+    cipher.update(JSON.stringify({ body: `Sealed ${sealedLink}` })),
+    cipher.final(),
+  ]);
   const articlePreview = { 'og:title': 'Example article', 'og:image': 'mxc://example.test/card' };
   const iconPreview = { 'og:image': 'mxc://example.test/icon', 'matrix:image:size': 4 };
   const ts = BASE_TS + 123;
@@ -895,6 +903,14 @@ test('capture: saves SDK-style previews and favicon media, including links from 
                     'io.mindroom.long_text': { version: 2 },
                     url: 'mxc://example.test/long',
                   }),
+                  message('$sealed', {
+                    'io.mindroom.long_text': { version: 2 },
+                    file: {
+                      url: 'mxc://example.test/sealed',
+                      key: { k: key.toString('base64url') },
+                      iv: iv.toString('base64'),
+                    },
+                  }),
                   message('$too-large', {
                     'io.mindroom.long_text': { version: 2 },
                     url: 'mxc://example.test/huge',
@@ -919,6 +935,7 @@ test('capture: saves SDK-style previews and favicon media, including links from 
     const mediaId = endpoint.split('/').at(-1);
     if (mediaId === 'long')
       return Response.json({ body: `Visit ${sidecar} and https://unavailable.test/next` });
+    if (mediaId === 'sealed') return new Response(sealed);
     if (mediaId === 'huge' && endpoint.startsWith('/_matrix/media/v3/')) {
       return new Response(null, { headers: { 'content-length': String(2 * 1024 * 1024 + 1) } });
     }
@@ -950,12 +967,15 @@ test('capture: saves SDK-style previews and favicon media, including links from 
     [legacy, sidecar, bucket, 'follow'],
     [modern, 'https://unavailable.test/next', bucket, 'follow'],
     [legacy, 'https://unavailable.test/next', bucket, 'follow'],
+    [modern, sealedLink, bucket, 'follow'],
+    [legacy, sealedLink, bucket, 'follow'],
     [modern, favicon, null, 'error'],
   ]);
   assert.deepEqual(Object.keys(manifest.blobIndex).sort(), [
     'example.test/card',
     'example.test/icon',
     'example.test/long',
+    'example.test/sealed',
   ]);
   assert.equal(manifest.stats.blobsSkipped, 1);
   assert.equal(manifest.stats.blobsTooLarge, 1);

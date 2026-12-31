@@ -114,7 +114,7 @@ node scripts/perf/replay/server.mjs --capture /tmp/mindroom-replay-capture \
 #### Replay tests
 
 ```bash
-node --test scripts/perf/replay/{replay,anonymize}.test.mjs  # also run by `just script-tests`
+node --test scripts/perf/replay/{replay,anonymize,fidelity}.test.mjs  # also run by `just script-tests`
 npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just test`
 ```
 

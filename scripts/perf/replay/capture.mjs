@@ -42,7 +42,7 @@ export function parseMxcUri(uri) {
 /** Collect deduplicated `mxc://` refs, prioritizing `io.mindroom.long_text` sidecars over media. */
 export function extractMxcReferences(snapshot, liveEntries = []) {
   const byKey = new Map();
-  const add = (uri, priority, longTextTs) => {
+  const add = (uri, priority, longTextTs, encryptedFile) => {
     const parsed = parseMxcUri(uri);
     if (!parsed) return;
     const key = `${parsed.server}/${parsed.mediaId}`;
@@ -57,6 +57,7 @@ export function extractMxcReferences(snapshot, liveEntries = []) {
         key,
         priority,
         ...(longTextTs !== undefined ? { longTextTs } : {}),
+        ...(longTextTs !== undefined && encryptedFile?.key ? { encryptedFile } : {}),
       });
     }
   };
@@ -65,7 +66,7 @@ export function extractMxcReferences(snapshot, liveEntries = []) {
     const longText = isRecord(c['io.mindroom.long_text']);
     const p = longText ? 1 : 2;
     add(c.url, p, longText ? (ts ?? 0) : undefined);
-    add(c.file?.url, p, longText ? (ts ?? 0) : undefined);
+    add(c.file?.url, p, longText ? (ts ?? 0) : undefined, c.file);
     add(c.avatar_url, 2);
     add(c.info?.thumbnail_url, 2);
     add(c.info?.thumbnail_file?.url, 2);
@@ -218,6 +219,17 @@ async function paginateGet(
     cursor = next;
   }
   return items.slice(0, maxItems);
+}
+
+/** The text of a long-text file. MindRoom encrypts these files even in unencrypted rooms. */
+function readLongText(buffer, encryptedFile) {
+  if (!encryptedFile) return buffer.toString('utf8');
+  const decipher = crypto.createDecipheriv(
+    'aes-256-ctr',
+    Buffer.from(encryptedFile.key.k, 'base64url'),
+    Buffer.from(encryptedFile.iv, 'base64')
+  );
+  return Buffer.concat([decipher.update(buffer), decipher.final()]).toString('utf8');
 }
 
 const decodeUrlEntities = (value) => value.replace(/&(?:amp|#38|#x26);/gi, '&');
@@ -566,7 +578,7 @@ export async function runCapture(options) {
   for (const ref of refs.filter((entry) => entry.priority === 1)) {
     const buffer = await download(ref);
     if (!capturePreviews || !buffer || ref.longTextTs === undefined) continue;
-    const text = buffer.toString('utf8');
+    const text = readLongText(buffer, ref.encryptedFile);
     let body;
     try {
       body = JSON.parse(text);

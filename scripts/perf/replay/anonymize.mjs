@@ -21,6 +21,7 @@ const keys = set(`
   io.mindroom.scheduled_run io.mindroom.silent_scheduled ended_at_ms prompt_preview started_at_ms trigger_event_id generated_at message_count tool m.voice subagent initial_enrichment_complete
   md activity ins del len set compactions doc job_ids source_type trigger triage scheduler_id workflow slot_id slot_room_id scheduled_for_ms execution_id queued_at queue_depth
   global override underride room sender content conditions pattern actions push_rules rule_id default profile_tag event_match contains_display_name room_member_count sender_notification_permission
+  from from_name to to_name sent_at more role xyz.amorgan.blurhash io.mindroom.conversation failure_reason code background_job_id io.mindroom.run_error_action com.mindroom.message_received_depth
   io.mindroom.preview og:title og:description og:site_name og:image og:image:alt og:image:height og:image:width og:image:type og:video og:video:type og:video:width og:video:height og:type og:url twitter:card matrix:image:size author handle media media_thumbnail media_type thumbnail quote width height bitrate layout thumbnail_width thumbnail_height
 `);
 const enumValues = {
@@ -63,6 +64,7 @@ const enumValues = {
     /^(?:article|website|profile|video(?:\.(?:movie|episode|tv_show|other))?|music\.[a-z_]+|object)$/,
   'io.mindroom.stream_status':
     /^(?:streaming|completed|complete|final|failed|cancelled|running|error|interrupted|pending|done)$/,
+  role: /^(?:attachment|caption)$/,
   'io.mindroom.mid_turn': /^(?:steer|queue|interrupt|new|drop|ignore|wait|queued|steered)$/,
 };
 const mimeKeys = set('contentType og:image:type og:video:type mime_type');
@@ -91,7 +93,7 @@ const maxBuffer = 24 * 1024 * 1024;
 function tool(command, args, input) {
   const run = spawnSync(command, args, {
     input,
-    timeout: 7000,
+    timeout: 120_000,
     maxBuffer,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -152,7 +154,7 @@ const mediaFormats = {
   'audio/webm': ['libopus', 'webm'],
   'audio/mp4': ['aac', 'mp4'],
   'audio/x-m4a': ['aac', 'mp4'],
-  'video/mp4': ['libx264rgb', 'mp4'],
+  'video/mp4': ['libx264', 'mp4'],
   'video/webm': ['libvpx-vp9', 'webm'],
 };
 function makeMedia(mime, width, height, duration, sampleRate = 48000, channels = 1, rate = '25') {
@@ -197,6 +199,10 @@ function makeMedia(mime, width, height, duration, sampleRate = 48000, channels =
     String(Math.max(0.001, duration - sampleTime)),
     isVideo ? '-c:v' : '-c:a',
     format[0],
+    // Browsers decode H.264 only as 4:2:0, which needs even sides.
+    ...(mime === 'video/mp4'
+      ? ['-preset', 'ultrafast', '-pix_fmt', width % 2 || height % 2 ? 'yuv444p' : 'yuv420p']
+      : []),
     ...(format[1] === 'mp4' ? ['-movflags', 'frag_keyframe+empty_moov'] : []),
     '-f',
     format[1],
@@ -224,10 +230,25 @@ function padContainer(data, mime, size) {
     chunk.write('free', 4);
     return Buffer.concat([data, chunk]);
   }
-  if (gap >= 4 && gap <= 65537 && mime === 'image/jpeg') {
+  if (gap >= 8 && mime === 'image/webp' && data.toString('latin1', 0, 4) === 'RIFF') {
+    // Chunks have even lengths, so an odd gap leaves the file one byte short.
+    const chunk = Buffer.alloc(gap - (gap % 2));
+    chunk.write('npAd', 0);
+    chunk.writeUInt32LE(chunk.length - 8, 4);
+    const padded = Buffer.concat([data, chunk]);
+    padded.writeUInt32LE(padded.length - 8, 4);
+    return padded;
+  }
+  if (gap >= 4 && mime === 'image/jpeg') {
+    // One segment holds at most 65537 bytes, and none may be shorter than its 4-byte header.
     const chunk = Buffer.alloc(gap);
-    chunk.writeUInt16BE(0xffef);
-    chunk.writeUInt16BE(gap - 2, 2);
+    for (let at = 0; at < gap;) {
+      const left = gap - at;
+      const length = left <= 65537 ? left : Math.min(65537, left - 4);
+      chunk.writeUInt16BE(0xffef, at);
+      chunk.writeUInt16BE(length - 2, at + 2);
+      at += length;
+    }
     return Buffer.concat([data.subarray(0, 2), chunk, data.subarray(2)]);
   }
   return data;
@@ -654,6 +675,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       (key === 'reason' &&
         loc.some((v) => v === 'compaction' || v === 'io.mindroom.compactions') &&
         /^[a-z][a-z_]{0,45}$/.test(value)) ||
+      (key === 'code' && parent === 'error' && /^[a-z][a-z_]{0,45}$/.test(value)) ||
       (parent === 'tags' && tagNames.has(value))
     ) {
       scrub.count('enums');
@@ -668,6 +690,14 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       enumFallbacks.set(location, (enumFallbacks.get(location) ?? 0) + 1);
     }
     if (key === 'viewerDomain') return value;
+    if (key === 'xyz.amorgan.blurhash') {
+      scrub.count('blurhash');
+      return scrub.blurhash(value);
+    }
+    if (loc.includes('graph') && /^(?:from|to)(?:_name)?$/.test(key)) {
+      if (value === 'script') return value;
+      return key.endsWith('_name') ? scrub.text(value, ctx) : scrub.id(value);
+    }
     if (key === 'formatted_body' || key === 'html') {
       scrub.count('html');
       return scrub.html(value, ctx);

@@ -590,3 +590,55 @@ test('matches tool call display names, index and pending icon across nested mark
   assert.match(args, /^command=.*?, [\w]+="[\w]+", args=\{"[\w]+":true,"prompt":"[\w]+"\}$/);
   assert.doesNotMatch(args, /OrchidPhrase|Marigold|Meadow|Raven|Copper/);
 });
+
+test(
+  'keeps the byte size and dimensions of pictures, and replaces their blurhash',
+  { skip: !ffmpeg },
+  (t) => {
+    const { input, out } = fixture(t);
+    const manifest = readJson(input, 'manifest.json');
+    const snapshot = readJson(input, 'snapshot.json');
+    const formats = { 'image/webp': 'webp', 'image/jpeg': 'mjpeg', 'image/png': 'png' };
+    const blurhash = 'LKO2?U%2Tw=w]~RBVZRi};RPxuwH';
+    const pictures = Object.entries(formats).map(([mimetype, codec], i) => {
+      const { stdout } = spawnSync('ffmpeg', [
+        ...['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=64x48', '-frames:v', '1'],
+        ...['-c:v', codec, '-f', codec === 'webp' ? 'webp' : 'image2pipe', '-'],
+      ]);
+      // Far more padding than one JPEG segment holds.
+      const bytes = Buffer.concat([stdout, Buffer.alloc(200_000)]);
+      const file = digest(bytes).toString('hex');
+      fs.writeFileSync(path.join(input, 'blobs', file), bytes);
+      const uri = `mxc://media.example.org/picture_abcdefghijk${i}`;
+      manifest.blobIndex[uri.slice(6)] = { file, contentType: mimetype, bytes: bytes.length };
+      return event(`$picture${i}`, {
+        msgtype: 'm.image',
+        body: 'Garden',
+        url: uri,
+        info: { mimetype, size: bytes.length, w: 64, h: 48, 'xyz.amorgan.blurhash': blurhash },
+      });
+    });
+    snapshot.rooms[ids.room].threadRelations[ids.root].push(...pictures);
+    fs.writeFileSync(path.join(input, 'manifest.json'), JSON.stringify(manifest));
+    fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(snapshot));
+    anonymize({ in: input, out, seed: 3 });
+    const m = readJson(out, 'manifest.json');
+    const { threadRelations } = readJson(out, 'snapshot.json').rooms[m.primaryRoomId];
+    const clones = Object.values(threadRelations)[0].slice(-pictures.length);
+    for (const [i, { content: clone }] of clones.entries()) {
+      const { info } = pictures[i].content;
+      const bytes = readBlob(out, m, clone.url);
+      assert.ok(Math.abs(bytes.length - info.size) <= 1, `${info.mimetype} ${bytes.length}`);
+      const probe = spawnSync(
+        'ffprobe',
+        ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', '-'],
+        { input: bytes, encoding: 'utf8' }
+      );
+      assert.equal(probe.stdout.trim(), '64,48', probe.stderr);
+      const hash = clone.info['xyz.amorgan.blurhash'];
+      assert.equal(hash.length, blurhash.length);
+      assert.equal(hash[0], blurhash[0]);
+      assert.notEqual(hash, blurhash);
+    }
+  }
+);

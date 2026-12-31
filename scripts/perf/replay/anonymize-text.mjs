@@ -45,7 +45,7 @@ const codeWords = set(
 );
 // src/app/ui/toolNames.ts and MindRoom built-in tools.
 const tools = set(
-  `read_file read_file_chunk write_file save_file edit_file replace_file_chunk grep search_content search_files find_files ls list_files run_shell_command bash shell run_shell read_url read crawl scrape_webpage search_google search_news google_search web_search duckduckgo_search search_web search_memories list_memories get_memory add_memory update_memory delete_memory matrix_message schedule schedule_tool_call list_schedules edit_schedule cancel_schedule run_subagent continue_subagent spawn_subagent list_subagents send_subagent_message wait_for_subagent submit_task get_task cancel_task ask_question send_file read_skill load_skill list_skills use_skill execute_workflow run_workflow sleep think view_image generate_image generate_audio request_secret request_approval manage_todos todo job skill workflow_read workflow_write file_search requests web run_python agent_task fetch_url memory schedule_task list_jobs get_job cancel_job get_current_time room_info send_message download_file upload_file create_canvas read_canvas update_canvas list_agents create_trigger read_trigger update_trigger delete_trigger list_triggers`
+  `read_file read_file_chunk write_file save_file edit_file replace_file_chunk grep search_content search_files find_files ls list_files run_shell_command bash shell run_shell read_url read crawl scrape_webpage search_google search_news google_search web_search duckduckgo_search search_web search_memories list_memories get_memory add_memory update_memory delete_memory matrix_message schedule schedule_tool_call list_schedules edit_schedule cancel_schedule run_subagent continue_subagent spawn_subagent list_subagents send_subagent_message wait_for_subagent submit_task get_task cancel_task ask_question send_file read_skill load_skill list_skills use_skill execute_workflow run_workflow sleep think view_image generate_image generate_audio request_secret request_approval manage_todos todo job skill workflow_read workflow_write file_search requests web run_python agent_task fetch_url memory schedule_task list_jobs get_job cancel_job get_current_time room_info send_message download_file upload_file create_canvas read_canvas update_canvas list_agents create_trigger read_trigger update_trigger delete_trigger list_triggers attachment browser browser_control browser_read call_tool chat_ui code_mode compact_context complete_goal desktop_control desktop_read egress_credentials matrix_api_read matrix_api_write matrix_room matrix_voice_message pull_requests read_tool_output report_publishing run_desktop_shell scheduler search_knowledge_base serper skill_manage start_goal steer_subagent temporary_secrets thread_links thread_resolution thread_snooze thread_summary thread_tags thread_worktree tool_search triggers_read triggers_write view_file wait_goal website_read_url workflow`
 );
 // src/app/approvals/argumentFields.ts, LiveStepRow.tsx and the common MindRoom tool inputs.
 const argumentKeys = set(
@@ -402,6 +402,13 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       /^[\da-f-]+$/i.test(value.slice(prefix.length)) ? 'hex' : undefined
     );
   }
+  const base83 =
+    '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~';
+  // The first digit is the component grid and sets the length. The rest is colour: 1 digit of
+  // contrast, then a 24-bit average whose first base-83 digit is at most 28.
+  const blurhash = (v) =>
+    v.slice(0, 1) +
+    Array.from(v.slice(1), (_, i) => base83[Math.floor(random() * (i === 1 ? 29 : 83))]).join('');
   const agent = (v) =>
     v === 'router' || v === 'mindroom_router'
       ? v
@@ -870,6 +877,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   return {
     alias: opaqueId,
     agent,
+    blurhash,
     context,
     count,
     emoji,
