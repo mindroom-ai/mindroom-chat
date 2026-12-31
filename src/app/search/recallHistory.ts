@@ -62,7 +62,7 @@ import {
   keywordSummaryStamp,
   keywordTrust,
   keywordWireReceipt,
-  matchesKeywordEdit,
+  coveredKeywordEdits,
   matchesKeywordLive,
   possibleKeywordSource,
 } from './recallKeywordHistory';
@@ -764,6 +764,14 @@ export function startRecallHistory(
     const pending = (id: string) => dirty.has(id) || scan.pending.has(id);
     const blocked = (id: string) =>
       pending(id) || scan.removed.has(id) || redacted.has(id) || isKnownRedactedEventId(room, id);
+    const readOwner = async (id: string, winner: string) => {
+      const [{ queued }, raw, tombstones] = await Promise.all([
+        disk.store.reconcileSources(room.roomId, [], [winner]),
+        scan.sources.read([id]),
+        readCachedRedactedEventIds(sessionId, room.roomId, [winner]),
+      ]);
+      return queued[0] === undefined && !tombstones.has(winner) ? raw.get(id) : undefined;
+    };
     const clean = new Set<string>();
     const changedIds: string[] = [];
     const rebase: string[] = [];
@@ -780,44 +788,39 @@ export function startRecallHistory(
           receipt?.summary === (await keywordSummaryStamp(scan.winners.get(id)));
         const removed = scan.removed.has(id) && redacted.has(id);
         if (
-          !dirty.has(id) &&
-          matchesTitle &&
-          (removed ||
-            (!scan.removed.has(id) &&
-              (await matchesKeywordLive(live, receipt)) &&
-              (
-                await Promise.all(
-                  [...edits].map((edit) => matchesKeywordEdit(edit, receipt, receipts))
-                )
-              ).every(Boolean)))
+          dirty.has(id) ||
+          !matchesTitle ||
+          (!removed && (scan.removed.has(id) || !(await matchesKeywordLive(live, receipt))))
         ) {
-          if (matchesEntries || removed) {
-            const bundledId = receipt?.bundle?.eventId;
-            const edit = bundledId ? scan.live.get(bundledId) : undefined;
-            if (
-              !removed &&
-              bundledId &&
-              edit &&
-              edits.has(edit) &&
-              editTarget(edit) === id &&
-              scan.masked.has(bundledId) &&
-              !receipts.has(bundledId)
-            ) {
-              // The owner's exact bundle passed matchesKeywordEdit above; there is no edit row.
-              if (
-                blocked(id) ||
-                blocked(bundledId) ||
-                [...edits].some((edit) => pending(edit.getId() ?? ''))
-              ) {
-                changedIds.push(id);
-                return;
-              }
-              clean.add(bundledId);
-            }
-            clean.add(id);
-          } else if (!project && !rebased) rebase.push(id);
+          changedIds.push(id);
+          return;
+        }
+        const folded = removed
+          ? []
+          : await coveredKeywordEdits(edits, receipt, receipts, readOwner);
+        const winner = receipt?.bundle?.eventId;
+        if (
+          !folded ||
+          (winner &&
+            folded.length &&
+            (blocked(id) ||
+              blocked(winner) ||
+              folded.some(blocked) ||
+              [...edits].some((edit) => pending(edit.getId() ?? ''))))
+        ) {
+          changedIds.push(id);
+          return;
+        }
+        if (!matchesEntries && !removed) {
+          if (!project && !rebased) rebase.push(id);
           else changedIds.push(id);
-        } else changedIds.push(id);
+          return;
+        }
+        for (const source of folded) {
+          const edit = scan.live.get(source);
+          if (edit && edits.has(edit) && scan.masked.has(source)) clean.add(source);
+        }
+        clean.add(id);
       })
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;

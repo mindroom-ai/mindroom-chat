@@ -1,4 +1,4 @@
-import { EventType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { EventType, MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { recallRawBaseEvidence, recallRawEvidence } from '../event-store/cache/recallEvidence';
 import { matchesEnum } from '../lib/matchesEnum';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
@@ -10,6 +10,7 @@ import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { recallTerms } from './recallIndex';
 import { recallStamp } from './recallRevisionProof';
+import { editTarget } from './recallProjection';
 
 // Bump on projection or lexical-format changes, including dependencies whose behavior changes.
 const VERSION = 3;
@@ -54,19 +55,58 @@ export async function matchesKeywordLive(
   return !(comparison > 0 || (comparison === 0 && row.bundle?.stamp !== receipt.bundle?.stamp));
 }
 
-export async function matchesKeywordEdit(
-  edit: MatrixEvent,
+export async function coveredKeywordEdits(
+  edits: ReadonlySet<MatrixEvent>,
   receipt: KeywordSource | undefined,
-  receipts: ReadonlyMap<string, KeywordSource>
+  receipts: ReadonlyMap<string, KeywordSource>,
+  readOwner: (owner: string, winner: string) => Promise<Partial<IEvent> | undefined>
 ) {
-  const id = edit.getId();
-  if (!id) return true;
-  const stamp = await keywordWireReceipt(edit);
-  return (
-    !!stamp &&
-    (stamp.stamp === receipts.get(id)?.stamp ||
-      (receipt?.bundle?.eventId === id && stamp.stamp === receipt.bundle.stamp))
+  const observed = await Promise.all(
+    [...edits].flatMap((edit) => {
+      const id = edit.getId();
+      return id
+        ? [keywordWireReceipt(edit).then((wire) => ({ id, edit, stamp: wire?.stamp }))]
+        : [];
+    })
   );
+  const folded = observed.filter(({ id, stamp }) => !stamp || stamp !== receipts.get(id)?.stamp);
+  if (!folded.length) return [];
+  if (!receipt?.bundle) return undefined;
+  const { bundle } = receipt;
+  const winners = observed.filter(({ id }) => id === bundle.eventId);
+  let winner = winners[0]?.edit;
+  if (winner) {
+    if (winners.some(({ stamp }) => stamp !== bundle.stamp)) return undefined;
+  } else {
+    // An older replacement can arrive after the live winner was retired or never loaded.
+    const raw = await readOwner(receipt.id, bundle.eventId);
+    const cached = raw && (await keywordWireReceipt(new MatrixEvent(raw)));
+    const replacement = raw && getSameSenderBundledEdit(raw);
+    if (
+      !replacement ||
+      !cached ||
+      cached.stamp !== receipt.stamp ||
+      cached.bundle?.stamp !== bundle.stamp ||
+      cached.bundle?.eventId !== bundle.eventId
+    )
+      return undefined;
+    winner = new MatrixEvent(replacement);
+  }
+  const sender = winner.getSender();
+  if (!sender || winner.status || editTarget(winner) !== receipt.id) return undefined;
+  for (const { id, edit, stamp } of folded) {
+    const revision = getReplacementRevision(sender, edit.event);
+    if (
+      !stamp ||
+      !revision ||
+      edit.status ||
+      receipts.has(id) ||
+      editTarget(edit) !== receipt.id ||
+      (id !== bundle.eventId && compareReplacementRevision(revision, bundle) >= 0)
+    )
+      return undefined;
+  }
+  return folded.map(({ id }) => id);
 }
 export const keywordSummaryStamp = (info?: ThreadSummaryInfo) =>
   info

@@ -1462,7 +1462,7 @@ it('masks a cached revision for an SDK overlay and retires RAM when the edit com
 });
 
 it.each(['standalone peer', 'folded local', 'folded peer'] as const)(
-  'releases a live edit mask after a %s repair',
+  'releases live edit masks after a %s repair',
   async (mode) => {
     const folded = mode !== 'standalone peer';
     const peerWins = mode !== 'folded local';
@@ -1474,8 +1474,17 @@ it.each(['standalone peer', 'folded local', 'folded peer'] as const)(
     };
     const edit = {
       ...replacement(active, '$edit', original.event_id, 'repaired revision'),
-      origin_server_ts: 4,
+      origin_server_ts: 6,
     };
+    const earlier = folded
+      ? [
+          replacement(active, '$first', original.event_id, 'first fragment'),
+          {
+            ...replacement(active, '$draft', original.event_id, 'draft fragment'),
+            origin_server_ts: 6,
+          },
+        ]
+      : [];
     const key = recallTargetKey('message', active, original.event_id);
     const {
       mx,
@@ -1493,6 +1502,7 @@ it.each(['standalone peer', 'folded local', 'folded peer'] as const)(
       await settled(history);
       const event = new MatrixEvent(edit);
       if (!folded) await room!.addLiveEvents([event], { addToState: false });
+      earlier.forEach((row) => mx.emit(ClientEvent.Event, new MatrixEvent(row)));
       mx.emit(ClientEvent.Event, event);
       const query = parseRecallQuery('repaired');
       await vi.waitFor(async () =>
@@ -1512,24 +1522,27 @@ it.each(['standalone peer', 'folded local', 'folded peer'] as const)(
         if (work.action === 'commit' && result?.admitted?.includes(key)) committed = true;
         return result;
       });
-      const writeFolded = async (replacement: typeof edit) => {
+      const writeFolded = async (winner: typeof edit, others = earlier) => {
         const saved = source.persistThreadEventCacheSnapshotCommitted({
           sessionId: session,
           room: room!,
           threadId: '$root',
-          events: [new MatrixEvent(reply), new MatrixEvent(replacement)],
+          events: [
+            new MatrixEvent(reply),
+            ...[...others, winner].map((row) => new MatrixEvent(row)),
+          ],
         });
         expect(saved.rawEvents).toMatchObject([
           {
             event_id: original.event_id,
-            unsigned: { 'm.relations': { 'm.replace': replacement } },
+            unsigned: { 'm.relations': { 'm.replace': winner } },
           },
         ]);
         expect(await saved.write).toBe(true);
       };
       if (!peerWins) {
         // Same ID and rendered text, but this receipt does not prove the live wire revision.
-        await writeFolded({ ...edit, origin_server_ts: 3 });
+        await writeFolded({ ...edit, origin_server_ts: 5 }, earlier.slice(0, 1));
         await vi.waitFor(() => expect(committed).toBe(true));
         await saveRoomEventsToCacheCommitted(session, active, [raw(active, '$barrier', 'barrier')]);
         await vi.waitFor(async () =>
@@ -1548,7 +1561,7 @@ it.each(['standalone peer', 'folded local', 'folded peer'] as const)(
         expect(await searchRanks(peer, query, false)).toHaveLength(1);
         unblock.resolve();
       }
-      await vi.waitFor(async () => {
+      const durable = async () => {
         expect(history.entries.size).toBe(0);
         expect(await searchRanks(history, query, false)).toMatchObject([{ key }]);
         const revised = (await history.resolve([key])).get(key);
@@ -1558,13 +1571,28 @@ it.each(['standalone peer', 'folded local', 'folded peer'] as const)(
         });
         expect(history.semanticCurrent(revised!)).toBe(true);
         expect(await history.evidence(revised!)).toBeDefined();
-      });
+      };
+      await vi.waitFor(durable);
       if (folded) {
         expect(workSeen.mock.calls).toContainEqual([
           expect.objectContaining({ action: 'commit', dirty: ['$original'] }),
         ]);
       }
       expect(await searchRanks(history, parseRecallQuery('before'), false)).toEqual([]);
+      if (folded) {
+        const late = replacement(active, '$late', original.event_id, 'late fragment');
+        const previous = (await history.resolve([key])).get(key)!;
+        mx.emit(ClientEvent.Event, new MatrixEvent(late));
+        expect(history.semanticCurrent(previous)).toBe(false);
+        await vi.waitFor(durable);
+        const newer = { ...late, event_id: '$newer', origin_server_ts: 7 };
+        mx.emit(ClientEvent.Event, new MatrixEvent(newer));
+        await vi.waitFor(async () => {
+          const overlay = history.entries.get(key);
+          expect(overlay?.revision).toBe(newer.event_id);
+          expect(await history.evidence(overlay!)).toBeUndefined();
+        });
+      }
     } finally {
       unblock.resolve();
       peer?.stop();
