@@ -17,11 +17,12 @@ import {
   Thread,
 } from 'matrix-js-sdk';
 import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
-import { matchesEnum } from '../../lib/matchesEnum';
 import { SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
 import { Space } from './Space';
 import { SpaceHeaderLoneAction, SpaceHeaderPairedAction } from './SpaceHeader.css';
-import { type RenderedSpaceRoomSection, SpaceRoomSection } from './SpaceRoomSection';
+import { SpaceRoomSection } from './SpaceRoomSection';
+import type { RenderedSpaceRoomSection } from './spaceSectionHelpers';
+import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
 import { makeSubRoomCategoryId } from '../room-nav/SubRoomRows';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -58,9 +59,7 @@ const {
   rooms,
   screen,
   shortcutCalls,
-  stateListeners,
   subRooms,
-  timelineListeners,
 } = vi.hoisted(() => {
   const specs = {
     space: { id: '!garden:example.org', name: 'garden', space: true },
@@ -128,16 +127,12 @@ const {
     cachedRooms.set(roomId, room);
     return room;
   };
-  const listeners = new Set<(...args: unknown[]) => void>();
-  const timeline = new Set<(...args: unknown[]) => void>();
   return {
     rooms: { ids, of: roomOf },
     activeSpace: { roomId: ids.space },
     activityByRoom: activity,
     editableSpaces: editable,
-    focusRoute: { pathname: '/home/', search: '', navigate: vi.fn() },
-    stateListeners: listeners,
-    timelineListeners: timeline,
+    focusRoute: { pathname: '/home/', search: '', key: 'default', navigate: vi.fn() },
     moveSpaceRoomMock: vi.fn(async (): Promise<void> => undefined),
     removeSpaceChildMock: vi.fn(async (): Promise<void> => undefined),
     openCreateRoomMock: vi.fn(),
@@ -177,7 +172,7 @@ const setAccountData = vi.fn(async (_type: string, content: Record<string, unkno
 const sdkRooms = new Map<string, Room>();
 const eventBus = new EventEmitter();
 const getRoom = (roomId: string) => sdkRooms.get(roomId) ?? rooms.of(roomId);
-const client = {
+const client = Object.assign(eventBus, {
   getRoom,
   getRooms: () => Object.values(rooms.ids).map(getRoom),
   getUserId: () => '@alice:example.org',
@@ -185,22 +180,7 @@ const client = {
   getHomeserverUrl: () => 'https://example.org',
   getAccountData: (type: string) => (type === ROOM_ORDER ? roomOrderEvent : undefined),
   setAccountData,
-  on: (event: string, listener: (...args: unknown[]) => void) => {
-    if (matchesEnum(event, RoomStateEvent.Events)) stateListeners.add(listener);
-    if (matchesEnum(event, RoomEvent.Timeline)) timelineListeners.add(listener);
-    else eventBus.on(event, listener);
-  },
-  off: (event: string, listener: (...args: unknown[]) => void) => {
-    if (matchesEnum(event, RoomStateEvent.Events)) stateListeners.delete(listener);
-    if (matchesEnum(event, RoomEvent.Timeline)) timelineListeners.delete(listener);
-    else eventBus.off(event, listener);
-  },
-  removeListener: (event: string, listener: (...args: unknown[]) => void) => {
-    if (matchesEnum(event, RoomStateEvent.Events)) stateListeners.delete(listener);
-    if (matchesEnum(event, RoomEvent.Timeline)) timelineListeners.delete(listener);
-    else eventBus.off(event, listener);
-  },
-};
+});
 
 vi.mock('react-router-dom', async (importOriginal) => {
   const router = await importOriginal<typeof import('react-router-dom')>();
@@ -217,7 +197,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
       search: focusRoute.search,
       hash: '',
       state: null,
-      key: 'default',
+      key: focusRoute.key,
     }),
     useParams: () =>
       router.matchPath(SPACE_PATH, focusRoute.pathname)?.params ??
@@ -353,6 +333,40 @@ vi.mock('../useRoomListShortcuts', () => ({
     shortcutCalls.push(roomIds);
   },
 }));
+type MockRoomRowProps = {
+  room: { roomId: string };
+  selected?: boolean;
+  linkPath: string;
+  spaceId?: string;
+  removeFromSpaceId?: string;
+  subRoom?: boolean;
+  activityTimestamp?: number;
+};
+
+const renderMockRoomRow = (
+  {
+    room,
+    selected,
+    linkPath,
+    spaceId,
+    removeFromSpaceId,
+    subRoom,
+    activityTimestamp,
+  }: MockRoomRowProps,
+  marker: 'data-sortable-row' | 'data-static-row'
+) => (
+  <div
+    {...{ [marker]: true }}
+    data-row-room={room.roomId}
+    data-selected={selected ? 'true' : undefined}
+    data-link={linkPath}
+    data-space={spaceId}
+    data-remove-from-space={removeFromSpaceId}
+    data-sub-room={subRoom}
+    data-activity-ts={activityTimestamp}
+  />
+);
+
 vi.mock('../room-nav/SortableRoomList', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../room-nav/SortableRoomList')>()),
   SortableRoomGroup: ({
@@ -382,64 +396,10 @@ vi.mock('../room-nav/SortableRoomList', async (importOriginal) => ({
       {children}
     </div>
   ),
-  SortableRoomRow: ({
-    room,
-    selected: isSelected,
-    linkPath,
-    spaceId,
-    removeFromSpaceId,
-    subRoom,
-    activityTimestamp,
-  }: {
-    room: { roomId: string };
-    selected?: boolean;
-    linkPath: string;
-    spaceId?: string;
-    removeFromSpaceId?: string;
-    subRoom?: boolean;
-    activityTimestamp?: number;
-  }) => (
-    <div
-      data-row-room={room.roomId}
-      data-sortable-row
-      data-selected={isSelected ? 'true' : undefined}
-      data-link={linkPath}
-      data-space={spaceId}
-      data-remove-from-space={removeFromSpaceId}
-      data-sub-room={subRoom}
-      data-activity-ts={activityTimestamp}
-    />
-  ),
+  SortableRoomRow: (props: MockRoomRowProps) => renderMockRoomRow(props, 'data-sortable-row'),
 }));
 vi.mock('../room-nav/RoomNavItem', () => ({
-  RoomNavItem: ({
-    room,
-    selected: isSelected,
-    linkPath,
-    spaceId,
-    removeFromSpaceId,
-    subRoom,
-    activityTimestamp,
-  }: {
-    room: { roomId: string };
-    selected?: boolean;
-    linkPath: string;
-    spaceId?: string;
-    removeFromSpaceId?: string;
-    subRoom?: boolean;
-    activityTimestamp?: number;
-  }) => (
-    <div
-      data-row-room={room.roomId}
-      data-static-row
-      data-selected={isSelected ? 'true' : undefined}
-      data-link={linkPath}
-      data-space={spaceId}
-      data-remove-from-space={removeFromSpaceId}
-      data-sub-room={subRoom}
-      data-activity-ts={activityTimestamp}
-    />
-  ),
+  RoomNavItem: (props: MockRoomRowProps) => renderMockRoomRow(props, 'data-static-row'),
 }));
 vi.mock('../../spaces/lobby/spaceChildren', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../spaces/lobby/spaceChildren')>()),
@@ -480,9 +440,6 @@ vi.mock('../../matrix/hooks/useRoomCreators', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/hooks/useRoomCreators')>()),
   useRoomCreators: () => new Set(),
 }));
-vi.mock('../../matrix/hooks/useRoomPermissions', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../matrix/hooks/useRoomPermissions')>()),
-}));
 vi.mock('../../matrix/hooks/useRoomsNotificationPreferences', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/hooks/useRoomsNotificationPreferences')>()),
   getRoomNotificationMode: () => undefined,
@@ -515,10 +472,9 @@ describe('Space navigation', () => {
     activityByRoom.clear();
     focusRoute.pathname = '/home/';
     focusRoute.search = '';
+    focusRoute.key = 'default';
     focusRoute.navigate.mockReset();
     editableSpaces.clear();
-    stateListeners.clear();
-    timelineListeners.clear();
     eventBus.removeAllListeners();
     sdkRooms.clear();
     dragGroup.canMoveRoom = undefined;
@@ -527,9 +483,7 @@ describe('Space navigation', () => {
     categoryButtonStats.unmounts.clear();
     categoryButtonStats.renders.clear();
     moveSpaceRoomMock.mockReset();
-    moveSpaceRoomMock.mockImplementation(async () => undefined);
     removeSpaceChildMock.mockReset();
-    removeSpaceChildMock.mockImplementation(async () => undefined);
     openCreateRoomMock.mockReset();
     openCreateSpaceMock.mockReset();
     roomOrderEvent = undefined;
@@ -544,6 +498,8 @@ describe('Space navigation', () => {
     renderer!.root.findAll(
       (node) => typeof node.type === 'string' && 'data-row-room' in node.props
     );
+
+  const rowIds = () => rows().map((node) => node.props['data-row-room']);
 
   const headerOptions = () => renderer!.root.findByProps({ 'data-nav-options': 'Space Options' });
 
@@ -712,13 +668,7 @@ describe('Space navigation', () => {
     expect(
       spaceNameButtons().every((node) => node.findAllByProps({ dir: 'auto' }).length > 0)
     ).toBe(true);
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      joined,
-      designReview,
-      iconSketches,
-      interviews,
-      readingList,
-    ]);
+    expect(rowIds()).toEqual([joined, designReview, iconSketches, interviews, readingList]);
     expect(rows()[1]?.props['data-link']).toBe(getSpaceRoomPath(space, designReview));
     expect(rows()[1]?.props['data-space']).toBe(space);
     expect(shortcutCalls.at(-1)).toEqual([
@@ -747,11 +697,7 @@ describe('Space navigation', () => {
       });
     });
     expect(store.get(closedAtom).has(researchCategoryId)).toBe(true);
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      joined,
-      designReview,
-      iconSketches,
-    ]);
+    expect(rowIds()).toEqual([joined, designReview, iconSketches]);
     expect(sectionButtons()[2]!.props['data-closed']).toBe('true');
     expect(spaceNameButton('Research Group').props['aria-label']).toContain('Research Group');
     expect(unreadDots(spaceNameButton('Research Group'))).toHaveLength(1);
@@ -776,12 +722,7 @@ describe('Space navigation', () => {
     // Selecting the unread room keeps it visible under the collapsed header and clears the dot.
     focusRoute.pathname = getSpaceRoomPath(space, readingList);
     rerender();
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      joined,
-      designReview,
-      iconSketches,
-      readingList,
-    ]);
+    expect(rowIds()).toEqual([joined, designReview, iconSketches, readingList]);
     expect(unreadDots(spaceNameButton('Research Group'))).toHaveLength(0);
     expect(spaceNameButton('Research Group').props['aria-label']).toBeUndefined();
     expect(shortcutCalls).toEqual([[joined, designReview, iconSketches, readingList]]);
@@ -843,12 +784,7 @@ describe('Space navigation', () => {
       [iconSketches]: [design],
     });
     // Legacy lists-only data resolves space to manual: seedlings (joined) before compost (invited).
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      joined,
-      invited,
-      designReview,
-      iconSketches,
-    ]);
+    expect(rowIds()).toEqual([joined, invited, designReview, iconSketches]);
 
     // Switch Space to A to Z: compost (invited) sorts before seedlings (joined), lists stay intact.
     const aToZ = sortRadio(sortChoices(headerOptions()), 'A to Z');
@@ -864,12 +800,7 @@ describe('Space navigation', () => {
       },
       modes: { [space]: 'name' },
     });
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      invited,
-      joined,
-      designReview,
-      iconSketches,
-    ]);
+    expect(rowIds()).toEqual([invited, joined, designReview, iconSketches]);
 
     // Switching back to Custom order restores the preserved custom list without losing it.
     const custom = sortRadio(sortChoices(headerOptions()), 'Custom order');
@@ -877,12 +808,7 @@ describe('Space navigation', () => {
     await act(async () => {
       custom.props.onClick();
     });
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      joined,
-      invited,
-      designReview,
-      iconSketches,
-    ]);
+    expect(rowIds()).toEqual([joined, invited, designReview, iconSketches]);
   });
 
   const makeSdkRoom = (roomId: string) => {
@@ -899,7 +825,7 @@ describe('Space navigation', () => {
     vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
     sdk.store.storeRoom(room);
     sdkRooms.set(roomId, room);
-    room.on(RoomEvent.Timeline, (...args) => timelineListeners.forEach((fn) => fn(...args)));
+    room.on(RoomEvent.Timeline, (...args) => eventBus.emit(RoomEvent.Timeline, ...args));
     room.on(RoomEvent.Redaction, (...args) => eventBus.emit(RoomEvent.Redaction, ...args));
     room.on(RoomEvent.TimelineReset, (...args) => eventBus.emit(RoomEvent.TimelineReset, ...args));
     return room;
@@ -1017,73 +943,124 @@ describe('Space navigation', () => {
     ]);
   });
 
-  it('refreshes row times and Recent order on Back after cached history redacts a placed reply', async () => {
-    const { space, invited, joined } = rooms.ids;
-    const compost = makeSdkRoom(invited);
-    const seedlings = makeSdkRoom(joined);
-    const root = message(seedlings, 100);
-    const reply = message(seedlings, 300, root.getId());
-    await act(async () => {
-      await addLive(compost, message(compost, 200));
-      await seedlings.addLiveEvents([root, reply], { addToState: false, fromCache: true });
-    });
-    const thread = seedlings.getThread(root.getId()!);
-    expect(thread?.findEventById(reply.getId()!)).toBe(reply);
+  it.each(['placed', 'bundled'] as const)(
+    'refreshes row times and Recent order on Back after cached history redacts a %s reply',
+    async (placement) => {
+      const { space, invited, joined } = rooms.ids;
+      const compost = makeSdkRoom(invited);
+      const seedlings = makeSdkRoom(joined);
+      const root = message(seedlings, 100);
+      const reply = message(seedlings, 300, root.getId());
+      await act(async () => {
+        await addLive(compost, message(compost, 200));
+        if (placement === 'placed') {
+          await seedlings.addLiveEvents([root, reply], { addToState: false, fromCache: true });
+        } else {
+          await addLive(seedlings, root);
+          const title = message(seedlings, 350, root.getId());
+          title.event.content = {
+            ...title.getContent(),
+            msgtype: 'm.notice',
+            'io.mindroom.thread_summary': { version: 1, summary: 'Seedlings' },
+          };
+          const { hasServerSideSupport } = Thread;
+          Thread.hasServerSideSupport = FeatureSupport.Stable;
+          try {
+            seedlings.processListedThreadRoots(
+              [
+                new MatrixEvent({
+                  ...root.event,
+                  unsigned: {
+                    'm.relations': {
+                      'm.thread': {
+                        count: 2,
+                        latest_event: title.event,
+                        'io.mindroom.latest_reply': reply.event,
+                      },
+                    },
+                  },
+                }),
+              ],
+              false
+            );
+            expect(seedlings.getThread(root.getId()!)?.replyToEvent?.getId()).toBe(title.getId());
+          } finally {
+            Thread.hasServerSideSupport = hasServerSideSupport;
+          }
+        }
+      });
+      expect(seedlings.findEventById(reply.getId()!)).toBe(
+        placement === 'placed' ? reply : undefined
+      );
 
-    storeRoomOrder({ modes: { [space]: 'recent' }, showTimes: true });
-    focusRoute.pathname = getSpacePath(space);
-    const { rerender } = renderSpace([space, invited, joined], {
-      [invited]: [space],
-      [joined]: [space],
-    });
-    const before = [
-      [joined, 300],
-      [invited, 200],
-    ];
-    expect(rowsWithActivity()).toEqual(before);
-    focusRoute.pathname = getSpaceRoomPath(space, joined);
-    await act(async () => rerender());
-    expect(rows()[0]?.props['data-selected']).toBe('true');
+      storeRoomOrder({ modes: { [space]: 'recent' }, showTimes: true });
+      focusRoute.pathname =
+        placement === 'placed' ? getSpaceRoomPath(space, joined) : getSpacePath(space);
+      const { rerender } = renderSpace([space, invited, joined], {
+        [invited]: [space],
+        [joined]: [space],
+      });
+      const before = [
+        [joined, 300],
+        [invited, 200],
+      ];
+      expect(rowsWithActivity()).toEqual(before);
+      focusRoute.pathname = getSpaceRoomPath(space, joined);
+      focusRoute.search = `?threadId=${encodeURIComponent(root.getId()!)}`;
+      focusRoute.key = 'thread';
+      await act(async () => rerender());
+      expect(rows()[0]?.props['data-selected']).toBe('true');
 
-    const onRedaction = vi.fn();
-    seedlings.on(RoomEvent.Redaction, onRedaction);
-    const mapHistoryEvent = createPreferLiveEventMapper(
-      seedlings,
-      seedlings.client.getEventMapper()
-    );
-    await act(async () => {
-      const redactedBecause = {
-        event_id: '$400',
-        type: 'm.room.redaction',
-        room_id: seedlings.roomId,
-        sender: seedlings.myUserId,
-        origin_server_ts: 400,
-        redacts: reply.getId(),
-        content: {},
-        unsigned: {},
-      };
-      expect(
-        mapHistoryEvent({
-          ...reply.event,
+      const onRedaction = vi.fn();
+      seedlings.on(RoomEvent.Redaction, onRedaction);
+      const redactionVersion = seedlings.redactionVersion;
+      await act(async () => {
+        const redactedBecause = {
+          event_id: '$400',
+          type: 'm.room.redaction',
+          room_id: seedlings.roomId,
+          sender: seedlings.myUserId,
+          origin_server_ts: 400,
+          redacts: reply.getId(),
           content: {},
-          unsigned: { redacted_because: redactedBecause },
-        })
-      ).toBe(reply);
-    });
-    expect(thread?.findEventById(reply.getId()!)).toBe(reply);
-    expect(reply.isRedacted()).toBe(true);
-    expect(onRedaction).not.toHaveBeenCalled();
-    expect(rowsWithActivity()).toEqual(before);
+          unsigned: {},
+        };
+        if (placement === 'placed') {
+          const mapHistoryEvent = createPreferLiveEventMapper(
+            seedlings,
+            seedlings.client.getEventMapper()
+          );
+          expect(
+            mapHistoryEvent({
+              ...reply.event,
+              content: {},
+              unsigned: { redacted_because: redactedBecause },
+            })
+          ).toBe(reply);
+          expect(seedlings.findEventById(reply.getId()!)).toBe(reply);
+        } else {
+          // Standalone history recovery replays the cached tombstone without publishing it as live.
+          seedlings.tryApplyRedaction(new MatrixEvent(redactedBecause), [], false);
+          expect(seedlings.redactionVersion).toBe(redactionVersion);
+          expect(seedlings.redactedBundledEdits.has(reply.getId()!)).toBe(true);
+        }
+      });
+      expect(getRoomActivityTimestamp(seedlings)).toBe(100);
+      expect(onRedaction).not.toHaveBeenCalled();
+      expect(rowsWithActivity()).toEqual(before);
 
-    const compostScans = vi.spyOn(compost, 'getThreads');
-    focusRoute.pathname = getSpacePath(space);
-    rerender();
-    expect(rowsWithActivity()).toEqual([
-      [invited, 200],
-      [joined, 100],
-    ]);
-    expect(compostScans).not.toHaveBeenCalled();
-  });
+      const compostScans = vi.spyOn(compost, 'getThreads');
+      if (placement === 'bundled') focusRoute.pathname = getSpacePath(space);
+      focusRoute.search = '';
+      focusRoute.key = 'default';
+      rerender();
+      expect(rowsWithActivity()).toEqual([
+        [invited, 200],
+        [joined, 100],
+      ]);
+      expect(compostScans).not.toHaveBeenCalled();
+    }
+  );
 
   it('updates cached activity when decryption and viewer trust change whether a reply counts', async () => {
     const { space, joined } = rooms.ids;
@@ -1235,7 +1212,7 @@ describe('Space navigation', () => {
       [designReview]: [design],
       [iconSketches]: [design],
     });
-    expect(timelineListeners.size).toBe(0);
+    expect(eventBus.listenerCount(RoomEvent.Timeline)).toBe(0);
 
     // Enable Show activity times and switch to Recent activity via Space Options.
     const showTimesRow = headerOptions().find((node) => node.props.role === 'menuitemcheckbox');
@@ -1247,12 +1224,7 @@ describe('Space navigation', () => {
       recentItem.props.onClick();
     });
 
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      joined,
-      invited,
-      iconSketches,
-      designReview,
-    ]);
+    expect(rowIds()).toEqual([joined, invited, iconSketches, designReview]);
     expect(
       renderer!.root.findByProps({ 'data-sortable-list': space }).props['data-reorder-disabled']
     ).toBe('true');
@@ -1262,56 +1234,39 @@ describe('Space navigation', () => {
     expect(
       rows().find((node) => node.props['data-row-room'] === invited)!.props['data-activity-ts']
     ).toBe(2000);
-    expect(timelineListeners.size).toBe(1);
+    expect(eventBus.listenerCount(RoomEvent.Timeline)).toBe(1);
 
     // Backfill, non-live events, m.replace edits, and state events do NOT move invited above joined.
     activityByRoom.set(invited, 9000);
-    const emitTimeline = (
-      roomId: string,
-      opts: {
-        type?: string;
-        stateKey?: string;
-        replace?: boolean;
-        redaction?: boolean;
-        backfill?: boolean;
-        live?: boolean;
-      }
-    ) => {
+    const emitTimeline = (opts: {
+      type?: string;
+      stateKey?: string;
+      replace?: boolean;
+      backfill?: boolean;
+      live?: boolean;
+    }) => {
       const event = {
-        getType: () => opts.type ?? (opts.redaction ? 'm.room.redaction' : 'm.room.message'),
+        getType: () => opts.type ?? 'm.room.message',
         getContent: () => ({}),
         getStateKey: () => opts.stateKey,
         getRelation: () => (opts.replace ? { rel_type: RelationType.Replace } : null),
         isRedacted: () => false,
-        isRedaction: () => Boolean(opts.redaction),
       };
       act(() => {
-        timelineListeners.forEach((fn) =>
-          fn(event, rooms.of(roomId), Boolean(opts.backfill), false, {
-            liveEvent: opts.live ?? true,
-          })
-        );
+        eventBus.emit(RoomEvent.Timeline, event, rooms.of(invited), Boolean(opts.backfill), false, {
+          liveEvent: opts.live ?? true,
+        });
       });
     };
-    emitTimeline(invited, { backfill: true });
-    emitTimeline(invited, { live: false });
-    emitTimeline(invited, { replace: true });
-    emitTimeline(invited, { type: 'com.example.room_features', stateKey: '' });
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      joined,
-      invited,
-      iconSketches,
-      designReview,
-    ]);
+    emitTimeline({ backfill: true });
+    emitTimeline({ live: false });
+    emitTimeline({ replace: true });
+    emitTimeline({ type: 'com.example.room_features', stateKey: '' });
+    expect(rowIds()).toEqual([joined, invited, iconSketches, designReview]);
 
     // Real live message moves invited above joined.
-    emitTimeline(invited, { live: true });
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      invited,
-      joined,
-      iconSketches,
-      designReview,
-    ]);
+    emitTimeline({ live: true });
+    expect(rowIds()).toEqual([invited, joined, iconSketches, designReview]);
 
     // Open sub-space Design Team options menu: Match space (Recent) is checked.
     const openDesignOptions = () => {
@@ -1341,12 +1296,7 @@ describe('Space navigation', () => {
       subAToZ.props.onClick();
     });
 
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      invited,
-      joined,
-      designReview,
-      iconSketches,
-    ]);
+    expect(rowIds()).toEqual([invited, joined, designReview, iconSketches]);
     expect(
       renderer!.root.findByProps({ 'data-sortable-list': design }).props['data-reorder-disabled']
     ).toBe('false');
@@ -1365,12 +1315,7 @@ describe('Space navigation', () => {
       resetMatch.props.onClick();
     });
 
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      invited,
-      joined,
-      iconSketches,
-      designReview,
-    ]);
+    expect(rowIds()).toEqual([invited, joined, iconSketches, designReview]);
     expect(
       rows().find((node) => node.props['data-row-room'] === iconSketches)!.props['data-activity-ts']
     ).toBe(4000);
@@ -1397,7 +1342,7 @@ describe('Space navigation', () => {
       [iconSketches]: [design],
     });
 
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([iconSketches, designReview]);
+    expect(rowIds()).toEqual([iconSketches, designReview]);
     expect(
       rows().find((node) => node.props['data-row-room'] === iconSketches)!.props['data-activity-ts']
     ).toBe(4000);
@@ -1427,7 +1372,7 @@ describe('Space navigation', () => {
 
     // Organizer is hidden, yet Research inherits Recent and shows the global activity times.
     expect(spaceNameButtons().map(spaceNameText)).toEqual(['Research Group']);
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([readingList, interviews]);
+    expect(rowIds()).toEqual([readingList, interviews]);
     expect(
       renderer!.root.findByProps({ 'data-sortable-list': research }).props['data-reorder-disabled']
     ).toBe('true');
@@ -1463,9 +1408,10 @@ describe('Space navigation', () => {
     // Granting m.space.child permission on the organizer via RoomPowerLevels reveals it immediately.
     editableSpaces.add(organizer);
     act(() => {
-      stateListeners.forEach((listener) =>
-        listener({ getType: () => 'm.room.power_levels', getRoomId: () => organizer })
-      );
+      eventBus.emit(RoomStateEvent.Events, {
+        getType: () => 'm.room.power_levels',
+        getRoomId: () => organizer,
+      });
     });
     expect(sectionButtons().map((node) => node.props['data-category-id'])).toEqual([
       makeNavCategoryId(space, 'room'),
@@ -1541,7 +1487,7 @@ describe('Space navigation', () => {
       makeNavCategoryId(space, 'subspace', design),
       organizerCategoryId,
     ]);
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([joined, designReview]);
+    expect(rowIds()).toEqual([joined, designReview]);
     expect(shortcutCalls.at(-1)).toEqual([joined, designReview]);
     expect(unreadDots(spaceNameButton(rooms.of(organizer).name))).toHaveLength(1);
 
@@ -1552,11 +1498,7 @@ describe('Space navigation', () => {
       makeNavCategoryId(space, 'subspace', design),
       organizerCategoryId,
     ]);
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      joined,
-      designReview,
-      readingList,
-    ]);
+    expect(rowIds()).toEqual([joined, designReview, readingList]);
     const retainedRow = rows().find((node) => node.props['data-row-room'] === readingList)!;
     expect(retainedRow.props['data-remove-from-space']).toBe(research);
     expect(retainedRow.props['data-selected']).toBe('true');
@@ -1598,11 +1540,7 @@ describe('Space navigation', () => {
       organizerCategoryId,
       researchCategoryId,
     ]);
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([
-      joined,
-      designReview,
-      readingList,
-    ]);
+    expect(rowIds()).toEqual([joined, designReview, readingList]);
     const expandedRow = rows().find((node) => node.props['data-row-room'] === readingList)!;
     expect(expandedRow.props['data-sortable-row']).toBe(true);
     expect(expandedRow.props['data-static-row']).toBeUndefined();
@@ -1620,7 +1558,7 @@ describe('Space navigation', () => {
       makeNavCategoryId(space, 'subspace', design),
       organizerCategoryId,
     ]);
-    expect(rows().map((node) => node.props['data-row-room'])).toEqual([joined, designReview]);
+    expect(rowIds()).toEqual([joined, designReview]);
   });
 
   it('validates cross-section moves, calls moveSpaceRoom, guards in-flight moves, and appends only to manual targets', async () => {

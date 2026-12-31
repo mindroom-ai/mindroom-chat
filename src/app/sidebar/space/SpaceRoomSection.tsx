@@ -1,7 +1,6 @@
 import { type MouseEventHandler, useMemo, useReducer, useRef } from 'react';
 import classNames from 'classnames';
 import { useAtom, useAtomValue } from 'jotai';
-import type { Room } from 'matrix-js-sdk';
 import { NavCategory } from '../../ui/nav/NavItem';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
@@ -42,8 +41,6 @@ import { RetainedSpaceRoomRow, useSpaceRoomRowProps } from './RetainedSpaceRoomR
 import { SpaceSectionHeader } from './SpaceSectionHeader';
 import * as css from './SpaceRoomSection.css';
 
-export type { RenderedSpaceRoomSection };
-
 const EMPTY_CHILD_NODES: readonly SpaceSectionTreeNode<RenderedSpaceRoomSection>[] = [];
 
 const walkChain = (
@@ -70,9 +67,10 @@ export function useSpaceRoomSections(
   spaceId: string,
   selectedRoomId: string | undefined,
   parentSpaceId?: string,
-  { reuseActivityTimestamps = false }: { reuseActivityTimestamps?: boolean } = {}
+  activityRouteKey?: string
 ) {
   const client = useMatrixClient();
+  const reuseActivityTimestamps = activityRouteKey !== undefined;
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const visibleJoinedRoomIds = useVisibleRooms(joinedRoomIds);
   const directRoomIds = useAtomValue(mDirectAtom);
@@ -142,39 +140,39 @@ export function useSpaceRoomSections(
 
   const sectionsRef = useRef<RenderedSpaceRoomSection[]>([]);
   // Room times belong to the pane's structural scope, not to the current folds or selection.
-  const { activity, buildSections } = useMemo(() => {
-    const activity = reuseActivityTimestamps ? createRoomActivityCache() : undefined;
-    const buildSections = (
-      closedCategories: ReadonlySet<string>,
-      selectedRoomId: string | undefined
-    ) =>
-      buildRenderedSpaceSections({
-        client,
-        rawSections,
-        rootAncestors,
-        closedCategories,
-        roomToParents,
-        chatRooms,
-        roomOrders,
-        selectedRoomId,
-        sectionsRef,
-        readActivity: activity?.read,
-      });
-    return { activity, buildSections };
-  }, [
-    reuseActivityTimestamps,
-    client,
-    rawSections,
-    rootAncestors,
-    roomToParents,
-    chatRooms,
-    roomOrders,
-  ]);
+  const scope = useMemo(
+    () => ({
+      client,
+      rawSections,
+      rootAncestors,
+      roomToParents,
+      chatRooms,
+      roomOrders,
+      activity: reuseActivityTimestamps ? createRoomActivityCache() : undefined,
+    }),
+    [
+      reuseActivityTimestamps,
+      client,
+      rawSections,
+      rootAncestors,
+      roomToParents,
+      chatRooms,
+      roomOrders,
+    ]
+  );
 
   const sections = useMemo(() => {
     void activityVersion;
-    return buildSections(closedCategories, selectedRoomId);
-  }, [activityVersion, buildSections, closedCategories, selectedRoomId]);
+    // Back can change only the query, so Recent must re-read its cached room times on navigation.
+    void activityRouteKey;
+    return buildRenderedSpaceSections({
+      ...scope,
+      closedCategories,
+      selectedRoomId,
+      sectionsRef,
+      readActivity: scope.activity?.read,
+    });
+  }, [activityVersion, activityRouteKey, scope, closedCategories, selectedRoomId]);
 
   const sectionTree = useMemo(() => {
     type Node = SpaceSectionTreeNode<RenderedSpaceRoomSection>;
@@ -200,7 +198,7 @@ export function useSpaceRoomSections(
   }, [sections, spaceId, roomOrders]);
 
   const trackedSections = useMemo(() => sections.map(toActivityTrackedSection), [sections]);
-  useRoomActivityListener(trackedSections, bumpActivity, { cache: activity });
+  useRoomActivityListener(trackedSections, bumpActivity, { cache: scope.activity });
 
   const shortcutRoomIds = useMemo(
     () => collectShortcutRoomIds(sectionTree, selectedRoomId),
@@ -241,7 +239,7 @@ export function useSpaceRoomSections(
   };
 }
 
-export type SpaceRoomSectionProps = {
+type SpaceRoomSectionProps = {
   section: RenderedSpaceRoomSection;
   /** Nested descendant sub-space tree nodes under this section. */
   childNodes?: readonly SpaceSectionTreeNode<RenderedSpaceRoomSection>[];
@@ -279,10 +277,8 @@ export function SpaceRoomSection({
   const client = useMatrixClient();
   const previewPath = roomPath ?? ((roomId: string) => getSpaceRoomPath(spaceIdOrAlias, roomId));
   const rowProps = useSpaceRoomRowProps(previewPath, roomPath ? undefined : spaceId);
-  const spaceRoomProps = (room: Room) =>
-    rowProps(room, room.roomId === selectedRoomId, section.showTimes, section.readActivity);
   const sectionDrop = useRoomSectionDrop(section.spaceId);
-  const sectionSpace = client.getRoom(section.spaceId) ?? undefined;
+  const sectionSpace = client.getRoom(section.spaceId);
   if (!sectionSpace) return null;
   const parentSpace = section.parentSpaceId
     ? (client.getRoom(section.parentSpaceId) ?? undefined)
@@ -336,7 +332,7 @@ export function SpaceRoomSection({
                 const Row = inBranch ? RoomNavItem : SortableRoomRow;
                 return (
                   <Row
-                    {...spaceRoomProps(child)}
+                    {...rowProps(child, child.roomId === selectedRoomId, section)}
                     inBranch={inBranch || undefined}
                     branch={branch}
                     removeFromSpaceId={inBranch ? undefined : section.spaceId}

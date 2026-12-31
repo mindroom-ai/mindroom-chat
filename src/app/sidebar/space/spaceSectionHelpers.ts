@@ -208,7 +208,7 @@ export function useSpaceRoomDragMove({
   return { canMoveRoom, onMoveRoom };
 }
 
-export type BuildRenderedSpaceSectionsOptions = {
+type BuildRenderedSpaceSectionsOptions = {
   client: MatrixClient;
   rawSections: readonly SpaceRoomSectionData[];
   rootAncestors?: readonly string[];
