@@ -123,9 +123,8 @@ export function Reactions({
     myUserId ?? undefined,
     resolvedContent
   );
-  const display = resolvedContent && { content: resolvedContent, edit: editedEvent };
   const annotations = byFirstUse(
-    getRenderableAnnotationsByKey(relations, targetEvent, display).filter(
+    getRenderableAnnotationsByKey(relations, targetEvent, editedEvent).filter(
       ([key]) => !optionKeys.has(key)
     )
   );
@@ -137,7 +136,7 @@ export function Reactions({
   // The agent's 🛑 on its streaming reply is the reply's Stop. Pressed, it reads Stopping… while
   // that 🛑 stays; a new run brings a new 🛑.
   const stopEntry = annotations.find(([key, set]) =>
-    isAgentStopButton(key, [...set], targetEvent, display)
+    isAgentStopButton(key, [...set], targetEvent, editedEvent)
   );
   const stopMarker = [...(stopEntry?.[1] ?? [])]
     .find((e) => e.getSender() === targetEvent?.getSender())

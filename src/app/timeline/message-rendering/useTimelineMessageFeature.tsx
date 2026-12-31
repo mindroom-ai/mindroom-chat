@@ -288,7 +288,7 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
       const record =
         recordUsage &&
         !resend &&
-        !isStopReactionCommand(key, targetEvent, { content, edit: editedEvent }) &&
+        !isStopReactionCommand(key, targetEvent, editedEvent) &&
         !questionOptionReactionKeys(targetEvent, client.getUserId() ?? undefined, content).has(key);
       return sendReactionToggle(client, {
         room,

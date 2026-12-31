@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { keepSyncedEdits } from '../client/syncedEdits';
 import { getEditedEvent, getLatestMessageContent } from '../room';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
@@ -56,85 +56,121 @@ describe('isStaleStopReactionKey', () => {
   });
 
   it.each([
-    { status: 'streaming', priorFinish: false, live: true, stale: false },
-    { status: 'approval_pending', priorFinish: false, live: false, stale: false },
-    { status: 'completed', priorFinish: false, live: false, stale: true },
-    { status: 'streaming', priorFinish: true, live: true, stale: false },
-  ])(
-    'reads a corrected $status checkpoint (prior finish: $priorFinish)',
-    async ({ status, priorFinish, live, stale }) => {
-      const roomId = '!room:example.org';
-      const sender = '@agent:mindroom.chat';
-      const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
-      const room = new Room(roomId, mx, sender, { timelineSupport: true });
-      mx.store.storeRoom(room);
-      const raw = { room_id: roomId, sender, type: 'm.room.message' };
-      const reply = new MatrixEvent({
+    ['streaming', 'none', 'live'],
+    ['approval_pending', 'none', 'paused'],
+    ['completed', 'none', 'ended'],
+    ['streaming', 'prior', 'live'],
+    ['streaming', 'later', 'ended'],
+    ['running', 'tie-before', 'live'],
+    ['approval_pending', 'tie-after', 'ended'],
+  ] as const)('reads a corrected %s checkpoint with %s finish', async (status, finish, phase) => {
+    const live = phase === 'live';
+    const stale = phase === 'ended';
+    const roomId = '!room:example.org';
+    const sender = '@agent:mindroom.chat';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
+    const room = new Room(roomId, mx, sender, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    const raw = { room_id: roomId, sender, type: 'm.room.message' };
+    const reply = new MatrixEvent({
+      ...raw,
+      event_id: '$reply',
+      origin_server_ts: 1,
+      content: { msgtype: 'm.text', body: 'Thinking...', 'io.mindroom.stream_status': 'pending' },
+    });
+    await room.addLiveEvents([reply], { addToState: false });
+    const timeline = room.getUnfilteredTimelineSet();
+    const replace = async (id: string, ts: number, status?: string, extra = {}) => {
+      const edit = new MatrixEvent({
         ...raw,
-        event_id: '$reply',
-        origin_server_ts: 1,
-        content: { msgtype: 'm.text', body: 'Thinking...', 'io.mindroom.stream_status': 'pending' },
-      });
-      const timeline = room.getUnfilteredTimelineSet();
-      const replace = async (id: string, ts: number, status?: string) => {
-        const edit = new MatrixEvent({
-          ...raw,
-          event_id: id,
-          origin_server_ts: ts,
-          content: {
-            'm.new_content': {
-              msgtype: 'm.text',
-              body: id,
-              ...(status && { 'io.mindroom.stream_status': status }),
-            },
-            'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        event_id: id,
+        origin_server_ts: ts,
+        content: {
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: id,
+            ...extra,
+            ...(status && { 'io.mindroom.stream_status': status }),
           },
-        });
-        await room.relations.aggregateChildEvent(edit, timeline, reply);
-        expect(reply.replacingEvent()).toBe(edit);
-        return edit;
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        },
+      });
+      await room.relations.aggregateChildEvent(edit, timeline, reply);
+      expect(reply.replacingEvent()).toBe(edit);
+      return edit;
+    };
+    const display = () => {
+      const edit = getEditedEvent('$reply', reply, timeline);
+      return { content: getLatestMessageContent(reply, edit), edit };
+    };
+    const stop = keepSyncedEdits(mx);
+    try {
+      const finishId = finish === 'tie-before' ? '$a-finish' : '$z-finish';
+      const addFinish = async (ts: number) => {
+        mx.emit(ClientEvent.Event, await replace(finishId, ts, 'completed'));
       };
-      const display = () => {
-        const edit = getEditedEvent('$reply', reply, timeline);
-        return { content: getLatestMessageContent(reply, edit), edit };
-      };
-      const stop = keepSyncedEdits(mx);
-      try {
-        if (priorFinish) await replace('$prior-finish', 2, 'completed');
-        const checkpoint = await replace('$checkpoint', 3, status);
-        await replace('$correction', 4);
-        expect(reply.getContent()).not.toHaveProperty(['io.mindroom.stream_status']);
-        const view = display();
-        expect(view.content).toHaveProperty(['io.mindroom.stream_status'], status);
-        expect(isStaleStopReactionKey('🛑', reply, view)).toBe(stale);
-        expect(isStopReactionCommand('🛑', reply, view)).toBe(live);
-        expect(isAgentStopButton('🛑', [makeReactionEvent()], reply, view)).toBe(live);
-        expect(
-          getRenderableAnnotationsByKey(makeRelations(['🛑', '👍']), reply, view).map(
-            ([key]) => key
-          )
-        ).toEqual(stale ? ['👍'] : ['🛑', '👍']);
-
-        checkpoint.makeRedacted(
-          new MatrixEvent({ ...raw, type: 'm.room.redaction', redacts: '$checkpoint' }),
-          room,
-          false
+      if (finish === 'prior' || finish === 'tie-before')
+        await addFinish(finish === 'prior' ? 2 : 3);
+      const run = { version: 1, status: 'running' };
+      const checkpoint = await replace(
+        '$checkpoint',
+        3,
+        status === 'running' ? undefined : status,
+        {
+          'io.mindroom.tool_trace': { synthetic: true },
+          ...(status === 'running' && { 'io.mindroom.ai_run': run }),
+        }
+      );
+      if (finish === 'later' || finish === 'tie-after') await addFinish(finish === 'later' ? 4 : 3);
+      await replace('$correction', 5);
+      if (finish !== 'none' && finish !== 'prior') {
+        await room.addLiveEvents(
+          [
+            new MatrixEvent({
+              ...raw,
+              event_id: '$redaction',
+              origin_server_ts: 6,
+              type: 'm.room.redaction',
+              redacts: finishId,
+              content: { redacts: finishId },
+            }),
+          ],
+          { addToState: false }
         );
-        const withdrawn = display();
-        expect(withdrawn.content['io.mindroom.stream_status']).toBe(
-          priorFinish ? 'completed' : undefined
-        );
-        expect(isStopReactionCommand('🛑', reply, withdrawn)).toBe(false);
-        expect(isStaleStopReactionKey('🛑', reply, withdrawn)).toBe(priorFinish);
-
-        // An own newer revision stays authoritative while a row still shows the correction.
-        await replace('$newest', 5, live ? 'completed' : 'streaming');
-        expect(isStopReactionCommand('🛑', reply, view)).toBe(!live);
-      } finally {
-        stop();
+        expect(room.redactedBundledEdits.has(finishId)).toBe(true);
       }
+      expect(reply.getContent()).not.toHaveProperty(['io.mindroom.stream_status']);
+      const view = display();
+      if (status === 'running') expect(view.content).toHaveProperty(['io.mindroom.ai_run'], run);
+      else expect(view.content).toHaveProperty(['io.mindroom.stream_status'], status);
+      expect(isStaleStopReactionKey('🛑', reply, view.edit)).toBe(stale);
+      expect(isStopReactionCommand('🛑', reply, view.edit)).toBe(live);
+      expect(isAgentStopButton('🛑', [makeReactionEvent()], reply, view.edit)).toBe(live);
+      expect(
+        getRenderableAnnotationsByKey(makeRelations(['🛑', '👍']), reply, view.edit).map(
+          ([key]) => key
+        )
+      ).toEqual(stale ? ['👍'] : ['🛑', '👍']);
+
+      checkpoint.makeRedacted(
+        new MatrixEvent({ ...raw, type: 'm.room.redaction', redacts: '$checkpoint' }),
+        room,
+        false
+      );
+      const withdrawn = display();
+      expect(withdrawn.content['io.mindroom.stream_status']).toBe(
+        finish === 'prior' ? 'completed' : undefined
+      );
+      expect(isStopReactionCommand('🛑', reply, withdrawn.edit)).toBe(false);
+      expect(isStaleStopReactionKey('🛑', reply, withdrawn.edit)).toBe(finish !== 'none');
+
+      // An own newer revision stays authoritative while a row still shows the correction.
+      await replace('$newest', 7, live ? 'completed' : 'streaming');
+      expect(isStopReactionCommand('🛑', reply, view.edit)).toBe(!live);
+    } finally {
+      stop();
     }
-  );
+  });
 
   it('keeps the stop chip while the stream is active', () => {
     for (const status of ['pending', 'streaming']) {

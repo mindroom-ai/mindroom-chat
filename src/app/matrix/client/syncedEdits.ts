@@ -14,8 +14,16 @@ import {
   TERMINAL_STREAM_STATUSES,
   type ReplyPhase,
 } from '../protocol/aiRun';
-import { isEventOrderedAfter, isEventOrderedAfterKey } from '../editEvent';
-import { canReadAgentWireMetadata, getEventTrustRoomId } from '../protocol/untrustedContent';
+import {
+  getShallowSerializedReplacementEvent,
+  isEventOrderedAfter,
+  isEventOrderedAfterKey,
+} from '../editEvent';
+import {
+  canReadAgentWireMetadata,
+  getEventTrustRoomId,
+  isUsableEdit,
+} from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
 
 // The SDK puts an edit on its message, and among the message's relations, only once it decrypted
@@ -208,6 +216,17 @@ export const getLatestSyncedReplyRevision = (
     : current;
 };
 
+const getReplyEdits = (reply: MatrixEvent, room: Room | null | undefined): MatrixEvent[] => {
+  const id = reply.getId();
+  return (
+    (id &&
+      room?.relations
+        ?.getChildEventsForEvent(id, RelationType.Replace, reply.getType())
+        ?.getRelations()) ||
+    []
+  );
+};
+
 /**
  * The edit of `reply` by its sender that finished its stream, if the client has one. Of two copies
  * of one edit, the readable one: the server's copy bundled with the reply stays encrypted until the
@@ -220,12 +239,9 @@ export const getFinishingEdit = (
   const replyId = reply.getId();
   const room = client?.getRoom(reply.getRoomId());
   if (reply.isRedacted() || room?.redactedBundledEdits?.has(replyId ?? '')) return undefined;
-  const related =
-    replyId &&
-    room?.relations?.getChildEventsForEvent(replyId, RelationType.Replace, reply.getType());
   const candidates = [
     bundled,
-    ...(related ? related.getRelations() : []),
+    ...getReplyEdits(reply, room),
     reply.replacingEvent?.(),
     replyId ? finishingEdits.get(replyId) : undefined,
   ];
@@ -242,28 +258,39 @@ export const getFinishingEdit = (
   }, undefined);
 };
 
-/** Phase of the latest known revision, falling back to any shown or remembered finish. */
+/** Phase of the latest actual lifecycle revision, including a remembered finish. */
 export const getCurrentReplyPhase = (
   reply: MatrixEvent,
-  shown?: MatrixEvent,
-  displayed?: Record<string, unknown>
+  shown?: MatrixEvent
 ): ReplyPhase | undefined => {
-  const latest = latestRevision(reply, shown);
+  let evidence = latestRevision(reply, shown);
   const trusted = canReadAgentWireMetadata(reply.getSender(), reply.getRoomId?.());
-  // A corrected plaintext row can still show a live or paused checkpoint, newer than a prior
-  // finish. Its display phase is evidence only when no newer revision has a phase of its own.
-  if (
-    trusted &&
-    shown &&
-    displayed &&
-    latest !== reply &&
-    !reply.isEncrypted() &&
-    !getSyncedOwnReplyPhase(latest)
-  ) {
-    const phase = readReplyPhase(displayed);
-    if (phase) return phase;
+  const plaintext = trusted && !reply.isEncrypted?.();
+  if (plaintext && !getSyncedOwnReplyPhase(evidence)) {
+    const room = client?.getRoom(reply.getRoomId?.());
+    // A text-only correction has no lifecycle order of its own. Compare the real checkpoint's
+    // time and ID with the finish, including a finish that has since been redacted.
+    let checkpoint: MatrixEvent | undefined;
+    const bundled = getShallowSerializedReplacementEvent(reply);
+    for (const edit of [...getReplyEdits(reply, room), bundled]) {
+      if (
+        edit &&
+        edit.getSender() === reply.getSender() &&
+        !edit.isRedacted() &&
+        !room?.redactedBundledEdits?.has(edit.getId() ?? '') &&
+        edit.isRelation(RelationType.Replace) &&
+        edit.getRelation()?.event_id === reply.getId() &&
+        isUsableEdit(edit) &&
+        getSyncedOwnReplyPhase(edit) &&
+        (!checkpoint || isNewerEditCopy(edit, checkpoint))
+      ) {
+        checkpoint = edit;
+      }
+    }
+    evidence = checkpoint ?? evidence;
   }
-  return trusted && hasStreamEnded(reply, latest) ? 'ended' : getSyncedReplyPhase(latest);
+  if (trusted && hasStreamEnded(reply, evidence)) return 'ended';
+  return plaintext ? getSyncedOwnReplyPhase(evidence) : getSyncedReplyPhase(evidence);
 };
 
 const latestRevision = (reply: MatrixEvent, shown?: MatrixEvent): MatrixEvent =>

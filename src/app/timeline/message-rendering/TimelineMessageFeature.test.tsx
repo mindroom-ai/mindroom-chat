@@ -37,6 +37,7 @@ import {
 import { MessageLayout } from '../../preferences/settings';
 import { MessageEvent } from '../../matrix/types/room';
 import * as roomEdits from '../../matrix/room';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import { buildCanvasResponseContent } from '../../messages/canvas/canvasMessages';
@@ -640,18 +641,14 @@ it('uses the displayed question and Stop for reaction usage until their donor is
     'io.mindroom.stream_status': 'streaming',
   });
   const correction = replace('$corrected', 3, { body: 'Pick a city.' });
-  target.makeReplaced(correction);
-  const { renderer, update } = await mountFeature([
-    {
-      ...rowFor(target),
-      timelineSet: {
-        relations: {
-          getChildEventsForEvent: (_id: string, type: RelationType) =>
-            type === RelationType.Replace ? { getRelations: () => [donor, correction] } : undefined,
-        },
-      } as unknown as EventTimelineSet,
-    },
-  ]);
+  const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
+  const room = new Room(roomId, mx, sender, { timelineSupport: true });
+  mx.store.storeRoom(room);
+  const timelineSet = room.getUnfilteredTimelineSet();
+  await room.relations.aggregateChildEvent(donor, timelineSet, target);
+  await room.relations.aggregateChildEvent(correction, timelineSet, target);
+  const stop = keepSyncedEdits(mx);
+  const { renderer, update } = await mountFeature([{ ...rowFor(target), timelineSet }]);
   try {
     const message = () => renderer.root.findByType(Message);
     const pick = (key: string) =>
@@ -677,8 +674,6 @@ it('uses the displayed question and Stop for reaction usage until their donor is
     );
     expect(record).toHaveBeenCalledExactlyOnceWith(matrixClientMock, '👍');
 
-    const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
-    const room = new Room(roomId, mx, sender, { timelineSupport: true });
     donor.makeRedacted(
       new MatrixEvent({ ...raw, type: 'm.room.redaction', redacts: '$asked' }),
       room,
@@ -692,6 +687,7 @@ it('uses the displayed question and Stop for reaction usage until their donor is
     expect(record).toHaveBeenLastCalledWith(matrixClientMock, '🛑');
     expect(record).toHaveBeenCalledTimes(3);
   } finally {
+    stop();
     edited.mockRestore();
     latest.mockRestore();
     send.mockRestore();

@@ -5,6 +5,7 @@ import {
   type BrowserContextOptions,
   type Page,
 } from '@playwright/test';
+import type { IEvent } from 'matrix-js-sdk';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -488,7 +489,28 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
     await setHidden(page, false);
     await back.click();
     await expect(target).toContainText(PLACEHOLDER);
+    const listedFinish = page.waitForResponse(
+      async (response) => {
+        if (!response.ok() || !new URL(response.url()).pathname.endsWith(`${roomPath}/threads`))
+          return false;
+        const { chunk } = (await response.json()) as { chunk: IEvent[] };
+        const relations: unknown = chunk.find((root) => root.event_id === targetId)?.unsigned?.[
+          'm.relations'
+        ];
+        const bundle = (relations as { 'm.thread'?: Record<string, IEvent> } | undefined)?.[
+          'm.thread'
+        ];
+        return [bundle?.latest_event, bundle?.['io.mindroom.latest_reply']].some(
+          (reply) =>
+            reply?.event_id === pendingId &&
+            (reply.unsigned?.['m.relations'] as { 'm.replace'?: IEvent } | undefined)?.['m.replace']
+              ?.event_id === finishId
+        );
+      },
+      { timeout: 15_000 }
+    );
     sync.release();
+    await listedFinish;
 
     await expect.poll(() => sync.limitedEvents(world.roomId)).toContain(overlapId);
     expect(sync.limitedEvents(world.roomId)).toHaveLength(20);

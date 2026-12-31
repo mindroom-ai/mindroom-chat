@@ -9,8 +9,10 @@ import {
 } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { getEditedEvent } from '../../matrix/room';
 import { Reactions } from './Reactions';
 
 const { reactionRenderSpy, useMessageRenderer } = vi.hoisted(() => ({
@@ -510,29 +512,49 @@ describe('Reactions', () => {
   });
 
   it('uses the displayed checkpoint for the Stop button and its resend action', async () => {
-    const target = reply(AGENT, { body: 'Corrected' });
-    const editedEvent = new MatrixEvent({
-      event_id: '$correction',
-      sender: AGENT,
-      type: 'm.room.message',
-      content: {
-        'm.new_content': { body: 'Corrected' },
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$event' },
-      },
+    const roomId = '!room:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: AGENT });
+    const room = new Room(roomId, mx, AGENT, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    const timeline = room.getUnfilteredTimelineSet();
+    const raw = { room_id: roomId, sender: AGENT, type: 'm.room.message' };
+    const target = new MatrixEvent({
+      ...raw,
+      event_id: '$event',
+      content: { body: 'Thinking...' },
     });
-    target.makeReplaced(editedEvent);
-    const relations = stops([AGENT]);
-    const toggle = vi.fn(async () => true);
-    const renderer = render(
-      React.createElement(Reactions, {
-        ...stopProps(relations, target, toggle),
-        editedEvent,
-        resolvedContent: { body: 'Corrected', 'io.mindroom.stream_status': 'streaming' },
-      })
-    );
-    expect(shownLabel(renderer)).toBe('Stop reply');
-    await act(async () => stopChip(renderer).props.onClick());
-    expect(toggle).toHaveBeenCalledExactlyOnceWith('$event', '🛑', undefined, relations, true);
+    const checkpoint = { body: 'Working...', 'io.mindroom.stream_status': 'streaming' };
+    for (const [ts, content] of [checkpoint, { body: 'Corrected' }].entries()) {
+      await room.relations.aggregateChildEvent(
+        new MatrixEvent({
+          ...raw,
+          event_id: `$edit${ts}`,
+          origin_server_ts: ts + 1,
+          content: {
+            'm.new_content': content,
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$event' },
+          },
+        }),
+        timeline,
+        target
+      );
+    }
+    const stop = keepSyncedEdits(mx);
+    try {
+      const relations = stops([AGENT]);
+      const toggle = vi.fn(async () => true);
+      const renderer = render(
+        React.createElement(Reactions, {
+          ...stopProps(relations, target, toggle),
+          editedEvent: getEditedEvent('$event', target, timeline),
+        })
+      );
+      expect(shownLabel(renderer)).toBe('Stop reply');
+      await act(async () => stopChip(renderer).props.onClick());
+      expect(toggle).toHaveBeenCalledExactlyOnceWith('$event', '🛑', undefined, relations, true);
+    } finally {
+      stop();
+    }
   });
 
   it("makes Stop pressable again when taking back the earlier run's stop is refused", async () => {
