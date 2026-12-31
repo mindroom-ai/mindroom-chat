@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
+import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import { CompactRoomView } from './CompactRoomView';
 
 const ROOM_ID = '!room:example.org';
@@ -85,12 +86,13 @@ const room = {
   getThread: () => undefined,
   findEventById: (id: string) => roots.get(id),
 } as unknown as Room;
-const list = (threadRootIds: string[], onThreadClick = vi.fn()) => (
+const list = (threadRootIds: string[], onThreadClick = vi.fn(), filterScopeKey?: string) => (
   <CompactRoomView
     room={room}
     threadRootIds={threadRootIds}
     threadRecordMap={new Map()}
     onThreadClick={onThreadClick}
+    filterScopeKey={filterScopeKey}
     compactRoomScrollStateRef={{ current: new Map() }}
   />
 );
@@ -109,12 +111,131 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const mockIOSPlatform = () => vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone');
+const cardFor = (id = '$a') =>
+  document.querySelector<HTMLButtonElement>(`[data-thread-root-id="${id}"]`)!;
+const beginTouch = (target: Node, touch: ReturnType<typeof finger>) =>
+  fireEvent.touchStart(target, { touches: [touch] });
+const liftTouch = (target: Node, touch: ReturnType<typeof finger>) =>
+  fireEvent.touchEnd(target, { touches: [], changedTouches: [touch] });
+
+it('opens the same Compact thread on lift after a filter update', () => {
+  mockIOSPlatform();
+  const onThreadClick = vi.fn();
+  const { rerender } = render(list(['$a'], onThreadClick, 'before'));
+  const card = cardFor();
+  const leaf = card.querySelector('[title="$a"]')!;
+  const text = leaf.lastChild!;
+  expect(text).toBeInstanceOf(Text);
+  const clicks = vi.fn();
+  leaf.addEventListener('click', clicks);
+  const touch = finger(40, 60);
+  beginTouch(text, touch);
+
+  rerender(list(['$a'], onThreadClick, 'after'));
+  expect(cardFor()).toBe(card);
+  expect(card.querySelector('[title="$a"]')?.lastChild).toBe(text);
+  expect(liftTouch(text, touch)).toBe(false);
+  expect(onThreadClick).toHaveBeenCalledExactlyOnceWith('$a', undefined, ['$a']);
+  expect(clicks).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ target: leaf, detail: 1, pointerType: 'touch', pointerId: -1 })
+  );
+});
+
+it('does not open a Compact thread if its pressed card was removed', () => {
+  mockIOSPlatform();
+  const onThreadClick = vi.fn();
+  const { rerender } = render(list(['$a', '$b'], onThreadClick));
+  const original = cardFor();
+  const touch = finger(40, 60);
+  beginTouch(original, touch);
+
+  rerender(list(['$b'], onThreadClick));
+  expect(original.isConnected).toBe(false);
+  expect(liftTouch(cardFor('$b'), touch)).toBe(true);
+  expect(onThreadClick).not.toHaveBeenCalled();
+});
+
+it('resumes the Compact row glides when a stationary tap dismisses a parked tray', () => {
+  mockIOSPlatform();
+  const motion = standInForListMotion();
+  const onThreadClick = vi.fn();
+  const { rerender } = render(list(['$a', '$b'], onThreadClick));
+  const card = cardFor();
+  const row = card.closest<HTMLElement>('[data-motion-row]')!;
+  const track = card.closest<HTMLElement>('[data-compact-card-swipe="track"]')!;
+  const pointer = (type: string, clientX: number, pointerId: number) =>
+    fireEvent(
+      card,
+      new PointerEvent(type, {
+        bubbles: true,
+        clientX,
+        clientY: 60,
+        pointerId,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+    );
+
+  pointer('pointerdown', 250, 7);
+  pointer('pointermove', 240, 7);
+  pointer('pointermove', 140, 7);
+  pointer('pointerup', 140, 7);
+  act(() => {
+    vi.advanceTimersByTime(0);
+  });
+  expect(track.style.transform).not.toBe('');
+  expect(row.querySelector('[data-parked="true"]')).not.toBeNull();
+
+  rerender(list(['$b', '$a'], onThreadClick));
+  expect(motion.glided()).toEqual(['$b', '$a']);
+  const touch = finger(150, 60);
+  // jsdom does not interpolate the in-flight translate.
+  const computed = window.getComputedStyle.bind(window);
+  const showing = vi
+    .spyOn(window, 'getComputedStyle')
+    .mockImplementation((element, pseudo) =>
+      element.hasAttribute('data-motion-row')
+        ? ({ translate: '0px 40px' } as CSSStyleDeclaration)
+        : computed(element, pseudo)
+    );
+  pointer('pointerdown', 150, 9);
+  showing.mockRestore();
+  beginTouch(card, touch);
+  expect(row.style.transition).toBe('none');
+  pointer('pointerup', 150, 9);
+  expect(row.style.transition).toBe('none');
+  expect(liftTouch(card, touch)).toBe(false);
+  expect(track.style.transform).toBe('');
+  expect(onThreadClick).not.toHaveBeenCalled();
+  expect(motion.glided()).toEqual(['$b', '$a']);
+});
+
+it('does not open a Compact thread after moving away and back or a browser pan', () => {
+  mockIOSPlatform();
+  const onThreadClick = vi.fn();
+  render(list(['$a'], onThreadClick));
+  const card = cardFor();
+  const touch = finger(40, 60);
+  const lift = () => liftTouch(card, touch);
+  beginTouch(card, touch);
+  fireEvent.touchMove(card, { touches: [finger(40, 90)] });
+  fireEvent.touchMove(card, { touches: [touch] });
+  expect(lift()).toBe(true);
+  beginTouch(card, touch);
+  fireEvent.pointerCancel(card, { pointerType: 'touch', isPrimary: true });
+  expect(lift()).toBe(true);
+  expect(onThreadClick).not.toHaveBeenCalled();
+});
+
 describe('a long press on a compact thread card', () => {
   it("opens the thread's menu at the finger after a long press on its card, and the lift opens no thread", async () => {
+    mockIOSPlatform();
     const onThreadClick = vi.fn();
     render(list(['$a'], onThreadClick));
-    const shell = document.querySelector<HTMLElement>('[data-scroll-anchor="$a"]')!;
-    fireEvent.touchStart(shell, { touches: [finger(40, 60)] });
+    const card = cardFor();
+    const touch = finger(40, 60);
+    beginTouch(card, touch);
     act(() => {
       vi.advanceTimersByTime(LONG_PRESS_MS);
     });
@@ -122,7 +243,7 @@ describe('a long press on a compact thread card', () => {
     expect(menuProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ rootId: '$a', anchor: { x: 40, y: 60, width: 0, height: 0 } })
     );
-    expect(fireEvent.touchEnd(shell, { touches: [] })).toBe(false);
+    expect(liftTouch(card, touch)).toBe(false);
     expect(onThreadClick).not.toHaveBeenCalled();
   });
 
@@ -143,7 +264,6 @@ describe('a long press on a compact thread card', () => {
     const track = document.querySelector<HTMLElement>('[data-compact-card-swipe="track"]')!;
     vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 100));
     track.setPointerCapture = vi.fn();
-    // jsdom has no PointerEvent constructor; give the mouse event its touch pointer fields.
     const pointer = (type: string, x: number) => {
       const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 60 });
       Object.assign(event, { pointerId: 1, pointerType: 'touch', isPrimary: true });

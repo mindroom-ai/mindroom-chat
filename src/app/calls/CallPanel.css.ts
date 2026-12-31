@@ -88,12 +88,28 @@ export const BarFace = style({
   borderRadius: '50%',
 });
 
+export const callBody = createContainer();
+
 export const Body = style(
   lined('column', space.S300, {
     flex: '1 1 auto',
     minHeight: 0,
     overflowY: 'auto',
     padding: space.S300,
+    selectors: {
+      '&[tabindex="0"]:focus-visible': {
+        outline: `${toRem(2)} solid ${color.Primary.Main}`,
+        outlineOffset: toRem(-2),
+      },
+      '&:has(> [data-call-transcript-layout="subtitle"] [data-call-stage="voice"])': {
+        containerType: 'size',
+        containerName: callBody,
+        // In a short voice-only body, give the face and subtitle the vertical padding back.
+        // The split restores the usual margin when there is room for its overlay.
+        paddingBlock: 0,
+        minBlockSize: `calc(2 * ${space.S300})`,
+      },
+    },
   })
 );
 

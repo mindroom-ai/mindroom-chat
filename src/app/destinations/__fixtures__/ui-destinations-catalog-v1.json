@@ -7112,7 +7112,7 @@
       "question": "What does Activity show?"
     },
     {
-      "answer": "Open “Connections” from the sidebar or “Home Options” (⋮) in Home, or choose “Open Connections” in Settings → Agents & servers. Under “Agent Keys”, if your server offers it, expand an agent whose keys you can manage. For a service in its list, choose “Set key”, or open its “More actions” menu (⋯) for “Replace key” or “Use an API key instead” (“Use an API key instead of the account” if an account is connected); paste the key and press “Save”. For a new service, choose “Add service” and pick a preset or fill in the details. Choose “Paste a token instead” if the form offers it, enter the key, and press “Save service”. If the form shows accounts instead of a key field, choose “The account your tools use”, save the service, and add the key from its row as above. Services with a separate account or a GitHub App don’t take keys. MindRoom adds each key to matching requests the agent’s commands make; it doesn’t change which model the agent uses.",
+      "answer": "Open “Connections” from the sidebar or “Home Options” (⋮) in Home, or choose “Open Connections” in Settings → Agents & servers. Under “Agent Keys”, if your server offers it, expand an agent whose keys you can manage. For a service in its list, choose “Set key”, or open its “More actions” menu (⋯) for “Replace key” or “Use an API key instead” (“Use an API key instead of the account” if an account is connected); paste the key and press “Save”. For a new service, choose “Add service” and pick a preset or fill in the details. Choose “Paste a token instead” if the form offers it, enter the key, and press “Save service”. If the form shows accounts instead of a key field, choose “The account your tools use”, save the service, and add the key from its row as above. Services with a separate account or a GitHub App don’t take keys. MindRoom adds each key to matching requests the agent’s commands make; it doesn’t change which model the agent uses. If you ask the agent in chat to change a rule, read the destination and how the key is sent before choosing “Approve” or “Deny”.",
       "group": "connections",
       "id": "add-api-key",
       "keywords": [
@@ -7262,7 +7262,7 @@
       "question": "How do I back up my encryption keys?"
     },
     {
-      "answer": "Use “Show sub-agents” in the header or room menu (“More Options”, ⋮) when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“Stop task”), or “Stop all” in the bar when offered. “Stop reply” can leave jobs running but denies their pending and future approvals.",
+      "answer": "Use “Show sub-agents” in the header or room menu (“More Options”, ⋮) when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“Stop task”), or “Stop all” in the bar when offered. If a sub-agent job says “Failed”, press the arrow beside its name in the job bar or press its name in the list to see why it failed. “Stop reply” can leave jobs running but denies their pending and future approvals.",
       "group": "automation",
       "id": "background-jobs",
       "keywords": [
@@ -7343,7 +7343,7 @@
       "question": "How do I open the command palette and what can it find?"
     },
     {
-      "answer": "Use “Compact view” in the room header or the room menu (“More Options”, ⋮) when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. Choose “Use room default” in the menu when offered to clear your personal choice.",
+      "answer": "Use “Compact view” in the room header or the room menu (“More Options”, ⋮) when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. When a thread fills the room, use “Back” in its header to leave it, or swipe back from inside the thread on a phone, iPad, or Android tablet. Choose “Use room default” in the menu when offered to clear your personal choice.",
       "group": "threads",
       "id": "compact-view",
       "keywords": [
@@ -8523,7 +8523,7 @@
       "question": "How do I approve a tool call, auto-approve for a time, or stop auto-approval?"
     },
     {
-      "answer": "Use the phone icon in the room header, shown when calls are available. If it says “Start a call” or “Join the call”, it opens the call panel; press “Join” there to enter. During a call it says “Show the call” or “Hide the call”, and “End” in the panel leaves the call. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “Call an agent”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the room menu (“More Options”, ⋮) can offer “Transcribe a meeting”; in the Mac prompt, pick the meeting app, microphone, and conversation, then press “Transcribe”. In a regular call, use “Start Screenshare” to share your screen when offered, or the gear (“Settings”) to choose a microphone or camera when available.",
+      "answer": "Use the phone icon in the room header, shown when calls are available. If it says “Start a call” or “Join the call”, it opens the call panel; press “Join” there to enter. During a call it says “Show the call” or “Hide the call”, and “End” in the panel leaves the call. If the call view could not load, choose “Retry” to try again or “Close” to close the view without leaving. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “Call an agent”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the room menu (“More Options”, ⋮) can offer “Transcribe a meeting”; in the Mac prompt, pick the meeting app, microphone, and conversation, then press “Transcribe”. In a regular call, use “Start Screenshare” to share your screen when offered, or the gear (“Settings”) to choose a microphone or camera when available.",
       "group": "rooms-and-spaces",
       "id": "voice-call",
       "keywords": [

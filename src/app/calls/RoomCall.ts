@@ -671,7 +671,9 @@ export class RoomCall {
 
   private attachAudio(track: RemoteTrack) {
     // Once: a membership change can find a track before LiveKit reports its subscription.
-    if (track.kind !== Track.Kind.Audio || track.attachedElements.length > 0) return;
+    // LiveKit startAudio unmutes attached elements, including on its own autoplay retries.
+    if (!this.state.sound || track.kind !== Track.Kind.Audio || track.attachedElements.length > 0)
+      return;
     if (!this.audioHost) {
       const host = document.createElement('div');
       host.hidden = true;
@@ -682,7 +684,6 @@ export class RoomCall {
     this.audioElements.get(track)?.remove();
     const element = track.attach();
     this.audioElements.set(track, element);
-    element.muted = !this.state.sound;
     this.audioHost.append(element);
   }
 
@@ -725,11 +726,15 @@ export class RoomCall {
     if (!media) return;
     const members = this.memberIdentities();
     this.updateSubscriptions(media, members);
+    this.syncAudio(media, members);
+  }
+
+  private syncAudio(media: MediaRoom, members: Set<string>) {
     media.remoteParticipants.forEach((participant) => {
-      const member = members.has(participant.identity);
+      const plays = this.state.sound && members.has(participant.identity);
       participant.audioTrackPublications.forEach(({ track }) => {
         if (!track) return;
-        if (member) this.attachAudio(track);
+        if (plays) this.attachAudio(track);
         else this.detachAudio(track);
       });
     });
@@ -1806,11 +1811,10 @@ export class RoomCall {
   }
 
   setSound(on: boolean) {
-    this.audioHost?.querySelectorAll('audio').forEach((element) => {
-      // eslint-disable-next-line no-param-reassign
-      element.muted = !on;
-    });
+    if (this.state.sound === on) return;
     this.update({ sound: on });
+    // Leave subscriptions alone; just remove or restore their playback elements.
+    if (this.media) this.syncAudio(this.media, this.memberIdentities());
   }
 
   async setDevice(kind: CallDeviceKind, deviceId: string) {

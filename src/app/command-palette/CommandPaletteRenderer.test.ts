@@ -6,13 +6,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import '../ui/__tests__/kitSetup';
 import { CommandPaletteRenderer } from './CommandPaletteRenderer';
 import { commandPaletteOpenAtom } from './commandPaletteState';
-import type { CommandPaletteTab } from './commandPaletteTypes';
+import type {
+  CommandPaletteTab,
+  CommandPaletteThreadItem,
+  Executable,
+} from './commandPaletteTypes';
 
 const { hotkeyState, screenSizeState, sourceState, useCommandPaletteSourceMock } = vi.hoisted(
   () => {
     const state = {
       logoutAction: false,
       recallNotice: false,
+      threads: [] as Executable<CommandPaletteThreadItem>[],
     };
     const screenSize = {
       value: 'Desktop',
@@ -21,6 +26,7 @@ const { hotkeyState, screenSizeState, sourceState, useCommandPaletteSourceMock }
     return {
       hotkeyState: {
         apple: false,
+        ios: false,
         matcher: undefined as ((event: KeyboardEvent) => boolean) | undefined,
       },
       screenSizeState: screenSize,
@@ -51,7 +57,7 @@ const { hotkeyState, screenSizeState, sourceState, useCommandPaletteSourceMock }
             'message-layout': { title: 'Message Layout', items: [] },
             language: { title: 'App Language', items: [] },
           },
-          threads: [],
+          threads: state.threads,
           rooms: [],
           getUsers: () => [],
         };
@@ -72,15 +78,17 @@ afterAll(() => {
 
 afterEach(() => {
   hotkeyState.apple = false;
+  hotkeyState.ios = false;
   screenSizeState.value = 'Desktop';
   sourceState.logoutAction = false;
   sourceState.recallNotice = false;
+  sourceState.threads = [];
   useCommandPaletteSourceMock.mockClear();
 });
 
 vi.mock('../lib/user-agent', () => ({
   isMacOS: () => hotkeyState.apple,
-  isIOS: () => false,
+  isIOS: () => hotkeyState.ios,
 }));
 
 vi.mock('./commandPaletteItems', () => ({
@@ -149,7 +157,7 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
 const renderRenderer = (open?: CommandPaletteTab) => {
   const store = createStore();
   store.set(commandPaletteOpenAtom, open);
-  render(
+  const view = () =>
     React.createElement(
       Provider,
       { store },
@@ -159,9 +167,9 @@ const renderRenderer = (open?: CommandPaletteTab) => {
         'Open palette'
       ),
       React.createElement(CommandPaletteRenderer)
-    )
-  );
-  return store;
+    );
+  const { rerender } = render(view());
+  return Object.assign(store, { showArrival: () => rerender(view()) });
 };
 
 const dialog = () => screen.getByRole('dialog', { name: 'Command palette' });
@@ -171,6 +179,23 @@ const shell = () => dialog().querySelector<HTMLElement>('[data-command-palette-s
 function press(key: string, init?: KeyboardEventInit) {
   fireEvent.keyDown(document.activeElement!, { key, ...init });
 }
+
+const thread = (threadId: string, sortRank: number): Executable<CommandPaletteThreadItem> => ({
+  id: `thread:!room:example.org:${threadId}`,
+  kind: 'thread',
+  roomId: '!room:example.org',
+  threadId,
+  roomName: 'Room',
+  summaryText: `Thread ${threadId}`,
+  sortRank,
+  onSelect: vi.fn(),
+});
+
+const beginTouch = (target: Element) => {
+  const touch = { clientX: 40, clientY: 60, identifier: 1 };
+  fireEvent.touchStart(target, { touches: [touch] });
+  return () => fireEvent.touchEnd(target, { touches: [], changedTouches: [touch] });
+};
 
 describe('CommandPaletteRenderer', () => {
   it('opens from the shared atom, keeps focus when Tab switches tabs, and restores it on Escape', async () => {
@@ -196,6 +221,46 @@ describe('CommandPaletteRenderer', () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
     fireEvent.click(opener);
     expect(field()).toHaveProperty('value', '');
+  });
+
+  it('opens the original palette thread on lift after another result moves above it', () => {
+    hotkeyState.ios = true;
+    screenSizeState.value = 'Mobile';
+    const first = thread('$a', 2);
+    const second = thread('$b', 1);
+    sourceState.threads = [first, second];
+    const store = renderRenderer('threads');
+    const options = () => within(dialog()).getAllByRole('option');
+    const [option] = options();
+    const leaf = within(option!).getByText(first.summaryText);
+    const lift = beginTouch(leaf);
+
+    sourceState.threads = [first, { ...second, sortRank: 3 }];
+    store.showArrival();
+    expect(options()[1]).toBe(option);
+    expect(option).toContain(leaf);
+    expect(lift()).toBe(false);
+    expect(first.onSelect).toHaveBeenCalledOnce();
+    expect(second.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('cancels a palette tap on window blur or a query change even if the option stays mounted', () => {
+    hotkeyState.ios = true;
+    const row = thread('$a', 1);
+    sourceState.threads = [row];
+    renderRenderer('threads');
+    const option = () => within(dialog()).getByRole('option', { name: /Thread \$a/ });
+    const pressed = option();
+
+    const liftAfterBlur = beginTouch(pressed);
+    fireEvent.blur(window);
+    expect(liftAfterBlur()).toBe(true);
+
+    const liftAfterQuery = beginTouch(pressed);
+    fireEvent.change(field(), { target: { value: 'Thread' } });
+    expect(option()).toBe(pressed);
+    expect(liftAfterQuery()).toBe(true);
+    expect(row.onSelect).not.toHaveBeenCalled();
   });
 
   it('keeps empty All unchanged and takes Tab to the notice only from Messages', () => {

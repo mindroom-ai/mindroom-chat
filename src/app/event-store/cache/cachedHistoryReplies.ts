@@ -62,16 +62,22 @@ const loadChainSpan = async (
   { mx, sessionId, room, from, before }: CachedSpan & { before: CursorAnchor }
 ): Promise<MatrixEvent[]> => {
   const chainKey = getLinkedTimelines(timeline).at(-1) ?? timeline;
-  const end = lastReadEnds.get(chainKey) ?? before;
-  lastReadEnds.set(chainKey, before);
-  return loadCachedThreadEvents(mx, sessionId, room, from, end);
+  const previousEnd = lastReadEnds.get(chainKey);
+  // A historical jump skips latest-cache hydration. The first backward read must cover the
+  // rest of the boundary millisecond, including replies that sort after its first room event.
+  const pageEnd = previousEnd ? before : { ts: before.ts + 1, eventId: '' };
+  lastReadEnds.set(chainKey, pageEnd);
+  // A suffix-only room page can start after the old edge without moving it to a different time.
+  const start = from.ts === before.ts && from.eventId > before.eventId ? before : from;
+  return loadCachedThreadEvents(mx, sessionId, room, start, previousEnd ?? pageEnd);
 };
 
 /**
  * Keeps with `timeline`, for the Classic view, the thread replies (with their edits and reactions)
  * the cache holds for a span of room history that came from the cache: from its oldest saved
  * event `from` up to `before`, the earliest room event loaded before it, or with no `before`
- * everything newer.
+ * everything newer. The first backward read includes the whole boundary up to the next
+ * millisecond so it does not depend on a newer span having been hydrated.
  */
 export const keepCachedHistoryReplies = async ({
   timeline,

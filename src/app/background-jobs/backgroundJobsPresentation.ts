@@ -7,6 +7,11 @@ import {
   type BackgroundJob,
   type BackgroundJobWaitingOn,
 } from '../matrix/protocol/backgroundJobsContract';
+import {
+  isActiveSubagentStatus,
+  isFailedRun,
+  isRestartInterrupted,
+} from '../matrix/protocol/subagentFrame';
 import type { SubagentRun } from '../messages/live/subagentRunStore';
 import type { WorkflowRunEntry } from '../messages/live/workflowRunStore';
 import { workflowRunHeading } from '../messages/workflow-run/workflowRunLabels';
@@ -26,6 +31,8 @@ export type BackgroundJobsBarItem = {
   stopping: boolean;
   // It ended, and the bar keeps it while the agent's reply goes on; nothing is left to stop.
   finished: boolean;
+  // A held sub-agent job's outcome, distinct from its removal from the live jobs list.
+  heldSubagentOutcome?: HeldSubagentOutcome;
   // A sub-agent's run, which the room's Sub-agents panel shows: its row's name opens the panel.
   subagent: boolean;
   headline: string;
@@ -56,6 +63,34 @@ export type JobActivity = ToolActivity;
 export type JobKind = 'workflow' | 'subagent' | 'tool';
 
 export type JobState = 'running' | 'waiting' | 'stopping' | 'finished';
+
+type HeldSubagentOutcome =
+  'ended' | 'completed' | 'failed' | 'denied' | 'interrupted' | 'cancelled';
+
+const heldSubagentOutcomeOf = (
+  runId: string | undefined,
+  run: SubagentRun | undefined
+): HeldSubagentOutcome => {
+  // The newest turn in the session can describe the job, but cannot settle it.
+  if (!run || run.run !== runId) return 'ended';
+  const { meta } = run;
+  if (isActiveSubagentStatus(meta.status)) return 'ended';
+  return isRestartInterrupted(meta) ? 'interrupted' : meta.status;
+};
+
+export const heldJobLabel = (t: TFunction, outcome: HeldSubagentOutcome = 'completed'): string =>
+  outcome === 'ended' ? t('mindroomUi.backgroundJobs.ended') : t(`mindroomUi.subagents.${outcome}`);
+
+export const isCompletedJob = ({
+  finished,
+  heldSubagentOutcome = 'completed',
+}: BackgroundJobsBarItem): boolean => finished && heldSubagentOutcome === 'completed';
+
+export const isFailedJob = ({ heldSubagentOutcome, run }: BackgroundJobsBarItem): boolean =>
+  heldSubagentOutcome !== undefined &&
+  heldSubagentOutcome !== 'ended' &&
+  !!run &&
+  isFailedRun(run.meta);
 
 export type BackgroundJobsBarModel = {
   // How the jobs stand, the bar's name: one job's state and name, or how many run.
@@ -160,7 +195,7 @@ const joinJob = (
   }
   if (job.kind === 'subagent') {
     const run = runOfJob(runs, job);
-    // A job the bar holds after it ended is done, though its run's last frame may not be in yet.
+    // Don't show activity once the job ends, even if the run's last frame hasn't arrived yet.
     const activity =
       details && run && job.status !== FINISHED_JOB_STATUS ? runToolCall(run) : undefined;
     return {
@@ -256,6 +291,9 @@ export const presentBackgroundJobs = (
       ...(isWorkflow ? { workflow: job.workflow ?? '' } : {}),
       stopping,
       finished,
+      ...(subagent && finished
+        ? { heldSubagentOutcome: heldSubagentOutcomeOf(job.run, joined.run) }
+        : {}),
       state,
       subagent,
       ...(hint ? { hint } : {}),
@@ -335,22 +373,39 @@ export const presentBackgroundJobs = (
   if (several) {
     let title: string;
     if (inventoryHeading) title = inventoryHeading;
-    else if (finished)
-      title = t('mindroomUi.backgroundJobs.jobCountFinished', { count: jobs.length });
-    else if (total > jobs.length)
+    else if (finished) {
+      const count = jobs.length;
+      const failed = items.filter(isFailedJob).length;
+      if (failed > 0)
+        title = t('mindroomUi.backgroundJobs.jobCountEndedWithFailures', { count, failed });
+      else if (items.every(isCompletedJob))
+        title = t('mindroomUi.backgroundJobs.jobCountFinished', { count });
+      else title = t('mindroomUi.backgroundJobs.jobCountEnded', { count });
+    } else if (total > jobs.length)
       title = t('mindroomUi.backgroundJobs.jobCountShowing', { count: total, shown: jobs.length });
     else title = t('mindroomUi.backgroundJobs.jobCount', { count: jobs.length });
     return { title, heading: title, ...model };
   }
   const item = items[0]!;
   const tool = item.headline;
-  const heading =
-    inventoryHeading ??
-    (finished
-      ? t('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 })
-      : t('mindroomUi.backgroundJobs.jobTotal', { count: 1 }));
-  const one = { heading, ...model };
-  if (finished) return { title: t('mindroomUi.backgroundJobs.finished', { tool }), ...one };
+  if (finished) {
+    if (isCompletedJob(item)) {
+      return {
+        title: t('mindroomUi.backgroundJobs.finished', { tool }),
+        heading: t('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 }),
+        ...model,
+      };
+    }
+    const title = t('mindroomUi.backgroundJobs.heldStatus', {
+      status: heldJobLabel(t, item.heldSubagentOutcome),
+      tool,
+    });
+    return { title, heading: title, ...model };
+  }
+  const one = {
+    heading: inventoryHeading ?? t('mindroomUi.backgroundJobs.jobTotal', { count: 1 }),
+    ...model,
+  };
   if (item.stopping) return { title: t('mindroomUi.backgroundJobs.stoppingJob', { tool }), ...one };
   if (item.waitingOn !== undefined)
     return { title: t(waitingTitles[item.waitingOn], { tool }), ...one };

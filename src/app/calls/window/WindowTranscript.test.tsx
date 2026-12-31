@@ -146,19 +146,23 @@ const CAPTURE = ['setPointerCapture', 'hasPointerCapture', 'releasePointerCaptur
 // as the browser's ResizeObserver would.
 const observed = new Map<Element, () => void>();
 class TestResizeObserver {
+  private readonly targets = new Set<Element>();
+
   constructor(private readonly callback: ResizeObserverCallback) {}
 
   observe(target: Element) {
+    this.targets.add(target);
     const entry = { target } as ResizeObserverEntry;
     observed.set(target, () => this.callback([entry], this));
   }
 
   unobserve(target: Element) {
+    this.targets.delete(target);
     observed.delete(target);
   }
 
   disconnect() {
-    observed.clear();
+    this.targets.forEach((target) => this.unobserve(target));
   }
 }
 

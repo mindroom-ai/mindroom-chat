@@ -122,7 +122,9 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   ```bash
   scripts/perf/real-work/matrix.sh <commit> <out-dir> <host>:<slot>[,<host>:<slot>...] [-- NAME=VALUE...]
   ```
-  Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
+  Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`).
+  Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
+  Benchmarks run the requested commit's slot script; older scripts without exclusive slot claims require isolated runners with idle slots, not shared hosts.
 - **`compare.mjs`**: computes per-label, per-metric medians, percent change, and range overlap across run directories:
   ```bash
   node scripts/perf/real-work/compare.mjs --base <dir>... --head <dir>... [--json]
@@ -220,7 +222,14 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
 
 - **Ports (`slot 0-99`):** slot `n` (`1-99`) uses homeserver `28100+n` and app `4300+n`; slot `0` is `just hs-up` (`28008` / `4200`).
 - **Options (before `<command>`):** `--snapshot[=<rev>]` runs in a clean archive copy (`$E2E_SNAPSHOT_ROOT/slot-<n>`, default `/tmp/mindroom-client-e2e`, implies `--fresh`); `--preview` builds and serves via `vite preview` (implies `--snapshot`; specs importing `/src/` need the dev server); `--fresh` starts an empty homeserver and deletes it on exit; `--rtc` starts/stops `scripts/e2e-rtc.sh` around the homeserver.
-- **Concurrency and live-slot contract:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up` and `down` take none). `/tmp/mindroom-slots/<n>.live.json` (fixed path regardless of `E2E_SNAPSHOT_ROOT`) reserves slot `n` for throwaway live deployments (`live.py` in `mindroom-ai/dev`): ordinary `e2e-slot.sh <n> <cmd>` runs refuse a reserved slot, whereas `up` and `down` run before that check (do not run `up` or `down` by hand on a slot reserved by a live deployment; `live.py` itself calls them).
+- **Concurrency and live-slot contract:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up`, `down`, and `build` take none).
+  An ordinary run exclusively claims `/tmp/mindroom-slots/<n>.live.json`, the same path used by `live.py` in `mindroom-ai/dev`, regardless of `E2E_SNAPSHOT_ROOT`.
+  `E2E_LIVE_SLOTS_DIR` overrides that directory only for isolated tests and must not be set on shared hosts.
+  `up` and `down` are explicit operator commands and bypass claims for `live.py`; do not run them by hand on someone else's slot.
+  `scripts/e2e-slot.sh build [<rev>]` prepares the shared commit preview without a slot.
+- **Manual recovery:** If a run is killed abruptly or teardown fails, its claim stays and shows the runner PID and command in non-JSON text.
+  Check that the runner and its children have exited and confirm which surviving resources belong to the run before stopping them.
+  Only remove the claim and the matching `.e2e-<n>.*` file after cleanup, and only if they are still regular files referring to the same inode.
 
 ### Multi-slot suite and TSV reports (`scripts/e2e-suite.sh`, `scripts/e2e-results-tsv.mjs`)
 
@@ -259,7 +268,7 @@ scripts/push-gate.sh <checkout> --slot <n> [--rev <commit>] [--base <rev>]
 
 Runs all checks in parallel against a clean archive of `--rev` (default `HEAD`, `--base` default `origin/main`; `--slot` accepts a single slot or comma list like `46,47`; auto-enters `nix develop` if Node < 24):
 
-- `build`: `e2e-slot --preview` production build plus `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
+- `build`: slot-free `e2e-slot.sh build <rev>` production build plus `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
 - `tsc` and `strict`: `config/tsconfig.app.json` and `config/tsconfig.strict.json`.
 - `lint`: ESLint on changed files in `base...rev` (or full `npm run lint` when `eslint.config.mjs`, `scripts/eslint-shared.mjs`, `scripts/eslint-raw-folds-elements.mjs`, `tsconfig.json`, or `config/tsconfig.strict.json` changed).
 - `vitest`: full unit suite with one automatic rerun of failed test files.

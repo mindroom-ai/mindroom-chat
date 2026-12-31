@@ -22,6 +22,7 @@ import {
   loadCachedRoomPaginationToken,
   loadLatestCachedThreadEvents,
   resetCacheStoreForTesting,
+  saveRoomEventsToCache,
   saveThreadEventsToCache,
 } from '../event-store/cache/db';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
@@ -44,7 +45,13 @@ import {
 } from './roomTimelinePaginationWindow';
 import type { ItemRange } from './useVirtualPaginator';
 import { getRoomRowEntries } from './roomTimelineClassicRows';
-import { ids as timelineIds } from './test-utils/matrixSdkContextTimelineFixture';
+import {
+  event,
+  ids as timelineIds,
+  mockMessages,
+  reply,
+  setup,
+} from './test-utils/matrixSdkContextTimelineFixture';
 import { deferred } from '../threads/open/test-utils/deferred';
 
 const { loadRoomCachedPaginationSnapshotMock, hydrateCachedEventsMock, reconcileMock } = vi.hoisted(
@@ -530,6 +537,77 @@ describe('useRoomPaginationCommandController', () => {
     expect(getHistoryReplies(page.view.timeline.linkedTimelines).map((e) => e.getId())).toEqual([
       '$reply',
     ]);
+  });
+
+  it.each([
+    { source: 'cache', older: '$older', ts: 900, token: 'cached-before', classic: true },
+    { source: 'cache', older: '$z', ts: 1000, token: 'back', classic: true },
+    { source: 'server', older: '$older', ts: 900, token: 'server-before', classic: true },
+    { source: 'cache', older: '$z', ts: 1000, token: 'back', classic: false },
+  ])('pages a detached time jump through $source ($older, Classic: $classic)', async (fixture) => {
+    const { source, older, ts, token, classic } = fixture;
+    const { mx, room, open } = await setup([event('$live', 5000)]);
+    const root = event('$old1', 1000);
+    const target = event('$target', 2000);
+    const first = (await open(target, [root], [event('$after', 3000)]))!;
+    const initial = anchored([first], 1, 3);
+    const olderEvent = event(older, ts);
+    const boundary = reply('$reply', 1000);
+    const { request, queuePage } = mockMessages(mx);
+    onTestFinished(() => deleteCacheStoreDb('session'));
+    await saveThreadEventsToCache(
+      'session',
+      room.roomId,
+      '$old1',
+      [boundary.event, reply('$outside', 1001).event],
+      root.event
+    );
+    if (source === 'cache') {
+      await saveRoomEventsToCache('session', room.roomId, [olderEvent.event], 'cached-before');
+    } else {
+      queuePage('back', token, [olderEvent]);
+    }
+    const { loadRoomCachedPaginationSnapshot } = await vi.importActual<
+      typeof import('../event-store/cache/eventRepository')
+    >('../event-store/cache/eventRepository');
+    loadRoomCachedPaginationSnapshotMock.mockImplementationOnce(loadRoomCachedPaginationSnapshot);
+    const filters = roomFilters(room, classic);
+    const page = await mountRoomPagination(mx, room, initial, undefined, filters);
+    onTestFinished(page.unmount);
+    const rows = () =>
+      getRoomRowEntries(page.view.timeline.linkedTimelines, filters).renderableEventEntries.map(
+        ({ event: row }) => row
+      );
+
+    // A historical event open has no latest-room hydration and the SDK does not hold the reply.
+    expect(rows().map((row) => row.getId())).toEqual(['$old1', '$target', '$after']);
+    await act(() => page.paginate(true));
+
+    expect(first.getPaginationToken(Direction.Backward)).toBe(token);
+    expect(request).toHaveBeenCalledTimes(source === 'server' ? 1 : 0);
+    expect(page.view.timeline.window).toBe(initial.window);
+    const expected = [
+      ...(classic && ts === 1000 ? ['$reply'] : []),
+      older,
+      '$old1',
+      ...(classic && ts < 1000 ? ['$reply'] : []),
+      '$target',
+      '$after',
+    ];
+    expect(rows().map((row) => row.getId())).toEqual(expected);
+
+    if (classic && older === '$z') {
+      // The suffix-only page leaves the server cursor available for the next request.
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const thread = room.createThread('$old1', root, [], false);
+      thread.timelineSet.addEventsToTimeline([boundary], true, false, thread.liveTimeline);
+      queuePage('back', 'older-before', [event('$earliest', 800)]);
+      loadRoomCachedPaginationSnapshotMock.mockImplementationOnce(loadRoomCachedPaginationSnapshot);
+      await act(() => page.paginate(true));
+      expect(first.getPaginationToken(Direction.Backward)).toBe('older-before');
+      expect(rows().map((row) => row.getId())).toEqual(['$earliest', ...expected]);
+      expect(rows().find((row) => row.getId() === '$reply')).toBe(boundary);
+    }
   });
 
   it.each([false, true])(

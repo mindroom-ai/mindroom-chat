@@ -783,19 +783,21 @@ test("the room header brings back a conversation's canvases: a menu for several,
   await expect(panel).toHaveCount(0);
   await expect(canvasButton).toHaveAccessibleName('Canvases');
   const choices = page.getByRole('menuitem', { name: /^(Packing list|Travel plan)/ });
+  const packing = choices.filter({ hasText: 'Packing list' });
+  const travel = choices.filter({ hasText: 'Travel plan' });
   await canvasButton.click();
   await expect(choices).toHaveCount(2);
   await expect(choices.nth(0)).toContainText('Travel plan');
   await expect(choices.nth(1)).toContainText('Packing list');
   await page.screenshot({ path: testInfo.outputPath('canvas-header-menu.png') });
-  await choices.filter({ hasText: 'Packing list' }).click();
+  await packing.click();
   await expect(panel.getByText('Packing list', { exact: true })).toBeVisible();
   await expect(choices).toHaveCount(0);
 
   await canvasButton.click();
-  await expect(choices.filter({ hasText: 'Packing list' })).toHaveAttribute('aria-current', 'true');
-  await expect(choices.filter({ hasText: 'Travel plan' })).not.toHaveAttribute('aria-current');
-  await choices.filter({ hasText: 'Travel plan' }).click();
+  await expect(packing).toHaveAttribute('aria-current', 'true');
+  await expect(travel).not.toHaveAttribute('aria-current');
+  await travel.click();
   await expect(panel.getByText('Travel plan', { exact: true })).toBeVisible();
   await expect(panel.getByText('Packing list', { exact: true })).toHaveCount(0);
 
@@ -815,8 +817,9 @@ test("the room header brings back a conversation's canvases: a menu for several,
   await openThread(fixture.rootId, fixture.replyBody);
   await expect(canvasButton).toHaveAccessibleName('Canvases');
   await canvasButton.click();
-  await expect(choices).toHaveCount(2);
-  await expect(page.getByRole('button', { name: /^Move checklist/ })).toHaveCount(0);
+  await expect(packing).toBeVisible();
+  await expect(travel).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^Move checklist/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(choices).toHaveCount(0);
 

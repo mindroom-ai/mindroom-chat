@@ -27,6 +27,8 @@ vi.mock('../../event-store/threads/roomThreadList', () => ({
     }),
   roomThreadListHasFirstPage: (room: { roomId: string }) => firstPages.has(room.roomId),
   roomThreadListIsListed: (room: { roomId: string }) => listedRooms.has(room.roomId),
+  hasCompleteServerThreadList: (room: { roomId: string }) =>
+    firstPages.has(room.roomId) && listedRooms.has(room.roomId),
 }));
 
 const rooms: Record<string, { membership: string; space?: boolean; lastActive?: number }> = {
@@ -101,8 +103,8 @@ const mount = (
   mode?: 'foreground' | 'background' | 'all-threads',
   priority?: readonly string[]
 ) => {
-  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds });
-  act(() =>
+  act(() => {
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds });
     root.render(
       <Provider store={store}>
         <Probe
@@ -112,8 +114,8 @@ const mount = (
           priority={priority}
         />
       </Provider>
-    )
-  );
+    );
+  });
 };
 
 /** The room's first page arrives (the consumer leaves) and its load ends. */
@@ -158,6 +160,16 @@ it('lists a room once while the page stays open, and again on the next visit', a
   root = createRoot(host);
   mount(['!a', '!b']);
   expect(loads.map((load) => load.roomId)).toEqual(['!a', '!b', '!a', '!b']);
+});
+
+it('does not retry a refused Space listing when another room joins the Space', async () => {
+  mount(['!a'], true, ['!a']);
+  const refused = defined(loads[0], 'the first load');
+  await act(async () => refused.finish());
+  expect(answers.at(-1)).toBe(true);
+
+  mount(['!a', '!b'], true, ['!a', '!b']);
+  expect(loads.map(({ roomId }) => roomId)).toEqual(['!a', '!b']);
 });
 
 it('leaves the loads it started when the page closes', () => {

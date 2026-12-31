@@ -146,7 +146,7 @@ export const Group = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
   {
     flexShrink: 0,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.control,
     padding: 12,
     display: 'flex',
     flexDirection: 'column',

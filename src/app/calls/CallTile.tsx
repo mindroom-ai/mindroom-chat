@@ -48,11 +48,13 @@ export function CallMemberAvatar({
   userId,
   size = '500',
   className,
+  initialsClassName,
 }: {
   room: Room;
   userId: string;
   size?: '200' | '300' | '400' | '500';
   className?: string;
+  initialsClassName?: string;
 }) {
   const { name, avatarSrc } = useCallMemberProfile(room, userId);
   return (
@@ -62,7 +64,7 @@ export function CallMemberAvatar({
         userId={userId}
         src={avatarSrc}
         renderFallback={() => (
-          <Text as="span" size={size === '500' ? 'H3' : 'L400'}>
+          <Text as="span" size={size === '500' ? 'H3' : 'L400'} className={initialsClassName}>
             {nameInitials(name === userId ? getMxIdLocalPart(userId) : name)}
           </Text>
         )}

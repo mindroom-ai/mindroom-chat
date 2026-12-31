@@ -1,6 +1,14 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, EventStatus, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  FeatureSupport,
+  MatrixEvent,
+  Room,
+  Thread,
+  type IEvent,
+} from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createSessionId } from '../../matrix/session/sessions';
 import { resetCacheHealthForTesting } from './cacheHealth';
@@ -15,7 +23,7 @@ import {
   saveRoomEventsToCacheCommitted,
 } from './db';
 import { readRoomOfflineProgress } from './db/cacheStoreMeta';
-import { persistRoomChunkWithPreferLive } from './eventRepository';
+import { createPreferLiveEventMapper, persistRoomChunkWithPreferLive } from './eventRepository';
 
 const roomId = '!relation-repair:test';
 const userId = '@alice:test';
@@ -97,14 +105,116 @@ it('repairs an earlier edit as soon as its missing target arrives', async () => 
   ).toBe('$edit');
 });
 
-it('applies an earlier redaction when its target arrives', async () => {
-  const { sessionId, persist } = fixture();
+it('applies an earlier redaction when its detached target arrives', async () => {
+  const { room, sessionId, persist } = fixture();
+  const version = room.redactionVersion;
   await persist([{ ...raw('$redaction'), type: 'm.room.redaction', redacts: '$target' }]);
   const saved = await persist([raw('$target')]);
   expect(saved!.events.find((event) => event.getId() === '$target')?.isRedacted()).toBe(true);
   expect((await loadCachedRoomEvent(sessionId, roomId, '$target'))?.content).not.toHaveProperty(
     'body'
   );
+  expect(room.redactionVersion).toBe(version);
+});
+
+it('advances the live room revision when history repair redacts a placed message', async () => {
+  const { room, persist } = fixture();
+  const target = new MatrixEvent(raw('$target'));
+  await room.addLiveEvents([target], { addToState: false });
+  const version = room.redactionVersion;
+
+  await persist([{ ...raw('$redaction'), type: 'm.room.redaction', redacts: '$target' }]);
+
+  expect(room.findEventById('$target')).toBe(target);
+  expect(target.isRedacted()).toBe(true);
+  expect(room.redactionVersion).toBe(version + 1);
+});
+
+it('advances the thread bundle version when history repair prunes a live root’s reply preview', async () => {
+  const { mx, room, persist } = fixture();
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } };
+  const latestReply = {
+    ...raw('$reply', { msgtype: 'm.text', ...relation }),
+    origin_server_ts: 300,
+  };
+  const title = {
+    ...raw('$title', {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': { version: 1, summary: 'Seedlings' },
+      ...relation,
+    }),
+    origin_server_ts: 350,
+  };
+  const root = new MatrixEvent({
+    ...raw('$root'),
+    origin_server_ts: 100,
+    unsigned: {
+      'm.relations': {
+        'm.thread': { count: 2, latest_event: title, 'io.mindroom.latest_reply': latestReply },
+      },
+    },
+  });
+  const { hasServerSideSupport } = Thread;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  try {
+    await room.addLiveEvents([root], { addToState: false });
+  } finally {
+    Thread.hasServerSideSupport = hasServerSideSupport;
+  }
+  const thread = room.getThread('$root');
+  expect(room.getLiveTimeline().getEvents()).toContain(root);
+  expect(thread?.rootEvent).toBe(root);
+  expect(thread?.replyToEvent?.getId()).toBe('$title');
+  expect(room.findEventById('$reply')).toBeUndefined();
+  const version = room.threadBundleVersion;
+  const redactionVersion = room.redactionVersion;
+  const redactedBundleCount = room.redactedBundledEdits.size;
+
+  // The history page need not repeat the bundled preview already held by the SDK.
+  await persist([
+    { ...raw('$root'), origin_server_ts: 100 },
+    {
+      ...raw('$redaction', {}),
+      type: 'm.room.redaction',
+      redacts: '$reply',
+      origin_server_ts: 400,
+    },
+  ]);
+
+  expect(root.getUnsigned()['m.relations']?.['m.thread']).not.toHaveProperty(
+    'io.mindroom.latest_reply'
+  );
+  expect(room.threadBundleVersion).toBeGreaterThan(version);
+  expect(room.redactionVersion).toBe(redactionVersion);
+  expect(room.redactedBundledEdits.size).toBe(redactedBundleCount);
+});
+
+it('tracks a bundle added and replaced by prefer-live history mapping on the registered root', async () => {
+  const { mx, room } = fixture();
+  const root = new MatrixEvent(raw('$root'));
+  await room.addLiveEvents([root], { addToState: false });
+  const thread = room.createThread('$root', root, [], false, true);
+  const version = room.threadBundleVersion;
+  const map = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
+  const bundle = (id: string, ts: number) => ({
+    'm.relations': { 'm.thread': { count: 1, latest_event: { ...raw(id), origin_server_ts: ts } } },
+  });
+
+  expect(root.getUnsigned()['m.relations']?.['m.thread']).toBeUndefined();
+  expect(map({ ...raw('$root'), unsigned: bundle('$reply', 2) })).toBe(root);
+  expect(room.threadBundleVersion).toBe(version + 1);
+  expect(map({ ...raw('$root'), unsigned: bundle('$newer', 3) })).toBe(root);
+  expect(root.getUnsigned()['m.relations']?.['m.thread']).toMatchObject({
+    latest_event: { event_id: '$newer' },
+  });
+  expect(room.threadBundleVersion).toBe(version + 2);
+
+  const detached = new MatrixEvent(raw('$root'));
+  detached.setThread(thread);
+  detached.setUnsigned(bundle('$detached', 4));
+  root.setUnsigned({ ...root.getUnsigned(), age: 1 });
+  expect(room.threadBundleVersion).toBe(version + 2);
 });
 
 it('repairs a pending redaction when its compacted edit arrives inside the owner', async () => {

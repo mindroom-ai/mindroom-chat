@@ -316,10 +316,13 @@ test('a call about an encrypted conversation is encrypted end to end', async ({ 
   await expect(composer(page)).toBeVisible({ timeout: 90_000 });
   // The message starts a thread, which opens once the agent answered in it; the call is about it.
   await sendFromComposer(page, 'Quick question about our plans');
-  await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 90_000 });
-  await expect(page.getByText('You said: Quick question about our plans')).toBeVisible({
-    timeout: 90_000,
-  });
+  const thread = page.getByTestId('thread-column');
+  await expect(thread.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 90_000 });
+  // The room's thread card can repeat this text as a preview; wait for the decrypted message.
+  const reply = thread
+    .locator('[data-timeline-rows][data-thread-count] [data-message-id]')
+    .getByText('You said: Quick question about our plans', { exact: true });
+  await expect(reply).toBeVisible({ timeout: 90_000 });
 
   const { callRoomId, answer } = await callAndAsk(page, stack);
   expect(answer).toMatch(/paris/i);
