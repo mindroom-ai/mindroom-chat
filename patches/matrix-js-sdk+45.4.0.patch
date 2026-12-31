@@ -1296,7 +1296,7 @@ index 747d83e..bba7213 100644
       * Determine where two events appear in the timeline relative to one another
       *
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
-index 2b79e66..f2db77e 100644
+index 2b79e66..a85f75c 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
 @@ -20,6 +20,7 @@ import { logger } from "../logger.js";
@@ -1307,7 +1307,7 @@ index 2b79e66..f2db77e 100644
  const DEBUG = true;
  
  /* istanbul ignore next */
-@@ -36,6 +37,50 @@ export let DuplicateStrategy = /*#__PURE__*/function (DuplicateStrategy) {
+@@ -36,6 +37,60 @@ export let DuplicateStrategy = /*#__PURE__*/function (DuplicateStrategy) {
    DuplicateStrategy["Replace"] = "replace";
    return DuplicateStrategy;
  }({});
@@ -1337,18 +1337,28 @@ index 2b79e66..f2db77e 100644
 +    this.thread = thread;
 +    this.unfilteredRoom = unfilteredRoom;
 +  }
-+  set(eventId, timeline) {
++  // Only timelines visible to Room.findEventById can change its redaction evidence.
++  bumpRedactionVersion() {
++    if (this.unfilteredRoom) this.unfilteredRoom.redactionVersion++;
++    else if (this.thread && this.thread.room.getThread(this.thread.id) === this.thread) {
++      this.thread.room.redactionVersion++;
++    }
++  }
++  set(eventId, timeline, event) {
 +    if (this.thread && !this.has(eventId)) this.thread.room.countThreadEventId(this.thread, eventId, 1);
 +    super.set(eventId, timeline);
++    if (event?.isRedacted()) this.bumpRedactionVersion();
 +    this.unfilteredRoom?.forgetKnownEvent(eventId, false);
 +    return this;
 +  }
-+  delete(eventId) {
++  delete(eventId, event) {
 +    if (!super.delete(eventId)) return false;
++    if (event?.isRedacted()) this.bumpRedactionVersion();
 +    if (this.thread) this.thread.room.countThreadEventId(this.thread, eventId, -1);
 +    return true;
 +  }
 +  clear() {
++    if (this.size) this.bumpRedactionVersion();
 +    if (this.thread) {
 +      for (const eventId of this.keys()) this.thread.room.countThreadEventId(this.thread, eventId, -1);
 +    }
@@ -1378,10 +1388,10 @@ index 2b79e66..f2db77e 100644
      this.filter = opts.filter;
      this.relations = this.room?.relations ?? new RelationsContainer(room?.client ?? client);
    }
-@@ -145,6 +192,59 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -145,6 +202,59 @@ export class EventTimelineSet extends TypedEventEmitter {
      return this.liveTimeline;
    }
- 
+
 +  /** Whether this timeline is live or linked to it through forward neighbours. */
 +  isTimelineInLiveChain(timeline) {
 +    return timeline === this.liveTimeline || canReachTimeline(timeline, this.liveTimeline, EventTimeline.FORWARDS);
@@ -1400,8 +1410,8 @@ index 2b79e66..f2db77e 100644
 +    // Only the contiguous prefix before the live event can be retained.
 +    for (let i = events.length - 1; i >= index; i--) {
 +      const id = events[i].getId();
-+      existing.removeEvent(id);
-+      this._eventIdToTimeline.delete(id);
++      const removed = existing.removeEvent(id);
++      this._eventIdToTimeline.delete(id, removed);
 +    }
 +
 +    // The forward cursor and links were based on a timeline that crossed the live cut.
@@ -1636,7 +1646,7 @@ index 2b79e66..f2db77e 100644
      this.relations.aggregateParentEvent(event);
      this.relations.aggregateChildEvent(event, this);
  
-@@ -549,6 +696,13 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -549,13 +706,20 @@ export class EventTimelineSet extends TypedEventEmitter {
        logger.warn(`EventTimelineSet.addEventToTimeline: Ignoring ${eventDebugString} that does not belong ` + `in timeline=${timeline.toString()} timelineSet(threadId=${this.thread?.id})`);
        return;
      }
@@ -1650,6 +1660,14 @@ index 2b79e66..f2db77e 100644
      timeline.addEvent(event, {
        toStartOfTimeline,
        roomState,
+       timelineWasEmpty,
+       addToState
+     });
+-    this._eventIdToTimeline.set(eventId, timeline);
++    this._eventIdToTimeline.set(eventId, timeline, event);
+     const data = {
+       timeline: timeline,
+       liveEvent: !toStartOfTimeline && timeline == this.liveTimeline && !fromCache
 @@ -595,6 +749,7 @@ export class EventTimelineSet extends TypedEventEmitter {
                  "in timelineSet(threadId=${this.thread?.id})`);
      }
@@ -1685,18 +1703,39 @@ index 2b79e66..f2db77e 100644
      let insertIndex = parentIndex;
      for (; insertIndex < timelineEvents.length; insertIndex++) {
        const nextEvent = timelineEvents[insertIndex];
-@@ -674,6 +836,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -643,7 +815,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+     // the list.
+
+     timeline.insertEvent(event, insertIndex, roomState, addToState);
+-    this._eventIdToTimeline.set(eventId, timeline);
++    this._eventIdToTimeline.set(eventId, timeline, event);
+     const data = {
+       timeline: timeline,
+       // Events we fetched to fill in the timeline are not live, even when we
+@@ -672,8 +844,9 @@ export class EventTimelineSet extends TypedEventEmitter {
+     const existingTimeline = this._eventIdToTimeline.get(oldEventId);
+     if (existingTimeline) {
        this._eventIdToTimeline.delete(oldEventId);
-       this._eventIdToTimeline.set(newEventId, existingTimeline);
+-      this._eventIdToTimeline.set(newEventId, existingTimeline);
++      this._eventIdToTimeline.set(newEventId, existingTimeline, localEvent);
      } else if (!this.filter || this.filter.filterRoomTimeline([localEvent]).length) {
 +      this.thread?.flushPendingTimelineReset();
        this.addEventToTimeline(localEvent, this.liveTimeline, {
          toStartOfTimeline: false,
          addToState: false
-@@ -705,6 +868,20 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -696,7 +869,7 @@ export class EventTimelineSet extends TypedEventEmitter {
+     }
+     const removed = timeline.removeEvent(eventId);
+     if (removed) {
+-      this._eventIdToTimeline.delete(eventId);
++      this._eventIdToTimeline.delete(eventId, removed);
+       const data = {
+         timeline: timeline
+       };
+@@ -705,6 +878,21 @@ export class EventTimelineSet extends TypedEventEmitter {
      return removed;
    }
- 
+
 +  /**
 +   * MindRoom: removes an edit the relations released (`Relations.releaseFromTimelines`) without a
 +   * `Room.timeline` event: nothing reads it, and some listeners would take its removal for an
@@ -1708,7 +1747,8 @@ index 2b79e66..f2db77e 100644
 +  releaseEvent(eventId) {
 +    const timeline = this._eventIdToTimeline.get(eventId);
 +    if (!timeline || timeline.getEvents().length <= 1) return;
-+    if (timeline.removeEvent(eventId)) this._eventIdToTimeline.delete(eventId);
++    const removed = timeline.removeEvent(eventId);
++    if (removed) this._eventIdToTimeline.delete(eventId, removed);
 +  }
 +
    /**
@@ -2950,7 +2990,7 @@ index eef73ab..5ded680 100644
       * Add some events to this room. This can include state events, message
       * events and typing notifications. These events are treated as "live" so
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.js b/node_modules/matrix-js-sdk/lib/models/room.js
-index 0a4c443..a83c452 100644
+index 0a4c443..b231e77 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.js
 +++ b/node_modules/matrix-js-sdk/lib/models/room.js
 @@ -36,7 +36,7 @@ import { BeaconEvent } from "./beacon.js";
@@ -2985,7 +3025,7 @@ index 0a4c443..a83c452 100644
       */
      _defineProperty(this, "threads", new Map());
 +    _defineProperty(this, "knownEvents", new Map());
-+    /** Advances when the redaction of a held event changes lookup evidence. */
++    /** Advances when held redaction evidence changes, including when timelines enter or leave lookup. */
 +    _defineProperty(this, "redactionVersion", 0);
 +    /** Advances when a registered thread root’s bundle changes. */
 +    _defineProperty(this, "threadBundleVersion", 0);
@@ -3210,10 +3250,10 @@ index 0a4c443..a83c452 100644
            return event;
          }
        }
-@@ -1265,6 +1360,27 @@ export class Room extends ReadReceipt {
+@@ -1265,6 +1362,33 @@ export class Room extends ReadReceipt {
      return event;
    }
- 
+
 +  /**
 +   * MindRoom: a thread's timeline set gained (1) or lost (-1) an event ID. Only the thread the room has registered
 +   * under its ID counts, so a deleted or replaced instance changes nothing.
@@ -3232,7 +3272,13 @@ index 0a4c443..a83c452 100644
 +
 +  /** MindRoom: counts (1) or uncounts (-1) every event ID a thread's timeline set holds. */
 +  countThreadEventIds(thread, delta) {
-+    for (const eventId of thread.timelineSet.eventIds()) this.addThreadEventIdCount(thread, eventId, delta);
++    // Conservatively invalidate once for a nonempty thread without inspecting its events.
++    let hasEvents = false;
++    for (const eventId of thread.timelineSet.eventIds()) {
++      this.addThreadEventIdCount(thread, eventId, delta);
++      hasEvents = true;
++    }
++    if (hasEvents) this.redactionVersion++;
 +  }
 +
    /**
@@ -7978,7 +8024,7 @@ index ada9c5c..4d65bb1 100644
      if (!leftEvent || !rightEvent) {
          // Without the events themselves, we can't find their thread or
 diff --git a/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts b/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
-index 93c6ce4..ebd4f60 100644
+index 93c6ce4..6e83ca8 100644
 --- a/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
 @@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
@@ -8022,10 +8068,10 @@ index 93c6ce4..ebd4f60 100644
      /**
       * Fires whenever the timeline in a room is updated.
       * @param event - The matrix event which caused this event to fire.
-@@ -138,6 +145,53 @@ export type EventTimelineSetHandlerMap = {
+@@ -138,6 +145,64 @@ export type EventTimelineSetHandlerMap = {
      ) => void;
  };
- 
+
 +/**
 + * Whether walking neighbours from `from` in `direction` reaches `to`. Neighbour
 + * links can form a cycle, so the walk stops at a timeline it has already seen.
@@ -8052,20 +8098,31 @@ index 93c6ce4..ebd4f60 100644
 +        super();
 +    }
 +
-+    public set(eventId: string, timeline: EventTimeline): this {
++    // Only timelines visible to Room.findEventById can change its redaction evidence.
++    private bumpRedactionVersion(): void {
++        if (this.unfilteredRoom) this.unfilteredRoom.redactionVersion++;
++        else if (this.thread && this.thread.room.getThread(this.thread.id) === this.thread) {
++            this.thread.room.redactionVersion++;
++        }
++    }
++
++    public set(eventId: string, timeline: EventTimeline, event?: MatrixEvent): this {
 +        if (this.thread && !this.has(eventId)) this.thread.room.countThreadEventId(this.thread, eventId, 1);
 +        super.set(eventId, timeline);
++        if (event?.isRedacted()) this.bumpRedactionVersion();
 +        this.unfilteredRoom?.forgetKnownEvent(eventId, false);
 +        return this;
 +    }
 +
-+    public delete(eventId: string): boolean {
++    public delete(eventId: string, event?: MatrixEvent | null): boolean {
 +        if (!super.delete(eventId)) return false;
++        if (event?.isRedacted()) this.bumpRedactionVersion();
 +        if (this.thread) this.thread.room.countThreadEventId(this.thread, eventId, -1);
 +        return true;
 +    }
 +
 +    public clear(): void {
++        if (this.size) this.bumpRedactionVersion();
 +        if (this.thread) {
 +            for (const eventId of this.keys()) this.thread.room.countThreadEventId(this.thread, eventId, -1);
 +        }
@@ -8096,10 +8153,10 @@ index 93c6ce4..ebd4f60 100644
  
          this.filter = opts.filter;
  
-@@ -255,6 +311,78 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -255,6 +322,78 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          return this.liveTimeline;
      }
- 
+
 +    /** Whether this timeline is live or linked to it through forward neighbours. */
 +    public isTimelineInLiveChain(timeline: EventTimeline): boolean {
 +        return (
@@ -8122,8 +8179,8 @@ index 93c6ce4..ebd4f60 100644
 +        // Only the contiguous prefix before the live event can be retained.
 +        for (let i = events.length - 1; i >= index; i--) {
 +            const id = events[i].getId()!;
-+            existing.removeEvent(id);
-+            this._eventIdToTimeline.delete(id);
++            const removed = existing.removeEvent(id);
++            this._eventIdToTimeline.delete(id, removed);
 +        }
 +
 +        // The forward cursor and links were based on a timeline that crossed the live cut.
@@ -8424,10 +8481,10 @@ index 93c6ce4..ebd4f60 100644
          this.relations.aggregateParentEvent(event);
          this.relations.aggregateChildEvent(event, this);
  
-@@ -709,6 +896,13 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -709,13 +907,20 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
              return;
          }
- 
+
 +        // MindRoom: see `Relations.releaseFromTimelines`; the timeline still counts its time. An empty
 +        // timeline takes the edit, for its place among the others (`releaseEvent`).
 +        if (this.thread && isReleasedEdit(event) && timeline.getEvents().length > 0) {
@@ -8438,6 +8495,14 @@ index 93c6ce4..ebd4f60 100644
          timeline.addEvent(event, {
              toStartOfTimeline,
              roomState,
+             timelineWasEmpty,
+             addToState,
+         });
+-        this._eventIdToTimeline.set(eventId, timeline);
++        this._eventIdToTimeline.set(eventId, timeline, event);
+
+         const data: IRoomTimelineData = {
+             timeline: timeline,
 @@ -763,6 +957,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          }
  
@@ -8473,18 +8538,39 @@ index 93c6ce4..ebd4f60 100644
          let insertIndex = parentIndex;
          for (; insertIndex < timelineEvents.length; insertIndex++) {
              const nextEvent = timelineEvents[insertIndex];
-@@ -848,6 +1050,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -816,7 +1029,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+         // the list.
+
+         timeline.insertEvent(event, insertIndex, roomState, addToState);
+-        this._eventIdToTimeline.set(eventId, timeline);
++        this._eventIdToTimeline.set(eventId, timeline, event);
+
+         const data: IRoomTimelineData = {
+             timeline: timeline,
+@@ -846,8 +1059,9 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+         const existingTimeline = this._eventIdToTimeline.get(oldEventId);
+         if (existingTimeline) {
              this._eventIdToTimeline.delete(oldEventId);
-             this._eventIdToTimeline.set(newEventId, existingTimeline);
+-            this._eventIdToTimeline.set(newEventId, existingTimeline);
++            this._eventIdToTimeline.set(newEventId, existingTimeline, localEvent);
          } else if (!this.filter || this.filter.filterRoomTimeline([localEvent]).length) {
 +            this.thread?.flushPendingTimelineReset();
              this.addEventToTimeline(localEvent, this.liveTimeline, {
                  toStartOfTimeline: false,
                  addToState: false,
-@@ -880,6 +1083,20 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -871,7 +1085,7 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+
+         const removed = timeline.removeEvent(eventId);
+         if (removed) {
+-            this._eventIdToTimeline.delete(eventId);
++            this._eventIdToTimeline.delete(eventId, removed);
+             const data = {
+                 timeline: timeline,
+             };
+@@ -880,6 +1094,21 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          return removed;
      }
- 
+
 +    /**
 +     * MindRoom: removes an edit the relations released (`Relations.releaseFromTimelines`) without a
 +     * `Room.timeline` event: nothing reads it, and some listeners would take its removal for an
@@ -8496,7 +8582,8 @@ index 93c6ce4..ebd4f60 100644
 +    public releaseEvent(eventId: string): void {
 +        const timeline = this._eventIdToTimeline.get(eventId);
 +        if (!timeline || timeline.getEvents().length <= 1) return;
-+        if (timeline.removeEvent(eventId)) this._eventIdToTimeline.delete(eventId);
++        const removed = timeline.removeEvent(eventId);
++        if (removed) this._eventIdToTimeline.delete(eventId, removed);
 +    }
 +
      /**
@@ -9339,7 +9426,7 @@ index e3dc0b8..02d2a49 100644
          }
  
 diff --git a/node_modules/matrix-js-sdk/src/models/room.ts b/node_modules/matrix-js-sdk/src/models/room.ts
-index 1e288a5..699e68b 100644
+index 1e288a5..9d38cfc 100644
 --- a/node_modules/matrix-js-sdk/src/models/room.ts
 +++ b/node_modules/matrix-js-sdk/src/models/room.ts
 @@ -27,6 +27,7 @@ import { getHttpUriForMxc } from "../content-repo.ts";
@@ -9400,7 +9487,7 @@ index 1e288a5..699e68b 100644
       */
      private threads = new Map<string, Thread>();
 +    private readonly knownEvents = new Map<string, MatrixEvent>();
-+    /** Advances when the redaction of a held event changes lookup evidence. */
++    /** Advances when held redaction evidence changes, including when timelines enter or leave lookup. */
 +    public redactionVersion = 0;
 +    /** Advances when a registered thread root’s bundle changes. */
 +    public threadBundleVersion = 0;
@@ -9416,7 +9503,7 @@ index 1e288a5..699e68b 100644
 +    public serverUnreadNotifications?: { notification_count?: number; highlight_count?: number };
 +    /** MindRoom: the unread counts of each thread that has any, as the server listed them last (sync.ts). */
 +    public serverThreadUnreadNotifications?: Record<string, { notification_count?: number; highlight_count?: number }>;
- 
+
      /**
       * A mapping of eventId to all visibility changes to apply
 @@ -527,7 +549,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
@@ -9551,10 +9638,10 @@ index 1e288a5..699e68b 100644
                      return event;
                  }
              }
-@@ -1565,6 +1646,29 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -1565,6 +1648,35 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          return event;
      }
- 
+
 +    /**
 +     * MindRoom: a thread's timeline set gained (1) or lost (-1) an event ID. Only the thread the room has registered
 +     * under its ID counts, so a deleted or replaced instance changes nothing.
@@ -9575,7 +9662,13 @@ index 1e288a5..699e68b 100644
 +
 +    /** MindRoom: counts (1) or uncounts (-1) every event ID a thread's timeline set holds. */
 +    private countThreadEventIds(thread: Thread, delta: 1 | -1): void {
-+        for (const eventId of thread.timelineSet.eventIds()) this.addThreadEventIdCount(thread, eventId, delta);
++        // Conservatively invalidate once for a nonempty thread without inspecting its events.
++        let hasEvents = false;
++        for (const eventId of thread.timelineSet.eventIds()) {
++            this.addThreadEventIdCount(thread, eventId, delta);
++            hasEvents = true;
++        }
++        if (hasEvents) this.redactionVersion++;
 +    }
 +
      /**

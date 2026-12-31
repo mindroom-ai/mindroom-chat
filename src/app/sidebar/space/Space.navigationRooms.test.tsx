@@ -7,6 +7,7 @@ import { createStore, Provider } from 'jotai';
 import {
   ClientEvent,
   createClient,
+  Direction,
   FeatureSupport,
   MatrixEvent,
   MatrixEventEvent,
@@ -19,6 +20,7 @@ import {
 } from 'matrix-js-sdk';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
+import { paginateRoomHistory } from '../../event-store/sdk/roomHistoryPageSdk';
 import { SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
 import { Space } from './Space';
 import { SpaceHeaderLoneAction, SpaceHeaderPairedAction } from './SpaceHeader.css';
@@ -989,14 +991,15 @@ describe('Space navigation', () => {
     ]);
   });
 
-  it.each(['placed', 'bundled', 'pruned bundle'] as const)(
-    'refreshes row times and Recent order on Back after cached history redacts a reply (%s)',
+  it.each(['placed', 'bundled', 'pruned bundle', 'history segment', 'live backfill'] as const)(
+    'refreshes row times and Recent order on Back after history reveals a reply redaction (%s)',
     async (placement) => {
       const { space, invited, joined } = rooms.ids;
       const compost = makeSdkRoom(invited);
       const seedlings = makeSdkRoom(joined);
       const root = message(seedlings, 100);
       const reply = message(seedlings, 300, root.getId());
+      const fromHistoryPage = placement === 'history segment' || placement === 'live backfill';
       await act(async () => {
         await addLive(compost, message(compost, 200));
         if (placement === 'placed') {
@@ -1071,19 +1074,40 @@ describe('Space navigation', () => {
           content: {},
           unsigned: {},
         };
+        const redactedReply = {
+          event_id: reply.getId()!,
+          type: reply.getType(),
+          room_id: seedlings.roomId,
+          sender: seedlings.myUserId,
+          origin_server_ts: reply.getTs(),
+          content: {},
+          unsigned: { redacted_because: redactedBecause },
+        };
         if (placement === 'placed') {
           const mapHistoryEvent = createPreferLiveEventMapper(
             seedlings,
             seedlings.client.getEventMapper()
           );
-          expect(
-            mapHistoryEvent({
-              ...reply.event,
-              content: {},
-              unsigned: { redacted_because: redactedBecause },
-            })
-          ).toBe(reply);
+          expect(mapHistoryEvent(redactedReply)).toBe(reply);
           expect(seedlings.findEventById(reply.getId()!)).toBe(reply);
+        } else if (fromHistoryPage) {
+          // The server-stripped reply no longer has its thread relation, so the room page places it.
+          const timelineSet = seedlings.getUnfilteredTimelineSet();
+          const live = timelineSet.getLiveTimeline();
+          const edge = placement === 'history segment' ? timelineSet.addTimeline() : live;
+          edge.setPaginationToken('older', Direction.Backward);
+          vi.spyOn(seedlings.client, 'createMessagesRequest').mockResolvedValueOnce({
+            start: 'older',
+            chunk: [redactedReply],
+          });
+          const onTimeline = vi.fn();
+          eventBus.once(RoomEvent.Timeline, onTimeline);
+          await paginateRoomHistory(seedlings.client, seedlings, edge, true, 20, false);
+          const target = seedlings.findEventById(redactedReply.event_id);
+          expect(target?.isRedacted()).toBe(true);
+          expect(target?.getContent()).toEqual({});
+          expect(timelineSet.getTimelineForEvent(redactedReply.event_id)).toBe(edge);
+          expect(onTimeline.mock.calls[0]?.[0]).toBe(target);
         } else if (placement === 'bundled') {
           // Standalone history recovery replays the cached tombstone without publishing it as live.
           seedlings.tryApplyRedaction(new MatrixEvent(redactedBecause), [], false);
@@ -1102,14 +1126,14 @@ describe('Space navigation', () => {
       });
       expect(getRoomActivityTimestamp(seedlings)).toBe(100);
       expect(onRedaction).not.toHaveBeenCalled();
-      expect(rowsWithActivity()).toEqual(before);
+      if (!fromHistoryPage) expect(rowsWithActivity()).toEqual(before);
 
       const compostScans = vi.spyOn(compost, 'getThreads');
       if (placement !== 'placed') focusRoute.pathname = getSpacePath(space);
       focusRoute.search = '';
       focusRoute.key = 'default';
       rerender();
-      expect(rowsWithActivity()).toEqual([
+      expect(rowsWithActivity(), 'after Back').toEqual([
         [invited, 200],
         [joined, 100],
       ]);
