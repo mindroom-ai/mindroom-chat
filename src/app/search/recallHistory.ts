@@ -140,7 +140,7 @@ export function startRecallHistory(
   onEntry: (entry: RecallEntry) => void,
   onRemove: (key: string) => void,
   selectedRoom?: () => string | undefined,
-  keywordConsent?: { current: () => boolean; restore: () => boolean },
+  keywordConsent?: { current: () => boolean; persisted: () => boolean | string | undefined },
   onDurableKeys?: (keys: string[]) => void
 ) {
   const worker = createRecallWorker();
@@ -149,8 +149,11 @@ export function startRecallHistory(
   const { signal } = controller;
   const keywordActive = () => !signal.aborted && (keywordConsent?.current() ?? true);
   const startupLease = captureCacheStoreWriteLease(sessionId);
-  const restore = () =>
-    isCacheStoreWriteLeaseCurrent(startupLease) && keywordConsent?.restore() === true;
+  const consent = () => {
+    const persisted = keywordConsent ? keywordConsent.persisted() : false;
+    if (isCacheStoreWriteLeaseCurrent(startupLease)) return persisted;
+    return typeof persisted === 'boolean' ? false : undefined;
+  };
   const rooms = new Map<string, RoomScan>();
   const scrubbed = new WeakSet<Room>();
   const entries = new Map<string, RecallEntry>();
@@ -173,7 +176,7 @@ export function startRecallHistory(
   let storage: Promise<RecallKeywordHistoryAccess | undefined> | undefined;
   const availableSpace = createRecallKeywordSpaceReader(sessionId);
   const openStorage = () =>
-    (storage ??= openRecallKeywordHistory(sessionId, keywordActive, restore)
+    (storage ??= openRecallKeywordHistory(sessionId, keywordActive, consent)
       .then(async (store) => {
         if (!store || !keywordActive()) return undefined;
         const ready = await worker.send({

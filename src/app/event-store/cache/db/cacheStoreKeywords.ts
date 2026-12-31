@@ -51,7 +51,7 @@ export type KeywordPut = KeywordText & { entry: KeywordEntry; proof: Map<string,
 export type KeywordShard = { times: Float64Array; flags: Uint8Array };
 type StoredSource = KeywordSource & { ownerKey?: string[]; senderKey?: string[] };
 type KeywordDirty = { id: string; title?: number; message?: number };
-type KeywordGate = { epoch: string; enabled: boolean };
+type KeywordGate = { epoch: string; enabled: boolean; generation?: string };
 const GATE = '';
 export const KEYWORD_BY_KEY = 'by_key';
 export const KEYWORD_BY_TIME = 'by_time';
@@ -95,30 +95,39 @@ export function clearKeywordRoomInTransaction(txn: IDBTransaction, roomId: strin
       txn.objectStore(name).delete(name === KEYWORD_STATE ? roomId : roomPrefixRange(roomId));
 }
 
-export async function openKeywordGate(db: IDBDatabase): Promise<string | undefined> {
-  const txn = db.transaction(KEYWORD_STATE, 'readwrite');
-  const done = transactionComplete(txn);
-  void done.catch(() => undefined);
-  const previous = await getGate(txn);
-  const gate = previous ?? { epoch: randomUuid(), enabled: true };
-  if (!previous) txn.objectStore(KEYWORD_STATE).put(gate, GATE);
-  await done;
-  return gate.enabled ? gate.epoch : undefined;
+export function openKeywordGate(
+  db: IDBDatabase,
+  consent: boolean | string = false,
+  current = () => true
+) {
+  return updateKeywordGate(db, true, consent, current);
 }
 
 export async function setKeywordEnabled(db: IDBDatabase, enabled: boolean, current = () => true) {
+  await updateKeywordGate(db, enabled, enabled, current);
+}
+
+async function updateKeywordGate(
+  db: IDBDatabase,
+  enabled: boolean,
+  consent: boolean | string,
+  current: () => boolean
+) {
   const stores = presentKeywordStores(db);
-  if (!stores.length || (enabled && stores.length !== KEYWORD_STORES.length)) return;
+  if (!current() || !stores.length || (enabled && stores.length !== KEYWORD_STORES.length)) return;
   const txn = db.transaction([...stores, ROOM_LEDGER_STORE], 'readwrite');
   const done = transactionComplete(txn);
   void done.catch(() => undefined);
   const hasState = stores.includes(KEYWORD_STATE);
   const previous = hasState ? await getGate(txn) : undefined;
-  if (!current()) {
+  if (!current() || (enabled && previous && !previous.enabled && consent === false)) {
     await done;
     return;
   }
-  if (!enabled) {
+  const generation = typeof consent === 'string' ? consent : undefined;
+  const clear =
+    !enabled || (consent !== false && previous?.enabled && previous.generation !== generation);
+  if (clear) {
     const states = hasState
       ? ((await requestResult(txn.objectStore(KEYWORD_STATE).getAll())) as Array<
           KeywordRoom | KeywordGate
@@ -133,9 +142,21 @@ export async function setKeywordEnabled(db: IDBDatabase, enabled: boolean, curre
     });
     stores.forEach((name) => txn.objectStore(name).clear());
   }
-  if (hasState && (!enabled || previous?.enabled !== enabled))
-    txn.objectStore(KEYWORD_STATE).put({ epoch: randomUuid(), enabled }, GATE);
+  // A settings snapshot can be restored; it must never resurrect an old IDB lease.
+  const gate =
+    !previous || clear || previous.enabled !== enabled
+      ? { epoch: randomUuid(), enabled, generation }
+      : previous;
+  if (hasState && gate !== previous) {
+    await requestResult(txn.objectStore(KEYWORD_STATE).put(gate, GATE));
+    if (!current()) {
+      txn.abort();
+      await done.catch(() => undefined);
+      return;
+    }
+  }
   await done;
+  return gate.enabled && current() ? gate.epoch : undefined;
 }
 
 /** Live SDK confirmation is mandatory, even when a compatible manifest exists. */

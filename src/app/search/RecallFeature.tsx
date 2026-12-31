@@ -15,13 +15,15 @@ import { startRecallHistory, type RecallHistory } from './recallHistory';
 import { createRecallMeaning, type RecallMeaning } from './recallMeaning';
 import {
   getRecallConsentRevision,
+  getRecallKeywordGeneration,
   getRecallSettings,
-  recallKeywordsPersisted,
+  recallKeywordConsent,
   recallSessionId,
   recallUnchosen,
   reserveRecallOptOut,
   setRecallSettings,
   useRecallConsentRevision,
+  useRecallKeywordGeneration,
   useRecallSettings,
   type RecallApproval,
   type RecallSettingsValue,
@@ -228,12 +230,12 @@ export function RecallFeature() {
   const session = recallSessionId(mx);
   const settings = useRecallSettings(session);
   const consentRevision = useRecallConsentRevision(session);
+  const generation = useRecallKeywordGeneration(session);
   // This lifecycle owner does not render history entries or coverage.
   const { runtime } = useRecallSnapshot(mx, runtimeRevisions);
   const authority = useAuthoritativeClientConfig();
   const approval = settings.mode === 'meaning' ? settings.approval : undefined;
   const unchosen = recallUnchosen(session);
-  const enabled = settings.mode !== 'off';
   const named = siteRecallOrigins(authority);
   const auto = unchosen && runtime?.failedChoice !== settings && named?.size;
   const sync = useClientSyncReadiness(auto && runtime?.automatic === undefined ? mx : undefined);
@@ -241,14 +243,14 @@ export function RecallFeature() {
   useEffect(() => {
     if (!session || !hasRecallLogin(mx, session)) return;
     const current = () =>
-      getRecallConsentRevision(session) === consentRevision && hasRecallLogin(mx, session);
-    if (!enabled) {
+      getRecallConsentRevision(session) === consentRevision &&
+      getRecallKeywordGeneration(session) === generation &&
+      hasRecallLogin(mx, session);
+    if (generation === null) {
       let active = true;
-      void configureRecallKeywords(
-        session,
-        false,
-        () => active && current() && getRecallSettings(session).mode === 'off'
-      ).catch(() => undefined);
+      void configureRecallKeywords(session, false, () => active && current()).catch(
+        () => undefined
+      );
       return () => {
         active = false;
       };
@@ -264,8 +266,11 @@ export function RecallFeature() {
       (key) => runtimes.get(mx)?.meaning?.remove(key),
       () => scanRoom(),
       {
-        current: () => current() && getRecallSettings(session).mode !== 'off',
-        restore: () => recallKeywordsPersisted(session),
+        current,
+        persisted: () => {
+          const consent = recallKeywordConsent(session);
+          return generation === undefined || generation === consent ? consent : undefined;
+        },
       },
       (keys) => runtimes.get(mx)?.meaning?.promote(keys)
     );
@@ -286,7 +291,7 @@ export function RecallFeature() {
       unlisten();
       clear();
     };
-  }, [consentRevision, enabled, mx, session]);
+  }, [consentRevision, generation, mx, session]);
   useEffect(() => {
     if (runtime && runtime.failedChoice !== settings) runtime.failedChoice = undefined;
     const previous = previousApproval.get(mx);

@@ -320,6 +320,42 @@ const readLedger = (db: IDBDatabase) =>
     db.transaction(ROOM_LEDGER_STORE).objectStore(ROOM_LEDGER_STORE).get(roomId)
   );
 
+it('rotates keyword generations without reviving an old gate or charging twice', async () => {
+  const session = 'keyword-consent-generation';
+  const { db, gate, state } = await seedKeywords(session);
+  await writeVector(session);
+  const sourceLedger = await readLedger(db);
+  const { state: indexed } = (await commitKeywordPage(db, gate, state, [], [put], null))!;
+  expect(indexed.bytes).toBeGreaterThan(0);
+  expect((await readLedger(db))?.recallBytes).toBe(
+    (sourceLedger?.recallBytes ?? 0) + indexed.bytes
+  );
+
+  const first = (await openKeywordGate(db, 'generation-a'))!;
+  expect(first).not.toBe(gate);
+  expect(await counts(db, [...KEYWORD_STORES, RECALL_VECTORS_STORE])).toEqual([
+    1, 0, 0, 0, 0, 0, 0, 1,
+  ]);
+  expect(await readLedger(db)).toEqual(sourceLedger);
+  expect(await loadCachedRoomEvent(session, roomId, original.event_id)).toMatchObject(original);
+  expect(await commitKeywordPage(db, gate, indexed, [], [put], null)).toBeUndefined();
+
+  const fresh = (await beginKeywordRoom(db, first, roomId, 'projection', () => true))!;
+  const rebuilt = (await commitKeywordPage(db, first, fresh, [], [put], null))!;
+  const rebuiltLedger = await readLedger(db);
+  expect(await openKeywordGate(db, 'generation-a')).toBe(first);
+  expect(await getKeywordRoom(db.transaction(KEYWORD_STATE), roomId)).toEqual(rebuilt.state);
+  expect(await readLedger(db)).toEqual(rebuiltLedger);
+
+  const second = await openKeywordGate(db, 'generation-b');
+  expect(second).toBeDefined();
+  expect(second).not.toBe(first);
+  const restored = await openKeywordGate(db, 'generation-a');
+  expect(restored).toBeDefined();
+  expect([gate, first, second]).not.toContain(restored);
+  expect(await readLedger(db)).toEqual(sourceLedger);
+});
+
 it('leaves the bookmark, dirty rows and ledger untouched when a page exceeds its allowance', async () => {
   const session = 'keyword-pressure';
   const { db, gate, state } = await seedKeywords(session);

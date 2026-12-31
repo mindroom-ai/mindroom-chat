@@ -419,20 +419,16 @@ const writeRecallVectorsTxn = (
 export async function openRecallKeywordHistory(
   sessionId: string,
   authorize = () => true,
-  restore = () => false
+  consent: () => boolean | string | undefined = () => false
 ) {
   const lease = captureCacheStoreWriteLease(sessionId);
-  const current = () => isCacheStoreWriteLeaseCurrent(lease) && authorize();
-  if (!current()) return undefined;
+  const expected = consent();
+  const current = () =>
+    isCacheStoreWriteLeaseCurrent(lease) && authorize() && consent() === expected;
+  if (expected === undefined || !current()) return undefined;
   const db = await openCacheStore(sessionId, false);
   if (!db || !keywordStores(db).length || !current()) return undefined;
-  let gate = await openKeywordGate(db);
-  // A page can disappear after persisting consent but before its gate transaction commits.
-  const canRestore = () => current() && restore();
-  if (!gate && canRestore()) {
-    await setKeywordEnabled(db, true, canRestore);
-    if (canRestore()) gate = await openKeywordGate(db);
-  }
+  const gate = await openKeywordGate(db, expected, current);
   return gate && current() ? new RecallKeywordHistoryAccess(db, gate) : undefined;
 }
 
@@ -502,12 +498,30 @@ export class RecallKeywordHistoryAccess {
 
   async ownedSources(roomId: string, targets: string[]) {
     if (!targets.length) return [];
-    const rows = await readKeywordOwnedSources(
-      this.#db.transaction(KEYWORD_LINKS),
-      roomId,
-      targets
-    );
-    return rows.flat();
+    const txn = this.#db.transaction([KEYWORD_LINKS, EMBEDDED_EVENTS_STORE]);
+    const embedded = txn.objectStore(EMBEDDED_EVENTS_STORE);
+    // The source write can discover a standalone edit before its keyword receipt exists.
+    const [links, replacements] = await Promise.all([
+      readKeywordOwnedSources(txn, roomId, targets),
+      Promise.all(
+        targets.map((target) => {
+          const prefix = [roomId, target, EMBED_REPLACEMENT];
+          const range = IDBKeyRange.bound(prefix, [...prefix, []], true, true);
+          return requestResult(embedded.getAllKeys(range));
+        })
+      ),
+    ]);
+    return links.flatMap((rows, index) => {
+      const owner = targets[index]!;
+      const seen = new Set(rows.filter(({ relation }) => relation === 'edit').map(({ id }) => id));
+      for (const key of replacements[index]!) {
+        const id = (key as IDBValidKey[])[4];
+        if (typeof id !== 'string' || seen.has(id)) continue;
+        seen.add(id);
+        rows.push({ id, owner, relation: 'edit' });
+      }
+      return rows;
+    });
   }
 
   async reconcileSources(roomId: string, needed: string[], ids: string[]) {

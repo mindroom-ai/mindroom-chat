@@ -34,10 +34,12 @@ import { setKeywordEnabled } from '../event-store/cache/db/cacheStoreKeywords';
 import { scrubAllThreadsPlaintext } from '../event-store/cache/db/cacheStoreAllThreads';
 import { deleteRoomEventsFromCache } from '../event-store/cache/db/cacheStoreDeletes';
 import {
+  EMBEDDED_EVENTS_STORE,
   getCacheStoreByteBudget,
   KEYWORD_DOCS,
   KEYWORD_STATE,
   KEYWORD_STORES,
+  standaloneReplacementKey,
 } from '../event-store/cache/db/cacheStoreSchema';
 import { requestResult } from '../event-store/cache/db/cacheStorePages';
 import {
@@ -54,7 +56,7 @@ import * as recallRuntime from './RecallFeature';
 import { clearRecallSettings, recallSettingsKey } from './recallSettingsStorage';
 import { parseRecallQuery } from './recallIndex';
 import { setRecallSettings, type RecallApproval } from './recallSettings';
-import { startRecallHistory } from './recallHistory';
+import { DISK_PAGE, startRecallHistory } from './recallHistory';
 import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import * as projection from './recallProjection';
 import * as index from './recallIndex';
@@ -338,6 +340,131 @@ it.each(['first page', 'later page', 'peer'] as const)(
     }
   }
 );
+
+it('commits a late standalone replacement with its early dirty target', async () => {
+  const session = 'persistent-dirty-standalone';
+  const {
+    mx,
+    rooms: [room],
+  } = fakeClient([active]);
+  const original = raw(active, '$a-original', 'obsolete posting');
+  const edit = replacement(active, '$z-edit', original.event_id, 'corrected posting');
+  const foreign = {
+    ...replacement(active, '$z-foreign', original.event_id, 'foreign posting'),
+    sender: viewer,
+    origin_server_ts: 20,
+  };
+  const filler = Array.from({ length: DISK_PAGE }, (_, i) => ({
+    ...raw(active, `$middle-${i}`, 'filler'),
+    origin_server_ts: 1,
+  }));
+  const key = recallTargetKey('message', active, original.event_id);
+  // Leave real discovery keys behind for an edit whose cached target changed and a redaction.
+  const stale = {
+    ...replacement(active, '$stale', original.event_id, 'wrong target'),
+    origin_server_ts: 30,
+  };
+  const erased = {
+    ...replacement(active, '$erased', original.event_id, 'erased replacement'),
+    origin_server_ts: 40,
+  };
+  expect(await saveRoomEventsToCacheCommitted(session, active, [original, stale, erased])).toBe(
+    true
+  );
+  expect(
+    await saveRoomEventsToCacheCommitted(session, active, [
+      replacement(active, stale.event_id, '$unavailable', 'wrong target'),
+      { ...raw(active, '$redaction', ''), type: 'm.room.redaction', redacts: erased.event_id },
+    ])
+  ).toBe(true);
+  const db = (await openCacheStore(session))!;
+  const embedded = db.transaction(EMBEDDED_EVENTS_STORE).objectStore(EMBEDDED_EVENTS_STORE);
+  const staleKeys = [stale, erased].map((row) => standaloneReplacementKey(active, row)!);
+  expect(await Promise.all(staleKeys.map((key) => requestResult(embedded.getKey(key))))).toEqual(
+    staleKeys
+  );
+  expect(await store.readCachedRedactedEventIds(session, active, [erased.event_id])).toEqual(
+    new Set([erased.event_id])
+  );
+  const admitted = vi.fn<(keys: string[]) => void>();
+  const history = startRecallHistory(
+    mx,
+    session,
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+    undefined,
+    undefined,
+    admitted
+  );
+  const unblock = deferred<void>();
+  try {
+    await settled(history);
+    const old = (await history.resolve([key], true)).get(key)!;
+    expect(old.text).toBe('obsolete posting');
+    expect(await history.evidence(old)).toBeDefined();
+
+    const access = store.RecallKeywordHistoryAccess.prototype;
+    const roomWork = access.roomWork;
+    let remaining: string[] | undefined;
+    vi.spyOn(access, 'roomWork').mockImplementation(async function (
+      this: store.RecallKeywordHistoryAccess,
+      ...args
+    ) {
+      const result = await roomWork.apply(this, args);
+      const ids = result[1].map(({ id }) => id);
+      if (ids.includes(edit.event_id) && !ids.includes(original.event_id)) {
+        remaining = ids;
+        await unblock.promise;
+      }
+      return result;
+    });
+    const replay = vi.spyOn(access, 'sourcePage');
+    const saved = source.persistRoomEventCacheSnapshot({
+      sessionId: session,
+      room: room!,
+      events: [...filler, edit, foreign].map((row) => new MatrixEvent(row)),
+      save: saveRoomEventsToCacheCommitted,
+    });
+    expect(saved.rawEvents).toContainEqual(edit);
+    expect(saved.rawEvents.map(({ event_id }) => event_id)).not.toContain(original.event_id);
+    expect(await saved.write).toBe(true);
+    await vi.waitFor(() => expect(remaining).toContain(edit.event_id));
+
+    expect(await searchRanks(history, parseRecallQuery('obsolete'), false)).toEqual([]);
+    expect(history.semanticCurrent(old)).toBe(false);
+    expect(await history.evidence(old)).toBeUndefined();
+    expect(await searchRanks(history, parseRecallQuery('corrected'), false)).toMatchObject([
+      { key },
+    ]);
+    expect(await searchRanks(history, parseRecallQuery('foreign'), false)).toEqual([]);
+    const candidates = await history.semanticCandidates();
+    const revised = candidates.entries.find((entry) => entry.key === key)!;
+    expect(revised).toMatchObject({
+      text: 'corrected posting',
+      sourceIds: [original.event_id, edit.event_id],
+    });
+    expect(await history.evidence(revised)).toBeDefined();
+    expect(admitted.mock.calls.flatMap(([keys]) => keys)).toContain(key);
+
+    unblock.resolve();
+    const disk = (await store.openRecallKeywordHistory(session))!;
+    await vi.waitFor(async () => {
+      const [state, dirty] = await roomWork.call(disk, active, DISK_PAGE);
+      expect(state?.cursor).toBeNull();
+      expect(dirty).toEqual([]);
+    });
+    expect(replay).not.toHaveBeenCalled();
+    expect(history.entries.size).toBe(0);
+    expect(await searchRanks(history, parseRecallQuery('obsolete'), false)).toEqual([]);
+    expect(await searchRanks(history, parseRecallQuery('corrected'), false)).toMatchObject([
+      { key },
+    ]);
+  } finally {
+    unblock.resolve();
+    history.stop();
+  }
+});
 
 it('keeps held palette winners in order across unrelated room work, but not across revision or erasure', async () => {
   const session = 'persistent-held-palette';

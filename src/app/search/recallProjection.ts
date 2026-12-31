@@ -129,9 +129,10 @@ export async function projectRecallBatch(
   if (!current()) return { dirty };
   const candidates: RecallDocument[] = [];
   const editsFor = (id: string) => {
-    const standalone = [...(projection.edits.get(id) ?? [])].flatMap(
-      (editId) => events.get(editId) ?? []
-    );
+    const standalone = [...(projection.edits.get(id) ?? [])].flatMap((editId) => {
+      const edit = events.get(editId);
+      return edit && editTarget(edit) === id ? [edit] : [];
+    });
     const bundled = bundledEdits?.get(id);
     return bundled ? [...standalone, bundled] : standalone;
   };

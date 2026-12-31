@@ -3,8 +3,9 @@ import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { getSessionScopedStorageKey } from '../matrix/session/sessions';
 import {
+  getRecallKeywordGeneration,
   getRecallSettings,
-  recallKeywordsPersisted,
+  recallKeywordConsent,
   reserveRecallOptOut,
   setRecallSettings,
   subscribeRecallSettings,
@@ -260,9 +261,9 @@ it.each(['{', 'null', '[]'])(
 it('requires a durable choice rather than the default or a refused Keywords save to reopen a cache gate', () => {
   const session = 'recall-durable-keywords';
   try {
-    expect(recallKeywordsPersisted(session)).toBe(false);
+    expect(recallKeywordConsent(session)).toBe(false);
     expect(reserveRecallOptOut(session)).toBe(true);
-    expect(recallKeywordsPersisted(session)).toBe(false);
+    expect(recallKeywordConsent(session)).toBe(false);
     setRecallSettings(session, { mode: 'off' });
     const refused = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('Storage full', 'QuotaExceededError');
@@ -270,15 +271,86 @@ it('requires a durable choice rather than the default or a refused Keywords save
     try {
       expect(() => setRecallSettings(session, { mode: 'keywords' })).toThrow('Storage full');
       expect(getRecallSettings(session).mode).toBe('keywords');
-      expect(recallKeywordsPersisted(session)).toBe(false);
+      expect(recallKeywordConsent(session)).toBeUndefined();
     } finally {
       refused.mockRestore();
     }
     setRecallSettings(session, { mode: 'keywords' });
-    expect(recallKeywordsPersisted(session)).toBe(true);
+    expect(recallKeywordConsent(session)).toEqual(expect.any(String));
     clearRecallSettings(session);
-    expect(recallKeywordsPersisted(session)).toBe(false);
+    expect(recallKeywordConsent(session)).toBe(false);
   } finally {
+    clearRecallSettings(session);
+  }
+});
+
+it('persists one keyword generation across enabled choices and keeps Off compact', () => {
+  const session = 'recall-keyword-generation';
+  const key = getSessionScopedStorageKey(session, 'history-search-v1');
+  const meaning: RecallSettingsValue = {
+    mode: 'meaning',
+    approval: {
+      kind: 'mindroom',
+      destination: 'https://search.example.test',
+      model: 'fixture',
+      signature: 'v1',
+      provider: 'fixture',
+      dimensions: 2,
+      tags: [],
+    },
+  };
+  try {
+    setRecallSettings(session, { mode: 'keywords' });
+    expect(localStorage.getItem(key)).toBe('{"mode":"keywords"}');
+    expect(recallKeywordConsent(session)).toBe(true);
+    setRecallSettings(session, { mode: 'off' });
+    expect(localStorage.getItem(key)).toBe('{"mode":"off"}');
+    setRecallSettings(session, { mode: 'keywords' });
+    const generation = recallKeywordConsent(session);
+    expect(generation).toEqual(expect.stringMatching(/^[a-f0-9-]{36}$/));
+    for (const choice of [
+      meaning,
+      { mode: 'keywords', review: true },
+      { mode: 'keywords' },
+    ] as const) {
+      setRecallSettings(session, choice);
+      window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }));
+      expect(recallKeywordConsent(session)).toBe(generation);
+      expect(getRecallKeywordGeneration(session)).toBe(generation);
+    }
+    setRecallSettings(session, { mode: 'off' });
+    expect(localStorage.getItem(key)).toBe('{"mode":"off"}');
+    setRecallSettings(session, meaning);
+    expect(recallKeywordConsent(session)).toEqual(expect.any(String));
+    expect(recallKeywordConsent(session)).not.toBe(generation);
+  } finally {
+    clearRecallSettings(session);
+  }
+});
+
+it('does not authorize a refused exit from cached Off with previously stored consent', () => {
+  const session = 'recall-keyword-cached-off';
+  const write = vi.spyOn(Storage.prototype, 'setItem');
+  try {
+    setRecallSettings(session, { mode: 'off' });
+    setRecallSettings(session, { mode: 'keywords' });
+    const before = recallKeywordConsent(session);
+    expect(before).toEqual(expect.any(String));
+    write.mockImplementation(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError');
+    });
+    expect(() => setRecallSettings(session, { mode: 'off' })).toThrow('Storage full');
+    expect(getRecallKeywordGeneration(session)).toBeNull();
+    expect(() => setRecallSettings(session, { mode: 'keywords' })).toThrow('Storage full');
+    expect(recallKeywordConsent(session)).toBe(before);
+    expect(getRecallKeywordGeneration(session)).not.toBe(before);
+    write.mockRestore();
+    setRecallSettings(session, { mode: 'keywords' });
+    expect(recallKeywordConsent(session)).toEqual(expect.any(String));
+    expect(recallKeywordConsent(session)).not.toBe(before);
+    expect(recallKeywordConsent(session)).toBe(getRecallKeywordGeneration(session));
+  } finally {
+    write.mockRestore();
     clearRecallSettings(session);
   }
 });
