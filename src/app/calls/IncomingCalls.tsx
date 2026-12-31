@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -28,13 +28,7 @@ import {
 import { useNativeAndroidPushConfigured } from '../native/androidPushConfig';
 import { isNativeAndroid, isNativeIOS } from '../native/nativeSso';
 import { startRingtone } from './ringtone';
-import {
-  callPanelRoomAtom,
-  noteCallStart,
-  useActiveCall,
-  useCallActions,
-  useCallState,
-} from './callStore';
+import { callPanelRoomAtom, noteCallStart, useActiveCall, useCallActions } from './callStore';
 import { CallMemberAvatar } from './CallTile';
 import * as css from './IncomingCalls.css';
 import { revealDirectionControls } from '../ui/directional';
@@ -255,52 +249,43 @@ export function IncomingCalls() {
   const { startCall } = useCallActions(mx);
   const { navigateRoom } = useRoomNavigate();
   const [ring, setRing] = useState<IncomingRing>();
-  const matchingCall = ring && active?.call.room.roomId === ring.roomId ? active.call : undefined;
-  const { phase } = useCallState(matchingCall);
-  const clear = useCallback((eventId: string) => {
-    setRing((current) => (current?.eventId === eventId ? undefined : current));
-  }, []);
-  const dismiss = useCallback(
-    (handled: IncomingRing) => {
-      rememberHandledRing(mx.getSafeUserId(), handled.eventId, handled.expiresAt);
-      clear(handled.eventId);
-    },
-    [clear, mx]
-  );
 
   useEffect(
     () =>
       watchRings(mx, {
         onRing: setRing,
-        onDeclined: clear,
+        // Rejected on another of this account's devices: this one stops ringing too.
+        onDeclined: (declined) =>
+          setRing((current) => (current?.eventId === declined ? undefined : current)),
       }),
-    [clear, mx]
+    [mx]
   );
 
-  // A roster can change before media connects, so it only controls the current card.
+  // Stops ringing when the ring expires, the call it rang for has nobody left in it, or this
+  // account answered on another device.
   useEffect(() => {
     if (!ring) return undefined;
     const room = mx.getRoom(ring.roomId);
-    const finished = phase === 'failed' || phase === 'ended';
     const check = () => {
-      if (matchingCall) {
-        if (!room || Date.now() >= ring.expiresAt || finished) clear(ring.eventId);
-        else if (phase === 'connected') dismiss(ring);
-      } else if (!isRingCallLive(mx, room, ring.expiresAt)) clear(ring.eventId);
+      if (!isRingCallLive(mx, room, ring.expiresAt)) setRing(undefined);
     };
-    if (matchingCall && (phase === 'connected' || finished)) {
-      check();
-      return undefined;
-    }
     const timer = window.setInterval(check, 1000);
     return () => window.clearInterval(timer);
-  }, [clear, dismiss, matchingCall, mx, phase, ring]);
+  }, [mx, ring]);
+
+  useEffect(() => {
+    if (ring && active?.call.room.roomId === ring.roomId) setRing(undefined);
+  }, [active, ring]);
 
   const room = ring ? mx.getRoom(ring.roomId) : undefined;
   if (!ring || !room || active) return null;
 
+  const dismiss = () => {
+    rememberHandledRing(mx.getSafeUserId(), ring.eventId, ring.expiresAt);
+    setRing(undefined);
+  };
   const answer = () => {
-    dismiss(ring);
+    dismiss();
     navigateRoom(room.roomId);
     void startCall({ room, kind: 'room', microphone: true, video: ring.video }).then((result) => {
       // Another tab of this session is in a call, or the call could not start: the room's call
@@ -309,7 +294,7 @@ export function IncomingCalls() {
     });
   };
   const decline = () => {
-    dismiss(ring);
+    dismiss();
     declineRing(mx, ring).catch(() => undefined);
   };
 
@@ -320,7 +305,7 @@ export function IncomingCalls() {
       onAnswer={answer}
       onDecline={decline}
       onOpen={() => navigateRoom(room.roomId)}
-      onIgnore={() => dismiss(ring)}
+      onIgnore={dismiss}
     />
   );
 }
