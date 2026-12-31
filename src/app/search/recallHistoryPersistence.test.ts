@@ -18,6 +18,10 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as source from '../event-store/cache/eventRepository';
 import * as dbStore from '../event-store/cache/db/cacheStoreDb';
+import {
+  reportCacheWriteError,
+  resetCacheHealthForTesting,
+} from '../event-store/cache/cacheHealth';
 import * as store from '../event-store/cache/recallRepository';
 import * as historyChanges from '../event-store/cache/historyCacheChanges';
 import * as attachments from '../event-store/cache/attachmentRepository';
@@ -26,6 +30,7 @@ import { putCachedAttachment } from '../event-store/cache/db/cacheStoreAttachmen
 import { collectEventAttachments } from '../matrix/protocol/eventAttachments';
 import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { installEventContentGuard } from '../matrix/protocol/untrustedContent';
+import { keepSyncedEdits } from '../matrix/client/syncedEdits';
 import {
   deleteCacheStoreDb,
   getCacheStoreDbName,
@@ -625,6 +630,110 @@ it('keeps encrypted RAM search through peer plaintext scrubs but invalidates sta
     peer.close();
   }
 });
+
+it.each(['before mount', 'after mount'] as const)(
+  'keeps a missed peer encryption scrub out of Meaning and Keywords (%s)',
+  async (timing) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const baseUrl = `https://scrub-${timing.replace(' ', '-')}.example.test`;
+    const session = recallLogin(baseUrl);
+    const {
+      mx,
+      rooms: [stale],
+    } = fakeClient([quiet, active], true, baseUrl);
+    const owner = fakeClient([quiet], false, baseUrl);
+    const engine = createSyncEngine({ mx: owner.mx });
+    const staleRow = raw(quiet, '$stale', 'scrubtest stale plaintext');
+    const publicRow = raw(active, '$public', 'scrubtest eligible plaintext');
+    const privateRow = raw(encrypted, '$private', 'scrubtest encrypted in RAM');
+    const live = new MatrixEvent({
+      ...privateRow,
+      type: 'm.room.encrypted',
+      content: { ciphertext: 'fixture' },
+    });
+    vi.spyOn(live, 'getType').mockReturnValue(privateRow.type);
+    vi.spyOn(live, 'getOriginalContent').mockReturnValue(privateRow.content);
+    vi.spyOn(live, 'getContent').mockReturnValue(privateRow.content);
+    vi.spyOn(live, 'getClearContent').mockReturnValue(privateRow.content);
+    const key = (row: typeof staleRow) => recallTargetKey('message', row.room_id, row.event_id);
+    const endpoint = 'https://embedding.example.test/v1/embeddings';
+    const approval: RecallApproval = {
+      kind: 'custom',
+      destination: endpoint,
+      dimensions: 2,
+      signature: 'fixture',
+      model: 'fixture',
+      provider: 'fixture',
+      tags: [],
+      settings: { endpoint, model: 'fixture', queryPrefix: '', documentPrefix: '' },
+    };
+    const embed = vi.fn((_purpose, texts: string[]) =>
+      Promise.resolve(texts.map(() => Float32Array.of(1, 0)))
+    );
+    const missed = vi
+      .spyOn(historyChanges, 'notifyHistoryCacheChange')
+      .mockImplementation(() => {});
+    const scrub = async () => {
+      const room = owner.rooms[0]!;
+      const state = new MatrixEvent({
+        ...raw(quiet, '$enable-encryption', ''),
+        state_key: '',
+        type: 'm.room.encryption',
+        content: { algorithm: 'm.megolm.v1.aes-sha2' },
+      });
+      room.currentState.setStateEvents([state]);
+      owner.mx.emit(RoomStateEvent.Events, state, room.currentState, null);
+      await vi.waitFor(() =>
+        expect(missed).toHaveBeenCalledWith(session, {
+          roomId: quiet,
+          ids: null,
+          plaintextScrub: true,
+        })
+      );
+      expect(stale!.hasEncryptionStateEvent()).toBe(false);
+    };
+    let mounted: ReturnType<typeof mountRecall> | undefined;
+    engine.start();
+    try {
+      await Promise.all([
+        saveRoomEventsToCacheCommitted(session, quiet, [staleRow]),
+        saveRoomEventsToCacheCommitted(session, active, [publicRow]),
+        mx.getRoom(encrypted)!.addLiveEvents([live], { addToState: false }),
+      ]);
+      setRecallSettings(session, { mode: 'meaning', approval });
+      rememberRecallProvider(mx, approval, { ...approval, maxBatch: 16, embed });
+      if (timing === 'before mount') await scrub();
+      // A reader with no keyword manifest can still recover and embed eligible plaintext.
+      else vi.spyOn(store, 'openRecallKeywordHistory').mockResolvedValue(undefined);
+      mounted = mountRecall(mx);
+      const { history, meaning } = mounted.result.current!;
+      await act(async () => {
+        await settled(history);
+        if (timing === 'after mount') {
+          expect(history.entries.get(key(staleRow))?.text).toBe(staleRow.content.body);
+          await scrub();
+        }
+        hidden.mockReturnValue(false);
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.waitFor(() => expect(meaning?.status().count).toBe(1), { timeout: 3000 });
+      });
+      expect(embed.mock.calls.map(([purpose, texts]) => [purpose, texts])).toEqual([
+        ['document', [publicRow.content.body]],
+      ]);
+      expect(history.semanticRooms()).toEqual([active]);
+      expect(
+        (await searchRanks(history, parseRecallQuery('scrubtest'), false))
+          ?.map(({ key }) => key)
+          .sort()
+      ).toEqual([key(publicRow), key(privateRow)].sort());
+    } finally {
+      mounted?.unmount();
+      engine.stop();
+      removeSession(session);
+    }
+  }
+);
 
 it('recovers a persisted Keywords choice after navigation interrupted the gate write', async () => {
   const sessionId = recallLogin();
@@ -1803,6 +1912,82 @@ it('keeps unknown rooms searchable in RAM and falls back when optional storage c
   }
 });
 
+it.each(['unavailable cache', 'read-only cache', 'worker fallback'] as const)(
+  'releases processed SDK events while preserving live RAM search (%s)',
+  async (mode) => {
+    const session = `ram-event-release-${mode}`;
+    const {
+      mx,
+      rooms: [room],
+    } = fakeClient([quiet]);
+    const sdk = room!;
+    const original = raw(quiet, '$original', 'archived tern');
+    const live = raw(quiet, '$live', 'live ibis');
+    const detached = replacement(quiet, '$detached', original.event_id, 'detached egret');
+    if (mode === 'unavailable cache') {
+      vi.stubGlobal('indexedDB', undefined);
+      await sdk.addLiveEvents([new MatrixEvent(original)], { addToState: false });
+    } else {
+      await saveRoomEventsToCacheCommitted(session, quiet, [original]);
+    }
+    if (mode === 'read-only cache') {
+      // Refuse the startup lease through the real gate and keep reading the source cache.
+      await setKeywordEnabled((await openCacheStore(session))!, false);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      reportCacheWriteError('fixture', new DOMException('Full', 'QuotaExceededError'));
+    }
+    const stopSyncedEdits = keepSyncedEdits(mx);
+    const history = start(mx, session);
+    const ranks = (query: string) => searchRanks(history, parseRecallQuery(query), false);
+    try {
+      await vi.waitFor(() => expect(history.coverage().warming).toBe(false));
+      expect(await ranks('tern')).toHaveLength(1);
+      const placed = new MatrixEvent(live);
+      await sdk.addLiveEvents([placed], { addToState: false });
+      mx.emit(ClientEvent.Event, placed);
+      mx.emit(ClientEvent.Event, new MatrixEvent(detached));
+      expect(sdk.findEventById(detached.event_id)).toBeUndefined();
+      await vi.waitFor(async () => {
+        expect(await ranks('ibis')).toHaveLength(1);
+        expect(await ranks('egret')).toHaveLength(1);
+      });
+      if (mode === 'worker fallback') {
+        await history.worker.send({ action: 'storage' });
+        await saveRoomEventsToCacheCommitted(session, quiet, [
+          raw(quiet, '$next', 'downloaded crane'),
+        ]);
+        await vi.waitFor(() =>
+          expect(history.coverage()).toMatchObject({ warming: false, limited: true })
+        );
+        expect(await ranks('egret')).toHaveLength(1);
+        expect(await ranks('crane')).toHaveLength(1);
+      }
+      expect(await ranks('ibis')).toHaveLength(1);
+      expect(sdk.removeEvent(live.event_id)).toBe(true);
+      expect(sdk.findEventById(live.event_id)).toBeUndefined();
+      // The SDK can announce a detached edit after pruning its original from the timeline.
+      mx.emit(
+        ClientEvent.Event,
+        new MatrixEvent(replacement(quiet, '$off-page', live.event_id, 'unbacked curlew'))
+      );
+      // A later SDK arrival proves projection ran, rather than just synchronous invalidation.
+      const next = new MatrixEvent(raw(quiet, '$visible', 'live heron'));
+      await sdk.addLiveEvents([next], { addToState: false });
+      mx.emit(ClientEvent.Event, next);
+      await vi.waitFor(async () => expect(await ranks('heron')).toHaveLength(1));
+      expect(await ranks('curlew')).toEqual([]);
+      expect(await ranks('ibis')).toEqual([]);
+      expect(history.coverage().passages).toBe(mode === 'worker fallback' ? 3 : 2);
+      expect(await ranks(mode === 'worker fallback' ? 'crane' : 'egret')).toHaveLength(1);
+    } finally {
+      history.stop();
+      stopSyncedEdits();
+      resetCacheHealthForTesting();
+    }
+  }
+);
+
 it('hydrates only winners and their context, including a downloaded meta-only thread root', async () => {
   const session = 'persistent-title-context';
   const root = raw(quiet, '$root', 'root content');
@@ -2822,7 +3007,9 @@ it.each(['notice', 'missed', 'denied', 'in-flight', 'restart'] as const)(
       expect(await searchRanks(history, query, false)).toMatchObject([{ key }]);
       membership(peer, KnownMembership.Leave);
       await vi.waitFor(async () =>
-        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined()
+        expect(await store.readRecallMembershipLosses(session)).toContainEqual(
+          expect.objectContaining({ roomId: quiet })
+        )
       );
       membership(peer, KnownMembership.Join);
       await vi.waitFor(async () =>
@@ -2837,7 +3024,9 @@ it.each(['notice', 'missed', 'denied', 'in-flight', 'restart'] as const)(
       membership(late, KnownMembership.Leave);
       authority.stop();
       await vi.waitFor(async () =>
-        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined()
+        expect(await store.readRecallMembershipLosses(session)).toContainEqual(
+          expect.objectContaining({ roomId: quiet })
+        )
       );
       expect(await searchRanks(history, query, false)).toEqual([]);
       expect(history.current(held)).toBe(false);
@@ -2856,13 +3045,17 @@ it.each(['notice', 'missed', 'denied', 'in-flight', 'restart'] as const)(
       if (mode === 'restart') {
         engine.stop();
         second.resolve({ joined_rooms: [quiet] });
-        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined();
+        expect(await store.readRecallMembershipLosses(session)).toContainEqual(
+          expect.objectContaining({ roomId: quiet })
+        );
         expect(await searchRanks(history, query, false)).toEqual([]);
         const restarted = deferred<{ joined_rooms: string[] }>();
         first.mockReturnValue(restarted.promise);
         engine.start();
         await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2));
-        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined();
+        expect(await store.readRecallMembershipLosses(session)).toContainEqual(
+          expect.objectContaining({ roomId: quiet })
+        );
         restarted.resolve({ joined_rooms: [quiet] });
       } else second.resolve({ joined_rooms: denied ? [] : [quiet] });
       if (!denied) {
@@ -2876,7 +3069,9 @@ it.each(['notice', 'missed', 'denied', 'in-flight', 'restart'] as const)(
         await settled(history);
         expect(await searchRanks(history, query, false)).toEqual([]);
         expect(await history.resolve([key])).toEqual(new Map());
-        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined();
+        expect(await store.readRecallMembershipLosses(session)).toContainEqual(
+          expect.objectContaining({ roomId: quiet })
+        );
         if (mode === 'denied') {
           expect(first).toHaveBeenCalledOnce();
           join('$original-join');

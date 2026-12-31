@@ -11,7 +11,9 @@ import { openCacheStore } from './cacheStoreDb';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import {
+  buildMetaKey,
   META_STORE,
+  RECALL_ENCRYPTION_SCOPE,
   recallMembershipKey,
   RECALL_VECTORS_STORE,
   ROOM_LEDGER_STORE,
@@ -134,12 +136,15 @@ export async function readRecallMembershipLosses(sessionId: string) {
   );
 }
 
-export async function readRecallMembershipLoss(sessionId: string, roomId: string) {
+export async function readRecallRoomAdmission(sessionId: string, roomId: string) {
   const db = await openCacheStore(sessionId, false);
   if (!db) throw new Error('History cache unavailable');
-  return requestResult(
-    db.transaction(META_STORE).objectStore(META_STORE).getKey(recallMembershipKey(roomId))
-  );
+  const meta = db.transaction(META_STORE).objectStore(META_STORE);
+  const [encrypted, left] = await Promise.all([
+    requestResult(meta.getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE))),
+    requestResult(meta.getKey(recallMembershipKey(roomId))),
+  ]);
+  return { encrypted: encrypted !== undefined, left: left !== undefined };
 }
 
 /** Only clear the loss generation that preceded the joined-rooms request. */

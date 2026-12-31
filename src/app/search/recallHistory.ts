@@ -24,8 +24,8 @@ import {
   isConfirmedPlaintextRoom,
   openRecallKeywordHistory,
   readCachedRedactedEventIds,
-  readRecallMembershipLoss,
   readRecallMembershipLosses,
+  readRecallRoomAdmission,
   subscribeHistoryCacheChanges,
   type KeywordTimeCursor,
   type RecallKeywordHistoryAccess,
@@ -425,6 +425,41 @@ export function startRecallHistory(
     return (membershipCheck = check);
   };
   const initialMembership = revalidateMembership();
+  const recheckRoomMembership = (roomId: string, lost: boolean) => {
+    // A read started before this commit must not reopen the room.
+    membershipCheck = undefined;
+    if (lost) fenced.add(roomId);
+    const scan = rooms.get(roomId);
+    if (scan) dropRoom(scan);
+    void revalidateMembership();
+    refreshRooms();
+  };
+  const scrubPlaintextRoom = (roomId: string) => {
+    // Do not rebuild stale plaintext or tear down an already encrypted RAM index.
+    const scan = rooms.get(roomId);
+    if (scan?.encrypted && roomCurrent(scan)) return;
+    const room = mx.getRoom(roomId);
+    if (room && !room.hasEncryptionStateEvent()) scrubbed.add(room);
+    if (scan) dropRoom(scan);
+    refreshRooms();
+  };
+  const admitRoom = async (scan: RoomScan, allowUnavailable = false) => {
+    const { roomId } = scan.room;
+    const admission = await readRecallRoomAdmission(sessionId, roomId).catch((error: unknown) => {
+      if (!allowUnavailable) throw error;
+      scan.cacheOptional = true;
+    });
+    if (!roomCurrent(scan)) return false;
+    if (admission?.left) {
+      recheckRoomMembership(roomId, true);
+      return false;
+    }
+    if (admission?.encrypted && !scan.encrypted) {
+      scrubPlaintextRoom(roomId);
+      return false;
+    }
+    return true;
+  };
 
   const markStale = (scan: RoomScan, disk: Disk) => {
     if (disk.conflict === 'epoch') return false;
@@ -452,9 +487,9 @@ export function startRecallHistory(
     if (disk.state.epoch !== state.epoch && scan.ready) {
       visitHeld(scan);
       const ack = await worker.send({ action: 'room', roomId: state.roomId, epoch: state.epoch });
-      if (!roomCurrent(scan)) return false;
+      if (!roomCurrent(scan) || scan.disk !== disk) return false;
       if (!ack || ack.unavailable) {
-        fallback(scan);
+        await fallback(scan);
         return false;
       }
     }
@@ -629,9 +664,9 @@ export function startRecallHistory(
         removeKeys: [...dirty].flatMap((id) => keywordKeys(roomId, id)),
         maxDelta: allowance.bytes,
       });
-      if (!roomCurrent(scan)) return false;
+      if (!roomCurrent(scan) || scan.disk !== durable.disk) return false;
       if (!result || result.unavailable) {
-        fallback(scan);
+        await fallback(scan);
         return false;
       }
       if (result.parked) {
@@ -714,13 +749,21 @@ export function startRecallHistory(
         if (scan.ready && !entry.encrypted) onEntry(entry);
       }
     }
+    // Disk overlays await a committed receipt. RAM has no receipt: successful projection
+    // consumes the queued input, even when the worker could not keep its posting.
+    if (!disk)
+      for (const id of ids) {
+        scan.live.delete(id);
+        scan.liveTitles.delete(id);
+      }
     return true;
   };
 
-  const fallback = (scan: RoomScan) => {
+  const fallback = async (scan: RoomScan) => {
     const disk = scan.disk;
-    if (!disk) return;
+    if (!disk || !(await admitRoom(scan, true)) || scan.disk !== disk) return;
     scan.disk = undefined;
+    scan.epoch++;
     visitHeld(scan);
     scan.cacheOptional = true;
     scan.cursor = undefined;
@@ -735,19 +778,25 @@ export function startRecallHistory(
   const init = async (scan: RoomScan) => {
     scan.initialized = true;
     await initialMembership;
-    if (!roomCurrent(scan) || !scan.confirmed) return;
-    const store = await openStorage();
-    if (!store || !roomCurrent(scan)) return;
-    const signature = await keywordSignature(ignored);
-    const trust = keywordTrust(mx, scan.room);
-    const state = await store.beginRoom(
-      scan.room.roomId,
-      signature,
-      () => keywordActive() && roomCurrent(scan),
-      trust
-    );
-    if (!state) await revalidateMembership();
-    if (!state || !roomCurrent(scan)) return;
+    if (!roomCurrent(scan)) return;
+    const store = scan.confirmed ? await openStorage() : undefined;
+    if (!roomCurrent(scan)) return;
+    const trust = store ? keywordTrust(mx, scan.room) : [];
+    const state =
+      store &&
+      (await store
+        .beginRoom(
+          scan.room.roomId,
+          await keywordSignature(ignored),
+          () => keywordActive() && roomCurrent(scan),
+          trust
+        )
+        .catch(() => undefined));
+    if (!roomCurrent(scan)) return;
+    if (!store || !state) {
+      await admitRoom(scan, true);
+      return;
+    }
     scan.disk = { store, state, trust, check: true, ramAfter: [0] };
     mask(scan, scan.pending);
   };
@@ -984,8 +1033,7 @@ export function startRecallHistory(
       const [basis, dirty] = await store.roomWork(roomId, DISK_PAGE);
       if (!roomCurrent(scan)) return false;
       if (!basis || basis.signature !== disk.state.signature) {
-        await revalidateMembership();
-        if (roomCurrent(scan)) fallback(scan);
+        await fallback(scan);
         return false;
       }
       if (parkForPeerEpoch(scan, disk, basis)) return reclaim();
@@ -1191,7 +1239,7 @@ export function startRecallHistory(
       } catch {
         await revalidateMembership();
         if (roomCurrent(scan)) {
-          if (scan.disk) fallback(scan);
+          await fallback(scan);
           ids.forEach((id) => scan.pending.add(id));
           scan.retryAt = Date.now() + (scan.retryAt === undefined ? 1000 : 15000);
         }
@@ -1217,21 +1265,8 @@ export function startRecallHistory(
     sessionId,
     ({ roomId, ids, removed, coverageChanged, plaintextScrub, membershipLost }) => {
       const scan = rooms.get(roomId);
-      if (membershipLost !== undefined) {
-        // A read started before this commit must not reopen the room.
-        membershipCheck = undefined;
-        if (membershipLost) fenced.add(roomId);
-        if (scan) dropRoom(scan);
-        void revalidateMembership();
-        refreshRooms();
-        return;
-      }
-      if (plaintextScrub) {
-        // Do not rebuild stale plaintext or tear down an already encrypted RAM index.
-        if (scan?.encrypted && roomCurrent(scan)) return;
-        const room = mx.getRoom(roomId);
-        if (room && !room.hasEncryptionStateEvent()) scrubbed.add(room);
-      }
+      if (membershipLost !== undefined) return recheckRoomMembership(roomId, membershipLost);
+      if (plaintextScrub) return scrubPlaintextRoom(roomId);
       if (!scan || ids === null) {
         if (scan) dropRoom(scan);
         refreshRooms();
@@ -1396,7 +1431,7 @@ export function startRecallHistory(
     const result = await worker.send({ action: 'search', query, titlesOnly });
     if (!keywordActive()) return undefined;
     if (result?.unavailable) {
-      rooms.forEach(fallback);
+      await Promise.all([...rooms.values()].map(fallback));
       storage = undefined;
       schedule();
     }
@@ -1451,10 +1486,7 @@ export function startRecallHistory(
         })
       );
     } catch {
-      await revalidateMembership();
-      selected.forEach(({ scan }) => {
-        if (roomCurrent(scan)) fallback(scan);
-      });
+      await Promise.all([...selected.values()].map(({ scan }) => fallback(scan)));
       schedule();
       return new Map<string, RecallEntry>();
     }
@@ -1524,30 +1556,24 @@ export function startRecallHistory(
     evidence: async (entry: RecallEntry) => {
       const scan = rooms.get(entry.roomId);
       if (!scan || !semanticCurrent(entry) || !entry.evidenceStamp) return undefined;
-      const [raw, redacted, currentRow, lost] = await Promise.all([
+      const [raw, redacted, currentRow] = await Promise.all([
         scan.sources.read(entry.sourceIds),
         readCachedRedactedEventIds(sessionId, entry.roomId, entry.sourceIds),
         scan.disk && hydrated.has(entry)
           ? diskEntries(scan, [entry.eventId]).then((rows) => sameEntry(entry, rows.get(entry.key)))
           : undefined,
-        readRecallMembershipLoss(sessionId, entry.roomId),
       ]);
-      if (lost !== undefined) {
-        await revalidateMembership();
-        return undefined;
-      }
-      if (
-        currentRow === false ||
-        !semanticCurrent(entry) ||
-        entry.sourceIds.some((id) => redacted.has(id))
-      )
-        return undefined;
-      const proof = recallRevisionProof(entry, (id) => raw.get(id));
+      const proof =
+        currentRow !== false && !entry.sourceIds.some((id) => redacted.has(id))
+          ? recallRevisionProof(entry, (id) => raw.get(id))
+          : undefined;
       // The post-write guard compares this read to the eventual commit; compare it
       // to the displayed sources first, before any document can leave the device.
+      const stamp = proof && (await recallStamp([...proof]));
       if (
+        !(await admitRoom(scan)) ||
         !proof ||
-        (await recallStamp([...proof])) !== entry.evidenceStamp ||
+        stamp !== entry.evidenceStamp ||
         !semanticCurrent(entry)
       )
         return undefined;

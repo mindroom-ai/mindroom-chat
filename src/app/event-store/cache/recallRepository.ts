@@ -31,7 +31,7 @@ import { committedSourceReader, mergeCommittedSource } from './db/cacheStoreSour
 import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
 import { recallRawEvidence } from './recallEvidence';
 import { recallTargetKey, type KeywordEntry, type KeywordRoom } from './keywordEntries';
-export { discardRecallRoom, readRecallMembershipLoss, readRecallMembershipLosses };
+export { discardRecallRoom, readRecallMembershipLosses, readRecallRoomAdmission };
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
 import { maybeScheduleEvictionCheck } from './db/cacheEviction';
 import { adjustRecallBytes } from './db/cacheStoreLedger';
@@ -63,8 +63,8 @@ import {
 
 import {
   discardRecallRoom,
-  readRecallMembershipLoss,
   readRecallMembershipLosses,
+  readRecallRoomAdmission,
   openRecallVectorStore,
   enqueueRecallVectorWork,
   recallVectorCost,
