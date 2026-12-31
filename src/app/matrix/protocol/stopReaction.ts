@@ -4,8 +4,8 @@ import { isAiRunStreaming, readReplyPhase } from './aiRun';
 import { type AnnotationEntry, getActiveAnnotationsByKey } from './reactionAnnotations';
 import {
   getCurrentReplyPhase,
+  getDisplayedContent,
   getEditedEvent,
-  getLatestMessageContent,
   getReadableContent,
 } from '../room';
 import { isUnreadableYet } from '../decryptionWaits';
@@ -38,7 +38,7 @@ const showsLegacyRun = (event: MatrixEvent): boolean => {
   const room = getSyncedReplyRoom(event);
   const shown = getEditedEvent(id, event, room?.getUnfilteredTimelineSet?.());
   if (!shown || isKnownRedactedEventId(room, shown.getId() ?? '')) return false;
-  const displayed = getLatestMessageContent(event, shown);
+  const displayed = getDisplayedContent(event);
   return !readReplyPhase(displayed) && isAiRunStreaming(displayed);
 };
 

@@ -1,5 +1,5 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { getReadableContent } from '../../matrix/room';
+import { getDisplayedContent } from '../../matrix/room';
 import { NO_KEYS, questionOptionReactionKeys } from '../../matrix/protocol/interactiveQuestion';
 import { useMessageRenderer } from '../../plugins/messageRenderers';
 
@@ -11,19 +11,18 @@ import { useMessageRenderer } from '../../plugins/messageRenderers';
 export const useHiddenQuestionReactions = (
   targetEvent: MatrixEvent | undefined,
   roomId: string,
-  viewerId: string | undefined,
-  content = targetEvent && getReadableContent(targetEvent)
+  viewerId: string | undefined
 ): ReadonlySet<string> => {
-  const keys = questionOptionReactionKeys(targetEvent, viewerId, content);
+  const keys = questionOptionReactionKeys(targetEvent, viewerId);
   const sender = targetEvent?.getSender();
   const plugin = useMessageRenderer(
-    keys.size > 0 && targetEvent && sender && content
+    keys.size > 0 && targetEvent && sender
       ? {
           eventId: targetEvent.getId(),
           roomId,
           type: targetEvent.getType(),
           sender,
-          content,
+          content: getDisplayedContent(targetEvent),
         }
       : undefined,
     viewerId

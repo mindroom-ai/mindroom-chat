@@ -158,6 +158,34 @@ const stops = (senders: string[]) =>
 const reply = (sender: string, content: Record<string, unknown> = {}) =>
   new MatrixEvent({ event_id: '$event', sender, type: 'm.room.message', content });
 const streamingReply = () => reply(AGENT, { 'io.mindroom.stream_status': 'streaming' });
+/** A reply in a real room, edited to each of `contents` in turn. */
+const editedReply = async (sender: string, contents: Record<string, unknown>[]) => {
+  const roomId = '!room:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+  const room = new Room(roomId, mx, VIEWER, { timelineSupport: true });
+  mx.store.storeRoom(room);
+  const timeline = room.getUnfilteredTimelineSet();
+  const raw = { room_id: roomId, sender, type: 'm.room.message' };
+  const target = new MatrixEvent({
+    ...raw,
+    event_id: '$event',
+    content: { body: 'Thinking...' },
+  });
+  const edits = contents.map(
+    (content, index) =>
+      new MatrixEvent({
+        ...raw,
+        event_id: `$edit${index}`,
+        origin_server_ts: index + 1,
+        content: {
+          'm.new_content': content,
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$event' },
+        },
+      })
+  );
+  for (const edit of edits) await room.relations.aggregateChildEvent(edit, timeline, target);
+  return { mx, room, target, timeline, edits };
+};
 const stopProps = (relations: MockRelations, targetEvent: MatrixEvent, onReactionToggle: Mock) => ({
   room: {} as never,
   mEventId: '$event',
@@ -406,7 +434,7 @@ describe('Reactions', () => {
   it.each([
     ["hides the option chips of a MindRoom agent's question, whose card shows them", false],
     ['keeps them where a client plugin renders the message instead of the card', true],
-  ])('%s', (_, pluginRenders) => {
+  ])('%s', async (_, pluginRenders) => {
     useMessageRenderer.mockReturnValue(pluginRenders ? { id: 'poll', tag: 'poll' } : undefined);
     const chip = (sender: string) =>
       new Set([
@@ -421,40 +449,55 @@ describe('Reactions', () => {
       ['🔴', chip('@mindroom_code:example.org')],
       ['👍', chip('@maya:example.org')],
     ]);
-    const resolvedContent = {
-      body: 'Pick a color.',
+    const question = {
       'io.mindroom.interactive': {
         question_text: 'Which color?',
         options: { '🔴': 'red', '1': 'red' },
         option_labels: { '🔴': 'Red', '1': 'Red' },
       },
     };
-    const targetEvent = reply('@mindroom_code:example.org', { body: 'Pick a color.' });
-
-    render(
+    // The shown correction borrows the question from the edit before it.
+    const { mx, room, target, edits } = await editedReply('@mindroom_code:example.org', [
+      { body: 'Which color?', ...question },
+      { body: 'Pick a color.' },
+    ]);
+    const stop = keepSyncedEdits(mx);
+    const view = () =>
       React.createElement(Reactions, {
-        room: { roomId: '!room:example.org' } as never,
+        room,
         mEventId: '$event',
-        targetEvent,
-        resolvedContent,
+        targetEvent: target,
         canSendReaction: true,
         relations: relations as never,
         onReactionToggle: vi.fn(),
-      })
-    );
+      });
+    const shownKeys = () =>
+      reactionRenderSpy.mock.calls.map(([call]) => (call as { reaction: string }).reaction);
+    try {
+      const renderer = render(view());
+      expect(useMessageRenderer).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          eventId: '$event',
+          sender: '@mindroom_code:example.org',
+          content: expect.objectContaining({ body: 'Pick a color.', ...question }) as unknown,
+        }),
+        '@maya:example.org'
+      );
+      expect(shownKeys().includes('🔴')).toBe(pluginRenders);
+      expect(shownKeys()).toContain('👍');
 
-    expect(useMessageRenderer).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        eventId: '$event',
-        sender: '@mindroom_code:example.org',
-        content: resolvedContent,
-      }),
-      '@maya:example.org'
-    );
-    expect(reactionRenderSpy.mock.calls.some(([call]) => call.reaction === '🔴')).toBe(
-      pluginRenders
-    );
-    expect(reactionRenderSpy).toHaveBeenCalledWith(expect.objectContaining({ reaction: '👍' }));
+      // Once the question is withdrawn, no card shows its options.
+      edits[0]?.makeRedacted(
+        new MatrixEvent({ type: 'm.room.redaction', redacts: '$edit0' }),
+        room,
+        false
+      );
+      reactionRenderSpy.mockClear();
+      act(() => renderer.update(view()));
+      expect(shownKeys()).toEqual(['🔴', '👍']);
+    } finally {
+      stop();
+    }
   });
 
   it.each([
@@ -512,38 +555,13 @@ describe('Reactions', () => {
   });
 
   it.each([false, true])('uses the displayed checkpoint for Stop (legacy: %s)', async (legacy) => {
-    const roomId = '!room:example.org';
-    const mx = createClient({ baseUrl: 'https://example.org', userId: AGENT });
-    const room = new Room(roomId, mx, AGENT, { timelineSupport: true });
-    mx.store.storeRoom(room);
-    const timeline = room.getUnfilteredTimelineSet();
-    const raw = { room_id: roomId, sender: AGENT, type: 'm.room.message' };
-    const target = new MatrixEvent({
-      ...raw,
-      event_id: '$event',
-      content: { body: 'Thinking...' },
-    });
     const checkpoint = {
       body: 'Working...',
       ...(legacy
         ? { 'io.mindroom.ai_run': { version: 1 } }
         : { 'io.mindroom.stream_status': 'streaming' }),
     };
-    for (const [ts, content] of [checkpoint, { body: 'Corrected' }].entries()) {
-      await room.relations.aggregateChildEvent(
-        new MatrixEvent({
-          ...raw,
-          event_id: `$edit${ts}`,
-          origin_server_ts: ts + 1,
-          content: {
-            'm.new_content': content,
-            'm.relates_to': { rel_type: 'm.replace', event_id: '$event' },
-          },
-        }),
-        timeline,
-        target
-      );
-    }
+    const { mx, target, timeline } = await editedReply(AGENT, [checkpoint, { body: 'Corrected' }]);
     const stop = keepSyncedEdits(mx);
     try {
       if (legacy) {

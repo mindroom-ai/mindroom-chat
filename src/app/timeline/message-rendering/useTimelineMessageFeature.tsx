@@ -206,7 +206,6 @@ const useMessageDisplaySettings = () => ({
 
 type ReactionToggle = (
   targetEvent: MatrixEvent,
-  content: Record<string, unknown>,
   key: string,
   shortcode: string | undefined,
   relations?: Relations,
@@ -224,7 +223,6 @@ const REACTION_FAILURE_MS = 6000;
 function TimelineReactions({
   room,
   event,
-  content,
   relations,
   failed,
   canSendReaction,
@@ -232,7 +230,6 @@ function TimelineReactions({
 }: {
   room: Room;
   event: MatrixEvent;
-  content: Record<string, unknown>;
   relations: Relations | undefined;
   failed: boolean;
   /** Off for a row read-only here, whose chips (an agent question's answers too) do not react. */
@@ -249,7 +246,6 @@ function TimelineReactions({
           room={room}
           mEventId={eventId}
           targetEvent={event}
-          resolvedContent={content}
           canSendReaction={canSendReaction}
           relations={relations}
           onReactionToggle={onReactionToggle}
@@ -277,7 +273,7 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
     return () => clearTimeout(timer);
   }, [failure]);
   const toggle = useCallback<ReactionToggle>(
-    (targetEvent, content, key, shortcode, relations, resend, recordUsage = true) => {
+    (targetEvent, key, shortcode, relations, resend, recordUsage = true) => {
       const targetEventId = targetEvent.getId();
       if (!targetEventId) return Promise.resolve(false);
       // A successful Stop can end the stream before the send resolves.
@@ -285,7 +281,7 @@ const useReactionToggle = (room: Room, threadId: string | undefined) => {
         recordUsage &&
         !resend &&
         !isStopReactionCommand(key, targetEvent) &&
-        !questionOptionReactionKeys(targetEvent, client.getUserId() ?? undefined, content).has(key);
+        !questionOptionReactionKeys(targetEvent, client.getUserId() ?? undefined).has(key);
       return sendReactionToggle(client, {
         room,
         threadId,
@@ -1124,12 +1120,11 @@ export const useTimelineMessageFeature = ({
                   <TimelineReactions
                     room={eventRoom}
                     event={event}
-                    content={content}
                     relations={relations}
                     failed={reactionFailedEventId === eventId}
                     canSendReaction={canSendReaction}
                     onReactionToggle={(_eventId, key, shortcode, annotations, resend) =>
-                      toggleReaction(event, content, key, shortcode, annotations, resend)
+                      toggleReaction(event, key, shortcode, annotations, resend)
                     }
                   />
                   {forks && <ThreadForksChip room={room} forks={forks} />}
@@ -1171,15 +1166,7 @@ export const useTimelineMessageFeature = ({
               readOnly
                 ? undefined
                 : (key, shortcode, recordUsage) =>
-                    void toggleReaction(
-                      event,
-                      content,
-                      key,
-                      shortcode,
-                      relations,
-                      false,
-                      recordUsage
-                    )
+                    void toggleReaction(event, key, shortcode, relations, false, recordUsage)
             }
             hideReadReceipts={hideActivity}
             hour24Clock={hour24Clock}

@@ -541,8 +541,7 @@ export const collectMessageEdits = (
   eventId: string,
   mEvent: MatrixEvent,
   timelineSet: Pick<EventTimelineSet, 'relations'> | undefined,
-  syncedEdit?: MatrixEvent,
-  serializedReplacementCandidate?: MatrixEvent
+  syncedEdit?: MatrixEvent
 ): MatrixEvent[] => {
   const candidates: MatrixEvent[] = [];
   const approval = isToolApprovalEvent(mEvent);
@@ -564,55 +563,26 @@ export const collectMessageEdits = (
   }
   // One the SDK cannot decrypt is in none of those until the server bundles it after a reload.
   addCandidate(syncedEdit);
-  if (serializedReplacementCandidate) {
-    addCandidate(serializedReplacementCandidate);
-  } else {
-    // Skip allocating a bundled MatrixEvent when existing candidates already hold a readable copy
-    // of the exact same event ID and no other readable edit ID could borrow metadata from it.
-    const bundledId = getSerializedReplacementEventId(mEvent);
-    if (bundledId !== undefined) {
-      let hasReadableSameId = false;
-      let hasReadableDifferentId = false;
-      for (const candidate of candidates) {
-        if (!isReadableEdit(candidate)) continue;
-        if (candidate.getId() === bundledId) {
-          hasReadableSameId = true;
-        } else {
-          hasReadableDifferentId = true;
-          break;
-        }
+  // Skip allocating a bundled MatrixEvent when existing candidates already hold a readable copy
+  // of the exact same event ID and no other readable edit ID could borrow metadata from it.
+  const bundledId = getSerializedReplacementEventId(mEvent);
+  if (bundledId !== undefined) {
+    let hasReadableSameId = false;
+    let hasReadableDifferentId = false;
+    for (const candidate of candidates) {
+      if (!isReadableEdit(candidate)) continue;
+      if (candidate.getId() === bundledId) {
+        hasReadableSameId = true;
+      } else {
+        hasReadableDifferentId = true;
+        break;
       }
-      if (!hasReadableSameId || hasReadableDifferentId) {
-        addCandidate(getShallowSerializedReplacementEvent(mEvent));
-      }
+    }
+    if (!hasReadableSameId || hasReadableDifferentId) {
+      addCandidate(getShallowSerializedReplacementEvent(mEvent));
     }
   }
   return candidates;
-};
-
-/** Order actual lifecycle evidence, leaving eligibility (such as a receipt cutoff) to the reader. */
-export const getLatestLifecycleEdit = (
-  reply: MatrixEvent,
-  edits: MatrixEvent[],
-  phaseOf: (edit: MatrixEvent) => ReplyPhase | undefined
-): { edit: MatrixEvent; phase: ReplyPhase } | undefined => {
-  let latest: { edit: MatrixEvent; phase: ReplyPhase } | undefined;
-  for (const edit of edits) {
-    if (!isSameSenderEditEvent(reply, edit) || edit.isRedacted()) continue;
-    if (
-      latest &&
-      !isEventOrderedAfter(edit, latest.edit) &&
-      !(
-        edit.getId() === latest.edit.getId() &&
-        isReadableEdit(edit) &&
-        !isReadableEdit(latest.edit)
-      )
-    )
-      continue;
-    const phase = phaseOf(edit);
-    if (phase) latest = { edit, phase };
-  }
-  return latest;
 };
 
 /** The latest actual checkpoint, or a remembered finish. Display-only metadata cannot resume it. */
@@ -627,36 +597,36 @@ export const getCurrentReplyPhase = (
   const edits = id
     ? collectMessageEdits(id, reply, timelineSet ?? room ?? undefined, getSyncedEdit(id))
     : [];
-  const latest = getLatestLifecycleEdit(reply, edits, (edit) =>
-    !room?.redactedBundledEdits?.has(edit.getId() ?? '') &&
-    (isReadableEdit(edit) || isUnreadableYet(edit))
-      ? getSyncedOwnReplyPhase(edit)
-      : undefined
+  const evidence = edits.filter(
+    (edit) =>
+      !room?.redactedBundledEdits?.has(edit.getId() ?? '') &&
+      (isReadableEdit(edit) || isUnreadableYet(edit)) &&
+      getSyncedOwnReplyPhase(edit)
   );
-  if (hasRememberedReplyFinish(reply, latest?.edit)) return 'ended';
-  return latest?.phase ?? (edits.some(isReadableEdit) ? undefined : getSyncedReplyPhase(reply));
+  // Of two copies of one edit, the first wins: the readable one.
+  const latest = getLatestEdit(reply, [...evidence.filter(isReadableEdit), ...evidence]);
+  if (hasRememberedReplyFinish(reply, latest)) return 'ended';
+  if (latest) return getSyncedOwnReplyPhase(latest);
+  return edits.some(isReadableEdit) ? undefined : getSyncedReplyPhase(reply);
 };
 
 /**
  * The edit to show for `mEvent`: the newest readable replacement by its sender among the SDK's
  * applied replacement, the relation edits in `timelineSet`, and the replacement bundled by the
  * server. An edit that is not decrypted (yet) leaves the last readable version shown; it counts
- * once its key arrives. Pass `serializedReplacementCandidate` to reuse a bundle already read from
- * the event.
+ * once its key arrives.
  */
 export const getEditedEvent = (
   eventId: string,
   mEvent: MatrixEvent,
   timelineSet:
-    (Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>) | undefined,
-  serializedReplacementCandidate?: MatrixEvent
+    (Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>) | undefined
 ): MatrixEvent | undefined => {
   const candidates = collectMessageEdits(
     eventId,
     mEvent,
     timelineSet,
-    getSyncedEdit(eventId),
-    serializedReplacementCandidate
+    getSyncedEdit(eventId)
   ).filter(
     // An edit the client cannot read yet shows once it decrypts; until then the newest one it can.
     isReadableEdit
@@ -792,6 +762,17 @@ export const getLatestMessageContent = (
   copyResolvedEditMetadata(content, [editedEvent.getContent()]);
   return content;
 };
+
+/** What `event` shows now, metadata its edit borrows from older ones included. */
+export const getDisplayedContent = (event: MatrixEvent): IContent =>
+  getLatestMessageContent(
+    event,
+    getEditedEvent(
+      event.getId() ?? '',
+      event,
+      getSyncedReplyRoom(event)?.getUnfilteredTimelineSet?.()
+    )
+  );
 
 /** Resolve just the supplied replacements, without mutating the events or their content. */
 export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly MatrixEvent[]) => {
