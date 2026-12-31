@@ -3,6 +3,7 @@ import {
   getKeywordRoom,
   keywordDirtyPage,
   keywordGateCurrent,
+  keywordRamPage,
   KEYWORD_BY_KEY,
   KEYWORD_BY_TIME,
   keywordRead,
@@ -28,7 +29,7 @@ import { enqueueCacheWork } from './db/cacheScheduler';
 import { requestResult, transactionComplete } from './db/cacheStorePages';
 import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
 import { recallRawEvidence } from './recallEvidence';
-import { recallTargetKey, type KeywordEntry } from './keywordEntries';
+import { recallTargetKey, type KeywordEntry, type KeywordRoom } from './keywordEntries';
 export { discardRecallRoom };
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
 import { maybeScheduleEvictionCheck } from './db/cacheEviction';
@@ -432,16 +433,10 @@ export async function openRecallKeywordHistory(
   return gate && current() ? new RecallKeywordHistoryAccess(db, gate) : undefined;
 }
 
-export async function configureRecallKeywords(
-  sessionId: string,
-  enabled: boolean,
-  authorize: () => boolean
-) {
-  const lease = captureCacheStoreWriteLease(sessionId);
-  const current = () => isCacheStoreWriteLeaseCurrent(lease) && authorize();
+export async function eraseRecallKeywords(sessionId: string, current: () => boolean) {
   if (!current()) return;
   const db = await openCacheStore(sessionId, false);
-  if (db && current()) await setKeywordEnabled(db, enabled, current);
+  if (db && current()) await setKeywordEnabled(db, false, current);
 }
 
 /** A missing room or stripped state does not prove that plaintext may be retained. */
@@ -490,6 +485,18 @@ export class RecallKeywordHistoryAccess {
       keywordGateCurrent(txn, this.gate),
     ]);
     return [currentGate ? state : undefined, currentGate ? dirty : []] as const;
+  }
+
+  async ramPage(basis: KeywordRoom, after: [number, string?], limit: number) {
+    const txn = this.#db.transaction([KEYWORD_STATE, KEYWORD_LINKS]);
+    const [state, gate, page] = await Promise.all([
+      getKeywordRoom(txn, basis.roomId),
+      keywordGateCurrent(txn, this.gate),
+      keywordRamPage(txn, basis, after, limit),
+    ]);
+    return gate && state?.epoch === basis.epoch && state.revision === basis.revision
+      ? page
+      : undefined;
   }
 
   dirtyPage(roomId: string, limit: number, after: string) {

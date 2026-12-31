@@ -1,11 +1,12 @@
 import type {
   KeywordEntry,
+  KeywordRamKey,
   KeywordRoom,
   KeywordSource,
   KeywordSourceWrite,
   KeywordText,
 } from '../keywordEntries';
-import { changedKeywordTrust } from '../keywordEntries';
+import { changedKeywordTrust, recallTargetKey } from '../keywordEntries';
 import type { IEvent } from 'matrix-js-sdk';
 import { randomUuid } from '../../../lib/randomUuid';
 import { getSameSenderBundledEdit } from '../../../matrix/rawEditEvent';
@@ -58,6 +59,7 @@ export const KEYWORD_BY_TIME = 'by_time';
 const SOURCES = 'sources';
 const OWNER = 'owner';
 const SENDER = 'sender';
+const RAM_ONLY = 'ram_only';
 
 export function createKeywordStores(db: IDBDatabase) {
   if (db.objectStoreNames.contains(KEYWORD_STATE)) return;
@@ -70,6 +72,7 @@ export function createKeywordStores(db: IDBDatabase) {
     } else if (name === KEYWORD_LINKS) {
       store.createIndex(OWNER, 'ownerKey');
       store.createIndex(SENDER, 'senderKey');
+      store.createIndex(RAM_ONLY, 'ramKey');
     }
   });
 }
@@ -270,6 +273,26 @@ export const keywordDirtyPage = (
     txn.objectStore(KEYWORD_DIRTY).getAll(roomPrefixRange(roomId, after), limit)
   );
 
+export const keywordRamPage = (
+  txn: IDBTransaction,
+  { roomId, revision }: KeywordRoom,
+  after: [number, string?],
+  limit: number
+) => {
+  const range = IDBKeyRange.bound([roomId, ...after], [roomId, revision + 1], true, true);
+  const request = txn.objectStore(KEYWORD_LINKS).index(RAM_ONLY).openKeyCursor(range);
+  return new Promise<KeywordRamKey[]>((resolve, reject) => {
+    const keys: KeywordRamKey[] = [];
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor) keys.push(cursor.key as KeywordRamKey);
+      if (cursor && keys.length < limit) cursor.continue();
+      else resolve(keys);
+    };
+  });
+};
+
 export async function readKeywordSources(txn: IDBTransaction, roomId: string, ids: string[]) {
   const store = txn.objectStore(KEYWORD_LINKS);
   return Promise.all(ids.map((id) => keywordRead<KeywordSource>(store, [roomId, id])));
@@ -430,6 +453,7 @@ export async function dirtyKeywordSources(
   const dirty = txn.objectStore(KEYWORD_DIRTY);
   const links = txn.objectStore(KEYWORD_LINKS);
   const changes = new Map<number, KeywordDoc>();
+  const marked = new Map<string, StoredSource>();
   let batch = [...ids];
   while (batch.length) {
     // Owners can include a notice and its root. Each ID is visited once.
@@ -437,7 +461,7 @@ export async function dirtyKeywordSources(
     const rows = await Promise.all(
       batch.map(async (id) =>
         Promise.all([
-          keywordRead<KeywordSource>(links, [roomId, id]),
+          keywordRead<StoredSource>(links, [roomId, id]),
           requestResult(docs.getAll([roomId, id])) as Promise<KeywordDoc[]>,
         ])
       )
@@ -451,6 +475,7 @@ export async function dirtyKeywordSources(
     };
     for (const [link, dependents] of rows) {
       if (link?.owner) add(link.owner);
+      if (link?.ramKey && !removed.has(link.id)) marked.set(link.id, link);
       dependents.forEach((doc) => {
         changes.set(doc.slot, doc);
         add(doc.entry.eventId);
@@ -512,8 +537,8 @@ export async function dirtyKeywordSources(
     return result(-oldBytes);
   }
   state.revision++;
-  const journaled = await Promise.all(
-    [...targets].map(async (id) => {
+  const journaled = await Promise.all([
+    ...[...targets].map(async (id) => {
       const next = retired.get(id);
       const key = [roomId, id];
       const previous = await keywordRead<KeywordDirty>(dirty, key);
@@ -521,8 +546,14 @@ export async function dirtyKeywordSources(
       const row = next ?? { id };
       state.bytes += sourceRowBytes(roomId, row) - sourceRowBytes(roomId, previous);
       return save(() => dirty.put(row, key));
-    })
-  );
+    }),
+    ...[...marked].map(([id, row]) => {
+      const before = sourceRowBytes(roomId, row);
+      delete row.ramKey;
+      state.bytes += sourceRowBytes(roomId, row) - before;
+      return save(() => links.put(row, [roomId, id]));
+    }),
+  ]);
   const kept =
     journaled.every(Boolean) &&
     (await Promise.all(rewrites)).every(Boolean) &&
@@ -684,7 +715,7 @@ export async function commitKeywordPage(
   const nextLinks = new Map<string, StoredSource | undefined>(
     dirtyIds.map((id) => [id, undefined])
   );
-  sources.forEach(({ proof, ...source }) => {
+  sources.forEach(({ proof, ramOnly, ...source }) => {
     const raw = committed.get(source.id);
     if (proof && (raw?.unsafe || proof !== recallRawEvidence(raw?.raw))) return;
     if (!proof && !source.summary) return;
@@ -692,6 +723,9 @@ export async function commitKeywordPage(
     representsContested ||= isContested(sender);
     nextLinks.set(source.id, {
       ...source,
+      ...(proof && ramOnly && keys.has(recallTargetKey('message', roomId, source.id))
+        ? { ramKey: [roomId, state.revision + 1, source.id] satisfies KeywordRamKey }
+        : {}),
       senderKey: typeof sender === 'string' ? [roomId, sender] : undefined,
       ownerKey: source.owner ? [roomId, source.owner] : undefined,
     });
@@ -700,6 +734,9 @@ export async function commitKeywordPage(
     ...[...nextLinks].map(async ([id, next]) => {
       const key = [roomId, id];
       const previous = await keywordRead<StoredSource>(links, key);
+      // Relation and title dependencies can refresh a receipt without projecting this owner.
+      if (next && previous?.ramKey && !keys.has(recallTargetKey('message', roomId, id)))
+        next.ramKey = previous.ramKey;
       state.bytes += sourceRowBytes(roomId, next) - sourceRowBytes(roomId, previous);
       if (next) links.put(next, key);
       else links.delete(key);

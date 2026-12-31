@@ -2128,3 +2128,206 @@ it('repairs a downloaded long-text body once and retains its late passage offset
     reopened.stop();
   }
 });
+
+it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
+  const { encryptAttachment } = await import('browser-encrypt-attachment');
+  const baseUrl = 'https://encrypted-sidecar.example.test';
+  const {
+    mx,
+    rooms: [room],
+  } = fakeClient([quiet], false, baseUrl);
+  const session = recallLogin(baseUrl);
+  const term = 'vespertilionid';
+  const body = `${'ordinary prose. '.repeat(150)}${term}`;
+  const cipher = await encryptAttachment(
+    new TextEncoder().encode(JSON.stringify({ msgtype: 'm.text', body }))
+  );
+  const file = { ...cipher.info, url: 'mxc://example.test/encrypted-sidecar' };
+  const preview = {
+    ...raw(quiet, '$encrypted-sidecar', 'download preview'),
+    content: {
+      msgtype: 'm.file',
+      body: 'download preview',
+      file,
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    },
+  };
+  const owners = collectEventAttachments([new MatrixEvent(preview)]);
+  const [owner] = owners;
+  expect(owner?.attachments[0]).toMatchObject({ mxcUri: file.url, essential: true });
+  const keep = raw(quiet, '$plaintext', 'ordinary archive');
+  expect(
+    await saveRoomEventsToCacheCommitted(
+      session,
+      quiet,
+      [preview, keep],
+      undefined,
+      'partial',
+      undefined,
+      owners
+    )
+  ).toBe(true);
+  const key = recallTargetKey('message', quiet, preview.event_id);
+  const query = parseRecallQuery(term);
+  const disk = (await store.openRecallKeywordHistory(session))!;
+  const drained = () =>
+    vi.waitFor(async () => {
+      const [state, queued] = await disk.roomWork(quiet, DISK_PAGE);
+      expect(state?.cursor).toBeNull();
+      expect(queued).toEqual([]);
+    });
+  const initial = start(mx, session);
+  try {
+    await settled(initial);
+    expect(await searchRanks(initial, query, false)).toEqual([]);
+    vi.spyOn(mx, 'getVersions').mockResolvedValue({ versions: ['v1.1'], unstable_features: {} });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(cipher.data))
+    );
+    await attachments.downloadCachedAttachment(
+      mx,
+      { mxcUri: file.url, encryptedFile: file, isV2ContentJson: true, owner },
+      { essential: true, skipEvictionCheck: true }
+    );
+    await drained();
+  } finally {
+    initial.stop();
+  }
+  const replay = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+  const reader = vi.spyOn(attachments, 'readDownloadedLongText');
+  const reopened = start(fakeClient([quiet], false, baseUrl).mx, session);
+  let bounded: ReturnType<typeof start> | undefined;
+  try {
+    await settled(reopened);
+    const ranks = await searchRanks(reopened, query, false);
+    expect(ranks).toMatchObject([{ key }]);
+    expect(ranks![0]!.start).toBeGreaterThan(1400);
+    expect(replay).not.toHaveBeenCalled();
+    expect(reader).toHaveBeenCalledOnce();
+    const entry = (await reopened.resolve([key])).get(key)!;
+    expect(entry).toMatchObject({ encrypted: true, text: body });
+    expect([...reopened.entries.keys()]).toEqual([key]);
+    expect(await reopened.evidence(entry)).toBeUndefined();
+    expect((await reopened.semanticCandidates()).entries.map(({ eventId }) => eventId)).toEqual([
+      keep.event_id,
+    ]);
+    const db = (await openCacheStore(session))!;
+    const txn = db.transaction([...KEYWORD_STORES]);
+    const durable = await Promise.all(
+      KEYWORD_STORES.flatMap((name) => {
+        const rows = txn.objectStore(name);
+        return [requestResult(rows.getAll()), requestResult(rows.getAllKeys())];
+      })
+    );
+    expect(JSON.stringify(durable)).not.toContain(term);
+    const saveUnrelated = async (id: string) => {
+      expect(
+        await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, id, 'unrelated')])
+      ).toBe(true);
+      await drained();
+    };
+    await saveUnrelated('$new');
+    expect(await searchRanks(reopened, query, false)).toMatchObject([{ key }]);
+    expect(reader).toHaveBeenCalledOnce();
+
+    // Let a peer commit a new encrypted revision before this tab receives any cache notices.
+    const revised = parseRecallQuery('nyctereutes');
+    const revisedCipher = await encryptAttachment(
+      new TextEncoder().encode(JSON.stringify({ msgtype: 'm.text', body: 'nyctereutes' }))
+    );
+    const revisedFile = { ...revisedCipher.info, url: 'mxc://example.test/encrypted-edit' };
+    const edit = replacement(quiet, '$sidecar-edit', preview.event_id, 'revised preview');
+    const revision = {
+      ...edit,
+      content: { ...edit.content, 'm.new_content': { ...preview.content, file: revisedFile } },
+    };
+    const revisedOriginal = new MatrixEvent(preview);
+    revisedOriginal.makeReplaced(new MatrixEvent(revision));
+    const [revisedOwner] = collectEventAttachments([revisedOriginal]);
+    expect(revisedOwner).toMatchObject({ eventId: preview.event_id, revisionId: edit.event_id });
+    const slept = vi.spyOn(historyChanges, 'notifyHistoryCacheChange').mockImplementation(() => {});
+    try {
+      const saved = source.persistRoomEventCacheSnapshot({
+        sessionId: session,
+        room: room!,
+        events: [revisedOriginal],
+        save: saveRoomEventsToCacheCommitted,
+      });
+      expect(await saved.write).toBe(true);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(revisedCipher.data))
+      );
+      await attachments.downloadCachedAttachment(
+        mx,
+        {
+          mxcUri: revisedFile.url,
+          encryptedFile: revisedFile,
+          isV2ContentJson: true,
+          owner: revisedOwner,
+        },
+        { essential: true, skipEvictionCheck: true }
+      );
+      await seedHistory(fakeClient([quiet], false, baseUrl).mx, session);
+    } finally {
+      slept.mockRestore();
+    }
+    reader.mockClear();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(async () => {
+      expect(await searchRanks(reopened, revised, false)).toMatchObject([{ key }]);
+      expect(await searchRanks(reopened, query, false)).toEqual([]);
+    });
+    expect(reader).toHaveBeenCalledOnce();
+    expect(replay).not.toHaveBeenCalled();
+
+    // Lower only the real RAM index budget so the same fixture tests the eviction boundary.
+    reopened.stop();
+    const update = index.RecallIndex.prototype.update;
+    vi.spyOn(index.RecallIndex.prototype, 'update').mockImplementation(function (
+      this: index.RecallIndex,
+      puts
+    ) {
+      return update.call(this, puts, 1);
+    });
+    reader.mockClear();
+    bounded = start(fakeClient([quiet], false, baseUrl).mx, session);
+    await vi.waitFor(() =>
+      expect(bounded!.coverage()).toMatchObject({ warming: false, limited: true })
+    );
+    expect(bounded.entries.size).toBe(0);
+    expect(await searchRanks(bounded, revised, false)).toEqual([]);
+    expect(await searchRanks(bounded, parseRecallQuery('archive'), false)).toHaveLength(1);
+    await saveUnrelated('$newer');
+    expect(reader).toHaveBeenCalledOnce();
+    expect(replay).not.toHaveBeenCalled();
+
+    expect(
+      await saveRoomEventsToCacheCommitted(session, quiet, [
+        {
+          ...raw(quiet, '$redact-sidecar', ''),
+          type: 'm.room.redaction',
+          redacts: preview.event_id,
+        },
+      ])
+    ).toBe(true);
+    await drained();
+    reader.mockClear();
+    bounded.stop();
+    const afterRedaction = start(fakeClient([quiet], false, baseUrl).mx, session);
+    try {
+      await settled(afterRedaction);
+      expect(await searchRanks(afterRedaction, revised, false)).toEqual([]);
+      expect(reader).not.toHaveBeenCalled();
+      expect(replay).not.toHaveBeenCalled();
+    } finally {
+      afterRedaction.stop();
+    }
+  } finally {
+    bounded?.stop();
+    reopened.stop();
+    removeSession(session);
+  }
+});

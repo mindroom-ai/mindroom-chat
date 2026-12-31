@@ -26,8 +26,19 @@ import { afterEach, expect, it, vi, type MockInstance } from 'vitest';
 import { persistRoomChunkWithPreferLive } from '../event-store/cache/eventRepository';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
-import { captureCacheStoreWriteLease, openCacheStore } from '../event-store/cache/db/cacheStoreDb';
-import { KEYWORD_STATE } from '../event-store/cache/db/cacheStoreSchema';
+import {
+  captureCacheStoreWriteLease,
+  openCacheStore,
+  revokeCacheStoreWrites,
+} from '../event-store/cache/db/cacheStoreDb';
+import { loadCachedRoomEvent } from '../event-store/cache/db/cacheStoreEvents';
+import { requestResult } from '../event-store/cache/db/cacheStorePages';
+import {
+  KEYWORD_STATE,
+  KEYWORD_STORES,
+  ROOM_LEDGER_STORE,
+  type CachedRoomLedgerRecord,
+} from '../event-store/cache/db/cacheStoreSchema';
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
 import { recallRawEvidence } from '../event-store/cache/recallEvidence';
 import * as recallRepository from '../event-store/cache/recallRepository';
@@ -1209,131 +1220,185 @@ const saveInventedHistory = (session: string, rooms: Room[], count: number) =>
     })
   );
 
-it('erases the previous keyword epoch when navigation interrupts a queued Off choice', async () => {
-  await vi.mocked(createRecallWorker).withImplementation(
-    () => {
-      const handler = createRecallWorkHandler();
-      let pending = Promise.resolve();
-      return {
-        stop: handler.close,
-        send: (work) => {
-          const result = pending.then(() => handler.run(work));
-          pending = result.then(
-            () => undefined,
-            () => undefined
-          );
-          return result.then((row) => ({ ...row, id: 1 }));
-        },
-      };
-    },
-    async () => {
-      const roomId = '!interrupted-keywords:example.test';
-      const fixture = mountRecall(false, {
-        baseUrl: 'https://keyword-generation.example.test',
-        authority: () => 'unavailable',
-        displayed: {},
-        settings: true,
-        prepare(mx) {
-          const userId = mx.getSafeUserId();
-          const room = new Room(roomId, mx, userId);
-          mx.store.storeRoom(room);
-          room.updateMyMembership(KnownMembership.Join);
-          room.currentState.setStateEvents([
-            new MatrixEvent({
-              type: 'm.room.create',
-              event_id: '$create',
-              room_id: roomId,
-              sender: userId,
-              state_key: '',
-              content: { creator: userId },
-            }),
-          ]);
-        },
-      });
-      const { sessionId, mx, result, cleanup, setHistory } = fixture;
-      let release: (() => void) | undefined;
-      try {
-        await act(async () => {
-          expect(await saveInventedHistory(sessionId, mx.getRooms(), 1)).toEqual([true]);
-        });
-        const db = (await openCacheStore(sessionId))!;
-        const old = (await recallRepository.openRecallKeywordHistory(sessionId))!;
-        await waitFor(async () => expect((await old.roomWork(roomId, 1))[0]?.count).toBe(1));
-
-        // Hold the keyword stores busy until the old runtime and Off effect are gone.
-        const state = db.transaction(KEYWORD_STATE).objectStore(KEYWORD_STATE);
-        let held = true;
-        const keepAlive = () => {
-          if (held) state.get('').onsuccess = keepAlive;
-        };
-        keepAlive();
-        release = () => {
-          held = false;
-        };
-        const writes = vi.spyOn(db, 'transaction');
-        try {
-          fireEvent.click(screen.getByRole('button', { name: 'Off' }));
-          await waitFor(() =>
-            expect(
-              writes.mock.calls.some(
-                ([scope, mode]) =>
-                  mode === 'readwrite' && Array.isArray(scope) && scope.includes(KEYWORD_STATE)
-              )
-            ).toBe(true)
-          );
-          fireEvent.click(screen.getByRole('button', { name: 'Keywords' }));
-          setHistory(false);
-        } finally {
-          writes.mockRestore();
-          release();
-        }
-        expect(result.current).toBeUndefined();
-        expect((await old.roomWork(roomId, 1))[0]?.count).toBe(1);
-
-        setHistory(true);
-        await waitFor(async () => {
-          const current = (await recallRepository.openRecallKeywordHistory(sessionId))!;
-          expect(current.gate).not.toBe(old.gate);
-          expect((await current.roomWork(roomId, 1))[0]).toMatchObject({ count: 1, cursor: null });
-        });
-        expect((await old.roomWork(roomId, 1))[0]).toBeUndefined();
-
-        const rebuilt = (await recallRepository.openRecallKeywordHistory(sessionId))!;
-        const manifest = (await rebuilt.roomWork(roomId, 1))[0];
-        const replay = vi.spyOn(
-          recallRepository.RecallKeywordHistoryAccess.prototype,
-          'sourcePage'
-        );
-        try {
-          const beforePeer = result.current?.history;
-          act(() => {
-            // A peer receives the delayed Off event after the new generation is already built.
-            window.dispatchEvent(
-              new StorageEvent('storage', {
-                key: recallSettingsKey(sessionId),
-                newValue: '{"mode":"off"}',
-                storageArea: localStorage,
-              })
+it.each([
+  'saved Off',
+  'refused Off',
+  'newer Keywords',
+  'removed login',
+  'replacement device',
+] as const)(
+  'finishes queued keyword erasure only for the saved login still choosing Off (%s)',
+  async (choice) => {
+    await vi.mocked(createRecallWorker).withImplementation(
+      () => {
+        const handler = createRecallWorkHandler();
+        let pending = Promise.resolve();
+        return {
+          stop: handler.close,
+          send: (work) => {
+            const result = pending.then(() => handler.run(work));
+            pending = result.then(
+              () => undefined,
+              () => undefined
             );
+            return result.then((row) => ({ ...row, id: 1 }));
+          },
+        };
+      },
+      async () => {
+        const roomId = '!interrupted-keywords:example.test';
+        const fixture = mountRecall(false, {
+          baseUrl: `https://keyword-erasure-${choice.toLowerCase().replaceAll(' ', '-')}.example.test`,
+          authority: () => 'unavailable',
+          displayed: {},
+          settings: true,
+          prepare(mx) {
+            const userId = mx.getSafeUserId();
+            const room = new Room(roomId, mx, userId);
+            mx.store.storeRoom(room);
+            room.updateMyMembership(KnownMembership.Join);
+            room.currentState.setStateEvents([
+              new MatrixEvent({
+                type: 'm.room.create',
+                event_id: '$create',
+                room_id: roomId,
+                sender: userId,
+                state_key: '',
+                content: { creator: userId },
+              }),
+            ]);
+          },
+        });
+        const { sessionId, login, mx, result, cleanup, setHistory } = fixture;
+        let release: (() => void) | undefined;
+        try {
+          await act(async () => {
+            expect(await saveInventedHistory(sessionId, mx.getRooms(), 1)).toEqual([true]);
           });
-          await waitFor(() => {
-            expect(result.current?.history).not.toBe(beforePeer);
-            expect(result.current?.history.coverage().passages).toBe(1);
+          const db = (await openCacheStore(sessionId))!;
+          const old = (await recallRepository.openRecallKeywordHistory(sessionId))!;
+          await waitFor(async () => expect((await old.roomWork(roomId, 1))[0]?.count).toBe(1));
+
+          const ledger = () =>
+            requestResult<CachedRoomLedgerRecord>(
+              db.transaction(ROOM_LEDGER_STORE).objectStore(ROOM_LEDGER_STORE).get(roomId)
+            );
+          const charged = await ledger();
+          expect(charged.recallBytes).toBeGreaterThan(0);
+
+          // Hold the keyword stores busy until the old runtime and Off effect are gone.
+          const state = db.transaction(KEYWORD_STATE).objectStore(KEYWORD_STATE);
+          let held = true;
+          const keepAlive = () => {
+            if (held) state.get('').onsuccess = keepAlive;
+          };
+          keepAlive();
+          release = () => {
+            held = false;
+          };
+          const writes = vi.spyOn(db, 'transaction');
+          try {
+            const refusal = choice === 'refused Off' ? refuseRecallWrite(sessionId) : undefined;
+            try {
+              fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+            } finally {
+              refusal?.mockRestore();
+            }
+            expect(getRecallSettings(sessionId).mode).toBe('off');
+            await waitFor(() =>
+              expect(
+                writes.mock.calls.some(
+                  ([scope, mode]) =>
+                    mode === 'readwrite' && Array.isArray(scope) && scope.includes(KEYWORD_STATE)
+                )
+              ).toBe(true)
+            );
+            if (choice === 'newer Keywords')
+              fireEvent.click(screen.getByRole('button', { name: 'Keywords' }));
+            setHistory(false);
+            if (choice !== 'newer Keywords') {
+              markClientDeactivated(mx);
+              revokeCacheStoreWrites(sessionId);
+              if (choice === 'removed login') removeSession(sessionId);
+              else if (choice === 'replacement device') putSession({ ...login, deviceId: 'NEW' });
+              else putSession({ ...login, userId: '@next:example.test' });
+            }
+          } finally {
+            writes.mockRestore();
+            release();
+          }
+          expect(result.current).toBeUndefined();
+          if (choice === 'saved Off' || choice === 'refused Off') {
+            expect(getSessionStore().sessions).toContainEqual(
+              expect.objectContaining({ sessionId, deviceId: login.deviceId })
+            );
+            const txn = db.transaction([...KEYWORD_STORES]);
+            expect(
+              await Promise.all(
+                KEYWORD_STORES.map((name) => requestResult(txn.objectStore(name).count()))
+              )
+            ).toEqual(KEYWORD_STORES.map((name) => Number(name === KEYWORD_STATE)));
+            expect(await recallRepository.openRecallKeywordHistory(sessionId)).toBeUndefined();
+            const released = await ledger();
+            expect(released).not.toHaveProperty('recallBytes');
+            expect(released?.approxBytes).toBe(charged.approxBytes - charged.recallBytes!);
+            expect(await loadCachedRoomEvent(sessionId, roomId, '$load-0-0')).toMatchObject({
+              content: { body: 'Invented history 0 0' },
+            });
+            return;
+          }
+          expect((await old.roomWork(roomId, 1))[0]?.count).toBe(1);
+          expect(await ledger()).toEqual(charged);
+          if (choice !== 'newer Keywords') return;
+
+          setHistory(true);
+          await waitFor(async () => {
+            const current = (await recallRepository.openRecallKeywordHistory(sessionId))!;
+            expect(current.gate).not.toBe(old.gate);
+            expect((await current.roomWork(roomId, 1))[0]).toMatchObject({
+              count: 1,
+              cursor: null,
+            });
           });
-          const peer = (await recallRepository.openRecallKeywordHistory(sessionId))!;
-          expect(peer.gate).toBe(rebuilt.gate);
-          expect((await peer.roomWork(roomId, 1))[0]).toEqual(manifest);
-          expect(replay).not.toHaveBeenCalled();
+          expect((await old.roomWork(roomId, 1))[0]).toBeUndefined();
+
+          const rebuilt = (await recallRepository.openRecallKeywordHistory(sessionId))!;
+          const manifest = (await rebuilt.roomWork(roomId, 1))[0];
+          const replay = vi.spyOn(
+            recallRepository.RecallKeywordHistoryAccess.prototype,
+            'sourcePage'
+          );
+          try {
+            const beforePeer = result.current?.history;
+            act(() => {
+              // A peer receives the delayed Off event after the new generation is already built.
+              window.dispatchEvent(
+                new StorageEvent('storage', {
+                  key: recallSettingsKey(sessionId),
+                  newValue: '{"mode":"off"}',
+                  storageArea: localStorage,
+                })
+              );
+            });
+            await waitFor(() => {
+              expect(result.current?.history).not.toBe(beforePeer);
+              expect(result.current?.history.coverage().passages).toBe(1);
+            });
+            const peer = (await recallRepository.openRecallKeywordHistory(sessionId))!;
+            expect(peer.gate).toBe(rebuilt.gate);
+            expect((await peer.roomWork(roomId, 1))[0]).toEqual(manifest);
+            expect(replay).not.toHaveBeenCalled();
+          } finally {
+            replay.mockRestore();
+          }
         } finally {
-          replay.mockRestore();
+          release?.();
+          cleanup();
         }
-      } finally {
-        release?.();
-        cleanup();
       }
-    }
-  );
-});
+    );
+  }
+);
 
 it('updates Settings but not RecallFeature after a burst of redactions', async () => {
   const { mx, sessionId, result, cleanup } = mountRecall(false, {

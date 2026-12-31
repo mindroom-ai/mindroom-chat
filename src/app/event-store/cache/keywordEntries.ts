@@ -31,6 +31,7 @@ export type KeywordRoom = {
   titles: number;
   bytes: number;
 };
+export type KeywordRamKey = [roomId: string, revision: number, eventId: string];
 export type KeywordSource = {
   id: string;
   stamp?: string;
@@ -38,8 +39,9 @@ export type KeywordSource = {
   owner?: string;
   relation?: 'notice' | 'edit';
   summary?: string;
+  ramKey?: KeywordRamKey;
 };
-export type KeywordSourceWrite = KeywordSource & { proof?: string };
+export type KeywordSourceWrite = Omit<KeywordSource, 'ramKey'> & { proof?: string; ramOnly?: true };
 
 export const recallTargetKey = (kind: KeywordEntry['kind'], roomId: string, eventId: string) =>
   JSON.stringify([kind, roomId, eventId]);

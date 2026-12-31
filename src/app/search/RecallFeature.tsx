@@ -1,4 +1,4 @@
-import { configureRecallKeywords } from '../event-store/cache/recallRepository';
+import { eraseRecallKeywords } from '../event-store/cache/recallRepository';
 import { useCallback, useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useAuthoritativeClientConfig } from '../config/useClientConfig';
@@ -49,11 +49,12 @@ export type RecallRuntime = {
   failedChoice?: RecallSettingsValue;
   purging?: Promise<void>;
 };
-export const hasRecallLogin = (mx: MatrixClient, session: string) =>
-  !isClientDeactivated(mx) &&
+const hasStoredRecallLogin = (mx: MatrixClient, session: string) =>
   listSessions().some(
     (login) => login.sessionId === session && login.deviceId === mx.getDeviceId()
   );
+export const hasRecallLogin = (mx: MatrixClient, session: string) =>
+  !isClientDeactivated(mx) && hasStoredRecallLogin(mx, session);
 const runtimes = new WeakMap<MatrixClient, RecallRuntime>();
 const revisions = new WeakMap<MatrixClient, number>();
 const runtimeRevisions = new WeakMap<MatrixClient, number>();
@@ -241,20 +242,18 @@ export function RecallFeature() {
   const sync = useClientSyncReadiness(auto && runtime?.automatic === undefined ? mx : undefined);
   const { origins, pending } = useRecallOrigins(approval?.kind === 'mindroom' || !!auto);
   useEffect(() => {
-    if (!session || !hasRecallLogin(mx, session)) return;
-    const current = () =>
+    if (!session) return;
+    const currentChoice = () =>
       getRecallConsentRevision(session) === consentRevision &&
       getRecallKeywordGeneration(session) === generation &&
-      hasRecallLogin(mx, session);
+      hasStoredRecallLogin(mx, session);
     if (generation === null) {
-      let active = true;
-      void configureRecallKeywords(session, false, () => active && current()).catch(
-        () => undefined
-      );
-      return () => {
-        active = false;
-      };
+      // Erasure belongs to the saved login, which can outlive this client during a switch.
+      void eraseRecallKeywords(session, currentChoice).catch(() => undefined);
+      return;
     }
+    const current = () => !isClientDeactivated(mx) && currentChoice();
+    if (!current()) return;
     const history = startRecallHistory(
       mx,
       session,

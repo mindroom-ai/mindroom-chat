@@ -74,6 +74,7 @@ type Disk = {
   state: KeywordRoom;
   trust: string[];
   check: boolean;
+  ramAfter: [number, string?];
   conflict?: 'epoch' | 'sender';
   foreground?: { visibility: number; query?: true };
   pressure?: Pressure;
@@ -220,13 +221,14 @@ export function startRecallHistory(
     }
     if (keys.length) void worker.send({ action: 'update', puts: [], removes: [], mask: keys });
   };
-  const unmask = (scan: RoomScan, ids: string[]) => {
+  const unmask = (scan: RoomScan, ids: string[], keepRam: ReadonlySet<string>) => {
     const retired: string[] = [];
     for (const id of ids) {
       const masked = scan.masked.delete(id);
       scan.live.delete(id);
       scan.liveTitles.delete(id);
       for (const key of keywordKeys(scan.room.roomId, id)) {
+        if (keepRam.has(id) && entries.get(key)?.encrypted) continue;
         if (!masked && !entries.has(key)) continue;
         remove(scan, key);
         removes.add(key);
@@ -408,6 +410,7 @@ export function startRecallHistory(
     return true;
   };
   const adoptDiskState = async (scan: RoomScan, disk: Disk, state: KeywordRoom) => {
+    if (disk.state.epoch !== state.epoch) disk.ramAfter = [0];
     if (disk.state.epoch !== state.epoch && scan.ready) {
       visitHeld(scan);
       const ack = await worker.send({ action: 'room', roomId: state.roomId, epoch: state.epoch });
@@ -426,9 +429,15 @@ export function startRecallHistory(
     }
     return true;
   };
-  const process = async (scan: RoomScan, ids: string[], mode?: DurableBatch | 'pressure') => {
+  const process = async (
+    scan: RoomScan,
+    ids: string[],
+    mode?: DurableBatch | 'pressure' | 'ram'
+  ) => {
     const pressure = mode === 'pressure';
-    const durable = pressure ? undefined : mode;
+    const ram = mode === 'ram';
+    const durable = typeof mode === 'object' ? mode : undefined;
+    const committed = !!durable || ram;
     const epoch = scan.epoch;
     const batchCurrent = () => epoch === scan.epoch;
     const projectionCurrent = () => roomCurrent(scan) && batchCurrent();
@@ -443,7 +452,7 @@ export function startRecallHistory(
         raw,
         bundledEdits,
         batchCurrent,
-        !!durable,
+        committed,
         scan.cacheOptional,
         (id) => scan.live.get(id)
       );
@@ -455,7 +464,7 @@ export function startRecallHistory(
       disk &&
       (async (targets: string[]) => {
         const cached: Map<string, ThreadSummaryInfo> = await disk.store.titleHints(roomId, targets);
-        if (!durable)
+        if (!committed)
           for (const id of targets) {
             const info = scan.winners.get(id);
             if (info) cached.set(id, info);
@@ -469,7 +478,7 @@ export function startRecallHistory(
       (async (targets: string[]) => {
         if (!targets.length) return [];
         const known = await disk.store.ownedSources(roomId, targets);
-        if (durable || !scan.live.size) return known;
+        if (committed || !scan.live.size) return known;
         const owners = new Set(targets);
         for (const [id, event] of scan.live) {
           const edit = editTarget(event);
@@ -482,7 +491,7 @@ export function startRecallHistory(
     const initial = await load(ids);
     if (!projectionCurrent()) return false;
     const { dirty, candidates } = await projectRecallBatch(
-      durable ? createRecallProjection() : scan.projection,
+      committed ? createRecallProjection() : scan.projection,
       scan.room,
       ids,
       initial,
@@ -494,7 +503,7 @@ export function startRecallHistory(
       (source) => readDownloadedLongText(sessionId, source),
       bundledEdits,
       loadRelations,
-      !!durable,
+      committed,
       winnersFor
     );
     const requeue = () => {
@@ -502,8 +511,10 @@ export function startRecallHistory(
       return false;
     };
     if (!candidates || !projectionCurrent()) return requeue();
+    const ramIds = ram ? new Set(ids) : undefined;
     let projected = await Promise.all(
       candidates
+        .filter((doc) => !ramIds || (doc.encrypted && ramIds.has(doc.eventId)))
         .filter((doc) => durable || doc.sourceIds.every((id) => !scan.removed.has(id)))
         .map(async (doc): Promise<RecallEntry> => {
           const proof = !doc.encrypted && recallRevisionProof(doc, (id) => initial.get(id)?.event);
@@ -533,6 +544,9 @@ export function startRecallHistory(
         return durable.reclaim();
       }
       const sources: KeywordSourceWrite[] = [];
+      const ramOwners = new Set(
+        projected.filter(({ encrypted }) => encrypted).map(({ eventId }) => eventId)
+      );
       await Promise.all(
         // Owners and omitted projections can depend on raw rows loaded through a relation
         // or title hint before their own source page reaches those rows.
@@ -547,6 +561,7 @@ export function startRecallHistory(
             id,
             ...receipt,
             summary,
+            ...(ramOwners.has(id) ? { ramOnly: true } : {}),
             ...(parent
               ? { owner: parent, relation: 'edit' }
               : root && root !== id
@@ -590,6 +605,10 @@ export function startRecallHistory(
       if (parkForPeerEpoch(scan, durable.disk, result.state)) return true;
       scan.epoch++;
       if (!(await adoptDiskState(scan, durable.disk, result.state))) return false;
+      // A local CAS with no RAM projections cannot have added a marker to its revision.
+      const { ramAfter } = durable.disk;
+      if (!ramOwners.size && ramAfter.length === 1 && ramAfter[0] === result.state.revision)
+        durable.disk.ramAfter = [result.state.revision + 1];
       if (durable.disk.pressure) durable.disk.pressure.revision = result.state.revision;
       await verifyHeld(scan, dirty);
       if (!roomCurrent(scan)) return false;
@@ -626,8 +645,10 @@ export function startRecallHistory(
         return true;
       });
     }
-    if (disk && !pressure) mask(scan, dirty);
-    dirty.forEach((id) => keywordKeys(roomId, id).forEach((key) => remove(scan, key)));
+    if (disk && !pressure && !ram) mask(scan, dirty);
+    for (const id of ramIds ?? dirty)
+      for (const key of keywordKeys(roomId, id))
+        if (!ram || entries.get(key)?.encrypted) remove(scan, key);
     const updates = projected.map(recallPut);
     if (updates.length || removes.size) {
       const result = await update(updates, !!disk);
@@ -687,7 +708,7 @@ export function startRecallHistory(
       trust
     );
     if (!state || !roomCurrent(scan)) return;
-    scan.disk = { store, state, trust, check: true };
+    scan.disk = { store, state, trust, check: true, ramAfter: [0] };
     mask(scan, scan.pending);
   };
   const hasOverlay = (scan: RoomScan, id: string) =>
@@ -770,6 +791,7 @@ export function startRecallHistory(
       return queued[0] === undefined && !tombstones.has(winner) ? raw.get(id) : undefined;
     };
     const clean = new Set<string>();
+    const keepRam = new Set<string>();
     const changedIds: string[] = [];
     const rebase: string[] = [];
     await Promise.all(
@@ -778,7 +800,11 @@ export function startRecallHistory(
         const receipt = receipts.get(id);
         const matchesEntries = keywordKeys(room.roomId, id).every((key) => {
           const local = entries.get(key);
-          return !local || local.stamp === docs?.get(key)?.stamp;
+          return (
+            !local ||
+            (local.encrypted && !!receipt?.ramKey) ||
+            local.stamp === docs?.get(key)?.stamp
+          );
         });
         const matchesTitle =
           !scan.liveTitles.has(id) ||
@@ -818,10 +844,11 @@ export function startRecallHistory(
           if (edit && edits.has(edit) && scan.masked.has(source)) clean.add(source);
         }
         clean.add(id);
+        if (receipt?.ramKey && !removed) keepRam.add(id);
       })
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
-    const retired = unmask(scan, [...clean]);
+    const retired = unmask(scan, [...clean], keepRam);
     // The accepted posting replaces the overlay, regardless of which tab committed it.
     if (scan.ready && manifest === disk.state.epoch && retired.length) onDurableKeys?.(retired);
     // A newly committed relation can supersede RAM even when the live original still matches.
@@ -838,7 +865,9 @@ export function startRecallHistory(
     if (pressureDone(pressure)) scan.retryAt = Date.now() + DISK_RETRY_MS;
     return pressure;
   };
-  const diskHasWork = (disk: Disk) => disk.check || disk.state.cursor !== null || !!disk.pressure;
+  const ramPending = (disk: Disk) => disk.ramAfter[0] <= disk.state.revision;
+  const diskHasWork = (disk: Disk) =>
+    disk.check || disk.state.cursor !== null || !!disk.pressure || ramPending(disk);
   const sourcePage = async (scan: RoomScan, after?: string | null) => {
     const { roomId } = scan.room;
     const disk = scan.disk;
@@ -918,6 +947,25 @@ export function startRecallHistory(
         }
       }
       if (!(await adoptDiskState(scan, disk, basis))) return false;
+      // The watermark is local to this room attachment. Only new or changed markers
+      // are read after an ordinary commit, even if bounded RAM evicted earlier rows.
+      if (ramPending(disk)) {
+        const epoch = scan.epoch;
+        const page = await store.ramPage(basis, disk.ramAfter, DISK_PAGE);
+        if (!page || !roomCurrent(scan) || epoch !== scan.epoch) {
+          disk.check = true;
+          return false;
+        }
+        // Live work has precedence over a committed marker for the same target.
+        const ids = page.flatMap(([, , id]) => (scan.masked.has(id) ? [] : [id]));
+        if (ids.length && !(await process(scan, ids, 'ram'))) return false;
+        if (page.length === DISK_PAGE) {
+          const [, revision, id] = page.at(-1)!;
+          disk.ramAfter = [revision, id];
+          return true;
+        }
+        disk.ramAfter = [basis.revision + 1];
+      }
       if (!dirty.length && basis.cursor === null) {
         clearConflict(disk);
         disk.pressure = undefined;
@@ -1042,8 +1090,9 @@ export function startRecallHistory(
         if (
           !scan.ready &&
           (scan.disk
-            ? (!scan.disk.check && scan.disk.state.cursor === null) ||
-              pressureDone(scan.disk.pressure)
+            ? !ramPending(scan.disk) &&
+              ((!scan.disk.check && scan.disk.state.cursor === null) ||
+                pressureDone(scan.disk.pressure))
             : scan.cursor === null) &&
           !scan.pending.size &&
           roomCurrent(scan)
