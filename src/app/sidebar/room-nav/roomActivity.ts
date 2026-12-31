@@ -116,18 +116,17 @@ export const createRoomActivityCache = () => {
       room: Room;
       redactionVersion: number;
       threadBundleVersion: number;
-      bundledRedactions: number;
+      tombstones: number;
     }
   >();
   // History recovery can silently redact events, record tombstones, or change thread bundles.
-  const bundledRedactions = (room: Room) => room.redactedBundledEdits?.size ?? 0;
   const current = (room: Room) => {
     const cached = times.get(room.roomId);
     if (
       cached?.room === room &&
       cached.redactionVersion === room.redactionVersion &&
       cached.threadBundleVersion === room.threadBundleVersion &&
-      cached.bundledRedactions === bundledRedactions(room)
+      cached.tombstones === (room.redactedBundledEdits?.size ?? 0)
     )
       return cached;
     return undefined;
@@ -137,14 +136,11 @@ export const createRoomActivityCache = () => {
       if (!room) return 0;
       const cached = current(room);
       if (cached) return cached.timestamp;
-      const stamp = {
-        redactionVersion: room.redactionVersion,
-        threadBundleVersion: room.threadBundleVersion,
-        bundledRedactions: bundledRedactions(room),
-      };
-      const updated = scanRoomActivity(room);
-      times.set(room.roomId, { room, ...stamp, ...updated });
-      return updated.timestamp;
+      const { redactionVersion, threadBundleVersion } = room;
+      const tombstones = room.redactedBundledEdits?.size ?? 0;
+      const scan = scanRoomActivity(room);
+      times.set(room.roomId, { room, redactionVersion, threadBundleVersion, tombstones, ...scan });
+      return scan.timestamp;
     },
     hasSameThreadActivity: (room: Room, thread: Thread): boolean => {
       const cached = current(room);
@@ -257,39 +253,25 @@ export const useRoomActivityListener = (
 ): void => {
   const client = useMatrixClient();
   const enabled = sections.some(tracksActivity);
-  const cacheRef = useLatestRef(cache);
   const sectionsRef = useLatestRef(sections);
   const onChangeRef = useLatestRef(onChange);
 
   useEffect(() => {
     if (!enabled) return undefined;
-    // A cache is replaced when the pane's structural activity scope changes, not on selection.
-    const watchedThreadRoomIds = cache
-      ? new Set(
-          sectionsRef.current.flatMap((section) =>
-            tracksActivity(section) ? [...section.trackedRoomIds] : []
-          )
-        )
-      : threadRoomIds;
+    const tracksRoom = (section: ActivityTrackedSection, roomId?: string): boolean =>
+      tracksActivity(section) &&
+      (roomId === undefined ? section.trackedRoomIds.size > 0 : section.trackedRoomIds.has(roomId));
     const isTrackedRoom = (roomId: string): boolean =>
-      sectionsRef.current.some(
-        (section) => tracksActivity(section) && section.trackedRoomIds.has(roomId)
-      );
+      sectionsRef.current.some((section) => tracksRoom(section, roomId));
 
     const publishTrackedSections = (roomId?: string): void => {
-      const currentCache = cacheRef.current;
       for (const section of sectionsRef.current) {
-        if (!tracksActivity(section)) continue;
-        if (
-          roomId === undefined ? !section.trackedRoomIds.size : !section.trackedRoomIds.has(roomId)
-        ) {
-          continue;
-        }
+        if (!tracksRoom(section, roomId)) continue;
         if (
           section.showTimes ||
           !sameOrder(
             section.orderedTop,
-            sortRoomIdsByActivity(client, section.baseTop, section.tree, currentCache?.read)
+            sortRoomIdsByActivity(client, section.baseTop, section.tree, cache?.read)
           )
         ) {
           onChangeRef.current();
@@ -298,136 +280,33 @@ export const useRoomActivityListener = (
       }
     };
     const refreshTrackedSections = (roomId?: string): void => {
-      cacheRef.current?.invalidate(roomId);
+      cache?.invalidate(roomId);
       publishTrackedSections(roomId);
     };
-
-    const pending = new Map<Room, number>();
-    const queueRefresh = (room: Room, ts = Infinity) => {
-      // Drop the old value now, even if a route render gets ahead of the coalesced update.
-      const currentCache = cacheRef.current;
-      const before = currentCache?.invalidate(room.roomId);
-      const previous = pending.get(room);
-      pending.set(room, Math.max(previous ?? 0, ts));
-      if (previous !== undefined) return;
-      queueMicrotask(() => {
-        const latest = pending.get(room);
-        pending.delete(room);
-        if (latest !== Infinity && !(latest && latest >= getRoomActivityTimestamp(room))) return;
-        if (
-          before?.room === room &&
-          currentCache &&
-          currentCache === cacheRef.current &&
-          client.getRoom(room.roomId) === room
-        ) {
-          // Replacement and thread metadata events need not change the displayed room time.
-          if (currentCache.read(room) !== before.timestamp) publishTrackedSections(room.roomId);
-        } else {
-          refreshTrackedSections(room.roomId);
-        }
-      });
+    const trackedEventRoom = (event: MatrixEvent) => {
+      const roomId = event?.getRoomId?.();
+      return roomId && isTrackedRoom(roomId) ? client.getRoom(roomId) : null;
     };
-    const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
-      event,
-      room,
-      toStartOfTimeline,
-      removed,
-      data
-    ) => {
-      if (!room || !isTrackedRoom(room.roomId)) return;
-      if (removed ? !cache : !isActivityMessageEvent(event, room)) return;
-      if (!removed && !toStartOfTimeline && data.liveEvent) {
-        refreshTrackedSections(room.roomId);
-        return;
-      }
-      const { timeline } = data;
-      if (
-        timeline &&
-        (timeline === room.getLiveTimeline() ||
-          (watchedThreadRoomIds?.has(room.roomId) &&
-            timeline === timeline.getTimelineSet().thread?.liveTimeline))
-      )
-        queueRefresh(room, cache ? Infinity : validTs(event.getTs()));
-    };
-
-    const stopThreads = new Map<string, () => void>();
-    const bundleOf = (thread: Thread) =>
-      thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name) ?? null;
-    const baseThreadEvents = [ThreadEvent.New, ThreadEvent.Update] as const;
-    const threadEvents = cache
-      ? ([...baseThreadEvents, ThreadEvent.NewReply, ThreadEvent.Delete] as const)
-      : baseThreadEvents;
-    const watchThreadRoom = (roomId: string) => {
-      stopThreads.get(roomId)?.();
-      stopThreads.delete(roomId);
-      if (!watchedThreadRoomIds?.has(roomId)) return;
-      const room = client.getRoom(roomId);
-      if (!room) return;
-      // Cached listeners rely on thread notifications for readiness and detached replies;
-      // only uncached listeners retain a separate bundle snapshot.
-      const bundles = cache
-        ? undefined
-        : new WeakMap(room.getThreads().map((thread) => [thread, bundleOf(thread)]));
-      let redactions = bundles ? room.redactedBundledEdits.size : 0;
-      const onThread = (thread: Thread) => {
-        if (bundles) {
-          const bundle = bundleOf(thread);
-          const count = room.redactedBundledEdits.size;
-          if (bundles.get(thread) === bundle && redactions === count) return;
-          bundles.set(thread, bundle);
-          redactions = count;
-        }
-        queueRefresh(room);
-      };
-      const onUpdate = (thread: Thread) => {
-        // Placed activity changes have timeline events; this update also covers the SDK summary.
-        if (cache && !pending.has(room) && cacheRef.current?.hasSameThreadActivity(room, thread))
-          return;
-        onThread(thread);
-      };
-      const handler = (name: (typeof threadEvents)[number]) =>
-        name === ThreadEvent.Update ? onUpdate : onThread;
-      threadEvents.forEach((name) => room.on(name, handler(name)));
-      stopThreads.set(roomId, () => threadEvents.forEach((name) => room.off(name, handler(name))));
-    };
-    watchedThreadRoomIds?.forEach(watchThreadRoom);
-
     const onRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (_event, room) => {
       if (room) refreshTrackedSections(room.roomId);
     };
 
-    const onEventChanged = (event: MatrixEvent, replacement = false) => {
-      const roomId = event?.getRoomId?.();
-      if (!roomId || !isTrackedRoom(roomId)) return;
-      const room = client.getRoom(roomId);
-      if (!room) return;
-      if (cache) {
-        if (replacement && !pending.has(room)) {
-          const currentCache = cacheRef.current;
-          const thread = event.getThread?.();
-          const id = thread && event.getId();
-          // A root may also be in the room timeline; only optimize a proven thread-only edit.
-          if (thread) {
-            if (
-              id &&
-              !event.isThreadRoot &&
-              !room.getThread(id) &&
-              !room.getUnfilteredTimelineSet().getTimelineForEvent(id) &&
-              currentCache?.hasSameThreadActivity(room, thread)
-            )
-              return;
-          } else if (currentCache?.hasSameMainActivity(room, event)) {
-            return;
-          }
-        }
-        // Decryption and edits can make the previous latest event ineligible.
-        queueRefresh(room);
-        return;
-      }
-      if (isSilentScheduledEvent(event, room)) return;
-      const eventTs = validTs(event.getTs?.());
-      if (eventTs > 0 && eventTs < getRoomActivityTimestamp(room)) return;
-      refreshTrackedSections(roomId);
+    const stopThreads = new Map<string, () => void>();
+    const baseThreadEvents = [ThreadEvent.New, ThreadEvent.Update] as const;
+    const threadEvents = cache
+      ? ([...baseThreadEvents, ThreadEvent.NewReply, ThreadEvent.Delete] as const)
+      : baseThreadEvents;
+    const watchThreadEvents = (
+      room: Room,
+      onThread: (thread: Thread) => void,
+      onUpdate = onThread
+    ) => {
+      const handler = (name: (typeof threadEvents)[number]) =>
+        name === ThreadEvent.Update ? onUpdate : onThread;
+      threadEvents.forEach((name) => room.on(name, handler(name)));
+      stopThreads.set(room.roomId, () =>
+        threadEvents.forEach((name) => room.off(name, handler(name)))
+      );
     };
 
     const listen =
@@ -438,12 +317,76 @@ export const useRoomActivityListener = (
         return client;
       };
     const coreStops: Array<() => void> = [];
-    const core = listen(coreStops);
-    core(RoomEvent.Timeline, onTimeline);
-    core(RoomEvent.Redaction, onRedaction);
-    core(MatrixEventEvent.Decrypted, (event) => onEventChanged(event));
+    const subscribeCore = (
+      watchedThreadRoomIds: ReadonlySet<string> | undefined,
+      onHistory: (room: Room, event: MatrixEvent) => void,
+      onDecrypted: (room: Room, event: MatrixEvent) => void
+    ) => {
+      const core = listen(coreStops);
+      core(RoomEvent.Timeline, (event, room, toStart, removed, data) => {
+        if (!room || !isTrackedRoom(room.roomId)) return;
+        if (removed ? !cache : !isActivityMessageEvent(event, room)) return;
+        if (!removed && !toStart && data.liveEvent) {
+          refreshTrackedSections(room.roomId);
+          return;
+        }
+        const { timeline } = data;
+        if (
+          timeline &&
+          (timeline === room.getLiveTimeline() ||
+            (watchedThreadRoomIds?.has(room.roomId) &&
+              timeline === timeline.getTimelineSet().thread?.liveTimeline))
+        )
+          onHistory(room, event);
+      });
+      core(RoomEvent.Redaction, onRedaction);
+      core(MatrixEventEvent.Decrypted, (event) => {
+        const room = trackedEventRoom(event);
+        if (room) onDecrypted(room, event);
+      });
+    };
+
+    let stopped = false;
     const cacheStops: Array<() => void> = [];
     if (cache) {
+      const pending = new Set<Room>();
+      const queueRefresh = (room: Room) => {
+        const { roomId } = room;
+        // A route render can read the cache again before the coalesced update.
+        const before = cache.invalidate(roomId);
+        if (pending.has(room)) return;
+        pending.add(room);
+        queueMicrotask(() => {
+          pending.delete(room);
+          if (stopped) return;
+          if (before?.room !== room || client.getRoom(roomId) !== room) {
+            refreshTrackedSections(roomId);
+          } else if (cache.read(room) !== before.timestamp) {
+            publishTrackedSections(roomId);
+          }
+        });
+      };
+
+      // The cache follows the pane's structural scope, not its selection.
+      const watchedThreadRoomIds = new Set(
+        sectionsRef.current.flatMap((section) =>
+          tracksActivity(section) ? [...section.trackedRoomIds] : []
+        )
+      );
+      const watchThreadRoom = (roomId: string) => {
+        stopThreads.get(roomId)?.();
+        stopThreads.delete(roomId);
+        const room = watchedThreadRoomIds.has(roomId) ? client.getRoom(roomId) : null;
+        if (!room) return;
+        const onThread = () => queueRefresh(room);
+        watchThreadEvents(room, onThread, (thread) => {
+          // Timeline events cover placed activity; updates also cover SDK summaries.
+          if (pending.has(room) || !cache.hasSameThreadActivity(room, thread)) onThread();
+        });
+      };
+      watchedThreadRoomIds.forEach(watchThreadRoom);
+      subscribeCore(watchedThreadRoomIds, queueRefresh, queueRefresh);
+
       const onRoomChanged = (roomId: string) => {
         if (!isTrackedRoom(roomId)) return;
         watchThreadRoom(roomId);
@@ -469,14 +412,74 @@ export const useRoomActivityListener = (
         if (matchesEnum(event.getType(), EventType.RoomEncryption))
           refreshTrackedSections(state.roomId);
       });
-      cached(MatrixEventEvent.Replaced, (event) => onEventChanged(event, true));
+      cached(MatrixEventEvent.Replaced, (event) => {
+        const room = trackedEventRoom(event);
+        if (!room) return;
+        if (!pending.has(room)) {
+          const thread = event.getThread?.();
+          // A root may also be in the room timeline; only optimize a proven thread-only edit.
+          if (thread) {
+            const id = event.getId();
+            if (
+              id &&
+              !event.isThreadRoot &&
+              !room.getThread(id) &&
+              !room.getUnfilteredTimelineSet().getTimelineForEvent(id) &&
+              cache.hasSameThreadActivity(room, thread)
+            )
+              return;
+          } else if (cache.hasSameMainActivity(room, event)) return;
+        }
+        queueRefresh(room);
+      });
+    } else {
+      const pending = new Map<Room, number>();
+      const queueRefresh = (room: Room, ts = Infinity) => {
+        const previous = pending.get(room);
+        pending.set(room, Math.max(previous ?? 0, ts));
+        if (previous !== undefined) return;
+        queueMicrotask(() => {
+          const latest = pending.get(room);
+          pending.delete(room);
+          if (stopped) return;
+          if (latest === Infinity || (latest && latest >= getRoomActivityTimestamp(room)))
+            publishTrackedSections(room.roomId);
+        });
+      };
+      const bundleOf = (thread: Thread) =>
+        thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name) ?? null;
+      threadRoomIds?.forEach((roomId) => {
+        const room = client.getRoom(roomId);
+        if (!room) return;
+        // Only changes to detached activity need a refresh in addition to timeline events.
+        const bundles = new WeakMap(room.getThreads().map((thread) => [thread, bundleOf(thread)]));
+        let redactions = room.redactedBundledEdits.size;
+        watchThreadEvents(room, (thread) => {
+          const bundle = bundleOf(thread);
+          const count = room.redactedBundledEdits.size;
+          if (bundles.get(thread) === bundle && redactions === count) return;
+          bundles.set(thread, bundle);
+          redactions = count;
+          queueRefresh(room);
+        });
+      });
+      subscribeCore(
+        threadRoomIds,
+        (room, event) => queueRefresh(room, validTs(event.getTs())),
+        (room, event) => {
+          if (isSilentScheduledEvent(event, room)) return;
+          const eventTs = validTs(event.getTs?.());
+          if (eventTs > 0 && eventTs < getRoomActivityTimestamp(room)) return;
+          publishTrackedSections(room.roomId);
+        }
+      );
     }
+
     const stopTrust = subscribeAgentTrust(refreshTrackedSections, client);
-    // Catch changes between the initial activity read and subscription. The cache follows
-    // the pane's structural scope, so unchanged navigation does not repeat this refresh.
+    // Catch changes between the initial cached read and subscription.
     if (cache) refreshTrackedSections();
     return () => {
-      pending.clear();
+      stopped = true;
       stopThreads.forEach((stop) => stop());
       cacheStops.forEach((stop) => stop());
       stopTrust();

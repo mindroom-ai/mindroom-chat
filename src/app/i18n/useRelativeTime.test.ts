@@ -9,7 +9,7 @@ import {
   minutesToMs,
   secondsToMs,
 } from '../lib/time';
-import { getRelativeTimeUpdateInterval, useRelativeTime } from './useRelativeTime';
+import { useRelativeTime } from './useRelativeTime';
 
 const languageState = vi.hoisted(() => ({ value: 'en' }));
 
@@ -90,24 +90,21 @@ describe('useRelativeTime', () => {
     }
   });
 
-  it('uses the expected intervals at the adaptive boundaries', () => {
-    const now = Date.now();
-
-    expect(getRelativeTimeUpdateInterval(now - secondsToMs(60) + 1, now)).toBe(secondsToMs(1));
-    expect(getRelativeTimeUpdateInterval(now - secondsToMs(60), now)).toBe(secondsToMs(10));
-    expect(getRelativeTimeUpdateInterval(now - hoursToMs(1) + 1, now)).toBe(secondsToMs(10));
-    expect(getRelativeTimeUpdateInterval(now - hoursToMs(1), now)).toBe(minutesToMs(1));
-    expect(getRelativeTimeUpdateInterval(now - daysToMs(1) + 1, now)).toBe(minutesToMs(1));
-    expect(getRelativeTimeUpdateInterval(now - daysToMs(1), now)).toBe(minutesToMs(5));
-  });
-
   it.each([
     [secondsToMs(60), secondsToMs(1), secondsToMs(10), '59s ago', '1m ago'],
     [hoursToMs(1), secondsToMs(10), minutesToMs(1), '59m ago', '1h ago'],
     [daysToMs(1), minutesToMs(1), minutesToMs(5), '23h ago', '1d ago'],
   ])('re-schedules at the %i ms age boundary', (boundary, before, after, oldLabel, newLabel) => {
     const setIntervalSpy = vi.spyOn(window, 'setInterval');
-    const onRender = renderHarness(Date.now() - boundary + secondsToMs(1));
+    const now = Date.now();
+    const ts = now - boundary;
+
+    expect(renderHarness(ts)).toHaveBeenLastCalledWith(newLabel);
+    expect(setIntervalSpy).toHaveBeenLastCalledWith(expect.any(Function), after);
+    unmount();
+
+    vi.setSystemTime(now - 1);
+    const onRender = renderHarness(ts);
 
     expect(onRender).toHaveBeenLastCalledWith(oldLabel);
     expect(setIntervalSpy).toHaveBeenLastCalledWith(expect.any(Function), before);
@@ -229,20 +226,22 @@ describe('useRelativeTime', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('avoids 1 s intervals for compact under 60 s and schedules no timer past 7 days', () => {
-    const now = Date.now();
-    expect(getRelativeTimeUpdateInterval(now - secondsToMs(10), now, 'compact')).toBe(
-      secondsToMs(50)
-    );
-    expect(getRelativeTimeUpdateInterval(now - daysToMs(7), now, 'compact')).toBe(-1);
-
+  it('waits out the remaining compact minute and schedules no timer from 7 days onward', () => {
     const setIntervalSpy = vi.spyOn(window, 'setInterval');
-    renderHarness(now - secondsToMs(10), 'compact');
+    const onRender = renderHarness(Date.now() - secondsToMs(10), 'compact');
     expect(setIntervalSpy).not.toHaveBeenCalled();
+    advanceTime(secondsToMs(50) - 1);
+    expect(onRender.mock.calls).toEqual([['now']]);
+    advanceTime(1);
+    expect(onRender.mock.calls).toEqual([['now'], ['1m']]);
     unmount();
+    setIntervalSpy.mockClear();
 
-    renderHarness(now - daysToMs(8), 'compact');
+    for (const days of [7, 8]) {
+      renderHarness(Date.now() - daysToMs(days), 'compact');
+      expect(vi.getTimerCount()).toBe(0);
+      unmount();
+    }
     expect(setIntervalSpy).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
   });
 });

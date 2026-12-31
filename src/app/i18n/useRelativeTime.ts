@@ -22,19 +22,6 @@ const getRelativeTimeCadence = (ageMs: number, format: RelativeTimeFormat): numb
   return format === 'relative' || ageMs < daysToMs(7) ? minutesToMs(5) : -1;
 };
 
-const getCompactMinuteDelay = (ageMs: number): number =>
-  Math.max(1, secondsToMs(60) - Math.max(0, ageMs));
-
-export const getRelativeTimeUpdateInterval = (
-  ts: number,
-  now = Date.now(),
-  format: RelativeTimeFormat = 'relative'
-): number => {
-  const ageMs = now - ts;
-  const cadence = getRelativeTimeCadence(ageMs, format);
-  return cadence === 0 ? getCompactMinuteDelay(ageMs) : cadence;
-};
-
 // `relative` reads "2d ago"; `compact` drops the suffix ("2d") and shows a date after a week.
 export const useRelativeTime = (
   ts: number | undefined,
@@ -69,7 +56,7 @@ export const useRelativeTime = (
         () => {
           if (!refreshIfChanged()) scheduleMinute();
         },
-        getCompactMinuteDelay(Date.now() - ts)
+        Math.max(1, secondsToMs(60) - Math.max(0, Date.now() - ts))
       );
     };
     scheduleMinute();
