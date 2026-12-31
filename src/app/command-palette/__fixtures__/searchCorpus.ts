@@ -747,6 +747,7 @@ const fields: CorpusCase[] = [
   { group: 'fields', tab: 'actions', query: 'locale', first: 'page-language' },
   { group: 'fields', tab: 'actions', query: 'colors', first: 'page-theme' },
   { group: 'fields', tab: 'actions', query: 'font size', first: 'setting:pageZoom' },
+  { group: 'fields', tab: 'actions', query: 'keywords', shown: ['setting:recall'] },
   {
     group: 'fields',
     tab: 'actions',
