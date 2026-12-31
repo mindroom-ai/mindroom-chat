@@ -1,7 +1,7 @@
 // Pure, deterministic K× thread & R× room time-offset replay multiplier for MindRoom/Matrix.
 import crypto from 'node:crypto';
 
-const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+import { isRecord } from './capture.mjs';
 const isEventId = (v) => typeof v === 'string' && v.startsWith('$');
 const isRoomId = (v) => typeof v === 'string' && v.startsWith('!');
 const isPassiveService = (job) => job.service === true && job.status !== 'awaiting_approval';
@@ -293,6 +293,12 @@ export function remapEvent(event, ctx, { stampTs } = {}) {
         : event.origin_server_ts;
 
   let nextUnsigned = event.unsigned;
+  if (isRecord(event.unsigned?.redacted_because)) {
+    nextUnsigned = {
+      ...nextUnsigned,
+      redacted_because: remapEvent(nextUnsigned.redacted_because, ctx),
+    };
+  }
   const rels = event.unsigned?.['m.relations'];
   if (isRecord(rels)) {
     let nextRels = rels;
@@ -314,7 +320,7 @@ export function remapEvent(event, ctx, { stampTs } = {}) {
       }
       setRel('m.thread', nextTh);
     }
-    if (nextRels !== rels) nextUnsigned = { ...event.unsigned, 'm.relations': nextRels };
+    if (nextRels !== rels) nextUnsigned = { ...nextUnsigned, 'm.relations': nextRels };
   }
 
   return {
@@ -403,7 +409,8 @@ export function createReplayMultiplier(bundle, options = {}) {
   const startNowMs = options.startNowMs ?? Date.now();
   const maxTau = liveEntries.length ? liveEntries[liveEntries.length - 1].tauMs : 0;
   const durationMs = Math.max(1_000, manifest.durationMs || 60_000, maxTau + 1);
-  const captureBaseTs = maxSnapshotTimestamp(snapshot, manifest);
+  const keepTimestamps = options.keepTimestamps ?? false;
+  const captureBaseTs = keepTimestamps ? startNowMs : maxSnapshotTimestamp(snapshot, manifest);
   const snapshotDeltaMs = startNowMs - captureBaseTs;
 
   const joined = snapshot.initialSync?.rooms?.join ?? {};
@@ -692,6 +699,7 @@ export function createReplayMultiplier(bundle, options = {}) {
   }
 
   function transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs, isSpace }) {
+    if (keepTimestamps) return [remapEvent(ev, ctx)];
     if (ctx.k > 0 && STRUCTURAL_STATE_TYPES.has(ev.type)) return [];
     if (ev.type === 'io.mindroom.background_jobs' && ev.state_key) {
       return [updateJobsState(roomId, ev.state_key, copyKey, ev, ctx, nowMs)];
@@ -741,6 +749,7 @@ export function createReplayMultiplier(bundle, options = {}) {
 
   function remapEphemeralEvent(roomId, ev, ctx, nowMs) {
     if (!isRecord(ev)) return null;
+    if (keepTimestamps) return ev;
     if (ev.type === 'io.mindroom.live') return processLiveFrame(roomId, ev, ctx, nowMs);
     if (ev.type === 'io.mindroom.subagents') return processSubagentFrame(roomId, ev, ctx, nowMs);
     if (ev.type === 'm.receipt') return remapReceipt(ev, ctx, nowMs);
@@ -777,7 +786,8 @@ export function createReplayMultiplier(bundle, options = {}) {
   function applyLiveResponse(response, r, k, gen, nowMs) {
     const outRooms = {};
     const outAccountData = [];
-    const deltaMs = nowMs - captureBaseTs;
+    const deltaMs = keepTimestamps ? 0 : nowMs - captureBaseTs;
+    const stampTs = keepTimestamps ? undefined : nowMs;
     const ctx = makeCtx(r, k, gen, deltaMs);
     const copyKey = `${r}:${k}`;
     const join = response?.rooms?.join ?? {};
@@ -794,16 +804,16 @@ export function createReplayMultiplier(bundle, options = {}) {
 
       for (const ev of roomData?.state?.events ?? []) {
         stateEvents.push(
-          ...transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs: nowMs, isSpace })
+          ...transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs, isSpace })
         );
       }
       for (const ev of roomData?.timeline?.events ?? []) {
         if (typeof ev?.state_key === 'string') {
           timelineEvents.push(
-            ...transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs: nowMs, isSpace })
+            ...transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs, isSpace })
           );
         } else {
-          timelineEvents.push(remapEvent(ev, ctx, { stampTs: nowMs }));
+          timelineEvents.push(remapEvent(ev, ctx, { stampTs }));
         }
       }
       for (const ev of roomData?.ephemeral?.events ?? []) {
@@ -886,7 +896,8 @@ export function createReplayMultiplier(bundle, options = {}) {
           timelineEntries.push({ ev, ts, origIdx, k });
         }
       }
-      timelineEntries.sort((a, b) => a.ts - b.ts || a.origIdx - b.origIdx || a.k - b.k);
+      if (threadCopies > 1)
+        timelineEntries.sort((a, b) => a.ts - b.ts || a.origIdx - b.origIdx || a.k - b.k);
       for (const { ev, k } of timelineEntries) {
         const ctx = ctxByK[k];
         if (typeof ev?.state_key === 'string') {
@@ -912,7 +923,8 @@ export function createReplayMultiplier(bundle, options = {}) {
           tailEntries.push({ ev, ts, origIdx, k });
         }
       }
-      tailEntries.sort((a, b) => a.ts - b.ts || a.origIdx - b.origIdx || a.k - b.k);
+      if (threadCopies > 1)
+        tailEntries.sort((a, b) => a.ts - b.ts || a.origIdx - b.origIdx || a.k - b.k);
       const tailChrono = [];
       for (const { ev, k } of tailEntries) {
         if (typeof ev?.state_key === 'string' && k > 0 && STRUCTURAL_STATE_TYPES.has(ev.type)) {

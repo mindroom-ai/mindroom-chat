@@ -4,7 +4,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { isRecord } from './capture.mjs';
 import { applyLiveDeltaToDocs, createReplayMultiplier } from './multiplier.mjs';
 
 const TINY_PNG = Buffer.from(
@@ -18,8 +20,10 @@ const MAX_SYNC_LOG = 4000;
 const TICK_MS = 50;
 const ACTIVE_RUN_REFRESH_MS = 60_000;
 const REPLY_STALE_MS = 10_000;
+const RELATION_RECURSION_DEPTH = 3;
+const compareEvents = (a, b) =>
+  (a.origin_server_ts ?? 0) - (b.origin_server_ts ?? 0) || a.event_id.localeCompare(b.event_id);
 
-const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const dec = (s) => {
   try {
     return decodeURIComponent(s);
@@ -40,7 +44,7 @@ const safeEqual = (a, b) => {
   return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
 };
 
-/** Load manifest.json, snapshot.json, live.jsonl from a capture directory. */
+/** Load the snapshot, live deltas and optional previews from a capture directory. */
 export function loadCaptureDir(captureDir) {
   const manifest = JSON.parse(fs.readFileSync(path.join(captureDir, 'manifest.json'), 'utf8'));
   const snapshot = JSON.parse(fs.readFileSync(path.join(captureDir, 'snapshot.json'), 'utf8'));
@@ -52,7 +56,11 @@ export function loadCaptureDir(captureDir) {
         .filter(Boolean)
         .map((line) => JSON.parse(line))
     : [];
-  return { manifest, snapshot, liveEntries, blobsDir: path.join(captureDir, 'blobs') };
+  const previewPath = path.join(captureDir, 'previews.json');
+  const previews = fs.existsSync(previewPath)
+    ? JSON.parse(fs.readFileSync(previewPath, 'utf8'))
+    : {};
+  return { manifest, snapshot, liveEntries, previews, blobsDir: path.join(captureDir, 'blobs') };
 }
 
 function readJsonBody(req) {
@@ -77,7 +85,6 @@ function createRoomStore(initRoom, userId) {
   const timeline = [];
   const timelineIds = new Set();
   const threads = new Map();
-  const editsByTarget = new Map();
   const relationsByTarget = new Map();
   const accountData = new Map();
   const members = new Map();
@@ -88,15 +95,9 @@ function createRoomStore(initRoom, userId) {
   const indexRelation = (ev) => {
     const rel = ev?.content?.['m.relates_to'];
     if (!isRecord(rel) || typeof rel.event_id !== 'string') return;
-    let list = relationsByTarget.get(rel.event_id);
-    if (!list) relationsByTarget.set(rel.event_id, (list = []));
-    if (!list.some((x) => x.event_id === ev.event_id)) list.push(ev);
-    if (rel.rel_type === 'm.replace') {
-      const prev = editsByTarget.get(rel.event_id);
-      if (!prev || (ev.origin_server_ts ?? 0) >= (prev.origin_server_ts ?? 0)) {
-        editsByTarget.set(rel.event_id, ev);
-      }
-    }
+    let ids = relationsByTarget.get(rel.event_id);
+    if (!ids) relationsByTarget.set(rel.event_id, (ids = new Set()));
+    ids.add(ev.event_id);
   };
 
   const ensureThread = (rootId, rootEv) => {
@@ -216,6 +217,23 @@ function createRoomStore(initRoom, userId) {
 
   const ingestEvent = (ev, { addToTimeline = false, isLive = false, applyState = true } = {}) => {
     if (!isRecord(ev) || typeof ev.event_id !== 'string') return;
+    const previous = eventsById.get(ev.event_id);
+    const oldEdit = previous?.unsigned?.['m.relations']?.['m.replace'];
+    const newEdit = ev.unsigned?.['m.relations']?.['m.replace'];
+    if (previous?.unsigned?.redacted_because && !ev.unsigned?.redacted_because) return;
+    if (
+      !ev.unsigned?.redacted_because &&
+      oldEdit &&
+      (!newEdit || (oldEdit.origin_server_ts ?? 0) > (newEdit.origin_server_ts ?? 0))
+    ) {
+      ev = {
+        ...ev,
+        unsigned: {
+          ...ev.unsigned,
+          'm.relations': { ...ev.unsigned?.['m.relations'], 'm.replace': oldEdit },
+        },
+      };
+    }
     eventsById.set(ev.event_id, ev);
     if (applyState && typeof ev.state_key === 'string') {
       ingestState(ev);
@@ -253,9 +271,7 @@ function createRoomStore(initRoom, userId) {
     ingestEvent(ev, { addToTimeline: true, isLive: false, applyState: true });
   }
   for (const ev of initRoom.state ?? []) ingestState(ev);
-  for (const ev of initRoom.members ?? []) {
-    if (ev.type === 'm.room.member' && ev.state_key) members.set(ev.state_key, ev);
-  }
+  for (const ev of initRoom.members ?? []) ingestState(ev);
   for (const acc of initRoom.accountData ?? []) {
     if (acc?.type) accountData.set(acc.type, acc);
   }
@@ -275,10 +291,25 @@ function createRoomStore(initRoom, userId) {
 
   const withEditBundle = (ev) => {
     if (!isRecord(ev) || !ev.event_id) return ev;
-    const edit = editsByTarget.get(ev.event_id);
-    if (!edit) return ev;
+    ev = eventsById.get(ev.event_id) ?? ev;
+    if (ev.unsigned?.redacted_because) return ev;
     const rels = ev.unsigned?.['m.relations'] ?? {};
-    if (rels['m.replace']?.event_id === edit.event_id) return ev;
+    const bundled = rels['m.replace'];
+    let edit = bundled;
+    for (const id of relationsByTarget.get(ev.event_id) ?? []) {
+      const candidate = eventsById.get(id);
+      if (
+        candidate?.content?.['m.relates_to']?.rel_type === 'm.replace' &&
+        candidate.sender === ev.sender &&
+        candidate.type === ev.type &&
+        isRecord(candidate.content['m.new_content']) &&
+        !candidate.unsigned?.redacted_because &&
+        (!edit || (candidate.origin_server_ts ?? 0) > (edit.origin_server_ts ?? 0))
+      ) {
+        edit = candidate;
+      }
+    }
+    if (edit === bundled) return ev;
     return {
       ...ev,
       unsigned: { ...(ev.unsigned ?? {}), 'm.relations': { ...rels, 'm.replace': edit } },
@@ -289,7 +320,7 @@ function createRoomStore(initRoom, userId) {
     if (!isRecord(ev) || !ev.event_id) return ev;
     let out = withEditBundle(ev);
     const rec = threads.get(ev.event_id);
-    if (rec && rec.rootEvent) {
+    if (!out.unsigned?.redacted_because && rec && rec.rootEvent) {
       const rels = out.unsigned?.['m.relations'] ?? {};
       const summary = {
         ...(rels['m.thread'] ?? {}),
@@ -337,6 +368,7 @@ function createRoomStore(initRoom, userId) {
  *   manifest: Record<string, unknown>,
  *   snapshot: Record<string, unknown>,
  *   liveEntries?: unknown[],
+ *   previews?: Record<string, unknown>,
  *   blobsDir?: string
  * }} [bundle]
  * @property {string} [blobsDir]
@@ -344,6 +376,9 @@ function createRoomStore(initRoom, userId) {
  * @property {number} [multiplyThreads]
  * @property {number} [multiplyRooms]
  * @property {number} [speed]
+ * @property {boolean} [keepTimestamps]
+ * @property {number} [previewDelayMs]
+ * @property {number} [mediaDelayMs]
  * @property {string} [targetRoomId]
  * @property {string} [statsFile]
  * @property {number} [statsIntervalMs]
@@ -367,13 +402,26 @@ function createRoomStore(initRoom, userId) {
  * }>}
  */
 export async function startReplayServer(options = {}) {
-  const loaded = options.bundle ?? loadCaptureDir(options.capture);
-  const blobsDir = options.blobsDir ?? loaded.blobsDir ?? '';
-  const blobIndex = loaded.manifest?.blobIndex ?? {};
   const port = options.port ?? 0;
   const multiplyThreads = options.multiplyThreads ?? 1;
   const multiplyRooms = options.multiplyRooms ?? 1;
   const speed = options.speed ?? 1;
+  const keepTimestamps = options.keepTimestamps ?? false;
+  if (keepTimestamps && (multiplyThreads > 1 || multiplyRooms > 1 || speed !== 1)) {
+    throw new Error('--keep-timestamps requires one copy at 1x speed');
+  }
+  const previewDelayMs = options.previewDelayMs ?? 0;
+  const mediaDelayMs = options.mediaDelayMs ?? 0;
+  for (const [flag, ms] of [
+    ['--preview-delay-ms', previewDelayMs],
+    ['--media-delay-ms', mediaDelayMs],
+  ]) {
+    if (!Number.isInteger(ms) || ms < 0 || ms > 2_147_483_647) throw new Error(`Invalid ${flag}`);
+  }
+  const loaded = options.bundle ?? loadCaptureDir(options.capture);
+  const previews = loaded.previews ?? {};
+  const blobsDir = options.blobsDir ?? loaded.blobsDir ?? '';
+  const blobIndex = loaded.manifest?.blobIndex ?? {};
   const targetRoomId = options.targetRoomId || undefined;
   const statsFile = options.statsFile || '';
   const statsIntervalMs = Math.max(200, options.statsIntervalMs ?? 5_000);
@@ -452,6 +500,7 @@ export async function startReplayServer(options = {}) {
           meta: c.meta,
           docs,
           ts: ev.origin_server_ts ?? nowMs,
+          receivedAt: nowMs,
         });
       }
     }
@@ -466,7 +515,7 @@ export async function startReplayServer(options = {}) {
     }
     for (const store of rooms.values()) {
       for (const [run, stream] of store.activeSubagentStreams.entries()) {
-        if (nowMs - stream.ts > 30_000) store.activeSubagentStreams.delete(run);
+        if (nowMs - stream.receivedAt > 30_000) store.activeSubagentStreams.delete(run);
       }
     }
   }
@@ -557,6 +606,7 @@ export async function startReplayServer(options = {}) {
       multiplyThreads,
       multiplyRooms,
       speed,
+      keepTimestamps,
       targetRoomId,
       startNowMs: startRealMs,
     });
@@ -825,7 +875,7 @@ export async function startReplayServer(options = {}) {
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     };
     const json = (status, body) => {
-      if (res.writableEnded) return;
+      if (res.writableEnded || res.destroyed) return;
       res.writeHead(status, { ...cors, 'Content-Type': 'application/json' });
       res.end(JSON.stringify(body));
     };
@@ -872,6 +922,7 @@ export async function startReplayServer(options = {}) {
             'v1.9',
             'v1.10',
             'v1.11',
+            'v1.12',
           ],
           unstable_features: {
             'org.matrix.e2e_cross_signing': true,
@@ -949,8 +1000,21 @@ export async function startReplayServer(options = {}) {
         return json(200, {});
       }
 
+      if (
+        req.method === 'GET' &&
+        (p === '/_matrix/client/v1/media/preview_url' || p === '/_matrix/media/v3/preview_url')
+      ) {
+        const requested = url.searchParams.get('url');
+        if (previewDelayMs) await delay(previewDelayMs);
+        return requested !== null && Object.hasOwn(previews, requested)
+          ? json(200, previews[requested])
+          : json(404, { errcode: 'M_NOT_FOUND', error: 'Preview not found' });
+      }
+
       // Media download & thumbnail (v1 authenticated + v3 legacy alias)
       if (mediaMatch) {
+        if (mediaDelayMs) await delay(mediaDelayMs);
+        if (res.destroyed) return;
         const kind = mediaMatch[1];
         const key = `${dec(mediaMatch[2])}/${dec(mediaMatch[3])}`;
         const entry = blobIndex[key];
@@ -1093,11 +1157,23 @@ export async function startReplayServer(options = {}) {
           const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 50)));
           const from = url.searchParams.get('from') ?? '';
           const total = store.timeline.length;
-          const rawIdx = from.startsWith('m')
-            ? Number.parseInt(from.slice(1), 10)
-            : dir === 'b'
-              ? total
-              : 0;
+          const anchor = from.startsWith('ctx:') ? store.eventsById.get(from.slice(4)) : undefined;
+          let anchorIdx = anchor
+            ? store.timeline.findIndex((e) => e.event_id === anchor.event_id)
+            : -1;
+          if (anchor && anchorIdx === -1) {
+            const next = store.timeline.findIndex((e) => compareEvents(e, anchor) > 0);
+            anchorIdx = next === -1 ? total : next;
+          } else if (anchor && dir === 'f') {
+            anchorIdx += 1;
+          }
+          const rawIdx = anchor
+            ? anchorIdx
+            : from.startsWith('m')
+              ? Number.parseInt(from.slice(1), 10)
+              : dir === 'b'
+                ? total
+                : 0;
           const idx = Math.min(total, Math.max(0, Number.isFinite(rawIdx) ? rawIdx : 0));
           if (dir === 'b') {
             const startIdx = Math.max(0, idx - limit);
@@ -1127,38 +1203,39 @@ export async function startReplayServer(options = {}) {
           const evType = parts[2] || null;
           const dir = url.searchParams.get('dir') === 'f' ? 'f' : 'b';
           const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 50)));
-          const recurse = url.searchParams.get('recurse') === 'true';
+          const recurse =
+            (url.searchParams.get('recurse') ??
+              url.searchParams.get('org.matrix.msc3981.recurse')) === 'true';
           const from = url.searchParams.get('from') ?? '';
 
-          const seen = new Set();
+          const depth = recurse ? RELATION_RECURSION_DEPTH : 1;
+          const seen = new Set([targetId]);
           const collected = [];
-          const add = (ev) => {
-            if (!ev || seen.has(ev.event_id)) return;
-            seen.add(ev.event_id);
-            collected.push(ev);
-          };
-          for (const ev of store.relationsByTarget.get(targetId) ?? []) add(ev);
-          const th = store.threads.get(targetId);
-          if (th && (!relType || relType === 'm.thread')) {
-            for (const ev of th.replies) {
-              add(ev);
-              if (recurse || !relType) {
-                for (const sub of store.relationsByTarget.get(ev.event_id) ?? []) add(sub);
-              }
+          const visit = (id, remaining) => {
+            for (const relationId of store.relationsByTarget.get(id) ?? []) {
+              const ev = store.eventsById.get(relationId);
+              const rel = ev?.content?.['m.relates_to'];
+              if (seen.has(relationId) || ev?.unsigned?.redacted_because || rel?.event_id !== id)
+                continue;
+              seen.add(relationId);
+              if ((!relType || rel.rel_type === relType) && (!evType || ev.type === evType))
+                collected.push(ev);
+              if (remaining > 1) visit(relationId, remaining - 1);
             }
-          }
-          const filtered = collected
-            .filter((ev) => {
-              const rel = ev.content?.['m.relates_to'];
-              if (relType && rel?.rel_type !== relType) return false;
-              if (evType && ev.type !== evType) return false;
-              return true;
-            })
-            .sort((a, b) => (a.origin_server_ts ?? 0) - (b.origin_server_ts ?? 0));
-
-          const ordered = dir === 'b' ? filtered.slice().reverse() : filtered;
+          };
+          visit(targetId, depth);
+          const ordered = collected.sort(compareEvents);
+          if (dir === 'b') ordered.reverse();
           let offset = from.startsWith('rel:') ? Number.parseInt(from.slice(4), 10) || 0 : 0;
-          if (from.startsWith('m') && store.timeline.length > 0) {
+          if (from.startsWith('ctx:')) {
+            const anchor = store.eventsById.get(from.slice(4));
+            if (anchor) {
+              const found = ordered.findIndex((e) =>
+                dir === 'b' ? compareEvents(e, anchor) < 0 : compareEvents(e, anchor) > 0
+              );
+              offset = found >= 0 ? found : ordered.length;
+            }
+          } else if (from.startsWith('m') && store.timeline.length > 0) {
             const mIdx = Number.parseInt(from.slice(1), 10);
             if (Number.isFinite(mIdx) && mIdx > 0 && mIdx < store.timeline.length) {
               const boundTs = store.timeline[mIdx - 1]?.origin_server_ts ?? 0;
@@ -1177,6 +1254,9 @@ export async function startReplayServer(options = {}) {
             chunk,
             ...(nextBatch ? { next_batch: nextBatch } : {}),
             ...(prevBatch ? { prev_batch: prevBatch } : {}),
+            ...(recurse
+              ? { recursion_depth: depth, 'org.matrix.msc3981.recursion_depth': depth }
+              : {}),
           });
         }
 
@@ -1191,7 +1271,8 @@ export async function startReplayServer(options = {}) {
           const idx = store.timeline.findIndex((e) => e.event_id === id);
           const ev = store.eventsById.get(id);
           if (!ev) return json(404, { errcode: 'M_NOT_FOUND', error: 'Not found' });
-          const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') ?? 10)));
+          const limit = Math.min(50, Math.max(0, Number(url.searchParams.get('limit') ?? 10)));
+          const anchor = `ctx:${id}`;
           let seq = store.timeline;
           let pos = idx;
           if (pos < 0) {
@@ -1208,8 +1289,8 @@ export async function startReplayServer(options = {}) {
             event: store.decorateEvent(ev),
             events_before: before.map((e) => store.decorateEvent(e)),
             events_after: after.map((e) => store.decorateEvent(e)),
-            start: `m${Math.max(0, idx - before.length)}`,
-            end: `m${Math.max(0, idx + 1 + after.length)}`,
+            start: limit === 0 || idx < 0 ? anchor : `m${idx - before.length}`,
+            end: limit === 0 || idx < 0 ? anchor : `m${idx + 1 + after.length}`,
             state: [...store.stateMap.values()],
           });
         }
@@ -1376,6 +1457,10 @@ export function parseServerArgs(argv) {
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (arg === '--keep-timestamps') {
+      opts.keepTimestamps = true;
+      continue;
+    }
     if (arg === '--print-ready') {
       opts.printReady = true;
       continue;
@@ -1386,6 +1471,8 @@ export function parseServerArgs(argv) {
     else if (arg === '--multiply-threads') opts.multiplyThreads = Number(next);
     else if (arg === '--multiply-rooms') opts.multiplyRooms = Number(next);
     else if (arg === '--speed') opts.speed = Number(next);
+    else if (arg === '--preview-delay-ms') opts.previewDelayMs = next ? Number(next) : NaN;
+    else if (arg === '--media-delay-ms') opts.mediaDelayMs = next ? Number(next) : NaN;
     else if (arg === '--stats-file') opts.statsFile = next;
     else if (arg === '--target-room') opts.targetRoomId = next;
     else throw new Error(`Unknown argument: ${arg}`);
