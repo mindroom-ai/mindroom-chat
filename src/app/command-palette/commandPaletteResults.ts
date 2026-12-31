@@ -16,6 +16,7 @@ import type {
   CommandPaletteSectionId,
   CommandPaletteTab,
   CommandPaletteUserItem,
+  PaletteThreadOrigin,
 } from './commandPaletteTypes';
 
 type LocalSectionId = Exclude<CommandPaletteSectionId, 'messages'>;
@@ -32,7 +33,7 @@ export type CommandPaletteLocalSection = {
 
 type Source = Pick<CommandPaletteSource, 'actions' | 'commands' | 'rooms' | 'threads' | 'getUsers'>;
 
-export type PressedPaletteThread = { id: string; origin: 'local' | 'recall' };
+export type PressedPaletteThread = { id: string; origin: PaletteThreadOrigin };
 
 type SearchOptions = {
   source: Source;

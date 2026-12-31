@@ -14,7 +14,9 @@ import type { ThreadFilterState } from '../../event-store/threads/roomThreadOver
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned, subscribePendingPins } from '../../event-store/threads/threadPinning';
 import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
+import { useIOSThreadTap } from '../../lib/hooks/useIOSThreadTap';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { isIOS } from '../../lib/user-agent';
 import { motionAllowed } from '../../ui/listMotion';
 import { cueListFold } from '../../ui/listMotionFold';
 import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -174,6 +176,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const menuTarget = menu && (room?.roomId === menu.roomId ? room : resolveRoom?.(menu.roomId));
   const menuKey =
     menu && menuTarget ? (getCardId?.(menu.roomId, menu.rootId) ?? menu.rootId) : undefined;
+  const threadTap = useIOSThreadTap(
+    'button[data-thread-root-id]',
+    !passive && !menu,
+    `${scopeKey}/${filterScopeKey}`
+  );
   const menuRecord = menuKey === undefined ? undefined : props.getRecord(menuKey);
   useLayoutEffect(() => {
     if (menu && !menuTarget) clearMenu(menu);
@@ -444,6 +451,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     <Box
       ref={resolvedHostRef}
       className={props.hostClassName ?? css.Host}
+      data-compact-ios={isIOS() || undefined}
+      {...threadTap}
       data-compact-room-list={variant === 'room' ? '' : undefined}
     >
       {columnsShown && heldSections ? (

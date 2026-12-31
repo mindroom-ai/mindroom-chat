@@ -18,6 +18,7 @@ import { makeHighlightRegex } from '../search/highlightRegex';
 import type { CommandPaletteMarks } from './commandPaletteSearch';
 import type { TextRange } from '../lib/fuzzyMatch';
 import {
+  getPaletteThreadOrigin,
   isMessageSearchAction,
   type CommandPaletteActionItem,
   type CommandPaletteItem,
@@ -514,9 +515,7 @@ export function CommandPaletteList({
                 <div
                   // Local and Recall titles can share an ID, but not a DOM touch target.
                   key={
-                    item.kind === 'thread'
-                      ? `${item.id}:${item.openRecall ? 'recall' : 'local'}`
-                      : item.id
+                    item.kind === 'thread' ? `${item.id}:${getPaletteThreadOrigin(item)}` : item.id
                   }
                   id={getCommandPaletteOptionId(id, item.id)}
                   ref={isSelected ? selectedRef : undefined}

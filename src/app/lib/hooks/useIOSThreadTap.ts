@@ -1,4 +1,5 @@
 import {
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type TouchEvent as ReactTouchEvent,
   useLayoutEffect,
@@ -16,34 +17,64 @@ export function useIOSThreadTap(
   hold?: (owner: Element) => (() => void) | undefined
 ) {
   const cancelRef = useRef<() => void>(undefined);
-  const pointerDown = useRef<{ target: Element; id: number }>(undefined);
+  const pointerDown = useRef<{
+    owner: WeakRef<Element>;
+    target?: WeakRef<Element>;
+    id: number;
+  }>(undefined);
   const paused = usePanePaused();
   const active = enabled && !paused;
-  useLayoutEffect(
-    () => () => {
-      cancelRef.current?.();
-      pointerDown.current = undefined;
-    },
-    [active, scopeKey]
-  );
+  useLayoutEffect(() => () => cancelRef.current?.(), [active, scopeKey]);
 
+  const ownerAt = (scope: HTMLElement, leaf: Element) => {
+    const owner = leaf.closest(selector);
+    return scope.contains(owner) ? owner : null;
+  };
   const onPointerDownCapture = (event: ReactPointerEvent<HTMLElement>) => {
-    if (!active || !isIOS() || !event.isPrimary || event.pointerType !== 'touch') return;
-    const { target, pointerId } = event;
-    pointerDown.current =
-      target instanceof Element && target.closest(selector) ? { target, id: pointerId } : undefined;
+    if (!event.isPrimary) return;
+    pointerDown.current = undefined;
+    const { currentTarget, target, pointerId } = event;
+    if (!active || !isIOS() || event.pointerType !== 'touch' || !(target instanceof Element))
+      return;
+    const owner = ownerAt(currentTarget, target);
+    if (owner)
+      pointerDown.current = {
+        owner: new WeakRef(owner),
+        target: new WeakRef(target),
+        id: pointerId,
+      };
+  };
+
+  const onClickCapture = (event: ReactMouseEvent<HTMLElement>) => {
+    const down = pointerDown.current;
+    // WebKit can send a mouse compatibility click with the initiating touch's signed ID.
+    if (
+      !down ||
+      !event.detail ||
+      (event.nativeEvent as PointerEvent).pointerId !== down.id ||
+      !(event.target instanceof Node) ||
+      !event.currentTarget.contains(event.target)
+    )
+      return;
+    pointerDown.current = undefined;
+    // If the owner disappeared, touchend may never arrive and the click can hit another action.
+    if (!event.currentTarget.contains(down.owner.deref() ?? null)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   };
 
   const onTouchStart = (event: ReactTouchEvent<HTMLElement>) => {
     const down = pointerDown.current;
-    pointerDown.current = undefined;
+    const { currentTarget: scope, target: leaf, nativeEvent: start } = event;
+    // Touch identifiers are not pointer IDs; list motion accepts -1 for an unknown ID.
+    const pointerId = down && down.target?.deref() === leaf ? down.id : -1;
+    // Consume the pairing, but keep the owner receipt in case WebKit dispatches a click later.
+    if (down) down.target = undefined;
     if (!active || !isIOS() || event.defaultPrevented) return;
-    const start = event.nativeEvent;
-    const scope = event.currentTarget;
-    const leaf = event.target;
     const touch = start.touches[0];
     if (start.touches.length !== 1 || !touch || !(leaf instanceof Element)) return;
-    const owner = leaf.closest(selector);
+    const owner = ownerAt(scope, leaf);
     const live = () =>
       scope.isConnected &&
       scope.contains(owner) &&
@@ -63,7 +94,8 @@ export function useIOSThreadTap(
       view.clearTimeout(expiry);
       stopHolding?.();
     };
-    const expiry = stopHolding ? view.setTimeout(cancel, LONG_PRESS_MS) : undefined;
+    // Delegated scopes can outlive the touched node and never see its touchend.
+    const expiry = view.setTimeout(cancel, LONG_PRESS_MS);
     cancelRef.current = cancel;
     const stationary = (point: Touch) =>
       point.identifier === touch.identifier &&
@@ -97,8 +129,7 @@ export function useIOSThreadTap(
           cancelable: true,
           composed: true,
           detail: 1,
-          // Touch identifiers are not pointer IDs; list motion accepts -1 for an unknown ID.
-          pointerId: down?.target === leaf ? down.id : -1,
+          pointerId,
           pointerType: 'touch',
           isPrimary: true,
           clientX: point.clientX,
@@ -134,5 +165,5 @@ export function useIOSThreadTap(
     );
   };
 
-  return { onPointerDownCapture, onTouchStart };
+  return { onPointerDownCapture, onTouchStart, onClickCapture };
 }

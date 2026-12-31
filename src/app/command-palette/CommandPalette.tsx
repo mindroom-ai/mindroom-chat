@@ -58,6 +58,7 @@ import {
 import { getCommandPaletteShortcutLabel } from '../shortcuts/paletteShortcut';
 import {
   COMMAND_PALETTE_TABS,
+  getPaletteThreadOrigin,
   isMessageSearchAction,
   type CommandPalettePageId,
   type CommandPaletteTab,
@@ -319,7 +320,6 @@ export function CommandPalette({
   const [tab, setTab] = useState<CommandPaletteTab>(initialTab);
   const [snapshot, setSnapshot] = useState(emptySnapshot);
   const [heldThread, setHeldThread] = useState<PressedPaletteThread & { scope: string }>();
-  const pressedOption = useRef<{ pointerId: number; owner: Element }>(undefined);
   const [previousSections, setPreviousSections] = useState<CommandPaletteListSection[]>([]);
   const { cursor } = snapshot;
   const [chatStart, setChatStart] = useState<ChatStart>();
@@ -561,7 +561,7 @@ export function CommandPalette({
     const held: PressedPaletteThread & { scope: string } = {
       id: item.id,
       scope: listed,
-      origin: item.openRecall ? 'recall' : 'local',
+      origin: getPaletteThreadOrigin(item),
     };
     setHeldThread(held);
     return () => setHeldThread((current) => (current === held ? undefined : current));
@@ -857,28 +857,7 @@ export function CommandPalette({
     <div
       className={css.Palette}
       data-ios={ios || undefined}
-      onTouchStart={threadTap.onTouchStart}
-      onPointerDownCapture={(event) => {
-        threadTap.onPointerDownCapture(event);
-        if (!ios || !event.isPrimary) return;
-        const owner =
-          event.pointerType === 'touch' && event.target instanceof Element
-            ? event.target.closest(THREAD_OPTION)
-            : null;
-        pressedOption.current = owner ? { pointerId: event.pointerId, owner } : undefined;
-      }}
-      onClickCapture={(event) => {
-        const pressed = pressedOption.current;
-        const { pointerId } = event.nativeEvent as PointerEvent;
-        // WebKit may label the compatibility click as a mouse click with the same pointer ID.
-        if (!pressed || !event.detail || pointerId !== pressed.pointerId) return;
-        pressedOption.current = undefined;
-        // A withdrawn option can lose touchend, yet WebKit clicks a different palette action.
-        if (!event.currentTarget.contains(pressed.owner)) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
+      {...threadTap}
       style={{ paddingBottom: mobileSheet ? 'env(safe-area-inset-bottom, 0px)' : undefined }}
     >
       <div className={css.Search}>

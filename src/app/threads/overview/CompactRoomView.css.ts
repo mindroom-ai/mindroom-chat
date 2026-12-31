@@ -737,6 +737,13 @@ export const Stats = style({
   marginInlineStart: 'auto',
 });
 
+// iOS needs a stable hit target when decoration disappears during a tap.
+// Leave participant and plugin badges, tooltips and separate controls hit-testable.
+globalStyle(
+  `[data-compact-ios] button[data-thread-root-id] :is(${StreamingStatus}, ${ResolvedBadge}, ${ResolveCueBadge}, ${SnoozedBadge}, ${LaterBadge}, ${TitleText} mark, ${MessageText} mark)`,
+  { pointerEvents: 'none' }
+);
+
 export const AlertCard = style({});
 // An actual badge can arrive after the card renders; only empty plugin slots are decoration-free.
 const alertBadge = `${Chips} > :not([data-compact-plugin-badge]:empty)`;

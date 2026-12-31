@@ -221,9 +221,8 @@ const tapAtAllThreadCutoff = (query = '') => {
   const options = () =>
     within(dialog().querySelector('[data-section="threads"]')!).getAllByRole('option');
   const fifth = options()[4]!;
-  const leaf = fifth;
   const touch = { clientX: 40, clientY: 60, identifier: 1 };
-  fireEvent.touchStart(leaf, { touches: [touch] });
+  fireEvent.touchStart(fifth, { touches: [touch] });
 
   const latestSelect = vi.fn();
   sourceState.threads = [
@@ -235,8 +234,8 @@ const tapAtAllThreadCutoff = (query = '') => {
   expect(options()).toHaveLength(5);
   expect(options()[0]?.getAttribute('data-item-id')).toBe(promoted.id);
   expect(options()[4]).toBe(fifth);
-  const lift = () => fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] });
-  return { store, options, fifth, pressed, promoted, latestSelect, leaf, touch, lift };
+  const lift = () => fireEvent.touchEnd(fifth, { touches: [], changedTouches: [touch] });
+  return { store, options, fifth, pressed, promoted, latestSelect, touch, lift };
 };
 
 describe('CommandPaletteRenderer', () => {
@@ -336,10 +335,9 @@ describe('CommandPaletteRenderer', () => {
   });
 
   it.each(['pan', 'removal', 'tab change'])('drops the cutoff hold on %s', (reason) => {
-    const { store, options, fifth, pressed, latestSelect, leaf, touch, lift } =
-      tapAtAllThreadCutoff();
+    const { store, options, fifth, pressed, latestSelect, touch, lift } = tapAtAllThreadCutoff();
     if (reason === 'pan') {
-      fireEvent.touchMove(leaf, { touches: [{ ...touch, clientY: 90 }] });
+      fireEvent.touchMove(fifth, { touches: [{ ...touch, clientY: 90 }] });
       expect(options()).not.toContain(fifth);
     } else if (reason === 'removal') {
       sourceState.threads = sourceState.threads.filter(({ id }) => id !== pressed.id);
