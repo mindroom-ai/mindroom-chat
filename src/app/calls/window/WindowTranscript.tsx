@@ -164,7 +164,8 @@ function Divider({ layout, share, boxRef, onDrag, onSet }: DividerProps) {
  */
 function Subtitle({ room, line }: { room: Room; line: TranscriptLine | undefined }) {
   const { t } = useTranslation();
-  if (!line) return null;
+  // The short voice layout reserves the subtitle row even before the first line.
+  if (!line) return <p className={css.Subtitle} aria-hidden style={{ visibility: 'hidden' }} />;
   return (
     <Text as="p" size="T300" className={css.Subtitle} aria-hidden data-call-window-subtitle="">
       {line.kind === 'gap' ? (

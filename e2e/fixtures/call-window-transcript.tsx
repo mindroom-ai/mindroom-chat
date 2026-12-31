@@ -38,7 +38,8 @@ import { callWindowStorageKey } from '../../src/app/calls/window/callWindowState
 // `width` and `height` set the starting size in px (400 by 480 by default).
 // `group=true` adds callers, and `crowded=true` adds more to that group.
 // `notices=true` stacks call notices, and `video=true` shows a stand-in video tile.
-// `subtitle=two` gives the last line a short caption, and `zoom` sets Page zoom in percent.
+// `subtitle=two` gives the last line a short caption, and `subtitle=empty` starts before speech.
+// `zoom` sets Page zoom in percent.
 
 const params = new URLSearchParams(window.location.search);
 applyThemeToDom(LightTheme);
@@ -206,7 +207,7 @@ store.set(liveTranscriptAtom, {
     members: [ME, MEMBER],
     pausedBy: null,
   },
-  lines,
+  lines: params.get('subtitle') === 'empty' ? [] : lines,
   names: {},
 });
 
@@ -218,7 +219,7 @@ declare global {
 
 window.appendCallTranscriptLine = (text) => {
   const live = store.get(liveTranscriptAtom);
-  const last = live?.lines.at(-1);
+  const last = live?.lines.at(-1) ?? lines.at(-1);
   if (!live || last?.kind !== 'speech') throw new Error('Missing fixture speech');
   store.set(liveTranscriptAtom, {
     ...live,

@@ -161,38 +161,49 @@ test.describe("a voice call's face in a short window", () => {
     });
   }
 
-  test('Tab reaches the body and End keeps changing subtitles readable', async ({
-    page,
-  }) => {
+  test('Tab reaches the body and End keeps changing subtitles readable', async ({ page }) => {
     const callWindow = await openVoiceCall(page, 340, 240, true, false, 'two');
-    expect((await subtitleLayout(callWindow)).clipped).toBe(true);
-    await callWindow.getByRole('button', { name: 'Close call view' }).focus();
-    await page.keyboard.press('Tab');
     const body = bodyOf(callWindow);
-    await expect(body).toBeFocused();
-    await page.keyboard.press('End');
-    await expect
-      .poll(() => subtitleLayout(callWindow))
-      .toEqual({
-        clipped: false,
-        lines: 2,
-        scrolls: true,
-      });
     const subtitle = callWindow.locator('[data-call-window-subtitle]');
+    const tabToEnd = async () => {
+      await callWindow.getByRole('button', { name: 'Close call view' }).focus();
+      await page.keyboard.press('Tab');
+      await expect(body).toBeFocused();
+      await page.keyboard.press('End');
+    };
+    const expectWholeSubtitle = () =>
+      expect
+        .poll(() => subtitleLayout(callWindow))
+        .toEqual({ clipped: false, lines: 2, scrolls: true });
     const appendLine = async (text: string) => {
       await page.evaluate((line) => window.appendCallTranscriptLine(line), text);
       await expect(subtitle).toContainText(text);
     };
+
+    expect((await subtitleLayout(callWindow)).clipped).toBe(true);
+    await tabToEnd();
+    await expectWholeSubtitle();
     await appendLine('Ready.');
     await expect.poll(() => subtitleLayout(callWindow)).toMatchObject({ clipped: false, lines: 1 });
     await appendLine('The poster is ready. Bring the proofs next Monday.');
-    await expect
-      .poll(() => subtitleLayout(callWindow))
-      .toEqual({ clipped: false, lines: 2, scrolls: true });
+    await expectWholeSubtitle();
     await expect(body).toBeFocused();
 
     await page.keyboard.press('Home');
     await expect(avatar(callWindow)).toBeInViewport({ ratio: 1 });
+
+    await page.goto(
+      '/e2e/fixtures/call-window-transcript.html?width=340&height=240&notices=true&subtitle=empty'
+    );
+    await expect(callWindow.getByRole('button', { name: 'Play sound' })).toBeVisible();
+    await expect(subtitle).toHaveCount(0);
+    await tabToEnd();
+    await expect
+      .poll(() => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBe(0);
+    await appendLine('The poster is ready. Bring the proofs tomorrow.');
+    await expectWholeSubtitle();
+    await expect(body).toBeFocused();
   });
 });
 
