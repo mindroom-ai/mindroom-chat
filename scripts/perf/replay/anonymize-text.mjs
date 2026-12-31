@@ -554,7 +554,11 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     for (const [i, event] of [...ids].sort((a, b) => a.localeCompare(b)).entries()) {
       const colon = event.indexOf(':');
       const suffix = colon < 0 ? '' : `:${server(event.slice(colon + 1))}`;
-      eventIds.set(event, `$e${(offset + i).toString(36).padStart(12, '0')}${suffix}`);
+      // The leading rank keeps the source sort order; random filler keeps the source length.
+      let result = `$e${(offset + i).toString(36).padStart(12, '0')}`;
+      const length = colon < 0 ? event.length : colon;
+      while (result.length < length) result += pick(letters[Math.floor(random() * 3)]);
+      eventIds.set(event, result + suffix);
     }
   }
   const repoPart = (v) => opaqueId(v.toLowerCase());
@@ -772,8 +776,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       )
         return match;
       if (code && codeWords.has(match)) return match;
-      if (!groups.word && !groups.opaque) return match.replace(words, (v) => fit(v, context));
-      return fit(match, context);
+      return match.replace(words, (v) => fit(v, context));
     });
   }
   function json(value, context, keepTopKeys, fieldAliases) {

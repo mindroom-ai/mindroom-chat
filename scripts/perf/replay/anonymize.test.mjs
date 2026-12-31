@@ -832,7 +832,7 @@ test('preserves publisher order, subagent metadata and event-ID order at equal t
   const s = readJson(input, 'snapshot.json');
   s.initialSync.device_one_time_keys_count = { signed_curve25519: 0 };
   const root = s.rooms[ids.room].threads[0];
-  const originals = ['$zebra-tie', '$Alpha-tie', '$beta-tie'];
+  const originals = [`$zebra-${'t'.repeat(37)}`, '$Alpha-tie', '$beta-tie'];
   const replies = originals.map((id) =>
     event(id, { body: 'Orchid', 'm.relates_to': { rel_type: 'm.thread', event_id: root.event_id } })
   );
@@ -885,6 +885,7 @@ test('preserves publisher order, subagent metadata and event-ID order at equal t
   const copied = Object.values(clone.rooms[primaryRoomId].threadRelations)[0];
   const order = (items) => items.map((_, i) => i).sort((a, b) => items[a].localeCompare(items[b]));
   assert.deepEqual(order(copied.map((e) => e.event_id)), order(originals));
+  assert.equal(copied[0].event_id.length, originals[0].length);
   const live = clone.initialSync.rooms.join[primaryRoomId].ephemeral.events
     .slice(1)
     .map((e) => e.content);
@@ -1025,6 +1026,19 @@ test('a 2,000-character word with hundreds of short digit runs retains its width
   assert.notEqual(result.slice(-3), '483');
   const error = Math.abs(width(original) - width(result));
   assert.ok(error < 13, `Inter error: ${error} units`);
+});
+
+test('long dash rules stay unchanged and long compound names match width part by part', () => {
+  const scrub = createTextScrubber(randomFrom(7), new Set(), 'orchid.test', reportObject());
+  const rule = '-'.repeat(32);
+  assert.equal(scrub.text(rule, scrub.context()), rule);
+  const name = 'orchid_canopy_meadow_lantern';
+  const result = scrub.text(name, scrub.context());
+  assert.match(result, /^[a-z]{6}_[a-z]{6}_[a-z]{6}_[a-z]{7}$/);
+  for (const [i, part] of result.split('_').entries()) {
+    assert.notEqual(part, name.split('_')[i]);
+    assert.ok(Math.abs(width(part) - width(name.split('_')[i])) <= 1);
+  }
 });
 
 test('combining marks stay marks and variation selectors and joiners are unchanged', () => {
