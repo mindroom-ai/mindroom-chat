@@ -107,14 +107,17 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
 
 /** A mounted pane's lazy snapshot of individual room times, not a client-wide cache. */
 export const createRoomActivityCache = () => {
-  const times = new Map<string, { room: Room; timestamp: number }>();
+  const times = new Map<string, { room: Room; redactionVersion: number; timestamp: number }>();
   return {
     read: (room: Room | null): number => {
       if (!room) return 0;
       const cached = times.get(room.roomId);
-      if (cached?.room === room) return cached.timestamp;
+      // Cached history can redact a placed event in place without emitting RoomEvent.Redaction.
+      const { redactionVersion } = room;
+      if (cached?.room === room && cached.redactionVersion === redactionVersion)
+        return cached.timestamp;
       const timestamp = getRoomActivityTimestamp(room);
-      times.set(room.roomId, { room, timestamp });
+      times.set(room.roomId, { room, redactionVersion, timestamp });
       return timestamp;
     },
     invalidate: (roomId?: string): void => {

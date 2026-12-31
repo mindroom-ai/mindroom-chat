@@ -9,6 +9,7 @@ import React, {
   type RefObject,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -192,10 +193,16 @@ export const CompactThreadCardRow = React.memo(
     // finger or a pen keeps its swipe and long press). A plain click still opens it: a drag needs
     // the mouse to move.
     const secondThread = useContext(SecondThreadContext);
-    const offered = !!secondThread?.offers(roomId, rootId);
+    const offeredController = secondThread?.offers(roomId, rootId) ? secondThread : undefined;
+    const offered = !!offeredController;
+    // Keep the memoized card's action stable while dispatching through the committed controller.
+    const openBesideRef = useRef(offeredController);
+    useLayoutEffect(() => {
+      openBesideRef.current = offeredController;
+    }, [offeredController]);
     const handleOpenBeside = useCallback(
-      () => secondThread?.open(roomId, rootId),
-      [secondThread, roomId, rootId]
+      () => openBesideRef.current?.open(roomId, rootId),
+      [roomId, rootId]
     );
     const [mousePressed, setMousePressed] = useState(false);
     const draggable = offered && mousePressed;

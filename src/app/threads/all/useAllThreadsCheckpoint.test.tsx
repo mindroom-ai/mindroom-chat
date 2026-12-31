@@ -18,6 +18,7 @@ import {
   RoomStateEvent,
   SyncState,
   ThreadFilterType,
+  type IRoomEvent,
 } from 'matrix-js-sdk';
 import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -6927,10 +6928,17 @@ const spaceListing = () => {
   const visit = coldVisit([ORCHARD], [ORCHARD]);
   const { room } = visit;
   vi.mocked(room.fetchRoomThreads).mockRestore();
-  const response = root();
+  const response: IRoomEvent = {
+    room_id: ORCHARD,
+    event_id: '$root',
+    sender: '@writer:example.org',
+    type: 'm.room.message',
+    origin_server_ts: 100,
+    content: { msgtype: 'm.text', body: 'Plant the lavender' },
+  };
   room.currentState.setStateEvents([
     new MatrixEvent({
-      ...response.event,
+      ...response,
       event_id: '$create',
       type: StateEvent.RoomCreate,
       state_key: '',
@@ -6938,7 +6946,7 @@ const spaceListing = () => {
       content: { creator: ME, room_version: '10' },
     }),
   ]);
-  response.setUnsigned({
+  response.unsigned = {
     'm.relations': {
       'm.thread': {
         count: 1,
@@ -6946,10 +6954,10 @@ const spaceListing = () => {
         latest_event: reply('$answer', 200, 'Use cedar').event,
       },
     },
-  });
+  };
   const listing = vi
     .spyOn(room.client, 'createThreadListMessagesRequest')
-    .mockResolvedValue({ chunk: [response.event] });
+    .mockResolvedValue({ chunk: [response] });
   const support = Thread.hasServerSideListSupport;
   Thread.hasServerSideListSupport = FeatureSupport.Stable;
   onTestFinished(() => {

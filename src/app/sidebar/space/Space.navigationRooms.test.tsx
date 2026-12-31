@@ -16,6 +16,7 @@ import {
   RoomStateEvent,
   Thread,
 } from 'matrix-js-sdk';
+import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
 import { Space } from './Space';
@@ -1014,6 +1015,70 @@ describe('Space navigation', () => {
       [invited, undefined],
       [joined, 5000],
     ]);
+  });
+
+  it('refreshes row times and Recent order on Back after cached history redacts a placed reply', async () => {
+    const { space, invited, joined } = rooms.ids;
+    const compost = makeSdkRoom(invited);
+    const seedlings = makeSdkRoom(joined);
+    const root = message(seedlings, 100);
+    const reply = message(seedlings, 300, root.getId());
+    await act(async () => {
+      await addLive(compost, message(compost, 200));
+      await seedlings.addLiveEvents([root, reply], { addToState: false, fromCache: true });
+    });
+    const thread = seedlings.getThread(root.getId()!);
+    expect(thread?.findEventById(reply.getId()!)).toBe(reply);
+
+    storeRoomOrder({ modes: { [space]: 'recent' }, showTimes: true });
+    focusRoute.pathname = getSpacePath(space);
+    const { rerender } = renderSpace([space, invited, joined], {
+      [invited]: [space],
+      [joined]: [space],
+    });
+    const before = [
+      [joined, 300],
+      [invited, 200],
+    ];
+    expect(rowsWithActivity()).toEqual(before);
+    focusRoute.pathname = getSpaceRoomPath(space, joined);
+    await act(async () => rerender());
+    expect(rows()[0]?.props['data-selected']).toBe('true');
+
+    const onRedaction = vi.fn();
+    seedlings.on(RoomEvent.Redaction, onRedaction);
+    const mapHistoryEvent = createPreferLiveEventMapper(
+      seedlings,
+      seedlings.client.getEventMapper()
+    );
+    await act(async () => {
+      const redactedBecause = {
+        ...message(seedlings, 400).event,
+        type: 'm.room.redaction',
+        redacts: reply.getId(),
+        content: {},
+      };
+      expect(
+        mapHistoryEvent({
+          ...reply.event,
+          content: {},
+          unsigned: { redacted_because: redactedBecause },
+        })
+      ).toBe(reply);
+    });
+    expect(thread?.findEventById(reply.getId()!)).toBe(reply);
+    expect(reply.isRedacted()).toBe(true);
+    expect(onRedaction).not.toHaveBeenCalled();
+    expect(rowsWithActivity()).toEqual(before);
+
+    const compostScans = vi.spyOn(compost, 'getThreads');
+    focusRoute.pathname = getSpacePath(space);
+    rerender();
+    expect(rowsWithActivity()).toEqual([
+      [invited, 200],
+      [joined, 100],
+    ]);
+    expect(compostScans).not.toHaveBeenCalled();
   });
 
   it('updates cached activity when decryption and viewer trust change whether a reply counts', async () => {

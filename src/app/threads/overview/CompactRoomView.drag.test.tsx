@@ -10,12 +10,14 @@ import {
 } from '../../navigation/secondThread';
 import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { CompactRoomView } from './CompactRoomView';
+import { CompactThreadCardRow } from './CompactThreadCardRow';
 
 const ROOM_ID = '!room:example.org';
 
-const { menuProps, setResolved } = vi.hoisted(() => ({
+const { menuProps, setResolved, cardRelativeTime } = vi.hoisted(() => ({
   menuProps: vi.fn(),
   setResolved: vi.fn(),
+  cardRelativeTime: vi.fn(() => ''),
 }));
 
 const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
@@ -68,7 +70,7 @@ vi.mock('../ThreadActionsMenu', () => ({
     return null;
   },
 }));
-vi.mock('../../i18n/useRelativeTime', () => ({ useRelativeTime: () => '' }));
+vi.mock('../../i18n/useRelativeTime', () => ({ useRelativeTime: cardRelativeTime }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
 }));
@@ -194,3 +196,58 @@ it.each(['offered', 'declined', 'no second column'])(
     }
   }
 );
+
+it('uses the new second-column controller without rendering the unchanged card again', () => {
+  const model = viewModel('$b');
+  const onThreadClick = vi.fn();
+  const rowProps = {
+    room,
+    scrollRootRef: { current: null },
+    pinned: false,
+    canToggle: false,
+    canPin: false,
+    resolving: false,
+    pinning: false,
+    menuOpen: false,
+    onThreadClick,
+    onSetResolved: vi.fn(),
+    onUnsnooze: vi.fn(),
+    onPin: vi.fn(),
+    onOpenMenu: vi.fn(),
+  };
+  const page = (second: SecondThreadControl, thread = model) => (
+    <SecondThreadContext value={second}>
+      <CompactThreadCardRow {...rowProps} viewModel={thread} />
+    </SecondThreadContext>
+  );
+  const modifier = usesCommandKey() ? { metaKey: true } : { ctrlKey: true };
+  const click = (rootId: string) =>
+    fireEvent.click(shellOf(rootId).querySelector('[data-thread-root-id]')!, modifier);
+
+  const previous = { offers: () => true, open: vi.fn() };
+  const current = { offers: () => true, open: vi.fn() };
+  // This hook runs in the real card body, not the row that consumes context.
+  cardRelativeTime.mockClear();
+  const { rerender } = render(page(previous));
+  expect(cardRelativeTime).toHaveBeenCalledTimes(1);
+  rerender(page(current));
+  expect(cardRelativeTime).toHaveBeenCalledTimes(1);
+  expect(click('$b')).toBe(false);
+  expect(current.open).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$b');
+  expect(previous.open).not.toHaveBeenCalled();
+
+  rerender(page({ ...current, offers: () => false }));
+  expect(click('$b')).toBe(true);
+  expect(onThreadClick).toHaveBeenCalledExactlyOnceWith('$b', undefined);
+  expect(current.open).toHaveBeenCalledTimes(1);
+
+  rerender(page(current));
+  expect(click('$b')).toBe(false);
+  rerender(page(current, viewModel('$c')));
+  expect(click('$c')).toBe(false);
+  expect(current.open.mock.calls).toEqual([
+    [ROOM_ID, '$b'],
+    [ROOM_ID, '$b'],
+    [ROOM_ID, '$c'],
+  ]);
+});
