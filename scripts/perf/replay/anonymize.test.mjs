@@ -1,0 +1,592 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { anonymize } from './anonymize.mjs';
+import { collectWords, createTextScrubber } from './anonymize-text.mjs';
+
+const digest = (bytes) => crypto.createHash('sha256').update(bytes).digest();
+const ids = {
+  reader: '@reader:matrix.example.org',
+  agent: '@mindroom_writer:matrix.example.org',
+  router: '@mindroom_router:matrix.example.org',
+  room: '!venue:matrix.example.org',
+  root: '$Root_abcdefghijklmnop',
+  edit: '$Edit_abcdefghijklmnop',
+  other: '$Other_abcdefghijklmnop',
+  sidecar: 'mxc://media.example.org/chapter_abcdefghijklmnop',
+  attachment: 'mxc://media.example.org/notes_abcdefghijklmnop',
+  png: 'mxc://media.example.org/icon_abcdefghijklmnop',
+  missing: 'mxc://media.example.org/missing_abcdefghijklmnop',
+  url: 'https://github.com/lantern-lab/moonlight/pull/274?sort=up#issuecomment-834',
+  privateUrl: 'https://hidden-office.example.io/Museum/exhibit?q=Catalog',
+};
+const execution = 'wf-85e71449be9830ad6f09cd1012ba912a';
+const reportObject = () => ({ rules: {}, widths: {}, attributes: {} });
+const empty = (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anonymize-replay-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+const event = (id, content) => ({
+  event_id: id,
+  room_id: ids.room,
+  type: 'm.room.message',
+  sender: ids.agent,
+  origin_server_ts: 1720000000000,
+  content,
+});
+const ref = { rel_type: 'm.replace', event_id: ids.root };
+const sourceWords = 'Copper Lantern puzzles café 日本語 🌿\u200b ❤\ufe0f';
+const toolName = 'scrutinize_custom_widget';
+const toolCallId = 'toolu_Pn0t8RFyKm6B8j';
+const jobId = 'tool-job:task_17f8a9652a';
+const raw = String.raw;
+const content = {
+  msgtype: 'm.text',
+  format: 'org.matrix.custom.html',
+  body:
+    `${sourceWords}\n${ids.url}\nlantern-lab/moonlight#274\n🔧 \`${toolName}\` [1]\n` +
+    `\`\`\`javascript\nconst exclamation = true;\n\`\`\`\n\`\`\`mermaid\nflowchart LR\n  Alpha[Starlight] --> Beta[Garden]\n  Beta --> Alpha\n\`\`\`\n` +
+    `\`\`\`json\n${raw`{"planet":"Moonlight\nOrchid\u0021"}`}\n\`\`\`\n${raw`$\frac{a}{b} \leq \sqrt{x}$`}\n` +
+    '[Message continues in attached file]\nReact with an emoji or type the number to respond.',
+  formatted_body:
+    `<mx-reply><blockquote>Previously</blockquote></mx-reply><p data-mx-color="#abc" style="color: #ff0000; font-weight: 700">${sourceWords}</p>` +
+    `<p><a href='${ids.url}' title="Moonlight">${ids.url}</a></p><p>🔧 <code>${toolName}</code> [1]</p>` +
+    '<pre><code class="language-javascript">const exclamation = true;</code></pre><p>R&#x61;ven &amp; Oak</p>',
+  'io.mindroom.interactive': {
+    creator_agent: 'writer',
+    options: { '🌿': 'Lantern', '🌙': 'Orchid' },
+    option_labels: { '🌿': 'Copper', '🌙': 'Moonlight' },
+    question_text: 'Copper Lantern',
+    recommended_key: '🌿',
+    source_event_id: ids.root,
+  },
+  'io.mindroom.tool_trace': {
+    version: 3,
+    events: [
+      {
+        type: 'tool_call_started',
+        tool_name: toolName,
+        tool_call_id: toolCallId,
+        args_preview: raw`path="Meadow\nRaven", query={"query":"Orchid\u0021"}`,
+        result_preview: '{"result":"Lantern","done":true}',
+        body_line: 3,
+        at: 2,
+        truncated: false,
+        is_error: false,
+      },
+      {
+        type: 'tool_call_completed',
+        tool_name: 'read_file',
+        tool_call_id: toolCallId,
+        body_line: 3,
+        at: 2,
+      },
+    ],
+  },
+  'io.mindroom.workflow_run': {
+    run: execution,
+    job_id: jobId,
+    status: 'running',
+    agent: 'writer',
+    title: 'Moonlight',
+    graph: {
+      nodes: [
+        {
+          id: 'custom_node',
+          group: 'second_group',
+          kind: 'tool_job',
+          name: 'Build Garden',
+          status: 'queued',
+          run: execution,
+        },
+      ],
+      groups: [{ id: 'second_group', total: 1 }],
+    },
+  },
+  'm.mentions': { user_ids: [ids.reader, ids.agent, ids.router] },
+};
+
+function fixture(t, { extra, timelineType = 'm.room.message' } = {}) {
+  const base = empty(t);
+  const input = path.join(base, 'source');
+  fs.mkdirSync(path.join(input, 'blobs'), { recursive: true });
+  const index = {};
+  const put = (uri, data, contentType) => {
+    const file = digest(data).toString('hex');
+    fs.writeFileSync(path.join(input, 'blobs', file), data);
+    index[uri.slice(6)] = { file, contentType, bytes: data.length };
+  };
+  const plain = Buffer.from(JSON.stringify({ ...content, 'm.new_content': content }));
+  const key = Buffer.alloc(32, 9);
+  const iv = Buffer.alloc(16, 8);
+  const cipher = crypto.createCipheriv('aes-256-ctr', key, iv);
+  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
+  put(ids.sidecar, ciphertext, 'application/octet-stream');
+  put(
+    ids.attachment,
+    Buffer.from('{"title":"Copper Lantern","description":"Orchid"}\n'),
+    'application/json'
+  );
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQZsAAAAASUVORK5CYII=',
+    'base64'
+  );
+  put(ids.png, png, 'image/png');
+  const file = {
+    v: 'v2',
+    url: ids.sidecar,
+    key: {
+      kty: 'oct',
+      alg: 'A256CTR',
+      ext: true,
+      key_ops: ['encrypt', 'decrypt'],
+      k: key.toString('base64url'),
+    },
+    iv: iv.toString('base64'),
+    hashes: { sha256: digest(ciphertext).toString('base64') },
+    size: ciphertext.length,
+    mimetype: 'application/json',
+  };
+  const preview = {
+    msgtype: 'm.file',
+    body: `${sourceWords}\n\n[Message continues in attached file]`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<p>${sourceWords}</p>`,
+    file,
+    info: { ...file },
+    'io.mindroom.long_text': {
+      version: 2,
+      encoding: 'matrix_event_content_json',
+      is_complete_content: true,
+      original_event_size: plain.length,
+      preview_size: 48,
+    },
+  };
+  const edit = event(ids.edit, { ...content, 'm.relates_to': ref, 'm.new_content': preview });
+  const root = {
+    ...event(ids.root, { ...content, ...extra }),
+    type: timelineType,
+    unsigned: { 'm.relations': { 'm.replace': edit } },
+  };
+  const privateHost = new URL(ids.privateUrl).hostname;
+  const page = {
+    'og:title': 'Copper Lantern',
+    'og:description': 'Puzzled gardens',
+    'og:image': ids.png,
+    'og:image:width': 1,
+    'og:image:height': 1,
+    'og:url': ids.url,
+    'twitter:card': 'summary',
+  };
+  const state = [
+    { type: 'm.room.name', state_key: '', content: { name: 'Moonlight' } },
+    {
+      type: 'm.room.member',
+      state_key: ids.reader,
+      sender: ids.reader,
+      content: { membership: 'join', displayname: 'Copper Lantern' },
+    },
+    {
+      type: 'com.mindroom.thread.tags',
+      state_key: JSON.stringify([ids.root, 'resolved']),
+      content: { set_by: ids.reader },
+    },
+    {
+      type: 'com.mindroom.thread.pull_request',
+      state_key: JSON.stringify([ids.root, ids.reader]),
+      content: { url: ids.url, set_by: ids.reader },
+    },
+    {
+      type: 'com.mindroom.scheduled.slot',
+      state_key: 'v1:rAnd0mSlot000007',
+      content: {
+        slot: 'rAnd0mSlot000007',
+        scheduled_task_id: 's1_rAnd0mSlot000007_xAnd0mSlot000001',
+        room_id: ids.room,
+      },
+    },
+  ];
+  const pngSize = {
+    'og:image': ids.png,
+    'og:image:width': '1',
+    'og:image:height': 1,
+    'matrix:image:size': png.length,
+  };
+  const snapshot = {
+    initialSync: {
+      next_batch: 'some_batch_cursor',
+      rooms: {
+        join: {
+          [ids.room]: {
+            timeline: { events: [root] },
+            state: { events: state },
+            ephemeral: {
+              events: [
+                {
+                  type: 'm.receipt',
+                  content: {
+                    [ids.root]: {
+                      'm.read': { [ids.reader]: { ts: 1720000000001, thread_id: ids.root } },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+    rooms: {
+      [ids.room]: {
+        threads: [root],
+        messagesTail: [edit],
+        threadRelations: {
+          [ids.root]: [
+            event(ids.other, { msgtype: 'm.text', body: sourceWords }),
+            event('$attach', {
+              msgtype: 'm.file',
+              body: 'Moonlight.json',
+              filename: 'Moonlight.json',
+              url: ids.attachment,
+              info: { mimetype: 'application/json', size: 54 },
+            }),
+            event('$missing', {
+              msgtype: 'm.file',
+              body: 'Mystery.dat',
+              url: ids.missing,
+              info: { mimetype: 'application/octet-stream', size: 32 },
+            }),
+          ],
+        },
+        members: [],
+      },
+    },
+  };
+  const manifest = {
+    version: 1,
+    capturedAt: '2026-02-13T08:12:11Z',
+    capturedAtMs: 1770970331000,
+    homeserver: 'https://matrix.example.org',
+    userId: ids.reader,
+    viewerDomain: 'matrix.example.org',
+    primaryRoomId: ids.room,
+    primaryRoomName: 'Moonlight',
+    focusedRoomIds: [ids.room],
+    durationMs: 1000,
+    stats: {
+      rooms: 1,
+      threads: 1,
+      liveEntries: 1,
+      blobs: Object.keys(index).length,
+      blobsSkipped: 2,
+      blobsTooLarge: 1,
+    },
+    blobIndex: index,
+  };
+  const wake = `@mindroom_writer:matrix.example.org\nReactive trigger context: trigger=tr_32f8e2bad, source=room, kind=event\n<untrusted_event_data>\n\`\`\`json\n{"kind":"build","detail":"Moonlight"}\n\`\`\`\n</untrusted_event_data>`;
+  const live = {
+    tauMs: 987,
+    response: {
+      rooms: {
+        join: {
+          [ids.room]: {
+            timeline: {
+              events: [
+                event('$wake', {
+                  msgtype: 'm.text',
+                  body: wake,
+                  'io.mindroom.reactive_trigger.id': 'tr_32f8e2bad',
+                }),
+              ],
+            },
+          },
+        },
+      },
+    },
+  };
+  fs.writeFileSync(path.join(input, 'live.jsonl'), `${JSON.stringify(live)}\n`);
+  for (const [name, value] of Object.entries({
+    manifest,
+    snapshot,
+    previews: {
+      [ids.url]: page,
+      [ids.privateUrl]: page,
+      [`https://${privateHost}/favicon.ico`]: pngSize,
+    },
+  })) {
+    fs.writeFileSync(path.join(input, `${name}.json`), JSON.stringify(value));
+  }
+  return { base, input, key, iv, source: { snapshot, manifest }, out: path.join(base, 'output') };
+}
+const readJson = (dir, name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+function readBlob(dir, manifest, uri) {
+  const entry = manifest.blobIndex[uri.slice(6)];
+  const bytes = fs.readFileSync(path.join(dir, 'blobs', entry.file));
+  assert.equal(digest(bytes).toString('hex'), entry.file);
+  assert.equal(bytes.length, entry.bytes);
+  return bytes;
+}
+
+const ffmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0;
+test('clones edits, relations, encrypted sidecars, preview cards, live wakes, and media', (t) => {
+  const { input, out, base, key, iv } = fixture(t);
+  const report = anonymize({ in: input, out, seed: 45 });
+  const m = readJson(out, 'manifest.json');
+  const s = readJson(out, 'snapshot.json');
+  const p = readJson(out, 'previews.json');
+  assert.equal(m.anonymized, true);
+  assert.equal(m.capturedAt, '2026-02-13T08:12:11Z');
+  assert.equal(m.viewerDomain, 'matrix.example.org');
+  assert.notEqual(m.userId, ids.reader);
+  assert.notEqual(m.primaryRoomId, ids.room);
+  assert.deepEqual(m.focusedRoomIds, [m.primaryRoomId]);
+  assert.deepEqual(m.stats, readJson(input, 'manifest.json').stats);
+  assert.equal(fs.statSync(out).mode & 0o777, 0o700);
+  for (const file of fs.readdirSync(out).filter((name) => name !== 'blobs'))
+    assert.equal(fs.statSync(path.join(out, file)).mode & 0o777, 0o600);
+  const room = s.rooms[m.primaryRoomId];
+  const [root] = room.threads;
+  const edit = root.unsigned['m.relations']['m.replace'];
+  const clone = root.content;
+  assert.deepEqual(clone, s.initialSync.rooms.join[m.primaryRoomId].timeline.events[0].content);
+  assert.equal(edit.content['m.relates_to'].event_id, root.event_id);
+  assert.notEqual(root.event_id, ids.root);
+  assert.equal(root.origin_server_ts, 1720000000000);
+  assert.equal(
+    root.sender,
+    `@mindroom_${clone['io.mindroom.interactive'].creator_agent}:${m.viewerDomain}`
+  );
+  assert.deepEqual(clone['m.mentions'].user_ids, [m.userId, root.sender, ids.router]);
+  const [other, attachment, absent] = room.threadRelations[root.event_id];
+  assert.notEqual(other.content.body, clone.body.split('\n')[0]);
+  assert.equal(clone.body.split('\n')[0].length, sourceWords.length);
+  assert.equal(Buffer.byteLength(clone.body.split('\n')[0]), Buffer.byteLength(sourceWords));
+  assert.equal(clone.body.split('\n').length, content.body.split('\n').length);
+  const lines = clone.body.split('\n');
+  assert.match(
+    lines[1],
+    /^https:\/\/github\.com\/[a-z-]+\/[a-z]+\/pull\/\d{3}\?sort=[a-z]{2}#issuecomment-\d{3}$/
+  );
+  assert.equal(
+    `${new URL(lines[1]).pathname.split('/').slice(1, 3).join('/')}#${new URL(lines[1]).pathname.split('/').at(-1)}`,
+    lines[2]
+  );
+  assert.match(
+    clone.formatted_body,
+    /data-mx-color="#abc" style="color: #ff0000; font-weight: 700"/
+  );
+  assert.ok(
+    clone.formatted_body.includes(
+      `<p data-mx-color="#abc" style="color: #ff0000; font-weight: 700">${lines[0]}</p>`
+    )
+  );
+  assert.ok(clone.formatted_body.includes(`href='${lines[1]}'`));
+  assert.match(clone.body, /```javascript\nconst [a-z]+ = true;\n```/);
+  assert.match(
+    clone.body,
+    /```mermaid\nflowchart LR\n {2}([A-Za-z]+)\[[A-Za-z]+\] --> ([A-Za-z]+)\[[A-Za-z]+\]\n {2}\2 --> \1/
+  );
+  const json = /```json\n([^\n]+)\n```/.exec(clone.body)[1];
+  assert.match(json, /\\n.*\\u0021/);
+  assert.equal(Object.values(JSON.parse(json))[0].endsWith('!'), true);
+  assert.ok(clone.body.includes(raw`\frac{`));
+  assert.ok(clone.body.includes('[Message continues in attached file]'));
+  assert.ok(clone.body.includes('React with an emoji or type the number to respond.'));
+  const tool = clone['io.mindroom.tool_trace'].events[0];
+  assert.notEqual(tool.tool_name, toolName);
+  assert.ok(clone.body.includes(`🔧 \`${tool.tool_name}\` [1]`));
+  assert.ok(clone.formatted_body.includes(`🔧 <code>${tool.tool_name}</code> [1]`));
+  assert.equal(clone['io.mindroom.tool_trace'].events[1].tool_name, 'read_file');
+  assert.equal(clone['io.mindroom.tool_trace'].events[1].tool_call_id, tool.tool_call_id);
+  assert.notEqual(tool.tool_call_id, toolCallId);
+  assert.match(tool.args_preview, /^path=.*?, query=\{"query":/);
+  assert.deepEqual(Object.keys(JSON.parse(tool.result_preview)), ['result', 'done']);
+  const question = clone['io.mindroom.interactive'];
+  assert.equal(Object.keys(question.options)[0], question.recommended_key);
+  assert.deepEqual(Object.keys(question.options), Object.keys(question.option_labels));
+  assert.ok(lines[0].startsWith(`${question.question_text} `));
+  const workflow = clone['io.mindroom.workflow_run'];
+  assert.match(workflow.run, /^wf-[a-f\d]{32}$/);
+  assert.notEqual(workflow.run, execution);
+  assert.match(workflow.job_id, /^tool-job:/);
+  assert.equal(workflow.run, workflow.graph.nodes[0].run);
+  assert.equal(workflow.graph.groups[0].id, workflow.graph.nodes[0].group);
+  const state = s.initialSync.rooms.join[m.primaryRoomId].state.events;
+  assert.deepEqual(JSON.parse(state[2].state_key), [root.event_id, 'resolved']);
+  assert.deepEqual(JSON.parse(state[3].state_key), [root.event_id, m.userId]);
+  assert.equal(state[4].state_key, `v1:${state[4].content.slot}`);
+  assert.equal(state[4].content.scheduled_task_id.slice(3, 19), state[4].content.slot);
+  const receipts = s.initialSync.rooms.join[m.primaryRoomId].ephemeral.events[0].content;
+  assert.equal(receipts[root.event_id]['m.read'][m.userId].thread_id, root.event_id);
+  const sidecar = edit.content['m.new_content'];
+  const file = sidecar.file;
+  const bytes = readBlob(out, m, file.url);
+  assert.notEqual(file.url, ids.sidecar);
+  assert.equal(file.hashes.sha256, digest(bytes).toString('base64'));
+  assert.notDeepEqual(Buffer.from(file.key.k, 'base64url'), key);
+  assert.notDeepEqual(Buffer.from(file.iv, 'base64'), iv);
+  assert.equal(sidecar.info.key.k, file.key.k);
+  assert.equal(sidecar.info.size, bytes.length);
+  assert.deepEqual(file.key.key_ops, ['encrypt', 'decrypt']);
+  const decipher = crypto.createDecipheriv(
+    'aes-256-ctr',
+    Buffer.from(file.key.k, 'base64url'),
+    Buffer.from(file.iv, 'base64')
+  );
+  const hydrated = JSON.parse(Buffer.concat([decipher.update(bytes), decipher.final()]));
+  assert.equal(hydrated.body, clone.body);
+  assert.equal(hydrated['m.new_content'].formatted_body, clone.formatted_body);
+  assert.ok(sidecar.body.startsWith(`${lines[0]}\n`));
+  assert.equal(Object.keys(JSON.parse(readBlob(out, m, attachment.content.url))).length, 2);
+  assert.equal(readBlob(out, m, absent.content.url).length, 32);
+  assert.deepEqual(report.unknownKeys, []);
+  assert.equal(report.summary.sidecars, 1);
+  assert.equal(report.summary.generatedMissing, 1);
+  assert.equal(p[lines[1]]['og:url'], lines[1]);
+  assert.equal(p[lines[1]]['twitter:card'], 'summary');
+  const al = Object.keys(p).find((v) => v.endsWith('/favicon.ico'));
+  assert.match(al, /^https:\/\/[^/]+\.example\.(?:com|net|org)\/favicon\.ico$/);
+  assert.ok(
+    Object.keys(p).some((v) => new URL(v).host === new URL(al).host && !v.endsWith('/favicon.ico'))
+  );
+  const icon = readBlob(out, m, p[al]['og:image']);
+  assert.equal(icon.length, p[al]['matrix:image:size']);
+  if (ffmpeg) {
+    assert.equal(icon.subarray(12, 16).toString(), 'IHDR');
+    assert.equal(icon.readUInt32BE(16), 1);
+    assert.equal(icon.readUInt32BE(20), 1);
+  }
+  const wake = readJson(out, 'live.jsonl').response.rooms.join[m.primaryRoomId].timeline.events[0]
+    .content;
+  assert.ok(
+    wake.body.startsWith(
+      `${root.sender}\nReactive trigger context: trigger=${wake['io.mindroom.reactive_trigger.id']}, source=`
+    ),
+    wake.body
+  );
+  assert.doesNotThrow(() => JSON.parse(/```json\n([^\n]+)\n```/.exec(wake.body)[1]));
+  const again = path.join(base, 'repeated');
+  anonymize({ in: input, out: again, seed: 45 });
+  for (const file of [
+    'manifest.json',
+    'snapshot.json',
+    'live.jsonl',
+    'previews.json',
+    'report.json',
+  ]) {
+    assert.deepEqual(
+      fs.readFileSync(path.join(out, file)),
+      fs.readFileSync(path.join(again, file))
+    );
+  }
+});
+
+test('unknown schema failures write no replay files, explicit opt-in scrubs the keys', (t) => {
+  const { input, out, base } = fixture(t, { extra: { CanopyInvoice: 'Marigold' } });
+  assert.throws(() => anonymize({ in: input, out, seed: 1 }), /Unknown schema keys/);
+  assert.deepEqual(fs.readdirSync(out), ['report.json']);
+  assert.equal(readJson(out, 'report.json').unknownKeys.length, 2);
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(out, 'report.json'), 'utf8'),
+    /CanopyInvoice|Marigold/
+  );
+  const accepted = path.join(base, 'accepted');
+  anonymize({ in: input, out: accepted, seed: 1, allowUnknown: true });
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(accepted, 'snapshot.json'), 'utf8'),
+    /CanopyInvoice|Marigold/
+  );
+  assert.throws(() => anonymize({ in: input, out: accepted, seed: 1 }), /EEXIST/);
+});
+
+test('refuses encrypted timeline events and directories under a Git worktree', (t) => {
+  const { input, out, base } = fixture(t, { timelineType: 'm.room.encrypted' });
+  assert.throws(() => anonymize({ in: input, out }), /Cannot anonymize encrypted/);
+  fs.mkdirSync(path.join(base, '.git'));
+  const linked = path.join(empty(t), 'linked');
+  fs.symlinkSync(base, linked);
+  assert.throws(() => anonymize({ in: input, out: path.join(linked, 'unsafe') }), /Git worktree/);
+});
+
+test('the CLI never prints schema values, and core text does not retain vocabulary', (t) => {
+  const { input, out } = fixture(t);
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL('./anonymize.mjs', import.meta.url)),
+      '--in',
+      input,
+      '--out',
+      out,
+      '--seed',
+      '55',
+    ],
+    { encoding: 'utf8' }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).unknownKeys, 0);
+  assert.doesNotMatch(result.stdout, /Moonlight|example|Canopy/);
+  const vocabulary = new Set();
+  const source = 'Butterflies CATALOG 012543 careful\t 日本語 🧑🏾‍🔬!';
+  collectWords(source, vocabulary);
+  let state = 21;
+  const rand = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const report = reportObject();
+  const scrub = createTextScrubber(rand, vocabulary, 'example.org', report);
+  const ctx = scrub.context();
+  const a = scrub.text(source, ctx);
+  const b = scrub.text(source, ctx);
+  assert.equal(a, b);
+  assert.equal(a.length, source.length);
+  assert.equal(Buffer.byteLength(a), Buffer.byteLength(source));
+  assert.doesNotMatch(a, /Butterflies|CATALOG|012543|careful|日本語/u);
+  assert.match(
+    a,
+    /^[A-Z][a-z]+ [A-Z]+ [0-9]+ [a-z]+\t \p{Script=Han}{3} \p{Extended_Pictographic}\p{Emoji_Modifier}\u200D\p{Extended_Pictographic}!$/u
+  );
+  assert.ok(report.widths.under0_1px >= 3);
+});
+
+test('matches tool call display names, index and pending icon across nested markers', () => {
+  const scrub = createTextScrubber(() => Math.random(), new Set(), 'example.org', reportObject());
+  const ctx = scrub.context();
+  const name = 'lantern_custom';
+  const text = `- 🔧 \`${name}\` [2] ⏳\n> 🔧 \`${name}\` [9]\nA long line 🔧 \`${name}\` [10] ⏳ and 🔧 \`${name}\` [13]`;
+  const html = `<ul><li>🔧 <code>${name}</code> [2] ⏳</li></ul><details><summary>🔧 <code>${name}</code> [9]</summary><p>🔧 <code>${name}</code> [10] ⏳ and 🔧 <code>${name}</code> [13]</p></details>`;
+  const mapped = scrub.tool(name);
+  assert.notEqual(mapped, name);
+  assert.equal(scrub.tool('run_subagent'), 'run_subagent');
+  assert.deepEqual(
+    [...scrub.text(text, ctx).matchAll(/🔧 `([^`]+)` \[(\d+)\]( ⏳)?/gu)].map((m) => m.slice(1)),
+    [
+      [mapped, '2', ' ⏳'],
+      [mapped, '9', undefined],
+      [mapped, '10', ' ⏳'],
+      [mapped, '13', undefined],
+    ]
+  );
+  assert.deepEqual(
+    [...scrub.html(html, ctx).matchAll(/🔧 <code>([^<]+)<\/code> \[(\d+)\]( ⏳)?/gu)].map((m) =>
+      m.slice(1)
+    ),
+    [
+      [mapped, '2', ' ⏳'],
+      [mapped, '9', undefined],
+      [mapped, '10', ' ⏳'],
+      [mapped, '13', undefined],
+    ]
+  );
+  const args = scrub.text(
+    'command="Meadow", OrchidPhrase="Raven", args={"Marigold":true,"prompt":"Copper"}',
+    ctx,
+    { args: true }
+  );
+  assert.match(args, /^command=.*?, [\w]+="[\w]+", args=\{"[\w]+":true,"prompt":"[\w]+"\}$/);
+  assert.doesNotMatch(args, /OrchidPhrase|Marigold|Meadow|Raven|Copper/);
+});
