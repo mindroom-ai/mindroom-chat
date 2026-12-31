@@ -9,6 +9,7 @@ import {
   EventStatus,
   EventTimelineSet,
   KnownMembership,
+  MatrixError,
   MatrixEvent,
   MatrixEventEvent,
   NotificationCountType,
@@ -17,6 +18,7 @@ import {
   RoomStateEvent,
   SyncState,
   ThreadFilterType,
+  type IRoomEvent,
 } from 'matrix-js-sdk';
 import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -6437,6 +6439,63 @@ const redactedCopy = (event: MatrixEvent) => ({
   },
 });
 
+it('reuses the checkpoint-only sibling on Back after the first page replaces ordinary replies', async () => {
+  const { room, multi } = coldVisit();
+  const support = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  onTestFinished(() => {
+    Thread.hasServerSideSupport = support;
+  });
+  const event = root();
+  const answer = reply('$answer', 200, 'Water the lavender');
+  const { client } = room;
+  vi.spyOn(client, 'fetchRoomEvent').mockResolvedValue(event.event);
+  vi.mocked(client.http.authedRequest).mockImplementation((_method, path) =>
+    path.includes('/relations/')
+      ? Promise.resolve({ chunk: [answer.event], next_batch: 'older' })
+      : new Promise(() => {})
+  );
+  await room.addLiveEvents([event, answer], { addToState: false });
+  room.addReceipt(
+    new MatrixEvent({
+      type: 'm.receipt',
+      content: {
+        $root: { 'm.read': { [ME]: { ts: 100 } } },
+        $answer: { 'm.read': { [ME]: { thread_id: '$root', ts: 200 } } },
+      },
+    })
+  );
+  room.addKnownEvent(new MatrixEvent(redactedCopy(reply('$unrelated', 150, 'Old text'))));
+  const thread = room.getThread('$root')!;
+  const timeline = thread.liveTimeline;
+  expect(thread.findEventById('$answer')).toBe(answer);
+  expect(thread.initialEventsFetched).toBe(false);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$root', 'Plant the lavender'), indexed: true, replyCount: 1 },
+    fact('$sibling', 'Orchard gate'),
+  ]);
+
+  const projected = trackCheckpointProjections();
+  const view = multi('space');
+  const entries = () => view.result.current.checkpoint.entries;
+  await waitFor(() => expect(entries()).toHaveLength(2));
+  expect(entries().find(({ threadRootId }) => threadRootId === '$root')?.isUnread).toBe(false);
+  expect(projected).toContain('$sibling');
+  view.rerender(true);
+  projected.length = 0;
+
+  const version = room.redactionVersion;
+  expect(version).toBeGreaterThan(0);
+  await act(async () => thread.initialize());
+  expect(thread.initialEventsFetched).toBe(true);
+  expect(thread.liveTimeline).not.toBe(timeline);
+  expect(thread.findEventById('$answer')?.getContent().body).toBe('Water the lavender');
+  view.rerender(false);
+  expect(entries()).toHaveLength(2);
+  expect.soft(projected).not.toContain('$sibling');
+  expect(room.redactionVersion).toBe(version);
+});
+
 it('drops a placed reply preview on warm Back after cached history redacts it in place', async () => {
   const { mx, roomById, page, entries } = setup(false, 'lavender');
   const room = roomById.get(ORCHARD)!;
@@ -6920,6 +6979,145 @@ it('discovers a standalone Space message once, then promotes it when it is liste
     expect(await savedRow()).toMatchObject({ indexed: true, replyId: '$answer' })
   );
 });
+
+const spaceListing = () => {
+  const visit = coldVisit([ORCHARD], [ORCHARD]);
+  const { room } = visit;
+  vi.mocked(room.fetchRoomThreads).mockRestore();
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: ORCHARD,
+      event_id: '$create',
+      type: StateEvent.RoomCreate,
+      state_key: '',
+      sender: ME,
+      origin_server_ts: 100,
+      content: { creator: ME, room_version: '10' },
+    }),
+  ]);
+  const response: IRoomEvent = {
+    room_id: ORCHARD,
+    event_id: '$root',
+    sender: '@writer:example.org',
+    type: 'm.room.message',
+    origin_server_ts: 100,
+    content: { msgtype: 'm.text', body: 'Plant the lavender' },
+    unsigned: {
+      'm.relations': {
+        'm.thread': {
+          count: 1,
+          current_user_participated: false,
+          latest_event: reply('$answer', 200, 'Use cedar').event,
+        },
+      },
+    },
+  };
+  const listing = vi
+    .spyOn(room.client, 'createThreadListMessagesRequest')
+    .mockResolvedValue({ chunk: [response] });
+  const support = Thread.hasServerSideListSupport;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  onTestFinished(() => {
+    Thread.hasServerSideListSupport = support;
+  });
+  visit.store.set(crossRoomThreadIndexAtom, (snapshot) => ({ ...snapshot, bootstrapped: true }));
+  return { ...visit, listing, response };
+};
+
+it('reuses a covered Space listing without invalidating its off-index card on remount', async () => {
+  const { room, multi, listing } = spaceListing();
+  const first = multi('space');
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  await waitFor(() => expect(first.result.current.displayKeys).toEqual([key]));
+  await waitFor(async () => expect(await savedRow()).toMatchObject({ indexed: true }));
+  expect(roomThreadListIsListed(room)).toBe(true);
+  first.unmount();
+
+  const projected = trackCheckpointProjections();
+  const fetch = vi.spyOn(room, 'fetchRoomThreads');
+  const back = multi('space');
+  await waitFor(() => expect(back.result.current.checkpoint.firstReadPending).toBe(false));
+  expect(back.result.current.displayKeys).toEqual([key]);
+  expect(listing).toHaveBeenCalledOnce();
+  expect.soft(fetch).not.toHaveBeenCalled();
+  expect(projected).toEqual([]);
+});
+
+it.each(['on reconnect', 'while disconnected'] as const)(
+  'adds off-index Space roots after a refused listing when the page arrives %s',
+  async (arrival) => {
+    const { room, space, wrapper, listing, response } = spaceListing();
+    listing.mockRejectedValueOnce(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+    const retry = arrival === 'on reconnect' ? deferred<{ chunk: IRoomEvent[] }>() : undefined;
+    if (retry) listing.mockReturnValueOnce(retry.promise);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const create = checkpointProjections.createCheckpointProjections;
+    const invalidated: Room[] = [];
+    vi.spyOn(checkpointProjections, 'createCheckpointProjections').mockImplementation(() => {
+      const projections = create();
+      return {
+        ...projections,
+        invalidateRoom: (snapshot) => {
+          invalidated.push(snapshot.room);
+          return projections.invalidateRoom(snapshot);
+        },
+      };
+    });
+    const List = () => {
+      const { displayKeys, isSettled, showLoading } = useAllThreadsController({
+        kind: 'space',
+        space,
+      });
+      return (
+        <output data-settled={isSettled} data-loading={showLoading}>
+          {displayKeys.join(',')}
+        </output>
+      );
+    };
+    const page = (visible: boolean, paused = false) => (
+      <PaneCollapsedContext.Provider value={paused}>
+        <Activity mode={visible ? 'visible' : 'hidden'}>
+          <List />
+        </Activity>
+      </PaneCollapsedContext.Provider>
+    );
+    const view = render(page(true), { wrapper });
+    const status = () => screen.getByRole('status');
+    await waitFor(() => expect(status().dataset.settled).toBe('true'));
+    expect(status().textContent).toBe('');
+    expect(roomThreadListIsListed(room)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      '[threadList] fetchRoomThreads failed:',
+      expect.any(MatrixError)
+    );
+
+    view.rerender(page(true, true));
+    await act(async () => view.rerender(page(true)));
+    expect(listing).toHaveBeenCalledOnce();
+
+    view.rerender(page(false));
+    const fetch = vi.spyOn(room, 'fetchRoomThreads');
+    if (arrival === 'while disconnected') {
+      await act(() => loadRoomThreads(room));
+      expect(invalidated).toEqual([]);
+    }
+    view.rerender(page(true));
+    if (retry) {
+      await waitFor(() => expect(listing).toHaveBeenCalledTimes(2));
+      expect.soft(status().dataset.settled).toBe('true');
+      expect.soft(status().dataset.loading).toBe('false');
+      expect(status().textContent).toBe('');
+      await act(async () => retry.resolve({ chunk: [response] }));
+    }
+    await waitFor(() => {
+      expect(status().textContent).toBe(getCrossRoomThreadIndexKey(ORCHARD, '$root'));
+    });
+    expect(listing).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(invalidated).toEqual([room]);
+    expect(roomThreadListIsListed(room)).toBe(true);
+  }
+);
 
 const stubResizeObserver = () =>
   vi.stubGlobal(

@@ -562,7 +562,7 @@ test.describe('calls', () => {
     await expect(tileOf(alicePage, bob.userId)).toHaveCount(0, { timeout: 30_000 });
     await expect.poll(() => liveMediaTracks(bobPage)).toBe(0);
     await expect(bobPage.locator('[data-call-tab]')).toHaveCount(0);
-    await expect(unavailable.getByRole('button', { name: 'End' })).toHaveCount(0);
+    await expect(bobPage.getByTestId('call-window')).toHaveCount(0);
     await callPanel(alicePage).getByRole('button', { name: 'End' }).click();
   });
 

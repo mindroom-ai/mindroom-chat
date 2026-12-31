@@ -253,7 +253,7 @@ function SpacePageLink({ icon, label, scopedLabel, to, selected }: SpacePageLink
   );
 }
 
-/** The navigation of a space: search, lobby, its rooms and sub-space sections, threads, and recently opened. */
+/** Space navigation: search, lobby, room and sub-space sections, and the live threads dock. */
 export function Space() {
   const client = useMatrixClient();
   const { t } = useTranslation();
@@ -291,7 +291,12 @@ export function Space() {
     onReorderSubspaces,
     canMoveRoom,
     onMoveRoom,
-  } = useSpaceRoomSections(space.roomId, selectedRoomId, parents[0]?.roomId);
+  } = useSpaceRoomSections(
+    space.roomId,
+    selectedRoomId,
+    parents[0]?.roomId,
+    phone ? undefined : routeKey
+  );
   const spaceRoomPath = (roomId: string) =>
     getSpaceRoomPath(spaceIdOrAlias, getCanonicalAliasOrRoomId(client, roomId));
   const threadsPath = getSpaceThreadsPath(spaceIdOrAlias);
