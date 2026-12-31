@@ -161,15 +161,15 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
     const rejected = new Set<string>();
     const search = async (retry: boolean): Promise<void> => {
       const result = await history.search(parsed, titlesOnly, retry && activate);
-      if (!current || !result) return;
-      const entries = await history.resolve(
-        result.ranks.map(({ key }) => key),
-        true
-      );
       if (!current) return;
-      const ranks = result.ranks.filter((hit) => {
+      const keys = result?.ranks.map(({ key }) => key) ?? [];
+      const entries = keys.length
+        ? await history.resolve(keys, true)
+        : new Map<string, RecallEntry>();
+      if (!current) return;
+      const ranks = (result?.ranks ?? []).filter((hit) => {
         const entry = entries.get(hit.key);
-        if (entry && entry.stamp === result.stamps.get(hit.key) && entry.timestamp === hit.ts)
+        if (entry && entry.stamp === result?.stamps.get(hit.key) && entry.timestamp === hit.ts)
           return true;
         rejected.add(hit.key);
         return false;

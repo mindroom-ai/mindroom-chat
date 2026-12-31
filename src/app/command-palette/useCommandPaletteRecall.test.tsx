@@ -360,6 +360,19 @@ it('keeps the section spinner on while indexing after a hit', async () => {
   expect(result.current.recall?.busy).toBe(true);
 });
 
+it('settles an unanswered keyword search without carrying hits across queries', async () => {
+  const { history, result, rerender } = renderRecall([]);
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  const send = vi.spyOn(history.worker, 'send').mockResolvedValueOnce(undefined);
+  const resolve = vi.spyOn(history, 'resolve');
+
+  await act(async () => rerender('lighthouse'));
+
+  expect(send).toHaveBeenCalledOnce();
+  expect(result.current.recall).toMatchObject({ ready: true, busy: false, items: [] });
+  expect(resolve).not.toHaveBeenCalled();
+});
+
 it('stays busy until the first answer requested after warming', async () => {
   const { history, result, rerender } = renderRecall([], undefined, {
     query: 'lighthouse',
