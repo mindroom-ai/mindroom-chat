@@ -20,6 +20,7 @@ type StageOptions = {
   setSlidingForward: Dispatch<boolean>;
   deferForwardSlide?: boolean;
   allowPeek?: boolean;
+  parkOnDesktop?: boolean;
 };
 
 /** Coordinates the live layers; callers decide which route is worth keeping warm. */
@@ -31,15 +32,17 @@ export function useLiveUnderLayerStage({
   setSlidingForward,
   deferForwardSlide = false,
   allowPeek = true,
+  parkOnDesktop = false,
 }: StageOptions) {
   const stageRef = useRef<HTMLDivElement>(null);
   const underRef = useRef<HTMLDivElement>(null);
   const overRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(false);
   const [peeking, setPeeking] = useState(false);
-  const mountUnder = active || (phone && warm);
-  const parked = phone && !active;
-  if (peeking && (!parked || !warm)) setPeeking(false);
+  const canPark = phone || parkOnDesktop;
+  const mountUnder = active || (canPark && warm);
+  const parked = canPark && !active;
+  if (peeking && (!phone || !parked || !warm)) setPeeking(false);
 
   const latestRef = useLatestRef({ phone, active, warm, allowPeek, slidingForward });
   useLayoutEffect(() => {

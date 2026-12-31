@@ -1,13 +1,28 @@
 // @vitest-environment jsdom
 import React, { useEffect } from 'react';
+import { EventEmitter } from 'events';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
-import { MatrixEvent, RelationType, type Room, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  FeatureSupport,
+  MatrixEvent,
+  MatrixEventEvent,
+  RelationType,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+  Thread,
+} from 'matrix-js-sdk';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
 import { Space } from './Space';
 import { SpaceHeaderLoneAction, SpaceHeaderPairedAction } from './SpaceHeader.css';
 import { type RenderedSpaceRoomSection, SpaceRoomSection } from './SpaceRoomSection';
+import { makeSubRoomCategoryId } from '../room-nav/SubRoomRows';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
@@ -41,7 +56,6 @@ const {
   removeSpaceChildMock,
   rooms,
   screen,
-  selected,
   shortcutCalls,
   stateListeners,
   subRooms,
@@ -67,7 +81,7 @@ const {
   ) as Record<keyof typeof specs, string>;
   const editable = new Set<string>();
   const activity = new Map<string, number>();
-  const roomOf = (roomId: string) => {
+  const makeRoom = (roomId: string) => {
     const spec = byId.get(roomId);
     const space = spec?.space ?? false;
     const type = space ? 'm.space' : undefined;
@@ -77,6 +91,8 @@ const {
       getCanonicalAlias: () => null,
       getMyMembership: () => 'join',
       isSpaceRoom: () => space,
+      on: vi.fn(),
+      off: vi.fn(),
       getLastActiveTimestamp: () => activity.get(roomId) ?? 0,
       currentState: { getStateEvents: () => [] },
       getLiveTimeline: () => ({
@@ -102,6 +118,14 @@ const {
         }),
       }),
     };
+  };
+  const cachedRooms = new Map<string, ReturnType<typeof makeRoom>>();
+  const roomOf = (roomId: string) => {
+    const known = cachedRooms.get(roomId);
+    if (known) return known;
+    const room = makeRoom(roomId);
+    cachedRooms.set(roomId, room);
+    return room;
   };
   const listeners = new Set<(...args: unknown[]) => void>();
   const timeline = new Set<(...args: unknown[]) => void>();
@@ -134,7 +158,6 @@ const {
       previewPath: undefined as ((roomId: string) => string) | undefined,
     },
     screen: { size: 'Desktop' },
-    selected: { roomId: undefined as string | undefined },
     shortcutCalls: [] as Array<readonly string[]>,
     passthrough: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   };
@@ -150,9 +173,12 @@ const setAccountData = vi.fn(async (_type: string, content: Record<string, unkno
   return {};
 });
 
+const sdkRooms = new Map<string, Room>();
+const eventBus = new EventEmitter();
+const getRoom = (roomId: string) => sdkRooms.get(roomId) ?? rooms.of(roomId);
 const client = {
-  getRoom: (roomId: string) => rooms.of(roomId),
-  getRooms: () => Object.values(rooms.ids).map(rooms.of),
+  getRoom,
+  getRooms: () => Object.values(rooms.ids).map(getRoom),
   getUserId: () => '@alice:example.org',
   getSafeUserId: () => '@alice:example.org',
   getHomeserverUrl: () => 'https://example.org',
@@ -161,14 +187,17 @@ const client = {
   on: (event: string, listener: (...args: unknown[]) => void) => {
     if (matchesEnum(event, RoomStateEvent.Events)) stateListeners.add(listener);
     if (matchesEnum(event, RoomEvent.Timeline)) timelineListeners.add(listener);
+    else eventBus.on(event, listener);
   },
   off: (event: string, listener: (...args: unknown[]) => void) => {
     if (matchesEnum(event, RoomStateEvent.Events)) stateListeners.delete(listener);
     if (matchesEnum(event, RoomEvent.Timeline)) timelineListeners.delete(listener);
+    else eventBus.off(event, listener);
   },
   removeListener: (event: string, listener: (...args: unknown[]) => void) => {
     if (matchesEnum(event, RoomStateEvent.Events)) stateListeners.delete(listener);
     if (matchesEnum(event, RoomEvent.Timeline)) timelineListeners.delete(listener);
+    else eventBus.off(event, listener);
   },
 };
 
@@ -189,6 +218,10 @@ vi.mock('react-router-dom', async (importOriginal) => {
       state: null,
       key: 'default',
     }),
+    useParams: () =>
+      router.matchPath(SPACE_PATH, focusRoute.pathname)?.params ??
+      router.matchPath(SPACE_ROOM_PATH, focusRoute.pathname)?.params ??
+      {},
     useNavigationType: () => router.NavigationType.Push,
     useMatch: (pattern: string) => router.matchPath(pattern, focusRoute.pathname),
     useSearchParams: () => [new URLSearchParams(focusRoute.search)],
@@ -301,18 +334,19 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
   },
 }));
 // The rows under a room read its state, which these rooms do not have; how Space draws them is kept.
-vi.mock('../room-nav/SubRoomRows', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../room-nav/SubRoomRows')>()),
-  RoomBranch: ({
-    parent,
-    renderRow,
-    previewPath,
-  }: React.ComponentProps<typeof import('../room-nav/SubRoomRows').RoomBranch>) => {
-    subRooms.renderRoom = (room) => renderRow(room as Room, true);
-    subRooms.previewPath = previewPath;
-    return renderRow(parent, false);
-  },
-}));
+vi.mock('../room-nav/SubRoomRows', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../room-nav/SubRoomRows')>();
+  return {
+    ...original,
+    RoomBranch: (props: React.ComponentProps<typeof original.RoomBranch>) => {
+      const { parent, renderRow, previewPath } = props;
+      if (parent instanceof Room) return <original.RoomBranch {...props} />;
+      subRooms.renderRoom = (room) => renderRow(room as Room, true);
+      subRooms.previewPath = previewPath;
+      return renderRow(parent, false);
+    },
+  };
+});
 vi.mock('../useRoomListShortcuts', () => ({
   useRoomListShortcuts: (roomIds: readonly string[]) => {
     shortcutCalls.push(roomIds);
@@ -349,6 +383,7 @@ vi.mock('../room-nav/SortableRoomList', async (importOriginal) => ({
   ),
   SortableRoomRow: ({
     room,
+    selected: isSelected,
     linkPath,
     spaceId,
     removeFromSpaceId,
@@ -356,6 +391,7 @@ vi.mock('../room-nav/SortableRoomList', async (importOriginal) => ({
     activityTimestamp,
   }: {
     room: { roomId: string };
+    selected?: boolean;
     linkPath: string;
     spaceId?: string;
     removeFromSpaceId?: string;
@@ -365,6 +401,7 @@ vi.mock('../room-nav/SortableRoomList', async (importOriginal) => ({
     <div
       data-row-room={room.roomId}
       data-sortable-row
+      data-selected={isSelected ? 'true' : undefined}
       data-link={linkPath}
       data-space={spaceId}
       data-remove-from-space={removeFromSpaceId}
@@ -425,7 +462,6 @@ vi.mock('../../matrix/hooks/useRoomMeta', () => ({
   useRoomName: (room: { name?: string; roomId: string }) => room.name ?? room.roomId,
   useRoomAvatar: () => undefined,
 }));
-vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => selected.roomId }));
 vi.mock('../../routes/useNavToActivePath', async () => {
   const { atom } = await import('jotai');
   const lastPaths = atom(new Map());
@@ -473,7 +509,6 @@ describe('Space navigation', () => {
     renderer = undefined;
     vi.unstubAllGlobals();
     screen.size = 'Desktop';
-    selected.roomId = undefined;
     shortcutCalls.length = 0;
     activeSpace.roomId = rooms.ids.space;
     activityByRoom.clear();
@@ -483,6 +518,8 @@ describe('Space navigation', () => {
     editableSpaces.clear();
     stateListeners.clear();
     timelineListeners.clear();
+    eventBus.removeAllListeners();
+    sdkRooms.clear();
     dragGroup.canMoveRoom = undefined;
     dragGroup.onMoveRoom = undefined;
     categoryButtonStats.mounts.clear();
@@ -544,7 +581,11 @@ describe('Space navigation', () => {
   const unreadDots = (node: ReactTestInstance) =>
     node.findAll((child) => typeof child.type === 'string' && 'data-unread' in child.props);
 
-  const renderSpace = (joined: string[], parents: Record<string, string[]> = {}) => {
+  const renderSpace = (
+    joined: string[],
+    parents: Record<string, string[]> = {},
+    chatRooms: string[] = []
+  ) => {
     const store = createStore();
     seedSidebarFolds(store, '@alice:example.org');
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: joined });
@@ -552,6 +593,7 @@ describe('Space navigation', () => {
     store.set(roomToParentsAtom, {
       type: 'INITIALIZE',
       roomToParents: new Map(Object.entries(parents).map(([id, ids]) => [id, new Set(ids)])),
+      chatRooms,
     });
     const closedAtom = makeClosedNavCategoriesAtom('@alice:example.org');
     const element = () => (
@@ -731,7 +773,7 @@ describe('Space navigation', () => {
     expect(unreadDots(spaceNameButton('Research Group'))).toHaveLength(1);
 
     // Selecting the unread room keeps it visible under the collapsed header and clears the dot.
-    selected.roomId = readingList;
+    focusRoute.pathname = getSpaceRoomPath(space, readingList);
     rerender();
     expect(rows().map((node) => node.props['data-row-room'])).toEqual([
       joined,
@@ -840,6 +882,272 @@ describe('Space navigation', () => {
       designReview,
       iconSketches,
     ]);
+  });
+
+  const makeSdkRoom = (roomId: string) => {
+    const userId = '@alice:example.org';
+    const sdk = createClient({
+      baseUrl: 'https://example.org',
+      userId,
+      timelineSupport: true,
+      fetchFn: () => Promise.reject(new Error('Unexpected Matrix request')),
+    });
+    vi.spyOn(sdk, 'supportsThreads').mockReturnValue(true);
+    const room = new Room(roomId, sdk, userId, { timelineSupport: true });
+    room.name = rooms.of(roomId).name;
+    vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+    sdk.store.storeRoom(room);
+    sdkRooms.set(roomId, room);
+    room.on(RoomEvent.Timeline, (...args) => timelineListeners.forEach((fn) => fn(...args)));
+    room.on(RoomEvent.Redaction, (...args) => eventBus.emit(RoomEvent.Redaction, ...args));
+    room.on(RoomEvent.TimelineReset, (...args) => eventBus.emit(RoomEvent.TimelineReset, ...args));
+    return room;
+  };
+
+  const message = (room: Room, ts: number, threadRoot?: string) =>
+    new MatrixEvent({
+      type: 'm.room.message',
+      room_id: room.roomId,
+      event_id: `$${ts}`,
+      origin_server_ts: ts,
+      sender: room.myUserId,
+      content: {
+        body: 'Hello',
+        msgtype: 'm.text',
+        ...(threadRoot && {
+          'm.relates_to': { rel_type: RelationType.Thread, event_id: threadRoot },
+        }),
+      },
+    });
+
+  const addLive = (room: Room, ...events: MatrixEvent[]) =>
+    room.addLiveEvents(events, { addToState: false });
+
+  const rowsWithActivity = () =>
+    rows().map((node) => [node.props['data-row-room'], node.props['data-activity-ts']]);
+
+  it('reuses A to Z row times across room open and Back, but reflects real SDK history and live replies', async () => {
+    const { space, invited, joined } = rooms.ids;
+    const compost = makeSdkRoom(invited);
+    const seedlings = makeSdkRoom(joined);
+    const root = message(seedlings, 1000);
+    await addLive(seedlings, root);
+    storeRoomOrder({ showTimes: true });
+    const { rerender } = renderSpace([space, invited, joined], {
+      [invited]: [space],
+      [joined]: [space],
+    });
+    expect(rowsWithActivity()).toEqual([
+      [invited, undefined],
+      [joined, 1000],
+    ]);
+
+    const compostScans = vi.spyOn(compost, 'getThreads');
+    const seedlingsScans = vi.spyOn(seedlings, 'getThreads');
+    const select = (roomId?: string) => {
+      focusRoute.pathname = roomId ? getSpaceRoomPath(space, roomId) : getSpacePath(space);
+      rerender();
+    };
+    select(joined);
+    expect(rows()[1]?.props['data-selected']).toBe('true');
+    select();
+    expect(rows()[1]?.props['data-selected']).toBeUndefined();
+    expect(rowsWithActivity()).toEqual([
+      [invited, undefined],
+      [joined, 1000],
+    ]);
+    expect(compostScans).not.toHaveBeenCalled();
+    expect(seedlingsScans).not.toHaveBeenCalled();
+
+    await act(async () => addLive(seedlings, message(seedlings, 3000, root.getId())));
+    expect(seedlings.getLiveTimeline().getEvents()).toEqual([root]);
+    expect(compostScans).not.toHaveBeenCalled();
+    expect(rowsWithActivity()).toEqual([
+      [invited, undefined],
+      [joined, 3000],
+    ]);
+
+    const older = message(compost, 700);
+    await act(async () => {
+      const timeline = compost.getLiveTimeline();
+      timeline.getTimelineSet().addEventToTimeline(older, timeline, {
+        toStartOfTimeline: true,
+        addToState: false,
+      });
+    });
+    expect(rowsWithActivity()).toEqual([
+      [invited, 700],
+      [joined, 3000],
+    ]);
+    await act(async () => {
+      compost.getLiveTimeline().getTimelineSet().removeEvent(older.getId()!);
+    });
+    expect(rowsWithActivity()).toEqual([
+      [invited, undefined],
+      [joined, 3000],
+    ]);
+
+    // A replacement Room with the same ID must not reuse the old SDK object's timestamp.
+    const replacement = makeSdkRoom(joined);
+    await act(async () => {
+      await addLive(replacement, message(replacement, 4000));
+      eventBus.emit(ClientEvent.Room, replacement);
+    });
+    expect(rowsWithActivity()).toEqual([
+      [invited, undefined],
+      [joined, 4000],
+    ]);
+
+    const replacementScans = vi.spyOn(replacement, 'getThreads');
+    const toggleTimes = headerOptions().find((node) => node.props.role === 'menuitemcheckbox');
+    await act(async () => toggleTimes.props.onClick());
+    await act(async () => addLive(replacement, message(replacement, 5000)));
+    select(joined);
+    select();
+    expect(rowsWithActivity()).toEqual([
+      [invited, undefined],
+      [joined, undefined],
+    ]);
+    expect(replacementScans).not.toHaveBeenCalled();
+    await act(async () => toggleTimes.props.onClick());
+    expect(rowsWithActivity()).toEqual([
+      [invited, undefined],
+      [joined, 5000],
+    ]);
+  });
+
+  it('updates cached activity when decryption and viewer trust change whether a reply counts', async () => {
+    const { space, joined } = rooms.ids;
+    const room = makeSdkRoom(joined);
+    const agent = '@helper:example.org';
+    const encrypted = new MatrixEvent({
+      ...message(room, 300).event,
+      type: 'm.room.encrypted',
+      sender: agent,
+      content: { ciphertext: 'synthetic' },
+    });
+    encrypted.on(MatrixEventEvent.Decrypted, (event) => {
+      eventBus.emit(MatrixEventEvent.Decrypted, event);
+    });
+    await addLive(room, message(room, 100), encrypted);
+    storeRoomOrder({ showTimes: true });
+    renderSpace([space, joined], { [joined]: [space] });
+    expect(rowsWithActivity()).toEqual([[joined, 300]]);
+
+    try {
+      act(() => setKnownMindroomAgents(room.myUserId, new Set([agent])));
+      expect(rowsWithActivity()).toEqual([[joined, 300]]);
+      await act(async () => {
+        await encrypted.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: {
+              type: 'm.room.message',
+              content: {
+                msgtype: 'm.text',
+                body: 'Scheduled wake',
+                'io.mindroom.silent_scheduled': true,
+              },
+            },
+          }),
+        } as never);
+      });
+      expect(rowsWithActivity()).toEqual([[joined, 100]]);
+      act(() => setKnownMindroomAgents(room.myUserId, new Set()));
+      expect(rowsWithActivity()).toEqual([[joined, 300]]);
+    } finally {
+      act(() => setKnownMindroomAgents(room.myUserId, new Set()));
+    }
+  });
+
+  it('uses detached reply activity for Recent order and the retained descendant row', async () => {
+    const { space, design, designReview, research, readingList, interviews, nestedSub } = rooms.ids;
+    const reading = makeSdkRoom(readingList);
+    const interview = makeSdkRoom(interviews);
+    const child = makeSdkRoom(nestedSub);
+    const root = message(child, 200);
+    await addLive(reading, message(reading, 100));
+    await addLive(interview, message(interview, 200));
+    await addLive(child, root);
+    storeRoomOrder({ modes: { [space]: 'recent' }, showTimes: true });
+    const { store, closedAtom, rerender } = renderSpace(
+      [space, design, designReview, research, readingList, interviews, nestedSub],
+      {
+        [design]: [space],
+        [designReview]: [design],
+        [research]: [design],
+        [readingList]: [research],
+        [interviews]: [research],
+        [nestedSub]: [readingList],
+      },
+      [readingList]
+    );
+    expect(rowsWithActivity()).toEqual([
+      [designReview, undefined],
+      [interviews, 200],
+      [readingList, 100],
+      [nestedSub, 200],
+    ]);
+    const branch = makeSubRoomCategoryId(readingList);
+    act(() => store.set(closedAtom, { type: 'PUT', categoryId: branch }));
+    expect(shortcutCalls.at(-1)).toEqual([designReview, interviews, readingList]);
+
+    const { hasServerSideSupport } = Thread;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    try {
+      const listedReply = message(child, 300, root.getId());
+      const listedRoot = {
+        ...root.event,
+        unsigned: {
+          'm.relations': {
+            'm.thread': {
+              latest_event: listedReply.event,
+              count: 1,
+              current_user_participated: false,
+            },
+          },
+        },
+      };
+      await act(async () => child.processListedThreadRoots([new MatrixEvent(listedRoot)], false));
+      const thread = child.getThread(root.getId()!);
+      expect(thread?.replyToEvent?.getId()).toBe(listedReply.getId());
+      expect(thread?.events.map((event) => event.getId())).not.toContain(listedReply.getId());
+      expect(rowsWithActivity()).toEqual([
+        [designReview, undefined],
+        [readingList, 100],
+        [interviews, 200],
+      ]);
+
+      // A folded branch and a folded ancestor Space both retain the selected descendant's own time.
+      focusRoute.pathname = getSpaceRoomPath(space, nestedSub);
+      const scans = vi.spyOn(child, 'getThreads');
+      rerender();
+      expect(rowsWithActivity()).toContainEqual([nestedSub, 300]);
+      const designCategory = makeNavCategoryId(space, 'subspace', design);
+      act(() => store.set(closedAtom, { type: 'PUT', categoryId: designCategory }));
+      expect(rowsWithActivity()).toEqual([[nestedSub, 300]]);
+      expect(shortcutCalls.at(-1)).toEqual([nestedSub]);
+      expect(scans).not.toHaveBeenCalled();
+
+      const redaction = new MatrixEvent({
+        ...message(child, 400).event,
+        type: 'm.room.redaction',
+        redacts: listedReply.getId(),
+        content: {},
+      });
+      await act(async () => addLive(child, redaction));
+      expect(thread?.replyToEvent?.isRedacted()).toBe(true);
+      expect(rowsWithActivity()).toEqual([[nestedSub, 200]]);
+
+      act(() => store.set(closedAtom, { type: 'DELETE', categoryId: designCategory }));
+      expect(rowsWithActivity()).toEqual([
+        [designReview, undefined],
+        [interviews, 200],
+        [readingList, 100],
+        [nestedSub, 200],
+      ]);
+    } finally {
+      Thread.hasServerSideSupport = hasServerSideSupport;
+    }
   });
 
   it('sorts by Recent activity with sub-room lifting, live timeline updates ignoring edits/backfill, and sub-space overrides', async () => {
@@ -1168,7 +1476,7 @@ describe('Space navigation', () => {
     expect(shortcutCalls.at(-1)).toEqual([joined, designReview]);
     expect(unreadDots(spaceNameButton(rooms.of(organizer).name))).toHaveLength(1);
 
-    selected.roomId = readingList;
+    focusRoute.pathname = getSpaceRoomPath(space, readingList);
     rerender();
     expect(sectionButtons().map((node) => node.props['data-category-id'])).toEqual([
       makeNavCategoryId(space, 'room'),
@@ -1231,7 +1539,7 @@ describe('Space navigation', () => {
     expect(expandedRow.props['data-static-row']).toBeUndefined();
 
     // Collapsing again after selection moves elsewhere hides the descendant row completely.
-    selected.roomId = undefined;
+    focusRoute.pathname = getSpacePath(space);
     rerender();
     act(() => {
       organizerButton().props.onClick({

@@ -291,7 +291,9 @@ export function Space() {
     onReorderSubspaces,
     canMoveRoom,
     onMoveRoom,
-  } = useSpaceRoomSections(space.roomId, selectedRoomId, parents[0]?.roomId);
+  } = useSpaceRoomSections(space.roomId, selectedRoomId, parents[0]?.roomId, {
+    reuseActivityTimestamps: !phone,
+  });
   const spaceRoomPath = (roomId: string) =>
     getSpaceRoomPath(spaceIdOrAlias, getCanonicalAliasOrRoomId(client, roomId));
   const threadsPath = getSpaceThreadsPath(spaceIdOrAlias);

@@ -27,6 +27,8 @@ vi.mock('../../event-store/threads/roomThreadList', () => ({
     }),
   roomThreadListHasFirstPage: (room: { roomId: string }) => firstPages.has(room.roomId),
   roomThreadListIsListed: (room: { roomId: string }) => listedRooms.has(room.roomId),
+  hasCompleteServerThreadList: (room: { roomId: string }) =>
+    firstPages.has(room.roomId) && listedRooms.has(room.roomId),
 }));
 
 const rooms: Record<string, { membership: string; space?: boolean; lastActive?: number }> = {

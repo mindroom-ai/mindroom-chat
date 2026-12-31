@@ -46,11 +46,16 @@ const SPACE_A = '!spaceA:example.org';
 const SPACE_B = '!spaceB:example.org';
 const ROOM_1 = '!room1:example.org';
 const ROOM_2 = '!room2:example.org';
+const SPACE_ALIAS = '#space:example.org';
+const ROOM_ALIAS = '#room:example.org';
 
 const probe = vi.hoisted(() => ({
   spaceId: '!spaceA:example.org',
+  sessionId: 'first-session',
   threadsMounts: 0,
+  threadsRenders: 0,
   activePolls: 0,
+  polling: false,
   underLayer: null as SpaceUnderLayerContextValue | null,
   outletMounts: 0,
   outletRenders: 0,
@@ -61,14 +66,19 @@ const makeSpace = (roomId: string): Room =>
   ({
     roomId,
     name: roomId,
-    getCanonicalAlias: () => null,
-    getAltAliases: () => [],
+    getCanonicalAlias: () => (roomId === SPACE_A ? SPACE_ALIAS : null),
+    getAltAliases: () => (roomId === ROOM_2 ? [ROOM_ALIAS] : []),
     getMyMembership: () => 'join',
     isSpaceRoom: () => roomId === SPACE_A || roomId === SPACE_B,
   }) as unknown as Room;
 
+const rooms = new Map([SPACE_A, SPACE_B, ROOM_1, ROOM_2].map((id) => [id, makeSpace(id)]));
+
 vi.mock('../matrix/hooks/useSpace', () => ({
-  useSpace: () => makeSpace(probe.spaceId),
+  useSpace: () => rooms.get(probe.spaceId),
+}));
+vi.mock('../matrix/session/useSessionStore', () => ({
+  useActiveSession: () => ({ sessionId: probe.sessionId }),
 }));
 vi.mock('../sidebar/Navigation', () => ({
   SpacePageRoot: ({ children }: { children: ReactNode }) => (
@@ -82,6 +92,7 @@ vi.mock('../sidebar/space/Space', () => ({ Space: () => null }));
 
 vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
   SpaceThreadsPage: () => {
+    probe.threadsRenders += 1;
     const passive = useIsAllThreadsPassive();
     const paused = usePanePaused();
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -92,7 +103,12 @@ vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
     });
 
     useEffect(() => {
-      if (!paused) probe.activePolls += 1;
+      if (paused) return undefined;
+      probe.activePolls += 1;
+      probe.polling = true;
+      return () => {
+        probe.polling = false;
+      };
     }, [paused]);
 
     useLayoutEffect(() => {
@@ -122,6 +138,7 @@ vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
         data-paused={paused ? 'true' : 'false'}
       >
         Space All threads
+        <input aria-label="Find in this Space" />
       </div>
     );
   },
@@ -143,7 +160,8 @@ function ThreadOutletProbe() {
 
 const mx = {
   getSafeUserId: () => '@reader:example.org',
-  getRoom: (id: string) => makeSpace(id),
+  getRoom: (id: string) => rooms.get(id),
+  getRooms: () => [...rooms.values()],
 } as unknown as MatrixClient;
 
 const spacePath = (spaceId: string, suffix: string) => `/${encodeURIComponent(spaceId)}/${suffix}`;
@@ -189,8 +207,11 @@ const mountSpaceRouter = (
 
 beforeEach(() => {
   probe.spaceId = SPACE_A;
+  probe.sessionId = 'first-session';
   probe.threadsMounts = 0;
+  probe.threadsRenders = 0;
   probe.activePolls = 0;
+  probe.polling = false;
   probe.underLayer = null;
   probe.outletMounts = 0;
   probe.stageHadMarkerOnHide = [];
@@ -204,6 +225,59 @@ afterEach(() => {
 });
 
 describe('SpaceSectionPage live 2-layer stack', () => {
+  it('keeps the parked desktop overview dormant until history Back', async () => {
+    const exitPath = spacePath(SPACE_A, 'threads/');
+    const threadPath = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t1`;
+    const { router } = mountSpaceRouter(exitPath, ScreenSize.Desktop);
+    try {
+      const overview = screen.getByTestId('space-threads-page');
+      const panel = overview.closest<HTMLElement>('[data-panel-row]')!;
+      const layer = panel.parentElement!;
+      overview.scrollTop = 280;
+      const search = screen.getByRole('textbox', { name: 'Find in this Space' });
+      search.focus();
+      expect(document.activeElement).toBe(search);
+      expect(probe.polling).toBe(true);
+      const visibleRenders = probe.threadsRenders;
+
+      await act(async () =>
+        router.navigate(threadPath, {
+          state: withRoomThreadExitTargetState(null, {
+            roomId: ROOM_1,
+            threadId: '$t1',
+            exitPath,
+            sessionId: probe.sessionId,
+            returnToOrigin: true,
+          }),
+        })
+      );
+      expect(overview.isConnected).toBe(true);
+      expect(panel.style.display).toBe('none');
+      expect(layer.inert).toBe(true);
+      expect(layer.getAttribute('aria-hidden')).toBe('true');
+      expect(document.activeElement).toBe(document.body);
+      expect(screen.queryByRole('textbox', { name: 'Find in this Space' })).toBeNull();
+      expect(screen.getByTestId('room-thread-page').dataset.paused).toBe('false');
+      expect(probe.polling).toBe(false);
+      expect(isLiveSlideActive()).toBe(false);
+      expect(probe.threadsRenders).toBe(visibleRenders);
+
+      // The browser can reset the scroller while its Activity is hidden.
+      overview.scrollTop = 0;
+      await act(async () => router.navigate(-1));
+      expect(router.state.location.pathname).toBe(exitPath);
+      expect(screen.getAllByTestId('space-threads-page')).toEqual([overview]);
+      expect(screen.getByRole('textbox', { name: 'Find in this Space' })).toBe(search);
+      expect(panel.style.display).not.toBe('none');
+      expect(probe.polling).toBe(true);
+      expect(overview.scrollTop).toBe(280);
+      expect(layer.inert).toBe(false);
+      expect(layer.hasAttribute('aria-hidden')).toBe(false);
+    } finally {
+      router.dispose();
+    }
+  });
+
   it('renders one SpaceThreadsPage on desktop All threads and unmounts it cleanly when navigating away', async () => {
     const { router } = mountSpaceRouter(spacePath(SPACE_A, 'threads/'), ScreenSize.Desktop);
     try {
@@ -211,7 +285,7 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(screen.queryByTestId('outlet-threads')).toBeNull();
       expect(probe.threadsMounts).toBe(1);
 
-      // Navigating away on desktop unmounts SpaceThreadsPage (never parked) and mounts Outlet.
+      // Lobby isn't a returning thread, so desktop unmounts SpaceThreadsPage and mounts Outlet.
       await act(async () => {
         await router.navigate(spacePath(SPACE_A, 'lobby/'));
       });
@@ -465,85 +539,105 @@ describe('SpaceSectionPage live 2-layer stack', () => {
     }
   });
 
-  it('cold-reload directly inside a thread with returnToOrigin does not mount SpaceThreadsPage eagerly and returns null from enterLiveSpaceThreadsPeek', () => {
-    const threadsUrl = spacePath(SPACE_A, 'threads/');
-    const threadEntry = {
-      pathname: `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/`,
-      search: '?threadId=%24t1',
-      state: withRoomThreadExitTargetState(undefined, {
-        exitPath: threadsUrl,
-        roomId: ROOM_1,
-        threadId: '$t1',
-        useHistoryBack: true,
-        returnToOrigin: true,
-      }),
-    };
+  it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
+    'does not warm the list when loaded directly in a returning thread (%s)',
+    (size) => {
+      const threadsUrl = spacePath(SPACE_A, 'threads/');
+      const threadEntry = {
+        pathname: `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/`,
+        search: '?threadId=%24t1',
+        state: withRoomThreadExitTargetState(undefined, {
+          exitPath: threadsUrl,
+          roomId: ROOM_1,
+          threadId: '$t1',
+          useHistoryBack: true,
+          returnToOrigin: true,
+        }),
+      };
 
-    const { router } = mountSpaceRouter(threadEntry, ScreenSize.Mobile);
+      const { router } = mountSpaceRouter(threadEntry, size);
+      try {
+        expect(probe.threadsMounts).toBe(0);
+        expect(document.querySelector('[data-space-threads-layer]')).toBeNull();
+        expect(probe.underLayer?.hasWarmSpaceThreads() ?? false).toBe(false);
+        expect(probe.underLayer?.enterLiveSpaceThreadsPeek() ?? null).toBeNull();
+      } finally {
+        router.dispose();
+      }
+    }
+  );
+
+  it('keeps the same Outlet and parked overview across phone and desktop rotation', async () => {
+    const threadsUrl = spacePath(SPACE_A, 'threads/');
+    const threadPath = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t1`;
+    const state = withRoomThreadExitTargetState(undefined, {
+      exitPath: threadsUrl,
+      roomId: ROOM_1,
+      threadId: '$t1',
+      useHistoryBack: true,
+      returnToOrigin: true,
+    });
+    const { router, rendered } = mountSpaceRouter(threadsUrl, ScreenSize.Mobile);
+    const rotate = (size: ScreenSize) =>
+      act(async () => {
+        rendered.rerender(
+          <MatrixClientProvider value={mx}>
+            <ScreenSizeProvider value={size}>
+              <div {...(size === ScreenSize.Mobile ? { [PHONE_STAGE]: '' } : {})}>
+                <RouterProvider router={router} />
+              </div>
+            </ScreenSizeProvider>
+          </MatrixClientProvider>
+        );
+      });
     try {
-      expect(probe.threadsMounts).toBe(0);
-      expect(document.querySelector('[data-space-threads-layer]')).toBeNull();
-      expect(probe.underLayer?.hasWarmSpaceThreads()).toBe(false);
-      expect(probe.underLayer?.enterLiveSpaceThreadsPeek()).toBeNull();
+      const overview = screen.getByTestId('space-threads-page');
+      await act(async () => router.navigate(threadPath, { state }));
+      const outlet = screen.getByTestId('room-thread-page');
+      expect(probe.underLayer?.hasWarmSpaceThreads()).toBe(true);
+
+      await rotate(ScreenSize.Desktop);
+      expect(screen.getByTestId('room-thread-page')).toBe(outlet);
+      expect(overview.isConnected).toBe(true);
+      expect(probe.underLayer).toBeNull();
+      expect(isLiveSlideActive()).toBe(false);
+
+      await rotate(ScreenSize.Mobile);
+      expect(probe.outletMounts).toBe(1);
+      expect(screen.getByTestId('room-thread-page')).toBe(outlet);
+      expect(overview.isConnected).toBe(true);
+      expect(probe.underLayer?.hasWarmSpaceThreads()).toBe(true);
+
+      await act(async () => router.navigate(-1));
+      expect(screen.getByTestId('space-threads-page')).toBe(overview);
+      expect(probe.polling).toBe(true);
     } finally {
       router.dispose();
     }
   });
 
-  it('keeps the same Outlet instance mounted across phone <-> desktop rotation without losing thread state', () => {
-    const threadsUrl = spacePath(SPACE_A, 'threads/');
-    const threadEntry = {
-      pathname: `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/`,
-      search: '?threadId=%24t1',
-      state: withRoomThreadExitTargetState(undefined, {
-        exitPath: threadsUrl,
-        roomId: ROOM_1,
-        threadId: '$t1',
-        useHistoryBack: true,
-        returnToOrigin: true,
-      }),
-    };
-    const { router, rendered } = mountSpaceRouter(threadEntry, ScreenSize.Mobile);
-    try {
-      expect(probe.outletMounts).toBe(1);
-      expect(screen.getByTestId('room-thread-page')).toBeTruthy();
-
-      rendered.rerender(
-        <MatrixClientProvider value={mx}>
-          <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <div>
-              <RouterProvider router={router} />
-            </div>
-          </ScreenSizeProvider>
-        </MatrixClientProvider>
-      );
-      expect(probe.outletMounts).toBe(1);
-      expect(screen.getByTestId('room-thread-page')).toBeTruthy();
-
-      rendered.rerender(
-        <MatrixClientProvider value={mx}>
-          <ScreenSizeProvider value={ScreenSize.Mobile}>
-            <div {...{ [PHONE_STAGE]: '' }}>
-              <RouterProvider router={router} />
-            </div>
-          </ScreenSizeProvider>
-        </MatrixClientProvider>
-      );
-      expect(probe.outletMounts).toBe(1);
-    } finally {
-      router.dispose();
-    }
-  });
-
-  it.each(['back', 'plain message', 'cross-Space hop'] as const)(
-    'stays parked across thread replaces and a pending link, then handles %s',
-    async (finish) => {
-      const exitPath = spacePath(SPACE_A, 'threads/?filter=open');
+  it.each([
+    [ScreenSize.Mobile, 'back'],
+    [ScreenSize.Mobile, 'plain message'],
+    [ScreenSize.Mobile, 'cross-Space hop'],
+    [ScreenSize.Desktop, 'back'],
+    [ScreenSize.Desktop, 'plain message'],
+    [ScreenSize.Desktop, 'cross-Space hop'],
+  ] as const)(
+    'keeps the origin across aliased thread hops and a pending link (%s), then handles %s',
+    async (size, finish) => {
+      const exitPath = spacePath(SPACE_ALIAS, 'threads/?filter=open');
       const roomA = spacePath(SPACE_A, `${encodeURIComponent(ROOM_1)}/`);
       const roomB = spacePath(SPACE_A, `${encodeURIComponent(ROOM_2)}/`);
-      const eventPath = `${roomB}%24event`;
-      const origin = { exitPath, roomId: ROOM_1, threadId: '$a', returnToOrigin: true };
-      const { router } = mountSpaceRouter(exitPath, ScreenSize.Mobile);
+      const eventPath = spacePath(SPACE_A, `${encodeURIComponent(ROOM_ALIAS)}/%24event`);
+      const origin = {
+        exitPath,
+        roomId: ROOM_1,
+        threadId: '$a',
+        sessionId: probe.sessionId,
+        returnToOrigin: true,
+      };
+      const { router } = mountSpaceRouter(exitPath, size);
       const overview = screen.getByTestId('space-threads-page');
       overview.scrollTop = 154;
       const replace = async (path: string, state?: unknown) => {
@@ -588,32 +682,97 @@ describe('SpaceSectionPage live 2-layer stack', () => {
     }
   );
 
-  it('unmounts the parked Space list when switching threads without returnToOrigin', async () => {
-    const threadsUrl = spacePath(SPACE_A, 'threads/');
-    const threadAUrl = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t1`;
-    const threadBUrl = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t2`;
-    const returnState = withRoomThreadExitTargetState(undefined, {
-      exitPath: threadsUrl,
-      roomId: ROOM_1,
-      threadId: '$t1',
-      useHistoryBack: true,
-      returnToOrigin: true,
-    });
-
-    const { router } = mountSpaceRouter(threadsUrl, ScreenSize.Mobile);
+  it('does not reuse an overview after the session changes while its thread is open', async () => {
+    const exitPath = spacePath(SPACE_A, 'threads/');
+    const threadPath = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t1`;
+    const { router } = mountSpaceRouter(exitPath, ScreenSize.Desktop);
     try {
-      await act(async () => {
-        await router.navigate(threadAUrl, { state: returnState });
+      const overview = screen.getByTestId('space-threads-page');
+      const state = withRoomThreadExitTargetState(null, {
+        roomId: ROOM_1,
+        threadId: '$t1',
+        exitPath,
+        returnToOrigin: true,
       });
-      expect(document.querySelector('[data-space-threads-layer]')).not.toBeNull();
+      await act(async () => router.navigate(threadPath, { state }));
+      expect(overview.isConnected).toBe(true);
 
-      await act(async () => {
-        await router.navigate(threadBUrl);
-      });
-      expect(document.querySelector('[data-space-threads-layer]')).toBeNull();
-      expect(probe.underLayer?.hasWarmSpaceThreads()).toBe(false);
+      // An older history entry without a session ID must not keep the previous account's list.
+      probe.sessionId = 'other-session';
+      await act(async () => router.navigate(threadPath, { replace: true, state }));
+      expect(overview.isConnected).toBe(false);
+      await act(async () => router.navigate(-1));
+      expect(screen.getByTestId('space-threads-page')).not.toBe(overview);
     } finally {
       router.dispose();
     }
   });
+
+  it('does not revive a parked desktop overview at a different projection or park Outside', async () => {
+    const exitPath = spacePath(SPACE_A, 'threads/');
+    const outsidePath = `${exitPath}?needsYouOutside=1`;
+    const threadPath = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t1`;
+    const from = (path: string) =>
+      withRoomThreadExitTargetState(null, {
+        roomId: ROOM_1,
+        threadId: '$t1',
+        exitPath: path,
+        sessionId: probe.sessionId,
+        returnToOrigin: true,
+      });
+    const { router } = mountSpaceRouter(exitPath, ScreenSize.Desktop);
+    try {
+      const overview = screen.getByTestId('space-threads-page');
+      await act(async () => router.navigate(threadPath, { state: from(exitPath) }));
+      expect(overview.isConnected).toBe(true);
+      await act(async () => router.navigate(outsidePath));
+      const outside = screen.getByTestId('space-threads-page');
+      expect(overview.isConnected).toBe(false);
+      expect(router.state.location.search).toBe('?needsYouOutside=1');
+
+      await act(async () => router.navigate(threadPath, { state: from(outsidePath) }));
+      expect(outside.isConnected).toBe(false);
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
+    'requires a matching recorded thread on desktop but still accepts the phone origin (%s)',
+    async (size) => {
+      const threadsUrl = spacePath(SPACE_A, 'threads/');
+      const threadAUrl = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t1`;
+      const threadBUrl = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t2`;
+      const returnState = withRoomThreadExitTargetState(undefined, {
+        exitPath: threadsUrl,
+        roomId: ROOM_1,
+        threadId: '$t1',
+        useHistoryBack: true,
+        returnToOrigin: true,
+      });
+
+      const { router } = mountSpaceRouter(threadsUrl, size);
+      try {
+        const overview = screen.getByTestId('space-threads-page');
+        await act(async () => {
+          await router.navigate(threadAUrl, { state: returnState });
+        });
+        expect(overview.isConnected).toBe(true);
+
+        const replaceThread = (state?: unknown) =>
+          act(async () => router.navigate(threadBUrl, { replace: true, state }));
+        await replaceThread(returnState);
+        if (size === ScreenSize.Mobile) {
+          expect(overview.isConnected).toBe(true);
+          await replaceThread();
+        }
+        expect(overview.isConnected).toBe(false);
+        expect(probe.underLayer?.hasWarmSpaceThreads() ?? false).toBe(false);
+        await act(async () => router.navigate(-1));
+        expect(screen.getByTestId('space-threads-page')).not.toBe(overview);
+      } finally {
+        router.dispose();
+      }
+    }
+  );
 });

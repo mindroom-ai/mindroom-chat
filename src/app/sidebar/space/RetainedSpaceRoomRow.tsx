@@ -5,7 +5,7 @@ import {
   useRoomsNotificationPreferencesContext,
 } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
-import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
+import { type ReadRoomActivity, getRoomActivityTimestamp } from '../room-nav/roomActivity';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
 import type { RenderedSpaceRoomSection } from './spaceSectionHelpers';
 
@@ -14,13 +14,18 @@ type RoomPath = (roomIdOrAlias: string) => string;
 export function useSpaceRoomRowProps(roomPath: RoomPath, spaceId?: string) {
   const client = useMatrixClient();
   const preferences = useRoomsNotificationPreferencesContext();
-  return (room: Room, selected: boolean, showTimes: boolean) => ({
+  return (
+    room: Room,
+    selected: boolean,
+    showTimes: boolean,
+    readActivity: ReadRoomActivity = getRoomActivityTimestamp
+  ) => ({
     room,
     selected,
     linkPath: roomPath(getCanonicalAliasOrRoomId(client, room.roomId)),
     notificationMode: getRoomNotificationMode(preferences, room.roomId),
     spaceId,
-    activityTimestamp: showTimes ? getRoomActivityTimestamp(room) || undefined : undefined,
+    activityTimestamp: showTimes ? readActivity(room) || undefined : undefined,
   });
 }
 
@@ -41,7 +46,7 @@ export function RetainedSpaceRoomRow({
   const subRoom = !owner.orderedTop.includes(room.roomId);
   return (
     <RoomNavItem
-      {...rowProps(room, true, owner.showTimes)}
+      {...rowProps(room, true, owner.showTimes, owner.readActivity)}
       subRoom={subRoom}
       removeFromSpaceId={subRoom ? undefined : owner.spaceId}
     />

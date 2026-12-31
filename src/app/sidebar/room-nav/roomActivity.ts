@@ -1,7 +1,10 @@
 import { useEffect, useRef } from 'react';
 import {
+  ClientEvent,
+  EventType,
   MatrixEventEvent,
   RoomEvent,
+  RoomStateEvent,
   THREAD_RELATION_TYPE,
   ThreadEvent,
   type MatrixClient,
@@ -9,8 +12,10 @@ import {
   type MatrixEventHandlerMap,
   type Room,
   type RoomEventHandlerMap,
+  type RoomStateEventHandlerMap,
   type Thread,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
@@ -20,6 +25,8 @@ import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import type { RoomSortMode } from './roomOrder';
+
+export type ReadRoomActivity = (room: Room | null) => number;
 
 export type SubRoomChildrenTree = { children: ReadonlyMap<string, string[]> };
 
@@ -98,20 +105,40 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
   return maxTs;
 };
 
+/** A mounted pane's lazy snapshot of individual room times, not a client-wide cache. */
+export const createRoomActivityCache = () => {
+  const times = new Map<string, { room: Room; timestamp: number }>();
+  return {
+    read: (room: Room | null): number => {
+      if (!room) return 0;
+      const cached = times.get(room.roomId);
+      if (cached?.room === room) return cached.timestamp;
+      const timestamp = getRoomActivityTimestamp(room);
+      times.set(room.roomId, { room, timestamp });
+      return timestamp;
+    },
+    invalidate: (roomId?: string): void => {
+      if (roomId === undefined) times.clear();
+      else times.delete(roomId);
+    },
+  };
+};
+
 /** Max activity timestamp of `roomId` and all nested descendant sub-rooms in `tree`. */
 export const getSubRoomTreeActivityTs = (
   client: MatrixClient,
   roomId: string,
-  tree?: SubRoomChildrenTree
+  tree?: SubRoomChildrenTree,
+  readActivity: ReadRoomActivity = getRoomActivityTimestamp
 ): number => {
-  let maxTs = getRoomActivityTimestamp(client.getRoom(roomId));
+  let maxTs = readActivity(client.getRoom(roomId));
   const stack = [...(tree?.children.get(roomId) ?? [])];
   const seen = new Set<string>([roomId]);
   while (stack.length > 0) {
     const childId = stack.pop();
     if (!childId || seen.has(childId)) continue;
     seen.add(childId);
-    maxTs = Math.max(maxTs, getRoomActivityTimestamp(client.getRoom(childId)));
+    maxTs = Math.max(maxTs, readActivity(client.getRoom(childId)));
     const nested = tree?.children.get(childId);
     if (nested) stack.push(...nested);
   }
@@ -122,10 +149,13 @@ export const getSubRoomTreeActivityTs = (
 export const sortRoomIdsByActivity = (
   client: MatrixClient,
   roomIds: readonly string[],
-  tree?: SubRoomChildrenTree
+  tree?: SubRoomChildrenTree,
+  readActivity?: ReadRoomActivity
 ): string[] => {
   if (roomIds.length <= 1) return [...roomIds];
-  const ts = new Map(roomIds.map((id) => [id, getSubRoomTreeActivityTs(client, id, tree)]));
+  const ts = new Map(
+    roomIds.map((id) => [id, getSubRoomTreeActivityTs(client, id, tree, readActivity)])
+  );
   return [...roomIds].sort((a, b) => (ts.get(b) ?? 0) - (ts.get(a) ?? 0));
 };
 
@@ -135,9 +165,10 @@ export const orderRoomsForMode = (
   mode: RoomSortMode,
   topRoomIds: readonly string[],
   savedOrder: (roomIds: readonly string[]) => string[],
-  tree?: SubRoomChildrenTree
+  tree?: SubRoomChildrenTree,
+  readActivity?: ReadRoomActivity
 ): string[] => {
-  if (mode === 'recent') return sortRoomIdsByActivity(client, topRoomIds, tree);
+  if (mode === 'recent') return sortRoomIdsByActivity(client, topRoomIds, tree, readActivity);
   return mode === 'manual' ? savedOrder(topRoomIds) : [...topRoomIds];
 };
 
@@ -158,15 +189,24 @@ export type ActivityTrackedSection = {
  * re-emits on the client as `RoomEvent.Timeline`), `RoomEvent.Redaction` (covering both remote
  * redactions and local-echo delete confirmations), `MatrixEventEvent.Decrypted`, and agent trust
  * changes while at least one tracked section uses Recent sorting or shows activity times.
- * Batches history inserted into live timelines and detached summary changes for Direct rooms.
+ * Batches history inserted into live timelines and detached summary changes for tracked threads.
+ * Consumers retaining timestamps need invalidations even if the sort order would not change.
  */
 export const useRoomActivityListener = (
   sections: readonly ActivityTrackedSection[],
   onChange: () => void,
-  threadRoomIds?: ReadonlySet<string>
+  {
+    threadRoomIds,
+    cache,
+  }: {
+    threadRoomIds?: ReadonlySet<string>;
+    cache?: ReturnType<typeof createRoomActivityCache>;
+  } = {}
 ): void => {
   const client = useMatrixClient();
   const enabled = sections.some((section) => section.recent || section.showTimes);
+  const cacheRef = useRef(cache);
+  cacheRef.current = cache;
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
   const onChangeRef = useRef(onChange);
@@ -174,12 +214,22 @@ export const useRoomActivityListener = (
 
   useEffect(() => {
     if (!enabled) return undefined;
+    // A cache is replaced when the pane's structural activity scope changes, not on selection.
+    const watchedThreadRoomIds = cache
+      ? new Set(
+          sectionsRef.current.flatMap((section) =>
+            section.recent || section.showTimes ? [...section.trackedRoomIds] : []
+          )
+        )
+      : threadRoomIds;
     const isTrackedRoom = (roomId: string): boolean =>
       sectionsRef.current.some(
         (section) => (section.recent || section.showTimes) && section.trackedRoomIds.has(roomId)
       );
 
     const refreshTrackedSections = (roomId?: string): void => {
+      const currentCache = cacheRef.current;
+      currentCache?.invalidate(roomId);
       for (const section of sectionsRef.current) {
         if (!section.recent && !section.showTimes) continue;
         if (
@@ -191,7 +241,7 @@ export const useRoomActivityListener = (
           section.showTimes ||
           !sameOrder(
             section.orderedTop,
-            sortRoomIdsByActivity(client, section.baseTop, section.tree)
+            sortRoomIdsByActivity(client, section.baseTop, section.tree, currentCache?.read)
           )
         ) {
           onChangeRef.current();
@@ -202,6 +252,8 @@ export const useRoomActivityListener = (
 
     const pending = new Map<Room, number>();
     const queueRefresh = (room: Room, ts = Infinity) => {
+      // Drop the old value now, even if a route render gets ahead of the coalesced update.
+      cacheRef.current?.invalidate(room.roomId);
       const previous = pending.get(room);
       pending.set(room, Math.max(previous ?? 0, ts));
       if (previous !== undefined) return;
@@ -219,55 +271,95 @@ export const useRoomActivityListener = (
       removed,
       data
     ) => {
-      if (!room || !isTrackedRoom(room.roomId) || !isActivityMessageEvent(event, room)) return;
-      if (!toStartOfTimeline && data.liveEvent) {
+      if (!room || !isTrackedRoom(room.roomId)) return;
+      if (removed ? !cache : !isActivityMessageEvent(event, room)) return;
+      if (!removed && !toStartOfTimeline && data.liveEvent) {
         refreshTrackedSections(room.roomId);
         return;
       }
       const { timeline } = data;
-      if (removed || !timeline) return;
       if (
-        timeline === room.getLiveTimeline() ||
-        (threadRoomIds?.has(room.roomId) &&
-          timeline === timeline.getTimelineSet().thread?.liveTimeline)
+        timeline &&
+        (timeline === room.getLiveTimeline() ||
+          (watchedThreadRoomIds?.has(room.roomId) &&
+            timeline === timeline.getTimelineSet().thread?.liveTimeline))
       )
-        queueRefresh(room, validTs(event.getTs()));
+        queueRefresh(room, cache ? Infinity : validTs(event.getTs()));
     };
 
-    // Timeline messages already invalidate above. Ignore ThreadEvent.Update for edits unless
-    // the SDK learned a new bundle or redacted a detached event without RoomEvent.Redaction.
-    const stops = Array.from(threadRoomIds ?? [], (id) => {
-      const room = client.getRoom(id);
-      if (!room) return undefined;
+    const stopThreads = new Map<string, () => void>();
+    const watchThreads = (room: Room) => {
       const bundleOf = (thread: Thread) =>
         thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name) ?? null;
-      const bundles = new WeakMap(room.getThreads().map((thread) => [thread, bundleOf(thread)]));
-      let redactions = room.redactedBundledEdits.size;
+      // Do not enumerate threads when setting up a timestamp cache. Thread notifications cover
+      // readiness and detached replies; order-only listeners keep the existing bundle filter.
+      const bundles = cache
+        ? undefined
+        : new WeakMap(room.getThreads().map((thread) => [thread, bundleOf(thread)]));
+      let redactions = bundles ? room.redactedBundledEdits.size : 0;
       const onThread = (thread: Thread) => {
-        const bundle = bundleOf(thread);
-        const count = room.redactedBundledEdits.size;
-        if (bundles.get(thread) === bundle && redactions === count) return;
-        bundles.set(thread, bundle);
-        redactions = count;
+        if (bundles) {
+          const bundle = bundleOf(thread);
+          const count = room.redactedBundledEdits.size;
+          if (bundles.get(thread) === bundle && redactions === count) return;
+          bundles.set(thread, bundle);
+          redactions = count;
+        }
         queueRefresh(room);
       };
-      room.on(ThreadEvent.New, onThread);
-      room.on(ThreadEvent.Update, onThread);
-      return () => {
-        room.off(ThreadEvent.New, onThread);
-        room.off(ThreadEvent.Update, onThread);
-      };
-    });
+      const events = cache
+        ? ([ThreadEvent.New, ThreadEvent.Update, ThreadEvent.NewReply, ThreadEvent.Delete] as const)
+        : ([ThreadEvent.New, ThreadEvent.Update] as const);
+      events.forEach((name) => room.on(name, onThread));
+      stopThreads.set(room.roomId, () => events.forEach((name) => room.off(name, onThread)));
+    };
+    const watchThreadRoom = (roomId: string) => {
+      stopThreads.get(roomId)?.();
+      stopThreads.delete(roomId);
+      if (!watchedThreadRoomIds?.has(roomId)) return;
+      const room = client.getRoom(roomId);
+      if (room) watchThreads(room);
+    };
+    watchedThreadRoomIds?.forEach(watchThreadRoom);
+
+    const onRoomChanged = (roomId: string) => {
+      if (!isTrackedRoom(roomId)) return;
+      watchThreadRoom(roomId);
+      refreshTrackedSections(roomId);
+    };
+    const onRoom = (room: Room) => onRoomChanged(room.roomId);
+    const onTimelineReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (room, timelineSet) => {
+      if (
+        room &&
+        isTrackedRoom(room.roomId) &&
+        (timelineSet === room.getUnfilteredTimelineSet() || timelineSet?.thread)
+      )
+        queueRefresh(room);
+    };
+    const onLocalEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (event, room) => {
+      if (isTrackedRoom(room.roomId) && isActivityMessageEvent(event, room)) queueRefresh(room);
+    };
+    const onRoomState: RoomStateEventHandlerMap[RoomStateEvent.Events] = (event, state) => {
+      // Switching on encryption also changes whether detached preview bundles are usable.
+      if (matchesEnum(event.getType(), EventType.RoomEncryption))
+        refreshTrackedSections(state.roomId);
+    };
 
     const onRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (_event, room) => {
       if (room) refreshTrackedSections(room.roomId);
     };
 
-    const onDecrypted: MatrixEventHandlerMap[MatrixEventEvent.Decrypted] = (event) => {
+    const onEventChanged: MatrixEventHandlerMap[MatrixEventEvent.Decrypted] = (event) => {
       const roomId = event?.getRoomId?.();
       if (!roomId || !isTrackedRoom(roomId)) return;
       const room = client.getRoom(roomId);
-      if (!room || isSilentScheduledEvent(event, room)) return;
+      if (!room) return;
+      if (cache) {
+        // Decryption and edits can make the previous latest event ineligible.
+        queueRefresh(room);
+        return;
+      }
+      if (isSilentScheduledEvent(event, room)) return;
       const eventTs = validTs(event.getTs?.());
       if (eventTs > 0 && eventTs < getRoomActivityTimestamp(room)) return;
       refreshTrackedSections(roomId);
@@ -275,15 +367,33 @@ export const useRoomActivityListener = (
 
     client.on(RoomEvent.Timeline, onTimeline);
     client.on(RoomEvent.Redaction, onRedaction);
-    client.on(MatrixEventEvent.Decrypted, onDecrypted);
+    client.on(MatrixEventEvent.Decrypted, onEventChanged);
+    if (cache) {
+      client.on(ClientEvent.Room, onRoom);
+      client.on(ClientEvent.DeleteRoom, onRoomChanged);
+      client.on(RoomEvent.TimelineReset, onTimelineReset);
+      client.on(RoomEvent.LocalEchoUpdated, onLocalEcho);
+      client.on(RoomEvent.RedactionCancelled, onRedaction);
+      client.on(RoomStateEvent.Events, onRoomState);
+      client.on(MatrixEventEvent.Replaced, onEventChanged);
+    }
     const stopTrust = subscribeAgentTrust(refreshTrackedSections, client);
     return () => {
       pending.clear();
-      stops.forEach((stop) => stop?.());
+      stopThreads.forEach((stop) => stop());
+      if (cache) {
+        client.off(ClientEvent.Room, onRoom);
+        client.off(ClientEvent.DeleteRoom, onRoomChanged);
+        client.off(RoomEvent.TimelineReset, onTimelineReset);
+        client.off(RoomEvent.LocalEchoUpdated, onLocalEcho);
+        client.off(RoomEvent.RedactionCancelled, onRedaction);
+        client.off(RoomStateEvent.Events, onRoomState);
+        client.off(MatrixEventEvent.Replaced, onEventChanged);
+      }
       stopTrust();
       client.off(RoomEvent.Timeline, onTimeline);
       client.off(RoomEvent.Redaction, onRedaction);
-      client.off(MatrixEventEvent.Decrypted, onDecrypted);
+      client.off(MatrixEventEvent.Decrypted, onEventChanged);
     };
-  }, [client, enabled, threadRoomIds]);
+  }, [client, enabled, cache, threadRoomIds]);
 };

@@ -6,7 +6,7 @@ import { NavCategory } from '../../ui/nav/NavItem';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
 import { subspaceOrderKey, useRoomOrders } from '../room-nav/roomOrder';
-import { type ActivityTrackedSection, useRoomActivityListener } from '../room-nav/roomActivity';
+import { createRoomActivityCache, useRoomActivityListener } from '../room-nav/roomActivity';
 import {
   SortableRoomList,
   SortableRoomRow,
@@ -69,7 +69,8 @@ const walkChain = (
 export function useSpaceRoomSections(
   spaceId: string,
   selectedRoomId: string | undefined,
-  parentSpaceId?: string
+  parentSpaceId?: string,
+  { reuseActivityTimestamps = false }: { reuseActivityTimestamps?: boolean } = {}
 ) {
   const client = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
@@ -128,7 +129,6 @@ export function useSpaceRoomSections(
   );
   const roomOrders = useRoomOrders();
   const [activityVersion, bumpActivity] = useReducer((count: number) => count + 1, 0);
-
   const rootAncestors = useMemo(
     () =>
       walkChain(parentSpaceId, spaceId, (id) =>
@@ -141,30 +141,40 @@ export function useSpaceRoomSections(
   );
 
   const sectionsRef = useRef<RenderedSpaceRoomSection[]>([]);
-  const sections = useMemo<RenderedSpaceRoomSection[]>(() => {
-    void activityVersion;
-    return buildRenderedSpaceSections({
-      client,
-      rawSections,
-      rootAncestors,
-      closedCategories,
-      roomToParents,
-      chatRooms,
-      roomOrders,
-      selectedRoomId,
-      sectionsRef,
-    });
+  // Room times belong to the pane's structural scope, not to the current folds or selection.
+  const { activity, buildSections } = useMemo(() => {
+    const activity = reuseActivityTimestamps ? createRoomActivityCache() : undefined;
+    const buildSections = (
+      closedCategories: ReadonlySet<string>,
+      selectedRoomId: string | undefined
+    ) =>
+      buildRenderedSpaceSections({
+        client,
+        rawSections,
+        rootAncestors,
+        closedCategories,
+        roomToParents,
+        chatRooms,
+        roomOrders,
+        selectedRoomId,
+        sectionsRef,
+        readActivity: activity?.read,
+      });
+    return { activity, buildSections };
   }, [
-    activityVersion,
+    reuseActivityTimestamps,
     client,
     rawSections,
     rootAncestors,
-    closedCategories,
     roomToParents,
     chatRooms,
     roomOrders,
-    selectedRoomId,
   ]);
+
+  const sections = useMemo(() => {
+    void activityVersion;
+    return buildSections(closedCategories, selectedRoomId);
+  }, [activityVersion, buildSections, closedCategories, selectedRoomId]);
 
   const sectionTree = useMemo(() => {
     type Node = SpaceSectionTreeNode<RenderedSpaceRoomSection>;
@@ -189,11 +199,8 @@ export function useSpaceRoomSections(
     return orderSiblings(buildSpaceSectionTree(sections), spaceId);
   }, [sections, spaceId, roomOrders]);
 
-  const trackedSections = useMemo<ActivityTrackedSection[]>(
-    () => sections.map(toActivityTrackedSection),
-    [sections]
-  );
-  useRoomActivityListener(trackedSections, bumpActivity);
+  const trackedSections = useMemo(() => sections.map(toActivityTrackedSection), [sections]);
+  useRoomActivityListener(trackedSections, bumpActivity, { cache: activity });
 
   const shortcutRoomIds = useMemo(
     () => collectShortcutRoomIds(sectionTree, selectedRoomId),
@@ -273,7 +280,7 @@ export function SpaceRoomSection({
   const previewPath = roomPath ?? ((roomId: string) => getSpaceRoomPath(spaceIdOrAlias, roomId));
   const rowProps = useSpaceRoomRowProps(previewPath, roomPath ? undefined : spaceId);
   const spaceRoomProps = (room: Room) =>
-    rowProps(room, room.roomId === selectedRoomId, section.showTimes);
+    rowProps(room, room.roomId === selectedRoomId, section.showTimes, section.readActivity);
   const sectionDrop = useRoomSectionDrop(section.spaceId);
   const sectionSpace = client.getRoom(section.spaceId) ?? undefined;
   if (!sectionSpace) return null;

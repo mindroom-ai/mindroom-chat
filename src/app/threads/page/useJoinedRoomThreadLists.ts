@@ -4,6 +4,7 @@ import { KnownMembership, type Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import {
+  hasCompleteServerThreadList,
   loadRoomThreads,
   roomThreadListHasFirstPage,
   roomThreadListIsListed,
@@ -75,10 +76,14 @@ export const useJoinedRoomThreadLists = (
       attemptsRef.current.withinDays = withinDays;
       attemptsRef.current.rooms.clear();
     }
-    const { rooms: attempted, initialRevisions } = attemptsRef.current;
+    const { rooms, initialRevisions } = attemptsRef.current;
     const background = mode === 'background';
     const breadthFirst = allPages && mode === 'all-threads';
     const resume = breadthFirst || withinDays !== undefined;
+    const foregroundAllPages = allPages && mode === 'foreground';
+    // A reconnect is another foreground visit. In particular, an earlier attempt may
+    // have failed, left a partial list, or missed pages from another consumer.
+    const attempted = foregroundAllPages ? new Set<string>() : rooms;
     const cutoff = typeof withinDays === 'number' ? Date.now() - withinDays * DAY_MS : undefined;
     const needsList = (room: Room) =>
       !attempted.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
@@ -89,7 +94,7 @@ export const useJoinedRoomThreadLists = (
       else setFinished(undefined);
     }
     if (waiting.length === 0) return undefined;
-    if (resume && onListed) {
+    if ((resume || foregroundAllPages) && onListed) {
       // Start before the first-page pass. A shared load can also finish while we are paused.
       for (const room of waiting) {
         if (!initialRevisions.has(room)) initialRevisions.set(room, roomThreadListRevision(room));
@@ -140,18 +145,21 @@ export const useJoinedRoomThreadLists = (
       const page = new AbortController();
       const leave = () => page.abort();
       visit.signal.addEventListener('abort', leave, { once: true });
+      // A complete server listing can report readiness without any new page. Keep
+      // the existing fetch for other foreground lists, including the fallback.
+      const resumeRoom = resume || (foregroundAllPages && hasCompleteServerThreadList(room));
       try {
         await loadRoomThreads(
           room,
-          allPages ? (resume ? onResumePage(room) : onPage) : leave,
+          allPages ? (resumeRoom ? onResumePage(room) : onPage) : leave,
           page.signal,
-          resume ? { resume, cutoff } : undefined
+          resumeRoom ? { resume: true, cutoff } : undefined
         );
         if (
           !visit.signal.aborted &&
           onListed &&
           roomThreadListIsListed(room) &&
-          (!resume || initialRevisions.get(room) !== roomThreadListRevision(room))
+          (!resumeRoom || initialRevisions.get(room) !== roomThreadListRevision(room))
         ) {
           initialRevisions.set(room, roomThreadListRevision(room));
           onListed(room);

@@ -16,7 +16,11 @@ import {
   getDescendantSubspaces,
   type SpaceRoomSection as SpaceRoomSectionData,
 } from '../../spaces/spaceRoomSections';
-import { type ActivityTrackedSection, orderRoomsForMode } from '../room-nav/roomActivity';
+import {
+  type ActivityTrackedSection,
+  type ReadRoomActivity,
+  orderRoomsForMode,
+} from '../room-nav/roomActivity';
 import type { RoomOrders, RoomSortMode } from '../room-nav/roomOrder';
 import type { RoomSortOptions } from '../room-nav/RoomSortMenuContent';
 import { buildSubRoomList } from '../room-nav/SubRoomRows';
@@ -26,6 +30,7 @@ export type RenderedSpaceRoomSection = SpaceRoomSectionData &
     closed: boolean;
     mode: RoomSortMode;
     showTimes: boolean;
+    readActivity?: ReadRoomActivity;
     inheritFrom: readonly string[] | undefined;
     sort?: RoomSortOptions;
   };
@@ -212,6 +217,7 @@ export type BuildRenderedSpaceSectionsOptions = {
   chatRooms: ReadonlySet<string>;
   roomOrders: RoomOrders;
   selectedRoomId: string | undefined;
+  readActivity?: ReadRoomActivity;
   sectionsRef: RefObject<readonly RenderedSpaceRoomSection[]>;
 };
 
@@ -225,6 +231,7 @@ export const buildRenderedSpaceSections = ({
   chatRooms,
   roomOrders,
   selectedRoomId,
+  readActivity,
   sectionsRef,
 }: BuildRenderedSpaceSectionsOptions): RenderedSpaceRoomSection[] =>
   rawSections.map((section) => {
@@ -246,7 +253,8 @@ export const buildRenderedSpaceSections = ({
           mode,
           top,
           (ids) => roomOrders.orderOf(section.spaceId, ids),
-          tree
+          tree,
+          readActivity
         ),
       closed,
       selectedRoomId,
@@ -261,5 +269,5 @@ export const buildRenderedSpaceSections = ({
           orderedTop: list.orderedTop,
           sectionsRef,
         });
-    return { ...section, closed, ...list, mode, showTimes, inheritFrom, sort };
+    return { ...section, closed, ...list, mode, showTimes, readActivity, inheritFrom, sort };
   });

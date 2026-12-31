@@ -81,7 +81,7 @@ export function useDirectRooms({ trackMessageTies = false } = {}): Room[] {
         bumpActivity();
       }
     },
-    trackedRoomIds
+    { threadRoomIds: trackedRoomIds }
   );
 
   return useMemo(
