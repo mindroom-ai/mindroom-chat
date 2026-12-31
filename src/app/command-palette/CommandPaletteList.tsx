@@ -419,7 +419,7 @@ export function CommandPaletteList({
   onSelect,
   onHighlight,
 }: CommandPaletteListProps) {
-  const startThreadTap = useIOSThreadTap('[role="option"][data-kind="thread"]', !paintOnly, listed);
+  const threadTap = useIOSThreadTap('[role="option"][data-kind="thread"]', !paintOnly, listed);
   const selectedRef = useRef<HTMLDivElement>(null);
   const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
   const follow = useRef<{ id?: string; index?: number; manual: boolean }>({ manual: false });
@@ -475,7 +475,7 @@ export function CommandPaletteList({
   }, [scrollRef]);
 
   return (
-    <div id={id} role="listbox" aria-label={label} onTouchStart={startThreadTap}>
+    <div id={id} role="listbox" aria-label={label} {...threadTap}>
       {sections.map((section) => {
         const count = countPaletteMatches(section);
         const recentVisits =

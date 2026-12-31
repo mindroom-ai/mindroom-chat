@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
+import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import { CompactRoomView } from './CompactRoomView';
 
 const ROOM_ID = '!room:example.org';
@@ -147,7 +148,62 @@ it('opens the Compact thread once when an unrelated button appears under a stati
   expect(onThreadClick).toHaveBeenCalledTimes(1);
 });
 
-it('does not open a Compact thread after moving away and back or scrolling', () => {
+it('resumes the Compact row glides when a stationary tap dismisses a parked tray', () => {
+  useIOSPlatform();
+  const motion = standInForListMotion();
+  const onThreadClick = vi.fn();
+  const { rerender } = render(list(['$a', '$b'], onThreadClick));
+  const card = firstCard();
+  const row = card.closest<HTMLElement>('[data-motion-row]')!;
+  const track = card.closest<HTMLElement>('[data-compact-card-swipe="track"]')!;
+  const pointer = (type: string, clientX: number, pointerId: number) =>
+    fireEvent(
+      card,
+      new PointerEvent(type, {
+        bubbles: true,
+        clientX,
+        clientY: 60,
+        pointerId,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+    );
+
+  pointer('pointerdown', 250, 7);
+  pointer('pointermove', 240, 7);
+  pointer('pointermove', 140, 7);
+  pointer('pointerup', 140, 7);
+  act(() => {
+    vi.advanceTimersByTime(0);
+  });
+  expect(track.style.transform).not.toBe('');
+  expect(row.querySelector('[data-parked="true"]')).not.toBeNull();
+
+  rerender(list(['$b', '$a'], onThreadClick));
+  expect(motion.glided()).toEqual(['$b', '$a']);
+  const touch = finger(150, 60);
+  // jsdom does not interpolate the in-flight translate.
+  const computed = window.getComputedStyle.bind(window);
+  const showing = vi
+    .spyOn(window, 'getComputedStyle')
+    .mockImplementation((element, pseudo) =>
+      element.hasAttribute('data-motion-row')
+        ? ({ translate: '0px 40px' } as CSSStyleDeclaration)
+        : computed(element, pseudo)
+    );
+  pointer('pointerdown', 150, 9);
+  showing.mockRestore();
+  fireEvent.touchStart(card, { touches: [touch] });
+  expect(row.style.transition).toBe('none');
+  pointer('pointerup', 150, 9);
+  expect(row.style.transition).toBe('none');
+  expect(fireEvent.touchEnd(card, { touches: [], changedTouches: [touch] })).toBe(false);
+  expect(track.style.transform).toBe('');
+  expect(onThreadClick).not.toHaveBeenCalled();
+  expect(motion.glided()).toEqual(['$b', '$a']);
+});
+
+it('does not open a Compact thread after moving away and back or a browser pan', () => {
   useIOSPlatform();
   const onThreadClick = vi.fn();
   render(list(['$a'], onThreadClick));
@@ -159,7 +215,7 @@ it('does not open a Compact thread after moving away and back or scrolling', () 
   fireEvent.touchMove(card, { touches: [touch] });
   expect(lift()).toBe(true);
   fireEvent.touchStart(card, { touches: [touch] });
-  fireEvent.scroll(card.parentElement!);
+  fireEvent.pointerCancel(card, { pointerType: 'touch', isPrimary: true });
   expect(lift()).toBe(true);
   expect(onThreadClick).not.toHaveBeenCalled();
 });

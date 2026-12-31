@@ -189,7 +189,7 @@ export const CompactThreadCardRow = React.memo(
         },
       }
     );
-    const startThreadTap = useIOSThreadTap(
+    const threadTap = useIOSThreadTap(
       'button[data-thread-root-id]',
       !passive && !menuOpen,
       `${roomId}/${rootId}`
@@ -209,9 +209,13 @@ export const CompactThreadCardRow = React.memo(
     return (
       <div
         {...contextMenu}
+        onPointerDownCapture={(event) => {
+          contextMenu.onPointerDownCapture(event);
+          threadTap.onPointerDownCapture(event);
+        }}
         onTouchStart={(event) => {
           contextMenu.onTouchStart(event);
-          startThreadTap(event);
+          threadTap.onTouchStart(event);
         }}
         ref={setShellRef}
         className={css.CardShell}

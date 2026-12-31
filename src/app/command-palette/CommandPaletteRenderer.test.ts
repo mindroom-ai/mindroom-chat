@@ -226,22 +226,34 @@ describe('CommandPaletteRenderer', () => {
     });
     const first = thread('$a', 2);
     const second = thread('$b', 1);
+    const third = thread('$c', 0);
     const recent = { ...thread('$recent', 0), recentVisitRank: 0 };
-    sourceState.threads = [first, second, recent];
+    sourceState.threads = [first, second, third, recent];
     const store = renderRenderer('threads');
     const order = () => within(dialog()).getAllByRole('option');
-    const [recentOption, from, to] = order();
+    const [recentOption, from, highlighted, arriving] = order();
     expect(from?.previousElementSibling?.getAttribute('data-subgroup')).toBe('other');
     const leaf = within(from!).getByText(first.summaryText);
+    press('ArrowDown');
+    press('ArrowDown');
+    expect(highlighted?.getAttribute('aria-selected')).toBe('true');
+    const viewport = within(dialog()).getByRole('tabpanel');
+    const reveal = vi.mocked(HTMLElement.prototype.scrollIntoView);
+    reveal.mockClear();
+    reveal.mockImplementationOnce(() => {
+      viewport.dispatchEvent(new Event('scroll'));
+    });
     const touch = { clientX: 40, clientY: 60, identifier: 1 };
     fireEvent.touchStart(leaf, { touches: [touch] });
-    sourceState.threads = [first, { ...second, sortRank: 3 }, recent];
+    sourceState.threads = [first, second, { ...third, sortRank: 3 }, recent];
     store.showArrival();
-    expect(order()).toEqual([recentOption, to, from]);
+    expect(order()).toEqual([recentOption, arriving, from, highlighted]);
+    expect(reveal.mock.contexts).toEqual([highlighted]);
     expect(document.activeElement).toBe(field());
     expect(fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] })).toBe(false);
     expect(first.onSelect).toHaveBeenCalledTimes(1);
     expect(second.onSelect).not.toHaveBeenCalled();
+    expect(third.onSelect).not.toHaveBeenCalled();
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
   });
 
