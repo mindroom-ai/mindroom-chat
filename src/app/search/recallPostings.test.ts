@@ -187,7 +187,7 @@ it('settles a lexical tie that becomes the cutoff after a better hit displaces i
     new Set(),
     query,
     false,
-    stamps
+    { stamps }
   );
   expect(ranks).toEqual(oracle.search(query));
   expect(ranks.at(-1)?.key).toBe(entries[49]!.put.key);

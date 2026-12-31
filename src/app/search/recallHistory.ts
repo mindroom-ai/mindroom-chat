@@ -74,6 +74,7 @@ type Disk = {
   state: KeywordRoom;
   trust: string[];
   check: boolean;
+  stale?: boolean;
   foreground?: number;
   pressure?: Pressure;
 };
@@ -357,22 +358,34 @@ export function startRecallHistory(
     schedule();
     changed();
   };
+  const markStale = (scan: RoomScan, disk: Disk) => {
+    if (disk.stale) return false;
+    disk.stale = true;
+    scan.epoch++;
+    return true;
+  };
   const parkForPeerEpoch = (scan: RoomScan, disk: Disk, state: KeywordRoom) => {
     if (state.epoch === disk.state.epoch || !changedKeywordTrust(disk.trust, state.trust).size)
       return false;
     // Do not adopt a peer's authority or replay this room into memory. Its disk rows
     // cannot be read with our old epoch. Retry on visibility, work, or new local trust.
-    scan.epoch++;
+    markStale(scan, disk);
     disk.check = true;
     scan.retryAt = Date.now() + DISK_RETRY_MS;
     return true;
   };
-  const adoptDiskState = (scan: RoomScan, disk: Disk, state: KeywordRoom) => {
-    const newEpoch = disk.state.epoch !== state.epoch;
+  const adoptDiskState = async (scan: RoomScan, disk: Disk, state: KeywordRoom) => {
+    if (disk.state.epoch !== state.epoch && scan.ready) {
+      const ack = await worker.send({ action: 'room', roomId: state.roomId, epoch: state.epoch });
+      if (!roomCurrent(scan)) return false;
+      if (!ack || ack.unavailable) {
+        fallback(scan);
+        return false;
+      }
+    }
     disk.state = state;
-    return newEpoch && scan.ready
-      ? worker.send({ action: 'room', roomId: state.roomId, epoch: state.epoch })
-      : undefined;
+    disk.stale = false;
+    return true;
   };
   const process = async (scan: RoomScan, ids: string[], mode?: DurableBatch | 'pressure') => {
     const pressure = mode === 'pressure';
@@ -536,7 +549,7 @@ export function startRecallHistory(
       allowance.bytes -= result.state.bytes - durable.basis.bytes;
       if (parkForPeerEpoch(scan, durable.disk, result.state)) return true;
       if (durable.disk.state.epoch !== result.state.epoch) scan.epoch++;
-      await adoptDiskState(scan, durable.disk, result.state);
+      if (!(await adoptDiskState(scan, durable.disk, result.state))) return false;
       if (durable.disk.pressure) durable.disk.pressure.revision = result.state.revision;
       const affected = [...dirty].filter((id) => hasOverlay(scan, id));
       if (affected.length && !(await reconcile(scan, affected, false))) durable.disk.check = true;
@@ -759,6 +772,9 @@ export function startRecallHistory(
       return true;
     };
     const run = async () => {
+      // Consume this wakeup before reading. A newer wakeup can arrive during reconciliation or ack.
+      const check = disk.check;
+      disk.check = false;
       const [basis, dirty] = await store.roomWork(roomId, DISK_PAGE);
       if (!roomCurrent(scan)) return false;
       if (!basis || basis.signature !== disk.state.signature) {
@@ -768,7 +784,8 @@ export function startRecallHistory(
       if (parkForPeerEpoch(scan, disk, basis)) return reclaim();
       const advanced = basis.epoch !== disk.state.epoch || disk.state.revision !== basis.revision;
       if (advanced) scan.epoch++;
-      if (advanced || (disk.check && !dirty.length)) {
+      if (dirty.length) disk.check = true;
+      if (advanced || (check && !dirty.length)) {
         const overlays = new Set(scan.masked);
         scan.entries.forEach((key) => {
           const entry = entries.get(key);
@@ -777,13 +794,14 @@ export function startRecallHistory(
         const ids = [...overlays];
         for (let i = 0; i < ids.length; i += DISK_PAGE) {
           // eslint-disable-next-line no-await-in-loop
-          if (!(await reconcile(scan, ids.slice(i, i + DISK_PAGE), false, basis.epoch)))
+          if (!(await reconcile(scan, ids.slice(i, i + DISK_PAGE), false, basis.epoch))) {
+            disk.check = true;
             return false;
+          }
         }
       }
-      await adoptDiskState(scan, disk, basis);
-      disk.check = dirty.length > 0;
-      if (!disk.check && basis.cursor === null) {
+      if (!(await adoptDiskState(scan, disk, basis))) return false;
+      if (!dirty.length && basis.cursor === null) {
         disk.pressure = undefined;
         return true;
       }
@@ -1076,6 +1094,7 @@ export function startRecallHistory(
     const authority = hydrated.get(entry);
     return (
       !!scan.disk &&
+      !scan.disk.stale &&
       authority?.scan === scan &&
       authority.epoch === scan.epoch &&
       !scan.masked.has(entry.eventId) &&
@@ -1086,7 +1105,7 @@ export function startRecallHistory(
     const selected = new Map<string, { scan: RoomScan; epoch: number; manifest: string }>();
     let store: RecallKeywordHistoryAccess | undefined;
     for (const scan of rooms.values()) {
-      if (!scan.disk || !scan.ready || !roomCurrent(scan)) continue;
+      if (!scan.disk || scan.disk.stale || !scan.ready || !roomCurrent(scan)) continue;
       store = scan.disk.store;
       selected.set(scan.room.roomId, { scan, epoch: scan.epoch, manifest: scan.disk.state.epoch });
     }
@@ -1113,6 +1132,21 @@ export function startRecallHistory(
       rooms.forEach(fallback);
       storage = undefined;
       schedule();
+    }
+    // A stale ranking can only wake its still-bound epoch, once until the disk owner rebinds.
+    let recovery = false;
+    result?.staleRooms?.forEach((epoch, id) => {
+      const scan = rooms.get(id);
+      const disk = scan?.disk;
+      if (scan && disk && disk.state.epoch === epoch && markStale(scan, disk)) {
+        disk.check = true;
+        scan.retryAt = undefined;
+        recovery = true;
+      }
+    });
+    if (recovery) {
+      schedule();
+      changed();
     }
     if (result?.ranks && result.stamps) return { ranks: result.ranks, stamps: result.stamps };
     return undefined;
@@ -1197,7 +1231,9 @@ export function startRecallHistory(
         ),
       limited:
         limited ||
-        [...rooms.values()].some((room) => room.disk?.pressure || room.retryAt !== undefined),
+        [...rooms.values()].some(
+          (room) => room.disk?.stale || room.disk?.pressure || room.retryAt !== undefined
+        ),
       warming: [...rooms.values()].some((room) => !room.ready && room.retryAt === undefined),
       partial: [...rooms.values()].some((room) => room.disk?.pressure || !room.complete),
       missingKeys: [...rooms.values()].some((room) => room.sources.missingKeys()),

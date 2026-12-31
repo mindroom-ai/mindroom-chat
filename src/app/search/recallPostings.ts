@@ -385,12 +385,13 @@ export async function searchRecallPostings(
   shadows: ReadonlySet<string>,
   query: RecallQuery,
   titlesOnly: boolean,
-  stamps?: Map<string, string>
+  evidence?: { stamps: Map<string, string>; staleRooms?: Map<string, string> }
 ): Promise<RecallWordRank[]> {
   if (!query.terms.length) return [];
   const stored = await snapshot.read(rooms);
   if (!stored) return memory.search(query, titlesOnly);
-  const { manifests, done, doc: read } = stored;
+  const { manifests, staleRooms, done, doc: read } = stored;
+  staleRooms.forEach((epoch, room) => evidence?.staleRooms?.set(room, epoch));
   const activeRooms = new Set(manifests.map(({ roomId }) => roomId));
   const masks = shadows.size <= MASK_LIMIT ? new Map<string, Set<number>>() : undefined;
   let count = manifests.reduce((n, state) => n + (titlesOnly ? state.titles : state.count), 0);
@@ -659,7 +660,7 @@ export async function searchRecallPostings(
   return ranks
     .sort(compareRecallWords)
     .map(({ key, tier, start, score, ts, promoteTitle, stamp }) => {
-      if (stamp !== undefined) stamps?.set(key, stamp);
+      if (stamp !== undefined) evidence?.stamps.set(key, stamp);
       return { key, tier, start, score, ts, ...(promoteTitle && { promoteTitle }) };
     });
 }

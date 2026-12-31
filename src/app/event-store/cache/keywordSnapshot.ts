@@ -117,11 +117,14 @@ export class KeywordSnapshot {
     const docs = txn.objectStore(KEYWORD_DOCS);
     const post = txn.objectStore(KEYWORD_POST);
     const positions = txn.objectStore(KEYWORD_POS);
+    const staleRooms = new Map<string, string>();
     const manifests = (
       await Promise.all(
         [...rooms].map(async ([room, epoch]) => {
           const state = await getKeywordRoom(txn, room);
-          return state?.epoch === epoch ? state : undefined;
+          if (state?.epoch === epoch) return state;
+          staleRooms.set(room, epoch);
+          return undefined;
         })
       )
     ).filter((state) => state !== undefined);
@@ -130,6 +133,7 @@ export class KeywordSnapshot {
     return {
       done,
       manifests,
+      staleRooms,
       slotForKey: (room: string, key: string) =>
         requestResult(byKey.getKey([room, key])) as Promise<KeywordSlot | undefined>,
       doc: (slot: KeywordSlot) => keywordRead<KeywordDoc>(docs, slot),

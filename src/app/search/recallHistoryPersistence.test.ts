@@ -706,6 +706,173 @@ it('reconciles changed discovery trust without replaying unrelated history', asy
   }
 });
 
+const peerTrustFixture = async (session: string) => {
+  const agent = '@helper:example.test';
+  const ordinary = raw(active, '$ordinary', 'ordinary prose');
+  await saveRoomEventsToCacheCommitted(session, active, [
+    ordinary,
+    {
+      ...ordinary,
+      event_id: '$scheduled',
+      sender: agent,
+      content: { ...ordinary.content, 'io.mindroom.silent_scheduled': true },
+    },
+  ]);
+  await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$archive', 'archive prose')]);
+  const trustedClient = (rooms: string[], baseUrl?: string) => {
+    const fixture = fakeClient(rooms, false, baseUrl);
+    bindAgent(fixture.rooms[0]!, agent);
+    return fixture.mx;
+  };
+  const peer = async (converge: boolean) => {
+    const disk = (await store.openRecallKeywordHistory(session))!;
+    const [prior] = await disk.roomWork(active, 1);
+    expect(prior).toMatchObject({ trust: [agent], cursor: null, count: 1 });
+    const mx = fakeClient([active]).mx;
+    const history = start(mx, session);
+    try {
+      await settled(history);
+      const [away] = await disk.roomWork(active, 1);
+      expect(away).toMatchObject({ trust: [], cursor: null, count: 2 });
+      expect(away?.epoch).not.toBe(prior?.epoch);
+      if (!converge) return away!;
+      // Replace only the peer's room with one whose trust has converged.
+      const room = trustedClient([active]).getRoom(active)!;
+      vi.mocked(mx.getRoom).mockReturnValue(room);
+      vi.mocked(mx.getRooms).mockReturnValue([room]);
+      mx.emit(ClientEvent.Room, room);
+      const [back] = await vi.waitFor(async () => {
+        const rows = await disk.roomWork(active, 1);
+        expect(rows[0]).toMatchObject({ trust: [agent], cursor: null, count: 1 });
+        expect(rows[1]).toEqual([]);
+        return rows;
+      });
+      expect(back?.epoch).not.toBe(away?.epoch);
+      return back!;
+    } finally {
+      history.stop();
+    }
+  };
+  return { peer, trustedClient };
+};
+
+it.each(['reconverged', 'incompatible'])(
+  'handles a %s peer closing without waking the visible palette',
+  async (kind) => {
+    const baseUrl = `https://recall-${kind}.example.test`;
+    const session = recallLogin(baseUrl);
+    localStorage.setItem(recallSettingsKey(session), '{"mode":"keywords"}');
+    const { peer, trustedClient } = await peerTrustFixture(session);
+    const mx = trustedClient([active, quiet], baseUrl);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const palette = renderHook(
+      ({ query }) => ({
+        ...useRecallRuntime(mx),
+        palette: useCommandPaletteRecall(query, true, false),
+      }),
+      { wrapper: wrapRecall(mx), initialProps: { query: parseRecallQuery('"archive prose"') } }
+    );
+    try {
+      const { history } = palette.result.current.runtime!;
+      await act(() => settled(history));
+      const ids = () => palette.result.current.palette?.items.map(({ id }) => id);
+      await waitFor(() => expect(ids()).toEqual([recallTargetKey('message', quiet, '$archive')]));
+      const key = recallTargetKey('message', active, '$ordinary');
+      const held = (await history.resolve([key])).get(key)!;
+      expect(history.current(held)).toBe(true);
+      const before = palette.result.current.revision;
+      const converged = kind === 'reconverged';
+      const taken = await peer(converged);
+      expect(palette.result.current.revision).toBe(before);
+      const begin = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'beginRoom');
+      const page = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+      const work = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'roomWork');
+      const read = vi.spyOn(source, 'loadCachedEventsAcrossRoomScopes');
+      const timer = vi.spyOn(window, 'setTimeout');
+      const query = parseRecallQuery('"ordinary prose"');
+      palette.rerender({ query });
+      if (converged) {
+        await waitFor(() => expect(ids()).toEqual([key]));
+        expect(history.coverage().limited).toBe(false);
+        expect(work.mock.calls).toEqual([[active, expect.any(Number)]]);
+      } else {
+        await waitFor(() => expect(history.coverage().limited).toBe(true));
+        expect(ids()).toEqual([]);
+        const parked = () => timer.mock.calls.filter(([, delay]) => (delay ?? 0) > 10_000);
+        const retry = await waitFor(() => {
+          const callback = parked()[0]?.[0];
+          if (typeof callback !== 'function') throw new Error('No parked retry');
+          return callback;
+        });
+        const now = Date.now;
+        vi.spyOn(Date, 'now').mockImplementation(() => now() + 16_000);
+        await act(async () => {
+          await history.search(query, false);
+          retry();
+          await vi.waitFor(() => expect(parked()).toHaveLength(2));
+          expect(work.mock.calls).toEqual(Array(2).fill([active, expect.any(Number)]));
+        });
+        expect(history.coverage().limited).toBe(true);
+        expect(ids()).toEqual([]);
+        const disk = (await store.openRecallKeywordHistory(session))!;
+        expect((await disk.roomWork(active, 1))[0]).toEqual(taken);
+      }
+      expect(history.current(held)).toBe(false);
+      expect(begin).not.toHaveBeenCalled();
+      expect(page).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      palette.unmount();
+      removeSession(session);
+      clearRecallSettings(session);
+    }
+  }
+);
+
+it('repairs an archive save delivered during the compatible epoch acknowledgement', async () => {
+  const session = 'persistent-trust-epoch-ack';
+  const { peer, trustedClient } = await peerTrustFixture(session);
+  const history = start(trustedClient([active]), session);
+  try {
+    await settled(history);
+    const taken = await peer(true);
+    let acknowledging = false;
+    const unblock = deferred<void>();
+    const send = history.worker.send;
+    vi.spyOn(history.worker, 'send').mockImplementation(async (work) => {
+      const result = await send(work);
+      if (work.action === 'room' && work.epoch === taken.epoch) {
+        acknowledging = true;
+        await unblock.promise;
+      }
+      return result;
+    });
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    try {
+      await vi.waitFor(() => expect(acknowledging).toBe(true));
+      await saveRoomEventsToCacheCommitted(session, active, [
+        raw(active, '$download', 'downloaded albatross'),
+      ]);
+    } finally {
+      unblock.resolve();
+    }
+    const disk = (await store.openRecallKeywordHistory(session))!;
+    await vi.waitFor(async () => {
+      const [state, dirty] = await disk.roomWork(active, 1);
+      expect(state).toMatchObject({ epoch: taken.epoch, cursor: null, count: 2 });
+      expect(dirty).toEqual([]);
+    });
+    expect(
+      (await searchRanks(history, parseRecallQuery('"downloaded albatross"'), false))?.map(
+        ({ key }) => key
+      )
+    ).toEqual([recallTargetKey('message', active, '$download')]);
+  } finally {
+    history.stop();
+  }
+});
+
 it.each(['represented sender', 'first receipt'])(
   'reclaims a %s trust conflict once on foreground after the offline peer closes',
   async (kind) => {

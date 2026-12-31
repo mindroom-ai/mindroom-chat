@@ -52,6 +52,7 @@ export type RecallWorkResult = {
   evicted?: string[];
   ranks?: RecallWordRank[];
   stamps?: Map<string, string>;
+  staleRooms?: Map<string, string>;
   scores?: (RecallRank & { score: number })[];
   state?: KeywordRoom;
   parked?: boolean;
@@ -111,6 +112,7 @@ export function createRecallWorkHandler() {
       }
       case 'search': {
         const stamps = new Map<string, string>();
+        const staleRooms = new Map<string, string>();
         let ranks: RecallWordRank[] | undefined;
         if (snapshot) {
           try {
@@ -121,7 +123,7 @@ export function createRecallWorkHandler() {
               shadows,
               work.query,
               work.titlesOnly,
-              stamps
+              { stamps, staleRooms }
             );
           } catch {
             disconnected = true;
@@ -134,7 +136,12 @@ export function createRecallWorkHandler() {
           const stamp = memory.stamp(key);
           if (stamp !== undefined && !stamps.has(key)) stamps.set(key, stamp);
         }
-        return { ranks, stamps, ...(memoryOnly && { unavailable: disconnected }) };
+        return {
+          ranks,
+          stamps,
+          ...(!memoryOnly && staleRooms.size && { staleRooms }),
+          ...(memoryOnly && { unavailable: disconnected }),
+        };
       }
       case 'score':
         return { scores: rankRecallVectors(work.query, work.block, work.previous) };
