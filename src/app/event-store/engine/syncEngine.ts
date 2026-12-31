@@ -36,6 +36,7 @@ import {
   subscribeCacheStoreRevocation,
   captureCacheStoreWriteLease,
 } from '../cache/db';
+import { activeSyncEngines } from './activeSyncEngines';
 import { createEngineWriteThrough, type EngineWriteThrough } from './engineWriteThrough';
 import { createEngineGapTracker, type EngineGapTracker } from './engineGapTracker';
 import { createEnginePersistFacade, type EnginePersistFacade } from './enginePersistFacade';
@@ -52,10 +53,8 @@ import type { OfflineConnection } from './offlineConnection';
 
 const LIVE_SYNC_STATES: ReadonlySet<string> = new Set(['PREPARED', 'SYNCING', 'CATCHUP']);
 
-const activeEngineStops = new WeakMap<MatrixClient, () => void>();
-
 export const stopSyncEngineForClient = (mx: MatrixClient): void => {
-  activeEngineStops.get(mx)?.();
+  activeSyncEngines.get(mx)?.stop();
 };
 
 const isLiveSyncState = (state?: SyncState | null): boolean =>
@@ -221,23 +220,28 @@ export const createSyncEngine = ({
     }
   };
 
-  let recheckMembership: ((retryOnly?: boolean) => void) | undefined;
+  type MembershipCheckReason = 'event' | 'retry' | 'observed';
+  let recheckMembership: ((reason?: MembershipCheckReason) => void) | undefined;
   const membershipRecheck = () => {
     let pending = false;
-    let again = false;
+    let again: Exclude<MembershipCheckReason, 'retry'> | undefined;
     let retry = false;
+    const attempted = new Map<string, string>();
     const active = () => recheckMembership === check;
-    const verify = async () => {
+    const verify = async (onlyNew: boolean) => {
       const losses = await readRecallMembershipLosses(sessionId);
       if (!active() || !losses?.length) return;
       const joined = new Map<string, Room>();
-      const asked = losses.filter(({ roomId }) => {
+      const asked = losses.filter(({ roomId, generation }) => {
+        if (onlyNew && attempted.get(roomId) === generation) return false;
         const room = mx.getRoom(roomId);
         if (!room || !matchesEnum(room.getMyMembership(), KnownMembership.Join)) return false;
+        attempted.set(roomId, generation);
         joined.set(roomId, room);
         return true;
       });
       if (!asked.length) return;
+      retry = false;
       const { joined_rooms } = await mx.getJoinedRooms();
       const confirmed = new Set(joined_rooms);
       await clearRecallMembershipLosses(
@@ -249,33 +253,42 @@ export const createSyncEngine = ({
           matchesEnum(joined.get(roomId)?.getMyMembership(), KnownMembership.Join)
       );
     };
-    const check = (retryOnly = false) => {
-      if (retryOnly && !retry) return;
+    const check = (reason: MembershipCheckReason = 'event') => {
+      if (reason === 'retry' && !retry) return;
       if (pending) {
-        again = true;
+        if (again !== 'event') again = reason === 'observed' ? reason : 'event';
         return;
       }
-      retry = false;
+      if (reason !== 'observed') retry = false;
       pending = true;
       // One transient failure can retry on the next real batch without polling.
-      void verify()
+      void verify(reason === 'observed')
         .catch(() => {
-          retry = !retryOnly;
+          retry = reason !== 'retry';
         })
         .finally(() => {
           pending = false;
           if (again && active()) {
-            again = false;
-            check();
+            const reason = again;
+            again = undefined;
+            check(reason);
           }
         });
     };
-    return check;
+    const observeRecallLoss = (roomId: string, generation: string) => {
+      if (
+        attempted.get(roomId) !== generation &&
+        mx.getSyncState() === SyncState.Syncing &&
+        matchesEnum(mx.getRoom(roomId)?.getMyMembership(), KnownMembership.Join)
+      )
+        check('observed');
+    };
+    return { check, observeRecallLoss };
   };
 
   const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current, previous, data) => {
     if (current === SyncState.Syncing && data?.nextSyncToken)
-      recheckMembership?.(previous === current);
+      recheckMembership?.(previous === current ? 'retry' : 'event');
     const enteredLiveMode = !liveMode && isLiveSyncState(current);
     if (enteredLiveMode) liveMode = true;
     const prepared = current === SyncState.Prepared;
@@ -464,12 +477,13 @@ export const createSyncEngine = ({
 
   const start = () => {
     if (started) return;
-    const previousStop = activeEngineStops.get(mx);
-    if (previousStop && previousStop !== stop) previousStop();
-    activeEngineStops.set(mx, stop);
+    const previous = activeSyncEngines.get(mx);
+    if (previous && previous.stop !== stop) previous.stop();
     started = true;
     mx.getRooms?.().forEach(trackRoom);
-    recheckMembership = membershipRecheck();
+    const { check, observeRecallLoss } = membershipRecheck();
+    recheckMembership = check;
+    activeSyncEngines.set(mx, { stop, observeRecallLoss });
     if (mx.getSyncState() === SyncState.Syncing) recheckMembership();
     mx.on(ClientEvent.Room, trackRoom);
     mx.on(ClientEvent.Room, effectiveGapTracker.handleRoomStored);
@@ -522,7 +536,7 @@ export const createSyncEngine = ({
     if (!started) return;
     started = false;
     recheckMembership = undefined;
-    if (activeEngineStops.get(mx) === stop) activeEngineStops.delete(mx);
+    if (activeSyncEngines.get(mx)?.stop === stop) activeSyncEngines.delete(mx);
 
     try {
       // Flush first so any trailing writes make it out before cancellation.

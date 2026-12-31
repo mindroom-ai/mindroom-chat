@@ -35,6 +35,7 @@ import {
   getThreadSummaryStateSnapshot,
   subscribeToThreadSummaryState,
 } from '../event-store/threads/threadSummaryState';
+import { noteRecallMembershipLoss } from '../event-store/engine/activeSyncEngines';
 import { subscribeAgentTrust } from '../matrix/protocol/agentTrustStore';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
@@ -406,8 +407,9 @@ export function startRecallHistory(
             changed = true;
           }
         }
-        for (const id of next) {
+        for (const { roomId: id, generation } of losses) {
           fenced.add(id);
+          noteRecallMembershipLoss(mx, id, generation);
           const scan = rooms.get(id);
           if (scan) {
             dropRoom(scan);

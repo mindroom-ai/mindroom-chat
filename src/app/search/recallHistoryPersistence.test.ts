@@ -2464,3 +2464,89 @@ it('can rebuild a joined room after ordinary history derivative discard', async 
     history.stop();
   }
 });
+
+it.each(['notice', 'missed', 'denied', 'restart'] as const)(
+  'rechecks a delayed loss without another local membership transition (%s)',
+  async (mode) => {
+    const base = `https://delayed-membership-${mode}.example.test`;
+    const late = fakeClient([quiet], false, base);
+    const peer = fakeClient([quiet], false, base);
+    const authority = createSyncEngine({ mx: late.mx });
+    const engine = createSyncEngine({ mx: peer.mx });
+    const session = engine.sessionId;
+    const row = raw(quiet, '$retained', 'retained passage');
+    const key = recallTargetKey('message', quiet, row.event_id);
+    const query = parseRecallQuery('retained');
+    const membership = (
+      { mx, rooms: [room] }: ReturnType<typeof fakeClient>,
+      next: KnownMembership
+    ) => {
+      room!.updateMyMembership(next);
+      const previous = next === KnownMembership.Join ? KnownMembership.Leave : KnownMembership.Join;
+      mx.emit(RoomEvent.MyMembership, room!, next, previous);
+    };
+    const first = vi.spyOn(peer.mx, 'getJoinedRooms').mockResolvedValue({ joined_rooms: [quiet] });
+    await saveRoomEventsToCacheCommitted(session, quiet, [row]);
+    authority.start();
+    engine.start();
+    let history = start(peer.mx, session);
+    try {
+      await settled(history);
+      expect(await searchRanks(history, query, false)).toMatchObject([{ key }]);
+      membership(peer, KnownMembership.Leave);
+      await vi.waitFor(async () =>
+        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined()
+      );
+      membership(peer, KnownMembership.Join);
+      await vi.waitFor(async () =>
+        expect(await searchRanks(history, query, false)).toMatchObject([{ key }])
+      );
+      expect(first).toHaveBeenCalledOnce();
+      const held = (await history.resolve([key], true)).get(key)!;
+      const second = deferred<{ joined_rooms: string[] }>();
+      first.mockClear().mockReturnValue(second.promise);
+      if (mode === 'missed')
+        vi.spyOn(historyChanges, 'notifyHistoryCacheChange').mockImplementation(() => {});
+      membership(late, KnownMembership.Leave);
+      authority.stop();
+      await vi.waitFor(async () =>
+        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined()
+      );
+      expect(await searchRanks(history, query, false)).toEqual([]);
+      expect(history.current(held)).toBe(false);
+      expect(peer.rooms[0]!.getMyMembership()).toBe(KnownMembership.Join);
+      expect(peer.mx.getSyncState()).toBe(SyncState.Syncing);
+      await vi.waitFor(() => expect(first).toHaveBeenCalledOnce());
+      if (mode === 'restart') {
+        engine.stop();
+        second.resolve({ joined_rooms: [quiet] });
+        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined();
+        expect(await searchRanks(history, query, false)).toEqual([]);
+        const restarted = deferred<{ joined_rooms: string[] }>();
+        first.mockReturnValue(restarted.promise);
+        engine.start();
+        await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2));
+        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined();
+        restarted.resolve({ joined_rooms: [quiet] });
+      } else second.resolve({ joined_rooms: mode === 'denied' ? [] : [quiet] });
+      if (mode !== 'denied') {
+        await vi.waitFor(async () =>
+          expect(await searchRanks(history, query, false)).toMatchObject([{ key }])
+        );
+        expect(first).toHaveBeenCalledTimes(mode === 'restart' ? 2 : 1);
+      } else {
+        history.stop();
+        history = start(peer.mx, session);
+        await settled(history);
+        expect(await searchRanks(history, query, false)).toEqual([]);
+        expect(await history.resolve([key])).toEqual(new Map());
+        expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined();
+        expect(first).toHaveBeenCalledOnce();
+      }
+    } finally {
+      history.stop();
+      engine.stop();
+      authority.stop();
+    }
+  }
+);
