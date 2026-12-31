@@ -534,8 +534,12 @@ export async function startReplayServer(options = {}) {
       const st = delta.stateEvents ?? [];
       const tl = delta.timelineEvents ?? [];
       const ep = delta.ephemeralEvents ?? [];
-      if (!st.length && !tl.length && !ep.length) continue;
+      const acc = delta.accountData ?? [];
+      if (!st.length && !tl.length && !ep.length && !acc.length) continue;
       any = true;
+      for (const ev of acc) {
+        if (ev?.type) store.accountData.set(ev.type, ev);
+      }
       const completedInBatch = new Set();
       for (const ev of st) {
         store.ingestState(ev);
@@ -586,7 +590,12 @@ export async function startReplayServer(options = {}) {
         store.activeLiveStreams.delete(replyId);
       }
       if (recordSync) {
-        logRooms[roomId] = { stateEvents: st, timelineEvents: tl, ephemeralEvents: ep };
+        logRooms[roomId] = {
+          stateEvents: st,
+          timelineEvents: tl,
+          ephemeralEvents: ep,
+          accountData: acc,
+        };
       }
     }
     if (!any || !recordSync) return;
@@ -777,12 +786,15 @@ export async function startReplayServer(options = {}) {
       for (const [roomId, d] of Object.entries(entry.roomDeltas)) {
         let agg = perRoom.get(roomId);
         if (!agg) {
-          agg = { entries: [], timeline: [], ephemeral: [] };
+          agg = { entries: [], timeline: [], ephemeral: [], accountData: new Map() };
           perRoom.set(roomId, agg);
         }
         agg.entries.push({ stateEvents: d.stateEvents, timelineEvents: d.timelineEvents });
         agg.timeline.push(...d.timelineEvents);
         agg.ephemeral.push(...d.ephemeralEvents);
+        for (const ev of d.accountData) {
+          if (ev?.type) agg.accountData.set(ev.type, ev);
+        }
       }
     }
     const join = {};
@@ -813,7 +825,7 @@ export async function startReplayServer(options = {}) {
           prev_batch: `m${prevIdx}`,
         },
         ephemeral: { events: agg.ephemeral },
-        account_data: { events: [] },
+        account_data: { events: [...agg.accountData.values()] },
       };
     }
     return {
@@ -922,7 +934,6 @@ export async function startReplayServer(options = {}) {
             'v1.9',
             'v1.10',
             'v1.11',
-            'v1.12',
           ],
           unstable_features: {
             'org.matrix.e2e_cross_signing': true,
@@ -1061,8 +1072,9 @@ export async function startReplayServer(options = {}) {
         const map = rId ? rooms.get(rId)?.accountData : globalAccountData;
         if (req.method === 'PUT') {
           const content = await readJsonBody(req);
-          if (map) map.set(type, { type, content });
-          if (!rId) commitDeltas({}, [{ type, content }]);
+          const accountData = [{ type, content }];
+          if (rId) commitDeltas({ [rId]: { accountData } });
+          else commitDeltas({}, accountData);
           return json(200, {});
         }
         const ev = map?.get(type);

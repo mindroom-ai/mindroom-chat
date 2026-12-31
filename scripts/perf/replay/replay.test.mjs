@@ -2976,6 +2976,37 @@ test('server: captured global account_data update arrives in incremental /sync a
   }
 });
 
+test('server: room account data from a live entry survives incremental sync and direct reads', async (t) => {
+  const bundle = makeFixtureBundle();
+  const original = { type: 'm.fully_read', content: { event_id: '$rep1' } };
+  const updated = { type: 'm.fully_read', content: { event_id: '$rep2' } };
+  bundle.snapshot.initialSync.rooms.join[ROOM_ID].account_data = { events: [original] };
+  bundle.liveEntries = [
+    {
+      tauMs: 100,
+      response: { rooms: { join: { [ROOM_ID]: { account_data: { events: [updated] } } } } },
+    },
+  ];
+  const srv = await startReplayServer({ bundle, keepTimestamps: true });
+  t.after(srv.close);
+  const api = (url) =>
+    fetch(`${srv.baseUrl}/_matrix/client/v3${url}`, {
+      headers: { Authorization: `Bearer ${srv.accessToken}` },
+    }).then((res) => res.json());
+  const initial = await api('/sync');
+  assert.deepEqual(initial.rooms.join[ROOM_ID].account_data.events, [original]);
+  let since = initial.next_batch;
+  let room;
+  for (let i = 0; i < 4 && !room; i++) {
+    const inc = await api(`/sync?since=${since}&timeout=250`);
+    room = inc.rooms.join[ROOM_ID];
+    since = inc.next_batch;
+  }
+  assert.deepEqual(room?.account_data.events, [updated]);
+  const path = `/user/${encodeURIComponent(VIEWER)}/rooms/${encodeURIComponent(ROOM_ID)}/account_data/m.fully_read`;
+  assert.deepEqual(await api(path), updated.content);
+});
+
 test('capture: requires matching --device-id for live capture and refuses --out inside a git repo', async () => {
   const parsed = parseCaptureArgs([
     '--homeserver',

@@ -279,7 +279,7 @@ function remapStateKey(event, ctx) {
 
 /** Copy-on-write remapper for a full Matrix event (including bundled `unsigned.m.relations`). */
 export function remapEvent(event, ctx, { stampTs } = {}) {
-  if (!isRecord(event)) return event;
+  if (!isRecord(event) || ctx.preserveEvent) return event;
   const nextId = isEventId(event.event_id) ? ctx.mapEv(event.event_id) : event.event_id;
   const nextRoom = isRoomId(event.room_id) ? ctx.mapRm(event.room_id) : event.room_id;
   const nextRedacts = isEventId(event.redacts) ? ctx.mapEv(event.redacts) : event.redacts;
@@ -449,6 +449,7 @@ export function createReplayMultiplier(bundle, options = {}) {
     k,
     gen,
     deltaMs,
+    preserveEvent: keepTimestamps && gen === 0,
     mapEv: (id) => mapEventId(id, r, k, gen, liveCreatedIds),
     mapRm: (id) => mapRoomId(id, r),
     suffixId: (id) => {
@@ -820,8 +821,19 @@ export function createReplayMultiplier(bundle, options = {}) {
         const out = remapEphemeralEvent(roomId, ev, ctx, nowMs);
         if (out) ephemeralEvents.push(out);
       }
-      if (stateEvents.length || timelineEvents.length || ephemeralEvents.length) {
-        outRooms[roomId] = { stateEvents, timelineEvents, ephemeralEvents };
+      const accountData = k === 0 ? (roomData?.account_data?.events ?? []) : [];
+      if (
+        stateEvents.length ||
+        timelineEvents.length ||
+        ephemeralEvents.length ||
+        accountData.length
+      ) {
+        outRooms[roomId] = {
+          stateEvents,
+          timelineEvents,
+          ephemeralEvents,
+          ...(accountData.length ? { accountData } : {}),
+        };
       }
     }
     if (r === 0 && k === 0) {
@@ -955,7 +967,7 @@ export function createReplayMultiplier(bundle, options = {}) {
   }
 
   for (const acc of snapshot.initialSync?.account_data?.events ?? []) {
-    globalAccountData.push(remapGlobalAccountDataEvent(acc, 0));
+    globalAccountData.push(keepTimestamps ? acc : remapGlobalAccountDataEvent(acc, 0));
   }
 
   // Ordered warmup deltas for staggered copies (k > 0) during [0, offset_k],
@@ -1001,6 +1013,7 @@ export function createReplayMultiplier(bundle, options = {}) {
       dest.stateEvents.push(...delta.stateEvents);
       dest.timelineEvents.push(...delta.timelineEvents);
       dest.ephemeralEvents.push(...delta.ephemeralEvents);
+      if (delta.accountData?.length) (dest.accountData ??= []).push(...delta.accountData);
     };
 
     if (liveEntries.length === 0) return { rooms, accountData };
