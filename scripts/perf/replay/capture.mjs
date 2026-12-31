@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const EPHEMERAL_TYPES = ['m.typing', 'm.receipt', 'io.mindroom.live', 'io.mindroom.subagents'];
 const DEFAULT_MAX_BLOB_BYTES = 2 * 1024 * 1024;
-const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+export const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const trimSlash = (url) => url.replace(/\/+$/, '');
 
 /** Inline JSON filter passed via GET /_matrix/client/v3/sync?filter=... (strictly GET-only). */
