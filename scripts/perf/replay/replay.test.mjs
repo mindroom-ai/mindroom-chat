@@ -3344,6 +3344,43 @@ test('server: drops seeded and live redacted edit bundles and falls back to an e
   );
 });
 
+test('server: an older bundled edit replaces a redacted bundle on re-observation', async (t) => {
+  const bundle = makeFixtureBundle();
+  bundle.liveEntries = [];
+  const root = bundle.snapshot.rooms[ROOM_ID].threads[0];
+  const edit = (event_id, offset) => ({
+    event_id,
+    type: root.type,
+    sender: root.sender,
+    origin_server_ts: BASE_TS + offset,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: root.event_id },
+      'm.new_content': { body: 'Guide' },
+    },
+  });
+  const newer = edit('$bundle-new', 2);
+  const older = edit('$bundle-old', 1);
+  const bundled = (replacement) => ({
+    ...root,
+    unsigned: {
+      ...root.unsigned,
+      'm.relations': { ...root.unsigned['m.relations'], 'm.replace': replacement },
+    },
+  });
+  bundle.snapshot.rooms[ROOM_ID].threads[0] = bundled(newer);
+  bundle.snapshot.initialSync.rooms.join[ROOM_ID].timeline.events = [
+    { event_id: '$redaction', type: 'm.room.redaction', redacts: newer.event_id, content: {} },
+    bundled(older),
+  ];
+  const srv = await startReplayServer({ bundle, keepTimestamps: true });
+  t.after(srv.close);
+  const eventPath = `/_matrix/client/v3/rooms/${encodeURIComponent(ROOM_ID)}/event/${encodeURIComponent(root.event_id)}`;
+  const result = await fetch(`${srv.baseUrl}${eventPath}`, {
+    headers: { Authorization: `Bearer ${srv.accessToken}` },
+  }).then((res) => res.json());
+  assert.deepEqual(result.unsigned['m.relations']['m.replace'], older);
+});
+
 test('multiplier: keep-timestamps plays recorded live traffic exactly once', () => {
   const bundle = makeFixtureBundle();
   const response = bundle.liveEntries[0].response;

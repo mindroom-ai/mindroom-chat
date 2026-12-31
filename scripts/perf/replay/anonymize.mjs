@@ -715,6 +715,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     }
   }
 
+  const barePreviews = new Map();
   function fieldKey(key, parent, loc, ctx, inArgs, literalKeys) {
     const location = loc.slice(0, -1);
     const countKey = (v, rule) => {
@@ -728,8 +729,13 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         : countKey(scrub.text(key, ctx), 'content_keys');
     if (parent === 'previews' && loc.length === 2) {
       const timed = /^(\d+)_([\s\S]+)$/.exec(key);
-      const url = scrub.url(timed?.[2] ?? key);
-      return countKey(previewKey(url, timed ? Number(timed[1]) : undefined) ?? url, 'url_keys');
+      const url = timed?.[2] ?? key;
+      const ts = timed ? Number(timed[1]) : undefined;
+      const alias = scrub.url(url);
+      const canonical = previewKey(alias, ts) ?? alias;
+      const bare = previewKey(scrub.url(url, true), ts);
+      if (bare && bare !== canonical) barePreviews.set(bare, canonical);
+      return countKey(canonical, 'url_keys');
     }
     if (parent === 'io.mindroom.inline_media' && key.startsWith('mxc://'))
       return countKey(scrub.id(key), 'mxc_keys');
@@ -868,7 +874,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       /^(?:v1:|s1_)/.test(value)
     )
       return value.replace(/(?<=^v1:|^s1_|^s1_[A-Za-z0-9_-]{16}_)[A-Za-z0-9_-]{16}/g, scrub.alias);
-    if (urls.test(value) && !/\s/.test(value)) {
+    if (key !== 'body' && urls.test(value) && !/\s/.test(value)) {
       scrub.count('urls');
       return scrub.url(value);
     }
@@ -1069,6 +1075,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   const cloneSnapshot = walk(snapshot, ['snapshot'], message());
   const cloneLive = walk(live, ['live'], message());
   const clonePreviews = previews ? walk(previews, ['previews'], message()) : undefined;
+  for (const [bare, canonical] of barePreviews) clonePreviews[bare] = clonePreviews[canonical];
   const cloneManifest = walk(
     { ...manifest, blobIndex: {}, anonymized: true },
     ['manifest'],

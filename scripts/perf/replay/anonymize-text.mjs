@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { parseMxcUri } from './capture.mjs';
+import { parseMxcUri, trimMessageLink } from './capture.mjs';
 
 const set = (v) => new Set(v.trim().split(/\s+/));
 const words = /[\p{L}\p{Nd}]+/gu;
@@ -85,7 +85,7 @@ const phrases =
 const command =
   /(?<![\w/])(?:!(?:model|help|agents|agent|schedule|cancel|status|tools|clear|reset|stop|resume|version)|\/(?:goal|me|notice|shrug|topic|join|leave|invite|kick|ban|unban|nick|poll|help|clear|thread|compact))\b/u;
 const webUrl = /^(https?:\/\/|ftp:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
-const urlToken = /(?:\b(?:https?|mxc|ftp):\/\/|\bwww\.|\bmailto:)[^\s<>"`\\]+/iu;
+const urlToken = /(?:\b(?:https?|mxc|ftp):\/\/|\bwww\.|\bmailto:)[^\s<>"'`\\]+/iu;
 const mxidToken =
   /(?<![\p{L}\p{Nd}_])(?:[@#!][\w.=/+-]+:(?:\[[0-9a-f:]+\]|[\w.-]+)(?::\d+)?|![\w.-]{16,}|\$[\w+=/-]+(?::[\w.-]+(?::\d+)?)?)/u;
 const mxid =
@@ -280,7 +280,8 @@ export function collectWords(value, vocabulary, hostSizes) {
     for (const [word] of value.matchAll(words))
       if (word.length >= 3) vocabulary.add(word.toLowerCase());
     if (hostSizes && /[\u0080-\u{10FFFF}]/u.test(value)) {
-      for (const [url] of value.matchAll(new RegExp(urlToken, 'giu'))) {
+      for (const [raw] of value.matchAll(new RegExp(urlToken, 'giu'))) {
+        const url = trimMessageLink(raw);
         const written = /^www\./i.test(url) ? `https://${url}` : url;
         const host = webUrl.exec(written)?.[2].split('@').at(-1).replace(/:\d+$/, '');
         const canonical = host && /[\u0080-\u{10FFFF}]/u.test(host) && URL.parse(written)?.hostname;
@@ -510,13 +511,15 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     }
     return `:${String(ports.get(value)).padStart(raw.length, '0')}`;
   }
-  function webHost(v) {
+  const hostKey = (host, bare) => `${bare ? 'bare:' : ''}${host.replace(/\.$/, '').toLowerCase()}`;
+  function webHost(v, bare) {
     const [, hostname = v, explicitPort = ''] = /^(\[[^\]]+\]|[^:]+)(:\d+)?$/.exec(v) ?? [];
     const port = webPort(explicitPort);
     const plain = hostname.replace(/\.$/, '').toLowerCase();
     if (plain === viewerDomain?.toLowerCase().replace(/:\d+$/, '')) return viewerAlias + port;
     if (publicHosts.has(plain)) return hostname + port;
-    if (hosts.has(plain)) return hosts.get(plain) + port;
+    const key = hostKey(hostname, bare);
+    if (hosts.has(key)) return hosts.get(key) + port;
     // Match the hostname class tested by rich-text/MessageLink.tsx. No generated name resolves
     // to a private service. Matrix server aliases are independent of browser destination names.
     const canIcon =
@@ -538,7 +541,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       const prefix = plain.startsWith('www.') ? 'www.' : '';
       const size = Math.min(hostSizes?.get(plain) ?? Infinity, hostname.length) - prefix.length;
       // ZZ is undelegated; bare www links still need a TLD that linkify recognizes.
-      const suffix = canIcon ? (prefix ? '.example.com' : '.zz') : '.test';
+      const suffix = canIcon ? (bare ? '.example.com' : '.zz') : '.test';
       const n = Math.max(1, size - suffix.length);
       const name = hostname
         .slice(prefix.length)
@@ -565,7 +568,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       }
     }
     usedHosts.add(result);
-    hosts.set(plain, result);
+    hosts.set(key, result);
     return result + port;
   }
   function server(v) {
@@ -610,14 +613,15 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     }
   }
   const repoPart = (v) => opaqueId(v.toLowerCase());
-  function rewriteUrl(value) {
+  function rewriteUrl(value, barePreview = false) {
     const bare = /^www\./i.test(value);
     const written = bare ? `https://${value}` : value;
     const parsed = URL.parse(written);
     const original = webUrl.exec(written);
+    if (barePreview && (!parsed || !hosts.has(hostKey(parsed.hostname, true)))) return;
     if (!parsed || !original) return urlAlias(value);
     const [, scheme, authority, path, query, hash] = original;
-    const canonical = urlAlias(parsed.href);
+    const canonical = urlAlias(parsed.href, bare || barePreview);
     const [, , aliasedAuthority, aliasedPath, aliasedQuery = '', aliasedHash = ''] =
       webUrl.exec(canonical);
     const port = /:(\d+)$/.exec(authority)?.[1];
@@ -640,8 +644,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     const alias = URL.parse(result)?.href === URL.parse(canonical)?.href ? result : canonical;
     return bare ? alias.slice(8) : alias;
   }
-  function urlAlias(value) {
-    if (urls.has(value)) return urls.get(value);
+  function urlAlias(value, bare = false) {
+    const key = bare ? `bare:${value}` : value;
+    if (urls.has(key)) return urls.get(key);
     const match = webUrl.exec(value);
     let result;
     if (value.startsWith('mxc://')) result = id(value);
@@ -696,9 +701,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
           : matrix && hash
             ? `#${mlink(hash.slice(1))}`
             : pathPart(hash);
-      result = `${scheme}${user}${webHost(host)}${matrix ? mlink(path) : pathname}${search}${anchor}`;
+      result = `${scheme}${user}${webHost(host, bare)}${matrix ? mlink(path) : pathname}${search}${anchor}`;
     } else result = pathPart(value);
-    urls.set(value, result);
+    urls.set(key, result);
     return result;
   }
   function rewriteQuery(query, transform) {
@@ -833,13 +838,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       }
       if (groups.paste) return pasteName(match);
       if (groups.url) {
-        let tail = /[.,;!?)\]}]+$/.exec(match)?.[0] ?? '';
-        if (
-          tail.startsWith(')') &&
-          (match.match(/\(/g)?.length ?? 0) >= (match.match(/\)/g)?.length ?? 0)
-        )
-          tail = tail.slice(1);
-        return rewriteUrl(match.slice(0, match.length - tail.length)) + tail;
+        const url = trimMessageLink(match);
+        return rewriteUrl(url) + match.slice(url.length);
       }
       if (groups.mxid) {
         if (match.startsWith('$') && input[offset + match.length] === '$')
@@ -885,8 +885,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     const start = /^-?(?:0\.0*)?/.exec(printed)[0].length;
     const end = printed.length - (/^-?\d+?(0+)$/.exec(printed)?.[1].length ?? 0);
     const editable = [...printed].map((d, i) => /\d/.test(d) && i >= start && i < end);
-    let best = -value || 1;
-    let score = Math.abs(String(best).length - printed.length);
+    let best = value === 0 ? 1 : 0,
+      score = Infinity;
     for (let i = 0; i < 1024; i++) {
       const proposal = printed.replace(/\d/g, (d, at) => {
         if (!editable[at]) return d;

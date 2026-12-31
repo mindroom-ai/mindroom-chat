@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { find } from 'linkifyjs';
 import { anonymize } from './anonymize.mjs';
 import { collectWords, createTextScrubber } from './anonymize-text.mjs';
+import { lookupPreviewKey, messageLinks } from './capture.mjs';
 import { compareBundles, wrappedLines } from './fidelity.mjs';
 
 const digest = (bytes) => crypto.createHash('sha256').update(bytes).digest();
@@ -1367,6 +1368,11 @@ test('scrubs large rounded argument numbers without leaking or throwing', () => 
   }
 });
 
+test('uses a source-independent numeric fallback when every draw overflows', () => {
+  const scrub = createTextScrubber(() => 0.99999, new Set(), undefined, reportObject());
+  assert.equal(scrub.number(1.23456e234), 0);
+});
+
 test('only retains versions in complete public model names', () => {
   const scrub = createTextScrubber(randomFrom(36), new Set(), undefined, reportObject());
   for (const [name, shape] of [
@@ -1593,4 +1599,59 @@ test('short and internationalized aliases keep their width, previews, and favico
   );
   assert.equal(new URL(internationalAlias).href, first.href);
   assert.equal(second.hostname.length, new URL(punycodeOnly).hostname.length);
+});
+
+test('separates explicit and bare www aliases without losing previews', (t) => {
+  const url = 'https://www.例子.公司/abc';
+  const canonical = new URL(url).href;
+  const body = `Read the guide: ${url}`;
+  const { input, out } = fixture(t, { extra: { body: `${body}\n${url.slice(8)}` } });
+  fs.writeFileSync(
+    path.join(input, 'previews.json'),
+    JSON.stringify({
+      [`60000_${canonical}`]: { 'og:title': 'Guide' },
+      [`${new URL(canonical).origin}/favicon.ico`]: { 'og:image': ids.png },
+    })
+  );
+  anonymize({ in: input, out, seed: 8 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const { content } = readJson(out, 'snapshot.json').rooms[primaryRoomId].threads[0];
+  const [line, bare] = content.body.split('\n');
+  assert.equal(line.length, body.length);
+  assert.equal(wrappedLines(line, 340), 1);
+  const explicit = new URL(messageLinks(line, false)[0]);
+  const implicit = new URL(find(bare, { defaultProtocol: 'https' })[0].href);
+  assert.match(explicit.hostname, /\.zz$/);
+  assert.match(implicit.hostname, /\.example\.com$/);
+  const previews = readJson(out, 'previews.json');
+  for (const alias of [explicit, implicit]) {
+    assert.ok(lookupPreviewKey(previews, alias.href, 60_000));
+    assert.ok(lookupPreviewKey(previews, `${alias.origin}/favicon.ico`));
+  }
+});
+
+test('ends a plain body URL before Markdown punctuation and keeps its shared preview', (t) => {
+  const url = 'https://github.com/a/b';
+  const { input, out, source } = fixture(t, {
+    extra: { body: `[Name](${url})'s code`, formatted_body: undefined, format: undefined },
+  });
+  const room = source.snapshot.rooms[ids.room];
+  room.threadRelations[ids.root].push(
+    event('$anchor', { formatted_body: `<a href="${url}">Name</a>` })
+  );
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(source.snapshot));
+  fs.writeFileSync(
+    path.join(input, 'previews.json'),
+    JSON.stringify({ [`60000_${url}`]: { 'og:title': 'Guide' } })
+  );
+  anonymize({ in: input, out, seed: 8 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const clone = readJson(out, 'snapshot.json').rooms[primaryRoomId];
+  const [alias] = messageLinks(clone.threads[0].content.body, false);
+  const [anchor] = messageLinks(
+    Object.values(clone.threadRelations)[0].at(-1).content.formatted_body,
+    true
+  );
+  assert.equal(alias, anchor);
+  assert.ok(lookupPreviewKey(readJson(out, 'previews.json'), alias, 60_000));
 });

@@ -368,6 +368,14 @@ export function lookupPreviewKey(previews, url, ts) {
   if (Object.hasOwn(previews, key)) return key;
 }
 
+export function trimMessageLink(raw) {
+  const trailing = /[.,!?:;\]}]+$/;
+  let url = raw.replace(trailing, '');
+  while (url.endsWith(')') && url.split(')').length > url.split('(').length)
+    url = url.slice(0, -1).replace(trailing, '');
+  return url;
+}
+
 export function messageLinks(value, html) {
   const body = decodeUrlEntities(value);
   const links = [];
@@ -377,11 +385,8 @@ export function messageLinks(value, html) {
     ))
       links.push((quoted ?? single ?? unquoted).trim());
   }
-  for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi)) {
-    let url = raw.replace(/[.,!?:;]+$/, '');
-    while (/\)$/.test(url) && url.split(')').length > url.split('(').length) url = url.slice(0, -1);
-    links.push(url.replace(/\]+$/, ''));
-  }
+  for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi))
+    links.push(trimMessageLink(raw));
   return links.map((url) => (/^www\./i.test(url) ? `https://${url}` : url));
 }
 
