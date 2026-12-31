@@ -95,18 +95,30 @@ const isThreadReturningToSpaceThreads = (
   );
 };
 
-function SpaceThreadsRenderGate({ pending }: { pending: Promise<never> | undefined }) {
+function SpaceThreadsRenderGate({
+  pending,
+  toolbarVisit,
+}: {
+  pending: Promise<never> | undefined;
+  toolbarVisit: number;
+}) {
   if (pending) use(pending);
-  return <SpaceThreadsPage />;
+  return <SpaceThreadsPage toolbarVisit={toolbarVisit} />;
 }
 
-function SpaceThreadsParkingBoundary({ dormant }: { dormant: boolean }) {
+function SpaceThreadsParkingBoundary({
+  dormant,
+  toolbarVisit,
+}: {
+  dormant: boolean;
+  toolbarVisit: number;
+}) {
   // Hidden Activity disconnects effects but still renders. Suspend only the list, with a
   // promise scoped to this keyed visit that the gate stops reading when the list is visible.
   const [pending] = useState(() => new Promise<never>(() => {}));
   return (
     <Suspense fallback={null}>
-      <SpaceThreadsRenderGate pending={dormant ? pending : undefined} />
+      <SpaceThreadsRenderGate pending={dormant ? pending : undefined} toolbarVisit={toolbarVisit} />
     </Suspense>
   );
 }
@@ -134,7 +146,7 @@ export function SpaceSectionPage() {
   const [visit, setVisit] = useState<SpaceThreadsVisit | undefined>(() =>
     isOnSpaceThreads ? { mx, space, sessionId, search: location.search, key: 0 } : undefined
   );
-  const [prevRoute, setPrevRoute] = useState({ isOnSpaceThreads, phone });
+  const [prevRoute, setPrevRoute] = useState({ isOnSpaceThreads, phone, toolbarVisit: 0 });
   const [slidingForward, setSlidingForward] = useState(false);
 
   const sameScope = visit?.space === space && visit.mx === mx && visit.sessionId === sessionId;
@@ -178,7 +190,15 @@ export function SpaceSectionPage() {
     setVisit(undefined);
   }
   if (prevRoute.isOnSpaceThreads !== isOnSpaceThreads || prevRoute.phone !== phone) {
-    setPrevRoute({ isOnSpaceThreads, phone });
+    // A desktop park keeps cards and committed filters, not the toolbar's drafts or focus.
+    const resetToolbar =
+      !phone &&
+      (keepParked || (isOnSpaceThreads && !prevRoute.isOnSpaceThreads && prevRoute.phone));
+    setPrevRoute({
+      isOnSpaceThreads,
+      phone,
+      toolbarVisit: prevRoute.toolbarVisit + (resetToolbar ? 1 : 0),
+    });
     setSlidingForward(
       phone && keepParked && prevRoute.phone && prevRoute.isOnSpaceThreads && canPlayLiveSlide()
     );
@@ -232,7 +252,10 @@ export function SpaceSectionPage() {
                 <AllThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
                   <Activity key={visit?.key} mode={stage.underVisible ? 'visible' : 'hidden'}>
                     <SecondThreadOverviewHost>
-                      <SpaceThreadsParkingBoundary dormant={!phone && !stage.underVisible} />
+                      <SpaceThreadsParkingBoundary
+                        dormant={!phone && !stage.underVisible}
+                        toolbarVisit={prevRoute.toolbarVisit}
+                      />
                     </SecondThreadOverviewHost>
                   </Activity>
                 </AllThreadsPassiveContext.Provider>

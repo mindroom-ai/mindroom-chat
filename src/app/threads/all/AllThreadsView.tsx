@@ -43,7 +43,13 @@ const insetsFor = (memory: AllThreadsSessionMemory, scopeKey: string) =>
 const rememberInsets = (memory: AllThreadsSessionMemory, scopeKey: string) =>
   insetsFor(memory, scopeKey) ?? (memory.insets = { scopeKey });
 
-export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
+export function AllThreadsView({
+  scope,
+  toolbarVisit,
+}: {
+  scope: AllThreadsScope;
+  toolbarVisit?: number | undefined;
+}) {
   const { t } = useTranslation();
   const passive = usePassivePeek();
   const paused = usePanePaused();
@@ -217,7 +223,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
 
       <div key={scopeKey} className={css.ThreadPage} style={style}>
         {showOverview && (
-          <FilterBarSlot parentOwnsInset onHeight={rememberToolbar}>
+          <FilterBarSlot key={toolbarVisit} parentOwnsInset onHeight={rememberToolbar}>
             <RoomThreadOverview
               crossRoomDsl
               view="space"
