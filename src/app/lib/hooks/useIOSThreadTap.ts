@@ -12,19 +12,35 @@ import { usePanePaused } from './usePaneCollapsed';
 /** WebKit can drop or retarget a tap's click when live content changes during the touch. */
 export function useIOSThreadTap(
   selector: string,
-  enabled: boolean,
   scopeKey: string,
-  hold?: (owner: Element) => (() => void) | undefined
+  {
+    enabled = true,
+    paintOnly = false,
+    hold,
+  }: {
+    enabled?: boolean;
+    paintOnly?: boolean;
+    hold?: (owner: Element) => (() => void) | undefined;
+  } = {}
 ) {
   const cancelRef = useRef<() => void>(undefined);
   const pointerDown = useRef<{
     owner: WeakRef<Element>;
     target?: WeakRef<Element>;
     id: number;
+    selectable: boolean;
   }>(undefined);
   const paused = usePanePaused();
-  const active = enabled && !paused;
+  const available = enabled && !paused;
+  const active = available && !paintOnly;
   useLayoutEffect(() => () => cancelRef.current?.(), [active, scopeKey]);
+  useLayoutEffect(
+    () => () => {
+      // A scope change can reuse the option node, so keep the receipt but disable activation.
+      if (pointerDown.current) pointerDown.current.selectable = false;
+    },
+    [scopeKey]
+  );
 
   const ownerAt = (scope: HTMLElement, leaf: Element) => {
     const owner = leaf.closest(selector);
@@ -34,7 +50,7 @@ export function useIOSThreadTap(
     if (!event.isPrimary) return;
     pointerDown.current = undefined;
     const { currentTarget, target, pointerId } = event;
-    if (!active || !isIOS() || event.pointerType !== 'touch' || !(target instanceof Element))
+    if (!available || !isIOS() || event.pointerType !== 'touch' || !(target instanceof Element))
       return;
     const owner = ownerAt(currentTarget, target);
     if (owner)
@@ -42,6 +58,8 @@ export function useIOSThreadTap(
         owner: new WeakRef(owner),
         target: new WeakRef(target),
         id: pointerId,
+        // A paint-only row can become selectable before its compatibility click arrives.
+        selectable: active,
       };
   };
 
@@ -57,28 +75,34 @@ export function useIOSThreadTap(
     )
       return;
     pointerDown.current = undefined;
-    // If the owner disappeared, touchend may never arrive and the click can hit another action.
-    if (!event.currentTarget.contains(down.owner.deref() ?? null)) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
+    const owner = down.owner.deref();
+    // A live update can move the original row aside even if it is still mounted.
+    if (
+      down.selectable &&
+      owner &&
+      event.currentTarget.contains(owner) &&
+      owner.contains(event.target)
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
   };
 
   const onTouchStart = (event: ReactTouchEvent<HTMLElement>) => {
     const down = pointerDown.current;
     const { currentTarget: scope, target: leaf, nativeEvent: start } = event;
-    // Touch identifiers are not pointer IDs; list motion accepts -1 for an unknown ID.
-    const pointerId = down && down.target?.deref() === leaf ? down.id : -1;
+    const paired = down?.target?.deref() === leaf ? down : undefined;
     // Consume the pairing, but keep the owner receipt in case WebKit dispatches a click later.
     if (down) down.target = undefined;
-    if (!active || !isIOS() || event.defaultPrevented) return;
+    if (!active || paired?.selectable === false || !isIOS() || event.defaultPrevented) return;
+    // Touch identifiers are not pointer IDs; list motion accepts -1 for an unknown ID.
+    const pointerId = paired?.id ?? -1;
     const touch = start.touches[0];
     if (start.touches.length !== 1 || !touch || !(leaf instanceof Element)) return;
     const owner = ownerAt(scope, leaf);
     const live = () =>
       scope.isConnected &&
-      scope.contains(owner) &&
-      leaf.closest(selector) === owner &&
+      ownerAt(scope, leaf) === owner &&
       !leaf.closest('[inert], [hidden], :disabled');
     const view = scope.ownerDocument.defaultView;
     if (!owner || !view || !live()) return;

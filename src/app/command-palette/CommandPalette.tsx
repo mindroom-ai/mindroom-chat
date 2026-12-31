@@ -338,8 +338,8 @@ export function CommandPalette({
   const parsed = useMemo(() => parseRecallQuery(query), [query]);
   const searchText = parsed.text;
   const pageId = page?.id;
-  const listed = [tab, pageId, chatStart?.person.id, query].join();
-  const pressedThread = heldThread?.scope === listed ? heldThread : undefined;
+  const listScope = [tab, pageId, chatStart?.person.id, query].join();
+  const pressedThread = heldThread?.scope === listScope ? heldThread : undefined;
   const ios = isIOS();
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
@@ -554,17 +554,20 @@ export function CommandPalette({
   const canBridge = !offline && pin && recall?.ready === false && previousSections.length > 0;
   const bridging = canBridge && items.every(isMessageSearchAction);
   const displayedSections = bridging ? previousSections : visibleSections;
-  const threadTap = useIOSThreadTap(THREAD_OPTION, !bridging, listed, (owner) => {
-    const itemId = owner.getAttribute('data-item-id');
-    const item = items.find(({ id }) => id === itemId);
-    if (item?.kind !== 'thread') return undefined;
-    const held: PressedPaletteThread & { scope: string } = {
-      id: item.id,
-      scope: listed,
-      origin: getPaletteThreadOrigin(item),
-    };
-    setHeldThread(held);
-    return () => setHeldThread((current) => (current === held ? undefined : current));
+  const threadTap = useIOSThreadTap(THREAD_OPTION, listScope, {
+    paintOnly: bridging,
+    hold: (owner) => {
+      const itemId = owner.getAttribute('data-item-id');
+      const item = items.find(({ id }) => id === itemId);
+      if (item?.kind !== 'thread') return undefined;
+      const held: PressedPaletteThread & { scope: string } = {
+        id: item.id,
+        scope: listScope,
+        origin: getPaletteThreadOrigin(item),
+      };
+      setHeldThread(held);
+      return () => setHeldThread((current) => (current === held ? undefined : current));
+    },
   });
   const offlineNote = offline && searchText ? offlineMessageNote(recall, t) : undefined;
   const countLabel = getResultCountLabel(displayedSections, t, !offlineNote);
@@ -934,7 +937,7 @@ export function CommandPalette({
           label={t('commandPalette.resultsLabel')}
           sections={displayedSections}
           scrollRef={resultsRef}
-          listed={listed}
+          listed={listScope}
           selectedItemId={selectedItem?.id}
           selectedIndex={cursor.interacted ? selectedIndex : undefined}
           onHighlight={(itemId) => {

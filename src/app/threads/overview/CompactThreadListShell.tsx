@@ -178,8 +178,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     menu && menuTarget ? (getCardId?.(menu.roomId, menu.rootId) ?? menu.rootId) : undefined;
   const threadTap = useIOSThreadTap(
     'button[data-thread-root-id]',
-    !passive && !menu,
-    `${scopeKey}/${filterScopeKey}`
+    `${scopeKey}/${filterScopeKey}`,
+    { enabled: !passive && !menu }
   );
   const menuRecord = menuKey === undefined ? undefined : props.getRecord(menuKey);
   useLayoutEffect(() => {

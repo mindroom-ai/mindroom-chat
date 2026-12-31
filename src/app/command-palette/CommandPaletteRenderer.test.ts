@@ -4,6 +4,7 @@ import { Provider, createStore } from 'jotai';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import '../ui/__tests__/kitSetup';
+import { LONG_PRESS_MS } from '../lib/hooks/useLongPress';
 import { CommandPaletteRenderer } from './CommandPaletteRenderer';
 import { commandPaletteOpenAtom } from './commandPaletteState';
 import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
@@ -19,6 +20,7 @@ const { hotkeyState, screenSizeState, sourceState, useCommandPaletteSourceMock }
       logoutAction: false,
       recallNotice: false,
       messagesDone: false,
+      recallPending: false,
       recalledThreads: [] as Executable<CommandPaletteThreadItem>[],
       threads: [] as Executable<CommandPaletteThreadItem>[],
     };
@@ -86,6 +88,8 @@ afterEach(() => {
   sourceState.logoutAction = false;
   sourceState.recallNotice = false;
   sourceState.messagesDone = false;
+  sourceState.recallPending = false;
+  vi.useRealTimers();
   sourceState.recalledThreads = [];
   sourceState.threads = [];
   useCommandPaletteSourceMock.mockClear();
@@ -113,8 +117,8 @@ vi.mock('./useCommandPaletteMessages', () => ({
 
 vi.mock('./useCommandPaletteRecall', () => ({
   useCommandPaletteRecall: (({ text }, enabled) =>
-    text && enabled && sourceState.recalledThreads.length
-      ? { items: sourceState.recalledThreads, ready: true }
+    text && enabled && (sourceState.recallPending || sourceState.recalledThreads.length)
+      ? { items: sourceState.recalledThreads, ready: !sourceState.recallPending }
       : undefined) satisfies UseCommandPaletteRecall,
 }));
 
@@ -170,7 +174,7 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
 const renderRenderer = (open?: CommandPaletteTab) => {
   const store = createStore();
   store.set(commandPaletteOpenAtom, open);
-  const view = (arrival = false) =>
+  const view = () =>
     React.createElement(
       Provider,
       { store },
@@ -179,15 +183,10 @@ const renderRenderer = (open?: CommandPaletteTab) => {
         { onClick: () => store.set(commandPaletteOpenAtom, 'all') },
         'Open palette'
       ),
-      React.createElement(
-        'div',
-        null,
-        arrival && React.createElement('button', null, 'Unrelated live action')
-      ),
       React.createElement(CommandPaletteRenderer)
     );
   const { rerender } = render(view());
-  return Object.assign(store, { showArrival: () => rerender(view(true)) });
+  return Object.assign(store, { showArrival: () => rerender(view()) });
 };
 
 const dialog = () => screen.getByRole('dialog', { name: 'Command palette' });
@@ -209,6 +208,25 @@ const thread = (threadId: string, sortRank: number): Executable<CommandPaletteTh
   onSelect: vi.fn(),
 });
 
+const touch = { clientX: 40, clientY: 60, identifier: 1 };
+const nativePointer = { pointerType: 'touch', pointerId: -37, isPrimary: true };
+const beginTouch = (target: Element) => {
+  fireEvent.pointerDown(target, nativePointer);
+  fireEvent.touchStart(target, { touches: [touch] });
+  return () => fireEvent.touchEnd(target, { touches: [], changedTouches: [touch] });
+};
+const compatibilityClick = (target: Element) =>
+  fireEvent(
+    target,
+    new PointerEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      pointerId: nativePointer.pointerId,
+      pointerType: 'mouse',
+    })
+  );
+
 const tapAtAllThreadCutoff = (query = '') => {
   hotkeyState.ios = true;
   screenSizeState.value = 'Mobile';
@@ -221,8 +239,7 @@ const tapAtAllThreadCutoff = (query = '') => {
   const options = () =>
     within(dialog().querySelector('[data-section="threads"]')!).getAllByRole('option');
   const fifth = options()[4]!;
-  const touch = { clientX: 40, clientY: 60, identifier: 1 };
-  fireEvent.touchStart(fifth, { touches: [touch] });
+  const lift = beginTouch(fifth);
 
   const latestSelect = vi.fn();
   sourceState.threads = [
@@ -234,8 +251,7 @@ const tapAtAllThreadCutoff = (query = '') => {
   expect(options()).toHaveLength(5);
   expect(options()[0]?.getAttribute('data-item-id')).toBe(promoted.id);
   expect(options()[4]).toBe(fifth);
-  const lift = () => fireEvent.touchEnd(fifth, { touches: [], changedTouches: [touch] });
-  return { store, options, fifth, pressed, promoted, latestSelect, touch, lift };
+  return { store, options, fifth, pressed, promoted, latestSelect, lift };
 };
 
 describe('CommandPaletteRenderer', () => {
@@ -286,17 +302,47 @@ describe('CommandPaletteRenderer', () => {
     reveal.mockImplementationOnce(() => {
       viewport.dispatchEvent(new Event('scroll'));
     });
-    const touch = { clientX: 40, clientY: 60, identifier: 1 };
-    fireEvent.touchStart(leaf, { touches: [touch] });
+    const lift = beginTouch(leaf);
     sourceState.threads = [first, second, { ...third, sortRank: 3 }, recent];
     store.showArrival();
     expect(order()).toEqual([recentOption, arriving, from, highlighted]);
     expect(reveal.mock.contexts).toEqual([highlighted]);
     expect(document.activeElement).toBe(field());
-    expect(fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] })).toBe(false);
+    expect(lift()).toBe(false);
     expect(first.onSelect).toHaveBeenCalledTimes(1);
     expect(second.onSelect).not.toHaveBeenCalled();
     expect(third.onSelect).not.toHaveBeenCalled();
+    expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
+  });
+
+  it('blocks a late compatibility click on a neighbor but allows a new native click on its own row', () => {
+    hotkeyState.ios = true;
+    screenSizeState.value = 'Mobile';
+    vi.useFakeTimers();
+    const first = thread('$a', 2);
+    const second = thread('$b', 1);
+    sourceState.threads = [first, second];
+    const store = renderRenderer('threads');
+    const options = () => within(dialog()).getAllByRole('option');
+    const [original, neighbor] = options();
+    const lift = beginTouch(original!);
+
+    sourceState.threads = [first, { ...second, sortRank: 3 }];
+    store.showArrival();
+    expect(options()).toEqual([neighbor, original]);
+    const expireTap = () => act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 60));
+    expireTap();
+    expect(lift()).toBe(true);
+    expect(compatibilityClick(neighbor!)).toBe(false);
+    expect(first.onSelect).not.toHaveBeenCalled();
+    expect(second.onSelect).not.toHaveBeenCalled();
+    expect(store.get(commandPaletteOpenAtom)).toBe('threads');
+
+    const liftAgain = beginTouch(original!);
+    expireTap();
+    expect(liftAgain()).toBe(true);
+    expect(compatibilityClick(within(original!).getByText(first.summaryText))).toBe(true);
+    expect(first.onSelect).toHaveBeenCalledOnce();
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
   });
 
@@ -318,15 +364,13 @@ describe('CommandPaletteRenderer', () => {
     sourceState.threads = [row];
     renderRenderer('threads');
     const option = within(dialog()).getByRole('option', { name: /Thread \$a/ });
-    const touch = { clientX: 40, clientY: 60, identifier: 1 };
-    const lift = () => fireEvent.touchEnd(option, { touches: [], changedTouches: [touch] });
 
-    fireEvent.touchStart(option, { touches: [touch] });
+    const liftAfterWindowBlur = beginTouch(option);
     fireEvent.blur(window);
-    expect(lift()).toBe(true);
+    expect(liftAfterWindowBlur()).toBe(true);
     expect(row.onSelect).not.toHaveBeenCalled();
 
-    fireEvent.touchStart(option, { touches: [touch] });
+    const lift = beginTouch(option);
     expect(document.activeElement).toBe(field());
     act(() => option.focus());
     expect(document.activeElement).toBe(option);
@@ -335,7 +379,7 @@ describe('CommandPaletteRenderer', () => {
   });
 
   it.each(['pan', 'removal', 'tab change'])('drops the cutoff hold on %s', (reason) => {
-    const { store, options, fifth, pressed, latestSelect, touch, lift } = tapAtAllThreadCutoff();
+    const { store, options, fifth, pressed, latestSelect, lift } = tapAtAllThreadCutoff();
     if (reason === 'pan') {
       fireEvent.touchMove(fifth, { touches: [{ ...touch, clientY: 90 }] });
       expect(options()).not.toContain(fifth);
@@ -348,6 +392,7 @@ describe('CommandPaletteRenderer', () => {
       expect(options()[5]).toBe(fifth);
     }
     expect(lift()).toBe(true);
+    if (reason === 'tab change') expect(compatibilityClick(fifth)).toBe(false);
     expect(latestSelect).not.toHaveBeenCalled();
     expect(store.get(commandPaletteOpenAtom)).toBeDefined();
   });
@@ -375,8 +420,7 @@ describe('CommandPaletteRenderer', () => {
       const option = within(dialog()).getByRole('option', { name: /Recalled thread/ });
       const group = option.closest('[role="group"]');
       expect(group?.getAttribute('data-section')).toBe(section);
-      const touch = { clientX: 40, clientY: 60, identifier: 1 };
-      fireEvent.touchStart(option, { touches: [touch] });
+      const lift = beginTouch(option);
 
       const latestRecall = vi.fn(async () => true);
       sourceState.threads = [...threads.slice(0, 5), { ...promoted, sortRank: 7 }];
@@ -389,7 +433,7 @@ describe('CommandPaletteRenderer', () => {
       );
       expect(option.closest('[role="group"]')).toBe(group);
       expect(within(dialog()).queryByRole('option', { name: /Thread \$5/ })).toBeNull();
-      expect(fireEvent.touchEnd(option, { touches: [], changedTouches: [touch] })).toBe(false);
+      expect(lift()).toBe(false);
       expect(latestRecall).toHaveBeenCalledOnce();
       expect(openRecall).not.toHaveBeenCalled();
       expect(promoted.onSelect).not.toHaveBeenCalled();
@@ -411,40 +455,62 @@ describe('CommandPaletteRenderer', () => {
     fireEvent.change(field(), { target: { value: 'Thread' } });
     const option = within(dialog()).getByRole('option', { name: /Recalled thread/ });
     expect(field().getAttribute('aria-activedescendant')).toBe(option.id);
-    const touch = { clientX: 40, clientY: 60, identifier: 1 };
-    const nativePointer = { pointerType: 'touch', pointerId: -37, isPrimary: true };
-    fireEvent.pointerDown(option, nativePointer);
-    fireEvent.touchStart(option, { touches: [touch] });
+    const lift = beginTouch(option);
 
     sourceState.recalledThreads = [];
     store.showArrival();
     expect(dialog()).not.toContain(option);
     expect(within(dialog()).queryByRole('option', { name: /Thread \$a/ })).toBeNull();
     expect(field().hasAttribute('aria-activedescendant')).toBe(false);
-    expect(fireEvent.touchEnd(option, { touches: [], changedTouches: [touch] })).toBe(true);
+    expect(lift()).toBe(true);
     press('Enter');
     expect(store.get(commandPaletteOpenAtom)).toBe('messages');
 
     const search = within(dialog()).getByRole('option', { name: /See all results/ });
-    const compatibilityClick = () =>
-      fireEvent(
-        search,
-        new PointerEvent('click', {
-          bubbles: true,
-          cancelable: true,
-          detail: 1,
-          pointerId: nativePointer.pointerId,
-          pointerType: 'mouse',
-        })
-      );
-    expect(compatibilityClick()).toBe(false);
+    expect(compatibilityClick(search)).toBe(false);
     expect(openRecall).not.toHaveBeenCalled();
     expect(local.onSelect).not.toHaveBeenCalled();
     expect(store.get(commandPaletteOpenAtom)).toBe('messages');
 
     fireEvent.pointerDown(search, nativePointer);
-    expect(compatibilityClick()).toBe(true);
+    expect(compatibilityClick(search)).toBe(true);
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
+  });
+
+  it('does not activate a paint-only Recall row on lift after that row becomes a real result', async () => {
+    hotkeyState.ios = true;
+    screenSizeState.value = 'Mobile';
+    const oldRecall = vi.fn(async () => true);
+    const recalled = { ...thread('$a', 1), onSelect: undefined, openRecall: oldRecall };
+    sourceState.recalledThreads = [recalled];
+    sourceState.messagesDone = true;
+    const store = renderRenderer('messages');
+    fireEvent.change(field(), { target: { value: 'Thread' } });
+    const result = () => within(dialog()).getByRole('option', { name: /Thread \$a/ });
+    const option = result();
+    expect(field().getAttribute('aria-activedescendant')).toBe(option.id);
+
+    sourceState.recalledThreads = [];
+    sourceState.recallPending = true;
+    fireEvent.change(field(), { target: { value: 'Thread newer' } });
+    expect(result()).toBe(option);
+    expect(field().hasAttribute('aria-activedescendant')).toBe(false);
+    const lift = beginTouch(option);
+
+    const currentRecall = vi.fn(async () => true);
+    sourceState.recalledThreads = [{ ...recalled, openRecall: currentRecall }];
+    sourceState.recallPending = false;
+    store.showArrival();
+    expect(result()).toBe(option);
+    expect(field().getAttribute('aria-activedescendant')).toBe(option.id);
+    expect(lift()).toBe(true);
+    expect(compatibilityClick(option)).toBe(false);
+    expect(oldRecall).not.toHaveBeenCalled();
+    expect(currentRecall).not.toHaveBeenCalled();
+
+    expect(beginTouch(option)()).toBe(false);
+    expect(currentRecall).toHaveBeenCalledOnce();
+    await waitFor(() => expect(store.get(commandPaletteOpenAtom)).toBeUndefined());
   });
 
   it('does not transfer a local tap to a same-thread Recall match when the local title stops matching', () => {
@@ -455,8 +521,7 @@ describe('CommandPaletteRenderer', () => {
     const store = renderRenderer('threads');
     fireEvent.change(field(), { target: { value: 'Observatory' } });
     const option = within(dialog()).getByRole('option', { name: /Observatory/ });
-    const touch = { clientX: 40, clientY: 60, identifier: 1 };
-    fireEvent.touchStart(option, { touches: [touch] });
+    const lift = beginTouch(option);
 
     const openRecall = vi.fn(async () => true);
     sourceState.threads = [{ ...local, summaryText: 'Bananas' }];
@@ -464,7 +529,7 @@ describe('CommandPaletteRenderer', () => {
     store.showArrival();
     expect(within(dialog()).getByRole('option', { name: /Observatory/ })).not.toBe(option);
     expect(dialog()).not.toContain(option);
-    expect(fireEvent.touchEnd(option, { touches: [], changedTouches: [touch] })).toBe(true);
+    expect(lift()).toBe(true);
     expect(openRecall).not.toHaveBeenCalled();
     expect(local.onSelect).not.toHaveBeenCalled();
     expect(store.get(commandPaletteOpenAtom)).toBe('threads');
@@ -483,9 +548,8 @@ describe('CommandPaletteRenderer', () => {
     const store = renderRenderer('threads');
     const option = within(dialog()).getByRole('option', { name: /Encrypted thread/ });
     const fallback = within(option).getByText('Encrypted thread');
-    const touch = { clientX: 40, clientY: 60, identifier: 1 };
     // jsdom does not hit-test; the iOS CSS targets the option, not its changing title.
-    fireEvent.touchStart(option, { touches: [touch] });
+    const lift = beginTouch(option);
 
     const arrival = thread('$new', 2);
     sourceState.threads = [
@@ -498,7 +562,7 @@ describe('CommandPaletteRenderer', () => {
     );
     expect(within(dialog()).getByRole('option', { name: /Thread \$new/ })).toBeTruthy();
     expect(option).not.toContain(fallback);
-    expect(fireEvent.touchEnd(option, { touches: [], changedTouches: [touch] })).toBe(false);
+    expect(lift()).toBe(false);
     expect(recent.onSelect).toHaveBeenCalledOnce();
     expect(arrival.onSelect).not.toHaveBeenCalled();
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
