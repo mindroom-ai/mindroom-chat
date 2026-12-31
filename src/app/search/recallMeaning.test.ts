@@ -17,7 +17,7 @@ import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreD
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
 import { clearRoomCachedContent } from '../event-store/cache/db/cacheEviction';
 import { purgeRecallVectors } from '../event-store/cache/db/cacheStoreRecall';
-import type { RecallEntry } from './recallHistory';
+import type { RecallEntry, RecallHistory } from './recallHistory';
 import { CALL_NOTES_KEY } from '../matrix/protocol/callRow';
 import { CALL_TRANSCRIPT_KEY } from '../matrix/protocol/callTranscript';
 import { projectRecallMessage } from './recallSources';
@@ -189,7 +189,9 @@ const documentRuntime = (session = 'fixture', durable = false) => {
         )
       ),
     semanticRooms: () => [entry.roomId],
-    semanticCandidates: async () => ({ entries: [], next: undefined }),
+    semanticCandidates: vi
+      .fn<RecallHistory['semanticCandidates']>()
+      .mockResolvedValue({ entries: [], next: undefined }),
     entries: new Map([[entry.key, entry]]),
     worker: { stop: vi.fn(), send: vi.fn() },
     current: (candidate: RecallEntry): boolean => history.entries.get(candidate.key) === candidate,
@@ -239,6 +241,40 @@ it('embeds pending titles first and messages newest first', async () => {
       expect.anything(),
       expect.any(Function),
     ]);
+  } finally {
+    runtime.stop();
+  }
+});
+
+it('leaves previously admitted meaning results intact when a recent page walk is interrupted', async () => {
+  const { runtime, entry, embed, history } = documentRuntime();
+  const candidate = { ...entry, key: 'new-candidate', text: 'New candidate prose' };
+  history.entries.set(candidate.key, candidate);
+  vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
+  vi.mocked(writeRecallVectors).mockResolvedValue(true);
+  history.semanticCandidates.mockResolvedValueOnce({ entries: [entry], next: undefined });
+  try {
+    await vi.advanceTimersByTimeAsync(700);
+    expect(runtime.status().count).toBe(1);
+    expect(embed).toHaveBeenCalledOnce();
+    let finish!: (page: Awaited<ReturnType<RecallHistory['semanticCandidates']>>) => void;
+    const second = new Promise<Awaited<ReturnType<RecallHistory['semanticCandidates']>>>(
+      (resolve) => {
+        finish = resolve;
+      }
+    );
+    history.semanticCandidates
+      .mockResolvedValueOnce({ entries: [candidate], next: [1, candidate.roomId, 1] })
+      .mockReturnValueOnce(second);
+    runtime.historyChanged();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(history.semanticCandidates).toHaveBeenCalledTimes(3);
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    finish({ entries: [], next: undefined });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runtime.status().count).toBe(1);
+    expect(embed).toHaveBeenCalledOnce();
   } finally {
     runtime.stop();
   }
@@ -329,7 +365,7 @@ it.each([429, 503])(
       expect(runtime.status()).toMatchObject({ ready: true, state: undefined });
       const publish = vi.fn();
       await runtime.rank(vector!, signal, publish);
-      expect(publish).toHaveBeenLastCalledWith([score]);
+      expect(publish).toHaveBeenLastCalledWith([score], new Map([[previous.key, previous]]));
       await vi.advanceTimersByTimeAsync(4_999);
       expect(embed).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1);

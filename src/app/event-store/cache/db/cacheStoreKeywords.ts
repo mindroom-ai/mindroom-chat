@@ -1,7 +1,7 @@
 import type { IEvent } from 'matrix-js-sdk';
 import { randomUuid } from '../../../lib/randomUuid';
-import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
-import { mergeRawEventRevisions, type ReplacementRevision } from '../../../matrix/eventRevision';
+import { getSameSenderBundledEdit } from '../../../matrix/rawEditEvent';
+import { mergeRawEventRevisions, type ReplacementRevision } from '../../../matrix/rawEventRevision';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { recallRawEvidence } from './cacheStoreRecallEvidence';
@@ -238,10 +238,22 @@ export async function purgeKeywordRoom(db: IDBDatabase, roomId: string, encrypte
   await done;
 }
 
-export const keywordDirtyPage = (txn: IDBTransaction, roomId: string, limit: number) =>
-  requestResult(txn.objectStore(KEYWORD_DIRTY).getAll(keywordRoomRange(roomId), limit)) as Promise<
-    KeywordDirty[]
-  >;
+export const keywordDirtyPage = (
+  txn: IDBTransaction,
+  roomId: string,
+  limit: number,
+  after?: string
+) =>
+  requestResult<KeywordDirty[]>(
+    txn
+      .objectStore(KEYWORD_DIRTY)
+      .getAll(
+        after === undefined
+          ? keywordRoomRange(roomId)
+          : IDBKeyRange.bound([roomId, after], [roomId, []], true),
+        limit
+      )
+  );
 
 export async function readKeywordSources(txn: IDBTransaction, roomId: string, ids: string[]) {
   const store = txn.objectStore(KEYWORD_LINKS);
@@ -256,6 +268,9 @@ export function readKeywordOwnedSources(txn: IDBTransaction, roomId: string, ids
 
 const rowBytes = (route: string, row?: { byteLength: number } | number) =>
   row === undefined ? 0 : 72 + 2 * route.length + (typeof row === 'number' ? 8 : row.byteLength);
+// Include both the stored row (including any owner index key) and its primary key.
+const sourceRowBytes = (roomId: string, row?: StoredSource | KeywordDirty) =>
+  row ? 72 + 2 * (roomId.length + row.id.length + JSON.stringify(row).length) : 0;
 const docBytes = (doc: KeywordDoc) =>
   180 +
   2 * (JSON.stringify(doc.entry).length + doc.folded.length) +
@@ -426,7 +441,15 @@ export async function dirtyKeywordSources(
       });
     }
   }
-  removed.forEach((id) => links.delete([roomId, id]));
+  await Promise.all(
+    [...removed].map(async (id) => {
+      const key = [roomId, id];
+      const previous = await keywordRead<StoredSource>(links, key);
+      if (!previous) return;
+      state.bytes -= sourceRowBytes(roomId, previous);
+      links.delete(key);
+    })
+  );
   const retired = new Map<string, KeywordDirty>();
   changes.forEach((doc) => {
     const { eventId, kind } = doc.entry;
@@ -477,10 +500,11 @@ export async function dirtyKeywordSources(
     [...targets].map(async (id) => {
       const next = retired.get(id);
       const key = [roomId, id];
-      return next
-        ? save(() => dirty.put(next, key))
-        : (await requestResult(dirty.getKey(key))) !== undefined ||
-            save(() => dirty.put({ id }, key));
+      const previous = await keywordRead<KeywordDirty>(dirty, key);
+      if (previous && !next) return true;
+      const row = next ?? { id };
+      state.bytes += sourceRowBytes(roomId, row) - sourceRowBytes(roomId, previous);
+      return save(() => dirty.put(row, key));
     })
   );
   const kept =
@@ -543,17 +567,29 @@ function verifiedKeywordPut(
   );
 }
 
-/** Compare-and-swap covers both the scan bookmark and every dirty acknowledgement. */
-export async function commitKeywordPage(
+type KeywordPage = [
   db: IDBDatabase,
   gate: string,
   basis: KeywordRoom,
   dirtyIds: string[],
   puts: KeywordPut[],
   cursor?: string | null,
-  sources: KeywordSourceWrite[] = [],
-  removeKeys: string[] = []
-) {
+  sources?: KeywordSourceWrite[],
+  removeKeys?: string[],
+];
+type CommittedKeywordPage = { state: KeywordRoom; admitted: string[] };
+
+/** Compare-and-swap covers both the scan bookmark and every dirty acknowledgement. */
+export function commitKeywordPage(...page: KeywordPage): Promise<CommittedKeywordPage | undefined>;
+export function commitKeywordPage(
+  ...page: [...KeywordPage, maxDelta?: number]
+): Promise<CommittedKeywordPage | { parked: true } | undefined>;
+export async function commitKeywordPage(
+  ...[db, gate, basis, dirtyIds, puts, cursor, sources = [], removeKeys = [], maxDelta]: [
+    ...KeywordPage,
+    maxDelta?: number,
+  ]
+): Promise<CommittedKeywordPage | { parked: true } | undefined> {
   const txn = db.transaction(
     [...KEYWORD_STORES, META_STORE, EVENTS_STORE, ROOM_LEDGER_STORE],
     'readwrite'
@@ -617,26 +653,44 @@ export async function commitKeywordPage(
     changes.filter(({ old, next }) => old || next)
   );
   const links = txn.objectStore(KEYWORD_LINKS);
-  dirtyIds.forEach((id) => {
-    links.delete([roomId, id]);
-    journal.delete([roomId, id]);
-  });
+  const nextLinks = new Map<string, StoredSource | undefined>(
+    dirtyIds.map((id) => [id, undefined])
+  );
   sources.forEach(({ proof, ...source }) => {
     const raw = committed.get(source.id);
     if (proof && (raw?.unsafe || proof !== recallRawEvidence(raw?.raw))) return;
     if (!proof && !source.summary) return;
-    links.put(
-      {
-        ...source,
-        ownerKey: source.owner ? [roomId, source.owner] : undefined,
-      } satisfies StoredSource,
-      [roomId, source.id]
-    );
+    nextLinks.set(source.id, {
+      ...source,
+      ownerKey: source.owner ? [roomId, source.owner] : undefined,
+    });
   });
+  await Promise.all([
+    ...[...nextLinks].map(async ([id, next]) => {
+      const key = [roomId, id];
+      const previous = await keywordRead<StoredSource>(links, key);
+      state.bytes += sourceRowBytes(roomId, next) - sourceRowBytes(roomId, previous);
+      if (next) links.put(next, key);
+      else links.delete(key);
+    }),
+    ...[...new Set(dirtyIds)].map(async (id) => {
+      const key = [roomId, id];
+      const previous = await keywordRead<KeywordDirty>(journal, key);
+      state.bytes -= sourceRowBytes(roomId, previous);
+      journal.delete(key);
+    }),
+  ]);
+  const delta = state.bytes - previousBytes;
+  if (maxDelta !== undefined && delta > Math.max(0, maxDelta)) {
+    // This transaction writes only derivatives. Retain the original bookmark, journal and receipts.
+    txn.abort();
+    await done.catch(() => undefined);
+    return { parked: true };
+  }
   if (cursor !== undefined) state.cursor = cursor;
   state.revision++;
   txn.objectStore(KEYWORD_STATE).put(state, roomId);
-  adjustRecallBytes(txn, roomId, state.bytes - previousBytes);
+  adjustRecallBytes(txn, roomId, delta);
   await done;
   return { state, admitted: accepted.map(({ entry }) => entry.key) };
 }

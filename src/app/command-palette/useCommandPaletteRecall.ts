@@ -49,6 +49,26 @@ const excerpt = (text: string, ranges: TextRange[], phrase: string[]) => {
   };
 };
 
+function keepWinner(
+  key: string,
+  previous: ReadonlyMap<string, RecallEntry> | undefined,
+  next: Map<string, RecallEntry>,
+  current: (entry: RecallEntry) => boolean
+) {
+  const entry = previous?.get(key);
+  if (!entry || !current(entry)) return false;
+  next.set(key, entry);
+  if (entry.kind === 'message') {
+    const root = entry.threadRootId ?? entry.eventId;
+    for (const kind of ['title', 'message'] as const) {
+      const id = recallTargetKey(kind, entry.roomId, root);
+      const context = previous?.get(id);
+      if (context && !next.has(id) && current(context)) next.set(id, context);
+    }
+  }
+  return true;
+}
+
 type QueryKey = object;
 export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled, titlesOnly) => {
   const mx = useMatrixClient();
@@ -121,11 +141,11 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
         const ranks = new Map(result.map((hit) => [hit.key, hit]));
         for (const hit of previous?.key === key ? previous.ranks : []) {
           if (ranks.size >= 100) break;
-          const entry = previous?.entries.get(hit.key);
-          if (entry && history.current(entry) && !ranks.has(hit.key)) {
+          if (
+            !ranks.has(hit.key) &&
+            keepWinner(hit.key, previous?.entries, entries, history.current)
+          )
             ranks.set(hit.key, hit);
-            entries.set(hit.key, entry);
-          }
         }
         return { key, ranks: [...ranks.values()], entries, warming };
       });
@@ -161,28 +181,17 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       if (running || controller.signal.aborted || scanned === latestRevision()) return;
       scanned = latestRevision();
       running = meaning
-        .rank(vector.value, controller.signal, (ranks) => {
+        .rank(vector.value, controller.signal, (ranks, entries) => {
           if (controller.signal.aborted) return;
-          void history
-            .resolve(
-              ranks.map(({ key }) => key),
-              true
-            )
-            .then((entries) => {
-              if (controller.signal.aborted) return;
-              setSemantic((previous) => {
-                const next = new Map(ranks.map((hit) => [hit.key, hit]));
-                for (const [id, hit] of previous?.scope === scope ? previous.ranks : []) {
-                  if (next.size >= 50) break;
-                  const entry = previous?.entries.get(id);
-                  if (!next.has(id) && entry && history.current(entry)) {
-                    next.set(id, hit);
-                    entries.set(id, entry);
-                  }
-                }
-                return { scope, ranks: next, entries };
-              });
-            });
+          setSemantic((previous) => {
+            const next = new Map(ranks.map((hit) => [hit.key, hit]));
+            for (const [id, hit] of previous?.scope === scope ? previous.ranks : []) {
+              if (next.size >= 50) break;
+              if (!next.has(id) && keepWinner(id, previous?.entries, entries, history.current))
+                next.set(id, hit);
+            }
+            return { scope, ranks: next, entries };
+          });
         })
         .finally(() => {
           running = undefined;

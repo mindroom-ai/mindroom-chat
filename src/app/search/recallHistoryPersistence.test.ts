@@ -21,6 +21,7 @@ import { collectEventAttachments } from '../matrix/protocol/eventAttachments';
 import { openCacheStore, revokeCacheStoreWrites } from '../event-store/cache/db/cacheStoreDb';
 import { setKeywordEnabled } from '../event-store/cache/db/cacheStoreKeywords';
 import {
+  getCacheStoreByteBudget,
   KEYWORD_DOCS,
   KEYWORD_STATE,
   KEYWORD_STORES,
@@ -490,7 +491,7 @@ it('masks a cached revision for an SDK overlay and retires RAM when the edit com
     expect(history.entries.size).toBe(0);
     const edit = {
       ...raw(active, '$liveedit', '* after overlay'),
-      origin_server_ts: 3,
+      origin_server_ts: 4,
       content: {
         msgtype: 'm.text',
         body: '* after overlay',
@@ -506,11 +507,231 @@ it('masks a cached revision for an SDK overlay and retires RAM when the edit com
     );
     expect(await history.search(parseRecallQuery('before'), false)).toEqual([]);
     expect(history.entries.size).toBe(1);
+    const intermediate = {
+      ...edit,
+      event_id: '$olderedit',
+      origin_server_ts: 3,
+      content: {
+        ...edit.content,
+        body: '* intermediate overlay',
+        'm.new_content': { msgtype: 'm.text', body: 'intermediate overlay' },
+      },
+    };
+    await saveRoomEventsToCacheCommitted(session, active, [intermediate]);
+    const db = (await openCacheStore(session))!;
+    await vi.waitFor(async () => {
+      const docs = await requestResult(
+        db.transaction(KEYWORD_DOCS).objectStore(KEYWORD_DOCS).getAll()
+      );
+      expect(docs).toMatchObject([{ entry: { text: 'intermediate overlay' } }]);
+    });
+    expect(await history.search(parseRecallQuery('intermediate'), false)).toEqual([]);
+    expect(await history.search(parseRecallQuery('after'), false)).toHaveLength(1);
+
+    const send = history.worker.send;
+    const unrelated = new MatrixEvent(raw(active, '$unrelated', 'unrelated live body'));
+    await room!.addLiveEvents([unrelated], { addToState: false });
+    let interrupted = false;
+    vi.spyOn(history.worker, 'send').mockImplementation(async (work) => {
+      const result = await send(work);
+      if (
+        work.action === 'commit' &&
+        result?.state &&
+        work.dirty.includes('$liveedit') &&
+        !interrupted
+      ) {
+        interrupted = true;
+        mx.emit(ClientEvent.Event, unrelated);
+      }
+      return result;
+    });
     await saveRoomEventsToCacheCommitted(session, active, [edit]);
     await vi.waitFor(async () => {
-      expect(history.entries.size).toBe(0);
+      expect(interrupted).toBe(true);
+      expect(history.entries.has(recallTargetKey('message', active, '$original'))).toBe(false);
       expect(await history.search(parseRecallQuery('after'), false)).toHaveLength(1);
     });
+  } finally {
+    history.stop();
+  }
+});
+
+it('releases a live edit mask when a peer wins the repair CAS', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const session = 'persistent-peer-repair';
+  const original = raw(active, '$original', 'before revision');
+  const edit = {
+    ...raw(active, '$edit', '* repaired revision'),
+    origin_server_ts: 3,
+    content: {
+      msgtype: 'm.text',
+      body: '* repaired revision',
+      'm.new_content': { msgtype: 'm.text', body: 'repaired revision' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
+    },
+  };
+  await saveRoomEventsToCacheCommitted(session, active, [original]);
+  const {
+    mx,
+    rooms: [room],
+  } = fakeClient([active]);
+  await room!.addLiveEvents([new MatrixEvent(original)], { addToState: false });
+  const history = start(mx, session);
+  let peer: ReturnType<typeof start> | undefined;
+  let release = () => {};
+  try {
+    await settled(history);
+    const event = new MatrixEvent(edit);
+    await room!.addLiveEvents([event], { addToState: false });
+    mx.emit(ClientEvent.Event, event);
+    const query = parseRecallQuery('repaired');
+    await vi.waitFor(async () => expect(await history.search(query, false)).toHaveLength(1));
+    expect(history.entries.size).toBe(1);
+
+    const send = history.worker.send;
+    let blocked = false;
+    const unblock = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(history.worker, 'send').mockImplementation(async (work) => {
+      if (work.action === 'commit' && !blocked) {
+        blocked = true;
+        await unblock;
+      }
+      return send(work);
+    });
+    await saveRoomEventsToCacheCommitted(session, active, [edit]);
+    await vi.waitFor(() => expect(blocked).toBe(true));
+    peer = start(fakeClient([active]).mx, session);
+    await settled(peer);
+    const expected = await peer.search(query, false);
+    expect(expected).toHaveLength(1);
+    release();
+    await vi.waitFor(async () => {
+      expect(history.entries.size).toBe(0);
+      expect(await history.search(query, false)).toEqual(expected);
+    });
+    expect(await history.search(parseRecallQuery('before'), false)).toEqual([]);
+  } finally {
+    release();
+    peer?.stop();
+    history.stop();
+  }
+});
+
+it('reuses clean postings when the SDK replaces a joined Room with the same ID', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const session = 'persistent-room-replacement';
+  await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$one', 'retained posting')]);
+  const { mx, rooms } = fakeClient([quiet]);
+  const history = start(mx, session);
+  try {
+    await settled(history);
+    const before = await history.search(parseRecallQuery('retained'), false);
+    expect(before).toHaveLength(1);
+    const scan = vi.spyOn(store, 'keywordSourcePage');
+    const replacement = new Room(quiet, mx, viewer);
+    replacement.updateMyMembership(KnownMembership.Join);
+    replacement.currentState = rooms[0]!.currentState;
+    rooms[0] = replacement;
+    mx.emit(ClientEvent.Room, replacement);
+    await settled(history);
+    expect(await history.search(parseRecallQuery('retained'), false)).toEqual(before);
+    expect(scan).not.toHaveBeenCalled();
+  } finally {
+    history.stop();
+  }
+});
+
+it('keeps displayed disk evidence authorized through unrelated hydration', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const session = 'persistent-visible-evidence';
+  const saved = Array.from({ length: 330 }, (_, i) => raw(quiet, `$${i}`, 'searchable text'));
+  await saveRoomEventsToCacheCommitted(session, quiet, saved);
+  const history = start(fakeClient([quiet]).mx, session);
+  try {
+    await settled(history);
+    const keys = saved.map(({ event_id }) => recallTargetKey('message', quiet, event_id));
+    const displayed = (await history.resolve(keys.slice(0, 1))).get(keys[0]!)!;
+    for (let i = 1; i < keys.length; i += 100) {
+      // eslint-disable-next-line no-await-in-loop
+      await history.resolve(keys.slice(i, i + 100));
+    }
+    expect(history.current(displayed)).toBe(true);
+    expect((await history.resolve(keys)).size).toBe(saved.length);
+    await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$0', 'changed text')]);
+    expect(history.current(displayed)).toBe(false);
+  } finally {
+    history.stop();
+  }
+});
+
+it('projects unfinished source and dirty pages in RAM without advancing durable coverage', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const session = 'persistent-pressure-coverage';
+  await saveRoomEventsToCacheCommitted(session, quiet, [
+    raw(quiet, '$keep', 'retained document'),
+    raw(quiet, '$replace', 'outdated document'),
+  ]);
+  const first = start(fakeClient([quiet]).mx, session);
+  try {
+    await settled(first);
+  } finally {
+    first.stop();
+  }
+  await saveRoomEventsToCacheCommitted(session, quiet, [
+    raw(quiet, '$replace', 'corrected document'),
+    ...Array.from({ length: 27 }, (_, i) => raw(quiet, `$dirty${i}`, `journal doc ${i}`)),
+  ]);
+  await saveRoomEventsToCacheCommitted(
+    session,
+    active,
+    Array.from({ length: 27 }, (_, i) => raw(active, `$offline${i}`, `source doc ${i}`))
+  );
+  const used = vi
+    .spyOn(store, 'readSessionTotalCachedBytes')
+    .mockResolvedValue(Math.floor(getCacheStoreByteBudget() * 0.95) - 1);
+  const history = start(fakeClient([quiet, active]).mx, session);
+  const terms = [
+    ['retained', 1],
+    ['corrected', 1],
+    ['journal', 27],
+    ['source', 27],
+  ] as const;
+  const results = () =>
+    Promise.all(terms.map(([term]) => history.search(parseRecallQuery(term), false)));
+  try {
+    await vi.waitFor(
+      async () => {
+        expect((await results()).map((ranks) => ranks?.length)).toEqual(
+          terms.map(([, count]) => count)
+        );
+      },
+      { timeout: 3000 }
+    );
+    const ram = await results();
+    expect(await history.search(parseRecallQuery('outdated'), false)).toEqual([]);
+    expect(history.coverage()).toMatchObject({ partial: true, limited: true, warming: false });
+    const db = (await openCacheStore(session))!;
+    expect(
+      await requestResult(db.transaction(KEYWORD_DOCS).objectStore(KEYWORD_DOCS).count())
+    ).toBe(1);
+    const manifests = db.transaction(KEYWORD_STATE).objectStore(KEYWORD_STATE);
+    expect(await requestResult(manifests.get(quiet))).toMatchObject({ cursor: null });
+    const unfinished = await requestResult(
+      db.transaction(KEYWORD_STATE).objectStore(KEYWORD_STATE).get(active)
+    );
+    expect(unfinished.cursor).toBeUndefined();
+    const pages = vi.spyOn(store, 'keywordSourcePage');
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 6000);
+    used.mockResolvedValue(0);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settled(history);
+    expect(history.entries.size).toBe(0);
+    expect(pages.mock.calls.map(([, room]) => room)).not.toContain(quiet);
+    expect(await results()).toEqual(ram);
   } finally {
     history.stop();
   }

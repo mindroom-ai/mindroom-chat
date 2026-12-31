@@ -203,7 +203,10 @@ describe('Related refresh', () => {
           scans.push({
             signal,
             finish: (...entries) => {
-              publish(entries.map(({ key }) => ({ key, start: 0 })));
+              publish(
+                entries.map(({ key }) => ({ key, start: 0 })),
+                new Map(entries.map((entry) => [entry.key, entry]))
+              );
               resolve();
             },
           })

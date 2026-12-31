@@ -32,7 +32,7 @@ import {
   subscribeToThreadSummaryState,
 } from '../event-store/threads/threadSummaryState';
 import { subscribeAgentTrust } from '../matrix/protocol/agentTrustStore';
-import { onClientDeactivate } from '../matrix/client/closeClient';
+import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
 import { matchesEnum } from '../lib/matchesEnum';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
@@ -47,7 +47,7 @@ import { addTo, createRecallProjection, editTarget, projectRecallBatch } from '.
 import { readDownloadedLongText } from '../event-store/cache/attachmentRepository';
 import { createRecallRoomSources } from './recallRoomSources';
 import { createRecallWorker } from './recallWorkerClient';
-import type { RecallQuery } from './recallIndex';
+import type { RecallPut, RecallQuery } from './recallIndex';
 import { recallRevisionProof, recallStamp } from './recallRevisionProof';
 
 import { isConfirmedPlaintextRoom } from '../event-store/cache/keywordAccess';
@@ -64,6 +64,7 @@ import {
   keywordDirtyPage,
   readKeywordOwnedSources,
   readKeywordSources,
+  requestResult,
   type KeywordEntry,
   type KeywordRoom,
   type KeywordSourceWrite,
@@ -84,8 +85,14 @@ import {
 
 export type RecallEntry = KeywordEntry;
 type Storage = NonNullable<Awaited<ReturnType<typeof openRecallKeywordHistory>>>;
-type Disk = { store: Storage; state: KeywordRoom; check: boolean; parked: boolean };
-type DurableBatch = { disk: Disk; basis: KeywordRoom; dirty: string[]; cursor?: string | null };
+type Pressure = { revision: number; dirtyAfter?: string | null; cursor?: string | null };
+type Disk = { store: Storage; state: KeywordRoom; check: boolean; pressure?: Pressure };
+type DurableBatch = {
+  disk: Disk;
+  basis: KeywordRoom;
+  dirty: string[];
+  cursor?: string | null;
+};
 type RoomScan = {
   room: Room;
   lease: CacheStoreWriteLease;
@@ -93,7 +100,6 @@ type RoomScan = {
   confirmed: boolean;
   initialized: boolean;
   disk?: Disk;
-  volatile: Set<string>;
   masked: Set<string>;
   live: Map<string, MatrixEvent>;
   liveTitles: Set<string>;
@@ -124,7 +130,6 @@ export type RecallCoverage = {
 };
 const PAGE = 200;
 const DISK_PAGE = 24;
-const HYDRATED = 320;
 
 export function startRecallHistory(
   mx: MatrixClient,
@@ -145,10 +150,9 @@ export function startRecallHistory(
     isCacheStoreWriteLeaseCurrent(startupLease) && keywordConsent?.restore() === true;
   const rooms = new Map<string, RoomScan>();
   const entries = new Map<string, RecallEntry>();
-  const hydrated = new Map<string, RecallEntry>();
+  const hydrated = new WeakMap<RecallEntry, { scan: RoomScan; epoch: number }>();
   let storage: Promise<Storage | undefined> | undefined;
-  let writableUntil = 0;
-  let space = true;
+  let space: { bytes: number; budget: number; until: number } | undefined;
   const openStorage = () =>
     (storage ??= openRecallKeywordHistory(sessionId, keywordActive, restore)
       .then(async (store) => {
@@ -161,12 +165,12 @@ export function startRecallHistory(
         return ready && !ready.unavailable && keywordActive() ? store : undefined;
       })
       .catch(() => undefined));
-  const hasSpace = async () => {
-    if (!isCacheWritable()) return false;
-    if (Date.now() < writableUntil) return space;
-    space = (await readSessionTotalCachedBytes(sessionId)) < getCacheStoreByteBudget() * 0.95;
-    writableUntil = Date.now() + 5000;
-    return space;
+  const availableSpace = async () => {
+    if (!isCacheWritable()) return undefined;
+    const budget = getCacheStoreByteBudget();
+    if (space?.budget === budget && Date.now() < space.until) return space;
+    const used = await readSessionTotalCachedBytes(sessionId);
+    return (space = { budget, bytes: Math.floor(budget * 0.95) - used, until: Date.now() + 5000 });
   };
   let titles = 0;
   let limited = false;
@@ -182,56 +186,41 @@ export function startRecallHistory(
     scan.confirmed === isConfirmedPlaintextRoom(scan.room) &&
     isCacheStoreWriteLeaseCurrent(scan.lease);
 
-  const remove = (scan: RoomScan, key: string, fromWorker = false) => {
-    const entry = entries.get(key) ?? hydrated.get(key);
+  const remove = (scan: RoomScan, key: string) => {
+    const entry = entries.get(key);
     if (!entry) return;
     scan.entries.delete(key);
-    const memory = entries.delete(key);
-    hydrated.delete(key);
-    if (memory && entry.kind === 'title') titles--;
+    entries.delete(key);
+    if (entry.kind === 'title') titles--;
     entry.sourceIds.forEach((id) => {
       const dependents = scan.dependents.get(id);
       dependents?.delete(key);
       if (dependents?.size === 0) scan.dependents.delete(id);
     });
-    if (!fromWorker) removes.add(key);
+    removes.add(key);
     onRemove(key);
   };
   const mask = (scan: RoomScan, ids: Iterable<string>) => {
     if (!scan.disk) return;
     const keys: string[] = [];
-    for (const id of ids)
-      for (const key of keywordKeys(scan.room.roomId, id)) {
-        if (scan.masked.has(key)) continue;
-        scan.masked.add(key);
-        keys.push(key);
-      }
+    for (const id of ids) {
+      if (scan.masked.has(id)) continue;
+      scan.masked.add(id);
+      keys.push(...keywordKeys(scan.room.roomId, id));
+    }
     if (keys.length) void worker.send({ action: 'update', puts: [], removes: [], mask: keys });
   };
   const unmask = (scan: RoomScan, ids: string[]) => {
-    const removed = ids.flatMap((id) => {
-      scan.volatile.delete(id);
+    for (const id of ids) {
+      scan.masked.delete(id);
       scan.live.delete(id);
       scan.liveTitles.delete(id);
-      return keywordKeys(scan.room.roomId, id).filter((key) => scan.masked.delete(key));
-    });
-    removed.forEach((key) => remove(scan, key));
-    if (removed.length) {
-      flushRemoves();
-      void worker.send({ action: 'update', puts: [], removes: [], unmask: removed });
+      for (const key of keywordKeys(scan.room.roomId, id)) {
+        remove(scan, key);
+        removes.add(key);
+      }
     }
-  };
-  const evictHydrated = (key: string) => {
-    const entry = hydrated.get(key);
-    if (!entry) return;
-    hydrated.delete(key);
-    const scan = rooms.get(entry.roomId);
-    if (!scan) return;
-    for (const id of entry.sourceIds) {
-      const dependents = scan.dependents.get(id);
-      dependents?.delete(key);
-      if (!dependents?.size) scan.dependents.delete(id);
-    }
+    flushRemoves();
   };
   const invalidate = (scan: RoomScan, ids: Iterable<string>, coverageChanged = false) => {
     mask(scan, ids);
@@ -241,7 +230,7 @@ export function startRecallHistory(
       if (owner) scan.pending.add(owner);
       if (scan.removed.has(id)) scan.sources.forget(id);
       for (const key of scan.dependents.get(id) ?? []) {
-        const entry = entries.get(key) ?? hydrated.get(key);
+        const entry = entries.get(key);
         if (entry) {
           scan.pending.add(entry.eventId);
           mask(scan, [entry.eventId]);
@@ -250,15 +239,38 @@ export function startRecallHistory(
       }
     }
     if (coverageChanged) scan.complete = undefined;
+    if (scan.disk?.pressure) scan.retryAt = undefined;
     scan.epoch++;
     flushRemoves();
     schedule();
     changed();
   };
-  const flushRemoves = () => {
-    if (!removes.size) return;
-    void worker.send({ action: 'update', removes: [...removes], puts: [] });
+  const update = (puts: RecallPut[] = [], shadow = false) => {
+    const mask = new Set(shadow ? puts.map(({ key }) => key) : []);
+    const unmask = [...removes].filter((key) => {
+      if (mask.has(key)) return false;
+      const [, room, id] = JSON.parse(key) as [string, string, string];
+      return !rooms.get(room)?.masked.has(id);
+    });
+    const result = worker.send({
+      action: 'update',
+      removes: [...removes],
+      puts,
+      mask: [...mask],
+      unmask,
+      budget,
+    });
     removes.clear();
+    return result;
+  };
+  const flushRemoves = () => {
+    if (removes.size) void update();
+  };
+  const releaseMasks = (scan: RoomScan) => {
+    const unmask = [...scan.masked].flatMap((id) => keywordKeys(scan.room.roomId, id));
+    unmask.push(...scan.entries);
+    scan.masked.clear();
+    if (unmask.length) void worker.send({ action: 'update', puts: [], removes: [], unmask });
   };
   const dropRoom = (scan: RoomScan) => {
     discardedRooms.delete(scan);
@@ -266,10 +278,8 @@ export function startRecallHistory(
     scan.stopTitles();
     scan.sources.stop();
     scan.entries.forEach((key) => remove(scan, key));
-    for (const [key, entry] of hydrated) if (entry.roomId === scan.room.roomId) remove(scan, key);
     if (scan.disk) void worker.send({ action: 'room', roomId: scan.room.roomId });
-    if (scan.masked.size)
-      void worker.send({ action: 'update', puts: [], removes: [], unmask: [...scan.masked] });
+    releaseMasks(scan);
     flushRemoves();
   };
   const seedLive = (scan: RoomScan) => {
@@ -286,7 +296,8 @@ export function startRecallHistory(
     if (signal.aborted) return;
     rooms.forEach((scan, id) => {
       if (roomCurrent(scan)) return;
-      if (!recallRoomVisible(mx, scan.room)) {
+      const room = mx.getRoom(id);
+      if (!isClientDeactivated(mx) && (!room || !recallRoomVisible(mx, room))) {
         void discardRecallRoom(sessionId, id).catch(() => undefined);
       }
       dropRoom(scan);
@@ -304,7 +315,6 @@ export function startRecallHistory(
         initialized: false,
         live: new Map(),
         liveTitles: new Set(),
-        volatile: new Set(),
         masked: new Set(),
         sources: createRecallRoomSources(
           mx,
@@ -351,7 +361,12 @@ export function startRecallHistory(
     schedule();
     changed();
   };
-  const process = async (scan: RoomScan, ids: string[], durable?: DurableBatch) => {
+  const process = async (
+    scan: RoomScan,
+    ids: string[],
+    durable?: DurableBatch,
+    pressure = false
+  ) => {
     const epoch = scan.epoch;
     const batchCurrent = () => epoch === scan.epoch;
     const projectionCurrent = () => roomCurrent(scan) && batchCurrent();
@@ -412,7 +427,7 @@ export function startRecallHistory(
     const initial = await load(ids);
     if (!projectionCurrent()) return false;
     const { dirty, candidates } = await projectRecallBatch(
-      disk ? createRecallProjection() : scan.projection,
+      durable ? createRecallProjection() : scan.projection,
       scan.room,
       ids,
       initial,
@@ -428,11 +443,11 @@ export function startRecallHistory(
       winnersFor
     );
     const requeue = () => {
-      if (!durable && roomCurrent(scan)) dirty.forEach((id) => scan.pending.add(id));
+      if (!durable && !pressure && roomCurrent(scan)) dirty.forEach((id) => scan.pending.add(id));
       return false;
     };
     if (!candidates || !projectionCurrent()) return requeue();
-    const projected = await Promise.all(
+    let projected = await Promise.all(
       candidates
         .filter((doc) => durable || doc.sourceIds.every((id) => !scan.removed.has(id)))
         .map(async (doc): Promise<RecallEntry> => {
@@ -475,7 +490,12 @@ export function startRecallHistory(
           });
         })
       );
+      const allowance = await availableSpace();
       if (!projectionCurrent()) return false;
+      if (!allowance || allowance.bytes <= 0) {
+        park(scan, durable.disk, durable.basis);
+        return true;
+      }
       const result = await worker.send({
         action: 'commit',
         basis: durable.basis,
@@ -488,27 +508,39 @@ export function startRecallHistory(
         dirty: durable.dirty,
         sources,
         removeKeys: [...dirty].flatMap((id) => keywordKeys(roomId, id)),
+        maxDelta: allowance.bytes,
       });
       if (!roomCurrent(scan)) return false;
       if (!result || result.unavailable) {
         fallback(scan);
         return false;
       }
+      if (result.parked) {
+        park(scan, durable.disk, durable.basis);
+        return true;
+      }
       if (!result.state) return false; // A source or another tab won the CAS.
+      allowance.bytes -= result.state.bytes - durable.basis.bytes;
       durable.disk.state = result.state;
-      scan.cursor = result.state.cursor;
-      const stillLive = [...dirty].filter(
-        (id) =>
-          !scan.pending.has(id) &&
-          (scan.volatile.has(id) || scan.liveTitles.has(id) || !!scan.room.findEventById(id))
-      );
-      if (projectionCurrent() && stillLive.length) await reconcile(scan, stillLive, false);
+      if (durable.disk.pressure) durable.disk.pressure.revision = result.state.revision;
+      const affected = [...dirty].filter((id) => hasOverlay(scan, id));
+      if (affected.length && !(await reconcile(scan, affected, false))) durable.disk.check = true;
       return true;
     }
-    if (disk) {
-      dirty.forEach((id) => scan.volatile.add(id));
-      mask(scan, dirty);
+    if (disk && pressure) {
+      // An unindexed relation can lead back to an already indexed target.
+      // Keep an identical disk posting instead of counting it a second time in RAM.
+      const rows = await diskEntries(scan, [...dirty]);
+      if (!projectionCurrent()) return requeue();
+      projected = projected.filter((entry) => {
+        const existing = rows.get(entry.key);
+        if (scan.masked.has(entry.eventId)) return true;
+        if (existing?.stamp === entry.stamp) return false;
+        if (existing) mask(scan, [entry.eventId]);
+        return true;
+      });
     }
+    if (disk && !pressure) mask(scan, dirty);
     dirty.forEach((id) => {
       remove(scan, recallTargetKey('title', scan.room.roomId, id));
       remove(scan, recallTargetKey('message', scan.room.roomId, id));
@@ -520,25 +552,22 @@ export function startRecallHistory(
       starts: splitRecallText(entry.text).map(({ start }) => start),
     }));
     if (updates.length || removes.size) {
-      const update = worker.send({
-        action: 'update',
-        removes: [...removes],
-        puts: updates,
-        budget,
-      });
-      removes.clear();
-      const result = await update;
+      const result = await update(updates, !!disk);
       const admitted = new Set(result?.admitted);
       if (admitted.size !== projected.length || !result || result.evicted?.length) limited = true;
       for (const key of result?.evicted ?? []) {
         const scan = rooms.get(entries.get(key)?.roomId ?? '');
-        if (scan) remove(scan, key, true);
+        if (scan) remove(scan, key);
       }
       if (!projectionCurrent()) {
-        admitted.forEach((key) => removes.add(key));
+        updates.forEach(({ key }) => removes.add(key));
         flushRemoves();
         return requeue();
       }
+      updates.forEach(({ key }) => {
+        if (!admitted.has(key)) removes.add(key);
+      });
+      flushRemoves();
       for (const entry of projected) {
         if (!admitted.has(entry.key)) continue;
         entries.set(entry.key, entry);
@@ -561,12 +590,8 @@ export function startRecallHistory(
     scan.ready = false;
     limited = true;
     void worker.send({ action: 'room', roomId: scan.room.roomId });
-    if (scan.masked.size)
-      void worker.send({ action: 'update', puts: [], removes: [], unmask: [...scan.masked] });
-    scan.masked.clear();
-    scan.volatile.clear();
-    for (const [key, entry] of hydrated) if (entry.roomId === scan.room.roomId) remove(scan, key);
-    flushRemoves();
+    releaseMasks(scan);
+    for (const id of scan.live.keys()) scan.pending.add(id);
     seedLive(scan);
   };
   const init = async (scan: RoomScan) => {
@@ -579,9 +604,21 @@ export function startRecallHistory(
       roomCurrent(scan)
     );
     if (!state || !roomCurrent(scan)) return;
-    scan.disk = { store, state, check: true, parked: false };
-    scan.cursor = state.cursor;
+    scan.disk = { store, state, check: true };
     mask(scan, scan.pending);
+  };
+  const hasOverlay = (scan: RoomScan, id: string) =>
+    scan.masked.has(id) || keywordKeys(scan.room.roomId, id).some((key) => entries.has(key));
+  const diskEntries = (scan: RoomScan, ids: string[]) => {
+    const disk = scan.disk!;
+    const roomId = scan.room.roomId;
+    return hydrateKeywordWinners(
+      disk.store.db,
+      new Map([[roomId, disk.state.epoch]]),
+      ids.flatMap((id) => keywordKeys(roomId, id)),
+      () => undefined,
+      false
+    );
   };
   const reconcile = async (scan: RoomScan, ids: string[], project = true) => {
     const disk = scan.disk;
@@ -591,39 +628,100 @@ export function startRecallHistory(
     const work = new Map(
       ids.map((id) => {
         const live = get(id);
-        return [id, { live, edit: live?.replacingEvent() ?? getSyncedEdit(id, mx) }];
+        const edit = live?.replacingEvent() ?? getSyncedEdit(id, mx);
+        return [id, { live, edits: new Set(edit ? [edit] : []) }] as const;
       })
     );
+    for (const event of scan.live.values()) {
+      const owner = editTarget(event);
+      if (owner) work.get(owner)?.edits.add(event);
+    }
     const needed = [
-      ...new Set([...ids, ...[...work.values()].flatMap(({ edit }) => edit?.getId() ?? [])]),
+      ...new Set([
+        ...ids,
+        ...[...work.values()].flatMap(({ edits }) =>
+          [...edits].flatMap((edit) => edit.getId() ?? [])
+        ),
+      ]),
     ];
-    const rows = await readKeywordSources(
-      disk.store.db.transaction(KEYWORD_LINKS),
-      room.roomId,
-      needed
-    );
+    const txn = disk.store.db.transaction([KEYWORD_LINKS, KEYWORD_DIRTY]);
+    const [rows, queued, docs, redacted] = await Promise.all([
+      readKeywordSources(txn, room.roomId, needed),
+      Promise.all(
+        ids.map((id) => requestResult(txn.objectStore(KEYWORD_DIRTY).getKey([room.roomId, id])))
+      ),
+      ids.some((id) => keywordKeys(room.roomId, id).some((key) => entries.has(key)))
+        ? diskEntries(scan, ids)
+        : undefined,
+      readCachedRedactedEventIds(
+        sessionId,
+        room.roomId,
+        ids.filter((id) => scan.removed.has(id))
+      ),
+    ]);
     const receipts = new Map(rows.flatMap((row) => (row ? [[row.id, row] as const] : [])));
     const clean: string[] = [];
     const changedIds: string[] = [];
     await Promise.all(
-      ids.map(async (id) => {
-        const { live, edit } = work.get(id)!;
+      ids.map(async (id, i) => {
+        const { live, edits } = work.get(id)!;
         const receipt = receipts.get(id);
-        const same = await matchesKeywordSource(live, edit, receipt, receipts);
+        const matchesEntries = keywordKeys(room.roomId, id).every((key) => {
+          const local = entries.get(key);
+          return !local || local.stamp === docs?.get(key)?.stamp;
+        });
         const matchesTitle =
           !scan.liveTitles.has(id) ||
           receipt?.summary === (await keywordSummaryStamp(scan.winners.get(id)));
-        if (same && matchesTitle && !scan.removed.has(id)) clean.push(id);
+        if (
+          queued[i] === undefined &&
+          matchesEntries &&
+          matchesTitle &&
+          (redacted.has(id) ||
+            (!scan.removed.has(id) &&
+              (await matchesKeywordSource(live, undefined, receipt, receipts)) &&
+              (
+                await Promise.all(
+                  [...edits].map((edit) => matchesKeywordSource(undefined, edit, receipt, receipts))
+                )
+              ).every(Boolean)))
+        )
+          clean.push(id);
         else changedIds.push(id);
       })
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
     unmask(scan, clean);
-    if (!project) {
-      changedIds.filter((id) => !scan.volatile.has(id)).forEach((id) => scan.pending.add(id));
-      return true;
-    }
-    return !changedIds.length || process(scan, changedIds);
+    return !project || !changedIds.length || process(scan, changedIds);
+  };
+  const pressureDone = (pressure: Pressure | undefined) =>
+    pressure?.cursor === null && pressure.dirtyAfter === null;
+  const park = (scan: RoomScan, disk: Disk, basis: KeywordRoom) => {
+    const pressure = (disk.pressure ??= { revision: basis.revision, cursor: basis.cursor });
+    // Keep already projected coverage while waiting to sample space again.
+    if (pressureDone(pressure)) scan.retryAt = Date.now() + 15000;
+    return pressure;
+  };
+  const diskHasWork = (disk: Disk) => disk.check || disk.state.cursor !== null || !!disk.pressure;
+  const sourcePage = async (scan: RoomScan, after?: string | null) => {
+    const { roomId } = scan.room;
+    const disk = scan.disk;
+    if (!disk && !after) await ensureThreadSummaryStateLoaded(sessionId, roomId);
+    return enqueueRecallHistoryScan(sessionId, async () => {
+      if (!roomCurrent(scan)) return;
+      if (disk) return keywordSourcePage(disk.store.db, roomId, after ?? undefined, DISK_PAGE);
+      const page = await loadRoomOfflineEventBatch(
+        sessionId,
+        roomId,
+        after ?? undefined,
+        PAGE,
+        true
+      );
+      return {
+        ids: page.events.flatMap(({ event_id }) => event_id ?? []),
+        next: page.nextEventId ?? null,
+      };
+    });
   };
   const runDisk = async (scan: RoomScan, disk: Disk) => {
     const { db } = disk.store;
@@ -639,26 +737,67 @@ export function startRecallHistory(
         fallback(scan);
         return false;
       }
+      const advanced = disk.state.revision !== basis.revision;
+      if (advanced) scan.epoch++;
+      if (advanced || (disk.check && !dirty.length)) {
+        const overlays = new Set(scan.masked);
+        scan.entries.forEach((key) => {
+          const entry = entries.get(key);
+          if (entry) overlays.add(entry.eventId);
+        });
+        const ids = [...overlays];
+        for (let i = 0; i < ids.length; i += DISK_PAGE) {
+          // eslint-disable-next-line no-await-in-loop
+          if (!(await reconcile(scan, ids.slice(i, i + DISK_PAGE), false))) return false;
+        }
+      }
       disk.state = basis;
-      scan.cursor = basis.cursor;
       disk.check = dirty.length > 0;
-      if (!disk.check && basis.cursor === null) return true;
-      if (!(await hasSpace())) {
-        limited = true;
-        disk.parked = true;
-        scan.retryAt = Date.now() + 15000;
+      if (!disk.check && basis.cursor === null) {
+        disk.pressure = undefined;
         return true;
       }
-      disk.parked = false;
-      if (dirty.length) {
-        const ids = dirty.map(({ id }) => id);
-        return process(scan, ids, { disk, basis, dirty: ids });
-      }
-      const page = await enqueueRecallHistoryScan(sessionId, () =>
-        keywordSourcePage(db, roomId, basis.cursor ?? undefined, DISK_PAGE)
-      );
+      const allowance = await availableSpace();
       if (!roomCurrent(scan)) return false;
-      return process(scan, page.ids, { disk, basis, dirty: [], cursor: page.next });
+      if ((!disk.pressure || pressureDone(disk.pressure)) && allowance && allowance.bytes > 0) {
+        if (dirty.length) {
+          const ids = dirty.map(({ id }) => id);
+          return process(scan, ids, { disk, basis, dirty: ids });
+        }
+        const page = await sourcePage(scan, basis.cursor);
+        return (
+          !!page &&
+          roomCurrent(scan) &&
+          process(scan, page.ids, { disk, basis, dirty: [], cursor: page.next })
+        );
+      }
+      const pressure = park(scan, disk, basis);
+      if (pressure.revision !== basis.revision) {
+        pressure.revision = basis.revision;
+        pressure.dirtyAfter = undefined;
+      }
+      if (pressure.dirtyAfter !== null && dirty.length) {
+        const rows =
+          pressure.dirtyAfter === undefined
+            ? dirty
+            : await keywordDirtyPage(
+                db.transaction(KEYWORD_DIRTY),
+                roomId,
+                DISK_PAGE,
+                pressure.dirtyAfter
+              );
+        if (!roomCurrent(scan)) return false;
+        const ids = rows.map(({ id }) => id);
+        if (ids.length && !(await process(scan, ids, undefined, true))) return false;
+        pressure.dirtyAfter = ids.length === DISK_PAGE ? ids.at(-1)! : null;
+      } else pressure.dirtyAfter = null;
+      if (pressure.dirtyAfter === null && pressure.cursor !== null) {
+        const page = await sourcePage(scan, pressure.cursor);
+        if (!page || !(await process(scan, page.ids, undefined, true))) return false;
+        pressure.cursor = page.next;
+      }
+      if (pressureDone(pressure)) park(scan, disk, basis);
+      return true;
     };
     return navigator.locks?.request
       ? navigator.locks.request(
@@ -681,9 +820,8 @@ export function startRecallHistory(
     const work = [...rooms.values()].filter(
       (scan) =>
         !scan.initialized ||
-        scan.cursor !== null ||
+        (scan.disk ? diskHasWork(scan.disk) : scan.cursor !== null) ||
         scan.pending.size ||
-        scan.disk?.check ||
         scan.complete === undefined
     );
     const ready = work.filter((scan) => (scan.retryAt ?? 0) <= now);
@@ -717,16 +855,10 @@ export function startRecallHistory(
           ids.forEach((id) => scan.pending.delete(id));
           discarded = !(await reconcile(scan, ids));
           if (discarded && roomCurrent(scan)) ids.forEach((id) => scan.pending.add(id));
-        } else if (scan.disk && (scan.disk.check || scan.cursor !== null)) {
+        } else if (scan.disk && diskHasWork(scan.disk)) {
           discarded = !(await runDisk(scan, scan.disk));
         } else if (!scan.disk && scan.cursor !== null) {
-          if (!scan.cursor) await ensureThreadSummaryStateLoaded(sessionId, scan.room.roomId);
-          const after = scan.cursor;
-          const page = await enqueueRecallHistoryScan(sessionId, () =>
-            roomCurrent(scan)
-              ? loadRoomOfflineEventBatch(sessionId, scan.room.roomId, after, PAGE, true)
-              : Promise.resolve(undefined)
-          ).catch((error: unknown) => {
+          const page = await sourcePage(scan, scan.cursor).catch((error: unknown) => {
             if (scan.cacheOptional) return undefined;
             scan.cacheOptional = true;
             throw error;
@@ -737,12 +869,9 @@ export function startRecallHistory(
           }
           // The cursor enumerates IDs; only the cross-scope reader resolves their revisions.
           if (page && roomCurrent(scan)) {
-            discarded = !(await process(
-              scan,
-              page.events.flatMap(({ event_id }) => (event_id ? [event_id] : []))
-            ));
+            discarded = !(await process(scan, page.ids));
             if (!discarded) {
-              scan.cursor = page.nextEventId ?? null;
+              scan.cursor = page.next;
               discardedRooms.clear();
             }
           }
@@ -751,9 +880,11 @@ export function startRecallHistory(
         // cursor and queued changes drain, independently of server coverage.
         if (
           !scan.ready &&
-          (scan.cursor === null || scan.disk?.parked) &&
+          (scan.disk
+            ? (!scan.disk.check && scan.disk.state.cursor === null) ||
+              pressureDone(scan.disk.pressure)
+            : scan.cursor === null) &&
           !scan.pending.size &&
-          (!scan.disk?.check || scan.disk.parked) &&
           roomCurrent(scan)
         ) {
           scan.ready = true;
@@ -768,7 +899,12 @@ export function startRecallHistory(
             if (entry && !entry.encrypted) onEntry(entry);
           }
         }
-        if (scan.cursor === null && scan.complete === undefined && roomCurrent(scan)) {
+        if (
+          scan.ready &&
+          !scan.disk?.pressure &&
+          scan.complete === undefined &&
+          roomCurrent(scan)
+        ) {
           const epoch = scan.epoch;
           const complete = await scan.sources.complete().catch((error: unknown) => {
             if (!scan.cacheOptional) throw error;
@@ -814,10 +950,17 @@ export function startRecallHistory(
       if (!scan.disk) invalidate(scan, [...ids, ...(removed ?? [])], coverageChanged);
       else {
         scan.disk.check = true;
+        scan.retryAt = undefined;
         if (coverageChanged) scan.complete = undefined;
         scan.epoch++;
-        for (const id of [...ids, ...(removed ?? [])]) {
-          for (const key of scan.dependents.get(id) ?? []) remove(scan, key);
+        for (const id of new Set([...ids, ...(removed ?? [])])) {
+          if (hasOverlay(scan, id)) scan.pending.add(id);
+          for (const key of scan.dependents.get(id) ?? []) {
+            const entry = entries.get(key);
+            if (entry) scan.pending.add(entry.eventId);
+            remove(scan, key);
+          }
+          keywordKeys(roomId, id).forEach(onRemove);
         }
         flushRemoves();
         schedule();
@@ -865,7 +1008,7 @@ export function startRecallHistory(
     const scan = rooms.get(event.getRoomId() ?? '');
     const id = event.getId();
     if (!scan || !id || event.status || !possibleKeywordSource(event)) return;
-    if (scan.confirmed) scan.live.set(id, event);
+    if (scan.confirmed && !event.isRedaction()) scan.live.set(id, event);
     const affected = event.isRedaction()
       ? [...collectExplicitRedactedEventIds([event.event])][0]
       : editTarget(event);
@@ -874,7 +1017,8 @@ export function startRecallHistory(
       const notice = scan.room.findEventById(affected) ?? scan.live.get(affected);
       const root =
         notice && isThreadSummaryContent(notice.getOriginalContent()) && recallThreadRootId(notice);
-      invalidate(scan, root ? [id, affected, root] : [id, affected]);
+      const ids = root ? [affected, root] : [affected];
+      invalidate(scan, event.isRedaction() ? ids : [id, ...ids]);
     } else if (scan.room.findEventById(id) === event) {
       const root = isThreadSummaryContent(event.getOriginalContent()) && recallThreadRootId(event);
       invalidate(scan, root ? [id, root] : [id]);
@@ -882,7 +1026,11 @@ export function startRecallHistory(
   };
   const onVisibility = () => {
     if (document.visibilityState !== 'visible') return;
-    for (const scan of rooms.values()) if (scan.disk) scan.disk.check = true;
+    for (const scan of rooms.values()) {
+      if (!scan.disk) continue;
+      scan.disk.check = true;
+      if (scan.disk.pressure) scan.retryAt = undefined;
+    }
     schedule();
   };
   document.addEventListener('visibilitychange', onVisibility);
@@ -896,32 +1044,41 @@ export function startRecallHistory(
   mx.on(MatrixEventEvent.Decrypted, onEvent);
   const current = (entry: RecallEntry) => {
     const scan = rooms.get(entry.roomId);
+    if (!scan?.ready || !roomCurrent(scan) || ignored.has(entry.sender)) return false;
+    if (entry.sourceIds.some((id) => scan.removed.has(id) || isKnownRedactedEventId(scan.room, id)))
+      return false;
+    if (entries.has(entry.key)) return entries.get(entry.key) === entry;
+    const authority = hydrated.get(entry);
     return (
-      (entries.get(entry.key) === entry || hydrated.get(entry.key) === entry) &&
-      scan?.ready === true &&
-      roomCurrent(scan) &&
-      !ignored.has(entry.sender) &&
-      (entries.get(entry.key) === entry || entry.sourceIds.every((id) => !scan.pending.has(id))) &&
-      (entries.get(entry.key) === entry || !scan.masked.has(entry.key)) &&
-      entry.sourceIds.every((id) => !scan.removed.has(id) && !isKnownRedactedEventId(scan.room, id))
+      !!scan.disk &&
+      authority?.scan === scan &&
+      authority.epoch === scan.epoch &&
+      !scan.masked.has(entry.eventId) &&
+      entry.sourceIds.every((id) => !scan.pending.has(id))
     );
   };
-  const remember = (entry: RecallEntry) => {
-    const scan = rooms.get(entry.roomId);
-    if (!scan) return undefined;
-    const old = hydrated.get(entry.key);
-    if (old && old.stamp === entry.stamp && current(old)) {
-      hydrated.delete(old.key);
-      hydrated.set(old.key, old);
-      return old;
+  const storageSnapshot = () => {
+    const selected = new Map<string, { scan: RoomScan; epoch: number; manifest: string }>();
+    let db: IDBDatabase | undefined;
+    for (const scan of rooms.values()) {
+      if (!scan.disk || !scan.ready || !roomCurrent(scan)) continue;
+      db = scan.disk.store.db;
+      selected.set(scan.room.roomId, { scan, epoch: scan.epoch, manifest: scan.disk.state.epoch });
     }
-    if (old) evictHydrated(old.key);
-    hydrated.set(entry.key, entry);
-    entry.sourceIds.forEach((id) => addTo(scan.dependents, id, entry.key));
-    while (hydrated.size > HYDRATED) evictHydrated(hydrated.keys().next().value!);
-    if (current(entry)) return entry;
-    evictHydrated(entry.key);
-    return undefined;
+    const manifests = new Map([...selected].map(([id, { manifest }]) => [id, manifest]));
+    const accept = (entry: RecallEntry) => {
+      const authority = selected.get(entry.roomId);
+      if (
+        authority &&
+        authority.scan.epoch === authority.epoch &&
+        authority.scan.disk?.state.epoch === authority.manifest
+      ) {
+        hydrated.set(entry, authority);
+        if (current(entry)) return entry;
+      }
+      return undefined;
+    };
+    return { db, manifests, accept, selected };
   };
   const search = async (query: RecallQuery, titlesOnly: boolean) => {
     const result = await worker.send({ action: 'search', query, titlesOnly });
@@ -937,61 +1094,33 @@ export function startRecallHistory(
       .filter((scan) => roomCurrent(scan) && !scan.encrypted && scan.ready)
       .map((scan) => scan.room.roomId);
   const resolve = async (keys: string[], context = false) => {
-    const ready = [...rooms.values()].filter(
-      (scan) => scan.disk && scan.ready && roomCurrent(scan)
-    );
-    const db = ready[0]?.disk?.store.db;
-    const memory = (key: string) => entries.get(key);
-    if (!db)
-      return new Map(
-        keys.flatMap((key) => {
-          const entry = memory(key);
-          return entry && current(entry) ? [[key, entry] as const] : [];
-        })
-      );
+    const { db, manifests, accept, selected } = storageSnapshot();
     try {
-      const manifests = new Map(ready.map((scan) => [scan.room.roomId, scan.disk!.state.epoch]));
-      const revisions = new Map(ready.map((scan) => [scan.room.roomId, scan.epoch]));
-      const rows = await hydrateKeywordWinners(db, manifests, keys, memory, context);
+      const rows = db
+        ? await hydrateKeywordWinners(db, manifests, keys, (key) => entries.get(key), context)
+        : keys.flatMap((key) => {
+            const entry = entries.get(key);
+            return entry ? [[key, entry] as const] : [];
+          });
       return new Map(
         [...rows].flatMap(([key, entry]) => {
-          const scan = rooms.get(entry.roomId);
-          const same =
-            scan?.disk?.state.epoch === manifests.get(entry.roomId) &&
-            scan?.epoch === revisions.get(entry.roomId);
-          const accepted =
-            memory(key) === entry
-              ? current(entry)
-                ? entry
-                : undefined
-              : same
-                ? remember(entry)
-                : undefined;
-          return accepted ? [[key, accepted] as const] : [];
+          const eligible = entries.get(key) === entry ? current(entry) : !!accept(entry);
+          return eligible ? [[key, entry] as const] : [];
         })
       );
     } catch {
-      ready.forEach(fallback);
+      selected.forEach(({ scan }) => {
+        if (roomCurrent(scan)) fallback(scan);
+      });
       schedule();
       return new Map<string, RecallEntry>();
     }
   };
   const semanticCandidates = async (before?: KeywordTimeCursor) => {
-    const ready = [...rooms.values()].filter(
-      (scan) => scan.disk && scan.ready && roomCurrent(scan)
-    );
-    const db = ready[0]?.disk?.store.db;
+    const { db, manifests, accept } = storageSnapshot();
     if (!db) return { entries: [], next: undefined };
-    const manifests = new Map(ready.map((scan) => [scan.room.roomId, scan.disk!.state.epoch]));
     const { entries, next } = await newestKeywordEntries(db, manifests, DISK_PAGE, before);
-    return {
-      entries: entries.flatMap((entry) =>
-        rooms.get(entry.roomId)?.disk?.state.epoch === manifests.get(entry.roomId)
-          ? (remember(entry) ?? [])
-          : []
-      ),
-      next,
-    };
+    return { entries: entries.flatMap((entry) => accept(entry) ?? []), next };
   };
   const stop = () => {
     if (signal.aborted) return;
@@ -1036,9 +1165,11 @@ export function startRecallHistory(
           (n, scan) => n + (scan.disk ? scan.disk.state.count - scan.disk.state.titles : 0),
           0
         ),
-      limited: limited || [...rooms.values()].some((room) => room.retryAt !== undefined),
+      limited:
+        limited ||
+        [...rooms.values()].some((room) => room.disk?.pressure || room.retryAt !== undefined),
       warming: [...rooms.values()].some((room) => !room.ready && room.retryAt === undefined),
-      partial: [...rooms.values()].some((room) => !room.complete),
+      partial: [...rooms.values()].some((room) => room.disk?.pressure || !room.complete),
       missingKeys: [...rooms.values()].some((room) => room.sources.missingKeys()),
     }),
     evidence: async (entry: RecallEntry) => {

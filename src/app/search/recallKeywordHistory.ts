@@ -121,7 +121,7 @@ export async function hydrateKeywordWinners(
       })
     );
   };
-  await add(keys.slice(0, 100));
+  await add(keys);
   if (context) {
     const roots = new Set<string>();
     for (const { kind, roomId, threadRootId, eventId } of out.values())

@@ -34,7 +34,13 @@ export function createRecallMeaning(
   session: string,
   history: Pick<
     RecallHistory,
-    'worker' | 'current' | 'evidence' | 'resolve' | 'semanticRooms' | 'semanticCandidates'
+    | 'worker'
+    | 'current'
+    | 'evidence'
+    | 'entries'
+    | 'resolve'
+    | 'semanticRooms'
+    | 'semanticCandidates'
   >,
   authorized: () => boolean,
   changed: () => void,
@@ -60,7 +66,10 @@ export function createRecallMeaning(
   let refreshAt = 0;
   let refresh = true;
   let projectionRevision = 0;
+  let older: Awaited<ReturnType<RecallHistory['semanticCandidates']>>['next'];
   const recent = new Map<string, string>();
+  const needsCandidates = () =>
+    refresh || (!!older && ![...recent.keys()].some((key) => pending.has(key)));
   const baseAuthority = () =>
     !stopped && !isClientDeactivated(mx) && authorized() && navigator.onLine;
   const active = () => !!provider && baseAuthority();
@@ -151,30 +160,41 @@ export function createRecallMeaning(
       return parts;
     };
     try {
-      if (refresh && Date.now() >= refreshAt) {
+      if (needsCandidates() && Date.now() >= refreshAt) {
+        const restart = refresh;
         refresh = false;
         refreshAt = Date.now() + 10_000;
-        const next = new Map<string, string>();
-        let before: Awaited<ReturnType<RecallHistory['semanticCandidates']>>['next'];
-        for (let page = 0; page < DISK_CANDIDATES / 24 && isCurrent(); page++) {
+        const revision = projectionRevision;
+        const currentWalk = () => isCurrent() && !queryCount && projectionRevision === revision;
+        const next = new Map<string, RecallEntry>();
+        let before = restart ? undefined : older;
+        for (let page = 0; page < DISK_CANDIDATES / 24 && currentWalk(); page++) {
           // eslint-disable-next-line no-await-in-loop
           const read = await history.semanticCandidates(before);
-          for (const entry of read.entries) {
-            if (!guard(entry)) continue;
-            next.set(entry.key, entry.stamp);
-            if (recent.get(entry.key) !== entry.stamp || pending.has(entry.key)) {
-              if (recent.has(entry.key) && recent.get(entry.key) !== entry.stamp) remove(entry.key);
-              pending.set(entry.key, entry);
-            }
-          }
+          for (const entry of read.entries) if (guard(entry)) next.set(entry.key, entry);
           before = read.next;
           if (!before) break;
         }
-        recent.forEach((_stamp, key) => {
-          if (!next.has(key)) remove(key);
-        });
+        // Do not replace a complete window with an interrupted walk, or publish
+        // candidates that lost authority while a later page was being read.
+        if (!currentWalk() || [...next.values()].some((entry) => !guard(entry))) {
+          refresh ||= restart;
+          return;
+        }
+        for (const [key, stamp] of recent) {
+          const entry = next.get(key);
+          if (entry?.stamp !== stamp && (entry || !history.entries.has(key)))
+            updated = forget(key) || updated;
+        }
+        for (const entry of next.values()) {
+          if (recent.get(entry.key) !== entry.stamp || pending.has(entry.key))
+            pending.set(entry.key, entry);
+        }
+        // Rotating the bounded admission window does not delete old durable vectors.
+        // Ranking reads them independently across all authorized rooms.
         recent.clear();
-        next.forEach((stamp, key) => recent.set(key, stamp));
+        next.forEach((entry, key) => recent.set(key, entry.stamp));
+        older = restart ? (older ?? before) : before;
       }
       const missing: Member[] = [];
       // Drain reusable disk vectors without spending the network batch cadence on each page.
@@ -282,7 +302,7 @@ export function createRecallMeaning(
   const schedule = () => {
     if (
       timer !== undefined ||
-      (!pending.size && !refresh) ||
+      (!pending.size && !needsCandidates()) ||
       indexing ||
       queryCount ||
       !background()
@@ -322,8 +342,7 @@ export function createRecallMeaning(
   window.addEventListener('online', online);
   window.addEventListener('offline', connectivity);
   mx.on(ClientEvent.Sync, connectivity);
-  const remove = (key: string) => {
-    projectionRevision++;
+  const forget = (key: string) => {
     pending.delete(key);
     const starts = completed.get(key);
     if (starts) {
@@ -335,6 +354,11 @@ export function createRecallMeaning(
       count -= starts.size;
       completed.delete(key);
     }
+    return !!starts;
+  };
+  const remove = (key: string) => {
+    projectionRevision++;
+    forget(key);
     if (indexing?.keys.has(key)) indexing.controller.abort();
   };
   return {
@@ -400,7 +424,7 @@ export function createRecallMeaning(
     rank: async (
       query: Float32Array,
       signal: AbortSignal,
-      publish: (ranks: RecallRank[]) => void
+      publish: (ranks: RecallRank[], entries: Map<string, RecallEntry>) => void
     ) => {
       const model = provider;
       const revision = projectionRevision;
@@ -471,13 +495,17 @@ export function createRecallMeaning(
         if (allowed()) limitCache();
       }
       if (!allowed() || !baseAuthority()) return;
-      const entries = await history.resolve(best.map(({ key }) => key));
+      const entries = await history.resolve(
+        best.map(({ key }) => key),
+        true
+      );
       if (allowed() && baseAuthority())
         publish(
           best.filter(({ key }) => {
             const entry = entries.get(key);
             return entry && guard(entry) && entry.stamp === revisions.get(key);
-          })
+          }),
+          entries
         );
     },
   };

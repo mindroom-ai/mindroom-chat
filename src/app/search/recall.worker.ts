@@ -38,6 +38,7 @@ export type RecallWorkInput =
       dirty: string[];
       sources: KeywordSourceWrite[];
       removeKeys: string[];
+      maxDelta?: number;
     }
   | { action: 'search'; query: RecallQuery; titlesOnly: boolean }
   | {
@@ -54,6 +55,7 @@ export type RecallWorkResult = {
   ranks?: RecallWordRank[];
   scores?: (RecallRank & { score: number })[];
   state?: KeywordRoom;
+  parked?: boolean;
   unavailable?: boolean;
 };
 
@@ -138,7 +140,8 @@ export function createRecallWorkHandler() {
             puts,
             work.cursor,
             work.sources,
-            work.removeKeys
+            work.removeKeys,
+            work.maxDelta
           )) ?? {}
         );
       }

@@ -1,4 +1,4 @@
-import { EventType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 
 type EncryptedRoomCheck = (roomId: string) => boolean;
 export type EncryptedEventDecryptor = (event: MatrixEvent) => Promise<void>;
@@ -30,6 +30,6 @@ export const isEncryptedRoom = (sessionId: string, roomId: string): boolean =>
 /** A missing room or stripped state does not prove that plaintext may be retained. */
 export const isConfirmedPlaintextRoom = (room: Room | null | undefined) => {
   if (!room || room.hasEncryptionStateEvent() || room.getMyMembership() !== 'join') return false;
-  const creation = room.currentState?.getStateEvents(EventType.RoomCreate, '');
+  const creation = room.currentState?.getStateEvents('m.room.create', '');
   return !!creation?.getId() && !creation.status && creation.getRoomId() === room.roomId;
 };

@@ -1,6 +1,6 @@
 import type { IEvent } from 'matrix-js-sdk';
-import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
-import { getReplacementRevision, stableSerialize } from '../../../matrix/eventRevision';
+import { getSameSenderBundledEdit } from '../../../matrix/rawEditEvent';
+import { getReplacementRevision, stableSerialize } from '../../../matrix/rawEventRevision';
 
 const plainEvidence = (raw: Partial<IEvent> | undefined) => {
   if (!raw || raw.type !== 'm.room.message' || raw.unsigned?.redacted_because) return undefined;

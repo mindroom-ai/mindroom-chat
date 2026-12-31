@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { captureCacheStoreWriteLease, openCacheStore } from './cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from './cacheStoreSaves';
 import { loadCachedRoomEvent } from './cacheStoreEvents';
+import { loadCachedThreadSummaries, saveCachedThreadSummaries } from './cacheStoreSummaries';
 import { subscribeHistoryCacheChanges, writeRecallVectors } from '../recallRepository';
 import { scrubAllThreadsPlaintext } from './cacheStoreAllThreads';
 import { clearRoomCachedContent, runCacheEvictionIfOverBudget } from './cacheEviction';
@@ -12,19 +13,23 @@ import {
   beginKeywordRoom,
   commitKeywordPage,
   getKeywordRoom,
+  keywordDirtyPage,
   openKeywordGate,
   purgeKeywordRoom,
   setKeywordEnabled,
+  type KeywordRoom,
 } from './cacheStoreKeywords';
 import {
   __setCacheStoreByteBudgetForTests,
   KEYWORD_DOCS,
   KEYWORD_DIRTY,
+  KEYWORD_LINKS,
   KEYWORD_POS,
   KEYWORD_SHARDS,
   KEYWORD_STORES,
   RECALL_VECTORS_STORE,
   ROOM_LEDGER_STORE,
+  type CachedRoomLedgerRecord,
 } from './cacheStoreSchema';
 
 const roomId = '!room:example.test';
@@ -85,6 +90,119 @@ it('journals changed sources and rejects an older writer without affecting histo
   });
 });
 
+const readLedger = (db: IDBDatabase) =>
+  requestResult<CachedRoomLedgerRecord>(
+    db.transaction(ROOM_LEDGER_STORE).objectStore(ROOM_LEDGER_STORE).get(roomId)
+  );
+
+it('leaves the bookmark, dirty rows and ledger untouched when a page exceeds its allowance', async () => {
+  const session = 'keyword-pressure';
+  await saveRoomEventsToCacheCommitted(session, roomId, [original]);
+  const db = (await openCacheStore(session))!;
+  const gate = (await openKeywordGate(db))!;
+  const state = (await beginKeywordRoom(db, gate, roomId, 'projection', () => true))!;
+  const id = original.event_id;
+  const receipt = { id, stamp: 'old', proof: put.proof.get(id) };
+  await commitKeywordPage(db, gate, state, [], [put], id, [receipt]);
+  const edited = { ...original, content: { ...original.content, body: 'updated searchable text' } };
+  await saveRoomEventsToCacheCommitted(session, roomId, [edited]);
+  const next = {
+    ...put,
+    entry: { ...put.entry, text: edited.content.body },
+    folded: ` ${edited.content.body} `,
+    proof: new Map([[id, recallRawEvidence(edited)!]]),
+  };
+  const current = (await getKeywordRoom(db.transaction(KEYWORD_STORES), roomId))!;
+  const snapshot = () => {
+    const stores = [...KEYWORD_STORES, ROOM_LEDGER_STORE];
+    const txn = db.transaction(stores);
+    return Promise.all(stores.map((name) => requestResult(txn.objectStore(name).getAll())));
+  };
+  const before = await snapshot();
+  expect(await commitKeywordPage(db, gate, current, [id], [next], null, [], [key], 0)).toEqual({
+    parked: true,
+  });
+  expect(await snapshot()).toEqual(before);
+  expect(await loadCachedRoomEvent(session, roomId, id)).toMatchObject({ content: edited.content });
+
+  const shrank = await commitKeywordPage(db, gate, current, [id], [], null, [], [key], 0);
+  expect(shrank).toMatchObject({
+    state: { bytes: 0, cursor: null, revision: current.revision + 1 },
+  });
+  expect(await readLedger(db)).not.toHaveProperty('recallBytes');
+  expect(
+    await commitKeywordPage(db, gate, current, [id], [next], null, [], [key], 0)
+  ).toBeUndefined();
+});
+
+it('charges receipt overwrites and journals without an events store in the summary transaction', async () => {
+  const session = 'keyword-journal-budget';
+  await saveRoomEventsToCacheCommitted(session, roomId, [original]);
+  const db = (await openCacheStore(session))!;
+  const baseline = await readLedger(db);
+  const gate = (await openKeywordGate(db))!;
+  const start = (await beginKeywordRoom(db, gate, roomId, 'projection', () => true))!;
+  const id = original.event_id;
+  const owner = '$owner';
+  const receipt = { id, stamp: 's', owner, relation: 'notice' as const, proof: put.proof.get(id) };
+  expect(await commitKeywordPage(db, gate, start, [], [], null, [receipt], [], 0)).toEqual({
+    parked: true,
+  });
+  expect(await readLedger(db)).toEqual(baseline);
+  const indexed = (await commitKeywordPage(db, gate, start, [], [], null, [receipt]))!;
+  expect(indexed.state.bytes).toBeGreaterThan(0);
+  const updated = { ...receipt, stamp: `${receipt.stamp} wider` };
+  const overwritten = (await commitKeywordPage(db, gate, indexed.state, [], [], null, [updated]))!;
+  expect(overwritten.state.bytes - indexed.state.bytes).toBeGreaterThan(0);
+  const readRoom = async () => (await getKeywordRoom(db.transaction(KEYWORD_STORES), roomId))!;
+  const journal = (after?: string) =>
+    keywordDirtyPage(db.transaction(KEYWORD_DIRTY), roomId, 1, after);
+  const saveTitle = (summaryText: string) =>
+    saveCachedThreadSummaries(
+      session,
+      roomId,
+      new Map([[id, { summaryText, generatedTs: 1, messageCount: 1 }]])
+    );
+  await saveTitle('first summary');
+  expect((await loadCachedThreadSummaries(session, roomId)).get(id)?.summaryText).toBe(
+    'first summary'
+  );
+  const pending = await readRoom();
+  expect(pending.bytes).toBeGreaterThan(overwritten.state.bytes);
+  expect(await journal()).toEqual([{ id }]);
+  expect(await journal(id)).toEqual([{ id: owner }]);
+  expect(await journal(owner)).toEqual([]);
+  expect(await readLedger(db)).toEqual({
+    ...baseline,
+    approxBytes: baseline.approxBytes + pending.bytes,
+    recallBytes: pending.bytes,
+  });
+  await saveTitle('second summary');
+  const repeated = await readRoom();
+  expect(repeated.bytes).toBe(pending.bytes);
+  expect(repeated.revision).toBe(pending.revision + 1);
+  const repaired = await commitKeywordPage(
+    db,
+    gate,
+    repeated,
+    [id, owner],
+    [],
+    null,
+    [updated],
+    [],
+    0
+  );
+  expect(repaired).toMatchObject({ state: { bytes: overwritten.state.bytes } });
+  expect(await journal()).toEqual([]);
+  expect(await readLedger(db)).toEqual({
+    ...baseline,
+    approxBytes: baseline.approxBytes + overwritten.state.bytes,
+    recallBytes: overwritten.state.bytes,
+  });
+  await purgeKeywordRoom(db, roomId);
+  expect(await readLedger(db)).toEqual(baseline);
+});
+
 it('never admits unknown rooms or ciphertext, and fences room and settings clears', async () => {
   const session = 'keyword-clear';
   await saveRoomEventsToCacheCommitted(session, roomId, [original]);
@@ -113,7 +231,9 @@ it('retires both keyword and vector derivatives in the transaction that accepts 
   const db = (await openCacheStore(session))!;
   const gate = (await openKeywordGate(db))!;
   const state = (await beginKeywordRoom(db, gate, roomId, 'projection', () => true))!;
-  const indexed = (await commitKeywordPage(db, gate, state, [], [put], null))!;
+  const indexed = (await commitKeywordPage(db, gate, state, [], [put], null, [
+    { id: original.event_id, stamp: 'receipt', proof: put.proof.get(original.event_id) },
+  ]))!;
   expect(
     await writeRecallVectors(
       session,
@@ -134,14 +254,17 @@ it('retires both keyword and vector derivatives in the transaction that accepts 
       () => true
     )
   ).toBe(true);
-  let atRedaction: Promise<unknown[]> | undefined;
+  let atRedaction:
+    Promise<[number, number, number, CachedRoomLedgerRecord, KeywordRoom | undefined]> | undefined;
   const unsubscribe = subscribeHistoryCacheChanges(session, ({ removed }) => {
     if (!removed?.includes('$msg')) return;
-    const txn = db.transaction([KEYWORD_DOCS, RECALL_VECTORS_STORE, ROOM_LEDGER_STORE]);
+    const txn = db.transaction([...KEYWORD_STORES, RECALL_VECTORS_STORE, ROOM_LEDGER_STORE]);
     atRedaction = Promise.all([
       requestResult(txn.objectStore(KEYWORD_DOCS).count()),
       requestResult(txn.objectStore(RECALL_VECTORS_STORE).count()),
-      requestResult(txn.objectStore(ROOM_LEDGER_STORE).get(roomId)),
+      requestResult(txn.objectStore(KEYWORD_LINKS).count()),
+      requestResult<CachedRoomLedgerRecord>(txn.objectStore(ROOM_LEDGER_STORE).get(roomId)),
+      getKeywordRoom(txn, roomId),
     ]);
   });
   try {
@@ -149,8 +272,9 @@ it('retires both keyword and vector derivatives in the transaction that accepts 
       { ...original, type: 'm.room.redaction', event_id: '$redact', redacts: '$msg', content: {} },
     ]);
     const snapshot = await atRedaction;
-    expect(snapshot?.slice(0, 2)).toEqual([0, 0]);
-    expect(snapshot?.[2] ?? {}).not.toHaveProperty('recallBytes');
+    expect(snapshot?.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(snapshot?.[4]?.bytes).toBeGreaterThan(0);
+    expect(snapshot?.[3].recallBytes).toBe(snapshot?.[4]?.bytes);
     expect(await commitKeywordPage(db, gate, indexed.state, [], [put])).toBeUndefined();
   } finally {
     unsubscribe();
