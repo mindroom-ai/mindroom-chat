@@ -61,6 +61,41 @@ const collectRedactedTombstones = (
   return tombstones;
 };
 
+/** Repair existing history without saving the redaction or restarting positive writes. */
+export const scrubDrainingSyncRedaction = (
+  sessionId: string,
+  roomId: string,
+  raw: Partial<IEvent>,
+  loginCurrent: () => boolean
+): Promise<void> => {
+  const redacted = collectExplicitRedactedEventIds([raw]);
+  if (!redacted.size) return Promise.resolve();
+  const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  // SDK close is not a revocation of an accepted loss, but login replacement or cache clear is.
+  const current = () => loginCurrent() && isCacheStoreWriteLeaseCurrent(lease);
+  return enqueueCacheWork(sessionId, 'write', async () => {
+    if (!current()) return;
+    const db = await openCacheStore(sessionId, 'existing');
+    if (!db || !current()) return;
+    const unmarked = await collectRedactedIdsWithoutMarker(db, roomId, redacted);
+    if (!unmarked.size || !current()) return;
+    recordAllThreadsRemovals(lease, unmarked);
+    const roots = await runScrubRedactedRelationsTxn(
+      db,
+      sessionId,
+      roomId,
+      unmarked,
+      new Map(),
+      current
+    );
+    for (const threadId of roots) {
+      if (current()) notifyThreadCacheChanged(sessionId, roomId, threadId);
+    }
+  }).catch((error: unknown) => {
+    if (current()) reportCacheWriteError('roomEventCache.drainRedaction', error);
+  });
+};
+
 export const saveRoomEventsToCacheCommitted = (
   sessionId: string,
   roomId: string,

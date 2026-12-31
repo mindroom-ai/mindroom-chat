@@ -7,20 +7,30 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import {
   ClientEvent,
   createClient,
+  EventStatus,
+  IndexedDBStore,
   KnownMembership,
   MatrixEvent,
+  PendingEventOrdering,
   Room,
   RoomEvent,
   RoomStateEvent,
   SyncState,
 } from 'matrix-js-sdk';
-import type { ISyncStateData } from 'matrix-js-sdk/lib/sync';
+import { logger } from 'matrix-js-sdk/lib/logger';
+import { SyncApi, type ISyncStateData } from 'matrix-js-sdk/lib/sync';
+import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { QueryClient, useQueryClient } from '@tanstack/react-query';
 import { ClientRoot, hasCachedClientShell } from './ClientRoot';
 import { SpecVersions } from './SpecVersions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { useClientConfig } from '../config/useClientConfig';
-import { putSession, removeSession, type StoredSession } from '../matrix/session/sessions';
+import {
+  getSessionStoreName,
+  putSession,
+  removeSession,
+  type StoredSession,
+} from '../matrix/session/sessions';
 import { mindroomTransport } from '../computer/mindroomTransport';
 import { CallTranscriber } from '../calls/transcription/callTranscriber';
 import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
@@ -34,6 +44,8 @@ import { MissingCryptoStoreError } from '../matrix/client/cryptoStoreContinuity'
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { matchesEnum } from '../lib/matchesEnum';
 import { claimClientStartup } from '../lib/startupTimeline';
+import { onClientClose } from '../matrix/client/closeClient';
+import { keepRedactionsInSavedSync } from '../matrix/client/savedSyncRedactions';
 import { dropRoomsForgottenElsewhere } from '../matrix/client/roomsForgottenElsewhere';
 import { useSyncEngine, type SyncEngine } from '../event-store/engine';
 import { withAddAccountSearch } from '../navigation/addAccount';
@@ -44,6 +56,7 @@ import {
   getCacheStoreDbName,
   openCacheStore,
 } from '../event-store/cache/db/cacheStoreDb';
+import { enqueueCacheWork } from '../event-store/cache/db/cacheScheduler';
 import { loadCachedRoomEvent } from '../event-store/cache/db/cacheStoreEvents';
 import {
   beginKeywordRoom,
@@ -53,7 +66,13 @@ import {
 import { requestResult } from '../event-store/cache/db/cacheStorePages';
 import { readRecallRoomAdmission } from '../event-store/cache/db/cacheStoreRecall';
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
-import { KEYWORD_DOCS, RECALL_VECTORS_STORE } from '../event-store/cache/db/cacheStoreSchema';
+import {
+  KEYWORD_DOCS,
+  KEYWORD_POST,
+  META_STORE,
+  RECALL_VECTORS_STORE,
+  buildRedactedRelationMetaKey,
+} from '../event-store/cache/db/cacheStoreSchema';
 import { recallRawEvidence } from '../event-store/cache/recallEvidence';
 import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import { writeRecallVectors } from '../event-store/cache/recallRepository';
@@ -473,7 +492,19 @@ describe('ClientRoot', () => {
     }
   );
 
-  it.each(['leave', 'delete', 'encryption', 'removed', 'replaced', 'cleared'] as const)(
+  const accountSwitchCacheLosses = [
+    'leave',
+    'delete',
+    'encryption',
+    'removed',
+    'replaced',
+    'cleared',
+    'redaction absent',
+    'redaction placed',
+    'redaction replaced',
+    'redaction cleared',
+  ] as const;
+  it.each(accountSwitchCacheLosses)(
     'protects Recall access while the outgoing SDK drains (%s)',
     async (change) => {
       const storage = new Map<string, string>();
@@ -489,10 +520,21 @@ describe('ClientRoot', () => {
         accessToken: 'token-a',
       });
       const { sessionId, userId } = alice;
-      const mx = createClient({ ...alice });
+      const dbName = getSessionStoreName(alice).sync;
+      const syncStore = change.startsWith('redaction')
+        ? new IndexedDBStore({ indexedDB, dbName })
+        : undefined;
+      const mx = createClient({ ...alice, store: syncStore });
+      if (syncStore) {
+        await syncStore.startup();
+        vi.spyOn(syncStore, 'wantsSave').mockReturnValue(false);
+        onClientClose(mx, keepRedactionsInSavedSync(mx));
+      }
       const stop = vi.spyOn(mx, 'stopClient');
       const roomId = '!recall:example.test';
-      const room = new Room(roomId, mx, userId);
+      const room = new Room(roomId, mx, userId, {
+        pendingEventOrdering: PendingEventOrdering.Detached,
+      });
       const move = (membership: KnownMembership) => {
         room.currentState.setStateEvents([
           new MatrixEvent({
@@ -508,7 +550,7 @@ describe('ClientRoot', () => {
       };
       move(KnownMembership.Join);
       mx.store.storeRoom(room);
-      mx.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+      mx.reEmitter.reEmit(room, [RoomEvent.MyMembership, RoomEvent.Redaction]);
       mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
       const deleted = deferred<{ joined_rooms: string[] }>();
       const joined = vi.spyOn(mx, 'getJoinedRooms').mockReturnValue(deleted.promise);
@@ -651,7 +693,124 @@ describe('ClientRoot', () => {
           timeline: room.getLiveTimeline(),
         });
 
-        if (change === 'cleared') {
+        if (syncStore) {
+          const remove = {
+            ...original,
+            event_id: '$redaction',
+            origin_server_ts: 3,
+            type: 'm.room.redaction',
+            redacts: original.event_id,
+            content: { redacts: original.event_id },
+          };
+          const edit = {
+            ...positive,
+            event_id: '$late-replacement',
+            content: {
+              ...positive.content,
+              'm.relates_to': { rel_type: 'm.replace', event_id: '$other' },
+            },
+          };
+          const physical = () => {
+            const names = [KEYWORD_DOCS, KEYWORD_POST, RECALL_VECTORS_STORE];
+            const txn = db.transaction([...names, META_STORE]);
+            return Promise.all([
+              ...names.map((name) => requestResult(txn.objectStore(name).count())),
+              requestResult(
+                txn
+                  .objectStore(META_STORE)
+                  .getKey(buildRedactedRelationMetaKey(roomId, original.event_id))
+              ).then(Boolean),
+            ]);
+          };
+          const produced = vi.fn();
+          const applied = vi.fn();
+          mx.on(ClientEvent.Event, produced);
+          room.on(RoomEvent.Redaction, applied);
+          if (change === 'redaction placed') {
+            await room.addLiveEvents([new MatrixEvent(structuredClone(original))], {
+              addToState: false,
+            });
+            const pending = new MatrixEvent({ ...structuredClone(remove), event_id: '~pending' });
+            pending.setStatus(EventStatus.SENDING);
+            pending.setTxnId('pending');
+            room.addPendingEvent(pending, 'pending');
+            expect(applied).toHaveBeenCalledOnce();
+            await enqueueCacheWork(sessionId, 'write', async () => {});
+            expect(await physical()).toEqual([1, 1, 1, false]);
+            expect(await loadCachedRoomEvent(sessionId, roomId, original.event_id)).toEqual(
+              original
+            );
+            room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+            room.updatePendingEvent(pending, EventStatus.CANCELLED);
+            applied.mockClear();
+          } else expect(room.findEventById(original.event_id)).toBeUndefined();
+          expect(await physical()).toEqual([1, 1, 1, false]);
+
+          const releaseCache = deferred<void>();
+          const held = enqueueCacheWork(sessionId, 'write', () => releaseCache.promise);
+          try {
+            if (change === 'redaction cleared') await deleteCacheStoreDb(sessionId);
+            const api = new SyncApi(mx, {}, { logger, canResetEntireTimeline: () => false });
+            const batch = {
+              next_batch: 'during-drain',
+              rooms: {
+                join: {
+                  [roomId]: {
+                    timeline: { events: [remove, positive, edit], prev_batch: 'previous' },
+                  },
+                },
+              },
+            } as unknown as ISyncResponse;
+            await api['processSyncResponse'](
+              { catchingUp: false, nextSyncToken: batch.next_batch },
+              batch
+            );
+            expect(produced).toHaveBeenCalledWith(expect.objectContaining({ event: remove }));
+            expect(applied).toHaveBeenCalledTimes(change === 'redaction placed' ? 1 : 0);
+            if (change === 'redaction replaced') putSession({ ...alice, deviceId: 'B' });
+            await syncStore.setSyncData(batch);
+            mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
+              nextSyncToken: batch.next_batch,
+            });
+            expect(saved).toHaveBeenCalledExactlyOnceWith(true);
+            await saved.mock.results[0]?.value;
+            const reader = new IndexedDBStore({ indexedDB, dbName });
+            createClient({ ...alice, store: reader });
+            try {
+              await reader.startup();
+              expect(await reader.getSavedSyncToken()).toBe(batch.next_batch);
+              expect(
+                (await reader.getSavedSync())?.roomsData.join[roomId]?.timeline.events
+              ).toEqual(
+                expect.arrayContaining([expect.objectContaining({ event_id: remove.event_id })])
+              );
+            } finally {
+              await reader.destroy();
+            }
+            expect(stop).not.toHaveBeenCalled();
+            await act(async () => finishLeave.resolve());
+            expect(stop).toHaveBeenCalledOnce();
+            expect(mx.listenerCount(ClientEvent.Event)).toBe(1); // The test probe only.
+          } finally {
+            releaseCache.resolve();
+            await held;
+          }
+          await enqueueCacheWork(sessionId, 'write', async () => {});
+          if (change === 'redaction cleared') {
+            expect(await indexedDB.databases()).not.toContainEqual(
+              expect.objectContaining({ name: getCacheStoreDbName(sessionId) })
+            );
+          } else {
+            const replaced = change === 'redaction replaced';
+            expect.soft(await physical()).toEqual(replaced ? [1, 1, 1, false] : [0, 0, 0, true]);
+            expect
+              .soft(await loadCachedRoomEvent(sessionId, roomId, original.event_id))
+              .toEqual(replaced ? original : undefined);
+            expect(await loadCachedRoomEvent(sessionId, roomId, remove.event_id)).toBeUndefined();
+            expect(await loadCachedRoomEvent(sessionId, roomId, edit.event_id)).toBeUndefined();
+            expect(await loadCachedRoomEvent(sessionId, roomId, positive.event_id)).toBeUndefined();
+          }
+        } else if (change === 'cleared') {
           await deleteCacheStoreDb(sessionId);
           const open = vi.spyOn(indexedDB, 'open');
           invalidate('encryption');
@@ -686,7 +845,7 @@ describe('ClientRoot', () => {
             deleted.resolve({ joined_rooms: [] });
             await vi.waitFor(() => expect(saved).toHaveBeenCalledWith(true), { timeout: 700 });
             expect(mx.getRoom(roomId)).toBeNull();
-          } else invalidate(change);
+          } else if (change === 'leave' || change === 'encryption') invalidate(change);
           await vi.waitFor(async () => expect(await counts()).toEqual([0, 0]), { timeout: 700 });
           expect(await readRecallRoomAdmission(sessionId, roomId)).toEqual({
             left: change !== 'encryption',

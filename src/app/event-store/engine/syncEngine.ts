@@ -25,6 +25,7 @@ import {
   readRecallMembershipLosses,
 } from '../cache/db/cacheStoreRecall';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
+import { scrubDrainingSyncRedaction } from '../cache/db/cacheStoreSaves';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId, hasStoredSessionLogin } from '../../matrix/session/sessions';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
@@ -378,6 +379,16 @@ export const createSyncEngine = ({
   // leaves out, stayed in the cache. The sync announces every event once the room has taken it; an
   // edit or a redaction then on no timeline is persisted from here.
   const handleUnplacedEvent = (event: MatrixEvent) => {
+    if (!started) {
+      // Sync announces confirmed redactions here whether or not the SDK placed them on a timeline.
+      // RoomEvent.Redaction can also come from pending echoes or history, not a new sync token.
+      if (event.status !== null || !event.isRedaction() || !event.getId() || !canInvalidate())
+        return;
+      const roomId = event.getRoomId();
+      if (roomId && mx.getRoom(roomId))
+        void scrubDrainingSyncRedaction(sessionId, roomId, event.event, drainLoginCurrent);
+      return;
+    }
     if (!liveMode || event.status) return;
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
@@ -517,6 +528,7 @@ export const createSyncEngine = ({
     mx.removeListener(ClientEvent.DeleteRoom, handleDeleteRoom);
     mx.removeListener(RoomEvent.MyMembership, handleMembership);
     mx.removeListener(RoomStateEvent.Events, handleRoomState);
+    mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
     unsubscribeDrain?.();
     unsubscribeDrain = undefined;
   };
@@ -600,7 +612,7 @@ export const createSyncEngine = ({
       mx.removeListener(ClientEvent.Room, trackRoom);
       mx.removeListener(ClientEvent.Room, effectiveGapTracker.handleRoomStored);
       mx.removeListener(ClientEvent.NewJoinedRoomTimeline, effectiveGapTracker.handleNewJoinedRoom);
-      // The SDK can still commit a room loss to its sync store while account teardown drains.
+      // The SDK can still save room losses and confirmed redactions while account teardown drains.
       if (mode === 'drain' && !isClientClosed(mx)) unsubscribeDrain = onClientClose(mx, stop);
       else {
         detachInvalidations();
@@ -611,7 +623,6 @@ export const createSyncEngine = ({
       trackedRooms.clear();
       mx.removeListener(ClientEvent.Sync, handleSync);
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
-      mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
       mx.removeListener(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
