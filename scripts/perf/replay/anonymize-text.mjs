@@ -77,10 +77,11 @@ const shortcodes =
   );
 
 // Parsed bodies: thinkingPlaceholder.ts, threadEditBackfill.ts, transcribingPlaceholder.ts,
-// restartMarker.ts, interactiveQuestion.ts, longText.ts, triggerWake.ts and pasteAttachmentMarker.ts.
+// restartMarker.ts, interactiveQuestion.ts, longText.ts, triggerWake.ts, pasteAttachmentMarker.ts
+// and the redaction marks checked by subagentJobHints.ts.
 // Markdown punctuation (including * and > < prefixes) is never rewritten.
 const phrases =
-  /\bThinking(?:\.{3}|…|⋯)|\b(?:Making progress|Almost there|Boosting the GPUs|Checking the thread|Composing the reply)\b|Router agent is transcribing…|\[Response interrupted(?: by service restart\]|: agent restarted to apply a config change\])?|React with an emoji or type the number to respond\.|\[(?:Message continues in attached file|Automated Task)\]|Reactive trigger context:|<\/?(?:untrusted_event_data|mx-reply)>|@room\b/u;
+  /\bThinking(?:\.{3}|…|⋯)|\b(?:Making progress|Almost there|Boosting the GPUs|Checking the thread|Composing the reply)\b|Router agent is transcribing…|\[Response interrupted(?: by service restart\]|: agent restarted to apply a config change\])?|React with an emoji or type the number to respond\.|\[(?:Message continues in attached file|Automated Task)\]|Reactive trigger context:|<\/?(?:untrusted_event_data|mx-reply)>|\*{3}redacted\*{3}|\[redaction failed\]|@room\b/u;
 // agentCommandQuery.ts and composer commands.
 const command =
   /(?<![\w/])(?:!(?:model|help|agents|agent|schedule|cancel|status|tools|clear|reset|stop|resume|version)|\/(?:goal|me|notice|shrug|topic|join|leave|invite|kick|ban|unban|nick|poll|help|clear|thread|compact))\b/u;

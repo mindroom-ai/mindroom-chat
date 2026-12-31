@@ -1133,12 +1133,18 @@ test('keeps the subagent receipt fields the client reads', (t) => {
             tool_name: 'run_subagent',
             args_preview:
               'title=Orchid survey, model=orchid@high, minimal=true, background_after=0, SecretFlag=1, task=Count tulips',
-            result_preview: JSON.stringify({ subagent_id, SecretField: 'Tulip' }),
+            result_preview: JSON.stringify({
+              job_id: 'job_orchid_7',
+              tool: 'run_subagent',
+              status: 'running',
+              subagent_id,
+              SecretField: 'Tulip',
+            }),
           },
           {
             type: 'tool_call_completed',
             tool_name: 'continue_subagent',
-            args_preview: `subagent_id=${subagent_id}, model=null, message=Tulip`,
+            args_preview: `subagent_id=${subagent_id}, model=null, title=***redacted***, message=Tulip`,
             result_preview: 'Tulip',
           },
         ],
@@ -1155,14 +1161,17 @@ test('keeps the subagent receipt fields the client reads', (t) => {
     /^title=[^,]{13}, model=[\w./:@+-]{11}, minimal=true, background_after=\d, \w{10}=\d, task=[^,]{12}$/
   );
   const receipt = JSON.parse(run.result_preview);
-  assert.equal(Object.keys(receipt)[0], 'subagent_id');
-  assert.match(next.args_preview, /^subagent_id=\w{32}, model=null, message=\w{5}$/);
+  assert.deepEqual(Object.keys(receipt).slice(0, 4), ['job_id', 'tool', 'status', 'subagent_id']);
+  assert.match(
+    next.args_preview,
+    /^subagent_id=\w{32}, model=null, title=\*{3}redacted\*{3}, message=\w{5}$/
+  );
   assert.equal(next.args_preview.slice(12, 44), receipt.subagent_id);
   assert.notEqual(receipt.subagent_id, subagent_id);
   assert.doesNotMatch(JSON.stringify([run, next]), /orchid|tulip|secret/i);
   const names = () =>
     Object.keys(compareBundles(input, out).differences).filter((kind) =>
-      /^(?:argument name|type) .*(?:args|result)_preview/.test(kind)
+      /^(?:argument name|missing field) .*(?:args|result)_preview/.test(kind)
     );
   assert.deepEqual(names(), []);
   run.args_preview = run.args_preview.replace('model=', 'mdole=');
@@ -1172,7 +1181,7 @@ test('keeps the subagent receipt fields the client reads', (t) => {
     names()
       .map((kind) => kind.split(' ')[0])
       .sort(),
-    ['argument', 'type']
+    ['argument', 'missing']
   );
 });
 

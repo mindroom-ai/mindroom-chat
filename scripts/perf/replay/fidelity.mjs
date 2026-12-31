@@ -45,7 +45,7 @@ const schema = set(`
 `);
 // Argument names read by src/app/messages/agent-run/LiveStepRow.tsx and subagentJobHints.ts.
 const ARGUMENT =
-  /(?:^|, )(command|args|path|file_path|file_name|query|pattern|url|question|prompt|task|title|model|agent_name|minimal|background_after)=/g;
+  /(?:^|, )(command|args|path|file_path|file_name|query|pattern|url|question|prompt|task|title|model|agent_name|minimal|background_after|subagent_id)=/g;
 const argumentNames = (preview) => [...preview.matchAll(ARGUMENT)].map(([, name]) => name).join();
 const enumField = set(`
   type msgtype format membership join_rule history_visibility guest_access rel_type status state kind stage
@@ -116,7 +116,7 @@ function readProtocolJson(value, where) {
     const parsed = JSON.parse(value);
     if (
       /\.(?:workflow|state_key)$/.test(where) ||
-      (isRecord(parsed) && typeof (parsed.job_id ?? parsed.subagent_id) === 'string')
+      (isRecord(parsed) && typeof parsed.job_id === 'string')
     )
       return parsed;
   } catch {
