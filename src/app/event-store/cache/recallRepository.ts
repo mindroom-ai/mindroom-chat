@@ -1,3 +1,9 @@
+import {
+  keywordRead,
+  keywordStores,
+  openKeywordGate,
+  setKeywordEnabled,
+} from './db/cacheStoreKeywords';
 import type { IEvent } from 'matrix-js-sdk';
 import { isCacheWritable, reportCacheWriteError } from './cacheHealth';
 import { isRecord } from '../../lib/isRecord';
@@ -6,16 +12,23 @@ import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
   openCacheStore,
+  readSessionTotalCachedBytes,
   type CacheStoreWriteLease,
 } from './db/cacheStoreDb';
 import { enqueueCacheWork } from './db/cacheScheduler';
 import { requestResult, transactionComplete } from './db/cacheStorePages';
 import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
+import { recallRawEvidence } from './db/cacheStoreRecallEvidence';
+export { discardRecallRoom, recallRawEvidence, readSessionTotalCachedBytes };
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
 import { maybeScheduleEvictionCheck } from './db/cacheEviction';
 import { adjustRecallBytes } from './db/cacheStoreLedger';
 import {
+  buildSummaryCacheKey,
+  THREAD_SUMMARIES_STORE,
+  type CachedThreadSummaryRecord,
   RECALL_VECTORS_STORE,
+  RECALL_ENCRYPTION_SCOPE,
   META_STORE,
   EMBEDDED_EVENTS_STORE,
   EMBED_REPLACEMENT,
@@ -31,6 +44,7 @@ import {
 } from './db/cacheStoreSchema';
 
 import {
+  discardRecallRoom,
   openRecallVectorStore,
   enqueueRecallVectorWork,
   recallVectorCost,
@@ -220,21 +234,6 @@ export async function* readRecallReplacementPages(sessionId: string, roomId: str
   }
 }
 
-/** Transient proof of an input's committed revision. Never written to the vector store. */
-export const recallRawEvidence = (raw: Partial<IEvent> | undefined) => {
-  if (!raw || raw.type !== 'm.room.message' || raw.unsigned?.redacted_because) return undefined;
-  const { replacement } = describeRawEventRevision(raw);
-  const bundled = raw.unsigned?.['m.relations']?.['m.replace'] as Partial<IEvent> | undefined;
-  if (bundled?.type === 'm.room.encrypted') return undefined;
-  return JSON.stringify([
-    raw.sender,
-    raw.origin_server_ts,
-    raw.content,
-    replacement,
-    bundled?.content,
-  ]);
-};
-
 /** Ranking pages by room; indexing can check exact passage keys in one bounded transaction. */
 export async function readRecallVectorBlock(
   sessionId: string,
@@ -341,10 +340,11 @@ const writeRecallVectorsTxn = (
       root: meta.get(buildMetaKey(roomId, id)),
       removed: meta.getKey(buildRedactedRelationMetaKey(roomId, id)),
     }));
-    let remaining = requests.length;
+    const encryption = meta.getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE));
+    let remaining = requests.length + 1;
     let accepted = false;
     const verify = () => {
-      if (--remaining || !current()) return;
+      if (--remaining || encryption.result !== undefined || !current()) return;
       if (
         !requests.every(({ proof, copies, root, removed }) => {
           if (removed.result !== undefined) return false;
@@ -385,6 +385,7 @@ const writeRecallVectorsTxn = (
       }
     };
     // Requests are issued in order. Each final getKey follows the two reads it guards.
+    encryption.onsuccess = verify;
     requests.forEach(({ removed }) => {
       removed.onsuccess = verify;
     });
@@ -395,3 +396,94 @@ const writeRecallVectorsTxn = (
       else resolve(false);
     };
   });
+
+/** Opens optional derivatives through the source cache owner, never repairing/deleting history. */
+export async function openRecallKeywordHistory(sessionId: string) {
+  const db = await openCacheStore(sessionId, false);
+  if (!db || !keywordStores(db).length) return undefined;
+  const gate = await openKeywordGate(db);
+  return gate ? { db, gate } : undefined;
+}
+
+export async function configureRecallKeywords(
+  sessionId: string,
+  enabled: boolean,
+  authorize: () => boolean
+) {
+  const lease = captureCacheStoreWriteLease(sessionId);
+  const db = await openCacheStore(sessionId, false);
+  const current = () => isCacheStoreWriteLeaseCurrent(lease) && authorize();
+  if (db && current()) await setKeywordEnabled(db, enabled, current);
+}
+
+export async function keywordSourcePage(
+  db: IDBDatabase,
+  roomId: string,
+  after: string | undefined,
+  limit: number
+) {
+  const txn = db.transaction([EVENTS_STORE, META_STORE]);
+  const index = txn.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
+  const rows = index.openKeyCursor(
+    IDBKeyRange.bound(
+      after === undefined ? [roomId] : [roomId, after],
+      [roomId, []],
+      after !== undefined
+    ),
+    'nextunique'
+  );
+  // Some downloaded thread roots exist only in the thread's meta row.
+  const prefix = buildMetaKey(roomId, '$');
+  const lower = after === undefined ? prefix : buildMetaKey(roomId, after);
+  const upper = buildMetaKey(roomId, '%');
+  const roots =
+    lower < upper
+      ? txn
+          .objectStore(META_STORE)
+          .openKeyCursor(
+            IDBKeyRange.bound(
+              lower < prefix ? prefix : lower,
+              upper,
+              after !== undefined && lower >= prefix,
+              true
+            )
+          )
+      : undefined;
+  function read(cursor: IDBRequest<IDBCursor | null>, eventId: (key: IDBValidKey) => string) {
+    return new Promise<string[]>((resolve, reject) => {
+      const ids: string[] = [];
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row || ids.length > limit) {
+          resolve(ids);
+          return;
+        }
+        ids.push(eventId(row.key));
+        row.continue();
+      };
+      cursor.onerror = () => reject(cursor.error);
+    });
+  }
+  const [eventIds, rootIds] = await Promise.all([
+    read(rows, (key) => (key as [string, string])[1]),
+    roots ? read(roots, (key) => String(key).slice(prefix.length - 1)) : [],
+  ]);
+  const all = [...new Set([...eventIds, ...rootIds])].sort();
+  const ids = all.slice(0, limit);
+  return { ids, next: all.length > limit ? ids.at(-1)! : null };
+}
+
+export async function keywordTitleHints(db: IDBDatabase, roomId: string, ids: string[]) {
+  const txn = db.transaction(THREAD_SUMMARIES_STORE);
+  const store = txn.objectStore(THREAD_SUMMARIES_STORE);
+  const rows = await Promise.all(
+    ids.map(async (id) => {
+      const row = await keywordRead<CachedThreadSummaryRecord>(
+        store,
+        buildSummaryCacheKey(roomId, id)
+      );
+      return [id, row] as const;
+    })
+  );
+  return new Map(rows.flatMap(([id, row]) => (row ? [[id, row] as const] : [])));
+}

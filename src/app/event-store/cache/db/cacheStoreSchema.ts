@@ -21,7 +21,8 @@ import type { CachedPaginationTokenMap } from '../eventCacheTokenUtils';
 export const MINDROOM_CACHE_DB_BASE_NAME = 'mindroom-cache';
 // Schema v10 adds optional history-search vectors without rewriting existing cache stores.
 // Schema v11 removes obsolete history-search receipts.
-export const CACHE_STORE_DB_VERSION = 11;
+// Schema v12 adds optional keyword projections without rewriting source rows.
+export const CACHE_STORE_DB_VERSION = 12;
 export const META_THREAD_INDEX = 'by_thread';
 export const EVENTS_BY_ROOM_EVENT_INDEX = 'by_room_event';
 
@@ -31,6 +32,23 @@ export const ATTACHMENTS_STORE = 'attachments';
 export const ATTACHMENT_REFERENCES_STORE = 'attachment_references';
 export const EVENTS_STORE = 'events';
 export const RECALL_VECTORS_STORE = 'recall_vectors';
+export const KEYWORD_STATE = 'keyword_room_state';
+export const RECALL_ENCRYPTION_SCOPE = '__recall_encrypted';
+export const KEYWORD_SHARDS = 'keyword_shard_meta';
+export const KEYWORD_DOCS = 'keyword_docs';
+export const KEYWORD_POST = 'keyword_post';
+export const KEYWORD_POS = 'keyword_pos';
+export const KEYWORD_DIRTY = 'keyword_dirty';
+export const KEYWORD_LINKS = 'keyword_links';
+export const KEYWORD_STORES = [
+  KEYWORD_STATE,
+  KEYWORD_SHARDS,
+  KEYWORD_DOCS,
+  KEYWORD_POST,
+  KEYWORD_POS,
+  KEYWORD_DIRTY,
+  KEYWORD_LINKS,
+] as const;
 export const META_STORE = 'meta';
 export const META_BY_ROOM_OPENED_INDEX = 'by_room_opened';
 export const ROOM_LEDGER_STORE = 'room_ledger';

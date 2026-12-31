@@ -1,3 +1,4 @@
+import { invalidateRecallSources, recallMutationStores } from './cacheStoreRecall';
 import type { IEvent } from 'matrix-js-sdk';
 import { randomUuid } from '../../../lib/randomUuid';
 import { compareEventRevisions, describeRawEventRevision } from '../../../matrix/eventRevision';
@@ -148,7 +149,14 @@ const putAttachmentTransaction = async (
   options: CacheAttachmentWriteOptions,
   writeLease: CacheStoreWriteLease
 ): Promise<boolean> => {
-  const transaction = db.transaction([ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE], 'readwrite');
+  const transaction = db.transaction(
+    [
+      ATTACHMENTS_STORE,
+      ATTACHMENT_REFERENCES_STORE,
+      ...(options.essential ? [...recallMutationStores(db), ROOM_LEDGER_STORE] : []),
+    ],
+    'readwrite'
+  );
   const done = transactionComplete(transaction);
   const abortTransaction = () => {
     try {
@@ -236,6 +244,18 @@ const putAttachmentTransaction = async (
       blobs.put(record);
       // Existing bodies keep their byte length, but can move across index pages.
       adjustAttachmentBytesSummary(blobs, previous ? 0 : record.byteLength, previous ? 0 : 1);
+      if (
+        options.essential &&
+        options.roomId &&
+        options.eventId &&
+        references.some(
+          (ref) =>
+            ref.roomId === options.roomId &&
+            ref.eventId === options.eventId &&
+            ref.status !== 'cached'
+        )
+      )
+        await invalidateRecallSources(transaction, options.roomId, new Set([options.eventId]));
     }
     await done;
     if (written) noteEvictionAttachmentMutation(db);

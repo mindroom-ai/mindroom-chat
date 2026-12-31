@@ -1,5 +1,3 @@
-import { purgeRecallVectors } from './db/cacheStoreRecall';
-
 export type HistoryCacheChange = {
   roomId: string;
   ids: string[] | null;
@@ -35,11 +33,4 @@ export const notifyHistoryCacheChange = (sessionId: string, change: HistoryCache
   } catch {
     /* A restricted browsing context may not support cross-tab notifications. */
   }
-};
-
-/** Invalidate committed event sources before readers can reuse their vectors. */
-export const notifyHistorySourceChange = (sessionId: string, change: HistoryCacheChange) => {
-  if (change.ids?.length)
-    void purgeRecallVectors(sessionId, change.roomId, change.ids).catch(() => undefined);
-  notifyHistoryCacheChange(sessionId, change);
 };

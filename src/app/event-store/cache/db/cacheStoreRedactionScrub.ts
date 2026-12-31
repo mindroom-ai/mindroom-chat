@@ -1,5 +1,6 @@
+import { invalidateRecallSources, recallMutationStores } from './cacheStoreRecall';
 import type { IEvent } from 'matrix-js-sdk';
-import { notifyHistorySourceChange } from '../historyCacheChanges';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import {
   mergeRawEventRevisions,
   stripRedactedRelationsFromRawEvent,
@@ -105,6 +106,7 @@ export const runScrubRedactedRelationsTxn = async (
         ATTACHMENT_REFERENCES_STORE,
         THREAD_SUMMARIES_STORE,
         EMBEDDED_EVENTS_STORE,
+        ...recallMutationStores(db),
       ],
       'readwrite'
     );
@@ -114,6 +116,12 @@ export const runScrubRedactedRelationsTxn = async (
     const summaryStore = transaction.objectStore(THREAD_SUMMARIES_STORE);
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
     const ledger = createLedgerTracker(roomId);
+    const finalize = () => {
+      ledger.finalize(ledgerStore);
+      void invalidateRecallSources(transaction, roomId, historyChanges, redactedEventIds).catch(
+        () => abortTransaction(transaction)
+      );
+    };
 
     const markRedactions = () => {
       removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds, ledger);
@@ -265,7 +273,7 @@ export const runScrubRedactedRelationsTxn = async (
       cursorRequest.onsuccess = () => {
         const cursor = cursorRequest.result;
         if (!cursor) {
-          ledger.finalize(ledgerStore);
+          finalize();
           cursorEnded();
           return;
         }
@@ -306,7 +314,7 @@ export const runScrubRedactedRelationsTxn = async (
         let pendingEvents = eventKeys.size + 1;
         const eventDone = (): void => {
           pendingEvents -= 1;
-          if (pendingEvents === 0) ledger.finalize(ledgerStore);
+          if (pendingEvents === 0) finalize();
         };
         eventKeys.forEach((cacheKey) => {
           const request = eventStore.get(cacheKey);
@@ -355,7 +363,7 @@ export const runScrubRedactedRelationsTxn = async (
     });
 
     transaction.oncomplete = () => {
-      notifyHistorySourceChange(sessionId, {
+      notifyHistoryCacheChange(sessionId, {
         roomId,
         ids: [...historyChanges],
         removed: [...redactedEventIds],

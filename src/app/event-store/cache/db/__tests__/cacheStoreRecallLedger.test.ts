@@ -22,6 +22,7 @@ import {
   EVENTS_STORE,
   getCacheStoreByteBudget,
   META_STORE,
+  KEYWORD_STORES,
   RECALL_VECTORS_STORE,
   ROOM_LEDGER_STORE,
   type CachedMetaRecord,
@@ -92,7 +93,7 @@ it('upgrades schema 10 by removing receipt rows and only their ledger bytes', as
   resetCacheStoreForTesting();
 
   const db = (await openCacheStore(session))!;
-  expect(db.version).toBe(11);
+  expect(db.version).toBe(12);
   const rows = await requestResult<CachedMetaRecord[]>(
     db.transaction(META_STORE).objectStore(META_STORE).getAll()
   );
@@ -179,14 +180,19 @@ it('still purges a changed event when earlier writes left its vector unaccounted
   const transactions = vi.spyOn(db, 'transaction');
   try {
     expect(await saveRoomEventsToCacheCommitted(session, roomId, [edited])).toBe(true);
-    // Readers wait for cleanup, which owns only the derivative and its byte charge.
+    // The single source transaction retires the vector even with a missing prior byte charge.
     expect((await readRecallVectorBlock(session, roomId)).rows).toEqual([]);
     const writes = transactions.mock.calls
       .filter(([, mode]) => mode === 'readwrite')
       .map(([stores]) => stores);
     expect(writes).toEqual([
-      expect.arrayContaining([EVENTS_STORE, META_STORE, ROOM_LEDGER_STORE]),
-      [RECALL_VECTORS_STORE, ROOM_LEDGER_STORE],
+      expect.arrayContaining([
+        EVENTS_STORE,
+        META_STORE,
+        ROOM_LEDGER_STORE,
+        RECALL_VECTORS_STORE,
+        ...KEYWORD_STORES,
+      ]),
     ]);
   } finally {
     transactions.mockRestore();

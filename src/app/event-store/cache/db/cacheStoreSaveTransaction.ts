@@ -1,7 +1,8 @@
+import { invalidateRecallSources, recallMutationStores } from './cacheStoreRecall';
 import type { IEvent } from 'matrix-js-sdk';
 import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
 import { countCacheProbe } from '../cacheProbe';
-import { notifyHistorySourceChange } from '../historyCacheChanges';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import {
   collectEmbeddedRelationEventIds,
   describeRawEventRevision,
@@ -282,7 +283,8 @@ export const runSaveRoomAndThreadBatchTxn = (
         META_STORE,
         EMBEDDED_EVENTS_STORE,
         ...attachmentScope.stores,
-        ...(hasEvents ? [ROOM_LEDGER_STORE] : []),
+        ...recallMutationStores(db),
+        ...(hasEvents || threadSaves.length ? [ROOM_LEDGER_STORE] : []),
       ],
       chunk ? 'save_room_events' : 'save_thread_events'
     );
@@ -433,6 +435,13 @@ export const runSaveRoomAndThreadBatchTxn = (
           if (!rootRevisionChanged(previous, raw)) return;
           if (raw.event_id) historyChanges.add(raw.event_id);
           const relation = raw.content?.['m.relates_to'];
+          if (
+            relation?.rel_type === 'm.thread' &&
+            typeof relation.event_id === 'string' &&
+            (raw.content?.['io.mindroom.thread_summary'] ||
+              previous?.content?.['io.mindroom.thread_summary'])
+          )
+            historyChanges.add(relation.event_id);
           if (relation?.rel_type === 'm.replace' && typeof relation.event_id === 'string')
             historyChanges.add(relation.event_id);
         },
@@ -440,6 +449,9 @@ export const runSaveRoomAndThreadBatchTxn = (
     };
     const finish = () => {
       if (ledger && ledgerStore) ledger.finalize(ledgerStore);
+      void invalidateRecallSources(transaction, roomId, historyChanges).catch(() =>
+        abortTransaction(transaction)
+      );
       // A root may also be a reply. Reconcile owners in entry order, not IDB callback order.
       const pendingOwners = new Map<string, Promise<void>>();
       entries.forEach((save) =>
@@ -513,7 +525,7 @@ export const runSaveRoomAndThreadBatchTxn = (
       attachmentScope.schedule(transaction, scheduleBatch);
     };
     transaction.oncomplete = () => {
-      notifyHistorySourceChange(sessionId, { roomId, ids: [...historyChanges], coverageChanged });
+      notifyHistoryCacheChange(sessionId, { roomId, ids: [...historyChanges], coverageChanged });
       resolve([...changed]);
     };
     transaction.onabort = () =>

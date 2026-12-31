@@ -155,16 +155,25 @@ const writeUpdatedLedger = (
 };
 
 /** Fact-only mutations share the ledger but never bootstrap it by scanning raw history. */
-export const adjustThreadBytes = (txn: IDBTransaction, roomId: string, delta: number | 'clear') => {
-  if (!delta) return;
+export const adjustThreadBytes = (
+  txn: IDBTransaction,
+  roomId: string,
+  delta: number | 'clear',
+  recallDelta = 0
+) => {
+  if (!delta && !recallDelta) return;
   const ledger = txn.objectStore(ROOM_LEDGER_STORE);
   const request = ledger.get(roomId);
   request.onsuccess = () => {
     const previous = request.result as CachedRoomLedgerRecord | undefined;
     const baseline = previous ?? { approxBytes: 0, eventCount: 0, lastActivityTs: 0 };
     const threadDelta = delta === 'clear' ? -(previous?.threadBytes ?? 0) : delta;
-    if (threadDelta)
-      writeUpdatedLedger(ledger, roomId, baseline, { ...createAccumulator(), threadDelta });
+    if (threadDelta || recallDelta)
+      writeUpdatedLedger(ledger, roomId, baseline, {
+        ...createAccumulator(),
+        threadDelta,
+        recallDelta,
+      });
   };
 };
 

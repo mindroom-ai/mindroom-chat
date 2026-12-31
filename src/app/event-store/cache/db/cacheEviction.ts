@@ -1,4 +1,4 @@
-import { RECALL_VECTORS_STORE } from './cacheStoreSchema';
+import { clearKeywordRoomInTransaction, presentKeywordStores } from './cacheStoreKeywords';
 import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { recordDeepTraceEvent } from '../../../diagnostics/deepTrace';
 import {
@@ -33,10 +33,13 @@ import {
   EVICTION_PROTECTED_VERDICT_TTL_MS,
   EVICTION_TARGET_UTILIZATION,
   META_STORE,
+  RECALL_ENCRYPTION_SCOPE,
+  RECALL_VECTORS_STORE,
   ROOM_LEDGER_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
   getCacheStoreByteBudget,
+  buildMetaKey,
   type CachedRoomLedgerRecord,
   type CachedAttachmentRecord,
   type CachedAttachmentReferenceRecord,
@@ -84,6 +87,7 @@ const clearRoom = (
         ATTACHMENTS_STORE,
         ATTACHMENT_REFERENCES_STORE,
         EMBEDDED_EVENTS_STORE,
+        ...presentKeywordStores(db),
         ...(db.objectStoreNames.contains(RECALL_VECTORS_STORE) ? [RECALL_VECTORS_STORE] : []),
       ],
       'readwrite'
@@ -109,7 +113,13 @@ const clearRoom = (
 
       if (txn.objectStoreNames.contains(RECALL_VECTORS_STORE))
         txn.objectStore(RECALL_VECTORS_STORE).delete(IDBKeyRange.bound([roomId], [roomId, []]));
+      clearKeywordRoomInTransaction(txn, roomId);
+      const encrypted = metaStore.get(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE));
       metaStore.delete(roomKeyRange);
+      encrypted.onsuccess = () => {
+        // A room's encryption cannot be undone by evicting its downloaded history.
+        if (encrypted.result) metaStore.put(encrypted.result);
+      };
 
       // Thread summaries: has by_room index.
       const summariesIndex = summariesStore.index(THREAD_SUMMARIES_BY_ROOM_INDEX);

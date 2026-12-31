@@ -1,3 +1,4 @@
+import { KEYWORD_STORES, ROOM_LEDGER_STORE, RECALL_VECTORS_STORE } from './cacheStoreSchema';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createClient, Room, type IEvent, type MatrixEvent } from 'matrix-js-sdk';
@@ -195,7 +196,16 @@ describe('thread titles in the offline cache', () => {
       ])
     );
     expect(transactions.mock.calls).toEqual([
-      [[THREAD_SUMMARIES_STORE, META_STORE], 'readwrite'],
+      [
+        [
+          THREAD_SUMMARIES_STORE,
+          META_STORE,
+          ...KEYWORD_STORES,
+          RECALL_VECTORS_STORE,
+          ROOM_LEDGER_STORE,
+        ],
+        'readwrite',
+      ],
       [[THREAD_SUMMARIES_STORE, META_STORE], 'readonly'],
     ]);
     expect(getAll.mock.calls).toEqual([[PLAIN]]);

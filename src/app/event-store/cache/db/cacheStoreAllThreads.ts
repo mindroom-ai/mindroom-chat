@@ -1,3 +1,5 @@
+import { recallScrubStores, scrubRecallRoom } from './cacheStoreRecall';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   captureCacheStoreWriteLease,
@@ -172,19 +174,22 @@ export const removeAllThreadsFactsForEvents = (
 };
 
 /** An encryption transition is the only reason to revisit all plaintext in a room. */
-const stripPlaintext = (db: IDBDatabase, roomId: string, discard = false) => {
-  const txn = db.transaction(stores, 'readwrite');
+const stripPlaintext = async (db: IDBDatabase, roomId: string, discard = false) => {
+  const txn = db.transaction([...stores, ...recallScrubStores(db)], 'readwrite');
+  const done = transactionComplete(txn);
+  void done.catch(() => undefined);
   const meta = txn.objectStore(META_STORE);
-  const request = meta.index(META_THREAD_INDEX).getAll([roomId]);
-  request.onsuccess = () => {
-    let delta = 0;
-    for (const row of request.result as Row[]) {
-      const pointer = discard ? undefined : normalizeFact(stored(roomId, row), true);
-      delta += replaceFact(meta, roomId, row, pointer);
-    }
-    adjustThreadBytes(txn, roomId, delta);
-  };
-  return transactionComplete(txn);
+  const [rows, recallDelta] = await Promise.all([
+    requestResult(meta.index(META_THREAD_INDEX).getAll([roomId])) as Promise<Row[]>,
+    scrubRecallRoom(txn, roomId, true),
+  ]);
+  let delta = 0;
+  for (const row of rows) {
+    const pointer = discard ? undefined : normalizeFact(stored(roomId, row), true);
+    delta += replaceFact(meta, roomId, row, pointer);
+  }
+  adjustThreadBytes(txn, roomId, delta, recallDelta);
+  await done;
 };
 
 export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string) => {
@@ -200,6 +205,7 @@ export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string
       reportCacheWriteError('allThreadsCheckpoint.pointers', error);
       return stripPlaintext(db, roomId, true);
     });
+    notifyHistoryCacheChange(sessionId, { roomId, ids: null });
   } catch (error) {
     reportCacheWriteError('allThreadsCheckpoint.scrub', error);
   }

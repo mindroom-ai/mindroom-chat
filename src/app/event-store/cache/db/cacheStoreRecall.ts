@@ -1,8 +1,15 @@
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
+import {
+  dirtyKeywordSources,
+  keywordStores,
+  presentKeywordStores,
+  purgeKeywordRoomRows,
+} from './cacheStoreKeywords';
 import { enqueueCacheWork } from './cacheScheduler';
 import { openCacheStore } from './cacheStoreDb';
 import { adjustRecallBytes } from './cacheStoreLedger';
-import { requestResult } from './cacheStorePages';
-import { RECALL_VECTORS_STORE, ROOM_LEDGER_STORE } from './cacheStoreSchema';
+import { requestResult, transactionComplete } from './cacheStorePages';
+import { META_STORE, RECALL_VECTORS_STORE, ROOM_LEDGER_STORE } from './cacheStoreSchema';
 
 export type CachedRecallVector = {
   roomId: string;
@@ -55,56 +62,109 @@ export async function enqueueRecallVectorWork<T>(
   /* eslint-enable no-await-in-loop */
 }
 
-/** The history transaction has already committed. Optional cleanup cannot fail that write. */
-async function purge(db: IDBDatabase, roomId?: string, ids?: readonly string[]) {
-  if (roomId && ids) {
-    if (!ids.length) return;
-    // Most history commits have no vectors to invalidate. The purge barrier is
-    // already published, so check IndexedDB (not the ledger) without a write lock.
-    const store = db.transaction(RECALL_VECTORS_STORE).objectStore(RECALL_VECTORS_STORE);
-    if ((await requestResult(store.getKey(recallVectorRoomRange(roomId)))) === undefined) return;
-  }
-  await new Promise<void>((resolve, reject) => {
-    const txn = db.transaction([RECALL_VECTORS_STORE, ROOM_LEDGER_STORE], 'readwrite');
-    const store = txn.objectStore(RECALL_VECTORS_STORE);
-    const deltas = new Map<string, number>();
-    const keys = ids ? new Set<string>() : undefined;
-    const sourceIndex = store.index('sources');
-    const requests =
-      roomId && ids
-        ? ids.map((id) => sourceIndex.openCursor(IDBKeyRange.only([roomId, id])))
-        : [store.openCursor(roomId ? recallVectorRoomRange(roomId) : undefined)];
-    let pending = requests.length;
-    requests.forEach((request) => {
+export const recallMutationStores = (db: IDBDatabase) => [
+  ...keywordStores(db),
+  ...(db.objectStoreNames.contains(RECALL_VECTORS_STORE) ? [RECALL_VECTORS_STORE] : []),
+];
+export const recallScrubStores = (db: IDBDatabase) => [
+  ...presentKeywordStores(db),
+  ...(db.objectStoreNames.contains(RECALL_VECTORS_STORE) ? [RECALL_VECTORS_STORE] : []),
+];
+
+async function purgeVectorRows(txn: IDBTransaction, roomId?: string, ids?: ReadonlySet<string>) {
+  const deltas = new Map<string, number>();
+  if (!txn.objectStoreNames.contains(RECALL_VECTORS_STORE)) return deltas;
+  const store = txn.objectStore(RECALL_VECTORS_STORE);
+  if (roomId && ids && !(await requestResult(store.getKey(recallVectorRoomRange(roomId)))))
+    return deltas;
+  const sourceIndex = store.index('sources');
+  const retire = (request: IDBRequest<IDBCursorWithValue | null>) =>
+    new Promise<void>((resolve, reject) => {
+      request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) {
-          if (--pending === 0) deltas.forEach((delta, room) => adjustRecallBytes(txn, room, delta));
+          resolve();
           return;
         }
         const row = cursor.value as CachedRecallVector;
-        const key = JSON.stringify(cursor.primaryKey);
-        if (!keys?.has(key)) {
-          keys?.add(key);
-          deltas.set(row.roomId, (deltas.get(row.roomId) ?? 0) - recallVectorCost(row));
-          cursor.delete();
-        }
+        deltas.set(row.roomId, (deltas.get(row.roomId) ?? 0) - recallVectorCost(row));
+        cursor.delete();
         cursor.continue();
       };
     });
-    txn.oncomplete = () => resolve();
-    txn.onabort = () => reject(txn.error);
+  if (roomId && ids) {
+    // Delete the preceding source's rows before visiting the next source, so
+    // shared vectors are counted once without keeping a set of all vector keys.
+    for (const id of ids) {
+      // eslint-disable-next-line no-await-in-loop
+      await retire(sourceIndex.openCursor(IDBKeyRange.only([roomId, id])));
+    }
+  } else await retire(store.openCursor(roomId ? recallVectorRoomRange(roomId) : undefined));
+  return deltas;
+}
+
+export async function invalidateRecallSources(
+  txn: IDBTransaction,
+  roomId: string,
+  ids: Set<string>,
+  removed?: ReadonlySet<string>
+) {
+  if (!ids.size) return;
+  const { targets, delta } = await dirtyKeywordSources(txn, roomId, ids, removed);
+  const vectors = await purgeVectorRows(txn, roomId, targets);
+  adjustRecallBytes(txn, roomId, delta + (vectors.get(roomId) ?? 0));
+  targets.forEach((id) => ids.add(id));
+}
+
+export function discardRecallRoom(sessionId: string, roomId: string) {
+  const task = openCacheStore(sessionId, false).then(async (db) => {
+    if (!db) return;
+    const txn = db.transaction(
+      [...recallScrubStores(db), META_STORE, ROOM_LEDGER_STORE],
+      'readwrite'
+    );
+    const done = transactionComplete(txn);
+    void done.catch(() => undefined);
+    adjustRecallBytes(txn, roomId, await scrubRecallRoom(txn, roomId));
+    await done;
+    notifyHistoryCacheChange(sessionId, { roomId, ids: null });
   });
+  return trackPurge(sessionId, task);
+}
+
+export async function scrubRecallRoom(txn: IDBTransaction, roomId: string, encrypted = false) {
+  const [keywords, vectors] = await Promise.all([
+    purgeKeywordRoomRows(txn, roomId, encrypted),
+    purgeVectorRows(txn, roomId),
+  ]);
+  return (vectors.get(roomId) ?? 0) - keywords;
+}
+
+async function purge(db: IDBDatabase, roomId?: string, ids?: readonly string[]) {
+  if (ids?.length === 0) return;
+  const txn = db.transaction([RECALL_VECTORS_STORE, ROOM_LEDGER_STORE], 'readwrite');
+  const done = transactionComplete(txn);
+  void done.catch(() => undefined);
+  const deltas = await purgeVectorRows(txn, roomId, ids && new Set(ids));
+  deltas.forEach((delta, room) => adjustRecallBytes(txn, room, delta));
+  await done;
 }
 
 // Publish the barrier before opening IDB so a reprojection cannot reuse rows about to be deleted.
-export function purgeRecallVectors(sessionId: string, roomId?: string, ids?: readonly string[]) {
-  const task = openRecallVectorStore(sessionId).then((db) =>
-    enqueueCacheWork(sessionId, 'background', () => purge(db, roomId, ids))
-  );
+function trackPurge(sessionId: string, task: Promise<void>) {
   const pending = Promise.allSettled([purges.get(sessionId), task]).then(() => {
     if (purges.get(sessionId) === pending) purges.delete(sessionId);
   });
   purges.set(sessionId, pending);
   return task;
+}
+
+export function purgeRecallVectors(sessionId: string, roomId?: string, ids?: readonly string[]) {
+  return trackPurge(
+    sessionId,
+    openRecallVectorStore(sessionId).then((db) =>
+      enqueueCacheWork(sessionId, 'background', () => purge(db, roomId, ids))
+    )
+  );
 }

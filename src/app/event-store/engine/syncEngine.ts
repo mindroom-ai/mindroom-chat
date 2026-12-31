@@ -18,6 +18,7 @@ import type {
 } from 'matrix-js-sdk';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
+import { discardRecallRoom } from '../cache/db/cacheStoreRecall';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
 import { purgeRecallVectors } from '../cache/db/cacheStoreRecall';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -241,7 +242,7 @@ export const createSyncEngine = ({
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      purgeRoomVectors(room.roomId);
+      void discardRecallRoom(sessionId, room.roomId).catch(() => undefined);
       if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
     }
     if (liveMode && isJoined !== wasJoined) offline.recheck();
@@ -310,7 +311,6 @@ export const createSyncEngine = ({
   };
   const scrubEncryptedRoom = (roomId: string) => {
     void scrubAllThreadsPlaintext(sessionId, roomId);
-    purgeRoomVectors(roomId);
   };
 
   const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
@@ -395,7 +395,7 @@ export const createSyncEngine = ({
     }
   };
   const handleDeleteRoom = (roomId: string) => {
-    purgeRoomVectors(roomId);
+    void discardRecallRoom(sessionId, roomId).catch(() => undefined);
     void discardAllThreadsRoom(sessionId, roomId);
     clearKnownRoomEvents(roomId);
     trackedRooms.delete(roomId);

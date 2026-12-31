@@ -1,3 +1,4 @@
+import { createKeywordStores } from './cacheStoreKeywords';
 import { getSessionScopedStorageKey } from '../../../matrix/session/sessions';
 import {
   forgetEvictionConnection,
@@ -165,6 +166,7 @@ const applyUpgrade = (
     const recall = db.createObjectStore(RECALL_VECTORS_STORE, { keyPath: ['roomId', 'key'] });
     recall.createIndex('sources', 'sources', { multiEntry: true });
   }
+  createKeywordStores(db);
   const meta = transaction.objectStore(META_STORE);
   if (!meta.indexNames.contains(META_BY_ROOM_OPENED_INDEX)) {
     // The browser indexes existing open stamps; rows without a timestamp are excluded.

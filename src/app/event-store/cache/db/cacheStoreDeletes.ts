@@ -1,5 +1,7 @@
+import { invalidateRecallSources, recallMutationStores } from './cacheStoreRecall';
+import { abortTransaction } from './cacheStoreEventRows';
 import { countCacheProbe } from '../cacheProbe';
-import { notifyHistorySourceChange } from '../historyCacheChanges';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import { enqueueCacheWork } from './cacheScheduler';
 import {
@@ -107,7 +109,10 @@ const runRoomDeleteBatchTxn = (
   removedIds: ReadonlySet<string>
 ): Promise<Map<string, Set<string>>> =>
   new Promise((resolve, reject) => {
-    const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
+    const transaction = db.transaction(
+      [EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE, ...recallMutationStores(db)],
+      'readwrite'
+    );
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
     const ledger = createLedgerTracker(roomId);
@@ -120,10 +125,16 @@ const runRoomDeleteBatchTxn = (
     );
     const scopesByEventId = new Map<string, Set<string>>();
     const historyChanges = new Set(removedIds);
+    const finalize = () => {
+      ledger.finalize(ledgerStore);
+      void invalidateRecallSources(transaction, roomId, historyChanges, removedIds).catch(() =>
+        abortTransaction(transaction)
+      );
+    };
     const deleteScopedKeys = () => {
       let pendingReads = scopedKeys.size;
       if (!pendingReads) {
-        ledger.finalize(ledgerStore);
+        finalize();
         return;
       }
       countCacheProbe('eventDeletes', scopedKeys.size);
@@ -136,7 +147,7 @@ const runRoomDeleteBatchTxn = (
             historyChanges.add(previous.eventId);
             eventStore.delete(key);
           }
-          if (--pendingReads === 0) ledger.finalize(ledgerStore);
+          if (--pendingReads === 0) finalize();
         };
       });
     };
@@ -169,7 +180,7 @@ const runRoomDeleteBatchTxn = (
       });
     });
     transaction.oncomplete = () => {
-      notifyHistorySourceChange(sessionId, { roomId, ids: [...historyChanges] });
+      notifyHistoryCacheChange(sessionId, { roomId, ids: [...historyChanges] });
       resolve(scopesByEventId);
     };
     transaction.onerror = () => reject(transaction.error);
