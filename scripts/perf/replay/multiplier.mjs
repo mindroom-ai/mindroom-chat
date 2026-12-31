@@ -188,6 +188,8 @@ function remapContent(content, eventType, ctx) {
       });
     }
   }
+  if (eventType === 'm.room.redaction' && isEventId(content.redacts))
+    set('redacts', mapEv(content.redacts));
   if (isRecord(content['m.new_content'])) {
     set('m.new_content', remapContent(content['m.new_content'], eventType, ctx));
   }
@@ -449,7 +451,7 @@ export function createReplayMultiplier(bundle, options = {}) {
     k,
     gen,
     deltaMs,
-    preserveEvent: keepTimestamps && gen === 0,
+    preserveEvent: keepTimestamps,
     mapEv: (id) => mapEventId(id, r, k, gen, liveCreatedIds),
     mapRm: (id) => mapRoomId(id, r),
     suffixId: (id) => {
@@ -1018,13 +1020,14 @@ export function createReplayMultiplier(bundle, options = {}) {
 
     if (liveEntries.length === 0) return { rooms, accountData };
     for (const cursor of cursors) {
+      const elapsed = elapsedMs * speed + copyOffsetMs(cursor.k, K, durationMs);
       const targetVirtual = Math.max(
         cursor.virtualMs,
-        elapsedMs * speed + copyOffsetMs(cursor.k, K, durationMs)
+        keepTimestamps ? Math.min(elapsed, durationMs) : elapsed
       );
       if (cursor.started && targetVirtual <= cursor.virtualMs) continue;
       const startGen = Math.floor(cursor.virtualMs / durationMs);
-      const endGen = Math.floor(targetVirtual / durationMs);
+      const endGen = keepTimestamps ? 0 : Math.floor(targetVirtual / durationMs);
 
       for (let gen = startGen; gen <= endGen; gen += 1) {
         const genStart = gen * durationMs;

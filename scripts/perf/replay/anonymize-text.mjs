@@ -107,6 +107,7 @@ const markdownNumber = /^[ \t]*(?:>[ \t]*)*\d{1,9}(?=[.)][ \t])/mu;
 const escape =
   /\\(?:frac|dfrac|tfrac|sqrt|sum|prod|int|lim|log|sin|cos|tan|alpha|beta|gamma|delta|epsilon|theta|lambda|mu|pi|sigma|phi|omega|begin|end|mathbf|mathbb|mathrm|text|left|right|cdot|times|infty|leq|geq|neq|pm|to|rightarrow|otimes|overline|underline|vec|bar|hat|dot|qquad|quad)\b|\\(?:u[\da-f]{4}|x[\da-f]{2}|[bfnrt"\\/])/iu;
 const tokens = {
+  task: /^[ \t]*(?:>[ \t]*)*(?:[-+*]|\d{1,9}[.)])[ \t]+\[[ xX]\](?=[ \t])/mu,
   marker: toolMarker,
   phrase: phrases,
   command,
@@ -143,13 +144,17 @@ const modelFamilies = set(`
   deepseek mistral qwen gemini claude gpt chatgpt codex grok llama mixtral codestral devstral magistral
   kimi minimax sonnet opus haiku r1 v3 o1 o3 o4 phi command
 `);
-const modelParts = set(`
+const modelProviders = set(`
   openai anthropic google xai meta alibaba ollama openrouter azure bedrock vertex groq together cohere
+`);
+const modelParts = set(`
   flash pro ultra lite mini nano instruct chat coder turbo thinking preview latest auto default oss
   none minimal low medium high xhigh nonthinking reasoner distilled
 `);
-const familyPart = (part) =>
-  modelFamilies.has(part) || modelFamilies.has(part.replace(/\d{1,2}$/, ''));
+const familyPrefix = new RegExp(
+  `^(?:(?:${[...modelProviders].join('|')})[/:])?(?:${[...modelFamilies].join('|')})\\d{0,2}(?![\\p{L}\\p{Nd}])(?:[-._ ](?:${[...modelParts].join('|')}|v?\\d{1,2}o?|\\d{1,3}[bkmt])(?![\\p{L}\\p{Nd}]))*`,
+  'iu'
+);
 const escapePart = (v) => Buffer.from(v).toString('hex').replace(/../g, '%$&');
 function safeAttr(key, value) {
   if (
@@ -280,6 +285,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     urls = new Map(),
     used = new Set(),
     hosts = new Map(),
+    ports = new Map(),
     usedHosts = new Set();
   const count = (key) => {
     report.rules[key] = (report.rules[key] ?? 0) + 1;
@@ -464,11 +470,29 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       : v.startsWith('mindroom_')
         ? `mindroom_${opaqueId(v.slice(9))}`
         : opaqueId(v);
-  function webHost(v) {
-    const [, hostname = v, port = ''] = /^(\[[^\]]+\]|[^:]+)(:\d+)?$/.exec(v) ?? [];
+  function webPort(port, scheme) {
+    if (!port) return '';
+    const raw = port.slice(1);
+    const value = Number(raw);
+    if (value === { 'http://': 80, 'https://': 443, 'ftp://': 21 }[scheme.toLowerCase()])
+      return port;
+    if (!ports.has(value)) {
+      const digits = Math.min(String(value).length, 5);
+      const min = digits === 1 ? 0 : 10 ** (digits - 1);
+      const max = Math.min(10 ** digits - 1, 65535);
+      let replacement;
+      do replacement = min + Math.floor(random() * (max - min + 1));
+      while (replacement === value || [21, 80, 443].includes(replacement));
+      ports.set(value, replacement);
+    }
+    return `:${String(ports.get(value)).padStart(raw.length, '0')}`;
+  }
+  function webHost(v, scheme) {
+    const [, hostname = v, explicitPort = ''] = /^(\[[^\]]+\]|[^:]+)(:\d+)?$/.exec(v) ?? [];
+    const port = webPort(explicitPort, scheme);
     const plain = hostname.replace(/\.$/, '').toLowerCase();
-    if (plain === viewerDomain?.toLowerCase().replace(/:\d+$/, '')) return viewerAlias;
-    if (publicHosts.has(plain)) return v;
+    if (plain === viewerDomain?.toLowerCase().replace(/:\d+$/, '')) return viewerAlias + port;
+    if (publicHosts.has(plain)) return hostname + port;
     if (hosts.has(plain)) return hosts.get(plain) + port;
     // Match the hostname class tested by rich-text/MessageLink.tsx. No generated name resolves
     // to a private service. Matrix server aliases are independent of browser destination names.
@@ -565,9 +589,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   function rewriteUrl(value) {
     if (urls.has(value)) return urls.get(value);
     const bare = /^www\./i.test(value);
-    const parsed = URL.parse(bare ? `https://${value}` : value);
+    // Keep the written authority; URL serialization strips explicit default ports.
     const match = /^(https?:\/\/|ftp:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(
-      parsed && /^(?:https?|ftp):$/.test(parsed.protocol) ? parsed.href : value
+      bare ? `https://${value}` : value
     );
     let result;
     if (value.startsWith('mxc://')) result = id(value);
@@ -622,9 +646,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
           : matrix && hash
             ? `#${mlink(hash.slice(1))}`
             : pathPart(hash);
-      result = `${scheme}${user}${webHost(host)}${matrix ? mlink(path) : pathname}${search}${anchor}`;
+      result = `${scheme}${user}${webHost(host, scheme)}${matrix ? mlink(path) : pathname}${search}${anchor}`;
     } else result = pathPart(value);
-    if (bare && result.startsWith('https://www.')) result = result.slice(8);
+    if (bare) result = result.slice(8);
     urls.set(value, result);
     return result;
   }
@@ -673,17 +697,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   const pasteName = (v) =>
     v.replace(fileToken, (name) => `mindroom-${opaqueId(name.slice(9, -4))}.txt`);
   const model = (value, context) => {
-    const publicFamily = value
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .some(familyPart);
-    return value.replace(/[\p{L}\p{Nd}]+/gu, (part) =>
-      familyPart(part.toLowerCase()) ||
-      modelParts.has(part.toLowerCase()) ||
-      (publicFamily && /^(?:v?\d{1,4}[bkmt]?)$/i.test(part))
-        ? part
-        : fit(part, context)
-    );
+    if (modelProviders.has(value.toLowerCase())) return value;
+    const prefix = familyPrefix.exec(value)?.[0] ?? '';
+    return prefix + value.slice(prefix.length).replace(words, (part) => fit(part, context));
   };
   function tool(v) {
     return tools.has(v)
@@ -727,7 +743,15 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   function plain(value, context, { code = false, args = false } = {}) {
     return value.replace(token, (match, ...args_) => {
       const [offset, input, groups] = args_.slice(-3);
-      if (groups.phrase || groups.command || groups.number || groups.escape) return match;
+      if (groups.task || groups.phrase || groups.command || groups.number) return match;
+      if (groups.escape) {
+        const hex = /^\\([ux])([\da-f]+)$/i.exec(match);
+        if (!hex) return match;
+        const source = String.fromCharCode(parseInt(hex[2], 16));
+        const pool = letters[asciiClass(source)];
+        const substitute = pick([...pool].filter((c) => c !== source));
+        return `\\${hex[1]}${substitute.charCodeAt(0).toString(16).padStart(hex[2].length, '0')}`;
+      }
       if (groups.marker) return match.replace(/`([^`]+)`/, (_, name) => `\`${tool(name)}\``);
       if (groups.pasteMarker) {
         const payload = match.slice(17, -2);
@@ -779,6 +803,28 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       return match.replace(words, (v) => fit(v, context));
     });
   }
+  function numberText(value, context) {
+    return value.replace(/\d+/g, (run, at) => {
+      const replacement = fit(run, context);
+      return replacement.startsWith('0') && run.length > 1 && at === Number(value.startsWith('-'))
+        ? `${run[0] === '1' ? '2' : '1'}${replacement.slice(1)}`
+        : replacement;
+    });
+  }
+  function number(value, context) {
+    const printed = String(value);
+    const valid = (n) => Number.isFinite(n) && n !== value && String(n).length === printed.length;
+    const result = Number(numberText(printed, context));
+    if (valid(result)) return result;
+    // Canonical JSON serialization can drop digits or change exponent notation after rounding.
+    for (const { index } of printed.matchAll(/\d/g)) {
+      for (const digit of letters[2]) {
+        const candidate = Number(printed.slice(0, index) + digit + printed.slice(index + 1));
+        if (valid(candidate)) return candidate;
+      }
+    }
+    throw new Error('No same-length substitute for an argument number');
+  }
   function json(value, context, keepTopKeys, fieldAliases) {
     if (!isJson(value)) return undefined;
     let depth = 0,
@@ -786,17 +832,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     return value.replace(
       /"(?:[^"\\]|\\[^])*"|[[\]{}]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
       (match, offset) => {
-        if (/^-?\d/.test(match)) {
-          const digits = /\d+/g;
-          return match.replace(digits, (run, at) => {
-            const replacement = fit(run, context);
-            return replacement.startsWith('0') &&
-              run.length > 1 &&
-              (at === 0 || (at === 1 && match.startsWith('-')))
-              ? `${run[0] === '1' ? '2' : '1'}${replacement.slice(1)}`
-              : replacement;
-          });
-        }
+        if (/^-?\d/.test(match)) return numberText(match, context);
         if (match.length === 1) {
           depth += '{['.includes(match) ? 1 : -1;
           return match;
@@ -912,10 +948,16 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       inCode = false,
       language = '',
       inToolMarker = false,
-      indexAfterMarker = false;
+      indexAfterMarker = false,
+      inListItem = false,
+      taskStart = false;
     const run = (v) =>
       withEntities(v, (decoded) => {
         if (inToolMarker) return tool(decoded);
+        const task = taskStart
+          ? /^[ \t]*(?:\r?\n[ \t]*)?\[[ xX]\](?=[ \t])/.exec(decoded)?.[0]
+          : '';
+        if (task) return task + plain(decoded.slice(task.length), context, options);
         if (indexAfterMarker) {
           const index = /^[^\S\n]*\[\d+\](?:[^\S\n]*⏳)?/u.exec(decoded)?.[0] ?? '';
           return index + plain(decoded.slice(index.length), context);
@@ -940,6 +982,10 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       const previous = value.slice(start, match.index);
       result.push(run(previous));
       start = match.index + tag.length;
+      if (name === 'li') inListItem = !tag.startsWith('</');
+      taskStart =
+        inListItem &&
+        (name === 'li' || (name === 'p' && !tag.startsWith('</') && !previous.trim()));
       indexAfterMarker = inToolMarker && name === 'code' && tag.startsWith('</');
       if (name === 'code')
         inToolMarker =
@@ -1021,6 +1067,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     html,
     id,
     model,
+    number,
     orderEvents,
     pasteName,
     isId: (v) => mxid.test(v),

@@ -26,7 +26,7 @@ function encrypt(json) {
 }
 
 /** Write a one-reply bundle whose long text sits in an encrypted sidecar. */
-function writeBundle(t, { id, mediaId, body, html, sidecarBody, ts = 1000, previewUrl }) {
+function writeBundle(t, { id, mediaId, body, html, sidecarBody, ts = 1000, previewUrl, extra }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fidelity-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'blobs'));
@@ -39,6 +39,7 @@ function writeBundle(t, { id, mediaId, body, html, sidecarBody, ts = 1000, previ
     formatted_body: html,
     file: { url: `mxc://example.org/${mediaId}`, ...file },
     'io.mindroom.long_text': { version: 2 },
+    ...extra,
   };
   const event = { event_id: id, type: 'm.room.message', origin_server_ts: ts, content };
   const snapshot = { rooms: { [ROOM]: { threads: [event], threadRelations: { [id]: [event] } } } };
@@ -212,4 +213,20 @@ test('measures encrypted attachments using verified plaintext and reports invali
       k.startsWith('blob decryption ')
     )
   );
+});
+
+test('audits surviving long numeric arguments but not protocol quantities', (t) => {
+  const extra = {
+    arguments: { invoice: [84729651] },
+    full_arguments: { size: 25174362 },
+    info: { size: 93261485 },
+  };
+  const report = compareBundles(
+    writeBundle(t, { ...SOURCE, extra }),
+    writeBundle(t, { ...CLONE, extra })
+  );
+  const kept = report.kept.map(([entry]) => entry.split('\t').at(-1));
+  assert.ok(kept.includes('84729651'));
+  assert.ok(kept.includes('25174362'));
+  assert.ok(!kept.includes('93261485'));
 });

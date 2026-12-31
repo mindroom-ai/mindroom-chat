@@ -78,8 +78,27 @@ export function parseMxcUri(uri) {
   return server && mediaId ? { mxcUri: `mxc://${server}/${mediaId}`, server, mediaId } : null;
 }
 
+function visitRecords(value, visit, context) {
+  if (isRecord(value)) {
+    context = visit(value, context);
+    value = Object.values(value);
+  }
+  if (Array.isArray(value)) for (const child of value) visitRecords(child, visit, context);
+}
+
+function messageTime(event, times, fallback) {
+  const relation = event.content?.['m.relates_to'];
+  if (relation?.rel_type === 'm.replace' && times.has(relation.event_id))
+    return times.get(relation.event_id);
+  return Number.isFinite(event.origin_server_ts) ? event.origin_server_ts : fallback;
+}
+
 /** Collect deduplicated `mxc://` refs, prioritizing `io.mindroom.long_text` sidecars over media. */
-export function extractMxcReferences(snapshot, liveEntries = []) {
+export function extractMxcReferences(
+  snapshot,
+  liveEntries = [],
+  { times = new Map(), hydrated } = {}
+) {
   const byKey = new Map();
   const add = (uri, priority, longTextTs, encryptedFile) => {
     const parsed = parseMxcUri(uri);
@@ -115,35 +134,15 @@ export function extractMxcReferences(snapshot, liveEntries = []) {
     }
     if (isRecord(c['m.new_content'])) visitContent(c['m.new_content'], ts);
   };
-  const visitEvent = (ev) => {
-    if (!isRecord(ev)) return;
-    visitContent(ev.content, ev.origin_server_ts);
-    const rels = ev.unsigned?.['m.relations'];
-    if (!isRecord(rels)) return;
-    visitEvent(rels['m.replace']);
-    const th = rels['m.thread'];
-    if (isRecord(th)) {
-      visitEvent(th.latest_event);
-      visitEvent(th['io.mindroom.latest_reply']);
-      visitEvent(th['io.mindroom.title']);
-    }
-  };
-  const visitSection = (r) => {
-    for (const ev of r?.state?.events ?? []) visitEvent(ev);
-    for (const ev of r?.timeline?.events ?? []) visitEvent(ev);
-  };
-  for (const r of Object.values(snapshot?.initialSync?.rooms?.join ?? {})) visitSection(r);
-  for (const r of Object.values(snapshot?.rooms ?? {})) {
-    for (const ev of [...(r?.threads ?? []), ...(r?.messagesTail ?? []), ...(r?.members ?? [])]) {
-      visitEvent(ev);
-    }
-    for (const list of Object.values(r?.threadRelations ?? {})) {
-      for (const ev of list ?? []) visitEvent(ev);
-    }
-  }
-  for (const e of liveEntries) {
-    for (const r of Object.values(e?.response?.rooms?.join ?? {})) visitSection(r);
-  }
+  const sections = [snapshot?.initialSync, ...liveEntries.map((row) => row?.response)].flatMap(
+    (sync) => Object.values(sync?.rooms?.join ?? {})
+  );
+  const events = sections.map((room) => [room?.state?.events, room?.timeline?.events]);
+  visitRecords([events, snapshot?.rooms], (event) => {
+    if (typeof event.type === 'string' || typeof event.event_id === 'string')
+      visitContent(event.content, messageTime(event, times));
+  });
+  visitRecords(hydrated, (value) => visitContent(value));
   return [...byKey.values()].sort((a, b) => a.priority - b.priority || a.key.localeCompare(b.key));
 }
 
@@ -342,39 +341,38 @@ export function previewKey(value, ts) {
   return ts === undefined ? url.href : `${Math.floor(ts / 60_000) * 60_000}_${url.href}`;
 }
 
-function collectPreviewUrls(value, urls, ts = 0) {
-  if (Array.isArray(value)) {
-    for (const item of value) collectPreviewUrls(item, urls, ts);
-    return;
-  }
-  if (!isRecord(value)) return;
-  ts = Number.isFinite(value.origin_server_ts) ? value.origin_server_ts : ts;
-  const add = (text) => {
-    const url = previewKey(/^www\./i.test(text) ? `https://${text}` : text);
-    if (!url) return;
-    const bucket = Math.floor(ts / 60_000) * 60_000;
-    urls.set(`${bucket}_${url}`, { url, ts: bucket });
-  };
-  for (const [key, child] of Object.entries(value)) {
-    if (typeof child === 'string' && (key === 'body' || key === 'formatted_body')) {
-      const body = decodeUrlEntities(child);
-      if (key === 'formatted_body') {
-        for (const [, quoted, single, unquoted] of body.matchAll(
-          /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
-        )) {
-          add((quoted ?? single ?? unquoted).trim());
+function collectPreviewUrls(value, urls, times, timestamp = 0) {
+  visitRecords(
+    value,
+    (record, inherited) => {
+      const ts = messageTime(record, times, inherited);
+      const add = (text) => {
+        const url = previewKey(/^www\./i.test(text) ? `https://${text}` : text);
+        if (!url) return;
+        const bucket = Math.floor(ts / 60_000) * 60_000;
+        urls.set(`${bucket}_${url}`, { url, ts: bucket });
+      };
+      for (const key of ['body', 'formatted_body']) {
+        if (typeof record[key] !== 'string') continue;
+        const body = decodeUrlEntities(record[key]);
+        if (key === 'formatted_body') {
+          for (const [, quoted, single, unquoted] of body.matchAll(
+            /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
+          )) {
+            add((quoted ?? single ?? unquoted).trim());
+          }
+        }
+        for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi)) {
+          let url = raw.replace(/[.,!?:;]+$/, '');
+          while (/\)$/.test(url) && url.split(')').length > url.split('(').length)
+            url = url.slice(0, -1);
+          add(url.replace(/\]+$/, ''));
         }
       }
-      for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi)) {
-        let url = raw.replace(/[.,!?:;]+$/, '');
-        while (/\)$/.test(url) && url.split(')').length > url.split('(').length)
-          url = url.slice(0, -1);
-        add(url.replace(/\]+$/, ''));
-      }
-    } else {
-      collectPreviewUrls(child, urls, ts);
-    }
-  }
+      return ts;
+    },
+    timestamp
+  );
 }
 
 function faviconUrl(page) {
@@ -663,7 +661,18 @@ export async function runCapture(options) {
   const snapshot = { initialSync, rooms: roomsCapture };
   const blobIndex = {};
   const previews = {};
-  const refs = extractMxcReferences(snapshot, liveEntries);
+  const times = new Map();
+  if (capturePreviews)
+    visitRecords([snapshot, liveEntries], (value) => {
+      if (
+        typeof value.type === 'string' &&
+        typeof value.event_id === 'string' &&
+        Number.isFinite(value.origin_server_ts)
+      )
+        times.set(value.event_id, value.origin_server_ts);
+    });
+  const refs = extractMxcReferences(snapshot, liveEntries, { times });
+  const hydratedRefs = [];
   const attempted = new Set();
   let blobsTooLarge = 0;
   const download = async (ref) => {
@@ -694,18 +703,25 @@ export async function runCapture(options) {
     return dl.buffer;
   };
   const urls = new Map();
-  if (capturePreviews) collectPreviewUrls([snapshot, liveEntries], urls);
+  if (capturePreviews) collectPreviewUrls([snapshot, liveEntries], urls, times);
   for (const ref of refs.filter((entry) => entry.priority === 1)) {
     const buffer = await download(ref);
-    if (!capturePreviews || !buffer || !ref.longTextTimes.size) continue;
-    const text = readLongText(buffer, ref.encryptedFile);
+    if (!buffer || !ref.longTextTimes.size) continue;
+    let text;
+    try {
+      text = readLongText(buffer, ref.encryptedFile);
+    } catch {
+      continue; // The sidecar exists but cannot be hydrated.
+    }
     let body;
     try {
       body = JSON.parse(text);
+      hydratedRefs.push(...extractMxcReferences(undefined, [], { hydrated: body }));
     } catch (_err) {
       body = { body: text };
     }
-    for (const ts of ref.longTextTimes) collectPreviewUrls(body, urls, ts);
+    if (capturePreviews)
+      for (const ts of ref.longTextTimes) collectPreviewUrls(body, urls, times, ts);
   }
   if (capturePreviews) {
     const icons = new Set([...urls.values()].map(({ url }) => faviconUrl(url)).filter(Boolean));
@@ -739,7 +755,7 @@ export async function runCapture(options) {
       mode: 0o600,
     });
   }
-  for (const ref of refs) await download(ref);
+  for (const ref of [...refs, ...hydratedRefs]) await download(ref);
   const blobs = Object.keys(blobIndex).length;
   const blobsSkipped = attempted.size - blobs;
   if (blobsSkipped)

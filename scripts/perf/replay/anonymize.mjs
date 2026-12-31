@@ -28,6 +28,7 @@ const keys = set(`
   md activity ins del len set compactions doc job_ids source_type trigger triage scheduler_id workflow slot_id slot_room_id scheduled_for_ms execution_id queued_at queue_depth
   signed_curve25519 curve25519 canvases schedule_type execute_at created_by created_at cron_schedule cron_timezone cron_description minute hour day month weekday new_thread silent is_conditional pre_approved_call history_limit legacy_id revision
   meta root source caller caller_tool_call_id interrupted_by_restart pending_mid_turn task result reply
+  approval_id approval_scope approval_provenance approval_target explicit_confirmation background_run_id granted_at duration_seconds scheduled_scope full_arguments full_arguments_info auto_approve_seconds args
   global override underride room sender content conditions pattern actions push_rules rule_id default profile_tag event_match contains_display_name room_member_count sender_notification_permission
   from from_name to to_name sent_at more role xyz.amorgan.blurhash io.mindroom.conversation failure_reason code background_job_id io.mindroom.run_error_action com.mindroom.message_received_depth
   io.mindroom.preview og:title og:description og:site_name og:image og:image:alt og:image:height og:image:width og:image:type og:video og:video:type og:video:width og:video:height og:type og:url twitter:card matrix:image:size author handle media media_thumbnail media_type thumbnail quote width height bitrate layout thumbnail_width thumbnail_height
@@ -35,7 +36,7 @@ const keys = set(`
 const enumValues = {
   type: /^(?:m\.(?:room\.[a-z_]+|space\.(?:child|parent)|receipt|typing|presence|direct|tag|fully_read|ignored_user_list|push_rules|marked_unread|reaction|call\.[a-z_]+|sticker)|(?:io|com)\.mindroom\.[a-z_]+(?:\.[a-z_]+)?|org\.matrix\.msc\d+\.[a-z_.]+|tool_call_(?:started|ended|completed)|snapshot|delta|heartbeat|reset|text|image|video|audio|file)$/,
   msgtype:
-    /^(?:m\.(?:text|notice|emote|image|video|audio|file|location|key\.verification\.request)|org\.matrix\.msc\d+\.[a-z_.]+)$/,
+    /^(?:m\.(?:text|notice|emote|image|video|audio|file|location|key\.verification\.request)|io\.mindroom\.tool_approval|org\.matrix\.msc\d+\.[a-z_.]+)$/,
   format: /^org\.matrix\.custom\.html$/,
   rel_type: /^(?:m\.(?:thread|replace|reference|annotation)|io\.mindroom\.[a-z_.]+)$/,
   membership: /^(?:join|leave|invite|ban|knock)$/,
@@ -50,7 +51,7 @@ const enumValues = {
   key_ops: /^(?:encrypt|decrypt)$/,
   status:
     /^(?:ok|saved|applied|streaming|suppressed|error|queued|pending|running|waiting|completed|complete|failed|cancelled|canceled|active|inactive|paused|stopped|started|finished|in_progress|success|succeeded|expired|recovered|approved|declined|denied|accepted|awaiting_approval|indeterminate|skipped|cached|resolved|request|provided|received|revoked|ignored|no_change)$/,
-  kind: /^(?:tool|foreach|session|subagent|runtime_error|sleep|value|turn|authentication_failed|stream_stalled|provider_unavailable|rate_limited|context_window|tokens_per_minute|safeguard_refusal|quota_exhausted|missing_api_key|tool_job|workflow|step|call|action|agent|group|serial|sequential|parallel|fanout|map|branch|loop|phase|python|code|function|async|sync|unknown|provider|api|rate_limit|timeout|cancelled|context_length|content_filter|message|event|trigger|scheduled|reactive|external|key|secret|text|image|video|audio|file|gif|photo|input|output|canvas|run|webhook|http|poll)$/,
+  kind: /^(?:once|timed_grant|scheduled_approval|tool|foreach|session|subagent|runtime_error|sleep|value|turn|authentication_failed|stream_stalled|provider_unavailable|rate_limited|context_window|tokens_per_minute|safeguard_refusal|quota_exhausted|missing_api_key|tool_job|workflow|step|call|action|agent|group|serial|sequential|parallel|fanout|map|branch|loop|phase|python|code|function|async|sync|unknown|provider|api|rate_limit|timeout|cancelled|context_length|content_filter|message|event|trigger|scheduled|reactive|external|key|secret|text|image|video|audio|file|gif|photo|input|output|canvas|run|webhook|http|poll)$/,
   stage:
     /^(?:initial|placeholder|final|reply|progress|update|complete|start|end|source|draft|stream|error|followup|response|ack)$/,
   phase:
@@ -65,13 +66,17 @@ const enumValues = {
     /^(?:set|show|clear|select|reset|query|get|list|remove|create|update|delete|run|revoke|inspect)$/,
   priority: /^(?:low|normal|medium|high|urgent|critical|p[0-4])$/i,
   action:
-    /^(?:add|show_canvas|continue|retry|compact|added|remove|removed|update|updated|modify|modified|delete|deleted|create|created|open|close|show|render|replace|respond|approve|deny|present|canvas)$/,
+    /^(?:add|show_canvas|continue|retry|compact|added|remove|removed|update|updated|modify|modified|delete|deleted|create|created|open|close|show|render|replace|respond|approve|deny|revoke_auto_approval|present|canvas)$/,
   encoding: /^(?:matrix_event_content_json|utf-8|utf8|json|base64)$/,
   'twitter:card': /^(?:summary|summary_large_image|app|player)$/,
   'og:type':
     /^(?:article|website|profile|video(?:\.(?:movie|episode|tv_show|other))?|music\.[a-z_]+|object)$/,
   'io.mindroom.stream_status':
     /^(?:streaming|completed|complete|final|failed|cancelled|running|error|interrupted|pending|done)$/,
+  approval_target: /^scheduled_call$/,
+  scheduled_scope: /^(?:exact|any)_arguments$/,
+  scheduled_scope_options: /^(?:exact|any)_arguments$/,
+  scope: /^(?:exact|any)_arguments$/,
   role: /^(?:attachment|caption)$/,
   state: /^(?:queued|steering)$/,
   schedule_type: /^(?:once|cron)$/,
@@ -91,7 +96,10 @@ const numericKeys = set(
   'og:image:width og:image:height og:video:width og:video:height matrix:image:size'
 );
 const scheduleTypes = set('com.mindroom.scheduled.task com.mindroom.scheduled.slot');
-const scheduleFields = set('execute_at scheduled_at created_at updated_at');
+const dateFields = set(
+  'capturedAt execute_at scheduled_at created_at updated_at requested_at expires_at resolved_at granted_at approved_at revoked_at scheduled_for'
+);
+const argumentFields = set('args arguments full_arguments');
 const cron =
   /^(?:[\d*/,-]+|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)|[-,])+$/i;
 const timeZones = new Set(['UTC', ...Intl.supportedValuesOf('timeZone')]);
@@ -424,6 +432,11 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     manifest.viewerDomain ?? manifest.userId?.split(':').slice(1).join(':'),
     report
   );
+  const reactions = new Map();
+  const annotation = (key) => {
+    if (!reactions.has(key)) reactions.set(key, scrub.text(key, scrub.context()));
+    return reactions.get(key);
+  };
   const rootContexts = new Map(),
     enumFallbacks = new Map();
   const message = (root) => {
@@ -669,12 +682,16 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     }
   }
 
-  function fieldKey(key, parent, loc, ctx) {
+  function fieldKey(key, parent, loc, ctx, inArgs) {
     const location = loc.slice(0, -1);
     const countKey = (v, rule) => {
       scrub.count(rule);
       return v;
     };
+    if (inArgs)
+      return key === '_summary' && parent === 'arguments'
+        ? key
+        : countKey(scrub.text(key, ctx), 'content_keys');
     if (parent === 'previews' && loc.length === 2) {
       const timed = /^(\d+)_([\s\S]+)$/.exec(key);
       const url = scrub.url(timed?.[2] ?? key);
@@ -691,12 +708,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     if (dynamicIdMaps.has(parent) && (parent !== 'join' || loc.includes('rooms')) && !keys.has(key))
       return countKey(scrub.id(key), 'id_keys');
     if (parent === 'tags' && tagNames.has(key)) return key;
-    if (
-      parent === 'tags' ||
-      parent === 'tags_by_thread' ||
-      parent === 'argument_labels' ||
-      parent === 'arguments'
-    )
+    if (parent === 'tags' || parent === 'tags_by_thread' || parent === 'argument_labels')
       return countKey(scrub.text(key, ctx), 'content_keys');
     if (parent === 'events' && eventTypeKey.test(key)) return key;
     if (keys.has(key) || sidecarKey.test(key)) return key;
@@ -769,7 +781,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     }
     if (
       (numericKeys.has(key) && number.test(value)) ||
-      ((key === 'capturedAt' || scheduleFields.has(key)) && isoDate.test(value)) ||
+      (dateFields.has(key) && isoDate.test(value)) ||
       (parent === 'cron_schedule' && cron.test(value)) ||
       (key === 'cron_timezone' && timeZones.has(value))
     ) {
@@ -842,19 +854,51 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     scrub.count('text');
     return scrub.text(value, ctx);
   }
+  function rewriteReasoning(text, segments, cloned, ctx) {
+    const starts =
+      Array.isArray(segments) && Array.isArray(cloned)
+        ? segments.map((segment) => segment?.start)
+        : [];
+    if (
+      starts[0] !== 0 ||
+      starts.some(
+        (at, i) => !Number.isSafeInteger(at) || at > text.length || (i && at <= starts[i - 1])
+      )
+    )
+      return scrub.text(text, ctx);
+    // Reasoning renders in separate UTF-16 slices; preserve those boundaries after rewriting.
+    let replacement = '';
+    for (const [i, at] of starts.entries()) {
+      cloned[i] = { ...cloned[i], start: replacement.length };
+      replacement += scrub.text(text.slice(at, starts[i + 1]), ctx);
+    }
+    return replacement;
+  }
   const liveDocs = new Map();
   function rewriteLiveSplices(event, cloned, ctx) {
     const c = event.content;
     if (!isRecord(c) || !sidPattern.test(c.sid)) return;
     const key = JSON.stringify([event.type, event.sender, c.reply ?? c.run, c.sid]);
     if (isRecord(c.snapshot)) {
+      if (typeof c.snapshot.reasoning === 'string')
+        cloned.snapshot.reasoning = rewriteReasoning(
+          c.snapshot.reasoning,
+          c.snapshot.segments,
+          cloned.snapshot.segments,
+          ctx
+        );
       liveDocs.set(key, [{ ...c.snapshot }, { ...cloned.snapshot }]);
       return;
     }
     if (!isRecord(c.delta)) return;
     const [original, replacement] = liveDocs.get(key) ?? [{}, {}];
+    original.segments = c.delta.segments ?? original.segments;
     for (const field of ['md', 'reasoning']) {
-      const splice = c.delta[field];
+      const splice =
+        c.delta[field] ??
+        (field === 'reasoning' && c.delta.segments && typeof original.reasoning === 'string'
+          ? { at: 0, del: 0, ins: '', len: original.reasoning.length }
+          : undefined);
       if (!isRecord(splice) || typeof splice.ins !== 'string') continue;
       const { at, del, ins, len } = splice;
       const old = original[field] ?? (at === 0 && del === 0 ? '' : undefined);
@@ -864,7 +908,13 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         scrub.count('unmapped_live_splices');
         continue;
       }
-      const mapped = scrub.text(next, ctx);
+      const segments = cloned.delta.segments ?? replacement.segments?.slice();
+      const mapped =
+        field === 'reasoning'
+          ? rewriteReasoning(next, original.segments, segments, ctx)
+          : scrub.text(next, ctx);
+      if (field === 'reasoning' && segments)
+        cloned.delta.segments = replacement.segments = segments;
       let start = 0,
         oldEnd = was.length,
         newEnd = mapped.length;
@@ -887,13 +937,17 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
 
   function walk(v, loc, ctx, root, type, attachment) {
     const key = baseKey(loc.at(-1));
-    if (typeof v === 'string') return scalar(v, key, loc, ctx, root, type);
+    const inArgs = loc.some((part) => argumentFields.has(baseKey(part)));
+    if (typeof v === 'string')
+      return inArgs ? scrub.text(v, ctx) : scalar(v, key, loc, ctx, root, type);
+    if (inArgs && typeof v === 'number') return scrub.number(v, ctx);
     if (Array.isArray(v))
       return v.map((child, i) =>
         walk(child, [...loc.slice(0, -1), `${key}[${i}]`], ctx, root, type, attachment)
       );
     if (!isRecord(v)) return v;
-    const liveType = v.type === 'io.mindroom.live' || v.type === 'io.mindroom.subagents';
+    const liveType =
+      !inArgs && (v.type === 'io.mindroom.live' || v.type === 'io.mindroom.subagents');
     if (liveType) {
       root =
         v.content?.reply ??
@@ -904,17 +958,17 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         root;
       ctx = message(root);
     }
-    if (eventShape(v)) {
+    if (!inArgs && eventShape(v)) {
       root = eventRoot(v) ?? root;
       ctx = message(root);
       type = v.type;
     }
-    let blob = stands.get(mxcKey(v.file?.url ?? v.url));
-    if (!blob && attachment && /^(?:file|info|key|hashes|thumbnail_file)$/.test(key))
+    let blob = !inArgs && stands.get(mxcKey(v.file?.url ?? v.url));
+    if (!inArgs && !blob && attachment && /^(?:file|info|key|hashes|thumbnail_file)$/.test(key))
       blob = attachment;
     const map = new Map();
     for (const [k, value] of Object.entries(v)) {
-      let alias = fieldKey(k, key, [...loc, k], ctx);
+      let alias = fieldKey(k, key, [...loc, k], ctx, inArgs);
       if (map.has(alias)) {
         let n = 0;
         do {
@@ -930,7 +984,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         (v.url || /^(?:file|info|thumbnail_file)$/.test(key))
       )
         result = blob.data.length;
-      else if (k === 'matrix:image:size' && stands.has(mxcKey(v['og:image'])))
+      else if (!inArgs && k === 'matrix:image:size' && stands.has(mxcKey(v['og:image'])))
         result = stands.get(mxcKey(v['og:image'])).data.length;
       else if (
         blob?.newFile &&
@@ -942,10 +996,20 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
             : k === 'k'
               ? blob.newFile.key.k
               : blob.newFile.hashes.sha256;
-      } else if (k === 'file' && key === 'blob_entry') result = value;
+      } else if (
+        !inArgs &&
+        k === 'key' &&
+        key === 'm.relates_to' &&
+        v.rel_type === 'm.annotation' &&
+        typeof value === 'string'
+      )
+        result = annotation(value);
+      else if (!inArgs && k === 'file' && key === 'blob_entry') result = value;
       else result = walk(value, [...loc, k], ctx, root, type, blob);
       map.set(alias, result);
     }
+    if (!inArgs && key === 'io.mindroom.reasoning' && typeof v.text === 'string')
+      map.set('text', rewriteReasoning(v.text, v.segments, map.get('segments'), ctx));
     if (liveType && isRecord(map.get('content'))) rewriteLiveSplices(v, map.get('content'), ctx);
     return Object.fromEntries(map);
   }

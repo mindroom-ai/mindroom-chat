@@ -688,7 +688,7 @@ test('hides local server, private model tokens and visible integers while retain
   assert.equal(c['m.mentions'].user_ids.at(-1), `@mindroom_router:${m.viewerDomain}`);
   const { model, usage } = c['io.mindroom.ai_run'];
   assert.equal(model.provider, 'openai');
-  assert.match(model.id, /^gpt-5\.2-[A-Z][a-z]{5}[A-Z][a-z]{7}-20b-high$/);
+  assert.match(model.id, /^gpt-5\.2-[A-Z][a-z]{5}[A-Z][a-z]{7}-\d{2}[a-z]-[a-z]{4}$/);
   assert.doesNotMatch(JSON.stringify(model), /OrchidInternal|Canopy/i);
   assert.equal(usage.input_tokens, 31415926);
   assert.match(c.body, /^\d{8} [a-z]{3} [69]{2}\n37\. /);
@@ -909,7 +909,7 @@ test('a live splice still fits after a URL alias changes manuscript length', (t)
   const { input, out } = fixture(t);
   const s = readJson(input, 'snapshot.json');
   const c = { v: 1, sid: '1720000000000-1234abcd', seq: 0, reply: ids.root };
-  const md = 'https://matrix.example.org:443/a';
+  const md = 'https://fig.io/a';
   const frame = (content) => ({ type: 'io.mindroom.live', content });
   s.initialSync.rooms.join[ids.room].ephemeral.events.push(
     frame({ ...c, snapshot: { md, reasoning: '', activity: '', tools: [], status: 'streaming' } }),
@@ -1117,4 +1117,214 @@ test('strict cloning treats extra job-handle output as free text', (t) => {
     /PrivateStatus|SecretBranch|CanopyKind|DeepSecret|Tulip|running/
   );
   assert.equal(trace.result_preview.split('\n').length, handle('running').split('\n').length);
+});
+
+test('scrubs nested free-form argument numbers without changing their printed length', (t) => {
+  const arguments_ = { invoice: 84729651, options: [{ size: -102.75 }, 6.123e-18], count: 0 };
+  const { input, out } = fixture(t, {
+    extra: { arguments: arguments_, args: { count: 84729651 }, count: 84729651 },
+  });
+  anonymize({ in: input, out, seed: 4 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const { content: c } = readJson(out, 'snapshot.json').rooms[primaryRoomId].threads[0];
+  for (const [source, clone] of [
+    [arguments_.invoice, Object.values(c.arguments)[0]],
+    [arguments_.options[0].size, Object.values(Object.values(c.arguments)[1][0])[0]],
+    [arguments_.options[1], Object.values(c.arguments)[1][1]],
+    [arguments_.count, Object.values(c.arguments)[2]],
+    [arguments_.invoice, Object.values(c.args)[0]],
+  ]) {
+    assert.equal(typeof clone, 'number');
+    assert.equal(JSON.stringify(clone).length, JSON.stringify(source).length);
+    assert.notEqual(clone, source);
+  }
+  assert.equal(c.count, 84729651);
+});
+
+test('scrubs written hexadecimal escapes in prose, code and HTML', () => {
+  const scrub = createTextScrubber(randomFrom(7), new Set(), undefined, reportObject());
+  const ctx = scrub.context();
+  const escapes = raw`\u0041\u0043 \x41`;
+  const body = `${escapes}\n\`\`\`js\n${escapes}\n\`\`\``;
+  const html = `<pre><code>${escapes}</code></pre>`;
+  for (const [source, clone] of [
+    [body, scrub.text(body, ctx)],
+    [html, scrub.html(html, ctx)],
+  ]) {
+    assert.equal(clone.length, source.length);
+    assert.match(clone, /\\u[\da-f]{4}\\u[\da-f]{4} \\x[\da-f]{2}/i);
+    assert.doesNotMatch(clone, /\\(?:u004[13]|x41)/i);
+  }
+});
+
+test('scrubs custom URL ports and private model suffix digits', () => {
+  const scrub = createTextScrubber(randomFrom(12), new Set(), undefined, reportObject());
+  const url = 'https://orchid.test:8123/';
+  const clone = scrub.url(url);
+  assert.equal(clone.length, url.length);
+  assert.match(new URL(clone).port, /^\d{4}$/);
+  assert.notEqual(new URL(clone).port, '8123');
+  const model = scrub.model('gpt-4o-client-4819', scrub.context());
+  assert.match(model, /^gpt-4o-[a-z]{6}-\d{4}$/);
+  assert.doesNotMatch(model, /client|4819/);
+});
+
+test('strictly clones renderable tool approvals with shared IDs and valid dates', (t) => {
+  const approvalId = 'ff83fbe8d70043c98d2caaa534935bca';
+  const requestedAt = '2035-05-01T12:13:14.123456+00:00';
+  const expiresAt = '2035-05-01T12:18:14.123456+00:00';
+  const { input, out } = fixture(t, {
+    timelineType: 'io.mindroom.tool_approval',
+    extra: {
+      msgtype: 'io.mindroom.tool_approval',
+      approval_id: approvalId,
+      tool_call_id: approvalId,
+      tool_name: 'web_search',
+      agent_name: 'stargazer',
+      arguments: { query: 'meteor showers' },
+      explicit_confirmation: true,
+      requested_at: requestedAt,
+      expires_at: expiresAt,
+      status: 'pending',
+      approval_scope: {
+        id: approvalId,
+        entity_name: 'orchid',
+        invoking_agent: 'stargazer',
+        operation: { tool_name: 'web_search' },
+      },
+      approval_provenance: {
+        kind: 'timed_grant',
+        grant_id: approvalId,
+        grant_card_event_id: ids.other,
+        granted_by: ids.reader,
+        granted_at: requestedAt,
+        duration_seconds: 300,
+        expires_at: expiresAt,
+      },
+      approval_target: 'scheduled_call',
+      scheduled_task_id: 'blossom',
+      scheduled_for: expiresAt,
+      scheduled_scope_options: ['exact_arguments', 'any_arguments'],
+      scheduled_scope: 'exact_arguments',
+      full_arguments: { query: 'meteor showers' },
+      full_arguments_info: { size: 82 },
+      background_run_id: 'tool-job:blossom',
+    },
+  });
+  anonymize({ in: input, out, seed: 41 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const room = readJson(out, 'snapshot.json').rooms[primaryRoomId];
+  const { content: c } = room.threads[0];
+  assert.equal(c.msgtype, 'io.mindroom.tool_approval');
+  assert.notEqual(c.approval_id, approvalId);
+  assert.equal(c.approval_id, c.tool_call_id);
+  assert.equal(c.approval_id, c.approval_scope.id);
+  assert.equal(c.approval_id, c.approval_provenance.grant_id);
+  assert.equal(
+    c.approval_provenance.grant_card_event_id,
+    room.threadRelations[room.threads[0].event_id][0].event_id
+  );
+  assert.equal(c.tool_name, 'web_search');
+  assert.notEqual(c.agent_name, 'stargazer');
+  assert.equal(c.status, 'pending');
+  assert.equal(c.requested_at, requestedAt);
+  assert.equal(c.expires_at, expiresAt);
+  assert.equal(c.approval_provenance.granted_at, requestedAt);
+  assert.equal(c.approval_provenance.expires_at, expiresAt);
+  assert.equal(c.approval_provenance.kind, 'timed_grant');
+  assert.equal(c.approval_target, 'scheduled_call');
+  assert.equal(c.scheduled_for, expiresAt);
+  assert.deepEqual(c.scheduled_scope_options, ['exact_arguments', 'any_arguments']);
+  assert.equal(c.scheduled_scope, 'exact_arguments');
+  assert.deepEqual(c.full_arguments, c.arguments);
+});
+
+test('aliases identical annotation keys across reaction events', (t) => {
+  const { input, out, source } = fixture(t);
+  const reactions = ['orchid', 'orchid', 'lupine'].map((key, index) => ({
+    ...event(`$reaction${index}_abcdefghijklmnop`, {
+      'm.relates_to': { rel_type: 'm.annotation', event_id: ids.root, key },
+    }),
+    type: 'm.reaction',
+  }));
+  source.snapshot.rooms[ids.room].threadRelations[ids.root].push(...reactions);
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(source.snapshot));
+  anonymize({ in: input, out, seed: 2 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const [relations] = Object.values(
+    readJson(out, 'snapshot.json').rooms[primaryRoomId].threadRelations
+  );
+  const [first, second, third] = relations.slice(-3).map((ev) => ev.content['m.relates_to'].key);
+  assert.notEqual(first, 'orchid');
+  assert.equal(first, second);
+  assert.notEqual(first, third);
+});
+
+test('preserves checked and unchecked task markers in Markdown and HTML list items', () => {
+  const scrub = createTextScrubber(randomFrom(42), new Set(), undefined, reportObject());
+  const ctx = scrub.context();
+  const body = '- [x] Tulips\n  1. [X] Daffodils\n> * [ ] Orchids';
+  const html = '<ul><li>[x] Tulips</li><li><p>[X] Daffodils</p></li><li>[ ] Orchids</li></ul>';
+  for (const clone of [scrub.text(body, ctx), scrub.html(html, ctx)]) {
+    assert.deepEqual(clone.match(/\[[ xX]\]/g), ['[x]', '[X]', '[ ]']);
+    assert.doesNotMatch(clone, /Tulips|Daffodils|Orchids/);
+  }
+});
+
+test('keeps reasoning segment offsets across explicit default ports and length-changing URLs', (t) => {
+  const first = '🌼 https://orchid.test:443/a\n';
+  const second = 'https://fig.io/b\n';
+  const last = 'Tulip';
+  const text = first + second + last;
+  const segments = [0, first.length, first.length + second.length].map((start, after_tool) => ({
+    start,
+    after_tool,
+  }));
+  const { input, out, source } = fixture(t, {
+    extra: { 'io.mindroom.reasoning': { text, segments } },
+  });
+  const live = { v: 1, sid: '1720000000000-1234abcd', seq: 0, reply: ids.root };
+  const frames = source.snapshot.initialSync.rooms.join[ids.room].ephemeral.events;
+  frames.push(
+    {
+      type: 'io.mindroom.live',
+      content: { ...live, snapshot: { reasoning: first + second, segments: segments.slice(0, 2) } },
+    },
+    {
+      type: 'io.mindroom.live',
+      content: {
+        ...live,
+        seq: 1,
+        delta: {
+          reasoning: { at: text.length - last.length, del: 0, ins: last, len: text.length },
+          segments,
+        },
+      },
+    }
+  );
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(source.snapshot));
+  anonymize({ in: input, out, seed: 3 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const snapshot = readJson(out, 'snapshot.json');
+  const final = snapshot.rooms[primaryRoomId].threads[0].content['io.mindroom.reasoning'];
+  const [, liveStart, liveEnd] = snapshot.initialSync.rooms.join[primaryRoomId].ephemeral.events;
+  const initial = liveStart.content.snapshot;
+  const delta = liveEnd.content.delta;
+  const { at, del, ins, len } = delta.reasoning;
+  const materialized = initial.reasoning.slice(0, at) + ins + initial.reasoning.slice(at + del);
+  assert.equal(materialized.length, len);
+  assert.equal(materialized, final.text);
+  const lines = final.text.split('\n');
+  assert.match(lines[0], /:443\//);
+  assert.equal(lines[0].length + 1, first.length);
+  const starts = [0, lines[0].length + 1, lines[0].length + lines[1].length + 2];
+  assert.deepEqual(
+    final.segments.map(({ start }) => start),
+    starts
+  );
+  assert.deepEqual(
+    initial.segments.map(({ start }) => start),
+    starts.slice(0, 2)
+  );
+  assert.deepEqual(delta.segments, final.segments);
 });

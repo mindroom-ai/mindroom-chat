@@ -111,6 +111,7 @@ node scripts/perf/replay/server.mjs --capture /tmp/mindroom-replay-capture \
 
 - **CLI options:** `--capture <dir>` (required), `--port <n>` (default `0`, ephemeral on `127.0.0.1`), `--multiply-threads <K>` (default `1`), `--multiply-rooms <R>` (default `1`), `--speed <S>` (default `1`), `--stats-file <path>` (5s JSONL telemetry matching `driver.py`), `--target-room <roomId>` (primary room override), `--print-ready` (prints one JSON handshake line on stdout with `url`, `userId`, `username`, `password`, `accessToken`, `roomId`, `roomName`, `multiplyThreads`, `multiplyRooms`, `speed`, `statsFile`).
 - **Faithful timestamps:** `--keep-timestamps` keeps captured `origin_server_ts` values instead of shifting them to the time of replay and requires one room copy, one thread copy, and `--speed 1`.
+  Recorded live traffic plays once in this mode and does not loop.
 - **Delayed media:** `--preview-delay-ms <n>` and `--media-delay-ms <n>` (both default `0`) add fixed delays to URL previews and media downloads or thumbnails respectively, so layout changes on late arrival can be tested.
 - **Control routes** (require `Authorization: Bearer <accessToken>`): `GET /__replay/status` returns replay state and counters; `POST /__replay/reset` resets the replay timeline while keeping `syncSeq` monotonic.
 - **How `multiplier.mjs` works:**

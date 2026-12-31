@@ -86,6 +86,7 @@ function createRoomStore(initRoom, userId) {
   const timelineIds = new Set();
   const threads = new Map();
   const relationsByTarget = new Map();
+  const redactions = new Map();
   const accountData = new Map();
   const members = new Map();
   const initialEphemeral = [];
@@ -215,8 +216,25 @@ function createRoomStore(initRoom, userId) {
     if (ev.event_id) eventsById.set(ev.event_id, ev);
   };
 
+  const redactEdit = (ev) => {
+    const redaction = redactions.get(ev?.event_id);
+    return redaction &&
+      ev.content?.['m.relates_to']?.rel_type === 'm.replace' &&
+      !ev.unsigned?.redacted_because
+      ? { ...ev, content: {}, unsigned: { redacted_because: redaction } }
+      : ev;
+  };
+
   const ingestEvent = (ev, { addToTimeline = false, isLive = false, applyState = true } = {}) => {
     if (!isRecord(ev) || typeof ev.event_id !== 'string') return;
+    if (ev.type === 'm.room.redaction') {
+      const target = ev.redacts ?? ev.content?.redacts;
+      if (typeof target === 'string') {
+        redactions.set(target, ev);
+        if (eventsById.has(target)) eventsById.set(target, redactEdit(eventsById.get(target)));
+      }
+    }
+    ev = redactEdit(ev);
     const previous = eventsById.get(ev.event_id);
     const oldEdit = previous?.unsigned?.['m.relations']?.['m.replace'];
     const newEdit = ev.unsigned?.['m.relations']?.['m.replace'];
@@ -299,9 +317,16 @@ function createRoomStore(initRoom, userId) {
     if (!isRecord(ev) || !ev.event_id) return ev;
     ev = eventsById.get(ev.event_id) ?? ev;
     if (ev.unsigned?.redacted_because) return ev;
-    const rels = ev.unsigned?.['m.relations'] ?? {};
-    const bundled = rels['m.replace'];
-    let edit = bundled;
+    const rels = ev.unsigned?.['m.relations'];
+    const bundled = rels?.['m.replace'];
+    let edit;
+    if (
+      bundled &&
+      !redactions.has(bundled.event_id) &&
+      !bundled.unsigned?.redacted_because &&
+      !eventsById.get(bundled.event_id)?.unsigned?.redacted_because
+    )
+      edit = bundled;
     for (const id of relationsByTarget.get(ev.event_id) ?? []) {
       const candidate = eventsById.get(id);
       if (
@@ -316,10 +341,10 @@ function createRoomStore(initRoom, userId) {
       }
     }
     if (edit === bundled) return ev;
-    return {
-      ...ev,
-      unsigned: { ...(ev.unsigned ?? {}), 'm.relations': { ...rels, 'm.replace': edit } },
-    };
+    const replacements = { ...rels };
+    if (edit) replacements['m.replace'] = edit;
+    else delete replacements['m.replace'];
+    return { ...ev, unsigned: { ...ev.unsigned, 'm.relations': replacements } };
   };
 
   const decorateEvent = (ev) => {

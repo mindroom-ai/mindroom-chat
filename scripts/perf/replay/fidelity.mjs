@@ -30,6 +30,7 @@ const schema = set(`
   created_by cron_schedule cron_timezone minute hour day month weekday new_thread source_event_id thread_id
   snapshot delta sid seq reply run root parent pending_mid_turn tools md reasoning activity tool tool_name
   tool_call_id job_id background_job_id result args_preview chars width height size w h duration
+  approval_id args arguments full_arguments requested_at expires_at resolved_at granted_at approved_at revoked_at scheduled_for
   m.relates_to m.new_content m.relations m.thread m.replace m.reference m.annotation m.in_reply_to
   m.mentions m.direct m.receipt m.read m.read.private io.mindroom.long_text io.mindroom.stream_status
   io.mindroom.inline_media io.mindroom.ai_run io.mindroom.tool_trace io.mindroom.paste_attachment
@@ -73,7 +74,7 @@ const publicHosts =
 const publicModelField =
   /\.model(?:\.(?:id|config|provider|display_name))?$|\.(?:summary_model|fallback_from)$/;
 const publicNumeric =
-  /(?:^|\.)(?:og:(?:image|video):(?:width|height)|matrix:image:size|capturedAt|execute_at|scheduled_at|created_at|updated_at|minute|hour|day|month|weekday)$/;
+  /(?:^|\.)(?:og:(?:image|video):(?:width|height)|matrix:image:size|capturedAt|execute_at|scheduled_at|created_at|updated_at|requested_at|expires_at|resolved_at|granted_at|approved_at|revoked_at|scheduled_for|minute|hour|day|month|weekday)$/;
 const keyName = (where) => where.slice(where.lastIndexOf('.') + 1).replace(/\[\]$/, '');
 const isEnum = (where) =>
   enumField.has(keyName(where)) ||
@@ -138,7 +139,8 @@ function auditText(text, where) {
     const parts = text.match(/\b[a-z\d]+\b/gi) ?? [];
     const hasModel = parts.some((part) => publicModels.has(part.toLowerCase()));
     text = text.replace(/\b[a-z\d]+\b/gi, (part) =>
-      publicModels.has(part.toLowerCase()) || (hasModel && /^v?\d{1,4}[bkmt]?$/i.test(part))
+      publicModels.has(part.toLowerCase()) ||
+      (hasModel && /^(?:v?\d{1,2}o?|\d{1,3}[bkmt])$/i.test(part))
         ? ' '
         : part
     );
@@ -170,7 +172,9 @@ function auditText(text, where) {
       const cp = /^x/i.test(n) ? parseInt(n.slice(1), 16) : Number(n);
       return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : raw;
     })
-    .replace(/\\u([a-f\d]{4})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replace(/\\(?:u([a-f\d]{4})|x([a-f\d]{2}))/gi, (_, u, x) =>
+      String.fromCharCode(Number.parseInt(u ?? x, 16))
+    )
     .replace(publicHosts, ' ')
     .replace(/^\d+_(?=https?:\/\/)/, '')
     .replace(
@@ -297,7 +301,10 @@ export function compareBundles(sourceDir, cloneDir) {
   const countField = (side, where) => fields[side].set(where, (fields[side].get(where) ?? 0) + 1);
 
   function audit(value, side, where) {
-    if (typeof value === 'string') {
+    if (typeof value === 'number' && /\.(?:args|arguments|full_arguments)(?=\.|\[|$)/.test(where)) {
+      for (const [digits] of String(value).matchAll(/\d{4,}/g))
+        audit(digits, side, `${where}.*number`);
+    } else if (typeof value === 'string') {
       const parsed = readProtocolJson(value, where);
       if (parsed !== undefined) return audit(parsed, side, where);
       for (const [word] of auditText(value, where).matchAll(WORD)) {
