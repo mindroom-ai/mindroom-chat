@@ -31,7 +31,12 @@ import { committedSourceReader, mergeCommittedSource } from './db/cacheStoreSour
 import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
 import { recallRawEvidence } from './recallEvidence';
 import { recallTargetKey, type KeywordEntry, type KeywordRoom } from './keywordEntries';
-export { discardRecallRoom, readRecallMembershipLosses, readRecallRoomAdmission };
+export {
+  discardRecallRoom,
+  readRecallAccountAdmission,
+  readRecallMembershipLosses,
+  readRecallRoomAdmission,
+};
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
 import { maybeScheduleEvictionCheck } from './db/cacheEviction';
 import { adjustRecallBytes } from './db/cacheStoreLedger';
@@ -45,7 +50,7 @@ import {
   THREAD_SUMMARIES_STORE,
   type CachedThreadSummaryRecord,
   RECALL_VECTORS_STORE,
-  RECALL_ENCRYPTION_SCOPE,
+  recallEncryptionKey,
   recallMembershipKey,
   META_STORE,
   EMBEDDED_EVENTS_STORE,
@@ -63,6 +68,7 @@ import {
 
 import {
   discardRecallRoom,
+  readRecallAccountAdmission,
   readRecallMembershipLosses,
   readRecallRoomAdmission,
   openRecallVectorStore,
@@ -363,7 +369,7 @@ const writeRecallVectorsTxn = (
       source: readSource(id),
       removed: meta.getKey(buildRedactedRelationMetaKey(roomId, id)),
     }));
-    const encryption = meta.getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE));
+    const encryption = meta.getKey(recallEncryptionKey(roomId));
     const left = meta.getKey(recallMembershipKey(roomId));
     let remaining = requests.length + 2;
     let accepted = false;

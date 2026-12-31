@@ -14,7 +14,6 @@ import { adjustRecallBytes } from './cacheStoreLedger';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { recallRawEvidence } from '../recallEvidence';
 import {
-  buildMetaKey,
   buildRedactedRelationMetaKey,
   EVENTS_STORE,
   KEYWORD_DIRTY,
@@ -27,10 +26,9 @@ import {
   KEYWORD_STORES,
   META_STORE,
   ROOM_LEDGER_STORE,
-  RECALL_ENCRYPTION_SCOPE,
+  recallEncryptionKey,
   recallMembershipKey,
   roomPrefixRange,
-  type CachedMetaRecord,
 } from './cacheStoreSchema';
 import {
   encodePosting,
@@ -181,7 +179,7 @@ export async function beginKeywordRoom(
   const [previous, currentGate, encrypted, left] = await Promise.all([
     getKeywordRoom(txn, roomId),
     keywordGateCurrent(txn, gate),
-    requestResult(meta.getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE))),
+    requestResult(meta.getKey(recallEncryptionKey(roomId))),
     requestResult(meta.getKey(recallMembershipKey(roomId))),
   ]);
   let result: KeywordRoom | undefined;
@@ -246,22 +244,11 @@ async function reconcileKeywordTrust(txn: IDBTransaction, previous: KeywordRoom,
   return state;
 }
 
-export async function purgeKeywordRoomRows(
-  txn: IDBTransaction,
-  roomId: string,
-  encrypted: boolean
-) {
+export async function purgeKeywordRoomRows(txn: IDBTransaction, roomId: string) {
   const old = txn.objectStoreNames.contains(KEYWORD_STATE)
     ? await getKeywordRoom(txn, roomId)
     : undefined;
   clearKeywordRoomInTransaction(txn, roomId);
-  if (encrypted)
-    txn.objectStore(META_STORE).put({
-      metaKey: buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE),
-      roomId,
-      scope: RECALL_ENCRYPTION_SCOPE,
-      updatedAt: Date.now(),
-    } satisfies CachedMetaRecord);
   return old?.bytes ?? 0;
 }
 

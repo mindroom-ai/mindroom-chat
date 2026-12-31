@@ -11,9 +11,8 @@ import { openCacheStore } from './cacheStoreDb';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import {
-  buildMetaKey,
   META_STORE,
-  RECALL_ENCRYPTION_SCOPE,
+  recallEncryptionKey,
   recallMembershipKey,
   RECALL_VECTORS_STORE,
   ROOM_LEDGER_STORE,
@@ -127,13 +126,27 @@ export async function invalidateRecallSources(
 
 type MembershipLoss = { metaKey: string; roomId: string; generation: string };
 
+const readMembershipLosses = (meta: IDBObjectStore) =>
+  requestResult<MembershipLoss[]>(
+    meta.getAll(IDBKeyRange.bound(recallMembershipKey(''), recallMembershipKey('\uffff')))
+  );
+
 export async function readRecallMembershipLosses(sessionId: string) {
   const db = await openCacheStore(sessionId, false);
   if (!db) return;
-  const range = IDBKeyRange.bound(recallMembershipKey(''), recallMembershipKey('\uffff'));
-  return requestResult<MembershipLoss[]>(
-    db.transaction(META_STORE).objectStore(META_STORE).getAll(range)
-  );
+  return readMembershipLosses(db.transaction(META_STORE).objectStore(META_STORE));
+}
+
+export async function readRecallAccountAdmission(sessionId: string) {
+  const db = await openCacheStore(sessionId, false);
+  if (!db) return;
+  const meta = db.transaction(META_STORE).objectStore(META_STORE);
+  const prefix = recallEncryptionKey('');
+  const [losses, encrypted] = await Promise.all([
+    readMembershipLosses(meta),
+    requestResult(meta.getAllKeys(IDBKeyRange.bound(prefix, recallEncryptionKey('\uffff')))),
+  ]);
+  return { losses, encrypted: encrypted.map((key) => String(key).slice(prefix.length)) };
 }
 
 export async function readRecallRoomAdmission(sessionId: string, roomId: string) {
@@ -141,7 +154,7 @@ export async function readRecallRoomAdmission(sessionId: string, roomId: string)
   if (!db) throw new Error('History cache unavailable');
   const meta = db.transaction(META_STORE).objectStore(META_STORE);
   const [encrypted, left] = await Promise.all([
-    requestResult(meta.getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE))),
+    requestResult(meta.getKey(recallEncryptionKey(roomId))),
     requestResult(meta.getKey(recallMembershipKey(roomId))),
   ]);
   return { encrypted: encrypted !== undefined, left: left !== undefined };
@@ -197,8 +210,9 @@ export function discardRecallRoom(sessionId: string, roomId: string, membershipL
 }
 
 export async function scrubRecallRoom(txn: IDBTransaction, roomId: string, encrypted = false) {
+  if (encrypted) txn.objectStore(META_STORE).put({ metaKey: recallEncryptionKey(roomId) });
   const [keywords, vectors] = await Promise.all([
-    purgeKeywordRoomRows(txn, roomId, encrypted),
+    purgeKeywordRoomRows(txn, roomId),
     purgeVectorRows(txn, roomId),
   ]);
   return (vectors.get(roomId) ?? 0) - keywords;

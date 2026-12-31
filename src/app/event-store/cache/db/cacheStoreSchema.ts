@@ -33,7 +33,6 @@ export const ATTACHMENT_REFERENCES_STORE = 'attachment_references';
 export const EVENTS_STORE = 'events';
 export const RECALL_VECTORS_STORE = 'recall_vectors';
 export const KEYWORD_STATE = 'keyword_room_state';
-export const RECALL_ENCRYPTION_SCOPE = '__recall_encrypted';
 export const KEYWORD_SHARDS = 'keyword_shard_meta';
 export const KEYWORD_DOCS = 'keyword_docs';
 export const KEYWORD_POST = 'keyword_post';
@@ -316,8 +315,9 @@ export const buildEventCacheKey = (roomId: string, scope: string, eventId: strin
 
 export const buildMetaKey = (roomId: string, scope: string): string => `${roomId}|${scope}`;
 
-// Outside ordinary room eviction's key range; clearing downloaded data is not a rejoin.
+// Account admission keys survive clearing a room's downloaded data.
 export const recallMembershipKey = (roomId: string) => buildMetaKey('__recall_membership', roomId);
+export const recallEncryptionKey = (roomId: string) => buildMetaKey('__recall_encrypted', roomId);
 
 export const buildEmbeddedEventKey = (
   roomId: string,

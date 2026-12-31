@@ -39,6 +39,7 @@ import {
 } from '../event-store/cache/db/cacheStoreDb';
 import { setKeywordEnabled } from '../event-store/cache/db/cacheStoreKeywords';
 import { scrubAllThreadsPlaintext } from '../event-store/cache/db/cacheStoreAllThreads';
+import { clearRoomCachedContent } from '../event-store/cache/db/cacheEviction';
 import { saveCachedThreadSummary } from '../event-store/cache/db/cacheStoreEncryptedRooms';
 import {
   clearThreadSummarySharedState,
@@ -631,12 +632,22 @@ it('keeps encrypted RAM search through peer plaintext scrubs but invalidates sta
   }
 });
 
-it.each(['before mount', 'after mount'] as const)(
+it.each([
+  'before mount',
+  'after mount',
+  'keyword search',
+  'keyword hydrate',
+  'held open',
+  'hot Meaning',
+] as const)(
   'keeps a missed peer encryption scrub out of Meaning and Keywords (%s)',
   async (timing) => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    const baseUrl = `https://scrub-${timing.replace(' ', '-')}.example.test`;
+    const hot = timing === 'hot Meaning';
+    const keywords =
+      timing === 'keyword search' || timing === 'keyword hydrate' || timing === 'held open';
+    const baseUrl = `https://scrub-${timing.replace(' ', '-').toLowerCase()}.example.test`;
     const session = recallLogin(baseUrl);
     const {
       mx,
@@ -701,13 +712,77 @@ it.each(['before mount', 'after mount'] as const)(
         saveRoomEventsToCacheCommitted(session, active, [publicRow]),
         mx.getRoom(encrypted)!.addLiveEvents([live], { addToState: false }),
       ]);
-      setRecallSettings(session, { mode: 'meaning', approval });
-      rememberRecallProvider(mx, approval, { ...approval, maxBatch: 16, embed });
-      if (timing === 'before mount') await scrub();
-      // A reader with no keyword manifest can still recover and embed eligible plaintext.
-      else vi.spyOn(store, 'openRecallKeywordHistory').mockResolvedValue(undefined);
+      if (keywords) setRecallSettings(session, { mode: 'keywords' });
+      else {
+        setRecallSettings(session, { mode: 'meaning', approval });
+        rememberRecallProvider(mx, approval, { ...approval, maxBatch: 16, embed });
+      }
+      if (timing === 'before mount') {
+        await scrub();
+        expect(await clearRoomCachedContent(session, quiet)).toBeGreaterThan(0);
+        expect(await store.readRecallRoomAdmission(session, quiet)).toEqual({
+          encrypted: true,
+          left: false,
+        });
+        // A stale peer can repopulate a source row, but eviction cannot undo the scrub fence.
+        expect(await saveRoomEventsToCacheCommitted(session, quiet, [staleRow])).toBe(true);
+      } else {
+        // Keep stale SDK results resident without an optional manifest to detect the scrub.
+        vi.spyOn(store, 'openRecallKeywordHistory').mockResolvedValue(undefined);
+      }
       mounted = mountRecall(mx);
       const { history, meaning } = mounted.result.current!;
+      const query = parseRecallQuery('scrubtest');
+      const staleKey = key(staleRow);
+      const publicKey = key(publicRow);
+      const privateKey = key(privateRow);
+      const keywordKeys = async () =>
+        (await searchRanks(history, query, false))?.map(({ key }) => key).sort();
+      if (keywords || hot) {
+        const allKeys = [staleKey, publicKey, privateKey].sort();
+        const surviving = [publicKey, privateKey].sort();
+        const rank = async () => {
+          const publish = vi.fn();
+          await meaning!.rank(Float32Array.of(1, 0), new AbortController().signal, publish);
+          expect(publish).toHaveBeenCalledOnce();
+          return (publish.mock.calls[0]![0] as { key: string }[]).map(({ key }) => key).sort();
+        };
+        await act(async () => {
+          await settled(history);
+          expect(await keywordKeys()).toEqual(allKeys);
+          const held = await history.resolve(allKeys, true);
+          expect(history.current(held.get(staleKey)!)).toBe(true);
+          if (hot) {
+            hidden.mockReturnValue(false);
+            document.dispatchEvent(new Event('visibilitychange'));
+            await vi.waitFor(() => expect(meaning?.status().count).toBe(2), { timeout: 3000 });
+            expect(await rank()).toEqual([publicKey, staleKey].sort());
+            expect(embed).toHaveBeenCalledOnce();
+            hidden.mockReturnValue(true);
+            document.dispatchEvent(new Event('visibilitychange'));
+          }
+          const evidence = vi.spyOn(history, 'evidence');
+          await scrub();
+          if (hot) {
+            expect((await store.readRecallVectorBlock(session, quiet)).rows).toEqual([]);
+            expect(await rank()).toEqual([publicKey]);
+            expect(embed).toHaveBeenCalledOnce();
+          } else if (timing === 'keyword search') {
+            expect(await keywordKeys()).toEqual(surviving);
+          } else if (timing === 'keyword hydrate') {
+            expect([...(await history.resolve(allKeys, true)).keys()].sort()).toEqual(surviving);
+          } else {
+            // The palette revalidates just before using its held result to open the event.
+            await history.revalidateMembership();
+          }
+          expect(history.current(held.get(staleKey)!)).toBe(false);
+          expect(history.current(held.get(publicKey)!)).toBe(true);
+          expect(history.current(held.get(privateKey)!)).toBe(true);
+          expect(evidence).not.toHaveBeenCalled();
+          if (keywords) expect(embed).not.toHaveBeenCalled();
+        });
+        return;
+      }
       await act(async () => {
         await settled(history);
         if (timing === 'after mount') {

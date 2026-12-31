@@ -34,13 +34,11 @@ import {
   EVICTION_PROTECTED_VERDICT_TTL_MS,
   EVICTION_TARGET_UTILIZATION,
   META_STORE,
-  RECALL_ENCRYPTION_SCOPE,
   RECALL_VECTORS_STORE,
   ROOM_LEDGER_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
   getCacheStoreByteBudget,
-  buildMetaKey,
   roomPrefixRange,
   type CachedRoomLedgerRecord,
   type CachedAttachmentRecord,
@@ -116,12 +114,7 @@ const clearRoom = (
       if (txn.objectStoreNames.contains(RECALL_VECTORS_STORE))
         txn.objectStore(RECALL_VECTORS_STORE).delete(roomKeys);
       clearKeywordRoomInTransaction(txn, roomId);
-      const encrypted = metaStore.get(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE));
       metaStore.delete(roomKeyRange);
-      encrypted.onsuccess = () => {
-        // A room's encryption cannot be undone by evicting its downloaded history.
-        if (encrypted.result) metaStore.put(encrypted.result);
-      };
 
       // Thread summaries: has by_room index.
       const summariesIndex = summariesStore.index(THREAD_SUMMARIES_BY_ROOM_INDEX);

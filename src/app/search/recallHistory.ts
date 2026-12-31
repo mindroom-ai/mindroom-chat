@@ -24,7 +24,7 @@ import {
   isConfirmedPlaintextRoom,
   openRecallKeywordHistory,
   readCachedRedactedEventIds,
-  readRecallMembershipLosses,
+  readRecallAccountAdmission,
   readRecallRoomAdmission,
   subscribeHistoryCacheChanges,
   type KeywordTimeCursor,
@@ -154,7 +154,7 @@ export function startRecallHistory(
   const keywordActive = () => !signal.aborted && (keywordConsent?.current() ?? true);
   const rooms = new Map<string, RoomScan>();
   const fenced = new Set<string>();
-  let membershipCheck: Promise<void> | undefined;
+  let admissionCheck: Promise<void> | undefined;
   const scrubbed = new WeakSet<Room>();
   const entries = new Map<string, RecallEntry>();
   const hydrated = new WeakMap<RecallEntry, { scan: RoomScan; manifest: string; epoch?: number }>();
@@ -394,11 +394,22 @@ export function startRecallHistory(
     schedule();
     changed();
   };
+  const scrubPlaintextRoom = (roomId: string) => {
+    // Do not rebuild stale plaintext or tear down an already encrypted RAM index.
+    const scan = rooms.get(roomId);
+    if (scan?.encrypted && roomCurrent(scan)) return false;
+    const room = mx.getRoom(roomId);
+    if (room && !room.hasEncryptionStateEvent()) scrubbed.add(room);
+    if (!scan) return false;
+    dropRoom(scan);
+    return true;
+  };
   const revalidateMembership = () => {
-    if (membershipCheck) return membershipCheck;
-    const check: Promise<void> = readRecallMembershipLosses(sessionId)
-      .then((losses) => {
-        if (!losses || signal.aborted || membershipCheck !== check) return;
+    if (admissionCheck) return admissionCheck;
+    const check: Promise<void> = readRecallAccountAdmission(sessionId)
+      .then((admission) => {
+        if (!admission || signal.aborted || admissionCheck !== check) return;
+        const { losses, encrypted } = admission;
         const next = new Set(losses.map(({ roomId }) => roomId));
         let changed = false;
         for (const id of fenced) {
@@ -416,31 +427,25 @@ export function startRecallHistory(
             changed = true;
           }
         }
+        for (const id of encrypted) {
+          if (rooms.has(id) && scrubPlaintextRoom(id)) changed = true;
+        }
         if (changed) refreshRooms();
       })
       .catch(() => undefined)
       .finally(() => {
-        if (membershipCheck === check) membershipCheck = undefined;
+        if (admissionCheck === check) admissionCheck = undefined;
       });
-    return (membershipCheck = check);
+    return (admissionCheck = check);
   };
-  const initialMembership = revalidateMembership();
+  const initialAdmission = revalidateMembership();
   const recheckRoomMembership = (roomId: string, lost: boolean) => {
     // A read started before this commit must not reopen the room.
-    membershipCheck = undefined;
+    admissionCheck = undefined;
     if (lost) fenced.add(roomId);
     const scan = rooms.get(roomId);
     if (scan) dropRoom(scan);
     void revalidateMembership();
-    refreshRooms();
-  };
-  const scrubPlaintextRoom = (roomId: string) => {
-    // Do not rebuild stale plaintext or tear down an already encrypted RAM index.
-    const scan = rooms.get(roomId);
-    if (scan?.encrypted && roomCurrent(scan)) return;
-    const room = mx.getRoom(roomId);
-    if (room && !room.hasEncryptionStateEvent()) scrubbed.add(room);
-    if (scan) dropRoom(scan);
     refreshRooms();
   };
   const admitRoom = async (scan: RoomScan, allowUnavailable = false) => {
@@ -455,7 +460,7 @@ export function startRecallHistory(
       return false;
     }
     if (admission?.encrypted && !scan.encrypted) {
-      scrubPlaintextRoom(roomId);
+      if (scrubPlaintextRoom(roomId)) refreshRooms();
       return false;
     }
     return true;
@@ -777,7 +782,7 @@ export function startRecallHistory(
   };
   const init = async (scan: RoomScan) => {
     scan.initialized = true;
-    await initialMembership;
+    await initialAdmission;
     if (!roomCurrent(scan)) return;
     const store = scan.confirmed ? await openStorage() : undefined;
     if (!roomCurrent(scan)) return;
@@ -1266,7 +1271,10 @@ export function startRecallHistory(
     ({ roomId, ids, removed, coverageChanged, plaintextScrub, membershipLost }) => {
       const scan = rooms.get(roomId);
       if (membershipLost !== undefined) return recheckRoomMembership(roomId, membershipLost);
-      if (plaintextScrub) return scrubPlaintextRoom(roomId);
+      if (plaintextScrub) {
+        if (scrubPlaintextRoom(roomId) || !scan) refreshRooms();
+        return;
+      }
       if (!scan || ids === null) {
         if (scan) dropRoom(scan);
         refreshRooms();
