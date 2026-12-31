@@ -330,7 +330,11 @@ describe('CommandPaletteRenderer', () => {
     sourceState.threads = [first, { ...second, sortRank: 3 }];
     store.showArrival();
     expect(options()).toEqual([neighbor, original]);
-    const expireTap = () => act(() => vi.advanceTimersByTime(LONG_PRESS_MS + 60));
+    const expireTap = () => {
+      act(() => {
+        vi.advanceTimersByTime(LONG_PRESS_MS + 60);
+      });
+    };
     expireTap();
     expect(lift()).toBe(true);
     expect(compatibilityClick(neighbor!)).toBe(false);
@@ -397,9 +401,15 @@ describe('CommandPaletteRenderer', () => {
     expect(store.get(commandPaletteOpenAtom)).toBeDefined();
   });
 
-  it.each(['messages', 'related'])(
-    'opens the current Recall title in %s when local results add the same thread',
-    async (section) => {
+  it.each([
+    ['messages', 'stays eligible'],
+    ['related', 'stays eligible'],
+    ['messages', 'is withdrawn'],
+  ] as const)(
+    'opens the right thread when a pressed Recall title in %s %s as its local match rises',
+    async (section, outcome) => {
+      const withdrawn = outcome === 'is withdrawn';
+      if (withdrawn) vi.useFakeTimers();
       hotkeyState.ios = true;
       screenSizeState.value = 'Mobile';
       const threads = Array.from({ length: 6 }, (_, i) => thread(`$${i}`, 6 - i));
@@ -424,10 +434,24 @@ describe('CommandPaletteRenderer', () => {
 
       const latestRecall = vi.fn(async () => true);
       sourceState.threads = [...threads.slice(0, 5), { ...promoted, sortRank: 7 }];
-      sourceState.recalledThreads = [
-        { ...recalled, summaryText: 'Updated recalled thread', openRecall: latestRecall },
-      ];
+      sourceState.recalledThreads = withdrawn
+        ? []
+        : [{ ...recalled, summaryText: 'Updated recalled thread', openRecall: latestRecall }];
       store.showArrival();
+      if (withdrawn) {
+        const replacement = within(dialog()).getByRole('option', { name: /Thread \$5/ });
+        expect(replacement.closest('[data-section]')?.getAttribute('data-section')).toBe('threads');
+        expect(dialog()).not.toContain(option);
+        expect(lift()).toBe(true);
+        expect(compatibilityClick(replacement)).toBe(false);
+        expect(openRecall).not.toHaveBeenCalled();
+        expect(promoted.onSelect).not.toHaveBeenCalled();
+
+        expect(beginTouch(replacement)()).toBe(false);
+        expect(promoted.onSelect).toHaveBeenCalledOnce();
+        expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
+        return;
+      }
       expect(within(dialog()).getByRole('option', { name: /Updated recalled thread/ })).toBe(
         option
       );

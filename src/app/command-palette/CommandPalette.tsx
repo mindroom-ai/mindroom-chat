@@ -339,7 +339,6 @@ export function CommandPalette({
   const searchText = parsed.text;
   const pageId = page?.id;
   const listScope = [tab, pageId, chatStart?.person.id, query].join();
-  const pressedThread = heldThread?.scope === listScope ? heldThread : undefined;
   const ios = isIOS();
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
@@ -349,6 +348,13 @@ export function CommandPalette({
     !page && (tab === 'all' || tab === 'messages' || tab === 'threads'),
     tab === 'threads'
   );
+  // Let a local match take over immediately if Recall withdraws the pressed title.
+  const pressedThread =
+    heldThread?.scope === listScope &&
+    (heldThread.origin === 'local' ||
+      recall?.items.some(({ id, kind }) => kind === 'thread' && id === heldThread.id))
+      ? heldThread
+      : undefined;
   const recallNotice = useRecallNotice(
     !page && !chatStart && (tab === 'messages' || (tab === 'all' && !!searchText)),
     () => inputRef.current?.focus()

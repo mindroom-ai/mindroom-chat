@@ -740,7 +740,7 @@ export const Stats = style({
 // iOS needs a stable hit target when decoration disappears during a tap.
 // Leave participant and plugin badges, tooltips and separate controls hit-testable.
 globalStyle(
-  `[data-compact-ios] button[data-thread-root-id] :is(${StreamingStatus}, ${TitleBadge}, ${TitleText} mark, ${MessageText} mark)`,
+  `[data-compact-ios] button[data-thread-root-id] :is(${StreamingStatus}, ${TitleBadge}, ${IgnoredBadge}, ${ResolutionByline}, ${TitleText} mark, ${MessageText} mark)`,
   { pointerEvents: 'none' }
 );
 

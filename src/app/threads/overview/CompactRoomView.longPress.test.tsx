@@ -300,7 +300,6 @@ describe('a long press on a compact thread card', () => {
     const track = document.querySelector<HTMLElement>('[data-compact-card-swipe="track"]')!;
     vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 100));
     track.setPointerCapture = vi.fn();
-    // jsdom has no PointerEvent constructor; give the mouse event its touch pointer fields.
     const pointer = (type: string, x: number) => {
       const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 60 });
       Object.assign(event, { pointerId: 1, pointerType: 'touch', isPrimary: true });
