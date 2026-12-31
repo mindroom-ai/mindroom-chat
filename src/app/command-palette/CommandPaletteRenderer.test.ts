@@ -7,6 +7,7 @@ import '../ui/__tests__/kitSetup';
 import { LONG_PRESS_MS } from '../lib/hooks/useLongPress';
 import { CommandPaletteRenderer } from './CommandPaletteRenderer';
 import { commandPaletteOpenAtom } from './commandPaletteState';
+import type { CommandPaletteMessages } from './useCommandPaletteMessages';
 import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
 import type {
   CommandPaletteTab,
@@ -20,6 +21,7 @@ const { hotkeyState, screenSizeState, sourceState, useCommandPaletteSourceMock }
       logoutAction: false,
       recallNotice: false,
       messagesDone: false,
+      messageItems: [] as CommandPaletteMessages['items'],
       recallPending: false,
       recalledThreads: [] as Executable<CommandPaletteThreadItem>[],
       threads: [] as Executable<CommandPaletteThreadItem>[],
@@ -88,6 +90,7 @@ afterEach(() => {
   sourceState.logoutAction = false;
   sourceState.recallNotice = false;
   sourceState.messagesDone = false;
+  sourceState.messageItems = [];
   sourceState.recallPending = false;
   vi.useRealTimers();
   sourceState.recalledThreads = [];
@@ -109,7 +112,7 @@ vi.mock('./useCommandPaletteMessages', () => ({
   useSettledText: () => '',
   useCommandPaletteMessages: () => ({
     status: sourceState.messagesDone ? 'done' : 'idle',
-    items: [],
+    items: sourceState.messageItems,
     encryptedRooms: false,
     openSearchPage: () => undefined,
   }),
@@ -464,6 +467,44 @@ describe('CommandPaletteRenderer', () => {
       await waitFor(() => expect(store.get(commandPaletteOpenAtom)).toBeUndefined());
     }
   );
+
+  it('preserves a pressed desktop Messages option when Recall replaces the server hit', async () => {
+    const serverOpen = vi.fn(async () => true);
+    const openRecall = vi.fn(async () => true);
+    const recalled = { ...thread('$a', 1), onSelect: undefined, openRecall };
+    sourceState.messageItems = [
+      {
+        id: recalled.id,
+        kind: 'message',
+        senderName: 'Server title',
+        roomName: recalled.roomName,
+        snippet: recalled.summaryText,
+        highlights: [],
+        timestamp: 1_700_000_000_000,
+        openRecall: serverOpen,
+      },
+    ];
+    sourceState.messagesDone = true;
+    sourceState.recallPending = true;
+    const store = renderRenderer('all');
+    fireEvent.change(field(), { target: { value: 'Thread' } });
+    const option = within(dialog()).getByRole('option', { name: /Server title/ });
+    const group = option.closest('[role="group"]');
+    expect(group?.getAttribute('data-section')).toBe('messages');
+    fireEvent.mouseDown(option);
+
+    sourceState.recalledThreads = [recalled];
+    sourceState.recallPending = false;
+    store.showArrival();
+    expect(within(dialog()).getByRole('option', { name: /Thread \$a/ })).toBe(option);
+    expect(option.closest('[role="group"]')).toBe(group);
+    expect(option.getAttribute('data-kind')).toBe('thread');
+    fireEvent.mouseUp(option);
+    fireEvent.click(option, { detail: 1 });
+    expect(serverOpen).not.toHaveBeenCalled();
+    expect(openRecall).toHaveBeenCalledOnce();
+    await waitFor(() => expect(store.get(commandPaletteOpenAtom)).toBeUndefined());
+  });
 
   it('drops a withdrawn Recall title without retargeting its tap or Enter in Messages', () => {
     hotkeyState.ios = true;

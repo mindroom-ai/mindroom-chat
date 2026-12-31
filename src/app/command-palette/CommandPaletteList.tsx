@@ -7,6 +7,7 @@ import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { ShortcutKeys } from '../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { nameInitials } from '../lib/common';
+import { isIOS } from '../lib/user-agent';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import {
   ensureThreadSummaryStateLoaded,
@@ -417,6 +418,7 @@ export function CommandPaletteList({
   onSelect,
   onHighlight,
 }: CommandPaletteListProps) {
+  const ios = isIOS();
   const selectedRef = useRef<HTMLDivElement>(null);
   const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
   const follow = useRef<{ id?: string; index?: number; manual: boolean }>({ manual: false });
@@ -513,9 +515,11 @@ export function CommandPaletteList({
                 // Keyboard activation belongs to the combobox, which retains DOM focus.
                 // eslint-disable-next-line jsx-a11y/click-events-have-key-events
                 <div
-                  // Local and Recall titles can share an ID, but not a DOM touch target.
+                  // Only the iOS touch guard needs a new node when a thread's source changes.
                   key={
-                    item.kind === 'thread' ? `${item.id}:${getPaletteThreadOrigin(item)}` : item.id
+                    ios && item.kind === 'thread'
+                      ? `${item.id}:${getPaletteThreadOrigin(item)}`
+                      : item.id
                   }
                   id={getCommandPaletteOptionId(id, item.id)}
                   ref={isSelected ? selectedRef : undefined}
