@@ -118,6 +118,7 @@ type RoomScan = {
   retryAt?: number;
   removed: Set<string>;
   pending: Set<string>;
+  reconciling?: string[];
   dependents: Map<string, Set<string>>;
   held: Set<WeakRef<RecallEntry>>;
   entries: Set<string>;
@@ -205,13 +206,14 @@ export function startRecallHistory(
   let visibilityRevision = 0;
   const discardedRooms = new Set<RoomScan>();
   const removes = new Set<string>();
-  const roomCurrent = (scan: RoomScan) =>
+  const roomAdmitted = (scan: RoomScan) =>
     !signal.aborted &&
-    rooms.get(scan.room.roomId) === scan &&
     recallRoomVisible(mx, scan.room) &&
     scan.encrypted === scan.room.hasEncryptionStateEvent() &&
     scan.confirmed === isConfirmedPlaintextRoom(scan.room) &&
     isCacheStoreWriteLeaseCurrent(scan.lease);
+  const roomCurrent = (scan: RoomScan) =>
+    rooms.get(scan.room.roomId) === scan && roomAdmitted(scan);
 
   const remove = (scan: RoomScan, key: string) => {
     const entry = entries.get(key);
@@ -335,10 +337,42 @@ export function startRecallHistory(
       }
     }
   };
-  const refreshRooms = () => {
+  const reprojectionIds = (scan: RoomScan) => {
+    const pending = new Set([
+      ...scan.pending,
+      ...(scan.reconciling ?? []),
+      ...scan.masked,
+      ...scan.live.keys(),
+      ...scan.observed.keys(),
+      ...scan.detached.keys(),
+      ...scan.liveTitles,
+    ]);
+    for (const id of pending) {
+      const seen = scan.observed.get(id);
+      const event = scan.live.get(id) ?? scan.detached.get(id);
+      const owner =
+        seen?.owner ??
+        (event && editTarget(event)) ??
+        scan.sources.replacementOwner(id) ??
+        scan.projection.editOwners.get(id);
+      const root = seen?.titleRoot ?? noticeRoot(event) ?? scan.projection.noticeRoots.get(id);
+      if (owner) pending.add(owner);
+      if (root) pending.add(root);
+    }
+    return pending;
+  };
+  const updateRooms = (reproject?: (roomId: string) => boolean) => {
     if (signal.aborted) return;
+    const overlays = reproject && new Map<Room, { scan: RoomScan; pending: Set<string> }>();
     rooms.forEach((scan, id) => {
-      if (roomCurrent(scan)) return;
+      if (roomCurrent(scan)) {
+        if (!reproject?.(id)) return;
+        // Capture outstanding IDs before dropRoom clears the masks. Keep only the
+        // live evidence in the new projection, never old entries or disk authority.
+        if (keywordActive()) overlays?.set(scan.room, { scan, pending: reprojectionIds(scan) });
+        dropRoom(scan);
+        return;
+      }
       const room = mx.getRoom(id);
       // The sync engine owns membership loss and deletion, even without a mounted search.
       if (
@@ -357,18 +391,22 @@ export function startRecallHistory(
         continue;
       if (scrubbed.has(room) && !room.hasEncryptionStateEvent()) continue;
       const { roomId } = room;
-      const removed = new Set<string>();
+      const captured = overlays?.get(room);
+      const carry =
+        captured && keywordActive() && roomAdmitted(captured.scan) ? captured : undefined;
+      const previous = carry?.scan;
+      const removed = previous?.removed ?? new Set<string>();
       const scan: RoomScan = {
         room,
         lease: captureCacheStoreWriteLease(sessionId, roomId),
         encrypted: room.hasEncryptionStateEvent(),
         confirmed: isConfirmedPlaintextRoom(room),
         initialized: false,
-        live: new Map(),
-        observed: new Map(),
-        observedEdits: new Map(),
-        detached: new Map(),
-        liveTitles: new Set(),
+        live: previous?.live ?? new Map(),
+        observed: previous?.observed ?? new Map(),
+        observedEdits: previous?.observedEdits ?? new Map(),
+        detached: previous?.detached ?? new Map(),
+        liveTitles: previous?.liveTitles ?? new Set(),
         masked: new Set(),
         sources: createRecallRoomSources(
           mx,
@@ -381,11 +419,11 @@ export function startRecallHistory(
           }
         ),
         removed,
-        pending: new Set(),
+        pending: carry?.pending ?? new Set(),
         dependents: new Map(),
         held: new Set(),
         projection: createRecallProjection(),
-        winners: new Map(),
+        winners: previous?.winners ?? new Map(),
         entries: new Set(),
         stopTitles: () => undefined,
         epoch: 0,
@@ -409,13 +447,15 @@ export function startRecallHistory(
       });
       seedRooms.push(() => {
         titlesChanged();
-        seedLive(scan);
+        if (!previous?.disk) seedLive(scan);
       });
     }
     seedRooms.forEach((seed) => seed());
     schedule();
     changed();
   };
+  const refreshRooms = () => updateRooms();
+  const reprojectRooms = (roomId?: string) => updateRooms((id) => !roomId || id === roomId);
   const scrubPlaintextRoom = (roomId: string) => {
     // Do not rebuild stale plaintext or tear down an already encrypted RAM index.
     const scan = rooms.get(roomId);
@@ -1335,8 +1375,10 @@ export function startRecallHistory(
         if (!scan.initialized) await init(scan);
         if (!roomCurrent(scan)) return;
         if (ids.length) {
+          scan.reconciling = ids;
           ids.forEach((id) => scan.pending.delete(id));
           discarded = !(await reconcile(scan, ids));
+          scan.reconciling = undefined;
           if (discarded && roomCurrent(scan)) ids.forEach((id) => scan.pending.add(id));
         } else if (scan.disk && diskHasWork(scan.disk)) {
           discarded = !(await runDisk(scan, scan.disk));
@@ -1405,6 +1447,7 @@ export function startRecallHistory(
           scan.retryAt = Date.now() + (scan.retryAt === undefined ? 1000 : 15000);
         }
       } finally {
+        scan.reconciling = undefined;
         if (discarded && roomCurrent(scan)) discardedRooms.add(scan);
         scheduled = false;
         if (!signal.aborted) {
@@ -1473,12 +1516,7 @@ export function startRecallHistory(
     // the lifecycle owner has queued a clear or closed an obsolete IDB connection.
     queueMicrotask(refreshRooms);
   });
-  const unregisterTrust = subscribeAgentTrust((roomId) => {
-    rooms.forEach((scan, id) => {
-      if (!roomId || id === roomId) dropRoom(scan);
-    });
-    refreshRooms();
-  }, mx);
+  const unregisterTrust = subscribeAgentTrust(reprojectRooms, mx);
   const onState = (event: MatrixEvent) => {
     if (
       matchesEnum(event.getType(), EventType.RoomEncryption) ||
@@ -1491,9 +1529,8 @@ export function startRecallHistory(
   const onAccountData = (event: MatrixEvent) => {
     if (!matchesEnum(event.getType(), EventType.IgnoredUserList)) return;
     ignored = new Set(mx.getIgnoredUsers());
-    rooms.forEach((scan) => dropRoom(scan));
     void purgeRecallVectors(sessionId).catch(() => undefined);
-    refreshRooms();
+    reprojectRooms();
   };
   const onEvent = (event: MatrixEvent) => {
     const scan = rooms.get(event.getRoomId() ?? '');

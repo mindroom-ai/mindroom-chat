@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom';
 import {
   ClientEvent,
   createClient,
+  EventType,
   KnownMembership,
   MatrixEvent,
   Room,
@@ -2213,6 +2214,129 @@ it.each(['exact', 'wrong wire'] as const)(
       history.stop();
       stopWatchingThreads();
       stopSyncedEdits();
+      Thread.hasServerSideSupport = support;
+      resetCacheHealthForTesting();
+    }
+  }
+);
+
+it.each(['power levels', 'changed trust', 'ignored users'] as const)(
+  'preserves an unopened-thread edit across a room refresh (%s)',
+  async (mode) => {
+    const session = `persistent-keyword-overlay-refresh-${mode}`;
+    const {
+      mx,
+      rooms: [room],
+    } = fakeClient([quiet]);
+    const agent = '@helper:example.test';
+    const root = new MatrixEvent(raw(quiet, '$root', 'thread root'));
+    const threadRelation = { rel_type: 'm.thread', event_id: root.getId()! };
+    const reply = new MatrixEvent({
+      ...raw(quiet, '$reply', 'original ibis'),
+      content: {
+        msgtype: 'm.text',
+        body: 'original ibis',
+        'm.relates_to': threadRelation,
+      },
+    });
+    const edit = new MatrixEvent(replacement(quiet, '$edit', reply.getId()!, 'revised egret'));
+    const control = new MatrixEvent({
+      ...raw(quiet, '$control', 'scheduled curlew'),
+      sender: agent,
+      content: {
+        msgtype: 'm.text',
+        body: 'scheduled curlew',
+        'm.relates_to': threadRelation,
+        'io.mindroom.silent_scheduled': true,
+      },
+    });
+    const key = recallTargetKey('message', quiet, reply.getId()!);
+    await saveRoomEventsToCacheCommitted(session, quiet, [
+      raw(quiet, '$archive', 'archived albatross'),
+    ]);
+    await saveThreadEventsToCacheCommitted(session, quiet, root.getId()!, [reply.event]);
+    const support = Thread.hasServerSideSupport;
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    installEventContentGuard();
+    mx.reEmitter.reEmit(room!, [RoomStateEvent.Events]);
+    const stopTrust = registerTrustClient(mx);
+    const stopSyncedEdits = keepSyncedEdits(mx);
+    const stopWatchingThreads = keepUnopenedThreadEditsShown(mx);
+    const history = start(mx, session);
+    const ranks = (query: string) => searchRanks(history, parseRecallQuery(query), false);
+    const deliver = (event: MatrixEvent) => {
+      room!.processThreadedEvents([event], false);
+      mx.emit(ClientEvent.Event, event);
+    };
+    try {
+      await settled(history);
+      expect(await ranks('ibis')).toMatchObject([{ key }]);
+      expect(history.entries.size).toBe(0);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      reportCacheWriteError('fixture', new DOMException('Full', 'QuotaExceededError'));
+      expect(
+        await saveThreadEventsToCacheCommitted(session, quiet, root.getId()!, [edit.event])
+      ).toBe(false);
+      await room!.addLiveEvents([root], { addToState: false });
+      deliver(reply);
+      if (mode !== 'power levels') deliver(control);
+      deliver(edit);
+      const thread = room!.getThread(root.getId()!)!;
+      await vi.waitFor(() => expect(reply.replacingEvent()).toBe(edit));
+      expect(room!.findEventById(reply.getId()!)).toBe(reply);
+      expect(room!.findEventById(edit.getId()!)).toBeUndefined();
+      expect(getSyncedEdit(reply.getId()!, mx)).toBe(edit);
+      expect(room!.getLiveTimeline().getEvents()).not.toContain(reply);
+      await vi.waitFor(async () => {
+        expect(await ranks('egret')).toMatchObject([{ key }]);
+        if (mode !== 'power levels') expect(await ranks('curlew')).toHaveLength(1);
+      });
+      expect(await ranks('ibis')).toEqual([]);
+
+      const replay = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+      const archiveReplay = vi.spyOn(source, 'loadRoomOfflineEventBatch');
+      const reads = vi.spyOn(source, 'loadCachedEventsAcrossRoomScopes');
+      if (mode === 'power levels') {
+        room!.currentState.setStateEvents([
+          new MatrixEvent({
+            ...raw(quiet, '$power', ''),
+            type: EventType.RoomPowerLevels,
+            sender: viewer,
+            state_key: '',
+            content: { users: { [viewer]: 100 } },
+          }),
+        ]);
+      } else if (mode === 'changed trust') {
+        setKnownMindroomAgents(viewer, new Set([agent]));
+      } else {
+        // A new ignored-list signature requires the existing durable rebuild; the edit still was not saved.
+        resetCacheHealthForTesting();
+        const account = new MatrixEvent({
+          type: EventType.IgnoredUserList,
+          content: { ignored_users: { [agent]: {} } },
+        });
+        mx.store.storeAccountDataEvents([account]);
+        mx.emit(ClientEvent.AccountData, account);
+      }
+      await settled(history);
+      expect(await ranks('ibis')).toEqual([]);
+      expect(await ranks('egret')).toMatchObject([{ key }]);
+      if (mode !== 'power levels') expect(await ranks('curlew')).toEqual([]);
+      expect(await ranks('albatross')).toHaveLength(1);
+      expect(thread.initialEventsFetched).toBe(false);
+      if (mode !== 'ignored users') {
+        expect(replay).not.toHaveBeenCalled();
+        expect(reads.mock.calls.flatMap(([, , ids]) => ids)).not.toContain('$archive');
+        expect(reads.mock.calls.flatMap(([, , ids]) => ids)).not.toContain('$root');
+      }
+      expect(archiveReplay).not.toHaveBeenCalled();
+    } finally {
+      history.stop();
+      stopWatchingThreads();
+      stopSyncedEdits();
+      stopTrust();
       Thread.hasServerSideSupport = support;
       resetCacheHealthForTesting();
     }
