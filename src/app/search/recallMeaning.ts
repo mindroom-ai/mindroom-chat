@@ -34,13 +34,7 @@ export function createRecallMeaning(
   session: string,
   history: Pick<
     RecallHistory,
-    | 'worker'
-    | 'current'
-    | 'evidence'
-    | 'entries'
-    | 'resolve'
-    | 'semanticRooms'
-    | 'semanticCandidates'
+    'worker' | 'semanticCurrent' | 'evidence' | 'resolve' | 'semanticRooms' | 'semanticCandidates'
   >,
   authorized: () => boolean,
   changed: () => void,
@@ -48,7 +42,10 @@ export function createRecallMeaning(
   connection?: { failed: (error: unknown) => void; succeeded: () => void; request: () => void }
 ) {
   const pending = new Map<string, RecallEntry>();
-  const completed = new Map<string, Set<number>>();
+  // Coverage belongs to verified durable rows, not the discovery window or the hot cache.
+  const completed = new Map<string, { roomId: string; stamp: string; starts: Set<number> }>();
+  const completedRooms = new Set<string>();
+  const invalidateRanks = new Set<(key: string) => void>();
   let count = 0;
   const hot = new Map<string, CachedRecallVector>();
   const budget = window.matchMedia('(max-width: 600px)').matches
@@ -66,10 +63,11 @@ export function createRecallMeaning(
   let refreshAt = 0;
   let refresh = true;
   let projectionRevision = 0;
-  let older: Awaited<ReturnType<RecallHistory['semanticCandidates']>>['next'];
-  const recent = new Map<string, string>();
-  const needsCandidates = () =>
-    refresh || (!!older && ![...recent.keys()].some((key) => pending.has(key)));
+  type Cursor = Awaited<ReturnType<RecallHistory['semanticCandidates']>>['next'];
+  let windowStart: Cursor;
+  let older: Cursor;
+  const candidateKeys = new Set<string>();
+  const needsCandidates = () => !candidateKeys.size && (refresh || !!older);
   const baseAuthority = () =>
     !stopped && !isClientDeactivated(mx) && authorized() && navigator.onLine;
   const active = () => !!provider && baseAuthority();
@@ -81,7 +79,7 @@ export function createRecallMeaning(
     metered()?.type !== 'cellular' &&
     mx.getSyncState() === SyncState.Syncing &&
     active();
-  const guard = (entry: RecallEntry) => history.current(entry) && !entry.encrypted;
+  const guard = history.semanticCurrent;
   const resetHot = () => {
     hot.clear();
     bytes = 0;
@@ -118,7 +116,9 @@ export function createRecallMeaning(
     if (!background() || indexing || queryCount || !provider) return;
     const batchProvider = provider;
     const forgetPending = (entry: RecallEntry) => {
-      if (pending.get(entry.key) === entry) pending.delete(entry.key);
+      if (pending.get(entry.key) !== entry) return;
+      pending.delete(entry.key);
+      candidateKeys.delete(entry.key);
     };
     const controller = new AbortController();
     const keys = new Set<string>();
@@ -126,14 +126,16 @@ export function createRecallMeaning(
     const isCurrent = () =>
       background() && provider === batchProvider && !controller.signal.aborted;
     let updated = false;
-    const accept = (key: string, start: number, row: CachedRecallVector) => {
-      const starts = completed.get(key) ?? new Set<number>();
-      if (!starts.has(start)) {
+    const accept = (entry: RecallEntry, start: number, row: CachedRecallVector) => {
+      const { key, roomId, stamp } = entry;
+      const coverage = completed.get(key) ?? { roomId, stamp, starts: new Set<number>() };
+      if (!coverage.starts.has(start)) {
         count++;
         updated = true;
       }
-      starts.add(start);
-      completed.set(key, starts);
+      coverage.starts.add(start);
+      completed.set(key, coverage);
+      completedRooms.add(roomId);
       remember(row);
     };
 
@@ -146,10 +148,15 @@ export function createRecallMeaning(
       for (const entry of ordered) {
         if (pending.get(entry.key) !== entry) continue;
         if (!guard(entry)) {
+          // A room epoch can expire a hydrated object without changing its passage.
+          if (candidateKeys.has(entry.key)) {
+            older = windowStart;
+            refresh ||= !older;
+          }
           forgetPending(entry);
           continue;
         }
-        const starts = completed.get(entry.key);
+        const starts = completed.get(entry.key)?.starts;
         const missing = splitRecallText(entry.text).filter(({ start }) => !starts?.has(start));
         if (!missing.length) forgetPending(entry);
         for (const part of missing) {
@@ -161,13 +168,14 @@ export function createRecallMeaning(
     };
     try {
       if (needsCandidates() && Date.now() >= refreshAt) {
-        const restart = refresh;
-        refresh = false;
+        const start = older;
+        const restart = !start;
+        if (restart) refresh = false;
         refreshAt = Date.now() + 10_000;
         const revision = projectionRevision;
         const currentWalk = () => isCurrent() && !queryCount && projectionRevision === revision;
         const next = new Map<string, RecallEntry>();
-        let before = restart ? undefined : older;
+        let before = start;
         for (let page = 0; page < CANDIDATE_PAGES && currentWalk(); page++) {
           // eslint-disable-next-line no-await-in-loop
           const read = await history.semanticCandidates(before).catch(() => undefined);
@@ -186,20 +194,13 @@ export function createRecallMeaning(
           refresh ||= restart;
           return;
         }
-        for (const [key, stamp] of recent) {
-          const entry = next.get(key);
-          if (entry?.stamp !== stamp && (entry || !history.entries.has(key)))
-            updated = forget(key) || updated;
-        }
-        for (const entry of next.values()) {
-          if (recent.get(entry.key) !== entry.stamp || pending.has(entry.key))
-            pending.set(entry.key, entry);
-        }
-        // Rotating the bounded admission window does not delete old durable vectors.
-        // Ranking reads them independently across all authorized rooms.
-        recent.clear();
-        next.forEach((entry, key) => recent.set(key, entry.stamp));
-        older = restart ? (older ?? before) : before;
+        next.forEach((entry, key) => {
+          updated = forgetDrift(entry) || updated;
+          pending.set(key, entry);
+          candidateKeys.add(key);
+        });
+        windowStart = start;
+        older = before;
       }
       const missing: Member[] = [];
       // Drain reusable disk vectors without spending the network batch cadence on each page.
@@ -224,7 +225,7 @@ export function createRecallMeaning(
             row.signature === batchProvider.signature &&
             row.vector.length === batchProvider.dimensions
           )
-            accept(entry.key, start, row);
+            accept(entry, start, row);
           else if (missing.length < batchProvider.maxBatch) missing.push(part);
         }
       }
@@ -237,7 +238,7 @@ export function createRecallMeaning(
       if (!proofs || !isCurrent()) return;
       const admitted = new Map(unique.map((entry, i) => [entry, proofs[i]]));
       unique.forEach((entry) => {
-        if (!admitted.get(entry)) forgetPending(entry);
+        if (!admitted.get(entry) && guard(entry)) forgetPending(entry);
       });
       const members = missing.filter(({ entry }) => admitted.get(entry));
       const canSend = () => isCurrent() && members.every(({ entry }) => guard(entry));
@@ -283,7 +284,7 @@ export function createRecallMeaning(
               return;
             }
             if (!canSend()) return;
-            rows.forEach((row) => accept(entry.key, parseRowKey(row.key)[1], row));
+            rows.forEach((row) => accept(entry, parseRowKey(row.key)[1], row));
           } catch {
             if (canSend()) limitCache();
           }
@@ -348,7 +349,8 @@ export function createRecallMeaning(
   mx.on(ClientEvent.Sync, connectivity);
   const forget = (key: string) => {
     pending.delete(key);
-    const starts = completed.get(key);
+    candidateKeys.delete(key);
+    const starts = completed.get(key)?.starts;
     if (starts) {
       for (const start of starts) {
         const id = rowKey(key, start);
@@ -360,8 +362,13 @@ export function createRecallMeaning(
     }
     return !!starts;
   };
+  const forgetDrift = (entry: RecallEntry) => {
+    const previous = completed.get(entry.key);
+    return !!previous && previous.stamp !== entry.stamp && forget(entry.key);
+  };
   const remove = (key: string) => {
     projectionRevision++;
+    invalidateRanks.forEach((invalidate) => invalidate(key));
     forget(key);
     if (indexing?.keys.has(key)) indexing.controller.abort();
   };
@@ -377,11 +384,20 @@ export function createRecallMeaning(
     failure,
     put: (entry: RecallEntry) => {
       if (!guard(entry)) return;
+      if (forgetDrift(entry)) changed();
       pending.set(entry.key, entry);
       schedule();
     },
     remove,
     historyChanged: () => {
+      const rooms = new Set(history.semanticRooms());
+      const dropped = [...completedRooms].filter((roomId) => !rooms.has(roomId));
+      if (dropped.length) {
+        completed.forEach(({ roomId }, key) => {
+          if (!rooms.has(roomId)) remove(key);
+        });
+        dropped.forEach((roomId) => completedRooms.delete(roomId));
+      }
       refresh = true;
       schedule();
     },
@@ -397,7 +413,8 @@ export function createRecallMeaning(
       resetHot();
       pending.clear();
       completed.clear();
-      recent.clear();
+      completedRooms.clear();
+      candidateKeys.clear();
       count = 0;
     },
     status: () => ({
@@ -431,10 +448,13 @@ export function createRecallMeaning(
       publish: (ranks: RecallRank[], entries: Map<string, RecallEntry>) => void
     ) => {
       const model = provider;
-      const revision = projectionRevision;
       const allowed = () =>
-        !stopped && model === provider && !signal.aborted && revision === projectionRevision;
+        !stopped && !isClientDeactivated(mx) && model === provider && !signal.aborted;
       if (!model || !allowed() || !baseAuthority()) return;
+      const removed = new Set<string>();
+      const invalidate = (key: string) => {
+        removed.add(key);
+      };
       let best: (RecallRank & { score: number })[] = [];
       let revisions = new Map<string, string>();
       const score = async (rows: CachedRecallVector[]) => {
@@ -454,7 +474,7 @@ export function createRecallMeaning(
           const entries = await history.resolve(keys);
           const eligible = (key: string, stamp: string | undefined) => {
             const entry = entries.get(key);
-            return entry && entry.stamp === stamp && guard(entry);
+            return entry && !removed.has(key) && entry.stamp === stamp && guard(entry);
           };
           if (!allowed()) return;
           const block = parsed.flatMap(({ row, target: [key, start] }): RecallVectorPart[] =>
@@ -473,44 +493,57 @@ export function createRecallMeaning(
           revisions = new Map(best.map(({ key }) => [key, next.get(key) ?? revisions.get(key)!]));
         }
       };
-      const resident = [...hot.values()];
-      const seen = new Set(resident.map((row) => row.key));
-      for (let start = 0; start < resident.length && allowed(); start += 256) {
-        // eslint-disable-next-line no-await-in-loop
-        await score(resident.slice(start, start + 256));
-      }
+      invalidateRanks.add(invalidate);
       try {
-        if (!cacheLimited) {
-          const rooms = history.semanticRooms();
-          rooms: for (const roomId of rooms) {
-            let after: string | undefined;
-            do {
-              if (!allowed()) return;
-              if (cacheLimited) break rooms;
-              // eslint-disable-next-line no-await-in-loop
-              const page = await readRecallVectorBlock(session, roomId, after);
-              // eslint-disable-next-line no-await-in-loop
-              await score(page.rows.filter((row) => !seen.has(row.key)));
-              after = page.next;
-            } while (after);
-          }
-        }
-      } catch {
-        if (allowed()) limitCache();
-      }
-      if (!allowed() || !baseAuthority()) return;
-      const entries = await history.resolve(
-        best.map(({ key }) => key),
-        true
-      );
-      if (allowed() && baseAuthority())
-        publish(
-          best.filter(({ key }) => {
-            const entry = entries.get(key);
-            return entry && guard(entry) && entry.stamp === revisions.get(key);
-          }),
-          entries
+        const resident = [...hot.values()];
+        const seen = new Map(
+          resident
+            .filter(
+              (row) => row.signature === model.signature && row.vector.length === model.dimensions
+            )
+            .map((row) => [row.key, row.revision])
         );
+        for (let start = 0; start < resident.length && allowed(); start += 256) {
+          // eslint-disable-next-line no-await-in-loop
+          await score(resident.slice(start, start + 256));
+        }
+        try {
+          if (!cacheLimited) {
+            const rooms = history.semanticRooms();
+            rooms: for (const roomId of rooms) {
+              let after: string | undefined;
+              do {
+                if (!allowed()) return;
+                if (cacheLimited) break rooms;
+                // eslint-disable-next-line no-await-in-loop
+                const page = await readRecallVectorBlock(session, roomId, after);
+                // eslint-disable-next-line no-await-in-loop
+                await score(page.rows.filter((row) => seen.get(row.key) !== row.revision));
+                after = page.next;
+              } while (after);
+            }
+          }
+        } catch {
+          if (allowed()) limitCache();
+        }
+        if (!allowed() || !baseAuthority()) return;
+        const entries = await history.resolve(
+          best.map(({ key }) => key),
+          true
+        );
+        if (allowed() && baseAuthority())
+          publish(
+            best.filter(({ key }) => {
+              const entry = entries.get(key);
+              return (
+                entry && !removed.has(key) && guard(entry) && entry.stamp === revisions.get(key)
+              );
+            }),
+            entries
+          );
+      } finally {
+        invalidateRanks.delete(invalidate);
+      }
     },
   };
 }

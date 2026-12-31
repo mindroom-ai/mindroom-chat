@@ -205,7 +205,7 @@ export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string
       reportCacheWriteError('allThreadsCheckpoint.pointers', error);
       return stripPlaintext(db, roomId, true);
     });
-    notifyHistoryCacheChange(sessionId, { roomId, ids: null });
+    notifyHistoryCacheChange(sessionId, { roomId, ids: null, plaintextScrub: true });
   } catch (error) {
     reportCacheWriteError('allThreadsCheckpoint.scrub', error);
   }

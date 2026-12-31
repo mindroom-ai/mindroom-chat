@@ -91,6 +91,13 @@ const coldRoom = (roomId: string) => {
   vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
   room!.currentState.setStateEvents([
     new MatrixEvent({
+      ...raw(roomId, '$created', ''),
+      sender: viewer,
+      state_key: '',
+      type: 'm.room.create',
+      content: { creator: viewer, room_version: '10' },
+    }),
+    new MatrixEvent({
       ...raw(roomId, '$joined', ''),
       sender: viewer,
       state_key: viewer,

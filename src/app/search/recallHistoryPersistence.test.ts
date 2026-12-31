@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { webcrypto } from 'node:crypto';
+import { BroadcastChannel } from 'node:worker_threads';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -30,6 +31,8 @@ import {
   revokeCacheStoreWrites,
 } from '../event-store/cache/db/cacheStoreDb';
 import { setKeywordEnabled } from '../event-store/cache/db/cacheStoreKeywords';
+import { scrubAllThreadsPlaintext } from '../event-store/cache/db/cacheStoreAllThreads';
+import { deleteRoomEventsFromCache } from '../event-store/cache/db/cacheStoreDeletes';
 import {
   getCacheStoreByteBudget,
   KEYWORD_DOCS,
@@ -92,6 +95,16 @@ const raw = (roomId: string, id: string, body: string) => ({
   origin_server_ts: 2,
   type: 'm.room.message',
   content: { msgtype: 'm.text', body },
+});
+const replacement = (roomId: string, id: string, target: string, body: string) => ({
+  ...raw(roomId, id, `* ${body}`),
+  origin_server_ts: 3,
+  content: {
+    msgtype: 'm.text',
+    body: `* ${body}`,
+    'm.new_content': { msgtype: 'm.text', body },
+    'm.relates_to': { rel_type: 'm.replace', event_id: target },
+  },
 });
 const fakeClient = (
   plainRooms: readonly string[],
@@ -274,6 +287,199 @@ it.each(['peer', 'overlay'] as const)(
     }
   }
 );
+
+it.each(['first page', 'later page', 'peer'] as const)(
+  'displaces an SDK original with a committed standalone edit (%s)',
+  async (scenario) => {
+    const session = `persistent-standalone-${scenario}`;
+    const {
+      mx,
+      rooms: [room],
+    } = fakeClient([active]);
+    const original = raw(active, '$a-original', 'obsolete posting');
+    const edit = replacement(active, '$z-edit', original.event_id, 'corrected posting');
+    const filler =
+      scenario === 'later page'
+        ? Array.from({ length: 24 }, (_, i) => raw(active, `$middle-${i}`, 'filler'))
+        : [];
+    await saveRoomEventsToCacheCommitted(session, active, [original, ...filler, edit]);
+    await room!.addLiveEvents([new MatrixEvent(original)], { addToState: false });
+    const history = start(mx, session);
+    let peer: ReturnType<typeof start> | undefined;
+    const unblock = deferred<void>();
+    try {
+      if (scenario === 'peer') {
+        const send = history.worker.send;
+        let blocked = false;
+        vi.spyOn(history.worker, 'send').mockImplementation(async (work) => {
+          if (work.action === 'commit' && !blocked) {
+            blocked = true;
+            await unblock.promise;
+          }
+          return send(work);
+        });
+        await vi.waitFor(() => expect(blocked).toBe(true));
+        peer = start(fakeClient([active]).mx, session);
+        await settled(peer);
+        unblock.resolve();
+      }
+      await settled(history);
+      const key = recallTargetKey('message', active, original.event_id);
+      expect(history.entries.has(key)).toBe(false);
+      expect(await searchRanks(history, parseRecallQuery('obsolete'), false)).toEqual([]);
+      expect(await searchRanks(history, parseRecallQuery('corrected'), false)).toMatchObject([
+        { key },
+      ]);
+    } finally {
+      unblock.resolve();
+      peer?.stop();
+      history.stop();
+    }
+  }
+);
+
+it('keeps held palette winners in order across unrelated room work, but not across revision or erasure', async () => {
+  const session = 'persistent-held-palette';
+  const {
+    mx,
+    rooms: [room],
+  } = fakeClient([active]);
+  const edited = raw(active, '$edited', 'walrus walrus');
+  const erased = raw(active, '$erased', 'walrus');
+  const keeper = raw(active, '$keep', 'walrus on a rock');
+  const peerEdited = raw(active, '$peer-edited', 'walrus on a beach');
+  await saveRoomEventsToCacheCommitted(session, active, [edited, erased, keeper, peerEdited]);
+  const history = start(mx, session);
+  let revision = 0;
+  vi.spyOn(recallRuntime, 'useRecallRuntime').mockImplementation(() => ({
+    runtime: { history },
+    revision,
+  }));
+  const query = parseRecallQuery('walrus');
+  const pause = deferred<undefined>();
+  await settled(history);
+  const palette = renderHook(() => useCommandPaletteRecall(query, true, false), {
+    wrapper: wrapRecall(mx, false),
+  });
+  const ids = () => palette.result.current?.items.map(({ id }) => id);
+  const redraw = () => {
+    revision++;
+    palette.rerender();
+  };
+  try {
+    await waitFor(() => expect(ids()).toHaveLength(4));
+    const held = ids()!;
+    // Prevent a fresh search from replacing the rows the palette already displayed.
+    vi.spyOn(history, 'search').mockReturnValue(pause.promise);
+    const unrelated = raw(active, '$local', 'unrelated SDK message');
+    await room!.addLiveEvents([new MatrixEvent(unrelated)], { addToState: false });
+    mx.emit(ClientEvent.Event, room!.findEventById(unrelated.event_id)!);
+    redraw();
+    expect(ids()).toEqual(held);
+    await saveRoomEventsToCacheCommitted(session, active, [raw(active, '$peer', 'unrelated save')]);
+    redraw();
+    expect(ids()).toEqual(held);
+
+    const edit = new MatrixEvent(replacement(active, '$edit', edited.event_id, 'otter'));
+    await room!.addLiveEvents([edit], { addToState: false });
+    mx.emit(ClientEvent.Event, edit);
+    redraw();
+    const afterEdit = held.filter(
+      (key) => key !== recallTargetKey('message', active, edited.event_id)
+    );
+    expect(ids()).toEqual(afterEdit);
+    await deleteRoomEventsFromCache(session, active, [erased.event_id]);
+    redraw();
+    const survivors = afterEdit.filter(
+      (key) => key !== recallTargetKey('message', active, erased.event_id)
+    );
+    expect(ids()).toEqual(survivors);
+
+    // Simulate a sleeping tab missing the cache notification, then adopting peer work on focus.
+    const notice = vi
+      .spyOn(historyChanges, 'notifyHistoryCacheChange')
+      .mockImplementation(() => {});
+    try {
+      await saveRoomEventsToCacheCommitted(session, active, [
+        replacement(active, '$peer-edit', peerEdited.event_id, 'otter on a beach'),
+      ]);
+      await seedHistory(fakeClient([active]).mx, session);
+    } finally {
+      notice.mockRestore();
+    }
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => {
+      redraw();
+      expect(ids()).toEqual([recallTargetKey('message', active, keeper.event_id)]);
+    });
+  } finally {
+    pause.resolve(undefined);
+    palette.unmount();
+    history.stop();
+  }
+});
+
+it('keeps encrypted RAM search through peer plaintext scrubs but invalidates stale plaintext authority and revocation', async () => {
+  const session = 'persistent-peer-scrub';
+  vi.stubGlobal('BroadcastChannel', BroadcastChannel);
+  const peer = new BroadcastChannel(historyChanges.HISTORY_CACHE_CHANNEL);
+  const {
+    mx,
+    rooms: [, room],
+  } = fakeClient([quiet], true);
+  const row = raw(encrypted, '$unlocked', 'private ram phrase');
+  const unlocked = new MatrixEvent({
+    ...row,
+    type: 'm.room.encrypted',
+    content: { ciphertext: 'fixture' },
+  });
+  vi.spyOn(unlocked, 'getType').mockReturnValue(row.type);
+  vi.spyOn(unlocked, 'getOriginalContent').mockReturnValue(row.content);
+  vi.spyOn(unlocked, 'getContent').mockReturnValue(row.content);
+  vi.spyOn(unlocked, 'getClearContent').mockReturnValue(row.content);
+  await room!.addLiveEvents([unlocked], { addToState: false });
+  const plain = raw(quiet, '$plain', 'public disk phrase');
+  await saveRoomEventsToCacheCommitted(session, quiet, [plain]);
+  const history = start(mx, session);
+  const observed = vi.fn();
+  const unsubscribe = store.subscribeHistoryCacheChanges(session, observed);
+  try {
+    await settled(history);
+    const privateKey = recallTargetKey('message', encrypted, row.event_id);
+    const plainKey = recallTargetKey('message', quiet, plain.event_id);
+    const held = history.entries.get(privateKey)!;
+    const stale = (await history.resolve([plainKey])).get(plainKey)!;
+    expect(history.current(held)).toBe(true);
+    expect(history.current(stale)).toBe(true);
+    vi.spyOn(historyChanges, 'notifyHistoryCacheChange').mockImplementation((sessionId, change) => {
+      peer.postMessage({ sessionId, ...change });
+    });
+    await scrubAllThreadsPlaintext(session, quiet);
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledTimes(1));
+    expect(history.current(stale)).toBe(false);
+    const db = (await openCacheStore(session))!;
+    expect(
+      await requestResult(db.transaction(KEYWORD_DOCS).objectStore(KEYWORD_DOCS).count())
+    ).toBe(0);
+    await scrubAllThreadsPlaintext(session, encrypted);
+    await scrubAllThreadsPlaintext(session, encrypted);
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledTimes(3));
+    expect(history.current(held)).toBe(true);
+    expect(await searchRanks(history, parseRecallQuery('public'), false)).toEqual([]);
+    expect(history.semanticRooms()).toEqual([]);
+    expect(await searchRanks(history, parseRecallQuery('private'), false)).toMatchObject([
+      { key: privateKey },
+    ]);
+    await store.discardRecallRoom(session, encrypted);
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledTimes(4));
+    expect(history.current(held)).toBe(false);
+  } finally {
+    unsubscribe();
+    history.stop();
+    peer.close();
+  }
+});
 
 it('recovers a persisted Keywords choice after navigation interrupted the gate write', async () => {
   const sessionId = recallLogin();
@@ -854,9 +1060,11 @@ it.each(['reconverged', 'incompatible', 'first receipt'])(
           expect(history.coverage().limited).toBe(false);
           expect(ids()).toEqual([key]);
         });
-        const [recovered, dirty] = await disk.roomWork(active, 1);
-        expect(recovered).toMatchObject({ trust: [scheduled.sender], cursor: null, count: 1 });
-        expect(dirty).toEqual([]);
+        await vi.waitFor(async () => {
+          const [recovered, dirty] = await disk.roomWork(active, 1);
+          expect(recovered).toMatchObject({ trust: [scheduled.sender], cursor: null, count: 1 });
+          expect(dirty).toEqual([]);
+        });
         expect(new Set(read.mock.calls.flatMap(([, , ids]) => ids))).toEqual(
           new Set(['$scheduled'])
         );
@@ -1075,6 +1283,15 @@ it('keeps unknown rooms searchable in RAM and falls back when optional storage c
     await settled(first);
     expect(await searchRanks(first, parseRecallQuery('history'), false)).toHaveLength(2);
     expect([...first.entries.keys()]).toEqual([recallTargetKey('message', active, '$unknown')]);
+    const known = recallTargetKey('message', quiet, '$confirmed');
+    const unknown = recallTargetKey('message', active, '$unknown');
+    const rows = await first.resolve([known, unknown]);
+    expect(first.current(rows.get(unknown)!)).toBe(true);
+    expect(await first.evidence(rows.get(unknown)!)).toBeUndefined();
+    expect(await first.evidence(rows.get(known)!)).toBeDefined();
+    expect(first.semanticCurrent(rows.get(unknown)!)).toBe(false);
+    expect(first.semanticCurrent(rows.get(known)!)).toBe(true);
+    expect(first.semanticRooms()).toEqual([quiet]);
     const db = (await openCacheStore(session))!;
     const keys = await keywordKeysOnDisk(db);
     expect(JSON.stringify(keys)).not.toContain(active);
@@ -1333,15 +1550,44 @@ it('keeps displayed disk evidence authorized through unrelated hydration', async
   try {
     await settled(history);
     const keys = saved.map(({ event_id }) => recallTargetKey('message', quiet, event_id));
-    const displayed = (await history.resolve(keys.slice(0, 1))).get(keys[0]!)!;
+    const displayed = (await history.resolve(keys.slice(0, 1), true)).get(keys[0]!)!;
     for (let i = 1; i < keys.length; i += 100) {
       // eslint-disable-next-line no-await-in-loop
       await history.resolve(keys.slice(i, i + 100));
     }
     expect(history.current(displayed)).toBe(true);
-    expect((await history.resolve(keys)).size).toBe(saved.length);
+    const scanned = await history.resolve(keys);
+    expect(scanned.size).toBe(saved.length);
+    await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$1', 'unrelated change')]);
+    expect(history.current(scanned.get(keys[0]!)!)).toBe(false);
+    expect(await history.evidence(displayed)).toBeDefined();
     await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$0', 'changed text')]);
     expect(history.current(displayed)).toBe(false);
+  } finally {
+    history.stop();
+  }
+});
+
+it('keeps a pending semantic candidate current through unrelated saves but revokes its revision', async () => {
+  const session = 'persistent-semantic-candidate';
+  const row = raw(quiet, '$candidate', 'semantic candidate text');
+  await saveRoomEventsToCacheCommitted(session, quiet, [row]);
+  const history = start(fakeClient([quiet]).mx, session);
+  try {
+    await settled(history);
+    const {
+      entries: [candidate],
+    } = await history.semanticCandidates();
+    expect(candidate).toMatchObject({ eventId: row.event_id, text: row.content.body });
+    expect(await history.evidence(candidate!)).toBeDefined();
+    await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$other', 'unrelated text')]);
+    expect(history.semanticCurrent(candidate!)).toBe(true);
+    expect(await history.evidence(candidate!)).toBeDefined();
+    await saveRoomEventsToCacheCommitted(session, quiet, [
+      replacement(quiet, '$edit', row.event_id, 'revised candidate text'),
+    ]);
+    expect(history.semanticCurrent(candidate!)).toBe(false);
+    expect(await history.evidence(candidate!)).toBeUndefined();
   } finally {
     history.stop();
   }

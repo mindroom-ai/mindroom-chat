@@ -3,6 +3,7 @@ export type HistoryCacheChange = {
   ids: string[] | null;
   removed?: string[];
   coverageChanged?: boolean;
+  plaintextScrub?: boolean;
 };
 export type HistoryCacheMessage = HistoryCacheChange & { sessionId: string };
 

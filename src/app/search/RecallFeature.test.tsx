@@ -585,6 +585,7 @@ const meaningFixture = (scenario?: {
           const agent = '@mindroom_fixture:example.test';
           room.currentState.setStateEvents([
             new MatrixEvent({
+              event_id: '$create',
               type: 'm.room.create',
               room_id: room.roomId,
               state_key: '',
@@ -1271,7 +1272,7 @@ it('bounds joined-room walks during ranking and does not publish after authority
     });
     await waitFor(() => {
       const { history } = result.current!;
-      const eligible = [...history.entries.values()].filter(history.current);
+      const eligible = [...history.entries.values()].filter(history.semanticCurrent);
       expect(new Set(eligible.map(({ roomId }) => roomId)).size).toBe(rooms.length);
     });
     const getRooms = vi.spyOn(mx, 'getRooms');

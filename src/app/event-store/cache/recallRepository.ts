@@ -114,6 +114,7 @@ export const subscribeHistoryCacheChanges = (
             ids: data.ids,
             removed: safeIds(data.removed),
             coverageChanged: data.coverageChanged === true,
+            plaintextScrub: data.plaintextScrub === true,
           });
       };
   }
@@ -485,15 +486,6 @@ export class RecallKeywordHistoryAccess {
     return beginKeywordRoom(this.#db, this.gate, roomId, signature, confirmed, trust);
   }
 
-  async roomEpochCurrent(roomId: string, epoch: string) {
-    const txn = this.#db.transaction(KEYWORD_STATE);
-    const [state, currentGate] = await Promise.all([
-      getKeywordRoom(txn, roomId),
-      keywordGateCurrent(txn, this.gate),
-    ]);
-    return !!currentGate && state?.epoch === epoch;
-  }
-
   async roomWork(roomId: string, limit: number) {
     const txn = this.#db.transaction([KEYWORD_STATE, KEYWORD_DIRTY]);
     const [state, dirty, currentGate] = await Promise.all([
@@ -599,6 +591,7 @@ export class RecallKeywordHistoryAccess {
     const txn = this.#db.transaction([KEYWORD_DOCS, KEYWORD_STATE]);
     const done = transactionComplete(txn);
     void done.catch(() => undefined);
+    const currentGate = await keywordGateCurrent(txn, this.gate);
     const docs = txn.objectStore(KEYWORD_DOCS).index(KEYWORD_BY_KEY);
     const checked = new Map<string, Promise<boolean>>();
     const read = async (key: string) => {
@@ -606,7 +599,7 @@ export class RecallKeywordHistoryAccess {
       if (memory) return memory;
       const [, room] = JSON.parse(key) as [string, string];
       const epoch = rooms.get(room);
-      if (!epoch) return undefined;
+      if (!currentGate || !epoch) return undefined;
       let valid = checked.get(room);
       if (!valid) {
         valid = getKeywordRoom(txn, room).then((state) => state?.epoch === epoch);
@@ -647,6 +640,10 @@ export class RecallKeywordHistoryAccess {
     const txn = this.#db.transaction([KEYWORD_DOCS, KEYWORD_STATE]);
     const done = transactionComplete(txn);
     void done.catch(() => undefined);
+    if (!(await keywordGateCurrent(txn, this.gate))) {
+      await done;
+      return { entries: [], next: undefined };
+    }
     const index = txn.objectStore(KEYWORD_DOCS).index(KEYWORD_BY_TIME);
     const entries: KeywordEntry[] = [];
     let next: KeywordTimeCursor | undefined;

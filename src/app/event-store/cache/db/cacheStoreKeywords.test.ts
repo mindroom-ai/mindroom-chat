@@ -162,9 +162,9 @@ it.each([false, true])(
       [roomId, before.epoch],
       [quiet, quietState.epoch],
     ]);
-    const hydrate = () =>
+    const hydrate = (manifests = epochs) =>
       reader.hydrateWinners(
-        epochs,
+        manifests,
         [key, otherPut.entry.key, quietPut.entry.key],
         () => undefined,
         false
@@ -178,17 +178,42 @@ it.each([false, true])(
       ]))!.state;
       expect([...(await hydrate())]).toEqual([[quietPut.entry.key, quietPut.entry]]);
       expect((await reader.newestEntries(epochs, 10)).entries).toEqual([quietPut.entry]);
-      expect(await reader.roomEpochCurrent(roomId, before.epoch)).toBe(false);
       const ranked = (await snapshot.read(epochs))!;
       await ranked.done;
       expect(ranked.manifests.map(({ roomId }) => roomId)).toEqual([quiet]);
       expect(first).toMatchObject({ count: 2, cursor: null });
-      expect(await reader.roomEpochCurrent(roomId, first.epoch)).toBe(true);
+      const current = await hydrate(new Map([[roomId, first.epoch]]));
+      expect(current).toEqual(
+        new Map([
+          [key, put.entry],
+          [otherPut.entry.key, otherPut.entry],
+        ])
+      );
     } finally {
       snapshot.close();
     }
   }
 );
+
+it('requires the current keyword gate even when the room manifest matches', async () => {
+  const { db, gate } = await seedKeywords('keyword-hydration-gate');
+  const stale = new RecallKeywordHistoryAccess(db, gate);
+  await setKeywordEnabled(db, false);
+  await setKeywordEnabled(db, true);
+  const currentGate = (await openKeywordGate(db))!;
+  const state = (await beginKeywordRoom(db, currentGate, roomId, 'projection', () => true))!;
+  await commitKeywordPage(db, currentGate, state, [], [put], null);
+  const manifest = new Map([[roomId, state.epoch]]);
+  const read = async (reader: RecallKeywordHistoryAccess) => [
+    [...(await reader.hydrateWinners(manifest, [key], () => undefined, false)).values()],
+    (await reader.newestEntries(manifest, 10)).entries,
+  ];
+  expect(await read(new RecallKeywordHistoryAccess(db, currentGate))).toEqual([
+    [put.entry],
+    [put.entry],
+  ]);
+  expect(await read(stale)).toEqual([[], []]);
+});
 
 it('journals changed sources and rejects an older writer without affecting history', async () => {
   const session = 'keyword-journal';
