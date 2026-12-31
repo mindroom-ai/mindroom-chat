@@ -33,6 +33,12 @@ const codeMessage = {
   format: 'org.matrix.custom.html',
   formatted_body: `<pre><code class="language-ts">${code}\n</code></pre>\n`,
 };
+const brokenDiagram = {
+  msgtype: 'm.text',
+  body: '```mermaid\ngraph TD\n  A[\n```',
+  format: 'org.matrix.custom.html',
+  formatted_body: '<pre><code class="language-mermaid">graph TD\n  A[\n</code></pre>',
+};
 
 const signIn = async (page: Page, username: string) => {
   await page.goto(buildLoginPath(HOMESERVER));
@@ -53,10 +59,9 @@ const twoFrames = (page: Page) =>
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   );
 
-/** Positions a row relative to the header's lower edge and returns that edge. */
-async function positionRow(page: Page, row: Locator, offset: number) {
-  // Scrolled until the row is there: the timeline may still settle after a jump.
+const scrollUnderHeader = async (page: Page, row: Locator, under: number) => {
   let covered = 0;
+  // The timeline may still settle after a jump.
   await expect(async () => {
     covered = await row.evaluate((element, by) => {
       let scroller = element.parentElement;
@@ -72,13 +77,13 @@ async function positionRow(page: Page, row: Locator, offset: number) {
         behavior: 'instant',
       });
       return line;
-    }, offset);
+    }, under);
     await twoFrames(page);
     const rowTop = (await row.boundingBox())?.y ?? 0;
-    expect(Math.abs(rowTop - (covered - offset))).toBeLessThan(1);
+    expect(Math.abs(rowTop - (covered - under))).toBeLessThan(1);
   }, 'the timeline scrolls the row under the header').toPass({ timeout: 15_000 });
   return covered;
-}
+};
 
 type Box = { x: number; y: number; width: number; height: number };
 const overlaps = (a: Box, b: Box) =>
@@ -150,6 +155,8 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
     formatted_body: `<pre><code class="language-javascript">${source}\n</code></pre>`,
     'm.relates_to': inThread,
   });
+  await send(token, { msgtype: 'm.text', body: 'Can you diagram it?', 'm.relates_to': inThread });
+  const diagramId = await send(helper.accessToken, { ...brokenDiagram, 'm.relates_to': inThread });
   // Enough after it for the timeline to scroll the row up under the header.
   for (let index = 0; index < 40; index += 1) {
     await send(token, { msgtype: 'm.text', body: `Later note ${index}`, 'm.relates_to': inThread });
@@ -175,7 +182,7 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   // buttons.
   const blocked: string[] = [];
   for (const under of [-60, 0, 10, 20, 30, 40, 50]) {
-    const covered = await positionRow(page, row, under);
+    const covered = await scrollUnderHeader(page, row, under);
     const box = await block.boundingBox();
     if (!box) throw new Error('The code block has no box');
     await page.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 200));
@@ -286,11 +293,11 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   await expect(shortRow.locator('[data-message-sender-line]')).toHaveCount(0);
 
   // Check both hover positions before clicking can change focus.
-  await positionRow(page, shortRow, -65);
+  await scrollUnderHeader(page, shortRow, -65);
   await shortBlock.hover({ position: { x: 36, y: 45 } });
   await expect(shortToolbar).toBeVisible();
 
-  await positionRow(page, shortRow, 7);
+  await scrollUnderHeader(page, shortRow, 7);
   await shortBlock.hover({ position: { x: 36, y: 45 } });
   await expect(shortToolbar).toHaveCount(1);
   // The pill can move or hide, but either way the code actions must take a click.
@@ -298,4 +305,35 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   await expect(wrap).toHaveAttribute('aria-pressed', 'false');
   await copy.click({ timeout: 5_000 });
   await expect(shortBlock.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+
+  // A closed Mermaid failure leaves no room for the pill below its controls.
+  const diagramRow = page.locator(`[data-message-id="${diagramId}"]`).first();
+  const disclosure = diagramRow.getByRole('button', { name: 'Diagram unavailable', exact: true });
+  const ask = diagramRow.getByRole('button', { name: 'Ask to fix', exact: true });
+  await expect(ask).toBeVisible({ timeout: 60_000 });
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  // Position the action itself in the sticky pill's path, even below a sender line.
+  const actionCenter = await ask.evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    return (
+      box.top +
+      box.height / 2 -
+      button.closest('[data-message-reading-row]')!.getBoundingClientRect().top
+    );
+  });
+  const covered = await scrollUnderHeader(page, diagramRow, actionCenter - 20);
+  const toggle = await disclosure.boundingBox();
+  if (!toggle) throw new Error('The Mermaid disclosure has no box');
+  // Enter the row from the left so the pill mounts before the pointer reaches Ask to fix.
+  await page.mouse.move(toggle.x + 24, covered + 20);
+  await expect(diagramRow.locator('[data-message-toolbar]')).toBeAttached();
+  await twoFrames(page);
+  const reachable = await ask.evaluate((button) => {
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
+  expect(reachable).toBe(true);
+  await ask.click({ timeout: 5_000 });
+  await diagramRow.getByRole('button', { name: 'Undo', exact: true }).click({ timeout: 2_000 });
+  await expect(ask).toBeVisible();
 });

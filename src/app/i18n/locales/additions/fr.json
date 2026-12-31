@@ -226,6 +226,8 @@
       "privacyNote": "Seules les personnes ayant envoyé un accusé de lecture public pour ce message ou un message ultérieur apparaissent ici. Celles qui ont masqué ou désactivé leurs accusés de lecture ne figurent pas dans la liste. Un accusé ne garantit pas que la personne a lu le contenu ou en a pris connaissance."
     },
     "imagePackContent": {
+      "staleDraft": "Ce pack a été modifié ailleurs. Sélectionnez « Réinitialiser » pour voir la dernière version et abandonner vos modifications.",
+      "staleForm": "Ce pack a été modifié ailleurs. Sélectionnez « Annuler » dans l’éditeur pour conserver les modifications en attente du pack.",
       "uploadFailed": "Impossible d’envoyer les images. Réessayez.",
       "noImages": "Aucune image pour le moment."
     },
@@ -965,7 +967,7 @@
     },
     "spaceNav": {
       "openingPage": "Ouvrir l’espace sur",
-      "resumeOpeningPage": "Reprendre là où je me suis arrêté",
+      "resumeOpeningPage": "Dernière vue",
       "toggleSpaceRooms": "Afficher ou masquer les salons de {{name}}",
       "allThreadsIn": "Tous les fils de {{name}}",
       "overview": "Vue d’ensemble",
@@ -3907,6 +3909,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Ouvrir les tâches planifiées : {{schedules}}",
     "thisThread": "Ce fil",
     "elsewhereInRoom": "Ailleurs dans ce salon",
     "filterAll": "Toutes",
@@ -4087,7 +4090,16 @@
     "showDiagram": "Afficher le diagramme",
     "showSource": "Afficher la source",
     "mermaidDiagram": "Diagramme Mermaid",
-    "diagramUnavailable": "Affichage de la source"
+    "showingSource": "Affichage de la source",
+    "diagramUnavailable": "Diagramme indisponible",
+    "askToFix": "Demander une correction",
+    "diagramSyntax": "Ce diagramme contient une erreur de syntaxe.",
+    "diagramRenderFailed": "Ce diagramme n’a pas pu être affiché.",
+    "fixSending": "Envoi…",
+    "fixRequested": "Demande envoyée",
+    "fixTooLarge": "Ce diagramme est trop volumineux pour être envoyé en une seule demande.",
+    "fixPrompt": "Réponds uniquement avec un diagramme Mermaid corrigé qui conserve le sens d’origine.",
+    "fixContext": "Source d’origine et détails d’analyse"
   },
   "timelineFind": {
     "label": "Rechercher dans la conversation",

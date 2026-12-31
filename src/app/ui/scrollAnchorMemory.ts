@@ -1,12 +1,21 @@
-import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type RefObject,
+  useCallback,
+  useInsertionEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 const SCROLL_ANCHOR_ATTRIBUTE = 'data-scroll-anchor';
 const SCROLL_ANCHOR_SELECTOR = `[${SCROLL_ANCHOR_ATTRIBUTE}]`;
 
-type ScrollAnchor = {
+export type ScrollAnchor = {
   key: string;
   /** The row's top relative to the viewport's top when the list was left. */
   offset: number;
+  /** Zero-based position in logical card order when saved, if available. */
+  index?: number;
 };
 
 export type ColumnViewport = {
@@ -33,6 +42,9 @@ export type ScrollAnchorSnapshot = {
 export type ScrollAnchorMemory = Map<string, ScrollAnchorSnapshot>;
 
 type RowKey = (row: Element) => string | undefined;
+type RowIndex = (key: string) => number | undefined;
+export const isScrollAnchorIndex = (index: number | undefined): index is number =>
+  index !== undefined && Number.isSafeInteger(index) && index >= 0;
 const getAnchorKey: RowKey = (row) => row.getAttribute(SCROLL_ANCHOR_ATTRIBUTE) ?? undefined;
 const readPaddingTop = (view: HTMLElement) =>
   Number.parseFloat(getComputedStyle(view).paddingTop) || 0;
@@ -43,7 +55,8 @@ export const scrollAnchorPaddingDelta = (view: HTMLElement, snapshot?: ScrollAnc
 // Rows render top to bottom, so the rows in view end at the first one below it.
 export const captureScrollAnchors = (
   view: HTMLElement,
-  getRowId: RowKey = getAnchorKey
+  getRowId: RowKey = getAnchorKey,
+  getRowIndex?: RowIndex
 ): ScrollAnchorSnapshot => {
   const { top, bottom } = view.getBoundingClientRect();
   const anchors: ScrollAnchor[] = [];
@@ -51,7 +64,10 @@ export const captureScrollAnchors = (
     const key = getRowId(row);
     const rect = row.getBoundingClientRect();
     if (rect.top >= bottom) break;
-    if (key !== undefined && rect.bottom > top) anchors.push({ key, offset: rect.top - top });
+    if (key !== undefined && rect.bottom > top) {
+      const index = getRowIndex?.(key);
+      anchors.push({ key, offset: rect.top - top, ...(isScrollAnchorIndex(index) && { index }) });
+    }
   }
   if (anchors.length === 0) return { scrollTop: view.scrollTop, anchors };
   return { scrollTop: view.scrollTop, paddingTop: readPaddingTop(view), anchors };
@@ -61,50 +77,93 @@ type RowPlacement = {
   scrollTop: number;
   /** The saved rows that sit where they were at this scroll position. */
   rows: string[];
+  pixelTie?: boolean;
+  ordinalFallback?: ScrollAnchor;
 };
 
 // Rows that kept their order agree on one scroll position. A row that moved,
 // such as the thread just opened now sorting first, points somewhere else, so
-// take the position most rows agree on, and on a tie the nearer one. Once a
+// take the position most rows agree on, then prefer the least movement in
+// logical order (or the nearest saved pixel without complete ranks). Once a
 // write has placed rows, later steps keep those rows, or none if they no
 // longer agree; until then (no saved row rendered yet), each step votes.
 const placeRows = (
   view: HTMLElement,
   snapshot: ScrollAnchorSnapshot,
   placedRows: string[],
-  getRowId: RowKey
+  getRowId: RowKey,
+  getRowIndex: RowIndex | undefined,
+  ordinalFallback?: ScrollAnchor
 ): RowPlacement | undefined => {
   const fallback = { scrollTop: snapshot.scrollTop, rows: [] };
   if (snapshot.anchors.length === 0) return fallback;
 
-  const offsets = new Map(snapshot.anchors.map((anchor) => [anchor.key, anchor.offset]));
+  const saved = new Map(
+    snapshot.anchors.map((anchor, order) => [anchor.key, { ...anchor, order }])
+  );
   const viewTop = view.getBoundingClientRect().top;
   const paddingDelta = scrollAnchorPaddingDelta(view, snapshot);
   const candidates: RowPlacement[] = [];
+  let ordinalPlacement: RowPlacement | undefined;
   view.querySelectorAll(SCROLL_ANCHOR_SELECTOR).forEach((row) => {
     const key = getRowId(row);
-    const offset = key === undefined ? undefined : offsets.get(key);
-    if (key === undefined || offset === undefined) return;
+    if (ordinalFallback && key === ordinalFallback.key && !row.hasAttribute('inert')) {
+      const rect = row.getBoundingClientRect();
+      // Clamp the viewport offset, but let later resizes start from the first placement.
+      const offset = Math.max(ordinalFallback.offset + paddingDelta, -Math.max(0, rect.height - 1));
+      ordinalPlacement = {
+        scrollTop: view.scrollTop + rect.top - viewTop - offset,
+        rows: [key],
+        ordinalFallback: placedRows.length
+          ? ordinalFallback
+          : { key, offset: offset - paddingDelta },
+      };
+    }
+    const anchor = key === undefined ? undefined : saved.get(key);
+    if (key === undefined || !anchor) return;
     const scrollTop =
-      view.scrollTop + row.getBoundingClientRect().top - viewTop - offset - paddingDelta;
+      view.scrollTop + row.getBoundingClientRect().top - viewTop - anchor.offset - paddingDelta;
     const candidate = candidates.find((entry) => Math.abs(entry.scrollTop - scrollTop) <= 1);
     if (candidate) candidate.rows.push(key);
     else candidates.push({ scrollTop, rows: [key] });
   });
 
-  if (placedRows.length > 0) {
+  if (placedRows.length > 0 && placedRows[0] !== ordinalFallback?.key) {
     return candidates.find((candidate) => placedRows.every((key) => candidate.rows.includes(key)));
   }
-  const distance = (scrollTop: number) => Math.abs(scrollTop - snapshot.scrollTop);
-  return candidates.reduce<RowPlacement>(
-    (best, candidate) =>
-      candidate.rows.length > best.rows.length ||
-      (candidate.rows.length === best.rows.length &&
-        distance(candidate.scrollTop) < distance(best.scrollTop))
-        ? candidate
-        : best,
-    fallback
+  const votes = Math.max(0, ...candidates.map(({ rows }) => rows.length));
+  const tied = candidates.filter(({ rows }) => rows.length === votes);
+  if (tied.length < 2) return tied[0] ?? (ordinalFallback ? ordinalPlacement : fallback);
+
+  // Missing evidence on any participating row makes the whole vote pixel-based.
+  const ranked =
+    getRowIndex &&
+    candidates.map((candidate) => {
+      let drift = Infinity;
+      let order = Infinity;
+      for (const key of candidate.rows) {
+        const anchor = saved.get(key)!;
+        const current = getRowIndex(key);
+        if (!isScrollAnchorIndex(anchor.index) || !isScrollAnchorIndex(current)) return undefined;
+        drift = Math.min(drift, Math.abs(anchor.index - current));
+        order = Math.min(order, anchor.order);
+      }
+      return { candidate, drift, order };
+    });
+  if (ranked?.every((rank) => rank !== undefined)) {
+    return ranked
+      .filter(({ candidate }) => candidate.rows.length === votes)
+      .reduce((best, rank) =>
+        rank.drift < best.drift || (rank.drift === best.drift && rank.order < best.order)
+          ? rank
+          : best
+      ).candidate;
+  }
+  const distance = ({ scrollTop }: RowPlacement) => Math.abs(scrollTop - snapshot.scrollTop);
+  const best = tied.reduce((best, candidate) =>
+    distance(candidate) < distance(best) ? candidate : best
   );
+  return { ...best, pixelTie: true };
 };
 
 const getRowKeys = (view: HTMLElement, getRowId: RowKey): string[] =>
@@ -130,6 +189,7 @@ type RestoreState = {
   /** Every row's key, in order, at the last write. */
   rowOrder: string[];
   lastAppliedScrollTop: number;
+  restore?: () => void;
 };
 
 export type ReportScrollViewport = (snapshot: ScrollAnchorSnapshot, departing?: boolean) => void;
@@ -175,8 +235,19 @@ type ScrollAnchorMemoryOptions = {
   /** Opt in to saving on departure into a live passive layer, before Activity hides it. */
   passive?: boolean;
   /** Optional handoff for a window that waits for the first write. */
-  progress?: { placed?: boolean; left?: boolean; onWrite?: () => void };
+  progress?: {
+    placed?: boolean;
+    left?: boolean;
+    onWrite?: () => void;
+    /** The window offers a fallback; only a successful placement keeps it. */
+    ordinalFallback?: ScrollAnchor;
+    /** True when exact geometry must be discovered before writing a legacy pixel tie. */
+    onPixelTie?: () => boolean;
+  };
   getRowId?: RowKey;
+  getRowIndex?: RowIndex;
+  /** Reconcile the handoff to a late saved row, including the next projected layout. */
+  namedAfterFallback?: boolean;
   /** Read the actual visible rows as the reader scrolls or the list resizes. */
   onViewport?: ReportScrollViewport;
   /** Content can change without changing the layout, e.g. an edit to a fixed-height card. */
@@ -189,8 +260,8 @@ type ScrollAnchorMemoryOptions = {
  * the rows in view; the next mount scrolls so those rows sit where they were,
  * even if rows above them were added, removed, or reordered meanwhile.
  * Until the reader scrolls or the rows move apart or change order, it keeps
- * them there as late layout resizes the list. It returns a function that puts
- * the mounted list at a place of its own in the same way.
+ * them there as late layout resizes the list. The place command puts the
+ * mounted list at a place of its own in the same way.
  */
 export function useScrollAnchorMemory({
   memory,
@@ -201,14 +272,22 @@ export function useScrollAnchorMemory({
   passive,
   progress,
   getRowId = getAnchorKey,
+  getRowIndex,
+  namedAfterFallback,
   onViewport,
   viewportRevision,
-}: ScrollAnchorMemoryOptions): (place: ScrollAnchorSnapshot) => void {
+}: ScrollAnchorMemoryOptions) {
   const restoreRef = useRef<RestoreState>(undefined);
   const [restarts, setRestarts] = useState(0);
   const readyRef = useRef(ready);
   const progressRef = useRef(progress);
+  const rowIndexRef = useRef(getRowIndex);
   const savedOnDeparture = useRef(false);
+  // Publish the rendered order in the mutation phase, before this component's layout cleanup
+  // can save a departure in the same commit as a DOM reorder.
+  useInsertionEffect(() => {
+    rowIndexRef.current = getRowIndex;
+  }, [getRowIndex]);
   useLayoutEffect(() => {
     readyRef.current = ready;
     progressRef.current = progress;
@@ -229,8 +308,11 @@ export function useScrollAnchorMemory({
     const state = restoreRef.current;
 
     const stopFollowing = () => {
-      state.snapshot = undefined;
-      if (progress) progress.placed = progress.left = true;
+      state.snapshot = state.restore = undefined;
+      if (progress) {
+        progress.placed = progress.left = true;
+        progress.ordinalFallback = undefined;
+      }
       observer?.disconnect();
       view.removeEventListener('scroll', handleScroll);
     };
@@ -240,7 +322,14 @@ export function useScrollAnchorMemory({
     const restore = () => {
       const { snapshot } = state;
       if (!snapshot) return;
-      const placement = placeRows(view, snapshot, state.placedRows, getRowId);
+      const placement = placeRows(
+        view,
+        snapshot,
+        state.placedRows,
+        getRowId,
+        rowIndexRef.current,
+        progress?.ordinalFallback
+      );
       const rowOrder = getRowKeys(view, getRowId);
       // A reader who left at the top stays at the top, where rows that moved
       // up show; one who scrolled since the last write keeps their place.
@@ -257,24 +346,48 @@ export function useScrollAnchorMemory({
         stopFollowing();
         return;
       }
+      if (placement.pixelTie && progress?.onPixelTie?.()) return;
       view.scrollTop = placement.scrollTop;
       state.placedRows = placement.rows;
       state.rowOrder = rowOrder;
       state.lastAppliedScrollTop = view.scrollTop;
-      if (progress) progress.placed = true;
+      if (progress) {
+        progress.placed = true;
+        progress.ordinalFallback = placement.ordinalFallback;
+      }
       progress?.onWrite?.();
     };
     const observer = state.snapshot ? new ResizeObserver(restore) : undefined;
     restore();
     if (!state.snapshot || !observer) return undefined;
+    state.restore = restore;
     observer.observe(view);
     if (contentRef.current) observer.observe(contentRef.current);
     view.addEventListener('scroll', handleScroll);
     return () => {
-      observer?.disconnect();
+      state.restore = undefined;
+      observer.disconnect();
       view.removeEventListener('scroll', handleScroll);
     };
-  }, [contentRef, getRowId, memory, memoryKey, passive, progress, ready, restarts, scrollRef]);
+  }, [
+    contentRef,
+    getRowId,
+    memory,
+    memoryKey,
+    namedAfterFallback,
+    passive,
+    progress,
+    ready,
+    restarts,
+    scrollRef,
+  ]);
+
+  // Keep following the ordinal placement, or retire it if the rows changed order.
+  // A list commit can change the placed rows without changing the size ResizeObserver sees.
+  useLayoutEffect(() => {
+    if (progress?.placed && !progress.left && progress.ordinalFallback)
+      restoreRef.current?.restore?.();
+  });
 
   const scheduleViewport = useRef<() => void>(undefined);
   useLayoutEffect(() => {
@@ -283,7 +396,8 @@ export function useScrollAnchorMemory({
     const { schedule, stop } = watchScrollViewport(
       view,
       () => {
-        if (view.clientHeight > 0) onViewport(captureScrollAnchors(view, getRowId));
+        if (view.clientHeight > 0)
+          onViewport(captureScrollAnchors(view, getRowId, rowIndexRef.current));
       },
       contentRef.current
     );
@@ -304,7 +418,7 @@ export function useScrollAnchorMemory({
       const rect = view?.getBoundingClientRect();
       const hidden = typeof rect?.height === 'number' && rect.height <= 0;
       if (view && readyRef.current && !hidden) {
-        const snapshot = captureScrollAnchors(view, getRowId);
+        const snapshot = captureScrollAnchors(view, getRowId, rowIndexRef.current);
         memory.set(memoryKey, snapshot);
         report?.(snapshot, true);
       }
@@ -314,6 +428,7 @@ export function useScrollAnchorMemory({
       if (progressRef.current) {
         progressRef.current.placed = false;
         progressRef.current.left = false;
+        progressRef.current.ordinalFallback = undefined;
       }
     },
     [getRowId, memory, memoryKey]
@@ -339,12 +454,13 @@ export function useScrollAnchorMemory({
     };
   }, [saveAndReset, scrollRef]);
 
-  return useCallback(
-    (place: ScrollAnchorSnapshot) => {
+  const place = useCallback(
+    (snapshot: ScrollAnchorSnapshot) => {
+      if (progressRef.current) progressRef.current.ordinalFallback = undefined;
       const lastAppliedScrollTop = scrollRef.current?.scrollTop ?? 0;
       restoreRef.current = {
         memoryKey,
-        snapshot: place,
+        snapshot,
         placedRows: [],
         rowOrder: [],
         lastAppliedScrollTop,
@@ -353,4 +469,23 @@ export function useScrollAnchorMemory({
     },
     [memoryKey, scrollRef]
   );
+
+  // Attribute only the list's synchronous compensation, never an earlier scroll by the reader.
+  const acceptCompensation = useCallback(
+    (before: number, after: number) => {
+      const state = restoreRef.current;
+      if (
+        before !== after &&
+        state?.memoryKey === memoryKey &&
+        state.snapshot &&
+        state.lastAppliedScrollTop === before &&
+        progress?.placed &&
+        !progress.left &&
+        progress.ordinalFallback
+      )
+        state.lastAppliedScrollTop = after;
+    },
+    [memoryKey, progress]
+  );
+  return { place, acceptCompensation };
 }

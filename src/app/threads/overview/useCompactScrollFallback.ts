@@ -10,11 +10,12 @@ import {
 } from 'react';
 import { SWIPE_LOCK_SLOP_PX } from '../../navigation/interactiveSwipeMath';
 
-/** The topmost anchor rows, their tops excluding layout padding, the scroll offset and the order. */
+/** Nearby rows and the viewport bottom in the same padding-adjusted coordinates. */
 type RowsInView = {
-  anchors: { id: string; top: number }[];
+  anchors: { id: string; top: number; segmentStart: number }[];
   scrollTop: number;
   viewTop: number;
+  anchorLimit: number;
   order: readonly string[];
   low: number;
   prevBottom: number;
@@ -22,7 +23,7 @@ type RowsInView = {
 };
 
 const readAnchorLayout = (view: HTMLElement) => {
-  const elements = Array.from(view.querySelectorAll<HTMLElement>(ANCHOR_ROWS));
+  const elements = Array.from(view.querySelectorAll<HTMLElement>(LAYOUT_ROWS));
   const style = elements.length ? getComputedStyle(view) : undefined;
   return {
     elements,
@@ -37,10 +38,11 @@ type AnchorLayout = ReturnType<typeof readAnchorLayout>;
 
 type SectionRowKey = (section: string) => string;
 
-/** How many rows in view are tried, from the top, for one that kept its place. */
+/** How many nearby rows are tried, from the top, for one that kept its place. */
 const ANCHOR_CANDIDATES = 8;
 // Prepended leave rows do not follow the list's layout order.
-const ANCHOR_ROWS = '[data-scroll-anchor]:not([inert]), [data-compact-section]:not([inert])';
+const LAYOUT_ROWS =
+  '[data-scroll-anchor]:not([inert]), [data-compact-section]:not([inert]), [data-compact-spacer]:not([inert])';
 
 const anchorKey = (
   element: HTMLElement,
@@ -55,7 +57,7 @@ const anchorKey = (
 const rowsInView = (
   view: HTMLElement,
   { elements, paddingTop, scrollPaddingTop }: AnchorLayout,
-  viewTop: number,
+  { top: viewTop, bottom: viewBottom }: DOMRect,
   order: readonly string[],
   sectionRowKey?: SectionRowKey,
   getRowId?: (row: Element) => string | undefined,
@@ -77,16 +79,28 @@ const rowsInView = (
   const anchors: RowsInView['anchors'] = [];
   const prevBottom = bottom(low - 1);
   let firstBottom = Infinity;
+  let segmentStart = 0;
   for (let index = low; index < elements.length && anchors.length < ANCHOR_CANDIDATES; index += 1) {
     const element = elements[index]!;
-    const id = anchorKey(element, sectionRowKey, getRowId);
+    const spacer = element.hasAttribute('data-compact-spacer');
+    if (spacer) segmentStart = anchors.length;
+    const id = spacer ? undefined : anchorKey(element, sectionRowKey, getRowId);
     if (!id && index !== low) continue;
     const rect = element.getBoundingClientRect();
     if (index === low) firstBottom = rect.bottom;
-    if (id) anchors.push({ id, top: rect.top - paddingTop });
+    if (id) anchors.push({ id, top: rect.top - paddingTop, segmentStart });
   }
   return anchors.length > 0
-    ? { anchors, scrollTop: view.scrollTop, viewTop, order, low, prevBottom, firstBottom }
+    ? {
+        anchors,
+        scrollTop: view.scrollTop,
+        viewTop,
+        anchorLimit: viewBottom - paddingTop,
+        order,
+        low,
+        prevBottom,
+        firstBottom,
+      }
     : undefined;
 };
 
@@ -140,7 +154,8 @@ export const useCompactScrollFallback = (
   viewRef: RefObject<HTMLElement | null>,
   sectionOfRow?: SectionOfRow,
   sectionRowKey?: SectionRowKey,
-  getRowId?: (row: Element) => string | undefined
+  getRowId?: (row: Element) => string | undefined,
+  onCompensate?: (before: number, after: number) => void
 ): void => {
   // The scroll listener needs the latest committed rows. This ref does not decide their order.
   const latestRowsRef = useRef(rows);
@@ -161,8 +176,12 @@ export const useCompactScrollFallback = (
     if (before && view.scrollTop === before.scrollTop) {
       const stationary =
         before.order === rows ? undefined : stationaryRows(before.order, rows, sectionOfRow);
+      // A visible row can hand off to its contiguous neighbors, but not across an unseen gap.
       const anchor = before.anchors
-        .filter(({ id }) => stationary?.has(id) ?? true)
+        .filter(
+          ({ id, segmentStart }) =>
+            before.anchors[segmentStart]!.top < before.anchorLimit && (stationary?.has(id) ?? true)
+        )
         .map(({ id, top }) => ({
           top,
           element: elements.find((element) => anchorKey(element, sectionRowKey, getRowId) === id),
@@ -173,7 +192,10 @@ export const useCompactScrollFallback = (
       const moved = anchor?.element
         ? anchor.element.getBoundingClientRect().top - paddingTop - anchor.top
         : 0;
-      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
+      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) {
+        view.scrollTop = before.scrollTop + moved;
+        onCompensate?.(before.scrollTop, view.scrollTop);
+      }
     }
     layoutRef.current = layout;
     rowsInViewRef.current =
@@ -181,7 +203,7 @@ export const useCompactScrollFallback = (
         ? rowsInView(
             view,
             layoutRef.current,
-            view.getBoundingClientRect().top,
+            view.getBoundingClientRect(),
             rows,
             sectionRowKey,
             getRowId
@@ -202,11 +224,12 @@ export const useCompactScrollFallback = (
       const usable =
         cached && view.scrollHeight === cached.scrollHeight && cached.elements[0]?.isConnected;
       const layout = usable ? cached : readAnchorLayout(view);
-      const viewTop = view.getBoundingClientRect().top;
+      const viewRect = view.getBoundingClientRect();
       // Unlike the card shells, section headers can themselves glide between commits.
       const moving = layout.sections.some(({ style }) => style.translate || style.scale);
       const before = usable && !moving ? rowsInViewRef.current : undefined;
       if (before) {
+        const { top: viewTop, bottom: viewBottom } = viewRect;
         const anchorLine = viewTop + layout.scrollPaddingTop;
         // A sibling can move the view without a list commit; the rows move with it.
         const shift = viewTop - before.viewTop - (scrollTop - before.scrollTop);
@@ -214,6 +237,7 @@ export const useCompactScrollFallback = (
           for (const anchor of before.anchors) anchor.top += shift;
           before.scrollTop = scrollTop;
           before.viewTop = viewTop;
+          before.anchorLimit = viewBottom - layout.paddingTop;
           before.prevBottom += shift;
           before.firstBottom += shift;
           return;
@@ -223,7 +247,7 @@ export const useCompactScrollFallback = (
       rowsInViewRef.current = rowsInView(
         view,
         layout,
-        viewTop,
+        viewRect,
         latestRowsRef.current,
         sectionRowKey,
         getRowId,

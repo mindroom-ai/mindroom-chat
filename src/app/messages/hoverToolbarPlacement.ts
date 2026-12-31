@@ -67,7 +67,8 @@ const FOLD_BUTTON = '[data-message-fold] > * > [data-message-disclosure] > butto
 const WORKING_TOGGLE = '[data-collapsed-turn] > * > [data-message-disclosure-toggle]';
 const CANVAS_CARD = `[${INLINE_CANVAS_ATTRIBUTE}]`;
 const PRECEDING_CONTROLS = `${CANVAS_CARD}, ${WORKING_TOGGLE}`;
-const OBSTRUCTING_ACTIONS = `[data-code-block-actions], [data-file-actions], ${CANVAS_CARD}`;
+// These surfaces can be too short to leave a clear slot below their controls.
+const OBSTRUCTING_ACTIONS = `[data-file-actions], [data-code-block-actions], ${CANVAS_CARD}`;
 // Controls within the row that the toolbar must clear as it travels.
 const CONTENT_ACTIONS = `${OBSTRUCTING_ACTIONS}, [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`;
 /**

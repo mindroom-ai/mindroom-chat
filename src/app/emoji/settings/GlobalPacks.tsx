@@ -17,7 +17,7 @@ import { SettingTile } from '../../ui/SettingTile';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
-import { type EmoteRoomsContent, ImageUsage } from '../custom/types';
+import { type EmoteRoomsContent, ImageUsage, roomPackKey } from '../custom/types';
 import { type ImagePack } from '../custom/ImagePack';
 import { getRoomImagePacks } from '../custom/utils';
 import { PackAvatar } from '../packs/PackMetaEditor';
@@ -31,8 +31,6 @@ const GLOBAL = 'featureUi.settings.emojisStickers.globalPacks';
 const packAvatar = (pack: ImagePack): string | undefined =>
   pack.getAvatarUrl(ImageUsage.Emoticon) ?? pack.getAvatarUrl(ImageUsage.Sticker);
 
-/** `roomId` and state key of a pack, as one string. */
-const packId = (roomId: string, stateKey: string) => JSON.stringify([roomId, stateKey]);
 const parsePackId = (id: string) => JSON.parse(id) as [roomId: string, stateKey: string];
 
 /** The packs the account uses in every room, as ids, from `im.ponies.emote_rooms`. */
@@ -44,7 +42,7 @@ const useChosenPackIds = (): Set<string> => {
     if (!rooms || typeof rooms !== 'object') return ids;
     Object.entries(rooms).forEach(([roomId, keys]) => {
       if (keys && typeof keys === 'object') {
-        Object.keys(keys).forEach((stateKey) => ids.add(packId(roomId, stateKey)));
+        Object.keys(keys).forEach((stateKey) => ids.add(roomPackKey({ roomId, stateKey })));
       }
     });
     return ids;
@@ -84,7 +82,7 @@ function RoomPackGroup({
       </Text>
       <SettingsCard>
         {packs.map((pack) => {
-          const id = packId(room.roomId, pack.address?.stateKey ?? '');
+          const id = roomPackKey({ roomId: room.roomId, stateKey: pack.address?.stateKey ?? '' });
           const label = pack.meta.name ?? t(`${GLOBAL}.unknown`);
           return (
             <SettingTile

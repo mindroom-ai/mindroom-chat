@@ -60,7 +60,6 @@ export interface RoomFocusScrollControllerOptions {
   threadId?: string;
   listHeightHeld?: boolean;
   pendingListShrinkPx?: () => number;
-  cancelThreadBottomSettle?: () => void;
   alive: () => boolean;
   atBottomAnchorRef: MutableRefObject<HTMLElement | null>;
   editId?: string;
@@ -427,7 +426,6 @@ const useRoomFocusJump = ({
  */
 const useThreadJumpTarget = (o: Options) => {
   const {
-    cancelThreadBottomSettle,
     bottomFollow,
     scrollThreadEventIntoView,
     scrollToElement,
@@ -465,7 +463,6 @@ const useThreadJumpTarget = (o: Options) => {
     }
     const row = getEventElementById(scrollRef.current, eventId);
     if (row) {
-      cancelThreadBottomSettle?.();
       scrollToElement(row, {
         align: startsAtTop ? 'start' : 'center',
         behavior: 'instant',
@@ -488,7 +485,6 @@ const useThreadJumpTarget = (o: Options) => {
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
     bottomFollow,
-    cancelThreadBottomSettle,
     pendingThreadOpenTick,
     threadUserScrolled,
     scrollRef,

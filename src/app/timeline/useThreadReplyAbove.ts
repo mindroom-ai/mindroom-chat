@@ -74,12 +74,14 @@ export const threadReplyAboveCandidates = ({
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!;
     const id = event.getId();
-    if (!id || event.isRedacted() || isRowlessTimelineEvent(event) || isHidden(event)) continue;
+    if (!id) continue;
     const anchorId = folds.closedAnchorById.get(id);
     const breakRow = anchorId === id ? folds.breaks.get(id)?.row : undefined;
-    if (anchorId === id) anchors.set(id, index + indexOffset);
+    const hidden = event.isRedacted() || isRowlessTimelineEvent(event) || isHidden(event);
+    // A closed break can be visible even when its source event is not a reply row.
+    if (anchorId === id && (breakRow || !hidden)) anchors.set(id, index + indexOffset);
     const senderId = event.getSender();
-    if (senderId && id !== threadId && event.threadRootId === threadId) {
+    if (!hidden && senderId && id !== threadId && event.threadRootId === threadId) {
       const base = {
         replyId: id,
         senderId,
@@ -117,7 +119,7 @@ export const threadReplyAboveCandidates = ({
     }
     if (breakRow) {
       newestBelow = Math.max(newestBelow, breakRow.lastTs);
-    } else if (!anchorId) {
+    } else if (!anchorId && !hidden) {
       newestBelow = Math.max(newestBelow, event.getTs());
     }
   }

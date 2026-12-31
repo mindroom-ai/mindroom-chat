@@ -3,6 +3,7 @@ import type { Room } from 'matrix-js-sdk';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { KitButton } from '../../ui/kit/Button';
+import { CountdownTrack } from '../UndoCountdown.css';
 import { FailedSendActions } from '../FailedSendActions';
 import { summarizeCanvasData, type CanvasSubmission } from './canvasMessages';
 import { CANVAS_UNDO_DELAY_MS, inUndoFlow, type CanvasHost } from './useCanvasHost';
@@ -94,7 +95,7 @@ export function CanvasAnswerBar({
         >
           {countingDown && (
             <div
-              className={css.CountdownTrack}
+              className={CountdownTrack}
               style={{ animationDuration: `${CANVAS_UNDO_DELAY_MS}ms` }}
               aria-hidden="true"
             />

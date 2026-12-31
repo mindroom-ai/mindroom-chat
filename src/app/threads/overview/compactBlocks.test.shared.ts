@@ -25,6 +25,7 @@ export type CompactLayoutOptions = {
   inset?: () => number;
   endPadding?: () => number;
   clampScrollTop?: boolean;
+  cardHeight?: (id: string) => number;
   rowHeight?: (row: HTMLElement) => number;
 };
 
@@ -41,6 +42,12 @@ export const defaultRowHeight = (row: HTMLElement): number =>
     ? 0
     : Number.parseFloat(row.style.height) || (row.hasAttribute('data-scroll-anchor') ? 100 : 0);
 
+export const clearCompactLayoutOverrides = () => {
+  // Element owns these descriptors; stacked layout spies can leave overrides on HTMLElement.
+  for (const key of ['clientHeight', 'getBoundingClientRect', 'scrollHeight', 'scrollTop'])
+    Reflect.deleteProperty(HTMLElement.prototype, key);
+};
+
 export function stubCompactLayout({
   viewAttr = 'data-compact-room-view',
   width = () => 300,
@@ -49,7 +56,11 @@ export function stubCompactLayout({
   inset = () => 0,
   endPadding = () => 0,
   clampScrollTop = false,
-  rowHeight = defaultRowHeight,
+  cardHeight,
+  rowHeight = (row) => {
+    const id = row.dataset.scrollAnchor;
+    return cardHeight && id !== undefined ? cardHeight(id) : defaultRowHeight(row);
+  },
 }: CompactLayoutOptions = {}) {
   let scrollTop = 0;
   let observers = 0;

@@ -226,6 +226,8 @@
       "privacyNote": "Solo se muestra a quienes tienen una confirmación de lectura pública para este mensaje o uno posterior. No aparecen quienes las mantienen privadas o las han desactivado. Una confirmación no garantiza que la persona haya leído el contenido o se haya dado por enterada."
     },
     "imagePackContent": {
+      "staleDraft": "Este paquete cambió en otro lugar. Selecciona «Restablecer» para ver la versión más reciente y descartar tus cambios.",
+      "staleForm": "Este paquete cambió en otro lugar. Selecciona «Cancelar» en el editor para conservar los cambios pendientes del paquete.",
       "uploadFailed": "No se pudieron subir las imágenes. Inténtalo de nuevo.",
       "noImages": "Aún no hay imágenes."
     },
@@ -965,7 +967,7 @@
     },
     "spaceNav": {
       "openingPage": "Abrir el espacio en",
-      "resumeOpeningPage": "Continuar donde lo dejé",
+      "resumeOpeningPage": "Última vista",
       "toggleSpaceRooms": "Mostrar u ocultar las salas de {{name}}",
       "allThreadsIn": "Todos los hilos de {{name}}",
       "overview": "Resumen",
@@ -3907,6 +3909,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Abrir las tareas programadas: {{schedules}}",
     "thisThread": "Este hilo",
     "elsewhereInRoom": "En otras partes de esta sala",
     "filterAll": "Todas",
@@ -4087,7 +4090,16 @@
     "showDiagram": "Mostrar diagrama",
     "showSource": "Mostrar código",
     "mermaidDiagram": "Diagrama de Mermaid",
-    "diagramUnavailable": "Mostrando código"
+    "showingSource": "Mostrando código",
+    "diagramUnavailable": "Diagrama no disponible",
+    "askToFix": "Pedir que lo corrija",
+    "diagramSyntax": "Este diagrama tiene un error de sintaxis.",
+    "diagramRenderFailed": "No se pudo mostrar este diagrama.",
+    "fixSending": "Enviando…",
+    "fixRequested": "Solicitud enviada",
+    "fixTooLarge": "Este diagrama es demasiado grande para enviarlo en una sola solicitud.",
+    "fixPrompt": "Responde solo con un diagrama Mermaid corregido que conserve el significado original.",
+    "fixContext": "Código fuente original y detalles del analizador"
   },
   "timelineFind": {
     "label": "Buscar en la conversación",

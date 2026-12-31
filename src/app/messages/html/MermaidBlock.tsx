@@ -7,6 +7,7 @@ import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import { ImageOverlay } from '../content/ImageOverlay';
 import * as mermaidCss from './MermaidBlock.css';
 import { readMermaidTheme, renderMermaidDiagram } from './lazyMermaid';
+import { MermaidUnavailable } from './MermaidUnavailable';
 import { buildMermaidViewerSrc } from './mermaidViewerSvg';
 
 const MERMAID_VIEWER_MAX_ZOOM = 16;
@@ -17,7 +18,7 @@ type RenderState = {
   svg?: string;
   textColor?: string;
   renderedSource?: string;
-  failedSource?: string;
+  failure?: { source: string; detail: unknown };
 };
 
 export type MermaidBlockProps = {
@@ -108,7 +109,7 @@ function MermaidDiagramViewer({
 /**
  * Renders a fenced `mermaid` block inside the standard `CodeBlock` frame with a Diagram / Source
  * toggle. Automatically switches to Source when `searchMatch` is true, follows applied theme
- * switches, and falls back to Source immediately when the current source cannot render.
+ * switches, and folds unavailable diagrams (keeping a streaming reply’s source visible).
  */
 export function MermaidBlock({
   source,
@@ -133,9 +134,8 @@ export function MermaidBlock({
         : 'diagram';
 
   const [themeRevision, setThemeRevision] = useState(0);
-  const [{ svg, textColor, renderedSource, failedSource }, setRenderState] = useState<RenderState>(
-    {}
-  );
+  const streaming = useContext(ToolCallMessageContext)?.streaming;
+  const [{ svg, textColor, renderedSource, failure }, setRenderState] = useState<RenderState>({});
 
   useEffect(() => subscribeAppliedTheme(() => setThemeRevision((rev) => rev + 1)), []);
 
@@ -158,9 +158,9 @@ export function MermaidBlock({
           });
         }
       },
-      () => {
+      (detail: unknown) => {
         if (!signal.cancelled) {
-          setRenderState({ failedSource: trimmedSource });
+          setRenderState({ failure: { source: trimmedSource, detail } });
         }
       }
     );
@@ -172,20 +172,20 @@ export function MermaidBlock({
 
   const hasCurrentSvg = svg !== undefined && renderedSource === trimmedSource;
   const showingDiagram = preferredView === 'diagram' && trimmedSource.length > 0 && hasCurrentSvg;
-  const failed = !hasCurrentSvg && failedSource === trimmedSource;
+  const failed = !hasCurrentSvg && failure?.source === trimmedSource;
   const showToggle = trimmedSource.length > 0 && (showingDiagram || !failed);
   const toggleLabel = showingDiagram
     ? t('messageCodeBlock.showSource')
     : t('messageCodeBlock.showDiagram');
 
-  return (
+  const sourceFrame = (
     <pre
       ref={containerRef}
       className={classNames(css.CodeBlock, css.MarginSpaced)}
       data-wrap={wrap}
       data-mermaid-view={showingDiagram ? 'diagram' : 'source'}
     >
-      <div className={css.CodeBlockHeader}>
+      <div className={css.CodeBlockHeader} data-find-ignore="true">
         {headerLabel}
         <div
           className={css.CodeBlockActions}
@@ -193,9 +193,9 @@ export function MermaidBlock({
           aria-label={t('messageCodeBlock.actions')}
           data-code-block-actions=""
         >
-          {failed && preferredView === 'diagram' && (
-            <span className={mermaidCss.MermaidStatus}>
-              {t('messageCodeBlock.diagramUnavailable')}
+          {failed && streaming && preferredView === 'diagram' && (
+            <span className={mermaidCss.MermaidStatus} data-find-ignore="true">
+              {t('messageCodeBlock.showingSource')}
             </span>
           )}
           {showToggle && (
@@ -229,5 +229,12 @@ export function MermaidBlock({
         sourceBody
       )}
     </pre>
+  );
+  return failed && preferredView === 'diagram' && !streaming ? (
+    <MermaidUnavailable source={source} error={failure.detail}>
+      {sourceFrame}
+    </MermaidUnavailable>
+  ) : (
+    sourceFrame
   );
 }

@@ -260,6 +260,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['sign out', 'session', 'disconnect']
     ),
     guide(
+      'drag-scrollbar-on-phone',
+      'navigation',
+      'Can I drag the scrollbar on my phone?',
+      'Scroll a little to reveal the scrollbar at the edge of a room, thread, or page. Then press and drag the visible thumb up or down before it fades.',
+      ['scroll bar', 'thumb', 'touch', 'iOS', 'Compact']
+    ),
+    guide(
       'share-link',
       'navigation',
       'How do I share a link to a room, thread, message, or person?',
@@ -365,6 +372,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['price', 'spend', 'usage', 'billing', 'answered']
     ),
     guide(
+      'fix-mermaid-diagram',
+      'agent-replies',
+      'How do I fix a broken Mermaid diagram?',
+      `If you can reply and the agent’s finished diagram has a syntax error, choose “${t('messageCodeBlock.askToFix')}” beside “${t('messageCodeBlock.diagramUnavailable')}”. This sends the agent the original source and parser details; choose “${t('mindroomUi.canvas.undo')}” before it sends to cancel. If the action isn’t available, open “${t('messageCodeBlock.diagramUnavailable')}” to see the source and any “${t('mindroomUi.messages.runError.technicalDetails')}”, or select “${t('messageCodeBlock.copy')}” there to fix the source yourself.`,
+      ['mermaid', 'broken diagram', 'syntax error', 'ask to fix']
+    ),
+    guide(
       'ai-spending',
       'agent-replies',
       'How much have I spent on AI this week or month, and what is left of my plan?',
@@ -422,7 +436,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'scheduled-tasks',
       'automation',
       'Can I schedule a message to send automatically tomorrow at 9?',
-      `Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “${t('roomSchedules.title')}” and its count in the room header or ${roomMenu} to see scheduled tasks.`,
+      `Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “${t('roomSchedules.title')}” and its count in the room header or ${roomMenu} to see scheduled tasks. Click the schedule in a thread’s header to find its tasks directly.`,
       ['send later', 'recurring', 'reminder', 'delay'],
       link('room/dialog/schedules', t('roomSchedules.title'))
     ),
@@ -433,6 +447,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       `In a room that has triggers, look for “${t('roomTriggers.title')}” and its count in the room header or ${roomMenu}. Triggers that are off are under “${t('roomTriggers.stateOff')}” or “${t('roomTriggers.filterAll')}”. Expand a trigger to see what it runs; if you can manage it, use “${t('roomTriggers.disable')}” or “${t('roomTriggers.enable')}” when offered.`,
       ['automation', 'event', 'webhook'],
       link('room/dialog/triggers', t('roomTriggers.title'))
+    ),
+    guide(
+      'quiet-agent-replies',
+      'automation',
+      'How do I see what an agent did when there was nothing to report?',
+      `Press the “${t('mindroomUi.messages.silentRun.nothingToReport')}” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.`,
+      ['quiet check', 'no reply', 'tool work']
     ),
     guide(
       'edit-delete-message',

@@ -4,6 +4,11 @@ import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { APP_BUILD_VERSION } from '../config/appVersion';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
 import { isTextEditor } from '../lib/textEditor';
+import {
+  FINISHED_WORK_CONTACT_EVENT,
+  readFinishedWorkContact,
+  sanitizeFinishedWorkContact,
+} from './deepTraceFinishedWork';
 import { LOAF_INVOKER_TYPES, startLongAnimationFrameCapture } from './deepTraceLoaf';
 import { REACT_DEPTH_EVENT, startReactDepthCapture } from './deepTraceReact';
 import { SCHEDULER_WAKEUP_REPLACED_EVENT } from './schedulerWakeup';
@@ -231,6 +236,7 @@ type AbnormalDatabasePromise = Promise<IDBPDatabase<AbnormalDeepTraceDB>>;
 
 let databaseOpening: DatabaseOpening | undefined;
 let liveWriteSequence = 0;
+let syncSaveTraceEpoch = 0;
 let abnormalDatabasePromise: AbnormalDatabasePromise | undefined;
 let runtime: Runtime | undefined;
 let requestSequence = 0;
@@ -355,6 +361,7 @@ const STATIC_EVENT_NAMES = new Set([
   'dictation.start.recording_ready',
   'error.global',
   'error.unhandled_rejection',
+  FINISHED_WORK_CONTACT_EVENT,
   ...Object.values(KEYBOARD_TRACE_EVENTS),
   'lifecycle.hidden',
   'lifecycle.pagehide',
@@ -378,6 +385,7 @@ const STATIC_EVENT_NAMES = new Set([
   'storage.indexeddb_loss_reload',
   'storage.sync_store.degraded',
   'storage.sync_store.failed',
+  'storage.sync_store.saved',
   'storage.sync_store.stopped',
   'sync.saved_replay.failed',
   'trace.build.known',
@@ -436,6 +444,7 @@ const safeEventName = (value: string): string | undefined => {
 
 const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData | undefined => {
   if (!value) return undefined;
+  if (name === FINISHED_WORK_CONTACT_EVENT) return sanitizeFinishedWorkContact(value);
 
   if (TRACE_REACT && name === REACT_DEPTH_EVENT) {
     // Only the depth, build discriminator and twelve script/line/column triples.
@@ -980,6 +989,21 @@ const getErrorCode = (value: unknown): number => {
   );
 };
 
+/** Capture only commits begun in this trace, with settlement measured after synchronous enqueue. */
+export const startSyncStoreSaveTrace = () => {
+  if (!isDeepTraceRecording()) return undefined;
+  const epoch = syncSaveTraceEpoch;
+  return (constructionMs: number, enqueueMs: number, settlementMs: number, joinedRooms: number) => {
+    if (epoch !== syncSaveTraceEpoch) return;
+    recordDeepTraceEvent('storage.sync_store.saved', {
+      construction_ms: roundMetric(constructionMs),
+      enqueue_ms: roundMetric(enqueueMs),
+      settlement_ms: roundMetric(settlementMs),
+      joined_rooms: joinedRooms,
+    });
+  };
+};
+
 /**
  * What a failure did to the Matrix sync store's saved data. 'failed': a save failed, the data is
  * kept and the save is tried again (of the saves that fail in a row, only the first is recorded).
@@ -1193,6 +1217,10 @@ const startGlobalCapture = (target: Runtime): void => {
       primary: event.isPrimary,
       pointer_count: event.pointerType === 'touch' ? 1 : 0,
     });
+    if (action.surface === 'timeline' && event.target instanceof Element) {
+      const contact = readFinishedWorkContact(event.target);
+      if (contact) recordDeepTraceEvent(FINISHED_WORK_CONTACT_EVENT, contact);
+    }
   };
 
   for (const [type, name] of Object.entries(KEYBOARD_TRACE_EVENTS)) {
@@ -1480,6 +1508,7 @@ const withAbnormalDatabase = async <T>(
 const stop = (target: Runtime, clearUnavailable = false): void => {
   const wasStarting = target.starting;
   target.activationSequence += 1;
+  syncSaveTraceEpoch += 1;
   if (target.enabled) {
     recordDeepTraceEvent('trace.session.stop', undefined, { flush: true });
   }
@@ -1931,6 +1960,7 @@ const clearAbnormalStore = async (storage: Storage | undefined): Promise<void> =
 };
 
 export const clearDeepTrace = async (): Promise<void> => {
+  syncSaveTraceEpoch += 1;
   const target = runtime;
   const storage = target?.storage ?? getSafeLocalStorage();
   if (target) {

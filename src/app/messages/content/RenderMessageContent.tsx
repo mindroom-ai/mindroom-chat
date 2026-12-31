@@ -2,7 +2,7 @@ import { MessageDestinationSourceContext } from '../../rich-text/messageDestinat
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
-import { MatrixEvent, MsgType } from 'matrix-js-sdk';
+import { MatrixEvent, MsgType, type EventTimelineSet } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { Box, Text } from 'folds';
@@ -48,6 +48,11 @@ import {
   getEventAttachmentOwnerForEdit,
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
+import {
+  isAiRunStreaming,
+  isIncompleteAgentReply,
+  readOwnReplyPhase,
+} from '../../matrix/protocol/aiRun';
 import { isVisibleRouterVoiceEcho } from '../../matrix/protocol/transcribingPlaceholder';
 import { hasMindroomAgentMessageMetadata } from '../../matrix/protocol/agentIdentity';
 import { MessageEvent } from '../../matrix/types/room';
@@ -97,6 +102,9 @@ type RenderMessageContentProps = BodyOptions & {
   ts: number;
   edited?: boolean;
   contentRevisionTs?: number;
+  /** The visible replacement and timeline used to resolve it. */
+  editedEvent?: MatrixEvent;
+  editTimelineSet?: Pick<EventTimelineSet, 'relations'>;
   pendingSend?: boolean;
   failedSend?: boolean;
   /** Load images and videos without a click. */
@@ -157,6 +165,8 @@ function CoreMessageContent({
   ts,
   edited,
   contentRevisionTs,
+  editedEvent,
+  editTimelineSet,
   content,
   mediaAutoLoad,
   autoPreview,
@@ -213,16 +223,45 @@ function CoreMessageContent({
   const toolThreadId = threadId ?? mEvent?.threadRootId;
   const toolRoomId = roomId ?? mEvent?.getRoomId();
   const toolSender = mEvent?.getSender();
+  const toolReadOnly = Boolean(
+    readOnly ||
+    passive ||
+    disableRunErrorUi ||
+    canvasAsNotice ||
+    highlightRegex !== undefined ||
+    mEvent?.isRedacted?.()
+  );
+  const toolStreaming =
+    (fromMindroomAgent || !mEvent) &&
+    (isAiRunStreaming(content) || readOwnReplyPhase(content) === 'live');
+  const incompleteAgentReply = fromMindroomAgent && isIncompleteAgentReply(content);
   const toolCallMessage = useMemo(
     () => ({
       eventId: toolEventId,
       roomId: toolRoomId,
       threadId: toolThreadId,
       sender: toolSender,
+      readOnly: toolReadOnly || undefined,
+      streaming: toolStreaming || undefined,
+      incompleteAgentReply: incompleteAgentReply || undefined,
+      editedEvent,
+      editTimelineSet,
       passive,
       passiveApprovals,
     }),
-    [toolEventId, toolRoomId, toolThreadId, toolSender, passive, passiveApprovals]
+    [
+      toolEventId,
+      toolRoomId,
+      toolThreadId,
+      toolSender,
+      toolReadOnly,
+      toolStreaming,
+      incompleteAgentReply,
+      editedEvent,
+      editTimelineSet,
+      passive,
+      passiveApprovals,
+    ]
   );
 
   if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {

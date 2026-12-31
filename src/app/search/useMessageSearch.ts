@@ -1,3 +1,4 @@
+import { useCallback, useSyncExternalStore } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import {
   EventType,
@@ -7,14 +8,26 @@ import {
   type ISearchResponse,
   type ISearchResult,
   RelationType,
+  type Room,
   SearchOrderBy,
 } from 'matrix-js-sdk';
+import {
+  getAllThreadsRevision,
+  subscribeAllThreadsInvalidation,
+} from '../event-store/cache/eventRepository';
 import type { ThreadSummaryStateMaps } from '../event-store/threads/threadSummaryState';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { findFirstHighlight } from './highlightRegex';
-import { getSearchResultOpenTarget } from './searchResultOpenTarget';
+import {
+  getSearchResultOpenTarget,
+  projectSearchHit,
+  searchThreadKey,
+  searchThreadTitles,
+  type SearchResultOpenTarget,
+} from './searchResultOpenTarget';
 import { getSearchResultEffectiveContent } from './searchResultPreview';
 import { recallTextTier, type RecallQuery } from './recallIndex';
 import { trimReplyFromBody } from '../matrix/room';
@@ -27,6 +40,8 @@ export type ResultItem = {
   /** The server's relevance score for this hit. */
   rank: number;
   editedAway?: boolean;
+  threadSummary?: ThreadSummaryInfo;
+  openTarget?: SearchResultOpenTarget;
 };
 
 /** Consecutive hits from one room, in the order the server returned them. */
@@ -104,10 +119,13 @@ const bodyOf = (content: unknown): string => {
   return typeof body === 'string' ? body : '';
 };
 
-const searchHitText = (event: IEventWithRoomId): string =>
-  event.unsigned?.redacted_because
-    ? ''
-    : trimReplyFromBody(bodyOf(getSearchResultEffectiveContent(event)));
+const searchHitText = ({
+  event,
+  content,
+}: {
+  event: IEventWithRoomId;
+  content: IEventWithRoomId['content'];
+}): string => (event.unsigned?.redacted_because ? '' : trimReplyFromBody(bodyOf(content)));
 
 // Servers can index a message's first text even after an edit changes it.
 const wasEditedAway = (result: ISearchResult, words: string[]) => {
@@ -160,32 +178,78 @@ export const projectMessageSearchPage = (
  * One title per thread over all pages: each retitle is a notice of its own, so a word in every
  * title listed the thread once per title. The first stays where the server ranked it; the rest
  * count as hidden. What people and agents wrote stays one hit per message. Quotes have to be in
- * the title the thread has now (`titles`), which is the one shown.
+ * the resolved title, which is the one shown. A later page can carry a newer title than the
+ * hit that supplies its ranked position.
  */
 export const collapseThreadTitleHits = (
   pages: readonly MessageSearchPage[],
   query: RecallQuery,
-  titles: ThreadSummaryStateMaps
+  titles: ThreadSummaryStateMaps,
+  getRoom: (roomId: string) => Room | null = () => null,
+  sessionId?: string
 ): MessageSearchPage[] => {
-  const listed = new Set<string>();
-  const keep = ({ event, editedAway }: ResultItem) => {
-    if (editedAway) return false;
-    const { threadTitle, threadRootId = '' } = getSearchResultOpenTarget(event);
-    const current = threadTitle && titles.get(event.room_id)?.get(threadRootId)?.summaryText;
-    if (query.strict && !recallTextTier(query, current || searchHitText(event))) return false;
-    const key = `${event.room_id}\u0000${threadRootId}`;
-    if (!threadTitle) return true;
-    const first = !listed.has(key);
-    listed.add(key);
-    return first;
+  const itemsOn = (page: MessageSearchPage) => page.groups.flatMap(({ items }) => items);
+  const place = (item: ResultItem) => {
+    const { event } = item;
+    return projectSearchHit(
+      event,
+      getSearchResultOpenTarget(event),
+      getRoom(event.room_id),
+      sessionId
+    );
   };
+  const placed = new Map(pages.flatMap(itemsOn).map((item) => [item, place(item)]));
+  const getSummary = searchThreadTitles(placed.values(), sessionId, getRoom, (roomId, rootId) => [
+    titles.get(roomId)?.get(rootId),
+  ]);
+  const listed = new Set<string>();
   return pages.map((page) => {
-    const items = page.groups.flatMap((group) => group.items);
-    const kept = items.filter(keep);
+    const items = itemsOn(page);
+    const kept = items.flatMap((item) => {
+      const hit = placed.get(item);
+      if (!hit) return [];
+      const { event, target, withdrawal } = hit;
+      const root = target.threadTitle ? target.threadRootId : undefined;
+      const key = root && searchThreadKey(event.room_id, root);
+      if (key && listed.has(key)) return [];
+      const threadSummary = root ? getSummary(event.room_id, root) : undefined;
+      if (searchHitTextTier(query, hit, threadSummary?.summaryText, item.editedAway) === undefined)
+        return [];
+      if (key) listed.add(key);
+      if (withdrawal) return [{ ...item, event, openTarget: target }];
+      return [threadSummary || event !== item.event ? { ...item, event, threadSummary } : item];
+    });
     const dropped = items.length - kept.length;
-    return dropped ? { ...page, groups: groupByRoom(kept), hidden: page.hidden + dropped } : page;
+    return dropped || kept.some((item, index) => item !== items[index])
+      ? { ...page, groups: groupByRoom(kept), hidden: page.hidden + dropped }
+      : page;
   });
 };
+
+/** Undefined rejects a hit; a supplied body also scores hits that need ranking but not rechecking. */
+export const searchHitTextTier = (
+  query: RecallQuery,
+  hit: NonNullable<ReturnType<typeof projectSearchHit>>,
+  title: string | undefined,
+  wasEditedAway?: boolean,
+  body?: string
+): number | undefined => {
+  const editedAway = wasEditedAway && !hit.strippedEdit;
+  const mustMatch = query.strict || editedAway || hit.strippedEdit || hit.withdrawal;
+  if (!mustMatch && body === undefined) return 0;
+  const text = title ?? (editedAway ? '' : (body ?? searchHitText(hit)));
+  const tier = recallTextTier(query, text, title !== undefined);
+  return tier || !mustMatch ? tier : undefined;
+};
+
+export const useSearchRemovalRevision = (sessionId: string | undefined, roomIds: string[]) =>
+  useSyncExternalStore(
+    useCallback(
+      (notify) => (sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {}),
+      [sessionId]
+    ),
+    () => sessionId && getAllThreadsRevision(sessionId, roomIds)
+  );
 
 /** Server-side message search (`POST /search`), one page at a time. */
 export const useMessageSearch = ({

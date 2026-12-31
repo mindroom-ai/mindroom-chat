@@ -56,7 +56,7 @@ export type AllThreadsFact = AllThreadsPointer & { presentation?: AllThreadsPres
 export type AllThreadsLocation = {
   scrollTop: number;
   columns?: ColumnViewport;
-  anchors: { roomId: string; rootId: string; offset: number }[];
+  anchors: { roomId: string; rootId: string; offset: number; index?: number }[];
 };
 
 export const isEventId = (id: unknown): id is string =>
@@ -228,9 +228,14 @@ export const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined 
   const anchors: AllThreadsLocation['anchors'] = [];
   for (const anchor of (raw.anchors as unknown[]).slice(0, THREAD_CATALOGUE_LIMIT)) {
     if (!isRecord(anchor)) continue;
-    const { roomId, rootId, offset } = anchor;
+    const { roomId, rootId, offset, index } = anchor;
     if (isRoomId(roomId) && isEventId(rootId) && isNumber(offset))
-      anchors.push({ roomId, rootId, offset });
+      anchors.push({
+        roomId,
+        rootId,
+        offset,
+        ...(isNonnegative(index) && Number.isSafeInteger(index) && { index }),
+      });
   }
   const columns = normalizeColumns(raw.columns);
   return { scrollTop: raw.scrollTop, anchors, ...(columns && { columns }) };

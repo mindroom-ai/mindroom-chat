@@ -1,6 +1,7 @@
 import {
   ClientEvent,
   createClient,
+  Direction,
   Room,
   SyncState,
   ThreadEvent,
@@ -72,9 +73,11 @@ type Failure = 'dropped' | number;
 const serve = (
   beforePage?: (room: Room) => void,
   fail?: (request: ListRequest) => Failure | undefined,
-  pageRoots?: (roots: IEvent[], start: number) => Partial<IEvent>[]
+  pageRoots?: (roots: IEvent[], start: number) => Partial<IEvent>[],
+  threadCount = THREADS,
+  beforeResponse?: (request: ListRequest) => Promise<void> | undefined
 ) => {
-  const all = Array.from({ length: THREADS }, (_, index) => listedRoot(index));
+  const all = Array.from({ length: threadCount }, (_, index) => listedRoot(index));
   const lists: Record<string, IEvent[]> = {
     all,
     participated: all.filter((_, index) => index % 2 === 0),
@@ -98,6 +101,8 @@ const serve = (
       open[include ?? 'all'] = (open[include ?? 'all'] ?? 0) + 1;
       const request = { include, from, at: Date.now(), open: open[include ?? 'all'] ?? 0 };
       requests.push(request);
+      const responseWait = beforeResponse?.(request);
+      if (responseWait) await responseWait;
       if (from) {
         const listedRoom = client.getRoom(ROOM);
         if (listedRoom) beforePage?.(listedRoom);
@@ -151,6 +156,132 @@ describe('room thread list pages', () => {
     ] = support;
     vi.restoreAllMocks();
   });
+
+  const myTimeline = (room: Room) => room.threadsTimelineSets[1]!.getLiveTimeline();
+
+  it.each([0, 30])('uses the terminal All page of %i roots for My', async (count) => {
+    const { room, requests } = serve(undefined, undefined, undefined, count);
+    await room.createThreadsTimelineSets();
+    myTimeline(room).setPaginationToken('old-token', Direction.Backward);
+
+    await room.fetchRoomThreads();
+
+    expect(requests.map(({ include, from }) => [include, from])).toEqual([['all', null]]);
+    expect(myTimeline(room).getPaginationToken(Direction.Backward)).toBeNull();
+    expect(
+      myTimeline(room)
+        .getEvents()
+        .map((event) => event.getId())
+    ).toEqual(Array.from({ length: count / 2 }, (_, index) => `$thread-${count - 2 - index * 2}`));
+    expect(room.getThreads()).toHaveLength(count);
+    if (count) {
+      expect(room.getThread('$thread-0')?.hasCurrentUserParticipated).toBe(true);
+      expect(room.getThread('$thread-1')?.hasCurrentUserParticipated).toBe(false);
+    }
+  });
+
+  it('finds participated roots beyond the first All page without paging All', async () => {
+    const { room, requests } = serve(undefined, undefined, undefined, 31);
+    await room.createThreadsTimelineSets();
+
+    await room.fetchRoomThreads();
+
+    expect(requests.map(({ include, from }) => [include, from])).toEqual([
+      ['all', null],
+      ['participated', null],
+    ]);
+    const allTimeline = room.threadsTimelineSets[0]!.getLiveTimeline();
+    expect(allTimeline.getPaginationToken(Direction.Backward)).toBe('30');
+    expect(myTimeline(room).getEvents()[0]?.getId()).toBe('$thread-30');
+    expect(room.getThread('$thread-30')?.hasCurrentUserParticipated).toBe(true);
+  });
+
+  it('fetches My when a terminal All page lacks participation metadata', async () => {
+    const { room, requests } = serve(
+      undefined,
+      undefined,
+      (roots) => roots.map((root) => ({ ...root, unsigned: {} })),
+      2
+    );
+    await room.createThreadsTimelineSets();
+
+    await room.fetchRoomThreads();
+
+    expect(requests.map(({ include }) => include)).toEqual(['all', 'participated']);
+    expect(
+      myTimeline(room)
+        .getEvents()
+        .map((event) => event.getId())
+    ).toEqual(['$thread-0']);
+    expect(room.getThread('$thread-0')?.hasCurrentUserParticipated).toBe(true);
+  });
+
+  it('rethrows a rate-limited All request and uses only the successful page on retry', async () => {
+    let limited = true;
+    const { room, requests } = serve(
+      undefined,
+      ({ include }) => (include === 'all' && limited ? 429 : undefined),
+      undefined,
+      2
+    );
+    await room.createThreadsTimelineSets();
+
+    await expect(room.fetchRoomThreads()).rejects.toMatchObject({ httpStatus: 429 });
+    expect(requests.map(({ include }) => include)).toEqual(['all']);
+    expect(myTimeline(room).getEvents()).toEqual([]);
+
+    limited = false;
+    await room.fetchRoomThreads();
+
+    expect(requests.map(({ include }) => include)).toEqual(['all', 'all']);
+    expect(
+      myTimeline(room)
+        .getEvents()
+        .map((event) => event.getId())
+    ).toEqual(['$thread-0']);
+    expect(room.getThread('$thread-0')?.hasCurrentUserParticipated).toBe(true);
+  });
+
+  it.each(['all', 'participated'])(
+    'discards a late %s page after the client stops',
+    async (held) => {
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { room, requests } = serve(undefined, undefined, undefined, 31, ({ include }) =>
+        include === held ? pending : undefined
+      );
+      await room.createThreadsTimelineSets();
+      const onPage = vi.fn();
+      const updates = room.listenerCount(ThreadEvent.Update);
+      const fetching = room.fetchRoomThreads(onPage);
+      await vi.waitFor(() => expect(requests.at(-1)?.include).toBe(held));
+
+      room.client.stopClient();
+      // startClient would renew the signal; don't start the unrelated sync loop in this test.
+      vi.spyOn(room.client, 'getBackgroundAbortSignal').mockReturnValue(
+        new AbortController().signal
+      );
+      release();
+
+      await expect(fetching).rejects.toMatchObject({ name: 'AbortError' });
+      const beforeRetry = held === 'all' ? ['all'] : ['all', 'participated'];
+      expect(requests.map(({ include }) => include)).toEqual(beforeRetry);
+      expect(onPage).toHaveBeenCalledTimes(held === 'all' ? 0 : 1);
+      expect(room.getThread(held === 'all' ? '$thread-0' : '$thread-30')).toBeNull();
+      expect(room.listenerCount(ThreadEvent.Update)).toBe(updates);
+
+      await room.fetchRoomThreads();
+
+      expect(requests.map(({ include }) => include)).toEqual([
+        ...beforeRetry,
+        'all',
+        'participated',
+      ]);
+      expect(room.getThread('$thread-30')?.hasCurrentUserParticipated).toBe(true);
+    }
+  );
 
   it('lists every thread when a page starts with a thread the reader’s own list showed', async () => {
     // The reader's list holds thread 30, the newest of the room list's second page, before that

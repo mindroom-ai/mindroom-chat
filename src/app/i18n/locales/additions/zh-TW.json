@@ -216,6 +216,8 @@
       "privacyNote": "這裡只列出對這則訊息或之後的訊息傳送過公開已讀回條的人。將已讀回條設為私人或關閉已讀回條的人不會列出。有已讀回條並不代表對方確實閱讀或確認了訊息內容。"
     },
     "imagePackContent": {
+      "staleDraft": "此表情包已在其他地方變更。選擇「重設」即可查看最新版本並捨棄你的編輯。",
+      "staleForm": "此表情包已在其他地方變更。請在編輯器中選擇「取消」，以保留尚未套用的表情包變更。",
       "uploadFailed": "無法上傳圖片，請再試一次。",
       "noImages": "還沒有圖片。"
     },
@@ -933,7 +935,7 @@
     },
     "spaceNav": {
       "openingPage": "開啟空間時顯示",
-      "resumeOpeningPage": "繼續上次瀏覽",
+      "resumeOpeningPage": "上次檢視",
       "toggleSpaceRooms": "展開或收合 {{name}} 中的聊天室",
       "allThreadsIn": "{{name}} 中的所有討論串",
       "overview": "概覽",
@@ -3659,6 +3661,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "開啟排程任務：{{schedules}}",
     "thisThread": "此討論串",
     "elsewhereInRoom": "此房間中的其他位置",
     "filterAll": "全部",
@@ -3835,7 +3838,16 @@
     "showDiagram": "顯示圖表",
     "showSource": "顯示原始碼",
     "mermaidDiagram": "Mermaid 圖表",
-    "diagramUnavailable": "正在顯示原始碼"
+    "showingSource": "正在顯示原始碼",
+    "diagramUnavailable": "無法使用圖表",
+    "askToFix": "要求修正",
+    "diagramSyntax": "此圖表有語法錯誤。",
+    "diagramRenderFailed": "無法繪製此圖表。",
+    "fixSending": "傳送中…",
+    "fixRequested": "已提出要求",
+    "fixTooLarge": "此圖表太大，無法在單一請求中傳送。",
+    "fixPrompt": "請只回覆一份保留原意的修正版 Mermaid 圖表。",
+    "fixContext": "原始碼與剖析詳情"
   },
   "timelineFind": {
     "label": "在對話中尋找",

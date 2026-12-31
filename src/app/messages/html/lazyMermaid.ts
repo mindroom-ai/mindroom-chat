@@ -84,7 +84,31 @@ export type MermaidThemeConfig = {
   themeVariables: Record<string, string | boolean>;
 };
 
-type SandboxResponse = { id: number; svg?: string; error?: string };
+export const MAX_ERROR_DETAIL = 600;
+
+/** A recognized parser failure, not a broken sandbox, library or renderer. */
+export class MermaidSyntaxError extends Error {}
+
+type SandboxResponse = {
+  id: number;
+  svg?: string;
+  error?: string;
+  errorName?: string;
+};
+
+const sandboxError = ({ error, errorName }: SandboxResponse): Error => {
+  const detail = (error ?? '').slice(0, MAX_ERROR_DETAIL);
+  const jison = /^(?:Parse|Lexical) error on line \d+[:.]/.test(detail);
+  // Langium's MermaidParseError may inherit the plain Error name in the production bundle.
+  const langium = /^Parsing failed:\s+(?:Parse|Lexer) error on line (?:\d+|\?)/.test(detail);
+  if (
+    errorName === 'MermaidParseError' ||
+    ((!errorName || errorName === 'Error') && (jison || langium))
+  ) {
+    return new MermaidSyntaxError(detail);
+  }
+  return new Error(detail);
+};
 
 type MermaidSandbox = {
   render: (source: string, theme: MermaidThemeConfig) => Promise<string>;
@@ -151,7 +175,11 @@ export const buildMermaidSandboxDocument = (scriptUrl: string): string => {
           const result = await window.mermaid.render(svgId, payload.source);
           port.postMessage({ id: payload.id, svg: result && typeof result.svg === 'string' ? result.svg : '' });
         } catch (error) {
-          port.postMessage({ id: payload.id, error: error instanceof Error ? error.message : String(error) });
+          port.postMessage({
+            id: payload.id,
+            error: String(error?.message ?? error).slice(0, ${MAX_ERROR_DETAIL}),
+            errorName: typeof error?.name === 'string' ? error.name.slice(0, 48) : undefined,
+          });
         } finally {
           document.getElementById(svgId)?.remove();
           document.getElementById('d' + svgId)?.remove();
@@ -314,7 +342,7 @@ const createMermaidSandbox = (): Promise<MermaidSandbox> => {
         if (!waiter) return;
         pending.delete(reply.id);
         clearTimeout(waiter.timer);
-        if (typeof reply.error === 'string') waiter.reject(new Error(reply.error));
+        if (typeof reply.error === 'string') waiter.reject(sandboxError(reply));
         else waiter.resolve(reply.svg ?? '');
       };
       port.start();

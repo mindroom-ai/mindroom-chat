@@ -13,7 +13,7 @@ import { JoinBeforeNavigate } from '../../rooms/join/JoinBeforeNavigate';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useResolvedRoomIdOrAlias } from '../../navigation/useResolvedRoomIdOrAlias';
 import { useRoomExitTarget } from '../../navigation/useRoomExit';
-import { useRoomRouteParams } from '../../navigation/useRoomRouteParams';
+import { ROUTE_PARAM_SEGMENT, useRoomRouteParams } from '../../navigation/useRoomRouteParams';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { SpaceProvider, useSpace } from '../../matrix/hooks/useSpace';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
@@ -74,6 +74,7 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const directs = useAtomValue(mDirectAtom);
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const { hasCompletedInitialSync } = useClientStartupContext();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const { spaceIdOrAlias = '', roomIdOrAlias: second } = useRoomRouteParams();
   const { roomId, serverRoomId, isResolvingAlias } = useResolvedRoomIdOrAlias(spaceIdOrAlias);
@@ -117,6 +118,11 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
       <JoinBeforeNavigate
         key={spaceIdOrAlias}
         roomIdOrAlias={spaceIdOrAlias}
+        unresolvedAlias={
+          roomId === undefined
+            ? { location, segment: ROUTE_PARAM_SEGMENT.spaceIdOrAlias }
+            : undefined
+        }
         threadId={threadId}
         viaServers={viaServers}
       />

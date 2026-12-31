@@ -103,11 +103,18 @@ function ThreadLayoutTile() {
 export function Chats({ requestClose }: SettingsPageProps) {
   const { t } = useTranslation();
   // A pack opens in place of the page; its header leads back here.
-  const [viewPack, setViewPack] = useState<ImagePack>();
+  const [view, setView] = useState<{ pack: ImagePack; createIfMissing?: true }>();
+  const viewPack = (pack: ImagePack, createIfMissing?: true) => setView({ pack, createIfMissing });
   const sendKey = isMacOS() ? 'Cmd' : 'Ctrl';
 
-  if (viewPack) {
-    return <ImagePackView address={viewPack.address} requestClose={() => setViewPack(undefined)} />;
+  if (view) {
+    return (
+      <ImagePackView
+        address={view.pack.address}
+        createIfMissing={view.createIfMissing}
+        requestClose={() => setView(undefined)}
+      />
+    );
   }
 
   return (
@@ -163,9 +170,9 @@ export function Chats({ requestClose }: SettingsPageProps) {
         />
         <ThreadLayoutTile />
       </SettingsSection>
-      <UserPack onViewPack={setViewPack} />
-      <GlobalPacks onViewPack={setViewPack} />
-      <ServerPack onViewPack={setViewPack} />
+      <UserPack onViewPack={viewPack} />
+      <GlobalPacks onViewPack={viewPack} />
+      <ServerPack onViewPack={viewPack} />
     </SettingsPageFrame>
   );
 }

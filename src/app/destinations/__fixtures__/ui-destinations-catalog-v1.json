@@ -7544,6 +7544,20 @@
       "question": "How do I start a direct message with a person or an agent?"
     },
     {
+      "answer": "Scroll a little to reveal the scrollbar at the edge of a room, thread, or page. Then press and drag the visible thumb up or down before it fades.",
+      "group": "navigation",
+      "id": "drag-scrollbar-on-phone",
+      "keywords": [
+        "scroll bar",
+        "thumb",
+        "touch",
+        "iOS",
+        "Compact"
+      ],
+      "links": [],
+      "question": "Can I drag the scrollbar on my phone?"
+    },
+    {
       "answer": "Open the message’s “More Options” (⋮) and choose “Edit Message” on your own editable message, change the text, and press “Save”. Choose “Delete” when you are allowed to remove the message, and confirm. For someone else’s sent message, choose “Report Message” and confirm to send a report to your server, which may notify people who can act on it.",
       "group": "messages",
       "id": "edit-delete-message",
@@ -7577,6 +7591,19 @@
         }
       ],
       "question": "How do I filter or sort threads in a room?"
+    },
+    {
+      "answer": "If you can reply and the agent’s finished diagram has a syntax error, choose “Ask to fix” beside “Diagram unavailable”. This sends the agent the original source and parser details; choose “Undo” before it sends to cancel. If the action isn’t available, open “Diagram unavailable” to see the source and any “Technical details”, or select “Copy code” there to fix the source yourself.",
+      "group": "agent-replies",
+      "id": "fix-mermaid-diagram",
+      "keywords": [
+        "mermaid",
+        "broken diagram",
+        "syntax error",
+        "ask to fix"
+      ],
+      "links": [],
+      "question": "How do I fix a broken Mermaid diagram?"
     },
     {
       "answer": "Choose “Fork thread” in “Thread options” (⋯ or ⋮) on a list row, card, or open thread to branch from the latest eligible message. A list hides the fork actions if it can’t verify the latest messages. To branch from an earlier sent message, choose “Fork from here” in its “More Options” (⋮) menu. To branch into another room, choose “Fork to room…” when offered and select a room you can post threads in; encrypted threads can only go to encrypted rooms. Write the draft’s first message and press “Send message” to create the fork without changing the original.",
@@ -7885,6 +7912,18 @@
       "question": "What is the difference between pinning a message and pinning a thread?"
     },
     {
+      "answer": "Press the “nothing to report” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.",
+      "group": "automation",
+      "id": "quiet-agent-replies",
+      "keywords": [
+        "quiet check",
+        "no reply",
+        "tool work"
+      ],
+      "links": [],
+      "question": "How do I see what an agent did when there was nothing to report?"
+    },
+    {
       "answer": "Open the room menu (“More Options”, ⋮) and choose Room Settings → General. Press “Edit” to change the name or topic, then “Save”; use “Upload” for the picture. These buttons only appear if you are allowed to change them.",
       "group": "rooms-and-spaces",
       "id": "rename-room",
@@ -8110,7 +8149,7 @@
       "question": "How do I save a message for later or set a reminder?"
     },
     {
-      "answer": "Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “Scheduled tasks” and its count in the room header or room menu (“More Options”, ⋮) to see scheduled tasks.",
+      "answer": "Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “Scheduled tasks” and its count in the room header or room menu (“More Options”, ⋮) to see scheduled tasks. Click the schedule in a thread’s header to find its tasks directly.",
       "group": "automation",
       "id": "scheduled-tasks",
       "keywords": [
@@ -8284,7 +8323,7 @@
       "question": "Can I hide a thread until tomorrow morning?"
     },
     {
-      "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Resume where I left off”, “All threads”, or “Overview” for the next time you open it.",
+      "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Last view”, “All threads”, or “Overview” for the next time you open it.",
       "group": "rooms-and-spaces",
       "id": "sort-room-list",
       "keywords": [

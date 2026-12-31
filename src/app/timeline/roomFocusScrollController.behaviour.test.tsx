@@ -1017,30 +1017,51 @@ describe('jump target in an open thread', () => {
     attempts: 0,
   };
 
-  it('cancels the opening pin, then centres the mounted row and completes the target', () => {
-    const area = makeScrollArea('$reply-3');
-    const threadTargets = makeTargets(target);
-    const cancelThreadBottomSettle = vi.fn();
-    const { options, mocks } = setup(area, {
-      threadId: '$thread',
-      threadTargets,
-      cancelThreadBottomSettle,
-      threadEventIndexMapRef: { current: new Map([['$reply-3', 3]]) },
+  it('centres the mounted reply instead of applying a stale opening pin, then allows a fresh pin', () => {
+    const area = makeScrollArea(target.eventId);
+    const threadTargets = makeTargets();
+    threadTargets.complete.mockImplementation(() => {
+      threadTargets.getPending.mockReturnValue(undefined);
     });
-    render(<Harness options={options} />);
+    const pins = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    const scrollThreadToEnd = vi.fn();
+    const { options, mocks } = setup(area, {
+      threadId: target.threadId,
+      threadTargets,
+      bottomFollow,
+      scrollToBottomRef: pins,
+      scrollThreadToEnd,
+      threadEventIndexMapRef: { current: new Map([[target.eventId, 3]]) },
+    });
+    bottomFollow.commitThreadVisit(target.threadId, true);
+    const view = render(<Harness options={options} />);
+    requestBottomPin(pins);
+    threadTargets.getPending.mockReturnValue(target);
+    const jumped = { ...options, pendingThreadOpenTick: 1 };
+    act(() => view.update(<Harness options={jumped} />));
 
     expect(mocks.setFocusItem).toHaveBeenCalledWith({
-      eventId: '$reply-3',
+      eventId: target.eventId,
       index: 3,
       scrollTo: false,
       highlight: true,
     });
-    const centredUnlessShown = { align: 'center', behavior: 'instant', stopInView: true };
-    expect(mocks.scrollToElement).toHaveBeenCalledWith(firstRow(area), centredUnlessShown);
-    expect(threadTargets.complete).toHaveBeenCalledWith(5, true);
-    expect(cancelThreadBottomSettle).toHaveBeenCalledBefore(mocks.scrollToElement);
+    expect(mocks.scrollToElement).toHaveBeenCalledExactlyOnceWith(firstRow(area), {
+      align: 'center',
+      behavior: 'instant',
+      stopInView: true,
+    });
+    expect(threadTargets.complete).toHaveBeenCalledExactlyOnceWith(target.requestId, true);
     expect(mocks.scrollToElement).toHaveBeenCalledBefore(threadTargets.complete);
     expect(threadTargets.advanceAttempt).not.toHaveBeenCalled();
+    expect(scrollThreadToEnd).not.toHaveBeenCalled();
+    expect(bottomFollow.isOpeningThread(target.threadId)).toBe(false);
+
+    bottomFollow.arm();
+    requestBottomPin(pins, true);
+    act(() => view.update(<Harness options={jumped} />));
+    expect(scrollThreadToEnd).toHaveBeenCalledExactlyOnceWith(true);
   });
 
   it.each([true, false])('only hides rows during the virtual restore jump (lands: %s)', (lands) => {
@@ -1049,9 +1070,15 @@ describe('jump target in an open thread', () => {
     const pending = { ...target, highlight: false, restoreOffset: -250 };
     const threadTargets = makeTargets();
     const coarseJump = vi.fn(() => true);
+    const pins = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    const scrollThreadToEnd = vi.fn();
     const { options, mocks } = setup(area, {
       threadId: target.threadId,
       threadTargets,
+      bottomFollow,
+      scrollToBottomRef: pins,
+      scrollThreadToEnd,
       scrollThreadEventIntoView: coarseJump,
       threadEventIndexMapRef: { current: new Map([[target.eventId, 3]]) },
     });
@@ -1062,12 +1089,16 @@ describe('jump target in an open thread', () => {
       });
       return <div hidden={placingThreadRestore} />;
     }
+    bottomFollow.commitThreadVisit(target.threadId, true);
     const view = render(<Restore tick={0} />);
     const hidden = () => view.root.findByType('div').props.hidden;
     expect(hidden()).toBe(false);
+    requestBottomPin(pins);
     threadTargets.getPending.mockReturnValue(pending);
     act(() => view.update(<Restore tick={1} />));
     expect(coarseJump).toHaveBeenCalledWith(target.eventId, 'start');
+    expect(bottomFollow.isOpeningThread(target.threadId)).toBe(false);
+    expect(scrollThreadToEnd).not.toHaveBeenCalled();
     expect(hidden()).toBe(true);
     threadTargets.getPending.mockReturnValue({ ...pending, attempts: 3 });
     if (lands) {
