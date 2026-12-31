@@ -20,8 +20,8 @@ import {
 } from 'matrix-js-sdk';
 import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { getCurrentReplyPhase, getFinishingEdit, keepSyncedEdits } from './syncedEdits';
-import { getEditedEvent, getReleasableEdits } from '../room';
+import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
+import { getCurrentReplyPhase, getEditedEvent, getReleasableEdits } from '../room';
 import { markClientClosed, markClientDeactivated } from './closeClient';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
 

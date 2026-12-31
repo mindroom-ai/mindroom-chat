@@ -29,12 +29,17 @@ import {
   copyResolvedEditMetadata,
   STREAM_STATUS_TS_KEY,
 } from './protocol/editMetadata';
-import { getAppliedEdit, isUsableEdit } from './protocol/untrustedContent';
+import {
+  canReadAgentWireMetadata,
+  getAppliedEdit,
+  isUsableEdit,
+} from './protocol/untrustedContent';
 import { isToolApprovalEvent, MINDROOM_TOOL_APPROVAL_EVENT } from './protocol/toolApproval';
 import {
   AI_RUN_METADATA_KEY,
   hasOwnTerminalStreamMetadata,
   STREAM_STATUS_KEY,
+  type ReplyPhase,
 } from './protocol/aiRun';
 import { INTERACTIVE_QUESTION_KEY } from './protocol/metadata';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
@@ -44,7 +49,13 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from './mainTimelineRead';
 import { countSeenThreadRootsAfter, getSeenThreadRootIdsAfter } from './seenThreadRoots';
 import { isUnreadableYet } from './decryptionWaits';
-import { getSyncedEdit } from './client/syncedEdits';
+import {
+  getSyncedEdit,
+  getSyncedOwnReplyPhase,
+  getSyncedReplyPhase,
+  getSyncedReplyRoom,
+  hasRememberedReplyFinish,
+} from './client/syncedEdits';
 import { getPowersLevelFromMatrixEvent } from './hooks/usePowerLevels';
 import { getRoomCreators } from './hooks/useRoomCreators';
 import { getRoomPermissionsAPI } from './hooks/useRoomPermissions';
@@ -577,6 +588,53 @@ export const collectMessageEdits = (
     }
   }
   return candidates;
+};
+
+/** Order actual lifecycle evidence, leaving eligibility (such as a receipt cutoff) to the reader. */
+export const getLatestLifecycleEdit = (
+  reply: MatrixEvent,
+  edits: MatrixEvent[],
+  phaseOf: (edit: MatrixEvent) => ReplyPhase | undefined
+): { edit: MatrixEvent; phase: ReplyPhase } | undefined => {
+  let latest: { edit: MatrixEvent; phase: ReplyPhase } | undefined;
+  for (const edit of edits) {
+    if (!isSameSenderEditEvent(reply, edit) || edit.isRedacted()) continue;
+    if (
+      latest &&
+      !isEventOrderedAfter(edit, latest.edit) &&
+      !(
+        edit.getId() === latest.edit.getId() &&
+        isReadableEdit(edit) &&
+        !isReadableEdit(latest.edit)
+      )
+    )
+      continue;
+    const phase = phaseOf(edit);
+    if (phase) latest = { edit, phase };
+  }
+  return latest;
+};
+
+/** The latest actual checkpoint, or a remembered finish. Display-only metadata cannot resume it. */
+export const getCurrentReplyPhase = (
+  reply: MatrixEvent,
+  timelineSet?: Pick<EventTimelineSet, 'relations' | 'room'>
+): ReplyPhase | undefined => {
+  if (!canReadAgentWireMetadata(reply.getSender(), reply.getRoomId?.()) || reply.isRedacted())
+    return undefined;
+  const room = timelineSet?.room ?? getSyncedReplyRoom(reply);
+  const id = reply.getId();
+  const edits = id
+    ? collectMessageEdits(id, reply, timelineSet ?? room ?? undefined, getSyncedEdit(id))
+    : [];
+  const latest = getLatestLifecycleEdit(reply, edits, (edit) =>
+    !room?.redactedBundledEdits?.has(edit.getId() ?? '') &&
+    (isReadableEdit(edit) || isUnreadableYet(edit))
+      ? getSyncedOwnReplyPhase(edit)
+      : undefined
+  );
+  if (hasRememberedReplyFinish(reply, latest?.edit)) return 'ended';
+  return latest?.phase ?? (edits.some(isReadableEdit) ? undefined : getSyncedReplyPhase(reply));
 };
 
 /**

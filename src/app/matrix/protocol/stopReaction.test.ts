@@ -99,10 +99,7 @@ describe('isStaleStopReactionKey', () => {
       expect(reply.replacingEvent()).toBe(edit);
       return edit;
     };
-    const display = () => {
-      const edit = getEditedEvent('$reply', reply, timeline);
-      return { content: getLatestMessageContent(reply, edit), edit };
-    };
+    const display = () => getLatestMessageContent(reply, getEditedEvent('$reply', reply, timeline));
     const stop = keepSyncedEdits(mx);
     try {
       const finishId = finish === 'tie-before' ? '$a-finish' : '$z-finish';
@@ -141,15 +138,13 @@ describe('isStaleStopReactionKey', () => {
       }
       expect(reply.getContent()).not.toHaveProperty(['io.mindroom.stream_status']);
       const view = display();
-      if (status === 'running') expect(view.content).toHaveProperty(['io.mindroom.ai_run'], run);
-      else expect(view.content).toHaveProperty(['io.mindroom.stream_status'], status);
-      expect(isStaleStopReactionKey('🛑', reply, view.edit)).toBe(stale);
-      expect(isStopReactionCommand('🛑', reply, view.edit)).toBe(live);
-      expect(isAgentStopButton('🛑', [makeReactionEvent()], reply, view.edit)).toBe(live);
+      if (status === 'running') expect(view).toHaveProperty(['io.mindroom.ai_run'], run);
+      else expect(view).toHaveProperty(['io.mindroom.stream_status'], status);
+      expect(isStaleStopReactionKey('🛑', reply)).toBe(stale);
+      expect(isStopReactionCommand('🛑', reply)).toBe(live);
+      expect(isAgentStopButton('🛑', [makeReactionEvent()], reply)).toBe(live);
       expect(
-        getRenderableAnnotationsByKey(makeRelations(['🛑', '👍']), reply, view.edit).map(
-          ([key]) => key
-        )
+        getRenderableAnnotationsByKey(makeRelations(['🛑', '👍']), reply).map(([key]) => key)
       ).toEqual(stale ? ['👍'] : ['🛑', '👍']);
 
       checkpoint.makeRedacted(
@@ -158,15 +153,15 @@ describe('isStaleStopReactionKey', () => {
         false
       );
       const withdrawn = display();
-      expect(withdrawn.content['io.mindroom.stream_status']).toBe(
+      expect(withdrawn['io.mindroom.stream_status']).toBe(
         finish === 'prior' ? 'completed' : undefined
       );
-      expect(isStopReactionCommand('🛑', reply, withdrawn.edit)).toBe(false);
-      expect(isStaleStopReactionKey('🛑', reply, withdrawn.edit)).toBe(finish !== 'none');
+      expect(isStopReactionCommand('🛑', reply)).toBe(false);
+      expect(isStaleStopReactionKey('🛑', reply)).toBe(finish !== 'none');
 
       // An own newer revision stays authoritative while a row still shows the correction.
       await replace('$newest', 7, live ? 'completed' : 'streaming');
-      expect(isStopReactionCommand('🛑', reply, view.edit)).toBe(!live);
+      expect(isStopReactionCommand('🛑', reply)).toBe(!live);
     } finally {
       stop();
     }

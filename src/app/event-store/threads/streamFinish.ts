@@ -5,7 +5,7 @@ import {
   getFinishingEdit as getSyncedFinish,
   getSyncedEdit,
 } from '../../matrix/client/syncedEdits';
-import { collectMessageEdits, getLatestEdit, isReadableEdit } from '../../matrix/room';
+import { collectMessageEdits, getLatestLifecycleEdit, isReadableEdit } from '../../matrix/room';
 
 /** The latest actual finish by the reply's sender, unless a newer revision resumed the run. */
 export const getFinishingEdit = (
@@ -22,17 +22,14 @@ export const getFinishingEdit = (
     edits.push(syncedFinish);
   }
   if (opening?.held) edits.push(opening.held);
-  const lifecycle = getLatestEdit(
-    reply,
-    edits.filter((edit) => {
-      if (opening && (edit.status || edit.getTs() > opening.throughTs)) return false;
-      if (!isReadableEdit(edit) || edit.isRedacted()) return false;
-      const content = edit.getContent();
-      const phase = readOwnReplyPhase(content);
-      return phase === 'live' || phase === 'paused' || hasOwnTerminalStreamMetadata(content);
-    })
-  );
-  return lifecycle && hasOwnTerminalStreamMetadata(lifecycle.getContent()) ? lifecycle : undefined;
+  const lifecycle = getLatestLifecycleEdit(reply, edits, (edit) => {
+    if (opening && (edit.status || edit.getTs() > opening.throughTs)) return undefined;
+    if (!isReadableEdit(edit)) return undefined;
+    const content = edit.getContent();
+    const phase = readOwnReplyPhase(content);
+    return phase !== 'ended' || hasOwnTerminalStreamMetadata(content) ? phase : undefined;
+  });
+  return lifecycle?.phase === 'ended' ? lifecycle.edit : undefined;
 };
 
 /** Include the parent so detached edits can prove their thread ownership. */

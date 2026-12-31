@@ -14,16 +14,8 @@ import {
   TERMINAL_STREAM_STATUSES,
   type ReplyPhase,
 } from '../protocol/aiRun';
-import {
-  getShallowSerializedReplacementEvent,
-  isEventOrderedAfter,
-  isEventOrderedAfterKey,
-} from '../editEvent';
-import {
-  canReadAgentWireMetadata,
-  getEventTrustRoomId,
-  isUsableEdit,
-} from '../protocol/untrustedContent';
+import { isEventOrderedAfter, isEventOrderedAfterKey } from '../editEvent';
+import { canReadAgentWireMetadata, getEventTrustRoomId } from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
 
 // The SDK puts an edit on its message, and among the message's relations, only once it decrypted
@@ -122,6 +114,9 @@ type EventOrderKey = { ts: number; id: string };
 const finishes = new Map<string, EventOrderKey>();
 let client: MatrixClient | undefined;
 
+export const getSyncedReplyRoom = (reply: MatrixEvent): Room | null | undefined =>
+  client?.getRoom(reply.getRoomId?.());
+
 /**
  * Whether the room of `edit` took a redaction of it while it knew the edit only from its message's
  * bundle (eventRevision.ts), whichever way the redaction came: synced or paginated back.
@@ -216,17 +211,6 @@ export const getLatestSyncedReplyRevision = (
     : current;
 };
 
-const getReplyEdits = (reply: MatrixEvent, room: Room | null | undefined): MatrixEvent[] => {
-  const id = reply.getId();
-  return (
-    (id &&
-      room?.relations
-        ?.getChildEventsForEvent(id, RelationType.Replace, reply.getType())
-        ?.getRelations()) ||
-    []
-  );
-};
-
 /**
  * The edit of `reply` by its sender that finished its stream, if the client has one. Of two copies
  * of one edit, the readable one: the server's copy bundled with the reply stays encrypted until the
@@ -237,11 +221,14 @@ export const getFinishingEdit = (
   bundled?: MatrixEvent
 ): MatrixEvent | undefined => {
   const replyId = reply.getId();
-  const room = client?.getRoom(reply.getRoomId());
+  const room = getSyncedReplyRoom(reply);
   if (reply.isRedacted() || room?.redactedBundledEdits?.has(replyId ?? '')) return undefined;
+  const relations =
+    replyId &&
+    room?.relations?.getChildEventsForEvent(replyId, RelationType.Replace, reply.getType());
   const candidates = [
     bundled,
-    ...getReplyEdits(reply, room),
+    ...(relations ? relations.getRelations() : []),
     reply.replacingEvent?.(),
     replyId ? finishingEdits.get(replyId) : undefined,
   ];
@@ -258,57 +245,15 @@ export const getFinishingEdit = (
   }, undefined);
 };
 
-/** Phase of the latest actual lifecycle revision, including a remembered finish. */
-export const getCurrentReplyPhase = (
-  reply: MatrixEvent,
-  shown?: MatrixEvent
-): ReplyPhase | undefined => {
-  let evidence = latestRevision(reply, shown);
-  const trusted = canReadAgentWireMetadata(reply.getSender(), reply.getRoomId?.());
-  const plaintext = trusted && !reply.isEncrypted?.();
-  if (plaintext && !getSyncedOwnReplyPhase(evidence)) {
-    const room = client?.getRoom(reply.getRoomId?.());
-    // A text-only correction has no lifecycle order of its own. Compare the real checkpoint's
-    // time and ID with the finish, including a finish that has since been redacted.
-    let checkpoint: MatrixEvent | undefined;
-    const bundled = getShallowSerializedReplacementEvent(reply);
-    for (const edit of [...getReplyEdits(reply, room), bundled]) {
-      if (
-        edit &&
-        edit.getSender() === reply.getSender() &&
-        !edit.isRedacted() &&
-        !room?.redactedBundledEdits?.has(edit.getId() ?? '') &&
-        edit.isRelation(RelationType.Replace) &&
-        edit.getRelation()?.event_id === reply.getId() &&
-        isUsableEdit(edit) &&
-        getSyncedOwnReplyPhase(edit) &&
-        (!checkpoint || isNewerEditCopy(edit, checkpoint))
-      ) {
-        checkpoint = edit;
-      }
-    }
-    evidence = checkpoint ?? evidence;
-  }
-  if (trusted && hasStreamEnded(reply, evidence)) return 'ended';
-  return plaintext ? getSyncedOwnReplyPhase(evidence) : getSyncedReplyPhase(evidence);
-};
-
-const latestRevision = (reply: MatrixEvent, shown?: MatrixEvent): MatrixEvent =>
-  getLatestSyncedReplyRevision(
-    reply.getRoomId?.(),
-    reply.getId(),
-    reply.getSender(),
-    reply,
-    shown
-  ) ?? reply;
+const latestRevision = (reply: MatrixEvent): MatrixEvent =>
+  getLatestSyncedReplyRevision(reply.getRoomId?.(), reply.getId(), reply.getSender(), reply) ??
+  reply;
 
 /** A durable finish still counts after redaction, but not after a newer revision resumes. */
 export const hasStreamEnded = (reply: MatrixEvent, latest = latestRevision(reply)): boolean => {
-  const id = reply.getId();
-  const sender = reply.getSender();
   const phase = getSyncedOwnReplyPhase(latest);
   const resumed = phase === 'live' || phase === 'paused' ? latest : undefined;
-  if (id && sender && finishedAtOrAfter(id, sender, resumed)) return true;
+  if (hasRememberedReplyFinish(reply, resumed)) return true;
   const finish = getFinishingEdit(reply);
   return !!finish && (!resumed || !isEventOrderedAfter(resumed, finish));
 };
@@ -316,6 +261,12 @@ export const hasStreamEnded = (reply: MatrixEvent, latest = latestRevision(reply
 const finishedAtOrAfter = (replyId: string, sender: string, revision?: MatrixEvent): boolean => {
   const finish = finishes.get(finishKey(replyId, sender));
   return !!finish && (!revision || !isEventOrderedAfterKey(revision, finish.ts, finish.id));
+};
+
+export const hasRememberedReplyFinish = (reply: MatrixEvent, revision?: MatrixEvent): boolean => {
+  const id = reply.getId();
+  const sender = reply.getSender();
+  return !!id && !!sender && finishedAtOrAfter(id, sender, revision);
 };
 
 /** A synced finish by this client and sender, even if the original reply is off-page. */

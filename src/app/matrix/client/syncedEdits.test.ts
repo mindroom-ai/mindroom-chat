@@ -9,7 +9,6 @@ import {
 import { EventEmitter } from 'events';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  getCurrentReplyPhase,
   getFinishingEdit,
   getSyncedEdit,
   hasStreamEnded,
@@ -17,7 +16,7 @@ import {
   onSyncedEditForgotten,
 } from './syncedEdits';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
-import { getSerializedReplacementEvent } from '../editEvent';
+import { getFinishingEdit as getReceiptFinish } from '../../event-store/threads/streamFinish';
 import { registerTrustClient } from '../protocol/agentTrustStore';
 import {
   getRenderableAnnotationsByKey,
@@ -25,7 +24,7 @@ import {
   isStaleStopReactionKey,
 } from '../protocol/stopReaction';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
-import { getEditedEvent } from '../room';
+import { getCurrentReplyPhase, getEditedEvent } from '../room';
 
 // Regression (P2-e2ee-F002): a device without the room's keys showed a stopped reply as streaming
 // for good. The SDK never puts an edit it cannot decrypt on its reply, but MindRoom keeps each
@@ -149,6 +148,53 @@ describe('reply status from the event content guard', () => {
     expect(isStaleStopReactionKey('🛑', message)).toBe(true);
   });
 
+  it('keeps Stop on a decrypted correction until a newer trusted checkpoint ends the stream', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@viewer:example.org' });
+    const room = new Room('!room:example.org', mx, '@viewer:example.org');
+    mx.store.storeRoom(room);
+    const timeline = room.getUnfilteredTimelineSet();
+    const target = await decrypt(new MatrixEvent({ ...reply.event }));
+    await room.addLiveEvents([target], { addToState: false });
+    const apply = async (revision: MatrixEvent, content: Record<string, unknown>) => {
+      await decrypt(revision, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        'm.new_content': { msgtype: 'm.text', ...content },
+      });
+      await room.relations.aggregateChildEvent(revision, timeline, target);
+    };
+    const stop = keepSyncedEdits(mx);
+    try {
+      await apply(edit('$checkpoint', 2, ''), streaming);
+      const correction = edit('$correction', 3, '');
+      await apply(correction, { body: 'Corrected.' });
+      expect(target.replacingEvent()).toBe(correction);
+      expect(target.getContent()).not.toHaveProperty(['io.mindroom.stream_status']);
+      const reaction = new MatrixEvent({ type: 'm.reaction', sender: AGENT });
+      const isStop = () => isAgentStopButton('🛑', [reaction], target);
+      expect(isStop()).toBe(true);
+      mx.emit(ClientEvent.Event, edit('$unknown', 4, ''));
+      expect(isStop()).toBe(true);
+      mx.emit(ClientEvent.Event, edit('$foreign', 5, 'completed', FOREIGN_AGENT));
+      expect(isStop()).toBe(true);
+      const done = edit('$done', 6, 'completed');
+      mx.emit(ClientEvent.Event, done);
+      expect(isStop()).toBe(false);
+      expect(isStaleStopReactionKey('🛑', target)).toBe(true);
+      expect(getReceiptFinish(target)).toBeUndefined();
+
+      await apply(done, { body: 'Done.', 'io.mindroom.stream_status': 'completed' });
+      const resume = edit('$resume', 7, 'streaming');
+      mx.emit(ClientEvent.Event, resume);
+      expect(isStop()).toBe(true);
+      expect(getReceiptFinish(target)).toBe(done);
+      await apply(resume, streaming);
+      expect(getReceiptFinish(target)).toBeUndefined();
+      expect(getReceiptFinish(target, undefined, { throughTs: 6, held: undefined })).toBe(done);
+    } finally {
+      stop();
+    }
+  });
+
   it('reads roomless bundled edits from an anchored custom agent through the SDK and detached readers', () => {
     const viewer = '@viewer:example.org';
     const sender = '@custom:example.org';
@@ -187,9 +233,7 @@ describe('reply status from the event content guard', () => {
         });
       const encryptedTarget = detached(bundled.event);
       expect(encryptedTarget.replacingEvent()).toBeNull();
-      expect(
-        getCurrentReplyPhase(encryptedTarget, getSerializedReplacementEvent(encryptedTarget))
-      ).toBe('live');
+      expect(getCurrentReplyPhase(encryptedTarget)).toBe('live');
 
       const clearBundle = {
         ...bundled.event,

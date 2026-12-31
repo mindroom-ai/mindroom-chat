@@ -12,7 +12,6 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
-import { getEditedEvent } from '../../matrix/room';
 import { Reactions } from './Reactions';
 
 const { reactionRenderSpy, useMessageRenderer } = vi.hoisted(() => ({
@@ -546,7 +545,6 @@ describe('Reactions', () => {
       const renderer = render(
         React.createElement(Reactions, {
           ...stopProps(relations, target, toggle),
-          editedEvent: getEditedEvent('$event', target, timeline),
         })
       );
       expect(shownLabel(renderer)).toBe('Stop reply');
