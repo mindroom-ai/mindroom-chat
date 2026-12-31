@@ -34,6 +34,7 @@ import {
   rankCommandPalettePeople,
   type CommandPaletteLocalSection,
 } from './commandPaletteResults';
+import { keepPressedThread, type PressedPaletteThread } from './commandPalettePressedThread';
 import { countLeadingRecentVisits } from './commandPaletteRecentVisits';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 import {
@@ -204,29 +205,6 @@ const buildStartChatSection = (
       : undefined,
 });
 
-// A still-matching pressed thread takes the last slot if a live update ranks it below the cutoff.
-const keepPressedThread = (
-  section: CommandPaletteLocalSection,
-  threads: CommandPaletteSource['threads'],
-  query: RecallQuery,
-  id: string
-): CommandPaletteLocalSection => {
-  if (section.items.some((item) => item.id === id)) return section;
-  const thread = threads.find((item) => item.id === id);
-  if (!thread) return section;
-  const [match] = matchCommandPaletteSection({
-    items: [thread],
-    query,
-    config: { ...commandPaletteSearchConfig.threads, limit: 1 },
-  });
-  const last = section.items.at(-1);
-  if (!match || !last) return section;
-  const marks = new Map(section.marks);
-  marks.delete(last.id);
-  marks.set(id, match.marks);
-  return { ...section, items: [...section.items.slice(0, -1), thread], marks };
-};
-
 const getSectionRecentVisits = (
   section: CommandPaletteLocalSection,
   searchText: string,
@@ -338,7 +316,7 @@ export function CommandPalette({
   const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<CommandPaletteTab>(initialTab);
   const [snapshot, setSnapshot] = useState(emptySnapshot);
-  const [heldThread, setHeldThread] = useState<{ id: string; scope: string }>();
+  const [heldThread, setHeldThread] = useState<PressedPaletteThread & { scope: string }>();
   const [previousSections, setPreviousSections] = useState<CommandPaletteListSection[]>([]);
   const { cursor } = snapshot;
   const [chatStart, setChatStart] = useState<ChatStart>();
@@ -358,7 +336,7 @@ export function CommandPalette({
   const searchText = parsed.text;
   const pageId = page?.id;
   const listed = [tab, pageId, chatStart?.person.id, query].join();
-  const heldThreadId = heldThread?.scope === listed ? heldThread.id : undefined;
+  const pressed = heldThread?.scope === listed ? heldThread : undefined;
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
   const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'));
@@ -449,11 +427,7 @@ export function CommandPalette({
     }
     const directoryLast = tab === 'all' && !!searchText;
     let directory: CommandPaletteListSection | undefined;
-    const sections = localSections.flatMap((local): CommandPaletteListSection[] => {
-      const section =
-        local.id === 'threads' && heldThreadId
-          ? keepPressedThread(local, source.threads, parsed, heldThreadId)
-          : local;
+    const sections = localSections.flatMap((section): CommandPaletteListSection[] => {
       if (section.id === 'users') {
         const separate = directoryLast && section.items.length > 0;
         const answer = buildPeopleSection(section, people, source, tab, parsed, t, separate);
@@ -568,7 +542,10 @@ export function CommandPalette({
       sections.push({ id: 'related', title: t('recall.related'), items: related });
     return sections;
   };
-  const visibleSections = chatStart ? [buildStartChatSection(chatStart, t)] : resultSections();
+  const rankedSections = chatStart ? [buildStartChatSection(chatStart, t)] : resultSections();
+  const visibleSections = pressed
+    ? keepPressedThread(rankedSections, pressed, source.threads, parsed, tab)
+    : rankedSections;
   const items = visibleSections.flatMap((section) => section.items);
   const pin = !!searchText && !page && !chatStart;
   // Bridge the worker's reply with paint-only rows, never with an old keyboard target.
@@ -581,14 +558,19 @@ export function CommandPalette({
     listed,
     (owner) => {
       const id = owner.getAttribute('data-item-id');
-      if (
-        !id ||
-        !localSections.some(
-          (section) => section.id === 'threads' && section.items.some((item) => item.id === id)
-        )
-      )
-        return undefined;
-      const held = { id, scope: listed };
+      const sectionId = owner.closest('[data-section]')?.getAttribute('data-section');
+      const sectionIndex = visibleSections.findIndex((section) => section.id === sectionId);
+      const section = visibleSections[sectionIndex];
+      if (!id || !section) return undefined;
+      const rowIndex = section.items.findIndex((item) => item.id === id);
+      if (rowIndex < 0) return undefined;
+      const held = {
+        id,
+        scope: listed,
+        section: { id: section.id, title: section.title },
+        sectionIndex,
+        rowIndex,
+      };
       setHeldThread(held);
       return () => setHeldThread((current) => (current === held ? undefined : current));
     }

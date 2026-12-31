@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import '../ui/__tests__/kitSetup';
 import { CommandPaletteRenderer } from './CommandPaletteRenderer';
 import { commandPaletteOpenAtom } from './commandPaletteState';
+import type { UseCommandPaletteRecall } from './useCommandPaletteRecall';
 import type {
   CommandPaletteTab,
   CommandPaletteThreadItem,
@@ -17,6 +18,8 @@ const { hotkeyState, screenSizeState, sourceState, useCommandPaletteSourceMock }
     const state = {
       logoutAction: false,
       recallNotice: false,
+      messagesDone: false,
+      recalledThreads: [] as Executable<CommandPaletteThreadItem>[],
       threads: [] as Executable<CommandPaletteThreadItem>[],
     };
     const screenSize = {
@@ -82,6 +85,8 @@ afterEach(() => {
   screenSizeState.value = 'Desktop';
   sourceState.logoutAction = false;
   sourceState.recallNotice = false;
+  sourceState.messagesDone = false;
+  sourceState.recalledThreads = [];
   sourceState.threads = [];
   useCommandPaletteSourceMock.mockClear();
 });
@@ -98,7 +103,7 @@ vi.mock('./commandPaletteItems', () => ({
 vi.mock('./useCommandPaletteMessages', () => ({
   useSettledText: () => '',
   useCommandPaletteMessages: () => ({
-    status: 'idle',
+    status: sourceState.messagesDone ? 'done' : 'idle',
     items: [],
     encryptedRooms: false,
     openSearchPage: () => undefined,
@@ -106,7 +111,14 @@ vi.mock('./useCommandPaletteMessages', () => ({
 }));
 
 vi.mock('./useCommandPaletteRecall', () => ({
-  useCommandPaletteRecall: () => undefined,
+  useCommandPaletteRecall: (({ text }, enabled) =>
+    text && enabled && sourceState.recalledThreads.length
+      ? { items: sourceState.recalledThreads, ready: true }
+      : undefined) satisfies UseCommandPaletteRecall,
+}));
+
+vi.mock('../threads/useInitializeShownThread', () => ({
+  useInitializeShownThread: () => () => undefined,
 }));
 
 vi.mock('./useRecallNotice', () => ({
@@ -313,6 +325,62 @@ describe('CommandPaletteRenderer', () => {
     expect(lift()).toBe(true);
     expect(latestSelect).not.toHaveBeenCalled();
     expect(store.get(commandPaletteOpenAtom)).toBeDefined();
+  });
+
+  it.each(['messages', 'related'])(
+    'opens a pressed Recall title when a reply promotes it from %s to Threads',
+    (section) => {
+      hotkeyState.ios = true;
+      screenSizeState.value = 'Mobile';
+      const threads = Array.from({ length: 6 }, (_, i) => thread(`$${i}`, 6 - i));
+      const promoted = threads[5]!;
+      const openRecall = vi.fn(async () => true);
+      sourceState.threads = threads;
+      sourceState.messagesDone = true;
+      sourceState.recalledThreads = [
+        { ...promoted, onSelect: undefined, openRecall, related: section === 'related' },
+      ];
+      const store = renderRenderer('all');
+      fireEvent.change(field(), { target: { value: 'Thread' } });
+      const option = within(dialog()).getByRole('option', { name: /Thread \$5/ });
+      expect(option.closest('[data-section]')?.getAttribute('data-section')).toBe(section);
+      const leaf = within(option).getByText(promoted.summaryText);
+      const touch = { clientX: 40, clientY: 60, identifier: 1 };
+      fireEvent.touchStart(leaf, { touches: [touch] });
+
+      sourceState.threads = [...threads.slice(0, 5), { ...promoted, sortRank: 7 }];
+      store.showArrival();
+      expect(within(dialog()).getByRole('option', { name: /Thread \$5/ })).toBe(option);
+      expect(fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] })).toBe(false);
+      expect(promoted.onSelect).toHaveBeenCalledOnce();
+      expect(openRecall).not.toHaveBeenCalled();
+      expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
+    }
+  );
+
+  it('opens a recent thread when its title hydrates under the finger', () => {
+    hotkeyState.ios = true;
+    screenSizeState.value = 'Mobile';
+    const recent = {
+      ...thread('$recent', 1),
+      summaryText: 'Encrypted thread',
+      isFallbackSummary: true,
+      recentVisitRank: 0,
+    };
+    sourceState.threads = [recent];
+    const store = renderRenderer('threads');
+    const leaf = within(dialog()).getByText('Encrypted thread');
+    const touch = { clientX: 40, clientY: 60, identifier: 1 };
+    fireEvent.touchStart(leaf, { touches: [touch] });
+
+    sourceState.threads = [
+      { ...recent, summaryText: 'Recovering the observatory', isFallbackSummary: false },
+    ];
+    store.showArrival();
+    expect(within(dialog()).getByText('Recovering the observatory')).toBe(leaf);
+    expect(fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] })).toBe(false);
+    expect(recent.onSelect).toHaveBeenCalledOnce();
+    expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
   });
 
   it('keeps empty All unchanged and takes Tab to the notice only from Messages', () => {

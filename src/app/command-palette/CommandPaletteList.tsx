@@ -338,15 +338,25 @@ function ActionRowEnd({ item }: { item: CommandPaletteActionItem }) {
 const NO_MARKS: CommandPaletteMarks = {};
 
 /** Only a rendered fallback hydrates titles or warms its thread. */
-function ShownThreadTitle({ item, title }: { item: CommandPaletteThreadItem; title: ReactNode }) {
+function WarmShownThread({
+  item,
+  titleRef,
+}: {
+  item: CommandPaletteThreadItem;
+  titleRef: RefObject<HTMLSpanElement | null>;
+}) {
   const { roomId, threadId } = item;
   const sessionId = useActiveSession()?.sessionId;
   const shown = useInitializeShownThread(roomId, threadId);
   useEffect(() => {
+    shown(titleRef.current);
+    return () => shown(null);
+  }, [shown, titleRef]);
+  useEffect(() => {
     if (sessionId && !isThreadSummaryStateLoaded(sessionId, roomId))
       void ensureThreadSummaryStateLoaded(sessionId, roomId);
   }, [roomId, sessionId]);
-  return <span ref={shown}>{title}</span>;
+  return null;
 }
 
 function ItemText({
@@ -357,6 +367,7 @@ function ItemText({
   marks?: CommandPaletteMarks;
 }) {
   const { t } = useTranslation();
+  const titleRef = useRef<HTMLSpanElement>(null);
   if (item.kind === 'message') return <MessageRowText item={item} />;
   if (item.kind === 'search-page') {
     return (
@@ -375,17 +386,17 @@ function ItemText({
       <span className={css.RowHeading}>
         <span
           className={css.RowTitle}
+          ref={titleRef}
           data-palette-title
           {...ownDirectionLine}
           lang={item.kind === 'action' ? item.lang : undefined}
         >
+          {title}
           {item.kind === 'thread' &&
-          item.isFallbackSummary &&
-          item.recentVisitRank !== undefined ? (
-            <ShownThreadTitle item={item} title={title} />
-          ) : (
-            title
-          )}
+            item.isFallbackSummary &&
+            item.recentVisitRank !== undefined && (
+              <WarmShownThread item={item} titleRef={titleRef} />
+            )}
         </span>
         {item.kind === 'action' && item.tag && <span className={css.Tag}>{item.tag}</span>}
         {item.kind === 'space' && <span className={css.Tag}>{t('commandPalette.space')}</span>}

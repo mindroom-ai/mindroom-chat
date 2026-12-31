@@ -268,6 +268,9 @@ export const RowPlace = style({
 });
 
 // A message's sender keeps its whole name, up to half the line; where it was said gives way first.
+// A highlight can change while a finger rests on its title.
+globalStyle(`${Row}[data-kind="thread"] ${RowTitle} mark`, { pointerEvents: 'none' });
+
 globalStyle(`${RowTitle}:has(+ ${RowPlace})`, { flexShrink: 0, maxWidth: '50%' });
 
 export const RowTime = style({
