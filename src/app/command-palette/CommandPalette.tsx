@@ -339,7 +339,6 @@ export function CommandPalette({
   const searchText = parsed.text;
   const pageId = page?.id;
   const listScope = [tab, pageId, chatStart?.person.id, query].join();
-  const ios = isIOS();
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
   const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'));
@@ -567,7 +566,7 @@ export function CommandPalette({
       const itemId = owner.getAttribute('data-item-id');
       const item = items.find(({ id }) => id === itemId);
       if (item?.kind !== 'thread') return undefined;
-      const held: PressedPaletteThread & { scope: string } = {
+      const held = {
         id: item.id,
         scope: listScope,
         origin: getPaletteThreadOrigin(item),
@@ -866,7 +865,7 @@ export function CommandPalette({
   return (
     <div
       className={css.Palette}
-      data-ios={ios || undefined}
+      data-ios={isIOS() || undefined}
       {...threadTap}
       style={{ paddingBottom: mobileSheet ? 'env(safe-area-inset-bottom, 0px)' : undefined }}
     >

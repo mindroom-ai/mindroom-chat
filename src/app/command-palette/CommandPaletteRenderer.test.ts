@@ -15,63 +15,69 @@ import type {
   Executable,
 } from './commandPaletteTypes';
 
-const { hotkeyState, screenSizeState, sourceState, useCommandPaletteSourceMock } = vi.hoisted(
-  () => {
-    const state = {
-      logoutAction: false,
-      recallNotice: false,
-      messagesDone: false,
-      messageItems: [] as CommandPaletteMessages['items'],
-      recallPending: false,
-      recalledThreads: [] as Executable<CommandPaletteThreadItem>[],
-      threads: [] as Executable<CommandPaletteThreadItem>[],
-    };
-    const screenSize = {
-      value: 'Desktop',
-    };
+const {
+  defaultSourceState,
+  hotkeyState,
+  screenSizeState,
+  sourceState,
+  useCommandPaletteSourceMock,
+} = vi.hoisted(() => {
+  const defaultSourceState = () => ({
+    logoutAction: false,
+    recallNotice: false,
+    messagesDone: false,
+    messageItems: [] as CommandPaletteMessages['items'],
+    recallPending: false,
+    recalledThreads: [] as Executable<CommandPaletteThreadItem>[],
+    threads: [] as Executable<CommandPaletteThreadItem>[],
+  });
+  const state = defaultSourceState();
+  const screenSize = {
+    value: 'Desktop',
+  };
 
-    return {
-      hotkeyState: {
-        apple: false,
-        ios: false,
-        matcher: undefined as ((event: KeyboardEvent) => boolean) | undefined,
-      },
-      screenSizeState: screenSize,
-      sourceState: state,
-      useCommandPaletteSourceMock: vi.fn((options?: { onLogout?: () => void }) => {
-        const actions = state.logoutAction
-          ? [
-              {
-                id: 'logout',
-                kind: 'action',
-                title: 'Logout',
-                onSelect: options?.onLogout,
-              },
-            ]
-          : [
-              {
-                id: 'action-settings',
-                kind: 'action',
-                title: 'Open Settings',
-              },
-              { id: 'theme', kind: 'action', title: 'Change theme', page: 'theme' },
-            ];
-        return {
-          actions,
-          commands: [],
-          pages: {
-            theme: { title: 'Theme', items: [] },
-            'message-layout': { title: 'Message Layout', items: [] },
-            language: { title: 'App Language', items: [] },
-          },
-          threads: state.threads,
-          rooms: [],
-          getUsers: () => [],
-        };
-      }),
-    };
-  }
-);
+  return {
+    defaultSourceState,
+    hotkeyState: {
+      apple: false,
+      ios: false,
+      matcher: undefined as ((event: KeyboardEvent) => boolean) | undefined,
+    },
+    screenSizeState: screenSize,
+    sourceState: state,
+    useCommandPaletteSourceMock: vi.fn((options?: { onLogout?: () => void }) => {
+      const actions = state.logoutAction
+        ? [
+            {
+              id: 'logout',
+              kind: 'action',
+              title: 'Logout',
+              onSelect: options?.onLogout,
+            },
+          ]
+        : [
+            {
+              id: 'action-settings',
+              kind: 'action',
+              title: 'Open Settings',
+            },
+            { id: 'theme', kind: 'action', title: 'Change theme', page: 'theme' },
+          ];
+      return {
+        actions,
+        commands: [],
+        pages: {
+          theme: { title: 'Theme', items: [] },
+          'message-layout': { title: 'Message Layout', items: [] },
+          language: { title: 'App Language', items: [] },
+        },
+        threads: state.threads,
+        rooms: [],
+        getUsers: () => [],
+      };
+    }),
+  };
+});
 
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
@@ -87,14 +93,8 @@ afterEach(() => {
   hotkeyState.apple = false;
   hotkeyState.ios = false;
   screenSizeState.value = 'Desktop';
-  sourceState.logoutAction = false;
-  sourceState.recallNotice = false;
-  sourceState.messagesDone = false;
-  sourceState.messageItems = [];
-  sourceState.recallPending = false;
+  Object.assign(sourceState, defaultSourceState());
   vi.useRealTimers();
-  sourceState.recalledThreads = [];
-  sourceState.threads = [];
   useCommandPaletteSourceMock.mockClear();
 });
 
@@ -235,9 +235,13 @@ const expireTap = () => {
   });
 };
 
-const tapAtAllThreadCutoff = (query = '') => {
+function setMobileIOS() {
   hotkeyState.ios = true;
   screenSizeState.value = 'Mobile';
+}
+
+const tapAtAllThreadCutoff = (query = '') => {
+  setMobileIOS();
   const threads = Array.from({ length: 6 }, (_, i) => thread(`$${i}`, 6 - i));
   const pressed = threads[4]!;
   const promoted = threads[5]!;
@@ -289,8 +293,7 @@ describe('CommandPaletteRenderer', () => {
   });
 
   it('opens the original thread when an arrival reranks the focused palette under a tap', () => {
-    hotkeyState.ios = true;
-    screenSizeState.value = 'Mobile';
+    setMobileIOS();
     const first = thread('$a', 2);
     const second = thread('$b', 1);
     const third = thread('$c', 0);
@@ -324,8 +327,7 @@ describe('CommandPaletteRenderer', () => {
   });
 
   it('blocks a late compatibility click on a neighbor but allows a new native click on its own row', () => {
-    hotkeyState.ios = true;
-    screenSizeState.value = 'Mobile';
+    setMobileIOS();
     vi.useFakeTimers();
     const first = thread('$a', 2);
     const second = thread('$b', 1);
@@ -413,8 +415,7 @@ describe('CommandPaletteRenderer', () => {
     async (section, outcome) => {
       const withdrawn = outcome === 'is withdrawn';
       if (withdrawn) vi.useFakeTimers();
-      hotkeyState.ios = true;
-      screenSizeState.value = 'Mobile';
+      setMobileIOS();
       const threads = Array.from({ length: 6 }, (_, i) => thread(`$${i}`, 6 - i));
       const promoted = threads[5]!;
       const openRecall = vi.fn(async () => true);
@@ -514,8 +515,7 @@ describe('CommandPaletteRenderer', () => {
   );
 
   it('drops a withdrawn Recall title without retargeting its tap or Enter in Messages', () => {
-    hotkeyState.ios = true;
-    screenSizeState.value = 'Mobile';
+    setMobileIOS();
     const local = thread('$a', 1);
     const openRecall = vi.fn(async () => true);
     sourceState.threads = [local];
@@ -550,8 +550,7 @@ describe('CommandPaletteRenderer', () => {
   });
 
   it('does not activate a paint-only Recall row on lift after that row becomes a real result', async () => {
-    hotkeyState.ios = true;
-    screenSizeState.value = 'Mobile';
+    setMobileIOS();
     const oldRecall = vi.fn(async () => true);
     const recalled = { ...thread('$a', 1), onSelect: undefined, openRecall: oldRecall };
     sourceState.recalledThreads = [recalled];
@@ -588,8 +587,7 @@ describe('CommandPaletteRenderer', () => {
   it.each(['Recall', 'local again', 'Recall after expiry'])(
     'discards a stale touch when a thread option changes source to %s',
     async (source) => {
-      hotkeyState.ios = true;
-      screenSizeState.value = 'Mobile';
+      setMobileIOS();
       if (source === 'Recall after expiry') vi.useFakeTimers();
       const local = { ...thread('$a', 1), summaryText: 'Observatory' };
       sourceState.threads = [local];
@@ -629,8 +627,7 @@ describe('CommandPaletteRenderer', () => {
   );
 
   it('opens a recent thread when its title hydrates and another option appears during the tap', () => {
-    hotkeyState.ios = true;
-    screenSizeState.value = 'Mobile';
+    setMobileIOS();
     const recent = {
       ...thread('$recent', 1),
       summaryText: 'Encrypted thread',

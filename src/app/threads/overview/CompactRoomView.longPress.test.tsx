@@ -113,13 +113,14 @@ afterEach(() => {
 const mockIOSPlatform = () => vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone');
 const cardFor = (id = '$a') =>
   document.querySelector<HTMLButtonElement>(`[data-thread-root-id="${id}"]`)!;
+const touchPointer = (pointerId: number) => ({ pointerId, pointerType: 'touch', isPrimary: true });
 const beginTouch = (target: Node, touch: ReturnType<typeof finger>, pointerId?: number) => {
-  if (pointerId !== undefined)
-    fireEvent.pointerDown(target, { pointerType: 'touch', pointerId, isPrimary: true });
+  if (pointerId !== undefined) fireEvent.pointerDown(target, touchPointer(pointerId));
   fireEvent.touchStart(target, { touches: [touch] });
 };
 const liftTouch = (target: Node, touch: ReturnType<typeof finger>) =>
   fireEvent.touchEnd(target, { touches: [], changedTouches: [touch] });
+const advanceLongPress = () => act(() => void vi.advanceTimersByTime(LONG_PRESS_MS));
 
 it('opens the Compact thread once when an unrelated button appears under a stationary tap', () => {
   mockIOSPlatform();
@@ -207,9 +208,7 @@ it('resumes the Compact row glides when a stationary tap dismisses a parked tray
         bubbles: true,
         clientX,
         clientY: 60,
-        pointerId,
-        pointerType: 'touch',
-        isPrimary: true,
+        ...touchPointer(pointerId),
       })
     );
 
@@ -272,9 +271,7 @@ describe('a long press on a compact thread card', () => {
     const card = cardFor();
     const touch = finger(40, 60);
     beginTouch(card, touch);
-    act(() => {
-      vi.advanceTimersByTime(LONG_PRESS_MS);
-    });
+    advanceLongPress();
     await act(async () => {}); // the menu is lazy
     expect(menuProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ rootId: '$a', anchor: { x: 40, y: 60, width: 0, height: 0 } })
@@ -302,7 +299,7 @@ describe('a long press on a compact thread card', () => {
     track.setPointerCapture = vi.fn();
     const pointer = (type: string, x: number) => {
       const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 60 });
-      Object.assign(event, { pointerId: 1, pointerType: 'touch', isPrimary: true });
+      Object.assign(event, touchPointer(1));
       fireEvent(track, event);
     };
 
@@ -315,9 +312,7 @@ describe('a long press on a compact thread card', () => {
     // Only an active sideways swipe makes the list's native listener prevent default.
     // That must not stop the row's bubbling handler from cancelling the long press.
     expect(fireEvent.touchMove(track, { touches: [finger(90, 60)] })).toBe(false);
-    act(() => {
-      vi.advanceTimersByTime(LONG_PRESS_MS);
-    });
+    advanceLongPress();
     expect(menuProps).not.toHaveBeenCalled();
     pointer('pointerup', 90);
     expect(fireEvent.touchEnd(track, { touches: [] })).toBe(true);

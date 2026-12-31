@@ -395,8 +395,7 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   };
 
   if (words.length === 0) {
-    const ranked =
-      excludedId === undefined ? [...items] : items.filter(({ id }) => id !== excludedId);
+    const ranked = items.filter(({ id }) => id !== excludedId);
     if (!ordered)
       ranked.sort(
         (left, right) =>
