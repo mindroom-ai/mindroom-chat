@@ -4,7 +4,6 @@ import {
   Direction,
   FeatureSupport,
   MatrixEvent,
-  RelationType,
   RoomEvent,
   SyncState,
   THREAD_RELATION_TYPE,
@@ -28,9 +27,8 @@ import {
   getSerializedReplacementEvent,
   isEventOrderedAfter,
 } from '../editEvent';
-import { getReplacementRevision } from '../eventRevision';
+import { getReadableReplacementRevision } from '../eventRevision';
 import { isFinishingEdit, isStreamedReply, rememberReplyFinish } from './syncedEdits';
-import { isUsableEdit } from '../protocol/untrustedContent';
 import { isClientDeactivated } from './closeClient';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
@@ -122,7 +120,7 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
   return finiteTs(edit.origin_server_ts) > heldEditTs;
 };
 
-/** Feed the held reply's SDK relation collection, not its timeline or summary. */
+/** Feed a held plaintext reply's SDK relation collection, not its timeline or summary. */
 const recoverListedEdit = async (
   mx: MatrixClient,
   room: Room,
@@ -141,14 +139,10 @@ const recoverListedEdit = async (
   if ((raw.room_id !== undefined && raw.room_id !== room.roomId) || raw.state_key !== undefined)
     return;
   const valid = (candidate: MatrixEvent) =>
-    getReplacementRevision(held.getSender(), candidate.event) &&
-    isUsableWireEvent(room, candidate.event) &&
     candidate.getWireType() === held.getWireType() &&
     candidate.getRoomId() === room.roomId &&
     !candidate.isState() &&
-    isUsableEdit(candidate) &&
-    candidate.getRelation()?.rel_type === RelationType.Replace &&
-    candidate.getRelation()?.event_id === raw.event_id;
+    getReadableReplacementRevision(room, raw.event_id, held.getSender(), candidate, raw.type);
   if (edit.room_id !== undefined && edit.room_id !== room.roomId) return;
   const incoming = new MatrixEvent(cloneRawEvent({ ...edit, room_id: room.roomId }));
   if (!valid(incoming)) return;

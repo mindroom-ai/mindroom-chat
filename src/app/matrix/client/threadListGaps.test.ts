@@ -627,6 +627,7 @@ describe('relistThreadsAfterGaps', () => {
     'wrong sender',
     'wrong room',
     'wrong type',
+    'state edit',
     'redacted',
     'missing content',
     'not streamed',
@@ -668,6 +669,7 @@ describe('relistThreadsAfterGaps', () => {
       if (variant === 'wrong sender') finish.sender = '@other:example.org';
       if (variant === 'wrong room') finish.room_id = '!other:example.org';
       if (variant === 'wrong type') finish.type = 'm.reaction';
+      if (variant === 'state edit') finish.state_key = '';
       if (variant === 'missing content') {
         delete finish.content['m.new_content'];
         finish.content['io.mindroom.stream_status'] = 'completed';

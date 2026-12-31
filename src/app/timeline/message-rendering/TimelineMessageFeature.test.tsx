@@ -599,102 +599,109 @@ it.each([
   }
 );
 
-it('uses the displayed question and Stop for reaction usage until their donor is withdrawn', async () => {
-  const { Message } = await import('../../messages/Message');
-  const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
-  const edited = vi.spyOn(roomEdits, 'getEditedEvent').mockImplementation(actual.getEditedEvent);
-  const latest = vi
-    .spyOn(roomEdits, 'getLatestMessageContent')
-    .mockImplementation(actual.getLatestMessageContent);
-  const emoji = await import('../../emoji/recent-emoji-list');
-  const { loadEmojiData } = await import('../../emoji/emojiData');
-  await loadEmojiData();
-  const transport = await import('../../messages/reactions/reactionToggle');
-  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
-  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
-  const roomId = '!room:example.org';
-  const sender = '@mindroom_helper:example.org';
-  const raw = { room_id: roomId, sender, type: 'm.room.message' };
-  const target = new MatrixEvent({
-    ...raw,
-    event_id: '$question',
-    origin_server_ts: 1,
-    content: { msgtype: 'm.text', body: 'Thinking...' },
-  });
-  const question = {
-    question_text: 'Which city?',
-    options: { '✅': 'Lisbon', '1': 'Lisbon' },
-  };
-  const replace = (id: string, ts: number, content: Record<string, unknown>) =>
-    new MatrixEvent({
+it.each([false, true])(
+  'uses the displayed question and Stop until withdrawal (legacy: %s)',
+  async (legacy) => {
+    const { Message } = await import('../../messages/Message');
+    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+    const edited = vi.spyOn(roomEdits, 'getEditedEvent').mockImplementation(actual.getEditedEvent);
+    const latest = vi
+      .spyOn(roomEdits, 'getLatestMessageContent')
+      .mockImplementation(actual.getLatestMessageContent);
+    const emoji = await import('../../emoji/recent-emoji-list');
+    const { loadEmojiData } = await import('../../emoji/emojiData');
+    await loadEmojiData();
+    const transport = await import('../../messages/reactions/reactionToggle');
+    const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+    const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+    const roomId = '!room:example.org';
+    const sender = '@mindroom_helper:example.org';
+    const raw = { room_id: roomId, sender, type: 'm.room.message' };
+    const target = new MatrixEvent({
       ...raw,
-      event_id: id,
-      origin_server_ts: ts,
-      content: {
-        'm.new_content': { msgtype: 'm.text', ...content },
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$question' },
-      },
+      event_id: '$question',
+      origin_server_ts: 1,
+      content: { msgtype: 'm.text', body: 'Thinking...' },
     });
-  const donor = replace('$asked', 2, {
-    body: 'Which city?',
-    'io.mindroom.interactive': question,
-    'io.mindroom.stream_status': 'streaming',
-  });
-  const correction = replace('$corrected', 3, { body: 'Pick a city.' });
-  const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
-  const room = new Room(roomId, mx, sender, { timelineSupport: true });
-  mx.store.storeRoom(room);
-  const timelineSet = room.getUnfilteredTimelineSet();
-  await room.relations.aggregateChildEvent(donor, timelineSet, target);
-  await room.relations.aggregateChildEvent(correction, timelineSet, target);
-  const stop = keepSyncedEdits(mx);
-  const { renderer, update } = await mountFeature([{ ...rowFor(target), timelineSet }]);
-  try {
-    const message = () => renderer.root.findByType(Message);
-    const pick = (key: string) =>
-      act(async () => {
-        const toggle = message().props.onReactionToggle as ComponentProps<
-          typeof Message
-        >['onReactionToggle'];
-        toggle?.(key);
+    const question = {
+      question_text: 'Which city?',
+      options: { '✅': 'Lisbon', '1': 'Lisbon' },
+    };
+    const replace = (id: string, ts: number, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        ...raw,
+        event_id: id,
+        origin_server_ts: ts,
+        content: {
+          'm.new_content': { msgtype: 'm.text', ...content },
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$question' },
+        },
       });
-    expect(message().props.resolvedMessageContent).toMatchObject({
-      body: 'Pick a city.',
+    const donor = replace('$asked', 2, {
+      body: 'Which city?',
       'io.mindroom.interactive': question,
+      ...(legacy
+        ? { 'io.mindroom.ai_run': { version: 1 } }
+        : { 'io.mindroom.stream_status': 'streaming' }),
     });
-    expect(target.getContent()).not.toHaveProperty(['io.mindroom.interactive']);
-    await pick('✅');
-    await pick('👍');
-    await pick('🛑');
-    expect(send).toHaveBeenCalledTimes(3);
-    expect(send).toHaveBeenNthCalledWith(
-      1,
-      matrixClientMock,
-      expect.objectContaining({ targetEventId: '$question', key: '✅', resend: false })
-    );
-    expect(record).toHaveBeenCalledExactlyOnceWith(matrixClientMock, '👍');
+    const correction = replace('$corrected', 3, { body: 'Pick a city.' });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
+    const room = new Room(roomId, mx, sender, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    const timelineSet = room.getUnfilteredTimelineSet();
+    await room.relations.aggregateChildEvent(donor, timelineSet, target);
+    await room.relations.aggregateChildEvent(correction, timelineSet, target);
+    const stop = keepSyncedEdits(mx);
+    const { renderer, update } = await mountFeature([{ ...rowFor(target), timelineSet }]);
+    try {
+      const message = () => renderer.root.findByType(Message);
+      const pick = (key: string) =>
+        act(async () => {
+          const toggle = message().props.onReactionToggle as ComponentProps<
+            typeof Message
+          >['onReactionToggle'];
+          toggle?.(key);
+        });
+      expect(message().props.resolvedMessageContent).toMatchObject({
+        body: 'Pick a city.',
+        'io.mindroom.interactive': question,
+      });
+      expect(target.getContent()).not.toHaveProperty(['io.mindroom.interactive']);
+      await pick('✅');
+      await pick('👍');
+      await pick('🛑');
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(send).toHaveBeenNthCalledWith(
+        1,
+        matrixClientMock,
+        expect.objectContaining({ targetEventId: '$question', key: '✅', resend: false })
+      );
+      expect(record).toHaveBeenCalledExactlyOnceWith(matrixClientMock, '👍');
 
-    donor.makeRedacted(
-      new MatrixEvent({ ...raw, type: 'm.room.redaction', redacts: '$asked' }),
-      room,
-      false
-    );
-    update();
-    expect(message().props.resolvedMessageContent).not.toHaveProperty(['io.mindroom.interactive']);
-    await pick('✅');
-    expect(record).toHaveBeenLastCalledWith(matrixClientMock, '✅');
-    await pick('🛑');
-    expect(record).toHaveBeenLastCalledWith(matrixClientMock, '🛑');
-    expect(record).toHaveBeenCalledTimes(3);
-  } finally {
-    stop();
-    edited.mockRestore();
-    latest.mockRestore();
-    send.mockRestore();
-    record.mockRestore();
-    act(() => renderer.unmount());
+      donor.makeRedacted(
+        new MatrixEvent({ ...raw, type: 'm.room.redaction', redacts: '$asked' }),
+        room,
+        false
+      );
+      update();
+      expect(message().props.resolvedMessageContent).not.toHaveProperty([
+        'io.mindroom.interactive',
+      ]);
+      await pick('✅');
+      expect(record).toHaveBeenLastCalledWith(matrixClientMock, '✅');
+      await pick('🛑');
+      expect(record).toHaveBeenLastCalledWith(matrixClientMock, '🛑');
+      expect(record).toHaveBeenCalledTimes(3);
+    } finally {
+      stop();
+      edited.mockRestore();
+      latest.mockRestore();
+      send.mockRestore();
+      record.mockRestore();
+      act(() => renderer.unmount());
+    }
   }
-});
+);
 
 describe('steered reply seam', () => {
   const AGENT = '@mindroom_helper:example.org';

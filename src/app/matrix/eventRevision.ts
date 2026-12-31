@@ -5,7 +5,7 @@ import {
   isKnownRedactedEventId,
   isSameSenderEditEvent,
 } from './editEvent';
-import { getLatestEdit } from './room';
+import { getLatestEdit, isReadableEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
 
@@ -491,6 +491,30 @@ export const getReplacementRevision = (
     return undefined;
   }
   return { eventId, ts };
+};
+
+/** A readable replacement for the exact message, not its reply fallback. */
+export const getReadableReplacementRevision = (
+  room: Room,
+  id: string,
+  sender: string | undefined,
+  edit: MatrixEvent,
+  type: string
+): ReplacementRevision | undefined => {
+  const revision = getReplacementRevision(sender, edit.event);
+  const target = edit.getRelation();
+  if (
+    revision &&
+    target?.rel_type === RelationType.Replace &&
+    target.event_id === id &&
+    edit.getType() === type &&
+    (!room.roomId || !edit.getRoomId() || edit.getRoomId() === room.roomId) &&
+    !edit.isRedacted() &&
+    !isKnownRedactedEventId(room, revision.eventId) &&
+    isReadableEdit(edit)
+  )
+    return revision;
+  return undefined;
 };
 
 export const compareReplacementRevision = (

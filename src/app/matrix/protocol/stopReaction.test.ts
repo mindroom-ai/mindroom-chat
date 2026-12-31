@@ -62,6 +62,7 @@ describe('isStaleStopReactionKey', () => {
     ['streaming', 'prior', 'live'],
     ['streaming', 'later', 'ended'],
     ['running', 'tie-before', 'live'],
+    ['legacy', 'tie-before', 'ended'],
     ['approval_pending', 'tie-after', 'ended'],
   ] as const)('reads a corrected %s checkpoint with %s finish', async (status, finish, phase) => {
     const live = phase === 'live';
@@ -108,16 +109,12 @@ describe('isStaleStopReactionKey', () => {
       };
       if (finish === 'prior' || finish === 'tie-before')
         await addFinish(finish === 'prior' ? 2 : 3);
-      const run = { version: 1, status: 'running' };
-      const checkpoint = await replace(
-        '$checkpoint',
-        3,
-        status === 'running' ? undefined : status,
-        {
-          'io.mindroom.tool_trace': { synthetic: true },
-          ...(status === 'running' && { 'io.mindroom.ai_run': run }),
-        }
-      );
+      const run = { version: 1, ...(status === 'running' && { status }) };
+      const hasRun = status === 'running' || status === 'legacy';
+      const checkpoint = await replace('$checkpoint', 3, hasRun ? undefined : status, {
+        'io.mindroom.tool_trace': { synthetic: true },
+        ...(hasRun && { 'io.mindroom.ai_run': run }),
+      });
       if (finish === 'later' || finish === 'tie-after') await addFinish(finish === 'later' ? 4 : 3);
       await replace('$correction', 5);
       if (finish !== 'none' && finish !== 'prior') {
@@ -138,7 +135,7 @@ describe('isStaleStopReactionKey', () => {
       }
       expect(reply.getContent()).not.toHaveProperty(['io.mindroom.stream_status']);
       const view = display();
-      if (status === 'running') expect(view).toHaveProperty(['io.mindroom.ai_run'], run);
+      if (hasRun) expect(view).toHaveProperty(['io.mindroom.ai_run'], run);
       else expect(view).toHaveProperty(['io.mindroom.stream_status'], status);
       expect(isStaleStopReactionKey('🛑', reply)).toBe(stale);
       expect(isStopReactionCommand('🛑', reply)).toBe(live);

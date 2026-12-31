@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { getCurrentReplyPhase, getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { Reactions } from './Reactions';
 
 const { reactionRenderSpy, useMessageRenderer } = vi.hoisted(() => ({
@@ -510,7 +511,7 @@ describe('Reactions', () => {
     expect(shownLabel(renderer)).toBe('Stopping…');
   });
 
-  it('uses the displayed checkpoint for the Stop button and its resend action', async () => {
+  it.each([false, true])('uses the displayed checkpoint for Stop (legacy: %s)', async (legacy) => {
     const roomId = '!room:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId: AGENT });
     const room = new Room(roomId, mx, AGENT, { timelineSupport: true });
@@ -522,7 +523,12 @@ describe('Reactions', () => {
       event_id: '$event',
       content: { body: 'Thinking...' },
     });
-    const checkpoint = { body: 'Working...', 'io.mindroom.stream_status': 'streaming' };
+    const checkpoint = {
+      body: 'Working...',
+      ...(legacy
+        ? { 'io.mindroom.ai_run': { version: 1 } }
+        : { 'io.mindroom.stream_status': 'streaming' }),
+    };
     for (const [ts, content] of [checkpoint, { body: 'Corrected' }].entries()) {
       await room.relations.aggregateChildEvent(
         new MatrixEvent({
@@ -540,6 +546,12 @@ describe('Reactions', () => {
     }
     const stop = keepSyncedEdits(mx);
     try {
+      if (legacy) {
+        const display = getLatestMessageContent(target, getEditedEvent('$event', target, timeline));
+        expect(display).toHaveProperty(['io.mindroom.ai_run'], { version: 1 });
+        expect(target.getContent()).not.toHaveProperty(['io.mindroom.ai_run']);
+        expect(getCurrentReplyPhase(target)).toBeUndefined();
+      }
       const relations = stops([AGENT]);
       const toggle = vi.fn(async () => true);
       const renderer = render(
