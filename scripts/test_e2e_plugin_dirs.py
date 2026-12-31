@@ -27,11 +27,36 @@ printf '%s\\n' "${MINDROOM_CLIENT_PLUGINS:-}" > "$out/plugins"
 
 # Stands in for e2e-slot.sh in the suite's repository: logs its arguments.
 FAKE_SLOT = """#!/bin/sh
+[ "$2" != preflight ] || exit 0
 printf '%s\\n' "$*" >> "$SLOT_LOG"
 """
 
 # The run's command: writes what it sees, one line each.
 REPORT = 'printf "%s\\n" "$MINDROOM_CLIENT_PLUGINS" "$E2E_PLUGIN_DIRS" "$E2E_SERVER_COMMAND" > "$REPORT"'
+
+
+
+def fake_slot_ports(directory: Path) -> str:
+    """Give the inline port probe private, controllable port state, not the host's listeners."""
+    directory.mkdir()
+    (directory / "sitecustomize.py").write_text("""
+import errno
+import os
+import socket
+import sys
+from pathlib import Path
+
+if sys.argv[0] == "-":
+    class Probe(socket.socket):
+        def connect_ex(self, address):
+            if str(address[1]) == os.environ.get("SLOT_TEST_REAL_PORT"):
+                return super().connect_ex(address)
+            busy = Path(__file__).with_name(f"busy-{address[1]}")
+            return 0 if busy.exists() else errno.ECONNREFUSED
+
+    socket.socket = Probe
+""")
+    return str(directory)
 
 
 class PluginDirTestCase(unittest.TestCase):
@@ -48,11 +73,14 @@ class PluginDirTestCase(unittest.TestCase):
             **{
                 name: value
                 for name, value in os.environ.items()
-                if name not in ("E2E_PLUGIN_DIRS", "MINDROOM_CLIENT_PLUGINS", "PLAYWRIGHT_WEBKIT_EXECUTABLE")
+                if name not in ("E2E_PLUGIN_DIRS", "MINDROOM_CLIENT_PLUGINS", "PLAYWRIGHT_WEBKIT_EXECUTABLE", "E2E_PORT")
             },
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "E2E_SNAPSHOT_ROOT": str(self.snapshots),
+            "E2E_LIVE_SLOTS_DIR": str(self.tmp / "live"),
+            "E2E_AGENT_STACK_ROOT": str(self.tmp / "agents"),
             "E2E_MAX_CONCURRENT": "0",
+            "PYTHONPATH": fake_slot_ports(self.tmp / "ports"),
         }
 
     def repository(self, files: dict[str, str]) -> tuple[Path, str]:
@@ -102,7 +130,7 @@ class SlotTokenTests(PluginDirTestCase):
         self.env["E2E_MAX_CONCURRENT"] = "1"
 
     def test_missing_flock_stops_slot_without_waiting(self) -> None:
-        path = self.path_without_flock("curl", "date")
+        path = self.path_without_flock("curl", "date", "mktemp", "unlink", "python3")
         result = subprocess.run(self.command, capture_output=True, text=True, env={**self.env, "PATH": path}, timeout=30)
         self.assertEqual(result.returncode, 2, result.stderr)
         diagnostics = [line for line in result.stderr.splitlines() if line.startswith("e2e-slot 98:")]
@@ -140,7 +168,12 @@ class SlotPreviewTests(PluginDirTestCase):
         self.snapshots = self.tmp / "snapshots café"
         self.env["E2E_SNAPSHOT_ROOT"] = str(self.snapshots)
         self.app, self.sha = self.repository(
-            {"scripts/e2e-slot.sh": "", "scripts/private-dir.sh": "", "e2e/docker-compose.yaml": "services: {}\n"},
+            {
+                "scripts/e2e-slot.sh": "",
+                "scripts/private-dir.sh": "",
+                "scripts/agent-stack/stack.py": "pass\n",
+                "e2e/docker-compose.yaml": "services: {}\n",
+            },
         )
         self.tree = self.snapshots / "slot-98"
         self.copies = self.tree / "e2e-plugins"

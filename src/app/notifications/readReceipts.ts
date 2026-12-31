@@ -30,6 +30,7 @@ import {
 } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
+import { isThreadSummaryEvent } from '../matrix/protocol/threadSummary';
 import {
   exactThreadReceiptState,
   provenRoomReceiptTs,
@@ -434,15 +435,17 @@ const threadReceiptReads = (
 const receiptReachesKnownTail = (
   thread: Thread,
   target: MatrixEvent,
-  loadedTail?: readonly MatrixEvent[]
+  loadedTail?: readonly MatrixEvent[],
+  ignoreTitleNotices = false
 ): boolean => {
   const { room } = thread;
   const isLater = (event: MatrixEvent | undefined) =>
     !!event && event.getId() !== target.getId() && event.getTs() >= target.getTs();
   const followsTarget = (event: MatrixEvent) =>
     isConfirmedReply(event, room)
-      ? (event.getId() !== target.relationEventId && isLater(event)) ||
-        isLater(finishingEditOf(event, thread))
+      ? (!ignoreTitleNotices || !isThreadSummaryEvent(event)) &&
+        ((event.getId() !== target.relationEventId && isLater(event)) ||
+          isLater(finishingEditOf(event, thread)))
       : isConfirmedFinishingEdit(event) && isLater(event);
   return (
     loadedTail !== undefined &&
@@ -622,9 +625,11 @@ const readShownThreadReplies = async (
           : seen;
       const parent = shown.find((event) => event.getId() === target.relationEventId);
       if (thread && threadReceiptReads(room, thread, userId, target, parent)) return;
-      await send(
-        sendOwnReceipt(() => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent))
-      );
+      const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
+      // The room can be live before this thread's tail is shown or even loaded.
+      const threadShown = shown.filter((event) => event.threadRootId === rootId);
+      const reachesTail = thread && receiptReachesKnownTail(thread, target, threadShown, true);
+      await send(reachesTail ? sendOwnReceipt(sendTarget) : sendTarget());
     })
   );
 };

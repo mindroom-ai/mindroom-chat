@@ -1,5 +1,6 @@
 import { MatrixEvent, ReceiptType, RelationType } from 'matrix-js-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import * as unread from '../matrix/state/roomToUnread';
 import { markShownThreadRepliesAsRead } from './readReceipts';
 
 // The classic view shows thread replies among the room's rows; reading them there reads each
@@ -97,6 +98,9 @@ describe('markShownThreadRepliesAsRead', () => {
     const b1 = reply('$b1', 4, '$b');
     const mx = setup([thread('$a', [a1, a2]), thread('$b', [b1])]);
 
+    const wrapReceipt = vi.spyOn(unread, 'sendOwnReceipt');
+    onTestFinished(() => wrapReceipt.mockRestore());
+
     // The classic view asks to read each reply as it arrives.
     await Promise.all(
       [a1, b1, a2].map((shown) =>
@@ -105,6 +109,7 @@ describe('markShownThreadRepliesAsRead', () => {
     );
 
     expect(receipts(mx).sort()).toEqual(['$a2 $a', '$b1 $b']);
+    expect(wrapReceipt).toHaveBeenCalledTimes(2);
   });
 
   it('reads a finished streamed reply up to its finishing edit, privately when asked', async () => {

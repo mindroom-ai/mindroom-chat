@@ -174,7 +174,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'compact-view',
       'threads',
       'What does the Compact view switch do?',
-      `Use “${t('mindroomUi.threads.mindroomRoomViewHeader.compactView')}” in the room header or the ${roomMenu} when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault')}” in the menu when offered to clear your personal choice.`,
+      `Use “${t('mindroomUi.threads.mindroomRoomViewHeader.compactView')}” in the room header or the ${roomMenu} when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. When a thread fills the room, use “${t('thread.back')}” in its header to leave it, or swipe back from inside the thread on a phone, iPad, or Android tablet. Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault')}” in the menu when offered to clear your personal choice.`,
       ['layout', 'toggle', 'timeline'],
     ],
     activity: [
@@ -567,7 +567,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'add-api-key',
       'connections',
       'How do I add or replace an API key?',
-      `${openConnections}. Under “Agent Keys”, if your server offers it, expand an agent whose keys you can manage. For a service in its list, choose “Set key”, or open its “More actions” menu (⋯) for “Replace key” or “Use an API key instead” (“Use an API key instead of the account” if an account is connected); paste the key and press “Save”. For a new service, choose “Add service” and pick a preset or fill in the details. Choose “Paste a token instead” if the form offers it, enter the key, and press “Save service”. If the form shows accounts instead of a key field, choose “The account your tools use”, save the service, and add the key from its row as above. Services with a separate account or a GitHub App don’t take keys. MindRoom adds each key to matching requests the agent’s commands make; it doesn’t change which model the agent uses.`,
+      `${openConnections}. Under “Agent Keys”, if your server offers it, expand an agent whose keys you can manage. For a service in its list, choose “Set key”, or open its “More actions” menu (⋯) for “Replace key” or “Use an API key instead” (“Use an API key instead of the account” if an account is connected); paste the key and press “Save”. For a new service, choose “Add service” and pick a preset or fill in the details. Choose “Paste a token instead” if the form offers it, enter the key, and press “Save service”. If the form shows accounts instead of a key field, choose “The account your tools use”, save the service, and add the key from its row as above. Services with a separate account or a GitHub App don’t take keys. MindRoom adds each key to matching requests the agent’s commands make; it doesn’t change which model the agent uses. If you ask the agent in chat to change a rule, read the destination and how the key is sent before choosing “${t('mindroomUi.messages.approvalDecisionControls.approve')}” or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”.`,
       ['connect', 'credential', 'provider', 'token', 'secret', 'openai'],
       link('connections/keys', 'Agent Keys')
     ),
