@@ -1461,64 +1461,117 @@ it('masks a cached revision for an SDK overlay and retires RAM when the edit com
   }
 });
 
-it('releases a live edit mask when a peer wins the repair CAS', async () => {
-  const session = 'persistent-peer-repair';
-  const original = raw(active, '$original', 'before revision');
-  const edit = {
-    ...raw(active, '$edit', '* repaired revision'),
-    origin_server_ts: 3,
-    content: {
-      msgtype: 'm.text',
-      body: '* repaired revision',
-      'm.new_content': { msgtype: 'm.text', body: 'repaired revision' },
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
-    },
-  };
-  await saveRoomEventsToCacheCommitted(session, active, [original]);
-  const {
-    mx,
-    rooms: [room],
-  } = fakeClient([active]);
-  await room!.addLiveEvents([new MatrixEvent(original)], { addToState: false });
-  const history = start(mx, session);
-  let peer: ReturnType<typeof start> | undefined;
-  const unblock = deferred<void>();
-  try {
-    await settled(history);
-    const event = new MatrixEvent(edit);
-    await room!.addLiveEvents([event], { addToState: false });
-    mx.emit(ClientEvent.Event, event);
-    const query = parseRecallQuery('repaired');
-    await vi.waitFor(async () => expect(await searchRanks(history, query, false)).toHaveLength(1));
-    expect(history.entries.size).toBe(1);
+it.each(['standalone peer', 'folded local', 'folded peer'] as const)(
+  'releases a live edit mask after a %s repair',
+  async (mode) => {
+    const folded = mode !== 'standalone peer';
+    const peerWins = mode !== 'folded local';
+    const session = `persistent-repair-${mode}`;
+    const original = raw(active, '$original', 'before revision');
+    const reply = {
+      ...original,
+      content: { ...original.content, 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+    };
+    const edit = {
+      ...replacement(active, '$edit', original.event_id, 'repaired revision'),
+      origin_server_ts: 4,
+    };
+    const key = recallTargetKey('message', active, original.event_id);
+    const {
+      mx,
+      rooms: [room],
+    } = fakeClient([active]);
+    if (folded) await saveThreadEventsToCacheCommitted(session, active, '$root', [reply]);
+    else {
+      await saveRoomEventsToCacheCommitted(session, active, [original]);
+      await room!.addLiveEvents([new MatrixEvent(original)], { addToState: false });
+    }
+    const history = start(mx, session);
+    let peer: ReturnType<typeof start> | undefined;
+    const unblock = deferred<void>();
+    try {
+      await settled(history);
+      const event = new MatrixEvent(edit);
+      if (!folded) await room!.addLiveEvents([event], { addToState: false });
+      mx.emit(ClientEvent.Event, event);
+      const query = parseRecallQuery('repaired');
+      await vi.waitFor(async () =>
+        expect(await searchRanks(history, query, false)).toHaveLength(1)
+      );
+      expect(history.entries.size).toBe(1);
 
-    const send = history.worker.send;
-    let blocked = false;
-    vi.spyOn(history.worker, 'send').mockImplementation(async (work) => {
-      if (work.action === 'commit' && !blocked) {
-        blocked = true;
-        await unblock.promise;
+      const send = history.worker.send;
+      let blocked = false;
+      let committed = false;
+      const workSeen = vi.spyOn(history.worker, 'send').mockImplementation(async (work) => {
+        if (peerWins && work.action === 'commit' && !blocked) {
+          blocked = true;
+          await unblock.promise;
+        }
+        const result = await send(work);
+        if (work.action === 'commit' && result?.admitted?.includes(key)) committed = true;
+        return result;
+      });
+      const writeFolded = async (replacement: typeof edit) => {
+        const saved = source.persistThreadEventCacheSnapshotCommitted({
+          sessionId: session,
+          room: room!,
+          threadId: '$root',
+          events: [new MatrixEvent(reply), new MatrixEvent(replacement)],
+        });
+        expect(saved.rawEvents).toMatchObject([
+          {
+            event_id: original.event_id,
+            unsigned: { 'm.relations': { 'm.replace': replacement } },
+          },
+        ]);
+        expect(await saved.write).toBe(true);
+      };
+      if (!peerWins) {
+        // Same ID and rendered text, but this receipt does not prove the live wire revision.
+        await writeFolded({ ...edit, origin_server_ts: 3 });
+        await vi.waitFor(() => expect(committed).toBe(true));
+        await saveRoomEventsToCacheCommitted(session, active, [raw(active, '$barrier', 'barrier')]);
+        await vi.waitFor(async () =>
+          expect(await searchRanks(history, parseRecallQuery('barrier'), false)).toHaveLength(1)
+        );
+        const overlay = history.entries.get(key);
+        expect(overlay?.text).toBe('repaired revision');
+        expect(await history.evidence(overlay!)).toBeUndefined();
       }
-      return send(work);
-    });
-    await saveRoomEventsToCacheCommitted(session, active, [edit]);
-    await vi.waitFor(() => expect(blocked).toBe(true));
-    peer = start(fakeClient([active]).mx, session);
-    await settled(peer);
-    const expected = await searchRanks(peer, query, false);
-    expect(expected).toHaveLength(1);
-    unblock.resolve();
-    await vi.waitFor(async () => {
-      expect(history.entries.size).toBe(0);
-      expect(await searchRanks(history, query, false)).toEqual(expected);
-    });
-    expect(await searchRanks(history, parseRecallQuery('before'), false)).toEqual([]);
-  } finally {
-    unblock.resolve();
-    peer?.stop();
-    history.stop();
+      if (folded) await writeFolded(edit);
+      else await saveRoomEventsToCacheCommitted(session, active, [edit]);
+      if (peerWins) {
+        await vi.waitFor(() => expect(blocked).toBe(true));
+        peer = start(fakeClient([active]).mx, session);
+        await settled(peer);
+        expect(await searchRanks(peer, query, false)).toHaveLength(1);
+        unblock.resolve();
+      }
+      await vi.waitFor(async () => {
+        expect(history.entries.size).toBe(0);
+        expect(await searchRanks(history, query, false)).toMatchObject([{ key }]);
+        const revised = (await history.resolve([key])).get(key);
+        expect(revised).toMatchObject({
+          text: 'repaired revision',
+          sourceIds: ['$original', '$edit'],
+        });
+        expect(history.semanticCurrent(revised!)).toBe(true);
+        expect(await history.evidence(revised!)).toBeDefined();
+      });
+      if (folded) {
+        expect(workSeen.mock.calls).toContainEqual([
+          expect.objectContaining({ action: 'commit', dirty: ['$original'] }),
+        ]);
+      }
+      expect(await searchRanks(history, parseRecallQuery('before'), false)).toEqual([]);
+    } finally {
+      unblock.resolve();
+      peer?.stop();
+      history.stop();
+    }
   }
-});
+);
 
 it('reuses clean postings when the SDK replaces a joined Room with the same ID', async () => {
   const session = 'persistent-room-replacement';

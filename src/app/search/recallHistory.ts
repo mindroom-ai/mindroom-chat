@@ -737,9 +737,13 @@ export function startRecallHistory(
         return [id, { live, edits: new Set(edits) }] as const;
       })
     );
-    for (const event of scan.live.values()) {
+    const checkRedacted = new Set(ids.filter((id) => scan.removed.has(id)));
+    for (const [id, event] of scan.live) {
       const owner = editTarget(event);
-      if (owner) work.get(owner)?.edits.add(event);
+      const target = owner ? work.get(owner) : undefined;
+      if (!owner || !target) continue;
+      target.edits.add(event);
+      if (scan.masked.has(id)) checkRedacted.add(id).add(owner);
     }
     const needed = [
       ...new Set([
@@ -750,21 +754,21 @@ export function startRecallHistory(
       ]),
     ];
     const [{ receipts, queued }, docs, redacted] = await Promise.all([
-      disk.store.reconcileSources(room.roomId, needed, ids),
+      disk.store.reconcileSources(room.roomId, needed, needed),
       ids.some((id) => keywordKeys(room.roomId, id).some((key) => entries.has(key)))
         ? diskEntries(scan, ids, manifest)
         : undefined,
-      readCachedRedactedEventIds(
-        sessionId,
-        room.roomId,
-        ids.filter((id) => scan.removed.has(id))
-      ),
+      readCachedRedactedEventIds(sessionId, room.roomId, [...checkRedacted]),
     ]);
-    const clean: string[] = [];
+    const dirty = new Set(needed.filter((_, i) => queued[i] !== undefined));
+    const pending = (id: string) => dirty.has(id) || scan.pending.has(id);
+    const blocked = (id: string) =>
+      pending(id) || scan.removed.has(id) || redacted.has(id) || isKnownRedactedEventId(room, id);
+    const clean = new Set<string>();
     const changedIds: string[] = [];
     const rebase: string[] = [];
     await Promise.all(
-      ids.map(async (id, i) => {
+      ids.map(async (id) => {
         const { live, edits } = work.get(id)!;
         const receipt = receipts.get(id);
         const matchesEntries = keywordKeys(room.roomId, id).every((key) => {
@@ -774,10 +778,11 @@ export function startRecallHistory(
         const matchesTitle =
           !scan.liveTitles.has(id) ||
           receipt?.summary === (await keywordSummaryStamp(scan.winners.get(id)));
+        const removed = scan.removed.has(id) && redacted.has(id);
         if (
-          queued[i] === undefined &&
+          !dirty.has(id) &&
           matchesTitle &&
-          (redacted.has(id) ||
+          (removed ||
             (!scan.removed.has(id) &&
               (await matchesKeywordLive(live, receipt)) &&
               (
@@ -786,20 +791,44 @@ export function startRecallHistory(
                 )
               ).every(Boolean)))
         ) {
-          if (matchesEntries || redacted.has(id)) clean.push(id);
-          else if (!project && !rebased) rebase.push(id);
+          if (matchesEntries || removed) {
+            const bundledId = receipt?.bundle?.eventId;
+            const edit = bundledId ? scan.live.get(bundledId) : undefined;
+            if (
+              !removed &&
+              bundledId &&
+              edit &&
+              edits.has(edit) &&
+              editTarget(edit) === id &&
+              scan.masked.has(bundledId) &&
+              !receipts.has(bundledId)
+            ) {
+              // The owner's exact bundle passed matchesKeywordEdit above; there is no edit row.
+              if (
+                blocked(id) ||
+                blocked(bundledId) ||
+                [...edits].some((edit) => pending(edit.getId() ?? ''))
+              ) {
+                changedIds.push(id);
+                return;
+              }
+              clean.add(bundledId);
+            }
+            clean.add(id);
+          } else if (!project && !rebased) rebase.push(id);
           else changedIds.push(id);
         } else changedIds.push(id);
       })
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
-    const retired = unmask(scan, clean);
+    const retired = unmask(scan, [...clean]);
     // The accepted posting replaces the overlay, regardless of which tab committed it.
     if (scan.ready && manifest === disk.state.epoch && retired.length) onDurableKeys?.(retired);
     // A newly committed relation can supersede RAM even when the live original still matches.
     if (rebase.length)
       return (await process(scan, rebase)) && reconcile(scan, rebase, false, manifest, true);
-    return !project || !changedIds.length || process(scan, changedIds);
+    const remaining = changedIds.filter((id) => !clean.has(id));
+    return !project || !remaining.length || process(scan, remaining);
   };
   const pressureDone = (pressure: Pressure | undefined) =>
     pressure?.cursor === null && pressure.dirtyAfter === null;
