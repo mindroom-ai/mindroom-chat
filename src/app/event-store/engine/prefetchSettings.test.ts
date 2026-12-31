@@ -235,7 +235,7 @@ describe('MindRoom local settings storage', () => {
     const unsubscribe = store.sub(prefetchSettingsAtom, () => {
       seenBySubscriber = getCacheStoreByteBudget();
     });
-    const largest = CACHE_BYTE_BUDGET_PRESETS[4];
+    const largest = Math.max(...CACHE_BYTE_BUDGET_PRESETS);
     store.set(prefetchSettingsAtom, {
       ...store.get(prefetchSettingsAtom),
       cacheBudgetBytes: largest,
@@ -244,6 +244,10 @@ describe('MindRoom local settings storage', () => {
 
     expect(seenBySubscriber).toBe(largest);
     expect(getCacheStoreByteBudget()).toBe(largest);
+    expect(JSON.parse(values.get('mindroomSettings') ?? '{}')).toMatchObject({
+      v: 3,
+      cacheBudgetBytes: largest,
+    });
 
     __setCacheStoreByteBudgetForTests(123);
     expect(getCacheStoreByteBudget()).toBe(123);
