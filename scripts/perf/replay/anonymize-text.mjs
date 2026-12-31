@@ -45,11 +45,11 @@ const codeWords = set(
 );
 // src/app/ui/toolNames.ts and MindRoom built-in tools.
 const tools = set(
-  `read_file read_file_chunk write_file save_file edit_file replace_file_chunk grep search_content search_files find_files ls list_files run_shell_command bash shell run_shell read_url read crawl scrape_webpage search_google search_news google_search web_search duckduckgo_search search_web search_memories list_memories get_memory add_memory update_memory delete_memory matrix_message schedule schedule_tool_call list_schedules edit_schedule cancel_schedule run_subagent continue_subagent spawn_subagent list_subagents send_subagent_message wait_for_subagent submit_task get_task cancel_task ask_question send_file read_skill load_skill list_skills use_skill execute_workflow run_workflow sleep think view_image generate_image generate_audio request_secret request_approval manage_todos todo job skill workflow_read workflow_write file_search requests web run_python agent_task fetch_url memory schedule_task list_jobs get_job cancel_job get_current_time room_info send_message download_file upload_file create_canvas read_canvas update_canvas list_agents create_trigger read_trigger update_trigger delete_trigger list_triggers attachment browser browser_control browser_read call_tool chat_ui code_mode compact_context complete_goal desktop_control desktop_read egress_credentials matrix_api_read matrix_api_write matrix_room matrix_voice_message pull_requests read_tool_output report_publishing run_desktop_shell scheduler search_knowledge_base serper skill_manage start_goal steer_subagent temporary_secrets thread_links thread_resolution thread_snooze thread_summary thread_tags thread_worktree tool_search triggers_read triggers_write view_file wait_goal website_read_url workflow`
+  `read_file read_file_chunk write_file save_file edit_file replace_file_chunk grep search_content search_files find_files ls list_files run_shell_command bash shell run_shell contacts_write edit_egress_service read_url read crawl scrape_webpage search_google search_news google_search web_search duckduckgo_search search_web search_memories list_memories get_memory add_memory update_memory delete_memory matrix_message schedule schedule_tool_call list_schedules edit_schedule cancel_schedule run_subagent continue_subagent spawn_subagent list_subagents send_subagent_message wait_for_subagent submit_task get_task cancel_task ask_question send_file read_skill load_skill list_skills use_skill execute_workflow run_workflow sleep think view_image generate_image generate_audio request_secret request_approval manage_todos todo job skill workflow_read workflow_write file_search requests web run_python agent_task fetch_url memory schedule_task list_jobs get_job cancel_job get_current_time room_info send_message download_file upload_file create_canvas read_canvas update_canvas list_agents create_trigger read_trigger update_trigger delete_trigger list_triggers attachment browser browser_control browser_read call_tool chat_ui code_mode compact_context complete_goal desktop_control desktop_read egress_credentials matrix_api_read matrix_api_write matrix_room matrix_voice_message pull_requests read_tool_output report_publishing run_desktop_shell scheduler search_knowledge_base serper skill_manage start_goal steer_subagent temporary_secrets thread_links thread_resolution thread_snooze thread_summary thread_tags thread_worktree tool_search triggers_read triggers_write view_file wait_goal website_read_url workflow`
 );
 // src/app/approvals/argumentFields.ts, LiveStepRow.tsx and the common MindRoom tool inputs.
 const argumentKeys = set(
-  `command args arguments path paths file file_path file_name filename query pattern regex url urls question prompt task action tool tool_name key keys value values text content message input output title description agent agent_name room room_id thread thread_id user user_id to cc bcc recipient recipients channel chat target contact_id subject event event_id reply_id scope options limit offset page count recursive max_results max_bytes timeout timeout_ms cwd workdir working_directory name operation method body params headers format status result success error summary reason detail data type stdout stderr exit_code returncode truncated done start end start_line end_line line_number include exclude glob encoding mode language background enabled schedule cron timezone priority id agent_id job_id run_id workflow_id skill_name`
+  `command args arguments path paths file file_path file_name filename query pattern regex url urls question prompt task action tool tool_name key keys value values text content message input output title description agent agent_name room room_id thread thread_id user user_id to cc bcc recipient recipients channel chat target contact_id party subject event event_id reply_id scope options limit offset page count recursive max_results max_bytes timeout timeout_ms cwd workdir working_directory name operation method body params headers format status result success error summary reason detail data type stdout stderr exit_code returncode truncated done start end start_line end_line line_number include exclude glob encoding mode language background enabled schedule cron timezone priority id agent_id job_id run_id workflow_id skill_name`
 );
 const triggerPayloadKeys = set('kind source_type'); // triggerWake.ts reads these two labels.
 const languages = set(
@@ -147,15 +147,28 @@ const modelFamilies = set(`
 const modelProviders = set(`
   openai anthropic google xai meta alibaba ollama openrouter azure bedrock vertex groq together cohere
 `);
-const modelParts = set(`
-  flash pro ultra lite mini nano instruct chat coder turbo thinking preview latest auto default oss
-  none minimal low medium high xhigh nonthinking reasoner distilled
-`);
-const familyPrefix = new RegExp(
-  `^(?:(?:${[...modelProviders].join('|')})[/:])?(?:${[...modelFamilies].join('|')})\\d{0,2}(?![\\p{L}\\p{Nd}])(?:[-._ ](?:${[...modelParts].join('|')}|v?\\d{1,2}o?|\\d{1,3}[bkmt])(?![\\p{L}\\p{Nd}]))*`,
-  'iu'
+// Only complete public model IDs may expose version numbers or release dates.
+const day = '(?:0[1-9]|[12]\\d|3[01])';
+const month = '(?:0[1-9]|1[0-2])';
+const publicModel = [
+  new RegExp(
+    `^(?:gpt-(?:3\\.5-turbo|4(?:o(?:-mini)?|\\.1(?:-mini|-nano)?|-turbo)?|5(?:\\.[1-5])?(?:-mini|-nano|-pro)?)|o[134](?:-mini|-pro)?)(?:-20\\d{2}-${month}-${day})?$`
+  ),
+  new RegExp(
+    `^claude-(?:3(?:-[57])?-(?:opus|sonnet|haiku)|(?:opus|sonnet|haiku)-4(?:-[0-9])?)(?:-20\\d{2}${month}${day})?$`
+  ),
+  new RegExp(
+    `^gemini-(?:1\\.5|2\\.[05]|3(?:\\.1)?)-(?:pro|flash(?:-lite)?)(?:-preview(?:-${month}-${day})?)?$`
+  ),
+  /^(?:deepseek-(?:r1|v3|chat|reasoner)|grok-(?:[234](?:-mini|-fast)?|4\.1-fast))$/,
+  /^qwen-?(?:2(?:\.5)?|3(?:\.[123])?)-(?:0\.5|1\.5|3|4|7|8|14|30|32|72|235)b(?:-instruct|-a3b|-a22b)?$/,
+  /^llama-?(?:2|3(?:\.[123])?)-(?:1|3|7|8|11|13|70|90|405)b(?:-instruct|-chat)?$/,
+];
+const modelFamilyHead = new RegExp(
+  `^(?:[^/:]+[/:])?(${[...modelFamilies].join('|')})(?![a-z])`,
+  'i'
 );
-const escapePart = (v) => Buffer.from(v).toString('hex').replace(/../g, '%$&');
+const escapePart = (v) => Buffer.from(v).toString('hex').toUpperCase().replace(/../g, '%$&');
 function safeAttr(key, value) {
   if (
     /^(?:start|value|rowspan|colspan|width|height|x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|opacity|offset|stroke-width|stroke-opacity|fill-opacity|data-mindroom-paste-chars)$/.test(
@@ -470,12 +483,10 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       : v.startsWith('mindroom_')
         ? `mindroom_${opaqueId(v.slice(9))}`
         : opaqueId(v);
-  function webPort(port, scheme) {
+  function webPort(port) {
     if (!port) return '';
     const raw = port.slice(1);
     const value = Number(raw);
-    if (value === { 'http://': 80, 'https://': 443, 'ftp://': 21 }[scheme.toLowerCase()])
-      return port;
     if (!ports.has(value)) {
       const digits = Math.min(String(value).length, 5);
       const min = digits === 1 ? 0 : 10 ** (digits - 1);
@@ -487,9 +498,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     }
     return `:${String(ports.get(value)).padStart(raw.length, '0')}`;
   }
-  function webHost(v, scheme) {
+  function webHost(v) {
     const [, hostname = v, explicitPort = ''] = /^(\[[^\]]+\]|[^:]+)(:\d+)?$/.exec(v) ?? [];
-    const port = webPort(explicitPort, scheme);
+    const port = webPort(explicitPort);
     const plain = hostname.replace(/\.$/, '').toLowerCase();
     if (plain === viewerDomain?.toLowerCase().replace(/:\d+$/, '')) return viewerAlias + port;
     if (publicHosts.has(plain)) return hostname + port;
@@ -586,13 +597,40 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     }
   }
   const repoPart = (v) => opaqueId(v.toLowerCase());
+  const webUrl = /^(https?:\/\/|ftp:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
   function rewriteUrl(value) {
-    if (urls.has(value)) return urls.get(value);
     const bare = /^www\./i.test(value);
-    // Keep the written authority; URL serialization strips explicit default ports.
-    const match = /^(https?:\/\/|ftp:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(
-      bare ? `https://${value}` : value
-    );
+    const written = bare ? `https://${value}` : value;
+    const parsed = URL.parse(written);
+    const original = webUrl.exec(written);
+    if (!parsed || !original) return urlAlias(value);
+    const [, scheme, authority, path, query, hash] = original;
+    const canonical = urlAlias(parsed.href);
+    const [, , aliasedAuthority, aliasedPath, aliasedQuery = '', aliasedHash = ''] =
+      webUrl.exec(canonical);
+    const port = /:(\d+)$/.exec(authority)?.[1];
+    const host = !port
+      ? aliasedAuthority
+      : !parsed.port
+        ? `${aliasedAuthority}:${port}`
+        : aliasedAuthority.replace(/:(\d+)$/, (_, n) => `:${n.padStart(port.length, '0')}`);
+    const spelling = (alias, source) =>
+      /[\u0080-\u{10FFFF}]/u.test(source ?? '')
+        ? alias.replace(/(?:%[89a-f][\da-f])+/gi, (part) => decode(part))
+        : alias;
+    const result =
+      scheme +
+      host +
+      (path ? spelling(aliasedPath, path) : '') +
+      spelling(aliasedQuery, query) +
+      spelling(aliasedHash, hash);
+    // Some spellings (for example backslashes in a web path) normalize more than we can project.
+    const alias = URL.parse(result)?.href === URL.parse(canonical)?.href ? result : canonical;
+    return bare ? alias.slice(8) : alias;
+  }
+  function urlAlias(value) {
+    if (urls.has(value)) return urls.get(value);
+    const match = webUrl.exec(value);
     let result;
     if (value.startsWith('mxc://')) result = id(value);
     else if (value.startsWith('mailto:'))
@@ -646,9 +684,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
           : matrix && hash
             ? `#${mlink(hash.slice(1))}`
             : pathPart(hash);
-      result = `${scheme}${user}${webHost(host, scheme)}${matrix ? mlink(path) : pathname}${search}${anchor}`;
+      result = `${scheme}${user}${webHost(host)}${matrix ? mlink(path) : pathname}${search}${anchor}`;
     } else result = pathPart(value);
-    if (bare) result = result.slice(8);
     urls.set(value, result);
     return result;
   }
@@ -685,22 +722,28 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       value.slice(0, value.length - ext.length).replace(pathTokens, (s) => {
         if (!s.startsWith('%')) return pathWord(s);
         const decoded = decode(s);
-        if (decoded === s)
-          return s.replace(
-            /%[a-f\d]{2}/gi,
-            () => `%${(97 + Math.floor(random() * 26)).toString(16)}`
-          );
+        if (decoded === s) return alias(s, '', 'hex');
         return escapePart(decoded.replace(pathWords, pathWord));
       }) + ext
     );
   }
   const pasteName = (v) =>
     v.replace(fileToken, (name) => `mindroom-${opaqueId(name.slice(9, -4))}.txt`);
-  const model = (value, context) => {
-    if (modelProviders.has(value.toLowerCase())) return value;
-    const prefix = familyPrefix.exec(value)?.[0] ?? '';
-    return prefix + value.slice(prefix.length).replace(words, (part) => fit(part, context));
-  };
+  function model(value, context) {
+    const lower = value.toLowerCase();
+    const [provider, name, extra] = lower.split(/[/:]/);
+    if (
+      modelProviders.has(lower) ||
+      (extra === undefined &&
+        publicModel.some((re) => re.test(name && modelProviders.has(provider) ? name : lower)))
+    )
+      return value;
+    const family = modelFamilyHead.exec(value);
+    const rewrite = (part) => part.replace(words, (word) => fit(word, context));
+    if (!family) return rewrite(value);
+    const at = family[0].length - family[1].length;
+    return rewrite(value.slice(0, at)) + family[1] + rewrite(value.slice(family[0].length));
+  }
   function tool(v) {
     return tools.has(v)
       ? v
@@ -811,19 +854,29 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         : replacement;
     });
   }
-  function number(value, context) {
+  function number(value) {
     const printed = String(value);
-    const valid = (n) => Number.isFinite(n) && n !== value && String(n).length === printed.length;
-    const result = Number(numberText(printed, context));
-    if (valid(result)) return result;
-    // Canonical JSON serialization can drop digits or change exponent notation after rounding.
-    for (const { index } of printed.matchAll(/\d/g)) {
-      for (const digit of letters[2]) {
-        const candidate = Number(printed.slice(0, index) + digit + printed.slice(index + 1));
-        if (valid(candidate)) return candidate;
-      }
+    const shape = (v) => v.replace(/\d/g, '#');
+    const expected = shape(printed);
+    const digits = printed.match(/^(-?)(\d+)(?:\.(\d+))?(e[+-])?(\d+)?$/);
+    if (!digits) throw new Error('Cannot scrub an unrepresentable argument number');
+    const [, sign, whole, fraction, exponent, power] = digits;
+    const zeros = whole === '0' ? (fraction?.match(/^0+/)?.[0] ?? '') : '';
+    const fresh = (length, first = 0, last = 0) =>
+      Array.from({ length }, (_, i) =>
+        pick(letters[2].slice((i === 0 && first) || (i === length - 1 && last) ? 1 : 0))
+      ).join('');
+    for (let i = 0; i < 256; i++) {
+      const mantissa =
+        (whole === '0' && fraction ? '0' : fresh(whole.length, whole !== '0')) +
+        (fraction ? `.${zeros + fresh(fraction.length - zeros.length, Boolean(zeros), 1)}` : '');
+      const candidate = Number(
+        sign + mantissa + (exponent ? exponent + fresh(power.length, 1) : '')
+      );
+      if (candidate !== value && shape(String(candidate)) === expected) return candidate;
     }
-    throw new Error('No same-length substitute for an argument number');
+    if ((whole + (fraction ?? '')).replace(/^0+|0+$/g, '').length <= 2) return value;
+    throw new Error('No same-shape substitute for an argument number');
   }
   function json(value, context, keepTopKeys, fieldAliases) {
     if (!isJson(value)) return undefined;
@@ -841,7 +894,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         const decoded = JSON.parse(match);
         if (key && depth === 1) {
           topKey = decoded;
-          if (keepTopKeys?.has(decoded) || fieldAliases?.has(decoded)) return match;
+          if (keepTopKeys?.has(decoded.toLowerCase()) || fieldAliases?.has(decoded)) return match;
         }
         const output =
           (!key && depth === 1 ? fieldAliases?.get(topKey) : undefined) ?? plain(decoded, context);
@@ -877,7 +930,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         return parts
           .map((part, i) => {
             const param = value.slice(part.index + part[0].length, parts[i + 1]?.index);
-            const label = argumentKeys.has(part[1])
+            const label = argumentKeys.has(part[1].toLowerCase())
               ? part[0]
               : part[0].replace(part[1], (key) => plain(key, context));
             return label + (json(param, context, argumentKeys) ?? plain(param, context));

@@ -905,7 +905,17 @@ test('capture: saves SDK-style previews and favicon media, including links from 
             [ROOM_ID]: {
               timeline: {
                 events: [
-                  message('$original', { body: 'Unedited message' }),
+                  {
+                    ...message('$original', { body: 'Unedited message' }),
+                    unsigned: {
+                      'm.relations': {
+                        'm.replace': {
+                          ...message('$bundled', { body: `${article}#bundled` }),
+                          origin_server_ts: ts + 180_000,
+                        },
+                      },
+                    },
+                  },
                   {
                     ...message('$html', {
                       'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },

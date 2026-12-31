@@ -78,19 +78,34 @@ export function parseMxcUri(uri) {
   return server && mediaId ? { mxcUri: `mxc://${server}/${mediaId}`, server, mediaId } : null;
 }
 
-function visitRecords(value, visit, context) {
+function visitRecords(value, visit, context, key) {
   if (isRecord(value)) {
-    context = visit(value, context);
-    value = Object.values(value);
+    context = visit(value, context, key);
+    for (const [name, child] of Object.entries(value)) visitRecords(child, visit, context, name);
+  } else if (Array.isArray(value)) {
+    for (const child of value) visitRecords(child, visit, context);
   }
-  if (Array.isArray(value)) for (const child of value) visitRecords(child, visit, context);
 }
 
-function messageTime(event, times, fallback) {
+export function messageTime(event, times, fallback, bundled) {
   const relation = event.content?.['m.relates_to'];
   if (relation?.rel_type === 'm.replace' && times.has(relation.event_id))
     return times.get(relation.event_id);
+  if (bundled && fallback !== undefined) return fallback;
   return Number.isFinite(event.origin_server_ts) ? event.origin_server_ts : fallback;
+}
+
+export function messageTimes(value) {
+  const times = new Map();
+  visitRecords(value, (event) => {
+    if (
+      typeof event.type === 'string' &&
+      typeof event.event_id === 'string' &&
+      Number.isFinite(event.origin_server_ts)
+    )
+      times.set(event.event_id, event.origin_server_ts);
+  });
+  return times;
 }
 
 /** Collect deduplicated `mxc://` refs, prioritizing `io.mindroom.long_text` sidecars over media. */
@@ -138,9 +153,11 @@ export function extractMxcReferences(
     (sync) => Object.values(sync?.rooms?.join ?? {})
   );
   const events = sections.map((room) => [room?.state?.events, room?.timeline?.events]);
-  visitRecords([events, snapshot?.rooms], (event) => {
+  visitRecords([events, snapshot?.rooms], (event, inherited, key) => {
+    const ts = messageTime(event, times, inherited, key === 'm.replace');
     if (typeof event.type === 'string' || typeof event.event_id === 'string')
-      visitContent(event.content, messageTime(event, times));
+      visitContent(event.content, ts);
+    return ts;
   });
   visitRecords(hydrated, (value) => visitContent(value));
   return [...byKey.values()].sort((a, b) => a.priority - b.priority || a.key.localeCompare(b.key));
@@ -341,32 +358,44 @@ export function previewKey(value, ts) {
   return ts === undefined ? url.href : `${Math.floor(ts / 60_000) * 60_000}_${url.href}`;
 }
 
-function collectPreviewUrls(value, urls, times, timestamp = 0) {
+export function lookupPreviewKey(previews, url, ts) {
+  const key = previewKey(url);
+  if (!key) return;
+  if (Number.isFinite(ts)) {
+    const timed = previewKey(url, ts);
+    if (Object.hasOwn(previews, timed)) return timed;
+  }
+  if (Object.hasOwn(previews, key)) return key;
+}
+
+export function messageLinks(value, html) {
+  const body = decodeUrlEntities(value);
+  const links = [];
+  if (html) {
+    for (const [, quoted, single, unquoted] of body.matchAll(
+      /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
+    ))
+      links.push((quoted ?? single ?? unquoted).trim());
+  }
+  for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi)) {
+    let url = raw.replace(/[.,!?:;]+$/, '');
+    while (/\)$/.test(url) && url.split(')').length > url.split('(').length) url = url.slice(0, -1);
+    links.push(url.replace(/\]+$/, ''));
+  }
+  return links.map((url) => (/^www\./i.test(url) ? `https://${url}` : url));
+}
+
+function collectPreviewUrls(value, urls, times, timestamp) {
   visitRecords(
     value,
-    (record, inherited) => {
-      const ts = messageTime(record, times, inherited);
-      const add = (text) => {
-        const url = previewKey(/^www\./i.test(text) ? `https://${text}` : text);
-        if (!url) return;
-        const bucket = Math.floor(ts / 60_000) * 60_000;
-        urls.set(`${bucket}_${url}`, { url, ts: bucket });
-      };
+    (record, inherited, field) => {
+      const ts = messageTime(record, times, inherited, field === 'm.replace');
+      const bucket = Math.floor((ts ?? 0) / 60_000) * 60_000;
       for (const key of ['body', 'formatted_body']) {
         if (typeof record[key] !== 'string') continue;
-        const body = decodeUrlEntities(record[key]);
-        if (key === 'formatted_body') {
-          for (const [, quoted, single, unquoted] of body.matchAll(
-            /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
-          )) {
-            add((quoted ?? single ?? unquoted).trim());
-          }
-        }
-        for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi)) {
-          let url = raw.replace(/[.,!?:;]+$/, '');
-          while (/\)$/.test(url) && url.split(')').length > url.split('(').length)
-            url = url.slice(0, -1);
-          add(url.replace(/\]+$/, ''));
+        for (const raw of messageLinks(record[key], key === 'formatted_body')) {
+          const url = previewKey(raw);
+          if (url) urls.set(`${bucket}_${url}`, { url, ts: bucket });
         }
       }
       return ts;
@@ -661,16 +690,7 @@ export async function runCapture(options) {
   const snapshot = { initialSync, rooms: roomsCapture };
   const blobIndex = {};
   const previews = {};
-  const times = new Map();
-  if (capturePreviews)
-    visitRecords([snapshot, liveEntries], (value) => {
-      if (
-        typeof value.type === 'string' &&
-        typeof value.event_id === 'string' &&
-        Number.isFinite(value.origin_server_ts)
-      )
-        times.set(value.event_id, value.origin_server_ts);
-    });
+  const times = capturePreviews ? messageTimes([snapshot, liveEntries]) : new Map();
   const refs = extractMxcReferences(snapshot, liveEntries, { times });
   const hydratedRefs = [];
   const attempted = new Set();

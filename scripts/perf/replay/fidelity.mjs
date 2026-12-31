@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { lookupPreviewKey, messageLinks, messageTime, messageTimes } from './capture.mjs';
 
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
@@ -63,12 +64,35 @@ const htmlAttrs =
   set(`href src alt title style class start value name id height width align open dir
   data-mx-color data-mx-bg-color data-mx-spoiler data-mx-maths data-mx-emoticon data-md data-label
   data-mindroom-paste-marker data-mindroom-paste-id data-mindroom-paste-chars data-mindroom-paste-file`);
-const publicModels = set(`
-  openai anthropic google xai deepseek meta mistral alibaba qwen ollama openrouter gemini claude gpt chatgpt
-  codex grok llama mixtral codestral devstral magistral kimi minimax sonnet opus haiku flash pro ultra lite
-  mini nano instruct chat coder turbo thinking preview latest auto default none minimal low medium high xhigh
-  nonthinking reasoner distilled r1 v3 o1 o3 o4
-`);
+// Audit release names as complete IDs: a known family followed by deployment components is private.
+const modelFamilies =
+  /^(\w+[/:])?(?:gpt|chatgpt|claude|gemini|deepseek|mistral|qwen|grok|llama|codex|mixtral|codestral|devstral|magistral|kimi|minimax|sonnet|opus|haiku|r1|v3|o1|o3|o4|phi|command)(?![a-z])/i;
+const publicProviders = set(
+  'openai anthropic google xai meta deepseek mistral qwen alibaba ollama openrouter azure bedrock vertex groq together cohere'
+);
+function publicModelId(value) {
+  const [family, qualified, rest] = value.toLowerCase().split(/[/:]/);
+  if (rest !== undefined || (qualified && !publicProviders.has(family))) return false;
+  if (!qualified && publicProviders.has(family)) return true;
+  const name = qualified ?? family;
+  if (/^(?:gpt-|o[134])/.test(name)) {
+    const base = name.replace(/-20\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/, '');
+    return /^(?:o[134](?:-mini|-pro)?|gpt-(?:3\.5-turbo|4(?:-turbo|o(?:-mini)?|\.1(?:-mini|-nano)?)?|5(?:\.[1-5])?(?:-mini|-nano|-pro)?))$/.test(
+      base
+    );
+  }
+  const release = name.replace(/-20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/, '');
+  if (name.startsWith('claude-'))
+    return /^claude-(?:3(?:-[57])?-(?:opus|sonnet|haiku)|(?:opus|sonnet|haiku)-4(?:-\d)?)$/.test(
+      release
+    );
+  return [
+    /^gemini-(?:1\.5|2\.[05]|3(?:\.1)?)-(?:pro|flash(?:-lite)?)(?:-preview(?:-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))?)?$/,
+    /^(?:deepseek-(?:r1|v3|chat|reasoner)|grok-(?:[234](?:-mini|-fast)?|4\.1-fast))$/,
+    /^qwen-?(?:2(?:\.5)?|3(?:\.[123])?)-(?:0\.5|1\.5|3|4|7|8|14|30|32|72|235)b(?:-instruct|-a3b|-a22b)?$/,
+    /^llama-?(?:2|3(?:\.[123])?)-(?:1|3|7|8|11|13|70|90|405)b(?:-instruct|-chat)?$/,
+  ].some((pattern) => pattern.test(name));
+}
 const publicHosts =
   /\b(?:github\.com|gist\.github\.com|raw\.githubusercontent\.com|matrix\.to|youtube(?:-nocookie)?\.com|youtu\.be|x\.com|twitter\.com|localhost|127\.0\.0\.1|example\.(?:com|org|net)|wikipedia\.org)\b/gi;
 const publicModelField =
@@ -136,14 +160,8 @@ function auditText(text, where) {
   if (isEnum(where) && publicEnums.has(text)) return '';
   if (where.endsWith('.sid') && /^\d{13}-[a-f\d]{8}$/.test(text)) text = text.slice(14);
   if (publicModelField.test(where)) {
-    const parts = text.match(/\b[a-z\d]+\b/gi) ?? [];
-    const hasModel = parts.some((part) => publicModels.has(part.toLowerCase()));
-    text = text.replace(/\b[a-z\d]+\b/gi, (part) =>
-      publicModels.has(part.toLowerCase()) ||
-      (hasModel && /^(?:v?\d{1,2}o?|\d{1,3}[bkmt])$/i.test(part))
-        ? ' '
-        : part
-    );
+    if (publicModelId(text)) return '';
+    text = text.replace(modelFamilies, '$1 ');
   }
   text = text.replace(/🔧[^\S\n]*(?:`[^`]*`|<code>[^<]*<\/code>)\s*\[(\d+)\]/gu, (marker) =>
     marker.replace(/\[\d+\]$/, '')
@@ -267,10 +285,44 @@ function probeMedia(blob) {
   }
 }
 
+function reactionGroups(...trees) {
+  const events = new Map();
+  function visit(value) {
+    if (!value || typeof value !== 'object') return;
+    if (
+      value.type === 'm.reaction' &&
+      typeof value.event_id === 'string' &&
+      (value.unsigned?.redacted_because || !events.has(value.event_id))
+    )
+      events.set(value.event_id, value);
+    for (const child of Object.values(value)) visit(child);
+  }
+  visit(trees);
+  const targets = new Map();
+  for (const event of events.values()) {
+    const rel = event.content?.['m.relates_to'];
+    if (
+      event.unsigned?.redacted_because ||
+      rel?.rel_type !== 'm.annotation' ||
+      typeof rel.event_id !== 'string' ||
+      typeof rel.key !== 'string'
+    )
+      continue;
+    if (!targets.has(rel.event_id)) targets.set(rel.event_id, new Map());
+    const groups = targets.get(rel.event_id);
+    groups.set(rel.key, (groups.get(rel.key) ?? 0) + 1);
+  }
+  return new Map(
+    [...targets].map(([id, groups]) => [id, [...groups.values()].sort((a, b) => a - b).join(',')])
+  );
+}
+
 /** Compare two bundles field by field. Returns numbers and JSON paths only, plus the private `kept` audit list. */
 export function compareBundles(sourceDir, cloneDir) {
   const source = loadBundle(sourceDir);
   const clone = loadBundle(cloneDir);
+  const bundles = [source, clone];
+  const times = bundles.map((bundle) => messageTimes([bundle.snapshot, bundle.live]));
   const differences = new Map();
   const totals = { values: 0, strings: 0, numbers: 0, keys: 0, renamedKeys: 0, sidecars: 0 };
   const text = {
@@ -396,7 +448,7 @@ export function compareBundles(sourceDir, cloneDir) {
     } else if (/(?:^|\.)body$/.test(where)) compareLayout(a, b);
   };
 
-  const compareSidecar = (a, b, where) => {
+  const compareSidecar = (a, b, where, stamps) => {
     const [left, right] = [a, b].map((content, i) => {
       const bundle = i === 0 ? source : clone;
       try {
@@ -410,13 +462,13 @@ export function compareBundles(sourceDir, cloneDir) {
     if (!left || !right) differ('sidecar missing', where);
     else {
       totals.sidecars += 1;
-      compare(left, right, 'sidecar');
+      compare(left, right, 'sidecar', stamps);
       audit(left, 'source', 'sidecar');
       audit(right, 'clone', 'sidecar');
     }
   };
 
-  function compare(a, b, where) {
+  function compare(a, b, where, stamps = [undefined, undefined]) {
     totals.values += 1;
     countField('source', where);
     if (b !== undefined) countField('clone', where);
@@ -426,8 +478,10 @@ export function compareBundles(sourceDir, cloneDir) {
     }
     if (Array.isArray(a)) {
       if (a.length !== b.length) differ('array length', where);
-      a.forEach((item, i) => i < b.length && compare(item, b[i], `${where}[]`));
+      a.forEach((item, i) => i < b.length && compare(item, b[i], `${where}[]`, stamps));
     } else if (isRecord(a)) {
+      const bundled = where.endsWith('.m.replace');
+      stamps = [a, b].map((obj, i) => messageTime(obj, times[i], stamps[i], bundled));
       // Protocol fields pair by name, while dynamic map entries pair by insertion order.
       const dynamic = where === 'previews' || where === 'manifest.blobIndex';
       const left = Object.keys(a);
@@ -448,7 +502,7 @@ export function compareBundles(sourceDir, cloneDir) {
           const prefix = where === 'manifest.blobIndex' ? 'mxc://' : '';
           compareStrings(prefix + key, prefix + alias, `${where}.*key`);
         }
-        compare(a[key], b[alias], field);
+        compare(a[key], b[alias], field, stamps);
       }
       if (mapKeys.length || right.some((key) => named(key) && !Object.hasOwn(a, key)))
         differ('extra field', where);
@@ -469,9 +523,20 @@ export function compareBundles(sourceDir, cloneDir) {
         ref.mimeTypes = mimeTypes.map((mime, i) => mime ?? ref.mimeTypes?.[i]);
       }
       if (isRecord(a['io.mindroom.long_text']) && (a.file?.url || a.url))
-        compareSidecar(a, b, where);
+        compareSidecar(a, b, where, stamps);
     } else if (typeof a === 'string') {
       compareStrings(a, b, where);
+      if (/\.(?:body|formatted_body)$/.test(where)) {
+        const html = where.endsWith('.formatted_body');
+        const right = messageLinks(b, html);
+        for (const [i, link] of messageLinks(a, html).entries()) {
+          if (
+            lookupPreviewKey(source.previews, link, stamps[0] ?? 0) &&
+            !lookupPreviewKey(clone.previews, right[i], stamps[1] ?? 0)
+          )
+            differ('preview missing', where);
+        }
+      }
       const decoded = readProtocolJson(a, where);
       if (decoded !== undefined) compare(decoded, readProtocolJson(b, where), where);
     } else {
@@ -532,6 +597,16 @@ export function compareBundles(sourceDir, cloneDir) {
       if (JSON.stringify(probes[0]) !== JSON.stringify(probes[1])) differ('media shape', where);
     }
   }
+  const [leftGroups, rightGroups] = bundles.map(({ snapshot, live }) =>
+    reactionGroups(snapshot, live)
+  );
+  for (const [target, sizes] of leftGroups) {
+    const alias = aliases.forward.get(target) ?? target;
+    if (rightGroups.get(alias) !== sizes) differ('reaction groups', 'snapshot');
+    rightGroups.delete(alias);
+  }
+  rightGroups.forEach(() => differ('reaction groups', 'snapshot'));
+
   const surviving = cloneWords.filter(({ folded }) => vocabulary.has(folded));
   for (const { word, where } of surviving) {
     const entry = `${where}\t${word}`;

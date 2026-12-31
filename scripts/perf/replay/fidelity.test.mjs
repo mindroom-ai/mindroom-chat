@@ -26,7 +26,10 @@ function encrypt(json) {
 }
 
 /** Write a one-reply bundle whose long text sits in an encrypted sidecar. */
-function writeBundle(t, { id, mediaId, body, html, sidecarBody, ts = 1000, previewUrl, extra }) {
+function writeBundle(
+  t,
+  { id, mediaId, body, html, sidecarBody, ts = 1000, previewUrl, extra, reactions = [] }
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fidelity-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'blobs'));
@@ -42,7 +45,23 @@ function writeBundle(t, { id, mediaId, body, html, sidecarBody, ts = 1000, previ
     ...extra,
   };
   const event = { event_id: id, type: 'm.room.message', origin_server_ts: ts, content };
-  const snapshot = { rooms: { [ROOM]: { threads: [event], threadRelations: { [id]: [event] } } } };
+  const snapshot = {
+    rooms: {
+      [ROOM]: {
+        threads: [event],
+        threadRelations: {
+          [id]: [
+            event,
+            ...reactions.map((key, i) => ({
+              event_id: `${id}_${i}`,
+              type: 'm.reaction',
+              content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: id, key } },
+            })),
+          ],
+        },
+      },
+    },
+  };
   const blobIndex = {
     [`example.org/${mediaId}`]: {
       file: hash,
@@ -229,4 +248,42 @@ test('audits surviving long numeric arguments but not protocol quantities', (t) 
   assert.ok(kept.includes('84729651'));
   assert.ok(kept.includes('25174362'));
   assert.ok(!kept.includes('93261485'));
+});
+
+test('reports a private model deployment version that survived', (t) => {
+  const extra = {
+    'io.mindroom.ai_run': { model: { id: 'gpt-4o-42', config: 'gpt-4o-2024-11-20' } },
+  };
+  const report = compareBundles(
+    writeBundle(t, { ...SOURCE, extra }),
+    writeBundle(t, { ...CLONE, extra })
+  );
+  const kept = report.kept.map(([entry]) => entry.split('\t').at(-1));
+  assert.ok(kept.includes('42'));
+  assert.ok(!kept.includes('2024'));
+});
+
+test('reports reaction groups that merge across aliases', (t) => {
+  const source = writeBundle(t, { ...SOURCE, reactions: ['🐱', '🐱', '🐼'] });
+  const clone = writeBundle(t, { ...CLONE, reactions: ['🐰', '🐰', '🐰'] });
+  assert.equal(compareBundles(source, clone).differences['reaction groups snapshot'], 1);
+});
+
+test('reports a message link that lost its minute-keyed preview', (t) => {
+  const source = writeBundle(t, {
+    ...SOURCE,
+    body: SOURCE.previewUrl,
+    previewUrl: `0_${SOURCE.previewUrl}`,
+  });
+  const clone = writeBundle(t, {
+    ...CLONE,
+    body: CLONE.previewUrl,
+    previewUrl: `60000_${CLONE.previewUrl}`,
+  });
+  assert.equal(
+    compareBundles(source, clone).differences[
+      'preview missing snapshot.rooms.*.threads[].content.body'
+    ],
+    1
+  );
 });

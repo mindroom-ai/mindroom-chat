@@ -688,7 +688,7 @@ test('hides local server, private model tokens and visible integers while retain
   assert.equal(c['m.mentions'].user_ids.at(-1), `@mindroom_router:${m.viewerDomain}`);
   const { model, usage } = c['io.mindroom.ai_run'];
   assert.equal(model.provider, 'openai');
-  assert.match(model.id, /^gpt-5\.2-[A-Z][a-z]{5}[A-Z][a-z]{7}-\d{2}[a-z]-[a-z]{4}$/);
+  assert.match(model.id, /^gpt-\d\.\d-[A-Z][a-z]{5}[A-Z][a-z]{7}-\d{2}[a-z]-[a-z]{4}$/);
   assert.doesNotMatch(JSON.stringify(model), /OrchidInternal|Canopy/i);
   assert.equal(usage.input_tokens, 31415926);
   assert.match(c.body, /^\d{8} [a-z]{3} [69]{2}\n37\. /);
@@ -1165,8 +1165,8 @@ test('scrubs custom URL ports and private model suffix digits', () => {
   assert.match(new URL(clone).port, /^\d{4}$/);
   assert.notEqual(new URL(clone).port, '8123');
   const model = scrub.model('gpt-4o-client-4819', scrub.context());
-  assert.match(model, /^gpt-4o-[a-z]{6}-\d{4}$/);
-  assert.doesNotMatch(model, /client|4819/);
+  assert.match(model, /^gpt-\d[a-z]-[a-z]{6}-\d{4}$/);
+  assert.doesNotMatch(model, /4o|client|4819/);
 });
 
 test('strictly clones renderable tool approvals with shared IDs and valid dates', (t) => {
@@ -1327,4 +1327,169 @@ test('keeps reasoning segment offsets across explicit default ports and length-c
     starts.slice(0, 2)
   );
   assert.deepEqual(delta.segments, final.segments);
+});
+
+test('constructs numeric argument aliases without retaining the source mantissa', () => {
+  const numbers = [1.23456789, -0.0000012345678901234567, Number('1.2345678901234567e234')];
+  for (let seed = 1; seed <= 20; seed++) {
+    const scrub = createTextScrubber(randomFrom(seed), new Set(), undefined, reportObject());
+    for (const number of numbers) {
+      const original = String(number);
+      const clone = JSON.stringify(scrub.number(number, scrub.context()));
+      assert.equal(clone.replace(/\d/g, '#'), original.replace(/\d/g, '#'));
+      assert.doesNotMatch(clone, /23456789/);
+    }
+  }
+});
+
+test('only retains versions in complete public model names', () => {
+  const scrub = createTextScrubber(randomFrom(36), new Set(), undefined, reportObject());
+  const iso = 'gpt-4o-2024-11-20';
+  assert.equal(scrub.model(iso, scrub.context()), iso);
+  for (const name of ['gpt-4o-42', 'gpt-4o-client-4819']) {
+    const clone = scrub.model(name, scrub.context());
+    assert.equal(clone.length, name.length);
+    assert.match(clone, /^gpt-/);
+    assert.doesNotMatch(clone, /4o|42|client|4819/);
+  }
+});
+
+test('keeps the specialized approval layout while scrubbing contact data', (t) => {
+  const { input, out, source } = fixture(t);
+  const args = {
+    action: 'accept',
+    contact_id: 'marigold',
+    party: 'primrose',
+    reason: 'columbine',
+    invoice: 'crocus',
+  };
+  const room = source.snapshot.rooms[ids.room];
+  room.threadRelations[ids.root].push(
+    ...['contacts_write', 'edit_egress_service', 'orchid_tool'].map((tool_name, i) =>
+      event(`$layout${i}`, {
+        tool_name,
+        arguments: args,
+        full_arguments: args,
+        argument_labels: { contact_id: 'marigold' },
+        args_preview: 'command=orchid, path=tulip',
+      })
+    )
+  );
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(source.snapshot));
+  anonymize({ in: input, out, seed: 4 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const [relations] = Object.values(
+    readJson(out, 'snapshot.json').rooms[primaryRoomId].threadRelations
+  );
+  const [contact, egress, other] = relations.slice(-3).map(({ content }) => content);
+  assert.equal(contact.tool_name, 'contacts_write');
+  assert.equal(egress.tool_name, 'edit_egress_service');
+  assert.notEqual(other.tool_name, 'orchid_tool');
+  assert.equal(contact.arguments.action, 'accept');
+  assert.equal(contact.full_arguments.action, 'accept');
+  assert.notEqual(egress.arguments.action, 'accept');
+  assert.deepEqual(Object.keys(contact.arguments).slice(0, 4), [
+    'action',
+    'contact_id',
+    'party',
+    'reason',
+  ]);
+  assert.equal(contact.argument_labels.contact_id, contact.arguments.contact_id);
+  assert.doesNotMatch(JSON.stringify(contact), /marigold|primrose|columbine|crocus|invoice/);
+  assert.match(contact.args_preview, /^command=[a-z]+, path=[a-z]+$/);
+});
+
+test('keeps reaction aliases injective and reserves stop reactions', (t) => {
+  const { input, out, source } = fixture(t);
+  const keys = [...'😀😃😄😁😆😅😂🙂🙃😉😊😋😎🤩😍🥳🦊🐱🐻🐼', '🛑', '⏹', '⏹️'];
+  const reactions = keys.map((key, i) => ({
+    ...event(`$emoji${i}`, {
+      'm.relates_to': { rel_type: 'm.annotation', event_id: ids.root, key },
+    }),
+    type: 'm.reaction',
+  }));
+  source.snapshot.rooms[ids.room].threadRelations[ids.root].push(...reactions);
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(source.snapshot));
+  anonymize({ in: input, out, seed: 2 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const [relations] = Object.values(
+    readJson(out, 'snapshot.json').rooms[primaryRoomId].threadRelations
+  );
+  const aliases = relations.slice(-keys.length).map((ev) => ev.content['m.relates_to'].key);
+  assert.equal(new Set(aliases).size, keys.length);
+  assert.deepEqual(aliases.slice(-3), keys.slice(-3));
+});
+
+test('re-encrypts inline images registered only in a hydrated sidecar', (t) => {
+  const { input, out, key, iv, source } = fixture(t);
+  const { manifest, snapshot } = source;
+  const uri = 'mxc://media.example.org/hydrated-inline';
+  const png = readBlob(input, manifest, ids.png);
+  const seal = (plain, uri) => {
+    const cipher = crypto.createCipheriv('aes-256-ctr', key, iv);
+    const bytes = Buffer.concat([cipher.update(plain), cipher.final()]);
+    const hash = digest(bytes);
+    fs.writeFileSync(path.join(input, 'blobs', hash.toString('hex')), bytes);
+    manifest.blobIndex[uri.slice(6)] = {
+      file: hash.toString('hex'),
+      bytes: bytes.length,
+      contentType: 'application/octet-stream',
+    };
+    return hash.toString('base64');
+  };
+  const file = snapshot.rooms[ids.room].messagesTail[0].content['m.new_content'].file;
+  const previousHash = file.hashes.sha256;
+  const image = {
+    ...file,
+    url: uri,
+    mimetype: 'image/png',
+    size: png.length,
+    hashes: { sha256: seal(png, uri) },
+  };
+  const sidecar = {
+    formatted_body: `<p><img src="${uri}"></p>`,
+    'io.mindroom.inline_media': { [uri]: image },
+  };
+  const hash = seal(JSON.stringify(sidecar), ids.sidecar);
+  fs.writeFileSync(path.join(input, 'manifest.json'), JSON.stringify(manifest));
+  fs.writeFileSync(
+    path.join(input, 'snapshot.json'),
+    JSON.stringify(snapshot).replaceAll(previousHash, hash)
+  );
+  anonymize({ in: input, out, seed: 4 });
+  const cloned = readJson(out, 'manifest.json');
+  const edit = readJson(out, 'snapshot.json').rooms[cloned.primaryRoomId].messagesTail[0];
+  const unseal = (descriptor) => {
+    const bytes = readBlob(out, cloned, descriptor.url);
+    assert.equal(digest(bytes).toString('base64'), descriptor.hashes.sha256);
+    const decipher = crypto.createDecipheriv(
+      'aes-256-ctr',
+      Buffer.from(descriptor.key.k, 'base64url'),
+      Buffer.from(descriptor.iv, 'base64')
+    );
+    return Buffer.concat([decipher.update(bytes), decipher.final()]);
+  };
+  const content = JSON.parse(unseal(edit.content['m.new_content'].file));
+  const [descriptor] = Object.values(content['io.mindroom.inline_media']);
+  assert.notEqual(descriptor.key.k, image.key.k);
+  assert.ok(unseal(descriptor).subarray(0, 8).equals(png.subarray(0, 8)));
+});
+
+test('Unicode message links share one alias with their canonical preview keys', (t) => {
+  const url = 'https://orchid.test:443/café/花園?q=紫色';
+  const { input, out } = fixture(t, {
+    extra: { body: `${url}#花`, formatted_body: `<a href="${url}">Orchid</a>` },
+  });
+  fs.writeFileSync(
+    path.join(input, 'previews.json'),
+    JSON.stringify({ [`60000_${new URL(url).href}`]: { 'og:title': 'Orchid' } })
+  );
+  anonymize({ in: input, out, seed: 4 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const { content: c } = readJson(out, 'snapshot.json').rooms[primaryRoomId].threads[0];
+  const body = new URL(c.body);
+  body.hash = '';
+  assert.equal(body.href, new URL(/href="([^"]+)"/.exec(c.formatted_body)[1]).href);
+  assert.ok(Object.hasOwn(readJson(out, 'previews.json'), `60000_${body.href}`));
+  assert.equal(c.body.length, url.length + 2);
 });

@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { isRecord, previewKey } from './capture.mjs';
+import { isRecord, lookupPreviewKey } from './capture.mjs';
 import { applyLiveDeltaToDocs, createReplayMultiplier } from './multiplier.mjs';
 
 const TINY_PNG = Buffer.from(
@@ -1048,15 +1048,11 @@ export async function startReplayServer(options = {}) {
       ) {
         const requested = url.searchParams.get('url');
         const ts = url.searchParams.get('ts');
-        const key = requested === null ? undefined : previewKey(requested);
-        const timed =
-          key && ts !== null && Number.isFinite(Number(ts)) && previewKey(requested, Number(ts));
+        const key = lookupPreviewKey(previews, requested, ts === null ? undefined : Number(ts));
         if (previewDelayMs) await delay(previewDelayMs);
-        return timed && Object.hasOwn(previews, timed)
-          ? json(200, previews[timed])
-          : key && Object.hasOwn(previews, key)
-            ? json(200, previews[key])
-            : json(404, { errcode: 'M_NOT_FOUND', error: 'Preview not found' });
+        return key
+          ? json(200, previews[key])
+          : json(404, { errcode: 'M_NOT_FOUND', error: 'Preview not found' });
       }
 
       // Media download & thumbnail (v1 authenticated + v3 legacy alias)

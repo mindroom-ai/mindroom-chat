@@ -100,6 +100,17 @@ const dateFields = set(
   'capturedAt execute_at scheduled_at created_at updated_at requested_at expires_at resolved_at granted_at approved_at revoked_at scheduled_for'
 );
 const argumentFields = set('args arguments full_arguments');
+const argumentMaps = set('args arguments full_arguments argument_labels');
+// Display order and contact captions in approvals/argumentFields.ts and approvalLabels.ts,
+// plus the primary-argument and shell branches in messages/agent-run/LiveStepRow.tsx.
+const layoutArgumentKeys = set(
+  'to cc bcc recipient recipients room channel chat user target contact_id subject title name url method path file command args query file_path file_name pattern question prompt task'
+);
+const contactArgumentKeys = set('action target contact_id party reason');
+const stopReactions = set('🛑 ⏹️ ⏹'); // matrix/protocol/stopReaction.ts
+const literalArgumentKey = (key, tool) =>
+  layoutArgumentKeys.has(key.toLowerCase()) ||
+  (tool === 'contacts_write' && contactArgumentKeys.has(key));
 const cron =
   /^(?:[\d*/,-]+|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)|[-,])+$/i;
 const timeZones = new Set(['UTC', ...Intl.supportedValuesOf('timeZone')]);
@@ -433,8 +444,22 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     report
   );
   const reactions = new Map();
+  const usedReactions = new Set(stopReactions);
   const annotation = (key) => {
-    if (!reactions.has(key)) reactions.set(key, scrub.text(key, scrub.context()));
+    if (stopReactions.has(key)) return key;
+    if (!reactions.has(key)) {
+      let alias;
+      const available = (candidate) => candidate !== key && !usedReactions.has(candidate);
+      for (let i = 0; i < 32; i++) {
+        alias = scrub.text(key, scrub.context());
+        if (alias === key && /\p{Extended_Pictographic}/u.test(key))
+          alias = scrub.emoji(key, scrub.context(), false);
+        if (available(alias)) break;
+      }
+      for (let i = usedReactions.size; !available(alias); i++) alias = `•${i}`;
+      reactions.set(key, alias);
+      usedReactions.add(alias);
+    }
     return reactions.get(key);
   };
   const rootContexts = new Map(),
@@ -525,7 +550,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   for (const v of [manifest, snapshot, live, previews]) collectWords(v, vocabulary);
   const prepared = new Map(),
     blobIndex = manifest.blobIndex ?? {};
-  for (const key of new Set([...Object.keys(blobIndex), ...refs.keys()])) {
+  function prepareBlob(key) {
     const ref = refs.get(key) ?? {};
     const entry = blobIndex[key];
     const mime = mimeBase(ref.meta?.mimetype ?? entry?.contentType) ?? 'application/octet-stream';
@@ -555,13 +580,13 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     let parsed;
     if (data && ref.sidecar) {
       try {
-        parsed = JSON.parse(data, (key, value) => {
-          collectOrdering(key, value);
-          return value;
-        });
-        collectWords(parsed, vocabulary);
+        parsed = JSON.parse(data);
       } catch {
         collectWords(data.toString('utf8'), vocabulary);
+      }
+      if (parsed !== undefined) {
+        scan(parsed, ref.root);
+        collectWords(parsed, vocabulary);
       }
     } else if (data && textMime.test(mime)) collectWords(data.toString('utf8'), vocabulary);
     prepared.set(key, {
@@ -573,6 +598,10 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       source: ref.encryptedFile ? undefined : source,
     });
   }
+  // Hydration can discover encrypted descriptors for entries already in the blob index.
+  for (const [key, ref] of refs) if (ref.sidecar) prepareBlob(key);
+  for (const key of new Set([...Object.keys(blobIndex), ...refs.keys()]))
+    if (!prepared.has(key)) prepareBlob(key);
   scrub.orderEvents(eventIds, bytes(5).readUIntBE(0, 5));
   const sidAliases = new Map();
   const orderedSids = [...sids].sort();
@@ -682,12 +711,13 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     }
   }
 
-  function fieldKey(key, parent, loc, ctx, inArgs) {
+  function fieldKey(key, parent, loc, ctx, inArgs, literalKeys) {
     const location = loc.slice(0, -1);
     const countKey = (v, rule) => {
       scrub.count(rule);
       return v;
     };
+    if (literalKeys.has(key)) return key;
     if (inArgs)
       return key === '_summary' && parent === 'arguments'
         ? key
@@ -718,6 +748,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   }
   function scalar(value, key, loc, ctx, root, type) {
     const parent = loc.at(-2);
+    if (parent === 'argument_labels') return scrub.text(value, ctx);
     if (key === 'viewerDomain') return scrub.viewerAlias;
     if (key === 'via') return scrub.server(value);
     if (key === 'sid' && sidAliases.has(value)) return sidAliases.get(value);
@@ -935,15 +966,15 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     liveDocs.set(key, [original, replacement]);
   }
 
-  function walk(v, loc, ctx, root, type, attachment) {
+  function walk(v, loc, ctx, root, type, attachment, tool) {
     const key = baseKey(loc.at(-1));
     const inArgs = loc.some((part) => argumentFields.has(baseKey(part)));
     if (typeof v === 'string')
       return inArgs ? scrub.text(v, ctx) : scalar(v, key, loc, ctx, root, type);
-    if (inArgs && typeof v === 'number') return scrub.number(v, ctx);
+    if (inArgs && typeof v === 'number') return scrub.number(v);
     if (Array.isArray(v))
       return v.map((child, i) =>
-        walk(child, [...loc.slice(0, -1), `${key}[${i}]`], ctx, root, type, attachment)
+        walk(child, [...loc.slice(0, -1), `${key}[${i}]`], ctx, root, type, attachment, tool)
       );
     if (!isRecord(v)) return v;
     const liveType =
@@ -963,17 +994,24 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       ctx = message(root);
       type = v.type;
     }
+    if (!inArgs && typeof v.tool_name === 'string') tool = v.tool_name;
+    const topArgs =
+      argumentMaps.has(key) && !loc.slice(0, -1).some((part) => argumentFields.has(baseKey(part)));
+    const literalKeys = new Set(
+      topArgs ? Object.keys(v).filter((k) => literalArgumentKey(k, tool)) : []
+    );
     let blob = !inArgs && stands.get(mxcKey(v.file?.url ?? v.url));
     if (!inArgs && !blob && attachment && /^(?:file|info|key|hashes|thumbnail_file)$/.test(key))
       blob = attachment;
     const map = new Map();
     for (const [k, value] of Object.entries(v)) {
-      let alias = fieldKey(k, key, [...loc, k], ctx, inArgs);
-      if (map.has(alias)) {
+      let alias = fieldKey(k, key, [...loc, k], ctx, inArgs, literalKeys);
+      const taken = () => map.has(alias) || (alias !== k && literalKeys.has(alias));
+      if (taken()) {
         let n = 0;
         do {
           alias = scrub.alias(`${alias}_${map.size}_${n++}`);
-        } while (map.has(alias));
+        } while (taken());
         scrub.count('key_collisions');
       }
       let result;
@@ -1005,7 +1043,15 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       )
         result = annotation(value);
       else if (!inArgs && k === 'file' && key === 'blob_entry') result = value;
-      else result = walk(value, [...loc, k], ctx, root, type, blob);
+      else if (
+        topArgs &&
+        inArgs &&
+        tool === 'contacts_write' &&
+        k === 'action' &&
+        (value === 'request' || value === 'accept')
+      )
+        result = value;
+      else result = walk(value, [...loc, k], ctx, root, type, blob, tool);
       map.set(alias, result);
     }
     if (!inArgs && key === 'io.mindroom.reasoning' && typeof v.text === 'string')
