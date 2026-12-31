@@ -15,6 +15,7 @@ import { startRecallHistory, type RecallHistory } from './recallHistory';
 import { createRecallMeaning, type RecallMeaning } from './recallMeaning';
 import {
   getRecallSettings,
+  recallKeywordsPersisted,
   recallSessionId,
   recallUnchosen,
   reserveRecallOptOut,
@@ -226,10 +227,10 @@ export function RecallFeature() {
   const settings = useRecallSettings(session);
   // This lifecycle owner does not render history entries or coverage.
   const { runtime } = useRecallSnapshot(mx, runtimeRevisions);
-  const enabled = settings.mode !== 'off';
   const authority = useAuthoritativeClientConfig();
   const approval = settings.mode === 'meaning' ? settings.approval : undefined;
   const unchosen = recallUnchosen(session);
+  const enabled = settings.mode !== 'off';
   const named = siteRecallOrigins(authority);
   const auto = unchosen && runtime?.failedChoice !== settings && named?.size;
   const sync = useClientSyncReadiness(auto && runtime?.automatic === undefined ? mx : undefined);
@@ -237,12 +238,15 @@ export function RecallFeature() {
   useEffect(() => {
     if (!session || !hasRecallLogin(mx, session)) return;
     if (!enabled) {
+      let active = true;
       void configureRecallKeywords(
         session,
         false,
-        () => getRecallSettings(session).mode === 'off'
+        () => active && hasRecallLogin(mx, session) && getRecallSettings(session).mode === 'off'
       ).catch(() => undefined);
-      return;
+      return () => {
+        active = false;
+      };
     }
     const history = startRecallHistory(
       mx,
@@ -253,7 +257,11 @@ export function RecallFeature() {
       },
       (entry) => runtimes.get(mx)?.meaning?.put(entry),
       (key) => runtimes.get(mx)?.meaning?.remove(key),
-      () => scanRoom()
+      () => scanRoom(),
+      {
+        current: () => hasRecallLogin(mx, session) && getRecallSettings(session).mode !== 'off',
+        restore: () => recallKeywordsPersisted(session),
+      }
     );
     runtimes.set(mx, { history });
     notifyRecall(mx);

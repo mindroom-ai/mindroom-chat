@@ -4,6 +4,8 @@ import { expect, it, vi } from 'vitest';
 import { getSessionScopedStorageKey } from '../matrix/session/sessions';
 import {
   getRecallSettings,
+  recallKeywordsPersisted,
+  reserveRecallOptOut,
   setRecallSettings,
   subscribeRecallSettings,
   useRecallSettings,
@@ -254,3 +256,29 @@ it.each(['{', 'null', '[]'])(
     clearRecallSettings(session);
   }
 );
+
+it('requires a durable choice rather than the default or a refused Keywords save to reopen a cache gate', () => {
+  const session = 'recall-durable-keywords';
+  try {
+    expect(recallKeywordsPersisted(session)).toBe(false);
+    expect(reserveRecallOptOut(session)).toBe(true);
+    expect(recallKeywordsPersisted(session)).toBe(false);
+    setRecallSettings(session, { mode: 'off' });
+    const refused = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError');
+    });
+    try {
+      expect(() => setRecallSettings(session, { mode: 'keywords' })).toThrow('Storage full');
+      expect(getRecallSettings(session).mode).toBe('keywords');
+      expect(recallKeywordsPersisted(session)).toBe(false);
+    } finally {
+      refused.mockRestore();
+    }
+    setRecallSettings(session, { mode: 'keywords' });
+    expect(recallKeywordsPersisted(session)).toBe(true);
+    clearRecallSettings(session);
+    expect(recallKeywordsPersisted(session)).toBe(false);
+  } finally {
+    clearRecallSettings(session);
+  }
+});

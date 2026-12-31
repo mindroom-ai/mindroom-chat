@@ -1,4 +1,3 @@
-import { configureRecallKeywords } from '../event-store/cache/recallRepository';
 import { useCallback, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { createSessionId } from '../matrix/session/sessions';
@@ -125,7 +124,6 @@ export const setRecallSettings = (session: string, value: RecallSettingsValue) =
     values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
     publish(storageKey);
   };
-  const wasOff = getRecallSettings(session).mode === 'off';
   const encoded = JSON.stringify(value);
   try {
     localStorage.setItem(storageKey, encoded);
@@ -133,14 +131,7 @@ export const setRecallSettings = (session: string, value: RecallSettingsValue) =
     if (value.mode !== 'meaning') remember(getStorageItemSafe(getSafeLocalStorage(), storageKey));
     throw error;
   }
-  const enabled = value.mode !== 'off';
   remember(encoded);
-  if (wasOff === enabled)
-    void configureRecallKeywords(
-      session,
-      enabled,
-      () => (getRecallSettings(session).mode !== 'off') === enabled
-    ).catch(() => undefined);
 };
 
 setRecallSettingsClearListener((storageKey) => {
@@ -168,6 +159,16 @@ export function getRecallSettings(session?: string): RecallSettingsValue {
   }
 }
 export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_KEYWORDS;
+
+// The default and an in-memory fallback on a refused write cannot reopen a closed cache gate.
+export const recallKeywordsPersisted = (session: string) => {
+  try {
+    const persisted = parse(localStorage.getItem(recallSettingsKey(session)));
+    return persisted !== DEFAULT_KEYWORDS && persisted.mode !== 'off';
+  } catch {
+    return false;
+  }
+};
 
 export const reserveRecallOptOut = (session: string) => {
   if (!recallUnchosen(session)) return false;

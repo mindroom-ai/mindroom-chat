@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { webcrypto } from 'node:crypto';
+import { act, renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import {
   ClientEvent,
   createClient,
@@ -15,13 +18,23 @@ import * as store from '../event-store/cache/recallRepository';
 import * as attachments from '../event-store/cache/attachmentRepository';
 import { putCachedAttachment } from '../event-store/cache/db/cacheStoreAttachments';
 import { collectEventAttachments } from '../matrix/protocol/eventAttachments';
-import { openCacheStore } from '../event-store/cache/db/cacheStoreDb';
-import { KEYWORD_DOCS, KEYWORD_STORES } from '../event-store/cache/db/cacheStoreSchema';
+import { openCacheStore, revokeCacheStoreWrites } from '../event-store/cache/db/cacheStoreDb';
+import { setKeywordEnabled } from '../event-store/cache/db/cacheStoreKeywords';
+import {
+  KEYWORD_DOCS,
+  KEYWORD_STATE,
+  KEYWORD_STORES,
+} from '../event-store/cache/db/cacheStoreSchema';
 import { requestResult } from '../event-store/cache/db/cacheStorePages';
 import {
   saveRoomEventsToCacheCommitted,
   saveThreadEventsToCacheCommitted,
 } from '../event-store/cache/db/cacheStoreSaves';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { putSession, removeSession } from '../matrix/session/sessions';
+import { RecallFeature, useRecallRuntime } from './RecallFeature';
+import { clearRecallSettings, recallSettingsKey } from './recallSettingsStorage';
 import { parseRecallQuery } from './recallIndex';
 import { startRecallHistory } from './recallHistory';
 import { recallTargetKey } from './recallSources';
@@ -66,7 +79,7 @@ const raw = (roomId: string, id: string, body: string) => ({
   content: { msgtype: 'm.text', body },
 });
 const fakeClient = (plainRooms: readonly string[], withEncrypted = false) => {
-  const mx = createClient({ baseUrl: 'https://example.test', userId: viewer });
+  const mx = createClient({ baseUrl: 'https://example.test', userId: viewer, deviceId: 'TEST' });
   const rooms = [...plainRooms, ...(withEncrypted ? [encrypted] : [])].map((id) => {
     const room = new Room(id, mx, viewer);
     room.updateMyMembership(KnownMembership.Join);
@@ -104,6 +117,126 @@ const settled = (history: ReturnType<typeof start>) =>
   vi.waitFor(() => expect(history.coverage()).toMatchObject({ warming: false, limited: false }), {
     timeout: 3000,
   });
+
+const mountRecall = (mx: ReturnType<typeof createClient>) =>
+  renderHook(() => useRecallRuntime(mx).runtime, {
+    wrapper: ({ children }: { children: ReactNode }) =>
+      createElement(
+        MatrixClientProvider,
+        { value: mx },
+        createElement(
+          ClientConfigProvider,
+          { value: {} },
+          createElement(MemoryRouter, null, createElement(RecallFeature))
+        ),
+        children
+      ),
+  });
+
+const recallLogin = () =>
+  putSession({
+    baseUrl: 'https://example.test',
+    userId: viewer,
+    deviceId: 'TEST',
+    accessToken: 'fixture',
+  }).sessionId;
+
+it('recovers a persisted Keywords choice after navigation interrupted the gate write', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const sessionId = recallLogin();
+  const key = recallSettingsKey(sessionId);
+  let mounted: ReturnType<typeof mountRecall> | undefined;
+  try {
+    await saveRoomEventsToCacheCommitted(sessionId, quiet, [raw(quiet, '$gate', 'restart signal')]);
+    const db = (await openCacheStore(sessionId))!;
+    expect(await store.openRecallKeywordHistory(sessionId)).toBeDefined();
+    localStorage.setItem(key, '{"mode":"off"}');
+    mounted = mountRecall(fakeClient([quiet]).mx);
+    await vi.waitFor(async () =>
+      expect(await store.openRecallKeywordHistory(sessionId)).toBeUndefined()
+    );
+    mounted.unmount();
+
+    // Only the synchronous preference survived the old page; the cache gate is still Off.
+    localStorage.setItem(key, '{"mode":"keywords"}');
+    const restarted = mountRecall(fakeClient([quiet]).mx);
+    mounted = restarted;
+    const { history } = restarted.result.current!;
+    await act(async () => {
+      await vi.waitFor(() => expect(history.coverage().passages).toBe(1));
+      await settled(history);
+      expect(await history.search(parseRecallQuery('restart'), false)).toHaveLength(1);
+    });
+    expect(
+      await requestResult(db.transaction(KEYWORD_DOCS).objectStore(KEYWORD_DOCS).count())
+    ).toBe(1);
+  } finally {
+    mounted?.unmount();
+    removeSession(sessionId);
+    clearRecallSettings(sessionId);
+  }
+});
+
+it.each(['logout', 'cache reset', 'settings clear', 'unmount', 'cross-tab Off'] as const)(
+  'does not reopen a closed gate if %s supersedes a queued recovery',
+  async (invalidate) => {
+    vi.stubGlobal('crypto', webcrypto);
+    const sessionId = recallLogin();
+    const key = recallSettingsKey(sessionId);
+    const db = (await openCacheStore(sessionId))!;
+    await setKeywordEnabled(db, false);
+    localStorage.setItem(key, '{"mode":"keywords"}');
+    const transact = db.transaction.bind(db);
+    let release: (() => void) | undefined;
+    const transactions = vi.spyOn(db, 'transaction').mockImplementation((scope, mode, options) => {
+      if (
+        !release &&
+        mode === 'readwrite' &&
+        Array.isArray(scope) &&
+        scope.includes(KEYWORD_STATE)
+      ) {
+        // Insert a real reader just ahead of the recovery writer, not ahead of startup's read.
+        const state = transact(KEYWORD_STATE).objectStore(KEYWORD_STATE);
+        let held = true;
+        const keepAlive = () => {
+          if (held) state.get('').onsuccess = keepAlive;
+        };
+        keepAlive();
+        release = () => {
+          held = false;
+        };
+      }
+      return transact(scope, mode, options);
+    });
+    const mounted = mountRecall(fakeClient([quiet]).mx);
+    try {
+      await vi.waitFor(() => expect(release).toBeDefined());
+      // Observe the gate after recovery, but before a subsequent Off write could conceal it.
+      const observed = requestResult(transact(KEYWORD_STATE).objectStore(KEYWORD_STATE).get(''));
+      await act(async () => {
+        if (invalidate === 'logout') removeSession(sessionId);
+        else if (invalidate === 'cache reset') revokeCacheStoreWrites(sessionId);
+        else if (invalidate === 'settings clear') clearRecallSettings(sessionId);
+        else if (invalidate === 'unmount') mounted.unmount();
+        else {
+          const newValue = '{"mode":"off"}';
+          localStorage.setItem(key, newValue);
+          window.dispatchEvent(
+            new StorageEvent('storage', { key, newValue, storageArea: localStorage })
+          );
+        }
+        release?.();
+        expect(await observed).toMatchObject({ enabled: false });
+      });
+    } finally {
+      release?.();
+      mounted.unmount();
+      transactions.mockRestore();
+      removeSession(sessionId);
+      clearRecallSettings(sessionId);
+    }
+  }
+);
 
 it('reopens quiet and active downloaded results without reading or preparing unchanged history', async () => {
   vi.stubGlobal('crypto', webcrypto);

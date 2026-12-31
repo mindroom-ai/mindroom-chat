@@ -132,12 +132,17 @@ export function startRecallHistory(
   changed: () => void,
   onEntry: (entry: RecallEntry) => void,
   onRemove: (key: string) => void,
-  selectedRoom?: () => string | undefined
+  selectedRoom?: () => string | undefined,
+  keywordConsent?: { current: () => boolean; restore: () => boolean }
 ) {
   const worker = createRecallWorker();
   const budget = (window.matchMedia?.('(max-width: 600px)').matches ? 12 : 64) * 1024 * 1024;
   const controller = new AbortController();
   const { signal } = controller;
+  const keywordActive = () => !signal.aborted && (keywordConsent?.current() ?? true);
+  const startupLease = captureCacheStoreWriteLease(sessionId);
+  const restore = () =>
+    isCacheStoreWriteLeaseCurrent(startupLease) && keywordConsent?.restore() === true;
   const rooms = new Map<string, RoomScan>();
   const entries = new Map<string, RecallEntry>();
   const hydrated = new Map<string, RecallEntry>();
@@ -145,15 +150,15 @@ export function startRecallHistory(
   let writableUntil = 0;
   let space = true;
   const openStorage = () =>
-    (storage ??= openRecallKeywordHistory(sessionId)
+    (storage ??= openRecallKeywordHistory(sessionId, keywordActive, restore)
       .then(async (store) => {
-        if (!store || signal.aborted) return undefined;
+        if (!store || !keywordActive()) return undefined;
         const ready = await worker.send({
           action: 'storage',
           name: store.db.name,
           gate: store.gate,
         });
-        return ready && !ready.unavailable ? store : undefined;
+        return ready && !ready.unavailable && keywordActive() ? store : undefined;
       })
       .catch(() => undefined));
   const hasSpace = async () => {

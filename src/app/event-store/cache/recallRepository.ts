@@ -398,11 +398,24 @@ const writeRecallVectorsTxn = (
   });
 
 /** Opens optional derivatives through the source cache owner, never repairing/deleting history. */
-export async function openRecallKeywordHistory(sessionId: string) {
+export async function openRecallKeywordHistory(
+  sessionId: string,
+  authorize = () => true,
+  restore = () => false
+) {
+  const lease = captureCacheStoreWriteLease(sessionId);
+  const current = () => isCacheStoreWriteLeaseCurrent(lease) && authorize();
+  if (!current()) return undefined;
   const db = await openCacheStore(sessionId, false);
-  if (!db || !keywordStores(db).length) return undefined;
-  const gate = await openKeywordGate(db);
-  return gate ? { db, gate } : undefined;
+  if (!db || !keywordStores(db).length || !current()) return undefined;
+  let gate = await openKeywordGate(db);
+  // A page can disappear after persisting consent but before its gate transaction commits.
+  const canRestore = () => current() && restore();
+  if (!gate && canRestore()) {
+    await setKeywordEnabled(db, true, canRestore);
+    if (canRestore()) gate = await openKeywordGate(db);
+  }
+  return gate && current() ? { db, gate } : undefined;
 }
 
 export async function configureRecallKeywords(
@@ -411,8 +424,9 @@ export async function configureRecallKeywords(
   authorize: () => boolean
 ) {
   const lease = captureCacheStoreWriteLease(sessionId);
-  const db = await openCacheStore(sessionId, false);
   const current = () => isCacheStoreWriteLeaseCurrent(lease) && authorize();
+  if (!current()) return;
+  const db = await openCacheStore(sessionId, false);
   if (db && current()) await setKeywordEnabled(db, enabled, current);
 }
 
