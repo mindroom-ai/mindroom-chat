@@ -423,7 +423,7 @@ export function startRecallHistory(
         dependents: new Map(),
         held: new Set(),
         projection: createRecallProjection(),
-        winners: previous?.winners ?? new Map(),
+        winners: previous?.disk ? previous.winners : new Map(),
         entries: new Set(),
         stopTitles: () => undefined,
         epoch: 0,

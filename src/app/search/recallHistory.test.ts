@@ -6,6 +6,7 @@ import { webcrypto } from 'node:crypto';
 import {
   ClientEvent,
   createClient,
+  EventType,
   KnownMembership,
   MatrixEventEvent,
   MatrixEvent,
@@ -14,8 +15,9 @@ import {
   RoomStateEvent,
   SyncState,
 } from 'matrix-js-sdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, expect, it, vi } from 'vitest';
-import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
+import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import * as attachments from '../event-store/cache/attachmentRepository';
 import {
@@ -28,7 +30,14 @@ import {
   saveRoomEventsToCacheCommitted,
 } from '../event-store/cache/db';
 import { putLegacyRows } from '../event-store/cache/db/__tests__/legacyRows';
-import { saveRoomChunkToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
+import {
+  saveRoomChunkToCacheCommitted,
+  saveThreadEventsToCacheCommitted,
+} from '../event-store/cache/db/cacheStoreSaves';
+import {
+  reportCacheWriteError,
+  resetCacheHealthForTesting,
+} from '../event-store/cache/cacheHealth';
 import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
 import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtils';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
@@ -36,11 +45,13 @@ import * as recallRepository from '../event-store/cache/recallRepository';
 import * as repository from '../event-store/cache/eventRepository';
 import {
   ensureThreadSummaryStateLoaded,
+  getThreadSummaryStateSnapshot,
   storeThreadSummaryInState,
 } from '../event-store/threads/threadSummaryState';
 import { openCachedRoomPermalink } from '../timeline/roomCachedPermalink';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { createThreadOpenTargetSession } from '../threads/open/threadOpenTargetEvent';
+import { keepThreadTitles } from '../threads/summary/threadTitleWatch';
 import { startRecallHistory } from './recallHistory';
 import { createRecallMeaning } from './recallMeaning';
 import type { RecallWork } from './recall.worker';
@@ -1331,5 +1342,94 @@ it('invalidates projections synchronously and strips tool markers when agent tru
   } finally {
     history.stop();
     setKnownMindroomAgents(viewer, new Set());
+  }
+});
+
+it('reprojects a RAM-only SDK thread title after trust refresh', async () => {
+  const roomId = '!ram-title:example.test';
+  const session = 'ram-only-sdk-thread-title';
+  const { mx, room } = coldRoom(roomId);
+  const rootId = '$root';
+  const text = 'A retained kingfisher';
+  const root = new MatrixEvent(raw(roomId, rootId, 'earlier conversation'));
+  const relation = { rel_type: 'm.thread', event_id: rootId };
+  const state = (eventId: string, type: EventType, content: Record<string, unknown>) =>
+    new MatrixEvent({ ...raw(roomId, eventId, ''), type, sender: viewer, state_key: '', content });
+  const notice = new MatrixEvent({
+    ...raw(roomId, '$title', ''),
+    type: EventType.RoomMessageEncrypted,
+    origin_server_ts: 2,
+    content: { algorithm: 'm.megolm.v1.aes-sha2', 'm.relates_to': relation },
+  });
+  notice['setClearData']({
+    clearEvent: {
+      type: EventType.RoomMessage,
+      content: {
+        msgtype: 'm.notice',
+        body: text,
+        'io.mindroom.thread_summary': { version: 1, summary: text },
+        'm.relates_to': relation,
+      },
+    },
+  });
+  room.currentState.setStateEvents([
+    state('$encryption', EventType.RoomEncryption, { algorithm: 'm.megolm.v1.aes-sha2' }),
+  ]);
+  mx.reEmitter.reEmit(room, [RoomStateEvent.Events]);
+  const support = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  reportCacheWriteError('fixture', new DOMException('Full', 'QuotaExceededError'));
+  const stopTrust = registerTrustClient(mx);
+  let stopTitles: (() => void) | undefined;
+  let history: ReturnType<typeof startRecallHistory> | undefined;
+  try {
+    expect(await saveRoomEventsToCacheCommitted(session, roomId, [root.event])).toBe(false);
+    expect(await saveThreadEventsToCacheCommitted(session, roomId, rootId, [notice.event])).toBe(
+      false
+    );
+    await room.addLiveEvents(
+      [
+        root,
+        ...Array.from(
+          { length: 200 },
+          (_, i) =>
+            new MatrixEvent({
+              ...raw(roomId, `$recent-${i}`, 'recent conversation'),
+              origin_server_ts: i + 3,
+            })
+        ),
+      ],
+      { addToState: false }
+    );
+    room.processThreadedEvents([notice], false);
+    expect(room.getLiveTimeline().getEvents().slice(-200)).not.toContain(root);
+    stopTitles = keepThreadTitles(mx, session);
+    expect(getThreadSummaryStateSnapshot(session, roomId).get(rootId)).toMatchObject({
+      eventId: notice.getId(),
+      summaryText: text,
+    });
+    const recall = (history = startRecallHistory(mx, session, vi.fn(), vi.fn(), vi.fn()));
+    const title = () => [...recall.entries.values()].find(({ kind }) => kind === 'title');
+    const settled = () => vi.waitFor(() => expect(recall.coverage().warming).toBe(false));
+    await settled();
+    expect(title()).toMatchObject({ eventId: rootId, text });
+
+    room.currentState.setStateEvents([
+      state('$power', EventType.RoomPowerLevels, { users: { [viewer]: 100 } }),
+    ]);
+    expect(recall.coverage().warming).toBe(true);
+    await settled();
+    expect(room.findEventById(rootId)).toBe(root);
+    expect(room.findEventById(notice.getId()!)).toBe(notice);
+    expect(title()).toMatchObject({ eventId: rootId, text });
+  } finally {
+    history?.stop();
+    stopTitles?.();
+    stopTrust();
+    Thread.hasServerSideSupport = support;
+    resetCacheHealthForTesting();
   }
 });
