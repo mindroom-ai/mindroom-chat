@@ -369,23 +369,27 @@ export function lookupPreviewKey(previews, url, ts) {
 }
 
 export function trimMessageLink(raw) {
-  const trailing = /[.,!?:;\]}]+$/;
-  let url = raw.replace(trailing, '');
-  while (url.endsWith(')') && url.split(')').length > url.split('(').length)
-    url = url.slice(0, -1).replace(trailing, '');
-  return url;
+  let depth = 0;
+  for (const paren of raw.matchAll(/[()]/g)) {
+    depth += paren[0] === '(' ? 1 : -1;
+    if (depth < 0) {
+      raw = raw.slice(0, paren.index);
+      break;
+    }
+  }
+  return raw.replace(/[.,!?:;\]}]+$/, '');
 }
 
 export function messageLinks(value, html) {
-  const body = decodeUrlEntities(value);
+  const body = decodeUrlEntities(html ? value.replace(/<[^>]*>/g, ' ') : value);
   const links = [];
   if (html) {
-    for (const [, quoted, single, unquoted] of body.matchAll(
+    for (const [, quoted, single, unquoted] of value.matchAll(
       /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
     ))
-      links.push((quoted ?? single ?? unquoted).trim());
+      links.push(decodeUrlEntities(quoted ?? single ?? unquoted).trim());
   }
-  for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi))
+  for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"`]+/gi))
     links.push(trimMessageLink(raw));
   return links.map((url) => (/^www\./i.test(url) ? `https://${url}` : url));
 }
@@ -409,8 +413,8 @@ function collectPreviewUrls(value, urls, times, timestamp) {
   );
 }
 
-function faviconUrl(page) {
-  const { hostname, port } = new URL(page);
+export function faviconUrl(page) {
+  const { hostname = '', port } = URL.parse(page) ?? {};
   const host = hostname.replace(/\.$/, '');
   // Message links only ask for icons at the HTTPS origin of public-looking DNS names.
   if (

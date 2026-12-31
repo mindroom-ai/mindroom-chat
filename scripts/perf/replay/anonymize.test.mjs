@@ -1628,30 +1628,64 @@ test('separates explicit and bare www aliases without losing previews', (t) => {
     assert.ok(lookupPreviewKey(previews, alias.href, 60_000));
     assert.ok(lookupPreviewKey(previews, `${alias.origin}/favicon.ico`));
   }
+  const previewDifferences = () =>
+    Object.keys(compareBundles(input, out).differences).filter((key) =>
+      /(?:^preview (?:missing|wrong)| previews(?:$|\.))/.test(key)
+    );
+  assert.deepEqual(previewDifferences(), []);
+  const file = path.join(out, 'previews.json');
+  const bareIcon = `${implicit.origin}/favicon.ico`;
+  const { [bareIcon]: icon, ...missing } = previews;
+  fs.writeFileSync(file, JSON.stringify(missing));
+  assert.ok(previewDifferences().some((key) => key.startsWith('preview missing')));
+  fs.writeFileSync(file, JSON.stringify({ ...previews, [bareIcon]: { 'og:title': 'Wrong' } }));
+  assert.ok(previewDifferences().some((key) => key.startsWith('preview wrong')));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ ...previews, 'https://www.extra.example.com/favicon.ico': icon })
+  );
+  assert.ok(previewDifferences().includes('extra field previews'));
 });
 
-test('ends a plain body URL before Markdown punctuation and keeps its shared preview', (t) => {
-  const url = 'https://github.com/a/b';
+test('keeps apostrophes and balanced parentheses inside shared preview URLs', (t) => {
+  const urls = [
+    "https://orchid.test/wiki/O'Canary",
+    'https://github.com/a/b',
+    'https://x.test/a_(b)',
+    'https://map.test/guide',
+  ];
+  const [apostrophe, markdown, balanced, wrapped] = urls;
   const { input, out, source } = fixture(t, {
-    extra: { body: `[Name](${url})'s code`, formatted_body: undefined, format: undefined },
+    extra: {
+      body: `${apostrophe} [Name](${markdown})'s code ${balanced} (${wrapped})`,
+      formatted_body: undefined,
+      format: undefined,
+    },
   });
   const room = source.snapshot.rooms[ids.room];
   room.threadRelations[ids.root].push(
-    event('$anchor', { formatted_body: `<a href="${url}">Name</a>` })
+    event('$anchor', {
+      formatted_body: urls
+        .map((url) => `<a href='${url.replace("'", '&#39;')}'>Name</a>`)
+        .join(' '),
+    })
   );
   fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(source.snapshot));
   fs.writeFileSync(
     path.join(input, 'previews.json'),
-    JSON.stringify({ [`60000_${url}`]: { 'og:title': 'Guide' } })
+    JSON.stringify(Object.fromEntries(urls.map((url) => [`60000_${url}`, { 'og:title': 'Guide' }])))
   );
   anonymize({ in: input, out, seed: 8 });
   const { primaryRoomId } = readJson(out, 'manifest.json');
   const clone = readJson(out, 'snapshot.json').rooms[primaryRoomId];
-  const [alias] = messageLinks(clone.threads[0].content.body, false);
-  const [anchor] = messageLinks(
+  const aliases = messageLinks(clone.threads[0].content.body, false);
+  const anchors = messageLinks(
     Object.values(clone.threadRelations)[0].at(-1).content.formatted_body,
     true
   );
-  assert.equal(alias, anchor);
-  assert.ok(lookupPreviewKey(readJson(out, 'previews.json'), alias, 60_000));
+  assert.deepEqual(aliases, anchors);
+  assert.match(aliases[0], /'/);
+  assert.match(aliases[2], /\([^)]*\)$/);
+  const previews = readJson(out, 'previews.json');
+  for (const alias of aliases) assert.ok(lookupPreviewKey(previews, alias, 60_000));
 });

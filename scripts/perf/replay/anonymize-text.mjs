@@ -85,7 +85,7 @@ const phrases =
 const command =
   /(?<![\w/])(?:!(?:model|help|agents|agent|schedule|cancel|status|tools|clear|reset|stop|resume|version)|\/(?:goal|me|notice|shrug|topic|join|leave|invite|kick|ban|unban|nick|poll|help|clear|thread|compact))\b/u;
 const webUrl = /^(https?:\/\/|ftp:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
-const urlToken = /(?:\b(?:https?|mxc|ftp):\/\/|\bwww\.|\bmailto:)[^\s<>"'`\\]+/iu;
+const urlToken = /(?:\b(?:https?|mxc|ftp):\/\/|\bwww\.|\bmailto:)[^\s<>"`\\]+/iu;
 const mxidToken =
   /(?<![\p{L}\p{Nd}_])(?:[@#!][\w.=/+-]+:(?:\[[0-9a-f:]+\]|[\w.-]+)(?::\d+)?|![\w.-]{16,}|\$[\w+=/-]+(?::[\w.-]+(?::\d+)?)?)/u;
 const mxid =
@@ -518,8 +518,6 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     const plain = hostname.replace(/\.$/, '').toLowerCase();
     if (plain === viewerDomain?.toLowerCase().replace(/:\d+$/, '')) return viewerAlias + port;
     if (publicHosts.has(plain)) return hostname + port;
-    const key = hostKey(hostname, bare);
-    if (hosts.has(key)) return hosts.get(key) + port;
     // Match the hostname class tested by rich-text/MessageLink.tsx. No generated name resolves
     // to a private service. Matrix server aliases are independent of browser destination names.
     const canIcon =
@@ -527,6 +525,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       /\.[a-z\d-]*[a-z][a-z\d-]*$/.test(plain) &&
       !/\.(?:localhost|local|internal|lan|home|arpa|test|invalid|example|onion)$/.test(plain) &&
       plain.split('.').every((label) => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/.test(label));
+    const key = hostKey(hostname, bare && canIcon);
+    if (hosts.has(key)) return hosts.get(key) + port;
     let result;
     if (/^(?:\d+\.){3}\d+$/.test(plain)) {
       const stem = `192.0.2.${1 + Math.floor(random() * 254)}`;
@@ -839,7 +839,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       if (groups.paste) return pasteName(match);
       if (groups.url) {
         const url = trimMessageLink(match);
-        return rewriteUrl(url) + match.slice(url.length);
+        return rewriteUrl(url) + plain(match.slice(url.length), context, { code, args });
       }
       if (groups.mxid) {
         if (match.startsWith('$') && input[offset + match.length] === '$')

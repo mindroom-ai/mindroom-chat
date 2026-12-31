@@ -8,7 +8,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { lookupPreviewKey, messageLinks, messageTime, messageTimes } from './capture.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  faviconUrl,
+  lookupPreviewKey,
+  messageLinks,
+  messageTime,
+  messageTimes,
+} from './capture.mjs';
 
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
@@ -343,6 +350,41 @@ export function compareBundles(sourceDir, cloneDir) {
     const key = `${kind} ${where}`;
     differences.set(key, (differences.get(key) ?? 0) + 1);
   };
+  // Pair the canonical entries first; recognize appended copies only through matched links.
+  const clonePreviewKeys = Object.keys(clone.previews);
+  const primaryPreview = new Map(
+    Object.keys(source.previews).map((key, i) => [key, clonePreviewKeys[i]])
+  );
+  const extraPreviews = new Set(clonePreviewKeys.slice(primaryPreview.size));
+  const bareHosts = new Map();
+  const previewHost = /^(?:\d+_)?https?:\/\/(www\.[^/:]+)/;
+  const samePreview = (a, b) => isDeepStrictEqual(clone.previews[a], clone.previews[b]);
+  function checkPreview(left, right, where) {
+    if (!left) return;
+    if (!right) return differ('preview missing', where);
+    const expected = primaryPreview.get(left);
+    if (right === expected) return;
+    const host = previewHost.exec(expected)?.[1];
+    const bare = previewHost.exec(right)?.[1];
+    if (
+      host?.endsWith('.zz') &&
+      bare?.endsWith('.example.com') &&
+      extraPreviews.has(right) &&
+      (bareHosts.get(bare) ?? host) === host &&
+      right.replace(bare, host) === expected &&
+      samePreview(expected, right)
+    )
+      bareHosts.set(bare, host);
+    else differ('preview wrong', where);
+  }
+  const isBarePreview = (key) => {
+    const host = previewHost.exec(key)?.[1];
+    return (
+      extraPreviews.has(key) &&
+      bareHosts.has(host) &&
+      samePreview(key.replace(host, bareHosts.get(host)), key)
+    );
+  };
   const countField = (side, where) => fields[side].set(where, (fields[side].get(where) ?? 0) + 1);
 
   function audit(value, side, where) {
@@ -478,7 +520,7 @@ export function compareBundles(sourceDir, cloneDir) {
       // Protocol fields pair by name, while dynamic map entries pair by insertion order.
       const dynamic = where === 'previews' || where === 'manifest.blobIndex';
       const left = Object.keys(a);
-      const right = Object.keys(b);
+      const right = Object.keys(b).filter((key) => where !== 'previews' || !isBarePreview(key));
       const named = (key) => !dynamic && schema.has(key);
       const mapKeys = right.filter((key) => !named(key));
       totals.keys += left.length;
@@ -491,7 +533,7 @@ export function compareBundles(sourceDir, cloneDir) {
           continue;
         }
         if (key !== alias) totals.renamedKeys += 1;
-        if (dynamic || !named(key)) {
+        if (where !== 'previews' && (dynamic || !named(key))) {
           const prefix = where === 'manifest.blobIndex' ? 'mxc://' : '';
           compareStrings(prefix + key, prefix + alias, `${where}.*key`);
         }
@@ -523,11 +565,15 @@ export function compareBundles(sourceDir, cloneDir) {
         const html = where.endsWith('.formatted_body');
         const right = messageLinks(b, html);
         for (const [i, link] of messageLinks(a, html).entries()) {
-          if (
-            lookupPreviewKey(source.previews, link, stamps[0] ?? 0) &&
-            !lookupPreviewKey(clone.previews, right[i], stamps[1] ?? 0)
-          )
-            differ('preview missing', where);
+          for (const [url, alias, ts, cloneTs] of [
+            [link, right[i], stamps[0] ?? 0, stamps[1] ?? 0],
+            [faviconUrl(link), faviconUrl(right[i])],
+          ])
+            checkPreview(
+              lookupPreviewKey(source.previews, url, ts),
+              lookupPreviewKey(clone.previews, alias, cloneTs),
+              where
+            );
         }
       }
       const decoded = readProtocolJson(a, where);
