@@ -551,6 +551,14 @@ function AgentTextMessage({
     hydrate: options.hydrateLongText ?? true,
     readCachedOnly: options.passive,
   });
+  const toolMessage = useContext(ToolCallMessageContext);
+  const bodyMessage = useMemo(
+    () =>
+      toolMessage && !resolved.isCompleteContent
+        ? { ...toolMessage, partialContent: true }
+        : toolMessage,
+    [toolMessage, resolved.isCompleteContent]
+  );
   const trackInteraction = fromMindroomAgent && !options.passive && !options.highlightRegex;
   const readyToFoldCompactions =
     trackInteraction && resolved.canFold && isFinishedAgentReply(outerContent);
@@ -730,7 +738,7 @@ function AgentTextMessage({
     replacement?.rel_type === RelationType.Replace && replacement.event_id === targetEventId
       ? targetEventId
       : sourceEventId;
-  return callTranscript ? (
+  const reply = callTranscript ? (
     <CallTranscriptCard
       transcript={callTranscript}
       sender={mEvent?.getSender()}
@@ -744,6 +752,7 @@ function AgentTextMessage({
   ) : (
     textElement
   );
+  return <ToolCallMessageContext value={bodyMessage}>{reply}</ToolCallMessageContext>;
 }
 
 export const renderAgentMessageContent = (

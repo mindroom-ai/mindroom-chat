@@ -372,6 +372,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['price', 'spend', 'usage', 'billing', 'answered']
     ),
     guide(
+      'fix-mermaid-diagram',
+      'agent-replies',
+      'How do I fix a broken Mermaid diagram?',
+      `If you can reply and the agent’s finished diagram has a syntax error, choose “${t('messageCodeBlock.askToFix')}” beside “${t('messageCodeBlock.diagramUnavailable')}”. This sends the agent the original source and parser details; choose “${t('mindroomUi.canvas.undo')}” before it sends to cancel. If the action isn’t available, open “${t('messageCodeBlock.diagramUnavailable')}” to see the source and any “${t('mindroomUi.messages.runError.technicalDetails')}”, or select “${t('messageCodeBlock.copy')}” there to fix the source yourself.`,
+      ['mermaid', 'broken diagram', 'syntax error', 'ask to fix']
+    ),
+    guide(
       'ai-spending',
       'agent-replies',
       'How much have I spent on AI this week or month, and what is left of my plan?',

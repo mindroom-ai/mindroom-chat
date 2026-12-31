@@ -32,7 +32,8 @@ function liveTarget(mx: MatrixClient, message: ToolCallMessage) {
     message.passive ||
     message.readOnly ||
     message.streaming ||
-    message.incompleteAgentReply
+    message.incompleteAgentReply ||
+    message.partialContent
   )
     return undefined;
   const room = mx.getRoom(roomId);

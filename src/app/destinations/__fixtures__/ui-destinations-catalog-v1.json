@@ -7593,6 +7593,19 @@
       "question": "How do I filter or sort threads in a room?"
     },
     {
+      "answer": "If you can reply and the agent’s finished diagram has a syntax error, choose “Ask to fix” beside “Diagram unavailable”. This sends the agent the original source and parser details; choose “Undo” before it sends to cancel. If the action isn’t available, open “Diagram unavailable” to see the source and any “Technical details”, or select “Copy code” there to fix the source yourself.",
+      "group": "agent-replies",
+      "id": "fix-mermaid-diagram",
+      "keywords": [
+        "mermaid",
+        "broken diagram",
+        "syntax error",
+        "ask to fix"
+      ],
+      "links": [],
+      "question": "How do I fix a broken Mermaid diagram?"
+    },
+    {
       "answer": "Choose “Fork thread” in “Thread options” (⋯ or ⋮) on a list row, card, or open thread to branch from the latest eligible message. A list hides the fork actions if it can’t verify the latest messages. To branch from an earlier sent message, choose “Fork from here” in its “More Options” (⋮) menu. To branch into another room, choose “Fork to room…” when offered and select a room you can post threads in; encrypted threads can only go to encrypted rooms. Write the draft’s first message and press “Send message” to create the fork without changing the original.",
       "group": "threads",
       "id": "fork-thread",

@@ -139,6 +139,7 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
     'm.relates_to': inThread,
   });
   const codeId = await send(helper.accessToken, { ...codeMessage, 'm.relates_to': inThread });
+  await send(token, { msgtype: 'm.text', body: 'Can you diagram it?', 'm.relates_to': inThread });
   const diagramId = await send(helper.accessToken, { ...brokenDiagram, 'm.relates_to': inThread });
   // Enough after it for the timeline to scroll the row up under the header.
   for (let index = 0; index < 40; index += 1) {
@@ -147,22 +148,6 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
 
   await signIn(page, username);
   await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
-
-  // A closed Mermaid failure is too short to fit the pill below it at the sticky edge.
-  const diagramRow = page.locator(`[data-message-id="${diagramId}"]`).first();
-  const disclosure = diagramRow.getByRole('button', { name: 'Diagram unavailable', exact: true });
-  const ask = diagramRow.getByRole('button', { name: 'Ask to fix', exact: true });
-  await expect(ask).toBeVisible({ timeout: 60_000 });
-  await expect(diagramRow.locator('[data-message-sender-line]')).toHaveCount(0);
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  await scrollUnderHeader(page, diagramRow, 0);
-  await disclosure.hover();
-  const diagramPill = diagramRow.locator('[data-message-toolbar]');
-  await expect(diagramPill).toBeAttached();
-  await twoFrames(page);
-  await ask.click({ timeout: 5_000 });
-  await diagramRow.getByRole('button', { name: 'Undo', exact: true }).click({ timeout: 2_000 });
-  await expect(ask).toBeVisible();
 
   const row = page.locator(`[data-message-id="${codeId}"]`).first();
   const block = row.locator('pre');
@@ -278,4 +263,30 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   expect(hitBody).toBe(true);
   expect(end.top).toBeLessThan(start!.pill - 1);
   expect(end.bottom).toBeLessThanOrEqual(rowBottom + 1);
+
+  // A closed Mermaid failure leaves no room for the pill below its controls.
+  const diagramRow = page.locator(`[data-message-id="${diagramId}"]`).first();
+  const disclosure = diagramRow.getByRole('button', { name: 'Diagram unavailable', exact: true });
+  const ask = diagramRow.getByRole('button', { name: 'Ask to fix', exact: true });
+  await expect(ask).toBeVisible({ timeout: 60_000 });
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  // Position the action itself in the sticky pill's path, even below a sender line.
+  const actionCenter = await ask.evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    return (
+      box.top +
+      box.height / 2 -
+      button.closest('[data-message-reading-row]')!.getBoundingClientRect().top
+    );
+  });
+  const covered = await scrollUnderHeader(page, diagramRow, actionCenter - 20);
+  const toggle = await disclosure.boundingBox();
+  if (!toggle) throw new Error('The Mermaid disclosure has no box');
+  // Enter the row from the left so the pill mounts before the pointer reaches Ask to fix.
+  await page.mouse.move(toggle.x + 24, covered + 20);
+  await expect(diagramRow.locator('[data-message-toolbar]')).toBeAttached();
+  await twoFrames(page);
+  await ask.click({ timeout: 5_000 });
+  await diagramRow.getByRole('button', { name: 'Undo', exact: true }).click({ timeout: 2_000 });
+  await expect(ask).toBeVisible();
 });

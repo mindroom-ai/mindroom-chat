@@ -22,6 +22,7 @@ import {
 } from 'matrix-js-sdk';
 import type { ComponentProps, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as attachmentRepository from '../../event-store/cache/attachmentRepository';
 import { applyAppTheme } from '../../theme/appliedTheme';
 import { LightTheme, MidnightTheme } from '../../theme/useTheme';
 import { markClientDeactivated } from '../../matrix/client/closeClient';
@@ -1152,6 +1153,72 @@ describe('unavailable Mermaid diagrams', () => {
       }
     }
   );
+
+  it('keeps the previous diagram visible but cannot repair it while a new sidecar edit loads', async () => {
+    failSyntax();
+    const { client, makeEvent, setEvent } = actionFixture();
+    const preview = (name: string) => ({
+      msgtype: 'm.file',
+      body: '',
+      url: `mxc://example.org/${name}`,
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    });
+    const sidecar = (source: string) => ({
+      msgtype: 'm.text',
+      body: source,
+      format: 'org.matrix.custom.html',
+      formatted_body: block(source),
+    });
+    const nextSidecar = Promise.withResolvers<Record<string, unknown>>();
+    using hydrate = vi.spyOn(attachmentRepository, 'hydrateCachedLongText');
+    hydrate.mockResolvedValueOnce(sidecar(basicSource)).mockReturnValueOnce(nextSidecar.promise);
+    const event = makeEvent(preview('first'));
+    setEvent(event);
+    const replacement = preview('second');
+    const edit = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: '$sidecar-edit',
+      origin_server_ts: 10,
+      room_id: ROOM,
+      sender: AGENT,
+      content: {
+        ...replacement,
+        'm.new_content': replacement,
+        'm.relates_to': { rel_type: 'm.replace', event_id: EVENT },
+      },
+    });
+    const edits: MatrixEvent[] = [];
+    const timelineSet = {
+      relations: { getChildEventsForEvent: () => ({ getRelations: () => edits }) },
+    } as unknown as Pick<EventTimelineSet, 'relations'>;
+    const parser = getReactCustomHtmlParser(client, ROOM, { linkifyOpts: LINKIFY_OPTS });
+    const tree = (editedEvent?: MatrixEvent) => (
+      <ClientConfigProvider value={{}}>
+        <MatrixClientProvider value={client}>
+          <RenderMessageContent
+            mEvent={event}
+            editedEvent={editedEvent}
+            editTimelineSet={timelineSet}
+            displayName="Diagrams"
+            msgType="m.file"
+            ts={0}
+            getContent={() => getLatestMessageContent(event, editedEvent) as never}
+            htmlReactParserOptions={parser}
+            linkifyOpts={LINKIFY_OPTS}
+          />
+        </MatrixClientProvider>
+      </ClientConfigProvider>
+    );
+    const view = render(tree());
+    await screen.findByRole('button', { name: 'Ask to fix' });
+    edits.push(edit);
+    view.rerender(tree(edit));
+    expect(screen.getByRole('button', { name: 'Diagram unavailable' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Ask to fix' })).toBeNull();
+
+    await act(async () => nextSidecar.resolve(sidecar('graph LR\n  other -->')));
+    expect(await screen.findByRole('button', { name: 'Ask to fix' })).toBeTruthy();
+  });
 
   it('targets only the selected block of a finished reply, not a regenerated streaming revision', async () => {
     failSyntax();

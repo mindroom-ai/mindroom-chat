@@ -43,7 +43,7 @@ export async function sendMatrixMessageOrDiscardEcho(
 ): Promise<void> {
   const txnId = mx.makeTxnId();
   try {
-    // The thread overload can rewrite an already constructed relation.
+    // The content already carries the reply or thread relation.
     await mx.sendMessage(room.roomId, content, txnId);
   } catch (error) {
     discardFailedLocalEcho(mx, room.getEventForTxnId(txnId));

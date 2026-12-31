@@ -27,6 +27,8 @@ export type ToolCallMessage = {
   readOnly?: boolean;
   streaming?: boolean;
   incompleteAgentReply?: boolean;
+  /** The displayed body is a preview or retained from an older revision. */
+  partialContent?: boolean;
   editedEvent?: MatrixEvent;
   editTimelineSet?: Pick<EventTimelineSet, 'relations'>;
   passiveApprovals?: Pick<ThreadApprovals, 'records' | 'now'>;
