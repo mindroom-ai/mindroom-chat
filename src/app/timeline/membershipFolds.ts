@@ -22,7 +22,7 @@ export type MembershipFoldSummary = {
   profileChanges: number;
 };
 
-type FoldSpan = {
+export type FoldSpan = {
   /** The ID of the run's first event, whose row draws the fold's break. */
   key: string;
   /** The IDs of the run's events, in timeline order. */
@@ -35,6 +35,7 @@ type FoldSpan = {
 };
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
+export type QuietUpdateFold = FoldSpan & { count: number; lastTs: number; unreadEventId: string };
 export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
 export type SilentRunFold = FoldSpan & { runs: readonly FoldedSilentRun[] };
 
@@ -46,13 +47,16 @@ export type MembershipFoldRules = {
 };
 
 type MembershipFoldState = {
-  fold: MembershipFold | SilentRunFold;
+  fold: MembershipFold | SilentRunFold | QuietUpdateFold;
+  /** A legacy audit, either alone or at an open quiet disclosure’s anchor. */
+  audit?: SilentRunFold;
   open: boolean;
   row?: FoldBreakRow;
 };
 
 const MEMBERSHIP_BREAK: FoldBreakRow = { unread: true };
 const AUDIT_BREAK: FoldBreakRow = { dated: true };
+const QUIET_BREAK: FoldBreakRow = { dated: true, unread: true };
 
 /** Timeline folds keyed by their first event. Audit folds always project to one row. */
 export type MembershipFoldView = {
@@ -132,62 +136,70 @@ export const summarizeMembershipRun = (events: readonly MatrixEvent[]): Membersh
 
 /**
  * Groups consecutive matching visible rows, across dates and rowless or skipped events.
- * A structural break ends the current run before reading the row; a pin leaves it out entirely.
+ * A structural break or a change of visible context ends the run; a pin leaves the row out.
  */
+export type FoldRules = {
+  isSkipped: MembershipFoldRules['isSkipped'];
+  pinnedIds?: ReadonlySet<string>;
+  breakBefore?: (event: MatrixEvent, index: number) => boolean;
+  contextFor?: (event: MatrixEvent) => string | undefined;
+};
+
 export const planFolds = <T>(
   events: readonly MatrixEvent[],
-  rules: {
-    isSkipped: MembershipFoldRules['isSkipped'];
-    pinnedIds?: ReadonlySet<string>;
-    breakBefore?: (event: MatrixEvent, index: number) => boolean;
-  },
+  rules: FoldRules,
   min: number,
-  read: (event: MatrixEvent) => T | undefined
+  read: (event: MatrixEvent, nextVisible?: MatrixEvent) => T | undefined
 ): (FoldSpan & { values: T[] })[] => {
   const folds: (FoldSpan & { values: T[] })[] = [];
   let values: T[] = [];
   let eventIds: string[] = [];
-  let spanIds: string[] = [];
-  let passedIds: string[] = [];
-
+  let first = 0;
+  let last = 0;
+  let previous = -1;
   const flush = () => {
     const key = eventIds[0];
     if (key && values.length >= min) {
-      folds.push({
-        key,
-        eventIds,
-        spanIds: spanIds.length === eventIds.length ? eventIds : spanIds,
-        values,
-      });
+      const spanIds =
+        last - first + 1 === eventIds.length
+          ? eventIds
+          : events.slice(first, last + 1).flatMap((event) => event.getId() ?? []);
+      folds.push({ key, eventIds, spanIds, values });
     }
     values = [];
     eventIds = [];
-    spanIds = [];
-    passedIds = [];
   };
 
+  // Hold one visible row so a classifier can recognize a pair without a second adjacency walk.
+  const consume = (next: number) => {
+    if (previous >= 0) {
+      const event = events[previous]!;
+      const value = read(event, events[next]);
+      if (value === undefined) flush();
+      else {
+        if (!values.length) first = previous;
+        last = previous;
+        values.push(value);
+        eventIds.push(event.getId()!);
+      }
+    }
+    previous = next;
+  };
+  const { contextFor } = rules;
+  const endRun = () => {
+    consume(-1);
+    flush();
+  };
   for (const [index, event] of events.entries()) {
-    if (rules.breakBefore?.(event, index)) flush();
     const id = event.getId();
-    if (!id) continue;
-    if (rules.pinnedIds?.has(id)) {
-      flush();
-      continue;
-    }
-    if (isRowlessTimelineEvent(event) || rules.isSkipped(event)) {
-      if (values.length > 0) passedIds.push(id);
-      continue;
-    }
-    const value = read(event);
-    if (value === undefined) flush();
-    else {
-      values.push(value);
-      eventIds.push(id);
-      spanIds.push(...passedIds, id);
-      passedIds = [];
-    }
+    const pinned = !!id && rules.pinnedIds?.has(id);
+    if (pinned || rules.breakBefore?.(event, index)) endRun();
+    if (!id || pinned || isRowlessTimelineEvent(event) || rules.isSkipped(event)) continue;
+    if (previous >= 0 && contextFor && contextFor(events[previous]!) !== contextFor(event))
+      endRun();
+    consume(index);
   }
-  flush();
+  endRun();
   return folds;
 };
 
@@ -199,27 +211,45 @@ export const planMembershipFolds = (events: readonly MatrixEvent[], rules: Membe
     summary: summarizeMembershipRun(values),
   }));
 
-const MIN_FOLDED = 1;
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
   isSkipped: MembershipFoldRules['isSkipped']
 ) =>
-  planFolds(events, { isSkipped }, MIN_FOLDED, readSilentRun).map(
-    ({ values, ...span }): SilentRunFold => ({ ...span, runs: values })
-  );
+  planFolds(events, { isSkipped }, 1, readSilentRun).map(({ values, ...span }): SilentRunFold => ({
+    ...span,
+    runs: values,
+  }));
+
+export const isFoldOpen = (ids: readonly string[], open: ReadonlySet<string>): boolean =>
+  ids.some((id) => open.has(id));
+
+export const toggleFoldIds = (ids: readonly string[], open: ReadonlySet<string>) => {
+  if (!isFoldOpen(ids, open)) return new Set([...open, ...ids]);
+  const next = new Set(open);
+  ids.forEach((id) => next.delete(id));
+  return next;
+};
 
 export const viewMembershipFolds = (
   folds: readonly MembershipFold[],
-  isOpen: (fold: MembershipFold) => boolean,
-  silentFolds: readonly SilentRunFold[] = []
+  isOpen: (fold: FoldSpan) => boolean,
+  silentFolds: readonly SilentRunFold[] = [],
+  quietFolds: readonly QuietUpdateFold[] = []
 ): MembershipFoldView => {
-  if (folds.length === 0 && silentFolds.length === 0) return EMPTY_MEMBERSHIP_FOLD_VIEW;
+  if (!folds.length && !silentFolds.length && !quietFolds.length) return EMPTY_MEMBERSHIP_FOLD_VIEW;
   const breaks = new Map<string, MembershipFoldState>();
   for (const fold of folds) {
     const open = isOpen(fold);
     breaks.set(fold.key, open ? { fold, open } : { fold, open, row: MEMBERSHIP_BREAK });
   }
-  for (const fold of silentFolds) breaks.set(fold.key, { fold, open: false, row: AUDIT_BREAK });
+  for (const fold of silentFolds)
+    breaks.set(fold.key, { fold, audit: fold, open: false, row: AUDIT_BREAK });
+  for (const fold of quietFolds) {
+    const audit = breaks.get(fold.key)?.audit;
+    const open = isOpen(fold);
+    const row = open ? audit && AUDIT_BREAK : QUIET_BREAK;
+    breaks.set(fold.key, { fold, audit, open, row });
+  }
   return { breaks };
 };
 
@@ -232,8 +262,7 @@ export type RoomRowProjection = {
   /** A closed fold's row holds the fold's first event. */
   rows: MatrixEvent[];
   /**
-   * The rows' places in the loaded timeline. A closed fold's row stands at its last event: a
-   * read marker anywhere before that one leaves part of the fold unread.
+   * The rows' places for the unread divider. A closed fold uses its last unread-eligible event.
    */
   entries: TimelineEventEntry[];
   /** How many loaded rows the rows stand for. */
@@ -259,8 +288,8 @@ export const projectRoomRows = (
   view: MembershipFoldView
 ): RoomRowProjection => {
   let closed = false;
-  view.breaks.forEach(({ open }) => {
-    if (!open) closed = true;
+  view.breaks.forEach(({ open, audit }) => {
+    if (!open || audit) closed = true;
   });
   if (!closed) {
     return { rows: events, entries, loadedCount: events.length, foldedRows: NO_FOLDED_ROWS };
@@ -275,7 +304,7 @@ export const projectRoomRows = (
     const event = events[index];
     if (!event) continue;
     const state = view.breaks.get(event.getId() ?? '');
-    const lastId = state && !state.open ? state.fold.eventIds.at(-1) : undefined;
+    const lastId = (state?.open ? state.audit : state?.fold)?.eventIds.at(-1);
     let last = index;
     if (state && lastId) {
       while (last < events.length && events[last]?.getId() !== lastId) last += 1;
@@ -286,20 +315,24 @@ export const projectRoomRows = (
           const heldId = events[held]?.getId();
           if (heldId) foldedRows.set(heldId, rows.length);
         }
-        if ('runs' in state.fold) {
-          for (const { wake } of state.fold.runs) {
-            const wakeId = wake?.event.getId();
-            if (wakeId) foldedRows.set(wakeId, rows.length);
-          }
+        for (const { wake } of state.audit?.runs ?? []) {
+          const wakeId = wake?.event.getId();
+          if (wakeId) foldedRows.set(wakeId, rows.length);
         }
       }
     }
     loadedStarts.push(index);
     rows.push(event);
     const entry = entries[index];
-    const lastEntry = entries[last];
-    if (paired && entry && lastEntry) {
-      rowEntries.push(last === index ? entry : { event, absoluteIndex: lastEntry.absoluteIndex });
+    if (paired && entry) {
+      let unread = last;
+      const fold = state?.fold;
+      if (!state?.open && fold && 'unreadEventId' in fold) {
+        while (unread > index && events[unread]?.getId() !== fold.unreadEventId) unread -= 1;
+      }
+      rowEntries.push(
+        unread === index ? entry : { event, absoluteIndex: entries[unread]!.absoluteIndex }
+      );
     }
     index = last;
   }

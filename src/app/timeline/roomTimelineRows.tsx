@@ -69,6 +69,8 @@ import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
   heldFoldHeight,
+  type FoldSpan,
+  type QuietUpdateFold,
   type RenderedRoomRows,
   type MembershipFold,
   type MembershipFoldView,
@@ -279,7 +281,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         : ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
     }
     const row = getRow(event);
-    const { id, membership, membershipDisclosure, silent, hasMessage } = row;
+    const { id, membership, membershipDisclosure, quiet, silent, hasMessage } = row;
     const dayPx = () =>
       estimateDayDivider(
         event,
@@ -291,13 +293,16 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membership.fold)
         : 0;
       if (heldPx > 0) return heldPx;
-      return disclosureMin(o) + ROOM_ROW_UNMEASURED_PX + (silent ? dayPx() : 0);
+      return disclosureMin(o) + ROOM_ROW_UNMEASURED_PX + (row.fold?.dated ? dayPx() : 0);
     }
     if (o.hiddenIds?.has(id)) return 0;
+    if (silent) return disclosureMin(o) * (quiet ? 2 : 1) + dayPx() + ROOM_ROW_UNMEASURED_PX;
     if (!hasMessage) return ROOM_ROW_UNMEASURED_PX;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx =
-      (membershipDisclosure ? disclosureMin(o) : 0) + pastePx + (o.chronologicalRoom ? dayPx() : 0);
+      (membershipDisclosure || quiet ? disclosureMin(o) : 0) +
+      pastePx +
+      (o.chronologicalRoom ? dayPx() : 0);
     const historicalActivityBody = historicalActivityText(o.readHistoricalActivity?.(event));
     if (o.compactLayout && !historicalActivityBody) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
     // Only date context may reach back before the room's active slice.
@@ -374,7 +379,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     const row = getRow(event);
     const { id, turn, silent, hasMessage } = row;
     const tilePx =
-      (turn || silent ? disclosureMin(o) : 0) +
+      (Number(!!turn) + Number(!!silent)) * disclosureMin(o) +
       (eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0);
     const prior = hasMessage ? previousTimelineRow(getEvent, eventIndex, getRow) : undefined;
     // Cold messages use the nearest predecessor; dated disclosures need the exact date context.
@@ -577,9 +582,9 @@ type TimelineRowContentProps = {
   onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
   silentRunFold: SilentRunFold | undefined;
   silentRunViewerId?: string;
-  membershipFold: MembershipFold | undefined;
+  roomFold: MembershipFold | QuietUpdateFold | undefined;
   membershipFoldOpen: boolean | undefined;
-  onToggleMembershipFold: ((fold: MembershipFold) => void) | undefined;
+  onToggleMembershipFold: ((fold: FoldSpan) => void) | undefined;
   forkDividerNode: ReactNode;
   forkingDividerNode: ReactNode;
   forkDraftPrefixClassName: string | undefined;
@@ -614,7 +619,7 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
 };
 
 function TimelineRowContent(p: TimelineRowContentProps) {
-  const { row, turnBreakFold, membershipFold, captureRowEvents, tileKey } = p;
+  const { row, turnBreakFold, roomFold, captureRowEvents, tileKey } = p;
   const chronologicalRoom = useContext(ChronologicalRoom);
   const [rowScope] = useState<SecretRequestRowScope>(() => ({ mounted: true }));
   useLayoutEffect(() => {
@@ -640,6 +645,11 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   }, [secretRequestPlan.drawn, plannedSecrets, row, p.rowDataRevision, p.renderEvent]);
   const dayDivider = p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />;
   const scheduledBreak = turnBreakFold?.scheduled;
+  const roomQuiet = roomFold && 'count' in roomFold ? roomFold : undefined;
+  const breakFold = roomQuiet ?? turnBreakFold;
+  const breakOpen = roomQuiet ? p.membershipFoldOpen : p.turnBreakOpen;
+  const quiet = !!(roomQuiet || turnBreakFold?.quiet);
+  const quietClosed = quiet && !breakOpen;
   const threadDividers = (
     <>
       {p.forkDividerNode}
@@ -688,19 +698,25 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />
       )}
-      {scheduledBreak && threadDividers}
-      {turnBreakFold ? (
+      {(scheduledBreak || (quietClosed && p.roomRowIndex === undefined)) && threadDividers}
+      {p.roomRowIndex !== undefined && quietClosed && dayDivider}
+      {breakFold ? (
         <TurnBreak
-          count={turnBreakFold.count}
+          count={breakFold.count}
+          quiet={quiet}
           scheduled={scheduledBreak}
-          open={p.turnBreakOpen!}
-          onToggle={() => p.onToggleTurnFold?.(turnBreakFold)}
+          open={!!breakOpen}
+          onToggle={() =>
+            roomQuiet
+              ? p.onToggleMembershipFold?.(roomQuiet)
+              : turnBreakFold && p.onToggleTurnFold?.(turnBreakFold)
+          }
         />
-      ) : membershipFold ? (
+      ) : roomFold && 'summary' in roomFold ? (
         <MembershipBreak
-          summary={membershipFold.summary}
-          open={p.membershipFoldOpen!}
-          onToggle={() => p.onToggleMembershipFold?.(membershipFold)}
+          summary={roomFold.summary}
+          open={!!p.membershipFoldOpen}
+          onToggle={() => p.onToggleMembershipFold?.(roomFold)}
         />
       ) : undefined}
       {scheduledBreak && !p.turnBreakOpen && p.forkingDividerNode}
@@ -783,7 +799,10 @@ export const renderTimelineTiles = (p: {
   /** The open thread's folded turns (`threadTurnFolds.ts`) and what their breaks do on a click. */
   turnFolds?: { view: ThreadTurnFoldView; toggle: (fold: ThreadTurnFold) => void };
   /** The room's folded membership runs (`membershipFolds.ts`) and what their breaks do on a click. */
-  membershipFolds?: { view: MembershipFoldView; toggle: (fold: MembershipFold) => void };
+  membershipFolds?: {
+    view: MembershipFoldView;
+    toggle: (fold: FoldSpan) => void;
+  };
   silentRuns?: MembershipFoldView;
   /** Receives the "New messages" line, so the timeline knows when it is in view. */
   unreadMarkerRef?: Ref<HTMLDivElement>;
@@ -895,8 +914,10 @@ export const renderTimelineTiles = (p: {
       membership: fold,
       membershipDisclosure: membershipFold,
       silent: silentRunFold,
+      quiet: roomQuietFold,
       hasMessage,
     } = timelineRow(event, projection);
+    const disclosedFold = membershipFold ?? roomQuietFold;
     const context = rowContexts.get(eventIndex);
     let row: TimelineMessageRow | undefined;
     if (hasMessage && context && !context.inQuietRun) {
@@ -945,9 +966,9 @@ export const renderTimelineTiles = (p: {
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
           silentRunFold={silentRunFold}
           silentRunViewerId={silentRunFold ? timelineSet.room?.myUserId : undefined}
-          membershipFold={membershipFold}
-          membershipFoldOpen={membershipFold ? fold?.open : undefined}
-          onToggleMembershipFold={membershipFold ? membershipFolds?.toggle : undefined}
+          roomFold={disclosedFold}
+          membershipFoldOpen={disclosedFold && fold?.open}
+          onToggleMembershipFold={disclosedFold && membershipFolds?.toggle}
           forkDividerNode={p.forkDivider?.index === eventIndex ? p.forkDivider.node : undefined}
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}

@@ -5,20 +5,12 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { readExplicitReplyEventId } from '../../matrix/protocol/explicitReply';
 
 const MAX_RELOAD_AGE = 60_000;
 const MAX_RECENT_RELOADS = 64;
-
-const repliesTo = (content: Record<string, unknown>, eventId: string | undefined): boolean => {
-  const relation = content['m.relates_to'];
-  if (!eventId || !isRecord(relation) || relation.is_falling_back === true) return false;
-  // MindRoom sends an unquoted reply outside threads, and a standard reply inside threads.
-  const reply = relation['m.in_reply_to'] ?? relation['io.mindroom.in_reply_to'];
-  return isRecord(reply) && reply.event_id === eventId;
-};
 
 /** Track the latest reload with its Matrix room, independently of composer subscriptions. */
 export const createPluginReloadObserver = (mx: MatrixClient) => {
@@ -56,12 +48,14 @@ export const createPluginReloadObserver = (mx: MatrixClient) => {
       reloads.set(room, { command: event, seen });
       return { room, isCommand: true };
     }
+    const commandId = reload?.command.getId();
     if (
       reload &&
+      commandId &&
       !reload.replied &&
       reload.command.getLocalAge() < MAX_RELOAD_AGE &&
       isTrustedMindroomAgent(sender, mx.getUserId(), room) &&
-      repliesTo(content, reload.command.getId())
+      readExplicitReplyEventId(content['m.relates_to']) === commandId
     ) {
       reload.replied = true;
       return { room, isCommand: false };
