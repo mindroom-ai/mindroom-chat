@@ -174,12 +174,23 @@ export const matchRecallText = (
 };
 export const recallTextTier = (query: RecallQuery, text: string, title = false) =>
   matchRecallText(query, folded(text), title).tier;
-export const compareRecallWords = (a: RecallWordRank, b: RecallWordRank) =>
+type WordWeight = Pick<RecallWordRank, 'tier' | 'score' | 'ts'>;
+export const compareRecallWeight = (
+  a: WordWeight,
+  b: WordWeight,
+  aTitle: boolean,
+  bTitle: boolean
+) =>
   b.tier - a.tier ||
   (a.tier === 1 ? b.score - a.score : 0) ||
-  Number(isRecallTitle(b.key)) - Number(isRecallTitle(a.key)) ||
-  b.ts - a.ts ||
-  order(a.key, b.key);
+  Number(bTitle) - Number(aTitle) ||
+  b.ts - a.ts;
+export const compareRecallWords = (a: RecallWordRank, b: RecallWordRank) =>
+  compareRecallWeight(a, b, isRecallTitle(a.key), isRecallTitle(b.key)) || order(a.key, b.key);
+export const recallPartialWeights = (frequencies: Uint32Array, count: number) =>
+  Array.from(frequencies, (n) => 1 + Math.log((count + 1) / (n + 1)));
+export const recallPartialScore = (strengths: Uint8Array, weights: number[]) =>
+  strengths.reduce((sum, value, i) => sum + (value ? 4096 + value * weights[i]! : 0), 0);
 
 /** One folded document, with offsets back to the original excerpt passages. */
 export class RecallIndex {
@@ -251,13 +262,9 @@ export class RecallIndex {
       if (tier === 1) partial.push({ hit, strengths: strengths.slice() });
       winners.push(hit);
     }
-    const weights = Array.from(frequencies, (count) => 1 + Math.log((documents + 1) / (count + 1)));
-    for (const { hit, strengths: matched } of partial) {
-      hit.score = matched.reduce(
-        (sum, strength, i) => sum + (strength ? 4096 + strength * weights[i]! : 0),
-        0
-      );
-    }
+    const weights = recallPartialWeights(frequencies, documents);
+    for (const { hit, strengths: matched } of partial)
+      hit.score = recallPartialScore(matched, weights);
     const ranked = winners.sort(compareRecallWords);
     if (titlesOnly) return ranked.slice(0, limit);
     const term = query.terms.length === 1 ? query.terms[0] : undefined;

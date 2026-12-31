@@ -5,19 +5,23 @@ import { saveRoomEventsToCacheCommitted } from './cacheStoreSaves';
 import { loadCachedRoomEvent } from './cacheStoreEvents';
 import { subscribeHistoryCacheChanges, writeRecallVectors } from '../recallRepository';
 import { scrubAllThreadsPlaintext } from './cacheStoreAllThreads';
-import { clearRoomCachedContent } from './cacheEviction';
+import { clearRoomCachedContent, runCacheEvictionIfOverBudget } from './cacheEviction';
 import { recallRawEvidence } from './cacheStoreRecallEvidence';
 import { requestResult } from './cacheStorePages';
 import {
   beginKeywordRoom,
   commitKeywordPage,
+  getKeywordRoom,
   openKeywordGate,
   purgeKeywordRoom,
   setKeywordEnabled,
 } from './cacheStoreKeywords';
 import {
+  __setCacheStoreByteBudgetForTests,
   KEYWORD_DOCS,
   KEYWORD_DIRTY,
+  KEYWORD_POS,
+  KEYWORD_SHARDS,
   KEYWORD_STORES,
   RECALL_VECTORS_STORE,
   ROOM_LEDGER_STORE,
@@ -242,4 +246,75 @@ it('fences a second connection after encryption, including after room eviction',
   } finally {
     second.close();
   }
+});
+
+it('retires a saturated position row after its final source is removed', async () => {
+  const session = 'keyword-saturation';
+  const longText = `${'quartz '.repeat(9000)}blue`;
+  const one = { ...original, content: { ...original.content, body: longText } };
+  const two = {
+    ...original,
+    event_id: '$also',
+    content: { ...original.content, body: 'quartz blue' },
+  };
+  const prepare = (raw: typeof original) => ({
+    ...put,
+    entry: {
+      ...put.entry,
+      key: JSON.stringify(['message', roomId, raw.event_id]),
+      eventId: raw.event_id,
+      sourceIds: [raw.event_id],
+      revision: raw.event_id,
+      text: raw.content.body,
+    },
+    folded: ` ${raw.content.body} `,
+    proof: new Map([[raw.event_id, recallRawEvidence(raw)!]]),
+  });
+  await saveRoomEventsToCacheCommitted(session, roomId, [one, two]);
+  const db = (await openCacheStore(session))!;
+  const gate = (await openKeywordGate(db))!;
+  const state = (await beginKeywordRoom(db, gate, roomId, 'projection', () => true))!;
+  const indexed = (await commitKeywordPage(
+    db,
+    gate,
+    state,
+    [],
+    [prepare(one), prepare(two)],
+    null
+  ))!;
+  const position = () =>
+    requestResult(db.transaction(KEYWORD_POS).objectStore(KEYWORD_POS).get([roomId, 0, 'wquartz']));
+  expect(await position()).toBe(2);
+  const edited = { ...one, content: { ...one.content, body: 'blue quartz' } };
+  await saveRoomEventsToCacheCommitted(session, roomId, [edited]);
+  expect(await position()).toBe(1);
+  const current = (await getKeywordRoom(db.transaction(KEYWORD_STORES), roomId))!;
+  const updated = (await commitKeywordPage(db, gate, current, [one.event_id], [prepare(edited)]))!;
+  expect(updated.state.next).toBe(indexed.state.next);
+  expect(await position()).toBe(2);
+  const removed = (await commitKeywordPage(
+    db,
+    gate,
+    updated.state,
+    [],
+    [],
+    undefined,
+    [],
+    [put.entry.key, prepare(two).entry.key]
+  ))!;
+  expect(await position()).toBeUndefined();
+  expect(removed.state.bytes).toBe(0);
+  expect(
+    await requestResult(db.transaction(KEYWORD_SHARDS).objectStore(KEYWORD_SHARDS).count())
+  ).toBe(0);
+  await commitKeywordPage(db, gate, removed.state, [], [prepare(edited), prepare(two)]);
+  expect(await position()).toBeInstanceOf(Uint8Array);
+  __setCacheStoreByteBudgetForTests(1);
+  try {
+    expect(await runCacheEvictionIfOverBudget(session)).toMatchObject({ evictedRoomIds: [roomId] });
+  } finally {
+    __setCacheStoreByteBudgetForTests(undefined);
+  }
+  for (const store of [KEYWORD_POS, KEYWORD_SHARDS])
+    expect(await requestResult(db.transaction(store).objectStore(store).count())).toBe(0);
 });

@@ -6,21 +6,19 @@ import {
   type KeywordDoc,
   type KeywordShard,
   type KeywordText,
-} from '../event-store/cache/keywordAccess';
-import { requestResult, transactionComplete } from '../event-store/cache/keywordAccess';
-import {
+  requestResult,
+  transactionComplete,
   KEYWORD_DOCS,
   KEYWORD_POS,
   KEYWORD_POST,
   KEYWORD_SHARDS,
   KEYWORD_STATE,
-} from '../event-store/cache/keywordAccess';
-import {
   bitAdd,
   bitHas,
   bitSlots,
   KEYWORD_SHARD_SIZE as SHARD,
-  KEYWORD_TILE_SIZE as TILE,
+  KEYWORD_TITLE,
+  type KeywordPositions,
   positionPairs,
   positionSlot,
   postingSlots,
@@ -28,17 +26,24 @@ import {
   type KeywordPosting,
 } from '../event-store/cache/keywordAccess';
 import {
+  compareRecallWeight,
   compareRecallWords,
   isRecallTitle,
   matchRecallText,
   PHRASE_TIER,
+  recallPartialScore,
+  recallPartialWeights,
   RECALL_LIMIT,
   type RecallIndex,
   type RecallQuery,
   type RecallWordRank,
 } from './recallIndex';
 
-const WINDOW = 8;
+const WINDOW = 12;
+const POSITION_ROWS = 16;
+const POSITION_BYTES = 768 * 1024;
+const ROUTED_BYTES = 1024 * 1024;
+const MASK_LIMIT = 4096;
 const DOC_BATCH = 64;
 const PARTIAL_CACHE = 256;
 const bits = () => new Uint32Array(SHARD / 32);
@@ -137,17 +142,24 @@ async function routeShard(
   plan: Plan,
   phrases: boolean
 ) {
-  type Effect = (slot: number, word: string) => void;
-  const tasks = new Map<string, Route & { effects: Effect[] }>();
-  const add = (route: Route, effect: Effect) => {
-    const key = routeKey(route);
-    const task = tasks.get(key);
-    if (task) task.effects.push(effect);
-    else tasks.set(key, { ...route, effects: [effect] });
+  type Effect = {
+    accepts?: (word: string) => boolean;
+    apply: (slot: number, word: string) => void;
+  };
+  type Task = { word: string; prefix?: boolean; effects: Effect[] };
+  const tasks = new Map<string, Task>();
+  const add = ({ word, prefix, contains }: Route, apply: Effect['apply']) => {
+    const key = routeKey({ word, prefix });
+    const task = tasks.get(key) ?? { word, prefix, effects: [] };
+    task.effects.push({
+      accepts: contains ? (found) => found.includes(contains, 1) : undefined,
+      apply,
+    });
+    tasks.set(key, task);
   };
   const active = bits();
   const longer = bits();
-  const strengths = query.terms.map(() => new Uint32Array(SHARD / 16));
+  const strengths = query.strict ? [] : query.terms.map(() => new Uint32Array(SHARD / 16));
   if (!query.strict)
     query.terms.forEach(({ needle, exact, reverse }, i) => {
       const column = strengths[i]!;
@@ -184,14 +196,28 @@ async function routeShard(
       phraseBits.set(key, set);
       add(route, (slot) => bitAdd(set, slot));
     }
-  const list = [...tasks.values()];
-  const read = async ({ word, prefix, contains, effects }: (typeof list)[number]) => {
+  // A whole-word read is already part of the same word's prefix scan.
+  const list = [...tasks.values()].filter(({ word, prefix, effects }) => {
+    const range = !prefix && tasks.get(routeKey({ word, prefix: true }));
+    if (!range) return true;
+    for (const { accepts, apply } of effects)
+      range.effects.push({
+        accepts: (found) => found === word && (!accepts || accepts(found)),
+        apply,
+      });
+    return false;
+  });
+  const read = async ({ word, prefix, effects }: Task) => {
     const key: RowKey = [room, shard, word];
-    const apply = (word: string, value: KeywordPosting) => {
-      if (contains && !word.includes(contains, 1)) return;
+    const filtered = effects.some(({ accepts }) => !!accepts);
+    const apply = (found: string, value: KeywordPosting) => {
+      const matching = filtered
+        ? effects.filter(({ accepts }) => !accepts || accepts(found))
+        : effects;
+      if (!matching.length) return;
       for (const slot of postingSlots(value)) {
         bitAdd(active, slot);
-        effects.forEach((effect) => effect(slot, word));
+        for (const effect of matching) effect.apply(slot, found);
       }
     };
     if (!prefix) {
@@ -239,7 +265,7 @@ function joinPositions(rows: Uint8Array[][], allowed: Uint32Array) {
     const bytes = (values: Uint8Array[]) => values.reduce((n, row) => n + row.byteLength, 0);
     return bytes(leg) < bytes(rows[smallest]!) ? i : smallest;
   }, 0);
-  const matched = new Uint32Array(TILE / 32);
+  const matched = bits();
   // Process lead rows in ascending pair order so other legs never rewind.
   const base = heads[lead]!;
   for (;;) {
@@ -269,68 +295,128 @@ function joinPositions(rows: Uint8Array[][], allowed: Uint32Array) {
   return matched;
 }
 
-async function resolveClause(
-  store: IDBObjectStore,
-  routed: Routed,
-  clause: Clause,
-  candidates: Uint32Array,
-  unknown: Uint32Array
-) {
-  const { room, shard } = routed;
-  if (!clause.positions.length) return;
-  for (let local = 0; local < SHARD; local += TILE) {
-    const from = local / 32;
-    const allowed = candidates.slice(from, from + TILE / 32);
-    if (!allowed.some(Boolean)) continue;
-    const fallback = () => {
-      allowed.forEach((value, i) => {
-        unknown[from + i] = unknown[from + i]! | value;
-      });
-    };
-    if (clause.positions.length > 64) {
-      fallback();
-      continue;
+/** Share prefix and exact position reads across all clauses in this shard. */
+async function resolvePositions(store: IDBObjectStore, row: Routed, plan: Plan) {
+  const unknown = bits();
+  const clauses = [
+    ...plan.full.map((clause) => ({ clause, hits: row.full })),
+    ...(plan.prefix ? [{ clause: plan.prefix, hits: row.prefix }] : []),
+  ].filter(({ clause, hits }) => clause.positions.length && hits.some(Boolean));
+  if (!clauses.length) return unknown;
+  const reads = new Map<string, boolean>();
+  for (const { clause } of clauses)
+    for (const { word, prefix } of clause.positions) reads.set(word, !!(prefix || reads.get(word)));
+  // Any shard position row is bounded by the writer's occurrence cap.
+  const fetched = new Map<string, { key: RowKey; value: KeywordPositions }[]>();
+  if (
+    [...reads.values()].reduce((n, prefix) => n + (prefix ? POSITION_ROWS : 1), 0) <=
+    2 * POSITION_ROWS + 2
+  ) {
+    let remaining = POSITION_BYTES;
+    const legs = [...reads];
+    for (let i = 0; i < legs.length && remaining >= 0; i += 4) {
+      // eslint-disable-next-line no-await-in-loop
+      await Promise.all(
+        legs.slice(i, i + 4).map(async ([word, prefix]) => {
+          const key: RowKey = [row.room, row.shard, word];
+          const exact = prefix ? undefined : await keywordRead<KeywordPositions>(store, key);
+          const rows = prefix
+            ? await readPrefix<KeywordPositions>(store, key, POSITION_ROWS)
+            : exact === undefined
+              ? []
+              : [{ key, value: exact }];
+          remaining -= rows.reduce(
+            (n, { value }) => n + (typeof value === 'number' ? 8 : value.byteLength),
+            0
+          );
+          fetched.set(word, rows);
+        })
+      );
     }
-    const tile = (shard * SHARD + local) / TILE;
-    const routes = new Map(clause.positions.map((route) => [routeKey(route), route]));
-    // One tile at a time. A wide lexical edge uses the bounded exact matcher fallback.
-    // eslint-disable-next-line no-await-in-loop
-    const found = await Promise.all(
-      [...routes].map(async ([name, { word, prefix }]) => {
-        const key: RowKey = [room, tile, word];
-        const value = prefix
-          ? (await readPrefix<Uint8Array>(store, key, 16)).map(({ value }) => value)
-          : [await keywordRead<Uint8Array>(store, key)].filter((row): row is Uint8Array => !!row);
-        return [name, value] as const;
-      })
-    );
-    if (found.some(([, rows]) => rows.length === 16)) {
-      fallback();
-      continue;
-    }
-    const byRoute = new Map(found);
-    const matched = joinPositions(
-      clause.positions.map((route) => byRoute.get(routeKey(route))!),
-      allowed
-    );
-    candidates.set(matched, from);
+    if (remaining < 0) fetched.clear();
   }
+  for (const { clause, hits } of clauses) {
+    const legs: Uint8Array[][] = [];
+    for (const { word, prefix } of clause.positions) {
+      const found = fetched.get(word);
+      if (!found || (prefix && found.length === POSITION_ROWS)) break;
+      const rows = prefix ? found : found[0]?.key[2] === word ? found.slice(0, 1) : [];
+      const values = rows
+        .map(({ value }) => value)
+        .filter((value): value is Uint8Array => typeof value !== 'number');
+      if (values.length !== rows.length) break;
+      legs.push(values);
+    }
+    if (legs.length === clause.positions.length) intersect(hits, joinPositions(legs, hits));
+    else
+      hits.forEach((value, i) => {
+        unknown[i] = unknown[i]! | value;
+      });
+  }
+  return unknown;
 }
 
-type Rank = RecallWordRank & { disk?: [string, number] };
+type Slot = [room: string, id: number];
+type Rank = RecallWordRank & { title: boolean; disk?: Slot };
 const passage = (text: KeywordText, at: number) =>
   text.starts[text.offsets.findLastIndex((offset) => offset <= at)] ?? 0;
-function offer(top: Rank[], hit: Rank) {
-  let lo = 0,
-    hi = top.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (compareRecallWords(hit, top[mid]!) < 0) hi = mid;
-    else lo = mid + 1;
-  }
-  if (lo >= RECALL_LIMIT) return;
-  top.splice(lo, 0, hit);
-  if (top.length > RECALL_LIMIT) top.pop();
+const weight = (a: Rank, b: Rank) => compareRecallWeight(a, b, a.title, b.title);
+const ref = (row: Routed, slot: number): Slot => [row.room, row.shard * SHARD + slot];
+function* candidates(row: Routed, unknown?: Uint32Array) {
+  for (const slot of bitSlots(row.active))
+    if (
+      bitHas(row.full, slot) ||
+      bitHas(row.prefix, slot) ||
+      (unknown && bitHas(unknown, slot)) ||
+      row.strengths.some((column) => strengthAt(column, slot))
+    )
+      yield slot;
+}
+
+/** Retain numeric winners and settle only the ties at the moving cutoff. */
+function shortlist(hydrate: (hit: Rank) => Promise<void>) {
+  const hits: Rank[] = [];
+  let ties: Rank[] = [];
+  const offer = (hit: Rank) => {
+    let lo = 0,
+      hi = hits.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (weight(hit, hits[mid]!) < 0) hi = mid;
+      else lo = mid + 1;
+    }
+    if (lo < RECALL_LIMIT) {
+      hits.splice(lo, 0, hit);
+      if (hits.length <= RECALL_LIMIT) return;
+      // The displaced hit may have been inside a tie that had never reached the cutoff.
+      hit = hits.pop()!;
+    }
+    if (weight(hit, hits.at(-1)!) === 0) ties.push(hit);
+  };
+  return {
+    hits,
+    offer,
+    get pending() {
+      return ties.length;
+    },
+    async settle() {
+      if (!ties.length) return;
+      const cutoff = hits.at(-1)!;
+      const pending = ties.filter((hit) => weight(hit, cutoff) === 0);
+      ties = [];
+      if (!pending.length) return;
+      const from = hits.findIndex((hit) => weight(hit, cutoff) === 0);
+      const tied = hits.slice(from).concat(pending);
+      for (let i = 0; i < tied.length; i += DOC_BATCH)
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.all(tied.slice(i, i + DOC_BATCH).map(hydrate));
+      hits.splice(
+        from,
+        RECALL_LIMIT - from,
+        ...tied.sort(compareRecallWords).slice(0, RECALL_LIMIT - from)
+      );
+    },
+  };
 }
 
 export async function searchRecallPostings(
@@ -366,45 +452,75 @@ export async function searchRecallPostings(
   ).filter((state) => state !== undefined);
   const activeRooms = new Set(manifests.map(({ roomId }) => roomId));
   const byKey = docs.index(KEYWORD_BY_KEY);
-  const masked = await Promise.all(
-    [...shadows].map(async (key) => {
-      const [, room] = JSON.parse(key) as [string, string];
-      return (
-        activeRooms.has(room) &&
-        (!titlesOnly || isRecallTitle(key)) &&
-        (await requestResult(byKey.getKey([room, key]))) !== undefined
-      );
-    })
-  );
-  let count =
-    manifests.reduce((n, state) => n + (titlesOnly ? state.titles : state.count), 0) -
-    masked.filter(Boolean).length;
+  const masks = shadows.size <= MASK_LIMIT ? new Map<string, Set<number>>() : undefined;
+  let count = manifests.reduce((n, state) => n + (titlesOnly ? state.titles : state.count), 0);
+  /* eslint-disable no-await-in-loop */
+  let batch: string[] = [];
+  const mask = async (key: string) => {
+    const [, room] = JSON.parse(key) as [string, string];
+    if (!activeRooms.has(room) || (titlesOnly && !isRecallTitle(key))) return;
+    const slot = (await requestResult(byKey.getKey([room, key]))) as Slot | undefined;
+    if (!slot) return;
+    count--;
+    if (masks) {
+      const masked = masks.get(room) ?? new Set<number>();
+      masked.add(slot[1]);
+      masks.set(room, masked);
+    }
+  };
+  for (const key of shadows) {
+    batch.push(key);
+    if (batch.length === DOC_BATCH) {
+      await Promise.all(batch.map(mask));
+      batch = [];
+    }
+  }
+  await Promise.all(batch.map(mask));
   const plan = planQuery(query, titlesOnly);
   const frequencies = new Uint32Array(query.terms.length);
   const strengths = new Uint8Array(query.terms.length);
-  const top: Rank[] = [];
-  const promoted: Rank[] = [];
-  let partial: { hit: Rank; strengths: Uint8Array }[] = [];
-  let overflow = false;
-  const visit = (hit: Rank, promotes: boolean, values: Uint8Array) => {
+  const read = (slot: Slot) => keywordRead<KeywordDoc>(docs, slot);
+  const hydrate = async (hit: Rank) => {
+    if (hit.key || !hit.disk) return;
+    const doc = await read(hit.disk);
+    if (!doc) throw new Error('Missing keyword winner');
+    const { tier, at } = matchRecallText(query, doc.folded, hit.title);
+    if (tier !== hit.tier) throw new Error('Inconsistent keyword winner');
+    hit.key = doc.entry.key;
+    hit.start = passage(doc, at);
+  };
+  const top = shortlist(hydrate);
+  const promoted = shortlist(hydrate);
+  const settle = async () => {
+    await top.settle();
+    await promoted.settle();
+  };
+  let partial: { hit: Rank; strengths: Uint8Array }[] | undefined = [];
+  let weights: number[] | undefined;
+  const score = (hit: Rank, values: Uint8Array, weights: number[]) => {
+    hit.score = recallPartialScore(values, weights);
+    top.offer(hit);
+  };
+  const visit = (hit: Rank, promotes: boolean) => {
     if (!hit.tier) return;
+    if (weights) {
+      if (hit.tier === 1) score(hit, strengths, weights);
+      return;
+    }
     if (!query.strict)
-      for (let i = 0; i < values.length; i++) {
-        if (values[i] || hit.tier >= PHRASE_TIER) frequencies[i] = frequencies[i]! + 1;
-      }
+      for (let i = 0; i < strengths.length; i++)
+        if (strengths[i] || hit.tier >= PHRASE_TIER) frequencies[i] = frequencies[i]! + 1;
     if (hit.tier === 1) {
-      if (!overflow && top.length < RECALL_LIMIT) {
-        if (partial.length === PARTIAL_CACHE) {
-          overflow = true;
-          partial = [];
-        } else partial.push({ hit, strengths: values.slice() });
+      if (top.hits.length < RECALL_LIMIT && partial) {
+        if (partial.length === PARTIAL_CACHE) partial = undefined;
+        else partial.push({ hit, strengths: strengths.slice() });
       }
     } else {
-      offer(top, hit);
-      if (promotes) offer(promoted, hit);
+      top.offer(hit);
+      if (promotes) promoted.offer(hit);
     }
   };
-  const verify = (key: string, ts: number, text: KeywordText) => {
+  const verify = (key: string, ts: number, text: KeywordText, disk?: Slot) => {
     const title = isRecallTitle(key);
     if (titlesOnly && !title) return;
     const { tier, at } = matchRecallText(query, text.folded, title, strengths);
@@ -416,16 +532,25 @@ export async function searchRecallPostings(
       (tier !== 2 ||
         !plan.term ||
         !!(plan.fourLetters && matchRecallText(plan.fourLetters, text.folded, true).tier));
-    visit({ key, ts, tier, start: passage(text, at), score: 0 }, promotes, strengths);
+    visit({ key, ts, tier, title, start: passage(text, at), score: 0, disk }, promotes);
   };
-  for (const [key, doc] of memory.documents()) {
-    if (titlesOnly && !isRecallTitle(key)) continue;
-    count++;
-    verify(key, doc.ts, doc);
-  }
-  const read = (room: string, slot: number) => keywordRead<KeywordDoc>(docs, [room, slot]);
+  const verifySlots = async (slots: Slot[]) => {
+    for (const doc of await Promise.all(slots.map(read))) {
+      if (doc && !shadows.has(doc.entry.key))
+        verify(doc.entry.key, doc.entry.timestamp, doc, [doc.entry.roomId, doc.slot]);
+      if (top.pending + promoted.pending >= DOC_BATCH) await settle();
+    }
+  };
+  const visitMemory = async () => {
+    for (const [key, doc] of memory.documents()) {
+      if (titlesOnly && !isRecallTitle(key)) continue;
+      if (!weights) count++;
+      verify(key, doc.ts, doc);
+      if (top.pending + promoted.pending >= DOC_BATCH) await settle();
+    }
+  };
   const windows = function* () {
-    let window: [string, number][] = [];
+    let window: Slot[] = [];
     for (const { roomId, next } of manifests)
       for (let shard = 0; shard * SHARD < next; shard++) {
         window.push([roomId, shard]);
@@ -436,161 +561,164 @@ export async function searchRecallPostings(
       }
     if (window.length) yield window;
   };
-  const route = (window: [string, number][], phrases: boolean) =>
-    Promise.all(window.map(([room, shard]) => routeShard(post, room, shard, query, plan, phrases)));
-  const meta = (row: Routed) =>
-    keywordRead<KeywordShard>(txn.objectStore(KEYWORD_SHARDS), [row.room, row.shard]);
-  const candidates = function* (row: Routed) {
-    for (const slot of bitSlots(row.active))
-      if (
-        bitHas(row.full, slot) ||
-        bitHas(row.prefix, slot) ||
-        (!query.strict && row.strengths.some((column) => strengthAt(column, slot)))
+  const route = async (window: Slot[], phrases: boolean) =>
+    (
+      await Promise.all(
+        window.map(([room, shard]) => routeShard(post, room, shard, query, plan, phrases))
       )
-        yield slot;
-  };
-  /* eslint-disable no-await-in-loop */
-  for (const window of windows()) {
-    const routed = await route(window, true);
-    const narrow: [string, number][] = [];
-    outer: for (const row of routed)
-      for (const slot of candidates(row)) {
-        narrow.push([row.room, row.shard * SHARD + slot]);
-        if (narrow.length > DOC_BATCH) break outer;
-      }
-    if (narrow.length <= DOC_BATCH) {
-      const rows = await Promise.all(narrow.map(([room, slot]) => read(room, slot)));
-      rows.forEach((doc) => {
-        if (doc && !shadows.has(doc.entry.key)) verify(doc.entry.key, doc.entry.timestamp, doc);
-      });
-      continue;
-    }
-    for (const row of routed) {
-      if (!row.active.some(Boolean)) continue;
-      const shard = await meta(row);
-      if (!shard) continue;
-      const unknown = bits();
-      for (const clause of plan.full)
-        await resolveClause(positions, row, clause, row.full, unknown);
-      if (plan.prefix) await resolveClause(positions, row, plan.prefix, row.prefix, unknown);
-      let fallback: number[] = [];
-      const verifyFallback = async () => {
-        const decoded = await Promise.all(fallback.map((slot) => read(row.room, slot)));
-        decoded.forEach((doc) => {
-          if (doc && !shadows.has(doc.entry.key)) verify(doc.entry.key, doc.entry.timestamp, doc);
-        });
-        fallback = [];
-      };
-      for (const slot of bitSlots(row.active)) {
-        const key = shard.keys[slot];
-        if (!key || shadows.has(key) || (titlesOnly && !isRecallTitle(key))) continue;
-        const id = row.shard * SHARD + slot;
-        if (bitHas(unknown, slot)) {
-          fallback.push(id);
-          if (fallback.length === DOC_BATCH) await verifyFallback();
-          continue;
-        }
-        let coverage = 0,
-          exact = 0;
-        if (!query.strict)
-          for (let i = 0; i < strengths.length; i++) {
-            const value = (strengths[i] = strengthAt(row.strengths[i], slot));
+    ).filter((row) => row.active.some(Boolean));
+  const metadata = txn.objectStore(KEYWORD_SHARDS);
+  const higher = new Map<string, Set<number>>();
+  const rankWindow = async (rows: Routed[]) => {
+    const shards = await Promise.all(
+      rows.map(({ room, shard }) => keywordRead<KeywordShard>(metadata, [room, shard]))
+    );
+    for (let start = 0; start < rows.length; start += 3) {
+      const group = rows.slice(start, start + 3);
+      const unresolved = await Promise.all(
+        group.map(async (row, i) => {
+          const shard = shards[start + i];
+          if (!shard || weights || !masks) return undefined;
+          const cutoff = top.hits.length === RECALL_LIMIT ? top.hits.at(-1) : undefined;
+          // Only an already full tier-5 list makes all discarded frequencies irrelevant.
+          if (cutoff?.tier === PHRASE_TIER + 1)
+            for (const slot of candidates(row)) {
+              const title = shard.flags[slot] === KEYWORD_TITLE;
+              if (title && !titlesOnly && !query.strict) continue;
+              if (
+                bitHas(row.full, slot) &&
+                (title === cutoff.title ? shard.times[slot]! >= cutoff.ts : title)
+              )
+                continue;
+              const word = slot >>> 5,
+                keep = ~(1 << (slot & 31));
+              row.active[word] = row.active[word]! & keep;
+              row.full[word] = row.full[word]! & keep;
+              row.prefix[word] = row.prefix[word]! & keep;
+            }
+          return resolvePositions(positions, row, plan);
+        })
+      );
+      for (const [i, row] of group.entries()) {
+        const shard = shards[start + i];
+        if (!shard) continue;
+        const unknown = unresolved[i];
+        const masked = masks?.get(row.room);
+        const skip = higher.get(row.room);
+        let fallback: Slot[] = [];
+        for (const slot of candidates(row, unknown)) {
+          const flag = shard.flags[slot];
+          const title = flag === KEYWORD_TITLE;
+          const id = row.shard * SHARD + slot;
+          if (!flag || (titlesOnly && !title) || masked?.has(id) || skip?.has(id)) continue;
+          if (!masks || (unknown && bitHas(unknown, slot))) {
+            fallback.push([row.room, id]);
+            if (fallback.length === DOC_BATCH) {
+              await verifySlots(fallback);
+              fallback = [];
+            }
+            continue;
+          }
+          let coverage = 0,
+            exact = 0;
+          for (let j = 0; j < row.strengths.length; j++) {
+            const value = (strengths[j] = strengthAt(row.strengths[j], slot));
             coverage += Number(value > 0);
             exact += Number(value === 3);
           }
-        const tier = bitHas(row.full, slot)
-          ? 5
-          : bitHas(row.prefix, slot)
-            ? 4
-            : !coverage
-              ? 0
-              : coverage === strengths.length
-                ? 2 + Number(exact === coverage)
-                : 1;
-        if (!tier) continue;
-        const title = isRecallTitle(key);
-        const promotes =
-          !titlesOnly &&
-          title &&
-          (tier === 3 ||
-            (tier === 2 &&
-              (!plan.term ||
-                !!(plan.fourLetters && (strengths[0] === 2 || bitHas(row.longer, slot))))));
-        visit(
-          { key, ts: shard.times[slot]!, tier, score: 0, start: 0, disk: [row.room, id] },
-          promotes,
-          strengths
-        );
-      }
-      if (fallback.length) await verifyFallback();
-    }
-  }
-  if (top.length < RECALL_LIMIT && (partial.length || overflow)) {
-    const weights = Array.from(frequencies, (n) => 1 + Math.log((count + 1) / (n + 1)));
-    const score = (hit: Rank, values: Uint8Array) => {
-      hit.score = values.reduce(
-        (sum, value, i) => sum + (value ? 4096 + value * weights[i]! : 0),
-        0
-      );
-      offer(top, hit);
-    };
-    if (!overflow) partial.forEach(({ hit, strengths }) => score(hit, strengths));
-    else {
-      // With fewer than fifty higher ranks, every phrase hit is already in top.
-      const higher = new Set(top.map(({ key }) => key));
-      for (const [key, doc] of memory.documents()) {
-        if (higher.has(key) || (titlesOnly && !isRecallTitle(key))) continue;
-        const { tier, at } = matchRecallText(query, doc.folded, isRecallTitle(key), strengths);
-        if (tier === 1)
-          score({ key, ts: doc.ts, tier, start: passage(doc, at), score: 0 }, strengths);
-      }
-      for (const window of windows())
-        for (const row of await route(window, false)) {
-          if (!row.active.some(Boolean)) continue;
-          const shard = await meta(row);
-          if (!shard) continue;
-          for (const slot of bitSlots(row.active)) {
-            const key = shard.keys[slot];
-            if (!key || higher.has(key) || shadows.has(key) || (titlesOnly && !isRecallTitle(key)))
-              continue;
-            for (let i = 0; i < strengths.length; i++)
-              strengths[i] = strengthAt(row.strengths[i], slot);
-            if (!strengths.some(Boolean)) continue;
-            score(
+          const tier = weights
+            ? Number(coverage > 0)
+            : bitHas(row.full, slot)
+              ? PHRASE_TIER + 1
+              : bitHas(row.prefix, slot)
+                ? PHRASE_TIER
+                : coverage === strengths.length
+                  ? 2 + Number(exact === coverage)
+                  : Number(coverage > 0);
+          const promotes =
+            !titlesOnly &&
+            title &&
+            (tier === 3 ||
+              (tier === 2 &&
+                (!plan.term ||
+                  !!(plan.fourLetters && (strengths[0] === 2 || bitHas(row.longer, slot))))));
+          if (tier)
+            visit(
               {
-                key,
+                key: '',
+                title,
                 ts: shard.times[slot]!,
-                tier: 1,
-                start: 0,
+                tier,
                 score: 0,
-                disk: [row.room, row.shard * SHARD + slot],
+                start: 0,
+                disk: [row.room, id],
               },
-              strengths
+              promotes
             );
-          }
+          if (top.pending + promoted.pending >= DOC_BATCH) await settle();
         }
+        if (fallback.length) await verifySlots(fallback);
+      }
+    }
+  };
+  await visitMemory();
+  let narrow: Slot[] | undefined = [];
+  let retained: Routed[][] | undefined = !query.strict && query.terms.length > 1 ? [] : undefined;
+  let retainedBytes = 0;
+  for (const window of windows()) {
+    const routed = await route(window, true);
+    if (retained && routed.length) {
+      retainedBytes += (routed.length * (query.terms.length + 2) * SHARD) / 4;
+      if (retainedBytes > ROUTED_BYTES) retained = undefined;
+      else retained.push(routed);
+    }
+    if (narrow) {
+      const prior = narrow.length;
+      collect: for (const row of routed)
+        for (const slot of candidates(row)) {
+          narrow.push(ref(row, slot));
+          if (narrow.length > DOC_BATCH) break collect;
+        }
+      if (narrow.length <= DOC_BATCH) continue;
+      narrow.length = prior;
+      if (prior) await verifySlots(narrow);
+      narrow = undefined;
+    }
+    await rankWindow(routed);
+    if (top.hits.length === RECALL_LIMIT) retained = undefined;
+  }
+  if (narrow?.length) await verifySlots(narrow);
+  if (top.hits.length < RECALL_LIMIT && (!partial || partial.length)) {
+    weights = recallPartialWeights(frequencies, count);
+    if (partial)
+      for (const { hit, strengths } of partial) {
+        score(hit, strengths, weights);
+        if (top.pending >= DOC_BATCH) await settle();
+      }
+    else {
+      // Every higher rank fits in top. A second pass resolves partials using the final frequencies.
+      for (const { disk } of top.hits)
+        if (disk) {
+          const [room, id] = disk;
+          const slots = higher.get(room) ?? new Set<number>();
+          slots.add(id);
+          higher.set(room, slots);
+        }
+      await visitMemory();
+      if (retained) for (const page of retained) await rankWindow(page);
+      else for (const window of windows()) await rankWindow(await route(window, false));
     }
   }
-  const selected = new Map(top.map((hit) => [hit.key, hit]));
-  promoted.forEach((hit) => {
+  await settle();
+  promoted.hits.forEach((hit) => {
     hit.promoteTitle = true;
-    selected.set(hit.key, hit);
   });
-  const ranks = [...selected.values()].sort(compareRecallWords);
+  const ranks = [...new Set([...top.hits, ...promoted.hits])];
   for (let i = 0; i < ranks.length; i += DOC_BATCH)
-    await Promise.all(
-      ranks.slice(i, i + DOC_BATCH).map(async (hit) => {
-        if (!hit.disk) return;
-        const doc = await read(...hit.disk);
-        if (!doc) throw new Error('Missing keyword winner');
-        const { tier, at } = matchRecallText(query, doc.folded, isRecallTitle(hit.key));
-        if (tier !== hit.tier) throw new Error('Inconsistent keyword winner');
-        hit.start = passage(doc, at);
-      })
-    );
+    await Promise.all(ranks.slice(i, i + DOC_BATCH).map(hydrate));
   /* eslint-enable no-await-in-loop */
   await done;
-  return ranks.map(({ key, tier, start, score, ts, promoteTitle }) => ({
+  return ranks.sort(compareRecallWords).map(({ key, tier, start, score, ts, promoteTitle }) => ({
     key,
     tier,
     start,

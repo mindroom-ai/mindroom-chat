@@ -22,7 +22,7 @@ import { recallStamp } from './recallRevisionProof';
 import { recallTargetKey } from './recallSources';
 
 // Bump on projection or lexical-format changes, including dependencies whose behavior changes.
-const VERSION = 2;
+const VERSION = 3;
 const tokenizer = recallTerms('Áﬁ ＡＢＣ İ １２ مُرَحَّبًا Straße ㄱᅡ 猫の生活 𠀀 😀');
 export function keywordSignature(mx: MatrixClient, room: Room, ignored: Set<string>) {
   const viewer = mx.getUserId();

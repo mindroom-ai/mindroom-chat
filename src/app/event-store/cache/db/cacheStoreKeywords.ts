@@ -25,17 +25,16 @@ import {
   type CachedMetaRecord,
 } from './cacheStoreSchema';
 import {
-  encodePositions,
   encodePosting,
   keywordRoutes,
   keywordTitle,
   KEYWORD_SHARD_SIZE,
-  KEYWORD_TILE_SIZE,
-  positionPair,
-  positionPairs,
-  positionSlot,
+  KEYWORD_TITLE,
   postingSlots,
+  updatePositions,
+  type KeywordPositions,
   type KeywordPosting,
+  type PositionChange,
 } from './keywordCodec';
 
 export type KeywordEntry = {
@@ -67,7 +66,7 @@ export type KeywordRoom = {
   titles: number;
   bytes: number;
 };
-export type KeywordShard = { times: Float64Array; keys: (string | null)[] };
+export type KeywordShard = { times: Float64Array; flags: Uint8Array };
 export type KeywordSource = {
   id: string;
   stamp?: string;
@@ -255,8 +254,8 @@ export function readKeywordOwnedSources(txn: IDBTransaction, roomId: string, ids
   );
 }
 
-const rowBytes = (route: string, row?: { byteLength: number }) =>
-  row ? 72 + 2 * route.length + row.byteLength : 0;
+const rowBytes = (route: string, row?: { byteLength: number } | number) =>
+  row === undefined ? 0 : 72 + 2 * route.length + (typeof row === 'number' ? 8 : row.byteLength);
 const docBytes = (doc: KeywordDoc) =>
   180 +
   2 * (JSON.stringify(doc.entry).length + doc.folded.length) +
@@ -279,7 +278,7 @@ async function writeKeywordChanges(
   };
   const shardChanges = new Map<number, Map<number, KeywordDoc | undefined>>();
   const postChanges = new Map<number, Map<string, Map<number, boolean>>>();
-  const posChanges = new Map<number, Map<string, Map<number, number[]>>>();
+  const posChanges = new Map<number, Map<string, Map<number, PositionChange>>>();
   const set = <K, V>(map: Map<K, V>, key: K, create: () => V) => {
     let value = map.get(key);
     if (!value) {
@@ -292,7 +291,6 @@ async function writeKeywordChanges(
     const slot = (old ?? next)!.slot;
     const shard = Math.floor(slot / KEYWORD_SHARD_SIZE);
     const local = slot % KEYWORD_SHARD_SIZE;
-    const tile = Math.floor(slot / KEYWORD_TILE_SIZE);
     const before = old && keywordRoutes(old.entry.key, old.folded);
     const after = next && keywordRoutes(next.entry.key, next.folded);
     set(shardChanges, shard, () => new Map()).set(local, next);
@@ -311,10 +309,10 @@ async function writeKeywordChanges(
       const to = after?.pos.get(route) ?? [];
       if (!from || from.length !== to.length || from.some((ordinal, i) => ordinal !== to[i]))
         set(
-          set(posChanges, tile, () => new Map()),
+          set(posChanges, shard, () => new Map()),
           route,
           () => new Map()
-        ).set(slot % KEYWORD_TILE_SIZE, to);
+        ).set(local, { ordinals: to, delta: Number(to.length > 0) - Number(!!from) });
     }
     if (old) {
       state.count--;
@@ -334,22 +332,23 @@ async function writeKeywordChanges(
       const key = [roomId, shard];
       const before = await keywordRead<KeywordShard>(shards, key);
       const length = Math.max(
-        before?.keys.length ?? 0,
+        before?.flags.length ?? 0,
         ...[...updates.keys()].map((slot) => slot + 1)
       );
       const times = new Float64Array(length);
-      if (before) times.set(before.times);
-      const keys = Array.from({ length }, (_, i) => before?.keys[i] ?? null);
+      const flags = new Uint8Array(length);
+      if (before) {
+        times.set(before.times);
+        flags.set(before.flags);
+      }
       updates.forEach((doc, slot) => {
         times[slot] = doc?.entry.timestamp ?? 0;
-        keys[slot] = doc?.entry.key ?? null;
+        flags[slot] = doc ? (keywordTitle(doc.entry.key) ? KEYWORD_TITLE : 1) : 0;
       });
-      state.bytes += 12 * (length - (before?.keys.length ?? 0));
-      if (keys.some(Boolean)) put(shards, { times, keys } satisfies KeywordShard, key);
-      else {
-        shards.delete(key);
-        state.bytes -= length * 12;
-      }
+      const live = flags.some(Boolean);
+      state.bytes += 9 * ((live ? length : 0) - (before?.flags.length ?? 0));
+      if (live) put(shards, { times, flags } satisfies KeywordShard, key);
+      else shards.delete(key);
     });
   for (const [shard, routes] of postChanges)
     for (const [route, updates] of routes)
@@ -366,20 +365,14 @@ async function writeKeywordChanges(
         if (value) put(post, value, key);
         else post.delete(key);
       });
-  for (const [tile, routes] of posChanges)
+  for (const [shard, routes] of posChanges)
     for (const [route, updates] of routes)
       writes.push(async () => {
-        const key = [roomId, tile, route];
-        const previous = await keywordRead<Uint8Array>(pos, key);
-        const pairs = previous
-          ? Array.from(positionPairs(previous)).filter((pair) => !updates.has(positionSlot(pair)))
-          : [];
-        updates.forEach((ordinals, slot) =>
-          ordinals.forEach((ordinal) => pairs.push(positionPair(slot, ordinal)))
-        );
-        const value = pairs.length ? encodePositions(pairs) : undefined;
+        const key = [roomId, shard, route];
+        const previous = await keywordRead<KeywordPositions>(pos, key);
+        const value = updatePositions(previous, updates);
         state.bytes += rowBytes(route, value) - rowBytes(route, previous);
-        if (value) put(pos, value, key);
+        if (value !== undefined) put(pos, value, key);
         else pos.delete(key);
       });
   for (let offset = 0; offset < writes.length; offset += 128) {
