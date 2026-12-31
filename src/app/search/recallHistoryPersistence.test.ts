@@ -32,6 +32,8 @@ import {
 } from '../event-store/cache/db/cacheStoreDb';
 import { setKeywordEnabled } from '../event-store/cache/db/cacheStoreKeywords';
 import { scrubAllThreadsPlaintext } from '../event-store/cache/db/cacheStoreAllThreads';
+import { saveCachedThreadSummary } from '../event-store/cache/db/cacheStoreEncryptedRooms';
+import { ensureThreadSummaryStateLoaded } from '../event-store/threads/threadSummaryState';
 import { deleteRoomEventsFromCache } from '../event-store/cache/db/cacheStoreDeletes';
 import {
   EMBEDDED_EVENTS_STORE,
@@ -2167,6 +2169,25 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
       owners
     )
   ).toBe(true);
+  const title = 'sidecar heading';
+  const notice = {
+    ...raw(quiet, '$sidecar-title', title),
+    content: {
+      msgtype: 'm.notice',
+      body: title,
+      'io.mindroom.thread_summary': { version: 1, summary: title },
+      'm.relates_to': { rel_type: 'm.thread', event_id: preview.event_id },
+    },
+  };
+  expect(await saveThreadEventsToCacheCommitted(session, quiet, preview.event_id, [notice])).toBe(
+    true
+  );
+  await saveCachedThreadSummary(session, quiet, preview.event_id, {
+    eventId: notice.event_id,
+    eventTs: notice.origin_server_ts,
+    summaryText: title,
+  });
+  const titleKey = recallTargetKey('title', quiet, preview.event_id);
   const key = recallTargetKey('message', quiet, preview.event_id);
   const query = parseRecallQuery(term);
   const disk = (await store.openRecallKeywordHistory(session))!;
@@ -2196,7 +2217,8 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
   }
   const replay = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
   const reader = vi.spyOn(attachments, 'readDownloadedLongText');
-  const reopened = start(fakeClient([quiet], false, baseUrl).mx, session);
+  const changed = vi.fn();
+  const reopened = start(fakeClient([quiet], false, baseUrl).mx, session, changed);
   let bounded: ReturnType<typeof start> | undefined;
   try {
     await settled(reopened);
@@ -2209,9 +2231,9 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
     expect(entry).toMatchObject({ encrypted: true, text: body });
     expect([...reopened.entries.keys()]).toEqual([key]);
     expect(await reopened.evidence(entry)).toBeUndefined();
-    expect((await reopened.semanticCandidates()).entries.map(({ eventId }) => eventId)).toEqual([
-      keep.event_id,
-    ]);
+    expect((await reopened.semanticCandidates()).entries.map(({ key }) => key).sort()).toEqual(
+      [recallTargetKey('message', quiet, keep.event_id), titleKey].sort()
+    );
     const db = (await openCacheStore(session))!;
     const txn = db.transaction([...KEYWORD_STORES]);
     const durable = await Promise.all(
@@ -2231,6 +2253,16 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
     expect(await searchRanks(reopened, query, false)).toMatchObject([{ key }]);
     expect(reader).toHaveBeenCalledOnce();
 
+    // Opening the room loads its unchanged title into memory without a history write.
+    await ensureThreadSummaryStateLoaded(session, quiet);
+    changed.mockClear();
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(await searchRanks(reopened, query, false)).toMatchObject([{ key }]);
+    expect(await searchRanks(reopened, parseRecallQuery(title), true)).toMatchObject([
+      { key: titleKey },
+    ]);
+    expect(replay).not.toHaveBeenCalled();
+
     // Let a peer commit a new encrypted revision before this tab receives any cache notices.
     const revised = parseRecallQuery('nyctereutes');
     const revisedCipher = await encryptAttachment(
@@ -2247,6 +2279,7 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
     const [revisedOwner] = collectEventAttachments([revisedOriginal]);
     expect(revisedOwner).toMatchObject({ eventId: preview.event_id, revisionId: edit.event_id });
     const slept = vi.spyOn(historyChanges, 'notifyHistoryCacheChange').mockImplementation(() => {});
+    let notices: Parameters<typeof historyChanges.notifyHistoryCacheChange>[];
     try {
       const saved = source.persistRoomEventCacheSnapshot({
         sessionId: session,
@@ -2270,6 +2303,7 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
         { essential: true, skipEvictionCheck: true }
       );
       await seedHistory(fakeClient([quiet], false, baseUrl).mx, session);
+      notices = slept.mock.calls.slice();
     } finally {
       slept.mockRestore();
     }
@@ -2281,6 +2315,17 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
       expect(await searchRanks(reopened, query, false)).toEqual([]);
     });
     expect(reader).toHaveBeenCalledOnce();
+    expect(replay).not.toHaveBeenCalled();
+
+    // A sleeping tab can receive both committed notifications after adopting the peer revision.
+    await drained();
+    expect(notices).toHaveLength(2);
+    notices.forEach((args) => historyChanges.notifyHistoryCacheChange(...args));
+    changed.mockClear();
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+    await drained();
+    expect(await searchRanks(reopened, revised, false)).toMatchObject([{ key }]);
+    expect(await searchRanks(reopened, query, false)).toEqual([]);
     expect(replay).not.toHaveBeenCalled();
 
     // Lower only the real RAM index budget so the same fixture tests the eviction boundary.

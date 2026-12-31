@@ -792,6 +792,7 @@ export function startRecallHistory(
     };
     const clean = new Set<string>();
     const keepRam = new Set<string>();
+    const restoreRam: string[] = [];
     const changedIds: string[] = [];
     const rebase: string[] = [];
     await Promise.all(
@@ -844,7 +845,24 @@ export function startRecallHistory(
           if (edit && edits.has(edit) && scan.masked.has(source)) clean.add(source);
         }
         clean.add(id);
-        if (receipt?.ramKey && !removed) keepRam.add(id);
+        if (receipt?.ramKey && !removed) {
+          keepRam.add(id);
+          // Only queued invalidations can replenish a missing RAM message, not overlay checks.
+          if (
+            project &&
+            !blocked(id) &&
+            !entries.has(recallTargetKey('message', room.roomId, id))
+          ) {
+            const [, revision] = receipt.ramKey;
+            const [after, last] = disk.ramAfter;
+            if (revision < after || (revision === after && last !== undefined && id <= last)) {
+              restoreRam.push(id);
+            } else {
+              // Let the sparse pass discover a marker it has not visited yet.
+              disk.check = true;
+            }
+          }
+        }
       })
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
@@ -854,8 +872,14 @@ export function startRecallHistory(
     // A newly committed relation can supersede RAM even when the live original still matches.
     if (rebase.length)
       return (await process(scan, rebase)) && reconcile(scan, rebase, false, manifest, true);
+    if (!project) return true;
     const remaining = changedIds.filter((id) => !clean.has(id));
-    return !project || !remaining.length || process(scan, remaining);
+    if (remaining.length && !(await process(scan, remaining))) return false;
+    if (!restoreRam.length) return true;
+    if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
+    // Retirement unmasks the committed title; only the restored message shadows disk again.
+    const owners = restoreRam.filter((id) => !scan.masked.has(id));
+    return !owners.length || process(scan, owners, 'ram');
   };
   const pressureDone = (pressure: Pressure | undefined) =>
     pressure?.cursor === null && pressure.dirtyAfter === null;
