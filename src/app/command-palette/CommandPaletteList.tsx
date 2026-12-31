@@ -1,5 +1,5 @@
 import { Avatar, Icon, Icons, Spinner, Text, type IconSrc } from 'folds';
-import { Fragment, useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
 import { UnreadBadge } from '../ui/UnreadBadge';
@@ -7,6 +7,7 @@ import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { ShortcutKeys } from '../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { nameInitials } from '../lib/common';
+import { useIOSThreadTap } from '../lib/hooks/useIOSThreadTap';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import {
   ensureThreadSummaryStateLoaded,
@@ -61,6 +62,7 @@ type CommandPaletteListProps = {
   scrollRef?: RefObject<HTMLDivElement | null>;
   /** What the person asked to list; another one lets a resting mouse click its new row. */
   listed?: string;
+  paintOnly?: boolean;
   onSelect: (item: CommandPaletteItem) => void;
   onHighlight: (itemId: string) => void;
 };
@@ -413,9 +415,11 @@ export function CommandPaletteList({
   selectedIndex,
   scrollRef,
   listed,
+  paintOnly,
   onSelect,
   onHighlight,
 }: CommandPaletteListProps) {
+  const startThreadTap = useIOSThreadTap('[role="option"][data-kind="thread"]', !paintOnly, listed);
   const selectedRef = useRef<HTMLDivElement>(null);
   const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
   const follow = useRef<{ id?: string; index?: number; manual: boolean }>({ manual: false });
@@ -471,7 +475,7 @@ export function CommandPaletteList({
   }, [scrollRef]);
 
   return (
-    <div id={id} role="listbox" aria-label={label}>
+    <div id={id} role="listbox" aria-label={label} onTouchStart={startThreadTap}>
       {sections.map((section) => {
         const count = countPaletteMatches(section);
         const recentVisits =
@@ -506,7 +510,7 @@ export function CommandPaletteList({
                 <span>{recentVisits.recentLabel}</span>
               </div>
             )}
-            {section.items.map((item, index) => {
+            {section.items.flatMap((item, index) => {
               const isSelected = selectedItemId === item.id;
               const row = (
                 // Keyboard activation belongs to the combobox, which retains DOM focus.
@@ -573,18 +577,18 @@ export function CommandPaletteList({
                 </div>
               );
               if (recentVisits && index === recentVisits.count) {
-                return (
-                  <Fragment key={item.id}>
-                    <div
-                      className={`${css.SubGroupTitle} ${css.SubGroupDivider}`}
-                      role="presentation"
-                      data-subgroup="other"
-                    >
-                      <span>{recentVisits.otherLabel}</span>
-                    </div>
-                    {row}
-                  </Fragment>
-                );
+                // Keep options keyed as siblings even when the recent divider changes position.
+                return [
+                  <div
+                    key={`${recentSubgroupId}-other`}
+                    className={`${css.SubGroupTitle} ${css.SubGroupDivider}`}
+                    role="presentation"
+                    data-subgroup="other"
+                  >
+                    <span>{recentVisits.otherLabel}</span>
+                  </div>,
+                  row,
+                ];
               }
               return row;
             })}

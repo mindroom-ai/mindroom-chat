@@ -909,6 +909,7 @@ export function CommandPalette({
           id={listId}
           label={t('commandPalette.resultsLabel')}
           sections={displayedSections}
+          paintOnly={bridging}
           scrollRef={resultsRef}
           listed={[tab, pageId, chatStart?.person.id, query].join()}
           selectedItemId={selectedItem?.id}

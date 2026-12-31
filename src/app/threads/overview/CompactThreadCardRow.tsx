@@ -20,6 +20,7 @@ import type { ThreadFilterState } from '../../event-store/threads/roomThreadOver
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import { useIOSThreadTap } from '../../lib/hooks/useIOSThreadTap';
 import { useObjectMenuTrigger } from '../../ui/useObjectMenuTrigger';
 import { MessageRowBoundary } from '../../messages/content/MessageRowBoundary';
 import { SecondThreadContext, setThreadDragData } from '../../navigation/secondThread';
@@ -188,6 +189,11 @@ export const CompactThreadCardRow = React.memo(
         },
       }
     );
+    const startThreadTap = useIOSThreadTap(
+      'button[data-thread-root-id]',
+      !passive && !menuOpen,
+      `${roomId}/${rootId}`
+    );
     // A card the room page could show in its second column drags there, pressed with a mouse (a
     // finger or a pen keeps its swipe and long press). A plain click still opens it: a drag needs
     // the mouse to move.
@@ -203,6 +209,10 @@ export const CompactThreadCardRow = React.memo(
     return (
       <div
         {...contextMenu}
+        onTouchStart={(event) => {
+          contextMenu.onTouchStart(event);
+          startThreadTap(event);
+        }}
         ref={setShellRef}
         className={css.CardShell}
         data-room-id={roomId}

@@ -109,12 +109,69 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const useIOSPlatform = () => vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone');
+const firstCard = () => document.querySelector<HTMLButtonElement>('[data-thread-root-id="$a"]')!;
+
+it('opens the Compact thread once when an unrelated button appears under a stationary tap', () => {
+  useIOSPlatform();
+  const onThreadClick = vi.fn();
+  const view = (arrival: boolean) => (
+    <>
+      {list(['$a'], onThreadClick)}
+      <div>{arrival && <button type="button">Unrelated live action</button>}</div>
+    </>
+  );
+  const { rerender } = render(view(false));
+  const leaf = firstCard().querySelector('[title="$a"]')!;
+  const clicks = vi.fn();
+  leaf.addEventListener('click', clicks);
+  const touch = finger(40, 60);
+  fireEvent.touchStart(leaf, { touches: [touch] });
+  rerender(view(true));
+  expect(firstCard()).toContain(leaf);
+  expect(fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] })).toBe(false);
+  expect(onThreadClick).toHaveBeenCalledExactlyOnceWith('$a', undefined, ['$a']);
+  expect(clicks).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      target: leaf,
+      detail: 1,
+      pointerType: 'touch',
+      clientX: 40,
+      clientY: 60,
+    })
+  );
+  leaf.addEventListener('click', (event) => event.stopPropagation(), { once: true });
+  fireEvent.touchStart(leaf, { touches: [touch] });
+  expect(fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] })).toBe(false);
+  expect(clicks).toHaveBeenCalledTimes(2);
+  expect(onThreadClick).toHaveBeenCalledTimes(1);
+});
+
+it('does not open a Compact thread after moving away and back or scrolling', () => {
+  useIOSPlatform();
+  const onThreadClick = vi.fn();
+  render(list(['$a'], onThreadClick));
+  const card = firstCard();
+  const touch = finger(40, 60);
+  const lift = () => fireEvent.touchEnd(card, { touches: [], changedTouches: [touch] });
+  fireEvent.touchStart(card, { touches: [touch] });
+  fireEvent.touchMove(card, { touches: [finger(40, 90)] });
+  fireEvent.touchMove(card, { touches: [touch] });
+  expect(lift()).toBe(true);
+  fireEvent.touchStart(card, { touches: [touch] });
+  fireEvent.scroll(card.parentElement!);
+  expect(lift()).toBe(true);
+  expect(onThreadClick).not.toHaveBeenCalled();
+});
+
 describe('a long press on a compact thread card', () => {
   it("opens the thread's menu at the finger after a long press on its card, and the lift opens no thread", async () => {
+    useIOSPlatform();
     const onThreadClick = vi.fn();
     render(list(['$a'], onThreadClick));
-    const shell = document.querySelector<HTMLElement>('[data-scroll-anchor="$a"]')!;
-    fireEvent.touchStart(shell, { touches: [finger(40, 60)] });
+    const card = firstCard();
+    const touch = finger(40, 60);
+    fireEvent.touchStart(card, { touches: [touch] });
     act(() => {
       vi.advanceTimersByTime(LONG_PRESS_MS);
     });
@@ -122,7 +179,7 @@ describe('a long press on a compact thread card', () => {
     expect(menuProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ rootId: '$a', anchor: { x: 40, y: 60, width: 0, height: 0 } })
     );
-    expect(fireEvent.touchEnd(shell, { touches: [] })).toBe(false);
+    expect(fireEvent.touchEnd(card, { touches: [], changedTouches: [touch] })).toBe(false);
     expect(onThreadClick).not.toHaveBeenCalled();
   });
 
