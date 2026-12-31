@@ -185,6 +185,46 @@ function press(key: string, init?: KeyboardEventInit) {
   fireEvent.keyDown(document.activeElement!, { key, ...init });
 }
 
+const thread = (threadId: string, sortRank: number): Executable<CommandPaletteThreadItem> => ({
+  id: `thread:!room:example.org:${threadId}`,
+  kind: 'thread',
+  roomId: '!room:example.org',
+  threadId,
+  roomName: 'Room',
+  summaryText: `Thread ${threadId}`,
+  sortRank,
+  onSelect: vi.fn(),
+});
+
+const tapAtAllThreadCutoff = () => {
+  hotkeyState.ios = true;
+  screenSizeState.value = 'Mobile';
+  const threads = Array.from({ length: 6 }, (_, i) => thread(`$${i}`, 6 - i));
+  const pressed = threads[4]!;
+  const promoted = threads[5]!;
+  sourceState.threads = threads;
+  const store = renderRenderer('all');
+  const options = () =>
+    within(dialog().querySelector('[data-section="threads"]')!).getAllByRole('option');
+  const fifth = options()[4]!;
+  const leaf = within(fifth).getByText(pressed.summaryText);
+  const touch = { clientX: 40, clientY: 60, identifier: 1 };
+  fireEvent.touchStart(leaf, { touches: [touch] });
+
+  const latestSelect = vi.fn();
+  sourceState.threads = [
+    ...threads.slice(0, 4),
+    { ...pressed, onSelect: latestSelect },
+    { ...promoted, sortRank: 7 },
+  ];
+  store.showArrival();
+  expect(options()).toHaveLength(5);
+  expect(options()[0]?.getAttribute('data-item-id')).toBe(promoted.id);
+  expect(options()[4]).toBe(fifth);
+  const lift = () => fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] });
+  return { store, options, fifth, pressed, promoted, latestSelect, leaf, touch, lift };
+};
+
 describe('CommandPaletteRenderer', () => {
   it('opens from the shared atom, keeps focus when Tab switches tabs, and restores it on Escape', async () => {
     const store = renderRenderer();
@@ -214,16 +254,6 @@ describe('CommandPaletteRenderer', () => {
   it('opens the original thread when an arrival reranks the focused palette under a tap', () => {
     hotkeyState.ios = true;
     screenSizeState.value = 'Mobile';
-    const thread = (threadId: string, sortRank: number): Executable<CommandPaletteThreadItem> => ({
-      id: `thread:!room:example.org:${threadId}`,
-      kind: 'thread',
-      roomId: '!room:example.org',
-      threadId,
-      roomName: 'Room',
-      summaryText: `Thread ${threadId}`,
-      sortRank,
-      onSelect: vi.fn(),
-    });
     const first = thread('$a', 2);
     const second = thread('$b', 1);
     const third = thread('$c', 0);
@@ -255,6 +285,34 @@ describe('CommandPaletteRenderer', () => {
     expect(second.onSelect).not.toHaveBeenCalled();
     expect(third.onSelect).not.toHaveBeenCalled();
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
+  });
+
+  it('opens the fifth All thread when a reply pushes it below the cutoff during a tap', () => {
+    const { store, pressed, promoted, latestSelect, lift } = tapAtAllThreadCutoff();
+    expect(lift()).toBe(false);
+    expect(latestSelect).toHaveBeenCalledTimes(1);
+    expect(pressed.onSelect).not.toHaveBeenCalled();
+    expect(promoted.onSelect).not.toHaveBeenCalled();
+    expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
+  });
+
+  it.each(['pan', 'removal', 'tab change'])('drops the cutoff hold on %s', (reason) => {
+    const { store, options, fifth, pressed, latestSelect, leaf, touch, lift } =
+      tapAtAllThreadCutoff();
+    if (reason === 'pan') {
+      fireEvent.touchMove(leaf, { touches: [{ ...touch, clientY: 90 }] });
+      expect(options()).not.toContain(fifth);
+    } else if (reason === 'removal') {
+      sourceState.threads = sourceState.threads.filter(({ id }) => id !== pressed.id);
+      store.showArrival();
+      expect(options()).not.toContain(fifth);
+    } else {
+      fireEvent.click(within(dialog()).getByRole('tab', { name: 'Threads' }));
+      expect(options()[5]).toBe(fifth);
+    }
+    expect(lift()).toBe(true);
+    expect(latestSelect).not.toHaveBeenCalled();
+    expect(store.get(commandPaletteOpenAtom)).toBeDefined();
   });
 
   it('keeps empty All unchanged and takes Tab to the notice only from Messages', () => {

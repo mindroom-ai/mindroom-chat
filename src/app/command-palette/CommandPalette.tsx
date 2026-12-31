@@ -8,6 +8,7 @@ import {
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
+import { useIOSThreadTap } from '../lib/hooks/useIOSThreadTap';
 import {
   KeyboardEventHandler,
   type RefObject,
@@ -203,6 +204,29 @@ const buildStartChatSection = (
       : undefined,
 });
 
+// A still-matching pressed thread takes the last slot if a live update ranks it below the cutoff.
+const keepPressedThread = (
+  section: CommandPaletteLocalSection,
+  threads: CommandPaletteSource['threads'],
+  query: RecallQuery,
+  id: string
+): CommandPaletteLocalSection => {
+  if (section.items.some((item) => item.id === id)) return section;
+  const thread = threads.find((item) => item.id === id);
+  if (!thread) return section;
+  const [match] = matchCommandPaletteSection({
+    items: [thread],
+    query,
+    config: { ...commandPaletteSearchConfig.threads, limit: 1 },
+  });
+  const last = section.items.at(-1);
+  if (!match || !last) return section;
+  const marks = new Map(section.marks);
+  marks.delete(last.id);
+  marks.set(id, match.marks);
+  return { ...section, items: [...section.items.slice(0, -1), thread], marks };
+};
+
 const getSectionRecentVisits = (
   section: CommandPaletteLocalSection,
   searchText: string,
@@ -314,6 +338,7 @@ export function CommandPalette({
   const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<CommandPaletteTab>(initialTab);
   const [snapshot, setSnapshot] = useState(emptySnapshot);
+  const [heldThread, setHeldThread] = useState<{ id: string; scope: string }>();
   const [previousSections, setPreviousSections] = useState<CommandPaletteListSection[]>([]);
   const { cursor } = snapshot;
   const [chatStart, setChatStart] = useState<ChatStart>();
@@ -332,6 +357,8 @@ export function CommandPalette({
   const parsed = useMemo(() => parseRecallQuery(query), [query]);
   const searchText = parsed.text;
   const pageId = page?.id;
+  const listed = [tab, pageId, chatStart?.person.id, query].join();
+  const heldThreadId = heldThread?.scope === listed ? heldThread.id : undefined;
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
   const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'));
@@ -422,7 +449,11 @@ export function CommandPalette({
     }
     const directoryLast = tab === 'all' && !!searchText;
     let directory: CommandPaletteListSection | undefined;
-    const sections = localSections.flatMap((section): CommandPaletteListSection[] => {
+    const sections = localSections.flatMap((local): CommandPaletteListSection[] => {
+      const section =
+        local.id === 'threads' && heldThreadId
+          ? keepPressedThread(local, source.threads, parsed, heldThreadId)
+          : local;
       if (section.id === 'users') {
         const separate = directoryLast && section.items.length > 0;
         const answer = buildPeopleSection(section, people, source, tab, parsed, t, separate);
@@ -544,6 +575,24 @@ export function CommandPalette({
   const canBridge = !offline && pin && recall?.ready === false && previousSections.length > 0;
   const bridging = canBridge && items.every(isMessageSearchAction);
   const displayedSections = bridging ? previousSections : visibleSections;
+  const threadTap = useIOSThreadTap(
+    '[role="option"][data-kind="thread"]',
+    !bridging,
+    listed,
+    (owner) => {
+      const id = owner.getAttribute('data-item-id');
+      if (
+        !id ||
+        !localSections.some(
+          (section) => section.id === 'threads' && section.items.some((item) => item.id === id)
+        )
+      )
+        return undefined;
+      const held = { id, scope: listed };
+      setHeldThread(held);
+      return () => setHeldThread((current) => (current === held ? undefined : current));
+    }
+  );
   const offlineNote = offline && searchText ? offlineMessageNote(recall, t) : undefined;
   const countLabel = getResultCountLabel(displayedSections, t, !offlineNote);
   const visibleItems = bridging ? [] : items;
@@ -834,6 +883,7 @@ export function CommandPalette({
   return (
     <div
       className={css.Palette}
+      {...threadTap}
       style={{ paddingBottom: mobileSheet ? 'env(safe-area-inset-bottom, 0px)' : undefined }}
     >
       <div className={css.Search}>
@@ -909,9 +959,8 @@ export function CommandPalette({
           id={listId}
           label={t('commandPalette.resultsLabel')}
           sections={displayedSections}
-          paintOnly={bridging}
           scrollRef={resultsRef}
-          listed={[tab, pageId, chatStart?.person.id, query].join()}
+          listed={listed}
           selectedItemId={selectedItem?.id}
           selectedIndex={cursor.interacted ? selectedIndex : undefined}
           onHighlight={(itemId) => {

@@ -7,7 +7,6 @@ import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { ShortcutKeys } from '../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { nameInitials } from '../lib/common';
-import { useIOSThreadTap } from '../lib/hooks/useIOSThreadTap';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import {
   ensureThreadSummaryStateLoaded,
@@ -62,7 +61,6 @@ type CommandPaletteListProps = {
   scrollRef?: RefObject<HTMLDivElement | null>;
   /** What the person asked to list; another one lets a resting mouse click its new row. */
   listed?: string;
-  paintOnly?: boolean;
   onSelect: (item: CommandPaletteItem) => void;
   onHighlight: (itemId: string) => void;
 };
@@ -415,11 +413,9 @@ export function CommandPaletteList({
   selectedIndex,
   scrollRef,
   listed,
-  paintOnly,
   onSelect,
   onHighlight,
 }: CommandPaletteListProps) {
-  const threadTap = useIOSThreadTap('[role="option"][data-kind="thread"]', !paintOnly, listed);
   const selectedRef = useRef<HTMLDivElement>(null);
   const mouse = useRef<{ id?: string; x: number; y: number }>(undefined);
   const follow = useRef<{ id?: string; index?: number; manual: boolean }>({ manual: false });
@@ -475,7 +471,7 @@ export function CommandPaletteList({
   }, [scrollRef]);
 
   return (
-    <div id={id} role="listbox" aria-label={label} {...threadTap}>
+    <div id={id} role="listbox" aria-label={label}>
       {sections.map((section) => {
         const count = countPaletteMatches(section);
         const recentVisits =

@@ -9,7 +9,12 @@ import { LONG_PRESS_MS, LONG_PRESS_SLOP } from './useLongPress';
 import { usePanePaused } from './usePaneCollapsed';
 
 /** WebKit can drop or retarget a tap's click when live content changes during the touch. */
-export function useIOSThreadTap(selector: string, enabled: boolean, scopeKey?: string) {
+export function useIOSThreadTap(
+  selector: string,
+  enabled: boolean,
+  scopeKey?: string,
+  hold?: (owner: Element) => (() => void) | undefined
+) {
   const cancelRef = useRef<() => void>(undefined);
   const pointerDown = useRef<PointerEvent>(undefined);
   const paused = usePanePaused();
@@ -53,11 +58,16 @@ export function useIOSThreadTap(selector: string, enabled: boolean, scopeKey?: s
     cancelRef.current?.();
     const controller = new view.AbortController();
     const { signal } = controller;
+    const stopHolding = hold?.(owner);
     const cancel = () => {
+      if (signal.aborted) return;
       controller.abort();
       pointerDown.current = undefined;
       cancelRef.current = undefined;
+      view.clearTimeout(expiry);
+      stopHolding?.();
     };
+    const expiry = stopHolding ? view.setTimeout(cancel, LONG_PRESS_MS) : undefined;
     cancelRef.current = cancel;
     const stationary = (point: Touch) =>
       point.identifier === touch.identifier &&
@@ -65,10 +75,9 @@ export function useIOSThreadTap(selector: string, enabled: boolean, scopeKey?: s
     const move = ({ touches }: TouchEvent) => {
       if (touches.length !== 1 || !touches[0] || !stationary(touches[0])) cancel();
     };
-    const release = (end: TouchEvent) => {
+    const click = (end: TouchEvent) => {
       // Touch identifiers are not pointer IDs.
       const down = pointerDown.current;
-      cancel();
       const point = end.changedTouches[0];
       if (
         start.defaultPrevented ||
@@ -113,7 +122,18 @@ export function useIOSThreadTap(selector: string, enabled: boolean, scopeKey?: s
     for (const type of cancelOn) view.addEventListener(type, cancel, watch);
     view.addEventListener('touchmove', move, watch);
     // Bubble past the long-press guard and other native handlers before taking over.
-    view.addEventListener('touchend', release, { signal, passive: false });
+    view.addEventListener(
+      'touchend',
+      (end) => {
+        // Keep the pressed row mounted until its click handlers have run.
+        try {
+          click(end);
+        } finally {
+          cancel();
+        }
+      },
+      { signal, passive: false }
+    );
   };
 
   return { onPointerDownCapture, onTouchStart };
