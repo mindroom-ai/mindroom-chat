@@ -11,8 +11,91 @@ import { fileURLToPath } from 'node:url';
 
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
-const WORD = /[\p{L}\p{N}\p{M}]+/gu;
-const LETTERS = /^\p{L}{4,}$/u;
+const WORD = /\p{L}[\p{L}\p{M}]*|\p{N}+/gu;
+const isToken = (value) => [...value].length >= 3 || /^\p{N}+$/u.test(value);
+const set = (v) => new Set(v.trim().split(/\s+/));
+// Only public schema names may appear in diagnostics. Everything else gets a wildcard path.
+const schema = set(`
+  manifest snapshot previews live sidecar initialSync rooms join invite leave knock threadRelations threads
+  messagesTail members account_data presence ephemeral timeline state events content unsigned redacted_because
+  event_id room_id sender type state_key origin_server_ts next_batch prev_batch tauMs response capturedAt
+  version capturedAtMs homeserver userId viewerDomain primaryRoomId primaryRoomName focusedRoomIds durationMs
+  stats liveEntries blobs blobsSkipped blobsTooLarge blobIndex contentType bytes body formatted_body html
+  msgtype format membership join_rule history_visibility guest_access rel_type status state kind stage phase
+  mode outcome decision action operation role encoding v model id provider config display_name summary_model
+  mimetype alg kty key_ops iv key k hashes ext sha256 url avatar_url thumbnail_url thumbnail_file file info
+  og:title og:description og:site_name og:image og:video og:url og:type og:image:width og:image:height
+  og:image:type og:video:type matrix:image:size twitter:card sender displayname user_ids meta source task_id
+  revision owner name title result_preview workflow schedule_type execute_at scheduled_at created_at updated_at
+  created_by cron_schedule cron_timezone minute hour day month weekday new_thread source_event_id thread_id
+  snapshot delta sid seq reply run root parent pending_mid_turn tools md reasoning activity tool tool_name
+  tool_call_id job_id background_job_id result args_preview chars width height size w h duration
+  m.relates_to m.new_content m.relations m.thread m.replace m.reference m.annotation m.in_reply_to
+  m.mentions m.direct m.receipt m.read m.read.private io.mindroom.long_text io.mindroom.stream_status
+  io.mindroom.inline_media io.mindroom.ai_run io.mindroom.tool_trace io.mindroom.paste_attachment
+`);
+const enumField = set(`
+  type msgtype format membership join_rule history_visibility guest_access rel_type status state kind stage
+  phase mode outcome decision action operation role encoding schedule_type mimetype alg kty v key_ops
+  og:type og:image:type og:video:type twitter:card io.mindroom.stream_status
+`);
+const publicEnums = set(`
+  join invite leave ban knock public private restricted knock_restricted joined invited shared world_readable
+  can_join forbidden pending running waiting streaming completed failed cancelled canceled paused active inactive
+  denied approved resolved expired queued steering stopped success succeeded saved error complete finished
+  started tool workflow foreach session subagent delta snapshot text image video audio file delegate once cron
+  compact threads thread classic room auto automatic created updated deleted create update delete skip skipped
+  low medium high attachment caption utf8 json matrix_event_content_json encrypt decrypt oct A256CTR v2
+  summary summary_large_image article website image/png image/jpeg image/gif image/webp audio/ogg video/mp4
+  m.room.message m.room.encrypted m.room.redaction m.room.member m.room.name m.room.create m.room.power_levels
+  m.room.history_visibility m.room.join_rules m.room.topic m.room.avatar m.space m.space.child m.space.parent
+  m.text m.image m.notice m.emote m.file m.video m.audio m.sticker m.mentions m.reaction m.receipt m.typing
+  m.in_reply_to m.thread m.replace m.reference m.annotation org.matrix.custom.html
+  com.mindroom.scheduled.slot com.mindroom.scheduled.task io.mindroom.live io.mindroom.subagents
+  tool_call_started tool_call_completed tool_call_ended
+`);
+const htmlNames =
+  set(`a b i u s em strong sup sub span font p div blockquote h1 h2 h3 h4 h5 h6 br hr
+  section ol ul li table caption tbody tfoot thead tr th td dl dt dd pre code img summary details
+  mx-reply think debug plan system research analysis`);
+const htmlAttrs =
+  set(`href src alt title style class start value name id height width align open dir
+  data-mx-color data-mx-bg-color data-mx-spoiler data-mx-maths data-mx-emoticon data-md data-label
+  data-mindroom-paste-marker data-mindroom-paste-id data-mindroom-paste-chars data-mindroom-paste-file`);
+const publicModels = set(`
+  openai anthropic google xai deepseek meta mistral alibaba qwen ollama openrouter gemini claude gpt chatgpt
+  codex grok llama mixtral codestral devstral magistral kimi minimax sonnet opus haiku flash pro ultra lite
+  mini nano instruct chat coder turbo thinking preview latest auto default none minimal low medium high xhigh
+  nonthinking reasoner distilled r1 v3 o1 o3 o4
+`);
+const publicHosts =
+  /\b(?:github\.com|gist\.github\.com|raw\.githubusercontent\.com|matrix\.to|youtube(?:-nocookie)?\.com|youtu\.be|x\.com|twitter\.com|localhost|127\.0\.0\.1|example\.(?:com|org|net)|wikipedia\.org)\b/gi;
+const publicModelField =
+  /\.model(?:\.(?:id|config|provider|display_name))?$|\.(?:summary_model|fallback_from)$/;
+const publicNumeric =
+  /(?:^|\.)(?:og:(?:image|video):(?:width|height)|matrix:image:size|capturedAt|execute_at|scheduled_at|created_at|updated_at|minute|hour|day|month|weekday)$/;
+const keyName = (where) => where.slice(where.lastIndexOf('.') + 1).replace(/\[\]$/, '');
+const isEnum = (where) =>
+  enumField.has(keyName(where)) ||
+  where.endsWith('.io.mindroom.stream_status') ||
+  where.endsWith('.meta.source');
+function readProtocolJson(value, where) {
+  if (
+    !/\.(?:workflow|result_preview|result|state_key)$/.test(where) ||
+    !/^\s*(?:\[|\{)/.test(value)
+  )
+    return;
+  try {
+    const parsed = JSON.parse(value);
+    if (
+      /\.(?:workflow|state_key)$/.test(where) ||
+      (isRecord(parsed) && typeof parsed.job_id === 'string')
+    )
+      return parsed;
+  } catch {
+    // Malformed JSON still goes through the text audit.
+  }
+}
 const IDENTIFIER = /^(?:[@!$#][^\s:]+(?::[^\s]+)?|mxc:\/\/\S+)$/;
 // Advance widths of ASCII 32-126 in units of 2048 per em, from inter-latin-wght-normal.woff2 at weight 400.
 const INTER = JSON.parse(
@@ -47,9 +130,59 @@ export function wrappedLines(text, columnPx) {
 
 const htmlTags = (html) => html.match(/<[^>]*>/g) ?? [];
 const tagShape = (tag) => tag.replace(/\s([\w-]+)=("[^"]*"|'[^']*')/g, ' $1');
-/** Text runs and attribute values, without tag and attribute names. */
-const withoutMarkup = (html) =>
-  html.replace(/<[^>]*>/g, (tag) => ` ${(tag.match(/"[^"]*"|'[^']*'/g) ?? []).join(' ')} `);
+function auditText(text, where) {
+  if (publicNumeric.test(where) && /^[\d:/TZW.,+*-]+$/i.test(text)) return '';
+  if (isEnum(where) && publicEnums.has(text)) return '';
+  if (where.endsWith('.sid') && /^\d{13}-[a-f\d]{8}$/.test(text)) text = text.slice(14);
+  if (publicModelField.test(where)) {
+    const parts = text.match(/\b[a-z\d]+\b/gi) ?? [];
+    const hasModel = parts.some((part) => publicModels.has(part.toLowerCase()));
+    text = text.replace(/\b[a-z\d]+\b/gi, (part) =>
+      publicModels.has(part.toLowerCase()) || (hasModel && /^v?\d{1,4}[bkmt]?$/i.test(part))
+        ? ' '
+        : part
+    );
+  }
+  text = text.replace(/🔧[^\S\n]*(?:`[^`]*`|<code>[^<]*<\/code>)\s*\[(\d+)\]/gu, (marker) =>
+    marker.replace(/\[\d+\]$/, '')
+  );
+  text = text.replace(/<\/?([\w:-]+)([^<>]*)>/g, (_, tag, tail) => {
+    const attrs = tail.replace(
+      /(\s)([\w:-]+)(?:=("[^"]*"|'[^']*'))?/g,
+      (raw, space, name, val = '') =>
+        htmlAttrs.has(name)
+          ? name === 'start' || name === 'data-mindroom-paste-chars'
+            ? ' '
+            : `${space}${val}`
+          : raw
+    );
+    return `${htmlNames.has(tag) ? ' ' : tag}${attrs}`;
+  });
+  return text
+    .replace(/(?:%[a-f\d]{2})+/gi, (val) => {
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    })
+    .replace(/&#(x[\da-f]+|\d+);/gi, (raw, n) => {
+      const cp = /^x/i.test(n) ? parseInt(n.slice(1), 16) : Number(n);
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : raw;
+    })
+    .replace(/\\u([a-f\d]{4})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replace(publicHosts, ' ')
+    .replace(/^\d+_(?=https?:\/\/)/, '')
+    .replace(
+      /\b(?:https?|mxc|ftp):\/\/|\b(?:mailto:|www\.)|(?<=\.)\b(?:jpg|jpeg|png|gif|webp|svg|mp4|mp3|txt|md|json|csv|pdf)\b/gi,
+      ' '
+    )
+    .replace(
+      /(?<=@)mindroom_router(?=:)|(?<=@)mindroom_|\[\[mindroom-paste:|mindroom-paste-(?=[a-f\d]{6}\.txt)/gi,
+      ' '
+    )
+    .replace(/^(\s*(?:>\s*)*)\d{1,9}(?=[.)][ \t])/gm, '$1');
+}
 const htmlText = (html) =>
   html.replace(/<br\s*\/?>|<\/(?:p|li|h\d|tr|pre|div)>/g, '\n').replace(/<[^>]*>/g, '');
 
@@ -70,16 +203,25 @@ function loadBundle(dir) {
 }
 
 function readBlob(bundle, mxc) {
-  const entry = bundle.manifest.blobIndex[mxc.slice('mxc://'.length)];
-  if (!entry) return null;
-  return { ...entry, data: fs.readFileSync(path.join(bundle.dir, 'blobs', entry.file)) };
+  const key = mxc?.slice(6).split(/[?#]/)[0].split('/').slice(0, 2).join('/');
+  const entry = bundle.manifest.blobIndex?.[key];
+  if (!entry || !/^[\da-f]{64}$/.test(entry.file)) return null;
+  const file = path.join(bundle.dir, 'blobs', entry.file);
+  if (
+    !fs.existsSync(file) ||
+    !fs.lstatSync(file).isFile() ||
+    fs.lstatSync(path.dirname(file)).isSymbolicLink()
+  )
+    return null;
+  return { ...entry, data: fs.readFileSync(file) };
 }
 
 /** Decrypt an attachment and check the hash the event declares for it. */
 function openAttachment(blob, file) {
   if (!file?.key) return blob.data;
-  const hash = crypto.createHash('sha256').update(blob.data).digest('base64').replace(/=+$/, '');
-  if (hash !== file.hashes.sha256.replace(/=+$/, '')) throw new Error('attachment hash mismatch');
+  const hash = crypto.createHash('sha256').update(blob.data).digest();
+  if (!hash.equals(Buffer.from(file.hashes.sha256, 'base64')))
+    throw new Error('attachment hash mismatch');
   const decipher = crypto.createDecipheriv(
     'aes-256-ctr',
     Buffer.from(file.key.k, 'base64url'),
@@ -88,21 +230,26 @@ function openAttachment(blob, file) {
   return Buffer.concat([decipher.update(blob.data), decipher.final()]);
 }
 
-function probeMedia(blob, dir) {
-  if (!/^(?:image|video|audio)\//.test(blob.contentType)) return null;
+function probeMedia(blob) {
+  if (!/^(?:(?:image|video|audio)\/|application\/ogg$)/.test(blob.contentType)) return null;
   try {
     const out = execFileSync(
       'ffprobe',
       [
         '-v',
         'error',
+        '-protocol_whitelist',
+        'pipe',
+        '-format_whitelist',
+        'mov,matroska,ogg,mp3,wav,png_pipe,jpeg_pipe,gif,webp_pipe,ico',
         '-show_entries',
         'stream=codec_type,codec_name,width,height:format=duration',
         '-of',
         'json',
-        path.join(dir, 'blobs', blob.file),
+        '-i',
+        'pipe:0',
       ],
-      { stdio: ['ignore', 'pipe', 'ignore'] }
+      { stdio: ['pipe', 'pipe', 'ignore'], input: blob.data, timeout: 10_000 }
     );
     const { streams = [], format = {} } = JSON.parse(out);
     return {
@@ -149,27 +296,46 @@ export function compareBundles(sourceDir, cloneDir) {
   };
   const countField = (side, where) => fields[side].set(where, (fields[side].get(where) ?? 0) + 1);
 
+  function audit(value, side, where) {
+    if (typeof value === 'string') {
+      const parsed = readProtocolJson(value, where);
+      if (parsed !== undefined) return audit(parsed, side, where);
+      for (const [word] of auditText(value, where).matchAll(WORD)) {
+        const folded = word.toLowerCase();
+        if (!isToken(word)) continue;
+        if (side === 'source') vocabulary.add(folded);
+        else cloneWords.push({ word, folded, where });
+      }
+    } else if (Array.isArray(value)) {
+      for (const item of value) audit(item, side, `${where}[]`);
+    } else if (isRecord(value)) {
+      for (const [key, child] of Object.entries(value)) {
+        if (!schema.has(key) || /(?:blobIndex|previews)$/.test(where))
+          audit(key, side, `${where}.*key`);
+        audit(
+          child,
+          side,
+          `${where}.${schema.has(key) && !/(?:blobIndex|previews)$/.test(where) ? key : '*'}`
+        );
+      }
+    }
+  }
+
   const compareWords = (a, b, where) => {
-    const left = a.match(WORD) ?? [];
-    const right = b.match(WORD) ?? [];
-    // Keys and hashes are one random token, whose letters and symbols fall differently.
-    if (left.length !== right.length && /\s/.test(a)) differ('word count', where);
+    const tokens = (v) => (auditText(v, where).match(WORD) ?? []).filter(isToken);
+    const left = tokens(a);
+    const right = tokens(b);
     let run = 0;
     left.forEach((word, i) => {
-      if (!LETTERS.test(word)) return;
       words.source += 1;
-      vocabulary.add(word.toLowerCase());
-      if (word === right[i]) {
-        words.keptSamePlace += 1;
-        run += 1;
-        words.longestRun = Math.max(words.longestRun, run);
-        if (run === 3) words.runs3 += 1;
-        const entry = `${where}\t${word}`;
-        kept.set(entry, (kept.get(entry) ?? 0) + 1);
-      } else run = 0;
-    });
-    right.forEach((word, i) => {
-      if (LETTERS.test(word) && word !== left[i]) cloneWords.push(word.toLowerCase());
+      if (word.toLowerCase() !== right[i]?.toLowerCase()) {
+        run = 0;
+        return;
+      }
+      words.keptSamePlace += 1;
+      run += 1;
+      words.longestRun = Math.max(words.longestRun, run);
+      if (run === 3) words.runs3 += 1;
     });
   };
 
@@ -195,6 +361,7 @@ export function compareBundles(sourceDir, cloneDir) {
     totals.strings += 1;
     if (a.length !== b.length) differ('string length', where);
     if (a.split('\n').length !== b.split('\n').length) differ('line count', where);
+    if (a !== b && isEnum(where)) differ('protocol enum', where);
     if (IDENTIFIER.test(a)) {
       const known = aliases.forward.get(a) ?? b;
       const origin = aliases.backward.get(b) ?? a;
@@ -208,7 +375,7 @@ export function compareBundles(sourceDir, cloneDir) {
       return;
     }
     const isHtml = /(?:^|\.)formatted_body$/.test(where);
-    compareWords(isHtml ? withoutMarkup(a) : a, isHtml ? withoutMarkup(b) : b, where);
+    compareWords(a, b, where);
     if (isHtml) {
       const left = htmlTags(a).map(tagShape);
       const right = htmlTags(b).map(tagShape);
@@ -225,8 +392,8 @@ export function compareBundles(sourceDir, cloneDir) {
   const compareSidecar = (a, b, where) => {
     const [left, right] = [a, b].map((content, i) => {
       const bundle = i === 0 ? source : clone;
-      const blob = readBlob(bundle, content.file?.url ?? content.url);
       try {
+        const blob = readBlob(bundle, content.file?.url ?? content.url);
         return blob && JSON.parse(openAttachment(blob, content.file).toString('utf8'));
       } catch {
         return undefined; // A damaged file counts as missing.
@@ -237,6 +404,8 @@ export function compareBundles(sourceDir, cloneDir) {
     else {
       totals.sidecars += 1;
       compare(left, right, 'sidecar');
+      audit(left, 'source', 'sidecar');
+      audit(right, 'clone', 'sidecar');
     }
   };
 
@@ -252,50 +421,114 @@ export function compareBundles(sourceDir, cloneDir) {
       if (a.length !== b.length) differ('array length', where);
       a.forEach((item, i) => i < b.length && compare(item, b[i], `${where}[]`));
     } else if (isRecord(a)) {
-      // The anonymizer keeps key order, so keys that hold content (IDs, answers) still pair up by position.
+      // Protocol fields pair by name, while dynamic map entries pair by insertion order.
+      const dynamic = where === 'previews' || where === 'manifest.blobIndex';
       const left = Object.keys(a);
       const right = Object.keys(b);
+      const named = (key) => !dynamic && schema.has(key);
+      const mapKeys = right.filter((key) => !named(key));
       totals.keys += left.length;
       if (left.length !== right.length) differ('key count', where);
-      left.forEach((key, i) => {
-        if (right[i] === undefined) return;
-        if (key !== right[i]) {
-          totals.renamedKeys += 1;
-          compareStrings(key, right[i], `${where}.*key`);
+      for (const key of left) {
+        const alias = named(key) ? (Object.hasOwn(b, key) ? key : undefined) : mapKeys.shift();
+        const field = `${where}.${named(key) ? key : '*'}`;
+        if (alias === undefined) {
+          differ('missing field', field);
+          continue;
         }
-        const contentKey = key !== right[i] || /^[@!$#[]|:\/\//.test(key);
-        compare(a[key], b[right[i]], `${where}.${contentKey ? '*' : key}`);
-      });
+        if (key !== alias) totals.renamedKeys += 1;
+        if (dynamic || !named(key)) {
+          const prefix = where === 'manifest.blobIndex' ? 'mxc://' : '';
+          compareStrings(prefix + key, prefix + alias, `${where}.*key`);
+        }
+        compare(a[key], b[alias], field);
+      }
+      if (mapKeys.length || right.some((key) => named(key) && !Object.hasOwn(a, key)))
+        differ('extra field', where);
+      for (const [files, mimeTypes, field] of [
+        [[a, b], [a.mimetype, b.mimetype], `${where}.url`],
+        [[a.file, b.file], [a.info?.mimetype, b.info?.mimetype], `${where}.file.url`],
+        [
+          [a.thumbnail_file, b.thumbnail_file],
+          [a.thumbnail_info?.mimetype, b.thumbnail_info?.mimetype],
+          `${where}.thumbnail_file.url`,
+        ],
+      ]) {
+        if (!files[0]?.key?.k || typeof files[0].url !== 'string') continue;
+        const ref = attachments.get(files[0].url);
+        if (!ref) continue;
+        ref.files = files;
+        ref.where = field;
+        ref.mimeTypes = mimeTypes.map((mime, i) => mime ?? ref.mimeTypes?.[i]);
+      }
       if (isRecord(a['io.mindroom.long_text']) && (a.file?.url || a.url))
         compareSidecar(a, b, where);
-    } else if (typeof a === 'string') compareStrings(a, b, where);
-    else {
+    } else if (typeof a === 'string') {
+      compareStrings(a, b, where);
+      const decoded = readProtocolJson(a, where);
+      if (decoded !== undefined) compare(decoded, readProtocolJson(b, where), where);
+    } else {
       totals.numbers += 1;
       if (a !== b) differ('value', where);
     }
   }
 
-  compare(source.snapshot, clone.snapshot, 'snapshot');
-  compare(source.live, clone.live, 'live');
-  compare(source.previews, clone.previews, 'previews');
+  const comparable = ({ manifest, snapshot, live, previews }) => {
+    const { anonymized, ...originalFields } = manifest;
+    return { manifest: originalFields, snapshot, live, previews };
+  };
+  const [leftBundle, rightBundle] = [comparable(source), comparable(clone)];
+  for (const key of Object.keys(leftBundle)) {
+    compare(leftBundle[key], rightBundle[key], key);
+    audit(leftBundle[key], 'source', key);
+    audit(rightBundle[key], 'clone', key);
+  }
 
-  const media = { compared: 0, missingInBoth: 0, sameBytes: 0, byteRatio: [Infinity, 0] };
-  for (const [mxc, { b, where }] of attachments) {
-    const left = readBlob(source, mxc);
-    const right = readBlob(clone, b);
+  const media = {
+    compared: 0,
+    missingInBoth: 0,
+    sameBytes: 0,
+    probed: 0,
+    byteRatio: [Infinity, 0],
+  };
+  for (const [mxc, { b, where, files = [], mimeTypes = [] }] of attachments) {
+    const blobs = [readBlob(source, mxc), readBlob(clone, b)];
+    const [left, right] = blobs;
     if (!left && !right) media.missingInBoth += 1;
     else if (!left || !right) differ('blob missing', where);
     else {
+      let plain;
+      try {
+        plain = blobs.map((blob, i) => ({
+          contentType: mimeTypes[i] ?? files[i]?.mimetype ?? blob.contentType,
+          data: openAttachment(blob, files[i]),
+        }));
+      } catch {
+        differ('blob decryption', where);
+        continue;
+      }
       media.compared += 1;
-      if (left.file === right.file) media.sameBytes += 1;
+      if (plain[0].data.equals(plain[1].data)) media.sameBytes += 1;
       if (left.contentType !== right.contentType) differ('blob type', where);
-      const ratio = right.bytes / left.bytes;
+      for (const [i, blob] of plain.entries()) {
+        if (
+          /^(?:text\/|image\/svg\+xml|application\/(?:[\w.+-]+\+json|json|(?:x-)?ndjson|(?:x-)?javascript|xml|x-sh|x-python|x-yaml|toml))/.test(
+            blob.contentType
+          )
+        )
+          audit(blob.data.toString('utf8'), i === 0 ? 'source' : 'clone', `${where}.file`);
+      }
+      const ratio = plain[1].data.length / Math.max(1, plain[0].data.length);
       media.byteRatio = [Math.min(media.byteRatio[0], ratio), Math.max(media.byteRatio[1], ratio)];
-      const probes = [probeMedia(left, sourceDir), probeMedia(right, cloneDir)].map((p) =>
-        JSON.stringify(p)
-      );
-      if (probes[0] !== probes[1]) differ('media shape', where);
+      const probes = plain.map(probeMedia);
+      if (probes.every((probe) => probe && !probe.unreadable)) media.probed += 1;
+      if (JSON.stringify(probes[0]) !== JSON.stringify(probes[1])) differ('media shape', where);
     }
+  }
+  const surviving = cloneWords.filter(({ folded }) => vocabulary.has(folded));
+  for (const { word, where } of surviving) {
+    const entry = `${where}\t${word}`;
+    kept.set(entry, (kept.get(entry) ?? 0) + 1);
   }
 
   const fieldCounts = [...new Set([...fields.source.keys(), ...fields.clone.keys()])].filter(
@@ -314,7 +547,8 @@ export function compareBundles(sourceDir, cloneDir) {
     media,
     words: {
       ...words,
-      sourceWordsElsewhere: cloneWords.filter((word) => vocabulary.has(word)).length,
+      surviving: surviving.length,
+      sourceWordsElsewhere: Math.max(0, surviving.length - words.keptSamePlace),
     },
     differences: Object.fromEntries([...differences].sort((x, y) => y[1] - x[1])),
     kept: [...kept].sort((x, y) => y[1] - x[1]),
@@ -336,10 +570,17 @@ function main(argv) {
   if (option('--kept')) {
     fs.writeFileSync(option('--kept'), kept.map(([entry, n]) => `${n}\t${entry}\n`).join(''), {
       mode: 0o600,
+      flag: 'wx',
     });
   }
   console.log(JSON.stringify(report, null, 2));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  main(process.argv.slice(2));
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main(process.argv.slice(2));
+  } catch {
+    console.error(JSON.stringify({ errors: 1 }));
+    process.exitCode = 1;
+  }
+}

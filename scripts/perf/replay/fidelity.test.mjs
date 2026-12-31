@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { compareBundles, wrappedLines } from './fidelity.mjs';
 
@@ -12,7 +14,10 @@ function encrypt(json) {
   const key = crypto.randomBytes(32);
   const iv = Buffer.concat([crypto.randomBytes(8), Buffer.alloc(8)]);
   const cipher = crypto.createCipheriv('aes-256-ctr', key, iv);
-  const data = Buffer.concat([cipher.update(JSON.stringify(json)), cipher.final()]);
+  const data = Buffer.concat([
+    cipher.update(Buffer.isBuffer(json) ? json : JSON.stringify(json)),
+    cipher.final(),
+  ]);
   const sha256 = crypto.createHash('sha256').update(data).digest('base64').replace(/=+$/, '');
   return {
     data,
@@ -74,7 +79,7 @@ test('a clone with the same shape has no differences, and its sidecar is compare
   const report = compareBundles(writeBundle(t, SOURCE), writeBundle(t, CLONE));
   assert.deepEqual(report.differences, {});
   assert.equal(report.totals.sidecars, 2);
-  assert.deepEqual(report.identifiers, { mapped: 2, conflicts: 0, unchanged: 0 });
+  assert.deepEqual(report.identifiers, { mapped: 3, conflicts: 0, unchanged: 1 });
   assert.deepEqual(
     report.kept.filter(([entry]) =>
       /body\t(?:water|every|tulips?|slowly|before|noon)$/i.test(entry)
@@ -116,4 +121,95 @@ test('wrapping breaks at spaces and inside words wider than the column', () => {
   assert.equal(wrappedLines('one\ntwo', 340), 2);
   assert.equal(wrappedLines('word '.repeat(40), 340), wrappedLines('owrd '.repeat(40), 340));
   assert.ok(wrappedLines('m'.repeat(100), 340) > 4);
+});
+
+test('checks manifest, stable and renamed map keys, protocol enums and every surviving token privately', (t) => {
+  const source = writeBundle(t, { ...SOURCE, body: 'Ash 31415926 Orc2' });
+  const clone = writeBundle(t, { ...CLONE, body: '31415926 ASH 2Orc' });
+  for (const [dir, roomId, status, durationMs] of [
+    [source, ROOM, 'pending', 123],
+    [clone, '!alias:example.org', 'running', 789],
+  ]) {
+    const manifestPath = path.join(dir, 'manifest.json');
+    const snapshotPath = path.join(dir, 'snapshot.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const snapshot = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+    manifest.primaryRoomId = roomId;
+    manifest.durationMs = durationMs;
+    snapshot.rooms[ROOM]['SecretPrivateField'] = { body: 'Ash 31415926' };
+    snapshot.rooms[ROOM].threads[0].content['io.mindroom.stream_status'] = status;
+    snapshot.rooms[roomId] = snapshot.rooms[ROOM];
+    if (roomId !== ROOM) delete snapshot.rooms[ROOM];
+    snapshot.initialSync = { rooms: { join: { [ROOM]: {} } } };
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
+  }
+  const report = compareBundles(source, clone);
+  assert.equal(report.differences['value manifest.durationMs'], 1);
+  assert.ok(
+    Object.keys(report.differences).some(
+      (k) => k.startsWith('protocol enum ') && k.endsWith('.io.mindroom.stream_status')
+    )
+  );
+  assert.ok(report.identifiers.conflicts >= 1);
+  for (const token of ['31415926', 'ASH', 'Orc', '2', 'SecretPrivateField'])
+    assert.ok(
+      report.kept.some(([entry]) => entry.endsWith(`\t${token}`)),
+      token
+    );
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL('./fidelity.mjs', import.meta.url)),
+      '--source',
+      source,
+      '--clone',
+      clone,
+    ],
+    { encoding: 'utf8' }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(
+    result.stdout,
+    /SecretPrivateField|31415926|\bASH\b|example\.org|pending|running/
+  );
+});
+
+test('measures encrypted attachments using verified plaintext and reports invalid descriptors', (t) => {
+  const source = writeBundle(t, SOURCE);
+  const clone = writeBundle(t, CLONE);
+  const plain = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQZsAAAAASUVORK5CYII=',
+    'base64'
+  );
+  for (const [i, dir] of [source, clone].entries()) {
+    const manifestPath = path.join(dir, 'manifest.json');
+    const snapshotPath = path.join(dir, 'snapshot.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const snapshot = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+    const mxc = `mxc://example.org/media${i}`;
+    const { data, file } = encrypt(plain);
+    const hash = crypto.createHash('sha256').update(data).digest('hex');
+    fs.writeFileSync(path.join(dir, 'blobs', hash), data);
+    Object.assign(manifest.blobIndex, {
+      [mxc.slice(6)]: { file: hash, contentType: 'application/octet-stream', bytes: data.length },
+    });
+    snapshot.rooms[ROOM].threads.push({
+      content: { msgtype: 'm.image', file: { ...file, url: mxc }, info: { mimetype: 'image/png' } },
+    });
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
+  }
+  const report = compareBundles(source, clone);
+  assert.equal(report.media.sameBytes, 1);
+  assert.equal(report.media.probed, 1);
+  const file = path.join(clone, 'snapshot.json');
+  const snapshot = JSON.parse(fs.readFileSync(file, 'utf8'));
+  snapshot.rooms[ROOM].threads[1].content.file.hashes.sha256 = 'bad';
+  fs.writeFileSync(file, JSON.stringify(snapshot));
+  assert.ok(
+    Object.keys(compareBundles(source, clone).differences).some((k) =>
+      k.startsWith('blob decryption ')
+    )
+  );
 });

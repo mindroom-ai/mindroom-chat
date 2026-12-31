@@ -809,7 +809,15 @@ test('capture: one thread has uncapped relations and original content with the s
     const u = new URL(url);
     if (u.pathname.endsWith('/whoami')) return Response.json({ user_id: VIEWER });
     if (u.pathname.endsWith('/sync'))
-      return Response.json({ rooms: { join: { [ROOM_ID]: {}, [SPACE_ID]: {} } } });
+      return Response.json({
+        rooms: {
+          join: {
+            [ROOM_ID]: {},
+            [SPACE_ID]: { timeline: { events: [{ type: 'm.room.encrypted', content: {} }] } },
+          },
+        },
+        account_data: { events: [{ type: 'm.direct', content: { [AGENT]: [SPACE_ID, ROOM_ID] } }] },
+      });
     assert.equal(decodeURIComponent(u.pathname.split('/')[5]), ROOM_ID);
     const endpoint = u.pathname.split('/').slice(6).map(decodeURIComponent).join('/');
     if (endpoint === `event/${id}`) return Response.json(root);
@@ -826,11 +834,12 @@ test('capture: one thread has uncapped relations and original content with the s
     relationCalls++;
     const from = u.searchParams.get('from');
     if (from === 'empty' || !from)
-      return Response.json({ chunk: [], next_batch: from ? '0' : 'empty' });
+      return Response.json({ chunk: [], next_batch: from ? '0' : 'empty', recursion_depth: 3 });
     const start = Number(from);
     const end = start + Number(u.searchParams.get('limit'));
     return Response.json({
       chunk: events.slice(start, end),
+      recursion_depth: 3,
       next_batch: repeatCursor ? from : end < events.length ? String(end) : undefined,
     });
   };
@@ -847,6 +856,8 @@ test('capture: one thread has uncapped relations and original content with the s
   assert.ok(relationCalls > 10);
   const snapshot = JSON.parse(fs.readFileSync(path.join(out, 'snapshot.json'), 'utf8'));
   assert.deepEqual(Object.keys(snapshot.rooms), [ROOM_ID]);
+  assert.deepEqual(Object.keys(snapshot.initialSync.rooms.join), [ROOM_ID]);
+  assert.deepEqual(snapshot.initialSync.account_data.events[0].content, { [AGENT]: [ROOM_ID] });
   assert.deepEqual(snapshot.rooms[ROOM_ID].threads, [
     { ...root, unsigned: { 'm.relations': { 'm.replace': latest } } },
   ]);
@@ -858,7 +869,7 @@ test('capture: one thread has uncapped relations and original content with the s
 test('capture: saves SDK-style previews and favicon media, including links from downloaded sidecars', async (t) => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-previews-'));
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
-  const article = 'https://replay-fixture.test/article?a=1&b=2';
+  const article = 'https://replay-fixture.test/a%20b?a=1&b=2';
   const sidecar = 'https://replay-fixture.com/long-text';
   const sealedLink = 'https://replay-fixture.com/sealed';
   const favicon = 'https://replay-fixture.com/favicon.ico';
@@ -897,7 +908,21 @@ test('capture: saves SDK-style previews and favicon media, including links from 
                   message('$html', {
                     body: `${article}#first`,
                     formatted_body:
-                      '<a href="https://replay-fixture.test/article?a=1&amp;b=2#second">Example</a>',
+                      '<a href="https://replay-fixture.test/a%20b?a=1&amp;b=2#second">Example</a>',
+                  }),
+                  {
+                    ...message('$next-minute', { body: `${article}#other` }),
+                    origin_server_ts: ts + 60_000,
+                  },
+                  message('$inline', {
+                    formatted_body: '<p><img src="mxc://example.test/plain-inline"></p>',
+                    'm.new_content': {
+                      'io.mindroom.inline_media': {
+                        'mxc://example.test/known-inline': {
+                          url: 'mxc://example.test/known-inline',
+                        },
+                      },
+                    },
                   }),
                   message('$long', {
                     'io.mindroom.long_text': { version: 2 },
@@ -926,7 +951,12 @@ test('capture: saves SDK-style previews and favicon media, including links from 
     if (endpoint.endsWith('/preview_url')) {
       const target = u.searchParams.get('url');
       requested.push([endpoint, target, u.searchParams.get('ts'), init.redirect]);
-      if (target === article) return Response.json(articlePreview);
+      if (target === article)
+        return Response.json(
+          Number(u.searchParams.get('ts')) === Math.floor(ts / 60_000) * 60_000
+            ? articlePreview
+            : { 'og:title': 'Another minute' }
+        );
       if (target === favicon) return Response.json(iconPreview);
       if (target === sidecar && endpoint.startsWith('/_matrix/media/v3/'))
         return Response.json({ 'og:title': 'Long-text link' });
@@ -939,7 +969,7 @@ test('capture: saves SDK-style previews and favicon media, including links from 
     if (mediaId === 'huge' && endpoint.startsWith('/_matrix/media/v3/')) {
       return new Response(null, { headers: { 'content-length': String(2 * 1024 * 1024 + 1) } });
     }
-    if (mediaId === 'card' || mediaId === 'icon')
+    if (['card', 'icon', 'known-inline'].includes(mediaId))
       return new Response('fake', { headers: { 'content-type': 'image/png' } });
     return new Response(null, { status: 404 });
   };
@@ -953,9 +983,11 @@ test('capture: saves SDK-style previews and favicon media, including links from 
   });
   const previewsPath = path.join(out, 'previews.json');
   assert.equal(fs.statSync(previewsPath).mode & 0o777, 0o600);
+  const firstMinute = Math.floor(ts / 60_000) * 60_000;
   assert.deepEqual(JSON.parse(fs.readFileSync(previewsPath, 'utf8')), {
-    [article]: articlePreview,
-    [sidecar]: { 'og:title': 'Long-text link' },
+    [`${firstMinute}_${article}`]: articlePreview,
+    [`${firstMinute + 60_000}_${article}`]: { 'og:title': 'Another minute' },
+    [`${firstMinute}_${sidecar}`]: { 'og:title': 'Long-text link' },
     [favicon]: iconPreview,
   });
   const modern = '/_matrix/client/v1/media/preview_url';
@@ -963,6 +995,7 @@ test('capture: saves SDK-style previews and favicon media, including links from 
   const bucket = String(Math.floor(ts / 60_000) * 60_000);
   assert.deepEqual(requested, [
     [modern, article, bucket, 'follow'],
+    [modern, article, String(firstMinute + 60_000), 'follow'],
     [modern, sidecar, bucket, 'follow'],
     [legacy, sidecar, bucket, 'follow'],
     [modern, 'https://unavailable.test/next', bucket, 'follow'],
@@ -974,12 +1007,13 @@ test('capture: saves SDK-style previews and favicon media, including links from 
   assert.deepEqual(Object.keys(manifest.blobIndex).sort(), [
     'example.test/card',
     'example.test/icon',
+    'example.test/known-inline',
     'example.test/long',
     'example.test/sealed',
   ]);
-  assert.equal(manifest.stats.blobsSkipped, 1);
+  assert.equal(manifest.stats.blobsSkipped, 2);
   assert.equal(manifest.stats.blobsTooLarge, 1);
-  assert.match(warnings[0], /skipped 1 blob.*1 over --max-blob-bytes/);
+  assert.match(warnings[0], /skipped 2 blob.*1 over --max-blob-bytes/);
 });
 
 // ============================================================================
@@ -1505,13 +1539,22 @@ test('server: CS-API endpoints, live sync, threads, relations, messages, media, 
   }
 });
 
-test('server: serves captured URL previews on both endpoints without consulting ts', async (t) => {
+test('server: serves captured URL previews by SDK minute key and still supports legacy bundles', async (t) => {
   const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-preview-'));
   t.after(() => fs.rmSync(capture, { recursive: true, force: true }));
   const { snapshot, manifest } = makeFixtureBundle();
   const url = 'https://page.example.test/article?a=1&b=2';
+  const timed = 'https://preview.example.test/a%20b';
   const preview = { 'og:title': 'Example article', 'og:image': 'mxc://example.test/image' };
-  for (const [name, data] of Object.entries({ manifest, snapshot, previews: { [url]: preview } })) {
+  for (const [name, data] of Object.entries({
+    manifest,
+    snapshot,
+    previews: {
+      [url]: preview,
+      [`60000_${timed}`]: preview,
+      [`120000_${timed}`]: { 'og:title': 'Later' },
+    },
+  })) {
     fs.writeFileSync(path.join(capture, `${name}.json`), JSON.stringify(data));
   }
   const opts = parseServerArgs(['--capture', capture, '--preview-delay-ms', '60']);
@@ -1527,6 +1570,17 @@ test('server: serves captured URL previews on both endpoints without consulting 
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), preview);
     assert.ok(performance.now() - start >= 50);
+  }
+  for (const [ts, expected] of [
+    ['60019', preview],
+    ['120004', { 'og:title': 'Later' }],
+  ]) {
+    const query = new URLSearchParams({ url: `${timed}#section`, ts });
+    const res = await fetch(`${srv.baseUrl}/_matrix/client/v1/media/preview_url?${query}`, {
+      headers: { Authorization: `Bearer ${srv.accessToken}` },
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), expected);
   }
   const res = await fetch(`${srv.baseUrl}/_matrix/client/v1/media/preview_url?url=constructor`, {
     headers,
@@ -1563,7 +1617,8 @@ test('server: one-copy timestamp fidelity includes state, nested events and live
     origin_server_ts: BASE_TS + 9,
   };
   joined.state.events.push(state);
-  joined.timeline.events.push(redacted);
+  joined.timeline.events.push({ ...redacted, unsigned: {}, content: { body: 'Old body' } });
+  bundle.snapshot.rooms[ROOM_ID].threads.push(redacted);
   bundle.liveEntries = [
     { tauMs: 5, response: { rooms: { join: { [ROOM_ID]: { timeline: { events: [live] } } } } } },
   ];
@@ -1587,6 +1642,8 @@ test('server: one-copy timestamp fidelity includes state, nested events and live
     initial.rooms.join[ROOM_ID].state.events.find((ev) => ev.event_id === state.event_id),
     state
   );
+  assert.deepEqual(initial.rooms.join[ROOM_ID].timeline.events.at(-1), redacted);
+  assert.deepEqual((await api(`${roomPath}/messages?dir=f`)).chunk.at(-1), redacted);
   assert.deepEqual(
     await api(`${roomPath}/event/${encodeURIComponent(redacted.event_id)}`),
     redacted
@@ -3131,4 +3188,58 @@ test('capture: requires matching --device-id for live capture and refuses --out 
     await new Promise((r) => srv.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('capture: fetches descendants when the server ignores recurse and keeps IDs out of errors', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-descendants-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const root = '$orchid-root';
+  const reply = '$garden-reply';
+  const edit = '$canopy-edit';
+  const reaction = '$meadow-reaction';
+  const link = (event_id, target) => ({
+    event_id,
+    content: { 'm.relates_to': { event_id: target } },
+  });
+  const batches = {
+    [root]: [link(reply, root)],
+    [reply]: [link(edit, reply), link(reaction, reply)],
+    [edit]: [],
+    [reaction]: [],
+  };
+  let fail = false;
+  const fetchFn = async (rawUrl) => {
+    const url = new URL(rawUrl);
+    const [endpoint, id] = url.pathname.split('/').slice(6).map(decodeURIComponent);
+    if (url.pathname.endsWith('/whoami')) return Response.json({ user_id: VIEWER });
+    if (url.pathname.endsWith('/sync'))
+      return Response.json({ rooms: { join: { [ROOM_ID]: {} } } });
+    if (endpoint === 'event') return Response.json({ event_id: root });
+    if (endpoint === 'relations') {
+      if (id === reply && fail) return new Response(null, { status: 503 });
+      return Response.json({ chunk: batches[id] });
+    }
+    return Response.json({ chunk: [] });
+  };
+  const opts = {
+    homeserver: 'https://matrix.example.test',
+    token: 'fixture',
+    out,
+    rooms: [ROOM_ID],
+    thread: root,
+    duration: 0,
+    fetchFn,
+  };
+  await runCapture(opts);
+  const snapshot = JSON.parse(fs.readFileSync(path.join(out, 'snapshot.json'), 'utf8'));
+  assert.deepEqual(
+    snapshot.rooms[ROOM_ID].threadRelations[root].map((row) => row.event_id),
+    [reply, edit, reaction]
+  );
+  fail = true;
+  await assert.rejects(runCapture(opts), (err) => {
+    assert.match(err.message, /relations.*HTTP 503/);
+    assert.doesNotMatch(err.message, /orchid-root|garden-reply|!main|%21main/);
+    return true;
+  });
 });

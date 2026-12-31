@@ -289,7 +289,7 @@ function fixture(t, { extra, timelineType = 'm.room.message' } = {}) {
     },
     blobIndex: index,
   };
-  const wake = `@mindroom_writer:matrix.example.org\nReactive trigger context: trigger=tr_32f8e2bad, source=room, kind=event\n<untrusted_event_data>\n\`\`\`json\n{"kind":"build","detail":"Moonlight"}\n\`\`\`\n</untrusted_event_data>`;
+  const wake = `@mindroom_writer:matrix.example.org\nReactive trigger context: trigger=tr_32f8e2bad, source=room, kind=event\n<untrusted_event_data>\n\`\`\`json\n{"kind":"build","source_type":"inventory","detail":"Moonlight"}\n\`\`\`\n</untrusted_event_data>`;
   const live = {
     tauMs: 987,
     response: {
@@ -342,7 +342,7 @@ test('clones edits, relations, encrypted sidecars, preview cards, live wakes, an
   const p = readJson(out, 'previews.json');
   assert.equal(m.anonymized, true);
   assert.equal(m.capturedAt, '2026-02-13T08:12:11Z');
-  assert.equal(m.viewerDomain, 'matrix.example.org');
+  assert.equal(m.viewerDomain, 'viewer.invalid');
   assert.notEqual(m.userId, ids.reader);
   assert.notEqual(m.primaryRoomId, ids.room);
   assert.deepEqual(m.focusedRoomIds, [m.primaryRoomId]);
@@ -362,7 +362,11 @@ test('clones edits, relations, encrypted sidecars, preview cards, live wakes, an
     root.sender,
     `@mindroom_${clone['io.mindroom.interactive'].creator_agent}:${m.viewerDomain}`
   );
-  assert.deepEqual(clone['m.mentions'].user_ids, [m.userId, root.sender, ids.router]);
+  assert.deepEqual(clone['m.mentions'].user_ids, [
+    m.userId,
+    root.sender,
+    `@mindroom_router:${m.viewerDomain}`,
+  ]);
   const [other, attachment, absent] = room.threadRelations[root.event_id];
   assert.notEqual(other.content.body, clone.body.split('\n')[0]);
   assert.equal(clone.body.split('\n')[0].length, sourceWords.length);
@@ -371,7 +375,7 @@ test('clones edits, relations, encrypted sidecars, preview cards, live wakes, an
   const lines = clone.body.split('\n');
   assert.match(
     lines[1],
-    /^https:\/\/github\.com\/[a-z-]+\/[a-z]+\/pull\/\d{3}\?sort=[a-z]{2}#issuecomment-\d{3}$/
+    /^https:\/\/github\.com\/[a-z-]+\/[a-z]+\/pull\/\d{3}\?[a-z]{4}=[a-z]{2}#issuecomment-\d{3}$/
   );
   assert.equal(
     `${new URL(lines[1]).pathname.split('/').slice(1, 3).join('/')}#${new URL(lines[1]).pathname.split('/').at(-1)}`,
@@ -448,8 +452,10 @@ test('clones edits, relations, encrypted sidecars, preview cards, live wakes, an
   assert.deepEqual(report.unknownKeys, []);
   assert.equal(report.summary.sidecars, 1);
   assert.equal(report.summary.generatedMissing, 1);
-  assert.equal(p[lines[1]]['og:url'], lines[1]);
-  assert.equal(p[lines[1]]['twitter:card'], 'summary');
+  const page = new URL(lines[1]);
+  page.hash = '';
+  assert.equal(p[page.href]['og:url'], lines[1]);
+  assert.equal(p[page.href]['twitter:card'], 'summary');
   const al = Object.keys(p).find((v) => v.endsWith('/favicon.ico'));
   assert.match(al, /^https:\/\/[^/]+\.example\.(?:com|net|org)\/favicon\.ico$/);
   assert.ok(
@@ -470,7 +476,11 @@ test('clones edits, relations, encrypted sidecars, preview cards, live wakes, an
     ),
     wake.body
   );
-  assert.doesNotThrow(() => JSON.parse(/```json\n([^\n]+)\n```/.exec(wake.body)[1]));
+  const wakePayload = JSON.parse(/```json\n([^\n]+)\n```/.exec(wake.body)[1]);
+  assert.match(wakePayload.kind, /^[a-z]{5}$/);
+  assert.match(wakePayload.source_type, /^[a-z]{9}$/);
+  assert.notEqual(wakePayload.kind, 'build');
+  assert.notEqual(wakePayload.source_type, 'inventory');
   const again = path.join(base, 'repeated');
   anonymize({ in: input, out: again, seed: 45 });
   for (const file of [
@@ -642,3 +652,328 @@ test(
     }
   }
 );
+
+test('hides local server, private model tokens and visible integers while retaining parsed numbers', (t) => {
+  const { input, out } = fixture(t, {
+    extra: {
+      body: '31415926 and 69\n37. A list\n🔧 `read_file` [42]\n2029-04-01T11:43:00Z\n```json\n{"someCount":31415926,"extra":0.01}\n```',
+      created_at: '2029-04-01T11:43:00Z',
+      formatted_body: '<p>31415926</p><ol start="37"><li>69</li></ol>',
+      'io.mindroom.ai_run': {
+        model: { id: 'gpt-5.2-OrchidInternal-20b-high', provider: 'openai', config: 'Canopy' },
+        usage: { input_tokens: 31415926 },
+      },
+    },
+  });
+  anonymize({ in: input, out, seed: 45 });
+  const m = readJson(out, 'manifest.json');
+  const {
+    threads: [root],
+  } = readJson(out, 'snapshot.json').rooms[m.primaryRoomId];
+  const c = root.content;
+  assert.equal(m.viewerDomain, 'viewer.invalid');
+  assert.ok(
+    [m.userId, m.primaryRoomId, root.sender, ...c['m.mentions'].user_ids].every((id) =>
+      id.endsWith(`:${m.viewerDomain}`)
+    )
+  );
+  assert.equal(c['m.mentions'].user_ids.at(-1), `@mindroom_router:${m.viewerDomain}`);
+  const { model, usage } = c['io.mindroom.ai_run'];
+  assert.equal(model.provider, 'openai');
+  assert.match(model.id, /^gpt-5\.2-[A-Z][a-z]{5}[A-Z][a-z]{7}-20b-high$/);
+  assert.doesNotMatch(JSON.stringify(model), /OrchidInternal|Canopy/i);
+  assert.equal(usage.input_tokens, 31415926);
+  assert.match(c.body, /^\d{8} [a-z]{3} [69]{2}\n37\. /);
+  assert.doesNotMatch(c.body, /31415926|\b69\b/);
+  assert.match(c.body, /🔧 `read_file` \[42\]\n/u);
+  assert.doesNotMatch(c.body, /2029-04-01T11:43:00Z|31415926/);
+  assert.equal(c.created_at, '2029-04-01T11:43:00Z');
+  assert.ok(Object.values(JSON.parse(/```json\n([^\n]+)/.exec(c.body)[1])).every(Number.isFinite));
+  assert.match(c.formatted_body, /<ol start="37">/);
+  assert.doesNotMatch(c.formatted_body, /31415926/);
+});
+
+test('scrubs URL path and query content, media suffixes and unknown HTML names', () => {
+  const scrub = createTextScrubber(Math.random, new Set(), 'viewer.example.test', reportObject());
+  const ctx = scrub.context();
+  const url = 'https://page.example.test/花園/🪻/a%20b?OrchidProject=林&HiddenFlag#Private';
+  const card = scrub.url(url);
+  assert.doesNotMatch(decodeURIComponent(card), /花園|🪻|OrchidProject|林|HiddenFlag|Private/u);
+  assert.match(card, /%20/);
+  const video = new URL(
+    scrub.url('https://www.youtube.com/watch?v=InventedABC&t=42s&Secret=stuff')
+  );
+  assert.match(video.searchParams.get('v'), /^[\w-]{11}$/);
+  assert.equal(video.searchParams.get('t'), '42s');
+  assert.equal(video.searchParams.has('Secret'), false);
+  const mxc = scrub.id('mxc://viewer.example.test/MediaId/花園?Canopy=abc#Secret');
+  assert.doesNotMatch(mxc, /花園|Canopy|Secret|viewer\.example\.test/u);
+  const html = scrub.html(
+    '<orchid-widget flag><p data-orchid-project="Tulip" orchid-flag data-mx-spoiler="Tulip">Example</p></orchid-widget>',
+    ctx
+  );
+  assert.doesNotMatch(html, /orchid-widget|orchid-project|orchid-flag|\bflag\b|Tulip/);
+  assert.match(html, /<p[^>]+data-mx-spoiler=/);
+});
+
+test('preserves schedule, job and paste contracts and aliases all their cross-references', (t) => {
+  const paste = { v: 1, id: 'paste-a1b2c3', chars: 54321, file: 'mindroom-paste-a1b2c3.txt' };
+  const marker = `[[mindroom-paste:${JSON.stringify(paste)}]]`;
+  const { input, out } = fixture(t, {
+    extra: {
+      body: `Before ${marker} after`,
+      formatted_body: `<p>Before <span data-mindroom-paste-marker="true" data-mindroom-paste-id="${paste.id}" data-mindroom-paste-chars="${paste.chars}" data-mindroom-paste-file="${paste.file}">${marker.replaceAll('"', '&quot;')}</span> after</p>`,
+      'io.mindroom.tool_trace': {
+        version: 3,
+        events: [
+          {
+            type: 'tool_call_completed',
+            tool_name: 'read_file',
+            tool_call_id: 'call_abcdef',
+            result_preview: JSON.stringify({
+              job_id: 'internal_job',
+              tool: 'read_file',
+              status: 'running',
+            }),
+            background_job_id: 'internal_job',
+          },
+        ],
+      },
+    },
+  });
+  const s = readJson(input, 'snapshot.json');
+  s.initialSync.rooms.join[ids.room].state.events.push({
+    type: 'com.mindroom.scheduled.slot',
+    state_key: 'v1:abc_defghijklmno',
+    room_id: ids.room,
+    content: {
+      status: 'pending',
+      task_id: 's1_abc_defghijklmno_ABC_DEFGHIJKLMNO',
+      owner: ids.agent,
+      revision: 'revision-private',
+      workflow: JSON.stringify({
+        schedule_type: 'cron',
+        cron_schedule: { minute: '*/15', hour: '9-17', weekday: 'mon-fri' },
+        message: 'Orchid',
+        description: 'Canopy',
+        created_by: ids.reader,
+        room_id: ids.room,
+        thread_id: ids.root,
+        new_thread: false,
+      }),
+    },
+  });
+  s.rooms[ids.room].threadRelations[ids.root].push(
+    event('$paste-attachment', {
+      body: paste.file,
+      filename: paste.file,
+      msgtype: 'm.file',
+      url: ids.attachment,
+      'io.mindroom.paste_attachment': {
+        version: 1,
+        id: paste.id,
+        chars: paste.chars,
+        file: paste.file,
+      },
+    })
+  );
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(s));
+  anonymize({ in: input, out, seed: 25 });
+  const m = readJson(out, 'manifest.json');
+  const snapshot = readJson(out, 'snapshot.json');
+  const room = snapshot.rooms[m.primaryRoomId];
+  const root = room.threads[0];
+  const slot = snapshot.initialSync.rooms.join[m.primaryRoomId].state.events.at(-1);
+  const workflow = JSON.parse(slot.content.workflow);
+  assert.equal(slot.state_key, `v1:${slot.content.task_id.slice(3, 19)}`);
+  assert.equal(slot.content.status, 'pending');
+  assert.equal(workflow.schedule_type, 'cron');
+  assert.deepEqual(workflow.cron_schedule, { minute: '*/15', hour: '9-17', weekday: 'mon-fri' });
+  assert.equal(workflow.room_id, slot.room_id);
+  assert.equal(workflow.created_by, m.userId);
+  assert.equal(workflow.thread_id, root.event_id);
+  assert.doesNotMatch(slot.content.workflow, /Orchid|Canopy/);
+  const attachment = room.threadRelations[root.event_id].at(-1).content;
+  const payload = JSON.parse(/\[\[mindroom-paste:(\{.*?\})\]\]/.exec(root.content.body)[1]);
+  assert.equal(payload.v, 1);
+  assert.equal(payload.chars, paste.chars);
+  assert.match(payload.id, /^paste-[\da-f]{6}$/);
+  assert.notEqual(payload.id, paste.id);
+  assert.equal(payload.id, attachment['io.mindroom.paste_attachment'].id);
+  assert.equal(payload.file, `mindroom-${payload.id}.txt`);
+  assert.equal(payload.file, attachment['io.mindroom.paste_attachment'].file);
+  assert.equal(payload.file, attachment.body);
+  assert.equal(payload.file, attachment.filename);
+  assert.ok(root.content.formatted_body.includes(`data-mindroom-paste-id="${payload.id}"`));
+  assert.ok(root.content.formatted_body.includes(`data-mindroom-paste-file="${payload.file}"`));
+  assert.ok(
+    root.content.formatted_body
+      .replaceAll('&quot;', '"')
+      .includes(`[[mindroom-paste:${JSON.stringify(payload)}]]`)
+  );
+  const trace = root.content['io.mindroom.tool_trace'].events[0];
+  assert.deepEqual(JSON.parse(trace.result_preview), {
+    job_id: trace.background_job_id,
+    tool: 'read_file',
+    status: 'running',
+  });
+});
+
+test('preserves publisher order, subagent metadata and event-ID order at equal timestamps', (t) => {
+  const { input, out } = fixture(t);
+  const s = readJson(input, 'snapshot.json');
+  s.initialSync.device_one_time_keys_count = { signed_curve25519: 0 };
+  const root = s.rooms[ids.room].threads[0];
+  const originals = ['$zebra-tie', '$Alpha-tie', '$beta-tie'];
+  const replies = originals.map((id) =>
+    event(id, { body: 'Orchid', 'm.relates_to': { rel_type: 'm.thread', event_id: root.event_id } })
+  );
+  s.rooms[ids.room].threadRelations[ids.root] = replies;
+  const liveSids = ['1720000000000-feedba11', '1719999999999-12345678', '1720000000000-feedba10'];
+  const frames = liveSids.map((sid, i) => ({
+    type: 'io.mindroom.live',
+    content: {
+      v: 1,
+      sid,
+      seq: 0,
+      reply: originals[i],
+      snapshot: {
+        md: 'Orchid',
+        reasoning: '',
+        tools: [],
+        status: 'streaming',
+        activity: '',
+        pending_mid_turn: [{ event_id: ids.root, state: 'steering' }],
+      },
+    },
+  }));
+  frames.push({
+    type: 'io.mindroom.subagents',
+    content: {
+      ...frames[0].content,
+      run: 'orchid_run',
+      meta: {
+        source: 'delegate',
+        status: 'paused',
+        agent: 'writer',
+        caller: 'router',
+        subagent: 'orchid_run',
+        root: 'orchid_run',
+        parent: null,
+        thread_id: ids.root,
+        started_at: 1720000000000,
+        ended_at: null,
+        caller_tool_call_id: 'call_abcdef',
+        interrupted_by_restart: true,
+      },
+    },
+  });
+  s.initialSync.rooms.join[ids.room].ephemeral.events.push(...frames);
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(s));
+  anonymize({ in: input, out, seed: 25 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const clone = readJson(out, 'snapshot.json');
+  assert.deepEqual(clone.initialSync.device_one_time_keys_count, { signed_curve25519: 0 });
+  const copied = Object.values(clone.rooms[primaryRoomId].threadRelations)[0];
+  const order = (items) => items.map((_, i) => i).sort((a, b) => items[a].localeCompare(items[b]));
+  assert.deepEqual(order(copied.map((e) => e.event_id)), order(originals));
+  const live = clone.initialSync.rooms.join[primaryRoomId].ephemeral.events
+    .slice(1)
+    .map((e) => e.content);
+  assert.deepEqual(order(live.slice(0, 3).map((c) => c.sid)), order(liveSids));
+  for (const [i, c] of live.slice(0, 3).entries()) {
+    assert.match(c.sid, /^\d{13}-[\da-f]{8}$/);
+    assert.equal(c.sid.slice(0, 13), liveSids[i].slice(0, 13));
+    assert.notEqual(c.sid, liveSids[i]);
+    assert.equal(c.reply, copied[i].event_id);
+    assert.equal(c.snapshot.pending_mid_turn[0].state, 'steering');
+  }
+  assert.equal(live[3].sid, live[0].sid);
+  assert.equal(live[3].meta.source, 'delegate');
+  assert.equal(live[3].meta.status, 'paused');
+  assert.equal(live[3].meta.root, live[3].run);
+  assert.equal(live[3].meta.subagent, live[3].run);
+  assert.equal(live[3].meta.thread_id, clone.rooms[primaryRoomId].threads[0].event_id);
+});
+
+test('a live splice still fits after a URL alias changes manuscript length', (t) => {
+  const { input, out } = fixture(t);
+  const s = readJson(input, 'snapshot.json');
+  const c = { v: 1, sid: '1720000000000-1234abcd', seq: 0, reply: ids.root };
+  const md = 'https://matrix.example.org/a';
+  const frame = (content) => ({ type: 'io.mindroom.live', content });
+  s.initialSync.rooms.join[ids.room].ephemeral.events.push(
+    frame({ ...c, snapshot: { md, reasoning: '', activity: '', tools: [], status: 'streaming' } }),
+    frame({
+      ...c,
+      seq: 1,
+      delta: { md: { at: md.length, del: 0, ins: ' Tulip', len: md.length + 6 } },
+    })
+  );
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(s));
+  anonymize({ in: input, out, seed: 25 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const [, snapshot, delta] = readJson(out, 'snapshot.json').initialSync.rooms.join[primaryRoomId]
+    .ephemeral.events;
+  const clone = snapshot.content.snapshot.md;
+  const { at, del, ins, len } = delta.content.delta.md;
+  assert.notEqual(clone.length, md.length);
+  assert.equal(at, clone.length);
+  assert.equal(del, 0);
+  assert.equal(clone.length + ins.length, len);
+  assert.notEqual(ins, ' Tulip');
+});
+
+test('rewrites the same escaped preview URL in plain text, HTML and minute keys', (t) => {
+  const url = 'https://preview.example.test/a%20b';
+  const { input, out } = fixture(t, {
+    extra: {
+      body: `${url}#section`,
+      formatted_body: `<p><a href="${url}#section">Example</a></p>`,
+    },
+  });
+  fs.writeFileSync(
+    path.join(input, 'previews.json'),
+    JSON.stringify({
+      [`60000_${url}`]: { 'og:title': 'Orchid' },
+      [`120000_${url}`]: { 'og:title': 'Canopy' },
+    })
+  );
+  anonymize({ in: input, out, seed: 25 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const { body, formatted_body } = readJson(out, 'snapshot.json').rooms[primaryRoomId].threads[0]
+    .content;
+  assert.ok(formatted_body.includes(`href="${body}"`));
+  const rewrittenUrl = new URL(body);
+  rewrittenUrl.hash = '';
+  assert.match(rewrittenUrl.pathname, /%20/);
+  assert.deepEqual(Object.keys(readJson(out, 'previews.json')), [
+    `60000_${rewrittenUrl}`,
+    `120000_${rewrittenUrl}`,
+  ]);
+});
+
+test('keeps inline encrypted media keys, URLs and HTML in lockstep', (t) => {
+  const { input, out } = fixture(t);
+  const s = readJson(input, 'snapshot.json');
+  const c = s.rooms[ids.room].threads[0].content;
+  const file =
+    s.rooms[ids.room].threads[0].unsigned['m.relations']['m.replace'].content['m.new_content'].file;
+  const url = 'mxc://matrix.example.org/inline-media';
+  const copy = { ...file, url, mimetype: 'application/octet-stream' };
+  c['io.mindroom.inline_media'] = { [url]: copy };
+  c.formatted_body = `<p><img src="${url}" alt="Orchid"></p>`;
+  const manifest = readJson(input, 'manifest.json');
+  manifest.blobIndex[url.slice(6)] = manifest.blobIndex[file.url.slice(6)];
+  fs.writeFileSync(path.join(input, 'manifest.json'), JSON.stringify(manifest));
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(s));
+  anonymize({ in: input, out, seed: 25 });
+  const m = readJson(out, 'manifest.json');
+  const cloned = readJson(out, 'snapshot.json').rooms[m.primaryRoomId].threads[0].content;
+  const [[mxc, descriptor]] = Object.entries(cloned['io.mindroom.inline_media']);
+  assert.ok(mxc.startsWith('mxc://viewer.invalid/'));
+  assert.ok(cloned.formatted_body.includes(`src="${mxc}"`));
+  assert.equal(mxc, descriptor.url);
+  assert.notEqual(descriptor.key.k, file.key.k);
+  assert.equal(digest(readBlob(out, m, mxc)).toString('base64'), descriptor.hashes.sha256);
+});

@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { isRecord } from './capture.mjs';
+import { isRecord, previewKey } from './capture.mjs';
 import { applyLiveDeltaToDocs, createReplayMultiplier } from './multiplier.mjs';
 
 const TINY_PNG = Buffer.from(
@@ -220,7 +220,13 @@ function createRoomStore(initRoom, userId) {
     const previous = eventsById.get(ev.event_id);
     const oldEdit = previous?.unsigned?.['m.relations']?.['m.replace'];
     const newEdit = ev.unsigned?.['m.relations']?.['m.replace'];
-    if (previous?.unsigned?.redacted_because && !ev.unsigned?.redacted_because) return;
+    if (previous?.unsigned?.redacted_because && !ev.unsigned?.redacted_because) {
+      if (addToTimeline && !timelineIds.has(ev.event_id)) {
+        timelineIds.add(ev.event_id);
+        timeline.push(previous);
+      }
+      return;
+    }
     if (
       !ev.unsigned?.redacted_because &&
       oldEdit &&
@@ -283,7 +289,7 @@ function createRoomStore(initRoom, userId) {
     for (const ev of [...rels].reverse()) {
       ingestEvent(ev, { addToTimeline: false, isLive: false, applyState: false });
     }
-    rec.replies.sort((a, b) => (a.origin_server_ts ?? 0) - (b.origin_server_ts ?? 0));
+    rec.replies.sort(compareEvents);
     if (!rec.hasCapturedCount && rec.replies.length > rec.replyCount) {
       rec.replyCount = rec.replies.length;
     }
@@ -1016,10 +1022,16 @@ export async function startReplayServer(options = {}) {
         (p === '/_matrix/client/v1/media/preview_url' || p === '/_matrix/media/v3/preview_url')
       ) {
         const requested = url.searchParams.get('url');
+        const ts = url.searchParams.get('ts');
+        const key = requested === null ? undefined : previewKey(requested);
+        const timed =
+          key && ts !== null && Number.isFinite(Number(ts)) && previewKey(requested, Number(ts));
         if (previewDelayMs) await delay(previewDelayMs);
-        return requested !== null && Object.hasOwn(previews, requested)
-          ? json(200, previews[requested])
-          : json(404, { errcode: 'M_NOT_FOUND', error: 'Preview not found' });
+        return timed && Object.hasOwn(previews, timed)
+          ? json(200, previews[timed])
+          : key && Object.hasOwn(previews, key)
+            ? json(200, previews[key])
+            : json(404, { errcode: 'M_NOT_FOUND', error: 'Preview not found' });
       }
 
       // Media download & thumbnail (v1 authenticated + v3 legacy alias)

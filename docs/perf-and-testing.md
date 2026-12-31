@@ -42,7 +42,7 @@ MINDROOM_CAPTURE_TOKEN="<temp-device-token>" \
 | `--device-id <id>`     | required if `--duration > 0` | Must match `device_id` returned by `/_matrix/client/v3/account/whoami`                                                                                                                          |
 | `--out <dir>`          | required                     | Fresh private directory outside any git repo (`chmod 0700` on `--out`, creation mode `0700` for `blobs/` and `0600` for files)                                                                  |
 | `--rooms <id1,id2>`    | all joined non-space rooms   | Comma-separated room IDs limiting per-room backfill (`threads`, `threadRelations`, `messagesTail`, `members`); `/v3/sync` still captures state, timeline, and live data from other joined rooms |
-| `--thread <eventId>`   | none                         | With exactly one `--rooms` ID, fetch that root and all available relations, including replies, edits, and silent scheduled runs. Do not backfill other threads.                                 |
+| `--thread <eventId>`   | none                         | With exactly one `--rooms` ID, fetch that root and all available relations, including replies, edits, and silent scheduled runs.                                                                |
 | `--previews`           | off                          | Fetch available link-card and favicon metadata for URLs in captured messages and downloaded long-text sidecars.                                                                                 |
 | `--duration <sec>`     | `60`                         | Live `/v3/sync` long-poll duration in seconds (`0` for snapshot-only)                                                                                                                           |
 | `--max-threads <n>`    | `600`                        | Maximum thread roots paginated per focused room via `/v1/rooms/{r}/threads`                                                                                                                     |
@@ -51,7 +51,10 @@ MINDROOM_CAPTURE_TOKEN="<temp-device-token>" \
 | `--max-blob-bytes <n>` | `2097152` (2 MiB)            | Per-blob size limit; aborts immediately on oversized `Content-Length`, or stops streaming once read bytes exceed the cap                                                                        |
 
 Bundle layout written to `--out`: `manifest.json` (metadata, viewer MXID, `primaryRoomId`, stats, `blobIndex`), `snapshot.json` (`initialSync` plus per-room `threads`, `threadRelations`, `messagesTail`, `members`), `live.jsonl` (`{ tauMs, response }` incremental sync entries), and `blobs/<sha256>`.
-With `--previews`, `previews.json` maps requested URLs to the homeserver's JSON responses, and their images are stored as ordinary blobs.
+With `--thread`, both snapshot and incremental sync retain only the selected room and account data, and capture does not backfill other thread roots.
+If the homeserver does not confirm recursive relations, capture walks each relation's descendants and fails if a child page cannot be read.
+With `--previews`, `previews.json` keys link cards by minute and URL without the fragment, and keys favicon previews by URL alone.
+Media referenced by previews, inline HTML images, and encrypted inline media entries all count toward `--max-blobs`.
 Failed preview requests are omitted.
 `manifest.stats.blobsSkipped` counts referenced blobs not saved, including count limits and failed downloads, and `manifest.stats.blobsTooLarge` counts those that exceeded `--max-blob-bytes`.
 Capture warns whenever it skips a blob.
@@ -71,7 +74,13 @@ node scripts/perf/replay/server.mjs --capture "$HOME/.cache/replay-clone" --keep
 ```
 
 Use the printed URL and credentials to sign in to the loopback replay server.
-The fidelity command reports counts rather than printing thread content.
+The fidelity command reports counts and JSON paths rather than printing thread content.
+Pass `--kept <private file>` to write the matched words and digit runs to a new private audit file.
+Identical short digit runs can occur by chance, so the audit is not proof of a leak or proof that a clone is safe to share.
+Clones replace content with stand-ins but retain typed metadata such as event timestamps, status values, media geometry, and counts.
+The surrogate text approximates Inter widths rather than reproducing line breaks exactly.
+Live capture that starts mid-publisher may lack the documents needed to recalculate splice offsets, which the anonymizer counts as `unmapped_live_splices`.
+Unsupported media, unavailable sidecars, and unknown protocol fields can lose fidelity or block cloning rather than silently revealing the original.
 Keep the raw capture private and local.
 Do not publish the anonymized clone either: it still preserves timestamps, lengths, and word shapes.
 

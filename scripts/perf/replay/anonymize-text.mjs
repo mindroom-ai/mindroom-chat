@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import { parseMxcUri } from './capture.mjs';
 
 const set = (v) => new Set(v.trim().split(/\s+/));
-const words = /[\p{L}\p{Nd}]+/gu;
+const words = /[\p{L}\p{Nd}\p{M}]+/gu;
+export const VIEWER_ALIAS = 'viewer.invalid';
 const letters = ['abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '0123456789'];
 // @fontsource-variable/inter inter-latin-wght-normal.woff2, weight 400, 2048 units/em.
 const advances = JSON.parse(fs.readFileSync(new URL('./interAdvanceWidths.json', import.meta.url)));
@@ -51,6 +52,7 @@ const tools = set(
 const argumentKeys = set(
   `command args arguments path paths file file_path file_name filename query pattern regex url urls question prompt task action tool tool_name key keys value values text content message input output title description agent agent_name room room_id thread thread_id user user_id to cc bcc recipient recipients channel chat target contact_id subject event event_id reply_id scope options limit offset page count recursive max_results max_bytes timeout timeout_ms cwd workdir working_directory name operation method body params headers format status result success error summary reason detail data type stdout stderr exit_code returncode truncated done start end start_line end_line line_number include exclude glob encoding mode language background enabled schedule cron timezone priority id agent_id job_id run_id workflow_id skill_name`
 );
+const triggerPayloadKeys = set('kind source_type'); // triggerWake.ts reads these two labels.
 const languages = set(
   `abap actionscript ada apache applescript arduino asciidoc asm awk bash bat basic bicep c c++ clojure cmake coffee coffeescript cpp csharp cs css dart diff docker dockerfile elixir elm erb erlang fortran fsharp go golang gradle graphql groovy handlebars haskell hcl html http ini java javascript js json jsonc jsonl jsx julia kotlin kts latex less lisp lua make makefile markdown md mdx mermaid mips nginx nix objc objectivec ocaml pascal perl pgsql php plaintext pony powershell properties protobuf ps1 py python r rb regex rlang rs rst ruby rust sass scala scheme scss sh shell shellscript sql svelte swift tex text toml ts tsx typescript vbnet verilog vim vue wasm xml yaml yml zsh`
 );
@@ -63,6 +65,8 @@ const githubParts = set(
 const keepEmoji = set('🔧 ⏳ ⏰ 🎤'); // blocks.ts, toolPositions.ts, scheduled notices and voiceTranscripts.ts.
 const wordEmoji =
   /(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*)/u;
+const pathWords = new RegExp(`${wordEmoji.source}|[\\p{L}\\p{Nd}\\p{M}_-]+`, 'giu');
+const pathTokens = new RegExp(`(?:%[a-f\\d]{2})+|${pathWords.source}`, 'giu');
 const emojiChoices = [
   '☀☁☂☃☄☏☕☘☠☢☣☮☯♟♨⚓⚔⚕⚖⚗⚙⚛⚜⚡⚪⚫⛅⛄✈✉✊✋✌✍❤⭐',
   '😀😃😄😁😆😅😂🙂🙃😉😊😋😎🤩😍🥳🦊🐱🐻🐼🐨🦁🐸🐵🦄🐙🦋🍀🌵🌻🌼🍅🍉🍎🍐🍒🍓🚀🛸💎',
@@ -77,13 +81,13 @@ const shortcodes =
 // restartMarker.ts, interactiveQuestion.ts, longText.ts, triggerWake.ts and pasteAttachmentMarker.ts.
 // Markdown punctuation (including * and > < prefixes) is never rewritten.
 const phrases =
-  /\bThinking(?:\.{3}|…|⋯)|\b(?:Making progress|Almost there|Boosting the GPUs|Checking the thread|Composing the reply)\b|Router agent is transcribing…|\[Response interrupted(?: by service restart\]|: agent restarted to apply a config change\])?|React with an emoji or type the number to respond\.|\[(?:Message continues in attached file|Automated Task)\]|Reactive trigger context:|<\/?(?:untrusted_event_data|mx-reply)>|\[\[mindroom-paste:|@room\b/u;
+  /\bThinking(?:\.{3}|…|⋯)|\b(?:Making progress|Almost there|Boosting the GPUs|Checking the thread|Composing the reply)\b|Router agent is transcribing…|\[Response interrupted(?: by service restart\]|: agent restarted to apply a config change\])?|React with an emoji or type the number to respond\.|\[(?:Message continues in attached file|Automated Task)\]|Reactive trigger context:|<\/?(?:untrusted_event_data|mx-reply)>|@room\b/u;
 // agentCommandQuery.ts and composer commands.
 const command =
   /(?<![\w/])(?:!(?:model|help|agents|agent|schedule|cancel|status|tools|clear|reset|stop|resume|version)|\/(?:goal|me|notice|shrug|topic|join|leave|invite|kick|ban|unban|nick|poll|help|clear|thread|compact))\b/u;
 const urlToken = /(?:\b(?:https?|mxc|ftp):\/\/|\bwww\.|\bmailto:)[^\s<>"`\\]+/iu;
 const mxidToken =
-  /(?<![\p{L}\p{Nd}_])(?:[@#!][\w.=/+-]+:(?:\[[0-9a-f:]+\]|[\w.-]+)(?::\d+)?|![\w.-]{16,}|\$[\w+=/-]{8,}(?::[\w.-]+(?::\d+)?)?)/u;
+  /(?<![\p{L}\p{Nd}_])(?:[@#!][\w.=/+-]+:(?:\[[0-9a-f:]+\]|[\w.-]+)(?::\d+)?|![\w.-]{16,}|\$[\w+=/-]+(?::[\w.-]+(?::\d+)?)?)/u;
 const mxid =
   /^(?:[@#!][\w.=/+\u0080-\uFFFF-]+:(?:\[[0-9a-f:]+\]|[\w.-]+)(?::\d+)?|![\w.-]{16,}|\$[\w+/.=-]+(?::[\w.-]+(?::\d+)?)?)$/iu;
 const opaqueSource =
@@ -103,12 +107,11 @@ const term = /(?<![\w:]):[a-z0-9_+-]{1,40}:(?![\w:])/iu;
 const markdownNumber = /^[ \t]*(?:>[ \t]*)*\d{1,9}(?=[.)][ \t])/mu;
 const escape =
   /\\(?:frac|dfrac|tfrac|sqrt|sum|prod|int|lim|log|sin|cos|tan|alpha|beta|gamma|delta|epsilon|theta|lambda|mu|pi|sigma|phi|omega|begin|end|mathbf|mathbb|mathrm|text|left|right|cdot|times|infty|leq|geq|neq|pm|to|rightarrow|otimes|overline|underline|vec|bar|hat|dot|qquad|quad)\b|\\(?:u[\da-f]{4}|x[\da-f]{2}|[bfnrt"\\/])/iu;
-const timestamp =
-  /(?<!\d)\d{4}-\d{2}-\d{2}(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?(?![\d-])/u;
 const tokens = {
   marker: toolMarker,
   phrase: phrases,
   command,
+  pasteMarker: /\[\[mindroom-paste:\{[^\r\n]*?\}\]\]/u,
   paste: fileToken,
   url: urlToken,
   mxid: mxidToken,
@@ -118,7 +121,6 @@ const tokens = {
   emoji: wordEmoji,
   number: markdownNumber,
   escape,
-  timestamp,
   word: words,
 };
 const token = new RegExp(
@@ -128,10 +130,28 @@ const token = new RegExp(
   'gimu'
 );
 const tagToken =
-  /<!--[^]*?(?:-->|$)|<![^>]*>|<\/?[a-z][\w:-]*(?:\s+(?:[^'"<>]|"[^"]*"|'[^']*')*)?\s*\/?>/gi;
+  /<!--[^]*?(?:-->|$)|<![^>]*>|<\/?[a-z][^\s/<>]*(?:\s+(?:[^'"<>]|"[^"]*"|'[^']*')*)?\s*\/?>/gi;
 const tags = set(
-  `a b i u s strike del ins em strong sup sub span font mark p div blockquote h1 h2 h3 h4 h5 h6 br hr ol ul li table caption tbody tfoot thead tr th td dl dt dd pre code img summary details kbd samp var mx-reply untrusted_event_data input ruby rt rp math`
+  `a b i u s strike del ins em strong sup sub span font mark p div blockquote h1 h2 h3 h4 h5 h6 br hr ol ul li table caption tbody tfoot thead tr th td dl dt dd pre code img summary details kbd samp var mx-reply untrusted_event_data input ruby rt rp math section think debug system plan analysis research style script textarea option noscript iframe`
 );
+const htmlAttributes = set(`
+  alt title id name class style href src cite poster dir align target rel scope loading decoding role open
+  start value rowspan colspan width height data-canonical-src data-md data-label data-mx-color
+  data-mx-bg-color data-mx-maths data-mx-spoiler data-mx-emoticon aria-hidden aria-current
+  data-mindroom-paste-marker data-mindroom-paste-id data-mindroom-paste-file data-mindroom-paste-chars
+`);
+const modelFamilies = set(`
+  deepseek mistral qwen gemini claude gpt chatgpt codex grok llama mixtral codestral devstral magistral
+  kimi minimax sonnet opus haiku r1 v3 o1 o3 o4 phi command
+`);
+const modelParts = set(`
+  openai anthropic google xai meta alibaba ollama openrouter azure bedrock vertex groq together cohere
+  flash pro ultra lite mini nano instruct chat coder turbo thinking preview latest auto default oss
+  none minimal low medium high xhigh nonthinking reasoner distilled
+`);
+const familyPart = (part) =>
+  modelFamilies.has(part) || modelFamilies.has(part.replace(/\d{1,2}$/, ''));
+const escapePart = (v) => Buffer.from(v).toString('hex').replace(/../g, '%$&');
 function safeAttr(key, value) {
   if (
     /^(?:start|value|rowspan|colspan|width|height|x|y|x1|y1|x2|y2|cx|cy|r|rx|ry|opacity|offset|stroke-width|stroke-opacity|fill-opacity|data-mindroom-paste-chars)$/.test(
@@ -141,6 +161,7 @@ function safeAttr(key, value) {
     return /^[+-]?\d+(?:\.\d+)?(?:%|px)?$/.test(value);
   if (/^(?:data-mx-color|data-mx-bg-color|fill|stroke|color|stop-color)$/.test(key))
     return cssColor(value);
+  if ((key === 'id' || key === 'href') && /^#?fn(?:ref)?\d+(?::\d+)?$/.test(value)) return true;
   if (key === 'viewbox') return /^[-+\d.\s,]+$/.test(value);
   if (key === 'xmlns') return /^(?:http:\/\/www.w3.org\/(?:2000\/svg|1999\/xhtml))$/.test(value);
   return /^(?:dir:ltr|dir:rtl|dir:auto|align:(?:left|center|right|middle|top|bottom)|loading:(?:lazy|eager)|decoding:(?:async|sync|auto)|target:_(?:blank|self|top|parent)|rel:(?:noopener|noreferrer|nofollow)(?: (?:noopener|noreferrer|nofollow))*|scope:(?:row|col|rowgroup|colgroup)|data-mx-emoticon:(?:true|)|data-mindroom-paste-marker:true|aria-hidden:(?:true|false)|aria-current:(?:true|false|page|step|location)|role:(?:img|presentation|button|heading|region)|stroke-linecap:(?:butt|round|square)|stroke-linejoin:(?:miter|round|bevel))$/.test(
@@ -156,6 +177,7 @@ const safeStyle = (v) =>
     if (!entry.trim()) return true;
     const [key, value, extra] = entry.split(':').map((s) => s.trim());
     if (!value || extra !== undefined) return false;
+    if (key === 'white-space' && value === 'pre-wrap') return true;
     if (/^(?:color|background-color)$/.test(key)) return cssColor(value);
     if (
       /^(?:font-size|line-height|letter-spacing|width|height|margin|padding|border-width)$/.test(
@@ -238,7 +260,7 @@ const isJson = (text) => {
 export function collectWords(value, vocabulary) {
   if (typeof value === 'string') {
     for (const [word] of value.matchAll(words))
-      if (word.length >= 4) vocabulary.add(word.toLowerCase());
+      if (word.length >= 3) vocabulary.add(word.toLowerCase());
   } else if (value && typeof value === 'object') {
     for (const [key, child] of Object.entries(value)) {
       collectWords(key, vocabulary);
@@ -250,6 +272,7 @@ export function collectWords(value, vocabulary) {
 /** Share global identifiers, with a separate prose word table per logical message. */
 export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   const pick = (v) => v[Math.floor(random() * v.length)];
+  const eventIds = new Map();
   const aliases = new Map(),
     urls = new Map(),
     used = new Set(),
@@ -260,12 +283,20 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   };
   const prohibited = (word, source) =>
     (word.length >= 3 && word.toLowerCase() === source.toLowerCase()) ||
-    (word.length >= 4 && vocabulary.has(word.toLowerCase())) ||
+    (word.length >= 3 && vocabulary.has(word.toLowerCase())) ||
     codeWords.has(word);
   function fit(input, context, maxAttempts = 32) {
     const table = context.words;
     count('words');
     if (table.has(input)) return table.get(input);
+    const matches = [...input.matchAll(/\p{Nd}+/gu)];
+    const blocked = (word) =>
+      prohibited(word, input) ||
+      matches.some(({ 0: digits, index }) => word.slice(index, index + digits.length) === digits);
+    if (/^\d+$/.test(input) && [...input].every((digit) => digit === '6' || digit === '9')) {
+      const swapped = input.replace(/./g, (digit) => (digit === '6' ? '9' : '6'));
+      if (!blocked(swapped)) return swapped;
+    }
     const ascii = /^[A-Za-z0-9]+$/.test(input);
     const chars = [...input];
     const classes = chars.map(asciiClass);
@@ -312,7 +343,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
           [trial[a], trial[b]] = candidates[k][1];
           const word = trial.join(''),
             gap = Math.abs(candidates[k][0] - remaining);
-          if (gap <= error && !prohibited(word, input)) {
+          if (gap <= error && !blocked(word)) {
             best = word;
             error = gap;
           }
@@ -320,7 +351,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       } else {
         const word = trial.join(''),
           gap = ascii ? Math.abs(width(word) - target) : 0;
-        if (gap <= error && !prohibited(word, input)) {
+        if (gap <= error && !blocked(word)) {
           best = word;
           error = gap;
         }
@@ -330,14 +361,14 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     if (best === undefined) {
       // Very small alphabets can exhaust same-script alternatives. Do not copy the source word.
       count('wordShapeFallback');
-      do {
+      for (let i = 0; i < 64 && (best === undefined || blocked(best)); i++) {
         best = chars
           .map((c, j) =>
             shape(c) === 257 ? pick(letters[classes[j]]) : (pick(unicodePool(c)) ?? c)
           )
           .join('');
-      } while (best !== input && prohibited(best, input));
-      if (prohibited(best, input))
+      }
+      if (blocked(best))
         throw new Error('No non-source substitute for a word in its Unicode class');
       if (ascii) error = Math.abs(width(best) - target);
     }
@@ -418,6 +449,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   function webHost(v) {
     const [, hostname = v, port = ''] = /^(\[[^\]]+\]|[^:]+)(:\d+)?$/.exec(v) ?? [];
     const plain = hostname.replace(/\.$/, '').toLowerCase();
+    if (plain === viewerDomain?.toLowerCase().replace(/:\d+$/, '')) return VIEWER_ALIAS;
     if (publicHosts.has(plain)) return v;
     if (hosts.has(plain)) return hosts.get(plain) + port;
     // Match the hostname class tested by rich-text/MessageLink.tsx. No generated name resolves
@@ -440,8 +472,10 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       } while (usedHosts.has(result));
     } else {
       const suffixes = canIcon ? ['.example.com', '.example.net', '.example.org'] : ['.test'];
-      const n = Math.max(1, hostname.length - suffixes[0].length);
+      const prefix = plain.startsWith('www.') ? 'www.' : '';
+      const n = Math.max(1, hostname.length - prefix.length - suffixes[0].length);
       const name = hostname
+        .slice(prefix.length)
         .slice(0, n)
         .toLowerCase()
         .replace(/[^a-z0-9.-]/g, 'x')
@@ -454,11 +488,13 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
                 pick(letters[0])
               ).join('');
         result =
+          prefix +
           label
             .split('.')
             .filter(Boolean)
             .flatMap((v) => v.match(/.{1,60}/g))
-            .join('.') + suffixes[i % suffixes.length];
+            .join('.') +
+          suffixes[i % suffixes.length];
         if (!usedHosts.has(result) && result !== hostname) break;
       }
     }
@@ -467,7 +503,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     return result + port;
   }
   function server(v) {
-    if (v === viewerDomain || publicHosts.has(v.toLowerCase())) return v;
+    if (v.toLowerCase() === viewerDomain?.toLowerCase()) return VIEWER_ALIAS;
+    if (publicHosts.has(v.toLowerCase())) return v;
     if (v.startsWith('[') || /^(?:\d+\.){3}\d+(?::\d+)?$/.test(v)) return alias(v, '', 'hex');
     const [host, port] = v.split(':');
     const name =
@@ -478,10 +515,11 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   }
   function id(v) {
     if (v === '@room') return v;
+    if (eventIds.has(v)) return eventIds.get(v);
     if (v.startsWith('mxc://')) {
       const parsed = parseMxcUri(v);
       if (!parsed) return v.slice(0, 6) + opaqueId(v.slice(6));
-      return `mxc://${server(parsed.server)}/${opaqueId(parsed.mediaId)}${v.slice(parsed.mxcUri.length)}`;
+      return `mxc://${server(parsed.server)}/${opaqueId(parsed.mediaId)}${urlSuffix(v.slice(parsed.mxcUri.length))}`;
     }
     if (/^[@!$#]/.test(v)) {
       const a = v.indexOf(':');
@@ -494,10 +532,21 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     }
     return opaqueId(v);
   }
+  function orderEvents(ids, offset) {
+    for (const [i, event] of [...ids].sort((a, b) => a.localeCompare(b)).entries()) {
+      const colon = event.indexOf(':');
+      const suffix = colon < 0 ? '' : `:${server(event.slice(colon + 1))}`;
+      eventIds.set(event, `$e${(offset + i).toString(36).padStart(12, '0')}${suffix}`);
+    }
+  }
   const repoPart = (v) => opaqueId(v.toLowerCase());
   function rewriteUrl(value) {
     if (urls.has(value)) return urls.get(value);
-    const match = /^(https?:\/\/|ftp:\/\/|www\.)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(value);
+    const bare = /^www\./i.test(value);
+    const parsed = URL.parse(bare ? `https://${value}` : value);
+    const match = /^(https?:\/\/|ftp:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(
+      parsed && /^(?:https?|ftp):$/.test(parsed.protocol) ? parsed.href : value
+    );
     let result;
     if (value.startsWith('mxc://')) result = id(value);
     else if (value.startsWith('mailto:'))
@@ -513,6 +562,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         /^(?:github\.com|www\.github\.com|gist\.github\.com|raw\.githubusercontent\.com)$/.test(
           domain
         );
+      const youtube = /^(?:www\.|m\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)$/.test(domain);
       const matrix = domain === 'matrix.to';
       const user = cut < 0 ? '' : `${opaqueId(authority.slice(0, cut))}@`;
       const mlink = (fragment) =>
@@ -531,25 +581,19 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
           if (part === 'favicon.ico' || !part) return part;
           if (github && i <= 2) return repoPart(part);
           if (github && githubParts.has(part)) return part;
-          if (
-            /youtube(?:-nocookie)?\.com$/.test(domain) &&
-            /^(?:watch|shorts|embed|live|playlist)$/.test(part)
-          )
-            return part;
+          if (youtube && /^(?:watch|shorts|embed|live|playlist)$/.test(part)) return part;
           if (/(?:twitter|x)\.com$/.test(domain) && /^(?:status|photo|video)$/.test(part))
             return part;
           return pathPart(part);
         })
         .join('/');
-      const search = query.replace(
-        /([?&][^=&]*=)([^&]*)/g,
-        (_, key, val) =>
-          key +
-          (/(?:youtube(?:-nocookie)?\.com|youtu\.be)$/.test(domain) &&
-          /^[?&](?:start|t)=$/.test(key)
-            ? val
-            : pathPart(val))
-      );
+      const search = rewriteQuery(query, (key, val) => {
+        if (youtube && key === 'v') return [key, pathPart(val)];
+        if (youtube && /^(?:start|t)$/.test(key) && /^\d+(?:h|m|s)?(?:\d+[ms])*$/.test(val))
+          return [key, val];
+        if (matrix && key === 'via') return [key, server(val)];
+        return [pathPart(key), pathPart(val)];
+      });
       const anchor =
         github && /^#(?:L\d+(?:-L\d+)?|issuecomment-\d+|discussion_r\d+)$/.test(hash)
           ? hash.replace(/\d+/g, opaqueId)
@@ -558,8 +602,23 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
             : pathPart(hash);
       result = `${scheme}${user}${webHost(host)}${matrix ? mlink(path) : pathname}${search}${anchor}`;
     } else result = pathPart(value);
+    if (bare && result.startsWith('https://www.')) result = result.slice(8);
     urls.set(value, result);
     return result;
+  }
+  function rewriteQuery(query, transform) {
+    return query.replace(/([?&])([^=&]*)(=([^&]*))?/g, (_, sep, key, equal, value = '') => {
+      const [name, val] = transform(key, value);
+      return sep + name + (equal === undefined ? '' : `=${val}`);
+    });
+  }
+  function urlSuffix(value) {
+    const [, path, query = '', hash = ''] = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(value) ?? [];
+    return (
+      pathPart(path ?? '') +
+      rewriteQuery(query, (key, val) => [pathPart(key), pathPart(val)]) +
+      pathPart(hash)
+    );
   }
   function decode(value) {
     try {
@@ -568,6 +627,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       return value;
     }
   }
+  const urlContext = { emoji: new Map() };
+  const pathWord = (v) => (wordEmoji.test(v) ? emoji(v, urlContext, false) : opaqueId(v));
   function pathPart(value) {
     // Preserve percent escapes and familiar file extensions, not their decoded content.
     const ext =
@@ -575,15 +636,33 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         value
       )?.[0] ?? '';
     return (
-      value.slice(0, value.length - ext.length).replace(/(?:%[a-f\d]{2})+|[\w-]+/gi, (s) => {
-        if (!s.startsWith('%')) return opaqueId(s);
-        return s.replace(
-          /%[a-f\d]{2}/gi,
-          (c) => `%${(97 + Math.floor(random() * 26)).toString(16)}`
-        );
+      value.slice(0, value.length - ext.length).replace(pathTokens, (s) => {
+        if (!s.startsWith('%')) return pathWord(s);
+        const decoded = decode(s);
+        if (decoded === s)
+          return s.replace(
+            /%[a-f\d]{2}/gi,
+            () => `%${(97 + Math.floor(random() * 26)).toString(16)}`
+          );
+        return escapePart(decoded.replace(pathWords, pathWord));
       }) + ext
     );
   }
+  const pasteName = (v) =>
+    v.replace(fileToken, (name) => `mindroom-${opaqueId(name.slice(9, -4))}.txt`);
+  const model = (value, context) => {
+    const publicFamily = value
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .some(familyPart);
+    return value.replace(/[\p{L}\p{Nd}\p{M}]+/gu, (part) =>
+      familyPart(part.toLowerCase()) ||
+      modelParts.has(part.toLowerCase()) ||
+      (publicFamily && /^(?:v?\d{1,4}[bkmt]?)$/i.test(part))
+        ? part
+        : fit(part, context)
+    );
+  };
   function tool(v) {
     return tools.has(v)
       ? v
@@ -591,8 +670,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         ? `browser${opaqueId(v.slice(7))}`
         : opaqueId(v);
   }
-  function emoji(v, context) {
-    if (keepEmoji.has(v) || !/\p{Emoji_Presentation}|\uFE0F|\u20E3/u.test(v)) return v;
+  function emoji(v, context, preserveMarkers = true) {
+    if (preserveMarkers && (keepEmoji.has(v) || !/\p{Emoji_Presentation}|\uFE0F|\u20E3/u.test(v)))
+      return v;
     if (!context.emoji.has(v)) {
       const usedEmoji = new Set(context.emoji.values());
       let alias;
@@ -625,10 +705,20 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   function plain(value, context, { code = false, args = false } = {}) {
     return value.replace(token, (match, ...args_) => {
       const [offset, input, groups] = args_.slice(-3);
-      if (groups.phrase || groups.command || groups.number || groups.escape || groups.timestamp)
-        return match;
+      if (groups.phrase || groups.command || groups.number || groups.escape) return match;
       if (groups.marker) return match.replace(/`([^`]+)`/, (_, name) => `\`${tool(name)}\``);
-      if (groups.paste) return `mindroom-${opaqueId(match.slice(9, -4))}.txt`;
+      if (groups.pasteMarker) {
+        const payload = match.slice(17, -2);
+        if (!isJson(payload))
+          return plain(match.replace('mindroom-paste:', 'mindroom-paste '), context);
+        return match.replace(/"(?:[^"\\]|\\.)*"/g, (raw, at) => {
+          const val = JSON.parse(raw);
+          if (/^\s*:/.test(match.slice(at + raw.length)) && /^(?:v|id|chars|file)$/.test(val))
+            return raw;
+          return JSON.stringify(fileToken.test(val) ? pasteName(val) : opaqueId(val));
+        });
+      }
+      if (groups.paste) return pasteName(match);
       if (groups.url) {
         let tail = /[.,;!?)\]}]+$/.exec(match)?.[0] ?? '';
         if (
@@ -648,7 +738,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         const [, owner, repo, number] = /^(.*?)\/(.*?)#(\d+)$/.exec(match);
         return `${repoPart(owner)}/${repoPart(repo)}#${opaqueId(number)}`;
       }
-      if (groups.opaque && isOpaque(match)) return opaqueId(match);
+      if (groups.opaque && /\p{L}/u.test(match) && isOpaque(match)) return opaqueId(match);
       if (groups.term && shortcodes.includes(match.slice(1, -1))) {
         const options = shortcodes.filter(
           (s) => s.length + 2 === match.length && s !== match.slice(1, -1)
@@ -668,38 +758,56 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       return fit(match, context);
     });
   }
-  function json(value, context, keepTopKeys = false) {
+  function json(value, context, keepTopKeys) {
     if (!isJson(value)) return undefined;
     let depth = 0;
-    return value.replace(/"(?:[^"\\]|\\[^])*"|[[\]{}]/g, (match, offset) => {
-      if (match.length === 1) {
-        depth += '{['.includes(match) ? 1 : -1;
-        return match;
+    return value.replace(
+      /"(?:[^"\\]|\\[^])*"|[[\]{}]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+      (match, offset) => {
+        if (/^-?\d/.test(match)) {
+          const digits = /\d+/g;
+          return match.replace(digits, (run, at) => {
+            const replacement = fit(run, context);
+            return replacement.startsWith('0') &&
+              run.length > 1 &&
+              (at === 0 || (at === 1 && match.startsWith('-')))
+              ? `${run[0] === '1' ? '2' : '1'}${replacement.slice(1)}`
+              : replacement;
+          });
+        }
+        if (match.length === 1) {
+          depth += '{['.includes(match) ? 1 : -1;
+          return match;
+        }
+        const key = /^\s*:/.test(value.slice(offset + match.length));
+        const decoded = JSON.parse(match);
+        if (key && depth === 1 && keepTopKeys?.has(decoded)) return match;
+        const output = /^mindroom-paste-/.test(decoded)
+          ? plain(decoded, context)
+          : plain(decoded, context, { code: false });
+        if (output === decoded) return match;
+        if (output.length !== decoded.length) return JSON.stringify(output);
+        let index = 0;
+        const raw = match.slice(1, -1).replace(/\\u[\da-f]{4}|\\[^]|[^]/gi, (ch) => {
+          const replacement = output[index++];
+          if (/^\\u/i.test(ch))
+            return `\\u${replacement.charCodeAt(0).toString(16).padStart(4, '0')}`;
+          if (ch.startsWith('\\')) return ch;
+          return replacement;
+        });
+        return `"${raw}"`;
       }
-      const key = /^\s*:/.test(value.slice(offset + match.length));
-      const decoded = JSON.parse(match);
-      if (key && keepTopKeys && depth === 1 && argumentKeys.has(decoded)) return match;
-      const output = /^mindroom-paste-/.test(decoded)
-        ? plain(decoded, context)
-        : plain(decoded, context, { code: false });
-      if (output === decoded) return match;
-      if (output.length !== decoded.length) return JSON.stringify(output);
-      let index = 0;
-      const raw = match.slice(1, -1).replace(/\\u[\da-f]{4}|\\[^]|[^]/gi, (ch) => {
-        const replacement = output[index++];
-        if (/^\\u/i.test(ch))
-          return `\\u${replacement.charCodeAt(0).toString(16).padStart(4, '0')}`;
-        if (ch.startsWith('\\')) return ch;
-        return replacement;
-      });
-      return `"${raw}"`;
-    });
+    );
   }
   function text(value, context, options = {}) {
     if (!value || !/\S/.test(value)) return value;
     if ('{['.includes(value.trimStart()[0])) {
       const bom = value.startsWith('\uFEFF') ? '\uFEFF' : '';
-      const transformed = json(value.slice(bom.length), context, options.args);
+      const transformed = json(
+        value.slice(bom.length),
+        context,
+        options.args ? argumentKeys : undefined
+      );
       if (transformed !== undefined) return bom + transformed;
     }
     if (options.args) {
@@ -711,7 +819,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
             const label = argumentKeys.has(part[1])
               ? part[0]
               : part[0].replace(part[1], (key) => plain(key, context));
-            return label + (json(param, context, true) ?? plain(param, context));
+            return label + (json(param, context, argumentKeys) ?? plain(param, context));
           })
           .join('');
     }
@@ -723,8 +831,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     const flush = () => {
       if (payload)
         result.push(
-          (language === 'json' || untrusted ? json(payload, context) : undefined) ??
-            plain(payload, context, { code: Boolean(fence) })
+          (language === 'json' || untrusted
+            ? json(payload, context, untrusted ? triggerPayloadKeys : undefined)
+            : undefined) ?? plain(payload, context, { code: Boolean(fence) })
         );
       payload = '';
     };
@@ -751,13 +860,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       } else if (fence || untrusted) payload += line;
       else if (toolMarker.test(line)) result.push(plain(line, context));
       else {
-        const paste = /^([\s>]*\[\[mindroom-paste:)(\{[^]*\})(\]\][\s]*)$/.exec(line);
         const trigger = /^([ \t]*Reactive trigger context:)([^\r\n]*)(\r?\n)?$/.exec(line);
-        if (paste)
-          result.push(
-            paste[1] + (json(paste[2], context, true) ?? plain(paste[2], context)) + paste[3]
-          );
-        else if (trigger)
+        if (trigger)
           result.push(
             trigger[1] +
               trigger[2]
@@ -799,14 +903,14 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
               ? delimiter + plain(core, context, { code: true }) + delimiter
               : plain(v, context, options)
           );
-        if (decoded.trim().startsWith('[[mindroom-paste:')) return text(decoded, context);
         if (decoded.trim().startsWith('Reactive trigger context:')) return text(decoded, context);
         return plain(decoded, context, { code: inCode, ...options });
       });
     const result = [];
     for (const match of value.matchAll(tagToken)) {
       const [tag] = match;
-      const name = /^<\/?([\w:-]+)/.exec(tag)?.[1]?.toLowerCase();
+      const stem = /^<\/?([a-z][^\s/<>]*)/i.exec(tag);
+      const name = stem?.[1].toLowerCase();
       if (markdown && (!name || !tags.has(name))) continue;
       const previous = value.slice(start, match.index);
       result.push(run(previous));
@@ -830,12 +934,19 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         result.push(plain(tag, context));
         continue;
       }
-      result.push(
-        tag.replace(
-          /(\s+)([\w:.-]+)(\s*=\s*)("([^"\n]*|[^"\n]*\n[^"]*)"|'([^']*)'|([^\s>]+))/g,
+      const head = tags.has(name) ? stem[0] : `${tag.startsWith('</') ? '</' : '<'}x-replay`;
+      const attrs = tag
+        .slice(stem[0].length)
+        .replace(
+          /(\s+)([^\s=<>/]+)(?:(\s*=\s*)("([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
           (all, whitespace, attr, equal, raw, dq, sq, uq) => {
-            const key = attr.toLowerCase(),
-              quoted = dq !== undefined || sq !== undefined,
+            const key = attr.toLowerCase();
+            if (!htmlAttributes.has(key)) {
+              count('unrecognized_html_attributes');
+              return '';
+            }
+            if (raw === undefined) return key === 'open' || key === 'data-mx-emoticon' ? all : '';
+            const quoted = dq !== undefined || sq !== undefined,
               content = dq ?? sq ?? uq;
             if (safeAttr(key, content)) return all;
             if (key === 'style' && safeStyle(content)) return all;
@@ -847,6 +958,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
                 .every(
                   (c) =>
                     c === 'hljs' ||
+                    /^footnote(?:s)?-(?:ref|sep|list|item|backref)$/.test(c) ||
+                    c === 'footnotes' ||
                     /^hljs-(?:keyword|string|number|comment|literal|title)$/.test(c) ||
                     (c.startsWith('language-') && languages.has(c.slice(9).toLowerCase()))
                 )
@@ -860,15 +973,14 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
                     ? rewriteUrl(v)
                     : pathPart(v);
               if (key === 'data-mindroom-paste-id') return opaqueId(v);
-              if (key === 'data-mindroom-paste-file') return plain(v, context);
-              if (!/^(?:alt|title|id|name|data-mx-[\w-]+)$/.test(key))
-                count('unrecognized_html_attributes');
+              if (key === 'data-mindroom-paste-file') return pasteName(v);
+              if (key === 'data-md') return text(v, context);
               return plain(v, context);
             });
             return whitespace + attr + equal + (quoted ? raw[0] + val + raw.at(-1) : val);
           }
-        )
-      );
+        );
+      result.push(head + attrs);
     }
     result.push(run(value.slice(start)));
     return result.join('');
@@ -883,6 +995,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     emoji,
     html,
     id,
+    model,
+    orderEvents,
+    pasteName,
     isId: (v) => mxid.test(v),
     isOpaque,
     json,
