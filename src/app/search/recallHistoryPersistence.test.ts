@@ -15,6 +15,7 @@ import {
   RoomStateEvent,
   SyncState,
 } from 'matrix-js-sdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as source from '../event-store/cache/eventRepository';
 import * as dbStore from '../event-store/cache/db/cacheStoreDb';
@@ -30,7 +31,8 @@ import { putCachedAttachment } from '../event-store/cache/db/cacheStoreAttachmen
 import { collectEventAttachments } from '../matrix/protocol/eventAttachments';
 import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { installEventContentGuard } from '../matrix/protocol/untrustedContent';
-import { keepSyncedEdits } from '../matrix/client/syncedEdits';
+import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
+import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
 import {
   deleteCacheStoreDb,
   getCacheStoreDbName,
@@ -2120,6 +2122,102 @@ it('keeps attached postings after source quota without resurrecting a pruned SDK
     resetCacheHealthForTesting();
   }
 });
+
+it.each(['exact', 'wrong wire'] as const)(
+  'keeps an applied unopened-thread revision searchable only with exact evidence (%s)',
+  async (wire) => {
+    const session = `attached-applied-edit-${wire}`;
+    const {
+      mx,
+      rooms: [room],
+    } = fakeClient([quiet]);
+    const archived = raw(quiet, '$archive', 'archived albatross');
+    const root = new MatrixEvent(raw(quiet, '$root', 'thread root'));
+    const reply = new MatrixEvent({
+      ...raw(quiet, '$reply', 'original ibis'),
+      content: {
+        msgtype: 'm.text',
+        body: 'original ibis',
+        'm.relates_to': { rel_type: 'm.thread', event_id: root.getId()! },
+      },
+    });
+    const edit = new MatrixEvent(replacement(quiet, '$applied', reply.getId()!, 'applied egret'));
+    const crossSender = new MatrixEvent({
+      ...replacement(quiet, '$cross-sender', reply.getId()!, 'cross sender curlew'),
+      sender: viewer,
+      origin_server_ts: edit.getTs() + 1,
+    });
+    const key = recallTargetKey('message', quiet, reply.getId()!);
+    await saveRoomEventsToCacheCommitted(session, quiet, [archived]);
+    const support = Thread.hasServerSideSupport;
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const stopSyncedEdits = keepSyncedEdits(mx);
+    const stopWatchingThreads = keepUnopenedThreadEditsShown(mx);
+    const history = start(mx, session);
+    const ranks = (query: string) => searchRanks(history, parseRecallQuery(query), false);
+    const deliver = (event: MatrixEvent) => {
+      room!.processThreadedEvents([event], false);
+      mx.emit(ClientEvent.Event, event);
+    };
+    try {
+      await settled(history);
+      expect(await ranks('albatross')).toHaveLength(1);
+      expect(history.entries.size).toBe(0);
+      const replay = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+      const archiveReplay = vi.spyOn(source, 'loadRoomOfflineEventBatch');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      reportCacheWriteError('fixture', new DOMException('Full', 'QuotaExceededError'));
+      expect(await saveRoomEventsToCacheCommitted(session, quiet, [reply.event])).toBe(false);
+      await room!.addLiveEvents([root], { addToState: false });
+      deliver(reply);
+      const thread = room!.getThread(root.getId()!)!;
+      expect(thread.initialEventsFetched).toBe(false);
+      expect(room!.findEventById(reply.getId()!)).toBe(reply);
+      await vi.waitFor(async () => expect(await ranks('ibis')).toMatchObject([{ key }]));
+
+      deliver(edit);
+      await vi.waitFor(() => expect(reply.replacingEvent()).toBe(edit));
+      expect(room!.findEventById(edit.getId()!)).toBeUndefined();
+      expect(getSyncedEdit(reply.getId()!, mx)).toBe(edit);
+      await vi.waitFor(async () => expect(await ranks('egret')).toMatchObject([{ key }]));
+      expect(await ranks('ibis')).toEqual([]);
+
+      // A same-ID, same-timestamp applied copy cannot vouch for different wire content.
+      const applied =
+        wire === 'exact'
+          ? edit
+          : new MatrixEvent(replacement(quiet, edit.getId()!, reply.getId()!, 'wrong sparrow'));
+      if (applied !== edit) reply.makeReplaced(applied);
+      const visible = new MatrixEvent(raw(quiet, '$visible', 'live heron'));
+      await room!.addLiveEvents([visible], { addToState: false });
+      // The newer cross-sender replacement changes the synced lookup, but not the displayed reply.
+      deliver(crossSender);
+      mx.emit(ClientEvent.Event, visible);
+      expect(getSyncedEdit(reply.getId()!, mx)).toBe(crossSender);
+      // A control in the same batch waits for reprojection, not just the immediate invalidation.
+      await vi.waitFor(async () => expect(await ranks('heron')).toHaveLength(1));
+      expect(reply.replacingEvent()).toBe(applied);
+      expect(room!.findEventById(edit.getId()!)).toBeUndefined();
+      if (wire === 'exact') expect(await ranks('egret')).toMatchObject([{ key }]);
+      else expect(await ranks('egret')).toEqual([]);
+      expect(await ranks('sparrow')).toEqual([]);
+      expect(await ranks('curlew')).toEqual([]);
+      expect(await ranks('ibis')).toEqual([]);
+      expect(await ranks('albatross')).toHaveLength(1);
+      expect(thread.initialEventsFetched).toBe(false);
+      expect(replay).not.toHaveBeenCalled();
+      expect(archiveReplay).not.toHaveBeenCalled();
+    } finally {
+      history.stop();
+      stopWatchingThreads();
+      stopSyncedEdits();
+      Thread.hasServerSideSupport = support;
+      resetCacheHealthForTesting();
+    }
+  }
+);
 
 it('keeps a detached revision masked after RAM eviction and accepts only its exact receipt', async () => {
   const session = 'attached-evicted-revision';

@@ -556,7 +556,7 @@ export function startRecallHistory(
         if (!scan.cacheOptional || durable) throw error;
         return new Map();
       });
-      return scan.sources.adapt(
+      const events = await scan.sources.adapt(
         needed,
         raw,
         bundledEdits,
@@ -565,6 +565,24 @@ export function startRecallHistory(
         scan.cacheOptional,
         (id) => liveInput(scan, id)
       );
+      if (!committed && scan.observedEdits.size) {
+        for (const id of needed) {
+          const owner = scan.observed.get(id)?.owner;
+          if (
+            !owner ||
+            scan.room.findEventById(id) ||
+            liveInput(scan, id) ||
+            scan.removed.has(id) ||
+            isKnownRedactedEventId(scan.room, id)
+          )
+            continue;
+          // An unopened thread can still show this edit after the synced lookup moves on.
+          // Treat it as a source, not as a live lookup that bypasses the wire check below.
+          const edit = scan.room.findEventById(owner)?.replacingEvent();
+          if (edit?.getId() === id && !edit.status && !edit.isRedacted()) events.set(id, edit);
+        }
+      }
+      return events;
     };
     const disk = scan.disk;
     const roomId = scan.room.roomId;
