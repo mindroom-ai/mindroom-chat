@@ -97,14 +97,29 @@ it('repairs an earlier edit as soon as its missing target arrives', async () => 
   ).toBe('$edit');
 });
 
-it('applies an earlier redaction when its target arrives', async () => {
-  const { sessionId, persist } = fixture();
+it('applies an earlier redaction when its detached target arrives', async () => {
+  const { room, sessionId, persist } = fixture();
+  const version = room.redactionVersion;
   await persist([{ ...raw('$redaction'), type: 'm.room.redaction', redacts: '$target' }]);
   const saved = await persist([raw('$target')]);
   expect(saved!.events.find((event) => event.getId() === '$target')?.isRedacted()).toBe(true);
   expect((await loadCachedRoomEvent(sessionId, roomId, '$target'))?.content).not.toHaveProperty(
     'body'
   );
+  expect(room.redactionVersion).toBe(version);
+});
+
+it('advances the live room revision when history repair redacts a placed message', async () => {
+  const { room, persist } = fixture();
+  const target = new MatrixEvent(raw('$target'));
+  await room.addLiveEvents([target], { addToState: false });
+  const version = room.redactionVersion;
+
+  await persist([{ ...raw('$redaction'), type: 'm.room.redaction', redacts: '$target' }]);
+
+  expect(room.findEventById('$target')).toBe(target);
+  expect(target.isRedacted()).toBe(true);
+  expect(room.redactionVersion).toBe(version + 1);
 });
 
 it('repairs a pending redaction when its compacted edit arrives inside the owner', async () => {

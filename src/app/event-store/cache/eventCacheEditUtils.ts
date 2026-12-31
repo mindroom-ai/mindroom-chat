@@ -370,15 +370,18 @@ export const reconcileRelationEventsWithAggregation = (
 
 export const hydrateCachedEvents = ({
   room,
+  lookupRoom = room,
   events,
   timelineSets,
   seenRelationEventIds,
 }: {
   room: Room;
+  lookupRoom?: Room;
   events: MatrixEvent[];
   timelineSets?: Array<EventTimelineSet | undefined>;
   seenRelationEventIds?: Set<string>;
 }): RedactedRelationTarget[] => {
+  // Only the SDK room can identify placed targets and advance its redaction version.
   const redactedRelationTargets = applyCachedRedactions(room, events);
   const rawEvents = events.map((event) => event.event);
   // `applyCachedRedactions` has already applied every in-batch redaction, so
@@ -386,14 +389,14 @@ export const hydrateCachedEvents = ({
   // that a manual `events.forEach(event.isRedacted())` pass would surface, plus
   // the raw `m.room.redaction` records (including v11 `content.redacts`) and
   // the live-room lookups for embedded relation targets.
-  const redactedEventIds = collectKnownRedactedEventIds(room, rawEvents);
+  const redactedEventIds = collectKnownRedactedEventIds(lookupRoom, rawEvents);
 
   events.forEach((event) => {
     const rawEvent = event.event;
     const prunedRawEvent = stripRedactedRelationsFromRawEvent(rawEvent, redactedEventIds);
     if (prunedRawEvent !== rawEvent) event.setUnsigned(prunedRawEvent.unsigned ?? {});
   });
-  const isKnownRedacted = createIsKnownRedacted(room, redactedEventIds);
+  const isKnownRedacted = createIsKnownRedacted(lookupRoom, redactedEventIds);
   applyCachedReplaceRelations(events, isKnownRedacted);
   applySerializedCachedReplaceRelations(events, isKnownRedacted);
   if (timelineSets) {
