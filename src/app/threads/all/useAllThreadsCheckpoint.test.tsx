@@ -6964,7 +6964,7 @@ const spaceListing = () => {
     Thread.hasServerSideListSupport = support;
   });
   visit.store.set(crossRoomThreadIndexAtom, (snapshot) => ({ ...snapshot, bootstrapped: true }));
-  return { ...visit, listing };
+  return { ...visit, listing, response };
 };
 
 it('reuses a covered Space listing without invalidating its off-index card on remount', async () => {
@@ -6989,8 +6989,10 @@ it('reuses a covered Space listing without invalidating its off-index card on re
 it.each(['on reconnect', 'while disconnected'] as const)(
   'adds off-index Space roots after a refused listing when the page arrives %s',
   async (arrival) => {
-    const { room, space, wrapper, listing } = spaceListing();
+    const { room, space, wrapper, listing, response } = spaceListing();
     listing.mockRejectedValueOnce(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+    const retry = arrival === 'on reconnect' ? deferred<{ chunk: IRoomEvent[] }>() : undefined;
+    if (retry) listing.mockReturnValueOnce(retry.promise);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const create = checkpointProjections.createCheckpointProjections;
     const invalidated: Room[] = [];
@@ -7005,8 +7007,15 @@ it.each(['on reconnect', 'while disconnected'] as const)(
       };
     });
     const List = () => {
-      const { displayKeys, isSettled } = useAllThreadsController({ kind: 'space', space });
-      return <output data-settled={isSettled}>{displayKeys.join(',')}</output>;
+      const { displayKeys, isSettled, showLoading } = useAllThreadsController({
+        kind: 'space',
+        space,
+      });
+      return (
+        <output data-settled={isSettled} data-loading={showLoading}>
+          {displayKeys.join(',')}
+        </output>
+      );
     };
     const page = (visible: boolean, paused = false) => (
       <PaneCollapsedContext.Provider value={paused}>
@@ -7036,6 +7045,13 @@ it.each(['on reconnect', 'while disconnected'] as const)(
       expect(invalidated).toEqual([]);
     }
     view.rerender(page(true));
+    if (retry) {
+      await waitFor(() => expect(listing).toHaveBeenCalledTimes(2));
+      expect.soft(status().dataset.settled).toBe('true');
+      expect.soft(status().dataset.loading).toBe('false');
+      expect(status().textContent).toBe('');
+      await act(async () => retry.resolve({ chunk: [response] }));
+    }
     await waitFor(() => {
       expect(status().textContent).toBe(getCrossRoomThreadIndexKey(ORCHARD, '$root'));
     });

@@ -94,7 +94,16 @@ export const useJoinedRoomThreadLists = (
     const finish = () => setFinished({ rooms: targetRooms, withinDays });
     if (allPages) {
       if (waiting.length === 0) finish();
-      else setFinished(undefined);
+      else {
+        // Keep a settled Space usable on offline Back while its listing retries.
+        setFinished((previous) =>
+          foregroundAllPages &&
+          previous?.rooms === targetRooms &&
+          previous.withinDays === withinDays
+            ? previous
+            : undefined
+        );
+      }
     }
     if (waiting.length === 0) return undefined;
     if ((resume || foregroundAllPages) && onListed) {
