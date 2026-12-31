@@ -60,7 +60,7 @@ main() {
   script="$(readlink -f "${BASH_SOURCE[0]}")"
   runner="$(dirname "$script")"
   [ $# -gt 0 ] || {
-    sed -n '3,4p' "$script" >&2
+    sed -n '4,5p' "$script" >&2
     exit 2
   }
   checkout="$1"

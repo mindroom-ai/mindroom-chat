@@ -320,8 +320,13 @@ describe('CallStage without video', () => {
       resume = vi.fn(async () => undefined);
       close = vi.fn(async () => undefined);
     }
+    class StubAudioElement {
+      play = vi.fn(async () => undefined);
+      pause = vi.fn();
+    }
     vi.stubGlobal('MediaStream', StubStream);
     vi.stubGlobal('AudioContext', StubAudio);
+    vi.stubGlobal('Audio', StubAudioElement);
     vi.stubGlobal(
       'requestAnimationFrame',
       vi.fn(() => 1)

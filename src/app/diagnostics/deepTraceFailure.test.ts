@@ -1406,14 +1406,16 @@ describe('deep diagnostic trace storage failure', () => {
       }
     });
 
-    it('releases a blocking connection before the next flush', async () => {
+    it('evicts a blocking live connection but ignores a late callback from it', async () => {
       const tracked = await trackLiveDatabase();
       await trace.setDeepTraceEnabled(true);
       const old = tracked.database;
       const close = vi.spyOn(old, 'close');
-      unwrap(old).dispatchEvent(
-        new IDBVersionChangeEvent('versionchange', { oldVersion: 1, newVersion: 2 })
-      );
+      const notifyVersionChange = () =>
+        unwrap(old).dispatchEvent(
+          new IDBVersionChangeEvent('versionchange', { oldVersion: 1, newVersion: 2 })
+        );
+      notifyVersionChange();
       await nextTurn();
       expect(close).toHaveBeenCalledOnce();
       trace.recordDeepTraceEvent('test.after_versionchange', undefined, { flush: true });
@@ -1421,6 +1423,14 @@ describe('deep diagnostic trace storage failure', () => {
         expect.objectContaining({ name: 'test.after_versionchange' })
       );
       expect(tracked.openLive).toHaveBeenCalledTimes(2);
+
+      notifyVersionChange();
+      trace.recordDeepTraceEvent('test.on_replacement', undefined, { flush: true });
+      expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+        expect.objectContaining({ name: 'test.on_replacement' })
+      );
+      expect(tracked.openLive).toHaveBeenCalledTimes(2);
+      expect(close).toHaveBeenCalledOnce();
       expect(trace.getDeepTraceHealthSnapshot().lastFailure).toBeNull();
     });
   });

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -15,7 +16,9 @@ import {
   declinedRingId,
   MAX_RING_JOINED_MEMBERS,
   readRing,
+  rememberHandledRing,
   watchRings,
+  type IncomingRing,
 } from './callRings';
 
 const ME = '@me:example.org';
@@ -115,15 +118,17 @@ describe('declinedRingId', () => {
 describe('watchRings', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
   });
 
   /**
    * A started client that delivers events live from sync, before the watcher starts too (its
    * recorder keeps them), in rooms the user is in except `left`; decryption has already run on them.
    */
-  const syncingClient = (left: string[] = []) => {
+  const syncingClient = (left: string[] = [], userId = ME) => {
     const mx = Object.assign(new EventEmitter(), {
-      getSafeUserId: () => ME,
+      getSafeUserId: () => userId,
       decryptEventIfNeeded: vi.fn(async () => undefined),
       getRoom: (roomId: string) => ({
         getMyMembership: () =>
@@ -250,8 +255,9 @@ describe('watchRings', () => {
     expect(mx.listenerCount(RoomEvent.Timeline)).toBe(0);
   });
 
-  it('rings at once for a ring that arrives readable, and ignores history', async () => {
+  it('emits readable live rings even before the room is stored, and ignores history', async () => {
     const { mx, deliver } = syncingClient();
+    vi.spyOn(mx, 'getRoom').mockReturnValue(null);
     const onRing = vi.fn();
     const stop = watchRings(mx, { onRing, onDeclined: vi.fn() });
     const ring = notification({}, '@caller:example.org', Date.now());
@@ -374,6 +380,78 @@ describe('watchRings', () => {
 
     expect(heard).toEqual(['ring $newer', 'declined $declined', 'ring $older']);
     stop();
+  });
+
+  it('keeps a handled ring quiet only for its account, and prunes expired entries on write', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const roomId = '!direct:example.org';
+    const ignored = ringIn(roomId, '$ignored', NOW);
+    const first = syncingClient();
+    const onRing = vi.fn<(ring: IncomingRing) => void>();
+    const stop = watchRings(first.mx, { onRing, onDeclined: vi.fn() });
+    await first.deliver(ignored);
+    const [shown] = onRing.mock.calls[0]!;
+    rememberHandledRing(ME, shown.eventId, shown.expiresAt);
+    stop();
+
+    const next = syncingClient();
+    const fresh = ringIn(roomId, '$fresh', NOW);
+    const decrypted = decryptingUntil(next.mx, [fresh]);
+    await next.deliver(fresh);
+    await next.deliver(ignored);
+    const reload = watchHeard(next.mx);
+    await decrypted(fresh);
+    expect(reload.heard).toEqual(['ring $fresh']);
+
+    const other = syncingClient([], '@other:example.org');
+    const otherWatch = watchHeard(other.mx);
+    await other.deliver(ignored);
+    expect(otherWatch.heard).toEqual(['ring $ignored']);
+    otherWatch.stop();
+
+    vi.setSystemTime(NOW + 30_000);
+    await next.deliver(ringIn(roomId, '$after-expiry', Date.now()));
+    expect(reload.heard).toEqual(['ring $fresh', 'ring $after-expiry']);
+    rememberHandledRing(ME, '$after-expiry', NOW + 60_000);
+    expect(sessionStorage.getItem(`mindroom.call.handledRings:${ME}`)).toBe(
+      JSON.stringify({ '$after-expiry': NOW + 60_000 })
+    );
+    reload.stop();
+  });
+
+  it('still rings when the browser blocks access to session storage', async () => {
+    const blocked = () => {
+      throw new DOMException('Storage blocked', 'SecurityError');
+    };
+    vi.stubGlobal('sessionStorage', { getItem: blocked, setItem: blocked });
+    const { mx, deliver } = syncingClient();
+    const { heard, stop } = watchHeard(mx);
+    const now = Date.now();
+    await deliver(ringIn('!direct:example.org', '$ring', now));
+    expect(heard).toEqual(['ring $ring']);
+    expect(() => rememberHandledRing(ME, '$ring', now + 30_000)).not.toThrow();
+    stop();
+  });
+
+  it('keeps a remote decline quiet after reload even when sync only replays the ring', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    const roomId = '!direct:example.org';
+    const ring = ringIn(roomId, '$rejected', NOW);
+    const first = syncingClient();
+    const initial = watchHeard(first.mx);
+    await first.deliver(ring);
+    await first.deliver(declineIn(roomId, '$rejected', NOW + 1000));
+    expect(initial.heard).toEqual(['ring $rejected', 'declined $rejected']);
+    initial.stop();
+
+    const next = syncingClient();
+    await next.deliver(ring);
+    const reload = watchHeard(next.mx);
+    await next.deliver(ringIn(roomId, '$fresh', NOW));
+    expect(reload.heard).toEqual(['ring $fresh']);
+    reload.stop();
   });
 
   it('reads each event once, whether sync delivered it before or after it started', async () => {

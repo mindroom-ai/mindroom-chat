@@ -86,7 +86,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   Resumed: 'Resumed',
   Activity: 'Activity',
   Preview: 'Preview',
-  Pill: { waiting: 'Pill', stopping: 'Pill', done: 'Pill' },
+  Pill: { waiting: 'Pill', stopping: 'Pill', ended: 'Pill', failed: 'Pill' },
   PillButton: 'PillButton',
   PillHint: 'PillHint',
   PillText: 'PillText',
@@ -944,6 +944,170 @@ const continuation = subagentJob('next', {
 });
 const jobModelText = () => container.querySelector('[data-job-model]')?.textContent;
 
+it("updates a held sub-agent's outcome without extending the hold and still opens the run", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const subagent = 'session-empty';
+  ingestRun('previous-pass', {
+    subagent,
+    status: 'failed',
+    interruptedByRestart: true,
+    endedAt: 2,
+  });
+  state.jobs = [subagentJob('empty', { subagent, run: 'run-empty' })];
+  render();
+  state.jobs = [];
+  render();
+  expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
+    'mindroomUi.backgroundJobs.ended'
+  );
+  expect(container.querySelector('[data-job-done], [data-cancel-job], [data-job-open]')).toBeNull();
+
+  const task = 'Summarize the release notes';
+  ingestRun('empty', { subagent, task, startedAt: 3 });
+  expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
+    'mindroomUi.backgroundJobs.ended'
+  );
+  expand();
+  expect(toggle()?.querySelector('.Title')?.textContent).toBe(
+    tr('mindroomUi.backgroundJobs.heldStatus', {
+      status: 'mindroomUi.backgroundJobs.ended',
+      tool: task,
+    })
+  );
+  act(() => {
+    vi.advanceTimersByTime(1_000);
+  });
+  ingestRun(
+    'empty',
+    {
+      subagent,
+      task,
+      startedAt: 3,
+      status: 'failed',
+      endedAt: 4,
+      result: 'No answer was returned.',
+    },
+    [],
+    1
+  );
+  const failure = 'mindroomUi.subagents.failed';
+  expect(container.querySelector('li')?.textContent).toContain(failure);
+  const label = tr('mindroomUi.backgroundJobs.heldStatus', { status: failure, tool: task });
+  expect(toggle()?.querySelector('.Title')?.textContent).toBe(label);
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(label);
+  expect(title()).toBe(label);
+
+  expand();
+  const row = container.querySelector('[data-job-folded]');
+  expect(row?.textContent).toContain(failure);
+  expect(row?.querySelector('[data-job-done], [data-cancel-job]')).toBeNull();
+  expect(row?.querySelector('[data-job-state]')?.getAttribute('data-job-state')).toBe('stopped');
+  await click(tr('mindroomUi.backgroundJobs.openFor', { name: task }));
+  expect(getDefaultStore().get(pendingRoomDestinationAtom)).toEqual({
+    roomId: room.roomId,
+    threadId: '$thread',
+    id: 'subagents',
+    request: 'run-empty',
+  });
+  act(() => {
+    vi.advanceTimersByTime(999);
+  });
+  expect(title()).toBe(label);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(title()).toBeUndefined();
+});
+
+it.each([
+  ['running', false, 'backgroundJobs.ended', 'finished'],
+  ['awaiting_approval', false, 'backgroundJobs.ended', 'finished'],
+  ['paused', false, 'backgroundJobs.ended', 'finished'],
+  ['completed', false, 'subagents.completed', 'finished'],
+  ['denied', true, 'subagents.denied', 'stopped'],
+  ['cancelled', false, 'subagents.cancelled', 'stopped'],
+  ['failed', true, 'subagents.interrupted', 'finished'],
+] as const)(
+  'labels a held %s run with its actual outcome (restart: %s)',
+  (status, restart, label, dot) => {
+    ingestRun('ended', {
+      status,
+      ...(restart ? { interruptedByRestart: true as const } : {}),
+      endedAt: label === 'backgroundJobs.ended' ? null : 2,
+    });
+    state.jobs = [subagentJob('ended', { subagent: 'ended', run: 'run-ended' })];
+    render();
+    state.jobs = [];
+    render();
+    expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
+      `mindroomUi.${label}`
+    );
+    expect(container.querySelector('[data-job-state]')?.getAttribute('data-job-state')).toBe(dot);
+    expand();
+    expect(toggle()?.querySelector('.Title')?.textContent).toBe(
+      status === 'completed'
+        ? tr('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 })
+        : title()
+    );
+  }
+);
+
+it('updates the folded group heading and announcement when a held job fails', () => {
+  state.jobs = [
+    subagentJob('group-child', { subagent: 'group-child', run: 'run-group-child' }),
+    job('tool'),
+  ];
+  render('$thread', true, false, room, undefined, ['Avery']);
+  state.jobs = [];
+  render('$thread', true, false, room, undefined, ['Avery']);
+  const checkHeading = (heading: string) => {
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle()?.querySelector('.Title')?.textContent).toBe(heading);
+    expect(toggle()?.querySelector('.CompactTitle')?.textContent).toBe(heading);
+    expect(title()).toBe(heading);
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(heading);
+  };
+  checkHeading(tr('mindroomUi.backgroundJobs.jobCountEnded', { count: 2 }));
+
+  ingestRun('group-child', { status: 'failed', endedAt: 2 });
+  checkHeading(tr('mindroomUi.backgroundJobs.jobCountEndedWithFailures', { count: 2, failed: 1 }));
+  expand();
+  expect(container.querySelector('.Jobs .Pill')?.textContent).toBe('mindroomUi.subagents.failed');
+  expect(container.querySelector('[data-job-done]')?.textContent).toBe(
+    'mindroomUi.subagents.completed'
+  );
+});
+
+it('keeps a held job with only a session key neutral when a newer turn fails', () => {
+  const startedAt = Date.parse(turnStart) / 1_000;
+  const partialJob = subagentJob('partial', { subagent: session, startedAt: turnStart });
+  ingestRun(session, { startedAt, title: 'First turn' });
+  state.jobs = [partialJob, job('tool')];
+  render();
+  state.jobs = [];
+  render();
+  const ended = tr('mindroomUi.backgroundJobs.jobCountEnded', { count: 2 });
+  expect(title()).toBe(ended);
+
+  ingestRun('newer', {
+    subagent: session,
+    title: 'Newer turn',
+    status: 'failed',
+    startedAt: startedAt + 1,
+    endedAt: startedAt + 2,
+  });
+  expect(title()).toBe(ended);
+  expand();
+  const row = container.querySelector('.Jobs li');
+  expect(row?.textContent).toContain('Newer turn');
+  expect(row?.querySelector('.Pill')?.textContent).toBe('mindroomUi.backgroundJobs.ended');
+});
+
 it('marks a folded resumed turn and only borrows the prior title and previous model', () => {
   showUsageDetails(true);
   ingestRun(session, {
@@ -1053,6 +1217,9 @@ it.each(['frame first', 'removal first'] as const)(
       if (order === 'removal first') {
         removeJob();
         expect(elapsed()).toBe('13s');
+        expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
+          'mindroomUi.backgroundJobs.ended'
+        );
       }
       ingestRun(
         'restarted',
@@ -1073,6 +1240,9 @@ it.each(['frame first', 'removal first'] as const)(
         removeJob();
       }
       expect(elapsed()).toBe('7s');
+      expect(container.querySelector('[data-job-done]')?.textContent).toBe(
+        'mindroomUi.subagents.completed'
+      );
 
       state.jobs = [restarted];
       render();

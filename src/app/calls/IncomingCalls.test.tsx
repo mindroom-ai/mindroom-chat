@@ -1,16 +1,26 @@
 // @vitest-environment jsdom
+import { EventEmitter } from 'node:events';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { Capacitor } from '@capacitor/core';
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { IPushRules } from 'matrix-js-sdk';
+import { EventType, MatrixEvent, RoomEvent, type IPushRules } from 'matrix-js-sdk';
 import { mDirectAtom } from '../matrix/state/mDirectList';
+import * as callRings from './callRings';
 import type { IncomingRing } from './callRings';
-import { callPanelRoomAtom, callStartProblemAtom, type StartCallResult } from './callStore';
+import {
+  activeCallAtom,
+  callPanelRoomAtom,
+  callStartProblemAtom,
+  dropActiveCall,
+  type ActiveCall,
+  type StartCallResult,
+} from './callStore';
 import { IncomingCalls } from './IncomingCalls';
 
 const ROOM_ID = '!direct:calls.test';
+const ME = '@me:calls.test';
 
 const calls = vi.hoisted(() => ({
   ring: undefined as ((ring: IncomingRing) => void) | undefined,
@@ -22,15 +32,17 @@ const calls = vi.hoisted(() => ({
   stopRingtone: vi.fn(),
   startRingtone: vi.fn(),
   navigateRoom: vi.fn(),
+  rememberHandledRing: vi.fn(),
   members: [{ userId: '@maya:calls.test' }] as { userId: string }[],
 }));
-const client = vi.hoisted(() => ({
+const client = Object.assign(new EventEmitter(), {
   clientRunning: true,
   pushRules: undefined as IPushRules | undefined,
   getRoom: (roomId: string) => ({ roomId, getMember: () => null, membersLoaded: () => true }),
-  getSafeUserId: () => '@me:calls.test',
+  getSafeUserId: () => ME,
+  decryptEventIfNeeded: async () => undefined,
   matrixRTC: { getRoomSession: () => ({}) },
-}));
+});
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 vi.mock('../navigation/useRoomNavigate', () => ({
@@ -61,12 +73,12 @@ vi.mock('./callRings', () => ({
     return () => undefined;
   },
   declineRing: vi.fn(async () => undefined),
+  rememberHandledRing: calls.rememberHandledRing,
 }));
 vi.mock('./callMemberships', () => ({ activeMemberships: () => calls.members }));
 vi.mock('./CallTile', () => ({ CallMemberAvatar: () => null }));
 vi.mock('./callStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./callStore')>()),
-  useActiveCall: () => undefined,
   useCallActions: () => ({
     startCall: () =>
       new Promise<StartCallResult>((resolve) => {
@@ -99,33 +111,23 @@ vi.mock('folds', async (importOriginal) => {
   };
 });
 
+const pressRingButton = (renderer: ReactTestRenderer, action: 'ignore' | 'answer' | 'reject') => {
+  const [label] = renderer.root.findAllByProps({
+    children: `sharedUi.callEmbedProvider.${action}`,
+  });
+  let button: ReactTestInstance | undefined = label;
+  while (button && button.type !== 'button') button = button.parent ?? undefined;
+  expect(button).toBeDefined();
+  act(() => {
+    button?.props.onClick();
+  });
+};
+
 /** Shows a ring from Maya and presses Answer. */
 const answerRing = (store: ReturnType<typeof createStore>): ReactTestRenderer => {
-  let renderer: ReactTestRenderer | undefined;
-  act(() => {
-    renderer = create(
-      <Provider store={store}>
-        <IncomingCalls />
-      </Provider>
-    );
-  });
-  act(() => {
-    calls.ring?.({
-      roomId: ROOM_ID,
-      eventId: '$ring',
-      sender: '@maya:calls.test',
-      video: false,
-      expiresAt: Date.now() + 30_000,
-    });
-  });
-  const shown = renderer as ReactTestRenderer;
-  const [label] = shown.root.findAllByProps({ children: 'sharedUi.callEmbedProvider.answer' });
-  let answer: ReactTestInstance | undefined = label;
-  while (answer && answer.type !== 'button') answer = answer.parent ?? undefined;
-  act(() => {
-    answer?.props.onClick();
-  });
-  return shown;
+  const renderer = mountAndRing(store);
+  pressRingButton(renderer, 'answer');
+  return renderer;
 };
 
 afterEach(() => {
@@ -138,6 +140,8 @@ afterEach(() => {
   calls.androidPushConfigured = false;
   calls.startRingtone.mockClear();
   calls.stopRingtone.mockClear();
+  calls.rememberHandledRing.mockReset();
+  sessionStorage.clear();
   calls.members = [{ userId: '@maya:calls.test' }];
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   vi.useRealTimers();
@@ -146,18 +150,26 @@ afterEach(() => {
 });
 
 describe('IncomingCalls Answer', () => {
-  it("opens the room's call panel with why the call did not start", async () => {
-    const store = createStore();
-    const renderer = answerRing(store);
-    await act(async () => {
-      calls.answer?.('busy');
-      await Promise.resolve();
-    });
+  it.each(['busy', 'failed'] as const)(
+    'remembers Answer immediately and shows why the call did not start (%s)',
+    async (result) => {
+      const store = createStore();
+      const renderer = answerRing(store);
+      expect(calls.rememberHandledRing).toHaveBeenCalledExactlyOnceWith(
+        ME,
+        '$ring',
+        expect.any(Number)
+      );
+      await act(async () => {
+        calls.answer?.(result);
+        await Promise.resolve();
+      });
 
-    expect(store.get(callStartProblemAtom)).toEqual({ roomId: ROOM_ID, result: 'busy' });
-    expect(store.get(callPanelRoomAtom)).toBe(ROOM_ID);
-    act(() => renderer.unmount());
-  });
+      expect(store.get(callStartProblemAtom)).toEqual({ roomId: ROOM_ID, result });
+      expect(store.get(callPanelRoomAtom)).toBe(ROOM_ID);
+      act(() => renderer.unmount());
+    }
+  );
 
   it('leaves the next account nothing when the account that answered went away meanwhile', async () => {
     const store = createStore();
@@ -175,7 +187,7 @@ describe('IncomingCalls Answer', () => {
   });
 });
 
-const mountAndRing = (store: ReturnType<typeof createStore>, eventId = '$ring') => {
+const mountIncomingCalls = (store: ReturnType<typeof createStore>) => {
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(
@@ -184,6 +196,11 @@ const mountAndRing = (store: ReturnType<typeof createStore>, eventId = '$ring') 
       </Provider>
     );
   });
+  return renderer;
+};
+
+const mountAndRing = (store: ReturnType<typeof createStore>, eventId = '$ring') => {
+  const renderer = mountIncomingCalls(store);
   act(() => {
     calls.ring?.({
       roomId: ROOM_ID,
@@ -195,6 +212,119 @@ const mountAndRing = (store: ReturnType<typeof createStore>, eventId = '$ring') 
   });
   return renderer;
 };
+
+describe('IncomingCalls handling', () => {
+  it.each(['ignore', 'answer', 'reject'] as const)('remembers the exact ring on %s', (action) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const renderer = mountAndRing(createStore());
+    pressRingButton(renderer, action);
+    expect(calls.rememberHandledRing).toHaveBeenCalledExactlyOnceWith(ME, '$ring', 1_030_000);
+    expect(renderer.toJSON()).toBeNull();
+    act(() => renderer.unmount());
+  });
+
+  it('replays a live ring after a provisional join on another device is withdrawn', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const actual = await vi.importActual<typeof callRings>('./callRings');
+    vi.spyOn(callRings, 'watchRings').mockImplementation(actual.watchRings);
+    calls.rememberHandledRing.mockImplementation(actual.rememberHandledRing);
+    const callback = new MatrixEvent({
+      type: EventType.RTCNotification,
+      event_id: '$callback',
+      room_id: ROOM_ID,
+      sender: '@maya:calls.test',
+      origin_server_ts: Date.now(),
+      content: { notification_type: 'ring', 'm.mentions': { user_ids: [ME] } },
+    });
+    const deliver = () =>
+      act(async () => {
+        client.emit(RoomEvent.Timeline, callback, undefined, false, false, { liveEvent: true });
+      });
+    const callerRoster = calls.members;
+    const first = mountIncomingCalls(createStore());
+    try {
+      await deliver();
+      expect(first.toJSON()).not.toBeNull();
+      calls.members = [...callerRoster, { userId: ME }];
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(first.toJSON()).toBeNull();
+      calls.members = callerRoster;
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(first.toJSON()).toBeNull();
+    } finally {
+      act(() => first.unmount());
+    }
+
+    const reloaded = mountIncomingCalls(createStore());
+    try {
+      await deliver();
+      expect(reloaded.toJSON()).not.toBeNull();
+      expect(calls.rememberHandledRing).not.toHaveBeenCalled();
+    } finally {
+      act(() => reloaded.unmount());
+    }
+  });
+
+  it('does not show the ring again when a same-room call is dropped during connection', () => {
+    const store = createStore();
+    const renderer = mountAndRing(store);
+    const state = { phase: 'connecting' };
+    try {
+      expect(renderer.toJSON()).not.toBeNull();
+      act(() => {
+        store.set(activeCallAtom, {
+          call: { room: { roomId: ROOM_ID }, getState: () => state, leave: async () => undefined },
+          kind: 'room',
+        } as ActiveCall);
+      });
+      expect(renderer.toJSON()).toBeNull();
+      act(() => dropActiveCall(store));
+      expect(store.get(activeCallAtom)).toBeUndefined();
+      expect(renderer.toJSON()).toBeNull();
+      expect(calls.rememberHandledRing).not.toHaveBeenCalled();
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
+
+  it('keeps Answer while another device remains, then clears without remembering an empty roster', () => {
+    vi.useFakeTimers();
+    const renderer = mountAndRing(createStore());
+    calls.members = [{ userId: '@other:calls.test' }];
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(
+      renderer.root.findAllByProps({ children: 'sharedUi.callEmbedProvider.answer' })
+    ).not.toHaveLength(0);
+    expect(calls.rememberHandledRing).not.toHaveBeenCalled();
+
+    calls.members = [];
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(renderer.toJSON()).toBeNull();
+    expect(calls.rememberHandledRing).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
+  });
+
+  it('clears an expired ring without remembering it', () => {
+    vi.useFakeTimers();
+    const renderer = mountAndRing(createStore());
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(renderer.toJSON()).toBeNull();
+    expect(calls.rememberHandledRing).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
+  });
+});
 
 describe('IncomingCalls ring alerts', () => {
   it('stops the web ringtone on native iOS on hide and restarts on resume only while the ring is still live', () => {

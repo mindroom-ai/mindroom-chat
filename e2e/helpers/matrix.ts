@@ -69,6 +69,9 @@ const seedRoomOverviewStateInStorage = ({
   nextViewMode,
   nextFilterState,
 }: SeedRoomOverviewStorageInput) => {
+  // Playwright runs init scripts in child frames, and sandboxed canvases have no storage.
+  if (window !== window.top) return;
+
   const setStoredValue = (key: string, nextValue: string) => {
     const oldValue = localStorage.getItem(key);
     localStorage.setItem(key, nextValue);

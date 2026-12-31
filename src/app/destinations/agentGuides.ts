@@ -599,7 +599,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'background-jobs',
       'automation',
       'Where are sub-agents and background jobs, and how do I stop them?',
-      `Use “${t('mindroomUi.subagents.show')}” in the header or ${roomMenu} when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“${t('mindroomUi.backgroundJobs.stopTask')}”), or “${t('mindroomUi.backgroundJobs.stopAll')}” in the bar when offered. ${stopReplyJobs(t)}`,
+      `Use “${t('mindroomUi.subagents.show')}” in the header or ${roomMenu} when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“${t('mindroomUi.backgroundJobs.stopTask')}”), or “${t('mindroomUi.backgroundJobs.stopAll')}” in the bar when offered. If a sub-agent job says “${t('mindroomUi.subagents.failed')}”, press the arrow beside its name in the job bar or press its name in the list to see why it failed. ${stopReplyJobs(t)}`,
       ['worker', 'delegate', 'cancel'],
       link('room/panel/subagents', t('mindroomUi.subagents.show'))
     ),

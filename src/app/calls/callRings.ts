@@ -10,6 +10,7 @@ import {
 import { createDecryptionWaits } from '../matrix/decryptionWaits';
 import { RECENT_LIVE_EVENTS_MS, takeRecentLiveEvents } from '../matrix/client/recentLiveEvents';
 import { matchesEnum } from '../lib/matchesEnum';
+import { getStorageItemSafe, setStorageItemSafe } from '../lib/safeLocalStorage';
 
 /** A ring this device has not answered yet. */
 export type IncomingRing = {
@@ -120,6 +121,44 @@ export const declinedRingId = (event: MatrixEvent, myUserId: string): string | u
   return typeof relation.event_id === 'string' ? relation.event_id : undefined;
 };
 
+const handledRingKey = (userId: string) => `mindroom.call.handledRings:${userId}`;
+
+const ringStorage = (): Storage | undefined => {
+  try {
+    return globalThis.sessionStorage;
+  } catch {
+    return undefined;
+  }
+};
+
+const readHandledRings = (store: Storage | undefined, key: string, now = Date.now()) => {
+  const rings = new Map<string, number>();
+  const raw = getStorageItemSafe(store, key);
+  if (!raw) return rings;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return rings;
+    for (const [id, expiry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof expiry === 'number' && Number.isFinite(expiry) && expiry > now)
+        rings.set(id, expiry);
+    }
+  } catch {
+    // Unreadable storage does not prevent incoming rings.
+  }
+  return rings;
+};
+
+/** Keeps a handled ring quiet on this account's next load in the same tab. */
+export const rememberHandledRing = (userId: string, eventId: string, expiresAt: number): void => {
+  const now = Date.now();
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) return;
+  const store = ringStorage();
+  const key = handledRingKey(userId);
+  const rings = readHandledRings(store, key, now);
+  rings.set(eventId, Math.max(expiresAt, rings.get(eventId) ?? 0));
+  setStorageItemSafe(store, key, JSON.stringify(Object.fromEntries(rings)));
+};
+
 /** What a {@link watchRings} caller hears about. */
 export type RingWatcher = {
   onRing: (ring: IncomingRing) => void;
@@ -136,6 +175,7 @@ export type RingWatcher = {
  */
 export const watchRings = (mx: MatrixClient, watcher: RingWatcher): (() => void) => {
   const myUserId = mx.getSafeUserId();
+  const handledKey = handledRingKey(myUserId);
   let stopped = false;
   const decryptions = createDecryptionWaits();
   // A ring read after its decline (its room key came late) does not ring. The catch-up below reads
@@ -149,11 +189,13 @@ export const watchRings = (mx: MatrixClient, watcher: RingWatcher): (() => void)
     const declined = declinedRingId(event, myUserId);
     if (declined) {
       declinedRings.add(declined);
+      rememberHandledRing(myUserId, declined, event.getTs() + MAX_RING_LIFETIME_MS);
       watcher.onDeclined(declined);
       return;
     }
     const ring = readRing(event, myUserId);
     if (!ring || declinedRings.has(ring.eventId) || deliveredAt < newestRung) return;
+    if (readHandledRings(ringStorage(), handledKey).has(ring.eventId)) return;
     newestRung = deliveredAt;
     watcher.onRing(ring);
   };

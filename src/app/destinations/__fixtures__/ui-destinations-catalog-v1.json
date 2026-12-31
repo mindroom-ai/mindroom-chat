@@ -7262,7 +7262,7 @@
       "question": "How do I back up my encryption keys?"
     },
     {
-      "answer": "Use “Show sub-agents” in the header or room menu (“More Options”, ⋮) when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“Stop task”), or “Stop all” in the bar when offered. “Stop reply” can leave jobs running but denies their pending and future approvals.",
+      "answer": "Use “Show sub-agents” in the header or room menu (“More Options”, ⋮) when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“Stop task”), or “Stop all” in the bar when offered. If a sub-agent job says “Failed”, press the arrow beside its name in the job bar or press its name in the list to see why it failed. “Stop reply” can leave jobs running but denies their pending and future approvals.",
       "group": "automation",
       "id": "background-jobs",
       "keywords": [
