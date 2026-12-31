@@ -210,122 +210,27 @@ describe('relistThreadsAfterGaps', () => {
     expect(requests).toEqual([]);
   });
 
-  it.each([
-    { variant: 'newest', expected: '$finish' },
-    { variant: 'redacted' },
-    { variant: 'wrong sender' },
-    { variant: 'older', heldId: '$newer-edit', heldTs: 800, expected: '$newer-edit' },
-    { variant: 'same time, higher ID', heldId: '$earlier-edit', expected: '$finish' },
-    { variant: 'same time, lower ID', heldId: '$newer-edit', expected: '$newer-edit' },
-  ])(
-    'relists a limited sync that overlapped one thread without replacing history ($variant edit)',
-    async ({ variant, heldId, heldTs = 700, expected }) => {
-      const reply = sdkReply('$loaded', '$answer', 500);
-      const thread = fixtureThread(new MatrixEvent(reply));
-      const edit = {
-        event_id: '$finish',
-        origin_server_ts: 700,
-        sender: variant === 'wrong sender' ? '@other:example.org' : READER,
-        type: 'm.room.message',
-        content: {
-          'm.relates_to': { rel_type: 'm.replace', event_id: reply.event_id },
-          'm.new_content': { msgtype: 'm.text', body: 'Finished reply' },
-        },
-      };
-      const listed = listedRoot('$loaded', 500, {
-        latest_event: { ...reply, unsigned: { 'm.relations': { 'm.replace': edit } } },
-      });
-      const { room, requests, listedIds, paginate, ready, stop } = setup(
-        [{ chunk: [listed] }],
-        500
-      );
-      room.getThreads.mockReturnValue([thread]);
-      room.getThread.mockReturnValue(thread);
-      if (variant === 'redacted')
-        Object.assign(room, { redactedBundledEdits: new Set(['$finish']) });
-      if (heldId) {
-        thread.replyToEvent.makeReplaced(
-          new MatrixEvent({
-            ...edit,
-            event_id: heldId,
-            room_id: ROOM,
-            origin_server_ts: heldTs,
-          })
-        );
-      }
-      try {
-        room.emit(RoomEvent.LimitedSyncThreadOverlap);
-        await settle();
-        expect(listedIds()).toEqual(variant === 'wrong sender' ? [] : ['$loaded']);
-        expect(thread.replyToEvent.replacingEvent()?.getId()).toBe(expected);
-        expect(paginate).not.toHaveBeenCalled();
-        expect(thread.resetLiveTimeline).not.toHaveBeenCalled();
-        expect(appJotaiStore.get(ready)).toBe(true);
-      } finally {
-        stop();
-      }
+  it('relists on a limited thread overlap without resetting or paging, until stopped', async () => {
+    const thread = fixtureThread();
+    const { room, requests, listedIds, paginate, ready, stop } = setup(
+      [{ chunk: [listedRoot('$loaded', 700)] }],
+      500
+    );
+    room.getThreads.mockReturnValue([thread]);
+    room.getThread.mockReturnValue(thread);
+    try {
       room.emit(RoomEvent.LimitedSyncThreadOverlap);
-      expect(requests).toEqual([null]);
+      await settle();
+      expect(listedIds()).toEqual(['$loaded']);
+      expect(paginate).not.toHaveBeenCalled();
+      expect(thread.resetLiveTimeline).not.toHaveBeenCalled();
+      expect(appJotaiStore.get(ready)).toBe(true);
+    } finally {
+      stop();
     }
-  );
-
-  it.each(['wrong target', 'unusable content', 'valid'] as const)(
-    'reconciles a held reply with an unchanged older summary (%s held bundle)',
-    async (variant) => {
-      const reply = sdkReply('$loaded', '$answer', 500);
-      const edit = {
-        ...sdkReply('$loaded', '$finish', 700),
-        content: {
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$answer' },
-          'm.new_content': { msgtype: 'm.text', body: 'Finished reply' },
-        },
-      };
-      const heldEdit = {
-        ...edit,
-        event_id: '$held-edit',
-        origin_server_ts: 800,
-        content: {
-          'm.relates_to': {
-            rel_type: 'm.replace',
-            event_id: variant === 'wrong target' ? '$unrelated' : '$answer',
-          },
-          'm.new_content': variant === 'unusable content' ? null : edit.content['m.new_content'],
-        },
-      };
-      const withEdit = (replacement: IEvent) => ({
-        ...reply,
-        unsigned: { 'm.relations': { 'm.replace': replacement } },
-      });
-      const thread = fixtureThread(new MatrixEvent(withEdit(heldEdit)));
-      const listedReply = withEdit(edit);
-      const listed = listedRoot('$loaded', 500, {
-        latest_event: listedReply,
-        'io.mindroom.latest_reply': listedReply,
-      });
-      thread.serverThreadSummary = wireBundle(listed);
-      const { room, requests, listedIds, paginate, stop } = setup(
-        [{ chunk: [listed], end: 'older' }],
-        900
-      );
-      room.getThreads.mockReturnValue([
-        thread,
-        fixtureThread(new MatrixEvent(sdkReply('$busy', '$later', 900))),
-      ]);
-      room.getThread.mockReturnValue(thread);
-      try {
-        room.emit(RoomEvent.LimitedSyncThreadOverlap);
-        await settle();
-        expect(thread.replyToEvent.replacingEvent()?.getId()).toBe(
-          variant === 'valid' ? '$held-edit' : '$finish'
-        );
-        expect(listedIds()).toEqual([]);
-        expect(requests).toEqual([null]);
-        expect(paginate).not.toHaveBeenCalled();
-      } finally {
-        stop();
-      }
-    }
-  );
+    room.emit(RoomEvent.LimitedSyncThreadOverlap);
+    expect(requests).toEqual([null]);
+  });
 
   it.each([
     { support: FeatureSupport.Stable, loaded: true, requests: [null] },
@@ -918,44 +823,52 @@ describe('relistThreadsAfterGaps', () => {
     }
   );
 
-  it('keeps a newer gap marker when an older pagination finishes', async () => {
-    const first = deferred<boolean>();
-    const latest = listedRoot('$loaded', 500);
-    const { room, gap, paginate, ready, stop } = setup(
-      [{ chunk: [latest] }, { chunk: [latest] }],
-      600
-    );
-    const thread = fixtureThread(
-      new MatrixEvent({ event_id: '$loaded-reply', origin_server_ts: 500 })
-    );
-    thread.pendingTimelineReset = true;
-    thread.resetLiveTimeline.mockImplementation(async () => {
-      thread.pendingTimelineReset = false;
-    });
-    room.getThreads.mockReturnValue([thread]);
-    room.getThread.mockReturnValue(thread);
-    paginate.mockReturnValueOnce(first.promise).mockResolvedValue(false);
-    // A larger count starts catch-up even though this device already has the named reply.
-    thread.length = 0;
-    thread.serverThreadSummary = undefined;
-    room.processListedThreadRoots.mockImplementation(() => {
-      thread.serverThreadSummary = wireBundle(latest);
-    });
-    try {
-      gap();
-      await settle();
-      expect(paginate).toHaveBeenCalledOnce();
-      thread.length = 1;
-      gap();
-      first.resolve(false);
-      await settle();
-      expect(paginate).toHaveBeenCalledTimes(2);
-      expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
-      expect(appJotaiStore.get(ready)).toBe(true);
-    } finally {
-      stop();
+  it.each([
+    { signal: 'reset', pages: 2 },
+    { signal: 'overlap', pages: 1 },
+  ])(
+    'keeps actual gap pagination separate from a concurrent $signal',
+    async ({ signal, pages }) => {
+      const first = deferred<boolean>();
+      const latest = listedRoot('$loaded', 500);
+      const { room, gap, requests, paginate, ready, stop } = setup(
+        [{ chunk: [latest] }, { chunk: [latest] }],
+        600
+      );
+      const thread = fixtureThread(
+        new MatrixEvent({ event_id: '$loaded-reply', origin_server_ts: 500 })
+      );
+      thread.pendingTimelineReset = true;
+      thread.resetLiveTimeline.mockImplementation(async () => {
+        thread.pendingTimelineReset = false;
+      });
+      room.getThreads.mockReturnValue([thread]);
+      room.getThread.mockReturnValue(thread);
+      paginate.mockReturnValueOnce(first.promise).mockResolvedValue(false);
+      // A larger count starts catch-up even though this device already has the named reply.
+      thread.length = 0;
+      thread.serverThreadSummary = undefined;
+      room.processListedThreadRoots.mockImplementation(() => {
+        thread.serverThreadSummary = wireBundle(latest);
+      });
+      try {
+        gap();
+        await settle();
+        expect(paginate).toHaveBeenCalledOnce();
+        thread.length = 1;
+        if (signal === 'overlap') room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        else gap();
+        first.resolve(false);
+        await settle();
+        expect(requests).toEqual([null, null]);
+        expect(paginate).toHaveBeenCalledTimes(pages);
+        expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
+        expect(appJotaiStore.get(ready)).toBe(true);
+      } finally {
+        stop();
+      }
     }
-  });
+  );
 
   it('reads again for a gap that comes while it reads', async () => {
     const { requests, gap, stop } = setup(

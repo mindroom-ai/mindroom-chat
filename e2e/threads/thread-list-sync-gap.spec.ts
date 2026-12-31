@@ -422,6 +422,19 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
       await route.continue();
     }
   );
+  const isTargetRelations = (url: URL) => {
+    const [room, endpoint, event] =
+      url.pathname.split('/rooms/')[1]?.split('/').map(decodeURIComponent) ?? [];
+    return (
+      room === world.roomId &&
+      endpoint === 'relations' &&
+      (event === targetId || event === pendingId)
+    );
+  };
+  let releaseTargetHistory!: () => void;
+  const targetHistoryGate = new Promise<void>((resolve) => {
+    releaseTargetHistory = resolve;
+  });
   try {
     await threadCard(page, otherId).click();
     await expect(page.getByTestId('thread-column')).toHaveAttribute('data-filled', 'true');
@@ -449,15 +462,11 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
     await expect(target).toContainText(PLACEHOLDER);
     const targetRelationRequests: string[] = [];
     page.on('request', (request) => {
-      const [room, endpoint, event] =
-        new URL(request.url()).pathname.split('/rooms/')[1]?.split('/').map(decodeURIComponent) ??
-        [];
-      if (
-        room === world.roomId &&
-        endpoint === 'relations' &&
-        (event === targetId || event === pendingId)
-      )
-        targetRelationRequests.push(request.url());
+      if (isTargetRelations(new URL(request.url()))) targetRelationRequests.push(request.url());
+    });
+    await page.route(isTargetRelations, async (route) => {
+      await targetHistoryGate;
+      await route.continue();
     });
     sync.release();
 
@@ -470,9 +479,14 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
       const suffix = page.context().browser()?.browserType().name() === 'webkit' ? '-webkit' : '';
       await page.screenshot({ path: `${SHOTS}/phone-compact-thread-overlap${suffix}.png` });
     }
+    await target.click();
+    const threadColumn = page.getByTestId('thread-column');
+    await expect(threadColumn.getByText(finishedStart(label))).toBeVisible({ timeout: 12_000 });
+    await expect(threadColumn.getByText(PLACEHOLDER, { exact: true })).not.toBeVisible();
   } finally {
     sync.release();
     releaseHistory();
+    releaseTargetHistory();
   }
 };
 

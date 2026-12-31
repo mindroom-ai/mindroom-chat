@@ -2,10 +2,7 @@ import { atom, useAtomValue, type PrimitiveAtom } from 'jotai';
 import {
   ClientEvent,
   Direction,
-  EventType,
   FeatureSupport,
-  MatrixEvent,
-  RelationType,
   RoomEvent,
   SyncState,
   THREAD_RELATION_TYPE,
@@ -20,15 +17,9 @@ import {
   type Room,
   type SyncStateData,
 } from 'matrix-js-sdk';
-import { matchesEnum } from '../../lib/matchesEnum';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
-import {
-  getReplacementRevision,
-  isKnownRedactedEventId,
-  mergeSameIdEventRevision,
-} from '../eventRevision';
-import { isUsableEdit } from '../protocol/untrustedContent';
+import { isKnownRedactedEventId } from '../eventRevision';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
 import { pendingThreadReplyCount } from './threadReplyCounts';
@@ -102,7 +93,6 @@ const isUsableWireEvent = (
   !event.unsigned?.redacted_because &&
   !isKnownRedactedEventId(room, event.event_id);
 
-/** Pagination hint, not a replacement selector. */
 const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
   if (!isUsableWireEvent(room, raw)) return false;
   const held = thread.findEventById(raw.event_id);
@@ -118,53 +108,6 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
       .map((candidate) => finiteTs(candidate?.origin_server_ts))
   );
   return finiteTs(edit.origin_server_ts) > heldEditTs;
-};
-/** Listing can refresh held replies without placing anything in their timeline. */
-const applyListedEdits = (room: Room, thread: Thread, bundle?: ThreadBundle): boolean => {
-  let submitted: MatrixEvent | undefined;
-  let changed = false;
-  for (const key of replyKeys) {
-    const raw = bundle?.[key];
-    if (!isUsableWireEvent(room, raw) || !matchesEnum(raw.type, EventType.RoomMessage)) continue;
-    const edit = getSameSenderBundledEdit(raw);
-    if (
-      !isUsableWireEvent(room, edit) ||
-      (submitted?.getId() === edit.event_id &&
-        submitted.getAssociatedId() === raw.event_id &&
-        submitted.getTs() === edit.origin_server_ts)
-    )
-      continue;
-    const held = thread.findEventById(raw.event_id);
-    if (
-      !held ||
-      held.status ||
-      !matchesEnum(held.getWireType(), EventType.RoomMessage) ||
-      !held.isRelation(THREAD_RELATION_TYPE.name) ||
-      held.getSender() !== raw.sender
-    )
-      continue;
-    const acceptsReplacement = (event: MatrixEvent) =>
-      (getReplacementRevision(raw.sender, event.event)?.ts ?? 0) > 0 &&
-      event.getRoomId() === room.roomId &&
-      matchesEnum(event.getWireType(), EventType.RoomMessage) &&
-      event.isRelation(RelationType.Replace) &&
-      event.getAssociatedId() === raw.event_id &&
-      isUsableEdit(event);
-    const observation = new MatrixEvent({ ...edit, room_id: edit.room_id ?? room.roomId });
-    if (!acceptsReplacement(observation)) continue;
-    submitted = observation;
-    const before = held.replacingEvent();
-    mergeSameIdEventRevision({
-      liveEvent: held,
-      rawEvent: held.event,
-      mapEvent: (event) => new MatrixEvent(event),
-      room,
-      acceptsReplacement,
-      preparedReplacement: observation,
-    });
-    changed = held.replacingEvent() !== before || changed;
-  }
-  return changed;
 };
 
 type GapState = { preGap: EventTimeline; gap: number; unfinished: boolean };
@@ -312,30 +255,17 @@ const relistSince = async (
       if (!catchUp && state?.gap === listingGap && !state.unfinished && !hasPendingReset(thread))
         gaps.delete(thread);
       const stale = catchUp || summaryChanged(previousBundle, bundle);
-      return { raw, ts, stale, existing: { thread, previous, catchUp, bundle } };
+      return { raw, ts, stale, existing: { thread, previous, catchUp } };
     });
-    const shouldList = ({ ts, stale }: (typeof entries)[number]) =>
-      since === 0 || ts > since || stale;
-    const news = entries.filter(shouldList);
+    const news = entries.filter(({ ts, stale }) => since === 0 || ts > since || stale);
     const wire = news.map(({ raw }) => raw);
     const roots = wire.map((raw) => mapper({ ...raw, room_id: room.roomId }));
     if (roots.length) room.processListedThreadRoots(roots, false, wire);
     if (isStopped()) break;
     const existing = news.flatMap((entry) => entry.existing ?? []);
-    for (const entry of entries) {
+    for (const { thread, previous } of existing) {
       if (isStopped()) break;
-      if (!entry.existing) continue;
-      const { thread, previous, bundle } = entry.existing;
-      // An unchanged summary can still contain an edit missing from the held reply.
-      const editApplied =
-        isThreadLoaded(thread) &&
-        !gaps.has(thread) &&
-        !hasPendingReset(thread) &&
-        applyListedEdits(room, thread, bundle);
-      if (
-        editApplied ||
-        (shouldList(entry) && summaryChanged(previous, thread.serverThreadSummary))
-      )
+      if (summaryChanged(previous, thread.serverThreadSummary))
         thread.emit(ThreadEvent.Update, thread);
     }
     if (isStopped()) break;
