@@ -3,7 +3,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
-import { listSessions, subscribeToSessionStore } from '../matrix/session/sessions';
+import { hasStoredSessionLogin, subscribeToSessionStore } from '../matrix/session/sessions';
 import { useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
@@ -37,9 +37,7 @@ export type RecallRuntime = {
   meaning?: RecallMeaning;
 };
 const hasStoredRecallLogin = (mx: MatrixClient, session: string) =>
-  listSessions().some(
-    (login) => login.sessionId === session && login.deviceId === mx.getDeviceId()
-  );
+  hasStoredSessionLogin(session, mx.getDeviceId());
 export const hasRecallLogin = (mx: MatrixClient, session: string) =>
   !isClientDeactivated(mx) && hasStoredRecallLogin(mx, session);
 const runtimes = new WeakMap<MatrixClient, RecallRuntime>();

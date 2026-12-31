@@ -1,16 +1,26 @@
+import 'fake-indexeddb/auto';
 import { getEventListeners } from 'node:events';
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { ClientEvent, SyncState } from 'matrix-js-sdk';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import {
+  ClientEvent,
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+  SyncState,
+} from 'matrix-js-sdk';
 import type { ISyncStateData } from 'matrix-js-sdk/lib/sync';
 import { QueryClient, useQueryClient } from '@tanstack/react-query';
 import { ClientRoot, hasCachedClientShell } from './ClientRoot';
 import { SpecVersions } from './SpecVersions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { useClientConfig } from '../config/useClientConfig';
-import { StoredSession } from '../matrix/session/sessions';
+import { putSession, removeSession, type StoredSession } from '../matrix/session/sessions';
 import { mindroomTransport } from '../computer/mindroomTransport';
 import { CallTranscriber } from '../calls/transcription/callTranscriber';
 import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
@@ -24,6 +34,29 @@ import { MissingCryptoStoreError } from '../matrix/client/cryptoStoreContinuity'
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { matchesEnum } from '../lib/matchesEnum';
 import { claimClientStartup } from '../lib/startupTimeline';
+import { dropRoomsForgottenElsewhere } from '../matrix/client/roomsForgottenElsewhere';
+import { useSyncEngine, type SyncEngine } from '../event-store/engine';
+import { withAddAccountSearch } from '../navigation/addAccount';
+import { deferred } from '../threads/open/test-utils/deferred';
+import {
+  captureCacheStoreWriteLease,
+  deleteCacheStoreDb,
+  getCacheStoreDbName,
+  openCacheStore,
+} from '../event-store/cache/db/cacheStoreDb';
+import { loadCachedRoomEvent } from '../event-store/cache/db/cacheStoreEvents';
+import {
+  beginKeywordRoom,
+  commitKeywordPage,
+  openKeywordGate,
+} from '../event-store/cache/db/cacheStoreKeywords';
+import { requestResult } from '../event-store/cache/db/cacheStorePages';
+import { readRecallRoomAdmission } from '../event-store/cache/db/cacheStoreRecall';
+import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
+import { KEYWORD_DOCS, RECALL_VECTORS_STORE } from '../event-store/cache/db/cacheStoreSchema';
+import { recallRawEvidence } from '../event-store/cache/recallEvidence';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
+import { writeRecallVectors } from '../event-store/cache/recallRepository';
 
 const { passthrough } = vi.hoisted(() => ({
   passthrough: 'div',
@@ -437,6 +470,238 @@ describe('ClientRoot', () => {
       expect(clientA.stopClient).toHaveBeenCalledTimes(1);
       expect(initClient).toHaveBeenCalledTimes(3);
       expect(initClient).toHaveBeenLastCalledWith(alice, undefined);
+    }
+  );
+
+  it.each(['leave', 'delete', 'encryption', 'removed', 'replaced', 'cleared'] as const)(
+    'protects Recall access while the outgoing SDK drains (%s)',
+    async (change) => {
+      const storage = new Map<string, string>();
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      });
+      const alice = putSession({
+        baseUrl: `https://drain-${change}.example.test`,
+        userId: '@alice:example.test',
+        deviceId: 'A',
+        accessToken: 'token-a',
+      });
+      const { sessionId, userId } = alice;
+      const mx = createClient({ ...alice });
+      const stop = vi.spyOn(mx, 'stopClient');
+      const roomId = '!recall:example.test';
+      const room = new Room(roomId, mx, userId);
+      const move = (membership: KnownMembership) => {
+        room.currentState.setStateEvents([
+          new MatrixEvent({
+            event_id: `$${membership}`,
+            room_id: roomId,
+            type: 'm.room.member',
+            state_key: userId,
+            sender: userId,
+            content: { membership },
+          }),
+        ]);
+        room.recalculate();
+      };
+      move(KnownMembership.Join);
+      mx.store.storeRoom(room);
+      mx.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+      mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
+      const deleted = deferred<{ joined_rooms: string[] }>();
+      const joined = vi.spyOn(mx, 'getJoinedRooms').mockReturnValue(deleted.promise);
+      const saved = vi.spyOn(mx.store, 'save');
+      if (change === 'delete') {
+        vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ rooms: {} });
+        dropRoomsForgottenElsewhere(mx);
+      }
+
+      currentSession = alice;
+      vi.mocked(useActiveSession).mockImplementation(() => currentSession);
+      vi.mocked(initClient).mockResolvedValue(mx);
+      vi.mocked(startClient).mockResolvedValue(undefined);
+      vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+      let navigate!: ReturnType<typeof useNavigate>;
+      let engine!: SyncEngine;
+      function AccountPage() {
+        navigate = useNavigate();
+        engine = useSyncEngine();
+        return null;
+      }
+      const finishLeave = deferred<void>();
+      const drain = vi.fn(() => finishLeave.promise);
+      mindroomTransport(mx, { matrix: { scope: 'room', roomId } }).beforeRevoke(drain);
+      const invalidate = (event: 'encryption' | 'leave' | 'delete') => {
+        if (event === 'delete') {
+          mx.store.removeRoom(roomId);
+          mx.emit(ClientEvent.DeleteRoom, roomId);
+        } else if (event === 'leave') move(KnownMembership.Leave);
+        else {
+          room.currentState.setStateEvents([
+            new MatrixEvent({
+              event_id: '$encrypt',
+              room_id: roomId,
+              type: 'm.room.encryption',
+              state_key: '',
+              sender: userId,
+              content: { algorithm: 'm.megolm.v1.aes-sha2' },
+            }),
+          ]);
+        }
+      };
+      try {
+        await act(async () => {
+          renderer = create(renderClientRoot(React.createElement(AccountPage)));
+        });
+        expect(engine.isLiveMode()).toBe(true);
+        if (change === 'delete') {
+          await act(async () => {
+            mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, {
+              nextSyncToken: 'after-join',
+            });
+          });
+          expect(joined).toHaveBeenCalledOnce();
+        }
+
+        const original = {
+          event_id: '$visible',
+          room_id: roomId,
+          origin_server_ts: 1,
+          sender: userId,
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body: 'fixture' },
+        };
+        const key = recallTargetKey('message', roomId, original.event_id);
+        const proof = new Map([[original.event_id, recallRawEvidence(original)!]]);
+        const db = (await openCacheStore(sessionId))!;
+        const counts = () => {
+          const txn = db.transaction([KEYWORD_DOCS, RECALL_VECTORS_STORE]);
+          return Promise.all(
+            [KEYWORD_DOCS, RECALL_VECTORS_STORE].map((name) =>
+              requestResult(txn.objectStore(name).count())
+            )
+          );
+        };
+        await saveRoomEventsToCacheCommitted(sessionId, roomId, [original]);
+        const gate = (await openKeywordGate(db))!;
+        const basis = (await beginKeywordRoom(db, gate, roomId, 'fixture', () => true))!;
+        await commitKeywordPage(
+          db,
+          gate,
+          basis,
+          [],
+          [
+            {
+              entry: {
+                key,
+                roomId,
+                kind: 'message',
+                eventId: original.event_id,
+                encrypted: false,
+                sourceIds: [original.event_id],
+                timestamp: 1,
+                text: 'fixture',
+                stamp: 'raw',
+                revision: 'raw',
+                sender: userId,
+              },
+              proof,
+              folded: ' fixture ',
+              offsets: [0],
+              starts: [0],
+            },
+          ],
+          null
+        );
+        expect(
+          await writeRecallVectors(
+            sessionId,
+            roomId,
+            captureCacheStoreWriteLease(sessionId, roomId),
+            proof,
+            [
+              {
+                roomId,
+                key,
+                signature: 'fixture',
+                revision: 'raw',
+                sourceIds: [original.event_id],
+                scale: 1,
+                vector: Int8Array.of(1),
+              },
+            ],
+            () => true
+          )
+        ).toBe(true);
+        expect(await counts()).toEqual([1, 1]);
+
+        await act(async () => {
+          void navigate(withAddAccountSearch('/login/'));
+        });
+        expect(renderer?.toJSON()).toBe('login page');
+        expect(drain).toHaveBeenCalledOnce();
+        expect(stop).not.toHaveBeenCalled();
+        expect(engine.isStarted()).toBe(false);
+        expect(engine.isLiveMode()).toBe(false);
+        const positive = { ...original, event_id: '$too-late', origin_server_ts: 2 };
+        mx.emit(RoomEvent.Timeline, new MatrixEvent(positive), room, false, false, {
+          liveEvent: true,
+          timeline: room.getLiveTimeline(),
+        });
+
+        if (change === 'cleared') {
+          await deleteCacheStoreDb(sessionId);
+          const open = vi.spyOn(indexedDB, 'open');
+          invalidate('encryption');
+          invalidate('delete');
+          await Promise.all(
+            open.mock.results.map(
+              ({ value }) =>
+                new Promise<void>((resolve) => {
+                  value.addEventListener('success', () => resolve());
+                  value.addEventListener('error', () => resolve());
+                })
+            )
+          );
+          expect(await indexedDB.databases()).not.toContainEqual(
+            expect.objectContaining({ name: getCacheStoreDbName(sessionId) })
+          );
+        } else if (change === 'removed' || change === 'replaced') {
+          if (change === 'removed') removeSession(sessionId);
+          invalidate('leave');
+          // A loss may be dispatched just before the account registry changes, but not run yet.
+          if (change === 'replaced') putSession({ ...alice, deviceId: 'B' });
+          invalidate('encryption');
+          invalidate('delete');
+          await flushEffects();
+          expect(await counts()).toEqual([1, 1]);
+          expect(await readRecallRoomAdmission(sessionId, roomId)).toEqual({
+            left: false,
+            encrypted: false,
+          });
+        } else {
+          if (change === 'delete') {
+            deleted.resolve({ joined_rooms: [] });
+            await vi.waitFor(() => expect(saved).toHaveBeenCalledWith(true), { timeout: 700 });
+            expect(mx.getRoom(roomId)).toBeNull();
+          } else invalidate(change);
+          await vi.waitFor(async () => expect(await counts()).toEqual([0, 0]), { timeout: 700 });
+          expect(await readRecallRoomAdmission(sessionId, roomId)).toEqual({
+            left: change !== 'encryption',
+            encrypted: change === 'encryption',
+          });
+          expect(await loadCachedRoomEvent(sessionId, roomId, positive.event_id)).toBeUndefined();
+          expect(stop).not.toHaveBeenCalled();
+        }
+      } finally {
+        await act(async () => finishLeave.resolve());
+      }
+      expect(stop).toHaveBeenCalledOnce();
+      expect(mx.listenerCount(RoomEvent.MyMembership)).toBe(0);
+      expect(mx.listenerCount(ClientEvent.DeleteRoom)).toBe(0);
+      expect(mx.listenerCount(RoomStateEvent.Events)).toBe(0);
     }
   );
 

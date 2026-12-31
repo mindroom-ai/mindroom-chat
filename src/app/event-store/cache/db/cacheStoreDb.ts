@@ -58,7 +58,7 @@ import {
 // once per session.
 
 const deletingByName = new Map<string, Promise<void>>();
-type CacheOpen = { recover: boolean; promise: Promise<IDBDatabase | undefined> };
+type CacheOpen = { recover: boolean; create: boolean; promise: Promise<IDBDatabase | undefined> };
 const opensByName = new Map<string, CacheOpen>();
 
 export const getCacheStoreDbName = (sessionId: string): string =>
@@ -216,8 +216,9 @@ const closeCacheConnection = (db: IDBDatabase): void => {
 
 export const openCacheStore = (
   sessionId: string,
-  allowRecovery = true
+  mode: boolean | 'existing' = true
 ): Promise<IDBDatabase | undefined> => {
+  const allowRecovery = mode === true;
   if (typeof indexedDB === 'undefined') return Promise.resolve(undefined);
   const dbName = getCacheStoreDbName(sessionId);
   const deleting = deletingByName.get(dbName);
@@ -229,6 +230,7 @@ export const openCacheStore = (
   if (existing) {
     // Optional readers may start the physical open, but only ordinary callers can authorize repair.
     existing.recover ||= allowRecovery;
+    existing.create ||= mode !== 'existing';
     return existing.promise;
   }
 
@@ -243,6 +245,12 @@ export const openCacheStore = (
       let blocked = false;
 
       request.onupgradeneeded = (event) => {
+        // A drain may invalidate existing derivatives, but must not recreate a cleared cache.
+        if (event.oldVersion === 0 && !entry.create) {
+          request.transaction!.abort();
+          resolve(undefined);
+          return;
+        }
         applyUpgrade(request.result, request.transaction!, event.oldVersion, sessionId);
       };
       request.onsuccess = () => {
@@ -304,7 +312,7 @@ export const openCacheStore = (
     open(true);
   });
 
-  const entry = { recover: allowRecovery, promise };
+  const entry = { recover: allowRecovery, create: mode !== 'existing', promise };
   opensByName.set(dbName, entry);
   // Neither an unavailable cache nor a transient open error poisons a later attempt.
   void promise.then((db) => {

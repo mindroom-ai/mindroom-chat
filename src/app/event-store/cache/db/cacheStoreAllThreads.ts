@@ -115,13 +115,17 @@ const roomRange = (roomId: string) =>
   IDBKeyRange.bound(factKey(roomId, ''), buildMetaKey(roomId, `${SCOPE};`), false, true);
 
 /** Leaving a room invalidates its reopen facts, not the user's other offline data. */
-export const discardAllThreadsRoom = async (sessionId: string, roomId: string) => {
+export const discardAllThreadsRoom = async (
+  sessionId: string,
+  roomId: string,
+  current?: () => boolean
+) => {
   const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
   fence.discarded = true;
   fence.version++;
   // Queue before notifying readers. Unlike a save, a removal must survive engine shutdown.
-  const removal = openCacheStore(sessionId).then((db) => {
-    if (!db) return;
+  const removal = openCacheStore(sessionId, current ? 'existing' : true).then((db) => {
+    if (!db || current?.() === false) return;
     const txn = db.transaction(stores, 'readwrite');
     txn.objectStore(META_STORE).delete(roomRange(roomId));
     adjustThreadBytes(txn, roomId, 'clear');
@@ -192,18 +196,23 @@ const stripPlaintext = async (db: IDBDatabase, roomId: string, discard = false) 
   await done;
 };
 
-export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string) => {
+export const scrubAllThreadsPlaintext = async (
+  sessionId: string,
+  roomId: string,
+  current?: () => boolean
+) => {
   const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
   fence.version++;
   fence.writeVersion++;
   notifyInvalidation(sessionId);
   try {
-    const db = await openCacheStore(sessionId);
-    if (!db) return;
+    const db = await openCacheStore(sessionId, current ? 'existing' : true);
+    if (!db || current?.() === false) return;
     await stripPlaintext(db, roomId).catch((error) => {
       // Quota may prevent a pointer put. Drop only remaining plaintext, without reopening.
       reportCacheWriteError('allThreadsCheckpoint.pointers', error);
-      return stripPlaintext(db, roomId, true);
+      if (current?.() !== false) return stripPlaintext(db, roomId, true);
+      return undefined;
     });
     notifyHistoryCacheChange(sessionId, { roomId, ids: null, plaintextScrub: true });
   } catch (error) {

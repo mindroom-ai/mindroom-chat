@@ -26,7 +26,8 @@ import {
 } from '../cache/db/cacheStoreRecall';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
 import { matchesEnum } from '../../lib/matchesEnum';
-import { createSessionId } from '../../matrix/session/sessions';
+import { createSessionId, hasStoredSessionLogin } from '../../matrix/session/sessions';
+import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import {
   getCacheStoreByteBudget,
   noteRoomOpened,
@@ -198,6 +199,9 @@ export const createSyncEngine = ({
     writeThrough ?? createEngineWriteThrough({ sessionId, persist: liveWriteQueue.enqueue });
 
   let started = false;
+  let unsubscribeDrain: (() => void) | undefined;
+  const drainLoginCurrent = () => hasStoredSessionLogin(sessionId, mx.getDeviceId());
+  const canInvalidate = () => started || (!!unsubscribeDrain && drainLoginCurrent());
   let liveMode = false;
   let unsubscribePrefetchConfig: (() => void) | undefined;
   let forgetEncryptedRoomCheck: (() => void) | undefined;
@@ -312,14 +316,17 @@ export const createSyncEngine = ({
     const wasJoined = matchesEnum(previous, KnownMembership.Join);
     const isJoined = matchesEnum(current, KnownMembership.Join);
     if (
+      canInvalidate() &&
       !isJoined &&
       (wasJoined ||
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      void discardRecallRoom(sessionId, room.roomId, true).catch(() => undefined);
-      if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
+      const current = started ? undefined : drainLoginCurrent;
+      void discardRecallRoom(sessionId, room.roomId, true, current).catch(() => undefined);
+      if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId, current);
     }
+    if (!started) return;
     if (isJoined && !wasJoined && mx.getSyncState() === SyncState.Syncing) membership?.check();
     if (liveMode && isJoined !== wasJoined) offline.recheck();
   };
@@ -384,9 +391,15 @@ export const createSyncEngine = ({
 
   const handleRoomState = (event: MatrixEvent, state: RoomState, previous: MatrixEvent | null) => {
     if (matchesEnum(event.getType(), StateEvent.RoomEncryption) && event.getStateKey() === '') {
-      void scrubAllThreadsPlaintext(sessionId, state.roomId);
+      if (canInvalidate())
+        void scrubAllThreadsPlaintext(
+          sessionId,
+          state.roomId,
+          started ? undefined : drainLoginCurrent
+        );
       return;
     }
+    if (!started) return;
     const id = event.getId();
     if (
       !id ||
@@ -492,17 +505,26 @@ export const createSyncEngine = ({
     }
   };
   const handleDeleteRoom = (roomId: string) => {
-    void discardRecallRoom(sessionId, roomId, true).catch(() => undefined);
-    void discardAllThreadsRoom(sessionId, roomId);
+    if (!canInvalidate()) return;
+    const current = started ? undefined : drainLoginCurrent;
+    void discardRecallRoom(sessionId, roomId, true, current).catch(() => undefined);
+    void discardAllThreadsRoom(sessionId, roomId, current);
+    if (!started) return;
     clearKnownRoomEvents(roomId);
     trackedRooms.delete(roomId);
+  };
+  const detachInvalidations = () => {
+    mx.removeListener(ClientEvent.DeleteRoom, handleDeleteRoom);
+    mx.removeListener(RoomEvent.MyMembership, handleMembership);
+    mx.removeListener(RoomStateEvent.Events, handleRoomState);
+    unsubscribeDrain?.();
+    unsubscribeDrain = undefined;
   };
   let unsubscribeRevocations: (() => void) | undefined;
 
   const start = () => {
     if (started) return;
-    const previous = activeSyncEngines.get(mx);
-    if (previous && previous.stop !== stop) previous.stop();
+    activeSyncEngines.get(mx)?.stop();
     started = true;
     mx.getRooms?.().forEach(trackRoom);
     membership = membershipRecheck();
@@ -555,11 +577,19 @@ export const createSyncEngine = ({
     if (liveMode) offline.recheck();
   };
 
-  const stop = () => {
-    if (!started) return;
+  const stop = (mode?: 'drain') => {
+    const active = activeSyncEngines.get(mx);
+    if (!started) {
+      if (unsubscribeDrain) detachInvalidations();
+      if (active?.stop === stop) activeSyncEngines.delete(mx);
+      return;
+    }
     started = false;
     membership = undefined;
-    if (activeSyncEngines.get(mx)?.stop === stop) activeSyncEngines.delete(mx);
+    if (active?.stop === stop) {
+      if (mode === 'drain') active.observeRecallLoss = undefined;
+      else activeSyncEngines.delete(mx);
+    }
 
     try {
       // Flush first so any trailing writes make it out before cancellation.
@@ -570,16 +600,19 @@ export const createSyncEngine = ({
       mx.removeListener(ClientEvent.Room, trackRoom);
       mx.removeListener(ClientEvent.Room, effectiveGapTracker.handleRoomStored);
       mx.removeListener(ClientEvent.NewJoinedRoomTimeline, effectiveGapTracker.handleNewJoinedRoom);
-      mx.removeListener(ClientEvent.DeleteRoom, handleDeleteRoom);
+      // The SDK can still commit a room loss to its sync store while account teardown drains.
+      if (mode === 'drain' && !isClientClosed(mx)) unsubscribeDrain = onClientClose(mx, stop);
+      else {
+        detachInvalidations();
+        if (activeSyncEngines.get(mx)?.stop === stop) activeSyncEngines.delete(mx);
+      }
       unsubscribeRevocations?.();
       clearKnownRoomEvents();
       trackedRooms.clear();
       mx.removeListener(ClientEvent.Sync, handleSync);
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
-      mx.removeListener(RoomEvent.MyMembership, handleMembership);
       mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
-      mx.removeListener(RoomStateEvent.Events, handleRoomState);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
       mx.removeListener(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
       mx.removeListener(MatrixEventEvent.Decrypted, handleDecrypted);

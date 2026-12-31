@@ -187,9 +187,14 @@ export async function clearRecallMembershipLosses(
     notifyHistoryCacheChange(sessionId, { roomId, ids: null, membershipLost: false });
 }
 
-export function discardRecallRoom(sessionId: string, roomId: string, membershipLost?: true) {
-  const task = openCacheStore(sessionId, false).then(async (db) => {
-    if (!db) return;
+export function discardRecallRoom(
+  sessionId: string,
+  roomId: string,
+  membershipLost?: true,
+  current?: () => boolean
+) {
+  const task = openCacheStore(sessionId, current ? 'existing' : false).then(async (db) => {
+    if (!db || current?.() === false) return;
     const txn = db.transaction(
       [...recallScrubStores(db), META_STORE, ROOM_LEDGER_STORE],
       'readwrite'
