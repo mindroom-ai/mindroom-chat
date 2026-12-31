@@ -159,6 +159,7 @@ function FixAction({
       )}
       <KitButton
         size="sm"
+        fill="None"
         className={css.FixAction}
         aria-disabled={disabled || undefined}
         before={status === 'idle' ? <IconArrowBackUp size={16} aria-hidden /> : undefined}
