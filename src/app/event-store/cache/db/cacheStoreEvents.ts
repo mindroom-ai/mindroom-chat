@@ -1,9 +1,10 @@
 import type { IEvent } from 'matrix-js-sdk';
-import { mergeRawEventRevisions } from '../../../matrix/eventRevision';
+import { mergeRawEventRevisions } from '../../../matrix/rawEventRevision';
 import { getCachedPaginationToken } from '../eventCacheTokenUtils';
 import { yieldMacrotask } from './cacheStorePages';
 import { enqueueCacheWork } from './cacheScheduler';
 import { openCacheStore } from './cacheStoreDb';
+import { committedSourceReader, mergeCommittedSource } from './cacheStoreSources';
 import {
   EVENTS_BY_SCOPE_TS_INDEX,
   EVENTS_BY_ROOM_EVENT_INDEX,
@@ -326,24 +327,14 @@ const readEventsAcrossRoomScopesChunk = (
 ): Promise<void> =>
   new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
-    const index = transaction.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
-    const meta = transaction.objectStore(META_STORE);
-    const requests = ids.map((id) => ({
-      id,
-      events: index.getAll([roomId, id]),
-      root: meta.get(buildMetaKey(roomId, id)),
-    }));
+    const readSource = committedSourceReader(transaction, roomId);
+    const requests = ids.map((id) => ({ id, source: readSource(id) }));
     transaction.oncomplete = () => {
-      for (const { id, events, root } of requests) {
-        let merged = (root.result as CachedMetaRecord | undefined)?.rootEvent;
-        // A copy naming another room lends nothing. A root naming another room hides every copy.
-        if (isOtherRoomEvent(merged, roomId)) continue;
-        for (const row of events.result as CachedEventRecord[]) {
-          if (isOtherRoomEvent(row.rawEvent, roomId)) continue;
-          if (row.scope === ROOM_SCOPE) roomScopeIds?.add(id);
-          merged = mergeRawEventRevisions(merged, row.rawEvent);
-        }
-        if (merged) loaded.set(id, merged);
+      for (const { id, source } of requests) {
+        const { raw } = mergeCommittedSource(source, 'room', (_raw, scope) => {
+          if (scope === ROOM_SCOPE) roomScopeIds?.add(id);
+        });
+        if (raw) loaded.set(id, raw);
       }
       resolve();
     };

@@ -280,6 +280,38 @@ it.each(['row', 'root'] as const)(
   }
 );
 
+it.each(['foreign row', 'unsafe root'] as const)(
+  'keeps keyword admission and vector proof comparison distinct with a %s',
+  async (extra) => {
+    const session = `keyword-vector-${extra}`;
+    const { db, gate, state } = await openKeywords(session);
+    const id = original.event_id;
+    const foreign = extra === 'foreign row';
+    await putLegacyRows(session, roomId, {
+      events: [
+        {
+          scope: '',
+          rawEvent: foreign
+            ? { ...original, room_id: '!foreign:example.test', content: {} }
+            : original,
+        },
+      ],
+      roots: [
+        { scope: id, rootEvent: foreign ? original : { ...original, type: 'm.room.encrypted' } },
+      ],
+    });
+    expect(recallRawEvidence(await loadCachedEventAcrossRoomScopes(session, roomId, id))).toBe(
+      put.proof.get(id)
+    );
+    const receipt = { id, stamp: 'raw', proof: put.proof.get(id) };
+    expect((await commitKeywordPage(db, gate, state, [], [put], id, [receipt]))?.admitted).toEqual(
+      foreign ? [key] : []
+    );
+    expect(await counts(db, [KEYWORD_DOCS, KEYWORD_LINKS])).toEqual(foreign ? [1, 1] : [0, 0]);
+    expect(await writeVector(session)).toBe(!foreign);
+  }
+);
+
 it.each(['gate', 'room'] as const)(
   'handles an aborted %s read without an unhandled rejection',
   async (target) => {

@@ -14,10 +14,10 @@ import {
   openKeywordGate,
   setKeywordEnabled,
 } from './db/cacheStoreKeywords';
-import type { IEvent, Room } from 'matrix-js-sdk';
+import type { Room } from 'matrix-js-sdk';
 import { isCacheWritable, reportCacheWriteError } from './cacheHealth';
 import { isRecord } from '../../lib/isRecord';
-import { describeRawEventRevision, mergeRawEventRevisions } from '../../matrix/eventRevision';
+import { describeRawEventRevision } from '../../matrix/rawEventRevision';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
@@ -27,6 +27,7 @@ import {
 } from './db/cacheStoreDb';
 import { enqueueCacheWork } from './db/cacheScheduler';
 import { requestResult, transactionComplete } from './db/cacheStorePages';
+import { committedSourceReader, mergeCommittedSource } from './db/cacheStoreSources';
 import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
 import { recallRawEvidence } from './recallEvidence';
 import { recallTargetKey, type KeywordEntry, type KeywordRoom } from './keywordEntries';
@@ -57,7 +58,6 @@ import {
   buildMetaKey,
   buildRedactedRelationMetaKey,
   roomPrefixRange,
-  type CachedMetaRecord,
   type CachedEventRecord,
 } from './db/cacheStoreSchema';
 
@@ -357,11 +357,10 @@ const writeRecallVectorsTxn = (
     );
     const store = transaction.objectStore(RECALL_VECTORS_STORE);
     const meta = transaction.objectStore(META_STORE);
-    const events = transaction.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
+    const readSource = committedSourceReader(transaction, roomId);
     const requests = [...evidence].map(([id, proof]) => ({
       proof,
-      copies: events.getAll([roomId, id]),
-      root: meta.get(buildMetaKey(roomId, id)),
+      source: readSource(id),
       removed: meta.getKey(buildRedactedRelationMetaKey(roomId, id)),
     }));
     const encryption = meta.getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE));
@@ -372,12 +371,10 @@ const writeRecallVectorsTxn = (
       if (--remaining || encryption.result !== undefined || left.result !== undefined || !current())
         return;
       if (
-        !requests.every(({ proof, copies, root, removed }) => {
+        !requests.every(({ proof, source, removed }) => {
           if (removed.result !== undefined) return false;
-          const raw = (copies.result as CachedEventRecord[]).reduce<Partial<IEvent> | undefined>(
-            (raw, copy) => mergeRawEventRevisions(raw, copy.rawEvent),
-            (root.result as CachedMetaRecord | undefined)?.rootEvent
-          );
+          // Compare the proof against all stored copies, not a read-time room projection.
+          const { raw } = mergeCommittedSource(source, 'all-stored');
           const revision = describeRawEventRevision(raw ?? {});
           if (revision.replacement) {
             const removedEdit = meta.getKey(

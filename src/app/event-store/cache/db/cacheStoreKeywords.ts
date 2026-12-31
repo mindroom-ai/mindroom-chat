@@ -7,17 +7,15 @@ import type {
   KeywordText,
 } from '../keywordEntries';
 import { changedKeywordTrust, recallTargetKey } from '../keywordEntries';
-import type { IEvent } from 'matrix-js-sdk';
 import { randomUuid } from '../../../lib/randomUuid';
 import { getSameSenderBundledEdit } from '../../../matrix/rawEditEvent';
-import { mergeRawEventRevisions } from '../../../matrix/rawEventRevision';
+import { committedSourceReader, mergeCommittedSource } from './cacheStoreSources';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import { requestResult, transactionComplete } from './cacheStorePages';
 import { recallRawEvidence } from '../recallEvidence';
 import {
   buildMetaKey,
   buildRedactedRelationMetaKey,
-  EVENTS_BY_ROOM_EVENT_INDEX,
   EVENTS_STORE,
   KEYWORD_DIRTY,
   KEYWORD_DOCS,
@@ -32,7 +30,6 @@ import {
   RECALL_ENCRYPTION_SCOPE,
   recallMembershipKey,
   roomPrefixRange,
-  type CachedEventRecord,
   type CachedMetaRecord,
 } from './cacheStoreSchema';
 import {
@@ -569,28 +566,22 @@ export async function dirtyKeywordSources(
 }
 
 async function committedSources(txn: IDBTransaction, roomId: string, ids: ReadonlySet<string>) {
+  const readSource = committedSourceReader(txn, roomId);
   const meta = txn.objectStore(META_STORE);
-  const events = txn.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
-  const foreign = (raw?: Partial<IEvent>) =>
-    typeof raw?.room_id === 'string' && raw.room_id !== roomId;
   return new Map(
     await Promise.all(
       [...ids].map(async (id) => {
-        const [copies, record, redacted] = await Promise.all([
-          requestResult(events.getAll([roomId, id])) as Promise<CachedEventRecord[]>,
-          keywordRead<CachedMetaRecord>(meta, buildMetaKey(roomId, id)),
+        const source = readSource(id);
+        const [, , redacted] = await Promise.all([
+          requestResult(source.copies),
+          requestResult(source.root),
           requestResult(meta.getKey(buildRedactedRelationMetaKey(roomId, id))),
         ]);
-        // Match the cross-scope projection: start with the metadata root and apply event rows.
-        let raw = record?.rootEvent;
-        if (foreign(raw)) return [id, { unsafe: true, raw: undefined }] as const;
-        let unsafe = redacted !== undefined || (!!raw && !recallRawEvidence(raw));
-        for (const { rawEvent } of copies) {
-          if (foreign(rawEvent)) continue;
-          unsafe ||= !recallRawEvidence(rawEvent);
-          raw = mergeRawEventRevisions(raw, rawEvent);
-        }
-        return [id, { unsafe, raw }] as const;
+        let unsafe = redacted !== undefined;
+        const { raw, foreignRoot } = mergeCommittedSource(source, 'room', (copy) => {
+          unsafe ||= !recallRawEvidence(copy);
+        });
+        return [id, { unsafe: unsafe || foreignRoot, raw }] as const;
       })
     )
   );
