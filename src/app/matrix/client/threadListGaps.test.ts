@@ -18,8 +18,11 @@ import {
   type MatrixClient,
   type SyncStateData,
 } from 'matrix-js-sdk';
+import { logger } from 'matrix-js-sdk/lib/logger';
 import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
+import { SyncApi } from 'matrix-js-sdk/lib/sync';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
+import { getSameSenderBundledEdit } from '../editEvent';
 import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
 import { getCurrentReplyPhase, getEditedEvent, getReleasableEdits } from '../room';
 import { markClientClosed, markClientDeactivated } from './closeClient';
@@ -574,6 +577,118 @@ describe('relistThreadsAfterGaps', () => {
       stop();
     }
   });
+
+  it.each([
+    { redaction: 'authorized', requests: 2, finish: undefined },
+    { redaction: 'authorized, target only in the content', requests: 2, finish: undefined },
+    { redaction: 'authorized, in a slow sync batch', requests: 2, finish: undefined },
+    { redaction: 'authorized, first reread rate limited', requests: 3, finish: undefined },
+    { redaction: 'authorized, stopped during the reread', requests: 2, finish: undefined },
+    { redaction: 'unauthorized', requests: 2, finish: '$finish' },
+    { redaction: 'unrelated', requests: 1, finish: '$finish' },
+  ])(
+    'reads a page again when a redaction names it in flight ($redaction)',
+    async ({ redaction, requests, finish }) => {
+      const { mx, room, thread, held, edit, bundle, pages, stop } =
+        await loadedReplyAcrossRelists();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const listed = bundle(edit('$finish', 700, 'completed'));
+      const withdrawn = structuredClone(listed);
+      delete wireBundle(withdrawn)?.latest_event?.unsigned['m.relations'];
+      const [stale, reread] = [deferred<unknown>(), deferred<unknown>()];
+      const answer = (root: IEvent) => ({ start: 'recent', chunk: [root] });
+      pages
+        .mockReturnValueOnce(stale.promise as ReturnType<typeof mx.createThreadListMessagesRequest>)
+        .mockReturnValueOnce(
+          reread.promise as ReturnType<typeof mx.createThreadListMessagesRequest>
+        )
+        .mockResolvedValue(answer(withdrawn));
+      const target = redaction === 'unrelated' ? '$elsewhere' : '$finish';
+      const events: IEvent[] = [
+        {
+          event_id: '$withdrawal',
+          sender: redaction === 'unauthorized' ? '@other:elsewhere.org' : READER,
+          type: 'm.room.redaction',
+          origin_server_ts: 800,
+          unsigned: {},
+          content: { redacts: target },
+          ...(!redaction.includes('content') && { redacts: target }),
+        },
+      ];
+      const parent = deferred<IEvent>();
+      if (redaction.includes('slow')) {
+        vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(parent.promise);
+        const orphan = edit('$orphan', 810);
+        orphan.content['m.relates_to'] = { rel_type: 'm.replace', event_id: '$unknown' };
+        events.push(orphan);
+      }
+      const shown = () => ({
+        applied: held.replacingEvent()?.getId(),
+        remembered: getFinishingEdit(held)?.getId(),
+        phase: getCurrentReplyPhase(held),
+        preview: getSameSenderBundledEdit(thread.serverThreadSummary?.latest_event ?? {})?.event_id,
+      });
+      const none = { applied: undefined, remembered: undefined, phase: 'live', preview: undefined };
+      try {
+        room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        const api = new SyncApi(mx, {}, { logger, canResetEntireTimeline: () => false });
+        const synced = api['processSyncResponse'](
+          { nextSyncToken: 'next', catchingUp: false },
+          {
+            next_batch: 'next',
+            account_data: { events: [] },
+            rooms: {
+              invite: {},
+              leave: {},
+              knock: {},
+              join: {
+                [ROOM]: {
+                  summary: {},
+                  state: { events: [] },
+                  ephemeral: { events: [] },
+                  account_data: { events: [] },
+                  unread_notifications: {},
+                  timeline: { events, prev_batch: 'before', limited: false },
+                },
+              },
+            },
+          }
+        );
+        await settle();
+        expect(room.redactedBundledEdits.has('$finish')).toBe(false);
+        stale.resolve(answer(listed));
+        await settle();
+        if (requests > 1) expect(shown()).toEqual(none);
+        parent.resolve(sdkReply('$other', '$unknown', 600));
+        await synced;
+        await settle();
+        if (requests > 1) {
+          expect(shown()).toEqual(none);
+          expect(pages.mock.calls.map(([, from]) => from)).toEqual([null, null]);
+        }
+        if (redaction.includes('stopped')) stop();
+        if (redaction.includes('limited'))
+          reread.reject(new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1 }, 429));
+        else reread.resolve(answer(finish || redaction.includes('stopped') ? listed : withdrawn));
+        await vi.waitFor(() => expect(pages).toHaveBeenCalledTimes(requests));
+        await settle();
+        const expected = finish
+          ? { applied: finish, remembered: finish, phase: 'ended', preview: finish }
+          : none;
+        expect(shown()).toEqual(expected);
+        // Nothing noted for one request may affect the next.
+        if (redaction.includes('stopped')) return;
+        pages.mockResolvedValue(answer(finish ? listed : withdrawn));
+        room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        await settle();
+        expect(shown()).toEqual(expected);
+        expect(pages).toHaveBeenCalledTimes(requests + 1);
+      } finally {
+        warn.mockRestore();
+        stop();
+      }
+    }
+  );
 
   it.each(['retained', 'displaced', 'known', 'superseded'] as const)(
     'withdraws a relisted edit with the bundle %s',

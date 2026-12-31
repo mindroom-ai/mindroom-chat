@@ -103,6 +103,15 @@ const isUsableWireEvent = (
   !event.unsigned?.redacted_because &&
   !isKnownRedactedEventId(room, event.event_id);
 
+const getWireBundle = (raw: Partial<IEvent>) =>
+  raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as ThreadBundle | undefined;
+
+/** Whether a listed root still shows one of these redaction targets. */
+const showsRedacted = (raw: Partial<IEvent>, targets: Set<unknown>): boolean =>
+  [raw, ...bundleKeys.map((key) => getWireBundle(raw)?.[key])]
+    .flatMap((event) => (event ? [event, getSameSenderBundledEdit(event)] : []))
+    .some((event) => event && targets.has(event.event_id) && !event.unsigned?.redacted_because);
+
 const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
   if (!isUsableWireEvent(room, raw)) return false;
   const held = thread.findEventById(raw.event_id);
@@ -275,19 +284,37 @@ const relistSince = async (
   let from: string | null = null;
   let page1MaxListedTs = 0;
   while (!isStopped()) {
-    // eslint-disable-next-line no-await-in-loop
-    const page = await mx.createThreadListMessagesRequest(
-      room.roomId,
-      from,
-      PAGE_SIZE,
-      Direction.Backward,
-      ThreadFilterType.All
-    );
+    // The SDK forgets a redaction whose target it does not hold, and only ClientEvent.Event reports it.
+    const redacted = new Set<unknown>();
+    const noteRedaction = (event: MatrixEvent) => {
+      const target: unknown = event.event.redacts ?? event.getWireContent().redacts;
+      if (target && event.isRedaction() && event.getRoomId() === room.roomId) redacted.add(target);
+    };
+    mx.on(ClientEvent.Event, noteRedaction);
+    let page;
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      page = await mx.createThreadListMessagesRequest(
+        room.roomId,
+        from,
+        PAGE_SIZE,
+        Direction.Backward,
+        ThreadFilterType.All
+      );
+      // A sync batch reports its events only after all of them, which can wait for a parent fetch.
+      while (room.waitForLiveEventBatch?.()) {
+        // eslint-disable-next-line no-await-in-loop
+        await room.waitForLiveEventBatch()?.then(() => new Promise((done) => setTimeout(done)));
+      }
+    } finally {
+      mx.removeListener(ClientEvent.Event, noteRedaction);
+    }
     if (isStopped()) break;
+    // Let the server decide whether a redaction counts: read the same page again.
+    if (page.chunk.some((raw) => showsRedacted(raw, redacted))) continue;
     // The mapper can update an existing root's unsigned bundle. Compare all wire evidence first.
     const entries = page.chunk.map((raw) => {
-      const bundle = raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
-        ThreadBundle | undefined;
+      const bundle = getWireBundle(raw);
       if (from === null) {
         // Edits and preview slots can be newer without changing the server's list order.
         page1MaxListedTs = Math.max(
