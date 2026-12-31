@@ -86,10 +86,6 @@ type MatchCommandPaletteSectionOptions<T extends SearchableCommandPaletteItem> =
   ordered?: boolean;
   /** On an empty dedicated tab, show every remembered visit ahead of unvisited rows. */
   historyFirst?: boolean;
-  /** Keep this eligible match in the last slot if it would fall below the cutoff. */
-  reservedId?: string;
-  /** Leave this ID out so another source can keep its visible option. */
-  excludedId?: string;
 };
 
 const userName = ({ isAgent, localpart }: CommandPaletteUserItem): string =>
@@ -377,27 +373,15 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   config,
   ordered = false,
   historyFirst = false,
-  reservedId,
-  excludedId,
 }: MatchCommandPaletteSectionOptions<T>): CommandPaletteMatch<T>[] => {
   const literal = typeof query === 'string' ? parseRecallQuery(query) : query;
   const words = typedWords(literal.text.replace(/["“”]/gu, ''), config.word);
   const unmarked = (item: T): CommandPaletteMatch<T> => ({ item, score: 0, marks: {} });
 
-  const cap = <Row>(ranked: readonly Row[], idOf: (row: Row) => string): Row[] => {
-    const { limit } = config;
-    const shown = ranked.slice(0, limit);
-    if (reservedId !== undefined && limit > 0 && ranked.length > limit) {
-      const at = ranked.findIndex((row) => idOf(row) === reservedId);
-      if (at >= limit) shown[limit - 1] = ranked[at]!;
-    }
-    return shown;
-  };
-
   if (words.length === 0) {
-    const ranked = items.filter(({ id }) => id !== excludedId);
-    if (!ordered)
-      ranked.sort(
+    if (ordered) return items.slice(0, config.limit).map(unmarked);
+    return [...items]
+      .sort(
         (left, right) =>
           (historyFirst
             ? (left.recentVisitRank ?? Number.MAX_SAFE_INTEGER) -
@@ -406,8 +390,9 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
           (right.sortRank ?? 0) - (left.sortRank ?? 0) ||
           (right.boost ?? 0) - (left.boost ?? 0) ||
           compareId(left.id, right.id)
-      );
-    return cap(ranked, ({ id }) => id).map(unmarked);
+      )
+      .slice(0, config.limit)
+      .map(unmarked);
   }
 
   const phrase = words.length > 1 ? words.join(' ') : undefined;
@@ -421,7 +406,6 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   const scored: Scored<T>[] = [];
   const unmatched: T[] = [];
   getRows(items, config.fields).forEach((row, index) => {
-    if (row.item.id === excludedId) return;
     if (
       literal.strict &&
       !row.texts.some(({ written, prepared }) => recallTextTier(literal, written ?? prepared.text))
@@ -432,16 +416,17 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
     else if (ordered) unmatched.push(row.item);
   });
 
-  scored.sort(
-    (left, right) =>
-      (right.phrase ?? 0) - (left.phrase ?? 0) ||
-      right.score - left.score ||
-      (right.item.boost ?? 0) - (left.item.boost ?? 0) ||
-      (right.item.sortRank ?? 0) - (left.item.sortRank ?? 0) ||
-      right.detail - left.detail ||
-      (ordered ? left.index - right.index : compareId(left.item.id, right.item.id))
-  );
-  return cap(scored, ({ item }) => item.id)
+  return scored
+    .sort(
+      (left, right) =>
+        (right.phrase ?? 0) - (left.phrase ?? 0) ||
+        right.score - left.score ||
+        (right.item.boost ?? 0) - (left.item.boost ?? 0) ||
+        (right.item.sortRank ?? 0) - (left.item.sortRank ?? 0) ||
+        right.detail - left.detail ||
+        (ordered ? left.index - right.index : compareId(left.item.id, right.item.id))
+    )
+    .slice(0, config.limit)
     .map<CommandPaletteMatch<T>>(({ item, score, found, phrase }) => ({
       item,
       score,

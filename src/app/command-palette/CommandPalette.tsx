@@ -34,7 +34,6 @@ import {
   getCommandPaletteLocalSections,
   rankCommandPalettePeople,
   type CommandPaletteLocalSection,
-  type PressedPaletteThread,
 } from './commandPaletteResults';
 import { countLeadingRecentVisits } from './commandPaletteRecentVisits';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
@@ -58,7 +57,6 @@ import {
 import { getCommandPaletteShortcutLabel } from '../shortcuts/paletteShortcut';
 import {
   COMMAND_PALETTE_TABS,
-  getPaletteThreadOrigin,
   isMessageSearchAction,
   type CommandPalettePageId,
   type CommandPaletteTab,
@@ -105,7 +103,6 @@ type Snapshot = {
 const emptySnapshot: Snapshot = { cursor: { index: 0 }, orders: {}, phase: 'pending' };
 type OpenPage = { id: CommandPalettePageId; query: string; cursor: Cursor };
 const PAGE_LIMIT = 50;
-const THREAD_OPTION = '[role="option"][data-kind="thread"]';
 
 const phraseTier = ({ recallRank }: ExecutableCommandPaletteItem) =>
   recallRank && recallRank.tier >= PHRASE_TIER ? recallRank.tier : 0;
@@ -319,7 +316,6 @@ export function CommandPalette({
   const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<CommandPaletteTab>(initialTab);
   const [snapshot, setSnapshot] = useState(emptySnapshot);
-  const [heldThread, setHeldThread] = useState<PressedPaletteThread & { scope: string }>();
   const [previousSections, setPreviousSections] = useState<CommandPaletteListSection[]>([]);
   const { cursor } = snapshot;
   const [chatStart, setChatStart] = useState<ChatStart>();
@@ -339,6 +335,7 @@ export function CommandPalette({
   const searchText = parsed.text;
   const pageId = page?.id;
   const listScope = [tab, pageId, chatStart?.person.id, query].join();
+  const threadTap = useIOSThreadTap('[role="option"][data-kind="thread"]', listScope);
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
   const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'));
@@ -347,13 +344,6 @@ export function CommandPalette({
     !page && (tab === 'all' || tab === 'messages' || tab === 'threads'),
     tab === 'threads'
   );
-  // Let a local match take over immediately if Recall withdraws the pressed title.
-  const pressedThread =
-    heldThread?.scope === listScope &&
-    (heldThread.origin === 'local' ||
-      recall?.items.some(({ id, kind }) => kind === 'thread' && id === heldThread.id))
-      ? heldThread
-      : undefined;
   const recallNotice = useRecallNotice(
     !page && !chatStart && (tab === 'messages' || (tab === 'all' && !!searchText)),
     () => inputRef.current?.focus()
@@ -381,9 +371,8 @@ export function CommandPalette({
         ? 'backfilling'
         : 'pending';
   const localSections = useMemo(
-    () =>
-      pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed, pressedThread }),
-    [pageId, source, tab, parsed, pressedThread]
+    () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed })),
+    [pageId, source, tab, parsed]
   );
   const orders: Snapshot['orders'] = {};
   let ordersChanged = false;
@@ -559,22 +548,6 @@ export function CommandPalette({
   const canBridge = !offline && pin && recall?.ready === false && previousSections.length > 0;
   const bridging = canBridge && items.every(isMessageSearchAction);
   const displayedSections = bridging ? previousSections : visibleSections;
-  const threadTap = useIOSThreadTap(THREAD_OPTION, listScope, {
-    paintOnly: bridging,
-    actionSelector: '[data-palette-action]',
-    hold: (owner) => {
-      const itemId = owner.getAttribute('data-item-id');
-      const item = items.find(({ id }) => id === itemId);
-      if (item?.kind !== 'thread') return undefined;
-      const held = {
-        id: item.id,
-        scope: listScope,
-        origin: getPaletteThreadOrigin(item),
-      };
-      setHeldThread(held);
-      return () => setHeldThread((current) => (current === held ? undefined : current));
-    },
-  });
   const offlineNote = offline && searchText ? offlineMessageNote(recall, t) : undefined;
   const countLabel = getResultCountLabel(displayedSections, t, !offlineNote);
   const visibleItems = bridging ? [] : items;

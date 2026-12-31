@@ -159,11 +159,5 @@ export type CommandPaletteItem =
   | CommandPaletteSearchPageItem
   | CommandPaletteMoreMessagesItem;
 
-export type PaletteThreadOrigin = 'local' | 'recall';
-
-export const getPaletteThreadOrigin = ({
-  openRecall,
-}: Executable<CommandPaletteThreadItem>): PaletteThreadOrigin => (openRecall ? 'recall' : 'local');
-
 export const isMessageSearchAction = ({ kind }: CommandPaletteItem): boolean =>
   kind === 'search-page' || kind === 'more-messages';

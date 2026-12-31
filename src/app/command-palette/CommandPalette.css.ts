@@ -352,7 +352,6 @@ export const RowEnd = style({
 
 export const RowEnter = style({
   flex: 'none',
-  pointerEvents: 'none',
   visibility: 'hidden',
   color: color.SurfaceVariant.OnContainer,
   selectors: {

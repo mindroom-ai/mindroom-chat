@@ -1,5 +1,5 @@
 import { Avatar, Icon, Icons, Spinner, Text, type IconSrc } from 'folds';
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
 import { UnreadBadge } from '../ui/UnreadBadge';
@@ -18,7 +18,6 @@ import { makeHighlightRegex } from '../search/highlightRegex';
 import type { CommandPaletteMarks } from './commandPaletteSearch';
 import type { TextRange } from '../lib/fuzzyMatch';
 import {
-  getPaletteThreadOrigin,
   isMessageSearchAction,
   type CommandPaletteActionItem,
   type CommandPaletteItem,
@@ -507,7 +506,7 @@ export function CommandPaletteList({
                 <span>{recentVisits.recentLabel}</span>
               </div>
             )}
-            {section.items.flatMap((item, index) => {
+            {section.items.map((item, index) => {
               const isSelected = selectedItemId === item.id;
               const row = (
                 // Keyboard activation belongs to the combobox, which retains DOM focus.
@@ -568,30 +567,24 @@ export function CommandPaletteList({
                       <UnreadBadge highlight={!!item.unreadHighlight} count={item.unreadCount} />
                     )}
                   {item.kind === 'action' && <ActionRowEnd item={item} />}
-                  {/* Invalidate a touch receipt on an action change without replacing the mouse target. */}
-                  <span
-                    key={item.kind === 'thread' ? getPaletteThreadOrigin(item) : item.kind}
-                    data-palette-action=""
-                    className={css.RowEnter}
-                    aria-hidden="true"
-                  >
+                  <span className={css.RowEnter} aria-hidden="true">
                     ↵
                   </span>
                 </div>
               );
               if (recentVisits && index === recentVisits.count) {
-                // Keep options keyed as siblings even when the recent divider changes position.
-                return [
-                  <div
-                    key={`${recentSubgroupId}-other`}
-                    className={`${css.SubGroupTitle} ${css.SubGroupDivider}`}
-                    role="presentation"
-                    data-subgroup="other"
-                  >
-                    <span>{recentVisits.otherLabel}</span>
-                  </div>,
-                  row,
-                ];
+                return (
+                  <Fragment key={item.id}>
+                    <div
+                      className={`${css.SubGroupTitle} ${css.SubGroupDivider}`}
+                      role="presentation"
+                      data-subgroup="other"
+                    >
+                      <span>{recentVisits.otherLabel}</span>
+                    </div>
+                    {row}
+                  </Fragment>
+                );
               }
               return row;
             })}
