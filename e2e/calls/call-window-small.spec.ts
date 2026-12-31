@@ -161,7 +161,7 @@ test.describe("a voice call's face in a short window", () => {
     });
   }
 
-  test('Tab reaches the overflowing body and End reveals the whole latest subtitle', async ({
+  test('Tab reaches the body and End keeps changing subtitles readable', async ({
     page,
   }) => {
     const callWindow = await openVoiceCall(page, 340, 240, true, false, 'two');
@@ -178,6 +178,19 @@ test.describe("a voice call's face in a short window", () => {
         lines: 2,
         scrolls: true,
       });
+    const subtitle = callWindow.locator('[data-call-window-subtitle]');
+    const appendLine = async (text: string) => {
+      await page.evaluate((line) => window.appendCallTranscriptLine(line), text);
+      await expect(subtitle).toContainText(text);
+    };
+    await appendLine('Ready.');
+    await expect.poll(() => subtitleLayout(callWindow)).toMatchObject({ clipped: false, lines: 1 });
+    await appendLine('The poster is ready. Bring the proofs next Monday.');
+    await expect
+      .poll(() => subtitleLayout(callWindow))
+      .toEqual({ clipped: false, lines: 2, scrolls: true });
+    await expect(body).toBeFocused();
+
     await page.keyboard.press('Home');
     await expect(avatar(callWindow)).toBeInViewport({ ratio: 1 });
   });

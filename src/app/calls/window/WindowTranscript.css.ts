@@ -157,7 +157,7 @@ export const Subtitle = style({
   overflow: 'hidden',
 });
 
-// As a row its height follows the text. The body can scroll without moving the footer.
+// Reserve both lines so a shorter caption does not pull the body away from its scroll end.
 globalStyle(`${Split}${VOICE_SUBTITLE} > ${Subtitle}`, {
   '@container': {
     [SHORT_VOICE_BODY]: {
@@ -165,6 +165,7 @@ globalStyle(`${Split}${VOICE_SUBTITLE} > ${Subtitle}`, {
       flex: 'none',
       marginInline: SUBTITLE_EDGE,
       paddingBlock: 0,
+      minBlockSize: `calc(${SUBTITLE_LINES} * ${TIGHT_SUBTITLE_LINE})`,
       lineHeight: TIGHT_SUBTITLE_LINE,
     },
   },

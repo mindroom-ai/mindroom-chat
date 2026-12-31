@@ -210,6 +210,22 @@ store.set(liveTranscriptAtom, {
   names: {},
 });
 
+declare global {
+  interface Window {
+    appendCallTranscriptLine: (text: string) => void;
+  }
+}
+
+window.appendCallTranscriptLine = (text) => {
+  const live = store.get(liveTranscriptAtom);
+  const last = live?.lines.at(-1);
+  if (!live || last?.kind !== 'speech') throw new Error('Missing fixture speech');
+  store.set(liveTranscriptAtom, {
+    ...live,
+    lines: [...live.lines, { ...last, id: `line-${live.lines.length + 1}`, text }],
+  });
+};
+
 // The account's window, floating at the size asked for with the transcript switched on, as the
 // window stores it.
 localStorage.setItem(
