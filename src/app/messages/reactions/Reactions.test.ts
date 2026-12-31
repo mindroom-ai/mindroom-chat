@@ -9,7 +9,7 @@ import {
 } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { Reactions } from './Reactions';
 
@@ -153,11 +153,9 @@ const reaction = (sender: string, id = `$${sender}`) =>
   }) as MatrixEvent;
 const stops = (senders: string[]) =>
   new MockRelations([['🛑', new Set(senders.map((sender) => reaction(sender)))]]);
-const streamingReply = () =>
-  ({
-    getSender: () => AGENT,
-    getContent: () => ({ 'io.mindroom.stream_status': 'streaming' }),
-  }) as MatrixEvent;
+const reply = (sender: string, content: Record<string, unknown> = {}) =>
+  new MatrixEvent({ event_id: '$event', sender, type: 'm.room.message', content });
+const streamingReply = () => reply(AGENT, { 'io.mindroom.stream_status': 'streaming' });
 const stopProps = (relations: MockRelations, targetEvent: MatrixEvent, onReactionToggle: Mock) => ({
   room: {} as never,
   mEventId: '$event',
@@ -278,10 +276,7 @@ describe('Reactions', () => {
       React.createElement(Reactions, {
         room: {} as never,
         mEventId: '$event',
-        targetEvent: {
-          getSender: () => '@maya:example.org',
-          getContent: () => ({}),
-        } as MatrixEvent,
+        targetEvent: reply(VIEWER),
         canSendReaction: true,
         relations: relations as never,
         onReactionToggle,
@@ -305,10 +300,7 @@ describe('Reactions', () => {
       React.createElement(Reactions, {
         room: {} as never,
         mEventId: '~!room:example.org:txn-root',
-        targetEvent: {
-          getSender: () => '@maya:example.org',
-          getContent: () => ({}),
-        } as MatrixEvent,
+        targetEvent: reply(VIEWER),
         canSendReaction: true,
         relations: relations as never,
         onReactionToggle,
@@ -350,10 +342,7 @@ describe('Reactions', () => {
       React.createElement(Reactions, {
         room: {} as never,
         mEventId: '$event',
-        targetEvent: {
-          getSender: () => '@maya:example.org',
-          getContent: () => ({}),
-        } as MatrixEvent,
+        targetEvent: reply(VIEWER),
         canSendReaction: true,
         relations: relations as never,
         onReactionToggle: vi.fn(),
@@ -393,10 +382,7 @@ describe('Reactions', () => {
         ]),
       ],
     ]);
-    const targetEvent = {
-      getSender: () => '@agent:example.org',
-      getContent: () => ({ 'io.mindroom.stream_status': 'completed' }),
-    } as MatrixEvent;
+    const targetEvent = reply(AGENT, { 'io.mindroom.stream_status': 'completed' });
 
     render(
       React.createElement(Reactions, {
@@ -571,8 +557,7 @@ describe('Reactions', () => {
 
   it('stops a later run of the same reply again, after a reload too', () => {
     const onReactionToggle = vi.fn();
-    let content: Record<string, unknown> = { 'io.mindroom.stream_status': 'streaming' };
-    const target = { getSender: () => AGENT, getContent: () => content } as MatrixEvent;
+    const target = streamingReply();
     const view = (who: [string, string][]) =>
       stopProps(
         new MockRelations([['🛑', new Set(who.map(([s, id]) => reaction(s, id)))]]),
@@ -598,10 +583,10 @@ describe('Reactions', () => {
     expect(shownLabel(renderer)).toBe('Stopping…');
 
     // The run ends; an edit of the message it answers regenerates the same reply, with a new 🛑.
-    content = { 'io.mindroom.stream_status': 'cancelled' };
+    target.event.content = { 'io.mindroom.stream_status': 'cancelled' };
     act(() => renderer.update(React.createElement(Reactions, view([[VIEWER, '$mine']]))));
     expect(renderer.root.findAllByType('button')).toHaveLength(0);
-    content = { 'io.mindroom.stream_status': 'streaming' };
+    target.event.content = { 'io.mindroom.stream_status': 'streaming' };
     const secondRun = view([
       [VIEWER, '$mine'],
       [AGENT, '$stop2'],
@@ -628,11 +613,7 @@ describe('Reactions', () => {
 
   it('drops the stop chip once the target finishes streaming in place', () => {
     const relations = stops([AGENT]);
-    let content: Record<string, unknown> = { 'io.mindroom.stream_status': 'streaming' };
-    const targetEvent = {
-      getSender: () => '@agent:example.org',
-      getContent: () => content,
-    } as MatrixEvent;
+    const targetEvent = streamingReply();
     const props = {
       room: {} as never,
       mEventId: '$event',
@@ -644,7 +625,7 @@ describe('Reactions', () => {
     const renderer = render(React.createElement(Reactions, props));
     expect(renderer.root.findAllByType('button')).toHaveLength(1);
 
-    content = { 'io.mindroom.stream_status': 'completed' };
+    targetEvent.event.content = { 'io.mindroom.stream_status': 'completed' };
     act(() => {
       renderer.update(React.createElement(Reactions, props));
     });

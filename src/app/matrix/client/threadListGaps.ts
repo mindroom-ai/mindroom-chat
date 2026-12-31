@@ -122,9 +122,6 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
   return finiteTs(edit.origin_server_ts) > heldEditTs;
 };
 
-const relisted = Symbol('relisted replacement');
-type ListedEdit = MatrixEvent & { [relisted]?: true };
-
 /** Feed the held reply's SDK relation collection, not its timeline or summary. */
 const recoverListedEdit = async (
   mx: MatrixClient,
@@ -164,41 +161,23 @@ const recoverListedEdit = async (
   )
     return;
   const add = async (edit: MatrixEvent) => {
-    if (isStopped() || held.isRedacted() || !valid(edit)) return false;
+    if (isStopped() || held.isRedacted() || !valid(edit)) return;
     const current = held.replacingEvent();
     if (edit === incoming && current && valid(current) && isEventOrderedAfter(current, edit))
-      return false;
+      return;
     const placed = room.findEventById(edit.getId()!);
-    if (placed && !valid(placed)) return false;
-    const candidate = placed ?? Object.assign(edit, { [relisted]: true as const });
+    if (placed && !valid(placed)) return;
+    const candidate = placed ?? edit;
     await room.relations.aggregateChildEvent(candidate, thread.timelineSet, held);
-    if (isStopped() || held.isRedacted() || !valid(candidate)) return false;
+    if (isStopped() || held.isRedacted() || !valid(candidate)) return;
     rememberReplyFinish(mx, raw.event_id, candidate);
-    return true;
   };
   // A correction must not discard an already known finish and its activity.
   const finish = [applied, bundled].find(
     (known) => known && known.getId() !== incoming.getId() && valid(known) && isFinishingEdit(known)
   );
   if (finish) await add(finish);
-  if (!(await add(incoming))) return;
-  // Native history owns its own retention. Do not accumulate past rounds from relists alone.
-  if (isFinishingEdit(incoming)) {
-    const edits = room.relations.getChildEventsForEvent(
-      raw.event_id,
-      RelationType.Replace,
-      raw.type
-    );
-    for (const old of (edits?.getRelations() as ListedEdit[]) ?? []) {
-      if (
-        old[relisted] &&
-        isFinishingEdit(old) &&
-        isEventOrderedAfter(incoming, old) &&
-        !room.findEventById(old.getId()!)
-      )
-        void edits?.removeEvent(old);
-    }
-  }
+  await add(incoming);
 };
 
 type GapState = { preGap: EventTimeline; gap: number; unfinished: boolean };

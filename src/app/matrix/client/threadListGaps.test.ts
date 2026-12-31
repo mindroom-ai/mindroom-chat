@@ -18,9 +18,10 @@ import {
   type MatrixClient,
   type SyncStateData,
 } from 'matrix-js-sdk';
+import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { getCurrentReplyPhase, getFinishingEdit, keepSyncedEdits } from './syncedEdits';
-import { getEditedEvent } from '../room';
+import { getEditedEvent, getReleasableEdits } from '../room';
 import { markClientDeactivated } from './closeClient';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
 
@@ -459,12 +460,27 @@ describe('relistThreadsAfterGaps', () => {
       await settle();
       expect(pages).toHaveBeenCalled();
     };
+    const redact = (eventId: string, ts: number) =>
+      room.addLiveEvents(
+        [
+          new MatrixEvent({
+            room_id: ROOM,
+            sender: READER,
+            event_id: `$withdraw-${eventId.slice(1)}`,
+            origin_server_ts: ts,
+            type: 'm.room.redaction',
+            redacts: eventId,
+            content: { redacts: eventId },
+          }),
+        ],
+        { addToState: false }
+      );
     const stop = () => {
       stopRelist();
       stopEdits();
       Thread.hasServerSideListSupport = previous;
     };
-    return { room, thread, held, edit, bundle, relist, stop };
+    return { room, thread, held, edit, relist, redact, stop };
   };
 
   it('recovers a correction and a resumed stream from later relists without sync edits', async () => {
@@ -486,27 +502,36 @@ describe('relistThreadsAfterGaps', () => {
     }
   });
 
+  it('restores the earlier finish when a later relisted finish is withdrawn', async () => {
+    const { room, held, thread, edit, relist, redact, stop } = await loadedReplyAcrossRelists();
+    const shown = () => getEditedEvent('$pending', held, thread.timelineSet);
+    setReplacementRetentionPolicy(getReleasableEdits);
+    try {
+      await relist(edit('$first-finish', 700, 'completed'));
+      await relist(edit('$resume', 800, 'streaming'));
+      expect(getCurrentReplyPhase(held)).toBe('live');
+      await relist(edit('$second-finish', 900, 'completed'));
+      expect(shown()?.getId()).toBe('$second-finish');
+      await redact('$second-finish', 1000);
+      expect(room.redactedBundledEdits.has('$second-finish')).toBe(true);
+      expect(shown()?.getContent()['m.new_content'].body).toBe('$first-finish');
+      expect(getFinishingEdit(held)?.getTs()).toBe(700);
+      expect(getFinishingEdit(held)?.getSender()).toBe(held.getSender());
+      expect(getCurrentReplyPhase(held)).toBe('ended');
+    } finally {
+      setReplacementRetentionPolicy(undefined);
+      stop();
+    }
+  });
+
   it('does not remember a finish redacted while relation aggregation is pending', async () => {
-    const { room, held, thread, edit, relist, stop } = await loadedReplyAcrossRelists();
+    const { room, held, thread, edit, relist, redact, stop } = await loadedReplyAcrossRelists();
     const aggregate = room.relations.aggregateChildEvent.bind(room.relations);
     const spy = vi
       .spyOn(room.relations, 'aggregateChildEvent')
       .mockImplementationOnce(async (...args) => {
         await aggregate(...args);
-        await room.addLiveEvents(
-          [
-            new MatrixEvent({
-              room_id: ROOM,
-              sender: READER,
-              event_id: '$withdraw-pending',
-              origin_server_ts: 750,
-              type: 'm.room.redaction',
-              redacts: '$finish',
-              content: { redacts: '$finish' },
-            }),
-          ],
-          { addToState: false }
-        );
+        await redact('$finish', 750);
       });
     try {
       await relist(edit('$finish', 700, 'completed'));
@@ -523,7 +548,7 @@ describe('relistThreadsAfterGaps', () => {
   it.each(['retained', 'displaced', 'known', 'superseded'] as const)(
     'withdraws a relisted edit with the bundle %s',
     async (summary) => {
-      const { room, held, thread, edit, relist, stop } = await loadedReplyAcrossRelists();
+      const { room, held, thread, edit, relist, redact, stop } = await loadedReplyAcrossRelists();
       const shown = () => getEditedEvent('$pending', held, thread.timelineSet);
       const finish = edit('$finish', 700, 'completed');
       finish.content['m.new_content']['io.mindroom.synthetic_note'] = 'withdrawn metadata';
@@ -541,20 +566,7 @@ describe('relistThreadsAfterGaps', () => {
             'io.mindroom.synthetic_note': 'withdrawn metadata',
           });
         }
-        await room.addLiveEvents(
-          [
-            new MatrixEvent({
-              room_id: ROOM,
-              sender: READER,
-              event_id: '$withdraw',
-              origin_server_ts: 1100,
-              type: 'm.room.redaction',
-              redacts: '$finish',
-              content: { redacts: '$finish' },
-            }),
-          ],
-          { addToState: false }
-        );
+        await redact('$finish', 1100);
         expect(room.redactedBundledEdits.has('$finish')).toBe(true);
         expect(shown()?.getId()).toBe(summary === 'superseded' ? '$correction' : undefined);
         expect(

@@ -1107,13 +1107,17 @@ describe('unavailable Mermaid diagrams', () => {
         else relations.push(shown);
         expect(event.replacingEvent()).toBeNull();
         const editedEvent = getEditedEvent(EVENT, event, timelineSet);
-        expect(editedEvent).toBe(shown);
         if (streamOnly) {
+          expect(editedEvent?.getId()).toBe(shown.getId());
+          expect(editedEvent?.event).toBe(shown.event);
+          expect(shown.getContent()['m.new_content']).toEqual(reply(basicSource));
           expect(getLatestMessageContent(event, editedEvent)).toMatchObject({
             [BORROWED_AI_RUN_KEY]: true,
             'io.mindroom.ai_run': { status: 'running' },
             'io.mindroom.stream_status': 'completed',
           });
+        } else {
+          expect(editedEvent).toBe(shown);
         }
         render(
           <ClientConfigProvider value={{}}>

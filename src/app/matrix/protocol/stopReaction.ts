@@ -13,9 +13,10 @@ import { getCurrentReplyPhase } from '../client/syncedEdits';
  */
 export const STOP_REACTION_KEYS: ReadonlySet<string> = new Set(['🛑', '⏹️', '⏹']);
 
-// Even a readable encrypted reply may have a newer edit whose key has not arrived.
+// A text-only correction can leave the prior finish as the latest phase evidence.
 const readStopReplyPhase = (event: MatrixEvent) =>
-  event.isEncrypted?.() ? getCurrentReplyPhase(event) : readReplyPhase(getReadableContent(event));
+  getCurrentReplyPhase(event) ??
+  (event.isEncrypted() ? undefined : readReplyPhase(getReadableContent(event)));
 
 const isStopReplyStreaming = (event: MatrixEvent): boolean => {
   const phase = readStopReplyPhase(event);
