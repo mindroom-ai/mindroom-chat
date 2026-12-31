@@ -56,6 +56,7 @@ import {
   getCacheStoreDbName,
   openCacheStore,
 } from '../event-store/cache/db/cacheStoreDb';
+import { clearRoomCachedContent } from '../event-store/cache/db/cacheEviction';
 import { enqueueCacheWork } from '../event-store/cache/db/cacheScheduler';
 import { loadCachedRoomEvent } from '../event-store/cache/db/cacheStoreEvents';
 import {
@@ -73,6 +74,11 @@ import {
   RECALL_VECTORS_STORE,
   buildRedactedRelationMetaKey,
 } from '../event-store/cache/db/cacheStoreSchema';
+import {
+  getCacheHealth,
+  reportCacheWriteError,
+  resetCacheHealthForTesting,
+} from '../event-store/cache/cacheHealth';
 import { recallRawEvidence } from '../event-store/cache/recallEvidence';
 import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import { writeRecallVectors } from '../event-store/cache/recallRepository';
@@ -503,10 +509,24 @@ describe('ClientRoot', () => {
     'redaction placed',
     'redaction replaced',
     'redaction cleared',
+    'redaction quota absent',
+    'redaction quota placed',
+    'redaction stopped before write',
+    'redaction active healthy placed',
+    'redaction active replaced',
+    'redaction active cleared',
+    'redaction active room cleared',
+    'redaction active peer deleted',
+    'redaction quota after receipt',
   ] as const;
   it.each(accountSwitchCacheLosses)(
-    'protects Recall access while the outgoing SDK drains (%s)',
+    'protects Recall access during sync and account-switch drain (%s)',
     async (change) => {
+      const quota = change.startsWith('redaction quota');
+      const stopBeforeWrite = change === 'redaction stopped before write';
+      const receiveWhileActive = quota || stopBeforeWrite || change.startsWith('redaction active');
+      const healthy = change === 'redaction active healthy placed';
+      const cleared = change === 'redaction cleared' || change === 'redaction active cleared';
       const storage = new Map<string, string>();
       vi.stubGlobal('localStorage', {
         getItem: (key: string) => storage.get(key) ?? null,
@@ -550,7 +570,7 @@ describe('ClientRoot', () => {
       };
       move(KnownMembership.Join);
       mx.store.storeRoom(room);
-      mx.reEmitter.reEmit(room, [RoomEvent.MyMembership, RoomEvent.Redaction]);
+      mx.reEmitter.reEmit(room, [RoomEvent.MyMembership, RoomEvent.Redaction, RoomEvent.Timeline]);
       mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
       const deleted = deferred<{ joined_rooms: string[] }>();
       const joined = vi.spyOn(mx, 'getJoinedRooms').mockReturnValue(deleted.promise);
@@ -617,7 +637,7 @@ describe('ClientRoot', () => {
         };
         const key = recallTargetKey('message', roomId, original.event_id);
         const proof = new Map([[original.event_id, recallRawEvidence(original)!]]);
-        const db = (await openCacheStore(sessionId))!;
+        let db = (await openCacheStore(sessionId))!;
         const counts = () => {
           const txn = db.transaction([KEYWORD_DOCS, RECALL_VECTORS_STORE]);
           return Promise.all(
@@ -679,19 +699,23 @@ describe('ClientRoot', () => {
         ).toBe(true);
         expect(await counts()).toEqual([1, 1]);
 
-        await act(async () => {
-          void navigate(withAddAccountSearch('/login/'));
-        });
-        expect(renderer?.toJSON()).toBe('login page');
-        expect(drain).toHaveBeenCalledOnce();
-        expect(stop).not.toHaveBeenCalled();
-        expect(engine.isStarted()).toBe(false);
-        expect(engine.isLiveMode()).toBe(false);
+        const openAddAccount = async () => {
+          await act(async () => {
+            void navigate(withAddAccountSearch('/login/'));
+          });
+          expect(renderer?.toJSON()).toBe('login page');
+          expect(drain).toHaveBeenCalledOnce();
+          expect(stop).not.toHaveBeenCalled();
+          expect(engine.isStarted()).toBe(false);
+          expect(engine.isLiveMode()).toBe(false);
+        };
+        if (!receiveWhileActive) await openAddAccount();
         const positive = { ...original, event_id: '$too-late', origin_server_ts: 2 };
-        mx.emit(RoomEvent.Timeline, new MatrixEvent(positive), room, false, false, {
-          liveEvent: true,
-          timeline: room.getLiveTimeline(),
-        });
+        if (!receiveWhileActive)
+          mx.emit(RoomEvent.Timeline, new MatrixEvent(positive), room, false, false, {
+            liveEvent: true,
+            timeline: room.getLiveTimeline(),
+          });
 
         if (syncStore) {
           const remove = {
@@ -726,23 +750,36 @@ describe('ClientRoot', () => {
           const applied = vi.fn();
           mx.on(ClientEvent.Event, produced);
           room.on(RoomEvent.Redaction, applied);
-          if (change === 'redaction placed') {
+          const latchQuota = () => {
+            vi.spyOn(console, 'warn').mockImplementation(() => {});
+            vi.spyOn(console, 'error').mockImplementation(() => {});
+            reportCacheWriteError(
+              'fixture',
+              new DOMException('Storage is full', 'QuotaExceededError')
+            );
+            expect(getCacheHealth().state).toBe('read-only');
+          };
+          if (quota && change !== 'redaction quota after receipt') latchQuota();
+          const placed = change.endsWith(' placed');
+          if (placed) {
             await room.addLiveEvents([new MatrixEvent(structuredClone(original))], {
               addToState: false,
             });
-            const pending = new MatrixEvent({ ...structuredClone(remove), event_id: '~pending' });
-            pending.setStatus(EventStatus.SENDING);
-            pending.setTxnId('pending');
-            room.addPendingEvent(pending, 'pending');
-            expect(applied).toHaveBeenCalledOnce();
-            await enqueueCacheWork(sessionId, 'write', async () => {});
-            expect(await physical()).toEqual([1, 1, 1, false]);
-            expect(await loadCachedRoomEvent(sessionId, roomId, original.event_id)).toEqual(
-              original
-            );
-            room.updatePendingEvent(pending, EventStatus.NOT_SENT);
-            room.updatePendingEvent(pending, EventStatus.CANCELLED);
-            applied.mockClear();
+            if (!receiveWhileActive || quota) {
+              const pending = new MatrixEvent({ ...structuredClone(remove), event_id: '~pending' });
+              pending.setStatus(EventStatus.SENDING);
+              pending.setTxnId('pending');
+              room.addPendingEvent(pending, 'pending');
+              expect(applied).toHaveBeenCalledOnce();
+              await enqueueCacheWork(sessionId, 'write', async () => {});
+              expect(await physical()).toEqual([1, 1, 1, false]);
+              expect(await loadCachedRoomEvent(sessionId, roomId, original.event_id)).toEqual(
+                original
+              );
+              room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+              room.updatePendingEvent(pending, EventStatus.CANCELLED);
+              applied.mockClear();
+            }
           } else expect(room.findEventById(original.event_id)).toBeUndefined();
           expect(await physical()).toEqual([1, 1, 1, false]);
 
@@ -752,7 +789,7 @@ describe('ClientRoot', () => {
             if (change === 'redaction cleared') await deleteCacheStoreDb(sessionId);
             const api = new SyncApi(mx, {}, { logger, canResetEntireTimeline: () => false });
             const batch = {
-              next_batch: 'during-drain',
+              next_batch: receiveWhileActive ? 'while-active' : 'during-drain',
               rooms: {
                 join: {
                   [roomId]: {
@@ -766,8 +803,21 @@ describe('ClientRoot', () => {
               batch
             );
             expect(produced).toHaveBeenCalledWith(expect.objectContaining({ event: remove }));
-            expect(applied).toHaveBeenCalledTimes(change === 'redaction placed' ? 1 : 0);
-            if (change === 'redaction replaced') putSession({ ...alice, deviceId: 'B' });
+            expect(applied).toHaveBeenCalledTimes(placed ? 1 : 0);
+            if (change === 'redaction quota after receipt') latchQuota();
+            if (change === 'redaction replaced' || change === 'redaction active replaced') {
+              putSession({ ...alice, deviceId: 'B' });
+              // Stop positive writes as the replaced client leaves, before releasing the lane.
+              if (receiveWhileActive) await openAddAccount();
+            }
+            if (change === 'redaction active cleared') await deleteCacheStoreDb(sessionId);
+            if (change === 'redaction active room cleared')
+              await clearRoomCachedContent(sessionId, roomId);
+            if (change === 'redaction active peer deleted') {
+              await requestResult(indexedDB.deleteDatabase(getCacheStoreDbName(sessionId)));
+              // A peer can have reopened this cache by the time the old write starts.
+              db = (await openCacheStore(sessionId))!;
+            }
             await syncStore.setSyncData(batch);
             mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing, {
               nextSyncToken: batch.next_batch,
@@ -788,28 +838,61 @@ describe('ClientRoot', () => {
               await reader.destroy();
             }
             expect(stop).not.toHaveBeenCalled();
-            await act(async () => finishLeave.resolve());
-            expect(stop).toHaveBeenCalledOnce();
-            expect(mx.listenerCount(ClientEvent.Event)).toBe(1); // The test probe only.
+            if (receiveWhileActive && change !== 'redaction active replaced') {
+              expect(engine.isStarted()).toBe(true);
+              expect(engine.isLiveMode()).toBe(true);
+            }
+            if (stopBeforeWrite) {
+              expect(getCacheHealth().state).toBe('healthy');
+              expect(await physical()).toEqual([1, 1, 1, false]);
+              await openAddAccount();
+            }
+            if (!engine.isStarted()) {
+              await act(async () => finishLeave.resolve());
+              expect(stop).toHaveBeenCalledOnce();
+              expect(mx.listenerCount(ClientEvent.Event)).toBe(1); // The test probe only.
+            }
           } finally {
             releaseCache.resolve();
             await held;
           }
           await enqueueCacheWork(sessionId, 'write', async () => {});
-          if (change === 'redaction cleared') {
+          if (cleared) {
             expect(await indexedDB.databases()).not.toContainEqual(
               expect.objectContaining({ name: getCacheStoreDbName(sessionId) })
             );
+          } else if (
+            change === 'redaction active room cleared' ||
+            change === 'redaction active peer deleted'
+          ) {
+            expect(await physical()).toEqual([0, 0, 0, false]);
           } else {
-            const replaced = change === 'redaction replaced';
+            const replaced =
+              change === 'redaction replaced' || change === 'redaction active replaced';
+            if (healthy) {
+              await vi.waitFor(async () => {
+                expect(await loadCachedRoomEvent(sessionId, roomId, remove.event_id)).toBeDefined();
+                expect(
+                  await loadCachedRoomEvent(sessionId, roomId, positive.event_id)
+                ).toBeDefined();
+              });
+            }
             expect.soft(await physical()).toEqual(replaced ? [1, 1, 1, false] : [0, 0, 0, true]);
-            expect
-              .soft(await loadCachedRoomEvent(sessionId, roomId, original.event_id))
-              .toEqual(replaced ? original : undefined);
-            expect(await loadCachedRoomEvent(sessionId, roomId, remove.event_id)).toBeUndefined();
-            expect(await loadCachedRoomEvent(sessionId, roomId, edit.event_id)).toBeUndefined();
-            expect(await loadCachedRoomEvent(sessionId, roomId, positive.event_id)).toBeUndefined();
+            const raw = await loadCachedRoomEvent(sessionId, roomId, original.event_id);
+            if (healthy) {
+              expect(raw?.content?.body).toBeUndefined();
+              expect(raw?.unsigned?.redacted_because?.event_id).toBe(remove.event_id);
+            } else {
+              if (receiveWhileActive && !replaced) expect.soft(raw?.content?.body).toBeUndefined();
+              else expect.soft(raw).toEqual(replaced ? original : undefined);
+              expect(await loadCachedRoomEvent(sessionId, roomId, remove.event_id)).toBeUndefined();
+              expect(await loadCachedRoomEvent(sessionId, roomId, edit.event_id)).toBeUndefined();
+              expect(
+                await loadCachedRoomEvent(sessionId, roomId, positive.event_id)
+              ).toBeUndefined();
+            }
           }
+          if (engine.isStarted()) await openAddAccount();
         } else if (change === 'cleared') {
           await deleteCacheStoreDb(sessionId);
           const open = vi.spyOn(indexedDB, 'open');
@@ -855,6 +938,7 @@ describe('ClientRoot', () => {
           expect(stop).not.toHaveBeenCalled();
         }
       } finally {
+        resetCacheHealthForTesting();
         await act(async () => finishLeave.resolve());
       }
       expect(stop).toHaveBeenCalledOnce();

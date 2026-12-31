@@ -361,11 +361,13 @@ export const deleteCacheStoreDb = (sessionId: string): Promise<void> => {
   return deleting;
 };
 
-const writeGenerationBySession = new Map<string, number>();
+// Retirement cancels live writes, not confirmed removals already accepted by the cache.
+const writeGenerationBySession = new Map<string, { engine: number; cache: number }>();
 
 export type CacheStoreWriteLease = {
   readonly sessionId: string;
   readonly generation: number;
+  readonly lifetime?: 'cache';
   readonly roomId?: string;
   readonly roomGeneration?: number;
   readonly signal?: AbortSignal;
@@ -398,13 +400,15 @@ export const roomLeaseKey = (sessionId: string, roomId: string): string =>
 
 export const captureCacheStoreWriteLease = (
   sessionId: string,
-  roomId?: string
+  roomId?: string,
+  lifetime?: CacheStoreWriteLease['lifetime']
 ): CacheStoreWriteLease => {
-  const generation = writeGenerationBySession.get(sessionId) ?? 0;
-  writeGenerationBySession.set(sessionId, generation);
+  const generations = writeGenerationBySession.get(sessionId) ?? { engine: 0, cache: 0 };
+  writeGenerationBySession.set(sessionId, generations);
   return {
     sessionId,
-    generation,
+    generation: generations[lifetime ?? 'engine'],
+    ...(lifetime && { lifetime }),
     roomId,
     roomGeneration: roomId
       ? (writeGenerationByRoom.get(roomLeaseKey(sessionId, roomId)) ?? 0)
@@ -414,7 +418,8 @@ export const captureCacheStoreWriteLease = (
 
 export const isCacheStoreWriteLeaseCurrent = (lease: CacheStoreWriteLease): boolean =>
   !lease.signal?.aborted &&
-  (writeGenerationBySession.get(lease.sessionId) ?? 0) === lease.generation &&
+  (writeGenerationBySession.get(lease.sessionId)?.[lease.lifetime ?? 'engine'] ?? 0) ===
+    lease.generation &&
   (!lease.roomId ||
     (writeGenerationByRoom.get(roomLeaseKey(lease.sessionId, lease.roomId)) ?? 0) ===
       lease.roomGeneration);
@@ -431,15 +436,20 @@ export const revokeRoomCacheStoreWrites = (sessionId: string, roomId: string): v
   revokeRoomCacheStoreWritesForEviction(sessionId, roomId);
 };
 
-export const revokeCacheStoreWrites = (sessionId: string): void => {
+export const revokeCacheStoreWrites = (sessionId: string, reason?: 'engine-retired'): void => {
   revokeEvictionSession(sessionId);
-  writeGenerationBySession.set(sessionId, (writeGenerationBySession.get(sessionId) ?? 0) + 1);
+  const { engine, cache } = writeGenerationBySession.get(sessionId) ?? { engine: 0, cache: 0 };
+  writeGenerationBySession.set(sessionId, {
+    engine: engine + 1,
+    cache: reason === 'engine-retired' ? cache : cache + 1,
+  });
   notifyRevocation(sessionId);
 };
 
 const revokeAllWriteLeases = (): void => {
-  writeGenerationBySession.forEach((generation, sessionId) => {
-    writeGenerationBySession.set(sessionId, generation + 1);
+  writeGenerationBySession.forEach((generations) => {
+    generations.engine += 1;
+    generations.cache += 1;
   });
   const sessions = new Set([
     ...writeGenerationBySession.keys(),

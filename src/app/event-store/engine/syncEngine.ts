@@ -1,6 +1,7 @@
 /** Client-wide owner of live cache writes and offline history. Live mode survives reconnects. */
 import {
   ClientEvent,
+  EventType,
   RoomEvent,
   RoomStateEvent,
   MatrixEventEvent,
@@ -25,7 +26,7 @@ import {
   readRecallMembershipLosses,
 } from '../cache/db/cacheStoreRecall';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
-import { scrubDrainingSyncRedaction } from '../cache/db/cacheStoreSaves';
+import { scrubConfirmedSyncRedaction } from '../cache/db/cacheStoreSaves';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId, hasStoredSessionLogin } from '../../matrix/session/sessions';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
@@ -201,8 +202,8 @@ export const createSyncEngine = ({
 
   let started = false;
   let unsubscribeDrain: (() => void) | undefined;
-  const drainLoginCurrent = () => hasStoredSessionLogin(sessionId, mx.getDeviceId());
-  const canInvalidate = () => started || (!!unsubscribeDrain && drainLoginCurrent());
+  const loginCurrent = () => hasStoredSessionLogin(sessionId, mx.getDeviceId());
+  const canInvalidate = () => started || (!!unsubscribeDrain && loginCurrent());
   let liveMode = false;
   let unsubscribePrefetchConfig: (() => void) | undefined;
   let forgetEncryptedRoomCheck: (() => void) | undefined;
@@ -323,7 +324,7 @@ export const createSyncEngine = ({
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      const current = started ? undefined : drainLoginCurrent;
+      const current = started ? undefined : loginCurrent;
       void discardRecallRoom(sessionId, room.roomId, true, current).catch(() => undefined);
       if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId, current);
     }
@@ -379,22 +380,30 @@ export const createSyncEngine = ({
   // leaves out, stayed in the cache. The sync announces every event once the room has taken it; an
   // edit or a redaction then on no timeline is persisted from here.
   const handleUnplacedEvent = (event: MatrixEvent) => {
-    if (!started) {
-      // Sync announces confirmed redactions here whether or not the SDK placed them on a timeline.
-      // RoomEvent.Redaction can also come from pending echoes or history, not a new sync token.
-      if (event.status !== null || !event.isRedaction() || !event.getId() || !canInvalidate())
-        return;
-      const roomId = event.getRoomId();
-      if (roomId && mx.getRoom(roomId))
-        void scrubDrainingSyncRedaction(sessionId, roomId, event.event, drainLoginCurrent);
-      return;
-    }
-    if (!liveMode || event.status) return;
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     const eventId = event.getId();
     if (!room || !eventId) return;
-    if (!event.isRedaction() && event.getRelation()?.rel_type !== RelationType.Replace) return;
+    const redaction = event.isRedaction();
+    // The SDK announces every confirmed sync redaction here, including those placed on a timeline.
+    // The negative write must not depend on placement, the live queue or the engine staying active.
+    if (redaction && event.status === null && (started || unsubscribeDrain) && loginCurrent()) {
+      const redactedId = event.getAssociatedId();
+      const target = started && redactedId ? room.findEventById(redactedId) : undefined;
+      const tombstone =
+        target?.isRedacted() && !matchesEnum(target.getType(), EventType.Reaction)
+          ? target.event
+          : undefined;
+      void scrubConfirmedSyncRedaction(
+        sessionId,
+        room.roomId,
+        event.event,
+        tombstone,
+        loginCurrent
+      );
+    }
+    if (!started || !liveMode || event.status) return;
+    if (!redaction && event.getRelation()?.rel_type !== RelationType.Replace) return;
     if (findPlacedEvent(room, eventId)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     dispatchTimelineWrite(event, room);
@@ -403,11 +412,7 @@ export const createSyncEngine = ({
   const handleRoomState = (event: MatrixEvent, state: RoomState, previous: MatrixEvent | null) => {
     if (matchesEnum(event.getType(), StateEvent.RoomEncryption) && event.getStateKey() === '') {
       if (canInvalidate())
-        void scrubAllThreadsPlaintext(
-          sessionId,
-          state.roomId,
-          started ? undefined : drainLoginCurrent
-        );
+        void scrubAllThreadsPlaintext(sessionId, state.roomId, started ? undefined : loginCurrent);
       return;
     }
     if (!started) return;
@@ -517,7 +522,7 @@ export const createSyncEngine = ({
   };
   const handleDeleteRoom = (roomId: string) => {
     if (!canInvalidate()) return;
-    const current = started ? undefined : drainLoginCurrent;
+    const current = started ? undefined : loginCurrent;
     void discardRecallRoom(sessionId, roomId, true, current).catch(() => undefined);
     void discardAllThreadsRoom(sessionId, roomId, current);
     if (!started) return;
@@ -628,7 +633,7 @@ export const createSyncEngine = ({
       mx.removeListener(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
       mx.removeListener(MatrixEventEvent.Decrypted, handleDecrypted);
       offline.stop();
-      revokeCacheStoreWrites(sessionId);
+      revokeCacheStoreWrites(sessionId, 'engine-retired');
       liveWriteQueue.clear();
       forgetEncryptedRoomCheck?.();
 
