@@ -1053,10 +1053,14 @@ describe('Space navigation', () => {
     );
     await act(async () => {
       const redactedBecause = {
-        ...message(seedlings, 400).event,
+        event_id: '$400',
         type: 'm.room.redaction',
+        room_id: seedlings.roomId,
+        sender: seedlings.myUserId,
+        origin_server_ts: 400,
         redacts: reply.getId(),
         content: {},
+        unsigned: {},
       };
       expect(
         mapHistoryEvent({
