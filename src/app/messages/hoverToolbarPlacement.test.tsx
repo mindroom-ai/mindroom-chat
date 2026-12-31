@@ -80,6 +80,7 @@ const renderRow = (
   codeActionsAt?: number,
   actionsAttribute = 'data-code-block-actions',
   options: {
+    actionsValue?: string;
     rowHeight?: number;
     senderBottom?: number;
     stopAt?: number;
@@ -98,6 +99,7 @@ const renderRow = (
   } = {}
 ) => {
   const {
+    actionsValue = '',
     rowHeight = 80,
     senderBottom = 26,
     stopAt,
@@ -146,7 +148,9 @@ const renderRow = (
             Stop reply
           </button>
         )}
-        {codeActionsAt !== undefined && <div {...{ [actionsAttribute]: '' }} data-testid="code" />}
+        {codeActionsAt !== undefined && (
+          <div {...{ [actionsAttribute]: actionsValue }} data-testid="code" />
+        )}
         {(readingAside || readingBodyTop !== undefined) && (
           <div data-reading-body="" data-testid="body" />
         )}
@@ -337,9 +341,13 @@ describe('useToolbarClearance', () => {
     expect(stickyInsetUnderHeader(1000, 46, 'data-file-actions')).toBe(106);
   });
 
-  it('leaves a short file’s actions clear when the header leaves no room to move the toolbar', () => {
+  it.each([
+    ['file actions', 'data-file-actions', ''],
+    ['a failed diagram disclosure', 'data-code-block-actions', 'disclosure'],
+  ])('leaves %s clear when the header leaves no room to move the toolbar', (_name, attr, value) => {
     const onClearance = vi.fn();
-    renderRow(94, undefined, 12, 'data-file-actions', {
+    renderRow(94, undefined, 12, attr, {
+      actionsValue: value,
       rowHeight: 62,
       toolbar: [-14, 32],
       onClearance,

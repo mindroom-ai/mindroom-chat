@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { activeAccountButtonNamePattern } from '../helpers/auth';
 import { buildLoginPath } from '../env';
 import {
@@ -33,6 +33,12 @@ const codeMessage = {
   format: 'org.matrix.custom.html',
   formatted_body: `<pre><code class="language-ts">${code}\n</code></pre>\n`,
 };
+const brokenDiagram = {
+  msgtype: 'm.text',
+  body: '```mermaid\ngraph TD\n  A[\n```',
+  format: 'org.matrix.custom.html',
+  formatted_body: '<pre><code class="language-mermaid">graph TD\n  A[\n</code></pre>',
+};
 
 const signIn = async (page: Page, username: string) => {
   await page.goto(buildLoginPath(HOMESERVER));
@@ -52,6 +58,32 @@ const twoFrames = (page: Page) =>
   page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   );
+
+const scrollUnderHeader = async (page: Page, row: Locator, under: number) => {
+  let covered = 0;
+  // The timeline may still settle after a jump.
+  await expect(async () => {
+    covered = await row.evaluate((element, by) => {
+      let scroller = element.parentElement;
+      while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) {
+        scroller = scroller.parentElement;
+      }
+      if (!scroller) throw new Error('The row has no scroller');
+      const line =
+        scroller.getBoundingClientRect().top +
+        Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop);
+      scroller.scrollBy({
+        top: element.getBoundingClientRect().top - line + by,
+        behavior: 'instant',
+      });
+      return line;
+    }, under);
+    await twoFrames(page);
+    const rowTop = (await row.boundingBox())?.y ?? 0;
+    expect(Math.abs(rowTop - (covered - under))).toBeLessThan(1);
+  }, 'the timeline scrolls the row under the header').toPass({ timeout: 15_000 });
+  return covered;
+};
 
 type Box = { x: number; y: number; width: number; height: number };
 const overlaps = (a: Box, b: Box) =>
@@ -107,6 +139,7 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
     'm.relates_to': inThread,
   });
   const codeId = await send(helper.accessToken, { ...codeMessage, 'm.relates_to': inThread });
+  const diagramId = await send(helper.accessToken, { ...brokenDiagram, 'm.relates_to': inThread });
   // Enough after it for the timeline to scroll the row up under the header.
   for (let index = 0; index < 40; index += 1) {
     await send(token, { msgtype: 'm.text', body: `Later note ${index}`, 'm.relates_to': inThread });
@@ -114,6 +147,22 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
 
   await signIn(page, username);
   await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+
+  // A closed Mermaid failure is too short to fit the pill below it at the sticky edge.
+  const diagramRow = page.locator(`[data-message-id="${diagramId}"]`).first();
+  const disclosure = diagramRow.getByRole('button', { name: 'Diagram unavailable', exact: true });
+  const ask = diagramRow.getByRole('button', { name: 'Ask to fix', exact: true });
+  await expect(ask).toBeVisible({ timeout: 60_000 });
+  await expect(diagramRow.locator('[data-message-sender-line]')).toHaveCount(0);
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  await scrollUnderHeader(page, diagramRow, 0);
+  await disclosure.hover();
+  const diagramPill = diagramRow.locator('[data-message-toolbar]');
+  await expect(diagramPill).toBeAttached();
+  await twoFrames(page);
+  await ask.click({ timeout: 5_000 });
+  await diagramRow.getByRole('button', { name: 'Undo', exact: true }).click({ timeout: 2_000 });
+  await expect(ask).toBeVisible();
 
   const row = page.locator(`[data-message-id="${codeId}"]`).first();
   const block = row.locator('pre');
@@ -128,28 +177,7 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   // buttons.
   const blocked: string[] = [];
   for (const under of [-60, 0, 10, 20, 30, 40, 50]) {
-    // Scrolled until the row is there: the timeline may still settle after a jump.
-    let covered = 0;
-    await expect(async () => {
-      covered = await row.evaluate((element, by) => {
-        let scroller = element.parentElement;
-        while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) {
-          scroller = scroller.parentElement;
-        }
-        if (!scroller) throw new Error('The row has no scroller');
-        const line =
-          scroller.getBoundingClientRect().top +
-          Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop);
-        scroller.scrollBy({
-          top: element.getBoundingClientRect().top - line + by,
-          behavior: 'instant',
-        });
-        return line;
-      }, under);
-      await twoFrames(page);
-      const rowTop = (await row.boundingBox())?.y ?? 0;
-      expect(Math.abs(rowTop - (covered - under))).toBeLessThan(1);
-    }, 'the timeline scrolls the row under the header').toPass({ timeout: 15_000 });
+    const covered = await scrollUnderHeader(page, row, under);
     const box = await block.boundingBox();
     if (!box) throw new Error('The code block has no box');
     await page.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 200));

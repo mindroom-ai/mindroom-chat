@@ -29,7 +29,11 @@ export function MermaidUnavailable({
   const rawDetail = error instanceof Error ? error.message.slice(0, MAX_ERROR_DETAIL) : undefined;
   return (
     <div className={classNames(Surface, MarginSpaced)}>
-      <div className={css.FailedHeader} data-find-ignore="true">
+      <div
+        className={css.FailedHeader}
+        data-code-block-actions="disclosure"
+        data-find-ignore="true"
+      >
         {/* eslint-disable-next-line mindroom/no-raw-button -- This sibling disclosure reuses the Quiet Glass disclosure header. */}
         <button
           type="button"
