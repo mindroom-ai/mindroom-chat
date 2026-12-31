@@ -332,7 +332,8 @@ const relistSince = async (
     const roots = wire.map((raw) => mapper({ ...raw, room_id: room.roomId }));
     if (roots.length) room.processListedThreadRoots(roots, false, wire);
     if (isStopped()) break;
-    const existing = news.flatMap((entry) => entry.existing ?? []);
+    // An already listed summary can still carry a newer replacement for a held reply.
+    const existing = entries.flatMap((entry) => entry.existing ?? []);
     for (const { thread, previous, bundle } of existing) {
       if (isStopped()) break;
       if (isThreadLoaded(thread) && bundle) {

@@ -1,4 +1,4 @@
-import { MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import { isAiRunStreaming, readReplyPhase } from './aiRun';
 import { type AnnotationEntry, getActiveAnnotationsByKey } from './reactionAnnotations';
@@ -13,16 +13,17 @@ import { getCurrentReplyPhase } from '../client/syncedEdits';
  */
 export const STOP_REACTION_KEYS: ReadonlySet<string> = new Set(['🛑', '⏹️', '⏹']);
 
-// A text-only correction can leave the prior finish as the latest phase evidence.
-const readStopReplyPhase = (event: MatrixEvent) =>
-  getCurrentReplyPhase(event) ??
-  (event.isEncrypted() ? undefined : readReplyPhase(getReadableContent(event)));
+type StopReplyDisplay = { content: Record<string, unknown>; edit?: MatrixEvent };
 
-const isStopReplyStreaming = (event: MatrixEvent): boolean => {
-  const phase = readStopReplyPhase(event);
+const readStopReplyPhase = (event: MatrixEvent, display?: StopReplyDisplay) => {
+  const encrypted = event.isEncrypted();
+  const shown = encrypted ? undefined : display;
+  const phase = getCurrentReplyPhase(event, shown?.edit, shown?.content);
+  if (phase) return phase;
+  const content = shown?.content ?? getReadableContent(event);
   return (
-    phase === 'live' ||
-    (phase === undefined && !isUnreadableYet(event) && isAiRunStreaming(getReadableContent(event)))
+    (encrypted ? undefined : readReplyPhase(content)) ??
+    (!isUnreadableYet(event) && isAiRunStreaming(content) ? 'live' : undefined)
   );
 };
 
@@ -38,22 +39,29 @@ const isStopReplyStreaming = (event: MatrixEvent): boolean => {
  */
 export const isStaleStopReactionKey = (
   key: string,
-  targetEvent: MatrixEvent | undefined
+  targetEvent: MatrixEvent | undefined,
+  display?: StopReplyDisplay
 ): boolean => {
   if (!targetEvent || !STOP_REACTION_KEYS.has(key)) return false;
-  const phase = readStopReplyPhase(targetEvent);
+  const phase = readStopReplyPhase(targetEvent, display);
   return isUnreadableYet(targetEvent) ? phase !== 'live' : phase === 'ended';
 };
 
 export const getRenderableAnnotationsByKey = (
   relations: Relations | undefined,
-  targetEvent: MatrixEvent | undefined
+  targetEvent: MatrixEvent | undefined,
+  display?: StopReplyDisplay
 ): AnnotationEntry[] =>
-  getActiveAnnotationsByKey(relations).filter(([key]) => !isStaleStopReactionKey(key, targetEvent));
+  getActiveAnnotationsByKey(relations).filter(
+    ([key]) => !isStaleStopReactionKey(key, targetEvent, display)
+  );
 
 /** A 🛑 on a live reply sends Stop, even when it was not picked from the Stop chip. */
-export const isStopReactionCommand = (key: string, targetEvent: MatrixEvent): boolean =>
-  key === '🛑' && isStopReplyStreaming(targetEvent);
+export const isStopReactionCommand = (
+  key: string,
+  targetEvent: MatrixEvent,
+  display?: StopReplyDisplay
+): boolean => key === '🛑' && readStopReplyPhase(targetEvent, display) === 'live';
 
 /**
  * The stop button itself: the agent's 🛑 reaction on its reply while
@@ -63,8 +71,9 @@ export const isStopReactionCommand = (key: string, targetEvent: MatrixEvent): bo
 export const isAgentStopButton = (
   key: string,
   events: readonly MatrixEvent[],
-  targetEvent: MatrixEvent | undefined
+  targetEvent: MatrixEvent | undefined,
+  display?: StopReplyDisplay
 ): boolean =>
   !!targetEvent &&
-  isStopReactionCommand(key, targetEvent) &&
+  isStopReactionCommand(key, targetEvent, display) &&
   events.some((event) => event.getSender() === targetEvent.getSender());

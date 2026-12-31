@@ -451,8 +451,8 @@ describe('relistThreadsAfterGaps', () => {
         'io.mindroom.latest_reply': reply,
       });
     };
-    const relist = async (edit?: IEvent) => {
-      pages.mockResolvedValue({ start: 'recent', chunk: [bundle(edit)] });
+    const relist = async (edit?: IEvent, end?: string) => {
+      pages.mockResolvedValue({ start: 'recent', chunk: [bundle(edit)], end });
       room.emit(RoomEvent.LimitedSyncThreadOverlap);
       await settle();
       expect(pages).toHaveBeenCalled();
@@ -477,8 +477,41 @@ describe('relistThreadsAfterGaps', () => {
       stopEdits();
       Thread.hasServerSideListSupport = previous;
     };
-    return { room, thread, held, edit, relist, redact, stop };
+    return { mx, room, thread, held, edit, bundle, relist, redact, pages, stop };
   };
+
+  it.each(['higher incoming ID', 'lower incoming ID', 'invalid held edit'] as const)(
+    'recovers from an already known summary below the watermark (%s)',
+    async (ordering) => {
+      const { mx, room, thread, held, edit, bundle, relist, pages, stop } =
+        await loadedReplyAcrossRelists();
+      const paginate = vi.spyOn(mx, 'paginateEventTimeline');
+      const incoming = edit(
+        ordering === 'higher incoming ID' ? '$z-edit' : '$a-edit',
+        700,
+        'completed'
+      );
+      const applied = edit(
+        incoming.event_id === '$a-edit' ? '$z-edit' : '$a-edit',
+        700,
+        'streaming'
+      );
+      if (ordering === 'invalid held edit') delete applied.content['m.new_content'];
+      held.makeReplaced(new MatrixEvent(applied));
+      thread.serverThreadSummary = wireBundle(bundle(incoming));
+      room.createThread('$newer', new MatrixEvent(sdkReply('$newer', '$newer', 1500)), [], false);
+      try {
+        await relist(incoming, 'older');
+        const wins = ordering !== 'lower incoming ID';
+        expect(held.replacingEvent()?.getId()).toBe(wins ? incoming.event_id : applied.event_id);
+        expect(getCurrentReplyPhase(held)).toBe(wins ? 'ended' : 'live');
+        expect(pages).toHaveBeenCalledTimes(1);
+        expect(paginate).not.toHaveBeenCalled();
+      } finally {
+        stop();
+      }
+    }
+  );
 
   it('recovers a correction and a resumed stream from later relists without sync edits', async () => {
     const { held, thread, edit, relist, stop } = await loadedReplyAcrossRelists();

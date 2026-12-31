@@ -26,6 +26,7 @@ type ReactionsProps = {
   /** The message the reactions annotate; its stream state decides the stop chip. */
   targetEvent?: MatrixEvent;
   resolvedContent?: Record<string, unknown>;
+  editedEvent?: MatrixEvent;
   canSendReaction?: boolean;
   relations: Relations;
   onReactionToggle: (
@@ -100,6 +101,7 @@ export function Reactions({
   mEventId,
   targetEvent,
   resolvedContent,
+  editedEvent,
   canSendReaction,
   relations,
   onReactionToggle,
@@ -121,8 +123,11 @@ export function Reactions({
     myUserId ?? undefined,
     resolvedContent
   );
+  const display = resolvedContent && { content: resolvedContent, edit: editedEvent };
   const annotations = byFirstUse(
-    getRenderableAnnotationsByKey(relations, targetEvent).filter(([key]) => !optionKeys.has(key))
+    getRenderableAnnotationsByKey(relations, targetEvent, display).filter(
+      ([key]) => !optionKeys.has(key)
+    )
   );
   // Local echoes carry a transaction ID until the server confirms them; they cannot be reacted to.
   const canToggle = !!canSendReaction && isConfirmedMatrixEventId(mEventId);
@@ -131,7 +136,9 @@ export function Reactions({
 
   // The agent's 🛑 on its streaming reply is the reply's Stop. Pressed, it reads Stopping… while
   // that 🛑 stays; a new run brings a new 🛑.
-  const stopEntry = annotations.find(([key, set]) => isAgentStopButton(key, [...set], targetEvent));
+  const stopEntry = annotations.find(([key, set]) =>
+    isAgentStopButton(key, [...set], targetEvent, display)
+  );
   const stopMarker = [...(stopEntry?.[1] ?? [])]
     .find((e) => e.getSender() === targetEvent?.getSender())
     ?.getId();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { keepSyncedEdits } from '../client/syncedEdits';
+import { getEditedEvent, getLatestMessageContent } from '../room';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import {
   STOP_REACTION_KEYS,
@@ -54,54 +55,86 @@ describe('isStaleStopReactionKey', () => {
     expect(isStaleStopReactionKey('🛑', target)).toBe(true);
   });
 
-  it('ignores stale Stop after a manual correction until an explicit resume or pause', async () => {
-    const roomId = '!room:example.org';
-    const sender = '@agent:mindroom.chat';
-    const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
-    const room = new Room(roomId, mx, sender, { timelineSupport: true });
-    mx.store.storeRoom(room);
-    const raw = { room_id: roomId, sender, type: 'm.room.message' };
-    const reply = new MatrixEvent({
-      ...raw,
-      event_id: '$reply',
-      origin_server_ts: 1,
-      content: { msgtype: 'm.text', body: 'Thinking...', 'io.mindroom.stream_status': 'pending' },
-    });
-    const timeline = room.getUnfilteredTimelineSet();
-    const replace = async (id: string, ts: number, status?: string) => {
-      const edit = new MatrixEvent({
+  it.each([
+    { status: 'streaming', priorFinish: false, live: true, stale: false },
+    { status: 'approval_pending', priorFinish: false, live: false, stale: false },
+    { status: 'completed', priorFinish: false, live: false, stale: true },
+    { status: 'streaming', priorFinish: true, live: true, stale: false },
+  ])(
+    'reads a corrected $status checkpoint (prior finish: $priorFinish)',
+    async ({ status, priorFinish, live, stale }) => {
+      const roomId = '!room:example.org';
+      const sender = '@agent:mindroom.chat';
+      const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
+      const room = new Room(roomId, mx, sender, { timelineSupport: true });
+      mx.store.storeRoom(room);
+      const raw = { room_id: roomId, sender, type: 'm.room.message' };
+      const reply = new MatrixEvent({
         ...raw,
-        event_id: id,
-        origin_server_ts: ts,
-        content: {
-          'm.new_content': {
-            msgtype: 'm.text',
-            body: id,
-            ...(status && { 'io.mindroom.stream_status': status }),
-          },
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
-        },
+        event_id: '$reply',
+        origin_server_ts: 1,
+        content: { msgtype: 'm.text', body: 'Thinking...', 'io.mindroom.stream_status': 'pending' },
       });
-      await room.relations.aggregateChildEvent(edit, timeline, reply);
-      expect(reply.replacingEvent()).toBe(edit);
-    };
-    const stop = keepSyncedEdits(mx);
-    try {
-      await replace('$finish', 2, 'completed');
-      await replace('$correction', 3);
-      expect(reply.getContent()).not.toHaveProperty(['io.mindroom.stream_status']);
-      expect(isStaleStopReactionKey('🛑', reply)).toBe(true);
-      expect(isStopReactionCommand('🛑', reply)).toBe(false);
-      await replace('$resume', 4, 'streaming');
-      expect(isStaleStopReactionKey('🛑', reply)).toBe(false);
-      expect(isStopReactionCommand('🛑', reply)).toBe(true);
-      await replace('$pause', 5, 'approval_pending');
-      expect(isStaleStopReactionKey('🛑', reply)).toBe(false);
-      expect(isStopReactionCommand('🛑', reply)).toBe(false);
-    } finally {
-      stop();
+      const timeline = room.getUnfilteredTimelineSet();
+      const replace = async (id: string, ts: number, status?: string) => {
+        const edit = new MatrixEvent({
+          ...raw,
+          event_id: id,
+          origin_server_ts: ts,
+          content: {
+            'm.new_content': {
+              msgtype: 'm.text',
+              body: id,
+              ...(status && { 'io.mindroom.stream_status': status }),
+            },
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+          },
+        });
+        await room.relations.aggregateChildEvent(edit, timeline, reply);
+        expect(reply.replacingEvent()).toBe(edit);
+        return edit;
+      };
+      const display = () => {
+        const edit = getEditedEvent('$reply', reply, timeline);
+        return { content: getLatestMessageContent(reply, edit), edit };
+      };
+      const stop = keepSyncedEdits(mx);
+      try {
+        if (priorFinish) await replace('$prior-finish', 2, 'completed');
+        const checkpoint = await replace('$checkpoint', 3, status);
+        await replace('$correction', 4);
+        expect(reply.getContent()).not.toHaveProperty(['io.mindroom.stream_status']);
+        const view = display();
+        expect(view.content).toHaveProperty(['io.mindroom.stream_status'], status);
+        expect(isStaleStopReactionKey('🛑', reply, view)).toBe(stale);
+        expect(isStopReactionCommand('🛑', reply, view)).toBe(live);
+        expect(isAgentStopButton('🛑', [makeReactionEvent()], reply, view)).toBe(live);
+        expect(
+          getRenderableAnnotationsByKey(makeRelations(['🛑', '👍']), reply, view).map(
+            ([key]) => key
+          )
+        ).toEqual(stale ? ['👍'] : ['🛑', '👍']);
+
+        checkpoint.makeRedacted(
+          new MatrixEvent({ ...raw, type: 'm.room.redaction', redacts: '$checkpoint' }),
+          room,
+          false
+        );
+        const withdrawn = display();
+        expect(withdrawn.content['io.mindroom.stream_status']).toBe(
+          priorFinish ? 'completed' : undefined
+        );
+        expect(isStopReactionCommand('🛑', reply, withdrawn)).toBe(false);
+        expect(isStaleStopReactionKey('🛑', reply, withdrawn)).toBe(priorFinish);
+
+        // An own newer revision stays authoritative while a row still shows the correction.
+        await replace('$newest', 5, live ? 'completed' : 'streaming');
+        expect(isStopReactionCommand('🛑', reply, view)).toBe(!live);
+      } finally {
+        stop();
+      }
     }
-  });
+  );
 
   it('keeps the stop chip while the stream is active', () => {
     for (const status of ['pending', 'streaming']) {

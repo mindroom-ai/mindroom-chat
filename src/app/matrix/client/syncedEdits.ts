@@ -245,13 +245,25 @@ export const getFinishingEdit = (
 /** Phase of the latest known revision, falling back to any shown or remembered finish. */
 export const getCurrentReplyPhase = (
   reply: MatrixEvent,
-  shown?: MatrixEvent
+  shown?: MatrixEvent,
+  displayed?: Record<string, unknown>
 ): ReplyPhase | undefined => {
   const latest = latestRevision(reply, shown);
-  return canReadAgentWireMetadata(reply.getSender(), reply.getRoomId?.()) &&
-    hasStreamEnded(reply, latest)
-    ? 'ended'
-    : getSyncedReplyPhase(latest);
+  const trusted = canReadAgentWireMetadata(reply.getSender(), reply.getRoomId?.());
+  // A corrected plaintext row can still show a live or paused checkpoint, newer than a prior
+  // finish. Its display phase is evidence only when no newer revision has a phase of its own.
+  if (
+    trusted &&
+    shown &&
+    displayed &&
+    latest !== reply &&
+    !reply.isEncrypted() &&
+    !getSyncedOwnReplyPhase(latest)
+  ) {
+    const phase = readReplyPhase(displayed);
+    if (phase) return phase;
+  }
+  return trusted && hasStreamEnded(reply, latest) ? 'ended' : getSyncedReplyPhase(latest);
 };
 
 const latestRevision = (reply: MatrixEvent, shown?: MatrixEvent): MatrixEvent =>

@@ -598,7 +598,7 @@ it.each([
   }
 );
 
-it('uses the displayed question for reaction usage until its donor is withdrawn', async () => {
+it('uses the displayed question and Stop for reaction usage until their donor is withdrawn', async () => {
   const { Message } = await import('../../messages/Message');
   const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
   const edited = vi.spyOn(roomEdits, 'getEditedEvent').mockImplementation(actual.getEditedEvent);
@@ -634,7 +634,11 @@ it('uses the displayed question for reaction usage until its donor is withdrawn'
         'm.relates_to': { rel_type: RelationType.Replace, event_id: '$question' },
       },
     });
-  const donor = replace('$asked', 2, { body: 'Which city?', 'io.mindroom.interactive': question });
+  const donor = replace('$asked', 2, {
+    body: 'Which city?',
+    'io.mindroom.interactive': question,
+    'io.mindroom.stream_status': 'streaming',
+  });
   const correction = replace('$corrected', 3, { body: 'Pick a city.' });
   target.makeReplaced(correction);
   const { renderer, update } = await mountFeature([
@@ -664,7 +668,8 @@ it('uses the displayed question for reaction usage until its donor is withdrawn'
     expect(target.getContent()).not.toHaveProperty(['io.mindroom.interactive']);
     await pick('✅');
     await pick('👍');
-    expect(send).toHaveBeenCalledTimes(2);
+    await pick('🛑');
+    expect(send).toHaveBeenCalledTimes(3);
     expect(send).toHaveBeenNthCalledWith(
       1,
       matrixClientMock,
@@ -683,7 +688,9 @@ it('uses the displayed question for reaction usage until its donor is withdrawn'
     expect(message().props.resolvedMessageContent).not.toHaveProperty(['io.mindroom.interactive']);
     await pick('✅');
     expect(record).toHaveBeenLastCalledWith(matrixClientMock, '✅');
-    expect(record).toHaveBeenCalledTimes(2);
+    await pick('🛑');
+    expect(record).toHaveBeenLastCalledWith(matrixClientMock, '🛑');
+    expect(record).toHaveBeenCalledTimes(3);
   } finally {
     edited.mockRestore();
     latest.mockRestore();

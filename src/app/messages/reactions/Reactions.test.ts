@@ -509,6 +509,32 @@ describe('Reactions', () => {
     expect(shownLabel(renderer)).toBe('Stopping…');
   });
 
+  it('uses the displayed checkpoint for the Stop button and its resend action', async () => {
+    const target = reply(AGENT, { body: 'Corrected' });
+    const editedEvent = new MatrixEvent({
+      event_id: '$correction',
+      sender: AGENT,
+      type: 'm.room.message',
+      content: {
+        'm.new_content': { body: 'Corrected' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$event' },
+      },
+    });
+    target.makeReplaced(editedEvent);
+    const relations = stops([AGENT]);
+    const toggle = vi.fn(async () => true);
+    const renderer = render(
+      React.createElement(Reactions, {
+        ...stopProps(relations, target, toggle),
+        editedEvent,
+        resolvedContent: { body: 'Corrected', 'io.mindroom.stream_status': 'streaming' },
+      })
+    );
+    expect(shownLabel(renderer)).toBe('Stop reply');
+    await act(async () => stopChip(renderer).props.onClick());
+    expect(toggle).toHaveBeenCalledExactlyOnceWith('$event', '🛑', undefined, relations, true);
+  });
+
   it("makes Stop pressable again when taking back the earlier run's stop is refused", async () => {
     const onReactionToggle = vi.fn(async () => false);
     // The refused redaction leaves the earlier stop in place.
