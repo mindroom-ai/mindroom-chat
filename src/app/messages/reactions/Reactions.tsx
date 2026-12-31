@@ -25,6 +25,7 @@ type ReactionsProps = {
   mEventId: string;
   /** The message the reactions annotate; its stream state decides the stop chip. */
   targetEvent?: MatrixEvent;
+  resolvedContent?: Record<string, unknown>;
   canSendReaction?: boolean;
   relations: Relations;
   onReactionToggle: (
@@ -98,6 +99,7 @@ export function Reactions({
   room,
   mEventId,
   targetEvent,
+  resolvedContent,
   canSendReaction,
   relations,
   onReactionToggle,
@@ -113,7 +115,12 @@ export function Reactions({
 
   const myUserId = client.getUserId();
   // A MindRoom agent's question card shows its options and the answer; their chips would repeat them.
-  const optionKeys = useHiddenQuestionReactions(targetEvent, room.roomId, myUserId ?? undefined);
+  const optionKeys = useHiddenQuestionReactions(
+    targetEvent,
+    room.roomId,
+    myUserId ?? undefined,
+    resolvedContent
+  );
   const annotations = byFirstUse(
     getRenderableAnnotationsByKey(relations, targetEvent).filter(([key]) => !optionKeys.has(key))
   );

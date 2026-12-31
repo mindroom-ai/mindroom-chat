@@ -22,7 +22,7 @@ import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relation
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { getCurrentReplyPhase, getFinishingEdit, keepSyncedEdits } from './syncedEdits';
 import { getEditedEvent, getReleasableEdits } from '../room';
-import { markClientDeactivated } from './closeClient';
+import { markClientClosed, markClientDeactivated } from './closeClient';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
 
 const ROOM = '!room:example.org';
@@ -95,7 +95,6 @@ const setup = (pages: (Page | Promise<Page>)[], knownTs: number) => {
   const mx = Object.assign(new EventEmitter(), {
     getRooms: () => [room],
     getRoom: () => room,
-    clientRunning: true,
     getEventMapper: () => mapped,
     paginateEventTimeline: vi.fn<() => Promise<boolean>>(),
     createThreadListMessagesRequest: vi.fn(async (_roomId: string, from: string | null) => {
@@ -284,7 +283,6 @@ describe('relistThreadsAfterGaps', () => {
     const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
     const room = new Room(ROOM, mx, READER, { timelineSupport: true });
     mx.store.storeRoom(room);
-    mx.clientRunning = true;
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
     const root = (id: string, ts = 700, replyId = `${id}-reply`) => ({
@@ -417,7 +415,6 @@ describe('relistThreadsAfterGaps', () => {
     });
     const room = new Room(ROOM, mx, READER, { timelineSupport: true });
     mx.store.storeRoom(room);
-    mx.clientRunning = true;
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     const pending = sdkReply('$loaded', '$pending', 500);
     pending.content['io.mindroom.stream_status'] = 'pending';
@@ -600,7 +597,7 @@ describe('relistThreadsAfterGaps', () => {
     'redacted',
     'missing content',
     'not streamed',
-    'stopped',
+    'closed',
     'deleted',
     'superseded',
   ] as const)(
@@ -668,12 +665,14 @@ describe('relistThreadsAfterGaps', () => {
       });
       try {
         room.emit(RoomEvent.LimitedSyncThreadOverlap);
-        if (variant === 'stopped') mx.clientRunning = false;
+        if (variant === 'closed') markClientClosed(mx);
         if (variant === 'deleted') mx.emit(ClientEvent.DeleteRoom, ROOM);
         if (variant === 'superseded') markClientDeactivated(mx);
         await settle();
         expect(paginate).not.toHaveBeenCalled();
         expect(held.replacingEvent()).toBeNull();
+        if (variant === 'closed' || variant === 'deleted' || variant === 'superseded')
+          expect(room.processListedThreadRoots).not.toHaveBeenCalled();
         expect(aggregateChildEvent).toHaveBeenCalledTimes(variant === 'valid' ? 1 : 0);
       } finally {
         stop();
@@ -967,7 +966,6 @@ describe('relistThreadsAfterGaps', () => {
       });
       const room = new Room(ROOM, mx, READER, { timelineSupport: true });
       mx.store.storeRoom(room);
-      mx.clientRunning = true;
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
       const thread = room.createThread(
         '$loaded',
@@ -1043,7 +1041,6 @@ describe('relistThreadsAfterGaps', () => {
       });
       const room = new Room(ROOM, mx, READER, { timelineSupport: true });
       mx.store.storeRoom(room);
-      mx.clientRunning = true;
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
       vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
         chunk: [],
@@ -1174,6 +1171,28 @@ describe('relistThreadsAfterGaps', () => {
     await settle();
     expect(requests).toEqual([null, null]);
     stop();
+  });
+
+  it('keeps an in-flight list answer across a transient pause and restart', async () => {
+    const response = deferred<Page>();
+    const { mx, gap, listedIds, ready, requests, stop } = setup([response.promise], 600);
+    try {
+      mx.clientRunning = true;
+      gap();
+      expect(appJotaiStore.get(ready)).toBe(false);
+      mx.clientRunning = false;
+      mx.emit(ClientEvent.Sync, SyncState.Stopped, SyncState.Syncing);
+      response.resolve({ chunk: [listedRoot('$missed', 700)] });
+      await settle();
+      mx.clientRunning = true;
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Stopped);
+      await settle();
+      expect(listedIds()).toEqual(['$missed']);
+      expect(appJotaiStore.get(ready)).toBe(true);
+      expect(requests).toEqual([null]);
+    } finally {
+      stop();
+    }
   });
 
   it.each(['list request', 'timeline reset', 'timeline pagination'])(

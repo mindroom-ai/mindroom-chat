@@ -11,18 +11,19 @@ import { useMessageRenderer } from '../../plugins/messageRenderers';
 export const useHiddenQuestionReactions = (
   targetEvent: MatrixEvent | undefined,
   roomId: string,
-  viewerId: string | undefined
+  viewerId: string | undefined,
+  content = targetEvent && getReadableContent(targetEvent)
 ): ReadonlySet<string> => {
-  const keys = questionOptionReactionKeys(targetEvent, viewerId);
+  const keys = questionOptionReactionKeys(targetEvent, viewerId, content);
   const sender = targetEvent?.getSender();
   const plugin = useMessageRenderer(
-    keys.size > 0 && targetEvent && sender
+    keys.size > 0 && targetEvent && sender && content
       ? {
           eventId: targetEvent.getId(),
           roomId,
           type: targetEvent.getType(),
           sender,
-          content: getReadableContent(targetEvent),
+          content,
         }
       : undefined,
     viewerId

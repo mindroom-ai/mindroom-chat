@@ -386,7 +386,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
       let reading = false;
       let stopped = false;
       const isStopped = () =>
-        stopped || !mx.clientRunning || isClientDeactivated(mx) || mx.getRoom(room.roomId) !== room;
+        stopped || isClientDeactivated(mx) || mx.getRoom(room.roomId) !== room;
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
       const read = async () => {
         if (isStopped() || reading || retryTimer !== undefined || pendingTs === undefined) return;

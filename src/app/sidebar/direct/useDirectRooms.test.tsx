@@ -287,7 +287,6 @@ describe('useDirectRooms', () => {
 
   it.each([false, true])('reorders after repairing replies (loaded: %s)', async (loaded) => {
     const { mx, ada, bo } = sdkRooms();
-    mx.clientRunning = true; // The reset below stands in for a running client's sync.
     vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
       chunk: [],
       start: 'fwd',

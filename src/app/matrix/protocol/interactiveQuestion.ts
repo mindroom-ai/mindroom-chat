@@ -127,7 +127,8 @@ export const readRoomQuestionAnswer = (
  */
 export const questionOptionReactionKeys = (
   targetEvent: MatrixEvent | undefined,
-  viewerId: string | undefined
+  viewerId: string | undefined,
+  resolvedContent?: Record<string, unknown>
 ): ReadonlySet<string> => {
   if (
     !targetEvent ||
@@ -136,7 +137,7 @@ export const questionOptionReactionKeys = (
     return NO_KEYS;
   }
   const question = readInteractiveQuestion(
-    getReadableContent(targetEvent),
+    resolvedContent ?? getReadableContent(targetEvent),
     targetEvent.getOriginalContent()
   );
   return question ? new Set(question.options.map((option) => option.key)) : NO_KEYS;

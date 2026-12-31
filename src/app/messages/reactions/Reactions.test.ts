@@ -419,26 +419,22 @@ describe('Reactions', () => {
       ['🔴', chip('@mindroom_code:example.org')],
       ['👍', chip('@maya:example.org')],
     ]);
-    const content = {
+    const resolvedContent = {
+      body: 'Pick a color.',
       'io.mindroom.interactive': {
         question_text: 'Which color?',
         options: { '🔴': 'red', '1': 'red' },
         option_labels: { '🔴': 'Red', '1': 'Red' },
       },
     };
-    const targetEvent = {
-      getId: () => '$event',
-      getType: () => 'm.room.message',
-      getSender: () => '@mindroom_code:example.org',
-      getContent: () => content,
-      getOriginalContent: () => content,
-    } as unknown as MatrixEvent;
+    const targetEvent = reply('@mindroom_code:example.org', { body: 'Pick a color.' });
 
     render(
       React.createElement(Reactions, {
         room: { roomId: '!room:example.org' } as never,
         mEventId: '$event',
         targetEvent,
+        resolvedContent,
         canSendReaction: true,
         relations: relations as never,
         onReactionToggle: vi.fn(),
@@ -446,7 +442,11 @@ describe('Reactions', () => {
     );
 
     expect(useMessageRenderer).toHaveBeenLastCalledWith(
-      expect.objectContaining({ eventId: '$event', sender: '@mindroom_code:example.org' }),
+      expect.objectContaining({
+        eventId: '$event',
+        sender: '@mindroom_code:example.org',
+        content: resolvedContent,
+      }),
       '@maya:example.org'
     );
     expect(reactionRenderSpy.mock.calls.some(([call]) => call.reaction === '🔴')).toBe(
