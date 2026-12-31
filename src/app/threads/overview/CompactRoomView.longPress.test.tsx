@@ -86,12 +86,13 @@ const room = {
   getThread: () => undefined,
   findEventById: (id: string) => roots.get(id),
 } as unknown as Room;
-const list = (threadRootIds: string[], onThreadClick = vi.fn()) => (
+const list = (threadRootIds: string[], onThreadClick = vi.fn(), filterScopeKey?: string) => (
   <CompactRoomView
     room={room}
     threadRootIds={threadRootIds}
     threadRecordMap={new Map()}
     onThreadClick={onThreadClick}
+    filterScopeKey={filterScopeKey}
     compactRoomScrollStateRef={{ current: new Map() }}
   />
 );
@@ -160,6 +161,40 @@ it('opens the Compact thread once when an unrelated button appears under a stati
   expect(clicks).toHaveBeenLastCalledWith(expect.objectContaining({ pointerId: -1 }));
   expect(onThreadClick).toHaveBeenCalledTimes(1);
 });
+
+it.each(['touch lift', 'compatibility click'])(
+  'opens the same Compact thread after a filter update via %s',
+  (activation) => {
+    mockIOSPlatform();
+    const onThreadClick = vi.fn();
+    const { rerender } = render(list(['$a'], onThreadClick, 'before'));
+    const card = cardFor();
+    const leaf = card.querySelector('[title="$a"]')!;
+    const touch = finger(40, 60);
+    const pointerId = -37;
+    beginTouch(leaf, touch, pointerId);
+
+    rerender(list(['$a'], onThreadClick, 'after'));
+    expect(cardFor()).toBe(card);
+    expect(cardFor().querySelector('[title="$a"]')).toBe(leaf);
+
+    if (activation === 'touch lift') {
+      liftTouch(leaf, touch);
+    } else {
+      fireEvent(
+        card,
+        new PointerEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          detail: 1,
+          pointerId,
+          pointerType: 'mouse',
+        })
+      );
+    }
+    expect(onThreadClick).toHaveBeenCalledExactlyOnceWith('$a', undefined, ['$a']);
+  }
+);
 
 it('does not open another Compact thread when the pressed card is filtered out before lift', () => {
   mockIOSPlatform();
