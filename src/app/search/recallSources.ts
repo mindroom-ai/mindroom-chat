@@ -203,13 +203,14 @@ const resolveRecallEdits = (
   room: Room,
   event: MatrixEvent,
   edits: MatrixEvent[],
-  mx?: MatrixClient
+  mx?: MatrixClient,
+  committed = false
 ) => {
   const candidates = [
     ...edits,
     event.replacingEvent(),
     getSerializedReplacementEvent(event),
-    mx ? getSyncedEdit(event.getId()!, mx) : undefined,
+    mx && !committed ? getSyncedEdit(event.getId()!, mx) : undefined,
   ].filter((edit): edit is MatrixEvent => {
     const id = edit?.getId();
     return (
@@ -244,7 +245,8 @@ export function projectRecallMessage(
   edits: MatrixEvent[],
   ignored: Set<string>,
   mx: MatrixClient | undefined,
-  readSidecar?: RecallSidecarReader
+  readSidecar?: RecallSidecarReader,
+  committed?: boolean
 ): RecallDocument | Promise<RecallDocument | undefined> | undefined;
 export function projectRecallMessage(
   room: Room,
@@ -252,7 +254,8 @@ export function projectRecallMessage(
   edits: MatrixEvent[],
   ignored: Set<string>,
   mx?: MatrixClient,
-  readSidecar?: RecallSidecarReader
+  readSidecar?: RecallSidecarReader,
+  committed = false
 ): RecallDocument | Promise<RecallDocument | undefined> | undefined {
   if (!readable(event, room, ignored)) return undefined;
   const eventId = event.getId()!;
@@ -265,7 +268,7 @@ export function projectRecallMessage(
     readAgentNotice(original, event.getTs())
   )
     return undefined;
-  const resolved = resolveRecallEdits(room, event, edits, mx);
+  const resolved = resolveRecallEdits(room, event, edits, mx, committed);
   if (!resolved) return undefined;
   const { shown, content: effective } = resolved;
   if (!isRecord(effective) || !eligibleText(effective, event.getTs())) return undefined;
@@ -310,7 +313,7 @@ export function projectRecallMessage(
     };
   };
   if (!sidecar) return build();
-  const cached = mx && getCachedLongTextContent(sidecar, mx);
+  const cached = !committed && mx && getCachedLongTextContent(sidecar, mx);
   if (cached) return build(cached);
   const owner = getEventAttachmentOwnerForEdit(event, shown);
   return readSidecar && owner ? readSidecar({ ...sidecar, owner }).then(build) : undefined;
@@ -323,7 +326,8 @@ export function projectRecallTitle(
   notice: MatrixEvent,
   edits: MatrixEvent[],
   ignored: Set<string>,
-  mx?: MatrixClient
+  mx?: MatrixClient,
+  committed = false
 ) {
   if (
     !readable(root, room, ignored) ||
@@ -333,7 +337,7 @@ export function projectRecallTitle(
     !isThreadSummaryContent(notice.getOriginalContent())
   )
     return undefined;
-  const resolved = resolveRecallEdits(room, notice, edits, mx);
+  const resolved = resolveRecallEdits(room, notice, edits, mx, committed);
   if (!resolved) return undefined;
   const { shown, content } = resolved;
   if (proseMode(content) !== 'ordinary' || !isThreadSummaryContent(content)) return undefined;
@@ -369,27 +373,4 @@ export function projectRecallTitle(
   return { document, info };
 }
 
-export function splitRecallText(text: string) {
-  const parts: { start: number; end: number }[] = [];
-  let start = 0;
-  const cutsPair = (at: number) =>
-    /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(at - 1, at + 1));
-  while (start < text.length) {
-    let end = Math.min(start + 800, text.length);
-    if (end < text.length) {
-      const nearEnd = text.slice(end - 150, end);
-      const boundary = Math.max(
-        nearEnd.lastIndexOf('. '),
-        nearEnd.lastIndexOf('? '),
-        nearEnd.lastIndexOf('! ')
-      );
-      if (boundary >= 0) end += boundary + 1 - 150;
-      if (cutsPair(end)) end--;
-    }
-    parts.push({ start, end });
-    if (end === text.length) break;
-    start = end - 100;
-    if (cutsPair(start)) start--;
-  }
-  return parts;
-}
+export { splitRecallText } from './recallText';

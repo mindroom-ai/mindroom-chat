@@ -70,11 +70,12 @@ export const recallMatchRanges = (passage: string, terms: ReadonlySet<string>, t
   );
 };
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const limit = 50;
+export const RECALL_LIMIT = 50;
+const limit = RECALL_LIMIT;
 
-const isTitle = (key: string) => key.startsWith('["title",');
+export const isRecallTitle = (key: string) => key.startsWith('["title",');
 export type RecallPut = { key: string; text: string; starts: number[]; ts: number };
-type Document = { text: string; offsets: number[]; starts: number[]; size: number; ts: number };
+type Document = { folded: string; offsets: number[]; starts: number[]; size: number; ts: number };
 
 // These characters decompose to a starter that cannot compose backward.
 const nfkcBoundary =
@@ -90,6 +91,23 @@ const normalizeStarts = (raw: string, starts: number[]) => {
     base = cut;
     return length + raw.slice(base, start).normalize('NFKC').length;
   });
+};
+
+export const prepareRecallText = ({ key, text: raw, starts, ts }: RecallPut) => {
+  const normalized = raw.normalize('NFKC');
+  const normalizedStarts = normalized === raw ? starts : normalizeStarts(raw, starts);
+  const offsets: number[] = [];
+  let folded = ' ';
+  tokenize(normalized, (term, at, end) => {
+    const edge = cjk.test(term) ? end - 1 : at;
+    while ((normalizedStarts[offsets.length] ?? Infinity) <= edge) {
+      const start = normalizedStarts[offsets.length]!;
+      offsets.push(start <= at ? folded.length - 1 : folded.length + start - at);
+    }
+    folded += `${term} `;
+  });
+  const size = 64 + 2 * (key.length + folded.length) + 16 * starts.length;
+  return { folded, starts, offsets, size, ts };
 };
 
 export const PHRASE_TIER = 4;
@@ -122,7 +140,12 @@ export const parseRecallQuery = (query: string) => {
 };
 export type RecallQuery = ReturnType<typeof parseRecallQuery>;
 const folded = (text: string) => ` ${recallTerms(text).join(' ')} `;
-const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uint8Array) => {
+export const matchRecallText = (
+  query: RecallQuery,
+  text: string,
+  title: boolean,
+  strengths?: Uint8Array
+) => {
   const find = (needle: string | undefined) => (needle ? text.indexOf(needle) : -1);
   if (query.required.some((needle) => !text.includes(needle))) return { tier: 0, at: 0 };
   const whole = find(query.required[0] ?? query.whole);
@@ -150,11 +173,11 @@ const match = (query: RecallQuery, text: string, title: boolean, strengths?: Uin
   return { tier: !coverage ? 0 : all ? 2 + Number(wholeWords === coverage) : 1, at };
 };
 export const recallTextTier = (query: RecallQuery, text: string, title = false) =>
-  match(query, folded(text), title).tier;
+  matchRecallText(query, folded(text), title).tier;
 export const compareRecallWords = (a: RecallWordRank, b: RecallWordRank) =>
   b.tier - a.tier ||
   (a.tier === 1 ? b.score - a.score : 0) ||
-  Number(isTitle(b.key)) - Number(isTitle(a.key)) ||
+  Number(isRecallTitle(b.key)) - Number(isRecallTitle(a.key)) ||
   b.ts - a.ts ||
   order(a.key, b.key);
 
@@ -176,7 +199,7 @@ export class RecallIndex {
     const trim = () => {
       if (this.bytes <= budget) return;
       const oldest = [...this.docs]
-        .filter(([key]) => !isTitle(key))
+        .filter(([key]) => !isRecallTitle(key))
         .sort(([a, x], [b, y]) => x.ts - y.ts || order(a, b));
       for (const [key] of oldest) {
         if (this.bytes <= budget * 0.95) break;
@@ -186,21 +209,10 @@ export class RecallIndex {
     };
     for (const { key, text: raw, starts, ts } of puts) {
       this.remove(key);
-      const normalized = raw.normalize('NFKC');
-      const normalizedStarts = normalized === raw ? starts : normalizeStarts(raw, starts);
-      const offsets: number[] = [];
-      let text = ' ';
-      tokenize(normalized, (term, at, end) => {
-        const edge = cjk.test(term) ? end - 1 : at;
-        while ((normalizedStarts[offsets.length] ?? Infinity) <= edge) {
-          const start = normalizedStarts[offsets.length]!;
-          offsets.push(start <= at ? text.length - 1 : text.length + start - at);
-        }
-        text += `${term} `;
-      });
-      const size = 64 + 2 * (key.length + text.length) + 16 * starts.length;
-      if (size > budget && !isTitle(key)) continue;
-      this.docs.set(key, { text, starts, offsets, size, ts });
+      const prepared = prepareRecallText({ key, text: raw, starts, ts });
+      const { size } = prepared;
+      if (size > budget && !isRecallTitle(key)) continue;
+      this.docs.set(key, prepared);
       this.bytes += size;
       evicted.delete(key);
       trim();
@@ -212,6 +224,10 @@ export class RecallIndex {
     };
   }
 
+  documents() {
+    return this.docs.entries();
+  }
+
   search(query: RecallQuery, titlesOnly = false): RecallWordRank[] {
     if (!query.terms.length) return [];
     const frequencies = new Uint32Array(query.terms.length);
@@ -220,10 +236,10 @@ export class RecallIndex {
     const partial: { hit: RecallWordRank; strengths: Uint8Array }[] = [];
     let documents = 0;
     for (const [key, doc] of this.docs) {
-      const title = isTitle(key);
+      const title = isRecallTitle(key);
       if (titlesOnly && !title) continue;
       documents++;
-      const { tier, at } = match(query, doc.text, title, strengths);
+      const { tier, at } = matchRecallText(query, doc.folded, title, strengths);
       if (!tier) continue;
       if (!query.strict) {
         for (let i = 0; i < frequencies.length; i++) {
@@ -252,9 +268,13 @@ export class RecallIndex {
     let remaining = limit;
     for (const hit of ranked) {
       if (hit.tier < 2) break;
-      if (hit.tier >= PHRASE_TIER || !isTitle(hit.key)) continue;
-      const text = this.docs.get(hit.key)!.text;
-      if (hit.tier === 2 && term && (!fourLetters || !match(fourLetters, text, true).tier))
+      if (hit.tier >= PHRASE_TIER || !isRecallTitle(hit.key)) continue;
+      const text = this.docs.get(hit.key)!.folded;
+      if (
+        hit.tier === 2 &&
+        term &&
+        (!fourLetters || !matchRecallText(fourLetters, text, true).tier)
+      )
         continue;
       hit.promoteTitle = true;
       if (--remaining === 0) break;

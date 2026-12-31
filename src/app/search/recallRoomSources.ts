@@ -20,7 +20,7 @@ import {
   getSameSenderBundledEdit,
   getSerializedReplacementEvent,
 } from '../matrix/editEvent';
-import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { isKnownRedactedEventId, mergeRawEventRevisions } from '../matrix/eventRevision';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
 
 /** Own only private wrappers awaiting a key, or awaiting reprojection after a key arrives. */
@@ -109,17 +109,26 @@ export const createRecallRoomSources = (
       ids: string[],
       raw: Map<string, Partial<IEvent>>,
       bundledEdits: Map<string, MatrixEvent>,
-      batchCurrent: () => boolean
+      batchCurrent: () => boolean,
+      committed = false,
+      cacheOptional = false,
+      overlay?: (id: string) => MatrixEvent | undefined
     ) => {
       const events = new Map<string, MatrixEvent>();
       if (!batchCurrent() || !current()) return events;
       const rows = ids.map((id) => {
         const durable = raw.get(id);
-        const live = room.findEventById(id);
+        const found = committed ? undefined : (room.findEventById(id) ?? overlay?.(id));
+        const live = found?.status ? undefined : found;
         const locked = !!live && !live.status && isUndecrypted(live);
         // Never prefer an SDK placeholder over a private decryption of the same wire event.
         const wire =
-          locked && durable?.type !== EventType.RoomMessageEncrypted ? live.event : durable;
+          locked && durable?.type !== EventType.RoomMessageEncrypted
+            ? live.event
+            : durable?.type === EventType.RoomMessage &&
+                live?.getWireType() === EventType.RoomMessage
+              ? mergeRawEventRevisions(live.event, durable)
+              : durable;
         return { id, durable, live, locked, wire };
       });
       const sources = rows.flatMap(({ id, wire, live }) => {
@@ -127,13 +136,18 @@ export const createRecallRoomSources = (
           bundleId(wire),
           bundleId(live?.event),
           live?.replacingEvent()?.getId(),
-          getSyncedEdit(id, mx)?.getId(),
+          committed ? undefined : getSyncedEdit(id, mx)?.getId(),
         ].filter((source): source is string => !!source);
         // Cache notifications may name only an edit, without naming its parent.
-        edits.forEach((edit) => replacementOwners.set(edit, id));
+        if (!committed) edits.forEach((edit) => replacementOwners.set(edit, id));
         return [id, ...edits];
       });
-      const tombstones = await readCachedRedactedEventIds(sessionId, roomId, sources);
+      const tombstones = await readCachedRedactedEventIds(sessionId, roomId, sources).catch(
+        (error: unknown) => {
+          if (!cacheOptional) throw error;
+          return new Set<string>();
+        }
+      );
       if (!batchCurrent() || !current() || mx.getRoom(roomId) !== room) return events;
       tombstones.forEach((id) => {
         if (!isKnownRedactedEventId(room, id)) room.redactedBundledEdits.add(id);
@@ -141,8 +155,7 @@ export const createRecallRoomSources = (
       await Promise.all(
         rows.map(async ({ id, durable, live, locked, wire }) => {
           if (
-            removed.has(id) ||
-            isKnownRedactedEventId(room, id) ||
+            (!committed && (removed.has(id) || isKnownRedactedEventId(room, id))) ||
             durable?.unsigned?.redacted_because ||
             live?.isRedacted()
           ) {
@@ -166,11 +179,13 @@ export const createRecallRoomSources = (
             events.set(id, readableLive);
             return;
           }
-          if (!wire) return;
+          if (!wire || (committed && wire.type !== EventType.RoomMessage)) return;
           const copy = new MatrixEvent({
             ...(wire === live?.event ? cloneRawEvent(wire) : wire),
             room_id: wire.room_id ?? roomId,
           });
+          const liveEdit = live?.replacingEvent();
+          if (liveEdit && !liveEdit.status && replaces(liveEdit)) bundledEdits.set(id, liveEdit);
           const bundle = allowed() ? getSerializedReplacementEvent(copy) : undefined;
           if (bundle && replaces(bundle)) {
             // Consider the detached edit separately, even after the SDK has unlocked the parent.

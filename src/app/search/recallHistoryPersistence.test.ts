@@ -1,0 +1,451 @@
+// @vitest-environment jsdom
+import 'fake-indexeddb/auto';
+import { webcrypto } from 'node:crypto';
+import {
+  ClientEvent,
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+  SyncState,
+} from 'matrix-js-sdk';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as source from '../event-store/cache/eventRepository';
+import * as store from '../event-store/cache/recallRepository';
+import * as attachments from '../event-store/cache/attachmentRepository';
+import { putCachedAttachment } from '../event-store/cache/db/cacheStoreAttachments';
+import { collectEventAttachments } from '../matrix/protocol/eventAttachments';
+import { openCacheStore } from '../event-store/cache/db/cacheStoreDb';
+import { KEYWORD_DOCS, KEYWORD_STORES } from '../event-store/cache/db/cacheStoreSchema';
+import { requestResult } from '../event-store/cache/db/cacheStorePages';
+import {
+  saveRoomEventsToCacheCommitted,
+  saveThreadEventsToCacheCommitted,
+} from '../event-store/cache/db/cacheStoreSaves';
+import { parseRecallQuery } from './recallIndex';
+import { startRecallHistory } from './recallHistory';
+import { recallTargetKey } from './recallSources';
+import * as projection from './recallProjection';
+import * as index from './recallIndex';
+import { createRecallWorkHandler } from './recall.worker';
+
+// Use the production worker protocol, writer, matcher and IDB connection behind an inline transport.
+vi.mock('./recallWorkerClient', async () => {
+  const { createRecallWorkHandler } = await import('./recall.worker');
+  return {
+    createRecallWorker: () => {
+      const handler = createRecallWorkHandler();
+      let pending = Promise.resolve();
+      return {
+        stop: handler.close,
+        send: (work: Parameters<typeof handler.run>[0]) => {
+          const result = pending.then(() => handler.run(work)).catch(() => ({ unavailable: true }));
+          pending = result.then(() => undefined);
+          return result.then((row) => ({ ...row, id: 1 }));
+        },
+      };
+    },
+  };
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const quiet = '!quiet:example.test';
+const active = '!active:example.test';
+const encrypted = '!locked:example.test';
+const viewer = '@reader:example.test';
+const writer = '@writer:example.test';
+const raw = (roomId: string, id: string, body: string) => ({
+  event_id: id,
+  room_id: roomId,
+  sender: writer,
+  origin_server_ts: 2,
+  type: 'm.room.message',
+  content: { msgtype: 'm.text', body },
+});
+const fakeClient = (plainRooms: readonly string[], withEncrypted = false) => {
+  const mx = createClient({ baseUrl: 'https://example.test', userId: viewer });
+  const rooms = [...plainRooms, ...(withEncrypted ? [encrypted] : [])].map((id) => {
+    const room = new Room(id, mx, viewer);
+    room.updateMyMembership(KnownMembership.Join);
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...raw(id, '$created', ''),
+        sender: viewer,
+        state_key: '',
+        type: 'm.room.create',
+        content: { creator: viewer, room_version: '10' },
+      }),
+      ...(id === encrypted
+        ? [
+            new MatrixEvent({
+              ...raw(id, '$encrypted', ''),
+              state_key: '',
+              type: 'm.room.encryption',
+              content: { algorithm: 'm.megolm.v1.aes-sha2' },
+            }),
+          ]
+        : []),
+    ]);
+    return room;
+  });
+  vi.spyOn(mx, 'getRoom').mockImplementation(
+    (id) => rooms.find((room) => room.roomId === id) ?? null
+  );
+  vi.spyOn(mx, 'getRooms').mockReturnValue(rooms);
+  vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+  return { mx, rooms };
+};
+const start = (mx: ReturnType<typeof createClient>, session: string, changed = vi.fn()) =>
+  startRecallHistory(mx, session, changed, vi.fn(), vi.fn());
+const settled = (history: ReturnType<typeof start>) =>
+  vi.waitFor(() => expect(history.coverage()).toMatchObject({ warming: false, limited: false }), {
+    timeout: 3000,
+  });
+
+it('reopens quiet and active downloaded results without reading or preparing unchanged history', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const session = 'persistent-history-runtime';
+  const saved = [
+    raw(quiet, '$quiet', 'quiet dormant signal'),
+    raw(active, '$active', 'active signal'),
+  ];
+  await Promise.all(
+    saved.map((event) => saveRoomEventsToCacheCommitted(session, event.room_id, [event]))
+  );
+  const { mx, rooms } = fakeClient([quiet, active]);
+  const awake = new MatrixEvent(saved[1]);
+  await rooms[1]!.addLiveEvents([awake], { addToState: false });
+  const first = start(mx, session);
+  try {
+    await vi.waitFor(() => expect(first.coverage().passages).toBe(2), { timeout: 3000 });
+    await settled(first);
+    expect(first.entries.size).toBe(0);
+  } finally {
+    first.stop();
+  }
+  const read = vi.spyOn(source, 'loadCachedEventsAcrossRoomScopes');
+  const scan = vi.spyOn(store, 'keywordSourcePage');
+  const projected = vi.spyOn(projection, 'projectRecallBatch');
+  const prepared = vi.spyOn(index, 'prepareRecallText');
+  const again = fakeClient([quiet, active]);
+  await again.rooms[1]!.addLiveEvents(
+    [new MatrixEvent({ ...saved[1], content: { body: 'active signal', msgtype: 'm.text' } })],
+    { addToState: false }
+  );
+  const changed = vi.fn();
+  const second = start(again.mx, session, changed);
+  try {
+    await settled(second);
+    expect(second.entries.size).toBe(0);
+    const ranks = await second.search(parseRecallQuery('signal'), false);
+    expect(ranks?.map(({ key }) => key)).toEqual(
+      saved.map((event) => recallTargetKey('message', event.room_id, event.event_id)).sort()
+    );
+    const hydrated = await second.resolve(
+      ranks!.map(({ key }) => key),
+      true
+    );
+    expect(hydrated.size).toBe(2);
+    expect(second.entries.size).toBe(0);
+    const checked = vi.spyOn(store, 'readSessionTotalCachedBytes');
+    changed.mockClear();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(await second.search(parseRecallQuery('signal'), false)).toEqual(ranks);
+    expect(checked).not.toHaveBeenCalled();
+    for (const probe of [read, scan, projected, prepared]) expect(probe).not.toHaveBeenCalled();
+    await saveRoomEventsToCacheCommitted(session, quiet, [
+      raw(quiet, '$quiet', 'updated dormant signal'),
+    ]);
+    await vi.waitFor(
+      async () => {
+        expect(await second.search(parseRecallQuery('updated'), false)).toHaveLength(1);
+      },
+      { timeout: 3000 }
+    );
+    expect(await second.search(parseRecallQuery('quiet'), false)).toEqual([]);
+    expect(read.mock.calls.flatMap(([, , ids]) => ids)).toEqual(['$quiet']);
+    expect(projected).toHaveBeenCalledOnce();
+    expect(prepared).toHaveBeenCalledOnce();
+  } finally {
+    second.stop();
+  }
+});
+
+it('repairs a committed edit after restart and keeps encrypted room documents out of every keyword store', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const session = 'persistent-history-dirty';
+  await Promise.all([
+    saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$quiet', 'before revision')]),
+    saveRoomEventsToCacheCommitted(session, encrypted, [
+      raw(encrypted, '$private', 'encryptedroom marker'),
+    ]),
+  ]);
+  const first = start(fakeClient([quiet], true).mx, session);
+  try {
+    await settled(first);
+  } finally {
+    first.stop();
+  }
+  await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$quiet', 'after revision')]);
+  const db = (await openCacheStore(session))!;
+  expect(await requestResult(db.transaction(KEYWORD_DOCS).objectStore(KEYWORD_DOCS).count())).toBe(
+    0
+  );
+  const second = start(fakeClient([quiet], true).mx, session);
+  try {
+    await settled(second);
+    expect(await second.search(parseRecallQuery('before'), false)).toEqual([]);
+    expect(await second.search(parseRecallQuery('after'), false)).toHaveLength(1);
+    expect(await second.search(parseRecallQuery('encryptedroom'), false)).toHaveLength(1);
+    const txn = db.transaction([...KEYWORD_STORES]);
+    const keys = await Promise.all(
+      KEYWORD_STORES.map((name) => requestResult(txn.objectStore(name).getAllKeys()))
+    );
+    expect(JSON.stringify(keys)).not.toContain(encrypted);
+  } finally {
+    second.stop();
+  }
+});
+
+it('closes its dedicated cache handle on versionchange without blocking account deletion', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const session = 'persistent-history-worker-delete';
+  const storage = (await store.openRecallKeywordHistory(session))!;
+  const worker = createRecallWorkHandler();
+  expect(
+    await worker.run({ action: 'storage', name: storage.db.name, gate: storage.gate })
+  ).toEqual({});
+  const { deleteCacheStoreDb } = await import('../event-store/cache/db/cacheStoreDb');
+  await deleteCacheStoreDb(session);
+  expect(
+    await worker.run({ action: 'search', query: parseRecallQuery('old'), titlesOnly: false })
+  ).toEqual({ ranks: [], unavailable: true });
+});
+
+it('keeps unknown rooms searchable in RAM and falls back when optional storage cannot open', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const session = 'persistent-history-fallback';
+  await Promise.all([
+    saveRoomEventsToCacheCommitted(session, quiet, [
+      raw(quiet, '$confirmed', 'recognized history'),
+    ]),
+    saveRoomEventsToCacheCommitted(session, active, [
+      raw(active, '$unknown', 'unconfirmed history'),
+    ]),
+  ]);
+  const fixture = () => {
+    const client = fakeClient([quiet, active]);
+    client.rooms[1]!.currentState = new Room(active, client.mx, viewer).currentState;
+    return client.mx;
+  };
+  const first = start(fixture(), session);
+  try {
+    await settled(first);
+    expect(await first.search(parseRecallQuery('history'), false)).toHaveLength(2);
+    expect([...first.entries.keys()]).toEqual([recallTargetKey('message', active, '$unknown')]);
+    const db = (await openCacheStore(session))!;
+    const txn = db.transaction([...KEYWORD_STORES]);
+    const keys = await Promise.all(
+      KEYWORD_STORES.map((name) => requestResult(txn.objectStore(name).getAllKeys()))
+    );
+    expect(JSON.stringify(keys)).not.toContain(active);
+  } finally {
+    first.stop();
+  }
+  vi.spyOn(store, 'openRecallKeywordHistory').mockRejectedValue(
+    new DOMException('Disabled', 'InvalidStateError')
+  );
+  const second = start(fixture(), session);
+  try {
+    await settled(second);
+    expect(await second.search(parseRecallQuery('history'), false)).toHaveLength(2);
+    expect(second.entries.size).toBe(2);
+  } finally {
+    second.stop();
+  }
+});
+
+it('hydrates only winners and their context, including a downloaded meta-only thread root', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const session = 'persistent-title-context';
+  const root = raw(quiet, '$root', 'root content');
+  const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } };
+  const reply = {
+    ...raw(quiet, '$reply', 'reply evidence'),
+    content: { msgtype: 'm.text', body: 'reply evidence', ...relation },
+  };
+  const summary = (text: string) => ({
+    msgtype: 'm.notice',
+    body: text,
+    'io.mindroom.thread_summary': { version: 1, summary: text },
+  });
+  const notice = {
+    ...raw(quiet, '$title', 'original heading'),
+    content: { ...summary('original heading'), ...relation },
+  };
+  expect(
+    await saveThreadEventsToCacheCommitted(session, quiet, '$root', [reply, notice], root)
+  ).toBe(true);
+  const first = start(fakeClient([quiet]).mx, session);
+  try {
+    await settled(first);
+  } finally {
+    first.stop();
+  }
+  const second = start(fakeClient([quiet]).mx, session);
+  try {
+    await settled(second);
+    const titleKey = recallTargetKey('title', quiet, '$root');
+    expect(await second.search(parseRecallQuery('heading'), true)).toMatchObject([
+      { key: titleKey },
+    ]);
+    const winners = await second.search(parseRecallQuery('evidence'), false);
+    expect(winners).toHaveLength(1);
+    const entries = await second.resolve(
+      winners!.map(({ key }) => key),
+      true
+    );
+    expect([...entries.values()].map(({ text }) => text).sort()).toEqual([
+      'original heading',
+      'reply evidence',
+      'root content',
+    ]);
+    expect(second.entries.size).toBe(0);
+    const replace = {
+      ...raw(quiet, '$changed', '* corrected heading'),
+      origin_server_ts: 3,
+      content: {
+        msgtype: 'm.notice',
+        body: '* corrected heading',
+        'm.new_content': summary('corrected heading'),
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$title' },
+      },
+    };
+    await saveThreadEventsToCacheCommitted(session, quiet, '$root', [replace]);
+    await vi.waitFor(async () =>
+      expect(await second.search(parseRecallQuery('corrected'), true)).toMatchObject([
+        { key: titleKey },
+      ])
+    );
+    expect(await second.search(parseRecallQuery('original'), true)).toEqual([]);
+    expect(second.current(entries.get(titleKey)!)).toBe(false);
+  } finally {
+    second.stop();
+  }
+});
+
+it('masks a cached revision for an SDK overlay and retires RAM when the edit commits', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const session = 'persistent-live-overlay';
+  const original = raw(active, '$original', 'before overlay');
+  await saveRoomEventsToCacheCommitted(session, active, [original]);
+  const {
+    mx,
+    rooms: [room],
+  } = fakeClient([active]);
+  await room!.addLiveEvents([new MatrixEvent(original)], { addToState: false });
+  const history = start(mx, session);
+  try {
+    await settled(history);
+    expect(history.entries.size).toBe(0);
+    const edit = {
+      ...raw(active, '$liveedit', '* after overlay'),
+      origin_server_ts: 3,
+      content: {
+        msgtype: 'm.text',
+        body: '* after overlay',
+        'm.new_content': { msgtype: 'm.text', body: 'after overlay' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
+      },
+    };
+    const event = new MatrixEvent(edit);
+    await room!.addLiveEvents([event], { addToState: false });
+    mx.emit(ClientEvent.Event, event);
+    await vi.waitFor(async () =>
+      expect(await history.search(parseRecallQuery('after'), false)).toHaveLength(1)
+    );
+    expect(await history.search(parseRecallQuery('before'), false)).toEqual([]);
+    expect(history.entries.size).toBe(1);
+    await saveRoomEventsToCacheCommitted(session, active, [edit]);
+    await vi.waitFor(async () => {
+      expect(history.entries.size).toBe(0);
+      expect(await history.search(parseRecallQuery('after'), false)).toHaveLength(1);
+    });
+  } finally {
+    history.stop();
+  }
+});
+
+it('repairs a downloaded long-text body once and retains its late passage offset offline', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const session = 'persistent-downloaded-body';
+  const mxcUri = 'mxc://example.test/long-text';
+  const preview = {
+    ...raw(quiet, '$long', 'download preview'),
+    content: {
+      msgtype: 'm.file',
+      body: 'download preview',
+      url: mxcUri,
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    },
+  };
+  const owners = collectEventAttachments([new MatrixEvent(preview)]);
+  const [owner] = owners;
+  expect(owner?.attachments[0]).toMatchObject({ mxcUri, essential: true });
+  await saveRoomEventsToCacheCommitted(
+    session,
+    quiet,
+    [preview],
+    undefined,
+    'partial',
+    undefined,
+    owners
+  );
+  const initial = start(fakeClient([quiet]).mx, session);
+  try {
+    await settled(initial);
+    expect(initial.coverage().passages).toBe(0);
+  } finally {
+    initial.stop();
+  }
+  const body = `${'ordinary prose. '.repeat(150)}recovered harbor`;
+  expect(
+    await putCachedAttachment(
+      session,
+      {
+        mxcUri,
+        mimeType: 'application/json',
+        bytes: new TextEncoder().encode(JSON.stringify({ msgtype: 'm.text', body })).buffer,
+      },
+      { ...owner, essential: true }
+    )
+  ).toBe('committed');
+  const reader = vi.spyOn(attachments, 'readDownloadedLongText');
+  const repaired = start(fakeClient([quiet]).mx, session);
+  let ranks: Awaited<ReturnType<typeof repaired.search>>;
+  try {
+    await settled(repaired);
+    ranks = await repaired.search(parseRecallQuery('"recovered harbor"'), false);
+    expect(ranks).toHaveLength(1);
+    expect(ranks![0]!.start).toBeGreaterThan(1400);
+    expect(reader).toHaveBeenCalledOnce();
+  } finally {
+    repaired.stop();
+  }
+  reader.mockClear();
+  const reopened = start(fakeClient([quiet]).mx, session);
+  try {
+    await settled(reopened);
+    expect(await reopened.search(parseRecallQuery('"recovered harbor"'), false)).toEqual(ranks);
+    expect(reader).not.toHaveBeenCalled();
+  } finally {
+    reopened.stop();
+  }
+});
