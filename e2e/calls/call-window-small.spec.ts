@@ -227,6 +227,31 @@ test('the compact stage and subtitle remain keyboard reachable below stacked cal
   await expect(subtitle).toBeInViewport({ ratio: 1 });
   expect(await subtitleLayout(callWindow)).toEqual({ clipped: false, lines: 2, scrolls: true });
   await expect(avatar(callWindow)).toBeInViewport({ ratio: 1 });
+
+  await page.goto(
+    '/e2e/fixtures/call-window-transcript.html?width=340&height=220&notices=true&subtitle=two'
+  );
+  await page.locator('body[data-fixture-ready]').waitFor({ state: 'attached' });
+  await page.mouse.move(700, 400);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -2500);
+  await page.keyboard.up('Control');
+  await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+  expect(await boxOf(callWindow)).toMatchObject({ width: 340, height: 220 });
+  await expect.poll(() => body.evaluate((element) => element.clientHeight)).toBe(36);
+
+  await callWindow.getByRole('button', { name: 'Close call view' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(body).toBeFocused();
+  await page.keyboard.press('Tab');
+  const playSound = callWindow.getByRole('button', { name: 'Play sound' });
+  await expect(playSound).toBeFocused();
+  expect(
+    await playSound.evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })
+  ).toBe(true);
 });
 
 test('a roomier window keeps overlay room and lets each stacked input notice be dismissed', async ({

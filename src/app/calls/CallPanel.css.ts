@@ -107,6 +107,7 @@ export const Body = style(
         // In a short voice-only body, give the face and subtitle the vertical padding back.
         // The split restores the usual margin when there is room for its overlay.
         paddingBlock: 0,
+        minBlockSize: `calc(2 * ${space.S300})`,
       },
     },
   })
