@@ -19,7 +19,6 @@ const makeEvent = (
   options?: {
     threadRootId?: string;
     txnId?: string;
-    isSending?: boolean;
   }
 ) =>
   ({
@@ -31,23 +30,17 @@ const makeEvent = (
             transaction_id: options.txnId,
           }
         : {},
-    isSending: () => options?.isSending ?? false,
+    isSending: () => false,
     threadRootId: options?.threadRootId,
   }) as unknown as MatrixEvent;
 
-const makeRoom = ({
-  events = [],
-  txnEvents = new Map<string, ReturnType<typeof makeEvent>>(),
-}: {
-  events?: ReturnType<typeof makeEvent>[];
-  txnEvents?: Map<string, ReturnType<typeof makeEvent>>;
-} = {}) => {
+const makeRoom = ({ events = [] }: { events?: ReturnType<typeof makeEvent>[] } = {}) => {
   const listeners = new Map<string | symbol, (...args: unknown[]) => void>();
 
   return {
     roomId: '!room:example.org',
     findEventById: (eventId: string) => events.find((event) => event.getId() === eventId),
-    getEventForTxnId: (txnId: string) => txnEvents.get(txnId),
+    getEventForTxnId: () => undefined,
     getLiveTimeline: () => ({
       getEvents: () => events,
     }),
