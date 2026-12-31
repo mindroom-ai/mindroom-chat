@@ -26,6 +26,12 @@ const ids = {
   privateUrl: 'https://hidden-office.example.io/Museum/exhibit?q=Catalog',
 };
 const execution = 'wf-85e71449be9830ad6f09cd1012ba912a';
+const advances = JSON.parse(fs.readFileSync(new URL('./interAdvanceWidths.json', import.meta.url)));
+const width = (text) => [...text].reduce((sum, c) => sum + advances[c], 0);
+const randomFrom = (seed) => () => {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed / 2 ** 32;
+};
 const reportObject = () => ({ rules: {}, widths: {}, attributes: {} });
 const empty = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anonymize-replay-'));
@@ -342,7 +348,8 @@ test('clones edits, relations, encrypted sidecars, preview cards, live wakes, an
   const p = readJson(out, 'previews.json');
   assert.equal(m.anonymized, true);
   assert.equal(m.capturedAt, '2026-02-13T08:12:11Z');
-  assert.equal(m.viewerDomain, 'viewer.invalid');
+  assert.notEqual(m.viewerDomain, 'matrix.example.org');
+  assert.equal(m.viewerDomain.length, 'matrix.example.org'.length);
   assert.notEqual(m.userId, ids.reader);
   assert.notEqual(m.primaryRoomId, ids.room);
   assert.deepEqual(m.focusedRoomIds, [m.primaryRoomId]);
@@ -671,7 +678,8 @@ test('hides local server, private model tokens and visible integers while retain
     threads: [root],
   } = readJson(out, 'snapshot.json').rooms[m.primaryRoomId];
   const c = root.content;
-  assert.equal(m.viewerDomain, 'viewer.invalid');
+  assert.notEqual(m.viewerDomain, 'matrix.example.org');
+  assert.equal(m.viewerDomain.length, 'matrix.example.org'.length);
   assert.ok(
     [m.userId, m.primaryRoomId, root.sender, ...c['m.mentions'].user_ids].every((id) =>
       id.endsWith(`:${m.viewerDomain}`)
@@ -900,7 +908,7 @@ test('a live splice still fits after a URL alias changes manuscript length', (t)
   const { input, out } = fixture(t);
   const s = readJson(input, 'snapshot.json');
   const c = { v: 1, sid: '1720000000000-1234abcd', seq: 0, reply: ids.root };
-  const md = 'https://matrix.example.org/a';
+  const md = 'https://matrix.example.org:443/a';
   const frame = (content) => ({ type: 'io.mindroom.live', content });
   s.initialSync.rooms.join[ids.room].ephemeral.events.push(
     frame({ ...c, snapshot: { md, reasoning: '', activity: '', tools: [], status: 'streaming' } }),
@@ -971,9 +979,128 @@ test('keeps inline encrypted media keys, URLs and HTML in lockstep', (t) => {
   const m = readJson(out, 'manifest.json');
   const cloned = readJson(out, 'snapshot.json').rooms[m.primaryRoomId].threads[0].content;
   const [[mxc, descriptor]] = Object.entries(cloned['io.mindroom.inline_media']);
-  assert.ok(mxc.startsWith('mxc://viewer.invalid/'));
+  assert.ok(mxc.startsWith(`mxc://${m.viewerDomain}/`));
   assert.ok(cloned.formatted_body.includes(`src="${mxc}"`));
   assert.equal(mxc, descriptor.url);
   assert.notEqual(descriptor.key.k, file.key.k);
   assert.equal(digest(readBlob(out, m, mxc)).toString('base64'), descriptor.hashes.sha256);
+});
+
+test('a saturated vocabulary still yields close substitutes for numbers and short words', () => {
+  const numbers = Array.from({ length: 1000 }, (_, i) => String(i).padStart(3, '0'));
+  const alphabet = [...'abcdefghijklmnopqrstuvwxyz'];
+  const vocabulary = new Set([
+    ...numbers,
+    ...alphabet.flatMap((a) => alphabet.flatMap((b) => alphabet.map((c) => a + b + c))),
+  ]);
+  const report = reportObject();
+  const scrub = createTextScrubber(randomFrom(93), vocabulary, 'example.test', report);
+  const ctx = scrub.context();
+  const rendered = scrub.text(numbers.join(' '), ctx).split(' ');
+  for (const [i, number] of numbers.entries()) {
+    assert.match(rendered[i], /^\d{3}$/);
+    assert.notEqual(rendered[i], number);
+    assert.ok(Math.abs(width(number) - width(rendered[i])) <= 326, number);
+  }
+  assert.ok(report.widths.under0_1px > 700);
+  const word = scrub.text('fox', ctx);
+  assert.notEqual(word, 'fox');
+  assert.ok(Math.abs(width(word) - width('fox')) < 13);
+});
+
+test('a 2,000-character word with hundreds of short digit runs retains its width', () => {
+  const original =
+    Array.from({ length: 499 }, (_, i) => `W${i % 10}m${(i + 3) % 10}`).join('') + 'z483';
+  assert.equal(original.length, 2000);
+  const scrub = createTextScrubber(
+    randomFrom(15),
+    new Set([original.toLowerCase()]),
+    'example.test',
+    reportObject()
+  );
+  const result = scrub.text(original, scrub.context());
+  assert.equal(result.length, original.length);
+  assert.notEqual(result, original);
+  assert.match(result.slice(-3), /^\d{3}$/);
+  assert.notEqual(result.slice(-3), '483');
+  const error = Math.abs(width(original) - width(result));
+  assert.ok(error < 13, `Inter error: ${error} units`);
+});
+
+test('combining marks stay marks and variation selectors and joiners are unchanged', () => {
+  const scrub = createTextScrubber(randomFrom(61), new Set(), 'example.test', reportObject());
+  const original = 'La\u0301men\uFE0Fbru\u200Dn\u{E0100}';
+  const result = scrub.text(original, scrub.context());
+  assert.notEqual(result, original);
+  assert.equal(result.length, original.length);
+  assert.equal(Buffer.byteLength(result), Buffer.byteLength(original));
+  assert.match(result, /^[A-Z][a-z]\p{M}[a-z]{3}\uFE0F[a-z]{3}\u200D[a-z]\u{E0100}$/u);
+});
+
+test('the viewer alias depends only on length and stays consistent in visible IDs', () => {
+  for (const domain of ['orchid.testxy', 'canopy.testxy', 'x', `${'x'.repeat(63)}.example.test`]) {
+    const scrub = createTextScrubber(randomFrom(13), new Set(), domain, reportObject());
+    const agent = `@mindroom_router:${domain}`;
+    const alias = scrub.server(domain);
+    assert.equal(alias.length, Math.max(9, domain.length));
+    assert.match(alias, /^(?:[a-z]{1,63}\.)+invalid$/);
+    if (domain.length === 13) assert.equal(alias, 'viewe.invalid');
+    assert.equal(scrub.id(agent), `@mindroom_router:${alias}`);
+    assert.equal(scrub.text(agent, scrub.context()), `@mindroom_router:${alias}`);
+    assert.equal(new URL(scrub.url(`https://${domain}/a`)).hostname, alias);
+    assert.ok(scrub.id(`mxc://${domain}/abc`).startsWith(`mxc://${alias}/`));
+  }
+});
+
+test('strict cloning treats extra job-handle output as free text', (t) => {
+  const job_id = 'job_orchid_012345';
+  const handle = (status) =>
+    JSON.stringify(
+      {
+        job_id,
+        tool: 'read_file',
+        status,
+        SecretBranch: { status: 'running', kind: 'CanopyKind', DeepSecret: 'Tulip' },
+      },
+      null,
+      2
+    );
+  const { input, out } = fixture(t, {
+    extra: {
+      'io.mindroom.tool_trace': {
+        events: [
+          {
+            type: 'tool_call_completed',
+            tool_name: 'read_file',
+            background_job_id: job_id,
+            result_preview: handle('running'),
+            result: handle('PrivateStatus'),
+          },
+        ],
+      },
+    },
+  });
+  const report = anonymize({ in: input, out, seed: 44 });
+  assert.deepEqual(report.unknownKeys, []);
+  assert.ok(!report.enumFallbacks.some(({ path }) => /result/.test(path)));
+  assert.equal(report.rules.key_collisions ?? 0, 0);
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const [trace] = readJson(out, 'snapshot.json').rooms[primaryRoomId].threads[0].content[
+    'io.mindroom.tool_trace'
+  ].events;
+  const preview = JSON.parse(trace.result_preview);
+  const result = JSON.parse(trace.result);
+  for (const output of [preview, result]) {
+    assert.equal(output.job_id, trace.background_job_id);
+    assert.equal(output.tool, 'read_file');
+    assert.equal(Object.keys(output).length, 4);
+    assert.equal(Object.keys(Object.values(output).at(-1)).length, 3);
+  }
+  assert.equal(preview.status, 'running');
+  assert.match(result.status, /^[A-Z][a-z]{6}[A-Z][a-z]{5}$/);
+  assert.doesNotMatch(
+    trace.result,
+    /PrivateStatus|SecretBranch|CanopyKind|DeepSecret|Tulip|running/
+  );
+  assert.equal(trace.result_preview.split('\n').length, handle('running').split('\n').length);
 });

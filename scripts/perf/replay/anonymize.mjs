@@ -11,7 +11,7 @@ import {
   parseMxcUri,
   previewKey,
 } from './capture.mjs';
-import { collectWords, createTextScrubber, VIEWER_ALIAS } from './anonymize-text.mjs';
+import { collectWords, createTextScrubber } from './anonymize-text.mjs';
 
 const set = (v) => new Set(v.trim().split(/\s+/));
 // Matrix wire keys, capture keys and the MindRoom extensions read by src/app/matrix/protocol.
@@ -706,17 +706,36 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   }
   function scalar(value, key, loc, ctx, root, type) {
     const parent = loc.at(-2);
-    if (key === 'viewerDomain') return VIEWER_ALIAS;
+    if (key === 'viewerDomain') return scrub.viewerAlias;
     if (key === 'via') return scrub.server(value);
     if (key === 'sid' && sidAliases.has(value)) return sidAliases.get(value);
     if (key === 'workflow' && scheduleTypes.has(type)) {
       const decoded = jsonObject(value);
       if (decoded) return JSON.stringify(walk(decoded, loc, ctx, root, type));
     }
-    if (key === 'result_preview' || (key === 'result' && loc.includes('tools'))) {
-      const decoded = jsonObject(value);
-      if (decoded && ['job_id', 'status', 'tool'].every((k) => typeof decoded[k] === 'string'))
-        return JSON.stringify(walk(decoded, loc, ctx, root, type));
+    if (
+      key === 'result_preview' ||
+      (key === 'result' &&
+        loc.some((part) => baseKey(part) === 'tools' || part === 'io.mindroom.tool_trace'))
+    ) {
+      const handle = jsonObject(value);
+      if (
+        typeof handle?.job_id === 'string' &&
+        handle.job_id &&
+        typeof handle.tool === 'string' &&
+        typeof handle.status === 'string'
+      ) {
+        // toolJobHandle.ts reads these fields; the rest belongs to untyped tool output.
+        const fieldAliases = new Map([
+          ['job_id', scrub.id(handle.job_id)],
+          ['tool', scrub.tool(handle.tool)],
+          [
+            'status',
+            enumValues.status.test(handle.status) ? handle.status : scrub.text(handle.status, ctx),
+          ],
+        ]);
+        return scrub.text(value, ctx, { args: key === 'result_preview', fieldAliases });
+      }
     }
     if (/^(?:filename|body|file)$/.test(key) && /^mindroom-paste-[\da-f]{6}\.txt$/.test(value))
       return scrub.pasteName(value);
@@ -779,11 +798,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       scrub.count('trace_preview');
       return scrub.text(value, ctx, { args: true });
     }
-    if (
-      key === 'tool_name' ||
-      key === 'mcp_tool_name' ||
-      (key === 'tool' && /^(?:result_preview|result)$/.test(parent))
-    ) {
+    if (key === 'tool_name' || key === 'mcp_tool_name') {
       scrub.count('tools');
       return scrub.tool(value);
     }

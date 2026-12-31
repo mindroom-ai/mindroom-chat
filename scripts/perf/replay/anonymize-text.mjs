@@ -2,8 +2,7 @@ import fs from 'node:fs';
 import { parseMxcUri } from './capture.mjs';
 
 const set = (v) => new Set(v.trim().split(/\s+/));
-const words = /[\p{L}\p{Nd}\p{M}]+/gu;
-export const VIEWER_ALIAS = 'viewer.invalid';
+const words = /[\p{L}\p{Nd}]+/gu;
 const letters = ['abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '0123456789'];
 // @fontsource-variable/inter inter-latin-wght-normal.woff2, weight 400, 2048 units/em.
 const advances = JSON.parse(fs.readFileSync(new URL('./interAdvanceWidths.json', import.meta.url)));
@@ -65,7 +64,7 @@ const githubParts = set(
 const keepEmoji = set('🔧 ⏳ ⏰ 🎤'); // blocks.ts, toolPositions.ts, scheduled notices and voiceTranscripts.ts.
 const wordEmoji =
   /(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*)/u;
-const pathWords = new RegExp(`${wordEmoji.source}|[\\p{L}\\p{Nd}\\p{M}_-]+`, 'giu');
+const pathWords = new RegExp(`${wordEmoji.source}|[\\p{L}\\p{Nd}_-]+`, 'giu');
 const pathTokens = new RegExp(`(?:%[a-f\\d]{2})+|${pathWords.source}`, 'giu');
 const emojiChoices = [
   '☀☁☂☃☄☏☕☘☠☢☣☮☯♟♨⚓⚔⚕⚖⚗⚙⚛⚜⚡⚪⚫⛅⛄✈✉✊✋✌✍❤⭐',
@@ -272,6 +271,10 @@ export function collectWords(value, vocabulary) {
 /** Share global identifiers, with a separate prose word table per logical message. */
 export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   const pick = (v) => v[Math.floor(random() * v.length)];
+  // Insert label boundaries without adding characters; the shortest valid alias is v.invalid.
+  const stemLength = Math.max(1, Math.min(253, viewerDomain?.length ?? 14) - '.invalid'.length);
+  const stem = 'viewer'.padEnd(stemLength, 'x').slice(0, stemLength);
+  const viewerAlias = `${stem.replace(/(.{62}).(?=.)/g, '$1.')}.invalid`;
   const eventIds = new Map();
   const aliases = new Map(),
     urls = new Map(),
@@ -281,32 +284,46 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   const count = (key) => {
     report.rules[key] = (report.rules[key] ?? 0) + 1;
   };
-  const prohibited = (word, source) =>
-    (word.length >= 3 && word.toLowerCase() === source.toLowerCase()) ||
-    (word.length >= 3 && vocabulary.has(word.toLowerCase())) ||
-    codeWords.has(word);
   function fit(input, context, maxAttempts = 32) {
     const table = context.words;
     count('words');
     if (table.has(input)) return table.get(input);
-    const matches = [...input.matchAll(/\p{Nd}+/gu)];
-    const blocked = (word) =>
-      prohibited(word, input) ||
-      matches.some(({ 0: digits, index }) => word.slice(index, index + digits.length) === digits);
-    if (/^\d+$/.test(input) && [...input].every((digit) => digit === '6' || digit === '9')) {
-      const swapped = input.replace(/./g, (digit) => (digit === '6' ? '9' : '6'));
-      if (!blocked(swapped)) return swapped;
-    }
+    const onlyDigits = /^\p{Nd}+$/u.test(input);
+    const runs = [...input.matchAll(onlyDigits ? /\p{Nd}+/gu : /\p{Nd}{3,}/gu)];
+    const source = input.toLowerCase();
     const ascii = /^[A-Za-z0-9]+$/.test(input);
     const chars = [...input];
     const classes = chars.map(asciiClass);
+    const pools = chars.map((c, i) =>
+      /^[A-Za-z0-9]$/.test(c) ? letters[classes[i]] : unicodePool(c)
+    );
     const target = ascii ? width(input) : 0;
     let best,
-      error = Infinity;
-    for (let i = 0; i < (ascii ? maxAttempts : 20); i++) {
-      const trial = chars.map(
-        (c, j) => pick(/^[A-Za-z0-9]$/.test(c) ? letters[classes[j]] : unicodePool(c)) ?? c
+      error = Infinity,
+      unused = false;
+    const consider = (word, gap) => {
+      const folded = word.toLowerCase();
+      if (
+        gap > error ||
+        folded === source ||
+        codeWords.has(word) ||
+        runs.some(({ 0: digits, index }) => word.slice(index, index + digits.length) === digits)
+      )
+        return;
+      // A coincidental match elsewhere in the source only breaks width ties.
+      const fresh = onlyDigits || !vocabulary.has(folded);
+      if (gap === error && unused && !fresh) return;
+      best = word;
+      error = gap;
+      unused = fresh;
+    };
+    if (/^[69]+$/.test(input))
+      consider(
+        input.replace(/./g, (d) => (d === '6' ? '9' : '6')),
+        0
       );
+    for (let i = 0; i < (ascii ? maxAttempts : 20) && !(error === 0 && unused); i++) {
+      const trial = chars.map((c, j) => pick(pools[j]) ?? c);
       if (ascii && chars.length > 1) {
         const a = Math.floor(random() * chars.length);
         const b = (a + 1 + Math.floor(random() * (chars.length - 1))) % chars.length;
@@ -341,36 +358,44 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         }
         for (let k = Math.max(0, lo - 7); k < Math.min(candidates.length, lo + 8); k++) {
           [trial[a], trial[b]] = candidates[k][1];
-          const word = trial.join(''),
-            gap = Math.abs(candidates[k][0] - remaining);
-          if (gap <= error && !blocked(word)) {
-            best = word;
-            error = gap;
-          }
+          const gap = Math.abs(candidates[k][0] - remaining);
+          if (gap <= error) consider(trial.join(''), gap);
         }
       } else {
-        const word = trial.join(''),
-          gap = ascii ? Math.abs(width(word) - target) : 0;
-        if (gap <= error && !blocked(word)) {
-          best = word;
-          error = gap;
-        }
+        const word = trial.join('');
+        consider(word, ascii ? Math.abs(width(word) - target) : 0);
       }
-      if (error === 0 || (i >= 8 && error <= 1)) break;
+      if (i >= 8 && error <= 1) break;
     }
     if (best === undefined) {
-      // Very small alphabets can exhaust same-script alternatives. Do not copy the source word.
       count('wordShapeFallback');
-      for (let i = 0; i < 64 && (best === undefined || blocked(best)); i++) {
-        best = chars
-          .map((c, j) =>
-            shape(c) === 257 ? pick(letters[classes[j]]) : (pick(unicodePool(c)) ?? c)
-          )
-          .join('');
+      const trial = [...chars];
+      for (const { index } of runs) {
+        const i = ascii ? index : [...input.slice(0, index)].length;
+        const alternatives = [...pools[i]].filter((c) => c !== chars[i]);
+        trial[i] = ascii
+          ? alternatives.reduce((best, c) =>
+              Math.abs(advances[c] - advances[chars[i]]) <
+              Math.abs(advances[best] - advances[chars[i]])
+                ? c
+                : best
+            )
+          : (alternatives[0] ?? chars[i]);
       }
-      if (blocked(best))
+      const word = trial.join('');
+      consider(word, ascii ? Math.abs(width(word) - target) : 0);
+      if (best === undefined) {
+        for (const [i, c] of trial.entries()) {
+          for (const replacement of pools[i]) {
+            if (replacement === c) continue;
+            trial[i] = replacement;
+            consider(trial.join(''), ascii ? Math.abs(advances[replacement] - advances[c]) : 0);
+          }
+          trial[i] = c;
+        }
+      }
+      if (best === undefined)
         throw new Error('No non-source substitute for a word in its Unicode class');
-      if (ascii) error = Math.abs(width(best) - target);
     }
     if (ascii && chars.length >= 3) {
       const bin =
@@ -410,14 +435,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
                   return /[\p{L}\p{Nd}]/u.test(c) ? (pick(unicodePool(c)) ?? c) : c;
                 })
                 .join(''));
-        if (
-          result !== value &&
-          !used.has(result) &&
-          ![...result.matchAll(words)].some(
-            ([w]) => w.length >= 4 && vocabulary.has(w.toLowerCase())
-          )
-        )
-          break;
+        if (result !== value && !used.has(result)) break;
       }
       aliases.set(value, result);
       used.add(result);
@@ -449,7 +467,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   function webHost(v) {
     const [, hostname = v, port = ''] = /^(\[[^\]]+\]|[^:]+)(:\d+)?$/.exec(v) ?? [];
     const plain = hostname.replace(/\.$/, '').toLowerCase();
-    if (plain === viewerDomain?.toLowerCase().replace(/:\d+$/, '')) return VIEWER_ALIAS;
+    if (plain === viewerDomain?.toLowerCase().replace(/:\d+$/, '')) return viewerAlias;
     if (publicHosts.has(plain)) return v;
     if (hosts.has(plain)) return hosts.get(plain) + port;
     // Match the hostname class tested by rich-text/MessageLink.tsx. No generated name resolves
@@ -503,7 +521,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     return result + port;
   }
   function server(v) {
-    if (v.toLowerCase() === viewerDomain?.toLowerCase()) return VIEWER_ALIAS;
+    if (v.toLowerCase() === viewerDomain?.toLowerCase()) return viewerAlias;
     if (publicHosts.has(v.toLowerCase())) return v;
     if (v.startsWith('[') || /^(?:\d+\.){3}\d+(?::\d+)?$/.test(v)) return alias(v, '', 'hex');
     const [host, port] = v.split(':');
@@ -655,7 +673,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       .toLowerCase()
       .split(/[^a-z0-9]+/)
       .some(familyPart);
-    return value.replace(/[\p{L}\p{Nd}\p{M}]+/gu, (part) =>
+    return value.replace(/[\p{L}\p{Nd}]+/gu, (part) =>
       familyPart(part.toLowerCase()) ||
       modelParts.has(part.toLowerCase()) ||
       (publicFamily && /^(?:v?\d{1,4}[bkmt]?)$/i.test(part))
@@ -758,9 +776,10 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       return fit(match, context);
     });
   }
-  function json(value, context, keepTopKeys) {
+  function json(value, context, keepTopKeys, fieldAliases) {
     if (!isJson(value)) return undefined;
-    let depth = 0;
+    let depth = 0,
+      topKey;
     return value.replace(
       /"(?:[^"\\]|\\[^])*"|[[\]{}]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
       (match, offset) => {
@@ -781,10 +800,12 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         }
         const key = /^\s*:/.test(value.slice(offset + match.length));
         const decoded = JSON.parse(match);
-        if (key && depth === 1 && keepTopKeys?.has(decoded)) return match;
-        const output = /^mindroom-paste-/.test(decoded)
-          ? plain(decoded, context)
-          : plain(decoded, context, { code: false });
+        if (key && depth === 1) {
+          topKey = decoded;
+          if (keepTopKeys?.has(decoded) || fieldAliases?.has(decoded)) return match;
+        }
+        const output =
+          (!key && depth === 1 ? fieldAliases?.get(topKey) : undefined) ?? plain(decoded, context);
         if (output === decoded) return match;
         if (output.length !== decoded.length) return JSON.stringify(output);
         let index = 0;
@@ -806,7 +827,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
       const transformed = json(
         value.slice(bom.length),
         context,
-        options.args ? argumentKeys : undefined
+        options.args ? argumentKeys : undefined,
+        options.fieldAliases
       );
       if (transformed !== undefined) return bom + transformed;
     }
@@ -1004,6 +1026,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     plain,
     text,
     url: rewriteUrl,
+    viewerAlias,
     server,
     tool,
     pathPart,
