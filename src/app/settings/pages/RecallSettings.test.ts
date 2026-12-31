@@ -244,27 +244,6 @@ it('keeps an approved provider’s unavailable status visible when setup reopens
   }
 });
 
-it('opens provider setup without a setup hint when meaning search is already automatic', async () => {
-  vi.spyOn(recallFeature, 'useRecallRuntime').mockReturnValue({
-    revision: 0,
-    runtime: {
-      automatic: origin,
-      history: { coverage: vi.fn() },
-      meaning: { status: () => ({ ready: true }) },
-    } as unknown as recallFeature.RecallRuntime,
-  });
-  const view = mountSettings();
-  try {
-    await view.click('recall.keywords');
-    await view.click('recall.meaning');
-    expect(view.picker('recall.provider')).toBeDefined();
-    expect(view.shows('recall.automaticNotice')).toBe(true);
-    expect(view.shows('recall.setupHint')).toBe(false);
-  } finally {
-    view.close();
-  }
-});
-
 const setupActions = ['approve', 'leave the room', 'lose the route'] as const;
 const testProviderSetup = async (next: (typeof setupActions)[number]) => {
   vi.spyOn(MindroomTransport.prototype, 'send')

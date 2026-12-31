@@ -3867,14 +3867,12 @@
     "close": "Tutup pencarian"
   },
   "recall": {
-    "automaticNotice": "Pencarian berdasarkan makna aktif melalui {{host}}.",
     "meaningOffer": "Cari juga berdasarkan makna melalui {{host}}",
     "meaningDisclosure": "Mengirim pencarian serta pesan dan judul dari ruang yang tidak terenkripsi, termasuk pesan langsung.",
     "turnMeaningOn": "Aktifkan",
-    "turnMeaningOff": "Nonaktifkan pencarian berdasarkan makna",
     "dismissMeaning": "Abaikan",
     "title": "Cari riwayat yang diunduh",
-    "description": "Pencarian kata kunci aktif secara bawaan. Temukan pesan lama dan judul utas di Cari apa saja menggunakan riwayat di perangkat ini.",
+    "description": "Cari apa saja dapat mencari pesan lama dan judul utas yang tersimpan di perangkat ini.",
     "off": "Nonaktif",
     "keywords": "Kata kunci",
     "meaning": "Kata kunci + makna",

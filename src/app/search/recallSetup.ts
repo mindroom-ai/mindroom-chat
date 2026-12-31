@@ -1,6 +1,6 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { readOpenIdBinding } from '../matrix/openidAudience';
-import { getAuthoritativeClientConfig, getClientConfig } from '../config/useClientConfig';
+import { getClientConfig } from '../config/useClientConfig';
 import { trustedServerOrigins } from '../computer/agentServer';
 import {
   loadComputerServicePreference,
@@ -14,8 +14,6 @@ import { authorizeRecall, RecallProviderError } from './recallProvider';
 import { inspectRecallServer, recallRoomAdmission } from './recallServer';
 import type { RecallApproval } from './recallSettingsStorage';
 
-export const siteRecallOrigins = (config = getAuthoritativeClientConfig()) =>
-  typeof config === 'object' ? trustedServerOrigins(config.mindroom?.computers) : undefined;
 export const recallRouteCurrent = (mx: MatrixClient, origin: string) => {
   const preference = loadComputerServicePreference(mx.getSafeUserId());
   if (preference === '') return false;

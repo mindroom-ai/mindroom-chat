@@ -184,7 +184,7 @@ Also record index fill time, throughput, peak worker memory, IndexedDB bytes, an
 
 The ranking targets are at least 16 of 20 top-three hits in each paraphrase set after coverage, all unique exact hits ranked first, and no regression on title queries.
 The ranking benchmark has not been run.
-Keywords is on by default based on the timing results below and deterministic exact-match tests, not on meeting those ranking targets.
+Downloaded-history search is off by default, so select **Keywords** in **Settings > Storage & offline > Search downloaded history** for those benchmark runs.
 Require p50 key-to-paint at or below 50 ms and warm direct p95 last-key-to-correct-hit at or below 600 ms including debounce, not just query embedding time.
 
 A shared Linux Chromium benchmark ran five alternating Off/Keywords pairs per viewport with about 25,000 synthetic events in 66 rooms on the same production build.

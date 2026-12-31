@@ -3867,14 +3867,12 @@
     "close": "关闭查找"
   },
   "recall": {
-    "automaticNotice": "已启用通过 {{host}} 进行的语义搜索。",
     "meaningOffer": "也通过 {{host}} 进行语义搜索",
     "meaningDisclosure": "会发送你的搜索查询以及未加密房间中的消息和标题，包括私信。",
     "turnMeaningOn": "启用",
-    "turnMeaningOff": "关闭语义搜索",
     "dismissMeaning": "忽略",
     "title": "搜索已下载的历史记录",
-    "description": "关键词搜索默认开启。使用此设备上的历史记录，在“查找任何内容”中找到旧消息和话题标题。",
+    "description": "“查找任何内容”可以搜索此设备上保存的旧消息和话题标题。",
     "off": "关闭",
     "keywords": "关键词",
     "meaning": "关键词 + 语义",

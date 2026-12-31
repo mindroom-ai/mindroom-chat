@@ -175,7 +175,7 @@ export async function setupRecallFixture(
     const origin = new URL(route.request().url()).origin;
     if (origin === mock.baseUrl && !matrixOffline) return route.continue();
     const appOrigin = /^http:\/\/127\.0\.0\.1:\d+$/.test(origin);
-    if (origin !== mock.baseUrl && appOrigin) return route.continue();
+    if (origin !== mock.baseUrl && appOrigin) return route.fallback();
     return route.abort('internetdisconnected');
   });
   const sessionId = `${encodeURIComponent(mock.baseUrl)}::${encodeURIComponent(READER)}`;

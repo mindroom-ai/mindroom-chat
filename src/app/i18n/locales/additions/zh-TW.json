@@ -3867,14 +3867,12 @@
     "close": "關閉尋找"
   },
   "recall": {
-    "automaticNotice": "已啟用透過 {{host}} 進行的語意搜尋。",
     "meaningOffer": "也透過 {{host}} 進行語意搜尋",
     "meaningDisclosure": "會傳送你的搜尋查詢，以及未加密聊天室中的訊息和標題，包括私訊。",
     "turnMeaningOn": "啟用",
-    "turnMeaningOff": "關閉語意搜尋",
     "dismissMeaning": "忽略",
     "title": "搜尋已下載的記錄",
-    "description": "關鍵字搜尋預設開啟。使用此裝置上的歷史記錄，在「尋找任何內容」中找到舊訊息和討論串標題。",
+    "description": "「尋找任何內容」可以搜尋儲存在此裝置上的舊訊息和討論串標題。",
     "off": "關閉",
     "keywords": "關鍵字",
     "meaning": "關鍵字 + 語意",

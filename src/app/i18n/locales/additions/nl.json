@@ -3993,14 +3993,12 @@
     "close": "Zoeken sluiten"
   },
   "recall": {
-    "automaticNotice": "Zoeken op betekenis via {{host}} staat aan.",
     "meaningOffer": "Zoek ook op betekenis via {{host}}",
     "meaningDisclosure": "Verstuurt je zoekopdrachten en berichten en titels uit niet-versleutelde kamers, inclusief directe berichten.",
     "turnMeaningOn": "Aanzetten",
-    "turnMeaningOff": "Zoeken op betekenis uitzetten",
     "dismissMeaning": "Negeren",
     "title": "Doorzoek gedownloade geschiedenis",
-    "description": "Zoeken op trefwoorden staat standaard aan. Zoek oude berichten en threadtitels in Alles vinden met de geschiedenis op dit apparaat.",
+    "description": "Met Alles vinden kun je zoeken naar oude berichten en threadtitels die op dit apparaat zijn opgeslagen.",
     "off": "Uit",
     "keywords": "Trefwoorden",
     "meaning": "Trefwoorden + betekenis",

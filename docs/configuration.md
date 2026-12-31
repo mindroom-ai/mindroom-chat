@@ -573,8 +573,9 @@ The client reads these keys from the homeserver's `/.well-known/matrix/client`:
 
 ## Search downloaded history
 
-**Keywords** is on by default and adds downloaded messages and thread titles to **Find anything** without sending them or your query to an embedding provider.
-Choose **Off** in **Settings > Storage & offline** to turn it off; ordinary title and server search still work.
+Downloaded-history search is off by default, including on sites that configure a MindRoom server for meaning search.
+Choose **Keywords** under **Settings > Storage & offline > Search downloaded history** to add downloaded messages and thread titles to **Find anything** without sending them or your query to an embedding provider.
+Ordinary title and server search still work when downloaded-history search is off.
 On **All**, titles from downloaded history can fill free places under **Threads** when they reorder the typed words or shorten a word to at least three letters (four for a one-word search).
 A history title that matches the typed phrase stays under **Messages** unless it is already listed under **Threads**.
 **Messages** combines server and downloaded hits, keeps one row per message, and ranks a phrase above the same words in a different order.
@@ -585,18 +586,13 @@ Use the room's offline download to include older events that are not on the devi
 Messages already saved in the device's cache are searchable while you are joined to the room.
 When a saved encrypted message has no key on this device, indexing asks the homeserver's key backup for it, as Chat's background download already does.
 
-When you have not chosen a search mode, **Keywords + meaning** turns on automatically if a fresh site `config.json` names an HTTPS MindRoom server in `mindroom.computers.apiUrl` or `mindroom.computers.trustedApiUrls` and that server has recall enabled and is available under your **Computer service URL** setting.
-Native apps use their bundled config.
-Without fresh site config, Chat does not turn meaning search on automatically.
-Before turning on automatically, meaning search reserves a little local storage so you can turn it off, and stays off if that reservation fails.
-The site config is loaded at startup, so an open tab learns of a server withdrawn from the file on its next start.
-**Find anything** shows which server is in use until you dismiss the notice and lets you turn off meaning search, which keeps **Keywords** selected across reloads and removes the stored meaning-search vectors.
-You can also see the automatic server and change the search mode in **Settings > Storage & offline**.
+To use meaning search, choose **Keywords + meaning** under **Settings > Storage & offline > Search downloaded history**, test the provider, and choose **Allow meaning search**.
+Choosing **Keywords** stops meaning search, removes its stored vectors, and keeps local keyword matches.
 
-On other sites, **Find anything** can offer **Turn on** when an agent in a joined room advertises an HTTPS server with a recall hint and the site and your **Computer service URL** setting allow Chat to use that server.
+When you have not chosen a search mode, **Find anything** can offer **Turn on** if an agent in a joined room advertises an HTTPS server with a recall hint and the site and your **Computer service URL** setting allow Chat to use that server.
 The hint is not trusted and does not cause a request to the server.
 One tap tests and approves that host even if you close **Find anything** while the test is running.
-Dismissing either notice hides it for this account on this device.
+Choose **Dismiss** to hide the offer on this device, or select **Off** in Settings to keep this device’s downloaded-history search off without offers.
 The connection test sends fixed sample text only.
 When meaning search is on, Chat sends eligible downloaded and future message and title text, including unencrypted direct messages, and search queries to the provider.
 Encrypted room content is never sent, and a provider can charge for processing.
@@ -604,7 +600,7 @@ Encrypted room content is never sent, and a provider can charge for processing.
 A MindRoom server must offer recall at its authenticated HTTPS origin.
 Its operator configures embedding access, the model and the provider destination.
 Chat pins the server's signature and vector width and does not follow redirects or fall back to Matrix HTTP or a different host.
-Automatic and one-tap setup try instance-wide access first and, if denied, try up to three joined rooms in which agents advertise that exact origin.
+One-tap setup tries instance-wide access first and, if denied, tries up to three joined rooms in which agents advertise that exact origin.
 In the full settings form, you can choose the access room yourself.
 Chat uses the access room for admission only, not the room where a result was found, and stops using it if the room or agent is no longer available.
 For a **Custom OpenAI-compatible endpoint**, enter the complete embeddings URL, model and any literal prefixes the model expects.
@@ -615,5 +611,4 @@ Browser local-network and mixed-content policies still apply, and redirects are 
 A custom access key is only held in memory, so a keyed provider must be tested and approved again after reopening the app.
 
 Changing an approved destination or model requires new consent.
-If the model changes on an automatically selected server, Chat can discard vectors from the old model and retest on that same site-named origin once before the next start.
 If meaning search fails, keyword search continues without silently resending text to another provider.
