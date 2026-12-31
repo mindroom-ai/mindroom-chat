@@ -18,7 +18,7 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { getSameSenderBundledEdit } from '../editEvent';
+import { getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
 import { isKnownRedactedEventId } from '../eventRevision';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
@@ -69,14 +69,10 @@ const getRootBundle = (thread: Thread) =>
   thread.rootEvent?.getServerAggregatedRelation?.<ThreadBundle>(THREAD_RELATION_TYPE.name);
 
 const wireActivityTs = (root: Partial<IEvent>, bundle?: ThreadBundle): number =>
-  [root, ...bundleKeys.map((key) => bundle?.[key])].reduce((latest, event) => {
-    if (!event) return latest;
-    return Math.max(
-      latest,
-      finiteTs(event.origin_server_ts),
-      finiteTs(getSameSenderBundledEdit(event)?.origin_server_ts)
-    );
-  }, 0);
+  [root, ...bundleKeys.map((key) => bundle?.[key])].reduce(
+    (latest, event) => (event ? Math.max(latest, getBundledEditActivityTs(event)) : latest),
+    0
+  );
 
 const bundleEventChanged = (before?: IEvent, after?: IEvent) =>
   before?.event_id !== after?.event_id ||
@@ -238,7 +234,8 @@ const relistSince = async (
       }
       const ts = wireActivityTs(raw, bundle);
       const thread = raw.event_id ? room.getThread(raw.event_id) : undefined;
-      if (!thread) return { raw, ts, stale: false };
+      // A missing root can share the watermark, with more ties on the next page.
+      if (!thread) return { raw, ts, stale: Boolean(raw.event_id) && since > 0 && ts === since };
       const previous: ThreadBundle | undefined = thread.serverThreadSummary;
       const previousBundle = previous ?? getRootBundle(thread);
       const state = gaps.get(thread);
@@ -274,12 +271,13 @@ const relistSince = async (
     if (isStopped()) break;
     // eslint-disable-next-line no-await-in-loop
     await catchUpThreads(existing.filter(({ catchUp }) => catchUp).map(({ thread }) => thread));
+    // Server order can split ties across pages, even when a page has older roots.
     if (
       !page.end ||
       page.end === from ||
       (since > 0 &&
-        entries.some(({ ts }) => ts <= since) &&
-        !entries.some(({ ts, stale }) => ts <= since && stale))
+        entries.some(({ ts }) => ts < since) &&
+        !entries.some(({ ts, stale }) => ts === since || (ts < since && stale)))
     )
       break;
     from = page.end;

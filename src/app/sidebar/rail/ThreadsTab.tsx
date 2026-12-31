@@ -1,6 +1,6 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { RefCallback } from 'react';
 import { Icon, Icons } from 'folds';
-import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   SidebarAvatar,
@@ -11,27 +11,16 @@ import {
 import { useThreadsNeedsYouCount } from '../../activity/useActivityRows';
 import { ActivityBadge } from '../../activity/ActivityBadge';
 import { useThreadsSelected } from '../../routes/useThreadsSelected';
-import { getThreadsPath } from '../../routes/pathUtils';
 import { useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
 
-type ThreadsTabProps = {
-  /** Lets the navigation panel take the click, given whether Threads is shown; true when it did. */
-  onSelect?: (selected: boolean) => boolean;
-};
-
 /** The Threads button of the icon rail: threads across every room, counting those that wait for you. */
-export function ThreadsTab({ onSelect }: ThreadsTabProps) {
-  const navigate = useNavigate();
+export function ThreadsTab() {
+  const openDestination = useOpenDestination();
   const active = useThreadsSelected();
   const { t } = useTranslation();
   const waiting = useThreadsNeedsYouCount();
   const railMenuProps = useRailVisibilityMenuTrigger('threads');
   const label = waiting > 0 ? t('threadsPage.needsYouLabel', { count: waiting }) : t('nav.threads');
-
-  const openThreads = () => {
-    if (onSelect?.(active)) return;
-    void navigate(getThreadsPath());
-  };
 
   const renderButton = (tooltipAnchor: RefCallback<HTMLElement>) => (
     <SidebarAvatar
@@ -39,7 +28,7 @@ export function ThreadsTab({ onSelect }: ThreadsTabProps) {
       as="button"
       aria-label={label}
       outlined
-      onClick={openThreads}
+      onClick={() => openDestination({ destination: 'page/threads' })}
       {...railMenuProps}
     >
       <Icon filled={active} src={Icons.Thread} />

@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
 import type { LocaleTree } from '../i18n/englishResources';
-import { isSidePanel, type SidePanel } from './sidePanels';
+import { getRoomSidePanelBinding, isSidePanel, type SidePanel } from './sidePanels';
 
 // The plugins' side panels as a room lists them: each `label` that is a key of its plugin's strings
 // in the app's language, any other as the plugin gives it.
@@ -22,6 +22,27 @@ describe('isSidePanel', () => {
     }
     expect(isSidePanel({ ...panel('pr', 'Pull Requests'), placement: 'top' })).toBe(false);
   });
+
+  it('binds declarations to portable links and requires an opt-in for code-only panels', () => {
+    const declared = panel('demo/inspector', 'Inspector');
+    expect(getRoomSidePanelBinding(declared)).toEqual({ id: 'room/panel/plugin/demo/inspector' });
+    expect(getRoomSidePanelBinding({ ...declared, placement: 'none' })).toEqual({
+      excluded: 'ephemeral',
+    });
+    expect(getRoomSidePanelBinding({ ...declared, placement: 'none', navigable: true })).toEqual({
+      id: 'room/panel/plugin/demo/inspector',
+    });
+    expect(getRoomSidePanelBinding({ ...declared, navigable: false })).toEqual({
+      excluded: 'ephemeral',
+    });
+  });
+
+  it.each(['demo/inspector\n', 'demo/inspector/details', 'Demo/inspector', 'demo/inspect.or'])(
+    'excludes an invalid plugin panel destination %j',
+    (id) => {
+      expect(getRoomSidePanelBinding(panel(id, 'Inspector'))).toEqual({ excluded: 'ephemeral' });
+    }
+  );
 
   it('accepts frameControls own and rejects unknown values', () => {
     expect(isSidePanel({ ...panel('pr', 'Pull Requests'), frameControls: undefined })).toBe(true);

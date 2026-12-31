@@ -333,6 +333,10 @@
     "voiceBundleBlocked": "O envio de outro anexo ainda está em curso ou requer atenção. Aguarde, tente novamente ou remova os anexos com falha e volte a enviar esta mensagem."
   },
   "threadActions": {
+    "pinInRoom": "Fixar na sala",
+    "unpinInRoom": "Desafixar da sala",
+    "pinToMySidebar": "Fixar na minha barra lateral",
+    "unpinFromMySidebar": "Desafixar da minha barra lateral",
     "more": "Opções do tópico",
     "open": "Abrir tópico",
     "tags": "Editar etiquetas",
@@ -1701,10 +1705,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Remover",
-        "invite": "Convidar",
-        "settings": "Definições",
-        "leave": "Sair",
         "pinToSidebar": "Afixar na barra lateral",
         "setSuggested": "Definir como sugerido",
         "unpinFromSidebar": "Desafixar da barra lateral",
@@ -2989,8 +2989,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "Ver computador",
-      "openMembers": "Abrir membros",
       "openCanvas": "Abrir painel",
       "canvasDisabled": "Os painéis interativos estão desativados neste app.",
       "canvasDuringCall": "Encerre a chamada para abrir painéis interativos.",

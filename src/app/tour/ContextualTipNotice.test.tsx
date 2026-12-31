@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'events';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
@@ -41,7 +42,6 @@ const makeEntry = (
     isInvolved: false,
     summaryText: id,
     rootPreviewText: id,
-    searchableText: id,
     tags: [],
     generation: 1,
     ...overrides,
@@ -158,7 +158,9 @@ const setup = ({
   render(
     <Provider store={store}>
       <ClientConfigProvider value={config}>
-        <ContextualTipNotice />
+        <DestinationTestProvider>
+          <ContextualTipNotice />
+        </DestinationTestProvider>
       </ClientConfigProvider>
     </Provider>
   );

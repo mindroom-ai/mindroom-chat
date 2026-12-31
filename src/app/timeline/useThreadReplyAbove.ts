@@ -74,11 +74,14 @@ export const threadReplyAboveCandidates = ({
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!;
     const id = event.getId();
-    if (!id || event.isRedacted() || isRowlessTimelineEvent(event) || isHidden(event)) continue;
-    const fold = folds.breaks.get(id);
-    if (fold && !fold.open) anchors.set(id, index + indexOffset);
+    if (!id) continue;
+    const anchorId = folds.closedAnchorById.get(id);
+    const breakRow = anchorId === id ? folds.breaks.get(id)?.row : undefined;
+    const hidden = event.isRedacted() || isRowlessTimelineEvent(event) || isHidden(event);
+    // A closed break can be visible even when its source event is not a reply row.
+    if (anchorId === id && (breakRow || !hidden)) anchors.set(id, index + indexOffset);
     const senderId = event.getSender();
-    if (senderId && id !== threadId && event.threadRootId === threadId) {
+    if (!hidden && senderId && id !== threadId && event.threadRootId === threadId) {
       const base = {
         replyId: id,
         senderId,
@@ -114,16 +117,17 @@ export const threadReplyAboveCandidates = ({
         if (newestBelow !== -Infinity) candidates.push({ ...base, kind: 'streaming' });
       }
     }
-    if (!folds.hiddenIds.has(id) && fold?.open !== false) {
+    if (breakRow) {
+      newestBelow = Math.max(newestBelow, breakRow.lastTs);
+    } else if (!anchorId && !hidden) {
       newestBelow = Math.max(newestBelow, event.getTs());
     }
   }
   // A closed turn's break stands in for its replies; the jump pins the reply and opens its turn.
-  for (const [id, index] of anchors) {
-    const hiddenIds = folds.breaks.get(id)!.fold.hiddenIds;
-    for (const candidate of candidates) {
-      if (hiddenIds.includes(candidate.replyId)) Object.assign(candidate, { anchorId: id, index });
-    }
+  for (const candidate of candidates) {
+    const anchorId = folds.closedAnchorById.get(candidate.replyId);
+    const index = anchorId === undefined ? undefined : anchors.get(anchorId);
+    if (index !== undefined) Object.assign(candidate, { anchorId, index });
   }
   return candidates.sort((a, b) => b.ts - a.ts);
 };
@@ -206,13 +210,7 @@ export const useThreadReplyAbove = ({
         : [];
     return { receiptEvents: collectThreadReceiptEvents(known), finishByReply: byReply };
   }, [candidates, displayOnlyEvent, eventRoom, events, thread, threadId]);
-  const foldedAnchors = useMemo(() => {
-    const anchors = new Map<string, string>();
-    for (const [anchorId, { fold, open }] of folds.breaks) {
-      if (!open) for (const id of fold.hiddenIds) anchors.set(id, anchorId);
-    }
-    return anchors;
-  }, [folds]);
+  const foldedAnchors = folds.closedAnchorById;
   const refresh = () => {
     const allowFinishRead = canReadFinish?.() ?? true;
     const inner = list.ledger.virtualInnerRef.current;

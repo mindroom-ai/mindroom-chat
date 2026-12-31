@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { Text, color, config, toRem } from 'folds';
 import {
   EventStatus,
+  RelationType,
   RoomStateEvent,
   type EventTimelineSet,
   type MatrixClient,
@@ -70,8 +71,9 @@ import {
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
-import { getAiRunInfo, readReplyPhase } from '../../matrix/protocol/aiRun';
+import { getAiRunInfo, readReplyPhase, readStreamStatus } from '../../matrix/protocol/aiRun';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
+import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
 import { useMessageEditDraft } from '../../messages/edit/useMessageEditDraft';
@@ -129,6 +131,7 @@ import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
 import { renderAttachmentSendContent } from './renderAttachmentSendContent';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
+import { projectTimelineReply, visibleTimelineReply } from '../timelineReply';
 
 const roomStateVersions = new WeakMap<RoomState, number>();
 const getRoomStateVersion = (state: RoomState | undefined) => {
@@ -155,6 +158,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   forkTargetRoom?: Room;
   editor: Editor;
   threadId?: string;
+  ownThreadEvents?: readonly MatrixEvent[];
   onOpenThread?: (threadId: string) => void;
   showThreadRepliesInRoom: boolean;
   onStartEdit?: () => void;
@@ -175,24 +179,6 @@ const latestConfirmedOwnMessage = (
 ): MatrixEvent | undefined => {
   const latest = [...events].reverse().find((event) => canEditMessageEvent(client, event));
   return latest && isConfirmedMatrixEventId(latest.getId()) ? latest : undefined;
-};
-
-/**
- * Whether the row quotes what it replies to: a genuine reply (not a thread fallback) to a message
- * that does not show right above it (`previousEventId`, from `foldTimelineRowContexts`). A shelf
- * anchor can stand for multiple runs, so it does not replace a quote of the individual receipt.
- */
-const shouldShowReply = (
-  row: TimelineMessageRow,
-  { workflowRunShelves, pluginGroups }: TimelineMessageData
-): string | undefined => {
-  const replyEventId = genuineReplyEventId(row.event);
-  return replyEventId !== undefined &&
-    (replyEventId !== row.previousEventId ||
-      workflowRunShelves?.byAnchor.has(replyEventId) ||
-      pluginGroups?.byAnchor.has(replyEventId))
-    ? replyEventId
-    : undefined;
 };
 
 /**
@@ -462,6 +448,7 @@ export const useTimelineMessageFeature = ({
   forkTargetRoom,
   editor,
   threadId,
+  ownThreadEvents,
   onOpenThread,
   showThreadRepliesInRoom,
   onStartEdit,
@@ -476,7 +463,10 @@ export const useTimelineMessageFeature = ({
   const matchMessageLink = useMessageLinkMatcher(registeredPlugins, usePluginClientConfig());
   // Reaction pickers offer the emoji of the room, its spaces and the homeserver's emoji room.
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
-  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
+  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft(
+    room,
+    ownThreadEvents
+  );
   const onEditId = useCallback(
     (eventId: string) => {
       onStartEdit?.();
@@ -637,7 +627,7 @@ export const useTimelineMessageFeature = ({
       onOpenTitleSettings?: () => void
     ): ReactNode | null => {
       void trustVersion;
-      if (!threadId || getTimelineMessageKind(event.getType()) !== 'message') return null;
+      if (!threadId || getTimelineMessageKind(event) !== 'message') return null;
       const eventId = event.getId() ?? '';
       const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
       const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
@@ -652,6 +642,53 @@ export const useTimelineMessageFeature = ({
         eventRoom,
         userId ?? undefined,
         prefixThreadId !== undefined ? undefined : onOpenTitleSettings
+      );
+    },
+    [client, room, threadId, trustVersion, userId]
+  );
+
+  const isScheduledPromptRow = useCallback(
+    (event: MatrixEvent, prefix: string | undefined, timelineSet: EventTimelineSet): boolean => {
+      void trustVersion;
+      const id = event.getId();
+      const rootId = prefix ?? threadId;
+      if (
+        !threadId ||
+        !id ||
+        id === rootId ||
+        event.getType() !== 'm.room.message' ||
+        event.getOriginalContent()[SOURCE_KIND_KEY] !== 'scheduled'
+      )
+        return false;
+      const relation = event.getRelation();
+      if (
+        relation?.rel_type !== RelationType.Thread ||
+        relation.event_id !== rootId ||
+        genuineReplyEventId(event)
+      )
+        return false;
+      const eventRoom = rowEventRoom(client, room, event, prefix);
+      if (
+        event.getRoomId() !== eventRoom.roomId ||
+        !isTrustedMindroomAgent(event.getSender(), userId, eventRoom)
+      )
+        return false;
+      const edited = getEditedEvent(id, event, timelineSet);
+      const content = getLatestMessageContent(event, edited);
+      const taskId = content['io.mindroom.scheduled_task_id'];
+      const sendStatus = getSendStateEvent(event, edited).status;
+      return (
+        content[SOURCE_KIND_KEY] === 'scheduled' &&
+        content.msgtype === 'm.text' &&
+        typeof taskId === 'string' &&
+        taskId.trim() !== '' &&
+        typeof content.body === 'string' &&
+        content.body.trim() !== '' &&
+        sendStatus !== EventStatus.NOT_SENT &&
+        !PENDING_SEND_STATUSES.has(sendStatus) &&
+        !getLongTextMxcUri(content) &&
+        !readStreamStatus(content) &&
+        !getAiRunInfo(content)
       );
     },
     [client, room, threadId, trustVersion, userId]
@@ -679,7 +716,7 @@ export const useTimelineMessageFeature = ({
       void roomStateVersion;
       const shelved = options?.shelf;
       const { event, eventId, collapse, highlighted } = row;
-      const kind = getTimelineMessageKind(event.getType());
+      const kind = getTimelineMessageKind(event);
       if (!kind) return null;
       const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
       const rowEditDraft =
@@ -846,7 +883,11 @@ export const useTimelineMessageFeature = ({
         </CollapsibleMessage>
       );
       const cards = data.replyCards?.byReply.get(eventId);
-      const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
+      const reply = visibleTimelineReply(
+        row.reply === undefined ? projectTimelineReply(event) : row.reply,
+        isAgentReply
+      );
+      const replyEventId = reply?.eventId;
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -875,7 +916,7 @@ export const useTimelineMessageFeature = ({
         msgType,
         eventType: event.getType(),
         ts: event.getTs(),
-        edited: !!editedEvent || !!event.replacingEvent(),
+        edited: kind !== 'approval' && (!!editedEvent || !!event.replacingEvent()),
         contentRevisionTs: workflowRunCardUpdatedAt(event, editedEvent),
         pendingSend,
         failedSend,
@@ -1043,6 +1084,7 @@ export const useTimelineMessageFeature = ({
                 <Reply
                   room={eventRoom}
                   replyEventId={replyEventId}
+                  localTarget={reply?.localTarget}
                   threadRootId={event.threadRootId}
                   timelineSet={timelineSet}
                   data-event-id={replyEventId}
@@ -1373,6 +1415,7 @@ export const useTimelineMessageFeature = ({
     captureRowEvents,
     rowRepaintRevision: `${decryptions}:${trustVersion}`,
     isQuietMarkerRow,
+    isScheduledPromptRow,
     joinsQuietMarkerRun,
     forksByPoint,
     forkToRoomDialog,

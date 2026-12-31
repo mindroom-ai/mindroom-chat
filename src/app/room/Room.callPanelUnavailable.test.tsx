@@ -19,7 +19,14 @@ vi.mock('../calls/CallPanel', () => {
 
 const { mx, room } = vi.hoisted(() => {
   const listeners = { on: () => undefined, off: () => undefined, removeListener: () => undefined };
-  const room = { roomId: '!room:example.org', name: 'Standup', ...listeners };
+  const room = {
+    roomId: '!room:example.org',
+    name: 'Standup',
+    client: listeners,
+    getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => null }) }),
+    isSpaceRoom: () => false,
+    ...listeners,
+  };
   return {
     mx: {
       getUserId: () => '@alice:example.org',
@@ -49,7 +56,8 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useOptionalMatrixClient: () => mx,
 }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => [] }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,
   usePowerLevels: () => ({}),
 }));

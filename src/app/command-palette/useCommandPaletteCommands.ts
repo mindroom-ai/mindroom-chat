@@ -9,7 +9,7 @@ import { APP_LANGUAGES } from '../i18n/i18nLanguages';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { getRoomCommands } from '../navigation/roomCommands';
-import { settingsModalAtom } from '../navigation/settingsModal';
+import { useOpenSettings } from '../navigation/useOpenSettings';
 import { settingsAtom } from '../preferences/settings';
 import { getSettingDefinition, getShownSettings } from '../preferences/settingsRegistry';
 import { LAYOUT_CHOICES } from '../settings/pages/Appearance';
@@ -88,6 +88,7 @@ export const useCommandPaletteCommands = ({
 }: CommandPaletteCommandsOptions): CommandPaletteCommands => {
   const { t, i18n } = useTranslation();
   const store = useStore();
+  const openSettings = useOpenSettings();
   const settings = useAtomValue(themeSettingsAtom);
   const { useSystemTheme } = settings;
   // The chosen theme, not the one shown for a look: the check mark stays on what is stored.
@@ -134,14 +135,9 @@ export const useCommandPaletteCommands = ({
                 [settingSwitch.key]: !store.get(themeSettingsAtom)[settingSwitch.key],
               });
             }
-          : () =>
-              store.set(settingsModalAtom, {
-                initialPage: setting.page,
-                initialSetting: setting.id,
-                requestId: `palette:${setting.id}`,
-              }),
+          : () => openSettings({ initialPage: setting.page, initialSetting: setting.id }),
       })),
-    [searchValues, settings, shownSettings, store, t]
+    [openSettings, searchValues, settings, shownSettings, store, t]
   );
 
   const availableThemes = useAtomValue(availableThemesAtom);
@@ -228,11 +224,11 @@ export const useCommandPaletteCommands = ({
   const commands = useMemo(
     () => [
       ...settingRows,
-      ...[themePage, messageLayoutPage, languagePage].flatMap((page) =>
+      ...Object.values(pages).flatMap((page) =>
         tagCommandPalettePageRows(page.title, page.items)
       ),
     ],
-    [languagePage, messageLayoutPage, settingRows, themePage]
+    [pages, settingRows]
   );
 
   const actions = useMemo(() => {

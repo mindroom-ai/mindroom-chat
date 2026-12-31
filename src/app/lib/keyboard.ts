@@ -7,7 +7,7 @@ type KeyEventLike = Pick<
 
 const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
-const hasNoModifiers = (
+export const hasNoModifiers = (
   event: Pick<KeyEventLike, 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>
 ): boolean => !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 
@@ -32,6 +32,19 @@ type ComposingEventLike = Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>
 /** React exposes composition on the native event and normalizes keyCode on the synthetic event. */
 export const isComposingKey = (event: ComposingEventLike): boolean =>
   !!(event.nativeEvent ?? event).isComposing || event.keyCode === 229;
+
+export const isContextMenuKey = (
+  event: Omit<KeyEventLike, 'preventDefault'> &
+    Pick<KeyboardEvent, 'repeat' | 'defaultPrevented'> &
+    ComposingEventLike
+): boolean =>
+  (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) &&
+  !event.defaultPrevented &&
+  !event.repeat &&
+  !event.altKey &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !isComposingKey(event);
 
 type EscapeEventLike = ComposingEventLike &
   Pick<Event, 'stopPropagation'> &

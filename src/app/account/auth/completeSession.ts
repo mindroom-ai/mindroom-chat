@@ -59,6 +59,11 @@ export const openAfterSignIn = (navigate: NavigateFunction): void => {
   void navigate(isInAppPath(redirectPath) ? redirectPath : getHomePath(), { replace: true });
 };
 
+/** Completes navigation only if AuthLayout will stay on the sign-in page. */
+export const finishSignIn = (navigate: NavigateFunction): void => {
+  if (!resolveAuthRouteRedirect(window.location.href)) openAfterSignIn(navigate);
+};
+
 /**
  * Stores the new session, makes it active, and opens the page saved before
  * sign-in (or home), through AuthLayout's redirect unless adding an account.
@@ -107,10 +112,7 @@ export const useCompleteSession = <T extends SessionCredentials>(
       return;
     }
 
-    // AuthLayout sends an active session off the sign-in pages, after this effect, and so opens
-    // the page itself; a navigation from here would lose to its redirect. When adding an account
-    // it stays, and the page opens from here.
-    if (!resolveAuthRouteRedirect(window.location.href)) openAfterSignIn(navigate);
+    finishSignIn(navigate);
   }, [baseUrl, response, navigate]);
 
   return storeFailed;

@@ -1,6 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { config, toRem } from 'folds';
-import { noticeCard, noticeCardOnPage } from '../../ui/noticeSlots.css';
+import { noticeCard, noticeCardOnPage, noticeRowActions } from '../../ui/noticeSlots.css';
 
 export const Card = style({
   ...noticeCard,
@@ -10,6 +10,8 @@ export const Card = style({
   gap: config.space.S200,
   maxInlineSize: toRem(640),
 });
+
+globalStyle(`${Card} > button`, noticeRowActions);
 
 // Keep the message gap, but let the two native touch targets meet edge to edge.
 globalStyle(`${Card} > button + button`, {

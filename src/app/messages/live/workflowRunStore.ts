@@ -35,7 +35,11 @@ export type WorkflowCardRecord = {
   threadId: string | null;
 };
 
-const runKey = (roomId: string, run: string) => `${roomId}\0${run}`;
+export const runKey = (roomId: string, run: string) => `${roomId}\0${run}`;
+const splitRunKey = (key: string) => {
+  const sep = key.indexOf('\0');
+  return [key.slice(0, sep), key.slice(sep + 1)] as const;
+};
 const agentFromSender = (sender: string) => {
   const local = sender.startsWith('@') ? (sender.slice(1).split(':')[0] ?? sender) : sender;
   return local.startsWith('mindroom_') ? local.slice('mindroom_'.length) : local;
@@ -120,7 +124,7 @@ export class WorkflowRunStore {
 
   private readonly cardOrder = new Set<string>();
 
-  private readonly pins = new Map<string, number>();
+  private panelRuns = new Set<string>();
 
   private slot(roomId: string, run: string): RunSlot {
     let runs = this.rooms.get(roomId);
@@ -179,20 +183,17 @@ export class WorkflowRunStore {
     this.changed(roomId);
   }
 
-  /** Keeps a run's card graph retained while an inspector/panel is open on it. */
-  public pin(roomId: string, run: string): () => void {
-    const key = runKey(roomId, run);
-    this.pins.set(key, (this.pins.get(key) ?? 0) + 1);
-    return () => {
-      const next = (this.pins.get(key) ?? 1) - 1;
-      if (next > 0) this.pins.set(key, next);
-      else {
-        this.pins.delete(key);
-        const s = this.rooms.get(roomId)?.get(run);
-        if (s?.card && !s.live) this.scheduleExpiry(roomId, run, WORKFLOW_RUN_KEPT_MS);
-        this.evictCards();
-      }
-    };
+  /** Protects published graphs from expiry or eviction while their panels are open. */
+  public setPanelRuns(open: Set<string>): void {
+    const previous = this.panelRuns;
+    this.panelRuns = open;
+    for (const key of previous) {
+      if (open.has(key)) continue;
+      const [roomId, run] = splitRunKey(key);
+      const slot = this.rooms.get(roomId)?.get(run);
+      if (slot?.card && !slot.live) this.scheduleExpiry(roomId, run, WORKFLOW_RUN_KEPT_MS);
+    }
+    this.evictCards();
   }
 
   public get(roomId: string, run: string) {
@@ -233,7 +234,7 @@ export class WorkflowRunStore {
     this.timers.clear();
     this.rooms.clear();
     this.cardOrder.clear();
-    this.pins.clear();
+    this.panelRuns.clear();
     roomIds.forEach((id) => this.listeners.get(id)?.forEach((fn) => fn()));
   }
 
@@ -301,16 +302,15 @@ export class WorkflowRunStore {
     const runs = this.rooms.get(roomId);
     if (!runs) return;
     for (const [run, s] of [...runs]) {
-      if (s.card && !s.live && !this.pins.has(runKey(roomId, run))) this.dropCard(roomId, run);
+      if (s.card && !s.live && !this.panelRuns.has(runKey(roomId, run))) this.dropCard(roomId, run);
     }
   }
 
   private evictCards(): void {
-    for (const key of this.cardOrder) {
-      if (this.cardOrder.size <= MAX_CACHED_CARDS) break;
-      if (this.pins.has(key)) continue;
-      const sep = key.indexOf('\0');
-      if (sep > 0) this.dropCard(key.slice(0, sep), key.slice(sep + 1));
+    const unpinned = [...this.cardOrder].filter((key) => !this.panelRuns.has(key));
+    for (const key of unpinned.slice(0, -MAX_CACHED_CARDS)) {
+      const [roomId, run] = splitRunKey(key);
+      if (roomId) this.dropCard(roomId, run);
     }
   }
 
@@ -327,7 +327,7 @@ export class WorkflowRunStore {
       return;
     }
     s.live = undefined;
-    if (s.card && !this.pins.has(key)) {
+    if (s.card && !this.panelRuns.has(key)) {
       s.card = undefined;
       this.cardOrder.delete(key);
     }

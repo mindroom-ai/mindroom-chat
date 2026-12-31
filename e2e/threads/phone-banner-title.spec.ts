@@ -784,7 +784,7 @@ test("a phone's banner card keeps back, the whole title, the marker, Resolve and
     // More holds the pin and, at its top, the tags; Edit tags has nothing left to open.
     const menu = await openMenuWithTags(page, THREADS.long.tags);
     await expect(menu).toHaveAccessibleName('Thread options');
-    await expect(menu.getByRole('menuitem', { name: 'Pin thread' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Pin in room' })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: 'Edit tags' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);

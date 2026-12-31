@@ -17,7 +17,7 @@ import {
 } from '../../event-store/threads/threadEditBackfill';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 import { useThreadApprovals } from '../../approvals/ThreadApprovalProvider';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 
 const MAX_CONCURRENT_THREAD_EDIT_REPAIRS = 4;
 
@@ -107,7 +107,7 @@ export const useThreadEditBackfillController = ({
       return (
         !!id &&
         !inFlight.has(id) &&
-        !(approvalRepairOwned && mEvent.getType() === MINDROOM_TOOL_APPROVAL_EVENT) &&
+        !(approvalRepairOwned && isToolApprovalEvent(mEvent)) &&
         shouldFetchThreadEditBackfill(
           mEvent,
           threadEditFetchAttemptedRef.current,

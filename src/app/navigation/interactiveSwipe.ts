@@ -5,6 +5,7 @@ import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepT
 import { hasOpenOverlay, OVERLAY_SELECTOR } from '../lib/openOverlay';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { isIOSStandaloneWebApp } from '../native/nativeSso';
+import { touchOnly } from '../ui/styles/pointerMedia';
 import {
   createSwipeTracker,
   EDGE_DISCRETE_MIN_PX,
@@ -880,6 +881,13 @@ const handleWindowTouchStartCapture = (event: TouchEvent) => {
   abortActiveGesture();
 };
 
+// Reserve the revealed thumb on touch-only devices, matching InsetScrollbar's media query.
+// Hybrid thumbs are still hit-testable when faded and must not block navigation swipes.
+const startsOnTouchOnlyScrollbarThumb = (event: TouchEvent) =>
+  event.target instanceof Element &&
+  !!event.target.closest('[data-scrollbar-thumb]') &&
+  window.matchMedia(touchOnly).matches;
+
 const handleWindowTouchStart = (event: TouchEventWithFlag) => {
   if (claimedTouchStartEvents.has(event)) return;
   if (activeGesture) {
@@ -893,7 +901,13 @@ const handleWindowTouchStart = (event: TouchEventWithFlag) => {
     abortActiveGesture();
   }
   if (activeSettle || interactivePhoneSlideClaimed) return;
-  if (event[HANDLED_EVENT_FLAG] || event.touches.length !== 1) return;
+  if (
+    event[HANDLED_EVENT_FLAG] ||
+    event.touches.length !== 1 ||
+    startsOnTouchOnlyScrollbarThumb(event)
+  ) {
+    return;
+  }
 
   const touch = event.touches[0];
   if (!touch) return;
@@ -1141,7 +1155,7 @@ export const useInteractiveSwipe = ({
         abortActiveGesture();
       }
       if (activeSettle) return;
-      if (event.touches.length !== 1) return;
+      if (event.touches.length !== 1 || startsOnTouchOnlyScrollbarThumb(event)) return;
 
       const touch = event.touches[0];
       if (!touch) return;

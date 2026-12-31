@@ -26,10 +26,7 @@ import { WorkflowRunCard } from '../../src/app/messages/workflow-run/WorkflowRun
 import { WorkflowRunShelf } from '../../src/app/messages/workflow-run/WorkflowRunShelf';
 import { planWorkflowRunShelves } from '../../src/app/messages/workflow-run/workflowRunShelves';
 import { workflowEvent } from '../../src/app/messages/workflow-run/workflowRunEvents.test-utils';
-import {
-  closeWorkflowRunPanel,
-  workflowRunPanelAtom,
-} from '../../src/app/navigation/workflowPanel';
+import { pendingRoomDestinationAtom } from '../../src/app/navigation/destinationContext';
 import { WorkflowQuestionCard } from '../../src/app/messages/workflow-run/WorkflowQuestionCard';
 import { BackgroundJobRow } from '../../src/app/background-jobs/BackgroundJobRow';
 import { WorkflowPanel } from '../../src/app/subagents/workflow/WorkflowPanel';
@@ -532,7 +529,11 @@ const questions: WorkflowRunQuestion[] = [
 function Fixture() {
   const { mx, room, workflowEntry } = useMemo(() => createFixtureClient(), []);
   const store = useMemo(() => createStore(), []);
-  const openedGraph = useAtomValue(workflowRunPanelAtom, { store });
+  const pending = useAtomValue(pendingRoomDestinationAtom, { store });
+  const openedRun =
+    pending && 'id' in pending && pending.id === 'workflow' && typeof pending.request === 'string'
+      ? pending.request
+      : undefined;
   const [closedNotice, setClosedNotice] = useState(false);
   const rtl = params.get('dir') === 'rtl' || params.get('lang') === 'ar';
   const surface = params.get('surface') ?? 'cards';
@@ -588,13 +589,13 @@ function Fixture() {
                 senderName={stressLayout ? 'Sample Automation Agent' : undefined}
               />
             </section>
-            {openedGraph && (
+            {openedRun && (
               <div style={{ display: 'flex', blockSize: 360, flexShrink: 0 }}>
                 <WorkflowPanel
                   room={room}
-                  run={openedGraph.run}
+                  run={openedRun}
                   threadId={THREAD_ID}
-                  onClose={() => closeWorkflowRunPanel(store, ROOM_ID)}
+                  onClose={() => store.set(pendingRoomDestinationAtom, undefined)}
                 />
               </div>
             )}

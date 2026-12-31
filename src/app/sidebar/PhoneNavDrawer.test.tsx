@@ -12,6 +12,7 @@ import {
   RouterProvider,
   createMemoryRouter,
   useLocation,
+  useNavigate,
 } from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
@@ -32,6 +33,7 @@ import {
   skipActiveLiveSlide,
 } from '../navigation/phonePageSlide';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { edgeSwipeBackCountAtom, useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -346,13 +348,16 @@ describe('PhoneNavDrawer', () => {
     function HomeShell() {
       useNavToActivePathMapper('home', true);
       const { pathname } = useLocation();
+      const navigate = useNavigate();
       return (
         <>
           <button id={PHONE_NAV_MENU_BUTTON_ID} type="button" onClick={toggleDrawer}>
             Menu
           </button>
           {pathname === '/home/' ? <HomeSectionRoot /> : <main>Harbor Plans</main>}
-          <PhoneNavDrawer nav={<HomeTab onSelect={() => false} />} />
+          <DestinationTestProvider navigate={(path) => void navigate(path)}>
+            <PhoneNavDrawer nav={<HomeTab onSelect={() => false} />} />
+          </DestinationTestProvider>
         </>
       );
     }

@@ -11,7 +11,6 @@ import type { NavigateRoomThreadOptions } from '../navigation/threadNavigation';
 import type { NavigateOptions } from 'react-router-dom';
 import { getInitialTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
-import { countsRoomRows } from './roomTimelineClassicRows';
 
 type OpenEventHandler = (
   eventId: string,
@@ -23,9 +22,6 @@ export type RoomTimelineNavigationControllerOptions = {
   /** Event the route focuses (a permalink), if any. */
   eventId?: string;
   handleOpenEvent: OpenEventHandler;
-  hideMembershipEvents?: boolean;
-  hideNickAvatarEvents?: boolean;
-  ignoredUsersSet?: Set<string>;
   navigateRoom?: (roomId: string, eventId?: string, opts?: NavigateOptions) => void;
   navigateRoomThread: (
     roomId: string,
@@ -34,21 +30,15 @@ export type RoomTimelineNavigationControllerOptions = {
     opts?: NavigateRoomThreadOptions
   ) => void;
   room: Room;
-  prefetchDepth?: number;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   setAtBottom: Dispatch<SetStateAction<boolean>>;
   setTimeline?: Dispatch<SetStateAction<Timeline>>;
-  showHiddenEvents?: boolean;
-  /** Classic (Full) rooms render thread replies inline. */
-  showThreadRepliesInRoom?: boolean;
   threadId?: string;
   /** Read marker of the room, for Jump to Unread. */
   readUptoEventId?: string;
 };
 
 /** Jump to Latest, Jump to Unread, and reply-quote navigation for the room or thread timeline. */
-const EMPTY_IGNORED = new Set<string>();
-
 export const useRoomTimelineNavigationController = (o: RoomTimelineNavigationControllerOptions) => {
   const { handleOpenEvent, readUptoEventId, scrollToBottomRef, setAtBottom } = o;
   const optsRef = useLatestRef(o);
@@ -57,18 +47,7 @@ export const useRoomTimelineNavigationController = (o: RoomTimelineNavigationCon
     const leavePermalink = Boolean(cur.eventId);
     if (!cur.threadId) {
       if (leavePermalink) cur.navigateRoom?.(cur.room.roomId, undefined, { replace: true });
-      cur.setTimeline?.(
-        countsRoomRows(
-          getInitialTimeline(cur.room, cur.prefetchDepth ?? 0, {
-            hideMembershipEvents: cur.hideMembershipEvents ?? false,
-            hideNickAvatarEvents: cur.hideNickAvatarEvents ?? false,
-            ignoredUsersSet: cur.ignoredUsersSet ?? EMPTY_IGNORED,
-            showHiddenEvents: cur.showHiddenEvents ?? false,
-            showThreadRepliesInRoom: cur.showThreadRepliesInRoom,
-            threadId: undefined,
-          })
-        )
-      );
+      cur.setTimeline?.(getInitialTimeline(cur.room));
     } else if (leavePermalink) {
       cur.navigateRoomThread(cur.room.roomId, cur.threadId, undefined, {
         replace: true,

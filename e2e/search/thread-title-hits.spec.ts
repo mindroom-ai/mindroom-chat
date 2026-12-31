@@ -142,6 +142,20 @@ test('the search page lists the titles once, as the current one, and it opens th
   expect(decodeURIComponent(page.url())).not.toContain(last);
 });
 
+test('quotes on the search page follow the current title', async ({ page }) => {
+  await login(page);
+  const quoted = (text: string) =>
+    page.goto(`/home/search/?${new URLSearchParams({ term: `"${text}"`, global: 'true' })}`);
+  const hits = page.locator('article');
+  await quoted('launch roadmap');
+  await expect(hits).toHaveCount(1, { timeout: 30_000 });
+  await expect(hits).toContainText('Launch roadmap: beta in June, launch in July');
+  // An earlier title of the same thread.
+  await quoted('roadmap sketch');
+  await expect(page.getByText('No results found for')).toBeVisible({ timeout: 30_000 });
+  await expect(hits).toHaveCount(0);
+});
+
 test('the palette lists the thread once per tab', async ({ page }) => {
   await login(page);
   await pressPaletteShortcut(page);
@@ -157,8 +171,15 @@ test('the palette lists the thread once per tab', async ({ page }) => {
     .getByRole('tablist')
     .getByRole('tab', { name: 'Messages', exact: true })
     .click();
-  await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toContainText('Launch roadmap: beta in June, launch in July');
+  const hits = rows.or(threads);
+  const currentTitle = 'Launch roadmap: beta in June, launch in July';
+  await expect(hits).toHaveCount(3);
+  await expect(hits.first()).toContainText(currentTitle);
+  // The reply's row ends with the thread's title; only the thread's own row starts with it.
+  await expect(
+    palette(page).getByRole('option', { name: new RegExp(`^${currentTitle}`) })
+  ).toHaveCount(1);
+  await expect(hits.filter({ hasText: 'Beta roadmap' })).toHaveCount(0);
 });
 
 test('a title the word has left still lists the thread once, by the title it has now', async ({

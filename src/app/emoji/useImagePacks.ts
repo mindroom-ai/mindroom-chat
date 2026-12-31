@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MatrixClient, MatrixEvent, Room, RoomStateEvent } from 'matrix-js-sdk';
 import { AccountDataEvent } from '../matrix/types/accountData';
 import { StateEvent } from '../matrix/types/room';
-import { ImageUsage } from './custom/types';
+import { ImageUsage, roomPackKey } from './custom/types';
 import { ImagePack } from './custom/ImagePack';
 import { getGlobalImagePacks, getRoomImagePacks, getUserImagePack } from './custom/utils';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -89,8 +89,7 @@ const useGlobalImagePacks = (): ImagePack[] => {
 };
 
 // A room pack is one pack wherever it is listed; only the user's own pack has no address.
-const packKey = (pack: ImagePack): string =>
-  pack.address ? JSON.stringify([pack.address.roomId, pack.address.stateKey]) : pack.id;
+const packKey = (pack: ImagePack): string => (pack.address ? roomPackKey(pack.address) : pack.id);
 
 /**
  * The packs to offer for `usage`: the account's own pack, then the packs it enabled everywhere,

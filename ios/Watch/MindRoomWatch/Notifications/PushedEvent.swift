@@ -60,6 +60,7 @@ enum PushedEvent {
             case .message: break
             }
         }
+        guard !ApprovalCard.isApprovalEvent(event) else { return nil }
         // The message as its sender's newest edit that can be read says it.
         let sender = event["sender"] as? String
         let latestEdit = jsons.dropFirst().compactMap(parse)

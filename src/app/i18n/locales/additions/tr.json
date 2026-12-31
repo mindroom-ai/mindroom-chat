@@ -221,6 +221,8 @@
       "privacyNote": "Yalnızca bu mesaj veya sonraki bir mesaj için herkese açık okundu bilgisi gönderenler gösterilir. Okundu bilgisini gizleyen veya kapatan kişiler listelenmez. Okundu bilgisi, kişinin içeriği okuduğunu veya okuduğunu teyit ettiğini garanti etmez."
     },
     "imagePackContent": {
+      "staleDraft": "Bu paket başka bir yerde değiştirildi. En son sürümü görmek ve düzenlemelerinizi atmak için Sıfırla’yı seçin.",
+      "staleForm": "Bu paket başka bir yerde değiştirildi. Bekleyen paket değişikliklerini korumak için düzenleyicide İptal’i seçin.",
       "uploadFailed": "Görseller yüklenemedi. Tekrar deneyin.",
       "noImages": "Henüz görsel yok."
     },
@@ -600,25 +602,68 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "Davetler",
+      "featured": "Öne çıkan odalar",
+      "search": "Mesaj ara",
+      "joinRoom": "Bir odaya katıl",
+      "directCreate": "Doğrudan sohbet başlat",
+      "members": "Üyeler",
+      "roomSettings": "Oda ayarları",
+      "general": "Genel",
+      "mindroom": "MindRoom",
+      "permissions": "İzinler",
+      "emojisStickers": "Emojiler ve çıkartmalar",
+      "triggers": "Tetikleyiciler",
+      "schedules": "Zamanlanmış görevler",
+      "pins": "Sabitlenmiş mesajlar",
+      "jumpToTime": "Zamana git",
+      "commandPalette": "Her şeyi bul",
+      "shortcuts": "Klavye kısayolları",
+      "help": "Yardım ve rehberler",
+      "agents": "Ajanlar",
+      "models": "Modeller",
+      "keys": "API anahtarları",
+      "contacts": "Kişiler",
+      "apps": "Uygulamalar",
+      "pluginPanel": "Etkin eklentinin oda paneli",
+      "pluginPage": "Etkin eklentinin sayfası",
+      "openLink": "Uygulama içi bağlantı",
+      "noticeTitle": "Bu hedef açılamıyor",
+      "unfinishedWork": "Mevcut çalışmanızı tamamlayın veya iptal edin, ardından tekrar deneyin.",
+      "unknown": "MindRoom Chat’in bu sürümü bu hedefi tanımıyor.",
+      "invalid": "Bu hedefte geçersiz veya desteklenmeyen seçenekler var.",
+      "platform": "Bu hedef bu platformda kullanılamıyor.",
+      "unavailable": "Bu hedef burada kullanılamıyor.",
+      "roomRequired": "Bu hedefi kullanmak için katıldığınız bir odayı açın.",
+      "roomUnavailable": "Hedef oda veya konu kullanılamıyor.",
+      "pluginUnavailable": "Hiçbir etkin eklenti bu hedefi sunmuyor.",
+      "permission": "Bu hedefi burada açma izniniz yok.",
+      "agentScope": "İstek ilgili oda, konu veya ajanla eşleşmiyor.",
+      "locked": "Bir ajanın isteğini açmadan önce bilgisayarın kontrolünü bırakın."
+    },
     "desktopProfiles": {
-      "title": "Profiller",
+      "title": "Ayrı uygulamalar",
       "close": "Kapat",
-      "description": "Her profil kendi simgesi ve hesapları olan ayrı bir uygulama açar.",
-      "current": "Geçerli",
+      "description": "Her ayrı uygulamanın kendi simgesi ve hesapları vardır.",
+      "current": "Bu uygulama",
       "open": "Aç",
       "edit": "Düzenle",
-      "name": "Profil adı",
+      "name": "Uygulama adı",
       "icon": "Uygulama simgesi",
       "chooseImage": "Resim seç…",
       "openOnLaunch": "Başlangıçta aç",
       "delete": "Sil",
       "cancel": "İptal",
       "save": "Kaydet",
-      "create": "Yeni profil",
+      "create": "Yeni ayrı uygulama",
       "confirmDelete": "{{name}} ve yerel hesapları ile verileri bu cihazdan silinsin mi?",
-      "running": "Silmeden önce bu profili kapatın.",
+      "running": "Silmeden önce bu uygulamayı kapatın.",
       "invalidImage": "Her bir kenarı 64 ile 8192 piksel arasında, en fazla 10 MB boyutunda bir PNG veya JPEG seçin.",
-      "error": "Profil işlemi tamamlanamadı. Yeniden deneyin.",
+      "error": "Ayrı uygulamadaki işlem tamamlanamadı. Tekrar deneyin.",
+      "openAccountAria": "{{name}} hesabını ayrı uygulama olarak aç",
+      "manage": "Ayrı uygulamalar…",
+      "accountCopy": "Bu hesabın kendi uygulaması var. Bu kopyayı kaldırmadan önce o uygulamayı doğrulayın ve şifreli mesajlarını kontrol edin.",
       "presets": {
         "teal": "Camgöbeği",
         "cobalt": "Kobalt",
@@ -646,6 +691,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Çalışma alanı teması",
+        "glassBlur": "Cam bulanıklığı",
+        "resetGlassBlur": "Sıfırla",
         "conversations": "Sohbetler",
         "applyThemeToConversations": "Temayı sohbetlere uygula",
         "applyThemeDescription": "Sohbetler dâhil uygulamanın tamamında çalışma alanının renklerini kullan.",
@@ -771,6 +818,7 @@
       "keywords": {
         "theme": "karanlık mod, aydınlık mod, gece modu, renkler",
         "zoom": "metin boyutu, yazı tipi boyutu, ölçek, büyüt, küçült",
+        "glassBlur": "bulanık, buzlu cam, saydamlık, arka plan, menüler",
         "layout": "baloncuk, sıkışık, modern, yoğunluk",
         "language": "çeviri, yerel ayar",
         "time": "saat, ÖÖ, ÖS, tarih, zaman",
@@ -902,6 +950,8 @@
       "options": "Doğrudan mesaj seçenekleri"
     },
     "spaceNav": {
+      "openingPage": "Alan açıldığında göster",
+      "resumeOpeningPage": "Son görünüm",
       "toggleSpaceRooms": "{{name}} içindeki odaları göster veya gizle",
       "allThreadsIn": "{{name}} alanındaki tüm iş parçacıkları",
       "overview": "Genel bakış",
@@ -915,6 +965,7 @@
       "newSubspace": "Yeni alt alan",
       "addExistingSubspace": "Mevcut alt alanı ekle",
       "addToSpace": "{{name}} içine ekle",
+      "addToSpaceMenu": "Alana ekle",
       "subspaceOptions": "{{name}} seçenekleri"
     },
     "calls": {
@@ -1977,6 +2028,24 @@
       "mismatch": "Ana sunucu bu cihaz için farklı bir anahtar gösteriyor.",
       "exportFailed": "Oda anahtarları dışa aktarılamadı. Tekrar deneyin."
     },
+    "matrixAccount": {
+      "title": "Matrix hesabımı bağla",
+      "accountTitle": "Matrix hesabı",
+      "description": "Matrix aracına sahip ajanlar, istediğinde senin adına mesaj okuyabilir ve gönderebilir.",
+      "unavailable": "Bu sunucuda Matrix oturumu açılamıyor.",
+      "checkFailed": "Matrix bağlantın kontrol edilemedi.",
+      "updateFailed": "Matrix bağlantın güncellenemedi.",
+      "reconnect": "Yeniden bağla",
+      "expired": "Matrix oturumunun süresi doldu.",
+      "disconnectTitle": "Matrix hesabının bağlantısı kesilsin mi?",
+      "disconnectDescription": "MindRoom kayıtlı Matrix oturum bilgilerini silecek.",
+      "expires": "Kodun geçerlilik süresi:",
+      "instructions": "Kodu kopyala, ardından Matrix oturum açma sayfasını aç.",
+      "copyFailed": "Kodu elle kopyala.",
+      "open": "Matrix oturum açma sayfasını aç",
+      "unavailableLink": "Tarayıcı bağlantısı kullanılamıyor",
+      "waiting": "Oturum açılması bekleniyor…"
+    },
     "connectionsHost": {
       "saveServer": "Bağlantıları yönetmeden önce bu cihazda bu hesap için güvenilir bir MindRoom sunucusu seçip kaydedin.",
       "chooseServer": "Bağlantılarını yönetmek için bir MindRoom sunucusu seçin.",
@@ -2282,6 +2351,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} süredir çalışıyor",
         "toolCallFailed": "Tamamlanmadı",
+        "toolCallNoResult": "Bu yanıtta sonuç yok",
         "toolCallsAlsoFailed": "· {{failed}} tamamlanmadı",
         "toolCallsRanFailed_one": "{{count}} araç çağrısı çalıştırıldı · {{failed}} tamamlanmadı",
         "toolCallsRanFailed_other": "{{count}} araç çağrısı çalıştırıldı · {{failed}} tamamlanmadı",
@@ -2498,6 +2568,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Arka planda devam etti",
       "resumed": "Sürdürüldü",
       "jobAge": "Görev yaşı",
       "turnElapsed": "Bu tur",
@@ -2764,6 +2835,8 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Seçildi",
+        "checkingAvailability": "Model kullanılabilirliği kontrol ediliyor…",
         "useRoomModel": "Odanın modelini kullan",
         "currentChoiceUnknown": "Bu ileti dizisinin şu anki modeli henüz bilinmiyor.",
         "effort": "Çaba",
@@ -2997,7 +3070,6 @@
     "replyInThread": "Konuda yanıtla…",
     "newThread": "Yeni konu…",
     "newThreadIn": "{{room}} içinde yeni konu…",
-    "modelChangeDraftEdited": "Model değişikliği beklenirken taslak değişti. Taslağı gözden geçirip yeniden gönderin.",
     "modelChangePending": "Mesaj gönderilmedi. Model değişikliği tamamlanınca yeniden gönderin.",
     "modelChangeNotConfirmed": "Model değişikliği onaylanmadığı için mesajınız gönderilmedi.",
     "modelChangeSending": "Model değişince gönderilecek…",
@@ -3101,14 +3173,16 @@
     "room": "Oda",
     "findAnything": "Her şeyi bul",
     "messageSearch": {
-      "searching": "Mesajlar aranıyor…",
+      "noExact": "İlk sunucu sonuçlarında tam eşleşme yok.",
       "hint": "Tüm odalarınızdaki mesajlarda aramak için yazın.",
       "encrypted": "Sunucu şifreli odalarda arama yapamaz.",
       "seeAll": "Tüm sonuçları gör",
+      "showMore": "Daha fazla mesaj göster",
       "seeAllDescription": "Mesaj aramayı filtrelerle aç",
       "thread": "Konu"
     },
     "peopleSearch": {
+      "more": "Diğer kişiler",
       "failed": "Sunucuda kişi aranamadı.",
       "messageUserId": "{{userId}} kullanıcısına mesaj gönder"
     },
@@ -3520,7 +3594,7 @@
       },
       "pinAndTag": {
         "title": "Sabitleyin ve etiketleyin",
-        "text": "Bir konuyu en üstte tutmak için karttaki raptiyeye basın ya da “Konu seçenekleri” (⋯) menüsünden “Konuyu sabitle” öğesini seçin. “Konu seçenekleri” menüsündeki “Etiketleri düzenle” konuya etiket ekler; etikete göre filtreleyebilirsiniz."
+        "text": "Bir konuyu en üstte tutmak için karttaki raptiyeye basın ya da “Konu seçenekleri” (⋯) menüsünden “Odada sabitle” öğesini seçin. “Konu seçenekleri” menüsündeki “Etiketleri düzenle” konuya etiket ekler; etikete göre filtreleyebilirsiniz."
       },
       "filters": {
         "title": "Filtreler çözülen konuları gizler",
@@ -3711,6 +3785,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Zamanlanmış görevleri aç: {{schedules}}",
     "thisThread": "Bu konu",
     "elsewhereInRoom": "Bu odanın başka yerlerinde",
     "filterAll": "Tümü",
@@ -3905,32 +3980,33 @@
     "close": "Aramayı kapat"
   },
   "recall": {
+    "automaticNotice": "{{host}} ile anlama göre arama açık.",
+    "meaningOffer": "{{host}} ile anlama göre de ara",
+    "meaningDisclosure": "Aramalarınızı ve şifrelenmemiş odalardaki mesajları ve başlıkları, doğrudan mesajlar dahil, gönderir.",
+    "turnMeaningOn": "Aç",
+    "turnMeaningOff": "Anlama göre aramayı kapat",
+    "dismissMeaning": "Kapat",
     "title": "İndirilen geçmişte ara",
-    "description": "Aramada eski iletileri ve konu başlıklarını bul. Yalnızca bu hesabın bu cihazda erişebildiği geçmiş dahil edilir.",
+    "description": "Anahtar kelime araması varsayılan olarak açıktır. Bu cihazdaki geçmişi kullanarak Her şeyi bul’da eski mesajları ve konu başlıklarını bulun.",
     "off": "Kapalı",
     "keywords": "Anahtar kelimeler",
     "meaning": "Anahtar kelimeler + anlam",
-    "section": "Geçmişinden",
     "coverage": "Dizine eklenen odalar: {{rooms}} · Konu başlıkları: {{titles}} · Mesajlar: {{passages}}",
     "semanticCoverage": "Anlama göre arama parçaları: {{count}}",
-    "warming": "İndirilen geçmiş aranıyor",
     "partial": "Bazı eski iletileri ancak odanın geçmişini indirdikten sonra aramada bulabilirsin.",
     "missingKeys": "Bazı iletiler şifreleme anahtarlarını bekliyor.",
     "offline": "İndirilen geçmiş gösteriliyor",
-    "noMatches": "Dizine eklenen geçmişte eşleşme yok",
     "limited": "Bu cihazda geçmiş araması sınırlı.",
     "unavailable": "Anlama göre arama kullanılamıyor. Anahtar kelime eşleşmeleri gösteriliyor.",
     "paused": "Anlama göre arama duraklatıldı. Anahtar kelime eşleşmeleri gösteriliyor.",
     "changed": "Arama sağlayıcısı değişti. Ayarları gözden geçir.",
     "messageUnavailable": "İleti kullanılamıyor.",
     "related": "İlgili",
-    "settings": "Geçmiş arama ayarları",
     "download": "Daha fazla geçmişi dahil et",
     "admissionRoom": "Erişim odası",
     "admissionDescription": "Erişim için oda gerekiyorsa katıldığınız ve bir aracının bu sunucuyu duyurduğu bir oda seçin.",
     "instanceAccess": "Sunucu genelinde erişim",
     "admissionUnavailable": "Erişim odası kullanılamıyor",
-    "roomDownload": "Bu oda için daha fazla geçmiş indir",
     "downloadDescription": "Otomatik indirmelerin kapsamını genişletmek için Tüm odalar’ı seç. Eski geçmişi odanın çevrimdışı ayarlarından indir. İletiler ve medya yer kaplar. Tüm medyayı indirmek daha fazla veri kullanır.",
     "provider": "Vektör sağlayıcısı",
     "custom": "OpenAI uyumlu özel uç nokta",

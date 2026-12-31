@@ -1,3 +1,4 @@
+import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Provider as JotaiProvider, createStore } from 'jotai';
@@ -10,7 +11,6 @@ import { allRoomsAtom } from '../matrix/state/roomList';
 import { DIRECT_ROOM_PATH, HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_PATH } from '../routes/paths';
 import { getDirectRoomPath, getHomeRoomPath } from '../routes/pathUtils';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
-import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import { RoomRoute } from './RoomRoute';
 
 vi.mock('../rooms/join/JoinBeforeNavigate', () => ({
@@ -157,7 +157,7 @@ describe('RoomRoute', () => {
     );
     const store = createStore();
     const pending = { roomId: ROOM_ID, id: 'notes/panel' };
-    store.set(pendingPluginPanelAtom, pending);
+    store.set(pendingRoomDestinationAtom, pending);
     const renderer = renderRoute(
       makeClient([makeRoom()], getRoomIdForAlias),
       `/home/${encodeURIComponent(ALIAS)}/`,
@@ -174,7 +174,7 @@ describe('RoomRoute', () => {
     });
     expect(shownRoom(renderer)).toBe(ROOM_ID);
     // The destination Room (stubbed here) would take it; alias resolution must not drop it.
-    expect(store.get(pendingPluginPanelAtom)).toBe(pending);
+    expect(store.get(pendingRoomDestinationAtom)).toBe(pending);
   });
 
   it('offers to join a room the user is not in', () => {
@@ -200,14 +200,14 @@ describe('RoomRoute', () => {
   it('opens the room when the join lands, without carrying a panel request past the preview', () => {
     let membership: string = KnownMembership.Leave;
     const store = createStore();
-    store.set(pendingPluginPanelAtom, { roomId: ROOM_ID, id: 'notes/panel' });
+    store.set(pendingRoomDestinationAtom, { roomId: ROOM_ID, id: 'notes/panel' });
     const renderer = renderRoute(
       makeClient([makeRoom(undefined, () => membership)]),
       `/home/${encodeURIComponent(ROOM_ID)}/`,
       { store }
     );
     expect(joinOffers(renderer)).toEqual([ROOM_ID]);
-    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    expect(store.get(pendingRoomDestinationAtom)).toBeUndefined();
 
     act(() => {
       membership = KnownMembership.Join;

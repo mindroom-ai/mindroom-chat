@@ -1,10 +1,9 @@
+import { useOpenDestination } from '../destinations/destinationNavigator';
 import { Spinner } from 'folds';
 import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { formatRelativeTime } from '../lib/time';
-import { getUsagePath } from '../routes/pathUtils';
-import { useOpenConnections } from '../routes/useOpenConnections';
+import { useOpenConnections } from '../destinations/useOpenConnections';
 import { KitButton } from '../ui/kit/Button';
 import { Select } from '../ui/kit/Select';
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
@@ -49,9 +48,12 @@ export function ModelPickerStatus({
 }) {
   const { t } = useTranslation();
   const showLoading =
-    state.loading && (!state.canMutate || waitingForCatalog || Boolean(state.error));
-  const showUnknown =
-    !roomSetting && state.selectionUnknown && !showLoading && !state.pending && !state.error;
+    state.loading &&
+    (roomSetting || state.models.length === 0) &&
+    (!state.canMutate || waitingForCatalog || Boolean(state.error));
+  const showChecking =
+    !roomSetting && state.loading && state.models.length > 0 && (!state.canMutate || !!state.error);
+  const quietStatus = !roomSetting && !showLoading && !state.pending;
   const feedbackRef = useRef<HTMLDivElement>(null);
   const showError = !!state.error && !waitingForCatalog;
   useLayoutEffect(() => {
@@ -74,9 +76,13 @@ export function ModelPickerStatus({
         </div>
       )}
 
-      {showUnknown && (
+      {quietStatus && (showChecking || (state.selectionUnknown && !state.error)) && (
         <div className={css.StatusRow} role="status">
-          {t('mindroomUi.models.modelPicker.currentChoiceUnknown')}
+          {t(
+            showChecking
+              ? 'mindroomUi.models.modelPicker.checkingAvailability'
+              : 'mindroomUi.models.modelPicker.currentChoiceUnknown'
+          )}
         </div>
       )}
 
@@ -115,7 +121,7 @@ export function ModelPickerFooter({
   const usageUpdated = Number.isFinite(checkedAtMs)
     ? formatRelativeTime(checkedAtMs, i18n?.resolvedLanguage ?? i18n?.language ?? 'en')
     : '';
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const openConnections = useOpenConnections();
   const action = (label: string, open: () => void) => (
     <KitButton
@@ -141,7 +147,9 @@ export function ModelPickerFooter({
       )}
       <div className={css.UsageActions}>
         {usageAvailable &&
-          action(t('mindroomUi.usage.allUsageAndLimits'), () => void navigate(getUsagePath()))}
+          action(t('mindroomUi.usage.allUsageAndLimits'), () =>
+            openDestination({ destination: 'page/usage' })
+          )}
         {action(t('mindroomUi.connectionsNav.manageAccounts'), () => openConnections('models'))}
       </div>
     </div>

@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import {
   bodyOf,
   expect,
+  isApprovalCard,
   openLobby,
   sendFromComposer,
   showThread,
@@ -17,8 +18,6 @@ import {
 // arguments say needs-approval, and thread-untag approvals expire after stack.approvalExpirySeconds.
 test.describe.configure({ timeout: 300_000 });
 
-const APPROVAL_EVENT = 'io.mindroom.tool_approval';
-
 const approvalStatus = (event: MatrixEvent): unknown => event.content.status;
 
 const waitForApproval = (
@@ -30,7 +29,7 @@ const waitForApproval = (
   waitForThreadEvent(
     stack,
     rootId,
-    (event) => event.type === APPROVAL_EVENT && approvalStatus(event) === status,
+    (event) => isApprovalCard(event) && approvalStatus(event) === status,
     { timeout, description: `a ${status} tool approval` }
   );
 

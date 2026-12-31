@@ -216,6 +216,8 @@
       "privacyNote": "このメッセージまたはそれ以降のメッセージに公開の既読通知を送った人だけが表示されます。既読通知を非公開またはオフにしている人は表示されません。既読通知があっても、本人が内容を読んだり確認したりしたとは限りません。"
     },
     "imagePackContent": {
+      "staleDraft": "このパックは別の場所で変更されました。「リセット」を選ぶと、編集内容を破棄して最新版を表示します。",
+      "staleForm": "このパックは別の場所で変更されました。保留中のパックの変更を残すには、編集画面で「キャンセル」を選択してください。",
       "uploadFailed": "画像をアップロードできませんでした。もう一度試してください。",
       "noImages": "画像はまだありません。"
     },
@@ -586,25 +588,68 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "招待",
+      "featured": "注目のルーム",
+      "search": "メッセージの検索",
+      "joinRoom": "ルームに参加",
+      "directCreate": "ダイレクトチャットを開始",
+      "members": "メンバー",
+      "roomSettings": "ルーム設定",
+      "general": "一般",
+      "mindroom": "MindRoom",
+      "permissions": "権限",
+      "emojisStickers": "絵文字とステッカー",
+      "triggers": "トリガー",
+      "schedules": "スケジュールされたタスク",
+      "pins": "ピン留めされたメッセージ",
+      "jumpToTime": "日時へ移動",
+      "commandPalette": "何でも検索",
+      "shortcuts": "キーボード ショートカット",
+      "help": "ヘルプとガイド",
+      "agents": "エージェント",
+      "models": "モデル",
+      "keys": "API キー",
+      "contacts": "連絡先",
+      "apps": "アプリ",
+      "pluginPanel": "有効なプラグインのルームパネル",
+      "pluginPage": "有効なプラグインのページ",
+      "openLink": "アプリ内リンク",
+      "noticeTitle": "この移動先を開けません",
+      "unfinishedWork": "現在の作業を完了するかキャンセルしてから、もう一度お試しください。",
+      "unknown": "このバージョンの MindRoom Chat では、この移動先を認識できません。",
+      "invalid": "この移動先には、無効または未対応のオプションが含まれています。",
+      "platform": "このプラットフォームでは、この移動先は利用できません。",
+      "unavailable": "ここでは、この移動先は利用できません。",
+      "roomRequired": "この移動先を利用するには、参加済みのルームを開いてください。",
+      "roomUnavailable": "移動先のルームまたはスレッドは利用できません。",
+      "pluginUnavailable": "この移動先を提供する有効なプラグインがありません。",
+      "permission": "ここでこの移動先を開く権限がありません。",
+      "agentScope": "リクエストが関連するルーム、スレッド、またはエージェントと一致しません。",
+      "locked": "エージェントからのリクエストを開く前にコンピューターの操作権を手放してください。"
+    },
     "desktopProfiles": {
-      "title": "プロファイル",
+      "title": "個別のアプリ",
       "close": "閉じる",
-      "description": "各プロファイルは、固有のアイコンとアカウントを持つ別のアプリとして開きます。",
-      "current": "現在",
+      "description": "個別のアプリごとに専用のアイコンとアカウントがあります。",
+      "current": "このアプリ",
       "open": "開く",
       "edit": "編集",
-      "name": "プロファイル名",
+      "name": "アプリ名",
       "icon": "アプリアイコン",
       "chooseImage": "画像を選択…",
       "openOnLaunch": "起動時に開く",
       "delete": "削除",
       "cancel": "キャンセル",
       "save": "保存",
-      "create": "新しいプロファイル",
+      "create": "新しい個別のアプリ",
       "confirmDelete": "このデバイスから {{name}} とそのローカルアカウントおよびデータを削除しますか？",
-      "running": "削除する前にこのプロファイルを閉じてください。",
+      "running": "削除する前にこのアプリを閉じてください。",
       "invalidImage": "各辺が 64〜8192 ピクセルで、10 MB 以下の PNG または JPEG を選んでください。",
-      "error": "プロファイルの操作を完了できませんでした。もう一度お試しください。",
+      "error": "個別のアプリに対する操作を完了できませんでした。もう一度お試しください。",
+      "openAccountAria": "{{name}} を個別のアプリとして開く",
+      "manage": "個別のアプリ…",
+      "accountCopy": "このアカウントには専用のアプリがあります。このコピーを削除する前に、そのアプリを検証し、暗号化されたメッセージを確認してください。",
       "presets": {
         "teal": "青緑",
         "cobalt": "コバルト",
@@ -632,6 +677,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "ワークスペースのテーマ",
+        "glassBlur": "ガラスのぼかし",
+        "resetGlassBlur": "リセット",
         "conversations": "会話",
         "applyThemeToConversations": "会話にテーマを適用",
         "applyThemeDescription": "会話を含むアプリ全体でワークスペースの配色を使います。",
@@ -755,6 +802,7 @@
       "keywords": {
         "theme": "ダークモード, ライトモード, ナイトモード, 色, テーマ",
         "zoom": "文字サイズ, フォントサイズ, 拡大, 縮小",
+        "glassBlur": "ぼかし、すりガラス、透過、透明度、背景、メニュー",
         "layout": "バブル, コンパクト, モダン, 密度",
         "language": "翻訳, ロケール",
         "time": "時計, 午前, 午後, 日付, 時刻",
@@ -886,6 +934,8 @@
       "options": "ダイレクトメッセージのオプション"
     },
     "spaceNav": {
+      "openingPage": "スペースを開いたときに表示",
+      "resumeOpeningPage": "前回の続きから",
       "toggleSpaceRooms": "{{name}} のルームを表示・非表示",
       "allThreadsIn": "{{name}} のすべてのスレッド",
       "overview": "概要",
@@ -899,6 +949,7 @@
       "newSubspace": "新しいサブスペース",
       "addExistingSubspace": "既存のサブスペースを追加",
       "addToSpace": "{{name}} に追加",
+      "addToSpaceMenu": "スペースに追加",
       "subspaceOptions": "{{name}} のオプション"
     },
     "calls": {
@@ -1947,6 +1998,24 @@
       "mismatch": "ホームサーバーにはこのデバイスの異なる鍵が登録されています。",
       "exportFailed": "ルームの鍵をエクスポートできませんでした。もう一度お試しください。"
     },
+    "matrixAccount": {
+      "title": "自分の Matrix アカウントを接続",
+      "accountTitle": "Matrix アカウント",
+      "description": "Matrix ツールを持つエージェントは、あなたが頼んだときに、あなたに代わってメッセージを読んだり送信したりできます。",
+      "unavailable": "このサーバーでは Matrix にサインインできません。",
+      "checkFailed": "Matrix の接続を確認できませんでした。",
+      "updateFailed": "Matrix の接続を更新できませんでした。",
+      "reconnect": "再接続",
+      "expired": "Matrix のサインインの有効期限が切れました。",
+      "disconnectTitle": "Matrix アカウントの接続を解除しますか？",
+      "disconnectDescription": "MindRoom に保存された Matrix のサインイン情報が削除されます。",
+      "expires": "コードの有効期限：",
+      "instructions": "コードをコピーしてから、Matrix のサインインページを開いてください。",
+      "copyFailed": "コードを手動でコピーしてください。",
+      "open": "Matrix のサインインページを開く",
+      "unavailableLink": "ブラウザー用リンクは利用できません",
+      "waiting": "サインインを待っています…"
+    },
     "connectionsHost": {
       "saveServer": "接続を管理する前に、このデバイスでこのアカウントに使用する信頼できる MindRoom サーバーを選んで保存してください。",
       "chooseServer": "接続を管理する MindRoom サーバーを選択してください。",
@@ -2231,6 +2300,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}}実行中",
         "toolCallFailed": "完了しませんでした",
+        "toolCallNoResult": "この返信に結果はありません",
         "toolCallsAlsoFailed": "· {{failed}} 件未完了",
         "toolCallsRanFailed_other": "{{count}} 件のツール呼び出しを実行済み · {{failed}} 件未完了",
         "stepCommand": "コマンド",
@@ -2439,6 +2509,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "バックグラウンドで続行",
       "resumed": "再開",
       "jobAge": "ジョブ経過",
       "turnElapsed": "このターン",
@@ -2672,6 +2743,8 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "選択済み",
+        "checkingAvailability": "モデルの利用可否を確認中…",
         "useRoomModel": "ルームのモデルを使う",
         "currentChoiceUnknown": "このスレッドで使用中のモデルはまだ分かりません。",
         "effort": "推論レベル",
@@ -2903,7 +2976,6 @@
     "replyInThread": "スレッドに返信…",
     "newThread": "新しいスレッド…",
     "newThreadIn": "{{room}} に新しいスレッド…",
-    "modelChangeDraftEdited": "モデルの切り替えを待っている間に下書きが変更されました。内容を確認してから、もう一度送信してください。",
     "modelChangePending": "送信されませんでした。モデルの切り替えが完了してから、もう一度送信してください。",
     "modelChangeNotConfirmed": "モデルの切り替えを確認できなかったため、メッセージは送信されませんでした。",
     "modelChangeSending": "モデルの切り替え後に送信…",
@@ -3005,14 +3077,16 @@
     "room": "ルーム",
     "findAnything": "何でも検索",
     "messageSearch": {
-      "searching": "メッセージを検索中…",
+      "noExact": "サーバーの最初の検索結果に完全一致はありません。",
       "hint": "入力すると、すべてのルームのメッセージを検索します。",
       "encrypted": "暗号化されたルームはサーバーで検索できません。",
       "seeAll": "すべての結果を表示",
+      "showMore": "メッセージをもっと表示",
       "seeAllDescription": "フィルター付きのメッセージ検索を開く",
       "thread": "スレッド"
     },
     "peopleSearch": {
+      "more": "その他のユーザー",
       "failed": "サーバーで人物を検索できませんでした。",
       "messageUserId": "{{userId}} にメッセージを送る"
     },
@@ -3413,7 +3487,7 @@
       },
       "pinAndTag": {
         "title": "ピン留めとタグ",
-        "text": "カードのピンを押すか、「スレッドのオプション」(⋯) で「スレッドをピン留め」を選ぶと、スレッドを一番上に固定できます。「スレッドのオプション」の「タグを編集」でスレッドにタグを付けると、タグで絞り込めます。"
+        "text": "カードのピンを押すか、「スレッドのオプション」(⋯) で「ルームにピン留め」を選ぶと、スレッドを一番上に固定できます。「スレッドのオプション」の「タグを編集」でスレッドにタグを付けると、タグで絞り込めます。"
       },
       "filters": {
         "title": "フィルターは解決済みのスレッドを隠す",
@@ -3587,6 +3661,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "スケジュールされたタスクを開く：{{schedules}}",
     "thisThread": "このスレッド",
     "elsewhereInRoom": "このルーム内の別の場所",
     "filterAll": "すべて",
@@ -3779,32 +3854,33 @@
     "close": "検索を閉じる"
   },
   "recall": {
+    "automaticNotice": "{{host}} を使った意味検索が有効です。",
+    "meaningOffer": "{{host}} を使って意味でも検索する",
+    "meaningDisclosure": "検索クエリと、暗号化されていないルームのメッセージやタイトル（ダイレクトメッセージを含む）を送信します。",
+    "turnMeaningOn": "有効にする",
+    "turnMeaningOff": "意味検索を無効にする",
+    "dismissMeaning": "閉じる",
     "title": "ダウンロード済みの履歴を検索",
-    "description": "検索で過去のメッセージやスレッドのタイトルを探します。この端末でこのアカウントがアクセスできる履歴のみが対象です。",
+    "description": "キーワード検索は既定で有効です。このデバイスの履歴を使って、「何でも検索」で過去のメッセージやスレッドのタイトルを見つけられます。",
     "off": "オフ",
     "keywords": "キーワード",
     "meaning": "キーワード + 意味",
-    "section": "履歴から",
     "coverage": "インデックス済みのルーム：{{rooms}} · スレッドのタイトル：{{titles}} · メッセージ：{{passages}}",
     "semanticCoverage": "意味検索用のチャンク：{{count}}",
-    "warming": "ダウンロード済みの履歴を検索中",
     "partial": "一部の古いメッセージは、ルームの履歴をダウンロードしてから検索できます。",
     "missingKeys": "暗号鍵を待っているメッセージがあります。",
     "offline": "ダウンロード済みの履歴を表示中",
-    "noMatches": "インデックス済みの履歴に一致する項目がありません",
     "limited": "この端末では履歴検索が制限されています。",
     "unavailable": "意味検索は利用できません。キーワード検索の結果を表示しています。",
     "paused": "意味検索を一時停止しています。キーワード検索の結果を表示しています。",
     "changed": "検索プロバイダーが変更されました。設定を確認してください。",
     "messageUnavailable": "メッセージを表示できません。",
     "related": "関連",
-    "settings": "履歴検索の設定",
     "download": "検索対象の履歴を増やす",
     "admissionRoom": "アクセスに使うルーム",
     "admissionDescription": "アクセスにルームが必要な場合は、このサーバーを公開しているエージェントがいる参加済みのルームを選択してください。",
     "instanceAccess": "インスタンス全体のアクセス",
     "admissionUnavailable": "アクセスに使うルームは利用できません",
-    "roomDownload": "このルームの履歴をさらにダウンロード",
     "downloadDescription": "「すべてのルーム」を選ぶと自動ダウンロードの対象が広がります。古い履歴はルームのオフライン設定からダウンロードできます。メッセージとメディアは容量を使い、すべてのメディアを取得すると通信量が増えます。",
     "provider": "埋め込みプロバイダー",
     "custom": "カスタムの OpenAI 互換エンドポイント",

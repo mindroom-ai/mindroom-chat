@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -9,7 +10,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RoomProvider } from '../matrix/hooks/useRoom';
 import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import { userRoomProfileAtom } from '../navigation/userRoomProfile';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { roomTriggersDialogAtom } from '../navigation/roomDestinationDialogs';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { TriggerWakeMarker } from './TriggerWakeMarker';
 
@@ -247,8 +248,12 @@ describe('TriggerWakeMarker', () => {
     });
   });
 
-  it('routes matrix.to links in the expanded prompt through the in-app mention handler', () => {
+  it('routes permalinks and raw references in the expanded prompt through the in-app mention handler', async () => {
     const ROOM_ID = '!ops:example.org';
+    const eventId = '$HistoricalWakeEvent';
+    const pair = `${eventId} (room ${ROOM_ID})`;
+    const url = `https://example.net/(${ROOM_ID})`;
+    const rawBody = `Review ${pair} and keep \`${ROOM_ID}\` as code. Inspect ${url}.`;
     const room = {
       roomId: ROOM_ID,
       name: 'Ops',
@@ -278,19 +283,23 @@ describe('TriggerWakeMarker', () => {
 
     render(
       <JotaiProvider store={store}>
-        <MatrixClientProvider value={client}>
-          <MemoryRouter initialEntries={['/home']}>
-            <LocationProbe />
-            <TriggerWakeMarker
-              roomId={ROOM_ID}
-              wake={reactiveWake({
-                prompt:
-                  'See [thread](https://matrix.to/#/!ops:example.org/$evt1), https://matrix.to/#/!ops:example.org/$evt2, https://matrix.to/#/@alice:example.org, and [docs](https://example.org/docs).',
-                eventJson: '{"permalink": "https://matrix.to/#/!ops:example.org/$json"}',
-              })}
-            />
-          </MemoryRouter>
-        </MatrixClientProvider>
+        <DestinationTestProvider>
+          <MatrixClientProvider value={client}>
+            <MemoryRouter initialEntries={['/home']}>
+              <LocationProbe />
+              <TriggerWakeMarker
+                roomId={ROOM_ID}
+                wake={reactiveWake({
+                  prompt:
+                    'See [thread](https://matrix.to/#/!ops:example.org/$evt1), https://matrix.to/#/!ops:example.org/$evt2, https://matrix.to/#/@alice:example.org, and [docs](https://example.org/docs). ' +
+                    rawBody,
+                  rawBody,
+                  eventJson: JSON.stringify({ reference: pair }),
+                })}
+              />
+            </MemoryRouter>
+          </MatrixClientProvider>
+        </DestinationTestProvider>
       </JotaiProvider>
     );
 
@@ -303,10 +312,14 @@ describe('TriggerWakeMarker', () => {
     expect(fireEvent.click(mdPermalink)).toBe(false);
     expect(screen.getByTestId('location').textContent).toBe(getHomeRoomPath(ROOM_ID, '$evt1'));
 
-    const barePermalink = screen.getByRole('link', { name: 'Message in #Ops' });
-    expect(barePermalink.getAttribute('data-mention-id')).toBe(ROOM_ID);
-    expect(barePermalink.getAttribute('data-mention-event-id')).toBe('$evt2');
-    expect(fireEvent.click(barePermalink)).toBe(false);
+    const [barePermalink, exactPill] = screen.getAllByRole('link', { name: 'Message in #Ops' });
+    expect(exactPill?.getAttribute('data-mention-event-id')).toBe(eventId);
+    expect(fireEvent.click(exactPill!)).toBe(false);
+    expect(screen.getByTestId('location').textContent).toBe(getHomeRoomPath(ROOM_ID, eventId));
+    expect(screen.getByText(ROOM_ID, { selector: 'code' })).toBeTruthy();
+    expect(barePermalink?.getAttribute('data-mention-id')).toBe(ROOM_ID);
+    expect(barePermalink?.getAttribute('data-mention-event-id')).toBe('$evt2');
+    expect(fireEvent.click(barePermalink!)).toBe(false);
     expect(screen.getByTestId('location').textContent).toBe(getHomeRoomPath(ROOM_ID, '$evt2'));
 
     const userMention = screen.getByRole('link', { name: '@Alice' });
@@ -323,17 +336,30 @@ describe('TriggerWakeMarker', () => {
     expect(externalLink.getAttribute('rel')).toBe('noreferrer noopener');
     expect(externalLink.getAttribute('data-mention-id')).toBeNull();
 
+    const urlLink = screen.getByRole('link', { name: url });
+    expect(urlLink.getAttribute('href')).toBe(url);
+    expect(urlLink.getAttribute('data-mention-id')).toBeNull();
+    expect(screen.queryByRole('link', { name: '#Ops' })).toBeNull();
+
     const payload = screen.getByRole('region', { name: 'Event payload JSON' });
     expect(payload.querySelector('a')).toBeNull();
+    expect(payload.textContent).toContain(pair);
+    copyMocks.copyToClipboard.mockResolvedValueOnce(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Text' }));
+    await waitFor(() =>
+      expect(copyMocks.copyToClipboard).toHaveBeenCalledWith(rawBody, expect.anything())
+    );
   });
 
   it('links to its trigger row from the expanded panel when rendered inside the matching RoomProvider', () => {
     const store = createStore();
     render(
       <JotaiProvider store={store}>
-        <RoomProvider value={{ roomId: '!ops:example.org' } as Room}>
-          <TriggerWakeMarker roomId="!ops:example.org" wake={reactiveWake()} />
-        </RoomProvider>
+        <DestinationTestProvider>
+          <RoomProvider value={{ roomId: '!ops:example.org' } as Room}>
+            <TriggerWakeMarker roomId="!ops:example.org" wake={reactiveWake()} />
+          </RoomProvider>
+        </DestinationTestProvider>
       </JotaiProvider>
     );
 

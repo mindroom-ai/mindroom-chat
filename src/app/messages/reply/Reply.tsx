@@ -77,6 +77,8 @@ function ReplyBody({ room, replyEvent, timelineSet }: ReplyBodyProps) {
 type ReplyProps = {
   room: Room;
   replyEventId: string;
+  /** Already rendered from thread history, even if absent from the SDK timelines. */
+  localTarget?: MatrixEvent;
   /** The thread the replied-to event belongs to, when known. */
   threadRootId?: string;
   timelineSet?: EventTimelineSet;
@@ -85,11 +87,17 @@ type ReplyProps = {
 
 /** The quoted message above a reply: sender and a one-line preview of what was replied to. */
 export const Reply = as<'div', ReplyProps>(
-  ({ room, replyEventId, threadRootId, timelineSet, onClick, className, ...props }, ref) => {
+  (
+    { room, replyEventId, localTarget, threadRootId, timelineSet, onClick, className, ...props },
+    ref
+  ) => {
     const getFromLocalTimeline = useCallback(
       () =>
-        (timelineSet?.findEventById(replyEventId) ?? room.findEventById(replyEventId)) || undefined,
-      [room, timelineSet, replyEventId]
+        localTarget ??
+        timelineSet?.findEventById(replyEventId) ??
+        room.findEventById(replyEventId) ??
+        undefined,
+      [localTarget, room, timelineSet, replyEventId]
     );
     // A reply inside a thread looks the event up in that thread's cache first.
     const replyEvent = useRoomEvent(room, replyEventId, getFromLocalTimeline, {

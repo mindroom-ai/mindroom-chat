@@ -1,8 +1,14 @@
+import { getClientConfig } from '../../config/useClientConfig';
+import {
+  isInAppDestinationHref,
+  type DestinationAddressing,
+} from '../../destinations/destinationUrl';
+import { getOriginBaseUrl } from '../../routes/pathUtils';
 import { isTag, isText, type ChildNode } from 'domhandler';
-import { find as findLinks } from 'linkifyjs';
+import { findLinks } from '../../rich-text/linkifyMindroomUrls';
 import { parseHttpUrl } from '../../lib/httpUrl';
 import { isExplicitWebUrl } from '../../lib/regex';
-import { testMatrixTo } from '../../matrix/matrix-to';
+import { isMatrixToHostname, testMatrixTo } from '../../matrix/matrix-to';
 import { CHAT_UI_ACTION_KEY } from '../../matrix/protocol/chatUiProtocol';
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { trimReplyFromBody } from '../../matrix/room';
@@ -152,18 +158,22 @@ const isMatrixLink = (url: string): boolean => {
   } catch {
     return false;
   }
-  return (
-    hostname === 'matrix.to' ||
-    hostname === 'www.matrix.to' ||
-    testMatrixTo(url, { allowExtraParams: true })
-  );
+  return isMatrixToHostname(hostname) || testMatrixTo(url, { allowExtraParams: true });
 };
 
 /** Preview candidates, once each in body order. Like rendered links, `www.` links default to HTTPS. */
-export const getBodyUrls = (body: string, formattedBody?: string): string[] => {
+export const getBodyUrls = (
+  body: string,
+  formattedBody?: string,
+  addressing?: DestinationAddressing
+): string[] => {
   const urls = getRawBodyUrls(body, formattedBody);
+  if (urls.length === 0) return urls;
   // App permalink recognition depends on the current origin, not just the cached body.
-  return urls.length === 0 ? urls : urls.filter((url) => !isMatrixLink(url));
+  const hashRouter = addressing ? undefined : getClientConfig()?.hashRouter;
+  const options =
+    addressing ?? (hashRouter?.enabled ? { baseUrl: getOriginBaseUrl(hashRouter) } : undefined);
+  return urls.filter((url) => !isMatrixLink(url) && !isInAppDestinationHref(url, options));
 };
 
 type MessageBodyContent = Record<string, unknown>;
@@ -187,10 +197,17 @@ export const getFormattedMessageBody = (content: MessageBodyContent): string | u
     : undefined;
 
 /** Shared by preview rendering and the timeline's decision to keep previews outside the fold. */
-export const getMessageBodyUrls = (content: MessageBodyContent): string[] => {
+export const getMessageBodyUrls = (
+  content: MessageBodyContent,
+  addressing?: DestinationAddressing
+): string[] => {
   if (typeof content.body !== 'string') return [];
   const formattedBody = getFormattedMessageBody(content);
-  return getBodyUrls(formattedBody ? '' : trimReplyFromBody(content.body), formattedBody);
+  return getBodyUrls(
+    formattedBody ? '' : trimReplyFromBody(content.body),
+    formattedBody,
+    addressing
+  );
 };
 
 /** URLs in ordinary text messages, excluding special cards that replace the text renderer. */

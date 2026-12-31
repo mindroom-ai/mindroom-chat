@@ -325,6 +325,25 @@ describe('matchCommandPaletteSection rows', () => {
     expect(searchThreads(items, 'widg')).toEqual(['$recent', '$active', '$older', '$resolved']);
   });
 
+  it('leads with a phrase in a title, not in the name of the room a thread is in', () => {
+    const items = [
+      thread('$room', 'Weekly notes', { roomName: 'Blue spark' }),
+      thread('$partial', 'Spark behind blue glass'),
+      thread('$phrase', 'The blue spark appeared', { boost: -1 }),
+    ];
+    expect(searchThreads(items, 'blue spark')).toEqual(['$phrase', '$partial', '$room']);
+  });
+
+  it('keeps a phrase first while its last word is typed, after one that has the whole word', () => {
+    const items = [
+      thread('$partial', 'Spark behind blue glass'),
+      thread('$longer', 'Blue sparkler'),
+      thread('$phrase', 'The blue spark appeared', { boost: -1 }),
+    ];
+    expect(searchThreads(items, 'blue spar')).toEqual(['$longer', '$phrase', '$partial']);
+    expect(searchThreads(items, 'blue spark')).toEqual(['$phrase', '$longer', '$partial']);
+  });
+
   it('finds a person by name, user name and user ID, with or without the @', () => {
     const items = [
       user('john', 'John Smith', '@jsmith:example.org'),

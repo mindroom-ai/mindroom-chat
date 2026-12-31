@@ -16,8 +16,8 @@ describe('service worker app shell caching', () => {
     expect(swSource).toContain('denylist: navigationFallbackDenylist');
     // Navigation is registered only when index.html is precached. Its lookup
     // must stay cache-only so a miss falls through to the original navigation.
-    expect(swSource).toContain("=== 'index.html'");
-    expect(swSource).toContain('if (precachesAppShell)');
+    expect(swSource).toContain("getCacheKeyForURL('index.html')");
+    expect(swSource).toContain('if (shellKey)');
     expect(viteConfigSource).toContain("injectionPoint: 'self.__WB_MANIFEST'");
     expect(viteConfigSource).toContain('maximumFileSizeToCacheInBytes');
     expect(viteConfigSource).toContain("'runtime-config.js'");

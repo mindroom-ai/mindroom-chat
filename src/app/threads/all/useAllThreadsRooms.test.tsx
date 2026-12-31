@@ -26,6 +26,7 @@ import {
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../../matrix/protocol/routerBinding';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
+import { getMemberAvatarMxc, getMemberDisplayName } from '../../matrix/room';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -304,10 +305,7 @@ it('decrypts a room audit after its sender leaves and drops out of the roster', 
   expect(unmarked.getType()).toBe(EventType.RoomMessageEncrypted);
 
   const classic = getRenderableEvents([live], room, undefined, new Set(), false, false, false);
-  expect(classic.filter((event) => getTimelineMessageKind(event.getType()))).toEqual([
-    message,
-    unmarked,
-  ]);
+  expect(classic.filter((event) => getTimelineMessageKind(event))).toEqual([message, unmarked]);
   expect(message.getType()).toBe(EventType.RoomMessage);
   expect(planSilentRunFolds(classic, () => false)).toMatchObject([{ eventIds: ['$room-audit'] }]);
 });
@@ -407,6 +405,115 @@ it('pauses subscriptions and refreshes names and cached entries on reveal', () =
   expect(result.current.roomsById.get('!first')?.name).toBe('Renamed');
 });
 
+it('ignores only unchanged sender state replayed by the SDK while All threads is active', () => {
+  vi.useFakeTimers();
+  const room = makeRoom('!studio:example.org');
+  const sender = '@fern:example.org';
+  const peer = '@moss:example.org';
+  const { result, emitter, rerender, scans } = harness({ standaloneRoom: room });
+  room.on(RoomStateEvent.Members, (...args) => emitter.emit(RoomStateEvent.Members, ...args));
+  room.on(RoomEvent.TimelineReset, (...args) => emitter.emit(RoomEvent.TimelineReset, ...args));
+  const membership = (
+    userId: string,
+    eventId: string | undefined,
+    content: Record<string, unknown>,
+    prev_content?: Record<string, unknown>
+  ) =>
+    new MatrixEvent({
+      type: EventType.RoomMember,
+      room_id: room.roomId,
+      sender: userId,
+      state_key: userId,
+      event_id: eventId,
+      content,
+      unsigned: { prev_content },
+    });
+  const apply = (...events: MatrixEvent[]) => {
+    act(() => {
+      room.currentState.setStateEvents(events);
+      vi.advanceTimersByTime(150);
+    });
+  };
+  const meta = () => result.current.metaVersion;
+  const expectRefresh = (update: () => void) => {
+    const before = meta();
+    update();
+    expect(meta()).toBe(before + 1);
+  };
+  const profile = {
+    membership: 'join',
+    displayname: 'Fern',
+    avatar_url: 'mxc://example.org/leaf',
+  };
+  const replay = () => apply(membership(sender, '$member', { ...profile }));
+
+  expectRefresh(replay);
+  const before = result.current;
+  scans.mockClear();
+  replay();
+  replay();
+  expect(meta()).toBe(before.metaVersion);
+  expect(result.current.checkpointVersion).toBe(before.checkpointVersion);
+  expect(scans).not.toHaveBeenCalled();
+
+  // A new event still counts even when its visible content matches the old event.
+  expectRefresh(() => apply(membership(sender, '$new', { ...profile })));
+  expectRefresh(() => apply(membership(sender, undefined, { ...profile })));
+  expectRefresh(() => apply(membership(sender, undefined, { ...profile })));
+  expectRefresh(replay);
+  // A redacted copy can keep the event ID while losing its profile.
+  expectRefresh(() => apply(membership(sender, '$member', { membership: 'join' })));
+  expect(getMemberAvatarMxc(room, sender)).toBeUndefined();
+  expectRefresh(replay);
+  expectRefresh(() => apply(membership(peer, '$peer', { ...profile })));
+  expect(getMemberDisplayName(room, sender)).toBe(`Fern (\u2066${sender}\u2069)`);
+
+  const renamed = { ...profile, displayname: 'Ivy', avatar_url: 'mxc://example.org/vine' };
+  expectRefresh(() => apply(membership(sender, '$renamed', renamed)));
+  expect(getMemberDisplayName(room, peer)).toBe('Fern');
+  expect(getMemberDisplayName(room, sender)).toBe('Ivy');
+  expect(getMemberAvatarMxc(room, sender)).toBe(renamed.avatar_url);
+  expectRefresh(() => apply(membership(sender, '$left', { membership: 'leave' }, renamed)));
+  expect(getMemberDisplayName(room, sender)).toBe('Ivy');
+
+  expectRefresh(replay);
+  expectRefresh(() =>
+    apply(
+      new MatrixEvent({
+        type: EventType.RoomCreate,
+        room_id: room.roomId,
+        sender: USER_ID,
+        state_key: '',
+        content: { room_version: '11' },
+      }),
+      new MatrixEvent({
+        type: EventType.RoomPowerLevels,
+        room_id: room.roomId,
+        sender: USER_ID,
+        state_key: '',
+        content: { users: { [sender]: 50 } },
+      })
+    )
+  );
+  expect(room.getMember(sender)?.powerLevel).toBe(50);
+  expectRefresh(replay);
+  expectRefresh(() => {
+    act(() => {
+      room.resetLiveTimeline('older', null);
+      vi.advanceTimersByTime(150);
+    });
+  });
+  expectRefresh(replay);
+  rerender({ passive: true, indexOnly: false });
+  expect(emitter.listenerCount(RoomStateEvent.Members)).toBe(0);
+  const parked = meta();
+  apply(membership(sender, '$renamed-again', { ...renamed }));
+  expect(meta()).toBe(parked);
+  expectRefresh(() => rerender({ passive: false, indexOnly: false }));
+  expect(getMemberDisplayName(room, sender)).toBe('Ivy');
+  expectRefresh(() => apply(membership(sender, '$renamed-again', { ...renamed })));
+});
+
 it('reclassifies a human DM when the trusted router adds its partner to the live roster', () => {
   vi.useFakeTimers();
   const partner = '@studio_helper:example.org';
@@ -428,6 +535,21 @@ it('reclassifies a human DM when the trusted router adds its partner to the live
     state.setStateEvents([roster]);
     emitter.emit(RoomStateEvent.Events, roster, state, null);
     vi.runOnlyPendingTimers();
+  });
+  expect(result.current.roomsById.get(state.roomId)?.kind).toBe('agent-dm');
+
+  const guest = '@moss:example.org';
+  room.on(RoomStateEvent.Members, (...args) => emitter.emit(RoomStateEvent.Members, ...args));
+  const member = (user: string, membership: string) =>
+    stateEvent(EventType.RoomMember, user, { membership });
+  act(() => {
+    state.setStateEvents([member(USER_ID, 'join'), member(partner, 'join'), member(guest, 'join')]);
+    vi.advanceTimersByTime(150);
+  });
+  expect(result.current.roomsById.get(state.roomId)?.kind).toBe('dm');
+  act(() => {
+    state.setStateEvents([member(guest, 'leave')]);
+    vi.advanceTimersByTime(150);
   });
   expect(result.current.roomsById.get(state.roomId)?.kind).toBe('agent-dm');
 });

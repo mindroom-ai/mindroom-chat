@@ -245,7 +245,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     func testUncorrelatedMemoryUsesOnlyFreshNonVetoedReadings() {
-        let prior: MindRoomDiagnosticsRecorder.WebContentExit = (terminatedAt.addingTimeInterval(-4), 123)
+        let prior = MindRoomDiagnosticsRecorder.WebContentExit(date: terminatedAt.addingTimeInterval(-4), pid: 123)
         let logs = [
             log("WebContent[789] phys_footprint_mb: 16", at: -4, category: "PerformanceLogging"),
             log("[PID=456] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash", at: -2),
@@ -284,7 +284,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ))
 
         let second = MindRoomDiagnosticsRecorder.parseTerminationDetails(
-            entries, terminatedAt: terminatedAt.addingTimeInterval(1.25), after: (terminatedAt, first.pid)
+            entries, terminatedAt: terminatedAt.addingTimeInterval(1.25), after: .init(date: terminatedAt, pid: first.pid)
         )
         XCTAssertEqual(second.pid, 456)
         XCTAssertEqual(second.details, MindRoomDiagnosticState(
@@ -296,6 +296,145 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 .init(ageMs: 250, source: .performance, metrics: ["phys_footprint_mb": 64])
             ], omittedCount: 0)
         ))
+    }
+
+    @MainActor
+    func testOverlappingCallbacksDoNotClaimLaterOnlyWebContentExits() async {
+        let secondMarker = log("WebPageProxy::processDidTerminate: (pid 456), reason=ExceededMemoryLimit", at: 1.2)
+        let competingMarker = log("WebPageProxy::processDidTerminate: (pid 789), reason=Crash", at: 1.1)
+        let replacementExit = extensionExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.5)
+        let repeatedReplacementExit = extensionExit(456, "domain:runningboard(15) code:0", at: 1.3)
+        let firstExtensionExit = extensionExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 0.9)
+        let firstAnchor = runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: -0.1)
+        let earlyExtensionExit = extensionExit(123, "domain:signal(2) code:SIGABRT(6)", at: -0.1)
+        let secondAnchor = runningboardExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.1)
+        let firstMarker = log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: -0.01)
+        let lateFirstMarker = log("WebPageProxy::processDidTerminate: (pid 123)", at: 0.1)
+        let firstExit = runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 0.8)
+        let freshExit = extensionExit(789, "domain:signal(2) code:SIGKILL(9)", at: 4.1)
+        let freshMemory = log("WebContent[789] phys_footprint_mb: 54", at: 2, category: "PerformanceLogging")
+        let cutoffMarker = log("WebPageProxy::processDidTerminate: reason=Unresponsive", at: 3.25)
+        let cutoffMemory = log("WebContent[789] phys_footprint_mb: 74", at: 3.25, category: "PerformanceLogging")
+        let samples = [
+            log("WebContent[123] phys_footprint_mb: 42", at: -1, category: "PerformanceLogging"),
+            log("WebContent[456] phys_footprint_mb: 48", at: -0.25, category: "PerformanceLogging"),
+            log("WebContent[123] phys_footprint_mb: 99", at: 0.5, category: "PerformanceLogging"),
+            log("WebContent[456] phys_footprint_mb: 64", at: 1, category: "PerformanceLogging")
+        ]
+        enum FollowUp { case stale, fresh, preserveCutoff }
+        struct Scenario {
+            var firstReason: MindRoomWebKitTerminationReason? = nil
+            var secondReason: MindRoomWebKitTerminationReason? = nil
+            var firstOwned = false
+            var secondOwned = false
+            var firstScanFails = false
+            var secondScanFails = false
+            var followUp: FollowUp? = nil
+        }
+        let ambiguous: [(String, [MindRoomDiagnosticsRecorder.WebKitLogEntry])] = [
+            ("unowned WebKit marker", [secondMarker, replacementExit]),
+            ("unowned RunningBoard and ExtensionKit reports", [firstExit, firstExtensionExit])
+        ]
+        typealias ScenarioCase = (String, [MindRoomDiagnosticsRecorder.WebKitLogEntry], Scenario)
+        let ambiguousCases: [ScenarioCase] = ambiguous.flatMap { label, entries in
+            [(label, entries, .init()), ("\(label) after scan failure", entries, .init(firstScanFails: true))]
+        }
+        let cases: [ScenarioCase] = [
+            ("later ExtensionKit only", [replacementExit], .init()),
+            ("repeated ExtensionKit PID", [repeatedReplacementExit, replacementExit], .init()),
+            ("two later ExtensionKit PIDs", [firstExtensionExit, replacementExit], .init()),
+            ("prior RunningBoard exit with late ExtensionKit corroboration", [firstAnchor, firstExtensionExit],
+             .init(firstOwned: true)),
+            ("prior RunningBoard exit when first scan fails", [firstAnchor, firstExtensionExit], .init(firstScanFails: true)),
+            ("prior RunningBoard exit with late WebKit corroboration", [firstAnchor, lateFirstMarker], .init(firstOwned: true)),
+            ("same-page PID-less reason cannot label overlapping exits", [
+                firstAnchor, replacementExit,
+                log("[pageProxyID=1] WebPageProxy::processDidTerminate: (pid 123)", at: 0.1),
+                log("[pageProxyID=1] WebPageProxy::processDidTerminate: (pid 456)", at: 1.2),
+                log("[pageProxyID=1] WebPageProxy::dispatchProcessDidTerminate: reason=ExceededMemoryLimit", at: 1.21)
+            ], .init(firstOwned: true, secondOwned: true)),
+            ("earliest report can be ExtensionKit", [earlyExtensionExit, firstExit, secondAnchor, replacementExit],
+             .init(firstOwned: true, secondOwned: true)),
+            ("unanchored replacement after an identified exit", [firstMarker, firstExit, replacementExit],
+             .init(firstReason: .crash, firstOwned: true)),
+            ("RunningBoard alone does not identify WebContent", [firstAnchor, secondAnchor], .init()),
+            ("competing fresh anchors", [firstMarker, firstExit, secondMarker, competingMarker, replacementExit],
+             .init(firstReason: .crash, firstOwned: true)),
+            ("stale and fresh markers after first scan failure", [firstMarker, firstExit, secondMarker, replacementExit],
+             .init(firstScanFails: true)),
+            ("isolated callback cannot borrow overlap's late exit", [replacementExit],
+             .init(firstScanFails: true, followUp: .stale)),
+            ("isolated callback can use its own late exit", [replacementExit, freshExit, freshMemory],
+             .init(firstScanFails: true, followUp: .fresh)),
+            ("failed final capture still excludes the inclusive overlap window", [cutoffMarker, cutoffMemory],
+             .init(firstScanFails: true, secondScanFails: true, followUp: .preserveCutoff)),
+            ("earlier WebKit marker", [firstMarker, firstExit, secondMarker, replacementExit],
+             .init(firstReason: .crash, secondReason: .exceededMemoryLimit, firstOwned: true, secondOwned: true))
+        ]
+        let webView = WKWebView(frame: .zero)
+        for (label, exits, scenario) in ambiguousCases + cases {
+            let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
+            let entries = samples + exits
+            let readerEntered = DispatchSemaphore(value: 0)
+            let releaseReader = DispatchSemaphore(value: 0)
+            var scans = 0 // Only accessed on the serial OSLog queue.
+            var clock = terminatedAt
+            let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { _ in
+                scans += 1
+                if scans == 1 {
+                    readerEntered.signal()
+                    guard releaseReader.wait(timeout: .now() + 6) == .success, !scenario.firstScanFails else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                }
+                if scans == 2 && scenario.secondScanFails { throw CocoaError(.fileReadUnknown) }
+                return entries
+            }, now: { clock }, enrichmentDelay: 0)
+            defer { withExtendedLifetime(recorder) {} }
+            recorder.recordTerminationReason(3, webView: webView)
+            let firstRead = readerEntered.wait(timeout: .now() + 2)
+            clock = terminatedAt.addingTimeInterval(1.25)
+            recorder.recordTerminationReason(0, webView: webView)
+            XCTAssertEqual(store.read().events.map { $0.data?.osLogStatus }, [.pending, .pending], label)
+            releaseReader.signal()
+            XCTAssertEqual(firstRead, .success, label)
+
+            let snapshot = await readAfterEnrichment(recorder)
+            XCTAssertEqual(snapshot.events.map { $0.data?.terminationReason }, ["crash", "memory"], label)
+            XCTAssertEqual(snapshot.events.map { $0.data?.osLogStatus }, [scenario.firstScanFails ? .unavailable : .available,
+                                                                        scenario.secondScanFails ? .unavailable : .available], label)
+            let first = snapshot.events.first?.data
+            XCTAssertEqual(first?.webkitTerminationReason, scenario.firstReason, label)
+            XCTAssertEqual(first?.webContentExitDomain, scenario.firstOwned ? "signal" : nil, label)
+            XCTAssertEqual(first?.webContentExitCode, scenario.firstOwned ? 11 : nil, label)
+            XCTAssertEqual(first?.webContentFootprintMb, scenario.firstOwned ? 42 : nil, label)
+            XCTAssertEqual(first?.webContentMemory?.readings.map(\.footprint), scenario.firstOwned ? [42] : nil, label)
+            let second = snapshot.events.last?.data
+            XCTAssertEqual(second?.webkitTerminationReason, scenario.secondReason, label)
+            XCTAssertEqual(second?.webContentExitDomain, scenario.secondOwned ? "jetsam" : nil, label)
+            XCTAssertEqual(second?.webContentExitCode, scenario.secondOwned ? 7 : nil, label)
+            XCTAssertEqual(second?.webContentFootprintMb, scenario.secondOwned ? 64 : nil, label)
+            XCTAssertEqual(second?.webContentMemory, scenario.secondOwned ? .init(readings: [
+                .init(ageMs: 1_500, source: .performance, metrics: ["phys_footprint_mb": 48]),
+                .init(ageMs: 250, source: .performance, metrics: ["phys_footprint_mb": 64])
+            ], omittedCount: 0) : nil, label)
+
+            if let followUp = scenario.followUp {
+                // The extra callback at +3 does not move the +3.25 cutoff backward.
+                for offset in followUp == .preserveCutoff ? [3.0, 4.0] : [4.0] {
+                    clock = terminatedAt.addingTimeInterval(offset)
+                    recorder.recordTerminationReason(3, webView: webView)
+                    let isolated = await readAfterEnrichment(recorder).events.last?.data
+                    XCTAssertEqual(isolated?.terminationReason, "crash", label)
+                    XCTAssertEqual(isolated?.osLogStatus, .available, label)
+                    XCTAssertNil(isolated?.webkitTerminationReason, label)
+                    XCTAssertEqual(isolated?.webContentExitDomain, followUp == .fresh ? "signal" : nil, label)
+                    XCTAssertEqual(isolated?.webContentExitCode, followUp == .fresh ? 9 : nil, label)
+                    XCTAssertEqual(isolated?.webContentFootprintMb, followUp == .fresh ? 54 : nil, label)
+                    XCTAssertEqual(isolated?.webContentMemory?.readings.map(\.footprint), followUp == .fresh ? [54] : nil, label)
+                }
+            }
+        }
     }
 
     func testExtensionKitFallbackSelectsOnlyWebContentAndCorrelatesEarlierRunningBoardExit() {
@@ -476,14 +615,15 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     func testHeaderlessSplitPressureDumpPreservesRecentFootprint() {
-        let state = details([
+        let logs = [
             log("WebContent[123] Websam state: active", at: -2, category: "MemoryPressure"),
             log("WebContent[123] phys_footprint_mb: 48", at: -1.75, category: "MemoryPressure"),
             log("WebContent[123] Websam state: inactive", at: -1, category: "MemoryPressure"),
             log("WebContent[123] javascript_gc_heap_capacity_mb: 12", at: -0.75, category: "MemoryPressure"),
-            log("WebContent[123] javascript_gc_heap_size_mb: 8", at: -0.5, category: "MemoryPressure"),
-            log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
-        ])
+            log("WebContent[123] javascript_gc_heap_size_mb: 8", at: -0.5, category: "MemoryPressure")
+        ]
+        let exit = log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
+        let state = details(logs + [exit])
         XCTAssertEqual(state.webContentMemory?.readings, [
             .init(ageMs: 2_000, source: .pressure, metrics: ["phys_footprint_mb": 48]),
             .init(ageMs: 1_000, source: .pressure, metrics: ["javascript_gc_heap_capacity_mb": 12, "javascript_gc_heap_size_mb": 8])
@@ -491,6 +631,80 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(state.webContentFootprintMb, 48)
         XCTAssertNil(state.webContentJsHeapMb)
         XCTAssertEqual(state.webContentFootprintAgeMs, 2_000)
+
+        let dirtyWarning = log("WebContent[123] Dirty memory per VM tag at time of warning memory pressure notification:\n" +
+            "  bmalloc: 5 MB in 1 regions", at: -0.25, category: "MemoryPressure")
+        let withWarning = details(logs + [dirtyWarning, exit])
+        XCTAssertEqual(withWarning.webContentMemory?.readings.last, .init(ageMs: 1_000, source: .warning,
+            metrics: ["javascript_gc_heap_capacity_mb": 12, "javascript_gc_heap_size_mb": 8, "dirty_bmalloc_mb": 5]))
+        XCTAssertEqual(withWarning.webContentFootprintMb, 48)
+        XCTAssertNil(withWarning.webContentJsHeapMb)
+        XCTAssertEqual(withWarning.webContentFootprintAgeMs, 2_000)
+    }
+
+    func testMemoryTrendPreservesPeaksAndWarningsThroughAReliefBurst() throws {
+        typealias Reading = MindRoomWebKitMemory.Reading
+        let category = "MemoryPressure"
+        func pressure(_ reason: String, _ metrics: String, at offset: TimeInterval, pid: Int = 123)
+            -> MindRoomDiagnosticsRecorder.WebKitLogEntry {
+            log("WebContent[\(pid)] WebKit memory usage statistics at time of \(reason):\n\(metrics)",
+                at: offset, category: category)
+        }
+        func relief(_ totals: String, at offset: TimeInterval, pid: Int = 123)
+            -> MindRoomDiagnosticsRecorder.WebKitLogEntry {
+            log("WebContent[\(pid)] Memory pressure relief: Total: res = 0/0/0, res+swap = \(totals)",
+                at: offset, category: category)
+        }
+        let olderAges = [590, 470, 350, 210]
+        let older = olderAges.map {
+            log("WebContent[123] Current memory footprint: 75 MB", at: -Double($0), category: category)
+        }
+        let observations = older + [
+            log("WebContent[123] Memory usage info dump\njavascript_gc_heap_capacity_mb: 32",
+                at: -116, category: "PerformanceLogging"),
+            pressure("warning memory pressure notification", "phys_footprint_mb: 280", at: -111),
+            pressure("out of memory death", "phys_footprint_mb: 510", at: -108),
+            pressure("warning memory pressure notification", "phys_footprint_mb: 420\ncompressed_mb: 12", at: -105),
+            pressure("critical memory pressure notification", "phys_footprint_mb: 520\ncompressed_mb: 18\n" +
+                "javascript_gc_heap_capacity_mb: 96\ndocument_count: 5", at: -100),
+            log("WebContent[123] Current memory footprint: 921 MB", at: -97, category: category),
+            relief("1500000001/800000003/-699999998", at: -94),
+            relief("1200000001/1100000007/-99999994", at: -91)
+        ] + (3...176).map { relief("600000001/400000003/-199999998", at: -Double($0) / 2) }
+        let last = relief("600000001/400000003/-199999998", at: -1)
+        let eligible = observations + [last, last]
+        let distractors = [
+            pressure("warning memory pressure notification", "phys_footprint_mb: 9999", at: -117, pid: 456),
+            relief("9999999999/9999999999/0", at: -90, pid: 456),
+            log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash", at: -0.5),
+            relief("9999999999/9999999999/0", at: -0.25),
+            pressure("out of memory death", "phys_footprint_mb: 9999", at: -0.125)
+        ]
+        let state = details(eligible + distractors)
+        let trail = try XCTUnwrap(state.webContentMemory)
+        let latest = Reading(ageMs: 1_000, source: .relief,
+            metrics: ["res_swap_before_bytes": 600_000_001, "res_swap_after_bytes": 400_000_003])
+        let expected: [Reading] = olderAges.map {
+            .init(ageMs: $0 * 1_000, source: .current, metrics: ["phys_footprint_mb": 75])
+        } + [
+            .init(ageMs: 116_000, source: .performance, metrics: ["javascript_gc_heap_capacity_mb": 32]),
+            .init(ageMs: 111_000, source: .warning, metrics: ["phys_footprint_mb": 280]),
+            .init(ageMs: 108_000, source: .oom, metrics: ["phys_footprint_mb": 510]),
+            .init(ageMs: 100_000, source: .critical, metrics: ["phys_footprint_mb": 520, "compressed_mb": 18,
+                "javascript_gc_heap_capacity_mb": 96, "document_count": 5]),
+            .init(ageMs: 97_000, source: .current, metrics: ["phys_footprint_mb": 921]),
+            .init(ageMs: 94_000, source: .relief,
+                metrics: ["res_swap_before_bytes": 1_500_000_001, "res_swap_after_bytes": 800_000_003]),
+            .init(ageMs: 91_000, source: .relief,
+                metrics: ["res_swap_before_bytes": 1_200_000_001, "res_swap_after_bytes": 1_100_000_007]),
+            latest, latest // Separate observations with identical ages and metrics.
+        ]
+        XCTAssertEqual(trail.readings, expected)
+        XCTAssertEqual(trail.omittedCount, eligible.count - expected.count)
+        XCTAssertTrue(trail.isValid)
+        XCTAssertEqual(state.webContentFootprintMb, 381)
+        XCTAssertEqual(state.webContentFootprintAgeMs, 1_000)
+        XCTAssertNil(state.webContentJsHeapMb)
     }
 
     func testMemoryTrendKeepsEarlierBreakdownThroughChurnAndDoesNotGuessPID() throws {
@@ -510,32 +724,141 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     func testOlderMemoryBucketsPreferBreakdownsToReliefAndKeepTheOldestOnTies() throws {
-        let relief = "WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 2097152/1048576/-1048576"
-        let recentSeconds = (1...8).reversed()
-        let samples = recentSeconds.map { log(relief, at: -Double($0), category: "MemoryPressure") }
+        let relief = "WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = "
+        let lowRelief = relief + "20/10/-10"
+        let recentSeconds = (1...14).reversed()
+        let samples = recentSeconds.map {
+            log(relief + "2097152/1048576/-1048576", at: -Double($0), category: "MemoryPressure")
+        }
+        let warning = "WebContent[123] WebKit memory usage statistics at time of warning memory pressure notification:\n" +
+            "phys_footprint_mb: "
         let dump = "WebContent[123] Memory usage info dump\nphys_footprint_mb: 4\njavascript_gc_heap_capacity_mb: "
-        let state = details([
-            log(relief, at: -282, category: "MemoryPressure"),
+        let older = [
+            log(warning + "1", at: -550, category: "MemoryPressure"),
+            log(lowRelief, at: -405, category: "MemoryPressure"),
+            log(warning + "2", at: -395, category: "MemoryPressure"),
+            log(warning + "3", at: -390, category: "MemoryPressure"),
+            log(lowRelief, at: -282, category: "MemoryPressure"),
             log("WebContent[123] Dirty memory per VM tag at time of warning memory pressure notification:\n" +
                 "  IOSurface: 2 MB in 1 regions", at: -272, category: "MemoryPressure"),
-            log(relief, at: -260, category: "MemoryPressure"),
-            log(relief, at: -172, category: "MemoryPressure"),
+            log(lowRelief, at: -260, category: "MemoryPressure"),
+            log(lowRelief, at: -172, category: "MemoryPressure"),
             log(dump + "2", at: -160, category: "PerformanceLogging"),
             log(dump + "3", at: -150, category: "PerformanceLogging")
-        ] + samples + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
+        ]
+        let state = details(older + samples + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
 
         let trail = try XCTUnwrap(state.webContentMemory)
-        XCTAssertEqual(Array(trail.readings.dropLast(8)), [
+        // The oldest relief peak and three highlights overlap bucket winners, leaving eight slots for the newest tail.
+        let expected: [MindRoomWebKitMemory.Reading] = [
+            .init(ageMs: 550_000, source: .warning, metrics: ["phys_footprint_mb": 1]),
+            .init(ageMs: 395_000, source: .warning, metrics: ["phys_footprint_mb": 2]),
             .init(ageMs: 272_000, source: .warning, metrics: ["dirty_iosurface_mb": 2]),
             .init(ageMs: 160_000, source: .performance, metrics: ["phys_footprint_mb": 4, "javascript_gc_heap_capacity_mb": 2])
-        ])
-        XCTAssertEqual(Array(trail.readings.suffix(8)), recentSeconds.map {
+        ] + ([14] + recentSeconds.suffix(8)).map {
             .init(ageMs: $0 * 1_000, source: .relief, metrics: ["res_swap_before_bytes": 2_097_152, "res_swap_after_bytes": 1_048_576])
-        })
-        XCTAssertEqual(trail.omittedCount, 4)
+        }
+        XCTAssertEqual(trail.readings, expected)
+        XCTAssertEqual(trail.omittedCount, older.count + samples.count - expected.count)
         XCTAssertEqual(state.webContentFootprintMb, 1)
         XCTAssertEqual(state.webContentFootprintAgeMs, 1_000)
         XCTAssertNil(state.webContentJsHeapMb)
+    }
+
+    func testOlderMemoryBucketKeepsCriticalPressureOverALaterWarningOnATie() throws {
+        func pressure(_ reason: String, footprint: Int, at offset: TimeInterval)
+            -> MindRoomDiagnosticsRecorder.WebKitLogEntry {
+            log("WebContent[123] WebKit memory usage statistics at time of \(reason):\nphys_footprint_mb: \(footprint)",
+                at: offset, category: "MemoryPressure")
+        }
+        let tail = (1...20).reversed().map {
+            log("WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 5/4/-1",
+                at: -Double($0), category: "MemoryPressure")
+        }
+        let state = details([
+            pressure("warning memory pressure notification", footprint: 100, at: -420),
+            pressure("critical memory pressure notification", footprint: 150, at: -290),
+            pressure("warning memory pressure notification", footprint: 160, at: -270),
+            pressure("out of memory death", footprint: 200, at: -21)
+        ] + tail + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
+        let trail = try XCTUnwrap(state.webContentMemory)
+        // The early warning and OOM already win the pressure highlights; the critical reading needs its older bucket.
+        XCTAssertEqual(trail.readings.filter { $0.source != .relief }, [
+            .init(ageMs: 420_000, source: .warning, metrics: ["phys_footprint_mb": 100]),
+            .init(ageMs: 290_000, source: .critical, metrics: ["phys_footprint_mb": 150]),
+            .init(ageMs: 21_000, source: .oom, metrics: ["phys_footprint_mb": 200])
+        ])
+    }
+
+    func testDirtyDebugHeaderRecoversTheMissingStatsHeaderWithoutDisplacingRelief() throws {
+        let category = "MemoryPressure"
+        let logs = [
+            log("WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 5/4/-1",
+                at: -300, category: category),
+            log("WebContent[123] Websam state: active", at: -290, category: category),
+            log("WebContent[123] javascript_gc_heap_size_mb: 40", at: -289.8, category: category),
+            log("WebContent[123] Dirty memory per VM tag at time of debug notification:", at: -289.6, category: category),
+            log("WebContent[123]   bmalloc: 70 MB in 1 regions", at: -289.4, category: category)
+        ] + (1...8).map { log("WebContent[123] Current memory footprint: 100 MB", at: Double(-$0), category: category) }
+        let state = details(logs + [log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")])
+        let trail = try XCTUnwrap(state.webContentMemory)
+        XCTAssertEqual(Array(trail.readings.prefix(2)), [
+            .init(ageMs: 300_000, source: .relief, metrics: ["res_swap_before_bytes": 5, "res_swap_after_bytes": 4]),
+            .init(ageMs: 290_000, source: .debug, metrics: ["javascript_gc_heap_size_mb": 40, "dirty_bmalloc_mb": 70])
+        ])
+        XCTAssertEqual(trail.readings.count, 10)
+        XCTAssertEqual(trail.omittedCount, 0)
+    }
+
+    func testMinuteDebugBreakdownsDoNotDisplaceTheExistingExitTrail() throws {
+        let exit = log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
+        let warning = log("WebContent[123] WebKit memory usage statistics at time of warning memory pressure notification:\n" +
+            "phys_footprint_mb: 1600", at: -275, category: "MemoryPressure")
+        let relief = (1...12).map {
+            log("WebContent[123] Memory pressure relief: Total: res = 0/0/0, res+swap = 5/4/-1",
+                at: Double(-$0), category: "MemoryPressure")
+        }
+        let baseline = try XCTUnwrap(details([warning] + relief + [exit]).webContentMemory)
+        let ages = Array(stride(from: 598, through: 58, by: -60))
+        let debug = ages.map {
+            log("WebContent[123] WebKit memory usage statistics at time of debug notification:\n" +
+                "javascript_gc_heap_size_mb: 40\ndocument_count: 2\n" +
+                "Dirty memory per VM tag at time of debug notification:\n  bmalloc: 70 MB in 1 regions",
+                at: Double(-$0), category: "MemoryPressure")
+        }
+        let trail = try XCTUnwrap(details([warning] + debug + relief + [exit]).webContentMemory)
+        let periodic = trail.readings.filter { $0.source == .debug }
+        XCTAssertEqual(periodic.map(\.ageMs), ages.map { $0 * 1_000 })
+        XCTAssertEqual(periodic.first?.metrics, ["javascript_gc_heap_size_mb": 40, "document_count": 2, "dirty_bmalloc_mb": 70])
+        XCTAssertEqual(trail.readings.filter { $0.source != .debug }, baseline.readings)
+        XCTAssertEqual(trail.readings.count, 23)
+        XCTAssertEqual(trail.omittedCount, 0)
+        XCTAssertTrue(trail.isValid)
+    }
+
+    func testLatestMinuteKeepsTheDebugBreakdownClosestToExit() {
+        let logs = [66, 65, 55, 5].map {
+            log("WebContent[123] WebKit memory usage statistics at time of debug notification:\n" +
+                "phys_footprint_mb: \($0)", at: -Double($0), category: "MemoryPressure")
+        }
+        let exit = log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
+        let trail = details(logs + [exit]).webContentMemory
+        XCTAssertEqual(trail?.readings.map(\.ageMs), [66_000, 5_000])
+        XCTAssertEqual(trail?.omittedCount, 2)
+    }
+
+    func testDebugBreakdownWithoutFootprintPreservesRecentSummary() {
+        let state = details([
+            log("WebContent[123] Memory usage info dump\nphys_footprint_mb: 48\njavascript_gc_heap_capacity_mb: 12",
+                at: -2, category: "PerformanceLogging"),
+            log("WebContent[123] WebKit memory usage statistics at time of debug notification:\n" +
+                "javascript_gc_heap_capacity_mb: 32", at: -1, category: "MemoryPressure"),
+            log("[PID=123] WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash")
+        ])
+        XCTAssertEqual(state.webContentMemory?.readings.last?.source, .debug)
+        XCTAssertEqual(state.webContentFootprintMb, 48)
+        XCTAssertEqual(state.webContentJsHeapMb, 12)
+        XCTAssertEqual(state.webContentFootprintAgeMs, 2_000)
     }
 
     func testStandaloneFootprintsAreFreshAndNeverInheritHeapOrUseAnotherPID() {
@@ -644,7 +967,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     func testDefaultEnrichmentDelayCapturesLateRunningBoardExit() async {
         let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
         let termination = terminatedAt
-        let entries = [log("WebPageProxy::processDidTerminate: (pid 123), reason=Unresponsive"),
+        let entries = [log("WebPageProxy::processDidTerminate: (pid 123), reason=Unresponsive", at: 0.1),
                        runningboardExit(123, "domain:signal(2) code:SIGKILL(9)", at: 2)]
         var startedAt = DispatchTime.now()
         let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { _ in
@@ -657,10 +980,11 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         }, readWaitTimeout: 8)
         recorder.recordTerminationReason(3, webView: WKWebView(frame: .zero))
 
-        let read = expectation(description: "Read includes the RunningBoard exit that arrives at +2 s")
+        let read = expectation(description: "Read includes the late WebKit marker and the RunningBoard exit at +2 s")
         recorder.read { snapshot in
             let data = snapshot.events.last?.data
             XCTAssertEqual(data?.osLogStatus, .available)
+            XCTAssertEqual(data?.webkitTerminationReason, .unresponsive)
             XCTAssertEqual(data?.webContentExitDomain, "signal")
             XCTAssertEqual(data?.webContentExitCode, 9)
             read.fulfill()
@@ -784,6 +1108,39 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         withExtendedLifetime(recorder) {}
     }
 
+    private func readAfterEnrichment(_ recorder: MindRoomDiagnosticsRecorder) async -> MindRoomDiagnosticsSnapshot {
+        await withCheckedContinuation { continuation in
+            recorder.read { continuation.resume(returning: $0) }
+        }
+    }
+
+    @MainActor
+    func testBackwardClockStepDoesNotKeepFutureEvidenceCutoff() async {
+        let callbacks = [(offset: 30.0, pid: 123, footprint: 32), (0, 456, 64), (4, 789, 96)]
+        let entries = callbacks.flatMap { offset, pid, footprint in
+            [
+                log("WebContent[\(pid)] phys_footprint_mb: \(footprint)", at: offset - 1, category: "PerformanceLogging"),
+                log("WebPageProxy::processDidTerminate: (pid \(pid)), reason=Crash", at: offset - 0.1),
+                runningboardExit(pid, "domain:signal(2) code:SIGSEGV(11)", at: offset + 0.1)
+            ]
+        }
+        var clock = terminatedAt
+        let recorder = MindRoomDiagnosticsRecorder(store: MindRoomDiagnosticsStore(directoryURL: temporaryDirectory()),
+                                                   webKitLogReader: { _ in entries }, now: { clock }, enrichmentDelay: 0)
+        let webView = WKWebView(frame: .zero)
+        var states: [MindRoomDiagnosticState] = []
+        for (offset, _, _) in callbacks {
+            clock = terminatedAt.addingTimeInterval(offset)
+            recorder.recordTerminationReason(3, webView: webView)
+            states = await readAfterEnrichment(recorder).events.compactMap(\.data)
+        }
+
+        XCTAssertEqual(states.map(\.webkitTerminationReason), [.crash, .crash, .crash])
+        XCTAssertEqual(states.map(\.webContentExitCode), [11, 11, 11])
+        XCTAssertEqual(states.map(\.webContentFootprintMb), [32, 64, 96])
+        XCTAssertEqual(states.map { $0.webContentMemory?.readings.first?.footprint }, [32, 64, 96])
+    }
+
     @MainActor
     func testConsecutiveExitDoesNotReuseThePreviousProcessLogs() async {
         let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
@@ -804,23 +1161,18 @@ final class WebKitTerminationDetailsTests: XCTestCase {
             return scans < 3 ? oldLogs : oldLogs + newLogs
         }, now: { clock }, enrichmentDelay: 0)
         let webView = WKWebView(frame: .zero)
+        var states: [MindRoomDiagnosticState] = []
         for offset in [0.0, 4.0, 7.0] {
             clock = terminatedAt.addingTimeInterval(offset)
             recorder.recordTerminationReason(3, webView: webView)
+            states = await readAfterEnrichment(recorder).events.compactMap(\.data)
         }
 
-        let read = expectation(description: "Read includes all three enrichments")
-        recorder.read { snapshot in
-            let states = snapshot.events.compactMap(\.data)
-            XCTAssertEqual(states.map(\.webContentFootprintMb), [32, nil, 64])
-            XCTAssertEqual(states.map { $0.webContentMemory?.readings.first?.footprint }, [32, nil, 64])
-            XCTAssertNil(states.dropFirst().first?.webContentMemory, "The unidentified exit must not have a memory series")
-            XCTAssertEqual(states.map(\.webkitTerminationReason), [.crash, nil, .crash])
-            XCTAssertEqual(states.map(\.webContentExitCode), [11, nil, nil])
-            read.fulfill()
-        }
-        await fulfillment(of: [read], timeout: 6)
-        withExtendedLifetime(recorder) {}
+        XCTAssertEqual(states.map(\.webContentFootprintMb), [32, nil, 64])
+        XCTAssertEqual(states.map { $0.webContentMemory?.readings.first?.footprint }, [32, nil, 64])
+        XCTAssertNil(states.dropFirst().first?.webContentMemory, "The unidentified exit must not have a memory series")
+        XCTAssertEqual(states.map(\.webkitTerminationReason), [.crash, nil, .crash])
+        XCTAssertEqual(states.map(\.webContentExitCode), [11, nil, nil])
     }
 
     @MainActor
@@ -842,6 +1194,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         let webView = WKWebView(frame: .zero)
         clock = terminatedAt
         recorder.recordTerminationReason(3, webView: webView)
+        _ = await readAfterEnrichment(recorder)
         clock = terminatedAt.addingTimeInterval(4)
         recorder.recordTerminationReason(0, webView: webView)
 

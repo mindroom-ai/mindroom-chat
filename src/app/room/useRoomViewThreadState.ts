@@ -11,11 +11,16 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { resolveRecordedOverviewOrigin } from '../navigation/threadNavigation';
+import {
+  resolvePreviousThread,
+  resolveRecordedOverviewOrigin,
+} from '../navigation/threadNavigation';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { getViewedPlace, type ViewedPlace } from '../navigation/viewedPlace';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isIOSStandaloneWebApp, isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
@@ -48,16 +53,20 @@ import {
 } from '../routes/roomNavigateState';
 import {
   currentHistoryLocation,
+  destinationVisitState,
+  historyAt,
   historyPageOf,
   isSpaceThreadsPage,
   isThreadOverviewPage,
   previousHistoryOrigin,
   requestOverviewCardReturn,
   RETURN_TO_ROOM_STATE,
+  readDestinationVisit,
   roomFocusEventOf,
   showsRoom,
   type HistoryPage,
 } from '../routes/historyStack';
+import { fillPreviousThreadPreview } from './previousThreadPreview';
 import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import {
   addTagFilter,
@@ -87,7 +96,10 @@ import {
   isConfirmedMatrixEventId,
   isLocalEchoEventId,
 } from '../event-store/threads/threadRouteUtils';
-import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
+import {
+  isAllThreadsEventRemoved,
+  loadLatestCachedThreadEvents,
+} from '../event-store/cache/eventRepository';
 import { useViewScopedState } from '../timeline/roomTimelineViewScope';
 import { getRoomThreadMode } from '../matrix/protocol/roomThreadMode';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
@@ -108,7 +120,6 @@ type UseRoomViewThreadStateOptions = {
   eventId?: string;
   forkAt?: string;
   hasMindroomAgents?: boolean;
-  hasPluginPanel?: boolean;
   room: Room;
   preserveOverviewOnOpen?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
@@ -119,7 +130,7 @@ type UseRoomViewThreadStateOptions = {
 export type RoomViewThreadState = {
   effectiveThreadId?: string;
   getFocusedRoomExit: () => LiveRoomPeekFocus | undefined;
-  hasOverviewExit: () => boolean;
+  getKeepDestination: () => ViewedPlace;
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
   handleShowIgnored: () => void;
@@ -172,13 +183,13 @@ export const useRoomViewThreadState = ({
   eventId,
   forkAt,
   hasMindroomAgents = true,
-  hasPluginPanel = false,
   preserveOverviewOnOpen,
   room,
   threadBodySwipeWithin,
   threadId,
   viewOverride,
 }: UseRoomViewThreadStateOptions): RoomViewThreadState => {
+  const { t } = useTranslation();
   const { roomId } = room;
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
@@ -243,97 +254,126 @@ export const useRoomViewThreadState = ({
   // back to that entry (on native iOS and in the iOS home screen app, the origin
   // path replaces the thread instead); from anywhere else (Activity, search, another room's link),
   // `toRoom` puts the room in the thread's place, so the browser's back still returns to where the
-  // thread was opened from.
+  // thread was opened from. An explicit destination return instead restores the source entry.
   const locationContext = useContext(UNSAFE_LocationContext);
   const location = locationContext?.location;
   const navigationType = locationContext?.navigationType;
   const locationKey = location?.key;
   const locationState: unknown = location?.state;
+  // Replacing a thread's address with its canonical room or root is still the same visit.
+  const destinationState = useMemo(() => {
+    const visit = readDestinationVisit(locationState);
+    return visit?.kind === 'room' ? destinationVisitState(visit.kind, visit.entry) : undefined;
+  }, [locationState]);
 
-  const resolveThreadExit = useCallback(
-    (rendering = false) => {
-      if (!effectiveThreadId) return { returnsToRoom: false, returnsToSpaceThreads: false };
-      const browserHistoryState: unknown =
-        typeof window !== 'undefined' ? (window as Partial<Window>).history?.state : undefined;
-      const historyExitTarget = location
-        ? getLocationRoomThreadExitTarget(location)
-        : getRoomThreadExitTargetFromHistoryState(browserHistoryState);
-      const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
-      const threadIds = [threadId, effectiveThreadId].filter((id): id is string => !!id);
-      const activeSessionId = getActiveSession()?.sessionId;
-      const validateTarget = (target?: RoomThreadExitTarget) =>
-        target?.roomId === roomId &&
-        threadIds.includes(target.threadId) &&
-        (target.sessionId === undefined || target.sessionId === (activeSessionId ?? sessionId))
-          ? target
-          : undefined;
-      const currentTarget = validateTarget(historyExitTarget);
-      const isCurrentThread = (page: HistoryPage) => showsRoom(page, addresses, threadIds);
-      const currentEntry = currentHistoryLocation();
-      const canLookBack = currentEntry && isCurrentThread(currentEntry);
-      const threadOrigin = canLookBack
-        ? previousHistoryOrigin((page) => !isCurrentThread(page))
+  const resolveThreadExit = useCallback(() => {
+    if (!effectiveThreadId) return { returnsToRoom: false, returnsToSpaceThreads: false };
+    const browserHistoryState: unknown =
+      typeof window !== 'undefined' ? (window as Partial<Window>).history?.state : undefined;
+    const historyExitTarget = location
+      ? getLocationRoomThreadExitTarget(location)
+      : getRoomThreadExitTargetFromHistoryState(browserHistoryState);
+    const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
+    const threadIds = [threadId, effectiveThreadId].filter((id): id is string => !!id);
+    const activeSessionId = getActiveSession()?.sessionId;
+    const account = activeSessionId ?? sessionId;
+    const stack =
+      location && destinationState?.destinationVisit.entry === 'return'
+        ? historyAt(location, account, navigationType)
         : undefined;
+    const source = stack?.entries[stack.index - 1];
+    const destinationSource = source?.sessionId === account ? source : undefined;
+    const validateTarget = (target?: RoomThreadExitTarget) =>
+      target?.roomId === roomId &&
+      threadIds.includes(target.threadId) &&
+      (target.sessionId === undefined || target.sessionId === account)
+        ? target
+        : undefined;
+    const currentTarget = validateTarget(historyExitTarget);
+    const isCurrentThread = (page: HistoryPage) => showsRoom(page, addresses, threadIds);
+    const currentEntry = currentHistoryLocation();
+    const canLookBack =
+      !currentTarget?.useRecordedExit && currentEntry && isCurrentThread(currentEntry);
+    const threadOrigin = canLookBack
+      ? previousHistoryOrigin((page) => !isCurrentThread(page))
+      : undefined;
 
-      // A reply permalink can lack its own overview marker. Recover it only from the entry that
-      // opened this run of the same thread, never from a different thread further back.
-      const recovered =
-        location && !historyExitTarget
-          ? resolveRecordedOverviewOrigin(
-              { mx, location, currentThreadId: effectiveThreadId },
-              activeSessionId,
-              rendering ? navigationType : undefined
-            )
-          : undefined;
-      const overviewTarget = currentTarget?.returnToOrigin ? currentTarget : recovered?.target;
-      const overviewPath = overviewTarget?.exitPath;
-      const recordedPage = overviewPath ? historyPageOf(overviewPath) : undefined;
-      const overview =
-        recordedPage && isThreadOverviewPage(recordedPage) ? recordedPage : undefined;
-      const origin =
-        recovered?.origin ??
-        (overview && canLookBack
-          ? previousHistoryOrigin(
-              (page) => page.pathname === overview.pathname && page.search === overview.search
-            )
-          : threadOrigin);
-      const originPath = overview ? overviewPath : (origin?.path ?? currentTarget?.exitPath);
-      const originPage = overview ?? (originPath ? historyPageOf(originPath) : undefined);
-      const returnsToRoom = !!originPage && showsRoom(originPage, addresses, ['']);
-      const originFocusEventId = returnsToRoom ? roomFocusEventOf(originPage) : undefined;
-      const originTimelineFocus =
-        returnsToRoom &&
-        isRoomTimelineFocus(
-          mx,
-          roomId,
-          routeSegment(originPage.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias),
-          new URLSearchParams(originPage.search)
-        );
-      const originPeekFocus: LiveRoomPeekFocus | undefined = originFocusEventId
-        ? {
-            eventId: originFocusEventId,
-            ...(originTimelineFocus ? { focusRoomTimeline: true } : { onlyIfUnsaved: true }),
-          }
+    // A reply permalink can lack its own overview marker. Recover it only from the entry that
+    // opened this run of the same thread, never from a different thread further back.
+    const recovered =
+      location && !historyExitTarget
+        ? resolveRecordedOverviewOrigin(
+            { mx, location, currentThreadId: effectiveThreadId },
+            activeSessionId
+          )
         : undefined;
-      const returnsToOverview = !!overview;
-      const returnsToSpaceThreads = !!overview && isSpaceThreadsPage(overview);
-      return {
-        exitTarget: returnsToOverview ? overviewTarget : currentTarget,
-        origin,
-        originPath,
-        originPeekFocus,
-        returnsToRoom,
-        returnsToOverview,
-        returnsToSpaceThreads,
-      };
-    },
-    [effectiveThreadId, location, mx, navigationType, roomId, sessionId, threadId]
-  );
+    const overviewTarget = currentTarget?.returnToOrigin ? currentTarget : recovered?.target;
+    const overviewPath = overviewTarget?.exitPath;
+    const recordedPage = overviewPath ? historyPageOf(overviewPath) : undefined;
+    const overview = recordedPage && isThreadOverviewPage(recordedPage) ? recordedPage : undefined;
+    const origin =
+      recovered?.origin ??
+      (overview && canLookBack
+        ? previousHistoryOrigin(
+            (page) => page.pathname === overview.pathname && page.search === overview.search
+          )
+        : threadOrigin);
+    const originPath = overview ? overviewPath : (origin?.path ?? currentTarget?.exitPath);
+    const originPage = overview ?? (originPath ? historyPageOf(originPath) : undefined);
+    const returnsToRoom = !!originPage && showsRoom(originPage, addresses, ['']);
+    const originFocusEventId = returnsToRoom ? roomFocusEventOf(originPage) : undefined;
+    const originTimelineFocus =
+      returnsToRoom &&
+      isRoomTimelineFocus(
+        mx,
+        roomId,
+        routeSegment(originPage.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias),
+        new URLSearchParams(originPage.search)
+      );
+    const originPeekFocus: LiveRoomPeekFocus | undefined = originFocusEventId
+      ? {
+          eventId: originFocusEventId,
+          ...(originTimelineFocus ? { focusRoomTimeline: true } : { onlyIfUnsaved: true }),
+        }
+      : undefined;
+    const returnsToOverview = !!overview;
+    const returnsToSpaceThreads = !!overview && isSpaceThreadsPage(overview);
+    return {
+      exitTarget: returnsToOverview ? overviewTarget : currentTarget,
+      origin,
+      originPath,
+      originPeekFocus,
+      returnsToRoom,
+      returnsToOverview,
+      returnsToSpaceThreads,
+      destinationSource,
+    };
+  }, [
+    destinationState,
+    effectiveThreadId,
+    location,
+    mx,
+    navigationType,
+    roomId,
+    sessionId,
+    threadId,
+  ]);
 
   const leaveThread = useCallback(
     (toRoom: () => void, byKey?: true) => {
-      const { exitTarget, origin, originPath, returnsToRoom, returnsToOverview } =
-        resolveThreadExit();
+      const {
+        exitTarget,
+        origin,
+        originPath,
+        destinationSource,
+        returnsToRoom,
+        returnsToOverview,
+      } = resolveThreadExit();
+      if (destinationSource) {
+        // Keep the original entry's URL, state, and composer rather than reconstructing a route.
+        window.history.back();
+        return;
+      }
       // The room itself (with no thread open in it) or the All Threads overview that opened it.
       if (!originPath || (!returnsToRoom && !returnsToOverview)) {
         toRoom();
@@ -396,8 +436,15 @@ export const useRoomViewThreadState = ({
 
   const resolveBackUnder = useCallback((): LiveThreadBackUnder | null => {
     if (!effectiveThreadId) return null;
-    const { originPeekFocus, returnsToRoom, returnsToOverview, returnsToSpaceThreads } =
-      resolveThreadExit();
+    const {
+      originPeekFocus,
+      destinationSource,
+      returnsToRoom,
+      returnsToOverview,
+      returnsToSpaceThreads,
+    } = resolveThreadExit();
+    // The destination's live timeline is not the source; use the neutral swipe backdrop.
+    if (destinationSource) return null;
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
     }
@@ -479,6 +526,7 @@ export const useRoomViewThreadState = ({
         navigateRoomThread(threadRoom.roomId, failedThreadId, eventId, {
           replace: true,
           preserveOverviewOrigin: true,
+          ...(destinationState && { state: destinationState }),
         });
         return;
       }
@@ -488,7 +536,7 @@ export const useRoomViewThreadState = ({
         })
         .catch(() => setMissingThreadId(failedThreadId));
     },
-    [eventId, mx, navigateRoomThread, roomId, sessionId, setMissingThreadId]
+    [destinationState, eventId, mx, navigateRoomThread, roomId, sessionId, setMissingThreadId]
   );
 
   const handleOpenThread = useCallback(
@@ -517,8 +565,7 @@ export const useRoomViewThreadState = ({
     locationState,
     roomId,
     effectiveThreadId,
-    navigateRoomThread,
-    hasPluginPanel
+    navigateRoomThread
   );
 
   const handleSwipeForwardToThread = useCallback(() => {
@@ -538,17 +585,33 @@ export const useRoomViewThreadState = ({
     threadId,
   ]);
 
-  const beginThreadBackSwipe = useCallback(
-    ({ dirSign }: { dirSign: 1 | -1 }) => {
-      if (!effectiveThreadId) return null;
-      return createLiveBackSwipeScene({
-        dirSign,
-        onCommit: commitExitThread,
-        enterLiveUnder: resolveBackUnder,
-      });
-    },
-    [commitExitThread, effectiveThreadId, resolveBackUnder]
-  );
+  const previousThreadForSwipe = () => {
+    if (!isNativeIOS() || !threadBodySwipeWithin || !effectiveThreadId) return undefined;
+    if (resolveThreadExit().destinationSource) return undefined;
+    const session = getActiveSession()?.sessionId ?? sessionId;
+    const frame = resolvePreviousThread(mx, locationState, roomId, effectiveThreadId, session);
+    if (frame && isAllThreadsEventRemoved(session, frame.roomId, frame.threadId)) return undefined;
+    return frame;
+  };
+  const swipeBack = (fallback = handleExitThread) => {
+    const previous = previousThreadForSwipe();
+    if (previous) navigatePath(previous.path, { replace: true, state: previous.state });
+    else fallback();
+  };
+
+  const beginThreadBackSwipe = ({ dirSign }: { dirSign: 1 | -1 }) => {
+    if (!effectiveThreadId) return null;
+    const previous = previousThreadForSwipe();
+    return createLiveBackSwipeScene({
+      dirSign,
+      onCommit: previous ? () => swipeBack(commitExitThread) : commitExitThread,
+      enterLiveUnder: previous ? () => null : resolveBackUnder,
+      fillBackdrop: previous
+        ? (backdrop) =>
+            fillPreviousThreadPreview(backdrop, mx, previous, t, threadBodySwipeWithin?.current)
+        : undefined,
+    });
+  };
 
   const beginThreadForwardSwipe = useCallback(
     ({ dirSign }: { dirSign: 1 | -1 }) => {
@@ -566,7 +629,7 @@ export const useRoomViewThreadState = ({
   // A side panel in the conversation's place leaves the swipes to the page.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
   const swipes = effectiveViewMode !== 'classic' && !behindPanel;
-  useEdgeSwipeBack(handleExitThread, swipes && !!threadId, {
+  useEdgeSwipeBack(swipeBack, swipes && !!threadId, {
     allowBodyStart: !!threadBodySwipeWithin && isMobileTouchPlatform(),
     bodyWithin: threadBodySwipeWithin,
     priority: SWIPE_PRIORITY.PAGE,
@@ -757,12 +820,14 @@ export const useRoomViewThreadState = ({
         rekeyRoomThreadExitTarget(historyExitTarget, effectiveThreadId)
       );
     }
+    if (destinationState) replacementState = { ...replacementState, ...destinationState };
 
     navigateRoomThread(roomId, effectiveThreadId, eventId, {
       replace: true,
       ...(replacementState !== undefined ? { state: replacementState } : {}),
     });
   }, [
+    destinationState,
     effectiveThreadId,
     eventId,
     location,
@@ -788,7 +853,12 @@ export const useRoomViewThreadState = ({
         ? originPeekFocus
         : undefined;
     },
-    hasOverviewExit: () => !!resolveThreadExit(true).returnsToOverview,
+    getKeepDestination: () => {
+      const { destinationSource, returnsToOverview } = resolveThreadExit();
+      return destinationSource
+        ? getViewedPlace(mx, destinationSource)
+        : { roomId: returnsToOverview ? undefined : roomId };
+    },
     handleAddTag,
     handleShowSnoozed,
     handleShowIgnored,

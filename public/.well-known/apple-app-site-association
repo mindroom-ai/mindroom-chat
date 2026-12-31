@@ -19,6 +19,7 @@
           { "/": "/!*", "comment": "Shared room, space, and message permalinks" },
           { "/": "/%21*" },
           { "/": "/%23*" },
+          { "/": "/ui/*", "comment": "Shared in-app UI destinations" },
           { "/": "/home/!*", "comment": "Home section room and message links" },
           { "/": "/home/%21*" },
           { "/": "/home/%23*" },

@@ -23,7 +23,7 @@ const makeTimeline = (): Timeline => {
       if (direction === Direction.Backward) backToken = token;
     }),
   } as unknown as EventTimeline;
-  return { linkedTimelines: [linked], range: { start: 0, end: 0 } };
+  return { linkedTimelines: [linked], window: { anchors: [], followEnd: true } };
 };
 
 const room = { roomId: '!room:example.org' } as unknown as Room;

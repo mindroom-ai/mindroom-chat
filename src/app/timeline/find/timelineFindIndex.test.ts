@@ -10,6 +10,7 @@ import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
 import { INTERACTIVE_INSTRUCTION_TEXT } from '../../matrix/protocol/interactiveQuestion';
 import { INTERACTIVE_QUESTION_KEY } from '../../matrix/protocol/metadata';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
+import { planSilentRunFolds, viewMembershipFolds } from '../membershipFolds';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { timelineFindEntries } from './timelineFindEntries';
 import {
@@ -50,6 +51,20 @@ it('indexes the notice’s literal body, and the sender again on the following r
     '$before',
     '$after',
   ]);
+});
+
+it('does not find approval fallback text or its sender, but still finds ordinary notices', () => {
+  const content = { msgtype: MsgType.Notice, body: 'Approval requested' };
+  const entries = [
+    message('$legacy', content, { type: 'io.mindroom.tool_approval' }),
+    message('$card', { ...content, 'io.mindroom.tool_approval': true }),
+    message('$notice', content),
+  ].map((event) => ({ event, senderName: 'Alice' }));
+  for (const query of ['Approval', 'Alice']) {
+    expect(buildTimelineFindIndex(entries, query).map(({ eventId }) => eventId)).toEqual([
+      '$notice',
+    ]);
+  }
 });
 
 it('resolves the latest relation edit, trimming the quote and never indexing the edit row', () => {
@@ -434,13 +449,28 @@ it('keeps the sender searchable after a silent audit break without indexing the 
   const room = { getMember: () => null } as unknown as Room;
   const audit = message(
     '$audit',
-    { body: 'Audit detail' },
+    {
+      body: 'Audit detail',
+      'io.mindroom.scheduled_run': {
+        version: 1,
+        outcome: 'no_report',
+        started_at_ms: 1,
+        ended_at_ms: 2,
+        task_id: 'check',
+        agent_name: 'helper',
+        trigger_event_id: '$trigger',
+      },
+    },
     { type: SILENT_SCHEDULE_RUN_EVENT_TYPE }
   );
   const entries = timelineFindEntries({
     events: [message('$a', { body: 'One' }), audit, message('$b', { body: 'Two' })],
     isSkipped: (event) => event === audit,
-    isFoldBreak: (event) => event === audit,
+    membershipFolds: viewMembershipFolds(
+      [],
+      () => false,
+      planSilentRunFolds([audit], () => false)
+    ),
     roomFor: () => room,
     timelineSetFor: () => undefined,
     voiceEchoes: new Map(),

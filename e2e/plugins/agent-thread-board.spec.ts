@@ -30,7 +30,7 @@ import { roomMoreOptions } from '../helpers/roomMenu';
 // background job; the board's own card actions resolve a thread (Done), reopen it (Open) and
 // snooze it (Later, saying until when); a snooze whose time passes wakes its thread (Open); a
 // schedule puts its read thread in Later with its next run, until it runs or is cancelled; choosing a
-// card opens its thread filling the room's page, and the board stays live beside it; and in the
+// card opens its thread filling the room's page, and the board returns with the timeline; in the
 // room's Threads and Classic views the board shows the same threads and moves them too. The
 // plugin is told of each thread the board opens, by a click, Enter or the card menu's Open thread,
 // also of the one the room shows, and of nothing else.
@@ -164,10 +164,11 @@ test("a plugin's board keeps each thread in the column of its state, without a r
   await expect(cardIn(panel, 'done', doneRoot)).toBeVisible({ timeout: 60_000 });
   // A schedule puts a read thread in Later, its card saying when it runs.
   await readScheduleReply(page, stack, cancelRoot);
+  await expect(panel).toHaveCount(0);
+  await showPath(page, lobbyPath);
   const scheduled = cardIn(panel, 'later', cancelRoot);
   await expect(scheduled).toBeVisible({ timeout: 90_000 });
   await expect(scheduled.getByRole('img', { name: /^1 pending scheduled task, / })).toBeVisible();
-  await showPath(page, lobbyPath);
 
   // A reply that streams, a background job and a schedule about to run, all at once.
   const streamRoot = await startThread(stack, `${word} #work words=300 wps=10`);
@@ -176,8 +177,8 @@ test("a plugin's board keeps each thread in the column of its state, without a r
   await expect(cardIn(panel, 'working', jobRoot)).toBeVisible({ timeout: 60_000 });
   const soonRoot = await startThread(stack, `${word} #schedulesoon`);
   await readScheduleReply(page, stack, soonRoot);
-  await expect(cardIn(panel, 'later', soonRoot)).toBeVisible({ timeout: 90_000 });
   await showPath(page, lobbyPath);
+  await expect(cardIn(panel, 'later', soonRoot)).toBeVisible({ timeout: 90_000 });
   await shot(page, 'working');
 
   // The card's Resolve puts the thread in Done, its menu's Reopen back in Open.
@@ -234,18 +235,19 @@ test("a plugin's board keeps each thread in the column of its state, without a r
   await cancelSchedules(stack, cancelRoot);
   await expect(cardIn(panel, 'open', cancelRoot)).toBeVisible({ timeout: 30_000 });
 
-  // Choosing a card opens its thread filling the room's page; the board stays, and stays live.
+  // Choosing a card opens its thread filling the room's page. The board stays with the timeline.
   await cardIn(panel, 'done', doneRoot).click();
   await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 60_000 });
   await expect(page).toHaveURL(new RegExp(`threadId=${encodeURIComponent(doneRoot)}`));
   await expect(pageCards(page)).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  await shot(page, 'opened');
+  await showPath(page, lobbyPath);
   await expect(cardIn(panel, 'done', doneRoot)).toBeVisible();
   await tag(stack, streamRoot, 'resolved');
   await expect(cardIn(panel, 'done', streamRoot)).toBeVisible({ timeout: 30_000 });
-  await shot(page, 'opened');
 
   // In the room's Threads view and in its Classic view the board shows its threads and moves them.
-  await showPath(page, lobbyPath);
   for (const [viewMode, rootId] of [
     ['threaded', wakeRoot],
     ['classic', jobRoot],
@@ -270,6 +272,7 @@ test('a plugin is told of each thread its board opens, and of nothing else', asy
   stack,
 }) => {
   const word = uniqueWord('told');
+  const lobbyPath = `/home/${encodeURIComponent(stack.rooms.lobby)}`;
   const firstRoot = await startThread(stack, `${word} first`);
   const secondRoot = await startThread(stack, `${word} second`);
   await Promise.all([helperReply(stack, firstRoot), helperReply(stack, secondRoot)]);
@@ -277,11 +280,14 @@ test('a plugin is told of each thread its board opens, and of nothing else', asy
   await openLobby(page, stack);
   const panel = await openBoard(page);
   const told = panel.locator('output[data-example-board-opened]');
+  const close = panel.getByRole('button', { name: 'Close Example board', exact: true });
   const expectTold = async (rootId: string, count: number) => {
-    await expect(told).toHaveText(`Opened ${rootId} (${count})`);
     await expect(page).toHaveURL(new RegExp(`threadId=${encodeURIComponent(rootId)}`), {
       timeout: 30_000,
     });
+    await expect(panel).toHaveCount(0);
+    await showPath(page, lobbyPath);
+    await expect(told).toHaveText(`Opened ${rootId} (${count})`);
   };
   const first = cardIn(panel, 'open', firstRoot);
   const second = cardIn(panel, 'open', secondRoot);
@@ -291,18 +297,30 @@ test('a plugin is told of each thread its board opens, and of nothing else', asy
   // A thread the room's own cards open is not the board's.
   await pageCards(page).locator(`[data-thread-root-id="${firstRoot}"]`).click();
   await expect(page).toHaveURL(new RegExp(`threadId=${encodeURIComponent(firstRoot)}`));
+  await expect(panel).toHaveCount(0);
+  await showPath(page, lobbyPath);
   await expect(told).toHaveText('Opened no thread');
 
-  // A click on the card of the thread the room already shows, then on another's.
+  // Explicitly open a board in the thread to verify a click on the current thread also counts.
+  await showThread(page, stack, firstRoot);
+  await openBoard(page);
   await first.click();
-  await expectTold(firstRoot, 1);
+  await expect(page).toHaveURL(new RegExp(`threadId=${encodeURIComponent(firstRoot)}`));
+  await expect(told).toHaveText(`Opened ${firstRoot} (1)`);
+  await close.click();
+  await showPath(page, lobbyPath);
   await second.click();
   await expectTold(secondRoot, 2);
 
   // The card menu's Open thread, for the thread shown and for another, by mouse and by keys.
+  await showThread(page, stack, secondRoot);
+  await openBoard(page);
   await second.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Open thread', exact: true }).click();
-  await expectTold(secondRoot, 3);
+  await expect(page).toHaveURL(new RegExp(`threadId=${encodeURIComponent(secondRoot)}`));
+  await expect(told).toHaveText(`Opened ${secondRoot} (3)`);
+  await close.click();
+  await showPath(page, lobbyPath);
   await first.focus();
   await page.keyboard.press('Shift+F10');
   await page.getByRole('menuitem', { name: 'Open thread', exact: true }).press('Enter');

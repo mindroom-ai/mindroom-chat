@@ -6,7 +6,7 @@ import { allRoomsAtom } from './roomList';
 import { mDirectAtom } from './mDirectList';
 import { roomToParentsAtom } from './roomToParents';
 import { getSpaceChildIds } from '../spaceChildren';
-import { isInSpace } from './spaceAncestors';
+import { isInSpace, reachesSpaceDirectly } from './spaceAncestors';
 import type { RoomToParents } from '../types/room';
 import { isEmojiRoom, isSpace } from '../room';
 
@@ -74,19 +74,27 @@ export const useSpaceSearchRooms = (spaceId: string): string[] => {
 };
 
 /**
- * The rooms a space's navigation lists: the joined rooms inside it at any depth, without DMs or
- * subspaces. Search also covers rooms the client only knows of (invited, or left and still in
- * the store), which the navigation would show as rooms the user is in.
+ * The joined rooms a Space's navigation can act on, excluding DMs, Spaces and emoji rooms.
+ * Unlike search, bulk actions must reach the selected Space through a joined path, not cached
+ * listings from rooms the account has left.
  */
 export const useSpaceNavigationRooms = (spaceId: string): string[] => {
   const client = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const directRoomIds = useAtomValue(mDirectAtom);
   const parentsByRoom = useAtomValue(roomToParentsAtom);
-  return useMemo(
-    () => getSpaceSearchRooms(client, spaceId, joinedRoomIds, directRoomIds, parentsByRoom),
-    [client, spaceId, joinedRoomIds, directRoomIds, parentsByRoom]
-  );
+  return useMemo(() => {
+    const joined = new Set(joinedRoomIds);
+    if (!joined.has(spaceId)) return [];
+    const isTarget = (parentId: string) => parentId === spaceId;
+    const canTraverse = (parentId: string) => joined.has(parentId);
+    return joinedRoomIds.filter((roomId) => {
+      if (roomId === spaceId || directRoomIds.has(roomId)) return false;
+      if (!reachesSpaceDirectly(roomId, parentsByRoom, isTarget, canTraverse)) return false;
+      const room = client.getRoom(roomId);
+      return !isSpace(room) && !isEmojiRoom(room);
+    });
+  }, [client, spaceId, joinedRoomIds, directRoomIds, parentsByRoom]);
 };
 
 /**

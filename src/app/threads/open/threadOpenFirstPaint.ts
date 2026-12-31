@@ -4,6 +4,7 @@ import {
   type MatrixClient,
   type MatrixEvent,
   type Room,
+  type Thread,
 } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
@@ -52,6 +53,23 @@ const SCREEN_REPLIES = 20;
 /** Do not speculatively retain every parsed sidecar in a large thread. */
 const MAX_WARM_LONG_TEXTS = 32;
 
+/** A count can predate a sync gap, so it cannot prove the seed joins the live replies. */
+export const threadSeedMayMissReplies = (
+  thread: Thread | null | undefined,
+  coverage: ThreadCacheCoverage | null | undefined,
+  loadedReplies: number,
+  sdkReplies?: number
+): boolean => {
+  if (!thread || (coverage !== undefined && !coverage?.hasSyncGap)) return false;
+  sdkReplies ??= countLoadedThreadReplies(thread.id, [], getThreadTimelineEvents(thread));
+  if (!hasLoadedFirstThreadPage(thread)) return sdkReplies > 0 && loadedReplies > sdkReplies;
+  if (sdkReplies >= SCREEN_REPLIES) return false;
+  const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
+  return (
+    getFirstLinkedTimeline(live, Direction.Backward).getBackwardPaginationTokenForCache() !== null
+  );
+};
+
 /**
  * Whether the seed and SDK slice leave out known replies before the first page. `coverage` is
  * undefined until the cache is read, and null when it holds no page.
@@ -67,16 +85,11 @@ export const threadSeedHasGap = (
   const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
   const sdkReplies = countLoadedThreadReplies(threadId, [], sdkEvents);
   const loadedReplies = countLoadedThreadReplies(threadId, seed, sdkEvents);
-  // The known count can be from before a sync gap, which starts a loaded thread again at its
-  // newest replies. Only the cache read can tell whether older rows join these replies.
-  if (thread && (coverage === undefined || coverage?.hasSyncGap)) {
-    const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
-    const start = getFirstLinkedTimeline(live, Direction.Backward);
-    const mayMissReplies = firstPageLoaded
-      ? start.getBackwardPaginationTokenForCache() !== null && sdkReplies < SCREEN_REPLIES
-      : sdkReplies > 0 && loadedReplies > sdkReplies;
-    if (mayMissReplies && !matchesServerThreadSummary(thread, [...seed, ...sdkEvents])) return true;
-  }
+  if (
+    threadSeedMayMissReplies(thread, coverage, loadedReplies, sdkReplies) &&
+    !matchesServerThreadSummary(thread, [...seed, ...sdkEvents])
+  )
+    return true;
   const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
     rootEvent: getThreadRootCandidate(room, threadId, thread ?? null),
     expectedReplyCount: coverage?.expectedReplyCount,
@@ -208,6 +221,7 @@ export const createThreadContentWarmup = (
 /**
  * Holds an open's first paint until the tail `readTail` gives, read again after each load, has
  * no long text left that is neither cached nor tried, or until the cap has passed since the open.
+ * The cap releases the view; only closing the gate cancels its downloads.
  * A gate made without `held` is open from the start.
  */
 export const createThreadFirstPaintGate = ({
@@ -222,7 +236,7 @@ export const createThreadFirstPaintGate = ({
   onRelease: () => void;
 }) => {
   let open = !held;
-  let loading = false;
+  let tailLoad: AbortController | undefined;
   const tried = new Set<string>();
   const release = () => {
     if (open) return;
@@ -231,7 +245,7 @@ export const createThreadFirstPaintGate = ({
     onRelease();
   };
   const timer = held ? setTimeout(release, THREAD_FIRST_PAINT_CAP_MS) : undefined;
-  const loadTail = async () => {
+  const loadTail = async (signal: AbortSignal) => {
     while (!open) {
       const cold = readTail().filter((source) => {
         const key = getLongTextSourceIdentity(source);
@@ -241,7 +255,7 @@ export const createThreadFirstPaintGate = ({
       });
       if (cold.length === 0) return;
       // eslint-disable-next-line no-await-in-loop
-      await Promise.all(cold.map((source) => hydrateCachedLongText(mx, source)));
+      await Promise.all(cold.map((source) => hydrateCachedLongText(mx, source, signal)));
     }
   };
   return {
@@ -249,13 +263,14 @@ export const createThreadFirstPaintGate = ({
     isOpen: () => open,
     /** The view has every reply: load its tail, then paint. A call while loading reads it again. */
     ready: () => {
-      if (open || loading) return;
-      loading = true;
-      void loadTail().then(release, release);
+      if (open || tailLoad) return;
+      tailLoad = new AbortController();
+      void loadTail(tailLoad.signal).then(release, release);
     },
     cancel: () => {
       open = true;
       clearTimeout(timer);
+      tailLoad?.abort();
     },
   };
 };

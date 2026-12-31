@@ -151,9 +151,9 @@ test('the server bundles an old title and an edited latest reply without thread 
     const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
     await palette.getByRole('tab', { name: 'Threads', exact: true }).click();
     await palette.getByRole('combobox').fill(TITLE);
-    await expect(palette.locator(`[data-kind="thread"][data-item-id$="${rootId}"]`)).toContainText(
-      TITLE
-    );
+    await expect(
+      palette.locator(`[data-kind="thread"][data-thread-root="${rootId}"]`)
+    ).toContainText(TITLE);
   } finally {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   }

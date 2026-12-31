@@ -60,9 +60,8 @@ export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | '
 };
 
 const CARD = '[data-thread-root-id]';
-// A different owner means a different measured tile, not the same heading gliding.
-const timeBandMotionKey = (cardKey: string, band: CompactTimeBandId) =>
-  `time-band:${band}:${cardKey}`;
+// buildTimeBandBeforeIdMap emits each band only once in the column, regardless of its tile.
+const timeBandMotionKey = (band: CompactTimeBandId) => `time-band:${band}`;
 const SHORT_COLUMN_BUFFER_PX = 512;
 const columnFlickRange = (range: Range, virtual: Virtualizer<HTMLDivElement, Element>) => {
   const height = virtual.scrollRect?.height ?? 0;
@@ -144,10 +143,10 @@ export function CompactOpenColumnBody({
   );
   const offWindow = useMemo(() => {
     if (!bandBeforeId?.size) return ids;
-    // Like cards, unmounted headings are still in the list if they keep their owning tile.
+    // Like cards, headings outside the mounted window still belong to the list.
     const bandKeys = new Set<string>();
     for (const [key, band] of bandBeforeId) {
-      if (ids.has(key)) bandKeys.add(timeBandMotionKey(key, band));
+      if (ids.has(key)) bandKeys.add(timeBandMotionKey(band));
     }
     return { has: (key: string) => ids.has(key) || bandKeys.has(key) };
   }, [bandBeforeId, ids]);
@@ -206,6 +205,7 @@ export function CompactOpenColumnBody({
     scrollEndThreshold: 2,
   });
   const changedTiles = useRef<Element[]>([]);
+  const layoutPending = useRef(false);
   const measureTile = useCallback(
     (node: Element | null, hasBand = false) => {
       if (!node?.isConnected) return virtual.measureElement(node);
@@ -226,14 +226,18 @@ export function CompactOpenColumnBody({
     [measureTile]
   );
   useLayoutEffect(() => {
+    layoutPending.current = false;
     if (!changedTiles.current.length) return;
     // The adapter has now applied the structural anchor. In the ref, a native clamp
     // from the shrunken extent could be mistaken for an intervening scroll.
     const tiles = changedTiles.current.splice(0);
     const { options } = virtual;
     const { onChange } = options;
-    // Re-render before paint without calling flushSync during the commit.
-    options.onChange = (instance) => onChange(instance, false);
+    // Apply the corrected positions and extent in another commit before paint.
+    options.onChange = (instance) => {
+      layoutPending.current = true;
+      onChange(instance, false);
+    };
     try {
       for (const node of tiles) {
         if (!node.isConnected) continue;
@@ -400,7 +404,8 @@ export function CompactOpenColumnBody({
     extentRef,
     rootIds.length <= MOST_ROWS_IN_MOTION ? rootIds.join(',') : undefined,
     offWindow,
-    true
+    true,
+    layoutPending
   );
 
   const focusIndex = (index: number, reverse = false) => {
@@ -437,7 +442,7 @@ export function CompactOpenColumnBody({
         className={css.CardTile}
         ref={band ? measureTileWithBand : measureTile}
       >
-        {band && <CompactTimeBandDivider band={band} motionRow={timeBandMotionKey(key, band)} />}
+        {band && <CompactTimeBandDivider band={band} motionRow={timeBandMotionKey(band)} />}
         {key !== undefined
           ? render(key)
           : quietStaleAction && (

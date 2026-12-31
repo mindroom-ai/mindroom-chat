@@ -116,6 +116,52 @@ describe('resolveThreadPresentationSnapshot', () => {
     expect(snapshot(reply, mid, newer).latestReplyPreviewText).toBe('Next review');
   });
 
+  it('uses structured approval status in Compact and falls back for a malformed notice', () => {
+    const notice = {
+      msgtype: 'm.notice',
+      body: 'Tool arguments: draft. React or reply to decide.',
+      'io.mindroom.tool_approval': true,
+      tool_name: 'publish',
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+    };
+    const reply = makeRootEvent('$approval', notice.body);
+    const preview = () =>
+      resolveThreadPresentationSnapshot({
+        room,
+        threadRootId: '$root',
+        thread: { events: [reply] },
+      }).latestReplyPreviewText;
+    reply.event.content = notice;
+    expect(preview()).toBe(notice.body);
+    const card = {
+      ...notice,
+      approval_id: 'one',
+      agent_name: 'assistant',
+      arguments: { draft: 'summary' },
+      requested_at: '2026-09-12T12:00:00Z',
+      expires_at: '2999-09-12T12:00:00Z',
+      status: 'pending',
+    };
+    reply.event.content = card;
+    expect(preview()).toBe('🔒 Approval required: publish');
+    reply.makeReplaced(
+      new MatrixEvent({
+        ...reply.event,
+        event_id: '$decision',
+        origin_server_ts: 2,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$approval' },
+          'm.new_content': {
+            ...card,
+            status: 'approved',
+            body: 'Client-specific approval receipt',
+          },
+        },
+      })
+    );
+    expect(preview()).toBe('Approved: publish');
+  });
+
   it('derives summary, preview, sender, and count from one shared snapshot', () => {
     const rootEvent = makeRootEvent('$root', 'Root question');
     const hiddenMetadataEvent = makeThreadReplyEvent(

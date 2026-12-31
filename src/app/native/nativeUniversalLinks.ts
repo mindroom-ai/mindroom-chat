@@ -1,3 +1,9 @@
+import {
+  DESTINATION_SCHEME,
+  DESTINATION_ROUTE_PREFIX,
+  parseDestinationHref,
+  formatDestinationWebPath,
+} from '../destinations/destinationUrl';
 import type { createBrowserRouter } from 'react-router-dom';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
 import { OPENED_FROM_OUTSIDE_STATE } from '../routes/historyStack';
@@ -13,7 +19,7 @@ import {
   getThreadsRoomPath,
   withSearchParam,
 } from '../routes/pathUtils';
-import { NATIVE_APP_WEB_ORIGIN } from './nativeAppOrigin';
+import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
 
 type NativeAppPathNavigator = (
   appPath: string,
@@ -23,6 +29,7 @@ type PendingUniversalLink = { appPath: string; state: unknown; addressBefore: st
 type AppRouter = ReturnType<typeof createBrowserRouter>;
 
 let activeNativeAppNavigator: NativeAppPathNavigator | undefined;
+let openMountedDestination: ((appPath: string) => void) | undefined;
 let pendingUniversalLink: PendingUniversalLink | undefined;
 
 const trimSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, '');
@@ -54,6 +61,14 @@ export const setNativeAppPathNavigator = (
   if (navigator && pending) navigator(pending.appPath, { state: pending.state, replace: true });
   return () => {
     if (activeNativeAppNavigator === navigator) activeNativeAppNavigator = undefined;
+  };
+};
+
+/** Uses the mounted account shell for warm destinations, without creating an ingress entry. */
+export const registerNativeDestinationOpener = (open: (appPath: string) => void): (() => void) => {
+  openMountedDestination = open;
+  return () => {
+    if (openMountedDestination === open) openMountedDestination = undefined;
   };
 };
 
@@ -94,6 +109,10 @@ export const createRouterAppPathNavigator =
 /** Opens a Universal Link's app path in the mounted router, or stores it in the address until mount. */
 export const openUniversalLinkPath = (appPath: string): void => {
   if (activeNativeAppNavigator) {
+    if (appPath.startsWith(DESTINATION_ROUTE_PREFIX) && openMountedDestination) {
+      openMountedDestination(appPath);
+      return;
+    }
     activeNativeAppNavigator(appPath, { state: OPENED_FROM_OUTSIDE_STATE, replace: false });
     return;
   }
@@ -217,6 +236,17 @@ export const getWebOnlyUniversalLinkUrl = (incomingUrl: string): string | undefi
 };
 
 export const getAppPathFromUniversalLink = (incomingUrl: string): string | undefined => {
+  const singleSlash = incomingUrl.startsWith(`mindroom:${DESTINATION_ROUTE_PREFIX}`);
+  if (
+    singleSlash ||
+    incomingUrl.startsWith(DESTINATION_SCHEME) ||
+    incomingUrl.startsWith(`${NATIVE_APP_WEB_ORIGIN}${DESTINATION_ROUTE_PREFIX}`)
+  ) {
+    const parsed = parseDestinationHref(
+      singleSlash ? incomingUrl.slice('mindroom:'.length) : incomingUrl
+    );
+    return parsed && formatDestinationWebPath(parsed.destination, parsed.params);
+  }
   const url = parseTrustedUniversalLinkUrl(incomingUrl);
   if (!url) return undefined;
   if (url.pathname === '/connect' || url.pathname === '/connect/') {

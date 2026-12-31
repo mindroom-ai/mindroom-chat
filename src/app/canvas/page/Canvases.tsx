@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Icon, Icons, Text } from 'folds';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { CanvasIcon } from '../../ui/CanvasIcon';
 import { Page, PageContent, PageHeader } from '../../ui/page/Page';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
@@ -27,7 +28,7 @@ import {
   setCanvasPinned,
   type PinnedCanvas,
 } from '../pinnedCanvases';
-import { cancelCanvasOpen, requestCanvasOpen } from '../useCanvasOpenRequest';
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { useRecentThreadViewModel } from '../../event-store/threads/recentThreadViewModel';
 import * as css from './Canvases.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
@@ -108,6 +109,7 @@ export function Canvases() {
   const language = useAppLanguageCode();
   const mx = useMatrixClient();
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const openDestination = useOpenDestination();
   const { entries, savedIds } = useCanvasList(canvasSessionId(mx));
   const trustVersion = useAgentTrustVersion();
   const { pins, toggle } = usePinnedCanvases();
@@ -119,9 +121,6 @@ export function Canvases() {
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  // Coming back here abandons a canvas this page asked a room to open.
-  useEffect(() => cancelCanvasOpen(), []);
-
   const unmounted = useRef(false);
   useEffect(() => {
     unmounted.current = false;
@@ -198,18 +197,20 @@ export function Canvases() {
     () => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }),
     [language]
   );
-  const open = (entry: CanvasListEntry, target: 'canvas' | 'thread' | 'room') => {
-    if (target === 'canvas') requestCanvasOpen(entry.roomId, entry.canvasId);
-    else cancelCanvasOpen();
-    if (target !== 'room' && entry.threadId) navigateRoomThread(entry.roomId, entry.threadId);
-    else navigateRoom(entry.roomId);
-  };
+  const openCanvas = (entry: CanvasListEntry) =>
+    openDestination({
+      destination: 'room/panel/canvas',
+      source: { roomId: entry.roomId, threadId: entry.threadId },
+      params: { eventId: entry.canvasId },
+      fillCanvas: true,
+      returnToOrigin: true,
+    });
 
   return (
     <Page data-testid="canvases-view">
       <PageHeader>
         <Box grow="Yes" alignItems="Center" gap="200">
-          <Icon src={Icons.Category} size="300" />
+          <Icon src={CanvasIcon} size="300" />
           <Text as="h1" size="H3" truncate>
             {t('mindroomUi.canvases.title')}
           </Text>
@@ -252,6 +253,7 @@ export function Canvases() {
                     const room = mx.getRoom(entry.roomId);
                     const pinned = pins.some((pin) => pin.canvasId === entry.canvasId);
                     const detailsOpen = expanded.has(entry.canvasId);
+                    const { threadId } = entry;
                     const threadCell = `${tableId}-thread-${index}`;
                     const createdCell = `${tableId}-created-${index}`;
                     // Only the requester's Chat shares the page with the agent.
@@ -281,7 +283,7 @@ export function Canvases() {
                             <button
                               type="button"
                               className={css.Link}
-                              onClick={() => open(entry, 'canvas')}
+                              onClick={() => openCanvas(entry)}
                             >
                               <Text size="T300" as="span">
                                 <b {...ownDirectionLine}>{entry.title}</b>
@@ -326,16 +328,16 @@ export function Canvases() {
                           id={threadCell}
                           data-label={t('mindroomUi.canvases.thread')}
                         >
-                          {room && entry.threadId && (
+                          {room && threadId && (
                             // eslint-disable-next-line mindroom/no-raw-button -- The source-thread label stays inside the canvas row's title lane.
                             <button
                               type="button"
                               className={css.Link}
-                              onClick={() => open(entry, 'thread')}
+                              onClick={() => navigateRoomThread(entry.roomId, threadId)}
                             >
                               <Text size="T300" as="span">
                                 <bdi>
-                                  <ThreadName room={room} threadId={entry.threadId} />
+                                  <ThreadName room={room} threadId={threadId} />
                                 </bdi>
                               </Text>
                             </button>
@@ -346,7 +348,7 @@ export function Canvases() {
                           <button
                             type="button"
                             className={css.Link}
-                            onClick={() => open(entry, 'room')}
+                            onClick={() => navigateRoom(entry.roomId)}
                           >
                             <Text size="T300" as="span">
                               <bdi>{revealDirectionControls(room?.name ?? entry.roomId)}</bdi>

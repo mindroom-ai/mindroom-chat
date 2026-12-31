@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { loginWithPassword } from '../helpers/auth';
+import { readSessionStore } from '../helpers/accounts';
+import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
 import { addRoomToSpace, matrixFetch } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
 import {
@@ -310,6 +311,8 @@ const shoot = async (target: Page | Locator, name: string) => {
 // tab row and the results must still fit.
 test.use({
   launchOptions: CHROMIUM_WITH_SCROLLBARS,
+  // Block the service worker, as other specs that delay requests do.
+  serviceWorkers: 'block',
 });
 
 test.describe.configure({ mode: 'serial', timeout: 180_000 });
@@ -332,6 +335,14 @@ test('typing shows rooms, people and actions at once while delayed message hits 
   page,
 }) => {
   await login(page);
+  const { activeSessionId } = await readSessionStore(page);
+  expect(activeSessionId).toBeTruthy();
+  await page.addInitScript(
+    (key) => localStorage.setItem(key, JSON.stringify({ mode: 'off' })),
+    `history-search-v1::${activeSessionId}`
+  );
+  await page.reload();
+  await waitForLoggedInShell(page);
   let answered = 0;
   page.on('response', (response) => {
     if (isServerSearch(response.url())) answered += 1;
@@ -357,8 +368,8 @@ test('typing shows rooms, people and actions at once while delayed message hits 
   await expect(options(page, 'user').filter({ hasText: 'Setareh Karimi' })).toBeVisible();
   await expect(options(page, 'action').filter({ hasText: 'Open Settings' })).toBeVisible();
   const localMs = Date.now() - typed;
-  // Only the Messages section waits, with one quiet line.
-  await expect(palette(page).locator('[data-note="loading"]')).toBeVisible();
+  const messages = palette(page).getByRole('group', { name: 'Messages', exact: true });
+  await expect(messages).toHaveAttribute('aria-busy', 'true');
   expect(answered).toBe(0);
   await expect(options(page, 'message')).toHaveCount(0);
   expect(localMs).toBeLessThan(SEARCH_DELAY_MS);
@@ -426,7 +437,7 @@ test('the made-up word finds its 3 messages on the server and Enter opens the th
     await expect(hits.nth(n).locator('mark')).toHaveText(word);
     await expect(hits.nth(n).locator('time')).not.toHaveText('');
   }
-  await expect(palette(page).locator('[data-note="encrypted"]')).toHaveText(
+  await expect(palette(page).locator('[data-note="messages-note"]')).toHaveText(
     "The server can't search encrypted rooms."
   );
   await shoot(page, 'messages');

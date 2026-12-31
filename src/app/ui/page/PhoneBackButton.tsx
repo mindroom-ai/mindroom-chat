@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { IconButton } from '../glass/GlassPrimitives';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { previousHistoryPathname } from '../../routes/historyStack';
+import { previousHistoryPathname, useDestinationReturnActive } from '../../routes/historyStack';
 import { IconTooltip } from '../IconTooltip';
 import { BackTarget } from './PhoneBackButton.css';
 
@@ -56,6 +56,7 @@ function BackChevron({ label, onBack }: { label: string; onBack: () => void }) {
           aria-label={label}
           onClick={onBack}
           className={BackTarget}
+          data-page-back-owner=""
           style={targetStyle}
         >
           <Icon
@@ -86,13 +87,15 @@ type NavigateBackProps = { to: string; openedFrom?: string[]; label: string };
 
 function NavigateBack({ to, openedFrom = [], label }: NavigateBackProps) {
   const navigate = useNavigate();
+  const returning = useDestinationReturnActive();
   // Back to the list, or to another page the page was opened from, steps back in history, so
   // the browser's own back then goes on from there instead of reopening the page. Opened from
   // elsewhere, the list takes the page's place in history.
   const onBack = () => {
     const previous = previousHistoryPathname();
     const cameFrom =
-      previous !== undefined && [to, ...openedFrom].some((path) => samePath(previous, path));
+      returning ||
+      (previous !== undefined && [to, ...openedFrom].some((path) => samePath(previous, path)));
     if (cameFrom) void navigate(-1);
     else void navigate(to, { replace: true });
   };

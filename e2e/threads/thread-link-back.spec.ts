@@ -34,6 +34,7 @@ const PASSWORD = 'thread-link-back-spec-password';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const TOPICS = 20;
 const LINKED = 3;
+const SOURCE_TITLE = 'Plan the garden shed paint colours';
 const FAKE_IOS_KEY = 'thread-link-back-fake-ios';
 const DESKTOP: BrowserContextOptions = { viewport: { width: 1280, height: 800 } };
 const PHONE: BrowserContextOptions = {
@@ -50,7 +51,7 @@ test.beforeEach(async () => {
 const topic = (index: number) => `Sample topic ${index}: sort the placeholder items for review`;
 const reply = (index: number) => `Noted sample topic ${index}; the placeholder list is ready.`;
 
-const seed = async (label: string) => {
+const seed = async (label: string, { readingRows = false } = {}) => {
   const suffix = `${label}_${RUN}${test.info().repeatEachIndex}`;
   const reader = await registerDisposableUser(`tlb_reader_${suffix}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, `tlb_agent_${suffix}`);
@@ -68,15 +69,16 @@ const seed = async (label: string) => {
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
   const roots: string[] = [];
   const replies: string[] = [];
+  const sourceRowIds: string[] = [];
   for (let index = 1; index <= TOPICS; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
       msgtype: 'm.text',
-      body: topic(index),
+      body: index === TOPICS ? SOURCE_TITLE : topic(index),
     });
     roots.push(rootId);
     const href = `https://matrix.to/#/${roomId}/${roots[LINKED - 1] ?? ''}?via=localhost`;
-    const linking = index === TOPICS;
+    const linking = index === TOPICS && !readingRows;
     // eslint-disable-next-line no-await-in-loop
     const replyId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
@@ -96,6 +98,31 @@ const seed = async (label: string) => {
     });
     replies.push(replyId);
   }
+  if (readingRows) {
+    sourceRowIds.push(roots[TOPICS - 1]!, replies[TOPICS - 1]!);
+    const relation = threadRelation(roots[TOPICS - 1]!);
+    const href = `https://matrix.to/#/${roomId}/${roots[LINKED - 1]}?via=localhost`;
+    for (let index = 1; index <= 45; index += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const rowId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `Sample note ${index}: ${topic(index)}. ${reply(index)} ${topic(index + 1)}. ${`More sample text for row ${index}. `.repeat(index % 7)}`,
+        ...relation,
+      });
+      sourceRowIds.push(rowId);
+      if (index !== 38) continue;
+      // The reader leaves from the end of a long message, far below its start.
+      const paragraphs = Array.from({ length: 50 }, (_, line) => `<p>Sample line ${line + 1}.</p>`);
+      // eslint-disable-next-line no-await-in-loop
+      replies[TOPICS - 1] = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: 'A long sample note. See the earlier one.',
+        format: 'org.matrix.custom.html',
+        formatted_body: `${paragraphs.join('')}<p>See <a href="${href}">the earlier one</a>.</p>`,
+        ...relation,
+      });
+    }
+  }
   return {
     reader,
     roomId,
@@ -104,6 +131,7 @@ const seed = async (label: string) => {
     linkedRootId: roots[LINKED - 1] ?? '',
     sourceReplyId: replies[TOPICS - 1] ?? '',
     linkedReplyId: replies[LINKED - 1] ?? '',
+    sourceRowIds,
   };
 };
 
@@ -119,6 +147,37 @@ function fakeIOS(key: string) {
   };
 }
 
+const enableFakeIOS = async (context: BrowserContext, page: Page) => {
+  await context.addInitScript(fakeIOS, FAKE_IOS_KEY);
+  await page.evaluate((key) => localStorage.setItem(key, '1'), FAKE_IOS_KEY);
+};
+
+// The same synthetic touch events as the phone interactive swipe specs' WebKit path.
+const touchBack = async (page: Page, phase: 'drag' | 'finish' | 'cancel') => {
+  if (phase === 'drag') await expect(page.locator('[data-swipe-over-thread]')).toHaveCount(0);
+  await page.evaluate((phase) => {
+    const target = document.querySelector('[data-phone-page]');
+    const dispatch = (type: string, x: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const point = [{ identifier: 1, clientX: x, clientY: 420 }];
+      Object.defineProperty(event, 'touches', {
+        value: type === 'touchend' || type === 'touchcancel' ? [] : point,
+      });
+      Object.defineProperty(event, 'changedTouches', { value: point });
+      target?.dispatchEvent(event);
+    };
+    if (phase === 'drag') {
+      dispatch('touchstart', 6);
+      dispatch('touchmove', 280);
+    } else dispatch(phase === 'finish' ? 'touchend' : 'touchcancel', 280);
+  }, phase);
+};
+const swipeBack = async (page: Page) => {
+  await touchBack(page, 'drag');
+  await touchBack(page, 'finish');
+};
+const preview = (page: Page) => page.locator('[data-thread-swipe-preview]');
+
 // Foreground content on screen, not the inert live under-layer during a phone slide.
 const LIVE = ':not([data-swipe-under-thread], [data-swipe-under-thread] *)';
 const banner = (page: Page) =>
@@ -131,6 +190,21 @@ const card = (page: Page, rootId: string) =>
 const messageRow = (page: Page, eventId: string) =>
   page.locator(`[data-message-id="${eventId}"]${LIVE}`);
 
+const expectOpenedThread = async (
+  page: Page,
+  rootId: string,
+  what: string,
+  replyInPath?: string
+) => {
+  await expect(page, `${what}: the address`).toHaveURL(
+    (url) =>
+      url.searchParams.get('threadId') === rootId &&
+      (!replyInPath || decodeURIComponent(url.pathname).endsWith(`/${replyInPath}`)),
+    { timeout: 30_000 }
+  );
+  await expect(banner(page), what).toBeVisible({ timeout: 30_000 });
+};
+
 /** Waits until the open thread is the one of `rootId`, its reply shown. */
 const expectThread = async (
   page: Page,
@@ -139,13 +213,7 @@ const expectThread = async (
   what: string,
   { replyInPath = false } = {}
 ) => {
-  await expect(page, `${what}: the address`).toHaveURL(
-    (url) =>
-      url.searchParams.get('threadId') === rootId &&
-      (!replyInPath || decodeURIComponent(url.pathname).endsWith(`/${replyId}`)),
-    { timeout: 30_000 }
-  );
-  await expect(banner(page), what).toBeVisible({ timeout: 30_000 });
+  await expectOpenedThread(page, rootId, what, replyInPath ? replyId : undefined);
   await expect(messageRow(page, replyId), what).toBeVisible({ timeout: 30_000 });
 };
 
@@ -167,13 +235,18 @@ const followLinkAndBack = async (
   ios: boolean,
   label: string
 ) => {
-  const { reader, roomId, spaceId, sourceRootId, linkedRootId, sourceReplyId, linkedReplyId } =
-    await seed(label);
+  const {
+    reader,
+    roomId,
+    spaceId,
+    sourceRootId,
+    linkedRootId,
+    sourceReplyId,
+    linkedReplyId,
+    sourceRowIds,
+  } = await seed(label, { readingRows: ios });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  if (ios) {
-    await context.addInitScript(fakeIOS, FAKE_IOS_KEY);
-    await page.evaluate((key) => localStorage.setItem(key, '1'), FAKE_IOS_KEY);
-  }
+  if (ios) await enableFakeIOS(context, page);
   await page.goto(`/${encodeURIComponent(spaceId)}/${encodeURIComponent(roomId)}/`);
   await expect(compactRoom(page)).toBeVisible({ timeout: 60_000 });
   const platform = await page.evaluate(() =>
@@ -181,13 +254,174 @@ const followLinkAndBack = async (
   );
   expect(platform, 'the platform the app runs on').toBe(ios ? 'ios' : 'web');
   await expect(card(page, sourceRootId)).toBeVisible({ timeout: 60_000 });
-  await press(touch, card(page, sourceRootId));
-  await expectThread(page, sourceRootId, sourceReplyId, 'the card opens its thread');
-
   const link = page.locator(`a[data-mention-event-id="${linkedRootId}"]${LIVE}`).first();
-  await expect(link).toBeVisible({ timeout: 30_000 });
+  const scrollport = page.getByTestId('thread-column').locator('[data-message-scrollport]');
+  const openSource = async () => {
+    await press(touch, card(page, sourceRootId));
+    const what = 'the card opens its thread';
+    if (!ios) {
+      await expectThread(page, sourceRootId, sourceReplyId, what);
+      await expect(link).toBeVisible({ timeout: 30_000 });
+      return;
+    }
+    await expectOpenedThread(page, sourceRootId, what);
+    // Expand the finished turn, then scroll until the virtualized link mounts in view.
+    await scrollport.getByRole('button', { name: 'earlier messages' }).tap();
+    await expect(async () => {
+      await scrollport.evaluate((node) => node.scrollBy(0, 400));
+      await expect(link).toBeInViewport({ timeout: 150 });
+    }).toPass({ timeout: 40_000, intervals: [50] });
+  };
+  await openSource();
+  const relativeLinkTop = () =>
+    link.evaluate(
+      (node) =>
+        node.getBoundingClientRect().top -
+        (node.closest('[data-message-scrollport]')?.getBoundingClientRect().top ?? 0)
+    );
+  let oldTop = 0;
+  if (ios) {
+    await expect(page.getByRole('button', { name: 'Jump to Latest' })).toBeVisible();
+    // Save a place at the link near the end of the long message, not its start.
+    await expect
+      .poll(async () => {
+        const delta = (await relativeLinkTop()) - 400;
+        if (Math.abs(delta) >= 2)
+          await scrollport.evaluate((node, by) => node.scrollBy(0, by), delta);
+        return Math.abs(delta);
+      })
+      .toBeLessThan(2);
+    oldTop = await relativeLinkTop();
+  }
   await press(touch, link);
   await expectThread(page, linkedRootId, linkedReplyId, 'the link opens the linked thread');
+
+  if (ios) {
+    const composer = page.getByTestId('thread-column').locator('[data-editable-name="RoomInput"]');
+    await composer.tap();
+    await page.keyboard.type('Unsent sample draft');
+    const oldScroll = await scrollport.evaluate((node) => node.scrollTop);
+    await touchBack(page, 'drag');
+    await expect(preview(page)).toContainText(SOURCE_TITLE);
+    await expect(preview(page)).not.toContainText('Unsent sample draft');
+    await expect(compactRoom(page)).toBeHidden();
+    await expect(page.locator('[data-swipe-under-thread]')).toHaveCount(0);
+    await touchBack(page, 'cancel');
+    await expect(preview(page)).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveText('Unsent sample draft');
+    expect(await scrollport.evaluate((node) => node.scrollTop)).toBe(oldScroll);
+    await touchBack(page, 'drag');
+    const during = await Promise.all(
+      ['room', 'thread', 'composer'].map((part) =>
+        preview(page).locator(`[data-preview-part="${part}"]`).boundingBox()
+      )
+    );
+    const avatar = await preview(page)
+      .locator('[data-preview-part="avatar"]')
+      .first()
+      .boundingBox();
+    expect(avatar, 'the first preview avatar has a box').not.toBeNull();
+    expect(Math.abs(avatar!.width - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(avatar!.height - 36)).toBeLessThanOrEqual(1);
+    expect(Math.abs(avatar!.width - avatar!.height)).toBeLessThanOrEqual(1);
+    const sampler = await page.evaluateHandle(
+      ({ sourceRootId, linkedRootId, sourceReplyId, sourceRowIds }) => {
+        const frames: (number | 'link not mounted')[] = [];
+        const sourceIds = new Set(sourceRowIds);
+        const target = `[data-message-id="${CSS.escape(sourceReplyId)}"]`;
+        let mounted = false;
+        let startedWithoutTarget = false;
+        const readRows = () => {
+          if (new URLSearchParams(location.search).get('threadId') !== sourceRootId) return;
+          const rows = document.querySelector('[data-testid=thread-column] [data-thread-count]');
+          if (rows?.querySelector(target)) mounted = true;
+          else if (!mounted && !startedWithoutTarget && rows)
+            startedWithoutTarget ||= [
+              ...rows.querySelectorAll<HTMLElement>('[data-message-id]'),
+            ].some((row) => sourceIds.has(row.dataset.messageId ?? ''));
+          return rows;
+        };
+        // The initial window may mount without ever painting.
+        const observer = new MutationObserver(readRows);
+        observer.observe(document, { subtree: true, childList: true });
+        const { port1, port2 } = new MessageChannel();
+        // Read in a task after paint, not between the frame's callbacks.
+        const next = () => requestAnimationFrame(() => port2.postMessage(0));
+        const result = () => ({ frames, startedWithoutTarget });
+        let finish: ((sample: ReturnType<typeof result>) => void) | undefined;
+        port1.onmessage = () => {
+          const rows = readRows();
+          if (mounted && rows && !document.querySelector('[data-thread-swipe-preview]')) {
+            const row = rows.querySelector('[data-message-id]');
+            if (row && getComputedStyle(row).visibility === 'visible') {
+              const port = rows.closest('[data-message-scrollport]');
+              const link = rows.querySelector(`a[data-mention-event-id="${linkedRootId}"]`);
+              frames.push(
+                link && port
+                  ? link.getBoundingClientRect().top - port.getBoundingClientRect().top
+                  : 'link not mounted'
+              );
+            }
+          }
+          if (!finish) return void next();
+          observer.disconnect();
+          port1.close();
+          port2.close();
+          finish(result());
+        };
+        next();
+        return () => new Promise<ReturnType<typeof result>>((resolve) => (finish = resolve));
+      },
+      { sourceRootId, linkedRootId, sourceReplyId, sourceRowIds }
+    );
+    const cdp = await context.newCDPSession(page);
+    const stopSampling = () => sampler.evaluate((stop) => stop());
+    let sample: Awaited<ReturnType<typeof stopSampling>>;
+    try {
+      // Make the provisional placement frame observable even on a fast test machine.
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+      await touchBack(page, 'finish');
+      await expectThread(page, sourceRootId, sourceReplyId, 'the swipe returns to the source');
+      await expect(preview(page)).toHaveCount(0);
+      const landed = await Promise.all([
+        page.getByTestId('thread-column').locator('[data-room-header]').boundingBox(),
+        banner(page).boundingBox(),
+        page
+          .getByTestId('thread-column')
+          .locator('[data-room-footer] [data-editor-layout]')
+          .locator('..')
+          .boundingBox(),
+      ]);
+      landed.forEach((rect, i) => {
+        const mid = during[i];
+        expect(rect && mid).toBeTruthy();
+        for (const edge of ['x', 'y', 'width', 'height'] as const) {
+          expect(Math.abs(rect![edge] - mid![edge]), `preview ${i}: ${edge}`).toBeLessThanOrEqual(
+            1
+          );
+        }
+      });
+      await expect.poll(async () => Math.abs((await relativeLinkTop()) - oldTop)).toBeLessThan(12);
+    } finally {
+      sample = await stopSampling().finally(async () => {
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        await cdp.detach();
+        await sampler.dispose();
+      });
+    }
+    expect(sample.startedWithoutTarget, 'source rows mount before the linking message').toBe(true);
+    expect(sample.frames, 'painted source frames after target mount').not.toHaveLength(0);
+    const misplaced = sample.frames.filter(
+      (top) => typeof top !== 'number' || Math.abs(top - oldTop) > 12
+    );
+    expect(misplaced, `visible frames away from saved top ${oldTop}`).toEqual([]);
+    await swipeBack(page);
+    await expectRoom(page, 'the second swipe returns to the room');
+    await openSource();
+    await press(touch, link);
+    await expectThread(page, linkedRootId, linkedReplyId, 'reopen the linked thread');
+  }
 
   // Leaving a thread leads to its room, whichever page opened it (room/useRoomViewThreadState.ts).
   await press(touch, back(page));
@@ -369,6 +603,57 @@ const openFromOverview = async (
   }
   return { overview, sourceCard };
 };
+
+test.describe('native iOS All Threads swipe history', () => {
+  test.use(PHONE);
+  for (const global of [false, true]) {
+    test(`swipes unwind cross-room links from ${global ? 'All Threads across Spaces' : 'Space All Threads'}`, async ({
+      context,
+      page,
+    }) => {
+      const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom, linked, outside } =
+        await seedOverviews(global ? 'ios_global' : 'ios_space');
+      const destination = global ? outside : sameRoom;
+      const href = `https://matrix.to/#/${destination.roomId}/${destination.replyId}`;
+      await sendRoomMessage(HOMESERVER, reader.accessToken, linked.roomId, {
+        msgtype: 'm.text',
+        body: `See [the next sample](${href}).`,
+        format: 'org.matrix.custom.html',
+        formatted_body: `See <a href="${href}">the next sample</a>.`,
+        ...threadRelation(linked.rootId),
+      });
+      await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+      await enableFakeIOS(context, page);
+      const overview = global ? '/threads/' : `/${encodeURIComponent(spaceId)}/threads/`;
+      await page.goto(overview);
+      const sourceCard = overviewCard(page, sourceRootId);
+      const tapLink = (id: string) => page.locator(`a[data-mention-event-id="${id}"]${LIVE}`).tap();
+      const openChain = async () => {
+        await sourceCard.tap({ timeout: 30_000 });
+        await expectThread(page, sourceRootId, sourceReplyId, 'the first overview thread');
+        await tapLink(linked.replyId);
+        await expectThread(page, linked.rootId, linked.replyId, 'the thread in another room');
+        await tapLink(destination.replyId);
+        await expectThread(page, destination.rootId, destination.replyId, 'the third thread');
+      };
+      await openChain();
+      await touchBack(page, 'drag');
+      await expect(preview(page)).toContainText('Fold the sample stars');
+      await expect(preview(page)).toContainText('Sample Shelf');
+      await expect(page.locator('[data-space-threads-list]')).toBeHidden();
+      await touchBack(page, 'finish');
+      await expectThread(page, linked.rootId, linked.replyId, 'swipe returns to the second thread');
+      await expect(preview(page)).toHaveCount(0);
+      await swipeBack(page);
+      await expectThread(page, sourceRootId, sourceReplyId, 'swipe returns to the first thread');
+      await swipeBack(page);
+      await expectOverview(page, overview, sourceCard);
+      await openChain();
+      await back(page).tap();
+      await expectOverview(page, overview, sourceCard);
+    });
+  }
+});
 
 test.describe('desktop All Threads browser history', () => {
   test.use(DESKTOP);

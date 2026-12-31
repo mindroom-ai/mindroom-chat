@@ -143,10 +143,15 @@ describe('runThreadOpenCacheFirst', () => {
       threadRootId: '$root',
       ts: 3,
     }) as unknown as MatrixEvent;
-    onRepaired?.(hasRows ? [repaired] : []);
+    const adopt = vi.fn();
+    onRepaired?.(hasRows ? [repaired] : [], adopt);
 
     if (hasRows)
-      expect(opts.setSupplementalThreadEvents).toHaveBeenCalledExactlyOnceWith('$root', [repaired]);
+      expect(opts.setSupplementalThreadEvents).toHaveBeenCalledExactlyOnceWith(
+        '$root',
+        [repaired],
+        adopt
+      );
     else expect(opts.setSupplementalThreadEvents).not.toHaveBeenCalled();
     expect(opts.notifyEventsChanged).toHaveBeenCalledOnce();
   });

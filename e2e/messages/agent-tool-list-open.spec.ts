@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import {
   expect,
+  isApprovalCard,
   messageRow,
   openLobby,
   showThread,
@@ -109,7 +110,10 @@ const firstReply = (stack: AgentStack, rootId: string) =>
   waitForThreadEvent(
     stack,
     rootId,
-    (event) => event.sender === stack.agents.helper && event.type === 'm.room.message',
+    (event) =>
+      event.sender === stack.agents.helper &&
+      event.type === 'm.room.message' &&
+      !isApprovalCard(event),
     { description: "the helper's reply" }
   );
 

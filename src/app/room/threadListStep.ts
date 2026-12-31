@@ -41,8 +41,7 @@ export const getThreadListStep = (
   locationState: unknown,
   roomId: string,
   threadId: string | undefined,
-  navigateRoomThread: ReturnType<typeof useRoomNavigate>['navigateRoomThread'],
-  hasPluginPanel: boolean
+  navigateRoomThread: ReturnType<typeof useRoomNavigate>['navigateRoomThread']
 ): ThreadStep | undefined => {
   const order = threadListOrderAt(mx, locationState);
   if (!order) return undefined;
@@ -51,8 +50,7 @@ export const getThreadListStep = (
 
   return (direction) => {
     const next = threadListNeighbor(mx, sessionId, order, index, direction);
-    // A room change can unmount its plugin panel, even while folded. Do not skip that step.
-    if (!next || (hasPluginPanel && next.roomId !== roomId)) return false;
+    if (!next) return false;
     navigateRoomThread(next.roomId, next.threadId, undefined, {
       replace: true,
       listOrder: order,

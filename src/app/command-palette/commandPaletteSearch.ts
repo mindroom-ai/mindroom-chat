@@ -1,5 +1,11 @@
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import {
+  parseRecallQuery,
+  PHRASE_TIER,
+  recallTextTier,
+  type RecallQuery,
+} from '../search/recallIndex';
+import {
   MATCH_SCORE,
   foldText,
   matchWord,
@@ -60,15 +66,17 @@ export type CommandPaletteSearchConfig<T> = {
 /** What matched in a row, by field key: ranges of the field's text as written. */
 export type CommandPaletteMarks = Readonly<Record<string, readonly TextRange[]>>;
 
+type MatchedRow<T> = { item: T; score: number; phrase?: number };
+
 /**
  * A row that matches typed text: the way it matches as a score (0 without text; the scores of
  * `MATCH_SCORE` say what a value means), and what to mark in it.
  */
-export type CommandPaletteMatch<T> = { item: T; score: number; marks: CommandPaletteMarks };
+export type CommandPaletteMatch<T> = MatchedRow<T> & { marks: CommandPaletteMarks };
 
 type MatchCommandPaletteSectionOptions<T extends SearchableCommandPaletteItem> = {
   items: readonly T[];
-  query: string;
+  query: string | RecallQuery;
   config: CommandPaletteSearchConfig<T>;
   /**
    * The rows come in an order worth keeping (the server's people after the local ones): equal
@@ -274,7 +282,7 @@ const findBest = (word: string, texts: readonly RowText[], own = false): Found |
   return best;
 };
 
-type Scored<T> = { item: T; score: number; detail: number; found: Found[]; index: number };
+type Scored<T> = MatchedRow<T> & { detail: number; found: Found[]; index: number };
 
 const scoreRow = <T>(
   { item, texts }: Row<T>,
@@ -353,8 +361,9 @@ const typedWords = (query: string, word: ((word: string) => string) | undefined)
  * The rows of a list that match typed text, best first, up to the list's limit. Every typed word
  * has to match one of a row's fields. A row's score is the mean of the ways its words match
  * best, each weighted by its field, or the way the typed text matches as a whole where a field
- * holds it so. Rows of one score keep the order of their boost, then their rank, then the detail
- * of their matches (the share of a word that was typed, the words before it), then their ID.
+ * holds it so. Whole literal phrases lead, then ones whose last word is still being typed. Ties
+ * in each group are broken by boost, rank, match detail (the share of a word that was typed, the
+ * words before it), then ID.
  * Without text: the rows by rank, boost and ID, with score 0 and no marks. `ordered` changes
  * what equal rows, unmatched rows and no text do.
  */
@@ -365,7 +374,8 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   ordered = false,
   historyFirst = false,
 }: MatchCommandPaletteSectionOptions<T>): CommandPaletteMatch<T>[] => {
-  const words = typedWords(query, config.word);
+  const literal = typeof query === 'string' ? parseRecallQuery(query) : query;
+  const words = typedWords(literal.text.replace(/["“”]/gu, ''), config.word);
   const unmarked = (item: T): CommandPaletteMatch<T> => ({ item, score: 0, marks: {} });
 
   if (words.length === 0) {
@@ -386,17 +396,30 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
   }
 
   const phrase = words.length > 1 ? words.join(' ') : undefined;
+  const phraseQuery = literal.strict ? { ...literal, required: [] } : literal;
+  // Only what a row is called by leads, so a room's name does not lift every thread in it.
+  const phraseTier = ({ context, weight, written, prepared }: RowText) => {
+    if (!literal.whole || context || weight !== 1) return 0;
+    const tier = recallTextTier(phraseQuery, written ?? prepared.text);
+    return tier >= PHRASE_TIER ? tier : 0;
+  };
   const scored: Scored<T>[] = [];
   const unmatched: T[] = [];
   getRows(items, config.fields).forEach((row, index) => {
+    if (
+      literal.strict &&
+      !row.texts.some(({ written, prepared }) => recallTextTier(literal, written ?? prepared.text))
+    )
+      return;
     const result = scoreRow(row, index, words, phrase);
-    if (result) scored.push(result);
+    if (result) scored.push({ ...result, phrase: Math.max(...row.texts.map(phraseTier)) });
     else if (ordered) unmatched.push(row.item);
   });
 
-  const matches = scored
+  return scored
     .sort(
       (left, right) =>
+        (right.phrase ?? 0) - (left.phrase ?? 0) ||
         right.score - left.score ||
         (right.item.boost ?? 0) - (left.item.boost ?? 0) ||
         (right.item.sortRank ?? 0) - (left.item.sortRank ?? 0) ||
@@ -404,10 +427,12 @@ export const matchCommandPaletteSection = <T extends SearchableCommandPaletteIte
         (ordered ? left.index - right.index : compareId(left.item.id, right.item.id))
     )
     .slice(0, config.limit)
-    .map(({ item, score, found }): CommandPaletteMatch<T> => ({
+    .map<CommandPaletteMatch<T>>(({ item, score, found, phrase }) => ({
       item,
       score,
       marks: marksOf(found),
-    }));
-  return [...matches, ...unmatched.map(unmarked)].slice(0, config.limit);
+      phrase,
+    }))
+    .concat(unmatched.map(unmarked))
+    .slice(0, config.limit);
 };

@@ -129,6 +129,8 @@ const longLatinNameKeepsItsStart = async (page: Page) => {
   const { viewer, member, roomId } = await seed();
   await openRoom(page, viewer, roomId, 'ar');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  // The members panel starts closed at this viewport.
+  await page.getByRole('button', { name: 'إظهار الأعضاء', exact: true }).click({ timeout: 60_000 });
   const name = page
     .locator(`button[data-user-id="${member.userId}"]`)
     .getByText(LONG_NAME, { exact: true });

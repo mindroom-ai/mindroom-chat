@@ -32,9 +32,10 @@ const parseRoomCatalog = (value: unknown): RoomCatalog | undefined => {
 };
 
 /** Display seeds are account-scoped and never carry a trust decision. */
-export const loadRoomCatalogs = (userId: string | null) =>
+export const loadRoomCatalogs = (userId: string | null, revoked?: WeakSet<RoomCatalog>) =>
   loadBoundedRoomStorage(
     userId ? modelCatalogStorageKey(userId) : undefined,
     parseRoomCatalog,
-    ({ runtime }) => runtime.id
+    ({ runtime }) => runtime.id,
+    (entry) => !revoked?.has(entry)
   );

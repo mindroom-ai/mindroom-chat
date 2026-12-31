@@ -1,11 +1,14 @@
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
+import { secretRequestPayload } from '../matrix/protocol/secretRequest.test.shared';
 import React from 'react';
 import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import type { ThreadReadingMemory } from './roomTimelineScroll';
+import { isTurnCard } from './threadTurnFolds';
 import {
   isTurnAnswer,
-  isTurnCard,
   startsTurn,
   turnAnswerRank,
   turnRowWaits,
@@ -207,7 +210,7 @@ describe('startsTurn', () => {
     ["a person's message", message('$p', {}, PERSON), true],
     ["a person's edit", edit, false],
     ["an agent's reply", message('$a', { 'com.mindroom.original_sender': PERSON }), false],
-    ["a schedule's message", kind('scheduled', { 'com.mindroom.original_sender': PERSON }), true],
+    ["a schedule's message", kind('scheduled'), true],
     [
       'a silent schedule, which has no row',
       woke(
@@ -311,7 +314,18 @@ describe('isTurnCard', () => {
 
 describe('useThreadTurnFolds', () => {
   const RUN = { 'io.mindroom.ai_run': { version: 1, status: 'completed' } };
-  const folded = (events: MatrixEvent[], skipped: ReadonlySet<string> = new Set()) => {
+  const folded = (
+    events: MatrixEvent[],
+    {
+      skipped = new Set(),
+      readingMemory,
+      isQuietMarker = () => false,
+    }: {
+      skipped?: ReadonlySet<string>;
+      readingMemory?: ThreadReadingMemory;
+      isQuietMarker?: (event: MatrixEvent) => boolean;
+    } = {}
+  ) => {
     const relations = { getChildEventsForEvent: () => undefined };
     const room = {
       roomId: ROOM,
@@ -319,7 +333,7 @@ describe('useThreadTurnFolds', () => {
     } as unknown as Room;
     let result: ReturnType<typeof useThreadTurnFolds> | undefined;
     function Probe() {
-      result = useThreadTurnFolds({
+      const current = useThreadTurnFolds({
         room,
         threadId: '$q',
         events,
@@ -327,10 +341,12 @@ describe('useThreadTurnFolds', () => {
         getContent: (row: MatrixEvent) => row.getContent(),
         timelineSet: { relations } as unknown as EventTimelineSet,
         isSkipped: (row) => skipped.has(row.getId() ?? ''),
-        isQuietMarker: () => false,
+        isQuietMarker,
         pinnedIds: new Set<string>(),
         backgroundState: undefined,
+        readingMemory,
       });
+      result ??= current;
       return null;
     }
     act(() => {
@@ -338,6 +354,101 @@ describe('useThreadTurnFolds', () => {
     });
     return [[...result!.view.hiddenIds], [...result!.view.breaks.keys()]];
   };
+
+  const threadReply = (targetId: string, isFallingBack = false) => ({
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: '$q',
+      is_falling_back: isFallingBack,
+      'm.in_reply_to': { event_id: targetId },
+    },
+  });
+
+  it.each([2, 10])(
+    'keeps an edited direct reply visible after %i fallback run updates',
+    (count) => {
+      const reply = message('$reply', threadReply('$q'));
+      const completion = message('$completion', {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        'm.new_content': { msgtype: 'm.text', body: 'Finished answer', ...RUN },
+      });
+      reply.makeReplaced(completion);
+      const updates = Array.from({ length: count }, (_, index) =>
+        message(`$update${index}`, { ...RUN, ...threadReply('$q', true) })
+      );
+      const events = [message('$q', {}, PERSON), reply, completion, ...updates];
+      expect(folded(events)).toEqual(
+        count === 2
+          ? [[], []]
+          : [updates.slice(1, -1).map((update) => update.getId()), ['$update0']]
+      );
+    }
+  );
+
+  it('keeps replies to earlier people, but not genuine replies to agents', () => {
+    const events = [
+      message('$q', {}, PERSON),
+      message('$newer', {}, PERSON),
+      message('$note', {}),
+      message('$direct1', threadReply('$q')),
+      message('$direct2', threadReply('$newer')),
+      message('$update', {}),
+      message('$agentReply', threadReply('$direct2')),
+      message('$latest', RUN),
+    ];
+    expect(folded(events)).toEqual([['$agentReply'], ['$update']]);
+  });
+
+  it.each(['off-page', 'undecrypted'])('keeps a direct reply to an %s target', (target) => {
+    const events = [message('$q', {}, PERSON)];
+    if (target === 'undecrypted') {
+      events.push(
+        new MatrixEvent({
+          event_id: '$older',
+          room_id: ROOM,
+          sender: AGENT,
+          type: 'm.room.encrypted',
+          origin_server_ts: 1,
+          content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'x' },
+        })
+      );
+    }
+    events.push(
+      message('$newer', {}, PERSON),
+      message('$direct', threadReply('$older')),
+      message('$progress', threadReply('$q', true)),
+      message('$latest', RUN)
+    );
+    expect(folded(events)).toEqual([[], []]);
+  });
+
+  it.each(['quiet marker', 'completed secret request'])('folds across a direct %s', (kind) => {
+    const quiet = kind === 'quiet marker';
+    const row = message('$machine', {
+      ...threadReply('$q'),
+      ...(quiet
+        ? {}
+        : {
+            msgtype: 'm.notice',
+            [MINDROOM_SECRET_REQUEST_KEY]: secretRequestPayload({
+              requester_id: PERSON,
+              status: 'saved',
+              response_event_id: '$latest',
+            }),
+          }),
+    });
+    const events = [
+      message('$q', {}, PERSON),
+      message('$before', {}),
+      row,
+      message('$after', {}),
+      message('$latest', RUN),
+    ];
+    expect(folded(events, { isQuietMarker: (event) => quiet && event === row })).toEqual([
+      ['$machine', '$after'],
+      ['$before'],
+    ]);
+  });
 
   it('keeps a reply and its cards when an outside wake-up starts the next turn', () => {
     const events = [
@@ -354,7 +465,7 @@ describe('useThreadTurnFolds', () => {
       ),
       message('$woken', RUN),
     ];
-    expect(folded(events, new Set(['$relay']))).toEqual([[], []]);
+    expect(folded(events, { skipped: new Set(['$relay']) })).toEqual([[], []]);
   });
 
   it("folds a job's follow-up reply with its turn", () => {
@@ -368,11 +479,27 @@ describe('useThreadTurnFolds', () => {
     expect(folded(events)).toEqual([['$tool', '$note'], ['$reply']]);
   });
 
-  it('reveals the break row and hidden rows idempotently without pinning them', () => {
+  it('opens recalled groups on the first render, but not on a subsequent mount', () => {
+    const events = [
+      message('$q', {}, PERSON),
+      message('$earlier', {}),
+      message('$link', {}),
+      message('$answer', {}),
+    ];
+    const memory: ThreadReadingMemory = { recalledTurnEventIds: new Set(['$link']) };
+    expect(folded(events, { readingMemory: memory })).toEqual([[], ['$earlier']]);
+    expect(memory.openTurnEventIds).toEqual(new Set(['$link']));
+    expect(folded(events, { readingMemory: memory })).toEqual([['$link'], ['$earlier']]);
+  });
+
+  it('keeps groups independently open when an older page extends one of them', () => {
     const events = [
       message('$q', {}, PERSON),
       message('$a1', {}),
       message('$a2', {}),
+      message('$direct', threadReply('$q')),
+      message('$b1', {}),
+      message('$b2', {}),
       message('$ans', {}),
     ];
     const relations = { getChildEventsForEvent: () => undefined };
@@ -383,7 +510,6 @@ describe('useThreadTurnFolds', () => {
     const options = {
       room,
       threadId: '$q',
-      events,
       viewerId: PERSON,
       getContent: (row: MatrixEvent) => row.getContent(),
       timelineSet: { relations } as unknown as EventTimelineSet,
@@ -393,21 +519,39 @@ describe('useThreadTurnFolds', () => {
       backgroundState: undefined,
     };
     let result: ReturnType<typeof useThreadTurnFolds> | undefined;
-    function Probe() {
-      result = useThreadTurnFolds(options);
+    function Probe({ rows }: { rows: MatrixEvent[] }) {
+      result = useThreadTurnFolds({ ...options, events: rows });
       return null;
     }
+    let renderer: ReturnType<typeof create>;
+    const render = (rows: MatrixEvent[]) => React.createElement(Probe, { rows });
     act(() => {
-      create(React.createElement(Probe));
+      renderer = create(render(events));
     });
-    const state = () => [[...result!.view.hiddenIds], result!.view.breaks.get('$a1')?.open];
-    expect(state()).toEqual([['$a2'], false]);
+    const hidden = () => [...result!.view.hiddenIds];
+    expect(hidden()).toEqual(['$a2', '$b2']);
     act(() => result!.openForEvent('$a1'));
     act(() => result!.openForEvent('$a2'));
-    expect(state()).toEqual([[], true]);
+    expect(hidden()).toEqual(['$b2']);
+    act(() => result!.toggle(result!.view.breaks.get('$b1')!.fold));
+    expect(hidden()).toEqual([]);
     act(() => result!.toggle(result!.view.breaks.get('$a1')!.fold));
-    expect(state()).toEqual([['$a2'], false]);
+    expect(hidden()).toEqual(['$a2']);
     act(() => result!.openForEvent('$a2'));
-    expect(state()).toEqual([[], true]);
+    expect(hidden()).toEqual([]);
+    act(() => result!.toggle(result!.view.breaks.get('$b1')!.fold));
+
+    const foldIntent = result!.foldIntent;
+    // The root stays loaded while an older page adds a row before the first update.
+    act(() => renderer.update(render([events[0]!, message('$a0', {}), ...events.slice(1)])));
+    expect([...result!.view.breaks.keys()]).toEqual(['$a0', '$b1']);
+    expect(result!.foldIntent).toBe(foldIntent);
+    expect(hidden()).toEqual(['$b2']);
+    act(() => result!.toggle(result!.view.breaks.get('$a0')!.fold));
+    expect(hidden()).toEqual(['$a1', '$a2', '$b2']);
+    expect(result!.view.closedAnchorById.get('$a2')).toBe('$a0');
+    act(() => result!.openForEvent('$a2'));
+    expect(result!.view.closedAnchorById.has('$a2')).toBe(false);
+    expect(hidden()).toEqual(['$b2']);
   });
 });

@@ -4,11 +4,12 @@ public enum ApprovalStatus: String, Equatable, Sendable {
     case pending, approved, denied, expired
 }
 
-/// A tool call waiting for a person's OK: the backend's `io.mindroom.tool_approval` event.
+/// A tool call waiting for a person's OK, sent as an approval event or a marked notice.
 public struct ApprovalCard: Equatable, Sendable {
     public static let eventType = "io.mindroom.tool_approval"
     public static let responseEventType = "io.mindroom.tool_approval_response"
 
+    private let wireType: String
     public let eventId: String
     public let sender: String
     public let threadId: String
@@ -30,11 +31,17 @@ public struct ApprovalCard: Equatable, Sendable {
         public let value: String
     }
 
+    public static func isApprovalEvent(_ event: JSON) -> Bool {
+        let type = event["type"] as? String
+        return type == eventType || (type == "m.room.message" &&
+            (jsonBool(event.content[eventType]) == true || jsonBool(event.newContent?[eventType]) == true))
+    }
+
     /// The card, or nil for any other event, including an edit of a card.
     public static func parse(_ event: JSON, viewer: String, trust: TrustedAccounts = TrustedAccounts()) -> ApprovalCard? {
         guard !event.isRedacted, let sender = event["sender"] as? String,
               trust.isAgent(sender, viewer: viewer) else { return nil }
-        guard event["type"] as? String == eventType, event.replacedEventId == nil,
+        guard isApprovalEvent(event), let type = event["type"] as? String, event.replacedEventId == nil,
               let eventId = event.eventId else { return nil }
         let content = event.content
         guard let toolName = content["tool_name"] as? String,
@@ -52,7 +59,7 @@ public struct ApprovalCard: Equatable, Sendable {
             .map { Argument(key: $0.key, value: text(of: $0.value)) }
             .sorted { $0.key < $1.key }
         return ApprovalCard(
-            eventId: eventId, sender: sender, threadId: threadId, toolName: toolName,
+            wireType: type, eventId: eventId, sender: sender, threadId: threadId, toolName: toolName,
             agentName: content["agent_name"] as? String, arguments: arguments,
             argumentsTruncated: truncated,
             status: status, expiresAt: (content["expires_at"] as? String).flatMap(parseDate),
@@ -61,18 +68,18 @@ public struct ApprovalCard: Equatable, Sendable {
 
     /// The id of the card an `m.replace` edit of a card changes.
     public static func editTarget(_ event: JSON) -> String? {
-        event["type"] as? String == eventType ? event.replacedEventId : nil
+        isApprovalEvent(event) ? event.replacedEventId : nil
     }
 
     /// The card with the newest edit's status applied (only the card sender's own edits count); a pending
     /// card past its expiry is expired.
     public func applying(edits: [JSON], now: Date) -> ApprovalCard {
         let newest = edits
-            .filter { ApprovalCard.editTarget($0) == eventId && $0["sender"] as? String == sender }
+            .filter { ApprovalCard.editTarget($0) == eventId && $0["type"] as? String == wireType && $0["sender"] as? String == sender }
             .max { $0.timestamp < $1.timestamp }
         var status = (newest?.newContent?["status"] as? String).flatMap(ApprovalStatus.init(rawValue:)) ?? self.status
         if status == .pending, let expiresAt, expiresAt <= now { status = .expired }
-        return ApprovalCard(eventId: eventId, sender: sender, threadId: threadId, toolName: toolName, agentName: agentName,
+        return ApprovalCard(wireType: wireType, eventId: eventId, sender: sender, threadId: threadId, toolName: toolName, agentName: agentName,
                             arguments: arguments, argumentsTruncated: argumentsTruncated, status: status, expiresAt: expiresAt,
                             approverUserId: approverUserId, approvable: approvable)
     }

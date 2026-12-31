@@ -120,6 +120,33 @@ describe('CustomEditor on Apple platforms', () => {
     expect(await pressShortcut(editable, optionDown)).toBeUndefined();
   });
 
+  it('selects the whole draft in Slate before a rerender can restore the old caret', async () => {
+    const editable = textBox();
+    const editor = slate!;
+    const caret = { path: [0, 0], offset: 2 };
+    await act(async () => {
+      Transforms.insertText(editor, 'draft', { at: SlateEditor.start(editor, []) });
+      Transforms.select(editor, caret);
+    });
+
+    const selectAll = (isComposing: boolean) =>
+      editable.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'a',
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+          isComposing,
+        })
+      );
+    await act(async () => {
+      expect(selectAll(true)).toBe(true);
+      expect(editor.selection).toEqual({ anchor: caret, focus: caret });
+      expect(selectAll(false)).toBe(true); // The browser still owns native Select All.
+      expect(editor.selection).toEqual(SlateEditor.range(editor, []));
+    });
+  });
+
   it('leaves Command+Z to undo resolve in a fresh composer', async () => {
     const editable = textBox();
     expect(slate!.history.undos).toHaveLength(0);

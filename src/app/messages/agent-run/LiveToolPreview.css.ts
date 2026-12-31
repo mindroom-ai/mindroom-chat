@@ -161,6 +161,7 @@ export const StepIcon = styleVariants({
   running: [stepIconBase, { color: color.Primary.Main }],
   waiting: [stepIconBase, { color: color.Warning.Main }],
   done: [stepIconBase, { color: color.Success.Main }],
+  handedOff: [stepIconBase, muted],
   failed: [stepIconBase, { color: color.Warning.Main }],
 });
 

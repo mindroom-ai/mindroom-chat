@@ -206,6 +206,7 @@ it('does not expose an empty count until global checkpoint restore finishes', ()
       countPending={countPending}
       threadCount={0}
       totalThreadCount={0}
+      tagCounts={{ supplies: 1 }}
       state={createDefaultThreadFilterState()}
       onSearchQueryChange={noop}
     />
@@ -214,10 +215,35 @@ it('does not expose an empty count until global checkpoint restore finishes', ()
   const trigger = screen.getByRole('button', { name: 'Loading threads' });
   expect(trigger.textContent).toBe('…');
   fireEvent.click(trigger);
-  expect(screen.getByRole('dialog', { name: 'Loading threads' }).textContent).toBe(
-    'Loading threads'
-  );
-  expect(document.body.textContent).not.toContain('0 threads');
+  const panel = within(screen.getByRole('dialog', { name: 'Loading threads' }));
+  expect(panel.getByText('Loading threads', { exact: true })).toBeTruthy();
+  expect(panel.queryByText(/0 threads|supplies/i)).toBeNull();
   rerender(overview(false));
   expect(screen.getByRole('button', { name: /0 threads/ }).textContent).toBe('0');
+});
+
+it('can unlock the sort order from the count popover while the count is loading', () => {
+  function Overview() {
+    const [locked, setLocked] = useState(true);
+    return (
+      <RoomThreadOverview
+        {...overviewProps}
+        countPending
+        state={createDefaultThreadFilterState()}
+        isThreadSortFrozen={locked}
+        onToggleThreadSortFreeze={() => setLocked(!locked)}
+        onSearchQueryChange={noop}
+      />
+    );
+  }
+  render(<Overview />);
+
+  const trigger = screen.getByRole('button', { name: 'Loading threads' });
+  fireEvent.click(trigger);
+  const panel = () => within(screen.getByRole('dialog', { name: 'Loading threads' }));
+  fireEvent.click(panel().getByRole('button', { name: /^Unlock sort order/, pressed: true }));
+  expect(screen.queryByRole('dialog', { name: 'Loading threads' })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  expect(panel().getByRole('button', { name: /^Lock sort order/, pressed: false })).toBeTruthy();
 });

@@ -55,7 +55,7 @@ type StatusBarTapHooks = {
  * back to `scrollTo({ top: 0 })`. Stops at once when a listener of either event removed the
  * installed listener.
  */
-const runStatusBarTapScroll = (doc: Document, hooks: StatusBarTapHooks = {}): void => {
+const runStatusBarTapScroll = (doc: Document, hooks: StatusBarTapHooks): void => {
   const target = statusBarTapScrollTarget(doc);
   const view = doc.defaultView;
   if (!target || !view) return;
@@ -69,17 +69,6 @@ const runStatusBarTapScroll = (doc: Document, hooks: StatusBarTapHooks = {}): vo
   target.dispatchEvent(beforeTop);
   if (beforeTop.defaultPrevented || hooks.isDisposed?.()) return;
   target.scrollTo({ top: 0 });
-};
-
-/**
- * Scrolls the area under the middle of the screen to its top. A wheel turn up as far as the area
- * goes comes first so timelines take the move as the reader's own scroll (releasing opening/latest
- * pins and loading older rows at the top), followed by an iOS flick-stop to cancel active momentum
- * and a cancelable `STATUS_BAR_SCROLL_TOP_EVENT` so virtualized timelines can clear any held offset
- * and jump to 0 atomically before the fallback `scrollTo({ top: 0 })`.
- */
-export const scrollToTopOnStatusBarTap = (doc: Document): void => {
-  runStatusBarTapScroll(doc);
 };
 
 /**

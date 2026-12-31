@@ -14,7 +14,7 @@ import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
 import { resolveThreadOverviewRefreshTargets } from './threadOverviewRefreshTargets';
 import type { TimelineEventEntry } from '../../event-store/timeline/roomTimelineEvents';
-import type { Timeline } from '../../event-store/timeline/timelinePagination';
+import type { TimelineRange } from '../../event-store/timeline/timelinePagination';
 import type { FetchedRelationOverviewUpdateOptions } from './threadOverviewCacheHydration';
 import { useSyncEngine } from '../../event-store/engine';
 import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
@@ -47,7 +47,7 @@ export const useThreadOverviewResumeController = ({
 }: {
   alive: () => boolean;
   enabled?: boolean;
-  activeTimelineRange: Timeline['range'];
+  activeTimelineRange: TimelineRange;
   compactViewRequested: boolean;
   debugTraceId: string;
   mx: MatrixClient;

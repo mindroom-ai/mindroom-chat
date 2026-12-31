@@ -221,6 +221,8 @@
       "privacyNote": "Je ziet alleen mensen met een openbare leesbevestiging voor dit bericht of een later bericht. Wie leesbevestigingen privé houdt of heeft uitgeschakeld, staat niet in de lijst. Een leesbevestiging garandeert niet dat iemand de inhoud heeft gelezen of er kennis van heeft genomen."
     },
     "imagePackContent": {
+      "staleDraft": "Dit pakket is elders gewijzigd. Kies ‘Opnieuw instellen’ om de nieuwste versie te zien en je wijzigingen te verwerpen.",
+      "staleForm": "Dit pakket is elders gewijzigd. Kies Annuleren in het bewerkingsformulier om de openstaande pakketwijzigingen te behouden.",
       "uploadFailed": "De afbeeldingen konden niet worden geüpload. Probeer het opnieuw.",
       "noImages": "Nog geen afbeeldingen."
     },
@@ -600,25 +602,68 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "Uitnodigingen",
+      "featured": "Uitgelichte kamers",
+      "search": "Berichten zoeken",
+      "joinRoom": "Deelnemen aan een kamer",
+      "directCreate": "Direct gesprek starten",
+      "members": "Leden",
+      "roomSettings": "Kamerinstellingen",
+      "general": "Algemeen",
+      "mindroom": "MindRoom",
+      "permissions": "Bevoegdheden",
+      "emojisStickers": "Emoji's & stickers",
+      "triggers": "Triggers",
+      "schedules": "Geplande taken",
+      "pins": "Vastgemaakte berichten",
+      "jumpToTime": "Naar tijdstip gaan",
+      "commandPalette": "Alles vinden",
+      "shortcuts": "Sneltoetsen",
+      "help": "Hulp & gidsen",
+      "agents": "Agenten",
+      "models": "Modellen",
+      "keys": "API-sleutels",
+      "contacts": "Contacten",
+      "apps": "Apps",
+      "pluginPanel": "Kamerpaneel van een ingeschakelde plug-in",
+      "pluginPage": "Pagina van een ingeschakelde plug-in",
+      "openLink": "Link binnen de app",
+      "noticeTitle": "Deze bestemming kan niet worden geopend",
+      "unfinishedWork": "Rond je huidige werk af of annuleer het en probeer het daarna opnieuw.",
+      "unknown": "Deze versie van MindRoom Chat herkent deze bestemming niet.",
+      "invalid": "Deze bestemming heeft ongeldige of niet-ondersteunde opties.",
+      "platform": "Deze bestemming is niet beschikbaar op dit platform.",
+      "unavailable": "Deze bestemming is hier niet beschikbaar.",
+      "roomRequired": "Open een kamer waaraan je deelneemt om deze bestemming te gebruiken.",
+      "roomUnavailable": "De betreffende kamer of thread is niet beschikbaar.",
+      "pluginUnavailable": "Geen ingeschakelde plug-in biedt deze bestemming aan.",
+      "permission": "Je hebt geen toestemming om deze bestemming hier te openen.",
+      "agentScope": "Het verzoek komt niet overeen met de bijbehorende kamer, thread of agent.",
+      "locked": "Geef de computerbediening vrij voordat je een verzoek van een agent opent."
+    },
     "desktopProfiles": {
-      "title": "Profielen",
+      "title": "Aparte apps",
       "close": "Sluiten",
-      "description": "Elk profiel opent een aparte app met een eigen pictogram en eigen accounts.",
-      "current": "Huidig",
+      "description": "Elke aparte app heeft een eigen pictogram en eigen accounts.",
+      "current": "Deze app",
       "open": "Openen",
       "edit": "Bewerken",
-      "name": "Profielnaam",
+      "name": "Appnaam",
       "icon": "App-pictogram",
       "chooseImage": "Afbeelding kiezen…",
       "openOnLaunch": "Openen bij opstarten",
       "delete": "Verwijderen",
       "cancel": "Annuleren",
       "save": "Opslaan",
-      "create": "Nieuw profiel",
+      "create": "Nieuwe aparte app",
       "confirmDelete": "{{name}} en de lokale accounts en gegevens ervan van dit apparaat verwijderen?",
-      "running": "Sluit dit profiel voordat je het verwijdert.",
+      "running": "Sluit deze app voordat je die verwijdert.",
       "invalidImage": "Kies een PNG of JPEG van maximaal 10 MB en 64 tot 8192 pixels per zijde.",
-      "error": "De profielactie is mislukt. Probeer het opnieuw.",
+      "error": "De actie voor de aparte app is niet gelukt. Probeer het opnieuw.",
+      "openAccountAria": "{{name}} openen als aparte app",
+      "manage": "Aparte apps…",
+      "accountCopy": "Dit account heeft een eigen app. Verifieer die app en controleer de versleutelde berichten voordat je deze kopie verwijdert.",
       "presets": {
         "teal": "Blauwgroen",
         "cobalt": "Kobaltblauw",
@@ -646,6 +691,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Werkruimtethema",
+        "glassBlur": "Glasvervaging",
+        "resetGlassBlur": "Herstellen",
         "conversations": "Gesprekken",
         "applyThemeToConversations": "Thema toepassen op gesprekken",
         "applyThemeDescription": "Gebruik de kleuren van de werkruimte in de hele app, ook in gesprekken.",
@@ -771,6 +818,7 @@
       "keywords": {
         "theme": "donkere modus, lichte modus, nachtmodus, kleuren",
         "zoom": "tekstgrootte, lettergrootte, schaal, groter, kleiner",
+        "glassBlur": "vervagen, matglas, doorzichtigheid, transparantie, achtergrond, menu’s",
         "layout": "bubbels, compact, modern, dichtheid",
         "language": "vertaling, landinstelling",
         "time": "klok, AM, PM, datum, tijd",
@@ -902,6 +950,8 @@
       "options": "Opties voor directe berichten"
     },
     "spaceNav": {
+      "openingPage": "Space openen op",
+      "resumeOpeningPage": "Laatste weergave",
       "toggleSpaceRooms": "Kamers in {{name}} tonen of verbergen",
       "allThreadsIn": "Alle threads in {{name}}",
       "overview": "Overzicht",
@@ -915,6 +965,7 @@
       "newSubspace": "Nieuwe subspace",
       "addExistingSubspace": "Bestaande subspace toevoegen",
       "addToSpace": "Toevoegen aan {{name}}",
+      "addToSpaceMenu": "Toevoegen aan ruimte",
       "subspaceOptions": "Opties voor {{name}}"
     },
     "calls": {
@@ -1977,6 +2028,24 @@
       "mismatch": "De homeserver vermeldt een andere sleutel voor dit apparaat.",
       "exportFailed": "Kon kamersleutels niet exporteren. Probeer het opnieuw."
     },
+    "matrixAccount": {
+      "title": "Mijn Matrix-account koppelen",
+      "accountTitle": "Matrix-account",
+      "description": "Agenten met de Matrix-tool kunnen namens je berichten lezen en versturen als je ze daarom vraagt.",
+      "unavailable": "Aanmelden bij Matrix is niet beschikbaar op deze server.",
+      "checkFailed": "Je Matrix-verbinding kon niet worden gecontroleerd.",
+      "updateFailed": "Je Matrix-verbinding kon niet worden bijgewerkt.",
+      "reconnect": "Opnieuw verbinden",
+      "expired": "Je Matrix-aanmelding is verlopen.",
+      "disconnectTitle": "Je Matrix-account ontkoppelen?",
+      "disconnectDescription": "MindRoom verwijdert je opgeslagen Matrix-aanmelding.",
+      "expires": "Code geldig tot:",
+      "instructions": "Kopieer de code en open de aanmeldpagina van Matrix.",
+      "copyFailed": "Kopieer de code handmatig.",
+      "open": "Aanmeldpagina van Matrix openen",
+      "unavailableLink": "Browserlink niet beschikbaar",
+      "waiting": "Wachten op aanmelding…"
+    },
     "connectionsHost": {
       "saveServer": "Kies en bewaar een vertrouwde MindRoom-server voor dit account op dit apparaat voordat je verbindingen beheert.",
       "chooseServer": "Kies een MindRoom-server om de verbindingen ervan te beheren.",
@@ -2282,6 +2351,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Loopt al {{duration}}",
         "toolCallFailed": "Niet voltooid",
+        "toolCallNoResult": "Geen resultaat in dit antwoord",
         "toolCallsAlsoFailed": "· {{failed}} niet voltooid",
         "toolCallsRanFailed_one": "{{count}} toolaanroep uitgevoerd · {{failed}} niet voltooid",
         "toolCallsRanFailed_other": "{{count}} toolaanroepen uitgevoerd · {{failed}} niet voltooid",
@@ -2498,6 +2568,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Op de achtergrond voortgezet",
       "resumed": "Hervat",
       "jobAge": "Taakleeftijd",
       "turnElapsed": "Deze beurt",
@@ -2764,6 +2835,8 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Geselecteerd",
+        "checkingAvailability": "Beschikbaarheid van modellen controleren…",
         "useRoomModel": "Kamermodel gebruiken",
         "currentChoiceUnknown": "Het huidige model van deze thread is nog niet bekend.",
         "effort": "Inspanning",
@@ -2997,7 +3070,6 @@
     "replyInThread": "Antwoorden in thread…",
     "newThread": "Nieuwe thread…",
     "newThreadIn": "Nieuwe thread in {{room}}…",
-    "modelChangeDraftEdited": "Het concept is gewijzigd tijdens het wachten op de modelwissel. Controleer het en verstuur het opnieuw.",
     "modelChangePending": "Niet verstuurd. Wacht tot het model is gewijzigd en verstuur het bericht daarna opnieuw.",
     "modelChangeNotConfirmed": "Je bericht is niet verstuurd omdat de modelwissel niet is bevestigd.",
     "modelChangeSending": "Versturen na modelwissel…",
@@ -3101,14 +3173,16 @@
     "room": "Kamer",
     "findAnything": "Alles vinden",
     "messageSearch": {
-      "searching": "Berichten zoeken…",
+      "noExact": "Geen exacte overeenkomst in de eerste serverresultaten.",
       "hint": "Typ om berichten in al je kamers te zoeken.",
       "encrypted": "De server kan versleutelde kamers niet doorzoeken.",
       "seeAll": "Alle resultaten bekijken",
+      "showMore": "Meer berichten tonen",
       "seeAllDescription": "Berichten zoeken met filters openen",
       "thread": "Thread"
     },
     "peopleSearch": {
+      "more": "Meer personen",
       "failed": "Personen zoeken op de server is mislukt.",
       "messageUserId": "Bericht aan {{userId}}"
     },
@@ -3520,7 +3594,7 @@
       },
       "pinAndTag": {
         "title": "Vastmaken en taggen",
-        "text": "Druk op de punaise op een kaart, of op Thread vastmaken in Threadopties (⋯), om een thread bovenaan te houden. Met Tags bewerken in Threadopties geef je een thread tags, en je kunt op tag filteren."
+        "text": "Druk op de punaise op een kaart, of op Vastmaken in de kamer in Threadopties (⋯), om een thread bovenaan te houden. Met Tags bewerken in Threadopties geef je een thread tags, en je kunt op tag filteren."
       },
       "filters": {
         "title": "Filters verbergen opgeloste threads",
@@ -3711,6 +3785,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Geplande taken openen: {{schedules}}",
     "thisThread": "Deze thread",
     "elsewhereInRoom": "Elders in deze ruimte",
     "filterAll": "Alle",
@@ -3905,32 +3980,33 @@
     "close": "Zoeken sluiten"
   },
   "recall": {
+    "automaticNotice": "Zoeken op betekenis via {{host}} staat aan.",
+    "meaningOffer": "Zoek ook op betekenis via {{host}}",
+    "meaningDisclosure": "Verstuurt je zoekopdrachten en berichten en titels uit niet-versleutelde kamers, inclusief directe berichten.",
+    "turnMeaningOn": "Aanzetten",
+    "turnMeaningOff": "Zoeken op betekenis uitzetten",
+    "dismissMeaning": "Negeren",
     "title": "Doorzoek gedownloade geschiedenis",
-    "description": "Vind oude berichten en gesprekstitels in Zoeken. Alleen de geschiedenis die dit account op dit apparaat kan zien, telt mee.",
+    "description": "Zoeken op trefwoorden staat standaard aan. Zoek oude berichten en threadtitels in Alles vinden met de geschiedenis op dit apparaat.",
     "off": "Uit",
     "keywords": "Trefwoorden",
     "meaning": "Trefwoorden + betekenis",
-    "section": "Uit je geschiedenis",
     "coverage": "Geïndexeerde kamers: {{rooms}} · Gesprekstitels: {{titles}} · Berichten: {{passages}}",
     "semanticCoverage": "Fragmenten voor zoeken op betekenis: {{count}}",
-    "warming": "Gedownloade geschiedenis doorzoeken",
     "partial": "Sommige oudere berichten vind je pas via Zoeken nadat je de geschiedenis van de kamer hebt gedownload.",
     "missingKeys": "Sommige berichten wachten nog op versleutelingssleutels.",
     "offline": "Gedownloade geschiedenis tonen",
-    "noMatches": "Geen resultaten in de geïndexeerde geschiedenis",
     "limited": "Geschiedenis zoeken is beperkt op dit apparaat.",
     "unavailable": "Zoeken op betekenis niet beschikbaar. Trefwoordresultaten worden getoond.",
     "paused": "Zoeken op betekenis gepauzeerd. Trefwoordresultaten worden getoond.",
     "changed": "De zoekprovider is gewijzigd. Controleer de instellingen.",
     "messageUnavailable": "Bericht niet beschikbaar.",
     "related": "Gerelateerd",
-    "settings": "Instellingen voor geschiedenis zoeken",
     "download": "Meer geschiedenis opnemen",
     "admissionRoom": "Toegangskamer",
     "admissionDescription": "Als je voor toegang een kamer nodig hebt, kies dan een kamer waar je lid van bent en waarin een agent deze server bekendmaakt.",
     "instanceAccess": "Toegang tot de hele instantie",
     "admissionUnavailable": "Toegangskamer niet beschikbaar",
-    "roomDownload": "Meer geschiedenis voor deze kamer downloaden",
     "downloadDescription": "Kies Alle kamers om automatisch meer te downloaden. Download oudere geschiedenis via de offline-instellingen van een kamer. Berichten en media nemen opslagruimte in. Alle media downloaden kost meer data.",
     "provider": "Provider voor embeddings",
     "custom": "Eigen OpenAI-compatibel eindpunt",

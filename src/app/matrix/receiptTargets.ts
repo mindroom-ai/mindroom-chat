@@ -73,13 +73,23 @@ export function* receiptTargetEvents(
 
 /** Search only the affected thread for detached bundles and retained edits, after held events. */
 export const threadTargetLookup =
-  (thread: Thread | null | undefined, findHeld: TargetLookup): TargetLookup =>
+  (
+    thread: Thread | null | undefined,
+    findHeld: TargetLookup,
+    known?: { roomId: string; events: readonly (MatrixEvent | undefined)[] }
+  ): TargetLookup =>
   (id) => {
     const held = findHeld(id);
     if (held) return held;
-    if (!thread) return undefined;
-    for (const event of [thread.rootEvent, thread.replyToEvent, ...(thread.events ?? [])]) {
-      for (const target of receiptTargetEvents(thread.roomId, event)) {
+    if (!thread && !known) return undefined;
+    const roomId = thread ? thread.roomId : known!.roomId;
+    for (const event of [
+      thread?.rootEvent,
+      thread?.replyToEvent,
+      ...(thread?.events ?? []),
+      ...(known?.events ?? []),
+    ]) {
+      for (const target of receiptTargetEvents(roomId, event)) {
         if (target.event_id === id) return target;
       }
     }

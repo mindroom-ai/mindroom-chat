@@ -7,7 +7,10 @@ import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { getRoomCommands } from '../navigation/roomCommands';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import {
+  roomSchedulesDialogAtom,
+  roomTriggersDialogAtom,
+} from '../navigation/roomDestinationDialogs';
 import { hasShortcutHandler } from '../shortcuts/useShortcut';
 
 const { view, navigate, pins } = vi.hoisted(() => ({
@@ -221,15 +224,19 @@ describe("the room header's commands", () => {
     expect(getRoomCommands()).toEqual([]);
   });
 
-  it('registers no commands, members shortcut, or triggers dialog side effects while passive', () => {
+  it('registers no commands, members shortcut, or dialog side effects while passive', () => {
     const store = renderHeader({ passive: true });
     expect(getRoomCommands()).toEqual([]);
     expect(hasShortcutHandler('members')).toBe(false);
 
-    // Passive header must not clear roomTriggersDialogAtom on unmount.
-    act(() => store.set(roomTriggersDialogAtom, { roomId: '!room:example.org' }));
+    const dialog = { roomId: '!room:example.org' };
+    act(() => {
+      store.set(roomTriggersDialogAtom, dialog);
+      store.set(roomSchedulesDialogAtom, dialog);
+    });
     act(() => renderer?.unmount());
     renderer = undefined;
-    expect(store.get(roomTriggersDialogAtom)).toEqual({ roomId: '!room:example.org' });
+    expect(store.get(roomTriggersDialogAtom)).toBe(dialog);
+    expect(store.get(roomSchedulesDialogAtom)).toBe(dialog);
   });
 });

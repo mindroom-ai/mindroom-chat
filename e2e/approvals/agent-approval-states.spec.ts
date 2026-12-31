@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import {
   bodyOf,
   expect,
+  isApprovalCard,
   messageRow,
   openLobby,
   showThread,
@@ -20,7 +21,6 @@ import {
 // (20 s here) for the decision before it goes on while the job waits.
 test.describe.configure({ timeout: 300_000 });
 
-const APPROVAL_EVENT = 'io.mindroom.tool_approval';
 const RAN = /^Ran \d+ tool calls?$/;
 
 // APPROVAL_STATES_SHOTS=<directory> saves the states the tests check as screenshots there.
@@ -38,7 +38,7 @@ const waitForApproval = (
   waitForThreadEvent(
     stack,
     rootId,
-    (event) => event.type === APPROVAL_EVENT && event.content.status === status,
+    (event) => isApprovalCard(event) && event.content.status === status,
     { timeout, description: `a ${status} tool approval` }
   );
 
@@ -63,6 +63,7 @@ const waitForShellReply = (stack: AgentStack, rootId: string): Promise<MatrixEve
     (event) =>
       event.sender === stack.agents.helper &&
       event.type === 'm.room.message' &&
+      !isApprovalCard(event) &&
       (hasShellToolTrace(event) || bodyOf(event).includes('run_shell_command')),
     { description: "the helper's reply with its shell call" }
   );
@@ -168,7 +169,7 @@ test('Stop on a reply that waits for approval never says the call ran, and stopp
 
   // Stop ends only the reply: the job stays and still waits for the decision (MindRoom's
   // docs/architecture/background-tool-jobs.md). The row follows the card, whatever it says.
-  const card = await waitForThreadEvent(stack, rootId, (event) => event.type === APPROVAL_EVENT, {
+  const card = await waitForThreadEvent(stack, rootId, isApprovalCard, {
     description: 'the approval card',
   });
   const expected = {

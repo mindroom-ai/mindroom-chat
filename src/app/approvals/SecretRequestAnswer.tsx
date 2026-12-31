@@ -1,5 +1,5 @@
+import { useOpenSettings } from '../navigation/useOpenSettings';
 import { useId, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
-import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Icon, Icons, Text } from 'folds';
@@ -9,8 +9,6 @@ import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { formatLifetime } from '../lib/time';
 import type { SecretKeep, SecretRequest } from '../matrix/protocol/secretRequest';
-import { settingsModalAtom } from '../navigation/settingsModal';
-import { SettingsPages } from '../navigation/settingsPages';
 import { useReportUnsavedAnswer } from '../navigation/unsavedMessageAnswers';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import {
@@ -62,7 +60,7 @@ export function SecretRequestAnswer({
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const mx = useMatrixClient();
-  const openSettings = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const { apiUrl, pending, isCurrentOrigin } = useAgentMindroomServer(mx, roomId, agentUserId);
   const unavailable = !pending && !apiUrl;
   const temporary = request.kind === 'temporary' ? request : undefined;
@@ -129,12 +127,7 @@ export function SecretRequestAnswer({
         </Text>
         <div className={sectionCss.Actions}>
           <KitButton
-            onClick={() =>
-              openSettings({
-                initialPage: SettingsPages.MindroomPage,
-                initialSetting: 'computerServerInUse',
-              })
-            }
+            onClick={() => openSettings({ initialSetting: 'computerServerInUse' })}
           >
             {t('commandPalette.actions.openSettings')}
           </KitButton>

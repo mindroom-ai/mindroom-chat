@@ -44,16 +44,31 @@ it('keeps initial animation running on mount and pauses or resumes from Intersec
   expect(dot).not.toBeNull();
   expect(observed).toEqual([dot]);
   expect(dot?.style.animationPlayState).toBe('');
+  const pulse = {
+    startTime: 123,
+    get playState() {
+      return dot!.style.animationPlayState;
+    },
+  };
+  dot!.getAnimations = () => [pulse as Animation];
+  const animationStart = () => dot!.dispatchEvent(new Event('animationstart', { bubbles: true }));
 
   notify?.(
     [{ target: dot!, isIntersecting: false } as unknown as IntersectionObserverEntry],
     {} as IntersectionObserver
   );
   expect(dot?.style.animationPlayState).toBe('paused');
+  animationStart();
+  expect(pulse.startTime).toBe(123);
 
   notify?.(
     [{ target: dot!, isIntersecting: true } as unknown as IntersectionObserverEntry],
     {} as IntersectionObserver
   );
   expect(dot?.style.animationPlayState).toBe('running');
+  expect(pulse.startTime).toBe(0);
+
+  pulse.startTime = 456;
+  animationStart();
+  expect(pulse.startTime).toBe(0);
 });

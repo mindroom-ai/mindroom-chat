@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SESSION_STORE_KEY, removeSession } from '../matrix/session/sessions';
-import { deletePluginStorageOfRemovedAccounts } from './pluginStorage';
+import { deletePluginStorageOfRemovedAccounts } from '../matrix/session/pluginStorage';
 import { ALICE, BOB, LOOKALIKE, signIn, storageOf } from './test-utils/pluginStorage';
 
 beforeEach(() => {

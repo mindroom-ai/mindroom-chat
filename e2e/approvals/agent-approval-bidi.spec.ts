@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import {
   expect,
+  isApprovalCard,
   openLobby,
   openThread,
   showThread,
@@ -55,7 +56,7 @@ const waitForApproval = (stack: AgentStack, rootId: string, status: string) =>
   waitForThreadEvent(
     stack,
     rootId,
-    (event) => event.type === 'io.mindroom.tool_approval' && event.content.status === status,
+    (event) => isApprovalCard(event) && event.content.status === status,
     { timeout: 90_000, description: `a ${status} tool approval` }
   );
 

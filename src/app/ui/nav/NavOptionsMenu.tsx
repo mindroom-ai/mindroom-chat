@@ -1,11 +1,12 @@
-import { type MouseEvent, type ReactNode, useCallback, useRef, useState } from 'react';
-import { Icon, Icons, toRem, type IconSrc, type RectCords } from 'folds';
+import { useRef, type MouseEvent, type ReactNode } from 'react';
+import { Icon, Icons, toRem, type IconSrc } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { PopOut } from '../directional';
 import { IconButton, Menu } from '../glass/GlassPrimitives';
 import * as scrollableMenuCss from '../ScrollableMenu.css';
-import { stopPropagation } from '../../lib/keyboard';
 import { LoneTouchTarget } from '../styles/TouchTarget.css';
+import { useObjectMenuState } from '../useObjectMenuState';
+import { useObjectMenuTrigger } from '../useObjectMenuTrigger';
 
 type NavOptionsMenuProps = {
   /** The button's name; its own, so it is not taken for a room's More Options button. */
@@ -18,6 +19,10 @@ type NavOptionsMenuProps = {
   menuRole?: string;
   /** Touch-target or layout class on the trigger button; defaults to `LoneTouchTarget`. */
   buttonClassName?: string;
+  /** Optional title/surface that opens this same menu with context gestures. */
+  contextTarget?: (trigger: ReturnType<typeof useObjectMenuTrigger>) => ReactNode;
+  /** Lets a header keep the options button in its existing group of actions. */
+  wrapButton?: (button: ReactNode) => ReactNode;
   /** The menu's groups; `close` dismisses the menu, for entries that act. */
   children: (close: () => void) => ReactNode;
 };
@@ -32,64 +37,51 @@ export function NavOptionsMenu({
   width = 160,
   menuRole,
   buttonClassName = LoneTouchTarget,
+  contextTarget,
+  wrapButton = (button) => button,
   children,
 }: NavOptionsMenuProps) {
-  const [anchor, setAnchor] = useState<RectCords>();
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const refocusOnCloseRef = useRef(false);
-
-  const close = useCallback(() => {
-    setAnchor(undefined);
-    if (refocusOnCloseRef.current) {
-      refocusOnCloseRef.current = false;
-      buttonRef.current?.focus();
-    }
-  }, []);
-
-  const open = (event: MouseEvent<HTMLButtonElement>) => {
-    refocusOnCloseRef.current = false;
-    setAnchor(event.currentTarget.getBoundingClientRect());
-  };
+  const { opening, open, finish, trap } = useObjectMenuState();
+  const optionsRef = useRef<HTMLButtonElement>(null);
+  const trigger = useObjectMenuTrigger(
+    (anchor, element) =>
+      open({ anchor, trigger: element.tabIndex >= 0 ? element : (optionsRef.current ?? element) }),
+    { point: false }
+  );
+  const openButton = ({ currentTarget }: MouseEvent<HTMLButtonElement>) =>
+    open({ anchor: currentTarget.getBoundingClientRect(), trigger: currentTarget });
 
   const menu = (
-    <FocusTrap
-      focusTrapOptions={{
-        onDeactivate: close,
-        escapeDeactivates: (event) => {
-          if (!stopPropagation(event)) return false;
-          refocusOnCloseRef.current = true;
-          return true;
-        },
-        clickOutsideDeactivates: true,
-        initialFocus: false,
-        returnFocusOnDeactivate: false,
-      }}
-    >
+    <FocusTrap focusTrapOptions={trap}>
       <Menu
         role={menuRole}
         aria-label={menuRole ? label : undefined}
         className={scrollableMenuCss.ScrollableMenu}
-        style={{ width: '100vw', maxWidth: toRem(width) }}
+        style={{ width: scrollableMenuCss.anchoredMenuWidth, maxWidth: toRem(width) }}
       >
-        <div className={scrollableMenuCss.ScrollableMenuRows}>{children(close)}</div>
+        <div className={scrollableMenuCss.ScrollableMenuRows}>{children(finish)}</div>
       </Menu>
     </FocusTrap>
   );
 
   return (
     <>
-      <IconButton
-        ref={buttonRef}
-        variant="Background"
-        className={buttonClassName}
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={Boolean(anchor)}
-        onClick={open}
-      >
-        <Icon size="200" src={icon} />
-      </IconButton>
-      <PopOut anchor={anchor} position="Bottom" align="End" offset={6} content={menu} />
+      {contextTarget?.(trigger)}
+      {wrapButton(
+        <IconButton
+          ref={optionsRef}
+          variant="Background"
+          className={buttonClassName}
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={Boolean(opening)}
+          {...(contextTarget ? trigger : undefined)}
+          onClick={openButton}
+        >
+          <Icon size="200" src={icon} />
+        </IconButton>
+      )}
+      <PopOut anchor={opening?.anchor} position="Bottom" align="End" offset={6} content={menu} />
     </>
   );
 }

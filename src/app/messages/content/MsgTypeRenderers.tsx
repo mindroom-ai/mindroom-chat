@@ -1,4 +1,11 @@
-import { type ComponentPropsWithRef, type CSSProperties, type ReactNode, useState } from 'react';
+import {
+  type ComponentPropsWithRef,
+  type CSSProperties,
+  type ReactNode,
+  useContext,
+  useMemo,
+  useState,
+} from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
@@ -13,7 +20,13 @@ import { BrokenContent } from './BrokenContent';
 import { VoiceAudioContent } from './VoiceAudioContent';
 import { MessageTextBody } from '../layout/layout';
 import { isJumboEmojiBody } from './jumboEmoji';
-import { getFormattedMessageBody, getMessageBodyUrls } from './bodyUrls';
+import { getMessageBodyUrls, getFormattedMessageBody } from './bodyUrls';
+import { LinkFaviconContext } from '../../rich-text/MessageLink';
+import { useMessageLinkMatcher } from '../../plugins/messageLinks';
+import { usePluginClientConfig } from '../../plugins/pluginConfig';
+import { registeredPlugins } from '../../plugins/registry';
+import { MessageFavicon } from '../url-preview/MessageFavicon';
+import { OpenDestinationLinkContext } from '../../rich-text/messageDestinationLinks';
 import * as fileCss from './FileRow.css';
 import { useGlassHighlight } from '../../ui/glass/liquid/useLiquidGlass';
 import { revealDirectionControls, textDirection } from '../../ui/directional';
@@ -114,11 +127,27 @@ function TextMessage({
   prefix,
   notice,
 }: TextMessageProps & { prefix?: ReactNode; notice?: boolean }) {
+  const addressing = useContext(OpenDestinationLinkContext)?.addressing;
+  const matchMessageLink = useMessageLinkMatcher(registeredPlugins, usePluginClientConfig());
+  const canPreview = !!renderUrlsPreview;
+  const { urls, renderIcon } = useMemo(() => {
+    // Icons and cards share exclusions from the sent body, not renderer-added or hidden links.
+    const urls = canPreview
+      ? getMessageBodyUrls(previewContent, addressing).filter((url) => !matchMessageLink(url))
+      : [];
+    return {
+      urls,
+      renderIcon:
+        urls.length > 0
+          ? (href: string, iconUrl: string) =>
+              urls.includes(href.trim()) ? <MessageFavicon key={iconUrl} url={iconUrl} /> : null
+          : undefined,
+    };
+  }, [canPreview, previewContent, addressing, matchMessageLink]);
   const { body } = content;
   if (typeof body !== 'string') return <BrokenContent />;
   const trimmedBody = trimReplyFromBody(body);
   const customBody = getFormattedMessageBody(content);
-  const urls = renderUrlsPreview ? getMessageBodyUrls(previewContent) : [];
   // A plain body keeps its line breaks. An HTML body lays out by its markup: the newlines between
   // its paragraphs, list items and tables would otherwise show as blank lines.
   const whiteSpace = customBody ? 'normal' : 'pre-wrap';
@@ -138,7 +167,9 @@ function TextMessage({
       style={{ whiteSpace, overflowWrap: 'anywhere', ...style }}
     >
       {prefix && <span data-find-ignore="true">{prefix}</span>}
-      {renderBody({ body: trimmedBody, customBody })}
+      <LinkFaviconContext value={renderIcon}>
+        {renderBody({ body: trimmedBody, customBody })}
+      </LinkFaviconContext>
       {(renderStateSuffix || edited) && (
         <span data-find-ignore="true">
           {renderStateSuffix ? renderStateSuffix() : <MessageEditedContent />}

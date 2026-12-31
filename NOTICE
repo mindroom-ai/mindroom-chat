@@ -268,6 +268,9 @@ Modified dependencies
     CAPNotifications.swift, CapacitorBridge.swift,
     WebViewAssetHandler.swift, WebViewDelegationHandler.swift.
 
+  react-dom 19.3.1 (MIT), patches/react-dom+19.3.1.patch modifies:
+    cjs/react-dom-client.production.js.
+
   scheduler 0.28.0 (MIT), patches/scheduler+0.28.0.patch modifies:
     cjs/scheduler.development.js, cjs/scheduler.production.js, and adds
     cjs/mindroom-wakeup.js.

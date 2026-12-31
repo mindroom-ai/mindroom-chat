@@ -1,3 +1,4 @@
+import { recallTargetKey } from '../search/recallSources';
 import type { TFunction } from 'i18next';
 import type { Room } from 'matrix-js-sdk';
 import { useMemo, useSyncExternalStore } from 'react';
@@ -13,10 +14,7 @@ import {
   subscribeToThreadSummaryState,
 } from '../event-store/threads/threadSummaryState';
 import { useActiveSession } from '../matrix/session/useSessionStore';
-import {
-  getCrossRoomThreadIndexKey,
-  type CrossRoomThreadIndexEntry,
-} from '../threads/cross-room/crossRoomThreadIndex';
+import { type CrossRoomThreadIndexEntry } from '../threads/cross-room/crossRoomThreadIndex';
 import { threadTitleText } from '../threads/cross-room/threadText';
 import { revealDirectionControls } from '../ui/directional';
 import { withRecentVisits } from './commandPaletteRecentVisits';
@@ -115,7 +113,8 @@ export function buildCommandPaletteThreadItems({
   selectedThreadId,
   t,
 }: CommandPaletteThreadOptions): Executable<CommandPaletteThreadItem>[] {
-  const threadItemId = (key: string) => `thread:${key}`;
+  const threadItemId = (roomId: string, threadId: string) =>
+    recallTargetKey('title', roomId, threadId);
   const visible = Array.from(index.values()).filter(({ roomId }) => isVisible(roomId));
   const items = new Map<string, Executable<CommandPaletteThreadItem>>();
   for (const { entry, sortRank, boost } of rankCommandPaletteThreads(
@@ -123,7 +122,7 @@ export function buildCommandPaletteThreadItems({
     selectedRoomId,
     selectedThreadId
   )) {
-    const id = threadItemId(entry.key);
+    const id = threadItemId(entry.roomId, entry.threadRootId);
     items.set(id, {
       id,
       kind: 'thread',
@@ -146,7 +145,7 @@ export function buildCommandPaletteThreadItems({
     const room = getRoom(roomId);
     if (!room || room.getMyMembership() !== 'join') continue;
     const threadId = getResolvedRecentThreadRootId(room, visit.threadId);
-    const id = threadItemId(getCrossRoomThreadIndexKey(roomId, threadId));
+    const id = threadItemId(roomId, threadId);
     if (visitIds.has(id)) continue;
     visitIds.add(id);
     const indexed = items.get(id);
@@ -178,8 +177,6 @@ export function buildCommandPaletteThreadItems({
     });
   }
   const openId =
-    selectedRoomId && selectedThreadId
-      ? threadItemId(getCrossRoomThreadIndexKey(selectedRoomId, selectedThreadId))
-      : undefined;
+    selectedRoomId && selectedThreadId ? threadItemId(selectedRoomId, selectedThreadId) : undefined;
   return withRecentVisits([...items.values()], [...visitIds], openId);
 }

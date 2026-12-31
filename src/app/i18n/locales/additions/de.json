@@ -221,6 +221,8 @@
       "privacyNote": "Hier siehst du nur Personen mit einer öffentlichen Lesebestätigung für diese oder eine spätere Nachricht. Wer Lesebestätigungen privat hält oder deaktiviert hat, wird nicht angezeigt. Eine Lesebestätigung garantiert nicht, dass die Person den Inhalt gelesen oder zur Kenntnis genommen hat."
     },
     "imagePackContent": {
+      "staleDraft": "Dieses Paket wurde an anderer Stelle geändert. Wähle „Zurücksetzen“, um die neueste Version zu sehen und deine Änderungen zu verwerfen.",
+      "staleForm": "Dieses Paket wurde an anderer Stelle geändert. Wähle „Abbrechen“, um das Formular zu schließen, ohne ausstehende Paketänderungen zu verlieren.",
       "uploadFailed": "Die Bilder konnten nicht hochgeladen werden. Versuche es erneut.",
       "noImages": "Noch keine Bilder."
     },
@@ -600,25 +602,68 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "Einladungen",
+      "featured": "Empfohlene Räume",
+      "search": "Nachrichten durchsuchen",
+      "joinRoom": "Einem Raum beitreten",
+      "directCreate": "Direktchat starten",
+      "members": "Mitglieder",
+      "roomSettings": "Raumeinstellungen",
+      "general": "Allgemein",
+      "mindroom": "MindRoom",
+      "permissions": "Berechtigungen",
+      "emojisStickers": "Emojis & Sticker",
+      "triggers": "Auslöser",
+      "schedules": "Geplante Aufgaben",
+      "pins": "Angeheftete Nachrichten",
+      "jumpToTime": "Zu Zeitpunkt springen",
+      "commandPalette": "Alles finden",
+      "shortcuts": "Tastenkürzel",
+      "help": "Hilfe & Anleitungen",
+      "agents": "Agenten",
+      "models": "Modelle",
+      "keys": "API-Schlüssel",
+      "contacts": "Kontakte",
+      "apps": "Apps",
+      "pluginPanel": "Raumbereich eines aktivierten Plugins",
+      "pluginPage": "Seite eines aktivierten Plugins",
+      "openLink": "App-Link",
+      "noticeTitle": "Dieses Ziel lässt sich nicht öffnen",
+      "unfinishedWork": "Schließe deine aktuelle Arbeit ab oder verwirf sie und versuche es dann erneut.",
+      "unknown": "Diese Version von MindRoom Chat kennt dieses Ziel nicht.",
+      "invalid": "Dieses Ziel enthält ungültige oder nicht unterstützte Optionen.",
+      "platform": "Dieses Ziel ist auf dieser Plattform nicht verfügbar.",
+      "unavailable": "Dieses Ziel ist hier nicht verfügbar.",
+      "roomRequired": "Öffne einen Raum, dem du beigetreten bist, um dieses Ziel zu nutzen.",
+      "roomUnavailable": "Der gewünschte Raum oder Thread ist nicht verfügbar.",
+      "pluginUnavailable": "Kein aktiviertes Plugin bietet dieses Ziel an.",
+      "permission": "Du hast keine Berechtigung, dieses Ziel hier zu öffnen.",
+      "agentScope": "Die Anfrage passt nicht zum zugehörigen Raum, Thread oder Agenten.",
+      "locked": "Gib die Computersteuerung frei, bevor du eine Anfrage eines Agenten öffnest."
+    },
     "desktopProfiles": {
-      "title": "Profile",
+      "title": "Separate Apps",
       "close": "Schließen",
-      "description": "Jedes Profil öffnet eine eigene App mit eigenem Symbol und eigenen Konten.",
-      "current": "Aktuell",
+      "description": "Jede separate App hat ihr eigenes Symbol und ihre eigenen Konten.",
+      "current": "Diese App",
       "open": "Öffnen",
       "edit": "Bearbeiten",
-      "name": "Profilname",
+      "name": "App-Name",
       "icon": "App-Symbol",
       "chooseImage": "Bild auswählen…",
       "openOnLaunch": "Beim Start öffnen",
       "delete": "Löschen",
       "cancel": "Abbrechen",
       "save": "Speichern",
-      "create": "Neues Profil",
+      "create": "Neue separate App",
       "confirmDelete": "{{name}} und die zugehörigen lokalen Konten und Daten von diesem Gerät löschen?",
-      "running": "Schließe dieses Profil, bevor du es löschst.",
+      "running": "Schließe diese App, bevor du sie löschst.",
       "invalidImage": "Wähle eine PNG- oder JPEG-Datei bis 10 MB mit 64 bis 8192 Pixeln je Seite.",
-      "error": "Die Profilaktion ist fehlgeschlagen. Versuche es erneut.",
+      "error": "Die Aktion für die separate App konnte nicht abgeschlossen werden. Versuche es erneut.",
+      "openAccountAria": "{{name}} als separate App öffnen",
+      "manage": "Separate Apps …",
+      "accountCopy": "Dieses Konto hat eine eigene App. Verifiziere die App und prüfe ihre verschlüsselten Nachrichten, bevor du diese Kopie entfernst.",
       "presets": {
         "teal": "Türkis",
         "cobalt": "Kobaltblau",
@@ -646,6 +691,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Arbeitsbereich-Design",
+        "glassBlur": "Glasunschärfe",
+        "resetGlassBlur": "Zurücksetzen",
         "conversations": "Unterhaltungen",
         "applyThemeToConversations": "Design auf Unterhaltungen anwenden",
         "applyThemeDescription": "Die Farben des Arbeitsbereichs in der ganzen App verwenden, auch in Unterhaltungen.",
@@ -771,6 +818,7 @@
       "keywords": {
         "theme": "Dunkelmodus, Hellmodus, Nachtmodus, Farben, dark mode",
         "zoom": "Textgröße, Schriftgröße, Skalierung, größer, kleiner",
+        "glassBlur": "Weichzeichnung, Milchglas, Transparenz, Hintergrund, Menüs",
         "layout": "Blasen, kompakt, modern, Dichte",
         "language": "Übersetzung, Gebietsschema",
         "time": "Uhr, AM, PM, Datum, Uhrzeit",
@@ -902,6 +950,8 @@
       "options": "Optionen für Direktnachrichten"
     },
     "spaceNav": {
+      "openingPage": "Space öffnen mit",
+      "resumeOpeningPage": "Letzte Ansicht",
       "toggleSpaceRooms": "Räume in {{name}} ein- oder ausblenden",
       "allThreadsIn": "Alle Threads in {{name}}",
       "overview": "Übersicht",
@@ -915,6 +965,7 @@
       "newSubspace": "Neuer Unter-Space",
       "addExistingSubspace": "Vorhandenen Unter-Space hinzufügen",
       "addToSpace": "Zu {{name}} hinzufügen",
+      "addToSpaceMenu": "Zum Space hinzufügen",
       "subspaceOptions": "Optionen für {{name}}"
     },
     "calls": {
@@ -1977,6 +2028,24 @@
       "mismatch": "Der Homeserver listet einen anderen Schlüssel für dieses Gerät.",
       "exportFailed": "Die Raumschlüssel konnten nicht exportiert werden. Versuche es erneut."
     },
+    "matrixAccount": {
+      "title": "Mein Matrix-Konto verbinden",
+      "accountTitle": "Matrix-Konto",
+      "description": "Agenten mit dem Matrix-Tool können in deinem Namen Nachrichten lesen und senden, wenn du sie darum bittest.",
+      "unavailable": "Die Matrix-Anmeldung ist auf diesem Server nicht verfügbar.",
+      "checkFailed": "Deine Matrix-Verbindung konnte nicht überprüft werden.",
+      "updateFailed": "Deine Matrix-Verbindung konnte nicht aktualisiert werden.",
+      "reconnect": "Erneut verbinden",
+      "expired": "Deine Matrix-Anmeldung ist abgelaufen.",
+      "disconnectTitle": "Dein Matrix-Konto trennen?",
+      "disconnectDescription": "MindRoom löscht deine gespeicherte Matrix-Anmeldung.",
+      "expires": "Code gültig bis:",
+      "instructions": "Kopiere den Code und öffne dann die Matrix-Anmeldung.",
+      "copyFailed": "Kopiere den Code manuell.",
+      "open": "Matrix-Anmeldung öffnen",
+      "unavailableLink": "Browser-Link nicht verfügbar",
+      "waiting": "Warten auf die Anmeldung…"
+    },
     "connectionsHost": {
       "saveServer": "Wähle einen vertrauenswürdigen MindRoom-Server und speichere ihn für dieses Konto auf diesem Gerät, bevor du Verbindungen verwaltest.",
       "chooseServer": "Wähle einen MindRoom-Server, um seine Verbindungen zu verwalten.",
@@ -2282,6 +2351,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Läuft seit {{duration}}",
         "toolCallFailed": "Nicht abgeschlossen",
+        "toolCallNoResult": "Kein Ergebnis in dieser Antwort",
         "toolCallsAlsoFailed": "· {{failed}} nicht abgeschlossen",
         "toolCallsRanFailed_one": "{{count}} Tool-Aufruf ausgeführt · {{failed}} nicht abgeschlossen",
         "toolCallsRanFailed_other": "{{count}} Tool-Aufrufe ausgeführt · {{failed}} nicht abgeschlossen",
@@ -2498,6 +2568,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Im Hintergrund fortgesetzt",
       "resumed": "Fortgesetzt",
       "jobAge": "Jobalter",
       "turnElapsed": "Dieser Lauf",
@@ -2764,6 +2835,8 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Ausgewählt",
+        "checkingAvailability": "Modellverfügbarkeit wird geprüft…",
         "useRoomModel": "Raummodell verwenden",
         "currentChoiceUnknown": "Das aktuelle Modell dieses Threads ist noch nicht bekannt.",
         "effort": "Aufwand",
@@ -2997,7 +3070,6 @@
     "replyInThread": "Im Thread antworten…",
     "newThread": "Neuer Thread…",
     "newThreadIn": "Neuer Thread in {{room}}…",
-    "modelChangeDraftEdited": "Der Entwurf wurde während des Modellwechsels geändert. Prüfe ihn und sende ihn erneut.",
     "modelChangePending": "Nicht gesendet. Warte, bis der Modellwechsel abgeschlossen ist, und sende dann erneut.",
     "modelChangeNotConfirmed": "Deine Nachricht wurde nicht gesendet, weil der Modellwechsel nicht bestätigt wurde.",
     "modelChangeSending": "Senden nach Modellwechsel…",
@@ -3101,14 +3173,16 @@
     "room": "Raum",
     "findAnything": "Alles finden",
     "messageSearch": {
-      "searching": "Nachrichten werden gesucht…",
+      "noExact": "Keine exakte Übereinstimmung in den ersten Serverergebnissen.",
       "hint": "Tippe, um die Nachrichten in all deinen Räumen zu durchsuchen.",
       "encrypted": "Der Server kann verschlüsselte Räume nicht durchsuchen.",
       "seeAll": "Alle Ergebnisse anzeigen",
+      "showMore": "Weitere Nachrichten anzeigen",
       "seeAllDescription": "Nachrichtensuche mit Filtern öffnen",
       "thread": "Thread"
     },
     "peopleSearch": {
+      "more": "Weitere Personen",
       "failed": "Die Personensuche auf dem Server ist fehlgeschlagen.",
       "messageUserId": "Nachricht an {{userId}}"
     },
@@ -3520,7 +3594,7 @@
       },
       "pinAndTag": {
         "title": "Anheften und Tags vergeben",
-        "text": "Drücke auf die Stecknadel auf einer Karte oder auf „Thread anheften“ in den Thread-Optionen (⋯), um einen Thread oben zu halten. Mit „Tags bearbeiten“ in den Thread-Optionen versiehst du einen Thread mit Tags, und du kannst nach Tags filtern."
+        "text": "Drücke auf die Stecknadel auf einer Karte oder auf „Im Raum anheften“ in den Thread-Optionen (⋯), um einen Thread oben zu halten. Mit „Tags bearbeiten“ in den Thread-Optionen versiehst du einen Thread mit Tags, und du kannst nach Tags filtern."
       },
       "filters": {
         "title": "Filter blenden gelöste Threads aus",
@@ -3711,6 +3785,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Geplante Aufgaben öffnen: {{schedules}}",
     "thisThread": "Dieser Thread",
     "elsewhereInRoom": "An anderer Stelle in diesem Raum",
     "filterAll": "Alle",
@@ -3905,32 +3980,33 @@
     "close": "Suche schließen"
   },
   "recall": {
+    "automaticNotice": "Die Bedeutungssuche über {{host}} ist aktiv.",
+    "meaningOffer": "Auch nach Bedeutung suchen über {{host}}",
+    "meaningDisclosure": "Sendet deine Suchanfragen sowie Nachrichten und Titel aus unverschlüsselten Räumen, einschließlich Direktnachrichten.",
+    "turnMeaningOn": "Aktivieren",
+    "turnMeaningOff": "Bedeutungssuche deaktivieren",
+    "dismissMeaning": "Ausblenden",
     "title": "Heruntergeladenen Verlauf durchsuchen",
-    "description": "Finde alte Nachrichten und Threadtitel in der Suche. Erfasst wird nur der Verlauf, auf den dieses Konto auf diesem Gerät zugreifen kann.",
+    "description": "Die Stichwortsuche ist standardmäßig aktiviert. Suche in „Alles finden“ nach alten Nachrichten und Thread-Titeln im Verlauf auf diesem Gerät.",
     "off": "Aus",
     "keywords": "Schlüsselwörter",
     "meaning": "Schlüsselwörter + Bedeutung",
-    "section": "Aus deinem Verlauf",
     "coverage": "Indexierte Räume: {{rooms}} · Thread-Titel: {{titles}} · Nachrichten: {{passages}}",
     "semanticCoverage": "Abschnitte für die Bedeutungssuche: {{count}}",
-    "warming": "Heruntergeladener Verlauf wird durchsucht",
     "partial": "Manche ältere Nachrichten findest du erst in der Suche, nachdem du den Raumverlauf heruntergeladen hast.",
     "missingKeys": "Für manche Nachrichten fehlen noch Schlüssel.",
     "offline": "Heruntergeladener Verlauf wird angezeigt",
-    "noMatches": "Keine Treffer im indizierten Verlauf",
     "limited": "Verlaufssuche auf diesem Gerät eingeschränkt.",
     "unavailable": "Bedeutungssuche nicht verfügbar. Schlüsselworttreffer werden angezeigt.",
     "paused": "Bedeutungssuche pausiert. Schlüsselworttreffer werden angezeigt.",
     "changed": "Der Suchanbieter hat sich geändert. Prüfe die Einstellungen.",
     "messageUnavailable": "Nachricht nicht verfügbar.",
     "related": "Ähnlich",
-    "settings": "Einstellungen der Verlaufssuche",
     "download": "Mehr Verlauf einbeziehen",
     "admissionRoom": "Raum für den Zugriff",
     "admissionDescription": "Wenn der Zugriff einen Raum erfordert, wähle einen Raum, dem du beigetreten bist und in dem ein Agent diesen Server bekannt gibt.",
     "instanceAccess": "Serverweiter Zugriff",
     "admissionUnavailable": "Zugriffsraum nicht verfügbar",
-    "roomDownload": "Mehr Verlauf für diesen Raum herunterladen",
     "downloadDescription": "Wähle „Alle Räume“ für weitere automatische Downloads. In den Offline-Einstellungen eines Raums kannst du älteren Verlauf herunterladen. Nachrichten und Medien benötigen Speicher. Alle Medien herunterzuladen verbraucht mehr Daten.",
     "provider": "Einbettungsanbieter",
     "custom": "Eigener OpenAI-kompatibler Endpunkt",

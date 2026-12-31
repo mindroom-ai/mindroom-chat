@@ -6,6 +6,7 @@ import {
   getSpaceLobbyPath,
   getSpacePath,
   getSpaceRoomPath,
+  getSpaceThreadsPath,
 } from '../routes/pathUtils';
 import { getFocusedSpacePath } from './useFocusSpace';
 
@@ -69,6 +70,17 @@ describe('focusing a space', () => {
     const overview = getSpaceLobbyPath(SPACE);
     expect(focus({ last: path(overview) })).toBe(overview);
     expect(focus({ current: path(overview) })).toBe(overview);
+  });
+
+  it.each([
+    ['threads', getSpaceThreadsPath(ALIAS)],
+    ['overview', getSpaceLobbyPath(ALIAS)],
+  ] as const)('opens the canonical %s before phone and room restoration', (openingPage, target) => {
+    const current = path(getHomeRoomPath(ROOM, EVENT), '?threadId=%24working', '#anchor');
+    expect(focus({ openingPage, current, phone: true })).toBe(target);
+    expect(focus({ openingPage, current })).toBe(target);
+    expect(focus({ openingPage })).toBe(target);
+    expect(focus({ openingPage, current: path(getSpaceRoomPath(ALIAS, ROOM)) })).toBe(target);
   });
 
   it('opens the list on a phone first and only returns to the remembered room on a second tap', () => {

@@ -81,7 +81,10 @@ const setFixtureTime = async (page: Page, now: Date, timestamps: Map<string, num
   });
 };
 
-const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true } = {}) => {
+const openRoom = async (
+  page: Page,
+  { cleanupEligible = false, withAgent = true, extraThreads = 0 } = {}
+) => {
   const reader = await registerDisposableUser(
     `toolbar_${randomUUID().slice(0, 8)}`,
     'toolbar-spec-password'
@@ -99,7 +102,7 @@ const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true 
     accessToken: participant.accessToken,
     body: JSON.stringify({ displayname: 'Garden Helper' }),
   });
-  const now = new Date();
+  const now = new Date(Date.now() - 12 * HOUR_MS);
   now.setUTCHours(12, 0, 0, 0);
   const timestamps = new Map<string, number>();
   const seed = async (
@@ -180,6 +183,11 @@ const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true 
     HOUR_MS,
     'supplies'
   );
+  await Promise.all(
+    Array.from({ length: extraThreads }, (_, index) =>
+      seed(`Garden project ${index + 1}`, 'Ready to review.', (9 + index) * DAY_MS, 'planning')
+    )
+  );
   await setFixtureTime(page, now, timestamps);
   if (cleanupEligible) await mockEmptyRoomTriggers(page, reader.userId, now);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
@@ -188,7 +196,7 @@ const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true 
   const overview = page.locator('[data-room-thread-overview]');
   const toolbar = overview.getByRole('toolbar');
   const compact = page.locator(COMPACT_VIEW);
-  await expectCompactCardCount(compact, 3, { timeout: 60_000 });
+  await expectCompactCardCount(compact, 3 + extraThreads, { timeout: 60_000 });
   await expect(toolbar.locator('[data-layout-option="list"][aria-pressed="true"]')).toHaveCount(
     withAgent ? 1 : 0
   );
@@ -197,7 +205,7 @@ const openRoom = async (page: Page, { cleanupEligible = false, withAgent = true 
       (key) => localStorage.getItem(key),
       `mindroom.roomThreadFilter:${encodeURIComponent(reader.userId)}:${encodeURIComponent(roomId)}`
     );
-  return { overview, toolbar, compact, older, today, done, read, storedFilters };
+  return { overview, toolbar, compact, older, today, done, read, storedFilters, roomId, reader };
 };
 
 const expectCardOrder = (scope: Locator, ...ids: string[]) =>
@@ -525,7 +533,7 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
   const timePanel = toolbar.locator('[data-time-filter-popover]');
   const filters = toolbar.locator('[data-filters-button]');
   const sort = toolbar.locator('button[data-sort-by]');
-  const freeze = toolbar.locator('[data-thread-sort-freeze]');
+  const freeze = toolbar.locator('[data-thread-sort-freeze="true"]');
   const doneCard = compact.locator(`[data-thread-root-id="${done}"]`);
   const todayRows = ['today', today, read, 'older', older];
 
@@ -843,7 +851,7 @@ const expectInsideViewport = async (panel: Locator) => {
 };
 
 const expectCollapsedSearchHitArea = async (page: Page, toolbar: Locator, size: number) => {
-  const search = toolbar.getByRole('button', { name: 'Search threads', exact: true });
+  const search = toolbar.locator('[data-search-toggle]');
   await expect(search).toHaveAttribute('aria-expanded', 'false');
   await expect(search).toHaveCSS('width', `${size}px`);
   await expect(search).toHaveCSS('height', `${size}px`);
@@ -860,6 +868,117 @@ const expectCollapsedSearchHitArea = async (page: Page, toolbar: Locator, size: 
 test.describe('375 px', () => {
   test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
 
+  test('unfiltered Compact List fits one phone row in English and German @webkit', async ({
+    page,
+  }) => {
+    const { toolbar } = await openRoom(page, { extraThreads: 6 });
+    for (const [language, filtersLabel] of [
+      ['en', 'Filters'],
+      ['de', 'Filter'],
+    ] as const) {
+      await page.evaluate((code) => localStorage.setItem('i18nextLng', code), language);
+      await page.reload();
+      await expect(toolbar.locator('[data-filters-button]')).toHaveAccessibleName(filtersLabel);
+      await expect(toolbar.locator('[data-thread-count] [data-reserve]')).toHaveAttribute(
+        'data-reserve',
+        '10'
+      );
+      await expect(toolbar.locator('[data-layout-option="list"]')).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      );
+      for (const width of [360, 375, 390, 430]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const selector of [
+          '[data-thread-count]',
+          '[data-layout-option="list"]',
+          '[data-layout-option="group"]',
+          '[data-sort-by]',
+          '[data-time-filter-button]',
+          '[data-filters-inactive]',
+          '[data-search-toggle]',
+        ]) {
+          await expect(toolbar.locator(selector)).toBeVisible();
+        }
+        await expect
+          .poll(
+            () =>
+              toolbar.evaluate((bar) => ({
+                height: bar.getBoundingClientRect().height,
+                overflow: Math.max(
+                  0,
+                  bar.scrollWidth - bar.clientWidth,
+                  document.documentElement.scrollWidth - innerWidth
+                ),
+              })),
+            { message: `${language}, ${width}px: one row without overflow` }
+          )
+          .toEqual({ height: width === 430 ? 28 : 32, overflow: 0 });
+      }
+    }
+    await page.setViewportSize({ width: 360, height: 844 });
+    await expectCollapsedSearchHitArea(page, toolbar, 32);
+    const buttons = toolbar.getByRole('button');
+    await expectNoCompetingHits(buttons);
+    for (const button of await buttons.all()) await expectCoarseTouchHeight(button);
+  });
+
+  test('the phone count popover locks and unlocks Last Reply order @webkit', async ({ page }) => {
+    const { overview, toolbar, compact, today, read, older, roomId, reader } = await openRoom(page);
+    const count = toolbar.locator('[data-thread-count]');
+    const info = toolbar.locator('[data-info-popover]');
+    const lock = info.locator('[data-thread-sort-freeze="info-popover"]');
+    const sort = toolbar.locator('[data-sort-by="lastReply"]');
+    const paint = () => sort.evaluate((button) => getComputedStyle(button).backgroundColor);
+    const unlockedPaint = await paint();
+    await expect(toolbar.locator('[data-thread-sort-freeze="true"]')).toBeHidden();
+    for (const locked of [false, true]) {
+      await count.tap();
+      await expect(lock).toHaveAccessibleName(locked ? /^Unlock sort order/ : /^Lock sort order/);
+      await expect(lock).toHaveAttribute('aria-pressed', String(locked));
+      expect((await lock.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await lock.tap();
+      await expect(info).toBeHidden();
+      await expect(count).toBeFocused();
+      if (locked) {
+        await expect.poll(paint).toBe(unlockedPaint);
+        await expectCardOrder(compact, older, today, read);
+      } else {
+        await expect(overview.locator('[aria-live="polite"]')).toContainText(/sort locked/i);
+        await expect.poll(paint).not.toBe(unlockedPaint);
+        const body = 'The planting guide is ready.';
+        await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+          msgtype: 'm.text',
+          body,
+          'm.relates_to': {
+            rel_type: 'm.thread',
+            event_id: older,
+            'm.in_reply_to': { event_id: older },
+          },
+        });
+        await expect(compact.locator(`[data-thread-root-id="${older}"]`)).toContainText(body);
+        await expectCardOrder(compact, today, read, older);
+      }
+    }
+    await count.tap();
+    const visibleLock = toolbar.locator('[data-thread-sort-freeze]:visible');
+    for (const [width, location] of [
+      [458, 'info-popover'],
+      [459, 'true'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(info).toBeVisible();
+      await expect(visibleLock).toHaveCount(1);
+      await expect(visibleLock).toHaveAttribute('data-thread-sort-freeze', location);
+    }
+    await page.setViewportSize({ width: 375, height: 844 });
+    await count.tap();
+    await selectThreadLayout(toolbar, 'group');
+    await count.tap();
+    await expect(info).toBeVisible();
+    await expect(lock).toHaveCount(0);
+  });
+
   test('the floating toolbar keeps concentric insets on a narrow phone @webkit', async ({
     page,
   }) => {
@@ -869,7 +988,8 @@ test.describe('375 px', () => {
     const count = toolbar.locator('[data-thread-count]');
     const search = toolbar.locator('[data-search-toggle]');
     await expect(count).toHaveText('3');
-    await expect(toolbar.locator('[data-thread-sort-freeze]')).toBeVisible();
+    await expect(toolbar.locator('[data-filters-button]')).toHaveCSS('width', '32px');
+    await expect(toolbar.locator('[data-thread-sort-freeze="true"]')).toBeHidden();
     await expect(search).toHaveAttribute('aria-expanded', 'false');
     await expect
       .poll(() =>
@@ -1043,7 +1163,7 @@ test.describe('375 px', () => {
     const barBox = (await overview.boundingBox())!;
     expect(Math.abs(cardBox.x - barBox.x), 'card left edge').toBeLessThanOrEqual(1);
     expect(Math.abs(cardBox.width - barBox.width), 'card width').toBeLessThanOrEqual(1);
-    const expectPhoneGeometry = async () => {
+    const expectPhoneGeometry = async (mayWrap = false) => {
       await expectInsideViewport(toolbar);
       const dimensions = await toolbar.evaluate((bar) => ({
         height: bar.getBoundingClientRect().height,
@@ -1051,7 +1171,8 @@ test.describe('375 px', () => {
         documentWidth: document.documentElement.scrollWidth,
       }));
       expect(dimensions.height).toBeGreaterThanOrEqual(32);
-      expect(dimensions.height).toBeLessThanOrEqual(32 + 44 + 1);
+      if (mayWrap) expect(dimensions.height).toBeLessThanOrEqual(32 + 44 + 1);
+      else expect(dimensions.height).toBe(32);
       expect(dimensions.overflow).toBeLessThanOrEqual(0);
       expect(dimensions.documentWidth).toBeLessThanOrEqual(375);
     };
@@ -1101,7 +1222,11 @@ test.describe('375 px', () => {
       await expect(button.locator('svg:visible')).toHaveCSS('width', '14px');
       await expectCoarseTouchHeight(button, name);
     }
-    await expectCoarseTouchHeight(toolbar.locator('[data-filters-button]'), 'Filters');
+    const inactiveFilters = toolbar.locator('[data-filters-button]');
+    expect(await inactiveFilters.boundingBox()).toMatchObject({ width: 32, height: 32 });
+    await expectCoarseTouchHeight(inactiveFilters, 'Filters');
+    await expectCollapsedSearchHitArea(page, toolbar, 32);
+    await expectNoCompetingHits(toolbar.getByRole('button'));
     const layouts = toolbar.getByRole('group', { name: 'Thread layout' });
     await expect(layouts.getByRole('button')).toHaveCount(2);
     await expect(layouts).toHaveCSS('width', '64px');
@@ -1165,7 +1290,7 @@ test.describe('375 px', () => {
     const trigger = toolbar.locator('[data-filters-button]');
     await expect(trigger).toHaveAccessibleName('Filters 6');
     await expect(overview.locator('[data-active-filter-chips]')).toHaveCount(0);
-    await expectPhoneGeometry();
+    await expectPhoneGeometry(true);
     await openFilters(toolbar);
     await expectInsideViewport(filters);
     const overviewBox = (await overview.boundingBox())!;
@@ -1275,7 +1400,7 @@ test.describe('375 px', () => {
     await closeFilterPopover(toolbar);
     await expect(trigger).toHaveAccessibleName(`Filters ${savedName}`);
     await expect(trigger.getByText(savedName, { exact: true })).toHaveAttribute('title', savedName);
-    await expectPhoneGeometry();
+    await expectPhoneGeometry(true);
     await expectCollapsedSearchHitArea(page, toolbar, 32);
 
     // Sample in the same resize delivery as the app, before a later render can catch up.

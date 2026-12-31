@@ -39,3 +39,22 @@ describe('linkTextMisleads', () => {
     expect(linkTextMisleads(text, href)).toBe(misleads);
   });
 });
+
+it('compares the full destination and parameters, rather than just the UI authority', () => {
+  const href =
+    'mindroom://ui/connections/agents?server=https%3A%2F%2Fexample.test&agent=researcher';
+  expect(
+    linkTextMisleads(
+      'mindroom://ui/connections/agents?agent=researcher&server=https%3A%2F%2Fexample.test',
+      href
+    )
+  ).toBe(false);
+  expect(
+    linkTextMisleads(
+      'mindroom://ui/connections/agents?agent=other&server=https%3A%2F%2Fexample.test',
+      href
+    )
+  ).toBe(true);
+  expect(linkTextMisleads('https://example.test', href)).toBe(true);
+  expect(linkTextMisleads('Connections', href)).toBe(false);
+});

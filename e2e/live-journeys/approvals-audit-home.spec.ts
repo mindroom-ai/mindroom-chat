@@ -1,5 +1,6 @@
 import {
   expect,
+  isApprovalCard,
   messageRow,
   openLobby,
   scrollHomeToRoom,
@@ -27,8 +28,6 @@ test.use({
 });
 test.describe.configure({ timeout: 300_000 });
 
-const approvalEvent = 'io.mindroom.tool_approval';
-
 test('approves a Helper action and finds its receipt in Agent Activity Audit', async ({
   page,
   stack,
@@ -50,7 +49,7 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
   const pending = await waitForThreadEvent(
     stack,
     rootId,
-    (event) => event.type === approvalEvent && event.content.status === 'pending',
+    (event) => isApprovalCard(event) && event.content.status === 'pending',
     { description: 'the pending approval card' }
   );
   const tool = stack.expireApprovalTool ?? 'untag_thread';

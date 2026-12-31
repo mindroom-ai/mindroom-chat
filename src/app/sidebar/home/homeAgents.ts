@@ -1,3 +1,4 @@
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import {
   useCallback,
   useEffect,
@@ -115,6 +116,7 @@ const listedDirectRooms = (mx: MatrixClient, agentId: string): Room[] => {
 
 const isAnswer = (e: MatrixEvent): boolean =>
   e.getType() === 'm.room.message' &&
+  !isToolApprovalEvent(e) &&
   !e.isRedacted() &&
   !e.isDecryptionFailure() &&
   e.getRelation()?.rel_type !== RelationType.Replace &&

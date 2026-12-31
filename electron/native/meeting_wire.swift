@@ -49,10 +49,24 @@ enum MeetingCompletionStage: String, Decodable {
     case preparing, empty, failed, unconfirmed
 }
 
+struct MeetingMicBinding: Equatable {
+    let route: UUID
+    let names: [String]
+
+    func fields(sessionID: String, generation: UUID) -> [String: Any] {
+        ["sessionId": sessionID, "routeId": route.uuidString, "generation": generation.uuidString, "names": names]
+    }
+}
+
+enum MeetingMicStatus: String {
+    case bound = "mic-bound", failed = "mic-failed", closed = "mic-closed"
+}
+
 enum MeetingCommand {
     static let maxBytes = 65_536
     case configure(MeetingConfig), pause(String), resume(String), stop(String, silentEnd: Bool), prompt(Int32?)
     case setInputDevice(session: String, revision: Int, device: String)
+    case microphone(session: String, generation: UUID, MeetingMicStatus)
     case completion(session: String, stage: MeetingCompletionStage)
     case saved(session: String, room: String, event: String, partial: Bool), quit
 
@@ -71,6 +85,7 @@ enum MeetingCommand {
         let roomId: String?
         let eventId: String?
         let silentEnd: Bool?
+        let generation: UUID?
         let stage: MeetingCompletionStage?
         let partial: Bool?
     }
@@ -104,7 +119,10 @@ enum MeetingCommand {
                   let event = message.eventId, !event.isEmpty else { return nil }
             return .saved(session: session, room: room, event: event, partial: message.partial == true)
         case "quit": return .quit
-        default: return nil
+        default:
+            guard let status = MeetingMicStatus(rawValue: message.type), let session = message.sessionId,
+                  UUID(uuidString: session) != nil, let generation = message.generation else { return nil }
+            return .microphone(session: session, generation: generation, status)
         }
     }
 }

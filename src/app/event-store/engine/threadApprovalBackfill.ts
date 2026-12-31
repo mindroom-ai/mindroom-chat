@@ -1,9 +1,14 @@
 import { ConnectionError, Direction, MatrixClient, MatrixEvent, RelationType } from 'matrix-js-sdk';
 import {
-  MINDROOM_TOOL_APPROVAL_EVENT,
+  isToolApprovalContent,
+  isToolApprovalEvent,
   isUndecryptedApprovalCandidate,
+  MINDROOM_TOOL_APPROVAL_EVENT,
 } from '../../matrix/protocol/toolApproval';
-import { createPreferLiveEventMapper } from '../cache/eventRepository';
+import {
+  createPreferLiveEventMapper,
+  createThreadReaderEventMapper,
+} from '../cache/eventRepository';
 import type { BackfillJobKind, BackfillScheduler } from './backfillScheduler';
 
 /** Why approval history is incomplete; the view names it in the app language. */
@@ -36,51 +41,91 @@ export const enqueueThreadApprovalBackfill = (
       let decryptionFailed = false;
       const room = mx.getRoom(roomId);
       if (!room) return { events: collected, repairedEventIds, error: 'unavailable' };
-      const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
-      const eventType = room.hasEncryptionStateEvent() ? null : MINDROOM_TOOL_APPROVAL_EVENT;
-      const fetchPages = async (target: string, relation: RelationType): Promise<MatrixEvent[]> => {
-        const events: MatrixEvent[] = [];
+      const mapper = mx.getEventMapper({ decrypt: false });
+      const mapEvent = createPreferLiveEventMapper(room, mapper);
+      const encrypted = room.hasEncryptionStateEvent();
+      const mapDiscovery =
+        encrypted && !repairOrigins
+          ? createThreadReaderEventMapper(mx, room, threadId, 'approvals', mapper)
+          : mapEvent;
+      const fetchPages = async (
+        target: string,
+        relation: RelationType,
+        eventType: string | null,
+        origin?: MatrixEvent
+      ) => {
+        const onePage = relation === RelationType.Thread && eventType === 'm.room.message';
         let from: string | undefined;
         const seen = new Set<string>();
         do {
-          if (signal.aborted) return events;
+          if (signal.aborted) return;
           const page = await mx.fetchRelations(roomId, target, relation, eventType, {
             dir: Direction.Backward,
             limit: 100,
             ...(from ? { from } : {}),
           });
-          if (signal.aborted) return events;
-          const mapped = page.chunk.map((raw) => mapEvent({ ...raw, room_id: roomId }));
+          if (signal.aborted) return;
+          const map = origin ? mapEvent : mapDiscovery;
+          const mapped = page.chunk
+            .filter((raw) => !onePage || isToolApprovalContent(raw.type, raw.content ?? {}))
+            .map((raw) => map({ ...raw, room_id: roomId }));
           const decryptions = await Promise.allSettled(
             mapped.map((event) => mx.decryptEventIfNeeded(event))
           );
           decryptionFailed ||= decryptions.some((result) => result.status === 'rejected');
-          if (signal.aborted) return events;
+          if (signal.aborted) return;
           // Keep unavailable ciphertext: the provider owns late-key subscriptions.
-          const relevant = mapped.filter(
-            (event) =>
-              event.getType() === MINDROOM_TOOL_APPROVAL_EVENT ||
+          const relevant = mapped.filter((event) => {
+            if (
+              origin &&
+              (event.getSender() !== origin.getSender() ||
+                event.getRelation()?.rel_type !== relation ||
+                event.getRelation()?.event_id !== target)
+            )
+              return false;
+            return (
+              (isToolApprovalEvent(event) && (!origin || event.getType() === origin.getType())) ||
               isUndecryptedApprovalCandidate(event)
-          );
+            );
+          });
           collected.push(...relevant);
-          events.push(...relevant);
-          from = page.next_batch ?? undefined;
+          from = onePage ? undefined : (page.next_batch ?? undefined);
           if (from && seen.has(from))
             throw new Error('Approval history pagination did not advance');
           if (from) seen.add(from);
         } while (from);
-        return events;
+      };
+      const discover = async () => {
+        if (encrypted) return fetchPages(threadId, RelationType.Thread, null);
+        // New-format cards older than the newest 100 replies join the dock once their part loads.
+        const results = await Promise.allSettled([
+          fetchPages(threadId, RelationType.Thread, MINDROOM_TOOL_APPROVAL_EVENT),
+          fetchPages(threadId, RelationType.Thread, 'm.room.message'),
+        ]);
+        for (const result of results) if (result.status === 'rejected') throw result.reason;
       };
       try {
-        const origins = repairOrigins ?? (await fetchPages(threadId, RelationType.Thread));
+        if (!repairOrigins) await discover();
+        const origins = repairOrigins ?? [...collected];
         for (const event of origins) {
           if (signal.aborted) break;
-          if (event.getType() !== MINDROOM_TOOL_APPROVAL_EVENT) continue;
           const id = event.getId();
           const content = event.getOriginalContent();
-          if (id && (content.status === 'pending' || content.auto_approval))
-            await fetchPages(id, RelationType.Replace);
-          if (id) repairedEventIds.push(id);
+          if (
+            !id ||
+            event.isRedacted() ||
+            !isToolApprovalEvent(event) ||
+            content.thread_id !== threadId
+          )
+            continue;
+          if (content.status === 'pending' || content.auto_approval) {
+            const wireType = event.getWireType();
+            await fetchPages(id, RelationType.Replace, wireType, event);
+            // A decision can be encrypted even if its card predates room encryption.
+            if (encrypted && wireType !== 'm.room.encrypted')
+              await fetchPages(id, RelationType.Replace, 'm.room.encrypted', event);
+          }
+          repairedEventIds.push(id);
         }
         // Relations omit redacted children. Refresh omitted retained events by ID
         // to learn explicit redactions without deleting concurrent live arrivals.

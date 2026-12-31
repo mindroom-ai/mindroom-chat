@@ -47,6 +47,8 @@ vi.mock('./clientPages', () => ({
   AllThreadsPage: () => <p>All Threads overview</p>,
   Home: () => <p>Home navigation</p>,
   Direct: () => <p>Direct navigation</p>,
+  DestinationRoute: () => <p>Destination ingress</p>,
+  SpaceRouteProvider: () => <p>Space route</p>,
   WelcomePage: () => <p>Welcome page</p>,
   ActivityEmpty: () => <p>Activity empty</p>,
   AgentAuditPage: () => <p>Agent actions</p>,
@@ -78,6 +80,18 @@ const open = async (url: string, screenSize: ScreenSize, shows: string): Promise
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, '', '/');
+});
+
+it.each([
+  '/ui/',
+  '/ui/lobby',
+  '/ui/search/',
+  '/ui/threads/',
+  '/ui/settings/appearance',
+  '/ui/page/usage',
+  '/ui/room/panel/members',
+])('lets destination ingress own %s before generic Space routes', async (url) => {
+  expect(await open(url, ScreenSize.Desktop, 'Destination ingress')).toBe(url);
 });
 
 describe('the Activity routes', () => {

@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
-import type { MatrixClient } from 'matrix-js-sdk';
-import type { ReactNode } from 'react';
+import { SyncState, type MatrixClient } from 'matrix-js-sdk';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
+import { DestinationNavigatorProvider } from '../shell/DestinationNavigatorProvider';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { useDestinationNavigator } from '../destinations/destinationNavigator';
+import { useOpenConnections } from '../destinations/useOpenConnections';
+import { openUniversalLinkPath, setNativeAppPathNavigator } from '../native/nativeUniversalLinks';
+import { destinationNoticeAtom } from '../navigation/destinationContext';
 import { settingsModalAtom } from '../navigation/settingsModal';
-import { useHistoryStackRecorder } from '../routes/historyStack';
+import { createUnsavedAnswers } from '../navigation/unsavedMessageAnswers';
+import { HistoryStackProvider } from '../routes/historyStack';
+import { getConnectionsPath } from '../routes/pathUtils';
 import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { deferred } from '../threads/open/test-utils/deferred';
@@ -37,14 +45,25 @@ let pending = false;
 let origins: string[];
 let transports: Record<string, ConnectionsTransport>;
 
-vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => native } }));
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { isNativePlatform: () => native, getPlatform: () => (native ? 'ios' : 'web') },
+}));
 vi.mock('@capacitor/browser', () => ({ Browser: { open: browser } }));
 vi.mock('../matrix/hooks/useMatrixClient', () => {
-  const client = { getCrypto: () => undefined };
+  const client = { getCrypto: () => undefined, getSyncState: () => SyncState.Syncing };
   return { useMatrixClient: () => client };
 });
+vi.mock('../settings/useSettingsContext', () => ({ useSettingsContext: () => ({}) }));
+vi.mock('../settings/railButtons', () => ({ useRailButtons: () => ({}) }));
+vi.mock('../plugins/pluginConfig', () => ({ usePluginClientConfig: () => ({}) }));
 vi.mock('../theme/useTheme', () => ({ useTheme: () => ({ kind: 'light' }) }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock(import('react-i18next'), async (original) => ({
+  ...(await original()),
+  useTranslation: (() => ({
+    t: (key: string) => key,
+    i18n: { language: 'en' },
+  })) as typeof import('react-i18next').useTranslation,
+}));
 vi.mock('./useConnectionsHandoffServers', () => ({
   useConnectionsHandoffServers: (enabled = true) => ({
     urls: enabled ? [...origins, ...portalOnly] : [],
@@ -61,8 +80,38 @@ vi.mock('./useConnectionsTransport', () => ({
   useConnectionsServerOrigins: () => origins,
   useConnectionsTransport: (origin?: string) => (origin ? transports[origin] : undefined),
 }));
-vi.mock('@mindroom/connections-ui/style.css', () => ({}));
-vi.mock('@mindroom/connections-ui', () => ({
+
+function WorkspaceEditor({ view }: { view: 'contacts' | 'keys' }) {
+  const [editing, setEditing] = useState(false);
+  const cancel = (
+    <button type="button" onClick={() => setEditing(false)}>
+      Cancel editing
+    </button>
+  );
+  return (
+    <div className="mr-connections-root">
+      <button type="button" onClick={() => setEditing(true)}>
+        Edit…
+      </button>
+      {view === 'keys' && editing && (
+        <form aria-label="Edit service">
+          <input aria-label="Service name" />
+          {cancel}
+        </form>
+      )}
+      <div data-connections-overlays="">
+        {view === 'contacts' && editing && (
+          <div role="dialog" data-state="open" aria-label="Change your rules and tools">
+            <textarea aria-label="Rules" />
+            {cancel}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const workspaceModule = () => ({
   ConnectionsWorkspace: ({
     identity,
     backendOrigin,
@@ -74,6 +123,7 @@ vi.mock('@mindroom/connections-ui', () => ({
     onExternalLink,
     browserAction,
     agentDevice,
+    matrixAccount,
   }: ConnectionsWorkspaceProps) => (
     <section aria-label="Workspace">
       <p>
@@ -83,6 +133,8 @@ vi.mock('@mindroom/connections-ui', () => ({
       {serverPicker}
       {browserAction}
       {agentDevice && <p>Encrypted room controls available</p>}
+      {(view === 'contacts' || view === 'keys') && <WorkspaceEditor view={view} />}
+      <p>{matrixAccount?.text?.accountTitle}</p>
       <button type="button" onClick={() => navigate('models')}>
         Models
       </button>
@@ -110,7 +162,9 @@ vi.mock('@mindroom/connections-ui', () => ({
       ))}
     </section>
   ),
-}));
+});
+vi.mock('@mindroom/connections-ui/style.css', () => ({}));
+vi.mock('@mindroom/connections-ui', () => workspaceModule());
 
 function fixture(origin: string, readIdentity: () => Promise<unknown>, scopeKey = 1) {
   const readMe = vi.fn(readIdentity);
@@ -129,9 +183,25 @@ function fixture(origin: string, readIdentity: () => Promise<unknown>, scopeKey 
   return readMe;
 }
 
-function App({ connectionsPage = <ConnectionsPage /> }: { connectionsPage?: ReactNode }) {
-  useHistoryStackRecorder('fixture-session');
+function App(props: { connectionsPage?: ReactNode }) {
+  const [unsavedAnswers] = useState(createUnsavedAnswers);
+  return (
+    <ClientConfigProvider value={{}}>
+      <DestinationNavigatorProvider unsavedAnswers={unsavedAnswers}>
+        <TestRoutes {...props} />
+      </DestinationNavigatorProvider>
+    </ClientConfigProvider>
+  );
+}
+
+function TestRoutes({ connectionsPage = <ConnectionsPage /> }: { connectionsPage?: ReactNode }) {
   const navigate = useNavigate();
+  const openConnections = useOpenConnections();
+  const { openHref } = useDestinationNavigator();
+  useLayoutEffect(
+    () => setNativeAppPathNavigator((path, options) => void navigate(path, options)),
+    [navigate]
+  );
   return (
     <>
       <button type="button" onClick={() => void navigate(-1)}>
@@ -139,18 +209,25 @@ function App({ connectionsPage = <ConnectionsPage /> }: { connectionsPage?: Reac
       </button>
       <Routes>
         <Route path="/connections/" element={connectionsPage} />
-        <Route path="/manage-connections/" element={connectionsPage} />
+        <Route
+          path="/manage-connections/"
+          element={
+            <>
+              <button type="button" onClick={() => openHref('mindroom://ui/connections/models')}>
+                Open Models link
+              </button>
+              {connectionsPage}
+            </>
+          }
+        />
         <Route
           path="/room/example"
           element={
             <>
-              <button
-                type="button"
-                onClick={() => void navigate('/manage-connections/?view=agents&agent=demo')}
-              >
+              <button type="button" onClick={() => openConnections('agents', { agent: 'demo' })}>
                 Open Connections
               </button>
-              <button type="button" onClick={() => void navigate('/manage-connections/')}>
+              <button type="button" onClick={() => openConnections()}>
                 Open overview
               </button>
             </>
@@ -161,20 +238,36 @@ function App({ connectionsPage = <ConnectionsPage /> }: { connectionsPage?: Reac
           element={<ConnectionsShortcutTile onOpen={() => undefined} />}
         />
         <Route path="/home/" element={<p>Chat home</p>} />
+        <Route path="/usage/" element={<h1>Usage</h1>} />
       </Routes>
     </>
   );
 }
 let visitKey = 0;
-const visit = (entry: string, connectionsPage?: ReactNode) => {
+const visit = (
+  entry: string,
+  connectionsPage?: ReactNode,
+  store?: ReturnType<typeof createStore>
+) => {
   const [pathname, search] = entry.split('?', 2);
-  return render(
+  const app = (
     <MemoryRouter initialEntries={[{ pathname, search, key: `visit-${++visitKey}` }]}>
-      <App connectionsPage={connectionsPage} />
+      <HistoryStackProvider sessionId="fixture-session">
+        <App connectionsPage={connectionsPage} />
+      </HistoryStackProvider>
     </MemoryRouter>
   );
+  return render(store ? <Provider store={store}>{app}</Provider> : app);
 };
 const picker = () => screen.getByRole('combobox', { name: 'sharedUi.serverPicker.server' });
+const backToChat = () =>
+  screen.getByRole('button', { name: 'mindroomUi.local-mindroom.connect.backToChat' });
+const expectLoading = () => {
+  expect(screen.getByRole('status').textContent).toBe('mindroomUi.connectionsHost.loading');
+  expect(screen.queryByRole('heading')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Workspace' })).toBeNull();
+  expect(backToChat().hasAttribute('data-page-back-owner')).toBe(true);
+};
 
 afterEach(() => {
   cleanup();
@@ -187,34 +280,85 @@ afterEach(() => {
   popup.mockClear();
 });
 
-it('gives the scoped workspace access to the signed-in agent device host', async () => {
+it('gives the scoped workspace the agent device host and localized Matrix account copy', async () => {
   origins = [first];
   transports = {};
   fixture(first, async () => me);
   visit('/manage-connections/');
   expect(await screen.findByText('Encrypted room controls available')).toBeTruthy();
+  expect(screen.getByText('mindroomUi.matrixAccount.accountTitle')).toBeTruthy();
 });
 
-it('keeps Back to chat and Retry available when the workspace stylesheet fails to load', async () => {
+it.each([
+  { owner: 'dialog', view: 'contacts' },
+  { owner: 'form', view: 'keys' },
+] as const)(
+  'blocks a warm external Usage link during an embedded Connections $owner and permits a retry',
+  async ({ owner, view }) => {
+    origins = [first];
+    transports = {};
+    fixture(first, async () => me);
+    const store = createStore();
+    const { container } = visit(getConnectionsPath(view), undefined, store);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit…' }));
+    const editor = screen.getByRole(owner);
+    if (owner === 'form') {
+      // The navigation drawer makes the current phone page inert without unmounting it.
+      container.setAttribute('data-phone-page', '');
+      container.setAttribute('inert', '');
+    }
+
+    act(() => openUniversalLinkPath('/ui/page/usage'));
+    expect(store.get(destinationNoticeAtom)).toBe('unfinishedWork');
+    container.removeAttribute('inert');
+    expect(screen.getByRole(owner)).toBe(editor);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel editing' }));
+    expect(screen.queryByRole(owner)).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Usage' })).toBeNull();
+    act(() => openUniversalLinkPath('/ui/page/usage'));
+    expect(screen.getByRole('heading', { name: 'Usage' })).toBeTruthy();
+    expect(store.get(destinationNoticeAtom)).toBeUndefined();
+  }
+);
+
+it('waits for confirmed identity before loading workspace assets and can retry a stylesheet failure', async () => {
   origins = [first];
   transports = {};
-  fixture(first, async () => me);
+  const identity = deferred<unknown>();
+  const stylesheet = deferred<Record<string, never>>();
+  const readMe = fixture(first, () => identity.promise);
+  const loadStylesheet = vi.fn(() => Promise.resolve({}));
+  const loadModule = vi.fn(workspaceModule);
   vi.resetModules(); // The shared lazy component may already have loaded in another test.
-  vi.doMock('@mindroom/connections-ui/style.css', () => {
-    throw new Error('Workspace stylesheet failed to load');
-  });
+  vi.doMock('@mindroom/connections-ui', loadModule);
+  vi.doMock('@mindroom/connections-ui/style.css', loadStylesheet);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   try {
     const { ConnectionsHost } = await import('./ConnectionsHost');
     visit('/manage-connections/', <ConnectionsHost />);
+    expect(readMe).toHaveBeenCalledOnce();
+    await act(async () => vi.dynamicImportSettled());
+    expect(loadModule).not.toHaveBeenCalled();
+    expect(loadStylesheet).not.toHaveBeenCalled();
+    expectLoading();
+    loadStylesheet.mockReturnValue(stylesheet.promise);
+    await act(async () => identity.resolve(me));
+    await waitFor(() => {
+      expect(loadModule).toHaveBeenCalledOnce();
+      expect(loadStylesheet).toHaveBeenCalledOnce();
+    });
+    expectLoading();
+    await act(async () => stylesheet.reject(new Error('Workspace stylesheet failed to load')));
     expect(await screen.findByText('sharedUi.partUnavailable.failed')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'sharedUi.partUnavailable.retry' })).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'mindroomUi.local-mindroom.connect.backToChat' })
-    );
-    expect(screen.getByText('Chat home')).toBeTruthy();
+    expect(backToChat().hasAttribute('data-page-back-owner')).toBe(true);
+    vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
+    fireEvent.click(screen.getByRole('button', { name: 'sharedUi.partUnavailable.retry' }));
+    expect(await screen.findByRole('region', { name: 'Workspace' })).toBeTruthy();
+    expect(readMe).toHaveBeenCalledOnce();
   } finally {
     warn.mockRestore();
+    vi.doMock('@mindroom/connections-ui', workspaceModule);
     vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
   }
 });
@@ -273,6 +417,38 @@ it('opens a scoped agent view from a conversation, changes section, and returns 
   expect(screen.getByRole('button', { name: 'Open Connections' })).toBeTruthy();
 });
 
+it('lets Back return to the conversation without waiting for a single server identity', async () => {
+  origins = [first];
+  transports = {};
+  const identity = deferred<unknown>();
+  const readMe = fixture(first, () => identity.promise);
+  visit('/room/example');
+  fireEvent.click(screen.getByRole('button', { name: 'Open Connections' }));
+  expect(readMe).toHaveBeenCalledOnce();
+  expectLoading();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByText(first)).toBeNull();
+  fireEvent.click(backToChat());
+  await act(async () => identity.resolve(me));
+  expect(screen.getByRole('button', { name: 'Open Connections' })).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Workspace' })).toBeNull();
+});
+
+it('returns to the scoped Agents entry after following a Models link', async () => {
+  origins = [first];
+  transports = {};
+  fixture(first, async () => me);
+  visit('/room/example');
+  fireEvent.click(screen.getByRole('button', { name: 'Open Connections' }));
+  expect(await screen.findByText(`Example Owner ${first} agents demo`)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Open Models link' }));
+  expect(screen.getByText(`Example Owner ${first} models`)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Return to chat' }));
+  expect(screen.getByText(`Example Owner ${first} agents demo`)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Return to chat' }));
+  expect(screen.getByRole('button', { name: 'Open Connections' })).toBeTruthy();
+});
+
 it.each(['Open overview', 'Open Connections'])(
   'returns to the overview without reopening a detail on device Back after %s',
   async (entry) => {
@@ -319,6 +495,7 @@ it('does not latch a workspace default from the partial list', async () => {
   const readFirst = fixture(first, async () => me);
   fixture(second, async () => me, 2);
   const { rerender } = visit('/manage-connections/');
+  expectLoading();
   expect(readFirst).not.toHaveBeenCalled();
 
   pending = false;
@@ -331,6 +508,33 @@ it('does not latch a workspace default from the partial list', async () => {
   expect(readFirst).not.toHaveBeenCalled();
   fireEvent.change(picker(), { target: { value: second } });
   expect(await screen.findByText(`Example Owner ${second} overview`)).toBeTruthy();
+});
+
+it('keeps the server picker usable before a transport and while its identity is pending', async () => {
+  origins = [first, second];
+  transports = {};
+  const entry = `/manage-connections/?view=agents&agent=demo&server=${encodeURIComponent(first)}`;
+  const page = () => (
+    <MemoryRouter initialEntries={[entry]}>
+      <App />
+    </MemoryRouter>
+  );
+  const { rerender } = render(page());
+  expectLoading();
+  expect(picker()).toHaveProperty('value', first);
+
+  const identity = deferred<unknown>();
+  const readFirst = fixture(first, () => identity.promise);
+  const readSecond = fixture(second, async () => me, 2);
+  rerender(page());
+  expectLoading();
+  expect(readFirst).toHaveBeenCalledOnce();
+  expect(readSecond).not.toHaveBeenCalled();
+  fireEvent.change(picker(), { target: { value: second } });
+  expect(await screen.findByText(`Example Owner ${second} agents`)).toBeTruthy();
+  await act(async () => identity.resolve(me));
+  expect(picker()).toHaveProperty('value', second);
+  expect(screen.queryByText(`Example Owner ${first} agents demo`)).toBeNull();
 });
 
 it('requires a trusted choice for an unmatched hint, and does not substitute a removed server', async () => {

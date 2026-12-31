@@ -1,17 +1,16 @@
 import { useCallback, useLayoutEffect, useMemo } from 'react';
-import { atom, useAtomValue, useStore, type PrimitiveAtom } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useLocation, useNavigationType } from 'react-router-dom';
 import {
-  isConfirmedMatrixEventId,
   isPendingLocalEchoThreadRoot,
   isThreadRouteReady,
   resolveCanonicalThreadRootId,
 } from '../event-store/threads/threadRouteUtils';
-import { isRecord } from '../lib/isRecord';
 import { hasOpenOverlay } from '../lib/openOverlay';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useShortcut } from '../shortcuts/useShortcut';
-import { getLocalStorageItem, setLocalStorageItem } from '../lib/state/atomWithLocalStorage';
+import { setLocalStorageItem } from '../lib/state/atomWithLocalStorage';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { mDirectAtom } from '../matrix/state/mDirectList';
@@ -22,59 +21,27 @@ import {
   type SecondThreadControl,
   type ThreadDragData,
 } from '../navigation/secondThread';
-import {
-  isRoomInOverviewIdentity,
-  resolveOverviewOrigin,
-  type ThreadOverviewIdentity,
-} from '../navigation/threadNavigation';
-import {
-  overviewSecondThreadStorageKey,
-  secondThreadStorageKey,
-} from '../preferences/accountStorageKeys';
+import { resolveOverviewOrigin } from '../navigation/threadNavigation';
+import type { ViewedPlace } from '../navigation/viewedPlace';
+import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
 
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
+import {
+  savedSecondThread,
+  secondThreadPick,
+  validSecondThreadRootId,
+} from './secondThreadSelection';
 import { saveThreadReadingPlace, useRetainKeptThread } from './threadHandoff';
 
-export type SecondThreadScope = ThreadOverviewIdentity | { kind: 'room'; roomId: string };
-
-type Picked = {
-  thread: ThreadDragData;
-  focus?: boolean;
-  movingFrom?: string;
-  previous?: ThreadDragData;
-};
-type Picks = ReadonlyMap<string, Picked | undefined>;
-const sessionPicks = new WeakMap<MatrixClient, PrimitiveAtom<Picks>>();
-const picksFor = (mx: MatrixClient) => {
-  const existing = sessionPicks.get(mx);
-  if (existing) return existing;
-  const picks = atom<Picks>(new Map());
-  sessionPicks.set(mx, picks);
-  return picks;
-};
-
-const readAll = (key: string): Record<string, unknown> => {
-  const value = getLocalStorageItem<unknown>(key, undefined);
-  return isRecord(value) ? value : {};
-};
-
-const validRootId = (id: unknown): id is string => isConfirmedMatrixEventId(id) && id.length > 1;
 const secondThreadRootStatus = (room: Room, id: string) => {
-  if (!validRootId(id)) return 'invalid';
+  if (!validSecondThreadRootId(id)) return 'invalid';
   if (!isThreadRouteReady(room, id)) return 'loading';
   return resolveCanonicalThreadRootId(room, id) === id && !isPendingLocalEchoThreadRoot(room, id)
     ? 'ready'
     : 'invalid';
 };
-const savedPick = (key: string, id: string, roomId: string | undefined): Picked | undefined => {
-  const saved = readAll(key)[id];
-  if (roomId && validRootId(saved)) return { thread: { roomId, rootId: saved } };
-  if (!roomId && isRecord(saved) && typeof saved.roomId === 'string' && validRootId(saved.rootId)) {
-    return { thread: { roomId: saved.roomId, rootId: saved.rootId } };
-  }
-  return undefined;
-};
 
+/** The existing navigation scope, not a condition for showing or keeping the pin. */
 export const useSecondThreadOrigin = (
   mx: MatrixClient,
   roomId: string,
@@ -93,110 +60,95 @@ export const useSecondThreadOrigin = (
   )?.overview;
 };
 
-/** The live pick follows its scope across hosts, even if storage is unavailable. Only identities persist. */
+/** The signed-in account holds the reading place even while no host is rendered. */
+export const useRetainSecondThread = (mx: MatrixClient) => {
+  const pick = useAtomValue(secondThreadPick(mx));
+  useRetainKeptThread(mx, pick?.thread);
+  // Keep the promoted thread's handle until the new address mounts its main view.
+  useRetainKeptThread(mx, pick?.previous);
+};
+
+/**
+ * One live pick across conversation hosts, even if identity storage is unavailable. Only what the
+ * user does here changes the saved pick, so a tab cannot bring back one that another tab closed.
+ */
 export const useSecondThread = ({
   mx,
-  scope,
   main,
   locationKey,
+  onMoveArrival,
   enabled = true,
-  retainDrafts = enabled,
 }: {
   mx: MatrixClient;
-  scope: SecondThreadScope;
   main?: ThreadDragData;
   locationKey: string;
+  onMoveArrival?: (to: ViewedPlace) => void;
   enabled?: boolean;
-  retainDrafts?: boolean;
 }) => {
-  const { kind } = scope;
-  const roomId = scope.kind === 'room' ? scope.roomId : undefined;
-  const spaceId = scope.kind === 'space' ? scope.spaceId : undefined;
-  const id = roomId ?? spaceId ?? 'global';
-  const key = (roomId ? secondThreadStorageKey : overviewSecondThreadStorageKey)(
-    mx.getSafeUserId()
-  );
-  const index = `${kind}:${id}`;
+  const key = secondThreadStorageKey(mx.getSafeUserId());
   const store = useStore();
-  const picksAtom = picksFor(mx);
-  const picks = useAtomValue(picksAtom);
-  const stored = useMemo(() => savedPick(key, id, roomId), [key, id, roomId]);
-  const picked = picks.has(index) ? picks.get(index) : stored;
+  const pickAtom = secondThreadPick(mx);
+  const live = useAtomValue(pickAtom);
+  const unread = enabled && live === undefined;
+  // Read when a conversation first shows, not at startup: another tab may have closed it since.
+  const saved = useMemo(() => (unread ? savedSecondThread(key) : undefined), [key, unread]);
+  const picked = live ?? saved;
+  const arrival = useLatestRef(onMoveArrival);
   const selected = picked?.thread;
-  const joined = useJoinedRoom(mx, enabled ? picked?.thread.roomId : undefined);
-  const parents = useAtomValue(roomToParentsAtom);
-  const direct = useAtomValue(mDirectAtom);
-  const eligible = useCallback(
-    (room: Room) =>
-      kind === 'room'
-        ? !room.isSpaceRoom() && room.roomId === roomId
-        : isRoomInOverviewIdentity(
-            room,
-            spaceId === undefined ? { kind: 'all' } : { kind: 'space', spaceId },
-            parents,
-            direct
-          ),
-    [direct, kind, parents, roomId, spaceId]
-  );
-  const update = useCallback(
-    (next: Picked | undefined) => {
-      store.set(picksAtom, (all) => new Map(all).set(index, next));
-    },
-    [index, picksAtom, store]
-  );
+  const joined = useJoinedRoom(mx, enabled ? selected?.roomId : undefined);
   const persist = useCallback(
-    (next: ThreadDragData | undefined) => {
-      const all = readAll(key);
-      if (next) all[id] = roomId ? next.rootId : next;
-      else delete all[id];
-      setLocalStorageItem(key, all);
-    },
-    [id, key, roomId]
+    (next?: ThreadDragData) =>
+      setLocalStorageItem(key, next && { roomId: next.roomId, rootId: next.rootId }),
+    [key]
   );
   const close = useCallback(() => {
-    update(undefined);
-    persist(undefined);
-  }, [persist, update]);
-  const isMain = sameThread(main, picked?.thread);
-  const inTransit = picked?.movingFrom === locationKey;
-  const rootId = picked?.thread.rootId;
-  const sourceRoomId = picked?.thread.roomId;
+    if (!selected || store.get(pickAtom)?.thread !== selected) return;
+    // Another tab's newer saved pick is not this tab's to remove.
+    if (sameThread(savedSecondThread(key)?.thread, selected)) persist(undefined);
+    store.set(pickAtom, null);
+  }, [key, persist, pickAtom, selected, store]);
+  const isMain = sameThread(main, selected);
+  const rootId = selected?.rootId;
+  const sourceRoomId = selected?.roomId;
   useThreadRootEvent(joined, rootId);
   const rootStatus = joined && rootId ? secondThreadRootStatus(joined, rootId) : 'loading';
   const verified = rootStatus === 'ready';
-  const source = picked && enabled ? mx.getRoom(picked.thread.roomId) : undefined;
-  const invalid =
-    picked &&
-    ((source && source.getMyMembership() && !isJoinedRoom(source)) ||
-      (joined && (!eligible(joined) || rootStatus === 'invalid')));
+  const invalid = joined && (joined.isSpaceRoom() || rootStatus === 'invalid');
   const thread = enabled && picked && joined && !invalid && !isMain ? picked.thread : undefined;
-  // In transit the new pick is still the mounted main view. Lease the outgoing side until the
-  // address changes, then lease the new side. The promoted view claims its draft in that commit.
-  useRetainKeptThread(
-    mx,
-    retainDrafts && !invalid ? (inTransit && isMain ? picked?.previous : selected) : undefined
-  );
-
   useLayoutEffect(() => {
-    if (!enabled || !picked) return;
-    if (invalid || (isMain && !inTransit)) close();
-    else if ((picked.focus && verified) || (picked.movingFrom !== undefined && !inTransit)) {
-      update({ thread: picked.thread });
+    if (!enabled) return;
+    if (store.get(pickAtom) === undefined) store.set(pickAtom, picked ?? null);
+    if (!picked || store.get(pickAtom) !== picked) return;
+    if (invalid) close();
+    else if (picked.move && picked.move.fromKey !== locationKey) {
+      // Only the first active host after the move can make room for the pin.
+      store.set(pickAtom, { thread: picked.thread });
+      if (thread && picked.move.to) arrival.current?.(picked.move.to);
+    } else if (picked.focus && verified) {
+      // A pick made here waits for its root before it is saved.
+      persist(picked.thread);
+      store.set(pickAtom, { thread: picked.thread });
     }
-  }, [close, enabled, inTransit, invalid, isMain, picked, update, verified]);
-
-  useLayoutEffect(() => {
-    if (enabled && !invalid && !isMain && verified && sourceRoomId && rootId) {
-      persist({ roomId: sourceRoomId, rootId });
-    }
-  }, [enabled, invalid, isMain, persist, rootId, sourceRoomId, verified]);
+  }, [
+    arrival,
+    close,
+    enabled,
+    invalid,
+    locationKey,
+    persist,
+    pickAtom,
+    picked,
+    store,
+    thread,
+    verified,
+  ]);
 
   const allowedRoom = useCallback(
     (target: ThreadDragData) => {
       const room = enabled ? mx.getRoom(target.roomId) : undefined;
-      return room && isJoinedRoom(room) && eligible(room) ? room : undefined;
+      return room && isJoinedRoom(room) && !room.isSpaceRoom() ? room : undefined;
     },
-    [eligible, enabled, mx]
+    [enabled, mx]
   );
   // A cold saved pick can be promoted by the narrow recovery control, like opening a link.
   const allows = useCallback(
@@ -223,20 +175,24 @@ export const useSecondThread = ({
   };
   const open = useCallback(
     (target: ThreadDragData) => {
-      if (offers(target)) update({ thread: target, focus: true });
+      if (!offers(target)) return;
+      // Replacing with a cold root must not restore the old pick if the app reloads before verification.
+      persist(undefined);
+      store.set(pickAtom, { thread: target, focus: true });
     },
-    [offers, update]
+    [offers, persist, pickAtom, store]
   );
-  const move = (target: ThreadDragData) => {
+  const move = (target: ThreadDragData, to?: ViewedPlace) => {
     if (!canMove(target)) return false;
     persist(target);
     saveThreadReadingPlace(mx, store, target);
-    if (selected) saveThreadReadingPlace(mx, store, selected);
-    update({ thread: target, movingFrom: locationKey, previous: selected });
+    if (thread) saveThreadReadingPlace(mx, store, thread);
+    store.set(pickAtom, { thread: target, move: { fromKey: locationKey, to }, previous: thread });
     return true;
   };
   return {
     controlEnabled: enabled,
+    occupied: !!joined && !invalid,
     thread,
     room: thread ? joined : undefined,
     verified,

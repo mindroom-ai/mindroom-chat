@@ -49,7 +49,7 @@ import {
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import {
-  MINDROOM_TOOL_APPROVAL_EVENT,
+  isToolApprovalEvent,
   parseToolApprovalExpiryTimestamp,
 } from '../../matrix/protocol/toolApproval';
 import {
@@ -234,7 +234,8 @@ const countsAsNews = (
   { event, content }: Shown,
   isAgent: (senderId: string | undefined) => boolean
 ): boolean => {
-  if (event.getType() !== 'm.room.message' || !isFirstOrder(event)) return false;
+  if (event.getType() !== 'm.room.message' || isToolApprovalEvent(event) || !isFirstOrder(event))
+    return false;
   if (event.isRedacted() || event.isDecryptionFailure()) return false;
   if (content.msgtype === 'm.notice') {
     return isAgent(event.getSender()) && readTriggerHealth(content)?.status === 'failed';
@@ -315,7 +316,11 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
     const winner = resolveThreadRevision(room, id, [all[at] ?? live, event])?.event;
     if (!winner) continue;
     const waitingOnly = !local?.reply && at === -1 && local?.waiting?.includes(event);
-    if (!live && (event === reply || (waitingOnly && event.getType() === 'm.room.message')))
+    if (
+      !live &&
+      (event === reply ||
+        (waitingOnly && event.getType() === 'm.room.message' && !isToolApprovalEvent(event)))
+    )
       detached = winner;
     if (at === -1) all.push(winner);
     else all[at] = winner;
@@ -441,10 +446,7 @@ export const readThreadSignals = (
   // MindRoom answers a card by editing it, which a thread not opened holds back: the edits the
   // sync brought count too.
   const syncedCardEdits = all.flatMap((event) => {
-    const edit =
-      event.getType() === MINDROOM_TOOL_APPROVAL_EVENT
-        ? getSyncedEdit(event.getId() ?? '')
-        : undefined;
+    const edit = isToolApprovalEvent(event) ? getSyncedEdit(event.getId() ?? '') : undefined;
     return edit && !all.includes(edit) ? [edit] : [];
   });
   const pendingApprovals = collectThreadApprovals(

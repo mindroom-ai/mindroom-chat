@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
+import { NATIVE_APP_WEB_ORIGIN } from '../../routes/nativeAppOrigin';
 import * as htmlParser from '../../rich-text/parseHtml';
 
 const find = vi.hoisted(() => vi.fn());
@@ -220,4 +220,20 @@ describe('getBodyUrls', () => {
     expect(getBodyUrls(body)).toEqual([body]);
     expect(find).toHaveBeenCalledTimes(1);
   });
+});
+
+it('excludes destinations under the deployment basename without caching the exclusion', () => {
+  const baseUrl = 'https://chat.example.org/deploy/#/chat';
+  const own = `${baseUrl}/ui/settings`;
+  const outside = 'https://outside.example.org/deploy/#/chat/ui/settings';
+  const html = `<a href="${own}">Settings</a><a href="${outside}">Another site</a>`;
+  expect(getBodyUrls('', html, { baseUrl })).toEqual([outside]);
+  expect(getBodyUrls('', html)).toEqual([own, outside]);
+  expect(getBodyUrls(`${own} ${outside}`, undefined, { baseUrl })).toEqual([outside]);
+});
+
+it('never previews web or scheme destination links', () => {
+  const web = `${NATIVE_APP_WEB_ORIGIN}/ui/settings/notifications?setting=notificationSound`;
+  expect(getBodyUrls(`mindroom://ui/settings/appearance ${web}`)).toEqual([]);
+  expect(getBodyUrls('', `<a href="${web}">Settings</a>`)).toEqual([]);
 });

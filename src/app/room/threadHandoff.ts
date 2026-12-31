@@ -23,6 +23,7 @@ import { disposeDraftUploadSends } from '../composer/useRoomInputSendSessionCont
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import type { ThreadDragData } from '../navigation/secondThread';
+import { isNativeIOS } from '../native/nativeSso';
 import type { ThreadReadingMemory } from '../timeline/roomTimelineScroll';
 
 type Store = ReturnType<typeof useStore>;
@@ -31,6 +32,18 @@ const identity = (roomId: string, rootId: string) =>
 
 // Reading memory has only presentation leases, unlike the unsent work on the same handle.
 const readings = new WeakMap<AppThreadDraft, ThreadReadingMemory>();
+type ReadingSnapshot = Pick<ThreadReadingMemory, 'place' | 'openTurnEventIds'>;
+const recentReadings = new WeakMap<MatrixClient, Map<string, ReadingSnapshot>>();
+const rememberReading = (mx: MatrixClient, key: string, memory?: ThreadReadingMemory) => {
+  if (!memory || !isNativeIOS()) return;
+  const { place, openTurnEventIds } = memory;
+  const places = recentReadings.get(mx) ?? new Map<string, ReadingSnapshot>();
+  places.delete(key);
+  if (place || openTurnEventIds?.size) places.set(key, { place, openTurnEventIds });
+  if (places.size > 20) places.delete(places.keys().next().value!);
+  recentReadings.set(mx, places);
+};
+
 const retained = new WeakMap<MatrixClient, Map<string, number>>();
 const keptThreads = (mx: MatrixClient) => {
   const kept = retained.get(mx) ?? new Map<string, number>();
@@ -105,6 +118,7 @@ const createDraft = (
       // A swap can acquire the outgoing view's handle later in the same commit.
       queueMicrotask(() => {
         if (!stop || readers || keptThreads(mx).has(key)) return;
+        rememberReading(mx, key, readings.get(draft));
         readings.delete(draft);
         if (!store.get(work)) draft.dispose();
       });
@@ -157,21 +171,32 @@ export const useAppThreadDraft = (
   mx: MatrixClient,
   room: Room,
   rootId: string,
-  enabled: boolean
+  enabled: boolean,
+  { forkDraftId, restoreReadingPlace }: { forkDraftId?: string; restoreReadingPlace?: boolean } = {}
 ) => {
   const viewId = useId();
   const store = useStore();
-  const key = identity(room.roomId, rootId);
+  const draftId = forkDraftId ?? rootId;
+  const key = identity(room.roomId, draftId);
   const draft = useMemo(() => {
     if (!enabled) return undefined;
     const existing = store.get(appThreadDraftsAtom).get(key);
     return existing?.client === mx
       ? existing
-      : createDraft(mx, store, room, rootId, `${viewId}:${key}`);
-  }, [enabled, key, mx, room, rootId, store, viewId]);
+      : createDraft(mx, store, room, draftId, `${viewId}:${key}`);
+  }, [draftId, enabled, key, mx, room, store, viewId]);
+  const recalled = !forkDraftId && restoreReadingPlace ? recentReadings.get(mx)?.get(key) : undefined;
   useLayoutEffect(() => draft?.mount(), [draft]);
+  useLayoutEffect(() => {
+    if (draft && recalled) recentReadings.get(mx)?.delete(key);
+  }, [draft, key, mx, recalled]);
   if (!draft) return undefined;
-  const reading = readings.get(draft) ?? {};
+  // A fork's preview does not remember a place in either the parent or the new thread.
+  if (forkDraftId) return { view: draft.view, reading: undefined, getDraftKey: draft.getDraftKey };
+  const reading: ThreadReadingMemory = readings.get(draft) ?? {
+    place: recalled?.place,
+    recalledTurnEventIds: recalled?.openTurnEventIds,
+  };
   readings.set(draft, reading);
   return { view: draft.view, reading, getDraftKey: draft.getDraftKey };
 };

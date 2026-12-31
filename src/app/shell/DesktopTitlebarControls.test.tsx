@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
@@ -99,39 +100,41 @@ const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = cr
   <Provider store={store}>
     <MatrixClientProvider value={mx}>
       <BrowserRouter>
-        <DesktopPageNavContext
-          value={{
-            canCollapse: true,
-            collapsed: false,
-            setCollapsed: () => undefined,
-            opening: false,
-            opened: () => undefined,
-            ...pageNav,
-          }}
-        >
-          <DesktopTitlebarControls>
-            <Link to={next}>Next page</Link>
-            <Link to={`/home/${ROOM}`}>Room</Link>
-            <Link to={`/direct/${PEOPLE}?threadId=$sample`}>Thread</Link>
-            <Link to={`/direct/${PEOPLE}?threadId=$sample&forkAt=$point`}>Same-room fork</Link>
-            <Link to={`/direct/${PEOPLE}?threadId=$sample&forkAt=$point&forkRoom=`}>
-              Invalid fork
-            </Link>
-            <Link to={getSpaceThreadsPath(SPACE)}>Space threads</Link>
-            <Link to={getSpaceLobbyPath(SPACE)}>Space overview</Link>
-            <Link to={getSpacePath(SPACE)}>Open Space</Link>
-            <Link to={getOutsideNeedsYouPath(SPACE)}>Open elsewhere</Link>
-            <Link to="/threads/">Global threads</Link>
-            <Link to={roomMessage}>Room message</Link>
-            <SettleRoomMessage />
-            <Link to={`/direct/${PEOPLE}?forkRoom=${ROOM}&forkThread=$sample&forkAt=$point`}>
-              Cross-room fork
-            </Link>
-            <Link to={`/home/${ROOM}`} replace>
-              Cancel fork
-            </Link>
-          </DesktopTitlebarControls>
-        </DesktopPageNavContext>
+        <DestinationTestProvider>
+          <DesktopPageNavContext
+            value={{
+              canCollapse: true,
+              collapsed: false,
+              setCollapsed: () => undefined,
+              opening: false,
+              opened: () => undefined,
+              ...pageNav,
+            }}
+          >
+            <DesktopTitlebarControls>
+              <Link to={next}>Next page</Link>
+              <Link to={`/home/${ROOM}`}>Room</Link>
+              <Link to={`/direct/${PEOPLE}?threadId=$sample`}>Thread</Link>
+              <Link to={`/direct/${PEOPLE}?threadId=$sample&forkAt=$point`}>Same-room fork</Link>
+              <Link to={`/direct/${PEOPLE}?threadId=$sample&forkAt=$point&forkRoom=`}>
+                Invalid fork
+              </Link>
+              <Link to={getSpaceThreadsPath(SPACE)}>Space threads</Link>
+              <Link to={getSpaceLobbyPath(SPACE)}>Space overview</Link>
+              <Link to={getSpacePath(SPACE)}>Open Space</Link>
+              <Link to={getOutsideNeedsYouPath(SPACE)}>Open elsewhere</Link>
+              <Link to="/threads/">Global threads</Link>
+              <Link to={roomMessage}>Room message</Link>
+              <SettleRoomMessage />
+              <Link to={`/direct/${PEOPLE}?forkRoom=${ROOM}&forkThread=$sample&forkAt=$point`}>
+                Cross-room fork
+              </Link>
+              <Link to={`/home/${ROOM}`} replace>
+                Cancel fork
+              </Link>
+            </DesktopTitlebarControls>
+          </DesktopPageNavContext>
+        </DestinationTestProvider>
       </BrowserRouter>
     </MatrixClientProvider>
   </Provider>

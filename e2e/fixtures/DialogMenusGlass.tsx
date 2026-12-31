@@ -48,7 +48,7 @@ export function DialogMenusGlass() {
   const iconUrl = params.get('logo') === 'image' ? 'mxc://fixture/model-logo' : undefined;
   const effort = params.get('effort') !== '0';
   const error = params.has('error')
-    ? 'Model discovery unavailable. The runtime did not answer in time.'
+    ? 'Model discovery unavailable. Retry or use !model.'
     : selection === 'rejected'
       ? 'The runtime refused this model.'
       : undefined;

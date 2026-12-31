@@ -38,6 +38,7 @@ import {
   toolStartedAt,
   toolTraceCallId,
 } from '../../matrix/protocol/toolTrace';
+import { isToolHandoff } from '../../matrix/protocol/toolHandoff';
 import type { SecretRequest } from '../../matrix/protocol/secretRequest';
 import {
   useInlineSecretRequests,
@@ -232,6 +233,7 @@ type LoadedToolBlock = LiveToolItem & {
   metadataStatus?: undefined;
   pending: boolean;
   result?: string;
+  handedOff?: boolean;
   /** Whether the completed call's trace entry says it did not succeed (`is_error`). */
   failed?: boolean;
 };
@@ -255,6 +257,7 @@ const buildToolRefRenderData = (
   };
   if (!eventRaw && metadataStatus) return { ...marker, metadataStatus };
 
+  if (isToolHandoff(eventRaw)) return { ...marker, pending: false, handedOff: true };
   const traceType = asToolTraceText(eventRaw?.type);
   const pending =
     traceType === 'tool_call_started' || (traceType !== 'tool_call_completed' && toolRef.pending);
@@ -313,10 +316,15 @@ function ToolRefGroupItem({
           {state === 'running' && parsedTool.startedAt !== undefined && (
             <ToolElapsed startedAt={parsedTool.startedAt} />
           )}
-          {/* In words too, so the failure is not only the icon's colour and shape. */}
-          {state === 'failed' && (
+          {(state === 'failed' || state === 'unresolved') && (
             <span className={activityCss.Elapsed}>
-              {t('mindroomUi.messages.mindroomHtmlBlocks.toolCallFailed')}
+              {t(
+                state === 'failed'
+                  ? 'mindroomUi.messages.mindroomHtmlBlocks.toolCallFailed'
+                  : parsedTool.handedOff
+                    ? 'mindroomUi.backgroundJobs.continuedInBackground'
+                    : 'mindroomUi.messages.mindroomHtmlBlocks.toolCallNoResult'
+              )}
             </span>
           )}
         </span>
@@ -390,7 +398,10 @@ const useToolCallStates = (reply: ReplyToolCalls): ReadonlyMap<number, ToolCallS
 
   const secretMarkers = secretRequestMarkers(reply, secrets);
   const loaded = [...reply.tools.values()]
-    .filter((tool): tool is LoadedToolBlock => isLoadedTool(tool) && !secretMarkers.has(tool.index))
+    .filter(
+      (tool): tool is LoadedToolBlock =>
+        isLoadedTool(tool) && !tool.handedOff && !secretMarkers.has(tool.index)
+    )
     .sort((a, b) => a.index - b.index);
   const calls = loaded.map((tool) => ({
     toolName: tool.toolName,
@@ -448,8 +459,12 @@ function ToolRefGroupBlock({
   const loadedTools = parsedTools.filter(isLoadedTool);
   const replyStates = useToolCallStates(replyTools);
   const metadataStatus = parsedTools.find((tool) => !isLoadedTool(tool))?.metadataStatus;
-  // Calls without their trace details count as done.
-  const stateOf = (tool: ToolBlockRenderData) => replyStates.get(tool.index) ?? 'done';
+  const stateOf = (tool: ToolBlockRenderData): ToolCallState => {
+    if (isLoadedTool(tool) && tool.handedOff) return 'unresolved';
+    const state = replyStates.get(tool.index) ?? 'done';
+    // An ended reply cannot report further progress, even if work continues in a job.
+    return state === 'running' && replyEnded && waitingStatus === undefined ? 'unresolved' : state;
+  };
   const states = loadedTools.map(stateOf);
   // A repeated marker shows on each of its lines, but counts as one call.
   const calls = parsedTools.filter(
@@ -495,8 +510,7 @@ function ToolRefGroupBlock({
       detail={summary.names}
       aside={starts.length > 0 && <ToolElapsed startedAt={Math.min(...starts)} />}
       preview={
-        running.length > 0 &&
-        (!replyEnded || waitingStatus !== undefined) && (
+        running.length > 0 && (
           <LiveToolPreview
             running={running}
             roomId={message?.roomId}

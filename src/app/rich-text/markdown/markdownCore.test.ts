@@ -1,8 +1,17 @@
+import { renderComposerMarkdown } from './composerMarkdown';
 import { describe, expect, it } from 'vitest';
 import parity from '../../messages/live/__fixtures__/live-markdown-parity-v1.json';
 import { renderLive } from './markdownCore';
 import { sanitizeCustomHtml } from '../sanitize';
 import { cpuNow } from '../../../test/utils/cpuNow';
+
+it('authors and renders portable destination links, not other app schemes', () => {
+  const md = '[Spacing](mindroom://ui/settings/appearance?setting=messageSpacing)';
+  const href = 'href="mindroom://ui/settings/appearance?setting=messageSpacing"';
+  expect(renderComposerMarkdown(md)).toContain(href);
+  expect(renderLive(md)).toContain(href);
+  expect(renderComposerMarkdown('[Sign in](mindroom://auth/login)')).not.toContain('href=');
+});
 
 describe('live reply Markdown', () => {
   it.each(parity.cases.map((testCase) => [testCase.name, testCase] as const))(

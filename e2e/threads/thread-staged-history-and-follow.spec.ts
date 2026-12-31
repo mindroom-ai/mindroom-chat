@@ -222,7 +222,7 @@ const readScroll = async (
 const expectAtEdge = (rows: Locator) =>
   expect.poll(async () => (await readScroll(rows)).gap).toBeLessThanOrEqual(2);
 
-/** Delay delivery of real thread cursor reads, not the IndexedDB operations themselves. */
+/** Delay delivery of a completed scoped cache read, not the IndexedDB operations themselves. */
 const holdThreadCache = async (page: Page, fixture: Fixture) => {
   const { room, root, question, reader } = fixture;
   const { activeSessionId } = await readSessionStore(page);
@@ -274,15 +274,18 @@ const holdThreadCache = async (page: Page, fixture: Fixture) => {
     const released = new Promise<Event>((resolve) => {
       window.addEventListener('release-placeholder-cache', resolve, { once: true });
     });
-    const openCursor = IDBIndex.prototype.openCursor;
+    const getAll = IDBIndex.prototype.getAll;
     const completion = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete')!;
-    IDBIndex.prototype.openCursor = function (range, direction) {
+    IDBIndex.prototype.getAll = function (range, count) {
       const transaction = this.objectStore.transaction;
       if (
         this.name === 'by_scope_ts' &&
         transaction.mode === 'readonly' &&
+        count === undefined &&
         range instanceof IDBKeyRange &&
-        range.lower?.[1] === scope
+        range.lower?.[1] === scope &&
+        range.lower?.[2] === 0 &&
+        !range.upperOpen
       ) {
         Object.defineProperty(transaction, 'oncomplete', {
           set(listener: (event: Event) => void) {
@@ -293,11 +296,129 @@ const holdThreadCache = async (page: Page, fixture: Fixture) => {
           },
         });
       }
-      return openCursor.call(this, range, direction);
+      return getAll.call(this, range, count);
     };
   }, root);
   return () => page.evaluate(() => window.dispatchEvent(new Event('release-placeholder-cache')));
 };
+
+type TailFrame = { t: number; y: number | null; overflow: number | null; count: number };
+
+test('cold direct Latest keeps its fitting SDK tail in place during hydration @webkit', async ({
+  page,
+}) => {
+  const f = await seed(0, true);
+  await hideOlderEvents(page, f.root, f.older, f.question, f.firstProgress, f.secondProgress);
+  await page.route(
+    (url) => decodeURIComponent(url.pathname).endsWith(`/event/${f.root}`),
+    (route) => route.fulfill({ status: 404, json: { errcode: 'M_NOT_FOUND' } })
+  );
+  const history = deferred<void>();
+  let firstPageHasOlder = false;
+  let requestedOlder = false;
+  await page.route(
+    threadRelations(f.root),
+    teardownSafe(page, async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('from')) {
+        requestedOlder = true;
+        await history.promise;
+      } else {
+        url.searchParams.set('limit', '3');
+      }
+      const response = await route.fetch({ url: url.href });
+      if (!url.searchParams.get('from')) {
+        const json = (await response.json()) as { chunk: unknown[]; next_batch?: string };
+        firstPageHasOlder ||= json.chunk.length === 3 && !!json.next_batch;
+      }
+      await route.fulfill({ response });
+    })
+  );
+  await login(page, f);
+  const releaseCache = await holdThreadCache(page, f);
+  await page.addInitScript((id) => {
+    const frames: TailFrame[] = [];
+    const channel = new MessageChannel();
+    const next = () => requestAnimationFrame(() => channel.port2.postMessage(0));
+    Object.assign(window, { placeholderTailFrames: frames });
+    channel.port1.onmessage = () => {
+      const rows = document.querySelector('[data-thread-count]');
+      const scroller = rows?.closest('[data-message-scrollport]');
+      const latest = rows?.querySelector(`[data-message-id=${JSON.stringify(id)}]`);
+      let y = null;
+      if (latest && scroller && getComputedStyle(latest).visibility === 'visible') {
+        const text = document.createTreeWalker(latest, NodeFilter.SHOW_TEXT);
+        for (let node = text.nextNode(); node; node = text.nextNode()) {
+          if (node.textContent !== 'Placeholder reader reply') continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const { top, bottom, height } = range.getBoundingClientRect();
+          const bounds = scroller.getBoundingClientRect();
+          const banner = scroller.querySelector('[data-thread-header-banner]');
+          const composer = document.querySelector('[contenteditable="true"]');
+          const readableTop = Math.max(
+            bounds.top,
+            banner?.getBoundingClientRect().bottom ?? bounds.top
+          );
+          const readableBottom = Math.min(
+            bounds.bottom,
+            composer?.getBoundingClientRect().top ?? bounds.bottom
+          );
+          if (height && top >= readableTop && bottom <= readableBottom) y = top;
+          break;
+        }
+      }
+      frames.push({
+        t: Math.round(performance.now()),
+        y,
+        overflow: scroller ? scroller.scrollHeight - scroller.clientHeight : null,
+        count: Number(rows?.getAttribute('data-thread-count')),
+      });
+      next();
+    };
+    next();
+  }, f.readerReply);
+  const frames = () =>
+    page.evaluate(
+      () => (window as unknown as { placeholderTailFrames: TailFrame[] }).placeholderTailFrames
+    );
+  try {
+    await page.goto(threadPath(f.room, f.root));
+    await expect(page.locator('html')).toHaveAttribute('data-placeholder-cache-held', 'true');
+    await expect.poll(() => firstPageHasOlder).toBe(true);
+    await expect.poll(() => requestedOlder).toBe(true);
+    await expect.poll(async () => (await frames()).some(({ y }) => y !== null)).toBe(true);
+    await expect(row(page, f.root)).toHaveCount(0);
+    await expect(row(page, f.question)).toHaveCount(0);
+    await expect(row(page, f.older!)).toHaveCount(0);
+    await releaseCache();
+    history.resolve();
+    await expect(row(page, f.older!)).toBeAttached();
+    await expect(boundary(page)).toHaveCount(0);
+    await settlePaint(page);
+    const samples = await frames();
+    const painted = samples.slice(samples.findIndex(({ y }) => y !== null));
+    const first = painted[0]!;
+    const last = painted.at(-1)!;
+    const missing = painted.filter(({ y }) => y === null).length;
+    const shift = Math.max(
+      ...painted.flatMap(({ y }) => (y === null ? [] : [Math.abs(y - (last.y ?? 0))]))
+    );
+    const changes = painted.filter(({ y, count }, i) => {
+      const before = painted[i - 1];
+      return before?.y !== y || before?.count !== count;
+    });
+    const geometry = JSON.stringify({ first, last, missing, shift, changes });
+    console.info(geometry);
+    expect(first.overflow, geometry).toBe(0);
+    expect(first.count, geometry).toBe(3);
+    expect(last.count, geometry).toBeGreaterThan(first.count);
+    expect(shift, geometry).toBeLessThanOrEqual(2);
+    expect(missing, geometry).toBe(0);
+  } finally {
+    history.resolve();
+  }
+});
 
 for (const source of ['relations', 'cache'] as const) {
   test(`staged ${source}: folding keeps the visible reply stationary @webkit`, async ({ page }) => {

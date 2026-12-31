@@ -98,8 +98,15 @@ export const layerOf = (doc: Document, node: Node | null | undefined): Element |
 };
 
 const explicitOpeners = new WeakMap<Element, HTMLElement>();
+const returnGuards = new WeakMap<Element, () => boolean>();
 const openerFallbacks = new WeakMap<HTMLElement, () => HTMLElement | false>();
 const dismissedLayers = new WeakSet<Element>();
+
+/** Lets a mounted layer limit focus return to the lifetime of its opening. */
+export const setOverlayReturnGuard = (from: HTMLElement, isValid: () => boolean): void => {
+  const layer = layerOf(from.ownerDocument, from);
+  if (layer) returnGuards.set(layer, isValid);
+};
 
 /** Links a mounting layer to its trigger, even if a lazy import outlasted the opening press. */
 export const setOverlayOpener = (from: HTMLElement, opener: HTMLElement): void => {
@@ -287,25 +294,31 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
     return { opener: press.opener.deref(), openerLayer: press.openerLayer?.deref() };
   };
 
-  /** The layer's opener, or the opener of the layer that held it when that one is gone too. */
-  const reachableOpener = (layer: Element): HTMLElement | undefined => {
-    let current: Element | undefined = layer;
-    while (current) {
+  /** The nearest opener or fallback, unless an opening in the chain is no longer valid. */
+  const reachableOpener = (layer: Element, fallback?: () => HTMLElement | false) => {
+    let target: HTMLElement | undefined;
+    for (let current: Element | undefined = layer; current; current = parents.get(current)) {
+      if (returnGuards.get(current)?.() === false) return undefined;
       const opener = openers.get(current);
-      if (opener && canTakeFocus(opener)) return opener;
-      current = parents.get(current);
+      if (!target && opener && canTakeFocus(opener)) target = opener;
     }
-    return undefined;
+    if (target) return target;
+    const alternate = fallback?.();
+    return alternate && canTakeFocus(alternate) ? alternate : undefined;
   };
 
   const focusLayerOpenedByKey = (layer: Element) => {
     const open = keyOpen;
-    if (!open || win.performance.now() - open.at > KEY_OPEN_WINDOW_MS) return;
+    if (!open) return;
     const opener = open.opener.deref();
+    const late = win.performance.now() - open.at > KEY_OPEN_WINDOW_MS;
+    if (late && (!opener || opener !== explicitOpeners.get(layer) || doc.activeElement !== opener))
+      return;
     const openerLayer = open.openerLayer?.deref();
     // A focus trap that moves focus itself does so in a timeout of its own, which runs first.
     win.setTimeout(() => {
-      if (!layer.isConnected) return;
+      if (!layer.isConnected || (late && (open !== keyOpen || doc.activeElement !== opener)))
+        return;
       // A menu item that opened this layer and closed its menu (Settings in the account menu)
       // took the menu with it: focus is then on <body>, or back on the menu's own opener.
       const fromClosedMenu =
@@ -359,9 +372,7 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
       if (lastInput !== 'keyboard' && !dialogLayers.has(layer)) return;
       const active = doc.activeElement;
       if (active && active !== doc.body && active.isConnected) return;
-      const fallback = dismissed && openerFallbacks.get(opener)?.();
-      const target =
-        reachableOpener(layer) ?? (fallback && canTakeFocus(fallback) ? fallback : undefined);
+      const target = reachableOpener(layer, dismissed ? openerFallbacks.get(opener) : undefined);
       target?.focus({ preventScroll: true });
     }, 0);
   };

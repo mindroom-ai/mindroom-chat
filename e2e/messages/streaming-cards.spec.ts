@@ -27,6 +27,16 @@ test('only visible streaming dots animate while all 200 cards stay ready for scr
   await expect.poll(() => animationStates(cards.first())).toEqual(['running']);
   await expect.poll(() => animationStates(cards.last())).toEqual(['paused']);
 
+  const moved = page.locator('[data-thread-root-id="$thread-0"]');
+  await moved.evaluate((row) => {
+    row.parentElement!.insertBefore(row, row.nextElementSibling!.nextElementSibling);
+  });
+  await expect
+    .poll(() =>
+      moved.evaluate((row) => row.getAnimations({ subtree: true }).map((a) => a.startTime))
+    )
+    .toEqual([0]);
+
   await page.getByRole('button', { name: 'Toggle cards', exact: true }).click();
   await expect(cards).toHaveCount(0);
   await page.getByRole('button', { name: 'Toggle cards', exact: true }).click();

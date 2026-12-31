@@ -26,6 +26,7 @@ import {
   useAppTheme,
 } from '../theme/useTheme';
 import { usePageZoom } from '../theme/usePageZoom';
+import { useGlassBlur } from '../theme/useGlassBlur';
 import { useMobileKeyboardViewportFix } from '../native/useMobileKeyboardViewportFix';
 import { isNativeAndroid, isNativeApp } from '../native/nativeSso';
 import { installStatusBarTapScroll } from '../native/statusBarTapScroll';
@@ -62,6 +63,25 @@ function DesktopProfilesGate({
   bridge: DesktopBridge;
   profiles: DesktopProfilesBridge;
 }) {
+  const session = useActiveSession();
+  const { userId, baseUrl } = session ?? {};
+  useEffect(() => {
+    let needsReport = true;
+    const report = async () => {
+      if (!needsReport || !profiles.reportAccount) return;
+      needsReport = false;
+      try {
+        const result = await profiles.reportAccount(userId && baseUrl ? { userId, baseUrl } : null);
+        needsReport = !result.ok;
+      } catch {
+        needsReport = true;
+      }
+    };
+    const onFocus = () => void report();
+    onFocus();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [profiles, userId, baseUrl]);
   // Subscribe before the desktop-only modal chunk loads. An early native menu action waits in the atom.
   useLayoutEffect(
     () =>
@@ -75,9 +95,11 @@ function DesktopProfilesGate({
     [bridge]
   );
   return (
-    <Suspense fallback={null}>
-      <ProfilesHost bridge={bridge} profiles={profiles} />
-    </Suspense>
+    <ErrorBoundary fallback={null}>
+      <Suspense fallback={null}>
+        <ProfilesHost bridge={bridge} profiles={profiles} />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 
@@ -102,6 +124,7 @@ export function AppTheme({ children, router }: { children: ReactNode; router?: R
   const session = useActiveSession();
   const theme = useAppTheme(!!session && !brandedRoute);
   usePageZoom();
+  useGlassBlur();
 
   useLayoutEffect(() => {
     applyAppTheme(theme);
@@ -207,11 +230,7 @@ function App() {
     <JotaiProvider store={appJotaiStore}>
       {hasCustomTitlebar() && <div data-titlebar-drag="" aria-hidden="true" />}
       <AppTheme router={router}>
-        {bridge?.profiles && (
-          <ErrorBoundary fallback={null}>
-            <DesktopProfilesGate bridge={bridge} profiles={bridge.profiles} />
-          </ErrorBoundary>
-        )}
+        {bridge?.profiles && <DesktopProfilesGate bridge={bridge} profiles={bridge.profiles} />}
         <QueryClientProvider client={queryClient}>
           {/* One particle renderer for the sign-in pages and every splash in turn: a new one per
               screen would start black each time and restart its animation. */}

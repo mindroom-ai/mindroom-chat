@@ -3,18 +3,8 @@ import i18n from '../app/i18n/i18n';
 import { registerPluginTranslations } from '../app/plugins/pluginTranslations';
 import { getPluginTranslation, pluginPublicUrl, reloadForNewVersion } from './core';
 
-// The page's version check, which the test finishes, and its reloads.
-const update = vi.hoisted(() => ({ finishCheck: () => {}, reloads: 0 }));
-vi.mock('../app/config/appUpdate', () => ({
-  checkForNewVersion: () =>
-    new Promise<void>((resolve) => {
-      update.finishCheck = resolve;
-    }),
-  reloadForNewVersion: () => {
-    update.reloads += 1;
-    return Promise.resolve();
-  },
-}));
+const update = vi.hoisted(() => ({ reload: vi.fn<() => Promise<void>>() }));
+vi.mock('../app/config/appUpdate', () => ({ reloadForNewVersion: update.reload }));
 
 describe('pluginPublicUrl', () => {
   afterEach(() => {
@@ -30,13 +20,11 @@ describe('pluginPublicUrl', () => {
 });
 
 describe('reloadForNewVersion', () => {
-  it('reloads once the page asked the server for its version', async () => {
-    const reloading = reloadForNewVersion();
-    await Promise.resolve();
-    expect(update.reloads).toBe(0);
-    update.finishCheck();
-    await reloading;
-    expect(update.reloads).toBe(1);
+  it('reloads without asking the version first and passes the rejection through', async () => {
+    const error = new Error('The page did not reload for its update');
+    update.reload.mockRejectedValueOnce(error);
+    await expect(reloadForNewVersion()).rejects.toBe(error);
+    expect(update.reload).toHaveBeenCalledOnce();
   });
 });
 

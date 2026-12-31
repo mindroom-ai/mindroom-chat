@@ -3,7 +3,7 @@
 import { Capacitor } from '@capacitor/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { NATIVE_APP_WEB_ORIGIN } from '../native/nativeAppOrigin';
+import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
 import {
   getMatrixToRoom,
   getMatrixToRoomEvent,

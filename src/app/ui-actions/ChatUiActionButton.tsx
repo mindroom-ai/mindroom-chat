@@ -1,8 +1,11 @@
+import { resolveDestination } from '../destinations/destinationRegistry';
+import { chatUiActionToDestination } from '../matrix/protocol/chatUiProtocol';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Text } from 'folds';
+import { CanvasIcon } from '../ui/CanvasIcon';
 import { KitButton } from '../ui/kit/Button';
 import { TouchControl } from '../ui/kit/Fields.css';
 import type { ChatUiAction } from '../matrix/protocol/chatUiProtocol';
@@ -22,9 +25,11 @@ const actionIcon = (action: ChatUiAction) => {
     case 'show_computer':
       return Icons.Monitor;
     case 'show_canvas':
-      return Icons.Category;
+      return CanvasIcon;
     case 'open_settings':
       return Icons.Setting;
+    case 'open_destination':
+      return Icons.ArrowRight;
     default:
       return Icons.User;
   }
@@ -72,7 +77,7 @@ function AskForText({ action, request }: { action: CanvasAction; request: TextRe
 }
 
 /**
- * The button under an agent's UI request notice ("View computer", "Open canvas", ...). It is
+ * The button under an agent's UI request notice ("Show Computer", "Open canvas", ...). It is
  * shown only to the user the request is for, a canvas's to every joined member, and says why when
  * the action cannot run now.
  */
@@ -95,18 +100,12 @@ export function ChatUiActionButton({
   }
 
   let label: string;
-  switch (action.action) {
-    case 'show_computer':
-      label = t('mindroomUi.uiActions.viewComputer', { defaultValue: 'View computer' });
-      break;
-    case 'show_canvas':
-      label = t('mindroomUi.uiActions.openCanvas', { defaultValue: 'Open canvas' });
-      break;
-    case 'open_settings':
-      label = t('commandPalette.actions.openSettings', { defaultValue: 'Open Settings' });
-      break;
-    default:
-      label = t('mindroomUi.uiActions.openMembers', { defaultValue: 'Open Members' });
+  if (action.action === 'show_canvas') {
+    label = t('mindroomUi.uiActions.openCanvas', { defaultValue: 'Open canvas' });
+  } else {
+    const intent = chatUiActionToDestination(action);
+    const target = resolveDestination(intent.destination, intent.params);
+    label = target.ok ? t(target.labelKey) : t('featureUi.destinations.openLink');
   }
   const reason = actions.unavailable(action);
   const activate = () => actions.activate(event);

@@ -1,5 +1,6 @@
 import katex from './lazyKatex';
-import { Opts as LinkifyOpts, find as findLinks } from 'linkifyjs';
+import type { Opts as LinkifyOpts } from 'linkifyjs';
+import { findLinks } from './linkifyMindroomUrls';
 import { matchInlineDollar } from './inlineDollarMath';
 
 export type LatexMatch = {

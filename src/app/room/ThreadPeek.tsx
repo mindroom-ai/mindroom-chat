@@ -1,3 +1,4 @@
+import { isPlainClick } from '../shortcuts/shortcuts';
 import { useEffect, useMemo, useState } from 'react';
 import { Avatar, Icon, Icons, Text } from 'folds';
 import {
@@ -50,14 +51,14 @@ import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isFoldedSecretRequestEvent } from '../matrix/protocol/secretRequestPreview';
 import { collectThreadApprovals } from '../matrix/protocol/threadApprovalModel';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
+import { isToolApprovalEvent } from '../matrix/protocol/toolApproval';
 import { getMemberAvatarMxc, getSenderName } from '../matrix/room';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
-  getMessageLinkThreadTitle,
   getPassiveMessageHtmlParser,
-  LINKIFY_OPTS,
+  PASSIVE_LINKIFY_OPTS,
 } from '../messages/html/react-custom-html-parser';
+import { getMessageLinkThreadTitle } from '../messages/html/MessageLinkPill';
 import { ManualExpansionStateContext } from '../messages/manualExpansionState';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
@@ -192,7 +193,7 @@ export function ThreadPeek({
     if (
       ignoredSenders.has(reply.getSender() ?? '') ||
       !isVisibleThreadReplyEvent(reply, room) ||
-      reply.getType() === MINDROOM_TOOL_APPROVAL_EVENT
+      isToolApprovalEvent(reply)
     )
       return undefined;
     const content = revision?.content ?? reply.getContent();
@@ -274,8 +275,7 @@ export function ThreadPeek({
       thread.id
     );
     const candidates = [...events.values()].flatMap((event) => {
-      const edit =
-        event.getType() === MINDROOM_TOOL_APPROVAL_EVENT && getSyncedEdit(event.getId() ?? '', mx);
+      const edit = isToolApprovalEvent(event) && getSyncedEdit(event.getId() ?? '', mx);
       return edit ? [event, edit] : [event];
     });
     const now = Date.now();
@@ -369,7 +369,7 @@ export function ThreadPeek({
                   msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
                   getContent={(() => content) as <T>() => T}
                   htmlReactParserOptions={htmlReactParserOptions}
-                  linkifyOpts={LINKIFY_OPTS}
+                  linkifyOpts={PASSIVE_LINKIFY_OPTS}
                   passive
                   passiveApprovals={passiveApprovals && { ...passiveApprovals, now: approvalsNow }}
                 />
@@ -395,15 +395,7 @@ export function ThreadPeek({
           className={css.Open}
           href={openHref}
           onClick={(event) => {
-            if (
-              event.defaultPrevented ||
-              event.button !== 0 ||
-              event.ctrlKey ||
-              event.metaKey ||
-              event.shiftKey ||
-              event.altKey
-            )
-              return;
+            if (event.defaultPrevented || !isPlainClick(event)) return;
             event.preventDefault();
             close();
             navigateRoomThread(roomId, threadId, linkedReplyId, { preserveOverviewOrigin: true });

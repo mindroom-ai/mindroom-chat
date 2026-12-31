@@ -2,6 +2,7 @@ import { decryptAttachment, encryptAttachment } from 'browser-encrypt-attachment
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import { assertDispatchAuthorized, type DispatchAuthority } from '../lib/mindroomHttp';
+import { readBounded } from '../lib/readBounded';
 import { MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
 import { withCloudflareAccessToken } from './client/matrixClientFactory';
 import {
@@ -14,39 +15,6 @@ import { MXC_IO_MAX_TIMEOUT_MS } from './matrixHttpProtocol';
 
 const OCTETS = 'application/octet-stream';
 export const bodyTooLarge = () => new MindroomServerError('MindRoom HTTP body is too large.', 413);
-
-const readBounded = async (
-  stream: ReadableStream<Uint8Array> | null,
-  cap: number,
-  signal: AbortSignal,
-  overflow?: () => Error
-) => {
-  const reader = stream?.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (reader) {
-      signal.throwIfAborted();
-      const { done, value } = await untilAborted(reader.read(), signal);
-      if (done) break;
-      size += value.byteLength;
-      if (size > cap) {
-        throw overflow?.() ?? bodyTooLarge();
-      }
-      chunks.push(value);
-    }
-  } finally {
-    void reader?.cancel().catch(() => undefined);
-    reader?.releaseLock();
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-};
 
 /** Serialize once, retaining the boundary from the same multipart body that gets sent. */
 export const normalizeRequestBody = async (
@@ -68,7 +36,7 @@ export const normalizeRequestBody = async (
   if (size !== undefined && size > cap) throw bodyTooLarge();
   const response = new Response(body);
   return {
-    bytes: await readBounded(response.body, cap, signal),
+    bytes: await readBounded(response.body, cap, signal, bodyTooLarge),
     contentType: response.headers.get('content-type') ?? undefined,
   };
 };

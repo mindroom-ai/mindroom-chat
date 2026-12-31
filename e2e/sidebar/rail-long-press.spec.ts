@@ -49,18 +49,19 @@ const LANDSCAPE_PHONE: BrowserContextOptions = {
 const HOLD_MS = 700;
 /** The entries of a space's menu for its creator, who may add rooms/sub-spaces and invite. */
 const ENTRIES = [
-  'New Room',
-  'Add Existing Room',
-  'New Sub-space',
-  'Add Existing Sub-space',
   'Mark as Read',
   'Space overview',
+  'Add to space',
   'Invite',
   'Copy Link',
+  'Open space to Last view',
+  'Sort rooms A to Z',
+  'Show activity times',
+  'Unpin from Sidebar',
   'Space Settings',
-  'Unpin',
   'Leave Space',
 ];
+const ADD_ENTRIES = ['New Room', 'Add Existing Room', 'New Sub-space', 'Add Existing Sub-space'];
 
 test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 
@@ -85,7 +86,7 @@ const seed = async (engine: string) => {
   await setAccountData(HOMESERVER, tester.token, tester.userId, 'io.mindroom.spaces', {
     sidebar: sidebar,
   });
-  return { tester };
+  return { tester, sidebar };
 };
 
 const rail = (page: Page) => page.getByRole('group', { name: 'Spaces', exact: true });
@@ -101,11 +102,29 @@ const tab = (page: Page, spaceId: string) => rail(page).locator(`button[data-id=
 /** The open space menu: the menu that offers Space Settings. */
 const spaceMenu = (page: Page) => page.getByRole('menu').filter({ hasText: 'Space Settings' });
 
-const menuEntries = (menu: Locator) =>
-  menu.evaluate((element) =>
-    Array.from(element.querySelectorAll<HTMLElement>('[role="menuitem"]'))
-      .filter((row) => row.closest('[role="menu"]') === element)
-      .map((row) => (row.textContent ?? '').replace(/\s+/g, ' ').trim())
+const menuEntries = (menu: Locator, includeSwitches = false) =>
+  menu.evaluate(
+    (element, includeSwitches) =>
+      Array.from(
+        element.querySelectorAll<HTMLElement>(
+          includeSwitches ? '[role="menuitem"], [role="menuitemcheckbox"]' : '[role="menuitem"]'
+        )
+      )
+        .filter((row) => row.closest('[role="menu"]') === element)
+        .map((row) =>
+          (
+            row
+              .getAttribute('aria-labelledby')
+              ?.split(' ')
+              .map((id) => document.getElementById(id)?.textContent)
+              .join(' ') ??
+            row.textContent ??
+            ''
+          )
+            .replace(/\s+/g, ' ')
+            .trim()
+        ),
+    includeSwitches
   );
 
 const save = async (page: Page, name: string) => {
@@ -171,7 +190,10 @@ const checkLongPress = async (page: Page, target: RailButton, tag: string) => {
   await page.waitForTimeout(300);
   await save(page, `${tag}-${target.name}-long-press`);
   await expect(menu, `${where}: a long press opens the menu`).toBeVisible();
-  expect(await menuEntries(menu), `${where}: the menu's entries`).toEqual(entries);
+  expect(
+    await menuEntries(menu, target.name !== 'direct-messages'),
+    `${where}: the menu's entries`
+  ).toEqual(entries);
   expect(press.liftAllowed, `${where}: the lift after the menu opens does not click`).toBe(false);
   expect(page.url(), `${where}: the long press opens nothing`).toBe(url);
   expect(await railOrder(page), `${where}: nothing moved`).toEqual(before);
@@ -187,6 +209,11 @@ const checkLongPress = async (page: Page, target: RailButton, tag: string) => {
   const open = await look(button);
   expect(open.slide, `${where}: the button looks pressed (slide)`).not.toBe(rest.slide);
   expect(open.indicator, `${where}: the button looks pressed (indicator)`).not.toBe(rest.indicator);
+  if (target.name === 'space') {
+    await menu.getByRole('menuitem', { name: 'Add to space', exact: true }).tap();
+    const add = menu.getByRole('group', { name: 'Add to space' });
+    await expect(add.getByRole('menuitem')).toHaveText(ADD_ENTRIES);
+  }
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect.poll(() => look(button), `${where}: the button rests again`).toEqual(rest);
@@ -212,11 +239,13 @@ const checkDrag = async (page: Page, tag: string) => {
     { type: 'wait', ms: 150 },
     { type: 'end' },
   ]);
+  const expected = [second, first, ...before.slice(2)];
   await expect
     .poll(() => railOrder(page), { message: `${tag}: press and move reorders` })
-    .toEqual([second, first, ...before.slice(2)]);
+    .toEqual(expected);
   await expectNoMenu(page, `${tag} after a drag`);
   expect(page.url(), `${tag}: the drop opens no space`).toBe(url);
+  return expected;
 };
 
 /** A finger that moves at once, or after a short rest, opens nothing and moves nothing. */
@@ -253,6 +282,30 @@ const checkTap = async (page: Page, spaceId: string, tag: string) => {
   await expectNoMenu(page, `${tag} after a tap`);
 };
 
+const checkOpeningPageShortcut = async (page: Page, spaceId: string) => {
+  const button = tab(page, spaceId);
+  const drawer = page.locator('#phone-nav-drawer');
+  await expect(drawer).toBeVisible();
+  await touch(button, [{ type: 'start' }, { type: 'wait', ms: HOLD_MS }, { type: 'end' }]);
+  // The drag sensor suppresses clicks for 50 ms after lift; this tap is a separate gesture.
+  await page.waitForTimeout(100);
+  const menu = spaceMenu(page);
+  const opening = menu.getByRole('menuitem', { name: /^Open space to/ });
+  await opening.tap();
+  await expect(opening).toHaveAttribute('aria-expanded', 'true');
+  const threads = menu.getByRole('menuitemradio', { name: 'All threads', exact: true });
+  const before = page.url();
+  await threads.tap();
+  await expect(threads).toHaveAttribute('aria-checked', 'true');
+  await expect(page).toHaveURL(before);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
+  await button.tap();
+  await expect(page).toHaveURL(`/${encodeURIComponent(spaceId)}/threads`);
+  await expect(drawer).toBeHidden();
+};
+
 /**
  * A phone page. Chromium on macOS now and then starts a touch context without its touch emulation
  * (a pointer that hovers); such a context is replaced, twice at most.
@@ -273,14 +326,22 @@ const phonePage = async (owner: Browser, options: BrowserContextOptions = PHONE)
   }
 };
 
-const checkScheme = async (page: Page, tag: string) => {
+const checkScheme = async (page: Page, tag: string, expectedOrder: string[]) => {
   await page.goto('/home/');
-  await expect.poll(async () => (await railOrder(page)).length, { timeout: 60_000 }).toBe(3);
-  const [first, , third] = (await railOrder(page)) as [string, string, string];
+  // A reload can show a cached order before sync brings in the previous pass's drag.
+  await expect.poll(() => railOrder(page), { timeout: 60_000 }).toEqual(expectedOrder);
+  const [first, , third] = expectedOrder as [string, string, string];
   await checkLongPress(page, spaceButton(page, first), tag);
   await checkLongPress(
     page,
-    sectionButton(page, 'Home', ['Mark as Read', 'Threads', 'Explore Community', 'Create Space']),
+    sectionButton(page, 'Home', [
+      'Mark as Read',
+      'Show activity times',
+      'Threads',
+      'Connections',
+      'Explore Community',
+      'Create Space',
+    ]),
     tag
   );
   await checkLongPress(
@@ -288,9 +349,10 @@ const checkScheme = async (page: Page, tag: string) => {
     sectionButton(page, 'Direct Messages', ['Mark as Read', 'Sidebar settings…']),
     tag
   );
-  await checkDrag(page, tag);
+  const reordered = await checkDrag(page, tag);
   await checkSwipe(page, third, tag);
   await checkTap(page, third, tag);
+  return reordered;
 };
 
 const run = async (browser: Browser, engine: 'chromium' | 'webkit') => {
@@ -304,12 +366,15 @@ const run = async (browser: Browser, engine: 'chromium' | 'webkit') => {
       password: PASSWORD,
     });
     await expect.poll(touchScreen).toBe(true);
+    let expectedOrder = data.sidebar;
     for (const scheme of SCHEMES) {
       // eslint-disable-next-line no-await-in-loop
       await setLook(page, scheme);
       // eslint-disable-next-line no-await-in-loop
-      await checkScheme(page, `phone-${engine}-${scheme}-rail`);
+      expectedOrder = await checkScheme(page, `phone-${engine}-${scheme}-rail`, expectedOrder);
     }
+    // Change the preference only after both themes have exercised the default short tap.
+    await checkOpeningPageShortcut(page, expectedOrder[0]!);
   } finally {
     await context.close();
     if (owner !== browser) await owner.close();
@@ -353,7 +418,7 @@ test('on a landscape phone the editable rail menu stays in the viewport and Leav
 
     const menu = spaceMenu(page);
     await expect(menu, 'landscape rail menu opens on long press').toBeVisible();
-    expect(await menuEntries(menu)).toEqual(ENTRIES);
+    expect(await menuEntries(menu, true)).toEqual(ENTRIES);
 
     const viewportHeight = LANDSCAPE_PHONE.viewport!.height;
     const menuBox = (await menu.boundingBox())!;
@@ -371,6 +436,10 @@ test('on a landscape phone the editable rail menu stays in the viewport and Leav
     }));
     expect(scrollMetrics.overflowY).toBe('auto');
     expect(scrollMetrics.scrollHeight).toBeGreaterThan(scrollMetrics.clientHeight);
+
+    const openingPage = menu.getByRole('menuitem', { name: /^Open space to/ });
+    await openingPage.tap();
+    await expect(openingPage).toHaveAttribute('aria-expanded', 'true');
 
     const leaveItem = menu.getByRole('menuitem', { name: 'Leave Space', exact: true });
     await leaveItem.scrollIntoViewIfNeeded();

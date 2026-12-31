@@ -1,4 +1,5 @@
 import Capacitor
+import CoreFoundation
 import Foundation
 import WebKit
 import XCTest
@@ -145,7 +146,38 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertEqual(snapshot.events.first?.sequence, 3)
         XCTAssertEqual(snapshot.events.last?.sequence, 130)
         XCTAssertEqual(snapshot.droppedEventCount, 2)
-        XCTAssertLessThanOrEqual(try JSONEncoder().encode(snapshot).count, 64 * 1_024)
+        XCTAssertLessThanOrEqual(try JSONEncoder().encode(snapshot).count, MindRoomDiagnosticsStore.maximumHistoryBytes)
+    }
+
+    @MainActor
+    func testOnlyEligibleResourceSamplesPostWebKitStatistics() async throws {
+        let store = makeStore(directory: try temporaryDirectory(), sessionId: firstSession)
+        let recorder = MindRoomDiagnosticsRecorder(store: store)
+        let webView = WKWebView()
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let name = CFNotificationName("com.apple.WebKit.logMemStats" as CFString)
+        func observe(_ check: XCTestExpectation, during exercise: () -> Void) async {
+            let context = Unmanaged.passUnretained(check).toOpaque()
+            CFNotificationCenterAddObserver(center, context, { _, context, _, _, _ in
+                if let context { Unmanaged<XCTestExpectation>.fromOpaque(context).takeUnretainedValue().fulfill() }
+            }, name.rawValue, nil, .deliverImmediately)
+            defer { CFNotificationCenterRemoveObserver(center, context, name, nil) }
+            exercise()
+            await fulfillment(of: [check], timeout: check.isInverted ? 0.4 : 3)
+        }
+        func sample(_ reason: String) -> [String: Any] { ["reason": reason, "gauges": ["dom_nodes": 1]] }
+        await observe(expectation(description: "Start posts a WebKit statistics request")) {
+            XCTAssertTrue(recorder.recordResourceSample(sample("start"), from: webView))
+        }
+        let extra = expectation(description: "Immediate interval and hidden do not post")
+        extra.isInverted = true
+        await observe(extra) {
+            XCTAssertTrue(recorder.recordResourceSample(sample("interval"), from: webView))
+            // Seed a valid hidden sample without starting the recorder's throttle.
+            let unthrottled = MindRoomDiagnosticsRecorder(store: store)
+            XCTAssertTrue(unthrottled.resourceHistory.recordSample(sample("start"), from: webView))
+            XCTAssertTrue(unthrottled.recordResourceSample(sample("hidden"), from: webView))
+        }
     }
 
     // The rollback reader ignores additive fields, but rejects empty resources and unknown v1 gauges.
@@ -198,26 +230,30 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertNil(restored.events[2].data?.preExitResources)
     }
 
+    private func exitTrails(
+        ageMs: Int, gauge: Int, open: Int, counts: (Int, Int, Int, Int) = (24, 24, 7, 32)
+    ) -> (MindRoomPreExitResources, MindRoomPreExitActivity) {
+        func sample(_ names: Set<String>) -> MindRoomPreExitResources.Sample {
+            .init(ageMs: ageMs, reason: .pluginPanelClose,
+                  gauges: Dictionary(uniqueKeysWithValues: names.map { ($0, gauge) }))
+        }
+        return (
+            .init(samples: Array(repeating: sample(MindRoomPreExitResources.gaugeNames), count: counts.0),
+                  hostPressure: Array(repeating: .init(ageMs: ageMs, level: .critical), count: 16)),
+            .init(samples: Array(repeating: sample(MindRoomPreExitActivity.gaugeNames), count: counts.1),
+                  checkpoints: Array(repeating: sample(MindRoomPreExitActivity.allGaugeNames), count: counts.2),
+                  milestones: Array(repeating: .init(ageMs: ageMs, phase: .reconciled, open: open, count: gauge), count: counts.3))
+        )
+    }
+
     func testCombinedMaximumExitEvidenceFitsAndSurvivesJournalEviction() throws {
         let directory = try temporaryDirectory()
         let store = makeStore(directory: directory, sessionId: firstSession)
-        let maxGauge = MindRoomPreExitResources.gaugeRange.upperBound
         let maxInteger = MindRoomDiagnosticsStore.maximumSafeInteger
-        func sample(_ names: Set<String>) -> MindRoomPreExitResources.Sample {
-            .init(ageMs: maxInteger, reason: .pluginPanelClose,
-                  gauges: Dictionary(uniqueKeysWithValues: names.map { ($0, maxGauge) }))
-        }
-        let resources = MindRoomPreExitResources(
-            samples: Array(repeating: sample(MindRoomPreExitResources.gaugeNames), count: 24),
-            hostPressure: Array(repeating: .init(ageMs: maxInteger, level: .critical), count: 16)
-        )
-        let activity = MindRoomPreExitActivity(
-            samples: Array(repeating: sample(MindRoomPreExitActivity.gaugeNames), count: 24),
-            checkpoints: Array(repeating: sample(MindRoomPreExitActivity.allGaugeNames), count: 7),
-            milestones: Array(repeating: .init(ageMs: maxInteger, phase: .reconciled, open: maxInteger, count: maxGauge), count: 32)
-        )
+        let (resources, activity) = exitTrails(ageMs: maxInteger, gauge: MindRoomPreExitResources.gaugeRange.upperBound,
+                                               open: maxInteger)
         let trend = MindRoomWebKitMemory(readings: Array(repeating: .init(ageMs: 600_000, source: .performance,
-            metrics: Dictionary(uniqueKeysWithValues: MindRoomWebKitMemory.metricNames.map { ($0, maxInteger) })), count: 13),
+            metrics: Dictionary(uniqueKeysWithValues: MindRoomWebKitMemory.metricNames.map { ($0, maxInteger) })), count: 23),
             omittedCount: maxInteger)
         for _ in 0..<5 {
             store.record(name: .webViewTerminationReason, data: .init(osLogStatus: .available, webContentMemory: trend))
@@ -232,6 +268,36 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertEqual(restored.events.last?.data?.preExitResources, resources)
         XCTAssertEqual(restored.events.last?.data?.preExitActivity, activity)
         XCTAssertEqual(restored.events.dropLast().last?.data?.webContentMemory, trend)
+    }
+
+    func testThreeCrashesWithDebugBreakdownsSurviveSaveAndReload() throws {
+        let directory = try temporaryDirectory()
+        let store = makeStore(directory: directory, sessionId: firstSession)
+        let (resources, activity) = exitTrails(ageMs: 600_000, gauge: 1_234, open: 50, counts: (20, 18, 5, 20))
+        let metrics = ["phys_footprint_mb": 1_600, "javascript_gc_heap_size_mb": 510,
+                       "javascript_gc_heap_capacity_mb": 680, "javascript_gc_object_count": 1_200_000,
+                       "javascript_gc_protected_object_count": 700, "javascript_gc_protected_global_object_count": 5,
+                       "document_count": 12, "compressed_mb": 30, "dirty_bmalloc_mb": 800, "dirty_gigacage_mb": 50,
+                       "dirty_isoheap_mb": 18, "dirty_jsc_jit_mb": 2]
+        let regular: [MindRoomWebKitMemory.Reading] = (0..<13).map {
+            .init(ageMs: 600_000 - $0 * 40_000, source: $0 < 3 ? .warning : .current,
+                  metrics: $0 < 3 ? metrics : ["phys_footprint_mb": 1_600])
+        }
+        let debug: [MindRoomWebKitMemory.Reading] = (0..<10).map {
+            .init(ageMs: 590_000 - $0 * 60_000, source: .debug, metrics: metrics)
+        }
+        let trend = MindRoomWebKitMemory(readings: (regular + debug).sorted { $0.ageMs > $1.ageMs }, omittedCount: 0)
+        for _ in 0..<3 {
+            store.record(name: .webViewTerminationReason, data: .init(osLogStatus: .available, webContentMemory: trend))
+            store.record(name: .webViewTerminated, data: .init(preExitResources: resources, preExitActivity: activity))
+        }
+        _ = store.read()
+        let restored = makeStore(directory: directory, sessionId: secondSession).read()
+        XCTAssertEqual(restored.status, .available)
+        XCTAssertEqual(restored.droppedEventCount, 0)
+        XCTAssertEqual(restored.events.map(\.sequence), Array(1...6))
+        XCTAssertEqual(restored.events.filter { $0.data?.webContentMemory == trend }.count, 3)
+        XCTAssertEqual(restored.events.filter { $0.data?.preExitResources == resources && $0.data?.preExitActivity == activity }.count, 3)
     }
 
     func testReinstantiationLoadsPersistedEventsAndStartsANewSessionSequence() throws {

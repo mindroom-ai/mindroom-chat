@@ -69,12 +69,13 @@ export const hasJoinedModelAgent = (
   return candidates.includes(runtime.userId) && agents.some((id) => candidates.includes(id));
 };
 
-export const signedModelDevices = async (
+/** Undefined means the scan could not run or exceeded its limits, not that no devices are signed. */
+export const listSignedModelDevices = async (
   mx: MatrixClient,
   users: string[]
-): Promise<ModelRuntime[]> => {
+): Promise<ModelRuntime[] | undefined> => {
   const crypto = mx.getCrypto();
-  if (!crypto || users.length === 0 || users.length > 64) return [];
+  if (!crypto || users.length === 0 || users.length > 64) return undefined;
   const deviceMap = await crypto.getUserDeviceInfo(users, true);
   const devices: ModelRuntime[] = [];
   for (const userId of users) {
@@ -92,12 +93,17 @@ export const signedModelDevices = async (
         // Hiding the model button on this cap was silent; say why (stale agent devices pile up).
         const agents = users.join(', ');
         console.warn(`[models] ${agents} have over 256 signed devices; discovery skipped.`);
-        return [];
+        return undefined;
       }
     }
   }
   return devices;
 };
+
+export const signedModelDevices = async (
+  mx: MatrixClient,
+  users: string[]
+): Promise<ModelRuntime[]> => (await listSignedModelDevices(mx, users)) ?? [];
 
 /** Only consider HTTPS-pinned devices, not a user's other signed devices. */
 export const matchesLiveDevicePin = async (mx: MatrixClient, pin: MatrixDevicePin) => {

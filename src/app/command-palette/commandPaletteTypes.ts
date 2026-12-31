@@ -1,3 +1,4 @@
+import type { RecallWordRank } from '../search/recallIndex';
 import type { IconSrc } from 'folds';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import type { TextRange } from '../lib/fuzzyMatch';
@@ -20,10 +21,14 @@ type CommandPaletteBaseItem = {
   id: string;
   boost?: number;
   sortRank?: number;
-  recallKey?: string;
+  recallRank?: RecallWordRank;
+  related?: boolean;
 };
 
 export type CommandPalettePageId = 'theme' | 'message-layout' | 'language';
+
+/** Reports whether navigation happened. Async lookups recheck the current activation. */
+export type OpenRecall = (isCurrent?: () => boolean) => Promise<boolean>;
 
 /**
  * A row together with what choosing it does. `preview` shows what choosing it would do while the
@@ -31,7 +36,7 @@ export type CommandPalettePageId = 'theme' | 'message-layout' | 'language';
  */
 export type Executable<T> = T & {
   onSelect?: () => void;
-  openRecall?: () => Promise<boolean>;
+  openRecall?: OpenRecall;
   preview?: () => () => void;
 };
 
@@ -131,13 +136,17 @@ export type CommandPaletteMessageItem = CommandPaletteBaseItem & {
   /** One line of the message around its first match. */
   snippet: string;
   timestamp: number;
-  related?: boolean;
 } & ({ highlights: string[]; ranges?: never } | { ranges: TextRange[]; highlights?: never });
 
 /** The last row of the messages: opens the full message search page for the typed text. */
 export type CommandPaletteSearchPageItem = CommandPaletteBaseItem & {
   kind: 'search-page';
   term: string;
+};
+
+/** Opens the Messages tab with the current query. */
+export type CommandPaletteMoreMessagesItem = CommandPaletteBaseItem & {
+  kind: 'more-messages';
 };
 
 export type CommandPaletteItem =
@@ -147,4 +156,8 @@ export type CommandPaletteItem =
   | CommandPaletteStartChatItem
   | CommandPaletteThreadItem
   | CommandPaletteMessageItem
-  | CommandPaletteSearchPageItem;
+  | CommandPaletteSearchPageItem
+  | CommandPaletteMoreMessagesItem;
+
+export const isMessageSearchAction = ({ kind }: CommandPaletteItem): boolean =>
+  kind === 'search-page' || kind === 'more-messages';

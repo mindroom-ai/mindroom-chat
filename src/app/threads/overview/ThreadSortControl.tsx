@@ -1,3 +1,4 @@
+import classNames from 'classnames';
 import { Text, Tooltip, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -9,9 +10,11 @@ import { useFilterIconGesture } from './useFilterIconGesture';
 export function ThreadSortControl({
   state,
   onChange,
+  locked,
 }: {
   state: ThreadFilterState;
   onChange: () => void;
+  locked: boolean;
 }) {
   const { t } = useTranslation();
   const natural = state.sortBy === 'natural';
@@ -44,7 +47,7 @@ export function ThreadSortControl({
         <button
           {...bind(onChange, triggerRef)}
           type="button"
-          className={css.SortButton}
+          className={classNames(css.SortButton, locked && css.PhoneSortLocked)}
           aria-label={sortLabel}
           data-sort-by={state.sortBy}
           data-sort-direction={state.sortDirection}
@@ -77,5 +80,26 @@ export function ThreadSortControl({
         </button>
       )}
     </TooltipProvider>
+  );
+}
+
+export function ThreadSortLockIcon({ locked }: { locked: boolean }) {
+  // Keep the shackle mounted so toggling the lock does not restart a gesture.
+  return (
+    <svg
+      data-icon-motion="lock"
+      viewBox="0 0 24 24"
+      style={iconSizeStyle(14)}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6" />
+      <path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" />
+      <path d={locked ? 'M8 11v-5a4 4 0 0 1 8 0' : 'M8 11v-4a4 4 0 1 1 8 0v4'} />
+    </svg>
   );
 }

@@ -220,10 +220,6 @@
       "empty": "No visible read receipts yet.",
       "privacyNote": "Only shows people whose public read receipt reached this message or later. People with private or disabled read receipts aren't listed, and a receipt doesn't guarantee they read or acknowledged the content."
     },
-    "imagePackContent": {
-      "uploadFailed": "Couldn't upload the images. Try again.",
-      "noImages": "No images yet."
-    },
     "imagePackView": {
       "close": "Close",
       "back": "Back"
@@ -600,25 +596,68 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "Invites",
+      "featured": "Featured rooms",
+      "search": "Search messages",
+      "joinRoom": "Join a room",
+      "directCreate": "Start a direct conversation",
+      "members": "Members",
+      "roomSettings": "Room settings",
+      "general": "General",
+      "mindroom": "MindRoom",
+      "permissions": "Permissions",
+      "emojisStickers": "Emoji and stickers",
+      "triggers": "Triggers",
+      "schedules": "Scheduled tasks",
+      "pins": "Pinned messages",
+      "jumpToTime": "Jump to time",
+      "commandPalette": "Find anything",
+      "shortcuts": "Keyboard shortcuts",
+      "help": "Help & guides",
+      "agents": "Agents",
+      "models": "Models",
+      "keys": "API keys",
+      "contacts": "Contacts",
+      "apps": "Apps",
+      "pluginPanel": "Enabled plugin room panel",
+      "pluginPage": "Enabled plugin page",
+      "openLink": "In-app link",
+      "noticeTitle": "Can’t open this destination",
+      "unfinishedWork": "Finish or cancel your current work, then try again.",
+      "unknown": "This destination is not recognized by this version of MindRoom Chat.",
+      "invalid": "This destination has invalid or unsupported options.",
+      "platform": "This destination is not available on this platform.",
+      "unavailable": "This destination is not available here.",
+      "roomRequired": "Open a joined room to use this destination.",
+      "roomUnavailable": "The target room or thread is not available.",
+      "pluginUnavailable": "This destination is not offered by an enabled plugin.",
+      "permission": "You do not have permission to open this destination here.",
+      "agentScope": "The request does not match its room, thread, or agent.",
+      "locked": "Finish controlling the computer, then try again."
+    },
     "desktopProfiles": {
-      "title": "Profiles",
+      "title": "Separate apps",
       "close": "Close",
-      "description": "Each profile opens a separate app with its own icon and accounts.",
-      "current": "Current",
+      "description": "Each separate app has its own icon and accounts.",
+      "current": "This app",
       "open": "Open",
       "edit": "Edit",
-      "name": "Profile name",
+      "name": "App name",
       "icon": "App icon",
       "chooseImage": "Choose image…",
       "openOnLaunch": "Open on launch",
       "delete": "Delete",
       "cancel": "Cancel",
       "save": "Save",
-      "create": "New profile",
+      "create": "New separate app",
       "confirmDelete": "Delete {{name}} and its local accounts and data from this device?",
-      "running": "Close this profile before deleting it.",
+      "running": "Close this app before deleting it.",
       "invalidImage": "Choose a PNG or JPEG up to 10 MB, between 64 and 8192 pixels per side.",
-      "error": "Could not complete the profile action. Try again.",
+      "error": "Could not complete the separate app action. Try again.",
+      "openAccountAria": "Open {{name}} as a separate app",
+      "manage": "Separate apps…",
+      "accountCopy": "This account has its own app. Verify that app and check its encrypted messages before removing this copy.",
       "presets": {
         "teal": "Teal",
         "cobalt": "Cobalt",
@@ -646,6 +685,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Workspace theme",
+        "glassBlur": "Glass blur",
+        "resetGlassBlur": "Reset",
         "conversations": "Conversations",
         "applyThemeToConversations": "Apply theme to conversations",
         "applyThemeDescription": "Use the workspace palette throughout the app, including conversations.",
@@ -771,6 +812,7 @@
       "keywords": {
         "theme": "dark mode, light mode, night mode, colors",
         "zoom": "text size, font size, scale, bigger, smaller",
+        "glassBlur": "frosted, translucency, transparency, backdrop, menus, dialogs",
         "layout": "bubbles, compact, modern, density",
         "language": "translation, locale",
         "time": "clock, AM, PM, date, time",
@@ -902,6 +944,8 @@
       "options": "Direct Messages Options"
     },
     "spaceNav": {
+      "openingPage": "Open space to",
+      "resumeOpeningPage": "Last view",
       "toggleSpaceRooms": "Toggle rooms in {{name}}",
       "allThreadsIn": "All threads in {{name}}",
       "overview": "Overview",
@@ -915,6 +959,7 @@
       "newSubspace": "New Sub-space",
       "addExistingSubspace": "Add Existing Sub-space",
       "addToSpace": "Add to {{name}}",
+      "addToSpaceMenu": "Add to space",
       "subspaceOptions": "{{name}} options"
     },
     "calls": {
@@ -1977,6 +2022,24 @@
       "mismatch": "The homeserver lists a different key for this device.",
       "exportFailed": "Could not export room keys. Try again."
     },
+    "matrixAccount": {
+      "title": "Connect my Matrix account",
+      "accountTitle": "Matrix account",
+      "description": "Agents with the Matrix tool can read and send messages as you when you ask them.",
+      "unavailable": "Matrix sign-in is not available on this server.",
+      "checkFailed": "Could not check your Matrix connection.",
+      "updateFailed": "Could not update your Matrix connection.",
+      "reconnect": "Reconnect",
+      "expired": "Your Matrix sign-in expired.",
+      "disconnectTitle": "Disconnect your Matrix account?",
+      "disconnectDescription": "MindRoom will delete your saved Matrix sign-in.",
+      "expires": "Code expires:",
+      "instructions": "Copy the code, then open Matrix sign-in.",
+      "copyFailed": "Copy the code manually.",
+      "open": "Open Matrix sign-in",
+      "unavailableLink": "Browser link unavailable",
+      "waiting": "Waiting for sign-in…"
+    },
     "connectionsHost": {
       "saveServer": "Choose and save a trusted MindRoom server for this account on this device before managing connections.",
       "chooseServer": "Choose a MindRoom server to manage its connections.",
@@ -2282,6 +2345,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Running for {{duration}}",
         "toolCallFailed": "Didn't complete",
+        "toolCallNoResult": "No result in this reply",
         "toolCallsAlsoFailed": "· {{failed}} didn't complete",
         "toolCallsRanFailed_one": "Ran {{count}} tool call · {{failed}} didn't complete",
         "toolCallsRanFailed_other": "Ran {{count}} tool calls · {{failed}} didn't complete",
@@ -2498,6 +2562,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Continued in background",
       "resumed": "Resumed",
       "jobAge": "Job age",
       "turnElapsed": "This turn",
@@ -2764,6 +2829,8 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Selected",
+        "checkingAvailability": "Checking model availability…",
         "useRoomModel": "Use room model",
         "currentChoiceUnknown": "This thread’s current model is not known yet.",
         "effort": "Effort",
@@ -2997,7 +3064,6 @@
     "replyInThread": "Reply in thread…",
     "newThread": "New thread…",
     "newThreadIn": "New thread in {{room}}…",
-    "modelChangeDraftEdited": "The draft changed while waiting for the model. Review it and send again.",
     "modelChangePending": "Not sent. Wait for the model change to finish, then send again.",
     "modelChangeNotConfirmed": "Your message wasn’t sent because the model change wasn’t confirmed.",
     "modelChangeSending": "Sending after model change…",
@@ -3101,14 +3167,16 @@
     "room": "Room",
     "findAnything": "Find anything",
     "messageSearch": {
-      "searching": "Searching messages…",
+      "noExact": "No exact match in the first server results.",
       "hint": "Type to search messages in all your rooms.",
       "encrypted": "The server can't search encrypted rooms.",
       "seeAll": "See all results",
+      "showMore": "Show more messages",
       "seeAllDescription": "Open Message Search with filters",
       "thread": "Thread"
     },
     "peopleSearch": {
+      "more": "More people",
       "failed": "Couldn't search the server for people.",
       "messageUserId": "Message {{userId}}"
     },
@@ -3520,7 +3588,7 @@
       },
       "pinAndTag": {
         "title": "Pin and tag",
-        "text": "Press the pin on a card, or Pin thread in Thread options (⋯), to keep a thread at the top. Edit tags in Thread options labels a thread, and you can filter by tag."
+        "text": "Press the pin on a card, or Pin in room in Thread options (⋯), to keep a thread at the top. Edit tags in Thread options labels a thread, and you can filter by tag."
       },
       "filters": {
         "title": "Filters hide resolved threads",
@@ -3711,6 +3779,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Open scheduled tasks: {{schedules}}",
     "thisThread": "This thread",
     "elsewhereInRoom": "Elsewhere in this room",
     "filterAll": "All",
@@ -3905,32 +3974,33 @@
     "close": "Close find"
   },
   "recall": {
+    "automaticNotice": "Meaning search is on using {{host}}.",
+    "meaningOffer": "Also search by meaning using {{host}}",
+    "meaningDisclosure": "Sends your searches and messages and titles from unencrypted rooms, including direct messages.",
+    "turnMeaningOn": "Turn on",
+    "turnMeaningOff": "Turn off meaning search",
+    "dismissMeaning": "Dismiss",
     "title": "Search downloaded history",
-    "description": "Find old messages and thread titles in Find anything. Only history available to this account on this device is included.",
+    "description": "Keywords is on by default. Find old messages and thread titles in Find anything using history on this device.",
     "off": "Off",
     "keywords": "Keywords",
     "meaning": "Keywords + meaning",
-    "section": "From your history",
     "coverage": "Indexed rooms: {{rooms}} · Thread titles: {{titles}} · Messages: {{passages}}",
     "semanticCoverage": "Meaning-search chunks: {{count}}",
-    "warming": "Searching downloaded history",
     "partial": "Some older messages are searchable only after a room download.",
     "missingKeys": "Some messages are waiting for encryption keys.",
     "offline": "Showing downloaded history",
-    "noMatches": "No matches in indexed history",
     "limited": "History search limited on this device.",
     "unavailable": "Meaning search unavailable. Showing keyword matches.",
     "paused": "Meaning search paused. Showing keyword matches.",
     "changed": "Search provider changed. Review settings.",
     "messageUnavailable": "Message unavailable.",
     "related": "Related",
-    "settings": "History search settings",
     "download": "Include more history",
     "admissionRoom": "Access room",
     "admissionDescription": "If access requires a room, choose a room you joined where an agent advertises this server.",
     "instanceAccess": "Instance-wide access",
     "admissionUnavailable": "Access room unavailable",
-    "roomDownload": "Download more history for this room",
     "downloadDescription": "Choose All rooms to extend automatic downloads. Use a room's Offline settings to download deeper history. Messages and media take up storage; downloading all media uses more data.",
     "provider": "Embedding provider",
     "custom": "Custom OpenAI-compatible endpoint",

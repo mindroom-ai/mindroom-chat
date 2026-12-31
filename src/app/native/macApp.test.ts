@@ -168,6 +168,41 @@ describe('useMacAppDownloadUrl', () => {
     vi.unstubAllGlobals();
   });
 
+  const wrapperFor =
+    (downloadUrl?: string) =>
+    ({ children }: { children: ReactNode }) =>
+      createElement(
+        ClientConfigProvider,
+        { value: downloadUrl === undefined ? {} : { macApp: { downloadUrl } } },
+        children
+      );
+
+  const wrapper = wrapperFor();
+
+  it('uses the deployment’s disk image without asking GitHub', async () => {
+    answer([release('v2', ['MindRoom-Chat.dmg'])]);
+    const downloadUrl = 'https://chat.example.com/download/MindRoom-Chat.dmg';
+    const { result } = renderHook(() => useMacAppDownloadUrl(), {
+      wrapper: wrapperFor(downloadUrl),
+    });
+    await act(async () => {});
+    expect(fetchReleases).not.toHaveBeenCalled();
+    expect(result.current).toBe(downloadUrl);
+  });
+
+  it.each(['http://example.com/Chat.dmg', 'javascript:alert(1)', 'https://'])(
+    'falls back to the public disk image for an invalid downloadUrl (%s)',
+    async (downloadUrl) => {
+      answer([release('v2', ['MindRoom-Chat.dmg'])]);
+      const { result } = renderHook(() => useMacAppDownloadUrl(), {
+        wrapper: wrapperFor(downloadUrl),
+      });
+      await act(async () => {});
+      expect(fetchReleases).toHaveBeenCalledOnce();
+      expect(result.current).toBe(dmg('v2'));
+    }
+  );
+
   it('links the releases page until GitHub names the disk image, then the image', async () => {
     let respond!: (response: Response) => void;
     fetchReleases.mockReturnValue(
@@ -175,7 +210,7 @@ describe('useMacAppDownloadUrl', () => {
         respond = resolve;
       })
     );
-    const { result } = renderHook(() => useMacAppDownloadUrl());
+    const { result } = renderHook(() => useMacAppDownloadUrl(), { wrapper });
     expect(result.current).toBe(MAC_APP_RELEASES_URL);
 
     await act(async () => {
@@ -191,7 +226,7 @@ describe('useMacAppDownloadUrl', () => {
     ['not JSON', () => fetchReleases.mockResolvedValue(new Response('<html>'))],
   ])('stays on the releases page when GitHub cannot name it (%s)', async (_, fail) => {
     fail();
-    const { result } = renderHook(() => useMacAppDownloadUrl());
+    const { result } = renderHook(() => useMacAppDownloadUrl(), { wrapper });
     await act(async () => {});
     expect(fetchReleases).toHaveBeenCalledOnce();
     expect(result.current).toBe(MAC_APP_RELEASES_URL);
@@ -199,10 +234,10 @@ describe('useMacAppDownloadUrl', () => {
 
   it('asks GitHub once for every link on the page, a later one included', async () => {
     answer([release('v2', ['MindRoom-Chat.dmg'])]);
-    const first = renderHook(() => useMacAppDownloadUrl());
-    const second = renderHook(() => useMacAppDownloadUrl());
+    const first = renderHook(() => useMacAppDownloadUrl(), { wrapper });
+    const second = renderHook(() => useMacAppDownloadUrl(), { wrapper });
     await act(async () => {});
-    const later = renderHook(() => useMacAppDownloadUrl());
+    const later = renderHook(() => useMacAppDownloadUrl(), { wrapper });
 
     expect(fetchReleases).toHaveBeenCalledOnce();
     expect(first.result.current).toBe(dmg('v2'));
@@ -214,6 +249,7 @@ describe('useMacAppDownloadUrl', () => {
     answer([release('v2', ['MindRoom-Chat.dmg'])]);
     const { result, rerender } = renderHook(({ on }) => useMacAppDownloadUrl(on), {
       initialProps: { on: false },
+      wrapper,
     });
     await act(async () => {});
     expect(fetchReleases).not.toHaveBeenCalled();

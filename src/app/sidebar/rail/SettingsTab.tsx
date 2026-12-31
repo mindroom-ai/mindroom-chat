@@ -1,8 +1,8 @@
+import { useOpenSettings } from '../../navigation/useOpenSettings';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import classNames from 'classnames';
 import { Avatar, Text } from 'folds';
-import { useSetAtom } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../../ui/sidebar/SidebarItem';
@@ -19,7 +19,6 @@ import {
   updateSessionProfile,
   type StoredSession,
 } from '../../matrix/session/sessions';
-import { settingsModalAtom } from '../../navigation/settingsModal';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
 import { authenticatedMediaRequestInit } from '../../matrix/mediaUrl';
 import { nameInitials } from '../../lib/common';
@@ -32,6 +31,7 @@ import { QuickAccountMenu } from '../../account/switcher/QuickAccountMenu';
 import * as quickSwitchCss from '../../account/switcher/QuickAccountMenu.css';
 import { useAccountHoldSwitch } from '../../account/switcher/useAccountHoldSwitch';
 import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../../account/LogoutDialog';
+import { openReportedAccountApp } from '../../desktop-profiles/openReportedAccountApp';
 import { desktopBridge, runIfMeetingCaptureIdle } from '../../lib/nativeShell';
 import { useShortcut } from '../../shortcuts/useShortcut';
 
@@ -130,9 +130,11 @@ export function SettingsTab({
   const client = useMatrixClient();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const setSettingsModal = useSetAtom(settingsModalAtom);
+  const setSettingsModal = useOpenSettings();
   const activeSessionHook = useActiveSession();
   const sessions = useStoredSessions();
+  const bridge = desktopBridge();
+  const profiles = bridge?.profiles;
   const [menuButton, setMenuButton] = useState<HTMLElement>();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [error, setError] = useState<string>();
@@ -190,7 +192,7 @@ export function SettingsTab({
     void runIfMeetingCaptureIdle(action, () => failed('meeting'));
   };
 
-  const handleSwitch = (session: StoredSession) =>
+  const switchHere = (session: StoredSession) =>
     whenMeetingIdle(() => {
       let next: StoredSession | undefined;
       try {
@@ -207,6 +209,13 @@ export function SettingsTab({
       // The stored path of the account chosen; the store's copy may already point elsewhere.
       void navigate(resolveSessionRestorePath(session.lastKnownPath));
     });
+
+  const handleSwitch = (session: StoredSession) => {
+    if (!profiles) return switchHere(session);
+    void openReportedAccountApp(profiles, session)
+      .then((opened) => (opened ? undefined : switchHere(session)))
+      .catch(() => failed());
+  };
 
   const closeLeaving = useCallback(() => setLeaving(undefined), []);
 
@@ -252,25 +261,24 @@ export function SettingsTab({
       anchor={menuButton}
       active={{ userId, displayName, avatarUrl: avatarSrc }}
       others={otherAccounts}
+      sessions={sessions}
+      onDesktopError={() => failed()}
       onOpenSettings={openSettings}
-      onOpenProfiles={
-        desktopBridge()?.profiles
-          ? () => {
-              void import('../../desktop-profiles/desktopProfilesModal')
-                .then(({ openDesktopProfiles }) => openDesktopProfiles(menuButton))
-                .catch(() => undefined);
-            }
-          : undefined
-      }
       onSwitchAccount={handleSwitch}
       onAddAccount={handleAddAccount}
       onSignOut={() => setLeaving('active')}
-      onManageAccounts={otherAccounts.length > 0 ? () => setSwitcherOpen(true) : undefined}
+      onManageAccounts={
+        bridge || otherAccounts.length > 0
+          ? () => {
+              if (bridge) setError(undefined);
+              setSwitcherOpen(true);
+            }
+          : undefined
+      }
       onClose={closeMenu}
       below={inTopBar}
     />
   );
-
   const quickAccountMenu = holdSwitch.holdAnchor && otherAccounts.length > 0 && (
     <QuickAccountMenu
       anchor={holdSwitch.holdAnchor}
@@ -346,7 +354,7 @@ export function SettingsTab({
             }))}
             error={error}
             onOpenSettings={openSettings}
-            onSwitchAccount={handleSwitch}
+            onSwitchAccount={switchHere}
             onRemoveAccount={setLeaving}
             onAddAccount={handleAddAccount}
             onClose={() => setSwitcherOpen(false)}

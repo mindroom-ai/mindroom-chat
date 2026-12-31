@@ -14,6 +14,7 @@ import {
 } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
+import { setRoomCompact } from '../helpers/roomViewSwitch';
 import { summariesOnly, type ThreadSummaryRoot } from '../helpers/threadSummaries';
 
 const TITLE = 'Release checklist and launch dates';
@@ -174,7 +175,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
           await palette.getByRole('tab', { name: 'Threads', exact: true }).click();
           await palette.getByRole('combobox').fill(TITLE);
           await expect(
-            palette.locator(`[data-kind="thread"][data-item-id$="${rootId}"]`)
+            palette.locator(`[data-kind="thread"][data-thread-root="${rootId}"]`)
           ).toContainText(TITLE);
           await page.keyboard.press('Escape');
           await page.reload();
@@ -185,14 +186,8 @@ for (const engine of ['chromium', 'webkit'] as const) {
             TITLE
           );
           await page.screenshot({ path: testInfo.outputPath('header-light.png') });
-          await seedRoomOverviewState({
-            page,
-            roomId,
-            userId,
-            viewMode: 'threaded',
-            filterState: createDefaultThreadFilterState(),
-          });
           await page.goto(`/home/${encodeURIComponent(roomId)}`);
+          await setRoomCompact(page, false);
           await expect(
             page
               .getByTestId('room-virtual-inner')
@@ -207,13 +202,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
               JSON.stringify({ ...settings, themeId: 'dark-theme' })
             );
           });
-          await seedRoomOverviewState({
-            page,
-            roomId,
-            userId,
-            viewMode: 'compact',
-            filterState: createDefaultThreadFilterState(),
-          });
+          await setRoomCompact(page, true);
           await page.reload();
           await expect(card).toContainText(TITLE);
           await expect(card).toContainText('Helper: The release checklist is ready.');

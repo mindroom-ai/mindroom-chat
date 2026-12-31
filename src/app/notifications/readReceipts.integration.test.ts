@@ -368,38 +368,66 @@ describe('thread receipt unread state with SDK models', () => {
     expect(getThreadUnread(thread, USER_ID)).toBe(false);
   });
 
-  it.each(['none', 'reply', 'finish'])(
-    'keeps the click target during a newer %s',
+  it.each(['none', 'reply', 'finish', 'unseen finish'])(
+    'keeps the read target while the root receipt waits (%s)',
     async (arrival) => {
       const { mx, thread, requests } = await setupRoom();
-      thread.replyToEvent!.makeReplaced(editReply('$finish', 4000, '$reply', 'completed'));
+      const reply = thread.replyToEvent!;
+      const shown = arrival === 'unseen finish' ? [reply] : undefined;
+      reply.makeReplaced(editReply('$finish', 4000, '$reply', shown ? 'streaming' : 'completed'));
+      if (shown) {
+        thread.addEvents(shown, false);
+        await vi.waitFor(() => expect(thread.findEventById('$reply')).toBe(reply));
+      }
       const ownReceipt = vi.spyOn(roomUnread, 'sendOwnReceipt');
       const mainReceipt = deferred<object>();
       requests.mockClear().mockReturnValueOnce(mainReceipt.promise);
 
-      const marking = markThreadAsRead(mx, ROOM_ID, '$root', false);
-      await vi.waitFor(() => expect(requests).toHaveBeenCalledOnce());
+      const marking = markThreadAsRead(mx, ROOM_ID, '$root', false, undefined, shown);
+      await vi.waitFor(() =>
+        expect(requests).toHaveBeenCalledExactlyOnceWith(
+          'POST',
+          `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24root`,
+          undefined,
+          { thread_id: 'main' }
+        )
+      );
       if (arrival === 'reply') {
-        const reply = message('$new-reply', 4001, '$root');
-        thread.addEvents([reply], false);
-        await vi.waitFor(() => expect(thread.events.at(-1)).toBe(reply));
-      } else if (arrival === 'finish') {
+        const next = message('$new-reply', 4001, '$root');
+        thread.addEvents([next], false);
+        await vi.waitFor(() => expect(thread.events.at(-1)).toBe(next));
+      } else if (arrival === 'finish' || shown) {
         onTestFinished(keepUnopenedThreadEditsShown(mx));
         const finish = editReply('$new-finish', 4001, '$reply', 'completed');
         thread.addEvents([finish], false);
-        await vi.waitFor(() => expect(thread.replyToEvent?.replacingEvent()).toBe(finish));
+        await vi.waitFor(() => expect(reply.replacingEvent()).toBe(finish));
       }
       mainReceipt.resolve({});
       await marking;
 
+      expect(requests).toHaveBeenCalledTimes(2);
       expect(requests).toHaveBeenNthCalledWith(
         2,
         'POST',
-        `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24finish`,
+        `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/${shown ? '%24reply' : '%24finish'}`,
         undefined,
         { thread_id: '$root' }
       );
       expect(ownReceipt).toHaveBeenCalledTimes(arrival === 'none' ? 2 : 1);
+      if (shown) {
+        expect(getThreadUnread(thread, USER_ID)).toBe(true);
+
+        // A reader viewing the same reply with its finish can now clear the thread.
+        await markThreadAsRead(mx, ROOM_ID, '$root', false, undefined, shown);
+        expect(requests).toHaveBeenNthCalledWith(
+          3,
+          'POST',
+          `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24new-finish`,
+          undefined,
+          { thread_id: '$root' }
+        );
+        expect(getThreadUnread(thread, USER_ID)).toBe(false);
+      }
     }
   );
 

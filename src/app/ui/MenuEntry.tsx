@@ -1,5 +1,6 @@
 import {
   type ComponentProps,
+  type CSSProperties,
   type HTMLAttributes,
   type KeyboardEvent,
   type MouseEventHandler,
@@ -47,6 +48,27 @@ const labelStyle = { flexGrow: 1, textAlign: 'start' } as const;
 // space above and below.
 const reasonColumnStyle = { minWidth: 0, textAlign: 'start', whiteSpace: 'normal' } as const;
 
+export function MenuLeadingIcon({
+  src,
+  directional,
+  style,
+}: {
+  src: IconSrc;
+  directional?: boolean;
+  style?: CSSProperties;
+}) {
+  // Match the row's 8px leading inset by adding 4px to folds' 4px gap after a leading icon.
+  return (
+    <Icon
+      size="100"
+      src={src}
+      aria-hidden="true"
+      data-directional={directional || undefined}
+      style={{ ...style, marginInlineEnd: '0.25rem' }}
+    />
+  );
+}
+
 /** One menu row: leading content, label, then shortcut keys and trailing content. */
 export function MenuEntry({
   label,
@@ -68,17 +90,17 @@ export function MenuEntry({
   const dimmed = disabledReason ? { opacity: config.opacity.Disabled } : undefined;
   // Preserve the trailing icon for legacy radio rows and rows with custom leading content.
   const iconTrails = props.role === 'menuitemradio' || before != null;
-  // Match the row's 8px leading inset by adding 4px to folds' 4px gap after a leading icon.
-  const actionIcon = icon && (
-    <Icon
-      size="100"
-      src={icon}
-      aria-hidden="true"
-      data-directional={directional || undefined}
-      style={iconTrails ? dimmed : { ...dimmed, marginInlineEnd: '0.25rem' }}
-    />
-  );
-  const end = after ?? trailing ?? (iconTrails ? actionIcon : undefined);
+  const trailingIcon =
+    iconTrails && icon ? (
+      <Icon
+        size="100"
+        src={icon}
+        aria-hidden="true"
+        data-directional={directional || undefined}
+        style={dimmed}
+      />
+    ) : undefined;
+  const end = after ?? trailing ?? trailingIcon;
   const keys = shortcut && <ShortcutHint id={shortcut} />;
   const note = disabledReason ?? description;
   const labelText = (
@@ -93,10 +115,16 @@ export function MenuEntry({
       variant={critical ? 'Critical' : 'Surface'}
       className={classNames(
         className,
+        props.role === 'menuitemcheckbox' && css.SwitchTarget,
         disabledReason && css.Unavailable,
         description && css.Described
       )}
-      before={before ?? (!iconTrails && after == null ? actionIcon : undefined)}
+      before={
+        before ??
+        (icon && !iconTrails && after == null ? (
+          <MenuLeadingIcon src={icon} directional={directional} style={dimmed} />
+        ) : undefined)
+      }
       after={
         keys && end != null ? (
           <Box as="span" alignItems="Center" gap="200">
@@ -138,6 +166,8 @@ type MenuSwitchEntryProps = Omit<
   'role' | 'aria-checked' | 'tabIndex' | 'onClick' | 'children'
 > & {
   label: string;
+  icon?: IconSrc;
+  directional?: boolean;
   checked: boolean;
   onToggle: () => void;
 };
@@ -145,9 +175,12 @@ type MenuSwitchEntryProps = Omit<
 /** One toggle switch row of a menu: toggles in place without closing the menu. */
 export function MenuSwitchEntry({
   label,
+  icon,
+  directional,
   checked,
   onToggle,
   onKeyDown,
+  className,
   ...props
 }: MenuSwitchEntryProps) {
   return (
@@ -155,12 +188,14 @@ export function MenuSwitchEntry({
       {...props}
       as="div"
       role="menuitemcheckbox"
+      className={classNames(css.SwitchTarget, className)}
       aria-checked={checked}
       tabIndex={0}
       size="300"
       radii="300"
       variant="Surface"
       fill="None"
+      before={icon && <MenuLeadingIcon src={icon} directional={directional} />}
       after={<SwitchMark checked={checked} />}
       onClick={onToggle}
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {

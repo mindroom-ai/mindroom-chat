@@ -2,6 +2,7 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { MsgType } from 'matrix-js-sdk';
+import { OpenDestinationLinkContext } from '../../rich-text/messageDestinationLinks';
 import { MEmote, MLocation, MNotice, MText } from './MsgTypeRenderers';
 
 vi.mock('./FallbackContent', () => ({
@@ -60,6 +61,28 @@ describe('text message body', () => {
       bodyWhiteSpace({ body: 'one\ntwo', format: 'org.matrix.custom.html', formatted_body: '' })
     ).toBe('pre-wrap');
   });
+});
+
+it('never requests a URL preview for a destination under the configured app basename', () => {
+  const baseUrl = 'https://chat.example.org/deploy/#/chat';
+  const href = `${baseUrl}/ui/settings`;
+  const renderUrlsPreview = vi.fn(() => null);
+  let renderer!: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(
+      React.createElement(
+        OpenDestinationLinkContext,
+        { value: { open: vi.fn(), addressing: { baseUrl } } },
+        React.createElement(MText, {
+          content: { msgtype: MsgType.Text, body: href },
+          renderBody: ({ body }) => body,
+          renderUrlsPreview,
+        })
+      )
+    );
+  });
+  expect(renderUrlsPreview).not.toHaveBeenCalled();
+  renderer.unmount();
 });
 
 describe('notices', () => {

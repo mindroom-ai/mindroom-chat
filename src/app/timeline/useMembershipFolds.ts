@@ -13,22 +13,25 @@ import { MatrixEventEvent, type MatrixClient, type MatrixEvent } from 'matrix-js
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
-import type { TimelineRange } from '../event-store/timeline/timelinePagination';
+import { sameRange, type TimelineRange } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
   foldFormedOverRows,
+  isFoldOpen,
   loadedRangeOfRows,
   planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
   rowRangeOfLoaded,
   viewMembershipFolds,
-  type MembershipFold,
+  toggleFoldIds,
+  type FoldSpan,
   type MembershipFoldView,
   type RenderedRoomRows,
   type RoomRowProjection,
 } from './membershipFolds';
+import { useQuietUpdates, type QuietUpdateRules } from './quietUpdateFolds';
 
 type UseMembershipFoldsOptions = {
   mx: MatrixClient;
@@ -42,6 +45,7 @@ type UseMembershipFoldsOptions = {
   isSkipped: (event: MatrixEvent) => boolean;
   /** Event IDs that must remain visible (route or jump targets). */
   pinnedIds: ReadonlySet<string>;
+  quiet?: QuietUpdateRules;
   /** Persistent expanded-fold anchors shared across surface switches (e.g. RoomSurface ↔ Compact). */
   openState?: [ReadonlySet<string>, Dispatch<SetStateAction<ReadonlySet<string>>>];
 };
@@ -60,10 +64,11 @@ export const useMembershipFolds = ({
   isSkipped,
   pinnedIds,
   openState,
+  quiet,
 }: UseMembershipFoldsOptions): {
   view: MembershipFoldView;
   rows: RoomRowProjection;
-  toggle: (fold: MembershipFold) => void;
+  toggle: (fold: FoldSpan) => void;
 } => {
   // An event that decrypts in place brings no new rows. One that then draws nothing (a call
   // invite, an edit) no longer parts the membership events around it, wherever it is loaded.
@@ -88,38 +93,29 @@ export const useMembershipFolds = ({
     return enabled ? planMembershipFolds(events, { isSkipped, pinnedIds }) : [];
   }, [decryptions, enabled, events, isSkipped, pinnedIds]);
 
-  const silentFolds = useMemo(() => {
+  const audits = useMemo(() => {
     void decryptions;
     return planSilentRunFolds(events, isSkipped);
   }, [decryptions, events, isSkipped]);
-
+  const quietFolds = useQuietUpdates(events, mx, quiet, audits);
   const internalOpenState = useState<ReadonlySet<string>>(() => new Set());
   const [openAnchorIds, setOpenAnchorIds] = openState ?? internalOpenState;
-
   const view = useMemo(
     () =>
       viewMembershipFolds(
         folds,
-        (fold) => fold.eventIds.some((id) => openAnchorIds.has(id)),
-        silentFolds
+        (fold) => isFoldOpen(fold.eventIds, openAnchorIds),
+        audits,
+        quietFolds
       ),
-    [folds, openAnchorIds, silentFolds]
+    [audits, folds, openAnchorIds, quietFolds]
   );
 
   const rows = useMemo(() => projectRoomRows(events, entries, view), [events, entries, view]);
 
   const toggle = useCallback(
-    (fold: MembershipFold) => {
-      setOpenAnchorIds((anchors) => {
-        const next = new Set(anchors);
-        const isOpen = fold.eventIds.some((id) => next.has(id));
-        // Every event of the run holds it open: it stays open when its first one leaves the rows.
-        for (const id of fold.eventIds) {
-          if (isOpen) next.delete(id);
-          else next.add(id);
-        }
-        return next;
-      });
+    (fold: FoldSpan) => {
+      setOpenAnchorIds((anchors) => toggleFoldIds(fold.eventIds, anchors));
     },
     [setOpenAnchorIds]
   );
@@ -127,14 +123,10 @@ export const useMembershipFolds = ({
   return { view, rows, toggle };
 };
 
-const sameRange = (a: TimelineRange, b: TimelineRange): boolean =>
-  a.start === b.start && a.end === b.end;
-
 /**
- * The window in the room's rows (`rowRange`) for the window the timeline's state counts in loaded
- * rows, and the loaded rows that window stands for (`loadedRange`): the state's window, or wider
- * by the closed folds it starts or ends inside. The row window stays the same object while it
- * names the same rows, as the state's window does.
+ * Map the range resolved from timeline anchors (`stateRange`) to the room's rows (`rowRange`).
+ * `loadedRange` is the loaded range those rows cover, widened if either edge cuts through a
+ * closed fold. The row range keeps its identity while its bounds are unchanged.
  */
 export const useRoomRowWindow = (
   projection: RoomRowProjection,

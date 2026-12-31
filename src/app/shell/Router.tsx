@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Navigate,
@@ -7,6 +7,7 @@ import {
   createBrowserRouter,
   createHashRouter,
   createRoutesFromElements,
+  matchPath,
   matchRoutes,
   useBlocker,
   useLocation,
@@ -14,7 +15,7 @@ import {
 } from 'react-router-dom';
 import type { ClientConfig } from '../config/useClientConfig';
 import { setAfterLoginRedirectPath } from '../routes/afterLoginRedirectPath';
-import { useHistoryStackRecorder } from '../routes/historyStack';
+import { HistoryStackProvider } from '../routes/historyStack';
 import { decodeRouteParam, getAppRouterAddressing, getSpaceLobbyPath } from '../routes/pathUtils';
 import { AUTH_PAGE_PATHS, AUTH_ROUTE_ID } from '../routes/brandedRoutes';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -50,6 +51,10 @@ import {
   ROOT_PATH,
   ROOM_LINK_PATH,
   SETTINGS_PATH,
+  UI_DESTINATION_PATH,
+  UI_DESTINATION_ROOT_PATH,
+  UI_DESTINATION_FAMILY_PATH,
+  UI_DESTINATION_TARGET_PATH,
   SPACE_LOBBY_PATH,
   SPACE_PATH,
   SPACE_ROOM_PATH,
@@ -59,6 +64,7 @@ import {
   THREADS_ROOM_PATH,
 } from '../routes/paths';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
+import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../lib/desktopBridge';
 import { desktopBridge } from '../lib/nativeShell';
 import { ActionDialog } from '../ui/ActionDialog';
 import { KitButton } from '../ui/kit/Button';
@@ -71,11 +77,8 @@ import {
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { AuthLayout } from '../account/auth/AuthLayout';
 import { Login } from '../account/auth/login/Login';
-import { Register } from '../account/auth/register/Register';
-import { ResetPassword } from '../account/auth/reset-password/ResetPassword';
 import { ClientRoot } from './ClientRoot';
 import { routeModule } from './routeModule';
-import { SettingsDeepLink } from '../settings/SettingsDeepLink';
 
 // The signed-in pages load as their own chunks, so the sign-in pages start without them.
 // ProtectedRoutes asks for them as soon as a signed-in route renders: they load while ClientRoot
@@ -94,6 +97,7 @@ const preloadSignedInPages = (): void => {
   loadRoom().catch(() => undefined);
 };
 
+const DestinationRoute = fromPages((pages) => pages.DestinationRoute);
 const SignedInChrome = fromPages((pages) => pages.SignedInChrome);
 const SectionPage = fromPages((pages) => pages.SectionPage);
 const SpaceSectionPage = fromPages((pages) => pages.SpaceSectionPage);
@@ -125,6 +129,14 @@ const ExploreNav = fromPages((pages) => pages.ExploreNav);
 const PluginPageRoute = fromPages((pages) => pages.PluginPageRoute);
 const InvitePage = fromPages((pages) => pages.InvitePage);
 const Room = fromRoom((room) => room.Room);
+
+// The sign-in page does not need the sign-up or password reset form until following its link.
+const Register = routeModule(() => import('../account/auth/register/Register')).page(
+  (page) => page.Register
+);
+const ResetPassword = routeModule(
+  () => import('../account/auth/reset-password/ResetPassword')
+).page((page) => page.ResetPassword);
 
 // Only the local-device pairing route needs its page on a cold start.
 const ConnectPage = routeModule(() => import('../local-mindroom/ConnectPage')).page(
@@ -221,20 +233,21 @@ function ProtectedRoutes({
   }
   preloadSignedInPages();
   return (
-    <>
-      <HistoryStackRecorder />
+    <SignedInHistory>
       {desktopBridge()?.meetingCapture && <MeetingRouteBlocker isSignedInPath={isSignedInPath} />}
       <ClientRoot>
         <SignedInChrome />
       </ClientRoot>
-    </>
+    </SignedInHistory>
   );
 }
 
-/** Follows the history entries the signed-in pages show, for their back buttons. */
-function HistoryStackRecorder() {
-  useHistoryStackRecorder(useActiveSession()?.sessionId);
-  return null;
+function SignedInHistory({ children }: { children: ReactNode }) {
+  return (
+    <HistoryStackProvider sessionId={useActiveSession()?.sessionId}>
+      {children}
+    </HistoryStackProvider>
+  );
 }
 
 export const createRouter = (clientConfig: ClientConfig) => {
@@ -282,8 +295,22 @@ export const createRouter = (clientConfig: ClientConfig) => {
       />
       <Route id={AUTH_ROUTE_ID} element={<AuthLayout />}>
         <Route path={AUTH_PAGE_PATHS.login} Component={Login} />
-        <Route path={AUTH_PAGE_PATHS.register} Component={Register} />
-        <Route path={AUTH_PAGE_PATHS.resetPassword} Component={ResetPassword} />
+        <Route
+          path={AUTH_PAGE_PATHS.register}
+          element={
+            <Suspense fallback={null}>
+              <Register />
+            </Suspense>
+          }
+        />
+        <Route
+          path={AUTH_PAGE_PATHS.resetPassword}
+          element={
+            <Suspense fallback={null}>
+              <ResetPassword />
+            </Suspense>
+          }
+        />
       </Route>
       <Route
         id={SIGNED_IN_ROUTE_ID}
@@ -303,19 +330,30 @@ export const createRouter = (clientConfig: ClientConfig) => {
         ))}
         {/* A mailed invitation link. Its own route, or it would open as a space named "invite". */}
         <Route path={INVITE_PATH} element={<InvitePage />} />
-        <Route path={HOME_PATH} element={<SectionPage navId="home" nav={<Home />} />}>
+        <Route
+          path={HOME_PATH}
+          element={<SectionPage indexPath={HOME_PATH} navId="home" nav={<Home />} />}
+        >
           <Route index element={<SectionIndex page={<WelcomePage />} />} />
           <Route path={HOME_CREATE_PATH} element={<CreateRoomPage />} />
           <Route path={HOME_JOIN_PATH} element={<JoinAddressPage />} />
           <Route path={HOME_SEARCH_PATH} element={<HomeSearchPage />} />
           <Route path={HOME_ROOM_PATH} element={<RoomPage />} />
         </Route>
-        <Route path={DIRECT_PATH} element={<SectionPage navId="direct" nav={<Direct />} />}>
+        <Route
+          path={DIRECT_PATH}
+          element={<SectionPage indexPath={DIRECT_PATH} navId="direct" nav={<Direct />} />}
+        >
           <Route index element={<SectionIndex page={<WelcomePage />} />} />
           <Route path={DIRECT_CREATE_PATH} element={<DirectCreate />} />
           <Route path={DIRECT_ROOM_PATH} element={<RoomPage />} />
         </Route>
-        <Route path={SETTINGS_PATH} element={<SettingsDeepLink />} />
+        <Route path={SETTINGS_PATH} element={<DestinationRoute />} />
+        {/* Reserve short destination URLs before the equally ranked generic Space sections. */}
+        <Route path={UI_DESTINATION_ROOT_PATH} element={<DestinationRoute />} />
+        <Route path={UI_DESTINATION_FAMILY_PATH} element={<DestinationRoute />} />
+        <Route path={UI_DESTINATION_TARGET_PATH} element={<DestinationRoute />} />
+        <Route path={UI_DESTINATION_PATH} element={<DestinationRoute />} />
         <Route
           path={THREADS_PATH}
           element={
@@ -351,7 +389,10 @@ export const createRouter = (clientConfig: ClientConfig) => {
             </PageMain>
           }
         />
-        <Route path={EXPLORE_PATH} element={<SectionPage nav={<ExploreNav />} />}>
+        <Route
+          path={EXPLORE_PATH}
+          element={<SectionPage indexPath={EXPLORE_PATH} nav={<ExploreNav />} />}
+        >
           <Route index element={<SectionIndex page={<FeaturedRooms />} />} />
           <Route path={EXPLORE_FEATURED_PATH} element={<FeaturedRooms />} />
           <Route path={EXPLORE_SERVER_PATH} element={<PublicRooms />} />
@@ -362,7 +403,10 @@ export const createRouter = (clientConfig: ClientConfig) => {
           <Route index element={<PluginPageRoute />} />
           <Route path="*" element={<PluginPageRoute />} />
         </Route>
-        <Route path={ACTIVITY_PATH} element={<SectionPage nav={<ActivityNav />} />}>
+        <Route
+          path={ACTIVITY_PATH}
+          element={<SectionPage indexPath={ACTIVITY_PATH} nav={<ActivityNav />} />}
+        >
           <Route index element={<SectionIndex page={<ActivityEmpty />} />} />
           <Route path={ACTIVITY_INVITES_PATH} element={<Invites />} />
           <Route path={ACTIVITY_ROOM_PATH} element={<RoomPage />} />
@@ -397,7 +441,20 @@ export const createRouter = (clientConfig: ClientConfig) => {
   // the browser router lives under the deployment base path.
   const { hashMode, basename } = getAppRouterAddressing(hashRouter);
   // A Universal Link the native app was opened with, before this router: where it starts.
-  if (hashMode) moveWaitingUniversalLinkAfterHash(basename);
+  if (hashMode) {
+    moveWaitingUniversalLinkAfterHash(basename);
+    // Electron loads the account sign-in address before it knows the router configuration.
+    const { hash, pathname, search } = window.location;
+    const accountLaunch =
+      !hash &&
+      desktopBridge() &&
+      matchPath(AUTH_PAGE_PATHS.login, pathname) &&
+      new URLSearchParams(search).has(DESKTOP_ACCOUNT_LOGIN_PARAM);
+    if (accountLaunch) {
+      const route = `${basename.replace(/\/+$/, '')}${pathname}${search}`;
+      window.history.replaceState(window.history.state, '', `/#${route}`);
+    }
+  }
   const makeRouter = hashMode ? createHashRouter : createBrowserRouter;
   return makeRouter(routes, { basename });
 };

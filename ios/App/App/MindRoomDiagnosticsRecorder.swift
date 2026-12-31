@@ -1,4 +1,5 @@
 import Capacitor
+import CoreFoundation
 import os
 import OSLog
 import UIKit
@@ -6,7 +7,17 @@ import WebKit
 
 final class MindRoomDiagnosticsRecorder {
     typealias WebKitLogEntry = (date: Date, subsystem: String, category: String, message: String)
-    typealias WebContentExit = (date: Date, pid: Int?)
+    struct WebContentExit {
+        let date: Date
+        let pid: Int?
+        var overlapped = false
+        var evidenceCutoff: Date? = nil
+
+        func validated(at callback: Date) -> Self? {
+            // The cutoff can legitimately be later than the next callback; validate the exit's own time.
+            (0...MindRoomWebKitMemory.windowSeconds).contains(callback.timeIntervalSince(date)) ? self : nil
+        }
+    }
 
     static let shared = MindRoomDiagnosticsRecorder(store: .shared)
 
@@ -21,11 +32,13 @@ final class MindRoomDiagnosticsRecorder {
     private let webKitLogReader: (Date) throws -> [WebKitLogEntry]
     private let now: () -> Date
     private let launchedAt: Date
+    private let terminationGeneration = OSAllocatedUnfairLock(initialState: 0)
     private var previousWebContentExit: WebContentExit? // Only accessed on the serial OSLog queue.
     let resourceHistory = MindRoomDiagnosticsResourceHistory()
     private var notificationTokens: [NSObjectProtocol] = []
     private var didStart = false
     private var lastMemoryWarningUptime: TimeInterval?
+    private var lastWebKitMemoryRequestUptime: TimeInterval?
 
     init(
         store: MindRoomDiagnosticsStore,
@@ -85,6 +98,10 @@ final class MindRoomDiagnosticsRecorder {
     // WebKit invokes _webView:webContentProcessDidTerminateWithReason: on the main thread,
     // matching recordMemoryWarning's access to lastMemoryWarningUptime.
     func recordTerminationReason(_ reason: Int, webView: WKWebView) {
+        let generation = terminationGeneration.withLock {
+            $0 &+= 1
+            return $0
+        }
         let names = ["memory", "cpu", "client", "crash", "shared_process_crash_limit"]
         var data = webViewState(webView)
         data.terminationReason = names.indices.contains(reason) ? names[reason] : "unknown(\(reason))"
@@ -110,23 +127,35 @@ final class MindRoomDiagnosticsRecorder {
             osLogQueue.asyncAfter(deadline: scanDeadline) { [weak self] in
                 // Leave even if the recorder is gone; otherwise leave only after update is enqueued.
                 defer { group.leave() }
-                self?.enrichTerminationReason(sequence: sequence, since: since, terminatedAt: terminatedAt)
+                self?.enrichTerminationReason(sequence: sequence, since: since, terminatedAt: terminatedAt,
+                                              generation: generation)
             }
         }
     }
 
-    private func enrichTerminationReason(sequence: Int, since: Date, terminatedAt: Date) {
+    private func enrichTerminationReason(sequence: Int, since: Date, terminatedAt: Date, generation: Int) {
+        let capture = Result { try webKitLogReader(since) }
+        // A newer callback during capture makes late-only exit evidence ambiguous.
+        let overlapped = terminationGeneration.withLock { $0 != generation }
+        let prior = previousWebContentExit?.validated(at: terminatedAt)
         let details: MindRoomDiagnosticState
         let pid: Int?
-        do {
+        switch capture {
+        case .success(let entries):
             (details, pid) = Self.parseTerminationDetails(
-                try webKitLogReader(since), terminatedAt: terminatedAt, after: previousWebContentExit
+                entries, terminatedAt: terminatedAt, after: prior, overlapped: overlapped
             )
-        } catch {
+        case .failure:
             details = MindRoomDiagnosticState(osLogStatus: .unavailable)
             pid = nil
         }
-        previousWebContentExit = (terminatedAt, pid)
+        // Closing an unresolved overlap retires its entire capture window, even if the reader failed.
+        let closesUnresolvedOverlap = !overlapped && pid == nil && prior?.overlapped == true
+        let cutoff = terminatedAt.addingTimeInterval(closesUnresolvedOverlap ? Self.postTerminationWindow : 0)
+        previousWebContentExit = WebContentExit(
+            date: terminatedAt, pid: pid, overlapped: overlapped,
+            evidenceCutoff: max(cutoff, prior?.evidenceCutoff ?? .distantPast)
+        )
         store.update(sequence: sequence) { data in
             data.osLogStatus = details.osLogStatus
             data.webkitTerminationReason = details.webkitTerminationReason
@@ -143,6 +172,23 @@ final class MindRoomDiagnosticsRecorder {
             data.webContentFootprintAgeMs = details.webContentFootprintAgeMs
             data.webContentMemory = details.webContentMemory
         }
+    }
+
+    func recordResourceSample(_ options: [String: Any], from webView: WKWebView) -> Bool {
+        guard resourceHistory.recordSample(options, from: webView) else { return false }
+        // Reuse the Deep trace sampler's visible cadence, with no native timer to stop or restore.
+        let reason = options["reason"] as? String
+        guard (reason == "start" || reason == "interval"), UIApplication.shared.applicationState != .background else {
+            return true
+        }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        // Allow a late bridge sample without letting reloads or toggles flood notifyd.
+        guard uptime - (lastWebKitMemoryRequestUptime ?? -.infinity) >= 50 else { return true }
+        lastWebKitMemoryRequestUptime = uptime
+        // The Darwin notify center is system-wide. Post only WebKit's statistics request.
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.apple.WebKit.logMemStats" as CFString), nil, nil, true)
+        return true
     }
 
     func clearDeepTraceResourceSamples(completion: @escaping (Bool) -> Void) {
@@ -206,37 +252,26 @@ final class MindRoomDiagnosticsRecorder {
     ]
 
     static func parseTerminationDetails(
-        _ entries: [WebKitLogEntry], terminatedAt: Date, after previousExit: WebContentExit? = nil
+        _ entries: [WebKitLogEntry], terminatedAt: Date, after previousExit: WebContentExit? = nil,
+        overlapped: Bool = false
     ) -> (details: MindRoomDiagnosticState, pid: Int?) {
         let windowStart = terminatedAt.addingTimeInterval(-15)
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
-        var webKitExit: TerminationMarker?
-        var firstWebKitExitByPID: [Int: Date] = [:]
-        var extensionExits: [(pid: Int, date: Date)] = []
         let ordered = entries.sorted { $0.date < $1.date }
-        let prior: WebContentExit? = previousExit.flatMap {
-            (0...MindRoomWebKitMemory.windowSeconds).contains(terminatedAt.timeIntervalSince($0.date)) ? $0 : nil
-        }
-        let priorCallback = prior?.date ?? .distantPast
-        var stalePIDs: Set<Int> = []
-        if let pid = prior?.pid { stalePIDs.insert(pid) }
+        let prior = previousExit?.validated(at: terminatedAt)
+        let evidenceCutoff = prior?.evidenceCutoff ?? prior?.date ?? .distantPast
+        let requiresAnchor = overlapped || prior?.overlapped == true
 
-        // In time order, pre-boundary markers can veto late evidence even when the previous scan failed.
-        func acceptExit(pid: Int?, at date: Date) -> Bool {
-            guard date > priorCallback else {
-                if let pid { stalePIDs.insert(pid) }
-                return false
-            }
-            return pid.map { !stalePIDs.contains($0) } ?? true
-        }
-
+        var markers: [TerminationMarker] = []
+        var firstWebKitExitByPID: [Int: Date] = [:]
+        var firstSystemExitByPID: [Int: Date] = [:]
+        var extensionExits: [(pid: Int, date: Date)] = []
         let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
         for (date, subsystem, category, message) in window {
-            if subsystem == "com.apple.extensionkit", category == "launch",
-               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0,
-               acceptExit(pid: pid, at: date) {
-                extensionExits.append((pid, date))
+            if let exit = processExitReport(subsystem, category, message), let pid = Int(exit.1), pid > 0 {
+                if firstSystemExitByPID[pid] == nil { firstSystemExitByPID[pid] = date }
+                if subsystem == "com.apple.extensionkit" { extensionExits.append((pid, date)) }
             }
             guard subsystem == webKitSubsystem else { continue }
             for line in message.split(whereSeparator: \.isNewline) {
@@ -245,40 +280,49 @@ final class MindRoomDiagnosticsRecorder {
                 let pid = ["terminatedPID=", "(pid ", "pid=", "[PID=", ", PID="].lazy.compactMap {
                     logDigits(after: $0, in: text).flatMap { Int($0) }
                 }.first { $0 > 0 }
-                guard acceptExit(pid: pid, at: date) else { continue }
-                // Even a marker that loses preference can tie a PID to a different exit.
-                if let pid, firstWebKitExitByPID[pid] == nil {
-                    firstWebKitExitByPID[pid] = date
-                }
+                if let pid, firstWebKitExitByPID[pid] == nil { firstWebKitExitByPID[pid] = date }
                 let reason = logTerminationReason(line)
                 let pageID = logDigits(after: "[pageProxyID=", in: text).flatMap { UInt64($0) }
-                let current: TerminationMarker = (date, marker, pageID, pid, reason)
-                if let previous = webKitExit,
-                   continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
-                    webKitExit = (previous.date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
-                } else if date <= terminatedAt || webKitExit == nil {
-                    // Prefer the last marker before the delegate callback. A later
-                    // marker is only a fallback, not a replacement for an identified exit.
-                    webKitExit = current
-                }
+                markers.append((date, marker, pageID, pid, reason))
+            }
+        }
+        // Identify WebContent via WebKit or ExtensionKit, then date each exit by its earliest report.
+        let webContentPIDs = Set(firstWebKitExitByPID.keys).union(extensionExits.map(\.pid))
+        let anchors = firstWebKitExitByPID.merging(firstSystemExitByPID.filter { webContentPIDs.contains($0.key) },
+                                                  uniquingKeysWith: min)
+        var stalePIDs = Set(anchors.lazy.filter { $0.value <= evidenceCutoff }.map(\.key))
+        if let pid = prior?.pid { stalePIDs.insert(pid) }
+
+        // A report after an unresolved overlapping callback could still belong to that exit.
+        var anchoredPID: Int?
+        if requiresAnchor, prior?.overlapped != true || prior?.pid != nil {
+            let fresh = anchors.filter { $0.value <= terminatedAt && !stalePIDs.contains($0.key) }
+            if fresh.count == 1 { anchoredPID = fresh.first?.key }
+        }
+        var webKitExit: TerminationMarker?
+        for current in markers where current.date > evidenceCutoff && current.pid.map(stalePIDs.contains) != true {
+            let (date, marker, pageID, pid, reason) = current
+            if requiresAnchor {
+                guard let anchoredPID, pid == anchoredPID else { continue }
+            }
+            if let previous = webKitExit,
+               continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
+                webKitExit = (previous.date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
+            } else if date <= terminatedAt || webKitExit == nil {
+                // Prefer a pre-callback marker.
+                webKitExit = current
             }
         }
         details.webkitTerminationReason = webKitExit?.reason
-        // If the chosen marker lacks a PID, do not borrow another marker's PID via ExtensionKit.
-        let terminatedPID = webKitExit?.pid ?? extensionExits.lazy
-            .filter { firstWebKitExitByPID[$0.pid] == nil }
+        // Only an isolated callback can fall back to the closest otherwise unclaimed ExtensionKit report.
+        let terminatedPID = requiresAnchor ? anchoredPID : webKitExit?.pid ?? extensionExits.lazy
+            .filter { !stalePIDs.contains($0.pid) && firstWebKitExitByPID[$0.pid] == nil }
             .min { abs($0.date.timeIntervalSince(terminatedAt)) < abs($1.date.timeIntervalSince(terminatedAt)) }?.pid
-
-        // Dispatch can refine the reason without moving the process exit boundary forward.
-        let processExitDate = terminatedPID.flatMap { firstWebKitExitByPID[$0] }
-        let extensionExitDate = terminatedPID.flatMap { pid in extensionExits.first { $0.pid == pid }?.date }
-        var memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt,
-                               processExitDate ?? terminatedAt, extensionExitDate ?? terminatedAt)
+        let memoryCutoff = min(terminatedAt, webKitExit?.date ?? terminatedAt, terminatedPID.flatMap { anchors[$0] } ?? terminatedAt)
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
-                if date > priorCallback, let terminatedPID,
+                if date > evidenceCutoff, let terminatedPID,
                    let status = webContentExitStatus(subsystem, category, message, terminatedPID: terminatedPID) {
-                    memoryCutoff = min(memoryCutoff, date)
                     details.webContentExitDomain = status.domain
                     details.webContentExitCode = status.code
                 }
@@ -301,9 +345,10 @@ final class MindRoomDiagnosticsRecorder {
                 details.rbsInvalidationReason = reason
             }
         }
-        // Only a resolved PID gets the full lookback and a trend. Legacy fallback is fresh and non-vetoed.
+        // Without an owner, even the legacy scalars can belong to the wrong exit in an overlap.
+        guard terminatedPID != nil || !requiresAnchor else { return (details, nil) }
         let evidence: MindRoomWebKitMemory.Evidence = terminatedPID.map { .attributed(pid: $0) }
-            ?? .legacy(after: priorCallback, excluding: stalePIDs.union(firstWebKitExitByPID.keys))
+            ?? .legacy(after: evidenceCutoff, excluding: stalePIDs.union(firstWebKitExitByPID.keys))
         let memory = MindRoomWebKitMemory.parse(ordered, terminatedAt: terminatedAt, through: memoryCutoff, evidence: evidence)
         details.webContentMemory = memory.history
         if let summary = memory.summary {
@@ -352,24 +397,22 @@ final class MindRoomDiagnosticsRecorder {
         return exit
     }
 
-    private static func webContentExtensionExit(in message: String) -> Regex<(Substring, Substring)>.Match? {
-        message.firstMatch(of: #/extension<com\.apple\.WebKit\.WebContent(?![A-Za-z0-9])(?:(?!extension<)[^\r\n])*?:([0-9]+)\] terminated with /#)
+    private static func processExitReport(_ subsystem: String, _ category: String, _ message: String)
+        -> Regex<(Substring, Substring)>.Match? {
+        switch (subsystem, category) {
+        case ("com.apple.runningboard", "process"):
+            return message.firstMatch(of: #/Firing exit handlers for ([0-9]+) /#)
+        case ("com.apple.extensionkit", "launch"):
+            return message.firstMatch(of: #/extension<com\.apple\.WebKit\.WebContent(?![A-Za-z0-9])(?:(?!extension<)[^\r\n])*?:([0-9]+)\] terminated with /#)
+        default:
+            return nil
+        }
     }
 
     private static func webContentExitStatus(_ subsystem: String, _ category: String, _ message: String, terminatedPID: Int)
         -> (domain: String?, code: Int?)? {
-        let start: String.Index
-        switch (subsystem, category) {
-        case ("com.apple.runningboard", "process"):
-            guard let match = message.range(of: "Firing exit handlers for \(terminatedPID) ") else { return nil }
-            start = match.upperBound
-        case ("com.apple.extensionkit", "launch"):
-            guard let match = webContentExtensionExit(in: message), Int(match.1) == terminatedPID else { return nil }
-            start = match.range.upperBound
-        default:
-            return nil
-        }
-        guard let status = message[start...].firstMatch(of: #/^[^\r\n]*?<RBSProcessExitStatus\|([^>\r\n]*)>/#)?.1 else {
+        guard let report = processExitReport(subsystem, category, message), Int(report.1) == terminatedPID,
+              let status = message[report.range.upperBound...].firstMatch(of: #/^[^\r\n]*?<RBSProcessExitStatus\|([^>\r\n]*)>/#)?.1 else {
             return nil
         }
         let domain = status.firstMatch(of: #/(?:^|[\s,;])domain:\s*([^\s,;]+)/#)?.1

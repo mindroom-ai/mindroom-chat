@@ -11,6 +11,8 @@ vi.mock('workbox-precaching', () => ({
 
     createHandlerBoundToURL = vi.fn(() => vi.fn());
 
+    getCacheKeyForURL = () => undefined;
+
     install = vi.fn().mockResolvedValue(undefined);
   },
   PrecacheRoute: class PrecacheRoute {},

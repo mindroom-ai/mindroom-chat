@@ -658,6 +658,10 @@ export const waitForThreadEvent = async (
   return found as MatrixEvent;
 };
 
+/** Whether the event is a tool approval card: a marked notice, or the custom type older backends send. */
+export const isApprovalCard = (event: MatrixEvent): boolean =>
+  event.type === 'io.mindroom.tool_approval' || event.content['io.mindroom.tool_approval'] === true;
+
 export const bodyOf = (event: MatrixEvent): string =>
   typeof event.content.body === 'string' ? event.content.body : '';
 

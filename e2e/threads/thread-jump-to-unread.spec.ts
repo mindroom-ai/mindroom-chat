@@ -27,6 +27,13 @@ import {
 const theme = process.env.THREAD_READ_RELOAD_THEME ?? 'light-theme';
 const pill = (page: Page) => page.getByRole('button', { name: 'Jump to Unread', exact: true });
 const row = (page: Page, id: string) => scrollBox(page).locator(`[data-message-id="${id}"]`);
+const divider = (page: Page) => scrollBox(page).getByRole('separator', { name: 'New Messages' });
+const expectDividerAt = async (page: Page, id: string) => {
+  await expect(divider(page)).toHaveCount(1);
+  await expect(
+    divider(page).locator('xpath=ancestor::*[@data-index][1]').locator(`[data-message-id="${id}"]`)
+  ).toHaveCount(1);
+};
 const landedPx = 4;
 const stagedPageSize = 20;
 const findQuery = 'Lighthouse telemetry';
@@ -40,6 +47,7 @@ const openThread = async (
     count,
     read = false,
     staged = false,
+    threadedReceipt = !staged,
     roomReceiptAfter,
     pageSize = stagedPageSize,
     findMatches = false,
@@ -47,6 +55,7 @@ const openThread = async (
     count: number;
     read?: boolean;
     staged?: boolean;
+    threadedReceipt?: boolean;
     roomReceiptAfter?: number;
     pageSize?: number;
     findMatches?: boolean;
@@ -99,7 +108,7 @@ const openThread = async (
         reader.accessToken,
         roomId,
         target,
-        staged || roomReceiptAfter !== undefined ? undefined : root
+        threadedReceipt && roomReceiptAfter === undefined ? root : undefined
       );
     }
   }
@@ -157,6 +166,14 @@ const openThread = async (
     olderCursor,
     olderRequests: () => olderRequests,
     served,
+    card,
+    sendLiveReply: () =>
+      sendRoomMessage(homeserver, writer.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: 'A new leaf appeared.',
+        ...threadRelation(root, newest),
+      }),
+    readReply: (id: string) => postReadReceipt(homeserver, reader.accessToken, roomId, id, root),
     releaseOlder: () => {
       olderAvailable = true;
     },
@@ -178,6 +195,7 @@ const jumpFromLatest = async (page: Page) => {
   await pill(page).click();
   await expect.poll(() => distanceFromReadableTop(row(page, first))).toBeLessThanOrEqual(landedPx);
   expect(served.has(first), 'click back-paginates').toBe(true);
+  await expectDividerAt(page, first);
   await expect(pill(page)).toHaveCount(0);
   await expect(page).toHaveURL(url);
 };
@@ -199,17 +217,29 @@ for (const [name, options] of [
   ['the thread was read', { count: 24, read: true }],
 ] as const) {
   test(`does not offer a jump when ${name}`, async ({ page }) => {
-    const { first } = await openThread(page, options);
+    const { card, first, sendLiveReply, readReply } = await openThread(page, options);
     if (options.count === 3) await expect(row(page, first)).toBeInViewport({ ratio: 1 });
     await settlePaint(page);
     await expect(pill(page)).toHaveCount(0);
+    if (options.count !== 3) return;
+    await expectDividerAt(page, first);
+    const live = await sendLiveReply();
+    await expect(row(page, live)).toBeVisible();
+    await expectDividerAt(page, first);
+    await readReply(live);
+    await page.goBack();
+    await expect(card).not.toHaveAttribute('data-thread-unread', 'true');
+    await card.click();
+    await expect(row(page, live)).toBeInViewport({ ratio: 1 });
+    await expect(divider(page)).toHaveCount(0);
   });
 }
 
 test('keeps the pill after the opening receipt until scrolling reaches the first unread', async ({
   page,
 }) => {
-  const { first } = await openThread(page, { count: 18 });
+  // Use multiline replies so the first unread is clearly above the Latest viewport.
+  const { first } = await openThread(page, { count: 18, findMatches: true });
   await expect(pill(page)).toBeVisible();
   const box = scrollBox(page);
   await box.evaluate((element) => {
@@ -218,6 +248,7 @@ test('keeps the pill after the opening receipt until scrolling reaches the first
   });
   await expect(row(page, first)).toBeInViewport({ ratio: 1 });
   await expect(pill(page)).toHaveCount(0);
+  await expectDividerAt(page, first);
 
   await box.evaluate((element) => {
     element.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }));
@@ -239,11 +270,36 @@ test('keeps the jump retryable when older pages are withheld', async ({ page }) 
     .toBeLessThanOrEqual(landedPx);
   expect(served.has(first)).toBe(false);
   await expect(pill(page)).toBeVisible();
+  await expect(divider(page)).toHaveCount(0);
 
   releaseOlder();
   await pill(page).click();
   await expect.poll(() => distanceFromReadableTop(row(page, first))).toBeLessThanOrEqual(landedPx);
   expect(served.has(first)).toBe(true);
+  await expect(pill(page)).toHaveCount(0);
+  await expectDividerAt(page, first);
+});
+
+test('resolves the opening threaded receipt when its history page arrives', async ({ page }) => {
+  const { first, lastRead, served, releaseOlder } = await openThread(page, {
+    count: 32,
+    staged: true,
+    threadedReceipt: true,
+  });
+  expect(served.has(lastRead)).toBe(false);
+  expect(served.has(first)).toBe(false);
+  await expect(divider(page)).toHaveCount(0);
+  await expect(pill(page)).toHaveCount(0);
+
+  const box = scrollBox(page);
+  releaseOlder();
+  await box.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+    el.scrollTop = 0;
+  });
+  await expect.poll(() => served.has(lastRead)).toBe(true);
+  await box.evaluate((el) => (el.scrollTop = 0));
+  await expectDividerAt(page, first);
   await expect(pill(page)).toHaveCount(0);
 });
 

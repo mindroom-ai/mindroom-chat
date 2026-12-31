@@ -21,7 +21,11 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 ### `core`
 
-`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageRendererGroup`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
+`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageRendererGroup`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
+
+`reloadForNewVersion()` reloads into the newest version the server has, even when the page has not noticed that version yet.
+On the web, the promise rejects if the page did not reload, for example when the person chooses to stay at an unsaved-work prompt.
+In the Mac app with a downloaded update, it restarts the app into the update instead and rejects if the app did not restart.
 
 `readCallRow(content)` (since version 89) parses a call's current row into `CallRowContent` or returns `undefined`. `source: 'external'` and `appName` can identify the app; `ended` can carry the transcript's event ID. This is a content parser, not a sender trust check. Validate sender trust and redaction on the Matrix event before acting on it.
 
@@ -61,6 +65,9 @@ the URL never carries the account's access token. Render images from `mxcUrlToHt
 `room` takes the user to rooms and threads, names the thread a room's page shows, creates sub-rooms and names the rooms a room is a sub-room of, shows a person's profile card, names the floating one that is open and closes it, and shows a thread, or a room's threads as a board by state, on a plugin's own surface: `useRoomNavigate()` gives `navigateRoom(roomId, options?)`, which opens a room where the app opens it (in its space, in Direct, or in Home), and `navigateRoomThread(roomId, threadId, options?)`, which opens a thread whose back button leads to its room (a step back when the thread was opened from the room, else the room in the thread's place, so the browser's Back returns to the page it was opened from), where the app's own thread links open it: in the room page's thread column, beside the room's messages once the person chose that on this device and the page has room for both, else filling the page.
 `options` is `{ eventId?, replace?, sidePanel? }`: `eventId` opens the room or thread at that event, scrolled to and marked as the app's own message links open one. `replace: true` puts it in place of the current history entry, so Back skips that page.
 `sidePanel: { pluginId, panelId, request? }` (since version 75) also opens the named plugin's panel in the destination room, including when the room is already open. Both IDs must be non-empty strings. Unknown or disabled panels are ignored.
+Without a side panel request that opens a panel, these calls close the destination conversation's panel on phones so the conversation is visible.
+`navigateRoom` with an `eventId` leaves panels open, because the event may be in a thread; use `navigateRoomThread` to show it uncovered.
+A panel requested with `navigateRoom` belongs to the room timeline, so use `navigateRoomThread` when `eventId` is inside a thread and the panel should open there.
 The navigation request is one-shot, not part of the URL or browser history. If navigation shows a join preview, the request is discarded. An explicit request takes precedence over restoring a panel with `remember: true`, which otherwise follows its [persistence rules](#remembered-panels).
 Other arguments such as an index or click event passed by a callback are ignored.
 And `useRoomHref(roomId, threadId?)` is the `href` of the room or the thread at that path, with the base path or the hash router the app uses.
@@ -309,7 +316,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 92), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 93), naming the plugin.
 The SDK version gates additive exports and contribution declarations, so plugins using older SDK exports still build and plugins that declare a newer requirement do not build into a host that lacks it.
 Declaring an older version does not select older host behavior, so the shared `IconButton`, `Chip` and `MenuItem` use their `type="button"` default on actual buttons for all plugins.
 Set `type="submit"` explicitly wherever an existing shared action is meant to submit a form.
@@ -407,6 +414,7 @@ Set `type="submit"` explicitly wherever an existing shared action is meant to su
 - Version 90 `ui` adds `Switch`, `Checkbox` and the inset `Line` divider, plus `fill` on `IconButton`, `fill` and `outlined` on `Chip` and named `size` options on `TextField`.
 - Version 91 `ui` extends `Button` with larger sizes, warning and success tones, and `pill` and `fullWidth` props.
 - Version 92 `room` adds `useAppendToShownThread()` for appending plain text to the main thread draft without sending.
+- Version 93 adds shared UI destinations for pages and side panels, with an optional `navigable` flag on each.
 
 ## Page zoom
 
@@ -536,23 +544,34 @@ A full message renderer still takes precedence. Core sanitizes the fallback HTML
 
 ## Side panels
 
-Side panels (`src/app/plugins/sidePanels.ts`) are the second kind: `{ id, label, icon?, placement?, Component, remember?, opensOverMembers?, frame?, title?, frameControls? }`.
-Each is one more of the room's side panels, beside the computer, a canvas, the call, its live transcript, the sub-agents and the members, under their rule (`src/app/ui/panels/roomPanels.ts`): one shows at a time, and opening one closes the others, except that the members stay open behind the call or its live transcript.
+Side panels (`src/app/plugins/sidePanels.ts`) are the second kind: `{ id, label, icon?, placement?, Component, remember?, opensOverMembers?, frame?, title?, frameControls?, navigable? }`.
+The plugin panel belongs to the conversation that opened it, either a thread or the room's own timeline.
+It hides when you leave that conversation and returns with its request when you return, including from another room or section.
+A conversation keeps one plugin, workflow, attachment or canvas panel at a time.
+Opening one replaces that conversation's previous panel and closes Sub-agents and Members under the room's panel rule (`src/app/ui/panels/roomPanels.ts`).
+A returning panel shows behind the Computer, call or transcript and ahead of Sub-agents and Members, leaving those open behind it.
 Its `label` names it in the app's language when it is the key of one of the plugin's strings (`translations`, below), and exactly as given otherwise, such as text with `.` or `:` (which names no other namespace), a template like `$t(…)`, or the key of a group of strings.
 Its toggle in the room header, named by its `label` and drawn with its `icon` (a folds icon such as `Icons.Star`, a bulb unless given), shows and hides it, where `placement` puts it: `auto` and `menu`, the default, as they put a header action (below), `row` in the header's row on every screen, phones included, and `none` (since version 69) to leave out the header button, the room menu entry and the command palette entry for panels opened only from code (such as `useRoomSidePanel`, message links or thread header slots).
 The command palette also offers the toggle, named by its `label`, while its room is open (unless `placement` is `'none'`).
 The toggle is pressed, its button tinted and its menu entry checked, while the room shows the panel and the panel is not folded to its tab; choosing it then closes the panel, and choosing it while the panel is folded unfolds it with what it shows.
-The panel opens in the room it was opened in, as wide as the call panel and resizable (over the room on phones), with the label as its title and a Close button (unless it draws its own frame or title, below), above what it shows: a column as tall as the panel, which scrolls when what it holds is taller still, and whose parts that may shrink, such as a folds `Box` or anything with an overflow of its own, shrink until the column fits the panel, to nothing if need be, before it scrolls, so a part that must keep its height takes `flexShrink: 0` (a folds `Box` `shrink="No"`), and `Component` gets the room's id (`roomId`) and a `request` (below).
+It opens as wide as the call panel and resizable (over the room on phones), with the label as its title and a Close button (unless it draws its own frame or title, below), above what it shows: a column as tall as the panel, which scrolls when what it holds is taller still, and whose parts that may shrink, such as a folds `Box` or anything with an overflow of its own, shrink until the column fits the panel, to nothing if need be, before it scrolls, so a part that must keep its height takes `flexShrink: 0` (a folds `Box` `shrink="No"`), and `Component` gets the room's id (`roomId`) and a `request` (below).
+
+Enabled panels that have a toggle can also be opened by `mindroom://ui/room/panel/plugin/<pluginId>/<panelId>` (SDK 93).
+Set `navigable: false` to keep a panel private to its own controls, or set `navigable: true` explicitly for a panel with `placement: 'none'` that is safe to open without a `request`.
+Destination links cannot pass plugin request data.
 
 ### The frame
 
 Like the computer, a canvas and the call, it has the room's frame (`src/app/ui/panels/PanelFrame.tsx`, drawn by `ResizablePanel`), with no code of its own: beside the conversation or across the room, Fill and Fold sit at the end of the panel's header beside Close; folded, a 40 px tab with its `label` stays at the room's edge beside the conversation at full width until the tab brings it back.
-While the room's page shows, each room keeps the layout of each of its panels as long as the panel stays open; a panel opens beside the conversation, and one asked for again while it fills the room stays so; each canvas shown, though, opens beside the conversation, or across the room from the Canvases page.
+The layout stays with the open conversation panel for the session.
+A panel opens beside the conversation, and asking for it again while it fills the room leaves it filled.
+A new canvas opens beside the conversation, or fills the room when opened from the Canvases page.
 Filling the room, or covering the conversation on a phone, a panel keeps the conversation under it as it was (its draft, a voice message being recorded, the reader's place), out of reach and out of sight as under a conversation cover (below): it takes no focus, sends no read receipt or typing notice, a message that arrives notifies as for a room not on screen, the composer's popovers (emoji board, autocomplete, model picker, menu) close, and neither an edge swipe nor the room's shortcuts for Members and resolving the thread act on it.
 Phones show no frame, as a panel there covers the conversation already, and the members have none: their header button shows and hides them.
 A panel with `frame: 'own'` draws its frame itself, such as a card with its own Fill and Hide: the room draws no title, Close, splitter or strip for it and gives it no box, so its `Component` takes its own width, and it opens and closes at once, without the frame's motion, unless its `Component` moves itself: it registers with `usePanelPresence()` (`ui`, above) and calls its registration's `done()` once it has moved out.
-`usePanelFrame()` gives a side panel's `Component` its frame, `{ label, layout, setLayout, fillLabel?, foldLabel? }`: `layout` is `beside`, `filled` or `folded`, `setLayout` changes it as the frame's Fill, Fold and tab do, kept per room as above, and `fillLabel`/`foldLabel` (since version 70) give the app's localized Fill and Fold button labels.
-The frame keeps its identity while the layout stays, and one the panel got in another room changes nothing in the room shown.
+`usePanelFrame()` gives a side panel's `Component` its frame, `{ label, layout, setLayout, fillLabel?, foldLabel? }`: `layout` is `beside`, `filled` or `folded`, `setLayout` changes it as the frame's Fill, Fold and tab do, kept per conversation as above, and `fillLabel`/`foldLabel` (since version 70) give the app's localized Fill and Fold button labels.
+The frame keeps its identity while its layout and conversation stay the same.
+A frame from a conversation or panel that is no longer showing changes nothing.
 A panel the room frames has it beside the conversation only, undefined on phones; one with `frame: 'own'` has it on phones too.
 Filling the room, such a panel takes the conversation's place as any does; folded, it covers nothing, on phones too, so the conversation lays out as with no panel beside what the `Component` still draws, such as its own tab at the room's edge.
 Over the conversation on a phone it also hides the room header, and with it the panel's toggle, so its `Component` offers a way out of its own: Hide, which shows the conversation beside its tab, or a Close that calls `close()` of `useRoomSidePanel` (below).
@@ -569,20 +588,31 @@ A `Component` that throws shows "This panel stopped working." in the panel, whic
 A plugin's code opens its panels too: `useRoomSidePanel(id, panelId)` gives a component rendered in a room's page, such as a message renderer's card in the timeline, `{ isOpen, open, openBesideThread, close }` for the panel `panelId` of plugin `id` in that room, and undefined elsewhere (the search page).
 `open(request)` opens the panel as its toggle does, under the same rule, or keeps it open and unfolds it, and hands `Component` `request`, which each `open` replaces; its toggle opens it with no request.
 `close()` closes it if it shows, and `isOpen` says whether it shows.
-`open` and `close` keep their identity while the room shows.
+`open` and `close` keep their identity while the same conversation shows.
+Callbacks from a conversation that is no longer showing do nothing.
 A plugin opens its panel in answer to something the person does, such as a click, never as its component mounts: the conversation's components, a message renderer's cards among them, mount again whenever it shows another thread or view, so opening there takes the side panel back each time.
 The one exception is `openBesideThread(threadId, request)`, which a renderer of a thread's root message may call from an effect that depends on it, with its event's ID: it takes a new identity whenever the room shows another thread or its own timeline, so the effect asks again then, also in a card that stays mounted as its thread opens.
 Only the first call since the room began to show that thread counts, so a card that mounts again does not open a panel the person closed, and once another thread or the room's own timeline has shown, the thread's next call counts again.
-That call does something only while the room shows that thread and not on a phone: it opens the panel with `request`, beside the conversation, when no other side panel shows, or only the members list and the panel has `opensOverMembers: true`, which closes the list, and when the panel itself shows, it hands it the request and leaves it folded or filling the room.
+It opens the panel with `request` beside the thread on desktop when no panel shows, or when only Members shows and the panel has `opensOverMembers: true`, which closes Members.
+It does not replace the request or change the layout of a panel the thread already shows.
 Otherwise it does nothing.
+
+Use `navigateRoomThread(roomId, threadId, { sidePanel: { pluginId, panelId, request } })` to open a panel in the thread you are navigating to, such as a linked thread.
+`navigateRoom` with `sidePanel` opens it in the destination room's timeline.
+These calls leave the source conversation's panel alone and open the destination panel as a local choice.
 
 ### Remembered panels
 
-A panel with `remember: true` stays open in each room it opened in, for the signed-in account, until it closes there (its Close, its toggle, another panel's opening in that room): after a reload, or a switch to another room and back, it opens again with its `request` when the room shows, unless another of the room's panels is open then (the members over the page, on phones or in a narrow room, do not count: the navigation puts them away).
-With `opensOverMembers: true` the members beside the conversation do not count either: the panel opens again in their place, and they close, as when the person opens the panel.
-The app keeps it in this browser, with the request as JSON, beside the account's plugin storage (`mindroom.plugin:<encoded user ID>/:side-panel/<encoded room ID>`, `src/app/room/usePluginPanel.ts`), so other accounts never see it and the app deletes it with the account's plugin storage (below).
-The request should therefore hold only what the panel needs to open again, never secrets or message text.
-Such a panel's `request` is a value JSON holds: when the panel opens again as its room shows, it comes back as `JSON.parse` reads it, and one `JSON.stringify` refuses (a `BigInt`, a cycle) makes `open` throw once the panel shows it, before the room remembers it.
+Only a locally opened plugin panel with `remember: true` returns after a reload, with its request and in the conversation that opened it.
+Opening a `mindroom://ui` destination from a link or agent request does not change what is remembered, and closing that presentation leaves the saved list alone.
+Presenting an already shown panel does not change who opened it.
+A local close or opening a panel that does not remember clears the saved choice, even after a presentation replaced it.
+For a remembered panel, `open(request)` serializes the request synchronously and throws to the caller before changing the panel if the request cannot be serialized.
+The app stores at most the 200 most recent entries for each account as JSON pairs of conversation keys and `{ id, request }`, under `mindroom.plugin:<encoded user ID>/:side-panel/conversations` (`src/app/navigation/rememberedPanels.ts`).
+A key is the room ID, a newline, and the thread ID or an empty string for the room timeline.
+See [conversation panel precedence](architecture.md#conversation-panels) for how the app resolves a routed ID to a thread root and when it reads the saved choice.
+Old room-only keys are not read, and the list is deleted with the account's plugin storage.
+Pass only data JSON can hold and only what the panel needs to open again, never secrets or message text.
 
 ## Strings
 
@@ -616,7 +646,7 @@ A `run` that throws, or whose promise rejects, is logged with `[plugin <id>@<ver
 
 ## Account storage
 
-Account storage (`src/app/plugins/pluginStorage.ts`): `usePluginStorage(id)` gives a plugin's components strings by key (`getItem`, `setItem`, `removeItem`) for the signed-in account, in localStorage under `mindroom.plugin:<encoded user ID>/<id>/`, so no account reads what another stored.
+Account storage (`src/app/matrix/session/pluginStorage.ts`): `usePluginStorage(id)` gives a plugin's components strings by key (`getItem`, `setItem`, `removeItem`) for the signed-in account, in localStorage under `mindroom.plugin:<encoded user ID>/<id>/`, so no account reads what another stored.
 When this browser deletes an account's local data (Logout, Remove from Device, a logout the homeserver reports, deactivation) and no other login of the same user ID stays, the app deletes every plugin's storage for that account and calls each plugin's `forgetAccount(userId)`, an optional function of its `ClientPlugin`, for what the plugin keeps elsewhere (its own IndexedDB database, say; the account's components are still mounted then, in this tab and maybe others, so a plugin closes its connections when they get `versionchange`, or the deletion waits).
 It waits for the promise `forgetAccount` returns, five seconds at most, before the page reloads; one that throws or rejects is logged with the plugin's tag.
 `setItem` stores nothing while no login of the account is left in this browser (it returns false), so a component that saves as it unmounts, in this tab or another, puts nothing back.
@@ -625,11 +655,14 @@ Switching accounts and Clear Cache keep the storage, and `forgetAccount` runs wh
 
 ## Pages
 
-Pages (`src/app/plugins/pluginPages.tsx`) are `{ path, Component, fillsWindow? }`.
+Pages (`src/app/plugins/pluginPages.tsx`) are `{ path, Component, fillsWindow?, navigable? }`.
 A plugin's pages live under `/p/<id>/` (`PLUGIN_ROOT_PATH` and `PLUGIN_PAGE_PATH`, one route for every plugin): `path` is a React Router path under that root (`''`, `items/:itemId`), matched and ranked as React Router matches routes, and `Component` gets its parameters as `params`.
 A page keeps the app's rail unless `fillsWindow` is set; then it fills the window without the rail (on phones the top bar stays above it, as above every page).
 `pluginRoutePath(id, path)` gives a page's path, and `usePluginRouteHref(id, path)` its `href` with the base path the app is served under, or after `#` with the hash router.
 An address `/p/<id>/...` that no page of an enabled plugin takes shows "Page not found" with the rail, where it is: no redirect, and no space or room named after its segments.
+
+Enabled static pages with up to three lowercase path segments can also be opened by `mindroom://ui/page/plugin/<pluginId>[/<path>]` (SDK 93).
+Set `navigable: false` to exclude a static page from destination links, and continue using ordinary plugin routes for parameterized pages.
 
 ## Rail tabs
 

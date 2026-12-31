@@ -1,10 +1,9 @@
+import { useOpenJobPanel } from '../../navigation/destinationContext';
 import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
-import { useStore } from 'jotai';
 import type { SubagentStatus } from '../../matrix/protocol/subagentFrame';
 import { toolEndedAt, toolStartedAt } from '../../matrix/protocol/toolTrace';
-import { openSubagentsPanel } from '../../navigation/subagentsPanel';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import {
   findLinkedSubagentRun,
@@ -128,7 +127,7 @@ function SubagentPreviewCard({
   disclosureScope?: string;
 }) {
   const { t } = useTranslation();
-  const jotaiStore = useStore();
+  const openPanel = useOpenJobPanel();
   const passive = useContext(ToolCallMessageContext)?.passive;
   const steps = recentSubagentSteps(run);
   const title = revealDirectionControls(run.meta.title || run.meta.agent);
@@ -162,7 +161,7 @@ function SubagentPreviewCard({
             type="button"
             className={css.OpenButton}
             aria-label={t('mindroomUi.subagents.showFor', { name: title })}
-            onClick={() => openSubagentsPanel(jotaiStore, run.roomId, run.meta.threadId, run.run)}
+            onClick={() => openPanel('subagents', run.roomId, run.meta.threadId, run.run)}
             data-live-subagent-open=""
           >
             <span>{t('mindroomUi.subagents.title')}</span>

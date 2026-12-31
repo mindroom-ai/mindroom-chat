@@ -27,7 +27,7 @@
     "test:meeting-helper": "bash scripts/build-meeting-helper.sh --test",
     "lint": "eslint \"src/**/*.{ts,tsx,js,jsx,mjs,cjs}\" \"e2e/**/*.{ts,tsx,js,mjs,cjs}\" \"scripts/**/*.{ts,tsx,js,mjs,cjs}\" \"electron/**/*.{ts,tsx,js,mjs,cjs}\" vite.config.js vitest.config.ts eslint.config.mjs eslint.config.plugin.mjs playwright.electron.config.ts",
     "postinstall": "patch-package --error-on-fail",
-    "build:desktop": "npm run build:ios && node electron/build.mjs",
+    "build:desktop": "VITE_MINDROOM_DESKTOP=1 npm run build:ios && node electron/build.mjs",
     "desktop": "electron .",
     "e2e:desktop": "playwright test -c playwright.electron.config.ts"
   },
@@ -50,7 +50,7 @@
     "@dnd-kit/sortable": "10.0.0",
     "@dnd-kit/utilities": "3.2.2",
     "@fontsource-variable/inter": "5.3.0",
-    "@mindroom/connections-ui": "file:vendor/connections/mindroom-connections-ui-0.0.0-ge37b72d72f97d3f0aa47bb97fe5e3308844d3068.tgz",
+    "@mindroom/connections-ui": "file:vendor/connections/mindroom-connections-ui-0.0.0-g52ca6546b3fb583aec3a19b610d7f98b9aa2eaf6.tgz",
     "@novnc/novnc": "1.7.0",
     "@ricky0123/vad-web": "0.0.31",
     "@tabler/icons-react": "3.55.0",

@@ -132,6 +132,9 @@ const startup = startupPrecache({
     'src/app/calls/HeaderCallButtons.tsx',
     'src/app/threads/ThreadActionsMenu.tsx',
     'matrix-js-sdk/lib/rust-crypto/index.js',
+    // The sign-in page links to these, and a route has no fallback for a missing chunk.
+    'src/app/account/auth/register/Register.tsx',
+    'src/app/account/auth/reset-password/ResetPassword.tsx',
   ],
   startupWorker: 'src/app/search/recall.worker.ts',
   // The thinking marks (1.37 MB raw) show only while an agent thinks, so the worker keeps them the

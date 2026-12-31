@@ -164,7 +164,7 @@ for (const scope of ['global', 'space'] as const) {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await loginWithPassword(page, { homeserver, ...credentials });
     await expectLoggedInShellStable(page);
-    // An unrelated per-room pick must not displace the overview's pick when its card opens.
+    // A legacy room map must not restore an arbitrary thread into the global column.
     await page.evaluate(
       ({ owner, room, root }) => {
         localStorage.setItem(`mindroom.secondThread:${owner}`, JSON.stringify({ [room]: root }));
@@ -174,6 +174,7 @@ for (const scope of ['global', 'space'] as const) {
     await page.goto(path);
     await expect(card(page, a.root)).toBeVisible({ timeout: 30_000 });
     const listUrl = page.url();
+    await expect(side(page)).toHaveCount(0);
     const openBeside = async (id: string) => {
       await card(page, id).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Open in second column' }).click();
@@ -183,7 +184,6 @@ for (const scope of ['global', 'space'] as const) {
     const addressed = (rootId: string) =>
       expect(page).toHaveURL((url) => url.searchParams.get('threadId') === rootId);
 
-    // Start on a fresh wide room entry so a default Members drawer cannot hide the selection.
     await openBeside(a.root);
     await expect(row(side(page), a.ids.at(-1)!)).toBeVisible();
     await card(page, b.root).click();
@@ -214,14 +214,36 @@ for (const scope of ['global', 'space'] as const) {
     }
     await back();
     await expect(page).toHaveURL(listUrl);
-    if (!linkedLanternReply) {
-      await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
-    }
+    await expect(side(page)).toHaveCount(1);
+    await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
     await expect(side(page)).toHaveCount(0);
 
     await openBeside(b.root);
     await expect(row(side(page), b.ids[1]!)).toBeVisible();
     await expect(page).toHaveURL(listUrl);
+    if (scope === 'global') {
+      const reply = row(side(page), b.ids[1]!);
+      await reply.hover();
+      await reply.getByRole('button', { name: 'Edit Message', exact: true }).click();
+      const editor = reply.getByRole('textbox', { name: 'Edit Message', exact: true });
+      const marker = 'Try a cooler shade of blue';
+      await expect(editor).toBeFocused();
+      await editor.press('ControlOrMeta+a');
+      await page.keyboard.insertText(marker);
+      await expect(editor).toHaveText(marker);
+
+      const notice = page.getByText('Finish or cancel your current work, then try again.', {
+        exact: true,
+      });
+      await card(page, a.root).click({ modifiers: ['ControlOrMeta'] });
+      await expect(editor).toHaveText(marker);
+      await expect(notice).toBeVisible();
+      await expect(page).toHaveURL(listUrl);
+      await reply.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await card(page, a.root).click({ modifiers: ['ControlOrMeta'] });
+      await expect(row(side(page), a.ids.at(-1)!)).toBeVisible();
+      await expect(notice).toHaveCount(0);
+    }
     await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
     await expect(side(page)).toHaveCount(0);
 
@@ -419,6 +441,9 @@ for (const scope of ['global', 'space'] as const) {
     await side(page).getByRole('button', { name: 'Expand', exact: true }).click();
     await expect(row(main(page), b.ids[1]!)).toBeVisible();
     await expect(side(page)).toHaveCount(0);
+    await back();
+    await expect(page).toHaveURL(listUrl);
+    await expect(row(side(page), b.ids[1]!)).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(keep).toHaveCount(0);
     await expect(page.getByTestId('second-thread-recovery')).toHaveCount(0);

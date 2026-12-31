@@ -1,16 +1,24 @@
 import { mkdirSync } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
 import {
   expect,
   test,
   type Browser,
   type BrowserContextOptions,
+  type Locator,
   type Page,
 } from '@playwright/test';
+import type { Virtualizer } from '@tanstack/react-virtual';
+import {
+  runId,
+  workflowContent,
+} from '../../src/app/messages/workflow-run/workflowRunEvents.test-utils';
 import { loginWithPassword } from '../helpers/auth';
 import {
   createPrivateRoom,
   joinRoom,
   matrixFetch,
+  postReadReceipt,
   registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
@@ -23,6 +31,7 @@ import {
   registerDisposableUser,
   type DisposableUser,
 } from '../helpers/disposableAccounts';
+import { scrollBox, trackReads } from '../helpers/threadHistory';
 
 // A person asks in a thread; the agent posts five progress messages and then its answer. That
 // finished turn folds its five messages behind a break ("5 earlier messages"), which shows them
@@ -91,11 +100,11 @@ const setDisplayName = (session: MatrixSession, displayName: string) =>
     body: JSON.stringify({ displayname: displayName }),
   });
 
-const inThread = (rootId: string, previousId: string) => ({
+const inThread = (rootId: string, previousId: string, isFallback = true) => ({
   'm.relates_to': {
     rel_type: 'm.thread',
     event_id: rootId,
-    is_falling_back: true,
+    is_falling_back: isFallback,
     'm.in_reply_to': { event_id: previousId },
   },
 });
@@ -191,7 +200,11 @@ const CARDS = ['Quarterly plan', 'Budget sheet', 'Team roster'];
 const COMMENT = 'Sent for Sam Lee: Sam commented on Quarterly plan: “Move the launch to May.”';
 const COMMENT_REPLY = 'Moved the launch to May in the plan and the roster.';
 const BUDGET_REQUEST = 'Check the budget against last quarter too.';
-const BUDGET_NOTES = ['Reading the budget sheet.', 'Comparing it with last quarter.'];
+const BUDGET_NOTES = [
+  'Reading the budget sheet.',
+  'Comparing it with last quarter.',
+  'Checking which categories changed.',
+];
 const BUDGET_REPLY = 'The budget is 4% under last quarter, mostly from travel.';
 
 /**
@@ -204,6 +217,8 @@ const seedCards = async (name: string) => {
   const rootId = await send(reader, { msgtype: 'm.text', body: PLAN_REQUEST });
   let previousId = rootId;
   const sends = async (session: MatrixSession, content: Record<string, unknown>) => {
+    // The thread breaks server timestamp ties by event ID, not fixture send order.
+    await wait(5);
     previousId = await send(session, { ...content, ...inThread(rootId, previousId) });
     return previousId;
   };
@@ -232,21 +247,59 @@ const seedCards = async (name: string) => {
   });
   const commentReplyId = await sends(agent, { msgtype: 'm.text', body: COMMENT_REPLY, ...AI_RUN });
   await sends(reader, { msgtype: 'm.text', body: BUDGET_REQUEST });
-  const foldedIds = [await sends(agent, { msgtype: 'm.text', body: BUDGET_NOTES[0] })];
+  const firstNoteId = await sends(agent, { msgtype: 'm.text', body: BUDGET_NOTES[0] });
   const keptCardId = await card('Budget sheet');
-  foldedIds.push(await sends(agent, { msgtype: 'm.text', body: BUDGET_NOTES[1] }));
+  const foldedIds: string[] = [];
+  for (const body of BUDGET_NOTES.slice(1)) {
+    foldedIds.push(await sends(agent, { msgtype: 'm.text', body }));
+  }
   const budgetReplyId = await sends(agent, { msgtype: 'm.text', body: BUDGET_REPLY, ...AI_RUN });
   return {
     reader,
     roomId,
     rootId,
-    shownIds: [replyId, ...cardIds, relayId, commentReplyId, keptCardId, budgetReplyId],
+    shownIds: [
+      replyId,
+      ...cardIds,
+      relayId,
+      commentReplyId,
+      firstNoteId,
+      keptCardId,
+      budgetReplyId,
+    ],
+    keptCardId,
     foldedIds,
   };
 };
 
 const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+
+type TimelineFiber = {
+  return?: TimelineFiber;
+  memoizedProps?: { list?: { virtualizer: Virtualizer<HTMLDivElement, Element> } };
+};
+
+const tileGeometry = (row: Locator) =>
+  row.evaluate((element) => {
+    const tile = element.closest<HTMLElement>('[data-index]');
+    const rows = tile?.closest<HTMLElement>('[data-timeline-rows][data-thread-count]');
+    const key = rows && Object.keys(rows).find((name) => name.startsWith('__reactFiber$'));
+    let fiber = key ? (rows as unknown as Record<string, TimelineFiber>)[key] : undefined;
+    while (fiber && !fiber.memoizedProps?.list?.virtualizer) fiber = fiber.return;
+    const virtualizer = fiber?.memoizedProps?.list?.virtualizer;
+    if (!tile || !virtualizer) throw new Error('Expected a mounted thread tile');
+    return {
+      estimate: virtualizer.options.estimateSize(Number(tile.dataset.index)),
+      height: tile.getBoundingClientRect().height,
+    };
+  });
+
+const openThread = async (page: Page, reader: DisposableUser, roomId: string, rootId: string) => {
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
 };
 
 const check = async (
@@ -259,13 +312,7 @@ const check = async (
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   const page = await context.newPage();
   try {
-    await loginWithPassword(page, {
-      homeserver: HOMESERVER,
-      username: reader.username,
-      password: PASSWORD,
-    });
-    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-    await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+    await openThread(page, reader, roomId, rootId);
 
     const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
     const answer = row(answerId);
@@ -290,6 +337,8 @@ const check = async (
         capsuleBorder: getComputedStyle(capsule).borderBlockStart,
         rails: [before.borderBlockStart, after.borderBlockStart],
         columnGap: getComputedStyle(divider).columnGap,
+        paddingInline: getComputedStyle(divider).paddingInline,
+        rootFontSize: getComputedStyle(document.documentElement).fontSize,
         capsuleHeight: capsule.getBoundingClientRect().height,
         targetHeight: button.getBoundingClientRect().height,
       };
@@ -300,8 +349,13 @@ const check = async (
       expect.stringMatching(/^1px solid /),
     ]);
     expect(['normal', '0px']).toContain(geometry.columnGap);
+    expect(geometry.paddingInline).toBe(geometry.rootFontSize);
     expect(geometry.targetHeight).toBeGreaterThan(geometry.capsuleHeight);
-    expect(geometry.targetHeight).toBeGreaterThanOrEqual(options.hasTouch ? 44 : 34);
+    const breakHeight = options.hasTouch ? 44 : 34;
+    expect(geometry.targetHeight).toBe(breakHeight);
+    await expect
+      .poll(() => tileGeometry(pill))
+      .toEqual({ estimate: breakHeight, height: breakHeight });
 
     await shot(page, `${name}-folded`);
 
@@ -328,6 +382,68 @@ const check = async (
   }
 };
 
+const checkScheduled = async (
+  browser: Browser,
+  options: BrowserContextOptions,
+  baseURL: string | undefined,
+  name: string
+) => {
+  const { reader, agent, roomId, send } = await seedRoom(`${name}_scheduled`);
+  const rootId = await send(reader, { msgtype: 'm.text', body: 'Run the daily check' });
+  const body = 'Check the nightly export and report the result.';
+  const schedule = (previous: string) =>
+    send(agent, {
+      msgtype: 'm.text',
+      body,
+      'com.mindroom.source_kind': 'scheduled',
+      'io.mindroom.scheduled_task_id': 'export-check',
+      ...inThread(rootId, previous),
+    });
+  await wait(5); // Matrix timestamp ties are ordered by event ID.
+  const first = await schedule(rootId);
+  await wait(5);
+  const second = await schedule(first);
+  await wait(5);
+  const after = await send(agent, { msgtype: 'm.text', body, ...inThread(rootId, second, false) });
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, after, rootId);
+  const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
+  try {
+    const page = await context.newPage();
+    await openThread(page, reader, roomId, rootId);
+    const timeline = scrollBox(page);
+    const row = (id: string) => timeline.locator(`[data-message-id="${id}"]`);
+    const pill = timeline.locator('[data-scheduled-run-break]').getByRole('button');
+    await expect(pill).toHaveAccessibleName('2 scheduled tasks', { timeout: 60_000 });
+    await expect(pill).toHaveAttribute('aria-expanded', 'false');
+    const breakHeight = options.hasTouch ? 44 : 34;
+    await expect
+      .poll(() => tileGeometry(pill))
+      .toEqual({ estimate: breakHeight, height: breakHeight });
+    await expect(row(second)).toHaveCount(0);
+    await expect(row(after).locator('[data-message-sender-line]')).toBeVisible();
+    const quote = row(after).locator(`[data-event-id="${second}"]`);
+    await expect(quote).toHaveCount(0);
+    const followingClosed = await tileGeometry(row(after));
+
+    await pill.click();
+    for (const id of [first, second, after]) {
+      await expect(row(id).locator('[data-message-sender-line]')).toBeVisible();
+    }
+    await expect(quote).toHaveCount(0);
+    const followingOpen = await tileGeometry(row(after));
+    const laterMember = await tileGeometry(row(second));
+    const firstMember = await tileGeometry(row(first));
+    // Same sender, text, and standalone author chrome, with just the disclosure on the first tile.
+    expect(followingOpen).toEqual(followingClosed);
+    expect(laterMember.estimate).toBe(followingOpen.estimate);
+    expect(Math.abs(laterMember.estimate - laterMember.height)).toBeLessThanOrEqual(24);
+    expect(firstMember.estimate - laterMember.estimate).toBe(breakHeight);
+    expect(firstMember.height - laterMember.height).toBeCloseTo(breakHeight, 0);
+  } finally {
+    await context.close();
+  }
+};
+
 const checkAttachments = async (
   browser: Browser,
   options: BrowserContextOptions,
@@ -339,13 +455,7 @@ const checkAttachments = async (
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   const page = await context.newPage();
   try {
-    await loginWithPassword(page, {
-      homeserver: HOMESERVER,
-      username: reader.username,
-      password: PASSWORD,
-    });
-    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-    await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+    await openThread(page, reader, roomId, rootId);
 
     const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
     await expect(row(rootId)).toContainText(REQUEST, { timeout: 60_000 });
@@ -371,29 +481,24 @@ const checkCards = async (
   baseURL: string | undefined,
   name: string
 ) => {
-  const { reader, roomId, rootId, shownIds, foldedIds } = await seedCards(name);
+  const { reader, roomId, rootId, shownIds, keptCardId, foldedIds } = await seedCards(name);
   const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
   const page = await context.newPage();
   try {
-    await loginWithPassword(page, {
-      homeserver: HOMESERVER,
-      username: reader.username,
-      password: PASSWORD,
-    });
-    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-    await page.goto(`/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`);
+    await openThread(page, reader, roomId, rootId);
 
     const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
     await expect(row(rootId)).toContainText(PLAN_REQUEST, { timeout: 60_000 });
     await expect(row(shownIds.at(-1)!)).toContainText(BUDGET_REPLY, { timeout: 60_000 });
     await shot(page, `${name}-cards`);
 
-    // Only the second turn folds, its two notes; its card shows below the break.
+    // The card separates a visible singleton from the two consecutive notes that fold.
     const breaks = page.locator('[data-turn-break]');
     await expect(breaks).toHaveCount(1);
     await expect(breaks.getByRole('button')).toHaveAccessibleName('2 earlier messages');
     for (const id of foldedIds) await expect(row(id)).toHaveCount(0);
     for (const id of shownIds) await expect(row(id)).toBeVisible();
+    await expect(row(keptCardId).getByRole('button', { name: 'Open canvas' })).toBeVisible();
   } finally {
     await context.close();
   }
@@ -436,6 +541,95 @@ test('cards stay in view, and a wake-up from outside the thread starts its own t
   );
 });
 
+test('the unread divider survives when a live reply folds earlier messages', async ({ page }) => {
+  const { reader, agent, roomId, send } = await seedRoom('unread');
+  const rootId = await send(reader, { msgtype: 'm.text', body: QUESTION });
+  const reply = (previousId: string, body: string) =>
+    send(agent, { msgtype: 'm.text', body, ...inThread(rootId, previousId) });
+  const firstId = await reply(rootId, PROGRESS[0]!);
+  // The thread breaks server timestamp ties by event ID, not fixture send order.
+  await wait(5);
+  const unreadId = await reply(firstId, PROGRESS[1]!);
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, firstId, rootId);
+
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'compact' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const card = page.locator(`[data-thread-root-id="${rootId}"]`);
+  await expect(card).toHaveAttribute('data-thread-unread', 'true', { timeout: 30_000 });
+  const receipts = trackReads(page)(rootId);
+  await card.click();
+
+  const box = scrollBox(page);
+  const row = (id: string) => box.locator(`[data-message-id="${id}"]`);
+  const divider = box.getByRole('separator', { name: 'New Messages' });
+  const expectDividerAt = async (id: string, soft = false) => {
+    const check = expect.configure({ soft });
+    await check(divider, 'exactly one unread divider').toHaveCount(1);
+    await check(
+      divider.locator('xpath=ancestor::*[@data-index][1]').locator(`[data-message-id="${id}"]`)
+    ).toBeVisible();
+  };
+  await expect(row(firstId)).toBeVisible();
+  await expect(row(unreadId)).toBeVisible();
+  await expect.poll(() => receipts.acknowledged).toContain(unreadId);
+  await expectDividerAt(unreadId);
+  await shot(page, 'unread-before-fold');
+
+  const liveId = await reply(unreadId, ANSWER);
+  await expect(row(liveId)).toBeVisible();
+  const pill = box.getByRole('button', { name: '2 earlier messages', exact: true });
+  await expect(pill).toBeVisible();
+  await expect(row(firstId)).toHaveCount(0);
+  await expect(row(unreadId)).toHaveCount(0);
+  await shot(page, 'unread-folded');
+  await expectDividerAt(liveId, true);
+
+  await pill.click();
+  await expect(row(firstId)).toBeVisible();
+  await expect(row(unreadId)).toBeVisible();
+  await expectDividerAt(unreadId);
+  await shot(page, 'unread-expanded');
+
+  await box.getByRole('button', { name: 'Hide 2 messages', exact: true }).click();
+  await expectDividerAt(liveId);
+});
+
+test('the unread divider separates read and unread workflow runs', async ({ page }) => {
+  const { reader, agent, roomId, send } = await seedRoom('workflow_unread');
+  const rootId = await send(reader, { msgtype: 'm.text', body: QUESTION });
+  const run = (index: number, previousId: string) =>
+    send(agent, { ...workflowContent(index, 'completed', 1), ...inThread(rootId, previousId) });
+  const readId = await run(1, rootId);
+  await wait(5); // The thread breaks server timestamp ties by event ID.
+  const unreadId = await run(2, readId);
+  await wait(5);
+  const lastId = await run(3, unreadId);
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, readId, rootId);
+
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'compact' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const card = page.locator(`[data-thread-root-id="${rootId}"]`);
+  await expect(card).toHaveAttribute('data-thread-unread', 'true', { timeout: 30_000 });
+  const receipts = trackReads(page)(rootId);
+  await card.click();
+
+  const box = scrollBox(page);
+  const shelf = box.locator('[data-workflow-run-shelf]');
+  await expect(shelf).toHaveCount(1);
+  const divider = box.getByRole('separator', { name: 'New Messages' });
+  await expect(divider, 'the unread workflow shelf has a divider').toHaveCount(1);
+  await expect(
+    divider.locator('xpath=ancestor::*[@data-index][1]').locator(`[data-message-id="${unreadId}"]`)
+  ).toBeVisible();
+  await expect(box.locator(`[data-workflow-run-card="${runId(1)}"]`)).toBeVisible();
+  await shelf.locator('[data-message-disclosure-toggle]').click();
+  await expect(shelf.locator('[data-workflow-run-card]')).toHaveCount(2);
+  await expect.poll(() => receipts.acknowledged).toContain(lastId);
+  await expect(divider).toHaveCount(1);
+});
+
 for (const [form, options] of [
   ['desktop', DESKTOP],
   ['phone', PHONE],
@@ -445,6 +639,13 @@ for (const [form, options] of [
     baseURL,
   }) => {
     await check(browser, options, baseURL, form);
+  });
+
+  test(`scheduled prompts keep standalone author geometry (Chromium, ${form})`, async ({
+    browser,
+    baseURL,
+  }) => {
+    await checkScheduled(browser, options, baseURL, form);
   });
 
   test(`a run's reply answers its turn, the attachments posted after it in view (Chromium, ${form})`, async ({

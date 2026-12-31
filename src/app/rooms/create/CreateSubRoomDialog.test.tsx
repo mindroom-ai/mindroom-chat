@@ -34,9 +34,9 @@ const NEW_ROOM = '!new:example.org';
 
 /**
  * The parent room, already open only to the members of a space it sits in, where the user has
- * `myLevel` and listing rooms takes 50.
+ * `myLevel` (`null` leaves it unset) and listing rooms takes 50.
  */
-const setup = (myLevel = 100) => {
+const setup = (myLevel: number | null = 100) => {
   const mx = new MatrixClient({
     baseUrl: 'https://example.org',
     userId: ME,
@@ -61,7 +61,7 @@ const setup = (myLevel = 100) => {
       sender: ME,
       room_id: PARENT,
       event_id: '$levels',
-      content: { users: { [ME]: myLevel }, state_default: 50 },
+      content: { users: myLevel === null ? {} : { [ME]: myLevel }, state_default: 50 },
     }),
     new MatrixEvent({
       type: 'm.space.parent',
@@ -242,6 +242,28 @@ describe("the client SDK's createSubRoom", () => {
 
     expect(createRoom).not.toHaveBeenCalled();
   });
+});
+
+it('lets the version 12 creator list a sub-room without a creator power-level entry', async () => {
+  const { parent, createRoom, sendStateEvent } = setup(null);
+  parent.currentState.setStateEvents([
+    new MatrixEvent({
+      type: 'm.room.create',
+      state_key: '',
+      sender: ME,
+      room_id: PARENT,
+      content: { room_version: '12' },
+    }),
+  ]);
+
+  await expect(createAppSubRoom(parent, 'Ideas', undefined)).resolves.toBe(NEW_ROOM);
+  expect(createRoom).toHaveBeenCalledOnce();
+  expect(sendStateEvent).toHaveBeenCalledWith(
+    PARENT,
+    'm.space.child',
+    expect.objectContaining({ via: expect.any(Array) }),
+    NEW_ROOM
+  );
 });
 
 describe('createSubRoom, when the parent refuses to list the new room', () => {

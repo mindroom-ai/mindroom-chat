@@ -76,10 +76,6 @@ const scanLeadingWords = (text: string, maxWords: number): WordSpan[] => {
   return spans;
 };
 
-/** Returns true when `text` starts with punctuation that attaches directly to the prior word. */
-export const startsWithGluedPunctuation = (text: string): boolean =>
-  GLUED_LEADING_PUNCTUATION.test(text.trimStart());
-
 /**
  * Returns true when inserting `right` immediately after `left` should include a single ASCII space.
  * Skips spaces around whitespace, opening brackets, glued punctuation, and adjacent CJK characters.

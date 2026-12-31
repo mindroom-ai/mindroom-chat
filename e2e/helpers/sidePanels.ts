@@ -248,15 +248,15 @@ export const showRoom = async (page: Page, name: string) => {
 /**
  * Takes the shown side panel (`panel`, titled `label`) through its frame's layouts in the room
  * `room` opened: it fills the room in the conversation's place, comes back beside it, folds to a
- * tab at the room's edge beside the whole conversation, stays folded while another room, where it
- * is not open, shows, and comes back from its tab. Saves a screenshot of each layout under
- * `testInfo`'s output, named after `label`.
+ * tab at the room's edge beside the whole conversation, and comes back folded after a room switch.
+ * A thread-owned panel only returns in the original thread, not on its room's timeline.
+ * Saves a screenshot of each layout under `testInfo`'s output, named after `label`.
  */
 export const checkPanelFrame = async (
   page: Page,
   testInfo: TestInfo,
   room: PanelRoom,
-  { panel, label }: { panel: Locator; label: string }
+  { panel, label, threadOwned }: { panel: Locator; label: string; threadOwned?: boolean }
 ) => {
   const shot = (layout: string) =>
     page.screenshot({ path: testInfo.outputPath(`${label}-${layout}.png`.replaceAll(' ', '-')) });
@@ -311,6 +311,11 @@ export const checkPanelFrame = async (
   await showRoom(page, otherRoom);
   await expect(panel).toHaveCount(0);
   await showRoom(page, PANEL_ROOM);
+  if (threadOwned) {
+    await expect(panel).toHaveCount(0);
+    await page.locator(`[data-thread-root-id="${room.rootId}"]`).first().click();
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(room.rootId)));
+  }
   await expect(tab).toBeVisible();
   expect(await widthOf(panel)).toBe(tabWidth);
 

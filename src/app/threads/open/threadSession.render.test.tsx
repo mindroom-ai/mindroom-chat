@@ -235,7 +235,6 @@ const mountThreadSession = async ({
       threadId,
       atBottomRef: { current: false },
       atLiveEndRef: { current: false },
-      timelineAtLiveEnd: false,
       hideActivity: false,
       hideMembershipEvents: false,
       hideNickAvatarEvents: false,
@@ -2121,7 +2120,8 @@ describe('the first paint of a thread', () => {
         expect.objectContaining({
           mxcUri: 'mxc://example.org/long',
           owner: expect.objectContaining({ revisionId: mode === 'sdk' ? '$edit' : '' }),
-        })
+        }),
+        expect.any(AbortSignal)
       );
       expect(view.bodies()).toEqual([]);
       await act(async () => finishSidecar());

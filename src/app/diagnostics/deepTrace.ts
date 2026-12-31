@@ -4,7 +4,13 @@ import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { APP_BUILD_VERSION } from '../config/appVersion';
 import { isEventId, isRoomAlias, isRoomId } from '../lib/matrixIds';
 import { isTextEditor } from '../lib/textEditor';
+import {
+  FINISHED_WORK_CONTACT_EVENT,
+  readFinishedWorkContact,
+  sanitizeFinishedWorkContact,
+} from './deepTraceFinishedWork';
 import { LOAF_INVOKER_TYPES, startLongAnimationFrameCapture } from './deepTraceLoaf';
+import { REACT_DEPTH_EVENT, startReactDepthCapture } from './deepTraceReact';
 import { SCHEDULER_WAKEUP_REPLACED_EVENT } from './schedulerWakeup';
 import { THREAD_TRACE_PHASES } from './threadTraceSchema';
 import {
@@ -34,6 +40,8 @@ export const DEEP_TRACE_MAX_PENDING_EVENTS = 250;
 export const DEEP_TRACE_MAX_PENDING_BYTES = 256 * 1024;
 const MEMORY_MAX_EVENTS = 1_000;
 const MEMORY_MAX_BYTES = 256 * 1024;
+const MAX_GLOBAL_ERROR_FRAMES = 6;
+const MAX_GLOBAL_ERROR_STACK_CHARS = 16 * 1024;
 // Keep the generic metadata allowance and fit each declared thread metric plus trace_id.
 const MAX_DATA_FIELDS = Math.max(
   16,
@@ -100,7 +108,12 @@ const MATRIX_ENDPOINTS = [
   ['event', /^\/rooms\/[^/]+\/(?:event|context)\/[^/]+\/?$/],
   ['room_state', /^\/rooms\/[^/]+\/state(?:\/[^/]+(?:\/[^/]*)?)?\/?$/],
   ['send', /^\/rooms\/[^/]+\/send\/[^/]+\/[^/]+\/?$/],
+  ['send_to_device', /^\/sendToDevice\/[^/]+\/[^/]+\/?$/],
   ['messages', /^\/rooms\/[^/]+\/messages\/?$/],
+  ['threads', /^\/rooms\/[^/]+\/threads\/?$/],
+  ['members', /^\/rooms\/[^/]+\/(?:members|joined_members)\/?$/],
+  ['typing', /^\/rooms\/[^/]+\/typing\/[^/]+\/?$/],
+  ['account_data', /^\/user\/[^/]+(?:\/rooms\/[^/]+)?\/account_data\/[^/]+\/?$/],
   ['relations', /^\/rooms\/[^/]+\/relations(?:\/[^/]+){1,3}\/?$/],
   ['sync', /^\/sync\/?$/],
   ['keys', /^\/(?:keys|room_keys)\//],
@@ -198,6 +211,7 @@ type Runtime = {
   starting: boolean;
   loopTimer?: number;
   loafObserver?: PerformanceObserver;
+  reactDepth?: ReturnType<typeof startReactDepthCapture>;
   lastLoopTick: number;
   lastRoute?: string;
   lastFailure: DeepTraceFailure | null;
@@ -222,6 +236,7 @@ type AbnormalDatabasePromise = Promise<IDBPDatabase<AbnormalDeepTraceDB>>;
 
 let databaseOpening: DatabaseOpening | undefined;
 let liveWriteSequence = 0;
+let syncSaveTraceEpoch = 0;
 let abnormalDatabasePromise: AbnormalDatabasePromise | undefined;
 let runtime: Runtime | undefined;
 let requestSequence = 0;
@@ -324,6 +339,9 @@ export const readKeyboardTraceSnapshot = (doc: Document) => ({
   editor_focused: isTextEditor(doc.activeElement),
 });
 
+// Keep the synchronous V8 probe out of web and mobile bundles.
+const TRACE_REACT =
+  import.meta.env?.VITE_MINDROOM_DESKTOP === '1' || import.meta.env?.MODE === 'test';
 const STATIC_EVENT_NAMES = new Set([
   'calls.agent_camera.interrupted',
   'calls.agent_camera.recovered',
@@ -343,6 +361,7 @@ const STATIC_EVENT_NAMES = new Set([
   'dictation.start.recording_ready',
   'error.global',
   'error.unhandled_rejection',
+  FINISHED_WORK_CONTACT_EVENT,
   ...Object.values(KEYBOARD_TRACE_EVENTS),
   'lifecycle.hidden',
   'lifecycle.pagehide',
@@ -366,6 +385,7 @@ const STATIC_EVENT_NAMES = new Set([
   'storage.indexeddb_loss_reload',
   'storage.sync_store.degraded',
   'storage.sync_store.failed',
+  'storage.sync_store.saved',
   'storage.sync_store.stopped',
   'sync.saved_replay.failed',
   'trace.build.known',
@@ -374,6 +394,7 @@ const STATIC_EVENT_NAMES = new Set([
   'trace.session.stop',
   'voice.capture.stop_timeout',
 ]);
+if (TRACE_REACT) STATIC_EVENT_NAMES.add(REACT_DEPTH_EVENT);
 
 // Exact values only: DOM attributes, including test IDs, can come from message or plugin HTML.
 const SURFACE_HIT_TEST_IDS = new Set([
@@ -423,7 +444,16 @@ const safeEventName = (value: string): string | undefined => {
 
 const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData | undefined => {
   if (!value) return undefined;
+  if (name === FINISHED_WORK_CONTACT_EVENT) return sanitizeFinishedWorkContact(value);
 
+  if (TRACE_REACT && name === REACT_DEPTH_EVENT) {
+    // Only the depth, build discriminator and twelve script/line/column triples.
+    const fields = Object.entries(value).filter(
+      ([key, item]) =>
+        /^(depth|build|(script|line|column)_([0-9]|1[01]))$/.test(key) && Number.isSafeInteger(item)
+    );
+    return fields.length ? Object.fromEntries(fields) : undefined;
+  }
   const entries = Object.entries(value)
     .filter(([key, item]) => {
       if (!/^[a-z][a-z0-9_]{0,39}$/.test(key)) return false;
@@ -904,8 +934,11 @@ export const classifyDeepTraceNetworkRequest = (
       const path = versioned.exec(matrix[2] ?? '')?.[1] ?? '';
       const legacyMedia = matrix[1] === 'media';
       const route = legacyMedia ? `/media${path}` : path;
+      const msc3856Route = /^unstable\/org\.matrix\.msc3856(\/.*)$/.exec(matrix[2] ?? '')?.[1];
       const endpointKind =
-        MATRIX_ENDPOINTS.find(([, pattern]) => pattern.test(route))?.[0] ?? 'other';
+        MATRIX_ENDPOINTS.find(([kind, pattern]) =>
+          pattern.test(kind === 'threads' && !legacyMedia ? (msc3856Route ?? route) : route)
+        )?.[0] ?? 'other';
       if (legacyMedia || path.startsWith('/media/')) {
         return { category: 'matrix.media', endpointKind };
       }
@@ -954,6 +987,21 @@ const getErrorCode = (value: unknown): number => {
       UnknownError: 13,
     }[name] ?? 0
   );
+};
+
+/** Capture only commits begun in this trace, with settlement measured after synchronous enqueue. */
+export const startSyncStoreSaveTrace = () => {
+  if (!isDeepTraceRecording()) return undefined;
+  const epoch = syncSaveTraceEpoch;
+  return (constructionMs: number, enqueueMs: number, settlementMs: number, joinedRooms: number) => {
+    if (epoch !== syncSaveTraceEpoch) return;
+    recordDeepTraceEvent('storage.sync_store.saved', {
+      construction_ms: roundMetric(constructionMs),
+      enqueue_ms: roundMetric(enqueueMs),
+      settlement_ms: roundMetric(settlementMs),
+      joined_rooms: joinedRooms,
+    });
+  };
 };
 
 /**
@@ -1014,6 +1062,44 @@ const getStackLocation = (stack: string | undefined, skipFrames = 0): DeepTraceD
   return {};
 };
 
+const JSC_STACK_FRAME =
+  /^(?:[^@\s:]+|(?:global|module|eval) code)?@(?:(\S+):(\d+):(\d+)|\[native code\])$/;
+
+const getGlobalErrorCallSites = (event: ErrorEvent, error: unknown): DeepTraceData => {
+  if (!(event instanceof ErrorEvent) || !event.isTrusted || !(error instanceof Error)) return {};
+  try {
+    // Check a fresh stack first: V8 includes the error message, which can imitate frames.
+    const probe = new Error('Deep trace stack probe').stack;
+    if (typeof probe !== 'string' || probe.length > MAX_GLOBAL_ERROR_STACK_CHARS) return {};
+    if (JSC_STACK_FRAME.exec(probe.split('\n', 1)[0] ?? '')?.[1] !== import.meta.url) return {};
+
+    const stack: unknown = error.stack;
+    if (typeof stack !== 'string' || stack.length > MAX_GLOBAL_ERROR_STACK_CHARS) return {};
+    const data: DeepTraceData = {};
+    let index = 0;
+    for (const frame of stack.split('\n')) {
+      const match = JSC_STACK_FRAME.exec(frame);
+      if (!match) return {};
+      const [, url, lineText, columnText] = match;
+      if (!url) continue; // Native frame.
+      const line = Number(lineText);
+      const column = Number(columnText);
+      if (!Number.isSafeInteger(line) || line < 1 || !Number.isSafeInteger(column) || column < 1) {
+        return {};
+      }
+      // Validate the full stack even after collecting six pairs for the recorder's module.
+      if (url !== import.meta.url || index === MAX_GLOBAL_ERROR_FRAMES) continue;
+      index += 1;
+      data[`frame_${index}_line`] = line;
+      data[`frame_${index}_column`] = column;
+    }
+    return data;
+  } catch {
+    // Leave the original error fields intact if stack access fails.
+    return {};
+  }
+};
+
 const startGlobalCapture = (target: Runtime): void => {
   const removers: Array<() => void> = [];
   const listen = (
@@ -1048,20 +1134,24 @@ const startGlobalCapture = (target: Runtime): void => {
       stop(target, true);
     }
   };
-  const error = (event: ErrorEvent) =>
+  const error = (event: ErrorEvent) => {
+    if (!isDeepTraceRecording()) return;
+    const thrown: unknown = event.error;
     recordDeepTraceEvent(
       'error.global',
       {
         error_code:
           typeof event.message === 'string' && /^ResizeObserver loop\b/i.test(event.message)
             ? RESIZE_OBSERVER_LOOP_ERROR_CODE
-            : getErrorCode(event.error),
+            : getErrorCode(thrown),
         source_code: getSourceCode(event.filename),
         line: event.lineno || 0,
         column: event.colno || 0,
+        ...getGlobalErrorCallSites(event, thrown),
       },
       { flush: true }
     );
+  };
   const rejection = (event: PromiseRejectionEvent) =>
     recordDeepTraceEvent(
       'error.unhandled_rejection',
@@ -1127,6 +1217,10 @@ const startGlobalCapture = (target: Runtime): void => {
       primary: event.isPrimary,
       pointer_count: event.pointerType === 'touch' ? 1 : 0,
     });
+    if (action.surface === 'timeline' && event.target instanceof Element) {
+      const contact = readFinishedWorkContact(event.target);
+      if (contact) recordDeepTraceEvent(FINISHED_WORK_CONTACT_EVENT, contact);
+    }
   };
 
   for (const [type, name] of Object.entries(KEYBOARD_TRACE_EVENTS)) {
@@ -1313,6 +1407,11 @@ const start = (target: Runtime): void => {
   target.lastRoute = undefined;
   startGlobalCapture(target);
   startPerformanceCapture(target);
+  if (TRACE_REACT) {
+    target.reactDepth = startReactDepthCapture((data, flush) => {
+      captureEvent(target, REACT_DEPTH_EVENT, data, flush);
+    });
+  }
   recordDeepTraceEvent('trace.session.start', undefined, { flush: true });
   recordDeepTraceEvent(`trace.build.${APP_BUILD_VERSION === 'unknown' ? 'unknown' : 'known'}`);
 };
@@ -1368,6 +1467,10 @@ const stopCapture = (target: Runtime): void => {
   target.loopTimer = undefined;
   target.loafObserver?.disconnect();
   target.loafObserver = undefined;
+  if (TRACE_REACT) {
+    target.reactDepth?.stop();
+    target.reactDepth = undefined;
+  }
 };
 
 const releaseDatabase = (opening = databaseOpening): void => {
@@ -1405,6 +1508,7 @@ const withAbnormalDatabase = async <T>(
 const stop = (target: Runtime, clearUnavailable = false): void => {
   const wasStarting = target.starting;
   target.activationSequence += 1;
+  syncSaveTraceEpoch += 1;
   if (target.enabled) {
     recordDeepTraceEvent('trace.session.stop', undefined, { flush: true });
   }
@@ -1856,11 +1960,13 @@ const clearAbnormalStore = async (storage: Storage | undefined): Promise<void> =
 };
 
 export const clearDeepTrace = async (): Promise<void> => {
+  syncSaveTraceEpoch += 1;
   const target = runtime;
   const storage = target?.storage ?? getSafeLocalStorage();
   if (target) {
     // Clearing affects the memory tail at invocation. Events arriving while
     // persistent deletion waits are new evidence and must survive it.
+    if (TRACE_REACT) target.reactDepth?.clear();
     target.memory.clear();
     target.memoryBytes = 0;
     target.droppedMemoryEvents = 0;

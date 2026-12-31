@@ -42,6 +42,21 @@ describe('advanceHistoryStack', () => {
     expect(previous(walk(['home', 'POP'], ['list', 'PUSH'], ['room', 'PUSH']))).toBe('/list/');
   });
 
+  it('keeps the destination origin only across same-page replacements', () => {
+    const from = walk(['thread', 'POP']);
+    const initial = { ...entry('usage'), returnToOrigin: true };
+    const shown = advanceHistoryStack(from, initial, 'PUSH');
+    const changed = advanceHistoryStack(
+      shown,
+      { ...initial, key: 'filter', search: '?tab=detail', returnToOrigin: undefined },
+      'REPLACE'
+    );
+    expect(changed.entries[changed.index]?.returnToOrigin).toBe(true);
+    expect(previous(changed)).toBe('/thread/');
+    const elsewhere = advanceHistoryStack(changed, entry('home'), 'REPLACE');
+    expect(elsewhere.entries[elsewhere.index]?.returnToOrigin).toBeUndefined();
+  });
+
   it('follows back and forward steps to entries it has seen', () => {
     const stack = walk(['home', 'POP'], ['list', 'PUSH'], ['room', 'PUSH'], ['list', 'POP']);
     expect(stack.index).toBe(1);

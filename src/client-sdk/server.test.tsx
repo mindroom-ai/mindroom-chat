@@ -773,12 +773,13 @@ describe('useMindroomServerStatus', () => {
       answers.route.mockImplementationOnce(() => {
         throw new TypeError('direct connection lost');
       });
-      matrix.onHttp.mockImplementationOnce((request) =>
+      matrix.onHttp.mockImplementationOnce((request) => {
+        matrix.restart();
         matrix.reply(request, {
           v: 1,
           error: { code: 'epoch_mismatch', message: 'Server restarted.', retryable: true },
-        })
-      );
+        });
+      });
       const path = '/api/github/request';
       const init = { method: 'post', body };
       const response = await found[method](path, init);

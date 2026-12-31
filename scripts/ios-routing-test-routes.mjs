@@ -19,7 +19,15 @@ export const ROUTE_PARAM_SAMPLES = {
   spaceIdOrAlias: ['!space:mindroom.chat', '#space:matrix.org'],
   eventId: ['$event:matrix.org'],
   page: ['general'],
+  family: ['settings'],
+  target: ['appearance'],
   pluginId: ['example'],
+};
+
+const WILDCARD_SAMPLES = {
+  // Use a path longer than the ranked destination family and target routes.
+  '/ui/*': 'room/panel/subagents',
+  '/p/:pluginId/*': 'files/a/b.txt',
 };
 
 /** Every concrete path of the patterns, in their order, without duplicates. */
@@ -33,7 +41,7 @@ export const routeExamples = (patterns, samples = ROUTE_PARAM_SAMPLES) => {
     const fillings = params.reduce(
       (partial, { name, values }) =>
         partial.flatMap((filled) => values.map((value) => ({ ...filled, [name]: value }))),
-      [{}]
+      [{ '*': WILDCARD_SAMPLES[pattern] }]
     );
     return fillings.map((filled) => generatePath(pattern, filled));
   });

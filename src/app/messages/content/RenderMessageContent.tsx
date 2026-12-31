@@ -1,3 +1,4 @@
+import { MessageDestinationSourceContext } from '../../rich-text/messageDestinationLinks';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { CSSProperties, ReactNode, isValidElement, lazy, Suspense, useMemo } from 'react';
@@ -56,15 +57,13 @@ import { ToolCallsFold } from '../agent-run/ToolCallsFold';
 import { readCallRow } from '../../matrix/protocol/callRow';
 import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
 import { useMessageBodyFormatter } from '../../plugins/messageBodyFormatters';
-import { useMessageLinkMatcher } from '../../plugins/messageLinks';
 import { useMessageRenderer, type PluginEvent } from '../../plugins/messageRenderers';
 import { PluginMessageContent } from './PluginMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
-import { usePluginClientConfig } from '../../plugins/pluginConfig';
-import { registeredPlugins } from '../../plugins/registry';
 import { revealDirectionControls } from '../../ui/directional';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import { getLongTextSource } from '../../matrix/protocol/longText';
 
 const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
@@ -132,16 +131,15 @@ type RenderMessageContentProps = BodyOptions & {
 
 type Content = Record<string, unknown>;
 
-/** One homeserver preview per link not handled by a plugin, requested as of the sent time. */
+/** One homeserver card per eligible link, requested as of the sent time. */
 function UrlPreviewList({ urls, sentAt }: { urls: string[]; sentAt: number }) {
-  const clientConfig = usePluginClientConfig();
-  const matchMessageLink = useMessageLinkMatcher(registeredPlugins, clientConfig);
-  const previewUrls = urls.filter((url) => !matchMessageLink(url));
-  if (previewUrls.length === 0) return null;
-  const cards = previewUrls.map((url) => (
-    <UrlPreviewCard key={url} url={url} ts={sentAt} compact={previewUrls.length > 1} />
-  ));
-  return <UrlPreviewHolder>{cards}</UrlPreviewHolder>;
+  return (
+    <UrlPreviewHolder>
+      {urls.map((url) => (
+        <UrlPreviewCard key={url} url={url} ts={sentAt} compact={urls.length > 1} />
+      ))}
+    </UrlPreviewHolder>
+  );
 }
 
 /**
@@ -525,7 +523,7 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
   const sender = mEvent?.getSender();
   const type = eventType ?? mEvent?.getType();
   const event: PluginEvent | undefined =
-    sender && !props.passive
+    sender && !props.passive && (!mEvent || !isToolApprovalEvent(mEvent))
       ? {
           eventId: eventId ?? mEvent?.getId(),
           roomId: roomId ?? mEvent?.getRoomId(),
@@ -578,15 +576,26 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
       fallbackActions={fallbackActions}
     />
   );
-  return plugin && event ? (
-    <PluginMessageContent
-      {...plugin}
-      event={event}
-      fallback={core}
-      wrapBody={props.wrapTextBody}
-      fallbackActions={fallbackActions}
-    />
-  ) : (
-    core
+  const rendered =
+    plugin && event ? (
+      <PluginMessageContent
+        {...plugin}
+        event={event}
+        fallback={core}
+        wrapBody={props.wrapTextBody}
+        fallbackActions={fallbackActions}
+      />
+    ) : (
+      core
+    );
+  return (
+    <MessageDestinationSourceContext
+      value={{
+        roomId: roomId ?? mEvent?.getRoomId(),
+        threadId: props.threadId ?? mEvent?.threadRootId,
+      }}
+    >
+      {rendered}
+    </MessageDestinationSourceContext>
   );
 }

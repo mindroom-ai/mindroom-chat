@@ -49,14 +49,14 @@ export const addPackImages = (
   pack: PackContent,
   images: ReadonlyArray<{ shortcode: string; image: PackImage }>
 ): PackContent => {
-  const next: PackImages = { ...imagesOf(pack) };
-  const taken = new Set(Object.keys(next));
+  const entries = Object.entries(imagesOf(pack));
+  const taken = new Set(entries.map(([shortcode]) => shortcode));
   images.forEach(({ shortcode, image }) => {
     const free = freeShortcode(taken, shortcode);
     taken.add(free);
-    next[free] = image;
+    entries.push([free, image]);
   });
-  return { ...pack, images: next };
+  return { ...pack, images: Object.fromEntries(entries) };
 };
 
 /** What the edit form of one image changes. */
@@ -89,44 +89,47 @@ export const changePackImage = (
   const body = changes.body.trim();
   if (body) changed.body = body;
   if (changes.usage) changed.usage = optionToUsage(changes.usage);
-  const next: PackImages = {};
-  Object.entries(images).forEach(([shortcode, image]) => {
-    if (shortcode === from) next[changes.shortcode] = changed;
-    else next[shortcode] = image;
-  });
+  const next = Object.fromEntries(
+    Object.entries(images).map((entry): [string, PackImage] =>
+      entry[0] === from ? [changes.shortcode, changed] : entry
+    )
+  );
   return { ...pack, images: next };
 };
 
 /** The pack without the images under `shortcodes`. */
-export const removePackImages = (
-  pack: PackContent,
-  shortcodes: ReadonlySet<string>
-): PackContent => {
-  if (shortcodes.size === 0) return pack;
-  const next: PackImages = {};
-  Object.entries(imagesOf(pack)).forEach(([shortcode, image]) => {
-    if (!shortcodes.has(shortcode)) next[shortcode] = image;
-  });
-  return { ...pack, images: next };
+export const removePackImages = (pack: PackContent, shortcodes: Iterable<string>): PackContent => {
+  const images = imagesOf(pack);
+  let next: PackImages | undefined;
+  for (const shortcode of shortcodes) {
+    if (!Object.hasOwn(images, shortcode)) continue;
+    next ??= { ...images };
+    delete next[shortcode];
+  }
+  return next ? { ...pack, images: next } : pack;
 };
 
-/** What the pack details form changes; an empty string removes the field. */
-export type PackMetaChanges = {
-  name: string;
-  attribution: string;
-  avatarUrl: string | undefined;
-};
+const PACK_META_FIELDS = [
+  'display_name',
+  'attribution',
+  'avatar_url',
+] as const satisfies readonly (keyof PackMeta)[];
+type EditableMetaField = (typeof PACK_META_FIELDS)[number];
+
+/** The form submits every editable field, including cleared ones. */
+export type PackMetaChanges = Record<EditableMetaField, string | undefined>;
+
+/** Only the fields that the metadata form submits. */
+export const packMetaFields = ({ pack }: PackContent): PackMetaChanges =>
+  Object.fromEntries(PACK_META_FIELDS.map((field) => [field, pack?.[field]])) as PackMetaChanges;
 
 /** The pack with its name, attribution and avatar set; its usage and other fields stay. */
 export const changePackMeta = (pack: PackContent, changes: PackMetaChanges): PackContent => {
   const meta: PackMeta = { ...pack.pack };
-  delete meta.display_name;
-  delete meta.avatar_url;
-  delete meta.attribution;
-  const name = changes.name.trim();
-  const attribution = changes.attribution.trim();
-  if (name) meta.display_name = name;
-  if (changes.avatarUrl) meta.avatar_url = changes.avatarUrl;
-  if (attribution) meta.attribution = attribution;
+  for (const field of PACK_META_FIELDS) {
+    const value = field === 'avatar_url' ? changes[field] : changes[field]?.trim();
+    if (value) meta[field] = value;
+    else delete meta[field];
+  }
   return { ...pack, pack: meta };
 };

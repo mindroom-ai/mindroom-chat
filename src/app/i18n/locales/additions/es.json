@@ -226,6 +226,8 @@
       "privacyNote": "Solo se muestra a quienes tienen una confirmación de lectura pública para este mensaje o uno posterior. No aparecen quienes las mantienen privadas o las han desactivado. Una confirmación no garantiza que la persona haya leído el contenido o se haya dado por enterada."
     },
     "imagePackContent": {
+      "staleDraft": "Este paquete cambió en otro lugar. Selecciona «Restablecer» para ver la versión más reciente y descartar tus cambios.",
+      "staleForm": "Este paquete cambió en otro lugar. Selecciona «Cancelar» en el editor para conservar los cambios pendientes del paquete.",
       "uploadFailed": "No se pudieron subir las imágenes. Inténtalo de nuevo.",
       "noImages": "Aún no hay imágenes."
     },
@@ -614,25 +616,68 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "Invitaciones",
+      "featured": "Salas destacadas",
+      "search": "Buscar mensajes",
+      "joinRoom": "Unirse a una sala",
+      "directCreate": "Iniciar un chat directo",
+      "members": "Miembros",
+      "roomSettings": "Ajustes de la sala",
+      "general": "General",
+      "mindroom": "MindRoom",
+      "permissions": "Permisos",
+      "emojisStickers": "Emojis y stickers",
+      "triggers": "Activadores",
+      "schedules": "Tareas programadas",
+      "pins": "Mensajes fijados",
+      "jumpToTime": "Ir a una fecha y hora",
+      "commandPalette": "Buscar cualquier cosa",
+      "shortcuts": "Atajos de teclado",
+      "help": "Ayuda y guías",
+      "agents": "Agentes",
+      "models": "Modelos",
+      "keys": "Claves API",
+      "contacts": "Contactos",
+      "apps": "Aplicaciones",
+      "pluginPanel": "Panel de sala de un complemento activado",
+      "pluginPage": "Página de un complemento activado",
+      "openLink": "Enlace interno de la aplicación",
+      "noticeTitle": "No se puede abrir este destino",
+      "unfinishedWork": "Termina o cancela lo que estás haciendo y vuelve a intentarlo.",
+      "unknown": "Esta versión de MindRoom Chat no reconoce este destino.",
+      "invalid": "Este destino tiene opciones no válidas o no compatibles.",
+      "platform": "Este destino no está disponible en esta plataforma.",
+      "unavailable": "Este destino no está disponible aquí.",
+      "roomRequired": "Abre una sala a la que te hayas unido para usar este destino.",
+      "roomUnavailable": "La sala o el hilo de destino no está disponible.",
+      "pluginUnavailable": "Ningún complemento activado ofrece este destino.",
+      "permission": "No tienes permiso para abrir este destino aquí.",
+      "agentScope": "La solicitud no coincide con la sala, el hilo o el agente correspondiente.",
+      "locked": "Libera el control del ordenador antes de abrir una solicitud de un agente."
+    },
     "desktopProfiles": {
-      "title": "Perfiles",
+      "title": "Aplicaciones separadas",
       "close": "Cerrar",
-      "description": "Cada perfil abre una aplicación independiente con su propio icono y sus propias cuentas.",
-      "current": "Actual",
+      "description": "Cada aplicación separada tiene su propio icono y sus propias cuentas.",
+      "current": "Esta aplicación",
       "open": "Abrir",
       "edit": "Editar",
-      "name": "Nombre del perfil",
+      "name": "Nombre de la aplicación",
       "icon": "Icono de la aplicación",
       "chooseImage": "Elegir imagen…",
       "openOnLaunch": "Abrir al iniciar",
       "delete": "Eliminar",
       "cancel": "Cancelar",
       "save": "Guardar",
-      "create": "Nuevo perfil",
+      "create": "Nueva aplicación separada",
       "confirmDelete": "¿Eliminar {{name}} y sus cuentas y datos locales de este dispositivo?",
-      "running": "Cierra este perfil antes de eliminarlo.",
+      "running": "Cierra esta aplicación antes de eliminarla.",
       "invalidImage": "Elige un PNG o JPEG de hasta 10 MB y de entre 64 y 8192 píxeles por lado.",
-      "error": "No se pudo completar la acción del perfil. Inténtalo de nuevo.",
+      "error": "No se pudo completar la acción en la aplicación separada. Inténtalo de nuevo.",
+      "openAccountAria": "Abrir {{name}} como aplicación separada",
+      "manage": "Aplicaciones separadas…",
+      "accountCopy": "Esta cuenta tiene su propia aplicación. Verifica esa aplicación y comprueba sus mensajes cifrados antes de eliminar esta copia.",
       "presets": {
         "teal": "Verde azulado",
         "cobalt": "Azul cobalto",
@@ -660,6 +705,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Tema del espacio de trabajo",
+        "glassBlur": "Desenfoque del vidrio",
+        "resetGlassBlur": "Restablecer",
         "conversations": "Conversaciones",
         "applyThemeToConversations": "Aplicar el tema a las conversaciones",
         "applyThemeDescription": "Usa los colores del espacio de trabajo en toda la aplicación, incluidas las conversaciones.",
@@ -787,6 +834,7 @@
       "keywords": {
         "theme": "modo oscuro, modo claro, modo noche, colores",
         "zoom": "tamaño del texto, tamaño de letra, escala, más grande, más pequeño",
+        "glassBlur": "difuminado, vidrio esmerilado, transparencia, fondo, menús",
         "layout": "burbujas, compacto, moderno, densidad",
         "language": "traducción, configuración regional",
         "time": "reloj, AM, PM, fecha, hora",
@@ -918,6 +966,8 @@
       "options": "Opciones de mensajes directos"
     },
     "spaceNav": {
+      "openingPage": "Abrir el espacio en",
+      "resumeOpeningPage": "Última vista",
       "toggleSpaceRooms": "Mostrar u ocultar las salas de {{name}}",
       "allThreadsIn": "Todos los hilos de {{name}}",
       "overview": "Resumen",
@@ -931,6 +981,7 @@
       "newSubspace": "Nuevo subespacio",
       "addExistingSubspace": "Añadir subespacio existente",
       "addToSpace": "Añadir a {{name}}",
+      "addToSpaceMenu": "Añadir al espacio",
       "subspaceOptions": "Opciones de {{name}}"
     },
     "calls": {
@@ -2007,6 +2058,24 @@
       "mismatch": "El servidor de origen muestra una clave distinta para este dispositivo.",
       "exportFailed": "No se pudieron exportar las claves de las salas. Inténtalo de nuevo."
     },
+    "matrixAccount": {
+      "title": "Conectar mi cuenta de Matrix",
+      "accountTitle": "Cuenta de Matrix",
+      "description": "Los agentes con la herramienta de Matrix pueden leer y enviar mensajes en tu nombre cuando se lo pidas.",
+      "unavailable": "No se puede iniciar sesión en Matrix en este servidor.",
+      "checkFailed": "No se pudo comprobar tu conexión con Matrix.",
+      "updateFailed": "No se pudo actualizar tu conexión con Matrix.",
+      "reconnect": "Volver a conectar",
+      "expired": "Tu inicio de sesión en Matrix ha caducado.",
+      "disconnectTitle": "¿Desconectar tu cuenta de Matrix?",
+      "disconnectDescription": "MindRoom eliminará el inicio de sesión de Matrix que guardó.",
+      "expires": "El código caduca el:",
+      "instructions": "Copia el código y abre la página de inicio de sesión de Matrix.",
+      "copyFailed": "Copia el código manualmente.",
+      "open": "Abrir el inicio de sesión de Matrix",
+      "unavailableLink": "Enlace no disponible",
+      "waiting": "Esperando el inicio de sesión…"
+    },
     "connectionsHost": {
       "saveServer": "Elige y guarda un servidor de MindRoom de confianza para esta cuenta en este dispositivo antes de gestionar las conexiones.",
       "chooseServer": "Elige un servidor de MindRoom para gestionar sus conexiones.",
@@ -2333,6 +2402,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "En ejecución desde hace {{duration}}",
         "toolCallFailed": "No se completó",
+        "toolCallNoResult": "Sin resultado en esta respuesta",
         "toolCallsAlsoFailed": "· sin completar: {{failed}}",
         "toolCallsRanFailed_one": "Se ejecutó {{count}} llamada a herramienta · sin completar: {{failed}}",
         "toolCallsRanFailed_many": "Se ejecutaron {{count}} llamadas a herramientas · sin completar: {{failed}}",
@@ -2557,6 +2627,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Continuó en segundo plano",
       "resumed": "Reanudado",
       "jobAge": "Edad de la tarea",
       "turnElapsed": "Este turno",
@@ -2856,6 +2927,8 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Seleccionado",
+        "checkingAvailability": "Comprobando la disponibilidad de los modelos…",
         "useRoomModel": "Usar el modelo de la sala",
         "currentChoiceUnknown": "Aún no se sabe qué modelo usa este hilo.",
         "effort": "Esfuerzo",
@@ -3091,7 +3164,6 @@
     "replyInThread": "Responder en el hilo…",
     "newThread": "Nuevo hilo…",
     "newThreadIn": "Nuevo hilo en {{room}}…",
-    "modelChangeDraftEdited": "El borrador cambió mientras se esperaba el cambio de modelo. Revísalo y vuelve a enviarlo.",
     "modelChangePending": "No se envió. Espera a que termine el cambio de modelo y vuelve a enviar el mensaje.",
     "modelChangeNotConfirmed": "Tu mensaje no se envió porque no se confirmó el cambio de modelo.",
     "modelChangeSending": "Se enviará tras el cambio de modelo…",
@@ -3197,14 +3269,16 @@
     "room": "Sala",
     "findAnything": "Buscar cualquier cosa",
     "messageSearch": {
-      "searching": "Buscando mensajes…",
+      "noExact": "No hay coincidencias exactas en los primeros resultados del servidor.",
       "hint": "Escribe para buscar mensajes en todas tus salas.",
       "encrypted": "El servidor no puede buscar en salas cifradas.",
       "seeAll": "Ver todos los resultados",
+      "showMore": "Mostrar más mensajes",
       "seeAllDescription": "Abrir la búsqueda de mensajes con filtros",
       "thread": "Hilo"
     },
     "peopleSearch": {
+      "more": "Más personas",
       "failed": "No se pudo buscar personas en el servidor.",
       "messageUserId": "Enviar un mensaje a {{userId}}"
     },
@@ -3627,7 +3701,7 @@
       },
       "pinAndTag": {
         "title": "Fijar y etiquetar",
-        "text": "Pulsa la chincheta en una tarjeta, o «Fijar hilo» en «Opciones del hilo» (⋯), para mantener un hilo arriba. «Editar etiquetas», en «Opciones del hilo», etiqueta un hilo, y puedes filtrar por etiqueta."
+        "text": "Pulsa la chincheta en una tarjeta, o «Fijar en la sala» en «Opciones del hilo» (⋯), para mantener un hilo arriba. «Editar etiquetas», en «Opciones del hilo», etiqueta un hilo, y puedes filtrar por etiqueta."
       },
       "filters": {
         "title": "Los filtros ocultan los hilos resueltos",
@@ -3835,6 +3909,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Abrir las tareas programadas: {{schedules}}",
     "thisThread": "Este hilo",
     "elsewhereInRoom": "En otras partes de esta sala",
     "filterAll": "Todas",
@@ -4031,32 +4106,33 @@
     "close": "Cerrar búsqueda"
   },
   "recall": {
+    "automaticNotice": "La búsqueda por significado está activada con {{host}}.",
+    "meaningOffer": "Buscar también por significado con {{host}}",
+    "meaningDisclosure": "Envía tus búsquedas y los mensajes y títulos de salas sin cifrar, incluidos los mensajes directos.",
+    "turnMeaningOn": "Activar",
+    "turnMeaningOff": "Desactivar la búsqueda por significado",
+    "dismissMeaning": "Descartar",
     "title": "Buscar en el historial descargado",
-    "description": "Encuentra mensajes antiguos y títulos de hilos en la búsqueda. Solo incluye el historial disponible para esta cuenta en este dispositivo.",
+    "description": "La búsqueda por palabras clave está activada de forma predeterminada. Encuentra mensajes antiguos y títulos de hilos con «Buscar cualquier cosa», usando el historial de este dispositivo.",
     "off": "Desactivado",
     "keywords": "Palabras clave",
     "meaning": "Palabras clave + significado",
-    "section": "De tu historial",
     "coverage": "Salas indexadas: {{rooms}} · Títulos de hilos: {{titles}} · Mensajes: {{passages}}",
     "semanticCoverage": "Fragmentos para la búsqueda por significado: {{count}}",
-    "warming": "Buscando en el historial descargado",
     "partial": "Algunos mensajes antiguos solo aparecen en las búsquedas después de descargar el historial de la sala.",
     "missingKeys": "Faltan las claves de cifrado de algunos mensajes.",
     "offline": "Mostrando el historial descargado",
-    "noMatches": "No hay coincidencias en el historial indexado",
     "limited": "La búsqueda en el historial está limitada en este dispositivo.",
     "unavailable": "Búsqueda por significado no disponible. Se muestran coincidencias por palabras clave.",
     "paused": "Búsqueda por significado en pausa. Se muestran coincidencias por palabras clave.",
     "changed": "El proveedor de búsqueda cambió. Revisa los ajustes.",
     "messageUnavailable": "Mensaje no disponible.",
     "related": "Relacionado",
-    "settings": "Ajustes de búsqueda en el historial",
     "download": "Incluir más historial",
     "admissionRoom": "Sala de acceso",
     "admissionDescription": "Si se necesita una sala para acceder, elige una a la que te hayas unido y donde un agente anuncie este servidor.",
     "instanceAccess": "Acceso a toda la instancia",
     "admissionUnavailable": "Sala de acceso no disponible",
-    "roomDownload": "Descargar más historial de esta sala",
     "downloadDescription": "Elige «Todas las salas» para ampliar las descargas automáticas. Descarga mensajes más antiguos en los ajustes sin conexión de la sala. Los mensajes y archivos ocupan espacio. Descargar todos los archivos consume más datos.",
     "provider": "Proveedor de vectores",
     "custom": "Punto de conexión personalizado compatible con OpenAI",

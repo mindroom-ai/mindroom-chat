@@ -1,8 +1,12 @@
+import { useOpenConnections } from '../destinations/useOpenConnections';
+import { useOpenSettings } from '../navigation/useOpenSettings';
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Box, Spinner, Text } from 'folds';
+import { IconArrowLeft, IconPlug } from '@tabler/icons-react';
+import { Box, Text } from 'folds';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
 import { recoveryDialogAtom } from '../navigation/recoveryDialog';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -11,11 +15,14 @@ import { lazyPart } from '../lib/lazyPart';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { isBundledApp } from '../lib/nativeShell';
 import { useActiveSession } from '../matrix/session/useSessionStore';
-import { historyPageOf, previousHistoryOrigin, type HistoryPage } from '../routes/historyStack';
-import { settingsModalAtom } from '../navigation/settingsModal';
+import {
+  historyPageOf,
+  previousHistoryOrigin,
+  useDestinationReturnActive,
+  type HistoryPage,
+} from '../routes/historyStack';
 import { SettingsPages } from '../navigation/settingsPages';
 import {
-  getConnectionsPath,
   getConnectionsView,
   getHomePath,
   isConnectionsHandoff,
@@ -38,8 +45,10 @@ import * as css from './ConnectionsRoute.css';
 
 const ConnectionsWorkspace = lazyPart<ConnectionsWorkspaceProps>(
   async () => {
-    const { ConnectionsWorkspace: Workspace } = await import('@mindroom/connections-ui');
-    await import('@mindroom/connections-ui/style.css');
+    const [{ ConnectionsWorkspace: Workspace }] = await Promise.all([
+      import('@mindroom/connections-ui'),
+      import('@mindroom/connections-ui/style.css'),
+    ]);
     return { default: Workspace };
   },
   ({ onBack, serverPicker, retryLoad }) => (
@@ -58,8 +67,10 @@ function SignedInConnections() {
   const { t } = useTranslation();
   const { search } = useLocation();
   const routerNavigate = useNavigate();
+  const returning = useDestinationReturnActive();
+  const openConnection = useOpenConnections();
   const theme = useTheme();
-  const openSettings = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const origins = useConnectionsServerOrigins();
   const bundled = isBundledApp();
   const { urls, pending, retry } = useConnectionsHandoffServers(!bundled);
@@ -80,17 +91,22 @@ function SignedInConnections() {
   const transport = useConnectionsTransport(origin);
   const view = getConnectionsView(search);
   const agentName = params.get('agent') || undefined;
+  // These workspace views call onBack instead of navigating inside Connections.
+  const workspaceReturnsToChat = view === 'overview' || (view === 'agents' && !agentName);
 
   const onBack = () => {
+    if (returning) {
+      void routerNavigate(-1);
+      return;
+    }
     const previous = previousHistoryOrigin(({ pathname }) => !isConnectionsPath(pathname));
     if (previous) void routerNavigate(-previous.steps);
     else void routerNavigate(getHomePath(), { replace: true });
   };
   const navigate: ConnectionsWorkspaceProps['navigate'] = (nextView, nextAgent) => {
     if (nextView === view && nextAgent === agentName) return;
-    const path = getConnectionsPath(nextView, { server: origin, agent: nextAgent });
     if (view === 'overview') {
-      void routerNavigate(path);
+      openConnection(nextView, { server: origin, agent: nextAgent });
       return;
     }
     const sameWorkspace = ({ pathname, search: previousSearch }: HistoryPage) => {
@@ -105,7 +121,7 @@ function SignedInConnections() {
     );
     const hasOverview = previous && sameWorkspace(historyPageOf(previous.path));
     if (nextView === 'overview' && hasOverview) void routerNavigate(-previous.steps);
-    else void routerNavigate(path, { replace: !hasOverview });
+    else openConnection(nextView, { server: origin, agent: nextAgent }, !hasOverview);
   };
   const serverPicker =
     choices.length > 1 || (!selected && choices.length !== 0) ? (
@@ -117,7 +133,7 @@ function SignedInConnections() {
           const next = choices.find((candidate) => candidate === event.currentTarget.value);
           if (next && next !== selected) {
             // A named agent is scoped to the old origin, so don't carry it to the new backend.
-            void routerNavigate(getConnectionsPath(view, { server: next }), { replace: true });
+            openConnection(view, { server: next }, true);
           }
         }}
       >
@@ -130,10 +146,16 @@ function SignedInConnections() {
           </option>
         ))}
       </NativeSelect>
-    ) : selected ? (
+    ) : null;
+  const serverLabel =
+    !serverPicker && selected ? (
       <Text size="T200" className={css.ServerOrigin}>
         {selected}
       </Text>
+    ) : null;
+  const browserFallback =
+    selected && !origin ? (
+      <ConnectionsBrowserFallback key={selected} origin={selected} {...{ view, agentName }} />
     ) : null;
   const selectionMessage =
     choices.length === 0
@@ -144,34 +166,32 @@ function SignedInConnections() {
 
   return (
     <Page>
-      <div className={css.HostSurface} data-theme={theme.kind}>
+      <div
+        className={css.HostSurface}
+        data-theme={theme.kind}
+        data-embedded-connections={transport ? '' : undefined}
+        data-page-back-owner={workspaceReturnsToChat ? '' : undefined}
+      >
         {transport ? (
           <ScopedConnections
             key={transport.scopeKey}
-            {...{ transport, view, agentName, navigate, onBack, serverPicker }}
+            {...{ transport, view, agentName, navigate, onBack, serverPicker, serverLabel }}
           />
+        ) : pending || (origin && !retry) ? (
+          <HostLoading
+            onBack={onBack}
+            serverPicker={serverPicker ?? (browserFallback && serverLabel)}
+          >
+            {browserFallback}
+          </HostLoading>
         ) : (
-          <HostStatus {...{ onBack, serverPicker }}>
-            {origin && !pending && <LoadingConnections />}
-            <ConnectionsConfigStatus {...{ pending, retry }}>
+          <HostStatus onBack={onBack} serverPicker={serverPicker ?? serverLabel}>
+            <ConnectionsConfigStatus pending={false} retry={retry}>
               {!selected && <Text size="T300">{t(selectionMessage)}</Text>}
             </ConnectionsConfigStatus>
-            {selected && !origin && (
-              <ConnectionsBrowserFallback
-                key={selected}
-                origin={selected}
-                {...{ view, agentName }}
-              />
-            )}
-            {!pending && !retry && origins.length === 0 && (
-              <KitButton
-                onClick={() =>
-                  openSettings({
-                    initialPage: SettingsPages.MindroomPage,
-                    initialSetting: 'computerServerInUse',
-                  })
-                }
-              >
+            {browserFallback}
+            {!retry && origins.length === 0 && (
+              <KitButton onClick={() => openSettings({ initialSetting: 'computerServerInUse' })}>
                 {t('commandPalette.actions.openSettings')}
               </KitButton>
             )}
@@ -226,13 +246,15 @@ type ScopedProps = Pick<
   'view' | 'agentName' | 'navigate' | 'onBack' | 'serverPicker'
 > & {
   transport: ConnectionsTransport;
+  serverLabel: ReactNode;
 };
 
-function ScopedConnections({ transport, ...props }: ScopedProps) {
+function ScopedConnections({ transport, serverPicker, serverLabel, ...props }: ScopedProps) {
   const { t } = useTranslation();
+  const locale = useAppLanguageCode();
   const mx = useMatrixClient();
   const openRecovery = useSetAtom(recoveryDialogAtom);
-  const openSettings = useSetAtom(settingsModalAtom);
+  const openSettings = useOpenSettings();
   const agentDevice = useMemo(
     () =>
       createAgentDeviceHost(
@@ -262,11 +284,8 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
     return () => controller.abort();
   }, [transport, attempt]);
 
-  const loading = (
-    <HostStatus {...props}>
-      <LoadingConnections />
-    </HostStatus>
-  );
+  const loading = <HostLoading onBack={props.onBack} serverPicker={serverPicker} />;
+  const statusProps = { onBack: props.onBack, serverPicker: serverPicker ?? serverLabel };
   if (!state) return loading;
   const { view, agentName } = props;
   const browserFallback = (
@@ -275,7 +294,7 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
   if ('failure' in state) {
     const { failure } = state;
     return (
-      <HostStatus {...props}>
+      <HostStatus {...statusProps}>
         <Text as="p" size="T300" role="alert">
           {t(`mindroomUi.connectionsHost.${failure}`)}
         </Text>
@@ -302,9 +321,40 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
       )}
       <ConnectionsWorkspace
         {...props}
+        serverPicker={statusProps.serverPicker}
         backendOrigin={transport.origin}
         request={transport.request}
         agentDevice={agentDevice}
+        matrixAccount={{
+          locale,
+          text: {
+            title: t('mindroomUi.matrixAccount.title'),
+            accountTitle: t('mindroomUi.matrixAccount.accountTitle'),
+            description: t('mindroomUi.matrixAccount.description'),
+            unavailable: t('mindroomUi.matrixAccount.unavailable'),
+            checkFailed: t('mindroomUi.matrixAccount.checkFailed'),
+            updateFailed: t('mindroomUi.matrixAccount.updateFailed'),
+            connect: t('featureUi.watch.connect'),
+            reconnect: t('mindroomUi.matrixAccount.reconnect'),
+            expired: t('mindroomUi.matrixAccount.expired'),
+            disconnect: t('featureUi.watch.disconnect'),
+            disconnectTitle: t('mindroomUi.matrixAccount.disconnectTitle'),
+            disconnectDescription: t('mindroomUi.matrixAccount.disconnectDescription'),
+            retry: t('mindroomUi.usage.retry'),
+            close: t('featureUi.desktopAccess.actions.close'),
+            expires: t('mindroomUi.matrixAccount.expires'),
+            deviceCode: {
+              instructions: t('mindroomUi.matrixAccount.instructions'),
+              copy: t('messageCodeBlock.copy'),
+              copied: t('messageCodeBlock.copied'),
+              copyFailed: t('mindroomUi.matrixAccount.copyFailed'),
+              open: t('mindroomUi.matrixAccount.open'),
+              unavailableLink: t('mindroomUi.matrixAccount.unavailableLink'),
+              waiting: t('mindroomUi.matrixAccount.waiting'),
+              cancel: t('sharedUi.kit.cancel'),
+            },
+          },
+        }}
         identity={state.identity}
         browserAction={browserFallback}
         onExternalLink={(event, url) => {
@@ -316,15 +366,13 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
   );
 }
 
-function HostStatus({
-  onBack,
-  serverPicker,
-  children,
-}: Pick<ScopedProps, 'onBack' | 'serverPicker'> & { children: ReactNode }) {
+type HostChromeProps = Pick<ScopedProps, 'onBack' | 'serverPicker'> & { children?: ReactNode };
+
+function HostStatus({ onBack, serverPicker, children }: HostChromeProps) {
   const { t } = useTranslation();
   return (
     <div className={css.HostStatus}>
-      <KitButton fill="None" onClick={onBack}>
+      <KitButton fill="None" onClick={onBack} data-page-back-owner="">
         {t('mindroomUi.local-mindroom.connect.backToChat')}
       </KitButton>
       <SequenceCard
@@ -343,12 +391,28 @@ function HostStatus({
   );
 }
 
-function LoadingConnections() {
+function HostLoading({ onBack, serverPicker, children }: HostChromeProps) {
   const { t } = useTranslation();
   return (
-    <Box gap="200" alignItems="Center" role="status">
-      <Spinner size="100" variant="Secondary" />
-      <Text size="T300">{t('mindroomUi.connectionsHost.loading')}</Text>
-    </Box>
+    <div className={css.Opening}>
+      <Box gap="300" wrap="Wrap" alignItems="Center">
+        <KitButton
+          className={css.OpeningBack}
+          fill="None"
+          onClick={onBack}
+          data-page-back-owner=""
+          before={<IconArrowLeft size={16} aria-hidden data-directional="" />}
+        >
+          {t('mindroomUi.local-mindroom.connect.backToChat')}
+        </KitButton>
+        {serverPicker}
+        {children}
+      </Box>
+      <div className={css.OpeningStatus} role="status">
+        <IconPlug className={css.OpeningIcon} size="1.625rem" stroke={1.5} aria-hidden />
+        <Text size="T300">{t('mindroomUi.connectionsHost.loading')}</Text>
+        <span className={css.OpeningProgress} aria-hidden />
+      </div>
+    </div>
   );
 }

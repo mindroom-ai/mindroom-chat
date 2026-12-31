@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasListEntry } from '../../canvas/canvasIndexStore';
 import { conversationBehindPanelAtom } from '../../navigation/conversationCover';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { MindroomIcon } from '../../ui/branding/MindroomIcon';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -381,11 +382,15 @@ const renderHeader = async (
       React.createElement(
         Provider,
         { store },
-        React.createElement(RoomViewHeader, {
-          hasMindroomAgents: true,
-          joinRequestCount,
-          ...headerProps,
-        })
+        React.createElement(
+          DestinationTestProvider,
+          { navigate: navigateSpy },
+          React.createElement(RoomViewHeader, {
+            hasMindroomAgents: true,
+            joinRequestCount,
+            ...headerProps,
+          })
+        )
       )
     );
   });
@@ -771,7 +776,9 @@ describe('RoomViewHeader', () => {
     const findMenuItem = (renderer: ReturnType<typeof create>) =>
       renderer.root.findAll(
         (node) =>
-          node.type === 'button' && !node.props['aria-label'] && textOf(node) === 'Show Computer'
+          node.type === 'button' &&
+          !node.props['aria-label'] &&
+          ['Show Computer', 'Hide Computer'].includes(textOf(node))
       );
     const base = { available: true, open: false, shown: false, toggle: true };
     it.each([
@@ -804,7 +811,7 @@ describe('RoomViewHeader', () => {
           ...findButton(renderer, 'Hide Computer'),
         ];
         expect(button).toHaveLength(entry === 'button' ? 1 : 0);
-        expect(findMenuItem(renderer)).toHaveLength(entry === 'menu' ? 1 : 0);
+        expect(findMenuItem(renderer)).toHaveLength(entry === 'none' ? 0 : 1);
         act(() => renderer.unmount());
       }
     );

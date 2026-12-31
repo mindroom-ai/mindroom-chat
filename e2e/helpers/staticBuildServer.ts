@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
@@ -28,6 +28,7 @@ const TYPES: Record<string, string> = {
  * function, asked on every request, so a test can deploy another build in its place.
  * `immutable` picks the paths sent with a year-long `immutable` cache header (by default the hashed
  * files under assets/), so a test can serve a deployment that caches more than those.
+ * `intercept` can take responsibility for a request before the static server answers it.
  * config.json goes out with the recovery password start prompt and the offer of the interface tour
  * off, as the e2e dev and preview servers send it (scripts/e2e-client-config.mjs), so neither
  * covers a fresh account's page; a spec that tests one turns it on with a route of its own.
@@ -37,15 +38,18 @@ export const serveBuild = async (
   {
     publishedVersion,
     immutable = (path: string) => path.startsWith('/assets/'),
+    intercept,
   }: {
     publishedVersion?: () => string | undefined;
     immutable?: (path: string) => boolean;
+    intercept?: (request: IncomingMessage, response: ServerResponse, url: URL) => boolean;
   } = {}
 ): Promise<{ origin: string; close: () => Promise<void> }> => {
   const servedDirectory = typeof directory === 'string' ? () => directory : directory;
   const server = createServer((request, response) => {
-    const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1');
-    const path = normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '');
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (intercept?.(request, response, url)) return;
+    const path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
     const asset = path.startsWith('/assets/');
     const deployed = path === '/version.json' ? publishedVersion?.() : undefined;
     if (deployed !== undefined) {

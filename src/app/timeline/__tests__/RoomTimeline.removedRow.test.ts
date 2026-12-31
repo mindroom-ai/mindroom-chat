@@ -2,17 +2,22 @@ import React from 'react';
 import { Direction, EventStatus, RoomEvent } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { getRangeWithoutRow } from '../../event-store/timeline/timelinePagination';
 import {
   create,
   createControlledRoomTimelineHarness,
   flushAsyncWork,
   getRenderedEventIds,
+  isTimelineAtLiveEndMock,
   loadCachedRoomPaginationTokenMock,
   makeEvent,
   makeRoom,
+  makeThread,
   makeTimeline,
   matrixClientMock,
+  roomTimelineVirtualizerState,
+  scrollType,
+  settingsState,
+  type ViewModeControl,
   virtualPaginatorState,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -58,14 +63,35 @@ const keepEveryListener = (room: TestRoom) => {
 const makeEvents = (count: number, prefix = '$e') =>
   Array.from({ length: count }, (_, index) => makeEvent(`${prefix}${index}`, { ts: index + 1 }));
 
-const renderRoom = async (liveTimeline: TestTimeline) => {
-  const room = makeRoom({ liveTimeline });
+const renderRoom = async (
+  liveTimeline: TestTimeline,
+  initialViewMode?: 'classic',
+  {
+    room = makeRoom({ liveTimeline }),
+    eventId,
+    viewModeControl,
+    scrollElement,
+  }: {
+    room?: TestRoom;
+    eventId?: string;
+    viewModeControl?: ViewModeControl;
+    scrollElement?: object;
+  } = {}
+) => {
   const emit = keepEveryListener(room);
   const { RoomTimeline } = await import('../RoomTimeline');
   const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
   let renderer: ReturnType<typeof create> | undefined;
   await act(async () => {
-    renderer = create(React.createElement(ControlledRoomTimeline, { room }));
+    renderer = create(
+      React.createElement(ControlledRoomTimeline, {
+        room,
+        initialViewMode,
+        eventId,
+        viewModeControl,
+      }),
+      { createNodeMock: (element) => (element.type === scrollType ? scrollElement : null) }
+    );
     await flushAsyncWork();
   });
   return { renderer: renderer!, room, emit };
@@ -83,24 +109,12 @@ const removeFromTimeline = (
   emit(RoomEvent.Timeline, event, room, undefined, true, { timeline });
 };
 
-const windowRange = () => virtualPaginatorState.lastOptions?.range;
+const edges = (renderer: ReturnType<typeof create>) => {
+  const shown = getRenderedEventIds(renderer);
+  return [shown[0], shown.at(-1)];
+};
 
 importBeforeTests(() => import('../RoomTimeline'));
-
-describe('getRangeWithoutRow', () => {
-  it('moves the window up one row when a row above it leaves', () => {
-    expect(getRangeWithoutRow({ start: 4, end: 10 }, 2)).toEqual({ start: 3, end: 9 });
-  });
-
-  it('shortens the window when one of its rows leaves', () => {
-    expect(getRangeWithoutRow({ start: 4, end: 10 }, 4)).toEqual({ start: 4, end: 9 });
-    expect(getRangeWithoutRow({ start: 4, end: 10 }, 9)).toEqual({ start: 4, end: 9 });
-  });
-
-  it('keeps the window when a row below it leaves', () => {
-    expect(getRangeWithoutRow({ start: 4, end: 10 }, 10)).toEqual({ start: 4, end: 10 });
-  });
-});
 
 describe('RoomTimeline rows that leave the room timeline', () => {
   it('drops a removed event from the room at once', async () => {
@@ -127,7 +141,7 @@ describe('RoomTimeline rows that leave the room timeline', () => {
       virtualPaginatorState.lastOptions?.onRangeChange({ start: 0, end: 260 });
       await flushAsyncWork(1);
     });
-    expect(windowRange()).toEqual({ start: 0, end: 260 });
+    expect(edges(renderer)).toEqual(['$e0', '$e259']);
 
     const echo = makeEvent('~txn-1', { ts: 300, isSending: true });
     await act(async () => {
@@ -138,7 +152,7 @@ describe('RoomTimeline rows that leave the room timeline', () => {
       });
       await flushAsyncWork(1);
     });
-    expect(windowRange()).toEqual({ start: 0, end: 261 });
+    expect(edges(renderer)).toEqual(['$e0', '~txn-1']);
 
     // Cancelling takes the echo out of the timeline, then reports the new status.
     await act(async () => {
@@ -147,9 +161,8 @@ describe('RoomTimeline rows that leave the room timeline', () => {
       await flushAsyncWork(1);
     });
 
-    expect(windowRange()).toEqual({ start: 0, end: 260 });
+    expect(edges(renderer)).toEqual(['$e0', '$e259']);
     const rendered = getRenderedEventIds(renderer);
-    expect(rendered).toContain('$e0');
     expect(rendered).not.toContain('~txn-1');
     act(() => renderer.unmount());
   });
@@ -171,58 +184,464 @@ describe('RoomTimeline rows that leave the room timeline', () => {
       await flushAsyncWork(1);
     });
 
-    expect(windowRange()).toEqual({ start: 0, end: 260 });
+    expect(edges(renderer)).toEqual(['$e0', '$e259']);
     const rendered = getRenderedEventIds(renderer);
-    expect(rendered).toContain('$e0');
-    expect(rendered).toContain('$e259');
     expect(rendered).not.toContain('~txn-failed');
     act(() => renderer.unmount());
   });
 
-  it('leaves a removal during a back page to the page, which keeps the newest row', async () => {
-    const events = makeEvents(10);
-    const deleted = events[5]!;
-    const liveTimeline = makeTimeline(events, { backwardToken: 'before-e0' });
+  it.each(['prepend', 'equal-count', 'failure'])(
+    'repaints a deferred removal on back page settlement (%s)',
+    async (result) => {
+      const events = makeEvents(10);
+      const deleted = events[5]!;
+      const liveTimeline = makeTimeline(events, { backwardToken: 'before-e0' });
+      loadCachedRoomPaginationTokenMock.mockResolvedValue(undefined);
+      const { decryptAllTimelineEvent } = await import('../../matrix/room');
+      vi.mocked(decryptAllTimelineEvent).mockResolvedValue(undefined);
+      let finishPage: () => void = () => undefined;
+      matrixClientMock.paginateEventTimeline.mockImplementation(
+        (timeline: TestTimeline) =>
+          new Promise<boolean>((resolve, throwPage) => {
+            // The SDK adds the page's events before the request settles.
+            if (result !== 'failure') {
+              timeline.getEvents().unshift(...makeEvents(result === 'prepend' ? 5 : 1, '$older'));
+              timeline.setPaginationToken(null, Direction.Backward);
+            }
+            finishPage = () => {
+              if (result === 'failure') throwPage(new Error('request failed'));
+              else resolve(false);
+            };
+          })
+      );
+      const { renderer, room, emit } = await renderRoom(liveTimeline);
+      expect(edges(renderer)).toEqual(['$e0', '$e9']);
+
+      let page: Promise<void> | void = undefined;
+      await act(async () => {
+        page = virtualPaginatorState.lastOptions?.onEnd?.(true);
+        await flushAsyncWork();
+      });
+      expect(matrixClientMock.paginateEventTimeline).toHaveBeenCalled();
+
+      await act(async () => {
+        removeFromTimeline(emit, room, liveTimeline, deleted);
+        await flushAsyncWork(1);
+      });
+      // The window waits for the page: its rows are not drawn again with the old range.
+      expect(getRenderedEventIds(renderer)).toContain('$e5');
+
+      await act(async () => {
+        finishPage();
+        await page;
+        await flushAsyncWork();
+      });
+
+      const rendered = getRenderedEventIds(renderer);
+      expect(rendered).not.toContain('$e5');
+      expect(rendered).toContain('$e9');
+      expect(rendered[0]).toBe('$e0');
+      // The page is available without shifting the mounted conversation. The reader can page to it.
+      if (result !== 'failure') {
+        act(() =>
+          virtualPaginatorState.lastOptions?.onRangeChange({ start: 0, end: events.length })
+        );
+        expect(getRenderedEventIds(renderer)[0]).toBe('$older0');
+      }
+      expect(matrixClientMock.paginateEventTimeline).toHaveBeenCalledTimes(1);
+      act(() => renderer.unmount());
+    }
+  );
+
+  it('keeps the same conversation when two earlier rows leave in one tick', async () => {
+    const events = makeEvents(260);
+    const live = makeTimeline(events);
+    const { renderer, room, emit } = await renderRoom(live);
+    act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 40, end: 260 }));
+    const shown = getRenderedEventIds(renderer);
+    expect(shown[0]).toBe('$e40');
+    expect(shown.at(-1)).toBe('$e259');
+
+    act(() => {
+      removeFromTimeline(emit, room, live, events[1]!);
+      removeFromTimeline(emit, room, live, events[2]!);
+    });
+    expect(getRenderedEventIds(renderer)).toEqual(shown);
+    act(() => renderer.unmount());
+  });
+
+  it('keeps the first Classic row when an earlier row leaves', async () => {
+    const events = makeEvents(260);
+    const live = makeTimeline(events);
+    const { renderer, room, emit } = await renderRoom(live, 'classic');
+    act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 40, end: 260 }));
+    const shown = getRenderedEventIds(renderer);
+    expect(shown[0]).toBe('$e40');
+    expect(shown.at(-1)).toBe('$e259');
+
+    act(() => removeFromTimeline(emit, room, live, events[1]!));
+    expect(getRenderedEventIds(renderer)).toEqual(shown);
+    act(() => renderer.unmount());
+  });
+
+  it('keeps the first row and takes in a live arrival while a back page is in flight', async () => {
+    const events = makeEvents(260);
+    const live = makeTimeline(events, { backwardToken: 'before' });
     loadCachedRoomPaginationTokenMock.mockResolvedValue(undefined);
     const { decryptAllTimelineEvent } = await import('../../matrix/room');
     vi.mocked(decryptAllTimelineEvent).mockResolvedValue(undefined);
-    let finishPage: () => void = () => undefined;
+    let finishPage = () => {};
     matrixClientMock.paginateEventTimeline.mockImplementation(
-      (timeline: TestTimeline) =>
+      () =>
         new Promise<boolean>((resolve) => {
-          // The SDK adds the page's events before the request settles.
-          timeline.getEvents().unshift(...makeEvents(5, '$older'));
-          timeline.setPaginationToken(null, Direction.Backward);
-          finishPage = () => resolve(false);
+          finishPage = () => {
+            events.unshift(...makeEvents(5, '$older'));
+            live.setPaginationToken(null, Direction.Backward);
+            resolve(false);
+          };
         })
     );
-    const { renderer, room, emit } = await renderRoom(liveTimeline);
-    expect(windowRange()).toEqual({ start: 0, end: 10 });
-
-    let page: Promise<void> | void = undefined;
+    const { renderer, room, emit } = await renderRoom(live);
+    const shown = getRenderedEventIds(renderer);
+    expect(shown[0]).toBe('$e60');
+    expect(shown.at(-1)).toBe('$e259');
+    let page: Promise<void> | void;
     await act(async () => {
       page = virtualPaginatorState.lastOptions?.onEnd?.(true);
       await flushAsyncWork();
     });
-    expect(matrixClientMock.paginateEventTimeline).toHaveBeenCalled();
-
-    await act(async () => {
-      removeFromTimeline(emit, room, liveTimeline, deleted);
-      await flushAsyncWork(1);
+    expect(matrixClientMock.paginateEventTimeline).toHaveBeenCalledTimes(1);
+    const arrival = makeEvent('$arrival', { ts: 300 });
+    act(() => {
+      events.push(arrival);
+      emit(RoomEvent.Timeline, arrival, room, false, false, { timeline: live, liveEvent: true });
     });
-    // The window waits for the page: its rows are not drawn again with the old range.
-    expect(getRenderedEventIds(renderer)).toContain('$e5');
-
     await act(async () => {
       finishPage();
       await page;
       await flushAsyncWork();
     });
+    expect(getRenderedEventIds(renderer)).toEqual([...shown, '$arrival']);
+    act(() => renderer.unmount());
+  });
 
-    const rendered = getRenderedEventIds(renderer);
-    expect(rendered).not.toContain('$e5');
-    expect(rendered).toContain('$e9');
-    expect(rendered).toContain('$older4');
+  it('replaces a missing first anchor in chain order and does not restore it when it returns', async () => {
+    const events = makeEvents(100);
+    const departed = makeEvent('$skewed', { ts: 10000 });
+    events.splice(40, 0, departed);
+    const live = makeTimeline(events);
+    const { renderer, room, emit } = await renderRoom(live);
+    act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 40, end: 81 }));
+    expect(edges(renderer)).toEqual(['$skewed', '$e79']);
+    act(() => removeFromTimeline(emit, room, live, departed));
+    expect(edges(renderer)).toEqual(['$e40', '$e79']);
+    act(() => {
+      events.splice(40, 0, departed);
+      emit(RoomEvent.Timeline, departed, room, false, false, { timeline: live, liveEvent: true });
+    });
+    expect(edges(renderer)).toEqual(['$e40', '$e79']);
+    act(() => renderer.unmount());
+  });
+
+  it.each([1, 2])(
+    'keeps the conversation when %i pending rows move between linked segments',
+    async (count) => {
+      const earlier = makeEvents(8);
+      const pending = Array.from({ length: count }, (_, i) =>
+        Object.assign(makeEvent(`~sending${i}`, { ts: 6, isSending: true, txnId: `local-${i}` }), {
+          status: EventStatus.SENDING,
+        })
+      );
+      earlier.splice(5, 0, ...pending);
+      const older = makeTimeline(earlier);
+      const newer = makeEvents(5, '$new');
+      const live = makeTimeline(newer);
+      Object.assign(older, {
+        getNeighbouringTimeline: (dir: Direction) => (dir === Direction.Forward ? live : null),
+      });
+      Object.assign(live, {
+        getNeighbouringTimeline: (dir: Direction) => (dir === Direction.Backward ? older : null),
+      });
+      const { renderer, room, emit } = await renderRoom(live);
+      act(() =>
+        virtualPaginatorState.lastOptions?.onRangeChange({
+          start: 5,
+          end: earlier.length + newer.length,
+        })
+      );
+      expect(edges(renderer)).toEqual(['~sending0', '$new4']);
+      act(() => {
+        pending.forEach((row, i) => {
+          removeFromTimeline(emit, room, older, row);
+          Object.assign(row, { getId: () => `$echo${i}`, isSending: () => false, status: null });
+          newer.push(row);
+          emit(RoomEvent.Timeline, row, room, false, false, { timeline: live, liveEvent: true });
+        });
+      });
+      expect(getRenderedEventIds(renderer)).toEqual([
+        '$e5',
+        '$e6',
+        '$e7',
+        '$new0',
+        '$new1',
+        '$new2',
+        '$new3',
+        '$new4',
+        ...pending.map((row) => row.getId()),
+      ]);
+      act(() => renderer.unmount());
+    }
+  );
+
+  it('keeps a newly appended survivor when the only older anchor moves to the right', async () => {
+    const events = makeEvents(40);
+    const pending = Object.assign(makeEvent('~sending', { isSending: true, txnId: 'local-1' }), {
+      status: EventStatus.SENDING,
+    });
+    events.push(pending);
+    const live = makeTimeline(events);
+    const { renderer, room, emit } = await renderRoom(live);
+    act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 40, end: 41 }));
+    expect(getRenderedEventIds(renderer)).toEqual(['~sending']);
+
+    const arrival = makeEvent('$arrival');
+    act(() => {
+      events.push(arrival);
+      emit(RoomEvent.Timeline, arrival, room, false, false, { timeline: live, liveEvent: true });
+    });
+    expect(getRenderedEventIds(renderer)).toEqual(['~sending', '$arrival']);
+
+    act(() => {
+      removeFromTimeline(emit, room, live, pending);
+      Object.assign(pending, { getId: () => '$echo', isSending: () => false, status: null });
+      events.push(pending);
+      emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
+    });
+    expect(getRenderedEventIds(renderer)).toEqual(['$arrival', '$echo']);
+    act(() => renderer.unmount());
+  });
+
+  it.each(['visible', 'hidden', 'hidden with a filter change'] as const)(
+    'keeps a historical window when its pending last row moves to live while %s',
+    async (mode) => {
+      const events = makeEvents(260);
+      const pending = Object.assign(
+        makeEvent('~sending', { ts: 80, isSending: true, txnId: 'local-1' }),
+        { status: EventStatus.SENDING }
+      );
+      events.splice(80, 0, pending);
+      const live = makeTimeline(events);
+      const room = makeRoom({ liveTimeline: live });
+      const emit = keepEveryListener(room);
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const Controlled = createControlledRoomTimelineHarness(RoomTimeline as never);
+      const resumeRanges: Array<{ start: number; end: number }> = [];
+      const tree = (activityMode: 'visible' | 'hidden') =>
+        // eslint-disable-next-line react/no-children-prop -- Activity requires children in its props type.
+        React.createElement(React.Activity, {
+          mode: activityMode,
+          children: React.createElement(
+            React.Profiler,
+            {
+              id: 'room window',
+              onRender: () => {
+                const range = virtualPaginatorState.lastOptions?.range;
+                if (activityMode === 'visible' && range) resumeRanges.push(range);
+              },
+            },
+            React.createElement(Controlled, { room })
+          ),
+        });
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(tree('visible'));
+        await flushAsyncWork();
+      });
+      const show = async (activityMode: 'visible' | 'hidden') => {
+        await act(async () => {
+          renderer.update(tree(activityMode));
+          await flushAsyncWork();
+        });
+      };
+      act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 40, end: 81 }));
+      const shown = getRenderedEventIds(renderer);
+      expect(shown[0]).toBe('$e40');
+      expect(shown.at(-1)).toBe('~sending');
+      if (mode !== 'visible') await show('hidden');
+      if (mode === 'hidden with a filter change') {
+        const readRows = vi.spyOn(live, 'getEvents');
+        settingsState.showHiddenEvents = true;
+        await show('hidden');
+        expect(readRows).toHaveBeenCalled();
+      }
+      resumeRanges.length = 0;
+
+      act(() => {
+        removeFromTimeline(emit, room, live, pending);
+        Object.assign(pending, { getId: () => '$echo', isSending: () => false, status: null });
+        events.push(pending);
+        emit(RoomEvent.Timeline, pending, room, false, false, { timeline: live, liveEvent: true });
+      });
+      if (mode !== 'visible') await show('visible');
+      expect(resumeRanges.length).toBeGreaterThan(0);
+      for (const range of resumeRanges) {
+        expect(range.start).toBe(40);
+        // The old projection can still show its 41st row before reconnect reads the SDK.
+        expect([80, 81]).toContain(range.end);
+      }
+      expect(getRenderedEventIds(renderer)).toEqual(shown.slice(0, -1));
+      act(() => renderer.unmount());
+    }
+  );
+
+  it.each(['Jump to Latest', 'widening the window'])(
+    'shows a backfilled Classic thread reply after %s',
+    async (action) => {
+      const root = makeEvent('$root', { ts: 1 });
+      const live = makeTimeline([root, ...makeEvents(250), makeEvent('$tail', { ts: 300 })]);
+      const known = makeEvent('$known', { ts: 280, threadRootId: '$root' });
+      const thread = makeThread('$root', root, [known]);
+      const room = Object.assign(makeRoom({ liveTimeline: live, threads: [thread] }), {
+        threadsTimelineSets: [],
+      });
+      const timelineSet = thread.getUnfilteredTimelineSet();
+      const threadTimeline = timelineSet.getLiveTimeline();
+      Object.assign(thread, { liveTimeline: threadTimeline });
+      const { renderer, emit } = await renderRoom(live, 'classic', { room });
+      expect(getRenderedEventIds(renderer)).toContain('$known');
+      act(() => virtualPaginatorState.lastOptions?.onRangeChange({ start: 0, end: 150 }));
+      expect(getRenderedEventIds(renderer)).not.toContain('$tail');
+
+      const backfill = makeEvent('$backfill', { ts: 270, threadRootId: '$root' });
+      await act(async () => {
+        timelineSet.addEventsToTimeline([backfill], true, false, threadTimeline, null);
+        emit(RoomEvent.Timeline, backfill, room, true, false, {
+          timeline: threadTimeline,
+          liveEvent: false,
+        });
+        await flushAsyncWork();
+      });
+      expect(getRenderedEventIds(renderer)).not.toContain('$backfill');
+
+      const { TimelineViewport } = await import('../TimelineViewport');
+      await act(async () => {
+        if (action === 'Jump to Latest') {
+          const viewport = renderer.root.findByType(TimelineViewport);
+          const { onJumpToLatest } = viewport.props as { onJumpToLatest: () => void };
+          onJumpToLatest();
+        } else {
+          virtualPaginatorState.lastOptions?.onRangeChange(
+            { start: 0, end: 253 },
+            { start: 0, end: 150 }
+          );
+        }
+        await flushAsyncWork();
+      });
+      expect(getRenderedEventIds(renderer)).toContain('$backfill');
+      act(() => renderer.unmount());
+    }
+  );
+
+  it('follows an arrival after a separate removal reaches the live end', async () => {
+    const { isTimelineAtLiveEnd } = await vi.importActual<
+      typeof import('../../event-store/timeline/timelineScrollUtils')
+    >('../../event-store/timeline/timelineScrollUtils');
+    isTimelineAtLiveEndMock.mockImplementation(isTimelineAtLiveEnd);
+    const scrollElement = {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      scrollHeight: 2000,
+      clientHeight: 600,
+      scrollTop: 1400,
+      scrollTo: vi.fn(),
+      style: {},
+    };
+    const events = makeEvents(230);
+    const [target] = events.splice(29, 1);
+    const live = makeTimeline(events);
+    matrixClientMock.getEventTimeline.mockImplementationOnce(async () => {
+      events.splice(29, 0, target!);
+      return live;
+    });
+    const { renderer, room, emit } = await renderRoom(live, 'classic', {
+      eventId: '$e29',
+      scrollElement,
+    });
+    expect(edges(renderer)).toEqual(['$e0', '$e228']);
+    act(() => removeFromTimeline(emit, room, live, events[229]!));
+    expect(edges(renderer)).toEqual(['$e0', '$e228']);
+    const pin = roomTimelineVirtualizerState.scrollToIndexMock;
+    pin.mockClear();
+    const arrival = makeEvent('$arrival', { ts: 40 });
+    act(() => {
+      events.push(arrival);
+      emit(RoomEvent.Timeline, arrival, room, false, false, { timeline: live, liveEvent: true });
+    });
+    expect(edges(renderer)).toEqual(['$e0', '$arrival']);
+    expect(pin).toHaveBeenCalledWith(roomTimelineVirtualizerState.lastOptions!.count - 1, {
+      align: 'end',
+    });
+    act(() => renderer.unmount());
+  });
+
+  it('opens a fresh bounded window when the mounted room gets a limited reset', async () => {
+    const history = makeEvents(220);
+    const live = makeTimeline(history);
+    const { renderer, room, emit } = await renderRoom(live);
+    expect(edges(renderer)).toEqual(['$e20', '$e219']);
+    const set = room.getUnfilteredTimelineSet();
+    const next = makeTimeline([history[20]!, ...makeEvents(250, '$next')]);
+    vi.spyOn(set, 'getLiveTimeline').mockReturnValue(next);
+    act(() => emit(RoomEvent.TimelineReset, room, set));
+    expect(edges(renderer)).toEqual(['$next50', '$next249']);
+    act(() => renderer.unmount());
+  });
+
+  it.each([true, false])('bounds Classic reply merges on entry (initial: %s)', async (initial) => {
+    const root = makeEvent('$root', { ts: 0 });
+    const live = makeTimeline([root, ...makeEvents(3)]);
+    const room = makeRoom({ liveTimeline: live });
+    const replies = makeTimeline(
+      Array.from({ length: 50 }, (_, i) =>
+        makeEvent(`$reply${i}`, { ts: i + 10, threadRootId: '$root' })
+      )
+    );
+    Object.assign(room.createThread('$root', root), { liveTimeline: replies });
+    const viewModeControl: ViewModeControl = {};
+    const { renderer } = await renderRoom(live, initial ? 'classic' : undefined, {
+      room,
+      viewModeControl,
+    });
+    if (!initial) {
+      expect(edges(renderer)).toEqual(['$root', '$e2']);
+      act(() => viewModeControl.setViewMode?.('classic'));
+    }
+    expect(getRenderedEventIds(renderer)).toEqual(['$reply46', '$reply47', '$reply48', '$reply49']);
+    act(() => renderer.unmount());
+  });
+
+  it('centers a Classic permalink on its event rather than its unmerged room index', async () => {
+    const root = makeEvent('$root', { ts: 1 });
+    const target = makeEvent('$target', { ts: 500 });
+    const events = [root, makeEvent('$last', { ts: 600 })];
+    const live = makeTimeline(events);
+    const room = makeRoom({ liveTimeline: live });
+    const replies = makeTimeline(
+      Array.from({ length: 300 }, (_, i) =>
+        makeEvent(`$reply${i}`, { ts: i + 2, threadRootId: '$root' })
+      )
+    );
+    Object.assign(room.createThread('$root', root), { liveTimeline: replies });
+    matrixClientMock.getEventTimeline.mockImplementationOnce(async () => {
+      events.splice(1, 0, target);
+      return live;
+    });
+    const { renderer } = await renderRoom(live, 'classic', { room, eventId: '$target' });
+    expect(edges(renderer)).toEqual(['$reply100', '$last']);
+    expect(getRenderedEventIds(renderer).slice(-2)).toEqual(['$target', '$last']);
     act(() => renderer.unmount());
   });
 });

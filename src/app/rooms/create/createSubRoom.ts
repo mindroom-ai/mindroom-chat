@@ -3,23 +3,13 @@ import type { ClientConfig } from '../../config/useClientConfig';
 import i18n from '../../i18n/i18n';
 import { createRoom } from '../../matrix/createRoom';
 import { CreateRoomAccess } from '../../matrix/createRoomTypes';
-import { getPowersLevelFromMatrixEvent } from '../../matrix/hooks/usePowerLevels';
-import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
-import { getRoomPermissionsAPI } from '../../matrix/hooks/useRoomPermissions';
-import { getStateEvent } from '../../matrix/room';
+import { getRoomStatePermissions } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import { revealDirectionControls } from '../../ui/directional';
 
 /** Whether the signed-in user may change which rooms `room` lists (`m.space.child`). */
-const mayListRooms = (room: Room): boolean => {
-  const createEvent = getStateEvent(room, StateEvent.RoomCreate);
-  const creators = createEvent ? getRoomCreators(createEvent) : new Set<string>();
-  const levels = getPowersLevelFromMatrixEvent(getStateEvent(room, StateEvent.RoomPowerLevels));
-  return getRoomPermissionsAPI(creators, levels).stateEvent(
-    StateEvent.SpaceChild,
-    room.client.getSafeUserId()
-  );
-};
+const mayListRooms = (room: Room): boolean =>
+  getRoomStatePermissions(room).stateEvent(StateEvent.SpaceChild, room.client.getSafeUserId());
 
 /**
  * Creates the room New Sub-room creates and resolves to its ID: `name`, trimmed, listed under

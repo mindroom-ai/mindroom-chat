@@ -57,6 +57,22 @@ case "$shell" in *'src="/runtime-config.js"'*) ;; *) fail '/ is not the app shel
 echo 'ok: / is the app shell'
 [ "$(body /home/some/room)" = "$shell" ] || fail 'a client route does not get the app shell'
 echo 'ok: a client route gets the app shell'
+
+login_path=/login/matrix.example/
+expect 'login callback' "$(curl --silent --output /dev/null --write-out '%{http_code}' \
+  --referer "https://chat.example$login_path?loginToken=MARKER" "$base$login_path?loginToken=MARKER")" '200'
+for _ in $(seq 1 50); do
+  access_log=$(docker logs "$container")
+  if grep -F 'MARKER' <<< "$access_log" >/dev/null ||
+     grep -F "\"GET $login_path HTTP/1.1\" 200 " <<< "$access_log" >/dev/null; then break; fi
+  sleep 0.1
+done
+if grep -F 'MARKER' <<< "$access_log" >/dev/null; then
+  fail 'the access log included a login token'
+fi
+grep -F "\"GET $login_path HTTP/1.1\" 200 " <<< "$access_log" >/dev/null \
+  || fail 'the access log did not keep the login callback method, path and status'
+
 expect '/ X-Frame-Options' "$(header / X-Frame-Options)" 'SAMEORIGIN'
 expect '/connect X-Frame-Options' "$(header /connect X-Frame-Options)" 'DENY'
 

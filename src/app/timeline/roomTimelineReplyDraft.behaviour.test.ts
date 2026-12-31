@@ -17,6 +17,7 @@ type FakeMessage = {
 const fakeMessage = ({ content, wireContent = {}, sender, threadRootId }: FakeMessage) =>
   ({
     threadRootId,
+    getType: () => 'm.room.message',
     getContent: () => content,
     isRedacted: () => false,
     getWireContent: () => wireContent,

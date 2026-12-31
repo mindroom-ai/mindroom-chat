@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "다른 첨부 파일을 전송 중이거나 확인이 필요합니다. 전송이 끝날 때까지 기다리거나 실패한 첨부 파일을 재시도 또는 제거한 후 이 메시지를 다시 보내세요."
   },
   "threadActions": {
+    "pinInRoom": "방에 고정",
+    "unpinInRoom": "방에서 고정 해제",
+    "pinToMySidebar": "내 사이드바에 고정",
+    "unpinFromMySidebar": "내 사이드바에서 고정 해제",
     "more": "스레드 옵션",
     "open": "스레드 열기",
     "tags": "태그 편집",
@@ -1680,10 +1684,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "제거",
-        "invite": "초대",
-        "settings": "설정",
-        "leave": "나가기",
         "pinToSidebar": "사이드바에 고정",
         "setSuggested": "추천으로 설정",
         "unpinFromSidebar": "사이드바에서 고정 해제",
@@ -2910,8 +2910,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "컴퓨터 보기",
-      "openMembers": "멤버 열기",
       "openCanvas": "패널 열기",
       "canvasDisabled": "이 앱에서는 대화형 패널이 꺼져 있습니다.",
       "canvasDuringCall": "대화형 패널을 열려면 통화를 종료하세요.",

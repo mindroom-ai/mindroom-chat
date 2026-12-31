@@ -1,4 +1,4 @@
-import { clearRecallSettings } from '../../search/recallSettingsStorage';
+import { clearRecallSettings, recallNoticeKey } from '../../search/recallSettingsStorage';
 import { clearLongTextHydrationCache } from '../../matrix/protocol/longText';
 import { clearCanvasPageCache } from '../../messages/canvas/canvasPageCache';
 import { clearInlineCanvasHeightCache } from '../../messages/canvas/inlineCanvasHeightCache';
@@ -18,6 +18,7 @@ import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';
 import { clearMeetingDetectionStore } from '../../preferences/meetingDetection';
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
+import { clearSpaceOpeningPagesStore } from '../../preferences/spaceOpeningPage';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
 import { clearRoomViewModeStore } from '../../navigation/roomViewMode';
@@ -161,10 +162,12 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
 
 export const clearSessionUiState = (sessionId: string): void => {
   clearMeetingDetectionStore(sessionId);
+  clearSpaceOpeningPagesStore(sessionId);
   clearRoomViewModeStore(sessionId);
   clearToolCallOverrides(sessionId);
   clearThreadSummarySharedState(sessionId);
   clearRecallSettings(sessionId);
+  removeStorageItemSafe(getSafeLocalStorage(), recallNoticeKey(sessionId));
 };
 
 /** Resolves once the app has answered the removal of the session's native state. */

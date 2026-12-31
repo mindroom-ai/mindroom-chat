@@ -18,12 +18,23 @@ import {
 } from 'matrix-js-sdk';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { firstThreadWindowEventIndex } from './threadScrollRange';
-import { useVirtualPaginator, type ItemRange } from './useVirtualPaginator';
+import {
+  useVirtualPaginator,
+  type ItemRange,
+  type RetryPaginationOptions,
+} from './useVirtualPaginator';
+import { getHistoryReplyCount } from '../event-store/timeline/classicHistoryReplies';
 import { useLiveEventRemove } from '../event-store/timeline/roomLiveEventArrive';
 import {
-  getRangeWithoutRow,
+  anchorTimelineWindow,
+  committedTimelineWindow,
+  resolveTimelineWindow,
+  sameRange,
+  sameTimelines,
+  shownTimelineWindows,
   type RecalibrateFilterOpts,
   type Timeline,
+  type TimelineRows,
 } from '../event-store/timeline/timelinePagination';
 import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
@@ -36,12 +47,13 @@ import {
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 
 /**
- * The window of room rows the timeline mounts and how it moves: widened and paged by the reader's
- * scrolling, kept at the newest row, and closed up when a row leaves the room's timeline. A
- * thread's older rows page in as the reader nears its top.
+ * The room timeline mounts a window bounded by message anchors. Scrolling can widen it or page in
+ * more history, and its trailing edge follows new messages only when the window reaches live.
+ * A thread's older rows page in as the reader nears its top.
  */
 
 type SetTimeline = Dispatch<SetStateAction<Timeline>>;
+type SettledRoomPage = { rowsBefore: number; forceRetry?: Direction };
 
 const roomPageEdge = (edge: EventTimeline | undefined, direction: Direction) =>
   edge?.getPaginationToken(direction) ?? edge?.getNeighbouringTimeline(direction);
@@ -50,64 +62,37 @@ const roomPageEdge = (edge: EventTimeline | undefined, direction: Direction) =>
 export const canPageRoom = (edge: EventTimeline | undefined, direction: Direction): boolean =>
   roomPageEdge(edge, direction) != null;
 
-/**
- * A window that reached the newest row keeps reaching it when rows join without a live event,
- * such as thread replies the classic view merges in or restored history.
- */
-export const useWindowKeepsNewestRow = (o: {
-  activeTimelineRange: ItemRange;
-  eventId: string | undefined;
-  roomRowCount: number;
-  threadId?: string;
-  setTimeline: SetTimeline;
-}) => {
-  const { setTimeline } = o;
-  const windowEndRef = useRef<{ end: number; count: number }>(undefined);
+/** Remember the rows shown; update state only if a fold widened the window. */
+export const useCommitRoomWindow = (
+  shown: Timeline,
+  projection: TimelineRows,
+  range: ItemRange | undefined,
+  resolved: ItemRange,
+  liveLinked: boolean,
+  classic: boolean,
+  setTimeline: SetTimeline
+) => {
+  const window = range && anchorTimelineWindow(projection, range, liveLinked, classic);
+  const { awaitingAudits } = projection;
+  if (
+    window &&
+    awaitingAudits?.length &&
+    (window.followEnd || committedTimelineWindow(shown.window).awaitingAudits)
+  ) {
+    window.awaitingAudits = awaitingAudits;
+  }
   useLayoutEffect(() => {
-    const { start, end } = o.activeTimelineRange;
-    const previous = windowEndRef.current;
-    windowEndRef.current = { end, count: o.roomRowCount };
-    const reachedEnd = previous ? previous.end >= previous.count : !o.eventId;
-    if (o.threadId || !reachedEnd || end >= o.roomRowCount) return;
-    if (previous && end < previous.count) return;
-    setTimeline((current) => ({ ...current, range: { start, end: o.roomRowCount } }));
-  }, [o.activeTimelineRange, o.eventId, o.roomRowCount, setTimeline, o.threadId]);
-};
-
-/**
- * The room's rows list a closed fold as one row (`RoomRowProjection`), and a window that the
- * state counts into a closed fold shows the fold whole: a page of history brought earlier events
- * of the run the window starts with, or a fold closed over a window's edge. The state then
- * follows the window shown, so what counts on from it (a live row grown in at its end) counts
- * from the rows on screen, and a fold that opens has its rows in the window.
- *
- * The window shown is the state's, or the newest rows where the state's no longer fits the rows
- * (`getVisibleTimelineRange`: a row left the room's rows): the state follows from either.
- */
-export const useWindowHoldsWholeFolds = ({
-  timeline,
-  roomWindow,
-  stateRange,
-  loadedRange,
-  setTimeline,
-}: {
-  timeline: Timeline;
-  /** The room's own window is shown: not a thread's rows, nor a filtered overview's. */
-  roomWindow: boolean;
-  /** The window the state counts, in loaded rows, and the loaded rows of the window shown. */
-  stateRange: ItemRange;
-  loadedRange: ItemRange;
-  setTimeline: SetTimeline;
-}) => {
-  useLayoutEffect(() => {
-    // The window shown is the state's own object while it holds the same rows.
-    if (!roomWindow || loadedRange === stateRange) return;
-    // Unless the state moved meanwhile (the classic view placed its window): it shows next.
-    const stored = timeline.range;
+    if (!window || !range) return;
+    shownTimelineWindows.set(shown.window, window);
+    // Only fold widening changes the window already shown enough to require a state update.
+    if (sameRange(range, resolved)) return;
     setTimeline((current) =>
-      current.range === stored ? { ...current, range: loadedRange } : current
+      current.window === shown.window &&
+      sameTimelines(current.linkedTimelines, shown.linkedTimelines)
+        ? { ...current, window }
+        : current
     );
-  }, [loadedRange, roomWindow, setTimeline, stateRange, timeline.range]);
+  }, [range, resolved, setTimeline, shown, window]);
 };
 
 /**
@@ -178,56 +163,19 @@ export const useRoomThreadDeleted = (room: Room, onDeleted: () => void) => {
   }, [room, onDeleted]);
 };
 
-/**
- * Takes a row that left the room's timeline (a cancelled send, say) out of the window, which
- * keeps every other row it held: the rows after it move up a place, and a window that reached the
- * newest row still ends there. Thread views keep their own rows.
- *
- * A back page in flight counted the rows before it started and sets its window when it lands,
- * which leaves the removed row out. The removal waits for it, so the window is not drawn again
- * over the page's new rows with the range from before the page.
- */
-export const useRoomRowRemoval = ({
-  room,
-  timelineRef,
-  roomRowsRef,
-  activeRangeRef,
-  windowFollowsRowsRef,
-  paginatingBackRef,
-  setTimeline,
-}: {
-  room: Room;
-  timelineRef: MutableRefObject<Timeline>;
-  roomRowsRef: MutableRefObject<MatrixEvent[]>;
-  activeRangeRef: MutableRefObject<Timeline['range']>;
-  /** False while the filtered overview mounts every row, whatever the window. */
-  windowFollowsRowsRef: MutableRefObject<boolean>;
-  paginatingBackRef: MutableRefObject<boolean>;
-  setTimeline: SetTimeline;
-}) => {
-  const handleRemove = useCallback(
-    (mEvent: MatrixEvent, removedFrom: EventTimeline | undefined) => {
-      if (paginatingBackRef.current) return;
-      const shown = timelineRef.current;
-      // The room's thread lists drop and add again roots that stay in the room; only the
-      // timelines the window shows take its rows away.
-      if (!removedFrom || !shown.linkedTimelines.includes(removedFrom)) return;
-      const eventId = mEvent.getId();
-      const rowIndex = roomRowsRef.current.findIndex(
-        (row) => row === mEvent || (eventId !== undefined && row.getId() === eventId)
-      );
-      const range =
-        rowIndex === -1 || !windowFollowsRowsRef.current
-          ? undefined
-          : getRangeWithoutRow(activeRangeRef.current, rowIndex);
-      // A window set since the last render is newer than the rows the index came from.
-      setTimeline((current) =>
-        range && current.range === shown.range ? { ...current, range } : { ...current }
-      );
-    },
-    [activeRangeRef, paginatingBackRef, roomRowsRef, setTimeline, timelineRef, windowFollowsRowsRef]
-  );
-  useLiveEventRemove(room, handleRemove);
+/** A back page can defer a removal repaint until settlement, unless another update repaints sooner. */
+export const useRoomRowRemoval = (
+  room: Room,
+  timeline: Timeline,
+  paginatingBackRef: MutableRefObject<boolean>,
+  removedDuringBackRef: MutableRefObject<boolean>,
+  repaint: () => void
+) => {
+  useLiveEventRemove(room, (_event, removedFrom) => {
+    if (!removedFrom || !timeline.linkedTimelines.includes(removedFrom)) return;
+    if (paginatingBackRef.current) removedDuringBackRef.current = true;
+    else repaint();
+  });
 };
 
 /** The ID of the event at the end of the loaded chain that a page towards `back` adds to. */
@@ -240,12 +188,16 @@ const loadedEdgeEventId = (timeline: EventTimeline, back: boolean): string | und
 /**
  * The paginator of the room's window. Upstream `anchorTo: 'end'` keeps the rows on screen in
  * place when older rows mount above the reader, and reaching either end of the window loads more
- * of the room. It counts in the room's rows; the state takes each window in loaded rows
- * (`loadedRangeOfRef`).
+ * of the room. The paginator counts projected rows; `loadedRangeOfRef` maps them back to
+ * loaded rows so the next window can be stored as message anchors.
  */
 export const useRoomWindowPaginator = (o: {
   alive: () => boolean;
   roomRows: MatrixEvent[];
+  anchorRows: TimelineRows;
+  timeline: Timeline;
+  liveTimelineLinked: boolean;
+  classic?: boolean;
   roomRowsRef: MutableRefObject<MatrixEvent[]>;
   activeTimelineRange: ItemRange;
   activeRangeRef: MutableRefObject<ItemRange>;
@@ -275,25 +227,34 @@ export const useRoomWindowPaginator = (o: {
     paginateRoom,
     roomRowsRef,
     suppressFocusPaginationRef,
+    anchorRows,
+    timeline,
+    liveTimelineLinked,
+    classic,
+    windowLimit,
   } = o;
-  const handleRoomRangeChange = useCallback(
-    (next: ItemRange, pagedFrom?: ItemRange) => {
-      // A page towards newer rows keeps only the rows it measured on screen in the window it
-      // widened. When another window was set after that render (the newest row kept, a live row
-      // grown in), the page would undo it and drop rows the reader sees: it is dropped, and the
-      // paginator looks at the sentinels again once that window renders.
-      const loadedRangeOf = loadedRangeOfRef.current;
-      const widened = pagedFrom && next.end > pagedFrom.end ? loadedRangeOf(pagedFrom) : undefined;
-      const range = loadedRangeOf(next);
-      setTimeline((currentTimeline) =>
-        widened &&
-        (currentTimeline.range.start !== widened.start || currentTimeline.range.end !== widened.end)
-          ? currentTimeline
-          : { ...currentTimeline, range }
-      );
-    },
-    [loadedRangeOfRef, setTimeline]
-  );
+  const handleRoomRangeChange = (next: ItemRange, pagedFrom?: ItemRange) => {
+    const loadedRangeOf = loadedRangeOfRef.current;
+    const forward = !!pagedFrom && next.end > pagedFrom.end;
+    const window = anchorTimelineWindow(
+      anchorRows,
+      loadedRangeOf(next),
+      liveTimelineLinked,
+      classic
+    );
+    setTimeline((current) => {
+      const resolve = (source: Timeline['window']) =>
+        resolveTimelineWindow(source, anchorRows.rows, liveTimelineLinked, windowLimit, classic);
+      if (
+        !forward ||
+        (sameTimelines(current.linkedTimelines, timeline.linkedTimelines) &&
+          sameRange(resolve(current.window), resolve(timeline.window)))
+      )
+        return { ...current, window };
+      // Still commit a render so the rejected step releases the paginator's latch.
+      return { ...current };
+    });
+  };
   const getRoomRowElement = useCallback(
     (index: number) =>
       scrollRef.current?.querySelector<HTMLElement>(
@@ -301,24 +262,10 @@ export const useRoomWindowPaginator = (o: {
       ) ?? undefined,
     [activeRangeRef, scrollRef]
   );
-  // A page that moves the room's back token but adds no rows (the server only moved its token,
-  // or reached the room's start) leaves the window as it was: nothing else would show the room's
-  // start or drop the sentinel, and the paginator, which follows window changes, would not ask
-  // again while it stays in view. Each such page renders again and checks the sentinel once more.
-  // So does a page that loaded events and left its token: a page from the cache that has no
-  // token of its own keeps the room's, and its events can all go into the closed fold the rows
-  // start with, which stays one row.
-  // So does a page whose chain a limited sync replaced while it ran: the page asked for the new
-  // chain meanwhile waited for it instead of running, and the new chain may hold only hidden
-  // events, which leaves the room blank.
-  // A page of newer events that adds no row to the room's rows leaves the window as it was, too:
-  // one that only moved the room's forward token, or one whose events all went into the closed
-  // fold the rows end with, which stays one row. Its sentinel is checked once more as well.
-  // A page without progress or a change of chain is not retried by itself.
-  const [settledRoomPage, setSettledRoomPage] = useState<{
-    rowsBefore: number;
-    chainReplaced: boolean;
-  }>();
+  // Recheck a visible sentinel after a token-only page, a page entirely inside a closed fold,
+  // or a limited sync that replaced the chain while a back page was running.
+  // A forward page keeps its old end anchor until the paginator widens the mounted window.
+  const [settledRoomPage, setSettledRoomPage] = useState<SettledRoomPage>();
   // A back page shows its rows before it settles (it still saves them, and the Classic view
   // looks for cached thread replies), and a request made meanwhile joins it. The page's own
   // request answers for it: when one joined, the paginator looks at the sentinel again once the
@@ -330,6 +277,7 @@ export const useRoomWindowPaginator = (o: {
       const direction = back ? Direction.Backward : Direction.Forward;
       const tokenBefore = edge?.getPaginationToken(direction);
       const edgeEventBefore = edge && loadedEdgeEventId(edge, back);
+      const repliesBefore = edge && getHistoryReplyCount(edge);
       // A live reset can change the forward edge while leaving a back page's edge untouched.
       const tail = back ? lastRoomTimelineRef.current : undefined;
       const forwardEdgeBefore = roomPageEdge(tail, Direction.Forward);
@@ -346,18 +294,20 @@ export const useRoomWindowPaginator = (o: {
         const progressed =
           edge.getPaginationToken(direction) !== tokenBefore ||
           loadedEdgeEventId(edge, back) !== edgeEventBefore ||
+          getHistoryReplyCount(edge) !== repliesBefore ||
           roomPageEdge(tail, Direction.Forward) !== forwardEdgeBefore;
+        const shown = (back ? firstRoomTimelineRef : lastRoomTimelineRef).current;
+        const sameChain = !!shown && getLinkedTimelines(shown).includes(edge);
         if (!back) {
-          if (progressed) setSettledRoomPage({ rowsBefore, chainReplaced: false });
+          if (sameChain && progressed) setSettledRoomPage({ rowsBefore, forceRetry: direction });
           return;
         }
-        const shown = firstRoomTimelineRef.current;
-        const chainReplaced = !!shown && !getLinkedTimelines(shown).includes(edge);
+        const chainReplaced = !!shown && !sameChain;
         const joined = !!backPage?.joined;
         if (!chainReplaced && !progressed && !joined) return;
         setSettledRoomPage({
           rowsBefore: joined ? roomRowsRef.current.length : rowsBefore,
-          chainReplaced,
+          forceRetry: chainReplaced ? direction : undefined,
         });
       });
     },
@@ -371,6 +321,8 @@ export const useRoomWindowPaginator = (o: {
     getPinnedRange: o.getPinnedRange,
     count: o.roomRows.length,
     range: o.activeTimelineRange,
+    stepRevision: timeline,
+    forwardEdge: lastRoomTimelineRef.current,
     onRangeChange: handleRoomRangeChange,
     limit: o.windowLimit,
     getScrollElement: o.getScrollElement,
@@ -388,20 +340,17 @@ export const useRoomWindowPaginator = (o: {
   };
 };
 
-/**
- * A page that added no row to the room's rows, or a back page that went to a chain the room no
- * longer shows, asks the paginator again; one with rows moved the window.
- */
+/** Recheck after the page renders if automatic pagination could not follow a range change. */
 export const useRetryAfterPageWithoutRows = (
-  settledRoomPage: { rowsBefore: number; chainReplaced: boolean } | undefined,
+  settledRoomPage: SettledRoomPage | undefined,
   roomRowsRef: MutableRefObject<MatrixEvent[]>,
-  retryPagination: () => void
+  retryPagination: (opts?: RetryPaginationOptions) => void
 ) => {
   useLayoutEffect(() => {
     if (!settledRoomPage) return;
-    // A page that added rows moved the window, and the paginator carries on from there.
-    if (settledRoomPage.chainReplaced || roomRowsRef.current.length === settledRoomPage.rowsBefore)
-      retryPagination();
+    const { forceRetry, rowsBefore } = settledRoomPage;
+    if (forceRetry || roomRowsRef.current.length === rowsBefore)
+      retryPagination(forceRetry === Direction.Forward ? { preferForward: true } : undefined);
   }, [retryPagination, settledRoomPage, roomRowsRef]);
 };
 

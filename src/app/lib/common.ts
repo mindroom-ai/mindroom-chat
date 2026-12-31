@@ -28,9 +28,6 @@ export const secondsToMinutesAndSeconds = (seconds: number): string => {
   return `${minutes}:${rest.toString().padStart(2, '0')}`;
 };
 
-export const millisecondsToMinutesAndSeconds = (milliseconds: number): string =>
-  secondsToMinutesAndSeconds(milliseconds / 1000);
-
 /** Up to `count` initials of a display name, for avatar fallbacks. */
 export const nameInitials = (name: string | null | undefined, count = 1): string => {
   const words = (name ?? '').trim().split(/\s+/).filter(Boolean);

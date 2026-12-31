@@ -72,6 +72,8 @@ export const ToolbarHeader = style({
   rowGap: config.space.S100,
   '@media': {
     [PHONE_BAR]: { vars: { [toolbarGap]: config.space.S100 } },
+    // Fit a two-digit count without reducing the controls' touch height.
+    '(pointer: coarse) and (max-width: 375px)': { vars: { [toolbarGap]: toRem(3) } },
     // Keep adjacent 44px hit layers apart even when hit-testing rounds a fractional point.
     '(pointer: coarse)': { rowGap: `calc(${config.space.S300} + 1px)` },
     // A 28px tight-tablet control reaches 8px above and below its row.
@@ -245,15 +247,32 @@ export const CompactCleanUpButton = style({
 });
 export const CleanUpIcon = style({ color: color.Primary.Main });
 
-export const PauseButtonActive = style({
+export const ToolbarSortLock = style({
+  '@media': { '(pointer: coarse)': { '@container': { [PHONE_BAR]: { display: 'none' } } } },
+});
+
+const lockedPaint = {
   backgroundColor: color.Warning.Container, // the order holds still while locked
   borderColor: color.Warning.ContainerLine,
   color: color.Warning.OnContainer,
   opacity: '1',
+} as const;
+const lockedHoverPaint = { backgroundColor: color.Warning.ContainerHover };
 
+export const PauseButtonActive = style({
+  ...lockedPaint,
   '@media': {
     '(hover: hover)': {
-      selectors: { '&:hover': { backgroundColor: color.Warning.ContainerHover } },
+      selectors: { '&:hover': lockedHoverPaint },
+    },
+  },
+});
+
+export const PhoneSortLocked = style({
+  '@media': {
+    '(pointer: coarse)': { '@container': { [PHONE_BAR]: lockedPaint } },
+    '(pointer: coarse) and (hover: hover)': {
+      '@container': { [PHONE_BAR]: { selectors: { '&&:hover': lockedHoverPaint } } },
     },
   },
 });
@@ -307,6 +326,21 @@ export const FilterButton = style([
   FilterButtonBase,
   touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
+    '@media': {
+      '(pointer: coarse)': {
+        '@container': {
+          [PHONE_BAR]: {
+            selectors: {
+              '&[data-filters-button][data-filters-inactive]': {
+                minInlineSize: TOOLBAR_CONTROL_SIZE,
+                paddingInline: 0,
+                justifyContent: 'center',
+              },
+            },
+          },
+        },
+      },
+    },
     '@container': {
       '(max-width: 304px)': {
         // A 320px phone has 294px after the gutters and insets. Keep room for Search
@@ -489,7 +523,7 @@ export const InfoStatRow = style({
   fontVariantNumeric: 'tabular-nums',
 });
 
-export const InfoCleanupAction = style([
+export const InfoAction = style([
   InfoStatRow,
   {
     inlineSize: '100%',
@@ -511,6 +545,12 @@ export const InfoCleanupAction = style([
     },
   },
 ]);
+
+export const InfoSortLock = style({
+  display: 'none',
+  '@media': { '(pointer: coarse)': { '@container': { [PHONE_BAR]: { display: 'block' } } } },
+});
+globalStyle(`${InfoSortLock} > ${InfoAction}`, { minBlockSize: '44px' });
 
 export const InfoSectionDivider = style({
   height: config.borderWidth.B300,

@@ -1,10 +1,12 @@
 import React from 'react';
+import { jsx } from 'react/jsx-runtime';
 import { Provider, createStore } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HomeTab } from './HomeTab';
 import { ScreenSize } from '../../lib/hooks/useScreenSize';
 import { phoneNavDrawerOpenAtom } from '../../navigation/phoneNavDrawer';
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 
 const state = vi.hoisted(() => ({
   selected: false,
@@ -216,7 +218,12 @@ describe('HomeTab', () => {
       const onSelect = vi.fn(() => handled);
       let renderer!: ReturnType<typeof create>;
       act(() => {
-        renderer = create(React.createElement(HomeTab, { onSelect }));
+        renderer = create(
+          jsx(DestinationTestProvider, {
+            navigate,
+            children: React.createElement(HomeTab, { onSelect }),
+          } satisfies React.ComponentProps<typeof DestinationTestProvider>)
+        );
       });
       await act(() => renderer.root.findByType('button').props.onClick());
       expect(onSelect).toHaveBeenCalledWith(true, allowCollapse);
@@ -240,7 +247,12 @@ describe('HomeTab', () => {
       state.atRoot = atRoot;
       let renderer!: ReturnType<typeof create>;
       act(() => {
-        renderer = create(React.createElement(HomeTab));
+        renderer = create(
+          jsx(DestinationTestProvider, {
+            navigate,
+            children: React.createElement(HomeTab),
+          } satisfies React.ComponentProps<typeof DestinationTestProvider>)
+        );
       });
       await act(() => renderer.root.findByType('button').props.onClick());
       expect(navigate).toHaveBeenCalledWith(expected);

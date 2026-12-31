@@ -17,6 +17,7 @@ import { registerPluginTranslations } from '../plugins/pluginTranslations';
 import type { RegisteredPlugin } from '../plugins/registry';
 import type { PluginRoomAction } from '../plugins/roomActions';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { ROOM_ACTIONS } from './roomActions';
 import { RoomActionsMenu } from './RoomActionsMenu';
 import { useRoomActionDialog } from './useRoomActionDialog';
@@ -132,7 +133,9 @@ vi.mock('../notifications/RoomNotificationSwitcher', () => ({
   }) => children(vi.fn(), false, state.notificationChanging),
 }));
 vi.mock('../members/invite/InviteUserPrompt', () => ({
-  InviteUserPrompt: () => <div role="dialog" aria-label="Invite" />,
+  InviteUserPrompt: ({ room: target }: { room: Room }) => (
+    <div role="dialog" aria-label="Invite" data-room={target.roomId} />
+  ),
 }));
 vi.mock('../rooms/LeaveRoomPrompt', () => ({
   LeaveRoomPrompt: ({ onLeft }: { onLeft: () => void }) => (
@@ -183,7 +186,7 @@ function Harness(props: {
 }) {
   const { dialog, showDialog } = useRoomActionDialog();
   return (
-    <>
+    <DestinationTestProvider navigate={state.navigate}>
       <RoomActionsMenu
         room={room}
         submenuSide="Right"
@@ -195,7 +198,7 @@ function Harness(props: {
         roomEntries={props.roomEntries}
       />
       {dialog}
-    </>
+    </DestinationTestProvider>
   );
 }
 
@@ -216,7 +219,7 @@ const PREFERENCES = ['Notifications'];
 const EXIT = ['Archive Room', 'Leave Room'];
 const SHARED = [...READING, ...ROOM_GROUP, ...PREFERENCES, ...EXIT];
 
-/** What the open room's header adds before the room actions. */
+/** What the open room's header adds after Preferences. */
 const showMembers = <MenuEntry label="Show Members" icon={Icons.User} onSelect={vi.fn()} />;
 
 afterEach(() => {
@@ -436,9 +439,9 @@ describe('the shared room actions', () => {
     expect(state.navigate).not.toHaveBeenCalled();
   });
 
-  it('puts what only the open room offers in a View section before the room actions', () => {
+  it('puts what only the open room offers in a View section after Preferences', () => {
     render(<Harness roomEntries={showMembers} />);
-    expect(rows()).toEqual(['Show Members', ...SHARED]);
+    expect(rows()).toEqual([...READING, ...ROOM_GROUP, ...PREFERENCES, 'Show Members', ...EXIT]);
     expect(screen.getByRole('group', { name: 'View' })).toBeTruthy();
   });
 
@@ -459,6 +462,15 @@ describe('the shared room actions', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Jump to Time' }));
     const dialog = await screen.findByRole('dialog', { name: 'Jump to Time' });
     expect(dialog.dataset.thread).toBe('$thread');
+    expect(state.navigate).not.toHaveBeenCalled();
+  });
+
+  it('invites to a sidebar room without leaving the selected room', async () => {
+    state.selectedRoom = '!other:example.org';
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Invite' }));
+    expect((await screen.findByRole('dialog', { name: 'Invite' })).dataset.room).toBe(room.roomId);
+    expect(state.navigate).not.toHaveBeenCalled();
   });
 
   it('closes the leave dialog once the room is left and tells the entry point', async () => {
@@ -905,9 +917,9 @@ describe("plugins' entries", () => {
 
     render(<Harness roomEntries={showMembers} />);
     expect(layout()).toEqual([
-      ['Show Members'],
-      'line',
       ...coreBeforeExit,
+      'line',
+      ['Show Members'],
       'line',
       plugins,
       'line',

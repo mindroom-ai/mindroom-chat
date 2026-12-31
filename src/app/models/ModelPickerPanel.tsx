@@ -10,9 +10,11 @@ import {
   useRef,
   useState,
   type KeyboardEventHandler,
+  type RefObject,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext } from 'react-router-dom';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isComposingKey, stopPropagation } from '../lib/keyboard';
 import { mobileOrTablet } from '../lib/user-agent';
 import { Menu } from '../ui/glass/GlassPrimitives';
@@ -53,6 +55,12 @@ type ModelPickerPanelProps = {
   onBeforeFooterNavigate?: () => void;
   requestClose: () => void;
   onCommand: () => void;
+  staging?: {
+    model?: ModelCatalogEntry;
+    stage: (key: string) => void;
+    apply: (level: ReasoningLevel) => void;
+    triggerRef: RefObject<HTMLButtonElement | null>;
+  };
 };
 
 const modelMatches = (model: ModelCatalogEntry, query: string): boolean =>
@@ -92,6 +100,7 @@ function ModelPickerPanel({
   onBeforeFooterNavigate,
   requestClose,
   onCommand,
+  staging,
 }: ModelPickerPanelProps) {
   const { t } = useTranslation();
   const inRouter = useInRouterContext();
@@ -114,8 +123,10 @@ function ModelPickerPanel({
     (roomSetting || !waitingForCatalog) &&
     `${defaults.label} ${defaults.description}`.toLocaleLowerCase().includes(normalizedQuery);
   const current = currentChoice(state);
-  const currentModel = !filtering ? current.model : undefined;
-  const currentKey = currentModel?.key;
+  const stagedModel = staging?.model;
+  const stagedKey = stagedModel?.key;
+  const featuredModel = !filtering ? (stagedModel ?? current.model) : undefined;
+  const featuredKey = featuredModel?.key;
   const groups = useMemo(() => {
     const grouped = new Map<string, ModelCatalogEntry[]>();
     for (const model of state.models) {
@@ -127,18 +138,20 @@ function ModelPickerPanel({
     return [...grouped].map(([provider, models]) => ({
       provider,
       models,
-      alternatives: models.filter(({ key }) => key !== currentKey),
+      alternatives: models.filter(({ key }) => key !== featuredKey),
     }));
-  }, [state.models, normalizedQuery, currentKey]);
+  }, [state.models, normalizedQuery, featuredKey]);
   const items = [
-    ...(currentModel ? [currentModel] : []),
+    ...(featuredModel ? [featuredModel] : []),
     ...(defaultVisible ? [null] : []),
     ...groups.flatMap(({ alternatives }) => alternatives),
   ];
-  const selected = (model: ModelCatalogEntry | null): boolean =>
+  const confirmed = (model: ModelCatalogEntry | null): boolean =>
     model
       ? !!state.runtime && !state.selectionUnknown && state.override === model.key
       : state.override === null && (!!roomSetting || (!!state.runtime && !state.selectionUnknown));
+  const selected = (model: ModelCatalogEntry | null) =>
+    stagedKey ? model?.key === stagedKey : confirmed(model);
   const rowId = (model: ModelCatalogEntry | null) =>
     optionId(listId, model ? `model:${model.key}` : 'default-action');
   // Follow a confirmed selection until the user moves; after a filter edit, start at its first match.
@@ -149,6 +162,7 @@ function ModelPickerPanel({
     0
   );
   const activeItem = items[activeIndex];
+  const stagedEffortId = stagedModel && `${rowId(stagedModel)}-effort`;
   const activeId = activeItem !== undefined ? rowId(activeItem) : undefined;
   const disabled = !state.canMutate || state.pending;
   const disabledItem = (model: ModelCatalogEntry | null) =>
@@ -199,6 +213,11 @@ function ModelPickerPanel({
     if (!effortModel && (movedId || document.activeElement === inputRef.current)) revealActiveRow();
   }, [activeId, effortModel, movedId, revealActiveRow]);
   useLayoutEffect(() => {
+    if (!stagedEffortId) return;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    entryChoice(document.getElementById(stagedEffortId))?.focus({ preventScroll: true });
+  }, [stagedEffortId]);
+  useLayoutEffect(() => {
     const body = scrollRef.current;
     const grid = listRef.current;
     if (effortModel || !body || !grid || typeof ResizeObserver === 'undefined') return undefined;
@@ -211,19 +230,27 @@ function ModelPickerPanel({
 
   const selectItem = (model: ModelCatalogEntry | null) => {
     if (disabledItem(model)) return;
-    // A named override can return to its plain key. Picking an inherited model pins that key.
-    if (!roomSetting && selected(model) && (!model || state.reasoning === null)) {
-      requestClose();
+    if (staging && model?.reasoning_levels) {
+      if (model.key === stagedKey) requestClose();
+      else {
+        if (mobileOrTablet()) inputRef.current?.blur();
+        setQuery('');
+        setMovedId(undefined);
+        staging.stage(model.key);
+      }
       return;
     }
+    // A named override can return to its plain key. Picking an inherited model pins that key.
     onCommand();
+    if (!roomSetting && confirmed(model) && (!model || state.reasoning === null)) return;
     if (model) state.selectModel(model.key);
     else state.resetToRoomDefault();
   };
   const selectLevel = (model: ModelCatalogEntry, level: ReasoningLevel) => {
     if (disabled || !model.reasoning_levels?.includes(level)) return;
     if (level === effortActive(model)) {
-      requestClose();
+      if (staging) onCommand();
+      else requestClose();
       return;
     }
     onCommand();
@@ -263,7 +290,7 @@ function ModelPickerPanel({
       )
         return;
       event.preventDefault();
-      if (activeItem === currentModel) {
+      if (activeItem === featuredModel) {
         entryChoice(document.getElementById(`${activeId}-effort`))?.focus();
       } else {
         openEffort(activeItem, event.currentTarget.id);
@@ -279,13 +306,22 @@ function ModelPickerPanel({
       defaults={defaults}
       featured={featured}
       selected={selected(model)}
-      checked={model ? model.key === current.model?.key : selected(null)}
+      checked={
+        model ? model.key === current.model?.key && model.key !== stagedKey : confirmed(null)
+      }
+      mark={
+        model && model.key === stagedKey
+          ? 'selected'
+          : model && (featured || stagedKey)
+            ? 'current'
+            : undefined
+      }
       disabled={disabledItem(model)}
       active={activeId === rowId(model)}
       activationHint={
-        model && selected(model) && state.reasoning !== null
+        model && model.key !== stagedKey && confirmed(model) && state.reasoning !== null
           ? 'useModelDefault'
-          : featured && state.override === null
+          : featured && !stagedKey && state.override === null
             ? 'pinModel'
             : undefined
       }
@@ -334,7 +370,7 @@ function ModelPickerPanel({
             setMovedId('');
             if (scrollRef.current) scrollRef.current.scrollTop = 0;
           }}
-          onFocus={revealActiveRow}
+          onFocus={() => !state.error && revealActiveRow()}
           onKeyDown={handleKeyDown}
         />
       </div>
@@ -402,6 +438,10 @@ function ModelPickerPanel({
               tabIndex={0}
               aria-activedescendant={activeId}
               onFocus={revealFocusedRow}
+              // Staging moves the rows, so a double-click's second click would pick something else.
+              onClickCapture={(event) => {
+                if (stagedKey && event.detail > 1) event.stopPropagation();
+              }}
               onKeyDown={(event) => {
                 if (event.target === event.currentTarget) {
                   handleKeyDown(event);
@@ -416,25 +456,29 @@ function ModelPickerPanel({
               }}
               className={css.Results}
             >
-              {currentModel && (
-                <div key={currentModel.key} role="rowgroup" className={css.Current}>
-                  {row(currentModel, true)}
-                  {currentModel.reasoning_levels && (
+              {featuredModel && (
+                <div key={featuredModel.key} role="rowgroup" className={css.Current}>
+                  {row(featuredModel, true)}
+                  {featuredModel.reasoning_levels && (
                     <div role="row">
-                      <div role="gridcell" aria-colspan={2} id={`${rowId(currentModel)}-effort`}>
+                      <div role="gridcell" aria-colspan={2} id={`${rowId(featuredModel)}-effort`}>
                         <EffortChoices
-                          model={currentModel}
-                          describedBy={`${rowId(currentModel)}-detail`}
-                          active={current.level}
+                          model={featuredModel}
+                          describedBy={`${rowId(featuredModel)}-detail`}
+                          active={stagedKey ? featuredModel.reasoning_default : current.level}
                           disabled={disabled}
-                          onPick={(level) => selectLevel(currentModel, level)}
+                          onPick={
+                            staging?.model
+                              ? staging.apply
+                              : (level) => selectLevel(featuredModel, level)
+                          }
                         />
                       </div>
                     </div>
                   )}
                 </div>
               )}
-              {items.some((model) => model !== currentModel) && (
+              {items.some((model) => model !== featuredModel) && (
                 <div role="row" className={css.SectionHeading}>
                   <span role="columnheader" aria-colspan={2}>
                     {t('mindroomUi.models.modelPicker.switchModel')}
@@ -494,13 +538,22 @@ function ModelPickerPanel({
 
 export function TrappedModelPickerPanel(props: ModelPickerPanelProps) {
   const { menus, mountMenus, hasMenu, hadMenuOnPress } = useNestedMenuHost();
+  const close = useLatestRef(props.requestClose);
+  const triggerRef = props.staging?.triggerRef;
+  // Only handle real dismissals here. Unmount can also deactivate the trap, but the composer
+  // handles that separately so it can check the latest runtime and catalog before committing.
+  const dismiss = () => {
+    if (props.staging) close.current();
+    return true;
+  };
   return (
     <FocusTrap
       focusTrapOptions={{
         initialFocus: false,
-        clickOutsideDeactivates: () => !hasMenu() && !hadMenuOnPress.current,
-        escapeDeactivates: (event) => !hasMenu() && stopPropagation(event),
-        onDeactivate: props.requestClose,
+        clickOutsideDeactivates: () => !hasMenu() && !hadMenuOnPress.current && dismiss(),
+        escapeDeactivates: (event) => !hasMenu() && stopPropagation(event) && dismiss(),
+        onDeactivate: props.staging ? undefined : props.requestClose,
+        setReturnFocus: triggerRef ? () => triggerRef.current ?? false : undefined,
         returnFocusOnDeactivate: true,
       }}
     >

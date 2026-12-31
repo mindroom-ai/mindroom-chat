@@ -1,14 +1,17 @@
 import type { ThreadSessionSnapshot } from '../threads/open/threadSessionTypes';
 import { useMemo } from 'react';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
-import { confirmedSdkThreadReplyCount } from '../matrix/client/threadReplyCounts';
+import {
+  confirmedSdkThreadReplyCount,
+  reconcileThreadReplyCount,
+} from '../matrix/client/threadReplyCounts';
 import {
   getAuthoritativeCachedThreadReplyCount,
   resolveExpectedThreadReplyCount,
 } from '../event-store/cache/threadCacheSnapshot';
 import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import {
-  getActiveTimelineRange,
+  resolveTimelineWindow,
   getLinkedTimelinesEventAbsoluteIndex,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -29,8 +32,7 @@ import {
 import { collectPriorityThreadSeedPrewarmRoots } from '../threads/open/threadBootstrap';
 import { hasUnloadedOlderThreadSlice } from '../event-store/cache/threadCacheCoverage';
 
-/** Transport cursors and a count-proven missing slice are independent reasons to paginate. */
-export const showThreadLoadOlderMessages = (o: {
+type ThreadOlderHistoryCheck = {
   token: string | null;
   history: ThreadSessionSnapshot['history'];
   thread: Thread | null;
@@ -38,31 +40,64 @@ export const showThreadLoadOlderMessages = (o: {
   cachedRoot?: MatrixEvent;
   loadedReplyCount: number;
   targetedOpen: boolean;
-}): boolean => {
-  const { backwardBoundaryConfirmed, loadError, cacheCoverage, hasMoreCachedBack } = o.history;
+};
+
+const expectedOlderHistoryReplyCount = (o: ThreadOlderHistoryCheck): number | undefined => {
+  const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
+    rootEvent: o.liveRoot,
+    cachedRootEvent: o.cachedRoot,
+    expectedReplyCount: o.history.cacheCoverage?.expectedReplyCount,
+  });
+  return resolveExpectedThreadReplyCount(
+    knownReplyCount,
+    o.history.confirmedSdkReplyCount ?? confirmedSdkThreadReplyCount(o.thread)
+  );
+};
+
+const hasMissingOlderThreadSlice = (
+  o: ThreadOlderHistoryCheck,
+  expectedReplyCount: number | undefined,
+  firstPageLoaded: boolean
+): boolean =>
+  hasUnloadedOlderThreadSlice({
+    coverage: o.history.cacheCoverage,
+    loadedReplyCount: o.loadedReplyCount,
+    expectedReplyCount,
+    firstPageLoaded,
+    targetedOpen: o.targetedOpen,
+  });
+
+/** Count-, cache-, or sync-gap-proven older replies, independent of an unconfirmed transport cursor. */
+export const hasKnownOlderThreadReplies = (o: ThreadOlderHistoryCheck): boolean => {
+  if (o.history.backwardBoundaryConfirmed) return false;
+  if (o.history.hasOlderCachedPages) return true;
+  const serverSummaryReplyCount = o.thread?.room
+    ? reconcileThreadReplyCount(o.thread)?.count
+    : o.thread?.serverThreadSummary?.count;
+  const expectedReplyCount = resolveExpectedThreadReplyCount(
+    expectedOlderHistoryReplyCount(o),
+    serverSummaryReplyCount
+  );
+  // An initial SDK page can be partial, so its arrival alone does not settle alignment.
+  return hasMissingOlderThreadSlice(o, expectedReplyCount, false);
+};
+
+/** Transport cursors and a count-proven missing slice are independent reasons to paginate. */
+export const showThreadLoadOlderMessages = (o: ThreadOlderHistoryCheck): boolean => {
+  const { backwardBoundaryConfirmed, loadError, hasMoreCachedBack } = o.history;
   if (backwardBoundaryConfirmed) return false;
   if (loadError)
     return o.history.hasOlderCachedPages || (!!o.history.retryableLoadError && o.token !== null);
   if (o.token !== null) return true;
-  const knownReplyCount = getAuthoritativeCachedThreadReplyCount({
-    rootEvent: o.liveRoot,
-    cachedRootEvent: o.cachedRoot,
-    expectedReplyCount: cacheCoverage?.expectedReplyCount,
-  });
-  const expectedReplyCount = resolveExpectedThreadReplyCount(
-    knownReplyCount,
-    o.history.confirmedSdkReplyCount ?? confirmedSdkThreadReplyCount(o.thread)
-  );
+  const expectedReplyCount = expectedOlderHistoryReplyCount(o);
   if (expectedReplyCount === 0 && o.loadedReplyCount === 0) return false;
   return (
     hasMoreCachedBack ||
-    hasUnloadedOlderThreadSlice({
-      coverage: cacheCoverage,
-      loadedReplyCount: o.loadedReplyCount,
+    hasMissingOlderThreadSlice(
+      o,
       expectedReplyCount,
-      firstPageLoaded: !!o.thread && hasLoadedFirstThreadPage(o.thread),
-      targetedOpen: o.targetedOpen,
-    })
+      !!o.thread && hasLoadedFirstThreadPage(o.thread)
+    )
   );
 };
 
@@ -92,6 +127,9 @@ export const useRoomTimelineWindowController = (o: {
   roomSurfaceEventEntries: TimelineEventEntry[];
   roomThreadListThreads: Thread[];
   prefetchDepth: number;
+  classic: boolean;
+  roomEntryCount: number;
+  liveTimelineLinked: boolean;
   threadReplyCountMap: Map<string, number>;
   threadResolutionMap: Map<string, { isResolved: boolean }>;
   timeline: Timeline;
@@ -206,23 +244,25 @@ export const useRoomTimelineWindowController = (o: {
       : getNextRenderableEntryIndex(threadFilteredEventEntries, readUptoAbsoluteIndex);
   }, [threadFilteredEventEntries, readUptoEventId, readUptoAbsoluteIndex]);
 
+  const { classic, filteredRoomThreadActive, liveTimelineLinked, prefetchDepth, roomEntryCount } =
+    o;
+  const { window } = o.timeline;
+  const limit = classic ? Math.min(prefetchDepth, roomEntryCount || prefetchDepth) : prefetchDepth;
   const activeTimelineRange = useMemo(
     () =>
       skipRows
         ? EMPTY_WINDOW
-        : getActiveTimelineRange(
-            undefined,
-            o.filteredRoomThreadActive,
-            o.timeline.range,
-            threadFilteredEvents.length,
-            o.prefetchDepth
-          ),
+        : filteredRoomThreadActive
+          ? { start: 0, end: threadFilteredEvents.length }
+          : resolveTimelineWindow(window, threadFilteredEvents, liveTimelineLinked, limit, classic),
     [
-      o.filteredRoomThreadActive,
-      o.timeline.range,
-      threadFilteredEvents.length,
-      o.prefetchDepth,
+      classic,
+      filteredRoomThreadActive,
+      limit,
+      liveTimelineLinked,
       skipRows,
+      threadFilteredEvents,
+      window,
     ]
   );
 

@@ -107,7 +107,11 @@ const currentProfileId =
     .find((arg) => arg.startsWith('--mindroom-profile-id='))
     ?.slice('--mindroom-profile-id='.length) ?? 'default';
 
+declare const __MINDROOM_SCRIPT_TABLE__: DesktopBridge['scriptTable'];
+
 const bridge = {
+  scriptTable:
+    typeof __MINDROOM_SCRIPT_TABLE__ === 'undefined' ? undefined : __MINDROOM_SCRIPT_TABLE__,
   onShellEvent: (listener: (event: DesktopShellEvent) => void): (() => void) => {
     const handle = (_event: Electron.IpcRendererEvent, payload: DesktopShellEvent): void => {
       if (payload.type === 'desktop-access-status' && !hasDesktopAccess) return;
@@ -232,6 +236,9 @@ const bridge = {
           currentId: currentProfileId,
           list: () => ipcRenderer.invoke('desktop:profiles-list'),
           open: (id) => ipcRenderer.invoke('desktop:profiles-open', id),
+          openAccount: (input) => ipcRenderer.invoke('desktop:profiles-open-account', input),
+          reportAccount: (account) =>
+            ipcRenderer.invoke('desktop:profiles-report-account', account),
           chooseImage: () => ipcRenderer.invoke('desktop:profiles-choose-image'),
           save: (input) => ipcRenderer.invoke('desktop:profiles-save', input),
           remove: (id) => ipcRenderer.invoke('desktop:profiles-remove', id),

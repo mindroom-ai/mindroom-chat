@@ -9,7 +9,10 @@ import { ROOM_SETTINGS_EVENT } from '../../../matrix/protocol/roomSettings';
 import type { ModelCatalogEntry } from '../../../models/modelProtocol';
 import type { ModelPickerState } from '../../../models/useModelPicker';
 import { ScreenSize, ScreenSizeProvider } from '../../../lib/hooks/useScreenSize';
-import { ROOM_SETTING_SECTIONS, type RoomModelSettingDefinition } from './roomSettingDefinitions';
+import {
+  ROOM_SETTING_SECTIONS,
+  type RoomModelSettingDefinition,
+} from '../../../preferences/roomSettingDefinitions';
 import { popOutPx } from '../../../../test/popOutPlacement';
 import { RoomModelSettingTile } from './RoomModelSettingTile';
 

@@ -19,11 +19,12 @@ import { revealDirectionControls } from '../ui/directional';
 import type { FoldedSilentRun } from './membershipFolds';
 import {
   getContentToolTraceEvents,
+  resolveAuditToolCalls,
   toolEndedAt,
   toolStartedAt,
-  toolTraceCallId,
   type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
+import { isToolHandoff } from '../matrix/protocol/toolHandoff';
 import { formatCostUsd, getAiRunTokenParts } from '../messages/agent-run/aiRunDisplay';
 import {
   extractPrimaryArg,
@@ -31,6 +32,7 @@ import {
   LiveStepRow,
   normalizeToolOutput,
   StepCopyButton,
+  type StepState,
 } from '../messages/agent-run/LiveStepRow';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpansionState';
 import { TimelineDisclosure } from './TimelineDisclosure';
@@ -46,31 +48,18 @@ const isTriggerCheck = ({ content, wake }: FoldedSilentRun) => {
     (source === undefined && !!wake)
   );
 };
+const auditStepState = (call: ToolTraceEvent): StepState => {
+  if (isToolHandoff(call)) return 'handedOff';
+  if (call.is_error === true) return 'failed';
+  return call.type === 'tool_call_started' ? 'waiting' : 'done';
+};
 const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
-  const calls: ((ToolTraceEvent & { name: string }) | undefined)[] = [];
-  const outstanding = new Map<string, number[]>();
-  for (const frame of getContentToolTraceEvents(run.content) ?? []) {
-    const name = frame.tool_name;
-    if (typeof name !== 'string' || !name) continue;
-    const id = toolTraceCallId(frame);
-    const key = id && JSON.stringify([id, name]);
-    let started: ToolTraceEvent | undefined;
-    if (key) {
-      const starts = outstanding.get(key) ?? [];
-      if (frame.type === 'tool_call_started') {
-        starts.push(calls.length);
-        outstanding.set(key, starts);
-      } else if (frame.type === 'tool_call_completed' || frame.type === undefined) {
-        const index = starts.shift();
-        if (index !== undefined) {
-          started = calls[index];
-          calls[index] = undefined;
-        }
-        if (!starts.length) outstanding.delete(key);
-      }
-    }
-    calls.push({ ...started, ...frame, type: frame.type, name });
-  }
+  const frames = (getContentToolTraceEvents(run.content) ?? []).flatMap((frame) =>
+    typeof frame.tool_name === 'string' && frame.tool_name
+      ? [{ ...frame, name: frame.tool_name }]
+      : []
+  );
+  const calls = resolveAuditToolCalls(run.content, frames);
   const senderLabel =
     isTrustedMindroomAgent(run.sender, viewerId) &&
     getMxIdLocalPart(run.sender) === `${AGENT_USERNAME_PREFIX}${run.agent}`
@@ -80,7 +69,7 @@ const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
     run,
     title: run.description ?? (isTriggerCheck(run) && !run.wake ? undefined : run.taskId),
     senderLabel,
-    errors: calls.filter((call) => call?.is_error === true).length,
+    errors: calls.filter((call) => call && auditStepState(call) === 'failed').length,
     calls: calls.flatMap((call, index) => (call ? [[index, call] as const] : [])),
   };
 };
@@ -160,13 +149,7 @@ function SilentRunAuditCard({
             return (
               <LiveStepRow
                 key={id}
-                state={
-                  call.is_error === true
-                    ? 'failed'
-                    : call.type === 'tool_call_started'
-                      ? 'waiting'
-                      : 'done'
-                }
+                state={auditStepState(call)}
                 toolName={call.name}
                 arg={extractPrimaryArg(args)}
                 detailText={extractStepDetail(call.name, args)}

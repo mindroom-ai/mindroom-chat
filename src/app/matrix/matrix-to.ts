@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { appUrl, getAppBasePath } from '../lib/basePath';
-import { NATIVE_APP_WEB_ORIGIN } from '../native/nativeAppOrigin';
+import { NATIVE_APP_WEB_ORIGIN } from '../routes/nativeAppOrigin';
 
 declare global {
   /** The path the app is served under, set by the bootstrap script (`src/boot/runtimeConfig.ts`). */
@@ -17,6 +17,10 @@ declare global {
 // the link stays portable.
 
 const MATRIX_TO_ORIGIN = 'https://matrix.to';
+
+/** Whether this hostname belongs to the Matrix permalink service. */
+export const isMatrixToHostname = (hostname: string): boolean =>
+  hostname === 'matrix.to' || hostname === 'www.matrix.to';
 
 /** An ID as a path segment: only characters that would end the segment are escaped. */
 const encodeId = (id: string): string =>

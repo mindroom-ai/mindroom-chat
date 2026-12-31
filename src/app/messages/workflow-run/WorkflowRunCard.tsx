@@ -1,6 +1,6 @@
+import { useOpenJobPanel } from '../../navigation/destinationContext';
 import { useCallback, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useStore } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import classNames from 'classnames';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -9,7 +9,6 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomOptionally } from '../../matrix/hooks/useRoom';
 import type { WorkflowRunCounts } from '../../matrix/protocol/workflowFrame';
 import type { WorkflowRunCard as WorkflowRunCardData } from '../../matrix/protocol/workflowRunContent';
-import { openWorkflowRunPanel } from '../../navigation/workflowPanel';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
 import { KitButton } from '../../ui/kit/Button';
@@ -97,7 +96,7 @@ export function WorkflowRunCard({
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const mx = useMatrixClient();
-  const jotaiStore = useStore();
+  const openPanel = useOpenJobPanel();
   const displayedRoom = useRoomOptionally();
   const room = mx.getRoom(roomId);
   const stored = useWorkflowRun(roomId, card.run);
@@ -136,7 +135,7 @@ export function WorkflowRunCard({
         className={css.GraphAction}
         onClick={() => {
           publishCard();
-          openWorkflowRunPanel(jotaiStore, roomId, card.run, threadId);
+          openPanel('workflow', roomId, threadId, card.run);
         }}
       >
         <Text as="span" size="B300">

@@ -712,23 +712,33 @@ it('redacts an undecrypted cached original when its same-ID tombstone is recover
   expect(current.records).toEqual([]);
 });
 
-it('repairs a plaintext origin learned after discovery omitted it', async () => {
-  await mount();
-  const cached = event();
-  const edit = new MatrixEvent({
-    ...event('$edit').event,
-    origin_server_ts: 2,
-    content: {
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
-      'm.new_content': { ...content, status: 'approved' },
-    },
-  });
-  mocks.backfill.mockResolvedValueOnce({ events: [edit], repairedEventIds: ['$approval'] });
-  await act(async () => current.ingestTimeline([cached]));
-  expect(mocks.backfill).toHaveBeenCalledTimes(2);
-  expect(mocks.backfill.mock.calls[1]![4]).toEqual([cached]);
-  expect(cached.getContent().status).toBe('approved');
-});
+it.each(['io.mindroom.tool_approval', 'm.room.message'])(
+  'repairs the edits of a %s card learned only from ingestTimeline',
+  async (type) => {
+    await mount();
+    expect(current.records).toEqual([]);
+    const cardContent = {
+      ...content,
+      ...(type === 'm.room.message' && { msgtype: 'm.notice', 'io.mindroom.tool_approval': true }),
+    };
+    const cached = new MatrixEvent({ ...event().event, type, content: cardContent });
+    const edit = new MatrixEvent({
+      ...event('$edit').event,
+      type,
+      origin_server_ts: 2,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+        'm.new_content': { ...cardContent, status: 'approved' },
+      },
+    });
+    mocks.backfill.mockResolvedValueOnce({ events: [edit], repairedEventIds: ['$approval'] });
+    await act(async () => current.ingestTimeline([cached]));
+    expect(mocks.backfill).toHaveBeenCalledTimes(2);
+    expect(mocks.backfill.mock.calls[1]![4]).toEqual([cached]);
+    expect(cached.getContent().status).toBe('approved');
+    expect(current.records[0]?.wireStatus).toBe('approved');
+  }
+);
 
 it.each(['redaction', 'tombstone'] as const)(
   'keeps an early %s authoritative when a stale cached approval arrives later',

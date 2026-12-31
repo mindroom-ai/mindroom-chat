@@ -7,6 +7,7 @@ import { createEnginePersistFacade } from '../engine/enginePersistFacade';
 import {
   persistRoomChunkWithPreferLive,
   persistRoomEventCacheSnapshot,
+  persistThreadEventCacheSnapshot,
   persistThreadEventCacheSnapshotCommitted,
 } from './eventRepository';
 import {
@@ -19,6 +20,7 @@ import { getLongTextSource, clearLongTextHydrationCache } from '../../matrix/pro
 import {
   resetCacheStoreForTesting,
   saveRoomEventsToCacheCommitted,
+  saveThreadEventsToCacheCommitted,
   loadCachedThreadEvent,
   loadCachedAttachment,
   loadCachedRoomEvent,
@@ -295,6 +297,37 @@ it('authoritative thread repair must allow original full-body ownership after ed
   expect(
     (await getCachedAttachmentMetadata(ctx.sessionId, 'mxc://test/original'))?.references
   ).toEqual([expect.objectContaining({ eventId: '$reply', revisionId: '', status: 'cached' })]);
+});
+
+it('isolates edited attachment metadata from the serialized snapshot without cloning the edit again', async () => {
+  const ctx = client();
+  const file = { url: 'mxc://test/image', hashes: { sha256: 'synthetic' } };
+  const event = edited(raw('$owner', 1, text), 2, { msgtype: 'm.image', file });
+  const clone = vi.spyOn(globalThis, 'structuredClone');
+  const snapshot = persistThreadEventCacheSnapshot({
+    ...ctx,
+    threadId: '$thread',
+    events: [event],
+    save: (...args) => {
+      const bundled = args[3][0]?.unsigned?.['m.relations']?.['m.replace'];
+      const attachment = args[12]?.[0]?.attachments[0];
+      expect(attachment?.encryptedFile?.hashes.sha256).toBe('synthetic');
+      attachment!.encryptedFile!.hashes.sha256 = 'changed';
+      const content = bundled?.content?.['m.new_content'] as { file: typeof file };
+      expect(content.file.hashes.sha256).toBe('synthetic');
+      expect(file.hashes.sha256).toBe('synthetic');
+      return saveThreadEventsToCacheCommitted(...args);
+    },
+  });
+  const standaloneEditCopies = clone.mock.calls.filter(
+    ([value]) => (value as Partial<IEvent>).event_id === '$edit-2'
+  ).length;
+  clone.mockRestore();
+  expect(await snapshot.write).toBe(true);
+  expect(await readOwnerRefs(ctx.sessionId, '$owner')).toMatchObject([
+    { mxcUri: 'mxc://test/image', revisionId: '$edit-2', revisionTs: 2 },
+  ]);
+  expect(standaloneEditCopies).toBeLessThanOrEqual(1);
 });
 
 it('ignores attachment candidates older than the accepted stored event revision', async () => {

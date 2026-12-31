@@ -1,106 +1,84 @@
-import { useCallback, useLayoutEffect, useMemo } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useStore } from 'jotai';
+import { MatrixEventEvent, type Room, type MatrixEvent } from 'matrix-js-sdk';
 import {
-  ClientEvent,
-  KnownMembership,
-  MatrixEventEvent,
-  RoomEvent,
-  type MatrixClient,
-  type Room,
-  type MatrixEvent,
-} from 'matrix-js-sdk';
-import { matchesEnum } from '../lib/matchesEnum';
-import type { AttachmentDescriptor, AttachmentMode } from '../messages/viewers/attachmentDock';
-import { useViewScopedState } from '../timeline/roomTimelineViewScope';
+  activate,
+  displayOrder,
+  removeTabs,
+  type AttachmentDescriptor,
+  type AttachmentMode,
+  type AttachmentTabsState,
+} from '../navigation/attachmentTabs';
+import {
+  evictDeleted,
+  type ConversationPanel,
+  type UpdateConversationPanel,
+} from '../navigation/conversationPanels';
+import type { PanelLayout } from '../ui/panels/roomPanels';
 
 export const MAX_DOCKED_TABS = 12;
-export type DockedTab = { id: number; descriptor: AttachmentDescriptor; mode?: AttachmentMode };
-type TabState = {
-  tabs: DockedTab[];
-  poppedOut: DockedTab | undefined;
-};
-const empty = (): TabState => ({ tabs: [], poppedOut: undefined });
+const empty: AttachmentTabsState = { tabs: [], poppedOut: undefined };
 let nextId = 0;
 
-const keyOf = (tab: DockedTab) => tab.descriptor.key;
-// State is in LRU order (active last); keep the tab strip in insertion order.
-const displayOrder = (tabs: DockedTab[]) => [...tabs].sort((a, b) => a.id - b.id);
-const activate = (tabs: DockedTab[], tab: DockedTab) => [
-  ...tabs.filter((item) => keyOf(item) !== keyOf(tab)),
-  tab,
-];
-
-function removeTabs(state: TabState, remove: (tab: DockedTab) => boolean): TabState {
-  const active = state.tabs.at(-1);
-  const tabs = state.tabs.filter((tab) => !remove(tab));
-  if (!active || tabs.length === state.tabs.length) return state;
-  if (tabs.at(-1) === active) return { ...state, tabs };
-  const ordered = displayOrder(tabs);
-  const adjacent = ordered.find((tab) => tab.id > active.id) ?? ordered.at(-1);
-  return {
-    ...state,
-    tabs: adjacent ? activate(tabs, adjacent) : tabs,
-  };
-}
-
 export function useAttachmentTabs(
-  client: MatrixClient,
-  ownUserId: string,
   room: Room,
+  panel: ConversationPanel | null | undefined,
+  updatePanel: UpdateConversationPanel,
   enabled = true
 ) {
-  const [state, update] = useViewScopedState(enabled ? `${ownUserId}\0${room.roomId}` : '', empty);
-  const clearAll = useCallback(() => update(empty), [update]);
-
-  useLayoutEffect(() => {
-    if (!enabled) return undefined;
-    const evictEvent = (eventId: string) =>
-      update((current) => {
-        const matches = ({ descriptor }: DockedTab) => {
-          const { owner } = descriptor.source;
-          return owner?.eventId === eventId || owner?.revisionId === eventId;
-        };
-        const tabs = removeTabs(current, matches);
-        return tabs.poppedOut && matches(tabs.poppedOut) ? { ...tabs, poppedOut: undefined } : tabs;
+  const store = useStore();
+  const state = enabled && panel?.kind === 'attachments' ? panel : empty;
+  const update = useCallback(
+    (change: (current: AttachmentTabsState) => AttachmentTabsState, opening?: PanelLayout) => {
+      updatePanel((current) => {
+        if (!opening && current?.kind !== 'attachments') return current;
+        const next = change(current?.kind === 'attachments' ? current : empty);
+        if (next === current) return current;
+        return next.tabs.length || next.poppedOut
+          ? { ...next, kind: 'attachments', layout: opening ?? current?.layout }
+          : null;
       });
+    },
+    [updatePanel]
+  );
+  const clearAll = useCallback(() => update(() => empty), [update]);
+
+  // The dock holds its own descriptors, so invalidate them before the SDK mutates the event.
+  useLayoutEffect(() => {
     const onBeforeRedaction = (event: MatrixEvent) => {
       const id = event.getId();
-      if (id) evictEvent(id);
-    };
-    // Initial-sync events mapped before the room is stored don't forward BeforeRedaction.
-    const onRedaction = (event: MatrixEvent) => {
-      // The SDK clears this ID on redactions it rejects.
-      const targetId = event.getAssociatedId();
-      if (targetId) evictEvent(targetId);
-    };
-    // Sync announces events after room processing, even when the redacted reply is only in cache.
-    const onClientEvent = (event: MatrixEvent) => {
-      if (!event.status && event.isRedaction() && event.getRoomId() === room.roomId) {
-        onRedaction(event);
-      }
-    };
-    const onMembership = (_room: Room, membership: string) => {
-      if (!matchesEnum(membership, KnownMembership.Join)) clearAll();
+      if (id) evictDeleted(store, room, id);
     };
     room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
-    room.on(RoomEvent.Redaction, onRedaction);
-    room.on(RoomEvent.MyMembership, onMembership);
-    client.on(ClientEvent.Event, onClientEvent);
     return () => {
-      client.removeListener(ClientEvent.Event, onClientEvent);
       room.removeListener(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
-      room.removeListener(RoomEvent.Redaction, onRedaction);
-      room.removeListener(RoomEvent.MyMembership, onMembership);
     };
-  }, [clearAll, client, enabled, room, update]);
+  }, [room, store]);
+
+  const lastPopout = useRef(state.poppedOut);
+  useLayoutEffect(
+    () => () => {
+      const poppedOut = lastPopout.current;
+      if (poppedOut)
+        update((now) => (now.poppedOut === poppedOut ? { ...now, poppedOut: undefined } : now));
+    },
+    [update]
+  );
+  useLayoutEffect(() => {
+    lastPopout.current = state.poppedOut;
+  });
+  useLayoutEffect(() => {
+    if (!enabled) clearAll();
+  }, [clearAll, enabled]);
 
   const dock = useCallback(
-    (descriptor: AttachmentDescriptor, mode?: AttachmentMode) => {
+    (descriptor: AttachmentDescriptor, mode?: AttachmentMode, layout: PanelLayout = 'beside') => {
       if (!enabled) return;
       const id = ++nextId;
       update((current) => {
         const { key } = descriptor;
         const popped = current.poppedOut?.descriptor.key === key ? current.poppedOut : undefined;
-        const existing = current.tabs.find((tab) => keyOf(tab) === key) ?? popped;
+        const existing = current.tabs.find((tab) => tab.descriptor.key === key) ?? popped;
         const tab = existing
           ? { ...existing, mode: mode ?? existing.mode }
           : { id, descriptor, mode };
@@ -108,7 +86,7 @@ export function useAttachmentTabs(
           tabs: activate(current.tabs, tab).slice(-MAX_DOCKED_TABS),
           poppedOut: popped ? undefined : current.poppedOut,
         };
-      });
+      }, layout);
     },
     [enabled, update]
   );
@@ -122,18 +100,20 @@ export function useAttachmentTabs(
     clearAll,
     select: (key: string) =>
       update((current) => {
-        const tab = current.tabs.find((candidate) => keyOf(candidate) === key);
+        const tab = current.tabs.find((candidate) => candidate.descriptor.key === key);
         return tab ? { ...current, tabs: activate(current.tabs, tab) } : current;
       }),
     closeTab: (key: string) =>
-      update((current) => removeTabs(current, (tab) => keyOf(tab) === key)),
+      update((current) => removeTabs(current, (tab) => tab.descriptor.key === key)),
     setMode: (key: string, mode: AttachmentMode) =>
       update((current) => ({
         ...current,
-        tabs: current.tabs.map((tab) => (keyOf(tab) === key ? { ...tab, mode } : tab)),
+        tabs: current.tabs.map((tab) => (tab.descriptor.key === key ? { ...tab, mode } : tab)),
         poppedOut:
           current.poppedOut &&
-          (keyOf(current.poppedOut) === key ? { ...current.poppedOut, mode } : current.poppedOut),
+          (current.poppedOut.descriptor.key === key
+            ? { ...current.poppedOut, mode }
+            : current.poppedOut),
       })),
     popOutActive: () =>
       update((current) => {

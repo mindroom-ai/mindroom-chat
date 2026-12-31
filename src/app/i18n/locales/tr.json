@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "Başka bir ekin gönderimi sürüyor veya müdahale gerekiyor. Tamamlanmasını bekleyin ya da başarısız ekleri yeniden deneyin veya kaldırın, ardından bu mesajı tekrar gönderin."
   },
   "threadActions": {
+    "pinInRoom": "Odada sabitle",
+    "unpinInRoom": "Odadan sabitlemeyi kaldır",
+    "pinToMySidebar": "Kenar çubuğuma sabitle",
+    "unpinFromMySidebar": "Kenar çubuğumdan sabitlemeyi kaldır",
     "more": "Konu seçenekleri",
     "open": "Konuyu aç",
     "tags": "Etiketleri düzenle",
@@ -1681,10 +1685,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Kaldır",
-        "invite": "Davet et",
-        "settings": "Ayarlar",
-        "leave": "Ayrıl",
         "pinToSidebar": "Kenar çubuğuna sabitle",
         "setSuggested": "Önerilen olarak ayarla",
         "unpinFromSidebar": "Kenar çubuğundan kaldır",
@@ -2924,8 +2924,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "Bilgisayarı görüntüle",
-      "openMembers": "Üyeleri aç",
       "openCanvas": "Paneli aç",
       "canvasDisabled": "Etkileşimli paneller bu uygulamada kapalı.",
       "canvasDuringCall": "Etkileşimli panelleri açmak için aramayı sonlandırın.",

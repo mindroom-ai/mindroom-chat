@@ -5,11 +5,12 @@ import type { Room } from 'matrix-js-sdk';
 import { NavCategory } from '../../ui/nav/NavItem';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
-import { type RoomSortMode, useRoomOrders } from '../room-nav/roomOrder';
+import { subspaceOrderKey, useRoomOrders } from '../room-nav/roomOrder';
 import { type ActivityTrackedSection, useRoomActivityListener } from '../room-nav/roomActivity';
 import {
   SortableRoomList,
   SortableRoomRow,
+  SortableSubspaceList,
   useRoomSectionDrop,
 } from '../room-nav/SortableRoomList';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
@@ -22,7 +23,6 @@ import { chatRoomParentsAtom, roomToParentsAtom } from '../../matrix/state/roomT
 import { getSpaceRoomPath } from '../../routes/pathUtils';
 import { getSpaceSearchRooms } from '../../matrix/state/useSpaceSearchRooms';
 import { sortRoomIdsByName } from '../../lib/nameOrder';
-import type { SpaceMenuGroupsProps } from '../../spaces/SpaceActions';
 import { getDescendantSubspaces, getSpaceRoomSections } from '../../spaces/spaceRoomSections';
 import {
   type SpaceSectionTreeNode,
@@ -33,6 +33,7 @@ import {
 import {
   type RenderedSpaceRoomSection,
   buildRenderedSpaceSections,
+  buildSpaceSortOptions,
   toActivityTrackedSection,
   useSpaceEditPermissions,
   useSpaceRoomDragMove,
@@ -59,14 +60,6 @@ const walkChain = (
     cur = nextOf(cur);
   }
   return chain;
-};
-
-export type SpaceSortControl = {
-  mode: RoomSortMode;
-  showTimes: boolean;
-  hasSavedOrder: boolean;
-  setMode: (mode: RoomSortMode) => void;
-  setShowTimes: (show: boolean) => void;
 };
 
 /**
@@ -100,15 +93,13 @@ export function useSpaceRoomSections(
   );
   const canEditSpace = useSpaceEditPermissions(trackedSpaceIds, joinedRoomSet);
 
-  // Mark as Read covers the rooms of the sub-spaces too; each section shows its space's own rooms
-  // with their chat sub-rooms.
-  const spaceRooms = useMemo(
-    () => getSpaceSearchRooms(client, spaceId, visibleJoinedRoomIds, directRoomIds, roomToParents),
-    [client, spaceId, visibleJoinedRoomIds, directRoomIds, roomToParents]
-  );
   const spaceRoomsByName = useMemo(
-    () => sortRoomIdsByName(client, spaceRooms),
-    [client, spaceRooms]
+    () =>
+      sortRoomIdsByName(
+        client,
+        getSpaceSearchRooms(client, spaceId, visibleJoinedRoomIds, directRoomIds, roomToParents)
+      ),
+    [client, spaceId, visibleJoinedRoomIds, directRoomIds, roomToParents]
   );
   const rawSections = useMemo(
     () =>
@@ -175,7 +166,28 @@ export function useSpaceRoomSections(
     selectedRoomId,
   ]);
 
-  const sectionTree = useMemo(() => buildSpaceSectionTree(sections), [sections]);
+  const sectionTree = useMemo(() => {
+    type Node = SpaceSectionTreeNode<RenderedSpaceRoomSection>;
+    // Order the visual siblings only after the graph walk and attachment have assigned ownership.
+    const orderSiblings = (nodes: Node[], parentId: string): Node[] => {
+      const roots = nodes.filter((node) => node.section.isRoot);
+      const byId = new Map(
+        nodes.filter((node) => !node.section.isRoot).map((node) => [node.section.spaceId, node])
+      );
+      const ids = roomOrders.orderOf(subspaceOrderKey(parentId), [...byId.keys()]);
+      return [
+        ...roots,
+        ...ids.map((id) => {
+          const node = byId.get(id)!;
+          // Hidden children still determine the retained room's owner in attachment order.
+          return node.section.closed
+            ? node
+            : { ...node, children: orderSiblings(node.children, id) };
+        }),
+      ];
+    };
+    return orderSiblings(buildSpaceSectionTree(sections), spaceId);
+  }, [sections, spaceId, roomOrders]);
 
   const trackedSections = useMemo<ActivityTrackedSection[]>(
     () => sections.map(toActivityTrackedSection),
@@ -200,16 +212,15 @@ export function useSpaceRoomSections(
 
   const rootInheritFrom = rootAncestors.length > 0 ? rootAncestors : undefined;
   const rootSection = sections.find((section) => section.isRoot);
-  const sort: SpaceSortControl = {
-    mode: roomOrders.modeOf(spaceId, rootInheritFrom),
-    showTimes: roomOrders.showTimes,
-    hasSavedOrder: roomOrders.hasSavedOrder(spaceId),
-    setMode: (nextMode) => roomOrders.setMode(spaceId, nextMode, rootSection?.orderedTop, sections),
-    setShowTimes: roomOrders.setShowTimes,
-  };
+  const sort = buildSpaceSortOptions({
+    spaceId,
+    inheritFrom: rootInheritFrom,
+    roomOrders,
+    orderedTop: rootSection?.orderedTop,
+    sectionsRef,
+  });
 
   return {
-    spaceRooms,
     sections,
     sectionTree,
     shortcutRoomIds,
@@ -217,6 +228,7 @@ export function useSpaceRoomSections(
     closedCategories,
     onCategoryClick,
     onReorder: roomOrders.save,
+    onReorderSubspaces: roomOrders.saveSubspaces,
     canMoveRoom,
     onMoveRoom,
   };
@@ -238,14 +250,8 @@ export type SpaceRoomSectionProps = {
   onReorder: (spaceId: string, order: string[]) => void;
   /** Custom path builder (e.g. `getHomeRoomPath` on Home); keeps room actions in that view. */
   roomPath?: (roomIdOrAlias: string) => string;
-  /** Include `Space overview` in the section's space options menu. */
-  showOverview?: boolean;
   /** Use calm quiet dots for collapsed unread state (Home sidebar). */
   quietUnread?: boolean;
-  /** Optional sidebar pin entry for the section's space options menu (or resolver per section). */
-  pinMode?:
-    | SpaceMenuGroupsProps['pinMode']
-    | ((section: RenderedSpaceRoomSection) => SpaceMenuGroupsProps['pinMode']);
 };
 
 /** One collapsible room section (and its nested sub-spaces) in a Space or Home sidebar. */
@@ -261,9 +267,7 @@ export function SpaceRoomSection({
   onCategoryClick,
   onReorder,
   roomPath,
-  showOverview,
   quietUnread = false,
-  pinMode,
 }: SpaceRoomSectionProps) {
   const client = useMatrixClient();
   const previewPath = roomPath ?? ((roomId: string) => getSpaceRoomPath(spaceIdOrAlias, roomId));
@@ -278,7 +282,6 @@ export function SpaceRoomSection({
     : undefined;
 
   const { className: sectionDropClassName, ...sectionDropProps } = sectionDrop;
-  const resolvedPinMode = typeof pinMode === 'function' ? pinMode(section) : pinMode;
   const selectedDescendantOwner =
     section.closed &&
     selectedRoomId !== undefined &&
@@ -360,9 +363,7 @@ export function SpaceRoomSection({
         selectedRoomId={selectedRoomId}
         onCategoryClick={onCategoryClick}
         sort={section.sort}
-        showOverview={showOverview}
         quietUnread={quietUnread}
-        pinMode={resolvedPinMode}
         headingLevel={3 + depth}
       />
       {section.isRoot
@@ -370,25 +371,28 @@ export function SpaceRoomSection({
         : hasNestedBody && (
             <div className={css.NestedChildren}>
               {hasRoomRows && roomRows}
-              {visibleChildren.map((child) => (
-                <SpaceRoomSection
-                  key={child.section.categoryId}
-                  section={child.section}
-                  childNodes={child.children}
-                  subtreeShownRoomIds={child.subtreeShownRoomIds}
-                  depth={depth + 1}
-                  spaceId={roomPath ? child.section.spaceId : spaceId}
-                  spaceIdOrAlias={roomPath ? child.section.spaceId : spaceIdOrAlias}
-                  selectedRoomId={selectedRoomId}
-                  closedCategories={closedCategories}
-                  onCategoryClick={onCategoryClick}
-                  onReorder={onReorder}
-                  roomPath={roomPath}
-                  showOverview={showOverview}
-                  quietUnread={quietUnread}
-                  pinMode={pinMode}
-                />
-              ))}
+              <SortableSubspaceList
+                parentId={section.spaceId}
+                spaceIds={visibleChildren.map((child) => child.section.spaceId)}
+              >
+                {visibleChildren.map((child) => (
+                  <SpaceRoomSection
+                    key={child.section.categoryId}
+                    section={child.section}
+                    childNodes={child.children}
+                    subtreeShownRoomIds={child.subtreeShownRoomIds}
+                    depth={depth + 1}
+                    spaceId={roomPath ? child.section.spaceId : spaceId}
+                    spaceIdOrAlias={roomPath ? child.section.spaceId : spaceIdOrAlias}
+                    selectedRoomId={selectedRoomId}
+                    closedCategories={closedCategories}
+                    onCategoryClick={onCategoryClick}
+                    onReorder={onReorder}
+                    roomPath={roomPath}
+                    quietUnread={quietUnread}
+                  />
+                ))}
+              </SortableSubspaceList>
             </div>
           )}
     </NavCategory>

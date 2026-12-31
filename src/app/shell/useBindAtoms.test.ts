@@ -15,6 +15,7 @@ import { useBindRoamingSettings } from '../matrix/hooks/useBindRoamingSettings';
 import { useBindIgnoredThreads } from '../event-store/threads/useBindIgnoredThreads';
 import { useBindSavedThreadViews } from '../event-store/threads/useBindSavedThreadViews';
 import { useBindSidebarFolds } from '../matrix/hooks/useBindSidebarFolds';
+import { useBindConversationPanels } from '../navigation/conversationPanels';
 import { STATIC_SIDEBAR_FOLD_DEFAULTS } from './ClientInitStorageAtom';
 
 vi.mock('../matrix/state/mDirectList', () => ({ mDirectAtom: {}, useBindMDirectAtom: vi.fn() }));
@@ -52,9 +53,14 @@ vi.mock('../event-store/threads/useBindSavedThreadViews', () => ({
 }));
 vi.mock('../matrix/hooks/useBindSidebarFolds', () => ({ useBindSidebarFolds: vi.fn() }));
 
+vi.mock('../navigation/conversationPanels', () => ({ useBindConversationPanels: vi.fn() }));
+
+const makeClient = () =>
+  ({ getSafeUserId: () => '@reader:example.org' }) as unknown as MatrixClient;
+
 describe('useBindAtoms', () => {
   it("feeds the account's live reply and sub-agent frames to their stores, so both update live", () => {
-    const client = { id: 'account' } as unknown as MatrixClient;
+    const client = makeClient();
     function Probe() {
       useBindAtoms(client);
       return null;
@@ -68,11 +74,12 @@ describe('useBindAtoms', () => {
     expect(useBindLiveReplyFrames).toHaveBeenCalledWith(client);
     expect(useBindSubagentFrames).toHaveBeenCalledWith(client);
     expect(useBindWorkflowFrames).toHaveBeenCalledWith(client);
+    expect(useBindConversationPanels).toHaveBeenCalledWith(client);
     act(() => renderer?.unmount());
   });
 
   it("seeds the account's archived and replaced rooms behind the same gate as its room lists", () => {
-    const client = { id: 'account' } as unknown as MatrixClient;
+    const client = makeClient();
     function Probe() {
       useBindAtoms(client);
       return null;
@@ -89,7 +96,7 @@ describe('useBindAtoms', () => {
   });
 
   it("seeds the account's MindRoom settings behind the gate, so the first page render reads them", () => {
-    const client = { id: 'account' } as unknown as MatrixClient;
+    const client = makeClient();
     function Probe() {
       useBindAtoms(client);
       return null;
@@ -105,7 +112,7 @@ describe('useBindAtoms', () => {
   });
 
   it("seeds the account's roaming app settings behind the gate, so the first page render shows them", () => {
-    const client = { id: 'account' } as unknown as MatrixClient;
+    const client = makeClient();
     function Probe() {
       useBindAtoms(client);
       return null;
@@ -124,7 +131,7 @@ describe('useBindAtoms', () => {
   });
 
   it('keeps the model picker owner for the life of the client', () => {
-    const client = { id: 'account' } as unknown as MatrixClient;
+    const client = makeClient();
     function Probe() {
       useBindAtoms(client);
       return null;

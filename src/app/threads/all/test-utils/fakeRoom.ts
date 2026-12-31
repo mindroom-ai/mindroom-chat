@@ -125,6 +125,7 @@ export const makeFakeRoom = (
         return stateKey === undefined ? [] : null;
       },
     },
+    getLastLiveEvent: () => timelineEvents.at(-1),
     getLiveTimeline: () => ({
       getEvents: () => timelineEvents,
       getState: () => state,

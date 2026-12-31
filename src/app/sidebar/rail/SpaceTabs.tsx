@@ -33,19 +33,14 @@ import { useSelectedSpace } from '../../navigation/useSelectedSpace';
 import { getRoomAvatarUrl } from '../../matrix/room';
 import { preventClickDefaultsDuringPointerDrag } from '../../lib/sortableDrag';
 import { LongPressTouchSensor } from '../../lib/longPressTouchSensor';
-import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
+import { useJoinedParentSpaces } from '../../matrix/state/useSpaceSearchRooms';
 import { moveStep } from '../../shortcuts/shortcuts';
 import { getHomePath } from '../../routes/pathUtils';
 import { useFocusSpace } from '../../navigation/useFocusSpace';
-import { useSpaceRailRooms } from './spaceRailRooms';
+import { useSpaceRailUnread } from './spaceRailRooms';
 import { revealRailEntry } from './RailScrollArea';
 import { SidebarContextMenu, useSidebarContextMenu } from './SidebarContextMenu';
-import {
-  SpaceMenuGroups,
-  type SpaceQuickDialogHandlers,
-  useSpaceQuickDialogs,
-  useSpaceQuickPermissions,
-} from '../../spaces/SpaceActions';
+import { type SpaceQuickDialogHandlers, useSpaceQuickDialogs } from '../../spaces/SpaceActions';
 import {
   type SidebarDragItem,
   type SidebarInstructionType,
@@ -57,6 +52,8 @@ import {
   type SidebarItem as SidebarEntry,
   usePinnedSidebarItems,
 } from '../../navigation/sidebarSpaces';
+import { SPACE_MENU_WIDTH, SpaceMenu } from '../space/SpaceMenu';
+import { useSpaceRoomSections } from '../space/SpaceRoomSection';
 import * as css from './SpaceTabs.css';
 import { revealDirectionControls } from '../../ui/directional';
 
@@ -82,25 +79,21 @@ const readDrag = (data: unknown): SidebarDragItem | undefined =>
 export const openFoldersAtom = atom<ReadonlySet<string>>(new Set<string>());
 
 /** Right-click menu body for a space rail button; mounts only while open. */
-function SpaceTabMenu(props: {
+function SpaceTabMenu({
+  space,
+  dialogs,
+  onClose,
+}: {
   space: Room;
-  spaceRooms: string[];
   dialogs: SpaceQuickDialogHandlers;
   onClose: () => void;
 }) {
-  const { space, spaceRooms, dialogs, onClose } = props;
-  const permissions = useSpaceQuickPermissions(space);
-  return (
-    <SpaceMenuGroups
-      space={space}
-      permissions={permissions}
-      dialogs={dialogs}
-      onClose={onClose}
-      showOverview
-      pinMode="unpin"
-      beforeMain={<MarkRoomsReadMenuItem roomIds={spaceRooms} onClose={onClose} />}
-    />
+  const client = useMatrixClient();
+  const parents = useJoinedParentSpaces(space.roomId).flatMap(
+    (roomId) => client.getRoom(roomId) ?? []
   );
+  const { sort } = useSpaceRoomSections(space.roomId, undefined, parents[0]?.roomId);
+  return <SpaceMenu space={space} sort={sort} dialogs={dialogs} onClose={onClose} />;
 }
 
 /** Makes a rail entry draggable and shows where a dragged one would land on it. */
@@ -160,7 +153,7 @@ function SpaceTab({ space, selected, onSelect, drag, hint, onMove }: SpaceTabPro
   const navigate = useNavigate();
   const focusSpace = useFocusSpace();
   const useAuthentication = useMediaAuthentication();
-  const { unread, rooms: spaceRooms } = useSpaceRailRooms(roomId);
+  const unread = useSpaceRailUnread(roomId);
   const avatarUrl = getRoomAvatarUrl(client, space, 96, useAuthentication);
   const { anchor: menuAnchor, close: closeMenu, buttonProps } = useSidebarContextMenu();
   const dialogs = useSpaceQuickDialogs(space, {
@@ -210,8 +203,11 @@ function SpaceTab({ space, selected, onSelect, drag, hint, onMove }: SpaceTabPro
                 size="400"
                 data-id={roomId}
                 onClick={handleClick}
-                onKeyDown={moveKeyHandler(onMove)}
                 {...buttonProps}
+                onKeyDown={(event) => {
+                  buttonProps.onKeyDown(event);
+                  if (!event.defaultPrevented) moveKeyHandler(onMove)(event);
+                }}
               >
                 <RoomAvatar roomId={roomId} src={avatarUrl} alt="" renderFallback={initials} />
                 <span className={css.HiddenName}>{label}</span>
@@ -221,8 +217,8 @@ function SpaceTab({ space, selected, onSelect, drag, hint, onMove }: SpaceTabPro
           {unreadBadge}
         </SidebarItem>
       </div>
-      <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu} width={220}>
-        <SpaceTabMenu space={space} spaceRooms={spaceRooms} dialogs={dialogs} onClose={closeMenu} />
+      <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu} width={SPACE_MENU_WIDTH}>
+        <SpaceTabMenu space={space} dialogs={dialogs} onClose={closeMenu} />
       </SidebarContextMenu>
       {dialogs.dialog}
     </>

@@ -36,6 +36,9 @@ type TimelineAnchor = {
   absoluteIndex: number;
 };
 
+export const isRoomTimelineAtLiveEnd = (liveLinked: boolean, rangeAtEnd: boolean): boolean =>
+  liveLinked && rangeAtEnd;
+
 export const isTimelineAtLiveEnd = ({
   threadId,
   liveTimelineLinked,
@@ -43,7 +46,9 @@ export const isTimelineAtLiveEnd = ({
   canPaginateThreadFront,
   threadTailLoaded,
 }: TimelineAtLiveEndOpts): boolean =>
-  threadId ? !!threadTailLoaded || !canPaginateThreadFront : liveTimelineLinked && rangeAtEnd;
+  threadId
+    ? !!threadTailLoaded || !canPaginateThreadFront
+    : isRoomTimelineAtLiveEnd(liveTimelineLinked, rangeAtEnd);
 
 /**
  * How far above the end of its scroll range the timeline still counts as at the bottom: within

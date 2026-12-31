@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'node:events';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -9,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RoomProvider } from '../matrix/hooks/useRoom';
 import { TriggerWakeMarker } from '../messages/TriggerWakeMarker';
-import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { openLocalRoomAction } from '../navigation/destinationContext';
 import { triggerRowJson } from '../triggers/useRoomTriggers.test.shared';
 import { RoomViewHeader } from './RoomViewHeader';
 
@@ -122,7 +123,6 @@ vi.mock('../schedules/RoomSchedulesButton', () => ({
 }));
 
 const ROOM_ID = '!design:example.org';
-const OTHER_ROOM_ID = '!other:example.org';
 const box = new DOMRect(0, 0, 120, 40);
 
 const rowJson = (overrides: Record<string, unknown> = {}) =>
@@ -148,13 +148,12 @@ const makeRoom = (roomId: string) =>
 
 const renderRoomHeader = (withWakePill?: string, openThreadId?: string) => {
   const emitter = new EventEmitter();
-  const roomA = makeRoom(ROOM_ID);
-  const roomB = makeRoom(OTHER_ROOM_ID);
+  const room = makeRoom(ROOM_ID);
   const mx = Object.assign(emitter, {
     getSafeUserId: () => '@alice:example.org',
     getUserId: () => '@alice:example.org',
-    getRooms: () => [roomA, roomB],
-    getRoom: (id: string) => (id === ROOM_ID ? roomA : id === OTHER_ROOM_ID ? roomB : null),
+    getRooms: () => [room],
+    getRoom: (id: string) => (id === ROOM_ID ? room : null),
   }) as unknown as MatrixClient;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const store = createStore();
@@ -163,37 +162,37 @@ const renderRoomHeader = (withWakePill?: string, openThreadId?: string) => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
     box,
   ] as unknown as DOMRectList);
-  const tree = (activeRoom: Room) => (
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <JotaiProvider store={store}>
-        <MatrixClientProvider value={mx}>
-          <MemoryRouter>
-            <RoomProvider value={activeRoom}>
-              <RoomViewHeader hasMindroomAgents openThreadId={openThreadId} />
-              {withWakePill && (
-                <TriggerWakeMarker
-                  roomId={activeRoom.roomId}
-                  wake={{
-                    sourceKind: 'reactive',
-                    triggerId: withWakePill,
-                    kind: 'room_message',
-                    prompt: 'Summarize new issues',
-                    rawBody: 'Summarize new issues',
-                  }}
-                />
-              )}
-            </RoomProvider>
-          </MemoryRouter>
-        </MatrixClientProvider>
+        <DestinationTestProvider>
+          <MatrixClientProvider value={mx}>
+            <MemoryRouter>
+              <RoomProvider value={room}>
+                <RoomViewHeader hasMindroomAgents openThreadId={openThreadId} />
+                {withWakePill && (
+                  <TriggerWakeMarker
+                    roomId={room.roomId}
+                    wake={{
+                      sourceKind: 'reactive',
+                      triggerId: withWakePill,
+                      kind: 'room_message',
+                      prompt: 'Summarize new issues',
+                      rawBody: 'Summarize new issues',
+                    }}
+                  />
+                )}
+              </RoomProvider>
+            </MemoryRouter>
+          </MatrixClientProvider>
+        </DestinationTestProvider>
       </JotaiProvider>
     </QueryClientProvider>
   );
-  const view = render(tree(roomA));
   return {
     ...view,
     queryClient,
     store,
-    switchRoom: (toOther: boolean) => view.rerender(tree(toOther ? roomB : roomA)),
   };
 };
 
@@ -226,16 +225,26 @@ describe('RoomViewHeader triggers integration', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('shows the header button when >0, refetches on open, closes via real FocusTrap, and clears atom on room change', async () => {
+  it('expands the header shortcut only for a row opener and dismisses via real FocusTrap or the backdrop', async () => {
     mocks.send.mockImplementation(
       async () =>
         new Response(JSON.stringify({ rooms: { [ROOM_ID]: [rowJson()] } }), { status: 200 })
     );
-    const { store, switchRoom } = renderRoomHeader();
+    const { container, store } = renderRoomHeader();
     const button = await screen.findByRole('button', { name: 'Triggers (1 active)' });
-    fireEvent.click(button);
+    const chip = document.createElement('button');
+    container.append(chip);
+    act(() =>
+      openLocalRoomAction(store, {
+        id: 'triggers',
+        roomId: ROOM_ID,
+        threadId: '$here',
+        opener: chip,
+      })
+    );
 
     const dialog = await screen.findByRole('dialog', { name: 'Triggers' });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
     await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
 
     // Escape dismisses through real FocusTrap.
@@ -245,19 +254,11 @@ describe('RoomViewHeader triggers integration', () => {
     // Backdrop click also dismisses through real FocusTrap.
     fireEvent.click(button);
     const reopened = await screen.findByRole('dialog', { name: 'Triggers' });
+    expect(button.getAttribute('aria-expanded')).toBe('true');
     const backdrop = reopened.parentElement?.previousElementSibling;
     expect(backdrop).toBeInstanceOf(HTMLElement);
     fireEvent.mouseDown(backdrop!);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Triggers' })).toBeNull());
-
-    // Switching rooms while open clears the dialog atom so returning does not reopen it.
-    fireEvent.click(button);
-    await screen.findByRole('dialog', { name: 'Triggers' });
-    expect(store.get(roomTriggersDialogAtom)?.roomId).toBe(ROOM_ID);
-    switchRoom(true);
-    expect(store.get(roomTriggersDialogAtom)).toBeUndefined();
-    switchRoom(false);
-    expect(screen.queryByRole('dialog', { name: 'Triggers' })).toBeNull();
   });
 
   it('counts enabled rows including paused, keeps an all-off entry without a badge, and passes the open thread', async () => {

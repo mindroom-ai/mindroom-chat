@@ -57,6 +57,49 @@ class MemoryStorage implements Storage {
   }
 }
 
+const FINISHED_WORK_CONTACT = 'interaction.finished_work.contact';
+
+const finishedWorkFixture = (extraInnerPadding = 0) => {
+  const row = document.createElement('article');
+  row.setAttribute('data-message-id', 'fixture-private-id');
+  const body = row.appendChild(document.createElement('div'));
+  body.innerHTML = `
+    <div>
+      <button data-work-fold aria-expanded="true"><span>Worked</span></button>
+      <div><div>
+        <div data-compaction-seam>Earlier seam</div>
+        <div data-compaction-seam><button aria-expanded="false">Latest seam</button></div>
+      </div></div>
+    </div>
+    <p>Fixture private answer</p>
+  `;
+  const wrapper = body.firstElementChild!;
+  const toggle = wrapper.querySelector('button')!;
+  const grid = toggle.nextElementSibling!;
+  const inner = grid.firstElementChild!;
+  const seam = inner.lastElementChild!;
+  const answer = body.lastElementChild!;
+  // Real replies can have hundreds of separate whitespace nodes between and after seams.
+  const spaces = () => Array.from({ length: 300 }, () => document.createTextNode('\n'));
+  seam.before(...spaces());
+  seam.after(...spaces());
+  const rect = (el: Element, top: number, bottom: number) =>
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(45, top, 100, bottom - top));
+  const reads = [
+    rect(seam, 470.25, 500.25),
+    rect(inner, 30, 500.25 + extraInnerPadding),
+    rect(grid, 30, 500.25 + extraInnerPadding),
+    rect(wrapper, 5, 500.25 + extraInnerPadding),
+    rect(answer, 510.25 + extraInnerPadding, 528.25 + extraInnerPadding),
+  ];
+  return { row, body, wrapper, toggle, inner, grid, seam, answer, reads };
+};
+
+const touchFinishedWork = (target: Element) =>
+  target.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', isPrimary: true })
+  );
+
 describe('opt-in deep diagnostic trace', () => {
   let storage: MemoryStorage;
   let dispose: (() => void) | undefined;
@@ -544,6 +587,47 @@ describe('opt-in deep diagnostic trace', () => {
     expect(JSON.stringify(errors)).not.toContain('Example');
   });
 
+  it('keeps only the event location when a cached V8 message imitates it', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const filename = `${window.location.origin}/assets/initial-Canary01.js`;
+    const thrown = new TypeError(
+      `example before rethrow\n    at ${filename}:4:5\n    at ${filename}:803:804`
+    );
+    // Cache the native stack before shortening the message; neither fake frame is the throw site.
+    expect(thrown.stack).toContain(`    at ${filename}:803:804`);
+    thrown.message = 'example before rethrow';
+
+    window.dispatchEvent(new ErrorEvent('error', { error: thrown, filename, lineno: 4, colno: 5 }));
+
+    expect(
+      (await readDeepTraceSnapshot()).events.find(({ name }) => name === 'error.global')?.data
+    ).toEqual({ error_code: 7, source_code: 1, line: 4, column: 5 });
+  });
+
+  it('does not read reported stacks while off or for synthetic errors while on', async () => {
+    const readStack = vi.fn(() => `@${window.location.origin}/assets/initial-Canary01.js:40:2`);
+    const thrown = Object.defineProperty(new TypeError(), 'stack', { get: readStack });
+    const event = new ErrorEvent('error', { error: thrown, cancelable: true });
+    // Keep Vitest from forwarding the synthetic error while the recorder is off.
+    const ignore = () => undefined;
+    window.addEventListener('error', ignore);
+    try {
+      expect(window.dispatchEvent(event)).toBe(true);
+    } finally {
+      window.removeEventListener('error', ignore);
+    }
+    expect(readStack).not.toHaveBeenCalled();
+    expect((await readDeepTraceSnapshot()).events).toEqual([]);
+
+    await setDeepTraceEnabled(true, storage);
+    expect(window.dispatchEvent(event)).toBe(true);
+    expect(getDeepTraceHealthSnapshot().flushing).toBe(true);
+    expect(readStack).not.toHaveBeenCalled();
+    expect(
+      (await readDeepTraceSnapshot()).events.find(({ name }) => name === 'error.global')?.data
+    ).toEqual({ error_code: 7, source_code: 0, line: 0, column: 0 });
+  });
+
   it('captures allowlisted keyboard evidence exactly once per event while enabled', async () => {
     const editor = document.body.appendChild(document.createElement('textarea'));
     editor.value = 'fixture editor text';
@@ -734,6 +818,195 @@ describe('opt-in deep diagnostic trace', () => {
     }
   });
 
+  it.each([0, 1200])('exports finished-work spacing with %dpx of inner padding', async (extra) => {
+    await setDeepTraceEnabled(true, storage);
+    const { row, inner } = finishedWorkFixture(extra);
+    document.body.append(row);
+    touchFinishedWork(inner);
+    row.remove();
+
+    // Remounting the row later cannot overwrite the evidence sampled at contact time.
+    const { events } = await readDeepTraceSnapshot();
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'interaction.pointer.surface.timeline',
+          data: expect.objectContaining({ hit_tag: 'div', pointer_count: 1, primary: true }),
+        }),
+        expect.objectContaining({
+          name: FINISHED_WORK_CONTACT,
+          data: {
+            expanded: true,
+            toggle_contact: false,
+            opening: false,
+            closing: false,
+            nested_disclosure_open: false,
+            trailing_work_element: false,
+            seam_to_inner_bottom_px: extra,
+            inner_to_grid_bottom_px: 0,
+            grid_to_wrapper_bottom_px: 0,
+            wrapper_to_answer_top_px: 10,
+          },
+        }),
+      ])
+    );
+    expect(JSON.stringify(events)).not.toMatch(/fixture-private-id|Fixture private answer/);
+  });
+
+  it('captures finished-work spacing on the reply body but not on row padding', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const { row, body, reads } = finishedWorkFixture(1200);
+    document.body.append(row);
+    try {
+      touchFinishedWork(row);
+      for (const read of reads) expect(read).not.toHaveBeenCalled();
+      touchFinishedWork(body);
+    } finally {
+      row.remove();
+    }
+
+    const { events } = await readDeepTraceSnapshot();
+    expect(events.filter(({ name }) => name.startsWith('interaction.'))).toEqual([
+      expect.objectContaining({
+        name: 'interaction.pointer.surface.timeline',
+        data: expect.objectContaining({ hit_tag: 'article' }),
+      }),
+      expect.objectContaining({
+        name: 'interaction.pointer.surface.timeline',
+        data: expect.objectContaining({ hit_tag: 'div' }),
+      }),
+      expect.objectContaining({
+        name: FINISHED_WORK_CONTACT,
+        data: expect.objectContaining({
+          toggle_contact: false,
+          seam_to_inner_bottom_px: 1200,
+          wrapper_to_answer_top_px: 10,
+        }),
+      }),
+    ]);
+  });
+
+  it('captures finished-work pre-click state, nested disclosure and signed motion geometry', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const { row, toggle, inner, grid, seam, reads, answer } = finishedWorkFixture();
+    document.body.append(row);
+    try {
+      // A closing grid can clip its contents. The positive parts do not describe an empty gap.
+      grid.setAttribute('data-motion', 'closing');
+      toggle.setAttribute('aria-expanded', 'false');
+      seam.firstElementChild!.setAttribute('aria-expanded', 'true');
+      inner.appendChild(document.createElement('p')).textContent = 'Trailing work';
+      reads[1]!.mockReturnValue(new DOMRect(0, 30, 100, 500.31));
+      reads[2]!.mockReturnValue(new DOMRect(0, 30, 100, 200));
+      reads[3]!.mockReturnValue(new DOMRect(0, 5, 100, 235.31));
+      touchFinishedWork(toggle.firstElementChild!);
+      toggle.click();
+      toggle.setAttribute('aria-expanded', 'true');
+      grid.setAttribute('data-motion', 'opening');
+      touchFinishedWork(answer);
+      grid.remove();
+      toggle.setAttribute('aria-expanded', 'false');
+      touchFinishedWork(toggle);
+
+      const { events } = await readDeepTraceSnapshot();
+      expect(
+        events.filter(({ name }) => name === FINISHED_WORK_CONTACT).map(({ data }) => data)
+      ).toEqual([
+        {
+          expanded: false,
+          toggle_contact: true,
+          opening: false,
+          closing: true,
+          nested_disclosure_open: true,
+          trailing_work_element: true,
+          seam_to_inner_bottom_px: 30,
+          inner_to_grid_bottom_px: -300,
+          grid_to_wrapper_bottom_px: 10,
+          wrapper_to_answer_top_px: 270,
+        },
+        expect.objectContaining({
+          expanded: true,
+          toggle_contact: false,
+          opening: true,
+          closing: false,
+        }),
+        { expanded: false, toggle_contact: true, opening: false, closing: false },
+      ]);
+      expect(
+        events.filter(({ name }) => name === 'interaction.pointer.button.timeline')
+      ).toHaveLength(2);
+    } finally {
+      row.remove();
+    }
+  });
+
+  it('skips disabled, unrelated, and ambiguous finished-work geometry', async () => {
+    const { row, wrapper, inner, answer, reads } = finishedWorkFixture();
+    const toolbar = row.appendChild(document.createElement('button'));
+    const outer = document.createElement('article');
+    outer.setAttribute('data-message-id', 'fixture-outer');
+    const sibling = outer.appendChild(document.createElement('div'));
+    outer.append(row);
+    const nested = document.createElement('div');
+    nested.setAttribute('data-message-id', 'fixture-nested');
+    inner.append(nested);
+    document.body.append(outer);
+    try {
+      touchFinishedWork(inner);
+      await setDeepTraceEnabled(true, storage);
+      touchFinishedWork(sibling);
+      touchFinishedWork(toolbar);
+      touchFinishedWork(nested);
+      touchFinishedWork(inner);
+      nested.remove();
+      answer.before('bare answer prefix');
+      touchFinishedWork(wrapper);
+      for (const read of reads) expect(read).not.toHaveBeenCalled();
+      const { events } = await readDeepTraceSnapshot();
+      const contacts = events.filter(({ name }) => name === FINISHED_WORK_CONTACT);
+      expect(contacts).toHaveLength(2);
+      for (const contact of contacts) {
+        expect(contact.data).toMatchObject({ expanded: true, toggle_contact: false });
+        expect(contact.data).not.toHaveProperty('wrapper_to_answer_top_px');
+      }
+    } finally {
+      outer.remove();
+    }
+  });
+
+  it('allows only the declared boolean and bounded numeric finished-work fields', async () => {
+    await setDeepTraceEnabled(true, storage);
+    recordDeepTraceEvent(FINISHED_WORK_CONTACT, {
+      expanded: true,
+      opening: 1,
+      closing: 'false',
+      toggle_contact: null,
+      nested_disclosure_open: false,
+      trailing_work_element: Number.NaN,
+      seam_to_inner_bottom_px: 1200.49,
+      inner_to_grid_bottom_px: -123_456_789,
+      grid_to_wrapper_bottom_px: true,
+      wrapper_to_answer_top_px: Number.POSITIVE_INFINITY,
+      id: 'fixture-private-id',
+      client_y: 488,
+      layout_height: 400,
+      editor_focused: true,
+    });
+    recordDeepTraceEvent(`${FINISHED_WORK_CONTACT}.extra`);
+    const { events } = await readDeepTraceSnapshot();
+    expect(events.filter(({ name }) => name.startsWith('interaction.finished_work.'))).toEqual([
+      expect.objectContaining({
+        name: FINISHED_WORK_CONTACT,
+        data: {
+          expanded: true,
+          nested_disclosure_open: false,
+          seam_to_inner_bottom_px: 1200,
+          inner_to_grid_bottom_px: -100_000,
+        },
+      }),
+    ]);
+  });
+
   it('captures range-control interactions through the categorical allowlist', async () => {
     await setDeepTraceEnabled(true, storage);
     const range = document.createElement('input');
@@ -755,6 +1028,22 @@ describe('opt-in deep diagnostic trace', () => {
       ['/client/v3/rooms/fixture/messages', 'matrix.messages', 'messages'],
       ['/client/v3/rooms/fixture/event/messages', 'matrix.client', 'event'],
       ['/client/v3/rooms/fixture/state/m.room.topic/', 'matrix.client', 'room_state'],
+      ['/client/v1/rooms/%21fixture%3Atest/threads?from=members', 'matrix.client', 'threads'],
+      ['/client/unstable/org.matrix.msc3856/rooms/fixture/threads', 'matrix.client', 'threads'],
+      ['/client/v3/rooms/fixture/members', 'matrix.client', 'members'],
+      ['/client/v3/rooms/fixture/joined_members', 'matrix.client', 'members'],
+      ['/client/v3/rooms/fixture/typing/%40user%3Atest', 'matrix.client', 'typing'],
+      ['/client/v3/sendToDevice/m.room.encrypted/fixture', 'matrix.client', 'send_to_device'],
+      ['/client/v3/user/fixture/account_data/threads', 'matrix.client', 'account_data'],
+      ['/client/v3/user/fixture/rooms/fixture/account_data/m.tag', 'matrix.client', 'account_data'],
+      ['/client/v3/rooms/threads/unknown?route=/rooms/fixture/threads', 'matrix.client', 'other'],
+      ['/client/v3/rooms/fixture%2Fthreads', 'matrix.client', 'other'],
+      ['/client/v3/rooms/fixture/threads/members', 'matrix.client', 'other'],
+      ['/client/v3/sendToDevice/m.room.encrypted', 'matrix.client', 'other'],
+      ['/client/v3/rooms/fixture/typing', 'matrix.client', 'other'],
+      ['/client/v3/user/fixture/rooms/fixture/account_data', 'matrix.client', 'other'],
+      ['/client/unstable/org.matrix.msc3856/sync', 'matrix.client', 'other'],
+      ['/client/v3/org.matrix.msc3856/rooms/fixture/threads', 'matrix.client', 'other'],
       ['/client/v3/rooms/relations/send/sync', 'matrix.client', 'other'],
       ['/client/v3/other/_matrix/media/r0/preview_url', 'matrix.client', 'other'],
       ['/client/v3/keys/query', 'matrix.client', 'keys'],
@@ -767,7 +1056,8 @@ describe('opt-in deep diagnostic trace', () => {
 
     for (const [path, category, endpointKind] of cases) {
       expect(
-        classifyDeepTraceNetworkRequest(`https://matrix.example.test/base/_matrix${path}`)
+        classifyDeepTraceNetworkRequest(`https://matrix.example.test/base/_matrix${path}`),
+        path
       ).toEqual({ category, endpointKind });
     }
     expect(classifyDeepTraceNetworkRequest('/config.json?url=/_matrix/client/v3/sync')).toEqual({
@@ -778,22 +1068,27 @@ describe('opt-in deep diagnostic trace', () => {
     });
   });
 
-  it.each(['m.reaction/txn1', 'm.room.message/txn2/?fixture=1'])(
-    'records a PUT to %s as a Matrix send',
-    async (route) => {
-      await setDeepTraceEnabled(true, storage);
-      const request = new Request(
-        `https://matrix.example.org/_matrix/client/v3/rooms/!room:example.org/send/${route}`,
-        { method: 'PUT' }
-      );
-      const baseFetch = vi.fn().mockResolvedValue(new Response('{}'));
-      await traceDeepDiagnosticFetch(baseFetch, request);
+  it.each([
+    ['PUT', '/rooms/!private-fixture-room:test/send/m.reaction/private-fixture-txn', 'send'],
+    ['PUT', '/rooms/!private-fixture-room:test/send/m.room.message/txn2/?fixture=1', 'send'],
+    ['GET', '/rooms/%21private-fixture-room%3Atest/threads?from=private-fixture-page', 'threads'],
+    ['PUT', '/sendToDevice/private-fixture-type/private-fixture-txn', 'send_to_device'],
+  ])('persists %s %s as %s without request details', async (method, route, endpointKind) => {
+    await setDeepTraceEnabled(true, storage);
+    const request = new Request(`https://matrix.example.org/_matrix/client/v3${route}`, {
+      method,
+      body: method === 'PUT' ? '{"fixture":"private-fixture-payload"}' : undefined,
+    });
+    const baseFetch = vi.fn().mockResolvedValue(new Response('{}'));
+    await traceDeepDiagnosticFetch(baseFetch, request);
 
-      const { events } = await readDeepTraceSnapshot();
-      const sent = events.filter(({ name }) => name === 'network.matrix.client.put.complete');
-      expect(sent).toMatchObject([{ data: { endpoint_kind: 'send', status: 200 } }]);
-    }
-  );
+    const snapshot = await readDeepTraceSnapshot();
+    const completed = snapshot.events.filter(
+      ({ name }) => name === `network.matrix.client.${method.toLowerCase()}.complete`
+    );
+    expect(completed).toMatchObject([{ data: { endpoint_kind: endpointKind, status: 200 } }]);
+    expect(JSON.stringify(snapshot)).not.toContain('private-fixture');
+  });
 
   it('allowlists Matrix and cache operation strings in persisted diagnostics', async () => {
     await setDeepTraceEnabled(true, storage);

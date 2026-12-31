@@ -9,12 +9,13 @@ import {
 import { scheduleReconcile, type SyncEngine } from '../../event-store/engine';
 import { hydrateThreadFromCache } from './threadOpenCacheController';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
+import type { AdoptRepairEvent, AppendThreadEvents } from '../../event-store/threads/types';
 
 export type ThreadGapRecoveryOptions = {
   engine: SyncEngine;
   room: Room;
   threadId?: string;
-  append: (threadId: string, events: MatrixEvent[]) => void;
+  append: AppendThreadEvents;
   /** The thread events currently rendered, oldest first. */
   getLoadedEvents?: () => readonly MatrixEvent[];
   /** Thread trace that records the gap reconcile in diagnostics. */
@@ -87,7 +88,7 @@ export const useThreadGapRecovery = ({
         },
         threadId
       );
-    const appendInLoadedSpan = (events: MatrixEvent[]) => {
+    const appendInLoadedSpan = (events: MatrixEvent[], ...handoff: [adopt?: AdoptRepairEvent]) => {
       if (!active) return;
       const latest = latestRef.current;
       const recoveredEvents = keepRecoveredEventsInLoadedSpan(
@@ -95,7 +96,7 @@ export const useThreadGapRecovery = ({
         events,
         latest.getLoadedEvents?.() ?? []
       );
-      if (recoveredEvents.length) latest.append(threadId, recoveredEvents);
+      if (recoveredEvents.length) latest.append(threadId, recoveredEvents, ...handoff);
     };
     const refresh = async () => {
       dirty = true;
@@ -156,7 +157,7 @@ export const useThreadGapRecovery = ({
             threadId,
             cachedPage,
             debugTraceId: latestRef.current.debugTraceId,
-            onRepaired: (events) => appendInLoadedSpan([...events]),
+            onRepaired: (events, ...handoff) => appendInLoadedSpan([...events], ...handoff),
           }).catch((error: unknown) => {
             // eslint-disable-next-line no-console
             console.warn('[thread-gap-recovery] reconcile rejected', error);

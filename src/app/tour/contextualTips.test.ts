@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'events';
 import { createElement } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -52,7 +53,6 @@ const makeEntry = (
     isInvolved: false,
     summaryText: id,
     rootPreviewText: id,
-    searchableText: id,
     tags: [],
     generation: 1,
     ...overrides,
@@ -336,7 +336,7 @@ describe('evaluateContextualTip', () => {
 
 type StubRoomOptions = {
   powerLevels?: Record<string, unknown> | null;
-  roomVersion?: string;
+  roomVersion?: string | null;
   creator?: string;
   pinned?: string[];
   resolvedThreadIds?: string[];
@@ -362,11 +362,14 @@ const makeRoom = ({
   pinned,
   resolvedThreadIds = [],
 }: StubRoomOptions = {}) => {
-  const createEvent = {
-    getType: () => StateEvent.RoomCreate,
-    getSender: () => creator,
-    getContent: () => ({ room_version: roomVersion }),
-  };
+  const createEvent =
+    roomVersion === null
+      ? null
+      : {
+          getType: () => StateEvent.RoomCreate,
+          getSender: () => creator,
+          getContent: () => ({ room_version: roomVersion }),
+        };
   let powerLevelsEvent =
     powerLevels === null
       ? null
@@ -518,7 +521,7 @@ describe('useContextualTip', () => {
     vi.mocked(useSelectedRoom).mockReturnValue(undefined);
 
     const wrapper = ({ children }: { children: React.ReactNode }) =>
-      createElement(Provider, { store }, children);
+      createElement(Provider, { store }, createElement(DestinationTestProvider, null, children));
 
     vi.mocked(useMatrixClient).mockReturnValue(
       alice.client as unknown as ReturnType<typeof useMatrixClient>
@@ -559,7 +562,10 @@ describe('useContextualTip', () => {
     expect(view.result.current.tip).toBeUndefined();
   });
   it('suppresses the tip when room power levels forbid com.mindroom.thread.tags and respects room v12 creators and live updates', () => {
-    const restricted = makeRoom({ powerLevels: { users_default: 0, state_default: 50 } });
+    const restricted = makeRoom({
+      roomVersion: null,
+      powerLevels: { users_default: 0, state_default: 50 },
+    });
     const v12CreatorRoom = makeRoom({
       powerLevels: { users_default: 0, state_default: 50 },
       roomVersion: '12',
@@ -593,7 +599,7 @@ describe('useContextualTip', () => {
     act(() => store.set(crossRoomThreadIndexAtom, indexWith(missingRoomEntries, true)));
     expect(view.result.current.tip).toBeUndefined();
 
-    // Granting permission via a live m.room.power_levels state event makes the tip appear.
+    // A live power-level grant makes the tip appear even before the create event is available.
     act(() => store.set(crossRoomThreadIndexAtom, indexWith(restrictedEntries, true)));
     expect(view.result.current.tip).toBeUndefined();
     const updatedPl = restricted.setPowerLevels({

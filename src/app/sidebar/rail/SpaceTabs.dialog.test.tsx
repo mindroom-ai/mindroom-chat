@@ -106,6 +106,7 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => {
   const event = { getContent: () => ({ sidebar: [mockSpace.roomId] }) };
   const client = {
     getSafeUserId: () => '@tester:example.org',
+    getHomeserverUrl: () => 'https://example.org',
     getRoom: (roomId: string) => (roomId === mockSpace.roomId ? mockSpace : null),
     getAccountData: () => (shortcuts.pinned ? event : undefined),
     on: vi.fn(),
@@ -139,7 +140,7 @@ vi.mock('../../matrix/room', () => ({
 }));
 
 vi.mock('./spaceRailRooms', () => ({
-  useSpaceRailRooms: () => ({ unread: undefined, rooms: [] }),
+  useSpaceRailUnread: () => undefined,
 }));
 
 vi.mock('./RailScrollArea', () => ({
@@ -157,7 +158,6 @@ vi.mock('./SidebarContextMenu', async () => {
 });
 
 vi.mock('../../spaces/SpaceActions', () => ({
-  useSpaceQuickPermissions: () => ({ canAdd: true, canInvite: true }),
   useSpaceQuickDialogs: () => {
     const [open, setOpen] = useState(false);
     return {
@@ -175,19 +175,24 @@ vi.mock('../../spaces/SpaceActions', () => ({
         : null,
     };
   },
-  SpaceMenuGroups: ({
+}));
+
+vi.mock('../space/SpaceRoomSection', () => ({
+  useSpaceRoomSections: vi.fn(() => ({ sort: { mode: 'name' } })),
+}));
+
+vi.mock('../space/SpaceMenu', () => ({
+  SPACE_MENU_WIDTH: 300,
+  SpaceMenu: ({
     dialogs,
     onClose,
-    pinMode,
   }: {
     dialogs: { openInvite: () => void };
     onClose: () => void;
-    pinMode?: string;
   }) => (
     <button
       type="button"
       role="menuitem"
-      data-pin-mode={pinMode}
       onClick={() => {
         onClose();
         dialogs.openInvite();
@@ -251,7 +256,6 @@ describe('SpaceTabs portaled dialog and menu isolation from sortable listeners',
     // Open the rail context menu and interact with it via pointer/mouse/touch.
     fireEvent.contextMenu(spaceButton!);
     const inviteMenuItem = screen.getByRole('menuitem', { name: 'Invite' });
-    expect(inviteMenuItem.getAttribute('data-pin-mode')).toBe('unpin');
     fireEvent.mouseDown(inviteMenuItem);
     fireEvent.mouseMove(inviteMenuItem, { clientX: 20, clientY: 20 });
     fireEvent.pointerDown(inviteMenuItem);

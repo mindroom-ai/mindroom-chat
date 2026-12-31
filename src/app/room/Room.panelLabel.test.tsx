@@ -28,6 +28,12 @@ const { mx, room, state } = vi.hoisted(() => ({
   },
   room: {
     roomId: '!room:example.org',
+    name: 'Room',
+    get client() {
+      return mx;
+    },
+    getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => null }) }),
+    isSpaceRoom: () => false,
     getMember: () => undefined,
     getThread: () => undefined,
     findEventById: () => undefined,
@@ -84,7 +90,8 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useOptionalMatrixClient: () => mx,
 }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => [] }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,
   usePowerLevels: () => ({}),
 }));

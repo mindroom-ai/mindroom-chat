@@ -3,6 +3,7 @@ import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { TFunction } from 'i18next';
+import { entrySearchText } from '../../all/allThreads.test.shared';
 import { buildCrossRoomThreadIndexEntry } from '../crossRoomThreadIndex';
 import { getThreadPrimarySummaryText } from '../../../event-store/threads/threadPresentation';
 
@@ -72,6 +73,6 @@ describe('a thread whose root the client cannot decrypt', () => {
       'translated:sharedUi.threadPreviews.encrypted'
     );
     expect(entry!.summaryText).not.toMatch(/Unable to decrypt|DecryptionError/);
-    expect(entry!.searchableText).not.toMatch(/unable to decrypt|decryptionerror/i);
+    expect(entrySearchText(entry!)).not.toMatch(/unable to decrypt|decryptionerror/i);
   });
 });

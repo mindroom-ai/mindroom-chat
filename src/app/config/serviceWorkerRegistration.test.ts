@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  appServiceWorkerScriptUrl,
   getAppServiceWorkerRegistration,
   registerAppServiceWorker,
 } from './serviceWorkerRegistration';
@@ -27,7 +28,7 @@ describe('application service worker registration', () => {
         getRegistration,
       });
 
-      await registerAppServiceWorker(container, 'abc123');
+      await registerAppServiceWorker(container, appServiceWorkerScriptUrl('abc123'));
       await expect(getAppServiceWorkerRegistration(container)).resolves.toBe(registration);
 
       const expected = new URL(scriptPath, 'https://chat.example.com');

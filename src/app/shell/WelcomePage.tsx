@@ -1,6 +1,6 @@
+import { useOpenDestination } from '../navigation/destinationContext';
 import { Fragment, ReactNode, useRef } from 'react';
 import { Box, Text } from 'folds';
-import { useSetAtom } from 'jotai';
 import { Trans, useTranslation } from 'react-i18next';
 import { Page } from '../ui/page/Page';
 import { KitButton } from '../ui/kit/Button';
@@ -15,7 +15,6 @@ import { UnverifiedDeviceCard } from '../account/verification/UnverifiedDeviceCa
 import { KeyBackupNudge } from '../account/onboarding/KeyBackupNudge';
 import { LocalMindroomSetup } from '../local-mindroom/LocalMindroomSetup';
 import type { PoweredByLink } from '../ui/branding/branding';
-import { tourAtom } from '../navigation/tourState';
 import { HomeAsk } from './HomeAsk';
 import { HomeRecentThreads } from './HomeRecentThreads';
 import { useHomeAgents } from '../sidebar/home/homeAgents';
@@ -107,7 +106,7 @@ export function WelcomePage() {
   const { t } = useTranslation();
   const { welcome } = useClientConfig();
   const content = getWelcomePageContent(welcome, t);
-  const setTour = useSetAtom(tourAtom);
+  const openDestination = useOpenDestination();
   const agents = useHomeAgents();
   const dropZoneRef = useRef<HTMLDivElement>(null);
 
@@ -135,7 +134,11 @@ export function WelcomePage() {
         </div>
         <footer className={css.Footer}>
           {content.docsUrl && <FooterLink href={content.docsUrl}>{content.docsLabel}</FooterLink>}
-          <FooterLink onClick={() => setTour({ level: 'quick' })}>
+          <FooterLink
+            onClick={() =>
+              openDestination({ destination: 'dialog/tour', params: { level: 'quick' } })
+            }
+          >
             {t('tour.entries.howThreadsWork')}
           </FooterLink>
           {content.sourceUrl && (

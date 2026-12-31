@@ -99,7 +99,7 @@ private struct MindRoomRouter: Router {
         // The native routing tests check these against routes generated from src/app/routes/paths.ts.
         let routeRoots: Set<Substring> = [
             "home", "direct", "room", "explore", "threads", "activity", "quick-capture",
-            "login", "register", "reset-password"
+            "login", "register", "reset-password", "p"
         ]
         if routeRoots.contains(firstComponent) || firstComponent.hasPrefix("!") || firstComponent.hasPrefix("#") {
             return bundleRouter.route(for: "/")

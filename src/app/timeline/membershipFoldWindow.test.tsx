@@ -8,10 +8,14 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   useRetryAfterPageWithoutRows,
   useRoomWindowPaginator,
-  useWindowHoldsWholeFolds,
-  useWindowKeepsNewestRow,
+  useCommitRoomWindow,
 } from './roomTimelinePaginationWindow';
-import { getVisibleTimelineRange, type Timeline } from '../event-store/timeline/timelinePagination';
+import {
+  anchorTimelineWindow,
+  captureTimelineRows,
+  resolveTimelineWindow,
+  type Timeline,
+} from '../event-store/timeline/timelinePagination';
 import { loadedRangeOfRows, type MembershipFoldView } from './membershipFolds';
 import { useMembershipFolds, useRoomRowWindow } from './useMembershipFolds';
 
@@ -168,11 +172,10 @@ const fakeTimeline = (token: string | null, newerToken: string | null = null) =>
 };
 
 type Handles = {
-  setTimeline?: (update: (current: Timeline) => Timeline) => void;
   paginator?: ReturnType<typeof useRoomWindowPaginator>['paginator'];
   toggle?: (id: string) => void;
   /** As of the last commit. */
-  stateRange?: ItemRange;
+  stateEdges?: (string | undefined)[];
   rowRange?: ItemRange;
   roomRowIds?: (string | undefined)[];
 };
@@ -181,8 +184,8 @@ type RoomWindowProps = {
   loaded: MatrixEvent[];
   initialRange: ItemRange;
   windowLimit: number;
-  /** The room opened at this event, so a window short of the newest row stays short. */
-  eventId?: string;
+  /** Ask the paginator to try paging as soon as the initial window commits. */
+  pageOnFirstCommit?: boolean;
   chain?: ReturnType<typeof fakeTimeline>;
   paginateRoom?: (back: boolean) => Promise<void>;
   scroller: ReturnType<typeof fakeRoomScroller>;
@@ -195,26 +198,29 @@ const NO_PINS: ReadonlySet<string> = new Set();
 /** The room's window as the room timeline wires it. */
 function RoomWindow({
   loaded,
+  pageOnFirstCommit,
   initialRange,
   windowLimit,
-  eventId,
   chain,
   paginateRoom = () => Promise.resolve(),
   scroller,
   handles,
 }: RoomWindowProps) {
   const [mx] = useState(() => new EventEmitter() as unknown as MatrixClient);
+  const liveTimelineLinked = !chain?.getPaginationToken(Direction.Forward);
   const [timeline, setTimeline] = useState<Timeline>({
     linkedTimelines: [],
-    range: initialRange,
+    window: anchorTimelineWindow(captureTimelineRows(loaded), initialRange, liveTimelineLinked),
   });
   const entries = useMemo(
     () => loaded.map((event, absoluteIndex) => ({ event, absoluteIndex })),
     [loaded]
   );
-  const stateRange = useMemo(
-    () => getVisibleTimelineRange(timeline.range, loaded.length, windowLimit),
-    [loaded.length, timeline.range, windowLimit]
+  const stateRange = resolveTimelineWindow(
+    timeline.window,
+    loaded,
+    liveTimelineLinked,
+    windowLimit
   );
   const folds = useMembershipFolds({
     mx,
@@ -257,21 +263,26 @@ function RoomWindow({
       moreHistory: !!chain?.getPaginationToken(Direction.Backward),
       moreNewer: !!chain?.getPaginationToken(Direction.Forward),
     };
-    handles.stateRange = timeline.range;
+    const anchors = timeline.window.anchors;
+    handles.stateEdges = [anchors[0]?.getId(), anchors.at(-1)?.getId()];
     handles.rowRange = rowRange;
     handles.roomRowIds = roomRows.map((event) => event.getId());
   });
-  useWindowHoldsWholeFolds({ timeline, roomWindow: true, stateRange, loadedRange, setTimeline });
-  useWindowKeepsNewestRow({
-    activeTimelineRange: loadedRange,
-    eventId,
-    roomRowCount: loaded.length,
-    threadId: undefined,
-    setTimeline,
-  });
+  useCommitRoomWindow(
+    timeline,
+    captureTimelineRows(loaded),
+    loadedRange,
+    stateRange,
+    liveTimelineLinked,
+    false,
+    setTimeline
+  );
   const { paginator, settledRoomPage } = useRoomWindowPaginator({
     alive: () => true,
     roomRows,
+    anchorRows: captureTimelineRows(loaded),
+    timeline,
+    liveTimelineLinked,
     roomRowsRef,
     activeTimelineRange: rowRange,
     activeRangeRef,
@@ -288,7 +299,12 @@ function RoomWindow({
     readAhead: true,
   });
   useRetryAfterPageWithoutRows(settledRoomPage, roomRowsRef, paginator.retryPagination);
-  handles.setTimeline = setTimeline;
+  const paged = useRef(false);
+  useLayoutEffect(() => {
+    if (!pageOnFirstCommit || paged.current) return;
+    paged.current = true;
+    paginator.retryPagination();
+  }, [pageOnFirstCommit, paginator]);
   handles.paginator = paginator;
   handles.toggle = (id) => {
     const fold = folds.view.breaks.get(id)?.fold;
@@ -300,7 +316,7 @@ function RoomWindow({
 const mountRoomWindow = (
   initialLoaded: MatrixEvent[],
   initialRange: ItemRange,
-  options: Pick<RoomWindowProps, 'chain' | 'eventId' | 'paginateRoom'> & {
+  options: Pick<RoomWindowProps, 'chain' | 'pageOnFirstCommit' | 'paginateRoom'> & {
     windowLimit?: number;
   } = {}
 ) => {
@@ -312,7 +328,7 @@ const mountRoomWindow = (
       loaded,
       initialRange,
       windowLimit: options.windowLimit ?? 50,
-      eventId: options.eventId,
+      pageOnFirstCommit: options.pageOnFirstCommit,
       chain: options.chain,
       paginateRoom: options.paginateRoom,
       scroller,
@@ -325,12 +341,7 @@ const mountRoomWindow = (
     scroller,
     handles,
     windowIds: () => scroller.shown.current.rows.map((event) => event.getId()),
-    /** One render with `loaded` rows and whatever `during` queues before it. */
-    renderWith: (loaded: MatrixEvent[], during: () => void = () => undefined) =>
-      act(() => {
-        renderer?.update(element(loaded));
-        during();
-      }),
+    renderWith: (loaded: MatrixEvent[]) => act(() => renderer?.update(element(loaded))),
     unmount: () => act(() => renderer?.unmount()),
   };
 };
@@ -347,9 +358,18 @@ describe('the room window paginator over a closed fold', () => {
   const loaded = [...messages('a', 30), ...joins('j', 31), ...messages('b', 300)];
   const FOLD_END = 61;
 
+  it('accepts a forward page measured in the same commit that widens a closed fold', () => {
+    const loaded = [...messages('a', 2), ...joins('j', 4), ...messages('b', 2)];
+    room = mountRoomWindow(loaded, { start: 0, end: 3 }, { pageOnFirstCommit: true });
+    expect(room.windowIds()).toEqual(['$a0', '$a1', '$j0', '$b0', '$b1']);
+    expect(room.handles.stateEdges).toEqual(['$a0', '$b1']);
+    act(() => room?.handles.toggle?.('$j0'));
+    expect(room.windowIds()).toEqual(loaded.map((event) => event.getId()));
+  });
+
   it("pages towards newer rows across the fold and keeps the reader's row where it is", () => {
     // The window: the 30 messages, the fold and 80 messages after it. Loaded rows 0 to 141.
-    room = mountRoomWindow(loaded, { start: 0, end: FOLD_END + 80 }, { eventId: '$b40' });
+    room = mountRoomWindow(loaded, { start: 0, end: FOLD_END + 80 });
     const { scroller, handles, windowIds } = room;
     expect(handles.rowRange).toEqual({ start: 0, end: 111 });
     expect(windowIds().slice(29, 32)).toEqual(['$a29', '$j0', '$b0']);
@@ -368,11 +388,8 @@ describe('the room window paginator over a closed fold', () => {
     expect(handles.rowRange?.start).toBeGreaterThan(31);
     expect(windowIds()).not.toContain('$j0');
     expect(scroller.screenTop(readingAt)).toBe(-15);
-    // The state counts loaded rows: the fold's 31 are before its window.
-    expect(handles.stateRange).toEqual({
-      start: (handles.rowRange?.start ?? 0) + 30,
-      end: 161 + 30,
-    });
+    // The new start anchor is past the fold.
+    expect(handles.stateEdges).toEqual([windowIds()[0], '$b129']);
   });
 
   it('prices the fold once, as one row, when a page mounts it above the reader', () => {
@@ -380,7 +397,7 @@ describe('the room window paginator over a closed fold', () => {
     room = mountRoomWindow(
       loaded,
       { start: FOLD_END + 20, end: FOLD_END + 120 },
-      { eventId: '$b60', windowLimit: 30 }
+      { windowLimit: 30 }
     );
     const { handles, windowIds } = room;
     expect(handles.rowRange).toEqual({ start: 51, end: 151 });
@@ -395,32 +412,31 @@ describe('the room window paginator over a closed fold', () => {
       '$j0',
       '$b0',
     ]);
-    expect(handles.stateRange?.start).toBe(21);
+    expect(handles.stateEdges?.[0]).toBe('$a21');
   });
 
-  // A row leaves the loaded rows (a redacted message, with hidden events not shown), so the
-  // window the state holds ends past them and the newest rows are shown in its place.
+  // An interior row disappears without disturbing the selected fold or its trailing edge.
   it('opens a fold whole in a window that was fitted to fewer rows', () => {
     const long = [...joins('j', 380), ...messages('b', 21)];
     room = mountRoomWindow(long, { start: 201, end: 401 }, { windowLimit: 200 });
     const { scroller, handles, windowIds } = room;
     // The newest 200 rows start inside the fold, which shows whole: the state follows.
     expect(windowIds()).toEqual(['$j0', ...long.slice(380).map((event) => event.getId())]);
-    expect(handles.stateRange).toEqual({ start: 0, end: 401 });
+    expect(handles.stateEdges).toEqual(['$j0', '$b20']);
 
     const shorter = long.filter((event) => event.getId() !== '$b10');
     room.renderWith(shorter);
     expect(windowIds()).toHaveLength(21);
     expect(windowIds()[0]).toBe('$j0');
-    // The state holds the rows of the window shown, not one that no longer fits them.
-    expect(handles.stateRange).toEqual({ start: 0, end: 400 });
+    // The interior removal leaves both anchors intact.
+    expect(handles.stateEdges).toEqual(['$j0', '$b20']);
 
     // Opened, the fold's first event has the break that closes it again, and is in the window
     // with every event after it.
     act(() => handles.toggle?.('$j0'));
     expect(scroller.shown.current.view.breaks.get('$j0')?.open).toBe(true);
     expect(windowIds()).toEqual(shorter.map((event) => event.getId()));
-    expect(handles.stateRange).toEqual({ start: 0, end: 400 });
+    expect(handles.stateEdges).toEqual(['$j0', '$b20']);
   });
 
   it("keeps the rows after a fold at the window's end when it opens and closes", () => {
@@ -431,10 +447,10 @@ describe('the room window paginator over a closed fold', () => {
     act(() => handles.toggle?.('$j0'));
     expect(windowIds().slice(-8)).toEqual(['$a9', '$j0', '$j1', '$j2', '$j3', '$j4', '$b0', '$b1']);
     // The state's window is the same loaded rows: opening moved nothing in it.
-    expect(handles.stateRange).toEqual({ start: 0, end: tail.length });
+    expect(handles.stateEdges).toEqual(['$a0', '$b1']);
     act(() => handles.toggle?.('$j0'));
     expect(windowIds().slice(-4)).toEqual(['$a9', '$j0', '$b0', '$b1']);
-    expect(handles.stateRange).toEqual({ start: 0, end: tail.length });
+    expect(handles.stateEdges).toEqual(['$a0', '$b1']);
   });
 });
 
@@ -468,18 +484,13 @@ describe('a page of history that brings earlier events of the fold the window st
     // The page brings `$m1` and `$m2`. The state's window moves with the rows it held and now
     // starts at `$m3`, inside the fold.
     chain.setBackToken('token-1');
-    room.renderWith([join('$m1'), join('$m2'), ...first], () =>
-      handles.setTimeline?.((current) => ({
-        ...current,
-        range: { start: current.range.start + 2, end: current.range.end + 2 },
-      }))
-    );
+    room.renderWith([join('$m1'), join('$m2'), ...first]);
     // The window shows the fold whole, at its new first event: the same rows of the room, so the
     // same window for the paginator and the ledger.
     expect(windowIds()).toEqual(['$m1', '$b0', '$b1', '$b2', '$b3', '$b4']);
     expect(handles.rowRange).toBe(shownBefore);
     // The state follows the window shown.
-    expect(handles.stateRange).toEqual({ start: 0, end: first.length + 2 });
+    expect(handles.stateEdges).toEqual(['$m1', '$b4']);
 
     // The page added no row to the room's rows and its sentinel is still in view: once it
     // settles, the next page loads.
@@ -518,11 +529,7 @@ describe('a page of newer events that all go into the closed fold the rows end w
         await running;
       });
     const first = [...messages('a', 5), join('$m1'), join('$m2'), join('$m3')];
-    const room = mountRoomWindow(
-      first,
-      { start: 0, end: first.length },
-      { chain, paginateRoom, eventId: '$a2' }
-    );
+    const room = mountRoomWindow(first, { start: 0, end: first.length }, { chain, paginateRoom });
     const { handles, windowIds } = room;
     const shown = ['$a0', '$a1', '$a2', '$a3', '$a4', '$m1'];
     expect(windowIds()).toEqual(shown);
@@ -538,7 +545,7 @@ describe('a page of newer events that all go into the closed fold the rows end w
     expect(windowIds()).toEqual(shown);
     expect(handles.rowRange).toBe(shownBefore);
     // The state follows the fold shown whole.
-    expect(handles.stateRange).toEqual({ start: 0, end: first.length + 2 });
+    expect(handles.stateEdges).toEqual(['$a0', '$m5']);
 
     // Its sentinel is still in view: once the page settles, the next one loads.
     await settle();
@@ -588,12 +595,7 @@ describe("a page of history from the cache that keeps the room's back token", ()
     // and the same token.
     const second = [join('$m1'), join('$m2'), ...first];
     chain.setEvents(second);
-    room.renderWith(second, () =>
-      handles.setTimeline?.((current) => ({
-        ...current,
-        range: { start: current.range.start + 2, end: current.range.end + 2 },
-      }))
-    );
+    room.renderWith(second);
     expect(windowIds()).toEqual(['$m1', '$b0', '$b1', '$b2', '$b3', '$b4']);
     expect(chain.getPaginationToken(Direction.Backward)).toBe('token-1');
     // The loaded rows reach further back: once the page settles, the next one loads.

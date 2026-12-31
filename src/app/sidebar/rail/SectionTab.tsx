@@ -1,3 +1,5 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
+import { APP_PAGE_DESTINATIONS } from '../../destinations/destinationDefinitions';
 import { type ReactNode } from 'react';
 import { Icon, type IconSrc } from 'folds';
 import { useAtomValue, useSetAtom } from 'jotai';
@@ -21,23 +23,17 @@ import type { RailButtonContextMenuProps } from './railVisibilityMenuContext';
 type SectionTabProps = {
   /** The section's key among the last opened paths. */
   section: 'home' | 'direct';
-  /** The section's list page. */
-  path: string;
   /** Its icon, and the name its tooltip shows and screen readers read. */
   icon: IconSrc;
   label: string;
   selected: boolean;
-  /**
-   * If the panel leaves a selected click unhandled, return to `path` from a sub-route or stay
-   * there and close the drawer on phones.
-   */
-  returnToRoot?: boolean;
-  /** Whether the route is already at `path` (used with `returnToRoot`). */
+  /** If supplied, unhandled selected clicks return to the list or close its phone drawer at root. */
   atRoot?: boolean;
   /** The rooms its unread badge counts. */
   rooms: string[];
   /** The local menu's content, including any groups; `close` dismisses it. */
   menu: (close: () => void) => ReactNode;
+  menuWidth?: number;
   /** Direct messages are personal, so any unread one stands out like a mention. */
   personal?: boolean;
   /**
@@ -55,14 +51,13 @@ type SectionTabProps = {
  */
 export function SectionTab({
   section,
-  path,
   icon,
   label,
   selected,
-  returnToRoot,
   atRoot,
   rooms,
   menu,
+  menuWidth,
   personal,
   onSelect,
   contextMenuProps,
@@ -73,18 +68,24 @@ export function SectionTab({
   const lastPaths = useAtomValue(useNavToActivePathAtom());
   const sectionUnread = useRoomsUnread(rooms, roomToUnreadAtom);
   const navigate = useNavigate();
+  const openDestination = useOpenDestination();
+  const destination = `page/${section}` as const;
+  const { path } = APP_PAGE_DESTINATIONS[destination];
+  const openLanding = () => openDestination({ destination });
 
   const open = () => {
-    const allowCollapse = !returnToRoot || Boolean(atRoot);
+    const allowCollapse = atRoot !== false;
     if (onSelect?.(selected, allowCollapse)) return;
-    if (returnToRoot && selected) {
-      if (!atRoot) void navigate(path);
+    if (atRoot !== undefined && selected) {
+      if (!atRoot) openLanding();
       else if (phone) setPhoneNavDrawerOpen(false);
       return;
     }
     // Switching sections on a phone shows the list instead of restoring the last room.
     const lastPath = phone && !selected ? undefined : lastPaths.get(section);
-    void navigate(lastPath ? joinPathComponent(lastPath) : path);
+    if (lastPath && (lastPath.pathname !== path || lastPath.search || lastPath.hash))
+      void navigate(joinPathComponent(lastPath));
+    else openLanding();
   };
 
   return (
@@ -113,7 +114,7 @@ export function SectionTab({
         </SidebarItemBadge>
       )}
       {!contextMenuProps && (
-        <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu}>
+        <SidebarContextMenu anchor={menuAnchor} onClose={closeMenu} width={menuWidth}>
           {menu(closeMenu)}
         </SidebarContextMenu>
       )}

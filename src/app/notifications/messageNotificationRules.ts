@@ -24,6 +24,7 @@ import {
 import { findPlacedEvent } from '../matrix/room';
 import { readSubmissionPart, SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { threadedReceiptEventIds } from '../matrix/receiptReadTs';
+import { isToolApprovalEvent } from '../matrix/protocol/toolApproval';
 
 /** Messages older than this when they arrive are a catch-up after time offline, not news. */
 export const MESSAGE_NOTIFY_MAX_AGE_MS = 2 * 60 * 1000;
@@ -173,7 +174,7 @@ export const readMessageNotice = (
   if (!sender || !eventId || !me || sender === me) return undefined;
   if (!matchesEnum(room.getMyMembership(), KnownMembership.Join)) return undefined;
   if (event.isRedacted() || event.isDecryptionFailure()) return undefined;
-  if (!NOTIFYING_TYPES.has(event.getType())) return undefined;
+  if (!NOTIFYING_TYPES.has(event.getType()) || isToolApprovalEvent(event)) return undefined;
   if (now - event.getTs() > MESSAGE_NOTIFY_MAX_AGE_MS) return undefined;
   if (isUnfinishedReply(event.getContent())) return undefined;
 

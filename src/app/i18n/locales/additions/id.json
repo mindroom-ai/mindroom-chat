@@ -216,6 +216,8 @@
       "privacyNote": "Hanya orang dengan tanda dibaca publik pada pesan ini atau pesan setelahnya yang ditampilkan. Orang yang merahasiakan atau menonaktifkan tanda dibaca tidak tercantum. Tanda ini tidak menjamin bahwa mereka telah membaca atau mengonfirmasi isi pesan."
     },
     "imagePackContent": {
+      "staleDraft": "Paket ini diubah di tempat lain. Pilih Reset untuk melihat versi terbaru dan membuang perubahan Anda.",
+      "staleForm": "Paket ini diubah di tempat lain. Pilih Batal di editor untuk mempertahankan perubahan paket yang tertunda.",
       "uploadFailed": "Gambar tidak dapat diunggah. Coba lagi.",
       "noImages": "Belum ada gambar."
     },
@@ -586,25 +588,68 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "Undangan",
+      "featured": "Ruang unggulan",
+      "search": "Cari pesan",
+      "joinRoom": "Bergabung ke ruang",
+      "directCreate": "Mulai obrolan langsung",
+      "members": "Anggota",
+      "roomSettings": "Pengaturan ruang",
+      "general": "Umum",
+      "mindroom": "MindRoom",
+      "permissions": "Izin",
+      "emojisStickers": "Emoji & Stiker",
+      "triggers": "Pemicu",
+      "schedules": "Tugas terjadwal",
+      "pins": "Pesan yang disematkan",
+      "jumpToTime": "Lompat ke waktu",
+      "commandPalette": "Cari apa saja",
+      "shortcuts": "Pintasan keyboard",
+      "help": "Bantuan & panduan",
+      "agents": "Agen",
+      "models": "Model",
+      "keys": "Kunci API",
+      "contacts": "Kontak",
+      "apps": "Aplikasi",
+      "pluginPanel": "Panel ruang dari plugin yang aktif",
+      "pluginPage": "Halaman dari plugin yang aktif",
+      "openLink": "Tautan dalam aplikasi",
+      "noticeTitle": "Tidak dapat membuka tujuan ini",
+      "unfinishedWork": "Selesaikan atau batalkan pekerjaan yang sedang berlangsung, lalu coba lagi.",
+      "unknown": "Versi MindRoom Chat ini tidak mengenali tujuan ini.",
+      "invalid": "Tujuan ini memiliki opsi yang tidak valid atau tidak didukung.",
+      "platform": "Tujuan ini tidak tersedia di platform ini.",
+      "unavailable": "Tujuan ini tidak tersedia di sini.",
+      "roomRequired": "Buka ruang yang sudah Anda ikuti untuk menggunakan tujuan ini.",
+      "roomUnavailable": "Ruang atau utas yang dituju tidak tersedia.",
+      "pluginUnavailable": "Tidak ada plugin aktif yang menyediakan tujuan ini.",
+      "permission": "Anda tidak memiliki izin untuk membuka tujuan ini di sini.",
+      "agentScope": "Permintaan ini tidak cocok dengan ruang, utas, atau agen yang terkait.",
+      "locked": "Lepaskan kendali komputer sebelum membuka permintaan dari agen."
+    },
     "desktopProfiles": {
-      "title": "Profil",
+      "title": "Aplikasi terpisah",
       "close": "Tutup",
-      "description": "Setiap profil membuka aplikasi terpisah dengan ikon dan akunnya sendiri.",
-      "current": "Saat ini",
+      "description": "Setiap aplikasi terpisah memiliki ikon dan akun sendiri.",
+      "current": "Aplikasi ini",
       "open": "Buka",
       "edit": "Edit",
-      "name": "Nama profil",
+      "name": "Nama aplikasi",
       "icon": "Ikon aplikasi",
       "chooseImage": "Pilih gambar…",
       "openOnLaunch": "Buka saat mulai",
       "delete": "Hapus",
       "cancel": "Batal",
       "save": "Simpan",
-      "create": "Profil baru",
+      "create": "Aplikasi terpisah baru",
       "confirmDelete": "Hapus {{name}} beserta akun dan data lokalnya dari perangkat ini?",
-      "running": "Tutup profil ini sebelum menghapusnya.",
+      "running": "Tutup aplikasi ini sebelum menghapusnya.",
       "invalidImage": "Pilih PNG atau JPEG hingga 10 MB dan 64 sampai 8192 piksel per sisi.",
-      "error": "Tindakan profil tidak dapat diselesaikan. Coba lagi.",
+      "error": "Tindakan pada aplikasi terpisah tidak dapat diselesaikan. Coba lagi.",
+      "openAccountAria": "Buka {{name}} sebagai aplikasi terpisah",
+      "manage": "Aplikasi terpisah…",
+      "accountCopy": "Akun ini memiliki aplikasi sendiri. Verifikasi aplikasi itu dan periksa pesan terenkripsinya sebelum menghapus salinan ini.",
       "presets": {
         "teal": "Hijau kebiruan",
         "cobalt": "Kobalt",
@@ -632,6 +677,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Tema ruang kerja",
+        "glassBlur": "Keburaman kaca",
+        "resetGlassBlur": "Atur ulang",
         "conversations": "Percakapan",
         "applyThemeToConversations": "Terapkan tema pada percakapan",
         "applyThemeDescription": "Gunakan palet ruang kerja di seluruh aplikasi, termasuk percakapan.",
@@ -755,6 +802,7 @@
       "keywords": {
         "theme": "mode gelap, mode terang, mode malam, warna",
         "zoom": "ukuran teks, ukuran huruf, skala, lebih besar, lebih kecil",
+        "glassBlur": "buram, kaca buram, transparansi, latar belakang, menu",
         "layout": "gelembung, ringkas, modern, kerapatan",
         "language": "terjemahan, lokal",
         "time": "jam, AM, PM, tanggal, waktu",
@@ -886,6 +934,8 @@
       "options": "Opsi pesan langsung"
     },
     "spaceNav": {
+      "openingPage": "Saat membuka ruang",
+      "resumeOpeningPage": "Tampilan terakhir",
       "toggleSpaceRooms": "Tampilkan atau sembunyikan ruang di {{name}}",
       "allThreadsIn": "Semua utas di {{name}}",
       "overview": "Ikhtisar",
@@ -899,6 +949,7 @@
       "newSubspace": "Sub-space Baru",
       "addExistingSubspace": "Tambahkan Sub-space yang Ada",
       "addToSpace": "Tambahkan ke {{name}}",
+      "addToSpaceMenu": "Tambahkan ke ruang",
       "subspaceOptions": "Opsi {{name}}"
     },
     "calls": {
@@ -1947,6 +1998,24 @@
       "mismatch": "Server asal mencantumkan kunci yang berbeda untuk perangkat ini.",
       "exportFailed": "Kunci ruang tidak dapat diekspor. Coba lagi."
     },
+    "matrixAccount": {
+      "title": "Hubungkan akun Matrix saya",
+      "accountTitle": "Akun Matrix",
+      "description": "Agen dengan alat Matrix dapat membaca dan mengirim pesan atas nama Anda saat Anda memintanya.",
+      "unavailable": "Login Matrix tidak tersedia di server ini.",
+      "checkFailed": "Tidak dapat memeriksa koneksi Matrix Anda.",
+      "updateFailed": "Tidak dapat memperbarui koneksi Matrix Anda.",
+      "reconnect": "Hubungkan kembali",
+      "expired": "Sesi login Matrix Anda telah kedaluwarsa.",
+      "disconnectTitle": "Putuskan akun Matrix Anda?",
+      "disconnectDescription": "MindRoom akan menghapus login Matrix yang tersimpan.",
+      "expires": "Kode kedaluwarsa pada:",
+      "instructions": "Salin kode, lalu buka halaman login Matrix.",
+      "copyFailed": "Salin kode secara manual.",
+      "open": "Buka halaman login Matrix",
+      "unavailableLink": "Tautan browser tidak tersedia",
+      "waiting": "Menunggu login…"
+    },
     "connectionsHost": {
       "saveServer": "Pilih dan simpan server MindRoom tepercaya untuk akun ini di perangkat ini sebelum mengelola koneksi.",
       "chooseServer": "Pilih server MindRoom untuk mengelola koneksinya.",
@@ -2231,6 +2300,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Berjalan selama {{duration}}",
         "toolCallFailed": "Tidak selesai",
+        "toolCallNoResult": "Tidak ada hasil dalam balasan ini",
         "toolCallsAlsoFailed": "· {{failed}} tidak selesai",
         "toolCallsRanFailed_other": "{{count}} panggilan alat dijalankan · {{failed}} tidak selesai",
         "stepCommand": "Perintah",
@@ -2439,6 +2509,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Dilanjutkan di latar belakang",
       "resumed": "Dilanjutkan",
       "jobAge": "Umur tugas",
       "turnElapsed": "Giliran ini",
@@ -2672,6 +2743,8 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Dipilih",
+        "checkingAvailability": "Memeriksa ketersediaan model…",
         "useRoomModel": "Gunakan model ruangan",
         "currentChoiceUnknown": "Model yang sedang digunakan di utas ini belum diketahui.",
         "effort": "Upaya",
@@ -2903,7 +2976,6 @@
     "replyInThread": "Balas di utas…",
     "newThread": "Utas baru…",
     "newThreadIn": "Utas baru di {{room}}…",
-    "modelChangeDraftEdited": "Draf berubah saat menunggu pergantian model. Periksa draf lalu kirim lagi.",
     "modelChangePending": "Pesan tidak terkirim. Tunggu hingga pergantian model selesai, lalu kirim lagi.",
     "modelChangeNotConfirmed": "Pesan Anda tidak terkirim karena pergantian model tidak dikonfirmasi.",
     "modelChangeSending": "Dikirim setelah model berganti…",
@@ -3005,14 +3077,16 @@
     "room": "Ruang",
     "findAnything": "Cari apa saja",
     "messageSearch": {
-      "searching": "Mencari pesan…",
+      "noExact": "Tidak ada kecocokan persis pada hasil awal dari server.",
       "hint": "Ketik untuk mencari pesan di semua ruang Anda.",
       "encrypted": "Server tidak dapat mencari di ruang terenkripsi.",
       "seeAll": "Lihat semua hasil",
+      "showMore": "Tampilkan lebih banyak pesan",
       "seeAllDescription": "Buka pencarian pesan dengan filter",
       "thread": "Utas"
     },
     "peopleSearch": {
+      "more": "Orang lainnya",
       "failed": "Tidak dapat mencari orang di server.",
       "messageUserId": "Kirim pesan ke {{userId}}"
     },
@@ -3413,7 +3487,7 @@
       },
       "pinAndTag": {
         "title": "Sematkan dan beri tag",
-        "text": "Tekan pin pada kartu, atau Sematkan utas di Opsi utas (⋯), untuk menjaga utas tetap di atas. Edit tag di Opsi utas memberi tag pada utas, dan Anda bisa memfilter menurut tag."
+        "text": "Tekan pin pada kartu, atau Sematkan di ruang di Opsi utas (⋯), untuk menjaga utas tetap di atas. Edit tag di Opsi utas memberi tag pada utas, dan Anda bisa memfilter menurut tag."
       },
       "filters": {
         "title": "Filter menyembunyikan utas yang sudah selesai",
@@ -3587,6 +3661,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Buka tugas terjadwal: {{schedules}}",
     "thisThread": "Utas ini",
     "elsewhereInRoom": "Di bagian lain ruang ini",
     "filterAll": "Semua",
@@ -3779,32 +3854,33 @@
     "close": "Tutup pencarian"
   },
   "recall": {
+    "automaticNotice": "Pencarian berdasarkan makna aktif melalui {{host}}.",
+    "meaningOffer": "Cari juga berdasarkan makna melalui {{host}}",
+    "meaningDisclosure": "Mengirim pencarian serta pesan dan judul dari ruang yang tidak terenkripsi, termasuk pesan langsung.",
+    "turnMeaningOn": "Aktifkan",
+    "turnMeaningOff": "Nonaktifkan pencarian berdasarkan makna",
+    "dismissMeaning": "Abaikan",
     "title": "Cari riwayat yang diunduh",
-    "description": "Temukan pesan lama dan judul utas dalam pencarian. Hanya riwayat yang dapat diakses akun ini di perangkat ini yang disertakan.",
+    "description": "Pencarian kata kunci aktif secara bawaan. Temukan pesan lama dan judul utas di Cari apa saja menggunakan riwayat di perangkat ini.",
     "off": "Nonaktif",
     "keywords": "Kata kunci",
     "meaning": "Kata kunci + makna",
-    "section": "Dari riwayat Anda",
     "coverage": "Ruang terindeks: {{rooms}} · Judul utas: {{titles}} · Pesan: {{passages}}",
     "semanticCoverage": "Potongan untuk pencarian makna: {{count}}",
-    "warming": "Mencari riwayat yang diunduh",
     "partial": "Sebagian pesan lama hanya dapat ditemukan lewat pencarian setelah riwayat ruang diunduh.",
     "missingKeys": "Beberapa pesan masih menunggu kunci enkripsi.",
     "offline": "Menampilkan riwayat yang diunduh",
-    "noMatches": "Tidak ada kecocokan dalam riwayat yang diindeks",
     "limited": "Pencarian riwayat terbatas di perangkat ini.",
     "unavailable": "Pencarian makna tidak tersedia. Menampilkan kecocokan kata kunci.",
     "paused": "Pencarian makna dijeda. Menampilkan kecocokan kata kunci.",
     "changed": "Penyedia pencarian berubah. Tinjau pengaturan.",
     "messageUnavailable": "Pesan tidak tersedia.",
     "related": "Terkait",
-    "settings": "Pengaturan pencarian riwayat",
     "download": "Sertakan lebih banyak riwayat",
     "admissionRoom": "Ruang untuk akses",
     "admissionDescription": "Jika akses memerlukan ruang, pilih ruang yang Anda ikuti tempat agen mengumumkan server ini.",
     "instanceAccess": "Akses seluruh instans",
     "admissionUnavailable": "Ruang akses tidak tersedia",
-    "roomDownload": "Unduh lebih banyak riwayat ruang ini",
     "downloadDescription": "Pilih Semua ruang untuk memperluas unduhan otomatis. Unduh riwayat lama melalui pengaturan luring ruang. Pesan dan media menggunakan penyimpanan. Mengunduh semua media menggunakan lebih banyak data.",
     "provider": "Penyedia embedding",
     "custom": "Endpoint khusus yang kompatibel dengan OpenAI",

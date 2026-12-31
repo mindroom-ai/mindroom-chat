@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,7 +25,9 @@ const renderCard = (state: RecoveryState) => {
   const store = createStore();
   render(
     <Provider store={store}>
-      <UnverifiedDeviceCard />
+      <DestinationTestProvider>
+        <UnverifiedDeviceCard />
+      </DestinationTestProvider>
     </Provider>
   );
   return store;
@@ -50,7 +53,11 @@ describe('UnverifiedDeviceCard', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Verify this device' }));
     });
-    expect(store.get(settingsModalAtom)).toEqual({ initialPage: SettingsPages.PrivacyPage });
+    expect(store.get(settingsModalAtom)).toEqual({
+      initialPage: SettingsPages.PrivacyPage,
+      initialSetting: undefined,
+      requestId: expect.any(String),
+    });
     expect(store.get(recoveryDialogAtom)).toBeUndefined();
   });
 

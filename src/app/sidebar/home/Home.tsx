@@ -8,7 +8,6 @@ import { CompactTouchNavRows } from '../../ui/nav/NavItem.css';
 import { useRoomActionDialog } from '../../room/useRoomActionDialog';
 import { JoinAddressPrompt } from '../../rooms/join/JoinAddressPrompt';
 import { getJoinedHomeRoomPath } from '../../rooms/join/joinAddress';
-import { mergeSearchRoomSources } from '../../matrix/state/useSpaceSearchRooms';
 import { useRoomListShortcuts } from '../useRoomListShortcuts';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
@@ -23,7 +22,7 @@ import { ListChrome, ListInset, ListNavigation } from '../ListNavigation.css';
 import { SidebarSearchLauncher } from '../SidebarSearchLauncher';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeRoomPath } from '../../routes/pathUtils';
-import { THREADS_PATH } from '../../routes/paths';
+import { useDestinationPageLink } from '../../destinations/destinationNavigator';
 import { HomeAgentsSection, HomeDirectSection } from './HomeDirectAndAgentSections';
 import type { HomeSidebarAgent } from './homeDirectSections';
 import {
@@ -58,6 +57,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   const client = useMatrixClient();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const threads = useDestinationPageLink('page/threads');
   const tabsId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
@@ -127,15 +127,11 @@ function HomeNavigation({ userId }: { userId: string }) {
       : tab === 'dms'
         ? visibleDms.map((room) => room.roomId)
         : visibleAgents.flatMap((agent) => (agent.dmRoom ? [agent.dmRoom.roomId] : []));
-  const allMarkReadRoomIds = useMemo(
-    () => mergeSearchRoomSources(tabRoomIds.rooms, tabRoomIds.dms, tabRoomIds.agents),
-    [tabRoomIds]
-  );
   const homeRoomPath = useCallback(
     (roomId: string) => getHomeRoomPath(getCanonicalAliasOrRoomId(client, roomId)),
     [client]
   );
-  useRoomListShortcuts(activeRoomIds, selectedRoomId, homeRoomPath, THREADS_PATH);
+  useRoomListShortcuts(activeRoomIds, selectedRoomId, homeRoomPath, threads.to);
   const people = (list: HomePeopleList) => {
     const commonProps = {
       homeRoomPath,
@@ -168,14 +164,11 @@ function HomeNavigation({ userId }: { userId: string }) {
         className={ListInset}
         header={
           <div ref={stickyChromeRef} className={ListChrome}>
-            <HomeHeader
-              roomIds={allMarkReadRoomIds}
-              activityTimes={tab === 'rooms' && !isEmptyHome ? rooms.roomOrder : undefined}
-            />
+            <HomeHeader />
             <NavCategory className={homeSectionsCss.TopNavCategory}>
               <SidebarSearchLauncher phone={phone} />
               <NavItem radii="400" variant="Background" className={CompactTouchNavRows}>
-                <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
+                <NavLink className={homeSectionsCss.AllThreadsLink} {...threads}>
                   <HomeActionRowContent
                     icon={AllThreadsIcon}
                     label={t('home.recent.allThreads')}

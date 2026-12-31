@@ -190,9 +190,16 @@ On top of these, each person picks which of Threads, Canvases, Connections, Expl
 The choice is stored in the account's `io.mindroom.settings` account data, so it follows the account to every device; a button the deployment hides has no switch there.
 A hidden page stays reachable: Threads, Connections and Explore Community from the ⋮ menu of Home, Create Space from the command palette, the command palette from its keyboard shortcut (Ctrl + K, or ⌘ K on Apple devices), and Local MindRoom from its Settings page.
 
-The rail's account menu names the signed-in account, shows its status when the server supports it, and offers Add account, Settings, Profiles in the desktop app, and Log out.
+The rail's account menu names the signed-in account, shows its status when the server supports it, and offers Add account, Settings, and Log out.
 Log out asks for confirmation first.
 With more than one account on the device, the menu lists each other account for quick switching and offers Manage accounts to open the Accounts dialog, where an inactive account can be removed.
+On desktop, **Manage accounts** is always available, and its **Separate apps…** button opens the separate app editor.
+Use **Open as a separate app** next to another account to open a new app, then sign in there.
+Once the other app reports that account, choosing it from the account menu opens the other app instead of switching in this window.
+**Switch** in **Manage accounts** still switches in this window, even if the other app is signed in.
+Verify the other app and check that its encrypted messages are readable before removing the original copy in **Manage accounts**.
+Signing out of the other app or deleting it makes the original copy switchable from the account menu again.
+If the original app is signed out, choose the retained account on its sign-in page without signing in again.
 
 Thirteen more preferences follow the account to every device: Markdown, Enter for a new line, hiding membership changes, hiding profile changes, Show Tool Calls, Show usage details, link previews in unencrypted rooms, hiding typing and read receipts, the 24-hour clock, the date format, what Send does while an agent replies, Media compression, and Compress large files (.zip). Settings labels each of them "Your account (all devices)".
 
@@ -236,16 +243,17 @@ The prompt appears once per account per app start when the account is in an encr
 
 ### Mac app
 
-| Key            | Type    | Default | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| -------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `macApp.offer` | boolean | `false` | `true` points a browser on a Mac at the Mac app (never the native app, nor an iPad, which reports a Mac): once the first sync of a start has completed, a card at the foot of the room list, or a one-line banner at the top of the page where there is no room list beside it, until the account answers it, which Download, Not now or the dismiss button does for the account on every device (`macAppOffered: true` in its `io.mindroom.settings`); it waits while the tour's offer is due. It also adds Download Mac app to the Home menu and a MindRoom for Mac row to Settings (About), with the disk image and the Homebrew command, which stay after the answer. Anything but `true` leaves all three out. |
+| Key                  | Type    | Default | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------- | ------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `macApp.offer`       | boolean | `false` | `true` points a browser on a Mac at the Mac app (never the native app, nor an iPad, which reports a Mac): once the first sync of a start has completed, a card at the foot of the room list, or a one-line banner at the top of the page where there is no room list beside it, until the account answers it, which Download, Not now or the dismiss button does for the account on every device (`macAppOffered: true` in its `io.mindroom.settings`); it waits while the tour's offer is due. It also adds Download Mac app to the Home menu and a MindRoom for Mac row to Settings (About), with the disk image and, for the public app, the Homebrew command. The menu entry and row stay after the answer. Anything but `true` leaves all three out. |
+| `macApp.downloadUrl` | string  | unset   | HTTPS URL of the disk image for a deployment that builds its own Mac app, for example `https://downloads.example.com/MindRoom-Chat.dmg`. All Mac app download links use this URL, including the browser pairing prompt, which does not require `macApp.offer`. The client does not query GitHub for releases or show the public Homebrew command. Missing or invalid URLs use the public Mac app instead. For downloads on Chat's own origin, serve the disk image under `/public/` or list its path in `window.__SERVICE_WORKER_NAVIGATION_FALLBACK_EXCLUDE_PATHS__` so the service worker does not serve the app shell instead.                                                                                                                         |
 
 <a name="share-a-picture-with-a-voice-agent"></a>
 <a name="share-your-screen-with-a-voice-agent"></a>
 
 #### Share your camera or screen with a voice agent
 
-Use **Share with** in the call controls of the primary Mac profile (macOS 15.2 or newer) to choose an ordinary window or an entire display.
+Use **Share with** in the call controls of the primary Mac app (macOS 15.2 or newer) to choose an ordinary window or an entire display.
 On Mac, mobile, and the web, use **Start Camera** in an eligible call and confirm **Share camera** to start OpenAI live camera viewing.
 This requires an invite-only agent call with exactly your device and the agent's device.
 The agent's device must be signed by its owner and publish media that matches the call's encryption mode.
@@ -297,8 +305,10 @@ Use **Stop** in the call controls, the account-wide sharing notice, or the Mac s
 Stop cannot take back frames already sent, and GPT-Live can still use the earlier view as historical context in the same speech session.
 Every new share requires fresh approval in the Mac screen picker or the in-call camera dialog.
 Resuming an interrupted iOS camera in the same private call continues the choice you already approved.
-MindRoom does not add shared pixels to chat or transcripts, but ordinary text and tool history may describe what was visible.
-After the first admitted native frame or the first delegated request with a still, MindRoom stops adding speech to live, saved and posted transcripts for the rest of the call, even after Stop or reconnect.
+MindRoom keeps all speech in the live, saved, and posted transcripts during and after screen or camera sharing, including after a reconnect.
+MindRoom does not add shared frames or stills to chat or transcripts, but ordinary text and tool history may describe what was visible.
+Spoken references to the shared screen or camera appear in the transcript posted to the room or thread where the call started, where anyone who can read that room can see them.
+A shared agent with file memory or Mem0 can also recall them later in conversations with other people.
 
 **Live actions are separate.**
 On any call profile, once the agent verifies a sharing request, ordinary paired desktop and browser commands are unavailable for the rest of the call, even if sharing fails, you stop sharing, or the call reconnects.
@@ -332,10 +342,19 @@ A `welcome` text equal to its English default is shown translated into the app l
 
 ### Messages
 
-| Key                                            | Type     | Default | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `messageRendering.additionalAllowedUriSchemes` | string[] | `[]`    | Link schemes that message HTML may use besides `https`, `http`, `ftp`, `mailto` and `magnet` (for example `obsidian`). Entries are lower-cased and a trailing `:` or `://` is dropped. Schemes that run script, read local files or embed documents (`javascript`, `vbscript`, `data`, `file`, `blob`, `about` and others) are always refused.                                                                                                                         |
-| `messageRendering.linkFavicons`                | boolean  | `false` | `true` shows each web link's site icon beside it, loaded from `https://icons.duckduckgo.com/ip3/<host>.ico`: DuckDuckGo then sees the host names of the links people read and the address of their device. Only in unencrypted rooms, for people who load media automatically (Disable Media Auto Load off) and have Url Preview on, never inside spoilers; links with private or local hosts, credentials or a port never ask. Off, links load nothing from anywhere. |
+| Key                                            | Type     | Default | Effect                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `messageRendering.additionalAllowedUriSchemes` | string[] | `[]`    | Link schemes that message HTML may use besides `https`, `http`, `ftp`, `mailto` and `magnet` (for example `obsidian`). Entries are lower-cased and a trailing `:` or `://` is dropped. Schemes that run script, read local files or embed documents (`javascript`, `vbscript`, `data`, `file`, `blob`, `about` and others) are always refused. |
+| `messageRendering.linkFavicons`                | boolean  | `true`  | Show inline site icons from the homeserver.                                                                                                                                                                                                                                                                                                    |
+
+Set `messageRendering.linkFavicons` to `false` to turn off inline site icons without changing preview cards.
+The app waits for a fresh deployment configuration before requesting icons.
+Icons require **Url Preview** and automatic media loading, and never load in encrypted rooms, even with encrypted previews enabled.
+Only visible links eligible for previews can get an icon; spoilers, app and Matrix links, and links with credentials, custom ports or private-looking hosts are excluded.
+For an icon the app sends only `https://<hostname>/favicon.ico` to the signed-in homeserver, never the original link or a request to an external icon service.
+The homeserver can see the requested hostname and the linked website sees the homeserver's request, not the reader's device.
+The app accepts only direct ICO and PNG previews up to 256 KiB, and PNG dimensions must not exceed 256 × 256 pixels.
+It loads the original authenticated Matrix media without following redirects at either step.
 
 ### MindRoom features
 
@@ -554,19 +573,40 @@ The client reads these keys from the homeserver's `/.well-known/matrix/client`:
 
 ## Search downloaded history
 
-In **Settings > Storage & offline**, **Keywords** adds downloaded messages and thread titles to **Find anything** without sending message text to an embedding provider.
-This setting is off by default, and existing title and server search remain available independently.
+**Keywords** is on by default and adds downloaded messages and thread titles to **Find anything** without sending them or your query to an embedding provider.
+Choose **Off** in **Settings > Storage & offline** to turn it off; ordinary title and server search still work.
+On **All**, titles from downloaded history can fill free places under **Threads** when they reorder the typed words or shorten a word to at least three letters (four for a one-word search).
+A history title that matches the typed phrase stays under **Messages** unless it is already listed under **Threads**.
+**Messages** combines server and downloaded hits, keeps one row per message, and ranks a phrase above the same words in a different order.
+Put a phrase in straight or curly double quotes to require the complete phrase in **Find anything** and **Message Search**.
+Below **See all results**, **Related** shows the closest matches by meaning, skipping results already listed above it.
+Quoted searches do not show **Related**.
 Use the room's offline download to include older events that are not on the device yet.
 Messages already saved in the device's cache are searchable while you are joined to the room.
+When a saved encrypted message has no key on this device, indexing asks the homeserver's key backup for it, as Chat's background download already does.
 
-**Keywords + meaning** requires approval for a specific provider, destination and model for your account on this device.
-The connection test sends only fixed sample text, but approval lets Chat send eligible downloaded and future message and title text (including unencrypted direct messages) and search queries to that provider.
+When you have not chosen a search mode, **Keywords + meaning** turns on automatically if a fresh site `config.json` names an HTTPS MindRoom server in `mindroom.computers.apiUrl` or `mindroom.computers.trustedApiUrls` and that server has recall enabled and is available under your **Computer service URL** setting.
+Native apps use their bundled config.
+Without fresh site config, Chat does not turn meaning search on automatically.
+Before turning on automatically, meaning search reserves a little local storage so you can turn it off, and stays off if that reservation fails.
+The site config is loaded at startup, so an open tab learns of a server withdrawn from the file on its next start.
+**Find anything** shows which server is in use until you dismiss the notice and lets you turn off meaning search, which keeps **Keywords** selected across reloads and removes the stored meaning-search vectors.
+You can also see the automatic server and change the search mode in **Settings > Storage & offline**.
+
+On other sites, **Find anything** can offer **Turn on** when an agent in a joined room advertises an HTTPS server with a recall hint and the site and your **Computer service URL** setting allow Chat to use that server.
+The hint is not trusted and does not cause a request to the server.
+One tap tests and approves that host even if you close **Find anything** while the test is running.
+Dismissing either notice hides it for this account on this device.
+The connection test sends fixed sample text only.
+When meaning search is on, Chat sends eligible downloaded and future message and title text, including unencrypted direct messages, and search queries to the provider.
 Encrypted room content is never sent, and a provider can charge for processing.
 
-A discovered MindRoom server must offer recall at its authenticated HTTPS origin.
-Its operator configures embedding access, the model and the provider destination; Chat pins the server's signature and vector width and does not fall back to Matrix HTTP or a different host.
-If instance-wide access is not available, choose a joined room where an agent advertises that exact origin before testing the connection.
-Chat uses the approved room for admission only, not the room where a result was found, and stops using it if the room or agent is no longer available.
+A MindRoom server must offer recall at its authenticated HTTPS origin.
+Its operator configures embedding access, the model and the provider destination.
+Chat pins the server's signature and vector width and does not follow redirects or fall back to Matrix HTTP or a different host.
+Automatic and one-tap setup try instance-wide access first and, if denied, try up to three joined rooms in which agents advertise that exact origin.
+In the full settings form, you can choose the access room yourself.
+Chat uses the access room for admission only, not the room where a result was found, and stops using it if the room or agent is no longer available.
 For a **Custom OpenAI-compatible endpoint**, enter the complete embeddings URL, model and any literal prefixes the model expects.
 The endpoint must accept `POST` with `model`, `input`, `encoding_format: "float"` and optional `dimensions`, and return an indexed float vector for each input.
 The endpoint must use browser-trusted HTTPS, except for HTTP loopback where supported by the web browser.
@@ -574,5 +614,6 @@ A cross-origin endpoint must permit the Chat origin through CORS, including `Con
 Browser local-network and mixed-content policies still apply, and redirects are not followed.
 A custom access key is only held in memory, so a keyed provider must be tested and approved again after reopening the app.
 
-Changing destinations or settings requires new consent.
-If the provider fails or changes its signature or vector width, keyword search continues without silently resending text to another provider.
+Changing an approved destination or model requires new consent.
+If the model changes on an automatically selected server, Chat can discard vectors from the old model and retest on that same site-named origin once before the next start.
+If meaning search fails, keyword search continues without silently resending text to another provider.

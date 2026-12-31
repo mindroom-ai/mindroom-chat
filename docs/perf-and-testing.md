@@ -4,15 +4,15 @@ Operational reference for the performance tools under `scripts/perf/` and the te
 
 ## Performance scripts (`scripts/perf/`)
 
-| Script / directory                                                                                                   | Purpose                                                                                                                     |
-| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/perf/bundle-report.mjs`, `bundle-budget.json`                                                               | Measure initial/on-demand JS and CSS sizes (raw/gzip/brotli), attribute bytes via source maps, and enforce CI's gzip budget |
-| `scripts/perf/replay/` (`capture.mjs`, `multiplier.mjs`, `server.mjs`, `replay.test.mjs`, `sdk-integration.test.ts`) | Capture real Matrix/MindRoom activity read-only and replay it locally with `K`x threads, `R`x rooms, and `S`x speed         |
-| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`)            | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits    |
-| `scripts/perf/cpuprofile-summary.mjs`                                                                                | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                          |
-| `scripts/perf/trace-summary.mjs`                                                                                     | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                       |
-| `scripts/perf/seed-large-room.py`                                                                                    | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                   |
-| `scripts/perf/webkit-insert-probe.mjs`                                                                               | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver          |
+| Script / directory                                                                                                   | Purpose                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/perf/bundle-report.mjs`                                                                                     | Measure and attribute JS and CSS sizes (raw/gzip/brotli) and check the [gzip budgets](#bundle-size-and-other-perf-tools). |
+| `scripts/perf/replay/` (`capture.mjs`, `multiplier.mjs`, `server.mjs`, `replay.test.mjs`, `sdk-integration.test.ts`) | Capture real Matrix/MindRoom activity read-only and replay it locally with `K`x threads, `R`x rooms, and `S`x speed       |
+| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`)            | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits  |
+| `scripts/perf/cpuprofile-summary.mjs`                                                                                | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                        |
+| `scripts/perf/trace-summary.mjs`                                                                                     | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                     |
+| `scripts/perf/seed-large-room.py`                                                                                    | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                 |
+| `scripts/perf/webkit-insert-probe.mjs`                                                                               | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver        |
 
 ### Real-activity replay harness (`scripts/perf/replay/`)
 
@@ -131,13 +131,27 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
 
 ### Bundle size and other perf tools
 
-- **Bundle size (`scripts/perf/bundle-report.mjs`, `bundle-budget.json`)**:
+- **Bundle size (`scripts/perf/bundle-report.mjs`)**:
+  CI enforces independent gzip limits on initial JS, entry JS, and initial CSS for both the bare and shipped default-plugin builds.
+  Run each block separately from the repository root to reproduce its CI check.
+
+  **Bare build (used for CI smoke specs):**
+
   ```bash
-  just bundle-report                                       # default dist/
-  just bundle-report dist [--json <file>] [--sources]      # pass dist before flags
-  node scripts/perf/bundle-report.mjs [dist] [--json <file>] [--sources] [--budget scripts/perf/bundle-budget.json]
+  MINDROOM_CLIENT_PLUGINS= npx vite build &&
+    MINDROOM_CLIENT_PLUGINS= just bundle-report  # dist/ and scripts/perf/bundle-budget.json
   ```
-  Checks initial JS, entry JS, and initial CSS gzip bytes against `bundle-budget.json` (exit `1` when over). Build with `npx vite build --manifest` for stable source-module chunk names that diff cleanly between builds, and `npx vite build --sourcemap` to enable `--sources` attribution (and per-plugin sizes when `MINDROOM_CLIENT_PLUGINS` is set). Tested by `scripts/perf/bundle-report.test.mjs` (`just script-tests`).
+
+  **Shipped default-plugin build (separate output directory):**
+
+  ```bash
+  env -u MINDROOM_CLIENT_PLUGINS bash scripts/build.sh --outDir build/bundled-web &&
+    env -u MINDROOM_CLIENT_PLUGINS node scripts/perf/bundle-report.mjs build/bundled-web --budget scripts/perf/bundle-budget-bundled.json
+  ```
+
+  The reporter exits `1` if any limit is exceeded and `--json <file>` records exact byte counts.
+  Pass `--manifest` to the build for stable source-module chunk names that diff cleanly between builds, or build with `--sourcemap` to enable the reporter's `--sources` attribution (and per-plugin sizes when the reporter receives the same `MINDROOM_CLIENT_PLUGINS` as the build).
+
 - **Large-room seeding (`scripts/perf/seed-large-room.py`)**: seeds `<threads>` roots (default `300`), `<replies>` replies each (default `5`), and `<edits>` edits per reply (default `2`) on a slot and writes the manifest read via `PERF_STRESS_MANIFEST` by `e2e/timeline/perf-large-room-streaming.live.spec.ts` (pass the printed `E2E_USERNAME`/`E2E_PASSWORD` and slot `E2E_HOMESERVER`):
   ```bash
   scripts/e2e-slot.sh <n> python3 scripts/perf/seed-large-room.py /tmp/large-room.json [threads] [replies] [edits]
@@ -166,9 +180,21 @@ Track coverage and misses alongside recall@3 in All and recall@5 in Messages, se
 Use the [palette typing spec](../e2e/perf/palette-typing.spec.ts) for key-to-paint timing only, and measure p50 and p95 from the last key to the correct painted row and from selection to visible focus.
 Also record index fill time, throughput, peak worker memory, IndexedDB bytes, and cold-block reads.
 
-Before enabling Keywords by default, require at least 16 of 20 top-three hits in each paraphrase set after coverage, all unique exact hits ranked first, and no regression on title queries.
+The ranking targets are at least 16 of 20 top-three hits in each paraphrase set after coverage, all unique exact hits ranked first, and no regression on title queries.
+The ranking benchmark has not been run.
+Keywords is on by default based on the timing results below and deterministic exact-match tests, not on meeting those ranking targets.
 Require p50 key-to-paint at or below 50 ms and warm direct p95 last-key-to-correct-hit at or below 600 ms including debounce, not just query embedding time.
-The end-to-end performance measurements are not available, so Keywords stays opt-in and this recipe is not an automated performance gate.
+
+A shared Linux Chromium benchmark ran five alternating Off/Keywords pairs per viewport with about 25,000 synthetic events in 66 rooms on the same production build.
+Key-to-paint p50 was 30/32 ms on desktop and 47/53 ms at phone size with 4× CPU throttling, missing the 50 ms target with Keywords on the phone.
+Key-to-paint p95 was 69/112 ms on desktop and 122/148 ms at phone size.
+After fill, last-key-to-correct-hit p95 was at most 40 ms on desktop and 120 ms at phone size.
+During fill, recent-message p95 was 32 ms on desktop and 71 ms at phone size, both below the 600 ms target.
+When the old-reply search started during fill, the median hit time was 10.1 s on desktop and 60.3 s across the four phone runs that found it, with one phone miss.
+Median fill took 21.0 s on desktop and 75.2 s at phone size.
+Median one-minute host load was 17.1, versus 10.4 in the previous launch run.
+An earlier trial that waited until Find anything opened missed the recent-message target at phone size, and indexing still starts at launch on both.
+This timing recipe is not an automated performance gate.
 
 ## Testing and verification scripts (`scripts/`)
 

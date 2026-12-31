@@ -332,6 +332,10 @@
     "voiceBundleBlocked": "另一個附件傳送仍在進行中或需要注意。等待，或重試或刪除失敗的附件，然後再次傳送此訊息。"
   },
   "threadActions": {
+    "pinInRoom": "釘選到聊天室",
+    "unpinInRoom": "取消在聊天室釘選",
+    "pinToMySidebar": "釘選到我的側邊欄",
+    "unpinFromMySidebar": "取消在我的側邊欄釘選",
     "more": "討論串選項",
     "open": "開啟討論串",
     "tags": "編輯標籤",
@@ -1680,10 +1684,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "移除",
-        "invite": "邀請",
-        "settings": "設定",
-        "leave": "離開",
         "pinToSidebar": "固定到側邊欄",
         "setSuggested": "設定建議",
         "unpinFromSidebar": "從側邊欄取消固定",
@@ -2910,8 +2910,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "檢視電腦",
-      "openMembers": "開啟成員清單",
       "openCanvas": "開啟面板",
       "canvasDisabled": "此應用程式已關閉互動式面板。",
       "canvasDuringCall": "結束通話後才能開啟互動式面板。",

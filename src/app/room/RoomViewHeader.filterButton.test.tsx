@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import { createStore, Provider } from 'jotai';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -160,11 +161,13 @@ const renderHeader = ({
   act(() => {
     renderer = create(
       <Provider store={store}>
-        <RoomViewHeader
-          hasMindroomAgents={hasMindroomAgents}
-          threadFilterState={threadFilterState}
-          {...props}
-        />
+        <DestinationTestProvider>
+          <RoomViewHeader
+            hasMindroomAgents={hasMindroomAgents}
+            threadFilterState={threadFilterState}
+            {...props}
+          />
+        </DestinationTestProvider>
       </Provider>
     );
   });
@@ -642,13 +645,11 @@ describe("the room header's actions", () => {
     buttons((node) => typeof node.props['aria-label'] === 'string').map(
       (node) => node.props['aria-label'] as string
     );
-  /** The room menu's entries before the ones every room menu shares (Message Search first among them). */
   const roomEntries = () => {
-    const entries = buttons((node) => !node.props['aria-label']).map(textOf);
-    return entries.slice(
-      0,
-      entries.findIndex((entry) => entry.startsWith('Message Search'))
-    );
+    const view = renderer?.root
+      .findAll((node) => node.type === 'div' && node.props.role === 'group')
+      .find((node) => textOf(node).startsWith('View'));
+    return view?.findAll((node) => node.type === 'button').map(textOf) ?? [];
   };
 
   it('puts every action in the row of a wide header, in order', () => {
@@ -664,7 +665,15 @@ describe("the room header's actions", () => {
       'More Options',
     ]);
     openMenu();
-    expect(roomEntries()).toEqual(['Notes']);
+    expect(roomEntries()).toEqual([
+      'Compact view',
+      'Thread filters',
+      'Show Canvas',
+      'Show Computer',
+      'Pinned Messages',
+      'Show Members',
+      'Notes',
+    ]);
   });
 
   it("folds a phone's actions into the room menu, in the row's order", () => {
@@ -701,7 +710,7 @@ describe("the room header's actions", () => {
     runFromRow();
     expect(run).toHaveBeenLastCalledWith({ roomId: '!room:example.org', threadId: '$thread' });
     openMenu();
-    expect(roomEntries()).toEqual(['Demo menu']);
+    expect(roomEntries().slice(-2)).toEqual(['Demo auto', 'Demo menu']);
     // Beside the room's messages, the header is the room's, and its actions run in the thread.
     renderHeader({ pluginActions, openThreadId: '$beside' });
     runFromRow();

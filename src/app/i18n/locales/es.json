@@ -333,6 +333,10 @@
     "voiceBundleBlocked": "Todavía se está enviando otro archivo adjunto o requiere atención. Espera o reintenta o elimina los archivos adjuntos fallidos antes de volver a enviar este mensaje."
   },
   "threadActions": {
+    "pinInRoom": "Fijar en la sala",
+    "unpinInRoom": "Desfijar de la sala",
+    "pinToMySidebar": "Fijar en mi barra lateral",
+    "unpinFromMySidebar": "Desfijar de mi barra lateral",
     "more": "Opciones del hilo",
     "open": "Abrir hilo",
     "tags": "Editar etiquetas",
@@ -1701,10 +1705,6 @@
     },
     "lobby": {
       "hierarchyItemMenu": {
-        "remove": "Eliminar",
-        "invite": "Invitar",
-        "settings": "Ajustes",
-        "leave": "Salir",
         "pinToSidebar": "Fijar en la barra lateral",
         "setSuggested": "Marcar como sugerido",
         "unpinFromSidebar": "Desfijar de la barra lateral",
@@ -2989,8 +2989,6 @@
       }
     },
     "uiActions": {
-      "viewComputer": "Ver ordenador",
-      "openMembers": "Abrir miembros",
       "openCanvas": "Abrir panel",
       "canvasDisabled": "Los paneles interactivos están desactivados en esta app.",
       "canvasDuringCall": "Finaliza la llamada para abrir paneles interactivos.",

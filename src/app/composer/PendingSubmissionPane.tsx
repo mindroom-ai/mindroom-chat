@@ -107,7 +107,9 @@ export function PendingSubmissionPane({
       <Spinner size={back ? '200' : '100'} variant="Secondary" />
       <Text as="span" size="H6" role="status" truncate={!back}>
         {pending.cancellable
-          ? t('composer.pendingSubmission.queuedUntilUploadsFinish')
+          ? pending.waitsForModel
+            ? t('composer.modelChangeSending')
+            : t('composer.pendingSubmission.queuedUntilUploadsFinish')
           : t('featureUi.quickCapture.input.sending')}
       </Text>
     </>
@@ -152,6 +154,7 @@ export function PendingSubmissionPane({
         className={classNames(
           css.Pane,
           css.RowPane,
+          items.length > 0 ? css.FileRowPane : css.TextRowPane,
           uploadCss.UploadBoard,
           inline && uploadCss.UploadBoardInline
         )}

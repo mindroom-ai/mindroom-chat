@@ -25,7 +25,7 @@ import {
   isSilentScheduledEvent,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
-import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
+import { isAutomationTurnSource } from '../matrix/protocol/triggerWake';
 import {
   getEditedEvent,
   getEventReactions,
@@ -92,6 +92,7 @@ type GroupRows = {
   timelineSetFor: (event: MatrixEvent) => EventTimelineSet;
   isHidden: (event: MatrixEvent) => boolean;
   isGroupingBoundary?: (event: MatrixEvent) => boolean;
+  splitGroupBefore?: (previousId: string, id: string) => boolean;
   isFoldBreak?: (eventId: string) => boolean;
   isQuietMarker?: (event: MatrixEvent) => boolean;
   breakBeforeEventIds?: ReadonlySet<string>;
@@ -114,7 +115,15 @@ type GroupRows = {
   | 'workflowRunShelves'
 >;
 
-const hasOverlay = (rows: GroupRows, id: string): boolean =>
+/** An original row that owns a card or stands at a structural boundary. */
+export const keepsGroupedSourceRow = (rows: GroupRows, event: MatrixEvent, id: string): boolean =>
+  rows.isGroupingBoundary?.(event) ||
+  id === rows.threadId ||
+  rows.hasThreadReplies?.(id) ||
+  rows.pinnedIds?.has(id) ||
+  rows.forksByPoint?.has(id) ||
+  id === rows.findResultId ||
+  id === rows.editingEventId ||
   rows.voiceTranscripts.byVoiceId.has(id) ||
   rows.voiceTranscripts.pendingVoiceIds.has(id) ||
   !!rows.pasteAttachments?.byCaption.has(id) ||
@@ -126,16 +135,8 @@ const hasOverlay = (rows: GroupRows, id: string): boolean =>
   !!rows.workflowRunShelves?.byAnchor.has(id);
 
 // Match startsTurn's wake-up check without treating ordinary person messages as barriers.
-const isAutomationTurnStart = (event: MatrixEvent): boolean => {
-  if (reactionOrEditEvent(event)) return false;
-  const content = event.getOriginalContent();
-  const kind = content[SOURCE_KIND_KEY];
-  return (
-    typeof kind === 'string' &&
-    (/^(scheduled|silent_scheduled|external_trigger|reactive_trigger|hook_dispatch)$/.test(kind) ||
-      (kind === 'hook' && 'com.mindroom.original_sender' in content))
-  );
-};
+const isAutomationTurnStart = (event: MatrixEvent): boolean =>
+  !reactionOrEditEvent(event) && isAutomationTurnSource(event.getOriginalContent());
 
 export const isSilentScheduledWake = (event: MatrixEvent, room: Room | undefined): boolean =>
   !reactionOrEditEvent(event) &&
@@ -344,23 +345,16 @@ export const planPluginMessageGroups = (
     if (
       foldBreak ||
       automationTurnStart ||
-      rows.isGroupingBoundary?.(event) ||
       !sender ||
       event.getStateKey() !== undefined ||
-      getTimelineMessageKind(type) !== 'message' ||
+      getTimelineMessageKind(event) !== 'message' ||
       event.isRedacted() ||
       isAwaitingDecryption(event) ||
-      eventId === rows.threadId ||
       eventId === event.threadRootId ||
       event.isThreadRoot ||
       (getKnownThreadReplyCount(event) ?? 0) > 0 ||
-      rows.hasThreadReplies?.(eventId) ||
       genuineReplyEventId(event) ||
-      rows.pinnedIds?.has(eventId) ||
-      rows.forksByPoint?.has(eventId) ||
-      eventId === rows.findResultId ||
-      eventId === rows.editingEventId ||
-      hasOverlay(rows, eventId)
+      keepsGroupedSourceRow(rows, event, eventId)
     )
       return flush();
 
@@ -410,7 +404,8 @@ export const planPluginMessageGroups = (
     if (
       active &&
       previous &&
-      (active.matched.renderer !== matched.renderer ||
+      (rows.splitGroupBefore?.(previous.pluginEvent.eventId, eventId) ||
+        active.matched.renderer !== matched.renderer ||
         active.key !== key ||
         active.prefix !== prefix ||
         previous.pluginEvent.roomId !== pluginEvent.roomId ||

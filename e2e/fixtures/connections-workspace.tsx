@@ -2,6 +2,7 @@ import type {
   AgentDeviceHost,
   ConnectionsView,
   ConnectionsWorkspaceProps,
+  MatrixAccountStatus,
 } from '@mindroom/connections-ui';
 import { color, configClass, varsClass } from 'folds';
 import { lazy, Suspense, useState, type CSSProperties } from 'react';
@@ -25,6 +26,53 @@ const services = [
 const params = new URLSearchParams(window.location.search);
 const dark = params.has('dark');
 const rooms = params.get('rooms');
+const matrix = params.get('matrix');
+const matrixPath = '/api/connections/matrix-account';
+const matrixPendingPath = `${matrixPath}/pending`;
+const matrixId = '@river:willow.example';
+const disconnected: MatrixAccountStatus = {
+  available: true,
+  reason: null,
+  state: 'disconnected',
+  user_id: null,
+  challenge: null,
+  error: null,
+};
+const matrixPending: MatrixAccountStatus = {
+  ...disconnected,
+  state: 'pending',
+  challenge: {
+    verification_uri: 'https://signin.willow.example/activate',
+    verification_uri_complete: 'https://signin.willow.example/activate?code=PINE-MOTH',
+    user_code: 'PINE-MOTH',
+    expires_at: '2032-05-06T09:40:00Z',
+  },
+};
+const matrixConnected: MatrixAccountStatus = {
+  ...disconnected,
+  state: 'connected',
+  user_id: matrixId,
+};
+const matrixStates = new Map<string, MatrixAccountStatus>([
+  ['disconnected', disconnected],
+  [
+    'unavailable',
+    { ...disconnected, available: false, reason: 'This homeserver does not offer device sign-in.' },
+  ],
+  ['pending', matrixPending],
+  ['connected', matrixConnected],
+  ['reconnect', { ...disconnected, state: 'reconnect' }],
+  [
+    'error',
+    {
+      ...disconnected,
+      error: 'This sign-in was for a different Matrix account. Sign in as @river:willow.example.',
+    },
+  ],
+]);
+let matrixStatus = matrix ? matrixStates.get(matrix) : undefined;
+let matrixBeforePending = disconnected;
+let matrixPolls = 0;
 const archive = '/api/connections/agents/archive';
 const devicePath = `${archive}/matrix-device`;
 const identity = { device_id: 'AGENT', fingerprint: 'fixture-fingerprint' };
@@ -78,7 +126,7 @@ const fixtureApi = new Map<string, object>([
               provider,
               mcp_available: true,
             })),
-            ...(rooms
+            ...(rooms || matrixStatus
               ? [
                   {
                     name: 'matrix_user',
@@ -107,6 +155,43 @@ const fixtureApi = new Map<string, object>([
       service_account: false,
     },
   ]),
+  [
+    '/api/connections/egress',
+    {
+      agents: [
+        {
+          agent_name: 'archive',
+          agent_display_name: 'Archive agent',
+          shared: false,
+          scope: 'user_agent',
+          scope_agents: [],
+          managers: [],
+          can_manage: true,
+          inactive_services: [],
+          services: [
+            {
+              name: 'coastal',
+              display_name: 'Coastal monitoring station',
+              description: 'Read tide and wave forecasts.',
+              source: 'config',
+              rules: [{ host: 'tide.example', port: null, path_prefix: '/', auth_type: 'bearer' }],
+              restrict_only: false,
+              read_only_supported: false,
+              admin_key: false,
+              github_app_repositories: null,
+              is_shared: false,
+              can_manage: true,
+              configured: false,
+              active_source: null,
+              key_configured: false,
+              key_updated_at: null,
+              oauth: null,
+            },
+          ],
+        },
+      ],
+    },
+  ],
   ['/api/connections/model-accounts', { accounts: [] }],
   ['/api/connections/mcp/selection', { enabled: !rooms, agents: {} }],
   [
@@ -128,6 +213,21 @@ const fixtureApi = new Map<string, object>([
   ],
 ]);
 const request: ConnectionsWorkspaceProps['request'] = async (path, { method }, read) => {
+  if (path === matrixPath || (path === matrixPendingPath && method === 'DELETE')) {
+    if (!matrixStatus) return read(new Response(null, { status: 404 }));
+    if (method === 'POST') {
+      if (matrixStatus.state !== 'pending') matrixBeforePending = matrixStatus;
+      matrixStatus = matrixPending;
+      matrixPolls = 2;
+    }
+    if (method === 'GET' && matrixPolls > 0 && --matrixPolls === 0) matrixStatus = matrixConnected;
+    if (method === 'DELETE') {
+      if (path === matrixPath) matrixStatus = disconnected;
+      else if (matrixStatus.state === 'pending') matrixStatus = matrixBeforePending;
+      matrixPolls = 0;
+    }
+    return read(Response.json(matrixStatus));
+  }
   if (path === devicePath) {
     if (method === 'POST') {
       if (rooms === 'turning-on') await new Promise((resolve) => setTimeout(resolve, 8000));
@@ -149,6 +249,7 @@ const request: ConnectionsWorkspaceProps['request'] = async (path, { method }, r
   return read(Response.json(value));
 };
 
+if (params.has('rtl')) document.documentElement.dir = 'rtl';
 document.documentElement.className = `${configClass} ${varsClass} ${dark ? darkTheme : lightTheme}`;
 const hostStyle: CSSProperties & Record<`--mindroom-connections-${string}`, string> = {
   display: 'flex',
@@ -179,16 +280,17 @@ function Fixture() {
           <Workspace
             view={view}
             agentDevice={rooms ? agentDevice : undefined}
+            matrixAccount={{ locale: 'en' }}
             navigate={navigate}
             onBack={() => navigate('overview')}
             backendOrigin={gateway}
             request={request}
             identity={{
-              matrix_user_id: '@alice:example.com',
-              display_name: 'Alice',
+              matrix_user_id: matrix ? matrixId : '@alice:example.com',
+              display_name: matrix ? 'River Moss' : 'Alice',
               email: null,
               is_administrator: false,
-              egress_enabled: false,
+              egress_enabled: params.has('keys'),
               contacts_enabled: false,
               dashboard_url: '/dashboard',
             }}

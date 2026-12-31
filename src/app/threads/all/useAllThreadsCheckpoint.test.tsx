@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { Capacitor } from '@capacitor/core';
 import { IDBFactory } from 'fake-indexeddb';
 import {
   ClientEvent,
@@ -15,6 +16,7 @@ import {
   RoomEvent,
   RoomStateEvent,
   SyncState,
+  ThreadFilterType,
 } from 'matrix-js-sdk';
 import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -66,6 +68,7 @@ import { stubColumnLayout } from '../overview/compactBlocks.test.shared';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
 import {
   clearRoomThreadFiltersStore,
+  getRoomThreadFilterStorageKey,
   roomThreadFilterAtomFamily,
 } from '../overview/roomThreadFilterState';
 import {
@@ -120,6 +123,7 @@ import {
   saveAllThreadsLocation,
 } from '../../event-store/cache/eventRepository';
 import { hasLoadedEveryThreadReply } from '../../event-store/threads/threadUtils';
+import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
@@ -145,7 +149,13 @@ import * as allThreadsModel from './allThreadsModel';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
-import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { entrySearchText } from './allThreads.test.shared';
+import {
+  createDefaultThreadFilterState,
+  hasActiveThreadFilters,
+  serializeThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
+import { findMatchingSavedView } from '../../event-store/threads/savedThreadViews';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 
 vi.mock('../../composer/RoomInput', () => ({ RoomInput: () => null }));
@@ -570,7 +580,7 @@ it('updates an offscreen folded caption from sync without replacing its answer',
       preview: 'Bring a spade',
     });
     expect.soft(entry(ORCHARD)?.summaryText).toBe('Rosemary');
-    expect.soft(entry(ORCHARD)?.searchableText).not.toContain('lavender');
+    expect.soft(entrySearchText(entry(ORCHARD)!)).not.toContain('lavender');
     view.unmount();
     expect(await savedRow()).toMatchObject({
       replyId: '$answer',
@@ -614,8 +624,8 @@ it.each(['latest_event', 'io.mindroom.latest_reply'])(
     };
     const check = (entry: CrossRoomThreadIndexEntry) => {
       expect(entry.summaryText).toBe('Rosemary');
-      expect(entry.searchableText).toContain('rosemary');
-      expect(entry.searchableText).not.toContain('lavender');
+      expect(entrySearchText(entry)).toContain('rosemary');
+      expect(entrySearchText(entry)).not.toContain('lavender');
       expect(entry.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
       expect(displayThreadReplyCount(entry.threadRecord)).toBe(0);
     };
@@ -732,7 +742,7 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
     ]);
     const after = cold(await savedRow()).entry!;
     expect.soft(after.summaryText).not.toContain('Lavender');
-    expect.soft(after.searchableText).not.toContain('lavender');
+    expect.soft(entrySearchText(after)).not.toContain('lavender');
     expect(after.threadRecord.presentation.latestReplyPreviewText).toBe('Bring a spade');
     const raw = edited ? 2 : 1;
     expect(counts(after)).toEqual({ rawMessages: raw, rawReplies: raw, card: 1, badge: 1 });
@@ -1200,11 +1210,11 @@ it('keeps the last viewport across a quick tap, Back without scrolling, and cold
   expect(cold.scrollMemory.get('all')).toEqual(position);
 });
 
-const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench') => {
+const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench', ts = 10) => {
   const event = new MatrixEvent({
     room_id: room.roomId,
     event_id: eventId,
-    origin_server_ts: 10,
+    origin_server_ts: ts,
     sender: ME,
     type: 'm.room.message',
     content: { msgtype: 'm.text', body: text },
@@ -1258,6 +1268,265 @@ it.each(['catalogue', 'viewport'])(
     expect(cold.scrollMemory.get('all')?.scrollTop).toBe(600);
   }
 );
+
+it.each([
+  ['ios', true, 14],
+  ['android', true, undefined],
+  ['ios', false, undefined],
+  ['web', false, undefined],
+] as const)('defaults Time only in native iOS (%s, native=%s)', async (platform, native, days) => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(native);
+  const visit = coldVisit();
+  const view = visit.multi('all');
+  const space = visit.multi('space');
+  await waitFor(() => expect(view.result.current.checkpoint.ready).toBe(true));
+  const expected = days === undefined ? undefined : { kind: 'within', days };
+  expect(view.result.current.result.effectiveFilterState.time).toEqual(expected);
+  expect(space.result.current.result.effectiveFilterState.time).toEqual(expected);
+});
+
+it.each([
+  ['all', 'ios', true, 14],
+  ['space', 'ios', true, 14],
+  ['all', 'ios', false, undefined],
+  ['all', 'web', false, undefined],
+  ['space', 'android', true, undefined],
+] as const)(
+  'preserves legacy %s filters on %s (native=%s) while defaulting unset Time',
+  async (scope, platform, native, days) => {
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(native);
+    const visit = coldVisit();
+    const scopeKey =
+      scope === 'all' ? getAllThreadsScopeKey(ALL_THREADS_SCOPE) : visit.space.roomId;
+    const legacy = {
+      ...createDefaultThreadFilterState(),
+      unread: 'include' as const,
+      sortDirection: 'asc' as const,
+      tags: new Map([['garden', 'exclude' as const]]),
+    };
+    localStorage.setItem(
+      getRoomThreadFilterStorageKey(ME, scopeKey),
+      JSON.stringify(serializeThreadFilterState(legacy))
+    );
+    const view = visit.multi(scope);
+    await waitFor(() => expect(view.result.current.checkpoint.ready).toBe(true));
+    const time = days === undefined ? undefined : { kind: 'within', days };
+    const effective = () => view.result.current.result.effectiveFilterState;
+    expect(effective()).toMatchObject(legacy);
+    expect(effective().time).toEqual(time);
+    act(() => view.result.current.updateFilter((state) => ({ ...state, sortDirection: 'desc' })));
+    expect(effective()).toMatchObject({ ...legacy, sortDirection: 'desc' });
+    expect(effective().time).toEqual(time);
+  }
+);
+
+it.each([
+  { kind: 'within', days: 7 },
+  { kind: 'olderThan', days: 30 },
+] as const)('restores the saved iOS Time choice %j on mount', async (time) => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  localStorage.setItem(
+    getRoomThreadFilterStorageKey(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)),
+    JSON.stringify(serializeThreadFilterState({ ...createDefaultThreadFilterState(), time }))
+  );
+  const view = coldVisit().multi('all');
+  await waitFor(() => expect(view.result.current.checkpoint.ready).toBe(true));
+  expect(view.result.current.result.effectiveFilterState.time).toEqual(time);
+});
+
+it.each(['reset', 'saved view'] as const)(
+  'remembers Any time on iOS after applying %s and editing other filters',
+  async (action) => {
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const defaults = createDefaultThreadFilterState();
+    const saved = {
+      id: 'saved',
+      name: 'New replies',
+      state: { ...defaults, unread: 'include' as const },
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const first = coldVisit().multi('space');
+    expect(first.result.current.result.effectiveFilterState.time).toEqual({
+      kind: 'within',
+      days: 14,
+    });
+    act(() => {
+      if (action === 'reset') first.result.current.resetFilters();
+      else first.result.current.applyView(saved.state);
+    });
+    first.unmount();
+
+    const next = coldVisit().multi('space');
+    await waitFor(() => expect(next.result.current.checkpoint.ready).toBe(true));
+    const effective = () => next.result.current.result.effectiveFilterState;
+    expect(effective().time).toBeUndefined();
+    expect(serializeThreadFilterState(effective())).not.toHaveProperty('time');
+    if (action === 'reset') expect(hasActiveThreadFilters(effective())).toBe(false);
+    else {
+      expect(
+        findMatchingSavedView([saved], effective(), defaults, {
+          grouped: false,
+          hasMindroomAgents: false,
+        })
+      ).toBe(saved);
+    }
+    act(() => next.result.current.updateFilter((state) => ({ ...state, sortDirection: 'asc' })));
+    expect(effective().time).toBeUndefined();
+    next.unmount();
+    const last = coldVisit().multi('space');
+    await waitFor(() => expect(last.result.current.checkpoint.ready).toBe(true));
+    expect(last.result.current.result.effectiveFilterState.time).toBeUndefined();
+    expect(last.result.current.result.effectiveFilterState.sortDirection).toBe('asc');
+  }
+);
+
+it('shows the existing Time chip and remembers choosing Any time after remount', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  const { wrapper } = coldVisit();
+  const page = <AllThreadsView scope={ALL_THREADS_SCOPE} />;
+  const view = render(page, { wrapper });
+  fireEvent.click(screen.getByRole('button', { name: 'Time: Last 14 days' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Any time' }));
+  expect(screen.getByRole('button', { name: 'Time' })).toBeTruthy();
+  const key = getRoomThreadFilterStorageKey(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  expect(localStorage.getItem(key)).not.toBeNull();
+  view.unmount();
+
+  render(page, { wrapper: coldVisit().wrapper });
+  expect(screen.getByRole('button', { name: 'Time' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Time: Last 14 days' })).toBeNull();
+});
+
+it('settles the recent range without dropping an older saved row, then resumes when Time is cleared', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  const visit = setup(false, '', false, false, [ORCHARD]);
+  const room = visit.roomById.get(ORCHARD)!;
+  const listing = vi.spyOn(visit.mx, 'createThreadListMessagesRequest');
+  const ts = Date.now() - 20 * DAY_MS;
+  const chunk = Array.from({ length: 30 }, (_, i) => ({
+    room_id: ORCHARD,
+    sender: ME,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: `Sample thread ${i}` },
+    event_id: `$sample-${i}`,
+    origin_server_ts: ts,
+  }));
+  listing.mockImplementation((_id, from, _limit, _dir, filter) => {
+    if (filter !== ThreadFilterType.All) return Promise.resolve({ chunk: [] });
+    if (from === null) return Promise.resolve({ chunk, end: 'older' });
+    return Promise.resolve({ chunk: [{ ...chunk[0]!, event_id: '$retained' }] });
+  });
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$retained', 'Old bench'), indexed: true },
+  ]);
+  const old = Thread.hasServerSideListSupport;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  try {
+    visit.store.set(crossRoomThreadIndexAtom, (snapshot) => ({ ...snapshot, bootstrapped: true }));
+    const { result } = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+      wrapper: controllerWrapper(visit),
+    });
+    const tokens = () =>
+      listing.mock.calls.filter((call) => call[4] === ThreadFilterType.All).map((call) => call[1]);
+    await waitFor(() => expect(result.current.isSettled).toBe(true));
+    expect(result.current.showLoading).toBe(false);
+    expect(tokens()).toEqual([null]);
+    expect(roomThreadListIsListed(room)).toBe(false);
+    expect(result.current.displayKeys).toEqual([]);
+    expect(result.current.checkpoint.entries.map(({ threadRootId }) => threadRootId)).toContain(
+      '$retained'
+    );
+    expect(await savedIds(ORCHARD)).toContain('$retained');
+
+    act(() => result.current.updateFilter((state) => ({ ...state, time: undefined })));
+    await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
+    expect(tokens()).toEqual([null, 'older']);
+    expect(result.current.result.effectiveFilterState.time).toBeUndefined();
+    expect(result.current.displayKeys).toContain(getCrossRoomThreadIndexKey(ORCHARD, '$retained'));
+  } finally {
+    Thread.hasServerSideListSupport = old;
+  }
+});
+
+it.each(['complete', 'pending'])('hides totals only for bounded iOS Time (%s)', async (status) => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  stubResizeObserver();
+  const visit = setup(false, '', false, false, [ORCHARD]);
+  const room = visit.roomById.get(ORCHARD)!;
+  const old = Thread.hasServerSideListSupport;
+  Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  try {
+    const now = Date.now();
+    const live = [
+      liveBench(room, '$bench', 'Orchard bench', now),
+      liveBench(room, '$gate', 'Garden gate'),
+    ];
+    visit.store.set(crossRoomThreadIndexAtom, (snapshot) => ({
+      ...snapshot,
+      bootstrapped: true,
+      entries: new Map(live.map((entry) => [entry.key, entry])),
+    }));
+    visit.store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+      ...createDefaultThreadFilterState(),
+      freeText: 'bench',
+      time: { kind: 'within', days: 14 },
+    });
+    const chunk = Array.from({ length: 30 }, (_, i) => ({
+      room_id: ORCHARD,
+      sender: ME,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Old thread' },
+      event_id: `$sample-${i}`,
+      origin_server_ts: now - 20 * DAY_MS,
+    }));
+    const first = deferred<{ chunk: typeof chunk; end?: string }>();
+    const tail = deferred<{ chunk: never[] }>();
+    const listing = vi
+      .spyOn(visit.mx, 'createThreadListMessagesRequest')
+      .mockImplementation((_id, from, _limit, _dir, filter) => {
+        if (filter !== ThreadFilterType.All) return Promise.resolve({ chunk: [] });
+        return from === null ? first.promise : tail.promise;
+      });
+    const { container } = render(<AllThreadsView scope={ALL_THREADS_SCOPE} />, {
+      wrapper: controllerWrapper(visit),
+    });
+    const info = await screen.findByRole('button', { name: 'Thread statistics: 1 thread' });
+    const infoHeading = () => screen.getByRole('dialog').firstElementChild?.textContent;
+    const spoken = () => container.querySelector('[aria-live="polite"]')?.textContent;
+    expect(spoken()).toBe('');
+    const hasTail = status === 'pending';
+    await act(async () => first.resolve(hasTail ? { chunk, end: 'older' } : { chunk: [] }));
+    if (!hasTail) await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
+    expect.soft(spoken()).toBe('');
+    expect.soft(screen.queryByText('Showing 1 thread')).not.toBeNull();
+    fireEvent.click(info);
+    expect.soft(infoHeading()).toBe('1 thread');
+    fireEvent.click(info);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Time: Last 14 days' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Any time' }));
+    if (hasTail) {
+      await waitFor(() =>
+        expect(listing.mock.calls.some(([, from]) => from === 'older')).toBe(true)
+      );
+      expect(roomThreadListIsListed(room)).toBe(false);
+    }
+    expect.soft(spoken()).toBe('Showing 1 of 2 thread');
+    fireEvent.click(info);
+    expect.soft(infoHeading()).toBe('Showing 1 of 2');
+    await act(async () => tail.resolve({ chunk: [] }));
+  } finally {
+    Thread.hasServerSideListSupport = old;
+  }
+});
 
 it('honors a complete listing that arrives before the cold catalogue', async () => {
   const client = setup();
@@ -2581,7 +2850,7 @@ it('keeps a cleared plaintext reply preview over the original after sync is gone
   const read = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
   const row = read(saved, undefined, { reply: new MatrixEvent(original.event) }).entry!;
   expect.soft(row.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
-  expect.soft(row.searchableText).not.toContain('clay pot');
+  expect.soft(entrySearchText(row)).not.toContain('clay pot');
   expect(row.isForUser).toBe(false);
 });
 
@@ -2604,7 +2873,7 @@ it('captures the revision of a reply cleared by a detached copy, not its older l
   expect(winner.text).toBeUndefined();
   expect(next?.fact.replyEdit).toEqual(winner.edit);
   expect(next?.fact.replyTs).toBe(200);
-  expect(read(next!.fact, live).entry?.searchableText).not.toContain('clay pot');
+  expect(entrySearchText(read(next!.fact, live).entry!)).not.toContain('clay pot');
   expect(original.replacingEvent()).toBeFalsy();
 });
 
@@ -3047,7 +3316,7 @@ const holdNextCheckpointRead = () => {
   return { read, release };
 };
 
-const encryptedParticipationVisit = async () => {
+const encryptedParticipationVisit = async (hasDetail = true) => {
   const visit = coldVisit([ORCHARD, GARDEN]);
   const { room } = visit;
   const mx = room.client;
@@ -3056,7 +3325,10 @@ const encryptedParticipationVisit = async () => {
   const event = decrypted(root());
   const raw = reply('$detail', 300, 'Grow mint here', { 'm.mentions': { user_ids: [ME] } }).event;
   const detail = decrypted(new MatrixEvent({ ...raw, sender: alice }));
-  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, detail.event]);
+  await saveRoomEventsToCache(SESSION, ORCHARD, [
+    event.event,
+    ...(hasDetail ? [detail.event] : []),
+  ]);
   await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
     {
       id: '$root',
@@ -3075,8 +3347,103 @@ const encryptedParticipationVisit = async () => {
       clearEvent: { type: source.getType(), content: source.getContent() },
     });
   };
-  return { ...visit, alice, mx, giveKey };
+  return { ...visit, alice, mx, giveKey, detail };
 };
+
+it.each(['same wire', 'new unsigned', 'bundled edit', 'missing key', 'missing ciphertext'])(
+  'refreshes the retained encrypted search while the warm catalogue waits (%s)',
+  async (mode) => {
+    const {
+      store,
+      wrapper: Wrapper,
+      alice,
+      mx,
+      giveKey,
+      detail,
+    } = await encryptedParticipationVisit(mode !== 'missing ciphertext');
+    const missing = mode === 'missing key' || mode === 'missing ciphertext';
+    if (mode === 'new unsigned')
+      await saveRoomEventsToCache(SESSION, ORCHARD, [{ ...detail.event, unsigned: { age: 0 } }]);
+    store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+      ...createDefaultThreadFilterState(),
+      people: [alice],
+    });
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+      if (mode !== 'missing key' || event.getId() !== '$detail') giveKey(event);
+    });
+    let paused = false;
+    const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+      wrapper: ({ children }) => (
+        <Wrapper>
+          <PaneCollapsedContext.Provider value={paused}>{children}</PaneCollapsedContext.Provider>
+        </Wrapper>
+      ),
+    });
+    const current = () => view.result.current;
+    const preview = () =>
+      current().checkpoint.entries[0]?.threadRecord.presentation.latestReplyPreviewText;
+    await waitFor(() => expect(current().checkpoint.restored).toBe(true));
+    if (mode === 'bundled edit') expect(preview()).toBe('Grow mint here');
+    expect(current().displayKeys).toHaveLength(missing ? 0 : 1);
+    paused = true;
+    view.rerender();
+    const read = vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes');
+    const edit = decrypted(
+      new MatrixEvent({
+        ...reply('$new-edit', 400, '* New text', {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$detail' },
+          'm.new_content': { msgtype: 'm.text', body: 'New text' },
+        }).event,
+        sender: alice,
+      })
+    );
+    if (mode === 'new unsigned' || mode === 'bundled edit' || mode === 'missing ciphertext') {
+      await saveRoomEventsToCache(SESSION, ORCHARD, [
+        {
+          ...detail.event,
+          unsigned:
+            mode === 'bundled edit' ? { 'm.relations': { 'm.replace': edit.event } } : { age: 500 },
+        },
+      ]);
+    }
+    decrypt.mockClear().mockImplementation(async (event) => {
+      if (event.getId() === '$new-edit') {
+        event['setClearData']({ clearEvent: { type: edit.getType(), content: edit.getContent() } });
+      } else giveKey(event);
+    });
+    const readWindow = windowReader.readCheckpointWindow;
+    const background = deferred<ReturnType<typeof readWindow>>();
+    vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation((...args) => {
+      const result = readWindow(...args);
+      if (args[5]?.includeOffscreenSignals === false) background.resolve(result);
+      return result;
+    });
+    const { read: catalogue, release } = holdNextCheckpointRead();
+    try {
+      paused = false;
+      view.rerender();
+      expect(catalogue).toHaveBeenCalledOnce();
+      const readCount = () => read.mock.calls.filter(([, , , lane]) => lane === 'background');
+      await waitFor(() => expect(readCount()).toHaveLength(1));
+      await act(async () => {
+        await background.promise;
+      });
+      expect(readCount()[0]?.[2]).toEqual(['$root', '$detail']);
+      expect(current().displayKeys).toHaveLength(1);
+      if (mode === 'bundled edit') expect(preview()).toBe('New text');
+      expect(decrypt.mock.calls.map(([event]) => event.getId()).sort()).toEqual(
+        mode === 'same wire' ? [] : mode === 'bundled edit' ? ['$detail', '$new-edit'] : ['$detail']
+      );
+      release();
+      await waitFor(() =>
+        expect(read).toHaveBeenCalledWith(SESSION, ORCHARD, ['$root', '$detail'], 'interactive')
+      );
+    } finally {
+      release();
+      view.unmount();
+    }
+  }
+);
 
 it.each([
   'people',
@@ -4070,6 +4437,83 @@ it.each(['evict', 'leave'] as const)('does not write retained facts back after %
   unmount();
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.has(ORCHARD)).toBe(false);
 });
+
+it.each([false, true])(
+  'does not restore a cleared room from an in-flight warm All checkpoint (republished: %s)',
+  async (republished) => {
+    await save(ORCHARD, 'Old orchard bench');
+    await save(GARDEN, 'Old garden gate');
+    await saveLocation({
+      scrollTop: 20,
+      anchors: [ORCHARD, GARDEN].map((roomId) => ({ roomId, rootId: '$root', offset: 0 })),
+    });
+    const { page, frames, entry, localBodies, roomById } = setup();
+    const first = render(page(false));
+    await screen.findByText('Old orchard bench,Old garden gate');
+    first.unmount();
+    await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [
+      fact('$new-gate', 'New garden gate'),
+    ]);
+    const cached = root();
+    const edit = reply('$edit', 300, '* Cached edit', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      'm.new_content': { msgtype: 'm.text', body: 'Cached edit' },
+    });
+    cached.setUnsigned({ 'm.relations': { 'm.replace': edit.event } });
+    await saveRoomEventsToCache(SESSION, ORCHARD, [cached.event]);
+    await saveRoomEventsToCache(SESSION, GARDEN, [
+      { ...root().event, room_id: GARDEN, content: { msgtype: 'm.text', body: 'Old garden gate' } },
+    ]);
+
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const read = eventRepository.loadCachedEventsAcrossRoomScopes;
+    vi.spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes').mockImplementation(
+      async (...args) => {
+        if (args[1] === (republished ? GARDEN : ORCHARD)) {
+          started.resolve();
+          await release.promise;
+        }
+        return read(...args);
+      }
+    );
+    const decrypt = vi.spyOn(eventRepository, 'decryptDetachedEvents');
+    const warm = render(page(false));
+    try {
+      await started.promise;
+      if (republished) {
+        await waitFor(() =>
+          expect(
+            decrypt.mock.calls.some(([, events]) =>
+              events.some((event) => event.getContent().body === 'Cached edit')
+            )
+          ).toBe(true)
+        );
+      }
+      expect(screen.getByRole('status').textContent).toBe('Old orchard bench,Old garden gate');
+      await act(() => clearRoomCachedContent(SESSION, ORCHARD));
+      expect(screen.getByRole('status').textContent).toBe('Old garden gate');
+      if (republished) {
+        const room = roomById.get(ORCHARD)!;
+        const original = root();
+        room.getUnfilteredTimelineSet().addLiveEvent(original, { addToState: false });
+        warm.rerender(page(false, [liveEntry(room, original)]));
+        expect(entry(ORCHARD)?.rootPreviewText).toBe('Plant the lavender');
+      }
+      frames.length = 0;
+      await act(async () => release.resolve());
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent).toContain('New garden gate')
+      );
+      expect(localBodies.at(-1)).toContain('Old garden gate');
+      expect(frames.join('\n')).not.toContain('Old orchard bench');
+      expect(entry(ORCHARD)?.rootPreviewText).toBe(republished ? 'Plant the lavender' : undefined);
+    } finally {
+      release.resolve();
+      warm.unmount();
+    }
+  }
+);
 
 it.each([false, true])('drops forgotten room checkpoints (immediate stop: %s)', async (stop) => {
   const { mx } = setup();
@@ -5967,7 +6411,7 @@ it('refreshes a standalone learned off-timeline by Compact on Back without repro
   const projected = trackCheckpointProjections();
   const back = multi('all');
   expect.soft(entry(back)?.threadRecord.presentation.rootPreviewText).toBe(after);
-  expect.soft(entry(back)?.searchableText).toContain('grow the sage');
+  expect.soft(entrySearchText(entry(back)!)).toContain('grow the sage');
   expect(back.result.current.checkpoint.entries).toHaveLength(2);
   expect(new Set(projected)).toEqual(new Set(['$root']));
 });
@@ -6051,7 +6495,7 @@ it('drops a placed reply preview on warm Back after cached history redacts it in
 
     const back = open();
     expect.soft(preview()?.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
-    expect.soft(preview()?.searchableText).not.toContain('water the lavender');
+    expect.soft(entrySearchText(preview()!)).not.toContain('water the lavender');
     expect.soft(back.getByRole('status').dataset.count).toBe('0');
     expect(new Set(projected)).toEqual(new Set(['$root']));
   } finally {
@@ -6565,6 +7009,42 @@ it.each(['list', 'group', 'columns'] as const)(
     expect(pickedRoom()?.textContent).toBe(`${roomName}3`);
   }
 );
+
+it.each([
+  ['ios', undefined, true],
+  ['ios', { kind: 'olderThan', days: 14 }, false],
+  ['web', { kind: 'within', days: 14 }, false],
+  ['android', { kind: 'within', days: 14 }, false],
+] as const)('filters provisional Space cards on %s with Time %j', async (platform, time, early) => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(platform !== 'web');
+  stubResizeObserver();
+  const { room, space, store, wrapper } = coldVisit();
+  const now = Date.now();
+  const live = [
+    liveBench(room, '$recent', 'Recent orchard notes', now),
+    liveBench(room, '$old', 'Old orchard notes', now - 20 * DAY_MS),
+  ];
+  store.set(crossRoomThreadIndexAtom, (snapshot) => ({
+    ...snapshot,
+    entries: new Map(live.map((entry) => [entry.key, entry])),
+  }));
+  if (time) {
+    store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+      ...createDefaultThreadFilterState(),
+      time,
+    });
+  }
+  const pending = deferred<Awaited<ReturnType<typeof loadAllThreadsCheckpoint>>>();
+  const load = vi
+    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+    .mockReturnValue(pending.promise);
+  const { container } = render(<AllThreadsView scope={{ kind: 'space', space }} />, { wrapper });
+  await waitFor(() => expect(load).toHaveBeenCalled());
+  expect.soft(!!screen.queryByText('Recent orchard notes')).toBe(early);
+  expect(screen.queryByText('Old orchard notes')).toBeNull();
+  expect(!!container.querySelector('[data-space-threads-loading]')).toBe(!early);
+});
 
 it.each(['group', 'columns'] as const)(
   'keeps Space %s pending while all provisional cards are folded',

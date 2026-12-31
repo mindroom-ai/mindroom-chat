@@ -226,6 +226,8 @@
       "privacyNote": "Seules les personnes ayant envoyé un accusé de lecture public pour ce message ou un message ultérieur apparaissent ici. Celles qui ont masqué ou désactivé leurs accusés de lecture ne figurent pas dans la liste. Un accusé ne garantit pas que la personne a lu le contenu ou en a pris connaissance."
     },
     "imagePackContent": {
+      "staleDraft": "Ce pack a été modifié ailleurs. Sélectionnez « Réinitialiser » pour voir la dernière version et abandonner vos modifications.",
+      "staleForm": "Ce pack a été modifié ailleurs. Sélectionnez « Annuler » dans l’éditeur pour conserver les modifications en attente du pack.",
       "uploadFailed": "Impossible d’envoyer les images. Réessayez.",
       "noImages": "Aucune image pour le moment."
     },
@@ -614,25 +616,68 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "Invitations",
+      "featured": "Salles à la une",
+      "search": "Rechercher des messages",
+      "joinRoom": "Rejoindre une salle",
+      "directCreate": "Démarrer une discussion directe",
+      "members": "Membres",
+      "roomSettings": "Paramètres de la salle",
+      "general": "Général",
+      "mindroom": "MindRoom",
+      "permissions": "Autorisations",
+      "emojisStickers": "Émojis et autocollants",
+      "triggers": "Déclencheurs",
+      "schedules": "Tâches planifiées",
+      "pins": "Messages épinglés",
+      "jumpToTime": "Aller à une date et une heure",
+      "commandPalette": "Tout rechercher",
+      "shortcuts": "Raccourcis clavier",
+      "help": "Aide et guides",
+      "agents": "Agents",
+      "models": "Modèles",
+      "keys": "Clés API",
+      "contacts": "Contacts",
+      "apps": "Applications",
+      "pluginPanel": "Panneau de salle d’une extension activée",
+      "pluginPage": "Page d’une extension activée",
+      "openLink": "Lien interne à l’application",
+      "noticeTitle": "Impossible d’ouvrir cette destination",
+      "unfinishedWork": "Terminez ou annulez votre travail en cours, puis réessayez.",
+      "unknown": "Cette version de MindRoom Chat ne reconnaît pas cette destination.",
+      "invalid": "Cette destination comporte des options non valides ou non prises en charge.",
+      "platform": "Cette destination n’est pas disponible sur cette plateforme.",
+      "unavailable": "Cette destination n’est pas disponible ici.",
+      "roomRequired": "Ouvrez une salle que vous avez rejointe pour accéder à cette destination.",
+      "roomUnavailable": "La salle ou le fil de destination n’est pas disponible.",
+      "pluginUnavailable": "Aucune extension activée ne propose cette destination.",
+      "permission": "Vous n’avez pas l’autorisation d’ouvrir cette destination ici.",
+      "agentScope": "La demande ne correspond pas à la salle, au fil ou à l’agent d’origine.",
+      "locked": "Relâchez le contrôle de l’ordinateur avant d’ouvrir une demande provenant d’un agent."
+    },
     "desktopProfiles": {
-      "title": "Profils",
+      "title": "Applications distinctes",
       "close": "Fermer",
-      "description": "Chaque profil ouvre une application distincte avec sa propre icône et ses propres comptes.",
-      "current": "Actuel",
+      "description": "Chaque application distincte a sa propre icône et ses propres comptes.",
+      "current": "Cette application",
       "open": "Ouvrir",
       "edit": "Modifier",
-      "name": "Nom du profil",
+      "name": "Nom de l’application",
       "icon": "Icône de l’application",
       "chooseImage": "Choisir une image…",
       "openOnLaunch": "Ouvrir au démarrage",
       "delete": "Supprimer",
       "cancel": "Annuler",
       "save": "Enregistrer",
-      "create": "Nouveau profil",
+      "create": "Nouvelle application distincte",
       "confirmDelete": "Supprimer {{name}} ainsi que ses comptes et données locales de cet appareil ?",
-      "running": "Fermez ce profil avant de le supprimer.",
+      "running": "Fermez cette application avant de la supprimer.",
       "invalidImage": "Choisissez un fichier PNG ou JPEG de 10 Mo maximum, de 64 à 8192 pixels par côté.",
-      "error": "Impossible d’effectuer cette action sur le profil. Réessayez.",
+      "error": "L’action sur l’application distincte n’a pas abouti. Réessayez.",
+      "openAccountAria": "Ouvrir {{name}} dans une application distincte",
+      "manage": "Applications distinctes…",
+      "accountCopy": "Ce compte a sa propre application. Vérifiez cette application et ses messages chiffrés avant de supprimer cette copie.",
       "presets": {
         "teal": "Bleu-vert",
         "cobalt": "Bleu cobalt",
@@ -660,6 +705,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "Thème de l’espace de travail",
+        "glassBlur": "Flou du verre",
+        "resetGlassBlur": "Réinitialiser",
         "conversations": "Conversations",
         "applyThemeToConversations": "Appliquer le thème aux conversations",
         "applyThemeDescription": "Utiliser les couleurs de l’espace de travail dans toute l’application, y compris dans les conversations.",
@@ -787,6 +834,7 @@
       "keywords": {
         "theme": "mode sombre, mode clair, mode nuit, couleurs",
         "zoom": "taille du texte, taille de police, échelle, plus grand, plus petit",
+        "glassBlur": "verre dépoli, translucidité, transparence, arrière-plan, menus",
         "layout": "bulles, compact, moderne, densité",
         "language": "traduction, paramètres régionaux",
         "time": "horloge, AM, PM, date, heure",
@@ -918,6 +966,8 @@
       "options": "Options des messages directs"
     },
     "spaceNav": {
+      "openingPage": "Ouvrir l’espace sur",
+      "resumeOpeningPage": "Dernière vue",
       "toggleSpaceRooms": "Afficher ou masquer les salons de {{name}}",
       "allThreadsIn": "Tous les fils de {{name}}",
       "overview": "Vue d’ensemble",
@@ -931,6 +981,7 @@
       "newSubspace": "Nouveau sous-espace",
       "addExistingSubspace": "Ajouter un sous-espace existant",
       "addToSpace": "Ajouter à {{name}}",
+      "addToSpaceMenu": "Ajouter à l’espace",
       "subspaceOptions": "Options de {{name}}"
     },
     "calls": {
@@ -2007,6 +2058,24 @@
       "mismatch": "Le serveur d’accueil indique une clé différente pour cet appareil.",
       "exportFailed": "Impossible d’exporter les clés des salons. Réessayez."
     },
+    "matrixAccount": {
+      "title": "Connecter mon compte Matrix",
+      "accountTitle": "Compte Matrix",
+      "description": "Les agents qui disposent de l’outil Matrix peuvent lire et envoyer des messages en votre nom quand vous le leur demandez.",
+      "unavailable": "La connexion à Matrix n’est pas disponible sur ce serveur.",
+      "checkFailed": "Impossible de vérifier votre connexion à Matrix.",
+      "updateFailed": "Impossible de mettre à jour votre connexion à Matrix.",
+      "reconnect": "Reconnecter",
+      "expired": "Votre session Matrix a expiré.",
+      "disconnectTitle": "Déconnecter votre compte Matrix ?",
+      "disconnectDescription": "MindRoom supprimera votre connexion à Matrix enregistrée.",
+      "expires": "Le code expire le :",
+      "instructions": "Copiez le code, puis ouvrez la page de connexion à Matrix.",
+      "copyFailed": "Copiez le code manuellement.",
+      "open": "Ouvrir la page de connexion à Matrix",
+      "unavailableLink": "Lien non disponible",
+      "waiting": "En attente de la connexion…"
+    },
     "connectionsHost": {
       "saveServer": "Choisissez et enregistrez un serveur MindRoom de confiance pour ce compte sur cet appareil avant de gérer les connexions.",
       "chooseServer": "Choisissez un serveur MindRoom pour gérer ses connexions.",
@@ -2333,6 +2402,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "En cours depuis {{duration}}",
         "toolCallFailed": "N'a pas abouti",
+        "toolCallNoResult": "Aucun résultat dans cette réponse",
         "toolCallsAlsoFailed": "· sans aboutir : {{failed}}",
         "toolCallsRanFailed_one": "{{count}} appel d'outil exécuté · sans aboutir : {{failed}}",
         "toolCallsRanFailed_many": "{{count}} appels d'outils exécutés · sans aboutir : {{failed}}",
@@ -2557,6 +2627,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "Poursuivi en arrière-plan",
       "resumed": "Reprise",
       "jobAge": "Âge de la tâche",
       "turnElapsed": "Ce tour",
@@ -2856,6 +2927,8 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "Sélectionné",
+        "checkingAvailability": "Vérification de la disponibilité des modèles…",
         "useRoomModel": "Utiliser le modèle du salon",
         "currentChoiceUnknown": "Le modèle actuel de ce fil n’est pas encore connu.",
         "effort": "Effort",
@@ -3091,7 +3164,6 @@
     "replyInThread": "Répondre dans le fil…",
     "newThread": "Nouveau fil…",
     "newThreadIn": "Nouveau fil dans {{room}}…",
-    "modelChangeDraftEdited": "Le brouillon a été modifié pendant le changement de modèle. Relisez-le, puis renvoyez-le.",
     "modelChangePending": "Message non envoyé. Attendez la fin du changement de modèle, puis renvoyez-le.",
     "modelChangeNotConfirmed": "Votre message n’a pas été envoyé, car le changement de modèle n’a pas été confirmé.",
     "modelChangeSending": "Envoi après le changement de modèle…",
@@ -3197,14 +3269,16 @@
     "room": "Salon",
     "findAnything": "Tout rechercher",
     "messageSearch": {
-      "searching": "Recherche des messages…",
+      "noExact": "Aucune correspondance exacte dans les premiers résultats du serveur.",
       "hint": "Saisissez du texte pour rechercher les messages de toutes vos salles.",
       "encrypted": "Le serveur ne peut pas rechercher dans les salles chiffrées.",
       "seeAll": "Voir tous les résultats",
+      "showMore": "Afficher plus de messages",
       "seeAllDescription": "Ouvrir la recherche de messages avec ses filtres",
       "thread": "Fil"
     },
     "peopleSearch": {
+      "more": "Autres personnes",
       "failed": "Impossible de rechercher des personnes sur le serveur.",
       "messageUserId": "Envoyer un message à {{userId}}"
     },
@@ -3627,7 +3701,7 @@
       },
       "pinAndTag": {
         "title": "Épingler et étiqueter",
-        "text": "Appuyez sur l’épingle d’une carte, ou sur Épingler le fil dans Options du fil (⋯), pour garder un fil en haut. Modifier les étiquettes, dans Options du fil, ajoute des étiquettes à un fil, et vous pouvez filtrer par étiquette."
+        "text": "Appuyez sur l’épingle d’une carte, ou sur Épingler dans le salon dans Options du fil (⋯), pour garder un fil en haut. Modifier les étiquettes, dans Options du fil, ajoute des étiquettes à un fil, et vous pouvez filtrer par étiquette."
       },
       "filters": {
         "title": "Les filtres masquent les fils résolus",
@@ -3835,6 +3909,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Ouvrir les tâches planifiées : {{schedules}}",
     "thisThread": "Ce fil",
     "elsewhereInRoom": "Ailleurs dans ce salon",
     "filterAll": "Toutes",
@@ -4031,32 +4106,33 @@
     "close": "Fermer la recherche"
   },
   "recall": {
+    "automaticNotice": "La recherche par le sens est activée avec {{host}}.",
+    "meaningOffer": "Rechercher aussi par le sens avec {{host}}",
+    "meaningDisclosure": "Envoie vos recherches, ainsi que les messages et les titres des salons non chiffrés, y compris les messages directs.",
+    "turnMeaningOn": "Activer",
+    "turnMeaningOff": "Désactiver la recherche par le sens",
+    "dismissMeaning": "Ignorer",
     "title": "Rechercher dans l’historique téléchargé",
-    "description": "Retrouvez d’anciens messages et titres de fils dans la recherche. Seul l’historique accessible à ce compte sur cet appareil est inclus.",
+    "description": "La recherche par mots-clés est activée par défaut. Retrouvez les anciens messages et les titres de fils dans « Tout rechercher » à partir de l’historique sur cet appareil.",
     "off": "Désactivé",
     "keywords": "Mots-clés",
     "meaning": "Mots-clés + sens",
-    "section": "Dans votre historique",
     "coverage": "Salons indexés : {{rooms}} · Titres de fils : {{titles}} · Messages : {{passages}}",
     "semanticCoverage": "Segments pour la recherche par sens : {{count}}",
-    "warming": "Recherche dans l’historique téléchargé",
     "partial": "Certains messages plus anciens n’apparaissent dans les résultats de recherche qu’après avoir téléchargé l’historique du salon.",
     "missingKeys": "Certains messages attendent des clés de chiffrement.",
     "offline": "Affichage de l’historique téléchargé",
-    "noMatches": "Aucun résultat dans l’historique indexé",
     "limited": "La recherche dans l’historique est limitée sur cet appareil.",
     "unavailable": "Recherche par sens indisponible. Affichage des résultats par mots-clés.",
     "paused": "Recherche par sens suspendue. Affichage des résultats par mots-clés.",
     "changed": "Le fournisseur de recherche a changé. Vérifiez les paramètres.",
     "messageUnavailable": "Message indisponible.",
     "related": "Associé",
-    "settings": "Paramètres de recherche dans l’historique",
     "download": "Inclure davantage d’historique",
     "admissionRoom": "Salon d’accès",
     "admissionDescription": "Si un salon est nécessaire pour obtenir l’accès, choisissez un salon que vous avez rejoint et où un agent annonce ce serveur.",
     "instanceAccess": "Accès à toute l’instance",
     "admissionUnavailable": "Salon d’accès indisponible",
-    "roomDownload": "Télécharger davantage d’historique pour ce salon",
     "downloadDescription": "Choisissez « Tous les salons » pour étendre les téléchargements automatiques. Les paramètres hors connexion du salon permettent de télécharger des messages plus anciens. Messages et médias occupent de l’espace. Télécharger tous les médias consomme plus de données.",
     "provider": "Fournisseur de vectorisation",
     "custom": "Point d’accès personnalisé compatible avec OpenAI",

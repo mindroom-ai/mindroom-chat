@@ -13,7 +13,7 @@ import {
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
 import {
-  createPreferLiveEventMapper,
+  createThreadReaderEventMapper,
   loadRoomCacheGap,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
@@ -50,13 +50,12 @@ export const hydrateThreadFromCache = async (
   logTimelineDebug(debugTraceId, 'thread-cache-hydrate-start', {
     threadId: expectedThreadId,
   });
-  const mapper = mx.getEventMapper();
   const roomGap = loadRoomCacheGap(sessionId, room.roomId);
   const cachedSnapshot = await loadThreadCachedSnapshot({
     sessionId,
     roomId: room.roomId,
     threadId: expectedThreadId,
-    mapEvent: createPreferLiveEventMapper(room, mapper),
+    mapEvent: createThreadReaderEventMapper(mx, room, expectedThreadId, 'cache'),
     shouldContinue: isCurrentThread,
   });
   if (!cachedSnapshot) return undefined;

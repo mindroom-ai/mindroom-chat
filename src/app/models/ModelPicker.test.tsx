@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
+import { RoutedDestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
 import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelCatalogEntry } from './modelProtocol';
@@ -19,6 +20,8 @@ import {
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
 import { TrappedModelPickerPanel } from './ModelPickerPanel';
 import { ModelIcon } from './ModelIcon';
+import { disposeModelController } from './modelController';
+import { modelCatalogStorageKey } from '../preferences/accountStorageKeys';
 import * as css from './ModelPicker.css';
 import '../ui/__tests__/kitSetup';
 
@@ -34,8 +37,10 @@ const mocks = vi.hoisted(() => {
     runtimes: [],
     snapshotsByRuntime: {},
   };
+  const matrixClient: Pick<MatrixClient, 'getUserId'> = { getUserId: () => '@viewer:example.org' };
   return {
     useModelPicker: vi.fn(),
+    matrixClient,
     ensureUsageLoaded: vi.fn(),
     usage,
     mxcUrlToHttp: vi.fn(() => 'https://matrix.example/media/icon'),
@@ -111,7 +116,7 @@ vi.mock('../ui/IconTooltip', () => ({
 vi.mock('../lib/user-agent', () => ({ mobileOrTablet: () => mocks.touch }));
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getUserId: () => '@viewer:example.org' }),
+  useMatrixClient: () => mocks.matrixClient,
 }));
 
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({
@@ -276,10 +281,12 @@ describe('composer model picker', () => {
     return { state, room };
   };
 
-  it('applies a plain model key to the next thread and closes immediately', async () => {
+  it('applies a plain model key to the next thread on dismissal', async () => {
     const { state } = renderNextThread();
     await click(screen.getByRole('button', { name: /^Choose model for the next thread/ }));
     await click(optionNamed('Deep reasoning'));
+    expect(state.selectModel).not.toHaveBeenCalled();
+    await keyDown(document.activeElement!, 'Escape');
     expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('reset');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -449,7 +456,7 @@ describe('composer model picker', () => {
 
     expect(state.selectModel).not.toHaveBeenCalled();
     expect(list()).toBeNull();
-    expect(trigger()).toBe(document.activeElement);
+    await waitFor(() => expect(trigger()).toBe(document.activeElement));
   });
 
   it('moves the highlight to the current model once a late catalog lists it', async () => {
@@ -509,9 +516,11 @@ describe('composer model picker', () => {
     await keyDown(list()!, 'Enter');
     expect(state.selectModel).toHaveBeenCalledWith('fast');
 
+    expect(list()).toBeNull();
+    await waitFor(() => expect(trigger()).toBe(document.activeElement));
+    await click(trigger());
     await keyDown(list()!, 'Escape');
     expect(list()).toBeNull();
-    expect(trigger()).toBe(document.activeElement);
   });
 
   it('keeps room reset distinct from selecting a model whose stable key is default', async () => {
@@ -523,6 +532,7 @@ describe('composer model picker', () => {
     expect(state.resetToRoomDefault).not.toHaveBeenCalled();
 
     act(() => root.render(<ModelPicker state={{ ...state, override: 'default' }} />));
+    await click(trigger());
     expect(rowOf(optionNamed('Agent default')).getAttribute('aria-selected')).toBe('false');
     expect(rowOf(optionNamed('Named default')).getAttribute('aria-selected')).toBe('true');
     await click(optionNamed('Agent default'));
@@ -609,9 +619,8 @@ describe('composer model picker', () => {
     await keyDown(search(), 'Enter');
     expect(state.selectModel).toHaveBeenCalledWith('studio-1');
 
-    await keyDown(search(), 'Escape');
     expect(search()).toBeNull();
-    expect(trigger()).toBe(document.activeElement);
+    await waitFor(() => expect(trigger()).toBe(document.activeElement));
   });
 
   it('keeps the keys working when a refresh adds the filter field under the focused list', async () => {
@@ -761,7 +770,7 @@ describe('composer model picker', () => {
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('revalidates a usable model list without reserving space for loading status', async () => {
+  it('shows quiet checking feedback when retrying over readable models', async () => {
     const state = createState({ loading: true });
     await open(state);
     expect(state.refresh).toHaveBeenCalledOnce();
@@ -769,10 +778,15 @@ describe('composer model picker', () => {
     expect(container.querySelector('[role="status"]')).toBeNull();
     expect(optionNamed('Quick helper').getAttribute('aria-disabled')).toBe('false');
 
-    const error = 'Previous discovery failed.';
+    const error = 'Model discovery unavailable.';
+    act(() => root.render(<ModelPicker state={{ ...state, error, loading: false }} />));
+    expect(screen.queryByRole('status')).toBeNull();
+    await click(screen.getByRole('button', { name: 'Retry' }));
+    expect(state.refresh).toHaveBeenCalledTimes(2);
     act(() => root.render(<ModelPicker state={{ ...state, error }} />));
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
-    expect(container.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Checking model availability…');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry' })).not.toBeNull();
   });
 
   it('offers an explicit keyboard reset without marking or naming a current model', async () => {
@@ -804,16 +818,67 @@ describe('composer model picker', () => {
     expect(list()).toBe(document.activeElement);
   });
 
-  it('shows a cached catalog without presenting it as the current choice', async () => {
-    await open(createState({ runtime: undefined, loading: true, canMutate: false }));
-
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
-    expect(trigger().hasAttribute('aria-labelledby')).toBe(false);
-    expect(trigger().hasAttribute('data-effort')).toBe(false);
-    expect(options().length).toBeGreaterThan(0);
-    expect(
-      options().every((option) => rowOf(option).getAttribute('aria-selected') === 'false')
-    ).toBe(true);
+  it('shows the trigger and read-only cached rows before the room roster loads', async () => {
+    const viewer = '@viewer:example.org';
+    const mx = createClient({ userId: viewer, baseUrl: 'https://example.org' });
+    const room = new Room('!example:example.org', mx, viewer, { lazyLoadMembers: true });
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: room.roomId,
+        type: 'm.room.member',
+        state_key: viewer,
+        sender: viewer,
+        content: { membership: 'join' },
+      }),
+    ]);
+    vi.spyOn(mx, 'members').mockReturnValue(new Promise(() => {}));
+    mocks.matrixClient = mx;
+    const { useModelPicker } =
+      await vi.importActual<typeof import('./useModelPicker')>('./useModelPicker');
+    mocks.useModelPicker.mockImplementation(useModelPicker);
+    const storageKey = modelCatalogStorageKey(viewer);
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        version: 1,
+        rooms: {
+          [room.roomId]: [
+            {
+              runtime: {
+                deviceId: 'GROVE',
+                curveKey: 'spruce-key',
+                userId: '@mindroom_spruce:example.org',
+              },
+              models: [
+                { key: 'spruce', display_name: 'Spruce', provider: 'Grove', id: 'spruce-model' },
+              ],
+              agentUserIds: ['@mindroom_willow:example.org'],
+              inherited: [],
+            },
+          ],
+        },
+      })
+    );
+    try {
+      act(() => root.render(<ThreadModelPicker room={room} threadId="$thread" />));
+      expect(screen.getByRole('button', { name: 'Choose model' })).toBe(trigger());
+      expect(room.membersLoaded()).toBe(false);
+      await click(trigger());
+      expect(list()).toBe(document.activeElement);
+      expect(optionNamed('Spruce').getAttribute('aria-disabled')).toBe('true');
+      expect(screen.getByRole('status').textContent).toBe('Checking model availability…');
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      expect(screen.queryByRole('row', { selected: true })).toBeNull();
+      await keyDown(list()!, 'Escape');
+      await waitFor(() => expect(trigger()).toBe(document.activeElement));
+    } finally {
+      act(() => {
+        root.render(null);
+        disposeModelController(mx);
+      });
+      mocks.matrixClient = { getUserId: () => viewer };
+      localStorage.removeItem(storageKey);
+    }
   });
 
   it('renders distinct option IDs for cached keys with and without a lone surrogate', async () => {
@@ -831,7 +896,7 @@ describe('composer model picker', () => {
   it('keeps cached models searchable during discovery without enabling changes', async () => {
     await open(createState({ models: longCatalog(), loading: true, canMutate: false }));
 
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
+    expect(screen.getByRole('status').textContent).toBe('Checking model availability…');
     input(search(), 'studio-model-6');
     expect(options()).toEqual([optionNamed('Studio model 6')]);
     expect(options()[0]?.getAttribute('aria-disabled')).toBe('true');
@@ -883,13 +948,10 @@ describe('composer model picker', () => {
     expect(options().every((option) => option.getAttribute('aria-disabled') === 'false')).toBe(
       true
     );
-    // The highlight starts on the current model, then moves through reset to Quick helper.
-    await keyDown(list()!, 'ArrowDown');
-    await keyDown(list()!, 'Enter');
     await keyDown(list()!, 'ArrowDown');
     await keyDown(list()!, 'Enter');
     expect(state.resetToRoomDefault).toHaveBeenCalledOnce();
-    expect(state.selectModel).toHaveBeenCalledWith('fast');
+    expect(list()).toBeNull();
   });
 
   it('gives the list focus when Retry goes while it has focus', async () => {
@@ -905,12 +967,12 @@ describe('composer model picker', () => {
   });
 
   it('keeps an error open with retry and readable command fallback', async () => {
-    const state = createState({ error: 'Model discovery unavailable.' });
+    const error = 'Model discovery unavailable. Retry or use !model.';
+    const state = createState({ error });
     await open(state);
 
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      'Model discovery unavailable.'
-    );
+    expect(screen.getByRole('button', { name: /^Choose model/ }).textContent).not.toContain(error);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(error);
     expect(container.textContent).toContain(
       'You can still send /model (or !model) with a model key'
     );
@@ -918,17 +980,50 @@ describe('composer model picker', () => {
     expect(state.refresh).toHaveBeenCalledTimes(2);
   });
 
-  it('closes once the router applies the chosen model', async () => {
+  it('closes an immediate pick and shows pending and command failure on the trigger', async () => {
     const state = createState();
     await open(state);
     await click(optionNamed('Quick helper'));
+    expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('fast');
+    expect(list()).toBeNull();
+    await waitFor(() => expect(trigger()).toBe(document.activeElement));
 
     act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
-    expect(list()).not.toBeNull();
-    act(() => root.render(<ModelPicker state={{ ...state, override: 'fast' }} />));
+    expect(trigger().getAttribute('aria-busy')).toBe('true');
+    expect(screen.getByRole('button', { name: /Waiting for model change/ })).toBe(trigger());
+    await click(trigger());
+    expect(screen.getByRole('status').textContent).toContain('Waiting for model change');
+    expect(options().every((option) => option.getAttribute('aria-disabled') === 'true')).toBe(true);
+    await keyDown(list()!, 'Escape');
 
-    expect(list()).toBeNull();
-    expect(trigger()).toBe(document.activeElement);
+    const error = 'The runtime refused this model.';
+    act(() => root.render(<ModelPicker state={{ ...state, error }} />));
+    expect(trigger().getAttribute('aria-busy')).toBeNull();
+    expect(screen.getByRole('button', { name: /The runtime refused this model/ })).toBe(trigger());
+    vi.mocked(state.refresh).mockClear();
+    await click(trigger());
+    expect(screen.getByRole('alert').textContent).toContain(error);
+    // A refresh would clear the reason; an unconfirmed switch needs one to unlock the models.
+    expect(state.refresh).not.toHaveBeenCalled();
+    await keyDown(list()!, 'Escape');
+    act(() => root.render(<ModelPicker state={{ ...state, error, canMutate: false }} />));
+    await click(trigger());
+    expect(state.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('leaves a rejection in view when the reopened picker focuses its search', async () => {
+    const reveal = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+      reveal(this.getAttribute('role'));
+    };
+    try {
+      await open(createState({ models: longCatalog(), error: 'The runtime refused this model.' }));
+      expect(document.activeElement).toBe(search());
+      expect(reveal.mock.lastCall).toEqual(['alert']);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 
   it('closes an open room offer instead of targeting the newly answering runtime', async () => {
@@ -944,24 +1039,6 @@ describe('composer model picker', () => {
     expect(state.resetToRoomDefault).not.toHaveBeenCalled();
   });
 
-  it('keeps a model rejection visible after trying to switch runtimes while pending', async () => {
-    const state = createState({
-      runtimes: [runtime, { ...runtime, id: 'runtime-two', deviceId: 'SECOND' }],
-    });
-    await open(state);
-    await click(optionNamed('Quick helper'));
-    act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
-
-    await click(screen.getByRole('button', { name: 'Runtime' }));
-    const choice = screen.queryByRole('menuitemradio', { name: '@runtime:example.org on SECOND' });
-    if (choice) await click(choice);
-
-    const error = 'Selection denied';
-    act(() => root.render(<ModelPicker state={{ ...state, error }} />));
-    expect(screen.getByRole('alert').textContent).toContain(error);
-    expect(state.chooseRuntime).not.toHaveBeenCalled();
-  });
-
   it('does not steal focus when a dismissed pending command later succeeds', async () => {
     const state = createState();
     const outside = document.createElement('input');
@@ -970,24 +1047,11 @@ describe('composer model picker', () => {
     await click(optionNamed('Quick helper'));
 
     act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
-    await keyDown(list()!, 'Escape');
+    await waitFor(() => expect(trigger()).toBe(document.activeElement));
     outside.focus();
     act(() => root.render(<ModelPicker state={{ ...state, pending: false }} />));
 
     expect(document.activeElement).toBe(outside);
-  });
-
-  it('does not let a command acknowledged while dismissed close a later opening', async () => {
-    const state = createState();
-    await open(state);
-    await click(optionNamed('Quick helper'));
-
-    act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
-    await keyDown(list()!, 'Escape');
-    act(() => root.render(<ModelPicker state={{ ...state, pending: false }} />));
-    await click(trigger());
-
-    expect(list()).not.toBeNull();
   });
 
   it('does not let a dismissed command close a reopening when its acknowledgement arrives', async () => {
@@ -996,7 +1060,6 @@ describe('composer model picker', () => {
     await click(optionNamed('Quick helper'));
 
     act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
-    await keyDown(list()!, 'Escape');
     await click(trigger());
     expect(list()).not.toBeNull();
 
@@ -1117,16 +1180,129 @@ describe('composer model picker', () => {
       expect(screen.getByText('Lab').closest(`.${css.VisuallyHidden}`)).toBeNull();
     });
 
-    it('applies only one command from the current effort bar, then closes on acknowledgement', async () => {
+    it('applies only one command from the current effort bar and closes immediately', async () => {
       const state = levelled({ override: deep.key });
       await open(state);
       await click(segment('Medium'));
       expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key, 'medium');
-      act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
-      expect(segment('Low').getAttribute('aria-disabled')).toBe('true');
-      await click(segment('Low'));
-      expect(state.selectModel).toHaveBeenCalledTimes(1);
-      act(() => root.render(<ModelPicker state={{ ...state, reasoning: 'medium' }} />));
+      expect(list()).toBeNull();
+    });
+
+    it('features a staged model and applies only the chosen pair', async () => {
+      const state = levelled({ models: [...longCatalog(), deep, other], override: other.key });
+      await open(state);
+      input(search(), 'careful-v2');
+      const scroll = list()!.parentElement!;
+      scroll.scrollTop = 200;
+      await click(optionNamed(deep.display_name));
+      expect(state.selectModel).not.toHaveBeenCalled();
+      expect(search().value).toBe('');
+      expect(scroll.scrollTop).toBe(0);
+      const staged = optionNamed(deep.display_name);
+      expect(staged.textContent).toContain('Selected');
+      expect(staged.getAttribute('aria-current')).toBeNull();
+      expect(optionNamed(other.display_name).getAttribute('aria-current')).toBe('true');
+      expect(segment('High, default').getAttribute('aria-pressed')).toBe('true');
+      await click(segment('Medium'));
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key, 'medium');
+      expect(list()).toBeNull();
+    });
+
+    it('ignores the second click of a double-click on whatever moved under the pointer', async () => {
+      const state = levelled();
+      await open(state);
+      await click(optionNamed(deep.display_name));
+      act(() => {
+        fireEvent.click(segment('Medium'), { detail: 2 });
+        fireEvent.click(optionNamed(other.display_name), { detail: 2 });
+      });
+      expect(state.selectModel).not.toHaveBeenCalled();
+      expect(optionNamed(deep.display_name).textContent).toContain('Selected');
+    });
+
+    it('keeps the staged choice and the search focus while the list is filtered', async () => {
+      await open(levelled({ models: [...longCatalog(), deep, other] }));
+      await click(optionNamed(deep.display_name));
+      act(() => search().focus());
+      input(search(), 'draft');
+      input(search(), '');
+      expect(optionNamed(deep.display_name).textContent).toContain('Selected');
+      expect(document.activeElement).toBe(search());
+    });
+
+    it('keeps the staged choice after looking at another effort and the same runtime', async () => {
+      const second = { ...runtime, id: 'runtime-two', deviceId: 'MOBILE' };
+      const state = levelled({ runtimes: [runtime, second] });
+      await open(state);
+      await click(optionNamed(deep.display_name));
+      await click(action());
+      await keyDown(document.activeElement!, 'Escape');
+      expect(state.selectModel).not.toHaveBeenCalled();
+      await click(screen.getByRole('button', { name: 'Runtime' }));
+      await click(screen.getByRole('menuitemradio', { name: '@runtime:example.org on DESKTOP' }));
+      expect(optionNamed(deep.display_name).textContent).toContain('Selected');
+      await click(trigger());
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
+    });
+
+    it.each(['outside', 'Escape', 'trigger', 'same row', 'hidden', 'unmount'])(
+      'applies the plain key once on dismissal via %s',
+      async (way) => {
+        const state = levelled();
+        await open(state);
+        await click(optionNamed(deep.display_name));
+        expect(state.selectModel).not.toHaveBeenCalled();
+        if (way === 'outside') {
+          // The outside press has to register the mutation before the Send click runs.
+          act(() => {
+            fireEvent.mouseDown(document.body);
+          });
+          expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
+          await click(document.body);
+        } else if (way === 'Escape') await keyDown(document.activeElement!, 'Escape');
+        else if (way === 'trigger') await click(trigger());
+        else if (way === 'same row') await click(optionNamed(deep.display_name));
+        else if (way === 'hidden')
+          act(() => root.render(<ModelPicker state={state} conversationHidden />));
+        else act(() => root.render(null));
+        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
+        expect(list()).toBeNull();
+      }
+    );
+
+    it('can pick the previously current model again and dismiss a plain confirmed choice without writing', async () => {
+      const state = levelled({ override: other.key });
+      await open(state);
+      await click(optionNamed(deep.display_name));
+      await click(optionNamed(other.display_name));
+      expect(optionNamed(other.display_name).textContent).toContain('Selected');
+      expect(screen.queryByRole('group', { name: groupName() })).toBeNull();
+      await keyDown(document.activeElement!, 'Escape');
+      expect(state.selectModel).not.toHaveBeenCalled();
+      expect(list()).toBeNull();
+    });
+
+    it.each(['runtime', 'catalog'])('discards a stage invalidated by the %s', async (change) => {
+      const state = levelled();
+      await open(state);
+      await click(optionNamed(deep.display_name));
+      const updated =
+        change === 'runtime'
+          ? { ...state, runtime: { ...runtime, id: 'different' } }
+          : { ...state, models: [other] };
+      act(() => root.render(<ModelPicker state={updated} />));
+      if (list()) await keyDown(document.activeElement!, 'Escape');
+      expect(state.selectModel).not.toHaveBeenCalled();
+    });
+
+    it('stages a model and its effort for the next-thread draft', async () => {
+      const state = levelled();
+      act(() => root.render(<ModelPicker state={state} newThread />));
+      await click(screen.getByRole('button', { name: /^Choose model for the next thread/ }));
+      await click(optionNamed(deep.display_name));
+      expect(state.selectModel).not.toHaveBeenCalled();
+      await click(segment('High, default'));
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key, 'high');
       expect(list()).toBeNull();
     });
 
@@ -1141,6 +1317,7 @@ describe('composer model picker', () => {
         'Use model default effort'
       );
       await keyDown(list()!, 'Enter');
+      await keyDown(document.activeElement!, 'Escape');
       expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
     });
 
@@ -1157,6 +1334,7 @@ describe('composer model picker', () => {
       expect(state.selectModel).not.toHaveBeenCalled();
       await click(trigger());
       await click(optionNamed(deep.display_name));
+      await keyDown(document.activeElement!, 'Escape');
       expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(deep.key);
       act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
       act(() => root.render(<ModelPicker state={{ ...state, override: deep.key }} />));
@@ -1212,14 +1390,7 @@ describe('composer model picker', () => {
       expect(radios[2]).toBe(document.activeElement);
       await click(radios[2]!);
       expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(other.key, 'medium');
-      act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
-      expect(screen.getByRole('status').textContent).toContain('Waiting for model change');
-      await click(radios[0]!);
-      expect(state.selectModel).toHaveBeenCalledTimes(1);
-      act(() => root.render(<ModelPicker state={{ ...state, error: 'Rejected' }} />));
-      expect(screen.getByRole('alert').textContent).toContain('Rejected');
-      await click(screen.getByRole('button', { name: 'Retry' }));
-      expect(state.refresh).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
 
     it('applies a non-current model with its default effort as an explicit pair', async () => {
@@ -1249,7 +1420,7 @@ describe('composer model picker', () => {
       }
     );
 
-    it('opens from the end of search with Right, restores the filter on Left, and commits with one Enter', async () => {
+    it('restores search from row effort, then Enter stages and focuses the default level', async () => {
       const state = levelled({ models: [...longCatalog(), deep, other] });
       await open(state);
       input(search(), 'draft-v1');
@@ -1269,7 +1440,16 @@ describe('composer model picker', () => {
       fireEvent.keyDown(search(), { key: 'Enter', isComposing: true });
       expect(state.selectModel).not.toHaveBeenCalled();
       await keyDown(search(), 'Enter');
-      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(other.key);
+      const stagedDefault = within(screen.getByRole('group', { name: groupName(other) })).getByRole(
+        'button',
+        { name: 'Low, default' }
+      );
+      expect(document.activeElement).toBe(stagedDefault);
+      expect(fireEvent.keyDown(stagedDefault, { key: 'Enter', repeat: true })).toBe(false);
+      expect(state.selectModel).not.toHaveBeenCalled();
+      // JSDOM does not synthesize the button click when Enter is pressed.
+      await click(stagedDefault);
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(other.key, 'low');
     });
 
     it('keeps the row-specific view across refreshes, but does not revive it after the model disappears', async () => {
@@ -1458,6 +1638,11 @@ describe('TrappedModelPickerPanel', () => {
         canMutate: true,
       });
       renderPanel(levelState, requestClose);
+      act(() => {
+        fireEvent.click(within(host).getByRole('button', { name: /^Deep/ }));
+      });
+      expect(levelState.selectModel).toHaveBeenCalledExactlyOnceWith('deep');
+      vi.mocked(levelState.selectModel).mockClear();
       const defaultRadio = within(host).getByRole('button', {
         name: 'Medium, default',
         pressed: true,
@@ -1481,14 +1666,14 @@ describe('ModelPicker inline provider usage', () => {
 
   let currentLocation: ReturnType<typeof useLocation>;
   let back: () => void;
-  function LocationObserver() {
+  function WithDestinations({ children }: { children: React.ReactNode }) {
     const navigate = useNavigate();
     back = () => {
       void navigate(-1);
     };
     currentLocation = useLocation();
     currentPathname = currentLocation.pathname;
-    return null;
+    return <RoutedDestinationTestProvider>{children}</RoutedDestinationTestProvider>;
   }
 
   beforeEach(() => {
@@ -1533,8 +1718,9 @@ describe('ModelPicker inline provider usage', () => {
     act(() =>
       root.render(
         <MemoryRouter initialEntries={['/home/']}>
-          <LocationObserver />
-          <ModelPicker state={state} room={room} />
+          <WithDestinations>
+            <ModelPicker state={state} room={room} />
+          </WithDestinations>
         </MemoryRouter>
       )
     );
@@ -1601,12 +1787,25 @@ describe('ModelPicker inline provider usage', () => {
     expect(container.querySelector('[data-usage-footer]')).not.toBeNull();
   });
 
-  it('opens Model accounts even without provider usage and remembers the originating conversation', async () => {
+  it('applies a stage before opening Model accounts and remembers the originating conversation', async () => {
+    const state = createState({
+      models: [
+        {
+          key: 'studio',
+          display_name: 'Studio',
+          provider: 'Lab',
+          id: 'sketch',
+          reasoning_levels: ['low', 'high'],
+          reasoning_default: 'low',
+        },
+      ],
+    });
     act(() =>
       root.render(
         <MemoryRouter initialEntries={['/home/room/test/?tab=one#reply']}>
-          <LocationObserver />
-          <ModelPicker state={createState()} />
+          <WithDestinations>
+            <ModelPicker state={state} />
+          </WithDestinations>
         </MemoryRouter>
       )
     );
@@ -1617,8 +1816,10 @@ describe('ModelPicker inline provider usage', () => {
     const manage = Array.from(container.querySelectorAll('button')).find(
       (button) => button.textContent === 'Manage accounts'
     );
-    expect(manage).toBeDefined();
+    await click(screen.getByRole('button', { name: /^Studio/ }));
+    expect(state.selectModel).not.toHaveBeenCalled();
     await click(manage!);
+    expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('studio');
     expect(currentLocation.pathname).toBe('/manage-connections/');
     expect(currentLocation.search).toBe('?view=models');
     expect(currentLocation.state).toBeNull();
@@ -1635,10 +1836,11 @@ describe('ModelPicker inline provider usage', () => {
     act(() =>
       root.render(
         <MemoryRouter initialEntries={['/home/']}>
-          <LocationObserver />
-          <PersonalCodexUsageAvailable value>
-            <ModelPicker state={createState()} />
-          </PersonalCodexUsageAvailable>
+          <WithDestinations>
+            <PersonalCodexUsageAvailable value>
+              <ModelPicker state={createState()} />
+            </PersonalCodexUsageAvailable>
+          </WithDestinations>
         </MemoryRouter>
       )
     );

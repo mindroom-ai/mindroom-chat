@@ -55,15 +55,15 @@ export function createRecallMeaning(
   let cacheLimited = false;
   const baseAuthority = () =>
     !stopped && !isClientDeactivated(mx) && authorized() && navigator.onLine;
-  const active = () => baseAuthority() && !!provider;
+  const active = () => !!provider && baseAuthority();
   const background = () =>
-    active() &&
     isCacheWritable() &&
     !cacheLimited &&
     !document.hidden &&
     !metered()?.saveData &&
     metered()?.type !== 'cellular' &&
-    mx.getSyncState() === SyncState.Syncing;
+    mx.getSyncState() === SyncState.Syncing &&
+    active();
   const guard = (entry: RecallEntry) => history.current(entry) && !entry.encrypted;
   const resetHot = () => {
     hot.clear();
@@ -120,9 +120,13 @@ export function createRecallMeaning(
       remember(row);
     };
 
+    const ordered = [...pending.values()].sort(
+      (a, b) => Number(b.kind === 'title') - Number(a.kind === 'title') || b.timestamp - a.timestamp
+    );
     const select = () => {
       const parts: Member[] = [];
-      for (const entry of pending.values()) {
+      for (const entry of ordered) {
+        if (pending.get(entry.key) !== entry) continue;
         if (!guard(entry)) {
           forgetPending(entry);
           continue;
@@ -254,7 +258,7 @@ export function createRecallMeaning(
     );
   };
   const connectivity = () => {
-    if (!background()) indexing?.controller.abort();
+    if (indexing && !background()) indexing.controller.abort();
     changed();
     schedule();
   };
@@ -346,8 +350,8 @@ export function createRecallMeaning(
       publish: (ranks: RecallRank[]) => void
     ) => {
       const model = provider;
-      const allowed = () => baseAuthority() && model === provider && !signal.aborted;
-      if (!model || !allowed()) return;
+      const allowed = () => !stopped && model === provider && !signal.aborted;
+      if (!model || !allowed() || !baseAuthority()) return;
       const entries = new Map(history.entries);
       const eligible = (key: string) => {
         const entry = entries.get(key);
@@ -357,7 +361,8 @@ export function createRecallMeaning(
       const score = async (rows: CachedRecallVector[]) => {
         if (!allowed()) return;
         const block = rows.flatMap((row): RecallVectorPart[] => {
-          if (row.signature !== model.signature) return [];
+          if (row.signature !== model.signature || row.vector.length !== model.dimensions)
+            return [];
           const [key, start] = parseRowKey(row.key);
           const entry = eligible(key);
           if (!entry || entry.stamp !== row.revision) return [];
@@ -373,8 +378,6 @@ export function createRecallMeaning(
                 previous: best.filter(({ key }) => eligible(key)),
               })
             )?.scores ?? best;
-        best = best.filter(({ key }) => eligible(key));
-        if (allowed()) publish(best);
       };
       const resident = [...hot.values()];
       const seen = new Set(resident.map((row) => row.key));
@@ -382,23 +385,26 @@ export function createRecallMeaning(
         // eslint-disable-next-line no-await-in-loop
         await score(resident.slice(start, start + 256));
       }
-      if (cacheLimited) return;
-      const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
       try {
-        for (const roomId of rooms) {
-          let after: string | undefined;
-          do {
-            if (!allowed() || cacheLimited) return;
-            // eslint-disable-next-line no-await-in-loop
-            const page = await readRecallVectorBlock(session, roomId, after);
-            // eslint-disable-next-line no-await-in-loop
-            await score(page.rows.filter((row) => !seen.has(row.key)));
-            after = page.next;
-          } while (after);
+        if (!cacheLimited) {
+          const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
+          rooms: for (const roomId of rooms) {
+            let after: string | undefined;
+            do {
+              if (!allowed()) return;
+              if (cacheLimited) break rooms;
+              // eslint-disable-next-line no-await-in-loop
+              const page = await readRecallVectorBlock(session, roomId, after);
+              // eslint-disable-next-line no-await-in-loop
+              await score(page.rows.filter((row) => !seen.has(row.key)));
+              after = page.next;
+            } while (after);
+          }
         }
       } catch {
         if (allowed()) limitCache();
       }
+      if (allowed() && baseAuthority()) publish(best.filter(({ key }) => eligible(key)));
     },
   };
 }

@@ -232,16 +232,25 @@ final class ThreadSnapshotTests: XCTestCase {
     }
 
     func testPendingApprovalUntilItsEdit() {
-        let card = event("$card", 3, type: "io.mindroom.tool_approval", inThread([
-            "msgtype": "io.mindroom.tool_approval", "body": "approval", "tool_name": "send_email", "status": "pending",
-            "arguments": ["to": "anna@example.com"] as JSON, "thread_id": "$root",
-        ]))
-        XCTAssertEqual(ThreadSnapshot.build(root: voiceRoot, related: [card], ownUserId: me, now: now).pendingApproval?.eventId, "$card")
-        let approved = event("$cardEdit", 4, type: "io.mindroom.tool_approval", ["m.new_content": ["status": "approved"] as JSON,
-            "m.relates_to": ["rel_type": "m.replace", "event_id": "$card"] as JSON])
-        let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [card, approved], ownUserId: me, now: now)
-        XCTAssertNil(snapshot.pendingApproval)
-        XCTAssertEqual(snapshot.approvals.first?.status, .approved)
+        for type in ["io.mindroom.tool_approval", "m.room.message"] {
+            var content: JSON = ["body": "Approval required", "tool_name": "send_email", "status": "pending",
+                                 "arguments": ["to": "sample@example.org"] as JSON, "thread_id": "$root"]
+            if type == "m.room.message" {
+                content["msgtype"] = "m.notice"
+                content["io.mindroom.tool_approval"] = true
+            }
+            let card = event("$card", 3, type: type, inThread(content))
+            let pending = ThreadSnapshot.build(root: voiceRoot, related: [card], ownUserId: me, now: now)
+            XCTAssertEqual(pending.pendingApproval?.eventId, "$card")
+            XCTAssertNil(pending.reply)
+            content["status"] = "approved"
+            let approved = event("$cardEdit", 4, type: type, ["m.new_content": content,
+                "m.relates_to": ["rel_type": "m.replace", "event_id": "$card"] as JSON])
+            let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [card, approved], ownUserId: me, now: now)
+            XCTAssertNil(snapshot.pendingApproval)
+            XCTAssertEqual(snapshot.approvals.first?.status, .approved)
+            XCTAssertNil(snapshot.reply)
+        }
     }
 
     private func card(_ id: String, _ ts: Int, sender: String = "@mindroom_router:x", extra: JSON = [:]) -> JSON {

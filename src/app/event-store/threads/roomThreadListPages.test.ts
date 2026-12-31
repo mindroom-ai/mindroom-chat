@@ -1,6 +1,7 @@
 import {
   ClientEvent,
   createClient,
+  Direction,
   Room,
   SyncState,
   ThreadEvent,
@@ -8,7 +9,12 @@ import {
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadRoomThreads, roomThreadListIsComplete } from './roomThreadList';
+import {
+  hasCompleteServerThreadList,
+  loadRoomThreads,
+  roomThreadListIsComplete,
+  roomThreadListIsListed,
+} from './roomThreadList';
 import { restoreCachedRoomThreads } from '../sdk/roomTimelineSdk';
 
 const ROOM = '!big:example.org';
@@ -66,9 +72,12 @@ type Failure = 'dropped' | number;
  */
 const serve = (
   beforePage?: (room: Room) => void,
-  fail?: (request: ListRequest) => Failure | undefined
+  fail?: (request: ListRequest) => Failure | undefined,
+  pageRoots?: (roots: IEvent[], start: number) => Partial<IEvent>[],
+  threadCount = THREADS,
+  beforeResponse?: (request: ListRequest) => Promise<void> | undefined
 ) => {
-  const all = Array.from({ length: THREADS }, (_, index) => listedRoot(index));
+  const all = Array.from({ length: threadCount }, (_, index) => listedRoot(index));
   const lists: Record<string, IEvent[]> = {
     all,
     participated: all.filter((_, index) => index % 2 === 0),
@@ -92,6 +101,8 @@ const serve = (
       open[include ?? 'all'] = (open[include ?? 'all'] ?? 0) + 1;
       const request = { include, from, at: Date.now(), open: open[include ?? 'all'] ?? 0 };
       requests.push(request);
+      const responseWait = beforeResponse?.(request);
+      if (responseWait) await responseWait;
       if (from) {
         const listedRoom = client.getRoom(ROOM);
         if (listedRoom) beforePage?.(listedRoom);
@@ -111,8 +122,9 @@ const serve = (
       const list = lists[include ?? 'all'] ?? [];
       const start = Number(from ?? 0);
       const end = start + Number(url.searchParams.get('limit'));
+      const roots = list.slice(start, end);
       return json({
-        chunk: list.slice(start, end),
+        chunk: include === 'all' && pageRoots ? pageRoots(roots, start) : roots,
         next_batch: end < list.length ? String(end) : undefined,
       });
     },
@@ -144,6 +156,132 @@ describe('room thread list pages', () => {
     ] = support;
     vi.restoreAllMocks();
   });
+
+  const myTimeline = (room: Room) => room.threadsTimelineSets[1]!.getLiveTimeline();
+
+  it.each([0, 30])('uses the terminal All page of %i roots for My', async (count) => {
+    const { room, requests } = serve(undefined, undefined, undefined, count);
+    await room.createThreadsTimelineSets();
+    myTimeline(room).setPaginationToken('old-token', Direction.Backward);
+
+    await room.fetchRoomThreads();
+
+    expect(requests.map(({ include, from }) => [include, from])).toEqual([['all', null]]);
+    expect(myTimeline(room).getPaginationToken(Direction.Backward)).toBeNull();
+    expect(
+      myTimeline(room)
+        .getEvents()
+        .map((event) => event.getId())
+    ).toEqual(Array.from({ length: count / 2 }, (_, index) => `$thread-${count - 2 - index * 2}`));
+    expect(room.getThreads()).toHaveLength(count);
+    if (count) {
+      expect(room.getThread('$thread-0')?.hasCurrentUserParticipated).toBe(true);
+      expect(room.getThread('$thread-1')?.hasCurrentUserParticipated).toBe(false);
+    }
+  });
+
+  it('finds participated roots beyond the first All page without paging All', async () => {
+    const { room, requests } = serve(undefined, undefined, undefined, 31);
+    await room.createThreadsTimelineSets();
+
+    await room.fetchRoomThreads();
+
+    expect(requests.map(({ include, from }) => [include, from])).toEqual([
+      ['all', null],
+      ['participated', null],
+    ]);
+    const allTimeline = room.threadsTimelineSets[0]!.getLiveTimeline();
+    expect(allTimeline.getPaginationToken(Direction.Backward)).toBe('30');
+    expect(myTimeline(room).getEvents()[0]?.getId()).toBe('$thread-30');
+    expect(room.getThread('$thread-30')?.hasCurrentUserParticipated).toBe(true);
+  });
+
+  it('fetches My when a terminal All page lacks participation metadata', async () => {
+    const { room, requests } = serve(
+      undefined,
+      undefined,
+      (roots) => roots.map((root) => ({ ...root, unsigned: {} })),
+      2
+    );
+    await room.createThreadsTimelineSets();
+
+    await room.fetchRoomThreads();
+
+    expect(requests.map(({ include }) => include)).toEqual(['all', 'participated']);
+    expect(
+      myTimeline(room)
+        .getEvents()
+        .map((event) => event.getId())
+    ).toEqual(['$thread-0']);
+    expect(room.getThread('$thread-0')?.hasCurrentUserParticipated).toBe(true);
+  });
+
+  it('rethrows a rate-limited All request and uses only the successful page on retry', async () => {
+    let limited = true;
+    const { room, requests } = serve(
+      undefined,
+      ({ include }) => (include === 'all' && limited ? 429 : undefined),
+      undefined,
+      2
+    );
+    await room.createThreadsTimelineSets();
+
+    await expect(room.fetchRoomThreads()).rejects.toMatchObject({ httpStatus: 429 });
+    expect(requests.map(({ include }) => include)).toEqual(['all']);
+    expect(myTimeline(room).getEvents()).toEqual([]);
+
+    limited = false;
+    await room.fetchRoomThreads();
+
+    expect(requests.map(({ include }) => include)).toEqual(['all', 'all']);
+    expect(
+      myTimeline(room)
+        .getEvents()
+        .map((event) => event.getId())
+    ).toEqual(['$thread-0']);
+    expect(room.getThread('$thread-0')?.hasCurrentUserParticipated).toBe(true);
+  });
+
+  it.each(['all', 'participated'])(
+    'discards a late %s page after the client stops',
+    async (held) => {
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { room, requests } = serve(undefined, undefined, undefined, 31, ({ include }) =>
+        include === held ? pending : undefined
+      );
+      await room.createThreadsTimelineSets();
+      const onPage = vi.fn();
+      const updates = room.listenerCount(ThreadEvent.Update);
+      const fetching = room.fetchRoomThreads(onPage);
+      await vi.waitFor(() => expect(requests.at(-1)?.include).toBe(held));
+
+      room.client.stopClient();
+      // startClient would renew the signal; don't start the unrelated sync loop in this test.
+      vi.spyOn(room.client, 'getBackgroundAbortSignal').mockReturnValue(
+        new AbortController().signal
+      );
+      release();
+
+      await expect(fetching).rejects.toMatchObject({ name: 'AbortError' });
+      const beforeRetry = held === 'all' ? ['all'] : ['all', 'participated'];
+      expect(requests.map(({ include }) => include)).toEqual(beforeRetry);
+      expect(onPage).toHaveBeenCalledTimes(held === 'all' ? 0 : 1);
+      expect(room.getThread(held === 'all' ? '$thread-0' : '$thread-30')).toBeNull();
+      expect(room.listenerCount(ThreadEvent.Update)).toBe(updates);
+
+      await room.fetchRoomThreads();
+
+      expect(requests.map(({ include }) => include)).toEqual([
+        ...beforeRetry,
+        'all',
+        'participated',
+      ]);
+      expect(room.getThread('$thread-30')?.hasCurrentUserParticipated).toBe(true);
+    }
+  );
 
   it('lists every thread when a page starts with a thread the reader’s own list showed', async () => {
     // The reader's list holds thread 30, the newest of the room list's second page, before that
@@ -192,6 +330,159 @@ describe('room thread list pages', () => {
       pages
     );
   });
+  it('requires a full page of known old rows, including bundled replies', async () => {
+    const cutoff = 400_000;
+    const { room, requests } = serve(undefined, undefined, (roots, start) => {
+      if (start === 30) return [];
+      const old = (root: IEvent) => ({ ...root, unsigned: {}, origin_server_ts: cutoff - 1 });
+      if (start === 0) return roots.map((root, i) => (i === 10 ? old(root) : root));
+      if (start === 60) return roots.map((root) => ({ ...old(root), origin_server_ts: undefined }));
+      if (start === 90) {
+        return roots.map((root, i) => {
+          if (i !== 15) return old(root);
+          return {
+            ...old(root),
+            unsigned: {
+              'm.relations': {
+                'm.thread': { 'io.mindroom.latest_reply': { origin_server_ts: cutoff } },
+              },
+            },
+          };
+        });
+      }
+      if (start === 120) {
+        return roots.map((root, i) =>
+          i === 15 ? { ...old(root), origin_server_ts: undefined } : old(root)
+        );
+      }
+      return roots;
+    });
+    const tokens = () =>
+      requests.filter(({ include }) => include === 'all').map(({ from }) => from);
+    await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+
+    expect(tokens()).toEqual([null, '30', '60', '90', '120', '150']);
+    expect(roomThreadListIsComplete(room)).toBe(false);
+    expect(roomThreadListIsListed(room)).toBe(false);
+    expect(hasCompleteServerThreadList(room)).toBe(false);
+
+    await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+    expect(tokens()).toEqual([null, '30', '60', '90', '120', '150']);
+    await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 350_000 });
+    expect(tokens()).toEqual([null, '30', '60', '90', '120', '150', '180']);
+    expect(roomThreadListIsListed(room)).toBe(false);
+
+    await loadRoomThreads(room, undefined, undefined, { resume: true });
+    expect(tokens().slice(0, 8)).toEqual([null, '30', '60', '90', '120', '150', '180', '210']);
+    expect(hasCompleteServerThreadList(room)).toBe(true);
+  });
+
+  it.each(['root', 'latest_event', 'io.mindroom.latest_reply', 'other sender'] as const)(
+    'pages past old threads with a recent bundled edit (%s)',
+    async (key) => {
+      const cutoff = 600_000;
+      const { room, requests } = serve(undefined, undefined, (roots, start) => {
+        if (start !== 0) return roots;
+        const root = roots[0]!;
+        const bundle = root.unsigned['m.relations']?.['m.thread'] as {
+          latest_event: IEvent;
+          'io.mindroom.latest_reply'?: IEvent;
+        };
+        const target = key === 'root' ? root : bundle.latest_event;
+        const edited = {
+          ...target,
+          unsigned: {
+            ...target.unsigned,
+            'm.relations': {
+              ...target.unsigned?.['m.relations'],
+              'm.replace': {
+                sender: key === 'other sender' ? WRITER : target.sender,
+                origin_server_ts: cutoff,
+                event_id: '$recent-edit',
+                type: 'm.room.message',
+                content: { 'm.new_content': { msgtype: 'm.text', body: 'Edited notes' } },
+              },
+            },
+          },
+        };
+        if (key === 'root') roots[0] = edited;
+        else bundle[key === 'other sender' ? 'latest_event' : key] = edited;
+        return roots;
+      });
+      await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+      expect(requests.filter(({ include }) => include === 'all').map(({ from }) => from)).toEqual(
+        key === 'other sender' ? [null] : [null, '30']
+      );
+      expect(roomThreadListIsComplete(room)).toBe(false);
+    }
+  );
+
+  it('settles the bounded caller while a shared unbounded load continues from the same cursor', async () => {
+    const { room, requests } = serve();
+    const recent = loadRoomThreads(room, undefined, undefined, { cutoff: 480_000 });
+    const anyTime = loadRoomThreads(room);
+
+    await recent;
+    expect(roomThreadListIsListed(room)).toBe(false);
+    await anyTime;
+    expect(roomThreadListIsListed(room)).toBe(true);
+    const all = requests.filter(({ include }) => include === 'all');
+    expect(all).toHaveLength(Math.ceil(THREADS / 30));
+    expect(all.every(({ open }) => open === 1)).toBe(true);
+  });
+
+  it('waits for a non-resuming first page even when the committed page covers the cutoff', async () => {
+    const { room, requests } = serve();
+    const cutoff = 510_000;
+    await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+
+    let finishFirstPage!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishFirstPage = resolve;
+    });
+    const firstPage = vi.spyOn(room, 'fetchRoomThreads').mockReturnValueOnce(pending);
+    const refresh = loadRoomThreads(room, undefined, undefined, { resume: false, cutoff });
+    const recent = loadRoomThreads(room, undefined, undefined, { resume: true, cutoff });
+    const settled = vi.fn();
+    void recent.then(settled);
+    await vi.waitFor(() => expect(firstPage).toHaveBeenCalledOnce());
+    expect(settled).not.toHaveBeenCalled();
+    finishFirstPage();
+    await Promise.all([refresh, recent]);
+    expect(firstPage).toHaveBeenCalledOnce();
+    expect(requests.filter(({ include }) => include === 'all').map(({ from }) => from)).toEqual([
+      null,
+    ]);
+  });
+
+  it.each(['list reset', 'sync gap', 'in-flight sync gap'])(
+    'does not reuse coverage across a %s',
+    async (reset) => {
+      if (reset === 'in-flight sync gap') {
+        const { room, requests } = serve((listedRoom) => {
+          if (requests.at(-1)?.from === '30') listedRoom.resetLiveTimeline('sync-back', null);
+        });
+        await loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 480_000 });
+        expect(requests.filter(({ include }) => include === 'all').map(({ from }) => from)).toEqual(
+          [null, '30', '60']
+        );
+        return;
+      }
+      const { room, requests } = serve();
+      const range = { resume: true, cutoff: 510_000 };
+      await loadRoomThreads(room, undefined, undefined, range);
+
+      const set = room.threadsTimelineSets[0]!;
+      if (reset === 'list reset') set.resetLiveTimeline('30');
+      else room.resetLiveTimeline('sync-back', null);
+      await loadRoomThreads(room, undefined, undefined, range);
+      expect(requests.filter(({ include }) => include === 'all').map(({ from }) => from)).toEqual([
+        null,
+        '30',
+      ]);
+    }
+  );
+
   describe('a read that stops before the end', () => {
     /** The room list's pages in order, each once: `null` is the first page. */
     const PAGES = Array.from({ length: Math.ceil(THREADS / 30) }, (_, page) =>
@@ -238,6 +529,50 @@ describe('room thread list pages', () => {
     });
     afterEach(() => {
       vi.useRealTimers();
+    });
+
+    it('settles a bounded caller that joins while an older shared page is in flight', async () => {
+      const { room, requests } = serve();
+      const anyTime = watch(loadRoomThreads(room));
+      await runClockUntil(() => roomPages(requests).includes('30'), 100, 1);
+      expect(roomPages(requests)).toEqual([null, '30']);
+
+      const recent = watch(
+        loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 510_000 })
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect.soft(recent).toEqual({ settled: true });
+      expect(anyTime.settled).toBe(false);
+      expect(roomPages(requests)).toEqual([null, '30']);
+      await runClockUntil(() => anyTime.settled, 2_000);
+      expect(anyTime).toEqual({ settled: true });
+      expect(roomThreadListIsComplete(room)).toBe(true);
+      expect(roomPages(requests)).toEqual(PAGES);
+    });
+
+    it('widens the bounded range without duplicating an in-flight unbounded page', async () => {
+      const { room, requests } = serve();
+      const narrow = new AbortController();
+      const recent = watch(loadRoomThreads(room, undefined, narrow.signal, { cutoff: 510_000 }));
+      const anyTime = watch(loadRoomThreads(room));
+      await runClockUntil(() => roomPages(requests).includes('30'), 100, 1);
+      expect(recent.settled).toBe(true);
+      expect(anyTime.settled).toBe(false);
+      expect(roomPages(requests)).toEqual([null, '30']);
+      expect(roomThreadListIsComplete(room)).toBe(false);
+
+      narrow.abort();
+      const wider = watch(
+        loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 420_000 })
+      );
+      await runClockUntil(() => wider.settled, 500, 1);
+      expect(wider).toEqual({ settled: true });
+      expect(roomPages(requests).slice(0, 4)).toEqual([null, '30', '60', '90']);
+      expect(anyTime.settled).toBe(false);
+      await runClockUntil(() => anyTime.settled, 2_000, 5);
+      expect(anyTime).toEqual({ settled: true });
+      expect(roomThreadListIsComplete(room)).toBe(true);
+      expect(roomPages(requests)).toEqual(PAGES);
     });
 
     it('goes on from the page a dropped connection lost, waiting longer while it stays down', async () => {

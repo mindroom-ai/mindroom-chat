@@ -80,6 +80,8 @@ type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
  * In the benchmark with 120 encrypted rooms and filters on, median time to first cards only fell from 7.7 s to 5.7 s.
  * Review found several regressions in delete handling.
  * If this code causes another bug, prefer reverting #1921 (dadb978520) over patching it again.
+ * When reverting, keep the `event.status` check in `handleRedactionLive`, the reaction cleanup above it, and their tests.
+ * That part fixed an older bug: a delete that was still sending, or had failed, already erased the saved copy.
  */
 export function useAllThreadsCheckpoint({
   mx,
@@ -124,7 +126,7 @@ export function useAllThreadsCheckpoint({
     const { roomById, searchRoomIds } = latest.current;
     return {
       visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds),
-      reads: new Map<Room, Map<string, string[]>>(),
+      reads: new WeakMap<Room, Map<string, string[]>>(),
       wake: undefined as (() => void) | undefined,
       loading: false,
     };
@@ -257,8 +259,6 @@ export function useAllThreadsCheckpoint({
     let work = new AbortController();
     const current = () =>
       !work.signal.aborted && engine.isStarted() && isCacheStoreWriteLeaseCurrent(locationLease);
-    const retainedFacts = (id: string) =>
-      Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact);
     const read = readCheckpointWindow.bind(undefined, mx, sessionId, roomById);
     const options = () => ({
       reads: opened.reads,
@@ -270,11 +270,31 @@ export function useAllThreadsCheckpoint({
       work = new AbortController();
       if (!visit.placement || !visit.searchRooms?.size) return;
       const { signal } = work;
-      void read([], retainedFacts, { ...options(), includeOffscreenSignals: false })
-        .then((result) => {
+      const owners = new Map<string, RoomSnapshot>();
+      const retainedFacts = (id: string) => {
+        const held = visit.rooms.get(id);
+        if (!held) return [];
+        owners.set(id, held);
+        return Array.from(held.read().values(), ({ fact }) => fact);
+      };
+      const owns = (held: RoomSnapshot) => owners.get(held.room.roomId) === held && held.current();
+      const retainedRows = (room: Room) => {
+        const held = visit.rooms.get(room.roomId);
+        return held?.room === room && current() && owns(held) ? held.read() : undefined;
+      };
+      void read([], retainedFacts, {
+        ...options(),
+        includeOffscreenSignals: false,
+        retainedRows: global ? retainedRows : undefined,
+      })
+        .then(({ events, searched }) => {
           if (!current() || signal.aborted) return;
-          visit.completedSearchRooms = result.searched;
-          if (storeWindow(visit, result.events)) refreshWindow();
+          searched?.forEach((id) => {
+            const held = visit.rooms.get(id);
+            if (!held || !owns(held)) searched.delete(id);
+          });
+          visit.completedSearchRooms = searched;
+          if (storeWindow(visit, events, owns)) refreshWindow();
         })
         .catch(() => {});
     };
@@ -316,14 +336,14 @@ export function useAllThreadsCheckpoint({
       });
       const first = !visit.placement;
       const mode = after ? 'append' : retainsSpaceVisit(mx, visit) ? 'replace' : 'refresh';
-      let complete = !!hydrated;
+      const revoked = new Set<string>();
       for (const lease of leases) {
         const { roomId } = lease;
         const room = roomById.get(roomId)!;
         const held = visit.rooms.get(roomId);
         const facts = page?.facts.get(roomId);
-        const valid = !space || isAllThreadsWriteLeaseCurrent(lease);
-        complete &&= valid;
+        const valid = isAllThreadsWriteLeaseCurrent(lease);
+        if (!valid) revoked.add(roomId);
         if (held?.room === room && held.current()) {
           if (valid) held.include(facts ?? [], mode, lease.version);
         } else
@@ -340,8 +360,10 @@ export function useAllThreadsCheckpoint({
       }
       // Empty snapshots still project SDK listings. Without placement they cannot write.
       if (!page) return refreshWindow();
+      const complete = !!hydrated && !revoked.size;
       if (!after) visit.completedSearchRooms = complete ? hydrated?.searched : undefined;
-      if (hydrated) storeWindow(visit, hydrated.events);
+      // A live update may have repopulated a room after its restored copies lost their lease.
+      if (hydrated) storeWindow(visit, hydrated.events, ({ room }) => !revoked.has(room.roomId));
       visit.next = global ? undefined : page.next;
       if (!visit.placement) {
         const priority = window

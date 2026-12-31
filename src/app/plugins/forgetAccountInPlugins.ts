@@ -1,4 +1,4 @@
-import { deletePluginStorageOfAccount } from './pluginStorage';
+import { deletePluginStorageOfAccount } from '../matrix/session/pluginStorage';
 import { registeredPlugins } from './registry';
 
 /** How long forgetting an account waits for the plugins before the app goes on (and reloads). */

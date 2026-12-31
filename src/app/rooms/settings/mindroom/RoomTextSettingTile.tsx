@@ -4,7 +4,7 @@ import { type FormEvent, useId, useState } from 'react';
 import { Box, Icon, Icons, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import type { RoomTextSettingDefinition } from './roomSettingDefinitions';
+import type { RoomTextSettingDefinition } from '../../../preferences/roomSettingDefinitions';
 import * as css from './RoomTextSettingTile.css';
 import { useRoomSetting } from './useRoomSetting';
 

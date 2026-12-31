@@ -31,6 +31,8 @@ export const composerFileView = (view: ConversationDraftView | undefined): strin
 export const ConversationDraftViewContext = createContext<
   | {
       view?: string;
+      /** A mounted pane can show several fork drafts, each with its own files. */
+      forkView?: string;
       pluginThread?: PluginThreadDraftView;
       /** The current text draft of this handle, including a pending root's promotion. */
       getDraftKey?: () => string | undefined;
@@ -43,7 +45,7 @@ export const useAppThreadDraftView = (): string | undefined =>
 export const useConversationDraftView = (): ConversationDraftView | undefined => {
   const view = useContext(ConversationViewContext);
   const draft = useContext(ConversationDraftViewContext);
-  return draft?.view ?? draft?.pluginThread ?? view;
+  return draft?.view ?? draft?.forkView ?? draft?.pluginThread ?? view;
 };
 export const useComposerWork = () =>
   useContext(ConversationDraftViewContext)?.composerWork ?? noComposerWork;

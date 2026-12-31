@@ -38,6 +38,8 @@ type Fixture = {
   agent: DisposableUser;
   roomId: string;
   askRoot: string;
+  approvalId: string;
+  approval: Record<string, unknown>;
   replyRoot: string;
   questionRoot: string;
 };
@@ -73,7 +75,7 @@ const seed = async (browserName: string): Promise<Fixture> => {
     'm.mentions': { user_ids: [person.userId] },
     ...thread(askRoot),
   });
-  await sendEvent(agent, roomId, 'io.mindroom.tool_approval', {
+  const approval = {
     tool_name: 'draft_inventory_report',
     arguments: {
       command: 'inventory-report preview --group warehouse',
@@ -88,6 +90,14 @@ const seed = async (browserName: string): Promise<Fixture> => {
     requested_at: new Date().toISOString(),
     expires_at: new Date(Date.now() + 3600_000).toISOString(),
     thread_id: askRoot,
+  };
+  const { event_id: approvalId } = await sendEvent(agent, roomId, 'm.room.message', {
+    ...approval,
+    msgtype: 'm.notice',
+    'io.mindroom.tool_approval': true,
+    body: 'React ✅ to approve · Reply to this message to deny',
+    format: 'org.matrix.custom.html',
+    formatted_body: '<p>React ✅ to approve · Reply to this message to deny</p>',
     ...thread(askRoot),
   });
 
@@ -122,7 +132,7 @@ const seed = async (browserName: string): Promise<Fixture> => {
     },
     ...thread(questionRoot),
   });
-  return { person, agent, roomId, askRoot, replyRoot, questionRoot };
+  return { person, agent, roomId, askRoot, approvalId, approval, replyRoot, questionRoot };
 };
 
 const signIn = async (page: Page, user: DisposableUser) => {
@@ -161,6 +171,72 @@ test.describe('phone approval', () => {
     hasTouch: true,
     isMobile: true,
     reducedMotion: 'reduce',
+  });
+
+  test('the revealed Activity scrollbar leaves Mark all read tappable @webkit', async ({
+    page,
+    browserName,
+  }) => {
+    const reader = await registerDisposableUser(`act_scroll_${browserName}_${RUN}`, PASSWORD);
+    const roomId = await createPrivateRoom(HOMESERVER, reader.accessToken, {
+      name: 'Activity scrollbar',
+      invite: [fixture.agent.userId],
+    });
+    await joinRoom(HOMESERVER, fixture.agent.accessToken, roomId);
+    for (let index = 1; index <= 12; index += 1) {
+      // eslint-disable-next-line no-await-in-loop -- create the mentions in timeline order.
+      const root = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `Delivery update ${index}`,
+      });
+      // eslint-disable-next-line no-await-in-loop -- each mention replies to its own thread.
+      await sendRoomMessage(HOMESERVER, fixture.agent.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `${reader.userId} The delivery is ready.`,
+        'm.mentions': { user_ids: [reader.userId] },
+        ...thread(root),
+      });
+    }
+
+    await signIn(page, reader);
+    await page
+      .locator('[data-phone-top-bar]')
+      .getByRole('button', { name: /^Activity/ })
+      .tap();
+    const sheet = page.getByRole('dialog', { name: 'Activity' });
+    const rows = sheet.locator('[data-activity-row="mention"]');
+    await expect(rows).toHaveCount(12, { timeout: 60_000 });
+    await sheet.getByRole('switch', { name: 'Unread', exact: true }).tap();
+    await expect(rows).toHaveCount(12);
+
+    const track = sheet.getByRole('scrollbar');
+    await expect(track).toHaveAttribute('data-overflow', 'true');
+    await track.evaluate((bar) => {
+      document.getElementById(bar.getAttribute('aria-controls')!)!.scrollTop = 1;
+    });
+    await expect(track).toHaveAttribute('data-active', 'true');
+    const markRead = sheet.getByRole('button', { name: 'Mark all read', exact: true });
+    const point = await markRead.evaluate((button) => {
+      const { top, right, height } = button.getBoundingClientRect();
+      const x = right - 2;
+      const y = top + height / 2;
+      const thumb = button
+        .closest('[role="dialog"]')!
+        .querySelector('[data-scrollbar-thumb]')!
+        .getBoundingClientRect();
+      return {
+        x,
+        y,
+        aligned: y > thumb.top && y < thumb.bottom,
+        hitsButton: button.contains(document.elementFromPoint(x, y)),
+      };
+    });
+    expect(point, 'the aligned thumb leaves the edge of the button tappable').toMatchObject({
+      aligned: true,
+      hitsButton: true,
+    });
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(rows).toHaveCount(0);
   });
 
   test('the Activity approval toggle and row actions have separate touch targets @webkit', async ({
@@ -306,6 +382,29 @@ test('the bell lists what waits and what is new, and answers an approval in plac
     .toBe(1);
   const [response] = await approvalResponses(fixture.person, fixture.roomId);
   expect(response!.content.status).toBe('approved');
+  const settled = {
+    ...fixture.approval,
+    status: 'approved',
+    resolved_by: fixture.person.userId,
+    msgtype: 'm.notice',
+    'io.mindroom.tool_approval': true,
+    body: '✅ Approved: draft_inventory_report',
+    format: 'org.matrix.custom.html',
+    formatted_body: '<p>✅ Approved: draft_inventory_report</p>',
+  };
+  await sendEvent(fixture.agent, fixture.roomId, 'm.room.message', {
+    ...settled,
+    'm.relates_to': { rel_type: 'm.replace', event_id: fixture.approvalId },
+    'm.new_content': settled,
+  });
+  await page.goto(
+    `/home/${encodeURIComponent(fixture.roomId)}?threadId=${encodeURIComponent(fixture.askRoot)}`
+  );
+  await expect(
+    page.getByRole('button', { name: /^You approved draft_inventory_report/ })
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('region', { name: 'Thread approvals' })).toHaveCount(0);
+  await expect(page.getByText(settled.body, { exact: true })).toHaveCount(0);
 });
 
 test('a row opens its thread beside the Activity list, and reading it clears the row once left', async ({
@@ -321,9 +420,10 @@ test('a row opens its thread beside the Activity list, and reading it clears the
   await expect(page.getByRole('dialog', { name: 'Activity' })).toBeHidden();
 
   const list = page.getByRole('navigation', { name: 'Activity' });
-  const replyRow = list.locator('[data-activity-row="reply"]');
+  const title = `When should I leave for the airport ${RUN}?`;
+  const replyRow = list.locator('[data-activity-row="reply"]').filter({ hasText: title });
   await expect(replyRow).toContainText('Leave at 7:45 AM.', { timeout: 60_000 });
-  await replyRow.getByText(`When should I leave for the airport ${RUN}?`).click();
+  await replyRow.getByText(title).click();
   await expect(page).toHaveURL(
     new RegExp(`/activity/[^/?]+\\?threadId=${encodeURIComponent(fixture.replyRoot)}`)
   );
@@ -336,7 +436,7 @@ test('a row opens its thread beside the Activity list, and reading it clears the
   // With Unread on, the row of the thread beside the list stays while it shows, read once the
   // thread view sends its receipt; once the thread is left, the read row goes.
   await list.getByRole('switch', { name: 'Unread' }).click();
-  const row = list.getByText(`When should I leave for the airport ${RUN}?`);
+  const row = list.getByText(title);
   await expect(row).toBeVisible();
   await expect(replyRow).not.toContainText('1 new', { timeout: 60_000 });
   await page.goBack();

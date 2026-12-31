@@ -206,6 +206,8 @@ test.describe('pinned announcement threads', () => {
     await expect(banner.getByRole('img', { name: 'Pinned', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Resolve', exact: true })).toHaveCount(0);
     await banner.getByRole('button', { name: 'Thread options', exact: true }).click();
-    await expect(page.getByRole('menuitem', { name: 'Unpin thread', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('menuitem', { name: 'Unpin from room', exact: true })
+    ).toBeVisible();
   });
 });

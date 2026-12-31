@@ -13,10 +13,12 @@ import {
   projectCanvasPlacements,
 } from '../messages/canvas/inlineCanvasPlacement';
 import {
+  chatUiActionToDestination,
   readChatUiAction,
   type ChatUiCanvas,
   type ChatUiSettingsSection,
 } from '../matrix/protocol/chatUiProtocol';
+import { resolveDestination } from '../destinations/destinationRegistry';
 import anchored from './__fixtures__/inline-canvas-placement-v1.json';
 
 type ContractEvent = {
@@ -39,6 +41,7 @@ type ExpectedAction =
   | { action: 'show_computer' }
   | { action: 'open_settings'; section: ChatUiSettingsSection }
   | { action: 'open_panel'; panel: 'members' }
+  | { action: 'open_destination'; destination: string; params?: Record<string, string> }
   | { action: 'show_canvas'; canvas: ChatUiCanvas; shareState?: true; inline?: true };
 
 const fixturePath =
@@ -56,6 +59,19 @@ const SETTINGS_SECTIONS = [
   'about',
 ] as const;
 
+const destinationCases = {
+  'settings/notifications': { setting: 'notificationSound' },
+  'settings/appearance': { setting: 'messageSpacing' },
+  'connections/models': undefined,
+  'connections/agents': { agent: 'researcher' },
+  'page/usage': undefined,
+  'room/settings/mindroom': { setting: 'model' },
+  'room/dialog/triggers': undefined,
+  'room/panel/plugin/example-plugin/inspector': undefined,
+  'page/plugin/example-plugin/reports': undefined,
+} as const;
+const supportsDestinations = contract.cases.some(({ id }) => id.includes('/open_ui/'));
+
 const expectedCases = new Map<string, ExpectedAction>();
 (['thread', 'room'] as const).forEach((scope) => {
   // The canonical panel API keeps the existing Computer wire action for compatibility.
@@ -63,6 +79,19 @@ const expectedCases = new Map<string, ExpectedAction>();
   SETTINGS_SECTIONS.forEach((section) => {
     expectedCases.set(`${scope}/open_settings/${section}`, { action: 'open_settings', section });
   });
+  if (supportsDestinations) {
+    expectedCases.set(`${scope}/open_settings/privacy`, {
+      action: 'open_settings',
+      section: 'devices',
+    });
+    Object.entries(destinationCases).forEach(([destination, params]) => {
+      expectedCases.set(`${scope}/open_ui/${destination}`, {
+        action: 'open_destination',
+        destination,
+        ...(params && { params }),
+      });
+    });
+  }
   expectedCases.set(`${scope}/open_panel/members`, { action: 'open_panel', panel: 'members' });
   expectedCases.set(`${scope}/show_canvas`, {
     action: 'show_canvas',
@@ -153,10 +182,18 @@ describe('MindRoom backend Chat UI wire contract', () => {
     ({ id, event, replacement }) => {
       const expected = expectedCases.get(id);
       expect(expected).toBeDefined();
+      if (expected?.action === 'open_destination') {
+        expect(event.content.body).toEqual(expect.any(String));
+        expect(String(event.content.body).trim()).not.toBe('');
+        expect(resolveDestination(expected.destination, expected.params)).toMatchObject({
+          ok: true,
+        });
+      }
       const matrixEvent = new MatrixEvent(event);
       // A backend canvas update must be accepted as an edit of the original request.
       if (replacement) matrixEvent.makeReplaced(new MatrixEvent(replacement));
-      expect(readChatUiAction(matrixEvent, contract.viewer_id, room)).toEqual({
+      const action = readChatUiAction(matrixEvent, contract.viewer_id, room);
+      expect(action).toEqual({
         eventId: event.event_id,
         agentUserId: event.sender,
         threadId: id.startsWith('thread/') ? '$thread' : undefined,
@@ -169,6 +206,17 @@ describe('MindRoom backend Chat UI wire contract', () => {
             }
           : {}),
       });
+      expect(action).toBeDefined();
+      const intent = chatUiActionToDestination(action!, room.roomId);
+      expect(intent).toMatchObject({ initiator: 'agent', senderAgentUserId: event.sender });
+      expect(resolveDestination(intent.destination, intent.params)).toMatchObject({ ok: true });
+      if (action?.action === 'show_canvas') {
+        expect(intent).toMatchObject({
+          destination: 'room/panel/canvas',
+          params: { eventId: event.event_id },
+          canvasEvent: matrixEvent,
+        });
+      }
     }
   );
 

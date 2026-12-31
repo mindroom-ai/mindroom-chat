@@ -23,12 +23,15 @@ import {
   APP_ORIGIN,
   CANVAS_FRAME_POLICY,
   FRAME_PAGE_FILES,
+  MEETING_MIC_SCHEME,
+  MEETING_MIC_URL,
   isFramePage,
   pageHeaders,
   registerBundleScheme,
   resolveBundlePath,
   scriptPolicy,
   serveBundle,
+  serveMeetingMicDocument,
 } from './bundleProtocol';
 
 describe('bundleProtocol', () => {
@@ -274,6 +277,7 @@ describe('bundleProtocol', () => {
     it('registers capacitor as standard, secure, cors, stream, fetch without service workers', () => {
       registerBundleScheme();
       expect(protocolMock.registerSchemesAsPrivileged).toHaveBeenCalledWith([
+        { scheme: MEETING_MIC_SCHEME, privileges: { standard: true, secure: true } },
         {
           scheme: 'capacitor',
           privileges: {
@@ -287,6 +291,21 @@ describe('bundleProtocol', () => {
         },
       ]);
     });
+  });
+
+  it('serves only the bare capture document with no script, subframe or camera access', async () => {
+    serveMeetingMicDocument(protocolMock as unknown as Electron.Protocol);
+    const [scheme, handler] = protocolMock.handle.mock.lastCall as [
+      string,
+      (request: Request) => Response,
+    ];
+    expect(scheme).toBe(MEETING_MIC_SCHEME);
+    const page = handler(new Request(MEETING_MIC_URL));
+    expect(page.status).toBe(200);
+    expect(page.headers.get('Content-Security-Policy')).toContain("frame-ancestors 'none'");
+    expect(page.headers.get('Permissions-Policy')).toContain('camera=()');
+    expect(await page.text()).not.toContain('<script');
+    expect(handler(new Request(`${MEETING_MIC_URL}?fake`)).status).toBe(404);
   });
 
   describe('serveBundle', () => {

@@ -6,6 +6,7 @@ import {
   type BrowserContextOptions,
   type Locator,
   type Page,
+  type Request,
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -18,6 +19,7 @@ import {
   sendStateEvent,
   setAccountData,
 } from '../helpers/matrix';
+import { touch } from '../helpers/touch';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -84,7 +86,7 @@ let seedIndex = 0;
  * Research Group, and non-editable empty Readonly Archive owned by peer). Reading List stays
  * unread for unread-dot checks; tests avoid opening it.
  */
-const seed = async (engine: string): Promise<Seed> => {
+const seed = async (engine: string, forOrdering = false): Promise<Seed> => {
   const viewer = await register(`viewer_${engine}`);
   const peer = await register(`peer_${engine}`);
   const token = viewer.accessToken;
@@ -121,9 +123,22 @@ const seed = async (engine: string): Promise<Seed> => {
   const research = await space(RESEARCH);
   await addRoomToSpace(HOMESERVER, token, parent, design);
   await addRoomToSpace(HOMESERVER, token, parent, organizer);
-  await sendStateEvent(HOMESERVER, token, parent, 'm.space.child', readonlyOrganizer, {
-    via: [via],
-  });
+  await sendStateEvent(
+    HOMESERVER,
+    token,
+    forOrdering ? organizer : parent,
+    'm.space.child',
+    readonlyOrganizer,
+    { via: [via] }
+  );
+  if (forOrdering) {
+    const index = await createPrivateRoom(HOMESERVER, peer.accessToken, {
+      name: 'Archive Index',
+      invite: [viewer.userId],
+    });
+    await joinRoom(HOMESERVER, token, index);
+    await addRoomToSpace(HOMESERVER, peer.accessToken, readonlyOrganizer, index);
+  }
   await addRoomToSpace(HOMESERVER, token, organizer, research);
   await rooms(parent, PARENT_ROOMS);
   await rooms(design, DESIGN_ROOMS);
@@ -146,10 +161,11 @@ const signIn = async (
   browser: Browser,
   engine: string,
   options: BrowserContextOptions,
-  language?: string
+  language?: string,
+  forOrdering = false
 ) => {
   // Fold changes persist in Matrix account data; tests must not share an account.
-  const seeded = await seed(`${engine}_${++seedIndex}`);
+  const seeded = await seed(`${engine}_${++seedIndex}`, forOrdering);
   const context = await browser.newContext(options);
   // A missing control fails its step quickly instead of the whole test's timeout.
   context.setDefaultTimeout(30_000);
@@ -182,6 +198,12 @@ const roomPath = (space: string, roomId: string) =>
   new RegExp(`/${escaped(space)}/${escaped(roomId)}/?$`);
 
 const list = (page: Page) => page.getByTestId('resizable-page-nav');
+const menuItem = (page: Page, name: string) =>
+  page.getByRole('menu').getByRole('menuitem', { name, exact: true });
+const expandAdd = async (page: Page) => {
+  await menuItem(page, 'Add to space').click();
+  await expect(menuItem(page, 'New Room')).toBeVisible();
+};
 // A row's name also holds its unread count; the rooms' names share no words.
 const roomRow = (page: Page, name: string) => list(page).getByRole('link', { name });
 const sectionButton = (page: Page, categoryId: string) =>
@@ -461,43 +483,36 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
   ]);
   expect(Math.abs(rootCardBox!.x - subspaceCardBox!.x)).toBeLessThanOrEqual(2);
 
-  // Space header ⋮ omits Add entries (deduplicated against +), and Leave Space names the space.
+  // Space header ⋮ folds Add entries; Leave Space names the space.
   await list(page).getByRole('button', { name: 'Space Options', exact: true }).click();
-  const headerOptionsMenu = page.getByRole('menu');
-  await expect(
-    headerOptionsMenu.getByRole('menuitem', { name: 'Space Settings', exact: true })
-  ).toBeVisible();
-  await expect(
-    headerOptionsMenu.getByRole('menuitem', { name: 'New Room', exact: true })
-  ).toHaveCount(0);
-  await headerOptionsMenu.getByRole('menuitem', { name: 'Leave Space', exact: true }).click();
+  await expect(menuItem(page, 'Space Settings')).toBeVisible();
+  await expect(menuItem(page, 'New Room')).toHaveCount(0);
+  await expandAdd(page);
+  await menuItem(page, 'Leave Space').click();
   const leaveSpaceDialog = page.getByRole('alertdialog', { name: 'Leave Space' });
   await expect(leaveSpaceDialog).toBeVisible();
   await expect(leaveSpaceDialog.getByText(PARENT, { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(leaveSpaceDialog).toHaveCount(0);
 
+  const rootAdd = sectionContainer(page, rootId).getByRole('button', { name: 'Add to Rooms' });
+  await rootAdd.press('Shift+F10');
+  await expect(menuItem(page, 'New Room')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(rootAdd).toBeFocused();
+
   // 1. Space header + opens the 4-item Add menu and creates a room directly in the root space.
   await list(page)
     .getByRole('button', { name: `Add to ${PARENT}`, exact: true })
     .click();
-  const headerAddMenu = page.getByRole('menu');
-  await expect(
-    headerAddMenu.getByRole('menuitem', { name: 'New Room', exact: true })
-  ).toBeVisible();
-  await expect(
-    headerAddMenu.getByRole('menuitem', { name: 'Add Existing Room', exact: true })
-  ).toBeVisible();
-  await expect(
-    headerAddMenu.getByRole('menuitem', { name: 'New Sub-space', exact: true })
-  ).toBeVisible();
-  await expect(
-    headerAddMenu.getByRole('menuitem', { name: 'Add Existing Sub-space', exact: true })
-  ).toBeVisible();
+  await expect(menuItem(page, 'New Room')).toBeVisible();
+  await expect(menuItem(page, 'Add Existing Room')).toBeVisible();
+  await expect(menuItem(page, 'New Sub-space')).toBeVisible();
+  await expect(menuItem(page, 'Add Existing Sub-space')).toBeVisible();
   if (SHOTS) {
     await page.screenshot({ path: `${SHOTS}/space-header-add-menu.png` });
   }
-  await headerAddMenu.getByRole('menuitem', { name: 'New Room', exact: true }).click();
+  await menuItem(page, 'New Room').click();
   const createRootDialog = page.getByRole('dialog');
   await createRootDialog.locator('input[name="nameInput"]').fill('Header Quick Room');
   await createRootDialog.locator('button[type="submit"]').click();
@@ -510,11 +525,8 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
   await list(page)
     .getByRole('button', { name: `Add to ${DESIGN}`, exact: true })
     .click();
-  const designAddMenu = page.getByRole('menu');
-  await expect(
-    designAddMenu.getByRole('menuitem', { name: 'New Sub-space', exact: true })
-  ).toBeVisible();
-  await designAddMenu.getByRole('menuitem', { name: 'New Room', exact: true }).click();
+  await expect(menuItem(page, 'New Sub-space')).toBeVisible();
+  await menuItem(page, 'New Room').click();
   const createDesignDialog = page.getByRole('dialog');
   await createDesignDialog.locator('input[name="nameInput"]').fill('Design Quick Room');
   await createDesignDialog.locator('button[type="submit"]').click();
@@ -532,63 +544,61 @@ const checkQuickActions = async (browser: Browser, engine: string) => {
 
   // Right-clicking a room inside a sub-space offers Remove from <sub-space> and unlinks it.
   await designQuickRoomLink.click({ button: 'right' });
-  const roomContextMenu = page.getByRole('menu');
-  await expect(
-    roomContextMenu.getByRole('menuitem', { name: `Remove from ${DESIGN}`, exact: true })
-  ).toBeVisible();
-  await roomContextMenu
-    .getByRole('menuitem', { name: `Remove from ${DESIGN}`, exact: true })
-    .click();
+  await expect(menuItem(page, `Remove from ${DESIGN}`)).toBeVisible();
+  await menuItem(page, `Remove from ${DESIGN}`).click();
   await expect(designQuickRoomLink).toHaveCount(0);
 
-  // 3. Desktop sub-space ⋮ opens management-only options without repeating Add entries.
+  // 3. The sub-space's Add button is separate, but More opens the full menu.
   await sectionButton(page, designId).hover();
-  await list(page)
-    .getByRole('button', { name: `${DESIGN} options`, exact: true })
-    .click();
-  const designOptionsMenu = page.getByRole('menu');
-  await expect(
-    designOptionsMenu.getByRole('menuitem', { name: 'New Room', exact: true })
-  ).toHaveCount(0);
-  await expect(
-    designOptionsMenu.getByRole('menuitem', { name: 'Space Settings', exact: true })
-  ).toBeVisible();
-  await expect(
-    designOptionsMenu.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })
-  ).toBeVisible();
-  await expect(
-    designOptionsMenu.getByRole('menuitem', { name: `Remove from ${PARENT}`, exact: true })
-  ).toBeVisible();
+  const designAdd = list(page).getByRole('button', { name: `Add to ${DESIGN}`, exact: true });
+  await designAdd.click({ button: 'right' });
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  const designMore = list(page).getByRole('button', { name: `${DESIGN} options`, exact: true });
+  await designMore.click({ button: 'right' });
+  await expect(menuItem(page, 'Space Settings')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await designMore.press('Shift+F10');
+  await expect(menuItem(page, 'New Room')).toHaveCount(0);
+  await expandAdd(page);
+  await expect(menuItem(page, 'Space Settings')).toBeVisible();
+  await expect(menuItem(page, 'Pin to Sidebar')).toBeVisible();
+  await expect(menuItem(page, `Remove from ${PARENT}`)).toBeVisible();
   if (SHOTS) {
     await page.screenshot({ path: `${SHOTS}/subspace-section-menu.png` });
   }
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(designMore).toBeFocused();
 
-  // 4. Right-clicking nested Research Group includes both Add and Remove from immediate parent.
-  await sectionButton(page, researchId).click({ button: 'right' });
-  const researchMenu = page.getByRole('menu');
-  await expect(researchMenu.getByRole('menuitem', { name: 'New Room', exact: true })).toBeVisible();
-  await expect(
-    researchMenu.getByRole('menuitem', { name: `Remove from ${ORGANIZER}`, exact: true })
-  ).toBeVisible();
-  await researchMenu
-    .getByRole('menuitem', { name: `Remove from ${ORGANIZER}`, exact: true })
-    .click();
+  // 4. The nested Research Group disclosure opens its menu without toggling its rooms.
+  const researchDisclosure = sectionButton(page, researchId);
+  const expanded = (await researchDisclosure.getAttribute('aria-expanded'))!;
+  await researchDisclosure.press('Shift+F10');
+  await expect(menuItem(page, 'Space Settings')).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(researchDisclosure).toBeFocused();
+  await expect(researchDisclosure).toHaveAttribute('aria-expanded', expanded);
+  // Right-click still includes both Add and Remove from the immediate parent.
+  await researchDisclosure.click({ button: 'right' });
+  await expandAdd(page);
+  await expect(menuItem(page, `Remove from ${ORGANIZER}`)).toBeVisible();
+  await menuItem(page, `Remove from ${ORGANIZER}`).click();
   await expect(sectionButton(page, researchId)).toHaveCount(0);
 
   // 5. Left-rail right-click on Field Notes opens the grouped rail context menu.
   await sectionContainer(page, rootId).getByRole('link', { name: 'Header Quick Room' }).click();
   await page.locator(`[data-id="${seeded.parent}"]`).first().click({ button: 'right' });
-  const railMenu = page.getByRole('menu');
-  for (const entry of ['New Room', 'New Sub-space', 'Space overview', 'Leave Space']) {
+  await expandAdd(page);
+  for (const entry of ['New Sub-space', 'Space overview', 'Leave Space']) {
     // eslint-disable-next-line no-await-in-loop
-    await expect(railMenu.getByRole('menuitem', { name: entry, exact: true })).toBeVisible();
+    await expect(menuItem(page, entry)).toBeVisible();
   }
   if (SHOTS) {
     await page.screenshot({ path: `${SHOTS}/rail-context-menu.png` });
   }
-  await railMenu.getByRole('menuitem', { name: 'Space overview', exact: true }).click();
+  await menuItem(page, 'Space overview').click();
   await expect(page).toHaveURL(lobbyPath(seeded.parent));
 
   await context.close();
@@ -616,13 +626,22 @@ const checkPhone = async (browser: Browser, engine: string, language?: string) =
     await expect(
       list(page).getByRole('button', { name: `Add to ${DESIGN}`, exact: true })
     ).toBeHidden();
-    await list(page)
-      .getByRole('button', { name: `${DESIGN} options`, exact: true })
-      .tap();
-    const phoneDesignMenu = page.getByRole('menu');
-    await expect(
-      phoneDesignMenu.getByRole('menuitem', { name: 'New Room', exact: true })
-    ).toBeVisible();
+    const more = list(page).getByRole('button', { name: `${DESIGN} options`, exact: true });
+    if (engine === 'chromium') {
+      const cdp = await context.newCDPSession(page);
+      const box = (await more.boundingBox())!;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+      });
+      await expect(menuItem(page, 'Space Settings')).toBeVisible();
+      const menu = page.getByRole('menu');
+      const anchor = await menu.boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      expect(await menu.boundingBox()).toEqual(anchor);
+      await cdp.detach();
+    } else await more.tap();
+    await expandAdd(page);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
   }
@@ -684,6 +703,147 @@ test('dragging a room across sections moves it into an empty or populated sub-sp
   browser,
 }) => {
   await checkDragMove(browser, 'chromium');
+});
+
+test('reorders only sibling subspaces by keyboard and drag, and reloads the personal order', async ({
+  browser,
+}) => {
+  const { context, page, seeded } = await signIn(
+    browser,
+    'orders',
+    { ...DESKTOP, hasTouch: true },
+    undefined,
+    true
+  );
+  const subspaceId = (spaceId: string) => `${seeded.parent}|subspace|${spaceId}`;
+  const root = `${seeded.parent}|room`;
+  const design = subspaceId(seeded.design);
+  const organizer = subspaceId(seeded.organizer);
+  const archive = subspaceId(seeded.readonlyOrganizer);
+  const research = subspaceId(seeded.research);
+  const designName = sectionName(page, design);
+  const archiveName = sectionName(page, archive);
+  const lobby = `/${encodeURIComponent(seeded.parent)}/lobby/`;
+  const order = () =>
+    list(page)
+      .locator(`[role="heading"] [data-category-id^="${seeded.parent}|"]`)
+      .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('data-category-id')));
+  const writes: Request[] = [];
+  const stateWrites: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'PUT') return;
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith('/account_data/io.mindroom.room_order')) writes.push(request);
+    if (pathname.includes('/state/')) stateWrites.push(pathname);
+  });
+
+  await page.goto(lobby);
+  await expect.poll(order).toEqual([root, design, organizer, archive, research]);
+  // Tab from the disclosure reaches the name. Even a read-only subspace can move.
+  await sectionButton(page, archive).focus();
+  await page.keyboard.press('Tab');
+  await expect(archiveName).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowDown');
+  await expect.poll(order).toEqual([root, design, organizer, research, archive]);
+  await expect(archiveName).toBeFocused();
+  await expect.poll(() => writes.length).toBe(1);
+
+  await sectionButton(page, design).click();
+  await dragToSection(page, designName, archiveName, async () => {
+    await expect(list(page).locator('[data-drop-at]')).toHaveCount(0);
+  });
+  await expect.poll(order).toEqual([root, design, organizer, research, archive]);
+  await dragToSection(page, designName, sectionName(page, organizer), async () => {
+    await expect(sectionContainer(page, organizer)).toHaveAttribute('data-drop-at', 'below');
+  });
+  const reordered = [root, organizer, research, archive, design];
+  await expect.poll(order).toEqual(reordered);
+  await expect(sectionButton(page, design)).toHaveAttribute('aria-expanded', 'false');
+  await expect(page).toHaveURL(lobbyPath(seeded.parent));
+  await expect
+    .poll(() => writes.map((request) => request.postDataJSON()))
+    .toEqual([
+      { lists: { [`subspaces:${seeded.organizer}`]: [seeded.research, seeded.readonlyOrganizer] } },
+      {
+        lists: {
+          [`subspaces:${seeded.organizer}`]: [seeded.research, seeded.readonlyOrganizer],
+          [`subspaces:${seeded.parent}`]: [seeded.organizer, seeded.design],
+        },
+      },
+    ]);
+  expect((await writes[1]?.response())?.ok()).toBe(true);
+  await page.reload();
+  await expect.poll(order).toEqual(reordered);
+  await expect(sectionButton(page, design)).toHaveAttribute('aria-expanded', 'false');
+
+  // A stationary hold still opens the menu. Moving after a hold drags the nested subspace instead.
+  const hold = [{ type: 'start' }, { type: 'wait', ms: 700 }] as const;
+  await touch(archiveName, [...hold, { type: 'end' }]);
+  await expect(page.getByRole('menu', { name: `${READONLY_ORGANIZER} options` })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const source = (await archiveName.boundingBox())!;
+  const target = (await sectionName(page, research).boundingBox())!;
+  await touch(archiveName, [
+    ...hold,
+    { type: 'move', dx: 0, dy: (target.y - source.y) / 2 },
+    { type: 'move', dx: 0, dy: target.y - source.y },
+    { type: 'wait', ms: 150 },
+    { type: 'end' },
+  ]);
+  await expect.poll(order).toEqual([root, organizer, archive, research, design]);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  expect(stateWrites).toEqual([]);
+  await context.close();
+});
+
+test('keyboard reorder keeps the moved subspace visible past a tall sibling', async ({
+  browser,
+}) => {
+  const { context, page, seeded } = await signIn(
+    browser,
+    'order_scroll',
+    { viewport: { width: 1280, height: 300 } },
+    undefined,
+    true
+  );
+  const design = `${seeded.parent}|subspace|${seeded.design}`;
+  const organizer = `${seeded.parent}|subspace|${seeded.organizer}`;
+  const designName = sectionName(page, design);
+  const chrome = list(page).locator('[data-page-scroll-header]');
+  const viewport = chrome.locator('xpath=..');
+  const visibleHeight = async () =>
+    (await viewport.boundingBox())!.height - (await chrome.boundingBox())!.height;
+  const bounds = () => designName.boundingBox();
+  const expectVisibleFocus = async () => {
+    await expect(designName).toBeFocused();
+    await expect(designName).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(async () => {
+        const header = (await chrome.boundingBox())!;
+        return (await bounds())!.y >= header.y + header.height;
+      })
+      .toBe(true);
+  };
+
+  await page.goto(`/${encodeURIComponent(seeded.parent)}/lobby/`);
+  await sectionButton(page, design).click();
+  await expect(sectionButton(page, design)).toHaveAttribute('aria-expanded', 'false');
+  await expect(sectionButton(page, organizer)).toHaveAttribute('aria-expanded', 'true');
+  expect((await sectionContainer(page, organizer).boundingBox())!.height).toBeGreaterThan(
+    await visibleHeight()
+  );
+  await designName.focus();
+  await expectVisibleFocus();
+  const designIsBelow = async () =>
+    (await bounds())!.y > (await sectionName(page, organizer).boundingBox())!.y;
+
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowDown');
+  await expect.poll(designIsBelow).toBe(true);
+  await expectVisibleFocus();
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowUp');
+  await expect.poll(designIsBelow).toBe(false);
+  await expectVisibleFocus();
+  await context.close();
 });
 
 test('space header +, sub-space section actions, and rail right-click quick actions work end-to-end', async ({

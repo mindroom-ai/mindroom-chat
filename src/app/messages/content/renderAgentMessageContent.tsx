@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
-import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
+import { Box, Icon, Spinner, Text as FText, config } from 'folds';
 import type { ChildNode } from 'domhandler';
 import { domToReact, type HTMLReactParserOptions } from 'html-react-parser';
 import { isEventId } from '../../lib/matrixIds';
@@ -53,7 +53,7 @@ import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
 import { ReplyReasoning } from '../agent-run/Reasoning';
 import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
-import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
+import { ReplyRestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
 import { prepareAgentReplyDom } from '../agent-run/replyDom';
 import { firstCanvasSlotIndex, getReplySlot, parseRenderedHtml } from '../agent-run/replyDomNodes';
@@ -70,6 +70,7 @@ import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceho
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { getPasteAttachmentFile } from '../../matrix/protocol/pasteAttachmentMarker';
 import {
+  isToolApprovalContent,
   MINDROOM_TOOL_APPROVAL_EVENT,
   parseToolApprovalContent,
 } from '../../matrix/protocol/toolApproval';
@@ -104,6 +105,7 @@ import { readCallTranscript } from '../../matrix/protocol/callTranscript';
 import { CallTranscriptCard } from './CallTranscriptCard';
 import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { QuestionCard } from '../question/QuestionCard';
+import { CanvasIcon } from '../../ui/CanvasIcon';
 import { ownDirectionLine } from '../../ui/directional';
 import { matchesEnum } from '../../lib/matchesEnum';
 
@@ -243,7 +245,7 @@ function AgentRenderBody({
               );
           } else if (slot) {
             return slot.kind === 'restartSeam' ? (
-              <RestartSeam count={slot.count} />
+              <ReplyRestartSeam count={slot.count} />
             ) : (
               (renderQuestionCard?.(true) ?? null)
             );
@@ -432,10 +434,9 @@ function AgentReplyBody({
       (chronological ? projectChronologicalMessageDom(plan.nodes, mentionBody) : plan.nodes),
     [plan, chronological, mentionBody]
   );
-  const compactionsForFold =
-    !foldCompactions || question
-      ? undefined
-      : (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY]);
+  const compactionsForFold = foldCompactions
+    ? (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY])
+    : undefined;
   const fold = useMemo(() => {
     if (!shouldFold || !displayDom || plan?.bodyEmpty) return undefined;
     const compactions = readReplyCompactions(compactionsForFold);
@@ -752,6 +753,23 @@ export const renderAgentMessageContent = (
   const richActions = !passive && fromMindroomAgent;
   const getMessageStateSuffix = () => getMessageStateSuffixRenderer(options);
 
+  const eventType = options.eventType ?? mEvent?.getType();
+  if (!passive && eventType && isToolApprovalContent(eventType, content)) {
+    const approval = fromMindroomAgent ? parseToolApprovalContent(eventType, content) : null;
+    if (approval) {
+      return (
+        <ToolApprovalCard
+          approval={approval}
+          roomId={options.roomId}
+          eventId={options.eventId}
+          threadId={options.threadId}
+          readOnly={options.readOnly}
+        />
+      );
+    }
+    if (eventType === MINDROOM_TOOL_APPROVAL_EVENT) return <BrokenContent />;
+  }
+
   const isTextMessage = matchesEnum(msgType, MsgType.Text);
   const isFileMessage = matchesEnum(msgType, MsgType.File);
   const canvasReceipt = !passive && isTextMessage ? readCanvasResponse(content) : undefined;
@@ -837,23 +855,6 @@ export const renderAgentMessageContent = (
     );
   }
 
-  if (!passive && options.eventType === MINDROOM_TOOL_APPROVAL_EVENT) {
-    const approval = fromMindroomAgent
-      ? parseToolApprovalContent(options.eventType, content)
-      : null;
-    return approval ? (
-      <ToolApprovalCard
-        approval={approval}
-        roomId={options.roomId}
-        eventId={options.eventId}
-        threadId={options.threadId}
-        readOnly={options.readOnly}
-      />
-    ) : (
-      <BrokenContent />
-    );
-  }
-
   let textKind: AgentTextKind | undefined;
   if (isTextMessage || isFileMessage) {
     if (isTextMessage && isTranscribingPlaceholder(content)) {
@@ -884,7 +885,7 @@ export const renderAgentMessageContent = (
             canvasTitle
               ? () => (
                   <Box as="span" alignItems="Center" gap="200" data-canvas-notice-title>
-                    <Icon size="100" src={Icons.Category} />
+                    <Icon size="100" src={CanvasIcon} />
                     <span {...ownDirectionLine}>{canvasTitle}</span>
                   </Box>
                 )

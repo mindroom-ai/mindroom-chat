@@ -13,6 +13,7 @@ import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-s
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { readThreadSignals } from '../threads/cross-room/threadSignals';
 import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds } from './threadTurnFolds';
@@ -193,6 +194,36 @@ describe('a reply above newer rows', () => {
     expect(candidates(running, stream(), newer, mid)).toMatchObject([{ replyId: '$newer' }]);
     // The newest one is the last row, in view: the older one is a leftover.
     expect(candidates(running, stream(), newer)).toEqual([]);
+  });
+
+  it('offers a return to the stream above a closed scheduled break', () => {
+    const reply = stream();
+    const events = [reply, event('$scheduled-first', 110), event('$scheduled-last', 130)];
+    const folds = viewThreadTurnFolds(
+      [
+        {
+          hiddenIds: ['$scheduled-first', '$scheduled-last'],
+          count: 2,
+          scheduled: { firstTs: 110, lastTs: 130 },
+        },
+      ],
+      () => false
+    );
+    const viewport = offscreenViewport();
+    document.body.append(viewport.scroller);
+    mountRow(viewport, '$scheduled-first', 50, true);
+    const { result, unmount } = renderViewport(viewport, events, { folds });
+    try {
+      expect(result.current.shown).toMatchObject({ replyId: '$reply', kind: 'streaming' });
+
+      edit(reply, '$finish', 120, 'completed');
+      expect(threadReplyAboveCandidates({ ...options, events, folds })).toMatchObject([
+        { replyId: '$reply', kind: 'finished', canNotify: false },
+      ]);
+    } finally {
+      unmount();
+      viewport.scroller.remove();
+    }
   });
 
   it('suppresses receipts on or beyond the finish, but not on an older reply', () => {
@@ -538,10 +569,16 @@ describe('a reply above newer rows', () => {
       const replies = [event('$a', 100), event('$b', 105), event('$c', 110)];
       const reply = replies[finishedAt]!;
       edit(reply, '$finish', 120, 'completed');
-      const folds = viewThreadTurnFolds(
-        [{ key: '$turn', hiddenIds: ['$a', '$b'], count: 2 }],
-        () => false
-      );
+      const folds = viewThreadTurnFolds([{ hiddenIds: ['$a', '$b'], count: 2 }], () => false);
+      const reopened = viewThreadTurnFolds([{ hiddenIds: ['$a', '$b'], count: 2 }], () => true);
+      for (const [view, anchorId, index] of [
+        [folds, '$a', 1],
+        [reopened, reply.getId(), finishedAt + 1],
+      ] as const) {
+        expect(
+          threadReplyAboveCandidates({ ...options, events: replies, folds: view })
+        ).toMatchObject([{ replyId: reply.getId(), anchorId, index }]);
+      }
       const { result, onVisibleFinish, unmount } = renderViewport(viewport, replies, { folds });
       try {
         expect(result.current.shown).toBeUndefined();
@@ -553,6 +590,50 @@ describe('a reply above newer rows', () => {
       }
     }
   );
+
+  it('reads a finish when its mixed quiet break is visible on a silent audit row', () => {
+    const audit = new MatrixEvent({
+      event_id: '$audit',
+      room_id: ROOM_ID,
+      type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+      sender: AGENT,
+      origin_server_ts: 90,
+      content: {
+        'm.relates_to': { rel_type: 'm.reference', event_id: '$root' },
+        'io.mindroom.scheduled_run': {
+          version: 1,
+          task_id: 'sample-check',
+          trigger_event_id: '$wake',
+          agent_name: 'scout',
+          outcome: 'no_report',
+          started_at_ms: 80,
+          ended_at_ms: 90,
+        },
+      },
+    });
+    const reply = stream();
+    edit(reply, '$quiet-finish', 120, 'completed');
+    const folds = viewThreadTurnFolds(
+      [{ hiddenIds: ['$audit', '$reply'], count: 2, quiet: { lastTs: 100 } }],
+      () => false
+    );
+    const viewport = offscreenViewport();
+    document.body.append(viewport.scroller);
+    mountRow(viewport, '$audit', 50, true);
+    mountRow(viewport, '$mid', 150);
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { onVisibleFinish, unmount } = renderViewport(viewport, [audit, reply, mid], {
+      folds,
+      isHidden: (row) => row === audit,
+    });
+    try {
+      expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
+    } finally {
+      focus.mockRestore();
+      unmount();
+      viewport.scroller.remove();
+    }
+  });
 
   it('reads a visible finish only after its reply belongs to history', () => {
     const reply = stream();

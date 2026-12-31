@@ -216,6 +216,8 @@
       "privacyNote": "이 메시지나 그 이후 메시지에 공개 읽음 확인을 보낸 사람만 표시됩니다. 읽음 확인을 비공개로 설정하거나 끈 사람은 표시되지 않습니다. 읽음 확인이 있어도 실제로 내용을 읽었거나 확인했다는 뜻은 아닙니다."
     },
     "imagePackContent": {
+      "staleDraft": "이 팩이 다른 곳에서 변경되었습니다. 최신 버전을 보고 수정 내용을 버리려면 ‘초기화’를 선택하세요.",
+      "staleForm": "이 팩이 다른 곳에서 변경되었습니다. 대기 중인 팩 변경 사항을 유지하려면 편집기에서 취소를 선택하세요.",
       "uploadFailed": "이미지를 업로드하지 못했습니다. 다시 시도하세요.",
       "noImages": "아직 이미지가 없습니다."
     },
@@ -586,25 +588,68 @@
     }
   },
   "featureUi": {
+    "destinations": {
+      "invites": "초대",
+      "featured": "추천 방",
+      "search": "메시지 검색",
+      "joinRoom": "방 참여하기",
+      "directCreate": "1:1 대화 시작",
+      "members": "멤버",
+      "roomSettings": "방 설정",
+      "general": "일반",
+      "mindroom": "MindRoom",
+      "permissions": "권한",
+      "emojisStickers": "이모지 및 스티커",
+      "triggers": "트리거",
+      "schedules": "예약된 작업",
+      "pins": "고정된 메시지",
+      "jumpToTime": "시간으로 이동",
+      "commandPalette": "무엇이든 찾기",
+      "shortcuts": "키보드 단축키",
+      "help": "도움말 및 가이드",
+      "agents": "에이전트",
+      "models": "모델",
+      "keys": "API 키",
+      "contacts": "연락처",
+      "apps": "앱",
+      "pluginPanel": "활성화된 플러그인의 방 패널",
+      "pluginPage": "활성화된 플러그인의 페이지",
+      "openLink": "앱 내 링크",
+      "noticeTitle": "이 대상을 열 수 없습니다",
+      "unfinishedWork": "현재 작업을 완료하거나 취소한 후 다시 시도하세요.",
+      "unknown": "이 버전의 MindRoom Chat은 이 대상을 인식하지 못합니다.",
+      "invalid": "이 대상에 유효하지 않거나 지원되지 않는 옵션이 있습니다.",
+      "platform": "이 플랫폼에서는 이 대상을 사용할 수 없습니다.",
+      "unavailable": "여기서는 이 대상을 사용할 수 없습니다.",
+      "roomRequired": "이 대상을 사용하려면 이미 참여한 방을 여세요.",
+      "roomUnavailable": "대상 방이나 스레드를 사용할 수 없습니다.",
+      "pluginUnavailable": "활성화된 플러그인 중 이 대상을 제공하는 것이 없습니다.",
+      "permission": "여기에서 이 대상을 열 권한이 없습니다.",
+      "agentScope": "요청이 관련 방, 스레드 또는 에이전트와 일치하지 않습니다.",
+      "locked": "에이전트의 요청을 열기 전에 컴퓨터 제어를 해제하세요."
+    },
     "desktopProfiles": {
-      "title": "프로필",
+      "title": "별도 앱",
       "close": "닫기",
-      "description": "각 프로필은 고유한 아이콘과 계정을 가진 별도의 앱으로 열립니다.",
-      "current": "현재",
+      "description": "각 별도 앱에는 고유한 아이콘과 계정이 있습니다.",
+      "current": "이 앱",
       "open": "열기",
       "edit": "편집",
-      "name": "프로필 이름",
+      "name": "앱 이름",
       "icon": "앱 아이콘",
       "chooseImage": "이미지 선택…",
       "openOnLaunch": "시작할 때 열기",
       "delete": "삭제",
       "cancel": "취소",
       "save": "저장",
-      "create": "새 프로필",
+      "create": "새 별도 앱",
       "confirmDelete": "이 기기에서 {{name}} 및 해당 로컬 계정과 데이터를 삭제하시겠습니까?",
-      "running": "삭제하기 전에 이 프로필을 닫으세요.",
+      "running": "삭제하기 전에 이 앱을 닫으세요.",
       "invalidImage": "각 변이 64~8192픽셀이고 10 MB 이하인 PNG 또는 JPEG를 선택하세요.",
-      "error": "프로필 작업을 완료할 수 없습니다. 다시 시도하세요.",
+      "error": "별도 앱의 작업을 완료하지 못했습니다. 다시 시도하세요.",
+      "openAccountAria": "{{name}}을(를) 별도 앱으로 열기",
+      "manage": "별도 앱…",
+      "accountCopy": "이 계정에는 전용 앱이 있습니다. 이 사본을 제거하기 전에 해당 앱을 인증하고 암호화된 메시지를 확인하세요.",
       "presets": {
         "teal": "청록",
         "cobalt": "코발트",
@@ -632,6 +677,8 @@
     "settings": {
       "appearance": {
         "workspaceTheme": "작업 공간 테마",
+        "glassBlur": "유리 흐림 효과",
+        "resetGlassBlur": "초기화",
         "conversations": "대화",
         "applyThemeToConversations": "대화에 테마 적용",
         "applyThemeDescription": "대화를 포함한 앱 전체에 작업 공간의 색상 조합을 사용합니다.",
@@ -755,6 +802,7 @@
       "keywords": {
         "theme": "다크 모드, 라이트 모드, 야간 모드, 색상",
         "zoom": "글자 크기, 글꼴 크기, 배율, 크게, 작게",
+        "glassBlur": "흐림, 반투명 유리, 투명도, 배경, 메뉴",
         "layout": "말풍선, 간결하게, 모던, 밀도",
         "language": "번역, 로캘",
         "time": "시계, 오전, 오후, 날짜, 시간",
@@ -886,6 +934,8 @@
       "options": "다이렉트 메시지 옵션"
     },
     "spaceNav": {
+      "openingPage": "스페이스를 열 때 표시",
+      "resumeOpeningPage": "마지막으로 본 화면",
       "toggleSpaceRooms": "{{name}}의 방 펼치기 또는 접기",
       "allThreadsIn": "{{name}}의 모든 스레드",
       "overview": "개요",
@@ -899,6 +949,7 @@
       "newSubspace": "새 하위 스페이스",
       "addExistingSubspace": "기존 하위 스페이스 추가",
       "addToSpace": "{{name}}에 추가",
+      "addToSpaceMenu": "스페이스에 추가",
       "subspaceOptions": "{{name}} 옵션"
     },
     "calls": {
@@ -1947,6 +1998,24 @@
       "mismatch": "홈 서버에 이 기기의 다른 키가 등록되어 있습니다.",
       "exportFailed": "대화방 키를 내보낼 수 없습니다. 다시 시도해 주세요."
     },
+    "matrixAccount": {
+      "title": "내 Matrix 계정 연결",
+      "accountTitle": "Matrix 계정",
+      "description": "Matrix 도구가 있는 에이전트는 요청을 받으면 나를 대신해 메시지를 읽고 보낼 수 있습니다.",
+      "unavailable": "이 서버에서는 Matrix에 로그인할 수 없습니다.",
+      "checkFailed": "Matrix 연결을 확인하지 못했습니다.",
+      "updateFailed": "Matrix 연결을 갱신하지 못했습니다.",
+      "reconnect": "다시 연결",
+      "expired": "Matrix 로그인이 만료되었습니다.",
+      "disconnectTitle": "Matrix 계정 연결을 해제할까요?",
+      "disconnectDescription": "MindRoom이 저장된 Matrix 로그인 정보를 삭제합니다.",
+      "expires": "코드 만료 시간:",
+      "instructions": "코드를 복사한 다음 Matrix 로그인 페이지를 여세요.",
+      "copyFailed": "코드를 직접 복사하세요.",
+      "open": "Matrix 로그인 페이지 열기",
+      "unavailableLink": "브라우저 링크를 사용할 수 없습니다",
+      "waiting": "로그인을 기다리는 중…"
+    },
     "connectionsHost": {
       "saveServer": "연결을 관리하기 전에 이 기기에서 이 계정에 사용할 신뢰할 수 있는 MindRoom 서버를 선택하고 저장하세요.",
       "chooseServer": "연결을 관리할 MindRoom 서버를 선택하세요.",
@@ -2231,6 +2300,7 @@
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} 동안 실행 중",
         "toolCallFailed": "완료되지 않음",
+        "toolCallNoResult": "이 답변에 결과 없음",
         "toolCallsAlsoFailed": "· {{failed}}개 완료되지 않음",
         "toolCallsRanFailed_other": "도구 호출 {{count}}개 실행됨 · {{failed}}개 완료되지 않음",
         "stepCommand": "명령",
@@ -2439,6 +2509,7 @@
       }
     },
     "backgroundJobs": {
+      "continuedInBackground": "백그라운드에서 계속됨",
       "resumed": "재개됨",
       "jobAge": "작업 경과",
       "turnElapsed": "이번 차례",
@@ -2672,6 +2743,8 @@
     },
     "models": {
       "modelPicker": {
+        "selected": "선택됨",
+        "checkingAvailability": "모델 사용 가능 여부 확인 중…",
         "useRoomModel": "방의 모델 사용",
         "currentChoiceUnknown": "이 스레드에서 현재 사용 중인 모델은 아직 알 수 없습니다.",
         "effort": "추론 수준",
@@ -2903,7 +2976,6 @@
     "replyInThread": "스레드에 답장…",
     "newThread": "새 스레드…",
     "newThreadIn": "{{room}}에 새 스레드…",
-    "modelChangeDraftEdited": "모델이 바뀌기를 기다리는 동안 초안이 변경되었습니다. 내용을 확인한 뒤 다시 보내세요.",
     "modelChangePending": "메시지가 전송되지 않았습니다. 모델 변경이 끝나면 다시 보내세요.",
     "modelChangeNotConfirmed": "모델 변경이 확인되지 않아 메시지가 전송되지 않았습니다.",
     "modelChangeSending": "모델 변경 후 전송…",
@@ -3005,14 +3077,16 @@
     "room": "룸",
     "findAnything": "무엇이든 찾기",
     "messageSearch": {
-      "searching": "메시지 검색 중…",
+      "noExact": "서버의 첫 검색 결과에 정확히 일치하는 항목이 없습니다.",
       "hint": "입력하면 모든 방의 메시지를 검색합니다.",
       "encrypted": "서버는 암호화된 방을 검색할 수 없습니다.",
       "seeAll": "모든 결과 보기",
+      "showMore": "메시지 더 보기",
       "seeAllDescription": "필터가 있는 메시지 검색 열기",
       "thread": "스레드"
     },
     "peopleSearch": {
+      "more": "다른 사람",
       "failed": "서버에서 사람을 검색하지 못했습니다.",
       "messageUserId": "{{userId}}에게 메시지 보내기"
     },
@@ -3413,7 +3487,7 @@
       },
       "pinAndTag": {
         "title": "고정과 태그",
-        "text": "카드의 고정 아이콘을 누르거나 ‘스레드 옵션’(⋯)에서 ‘스레드 고정’을 선택하면 스레드를 맨 위에 유지할 수 있습니다. ‘스레드 옵션’의 ‘태그 편집’으로 스레드에 태그를 붙이고, 태그로 필터링할 수 있습니다."
+        "text": "카드의 고정 아이콘을 누르거나 ‘스레드 옵션’(⋯)에서 ‘방에 고정’을 선택하면 스레드를 맨 위에 유지할 수 있습니다. ‘스레드 옵션’의 ‘태그 편집’으로 스레드에 태그를 붙이고, 태그로 필터링할 수 있습니다."
       },
       "filters": {
         "title": "필터가 해결된 스레드를 숨깁니다",
@@ -3587,6 +3661,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "예약된 작업 열기: {{schedules}}",
     "thisThread": "이 스레드",
     "elsewhereInRoom": "이 방의 다른 위치",
     "filterAll": "전체",
@@ -3779,32 +3854,33 @@
     "close": "검색 닫기"
   },
   "recall": {
+    "automaticNotice": "{{host}}를 사용하는 의미 검색이 켜져 있습니다.",
+    "meaningOffer": "{{host}}를 사용해 의미로도 검색",
+    "meaningDisclosure": "검색어와 암호화되지 않은 방의 메시지 및 제목을 보냅니다. 다이렉트 메시지도 포함됩니다.",
+    "turnMeaningOn": "켜기",
+    "turnMeaningOff": "의미 검색 끄기",
+    "dismissMeaning": "닫기",
     "title": "다운로드한 기록 검색",
-    "description": "검색에서 이전 메시지와 스레드 제목을 찾습니다. 이 기기에서 이 계정으로 볼 수 있는 기록만 포함됩니다.",
+    "description": "키워드 검색은 기본적으로 켜져 있습니다. 이 기기의 기록을 사용해 무엇이든 찾기에서 이전 메시지와 스레드 제목을 찾으세요.",
     "off": "끔",
     "keywords": "키워드",
     "meaning": "키워드 + 의미",
-    "section": "내 기록에서",
     "coverage": "색인된 방: {{rooms}} · 스레드 제목: {{titles}} · 메시지: {{passages}}",
     "semanticCoverage": "의미 검색용 텍스트 조각: {{count}}",
-    "warming": "다운로드한 기록 검색 중",
     "partial": "일부 오래된 메시지는 방의 기록을 다운로드한 후에만 검색할 수 있습니다.",
     "missingKeys": "일부 메시지는 암호화 키를 기다리고 있습니다.",
     "offline": "다운로드한 기록 표시 중",
-    "noMatches": "색인된 기록에 일치하는 항목이 없습니다",
     "limited": "이 기기의 기록 검색에 제한이 있습니다.",
     "unavailable": "의미 검색을 사용할 수 없습니다. 키워드 결과를 표시합니다.",
     "paused": "의미 검색이 일시 중지되었습니다. 키워드 결과를 표시합니다.",
     "changed": "검색 제공업체가 변경되었습니다. 설정을 확인하세요.",
     "messageUnavailable": "메시지를 사용할 수 없습니다.",
     "related": "관련",
-    "settings": "기록 검색 설정",
     "download": "기록 더 포함하기",
     "admissionRoom": "접근에 사용할 방",
     "admissionDescription": "접근에 방이 필요하면 에이전트가 이 서버를 알리는 방 중 가입한 방을 선택하세요.",
     "instanceAccess": "인스턴스 전체 접근",
     "admissionUnavailable": "접근에 사용할 방이 없음",
-    "roomDownload": "이 방의 기록 더 다운로드하기",
     "downloadDescription": "자동 다운로드 범위를 넓히려면 모든 방을 선택하세요. 방의 오프라인 설정에서 오래된 기록을 다운로드할 수 있습니다. 메시지와 미디어는 저장 공간을 차지하며 모든 미디어를 받으면 데이터 사용량이 늘어납니다.",
     "provider": "임베딩 제공업체",
     "custom": "사용자 지정 OpenAI 호환 엔드포인트",

@@ -6,6 +6,7 @@ import {
   WORKFLOW_RUN_CONTENT_KEY,
 } from '../../matrix/protocol/workflowRunContent';
 import {
+  runKey,
   WORKFLOW_RUN_FRESHNESS_MS,
   WORKFLOW_RUN_KEPT_MS,
   WorkflowRunStore,
@@ -453,7 +454,7 @@ describe('WorkflowRunStore', () => {
     const unsub = store.subscribe(ROOM, () => undefined);
     store.showCard(ROOM, AGENT, c2, 2000);
     store.showCard(ROOM, AGENT, cPinned, 2000);
-    const unpin = store.pin(ROOM, cPinned.run);
+    store.setPanelRuns(new Set([runKey(ROOM, cPinned.run)]));
     unsub();
     expect(store.getView(ROOM, c2.run)).toBeUndefined();
     expect(store.getView(ROOM, cPinned.run)?.graph).toBeDefined();
@@ -467,9 +468,38 @@ describe('WorkflowRunStore', () => {
     expect(store.getView(ROOM, makeCardFor('2c').run)?.graph).toBeDefined();
     vi.advanceTimersByTime(24 * 60 * 60 * 1000);
     expect(store.getView(ROOM, cPinned.run)?.graph).toBeDefined();
-    unpin();
+    store.setPanelRuns(new Set());
     vi.advanceTimersByTime(WORKFLOW_RUN_KEPT_MS);
     expect(store.getView(ROOM, cPinned.run)).toBeUndefined();
+  });
+
+  it('keeps the next workflow card above 24 pinned graphs and caps the unpinned graphs at 24', () => {
+    vi.useFakeTimers();
+    const store = new WorkflowRunStore();
+    const card = parseWorkflowRunCard({
+      [WORKFLOW_RUN_CONTENT_KEY]: {
+        ...firstFrame.meta,
+        run: RUN,
+        status: 'completed',
+        ended_at: 1795389811,
+        graph: firstFrame.snapshot,
+      },
+    })!;
+    const publish = (count: number, start: number) =>
+      Array.from({ length: count }, (_, i) => {
+        const run = `wf-${(start + i).toString(16).padStart(32, '0')}`;
+        store.showCard(ROOM, AGENT, { ...card, run }, start + i);
+        return run;
+      });
+    const pinned = publish(24, 1);
+    store.setPanelRuns(new Set(pinned.map((run) => runKey(ROOM, run))));
+    const next = publish(1, 25)[0]!;
+    expect(store.getView(ROOM, next)?.graph, 'the 25th panel can open its graph').toBeDefined();
+
+    const unpinned = [next, ...publish(24, 26)];
+    expect(store.getView(ROOM, next)).toBeUndefined();
+    expect(unpinned.filter((run) => store.getView(ROOM, run)?.graph)).toHaveLength(24);
+    expect(pinned.filter((run) => store.getView(ROOM, run)?.graph)).toHaveLength(24);
   });
 
   it('merges messages_append across live deltas, deduplicating by seq and bounding at 50', () => {

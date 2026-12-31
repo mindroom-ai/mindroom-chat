@@ -15,7 +15,12 @@ const WRITER = '@writer:localhost';
 export const MOCK_ENDPOINT = 'https://embeddings.example/v1/embeddings';
 const LOOPBACK_PATH = '/recall-fixture/v1/embeddings';
 const second = Date.UTC(2026, 0, 1);
-const text = (event_id: string, body: string, i: number, content = {}): MatrixEventJson => ({
+export const recallEvent = (
+  event_id: string,
+  body: string,
+  i: number,
+  content = {}
+): MatrixEventJson => ({
   room_id: RECALL_ROOM,
   sender: WRITER,
   type: 'm.room.message',
@@ -23,8 +28,8 @@ const text = (event_id: string, body: string, i: number, content = {}): MatrixEv
   origin_server_ts: second + i * 1000,
   content: { msgtype: 'm.text', body, ...content },
 });
-const root = text(ROOT, 'Quarterly checklist', 1);
-const reply = text(REPLY, ANSWER, 3, {
+const root = recallEvent(ROOT, 'Quarterly checklist', 1);
+const reply = recallEvent(REPLY, ANSWER, 3, {
   'm.relates_to': {
     rel_type: 'm.thread',
     event_id: ROOT,
@@ -32,24 +37,31 @@ const reply = text(REPLY, ANSWER, 3, {
     'm.in_reply_to': { event_id: ROOT },
   },
 });
-const title = text('$recall_title', 'Quarterly checklist', 4, {
+const title = recallEvent('$recall_title', 'Quarterly checklist', 4, {
   msgtype: 'm.notice',
   'io.mindroom.thread_summary': { version: 1, summary: 'Quarterly checklist' },
   'm.relates_to': { rel_type: 'm.thread', event_id: ROOT },
 });
 
 /** A joined reader never speaks. Only the room's offline download exposes the old thread. */
-export async function setupRecallFixture(page: Page, newerCount = 12) {
+export async function setupRecallFixture(
+  page: Page,
+  newerCount = 12,
+  {
+    downloaded = [],
+    serverHits = [],
+  }: { downloaded?: MatrixEventJson[]; serverHits?: MatrixEventJson[] } = {}
+) {
   const old = [
     root,
-    text('$decoy', 'The checklist mentions uploading, the phone and locking cabinets.', 2),
+    recallEvent('$decoy', 'The checklist mentions uploading, the phone and locking cabinets.', 2),
     reply,
     title,
   ];
   const newer = Array.from({ length: newerCount }, (_, i) =>
-    text(`$newer_${i}`, 'Generic recent conversation.', i + 5)
+    recallEvent(`$newer_${i}`, 'Generic recent conversation.', i + 5)
   );
-  const history = [...old, ...newer];
+  const history = [...old, ...downloaded, ...newer];
   let download = false;
   let matrixOffline = false;
   const sent: string[] = [];
@@ -58,6 +70,12 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
   let usedAuthorization = false;
   let down = false;
   let rejectFetch = false;
+  let refusedKeywordQueries = 0;
+  const rejectRequest = (input: string[]) => {
+    if ((rejectFetch || down) && input.length === 1 && input[0] === 'solstice-retry')
+      refusedKeywordQueries++;
+    return rejectFetch;
+  };
   const embed = (input: string[], authenticated: boolean) => {
     calls.push(input);
     usedAuthorization ||= authenticated;
@@ -79,10 +97,6 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
     otherDisplayName: 'Writer',
     handleRequest: (request, response, url, cors) => {
       if (request.method === 'POST' && url.pathname === LOOPBACK_PATH) {
-        if (rejectFetch) {
-          response.destroy();
-          return true;
-        }
         let body = '';
         request.setEncoding('utf8');
         request.on('data', (chunk: string) => {
@@ -91,6 +105,10 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
         request.on('end', () => {
           try {
             const { input } = JSON.parse(body) as { input: string[] };
+            if (rejectRequest(input)) {
+              response.destroy();
+              return;
+            }
             const result = embed(input, !!request.headers.authorization);
             response.writeHead(result.status, { ...cors, 'Content-Type': 'application/json' });
             response.end(JSON.stringify(result.json));
@@ -112,7 +130,14 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
         return json({ event_id: '$unexpected_send' });
       }
       if (url.pathname.endsWith('/search'))
-        return json({ search_categories: { room_events: { results: [], count: 0 } } });
+        return json({
+          search_categories: {
+            room_events: {
+              results: serverHits.map((result) => ({ result, rank: 1, context: {} })),
+              count: serverHits.length,
+            },
+          },
+        });
       if (url.pathname.endsWith('/messages')) {
         const from = url.searchParams.get('from');
         if (from === 'p0') return json({ chunk: [], start: from });
@@ -128,15 +153,19 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
           ...(start ? { end: `history-${start}` } : {}),
         });
       }
-      if (url.pathname.includes('/event/') && download) {
+      if (url.pathname.includes('/event/')) {
         const requested = decodeURIComponent(url.pathname.split('/event/')[1] ?? '');
-        const event = old.find((item) => item.event_id === requested);
+        const event =
+          serverHits.find((item) => item.event_id === requested) ??
+          (download ? history.find((item) => item.event_id === requested) : undefined);
         if (event) return json(event);
       }
       if (url.pathname.includes('/relations/') && download) return json({ chunk: [title, reply] });
-      if (url.pathname.includes('/context/') && download) {
+      if (url.pathname.includes('/context/')) {
         const requested = decodeURIComponent(url.pathname.split('/context/')[1] ?? '');
-        const event = old.find((item) => item.event_id === requested);
+        const event =
+          serverHits.find((item) => item.event_id === requested) ??
+          (download ? history.find((item) => item.event_id === requested) : undefined);
         if (event) return json({ event, events_before: [], events_after: [], state: [] });
       }
       return false;
@@ -200,6 +229,7 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
         { sessionId, roomId: RECALL_ROOM, events: old, path }
       ),
     madeAuthenticatedEmbeddingRequest: () => usedAuthorization,
+    refusedKeywordQueries: () => refusedKeywordQueries,
     rejectEmbeddings: (reject: boolean) => {
       rejectFetch = reject;
     },
@@ -219,11 +249,11 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
           await route.fulfill({ status: 204, headers });
           return;
         }
-        if (rejectFetch) {
+        const { input } = request.postDataJSON() as { input: string[] };
+        if (rejectRequest(input)) {
           await route.abort('failed');
           return;
         }
-        const { input } = request.postDataJSON() as { input: string[] };
         await route.fulfill({ ...embed(input, !!request.headers().authorization), headers });
       });
       return MOCK_ENDPOINT;
@@ -237,13 +267,18 @@ export async function setupRecallFixture(page: Page, newerCount = 12) {
   };
 }
 
-export const findInHistory = async (page: Page, text: string, phone = false) => {
+export const findInHistory = async (
+  page: Page,
+  text: string,
+  phone = false,
+  tab: 'All' | 'Messages' = 'Messages'
+) => {
   const trigger = page.getByRole('button', { name: 'Find anything', exact: true });
   await expect(trigger).toBeVisible({ timeout: 30_000 });
   if (phone) await trigger.tap();
   else await pressPaletteShortcut(page);
   const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
-  await palette.getByRole('tab', { name: 'Messages' }).click();
+  if (tab === 'Messages') await palette.getByRole('tab', { name: tab }).click();
   await palette.getByRole('combobox').fill(text);
   return palette;
 };

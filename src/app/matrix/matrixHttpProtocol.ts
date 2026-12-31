@@ -20,6 +20,7 @@ const HTTP_PROTOCOL_VERSION = 1;
 export const HTTP_HELLO_REQUEST_TYPE = 'io.mindroom.http.hello.request';
 export const HTTP_HELLO_RESPONSE_TYPE = 'io.mindroom.http.hello.response';
 export const HTTP_REQUEST_TYPE = 'io.mindroom.http.request';
+export const HTTP_CANCEL_TYPE = 'io.mindroom.http.cancel';
 export const HTTP_RESPONSE_TYPE = 'io.mindroom.http.response';
 const MAX_INLINE_BODY_BYTES = 24_576;
 const MAX_ENVELOPE_JSON_BYTES = 40_960;

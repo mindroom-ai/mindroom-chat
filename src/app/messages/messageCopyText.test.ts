@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import backendBodies from './__fixtures__/backendToolMarkerBodies.json';
+import handoff from './__fixtures__/nested-tool-handoff.json';
 import {
   getMessageCopyTexts,
   getMessageCopyTextSource,
   isCopyTextMessageContent,
+  resolveMessageCopyTexts,
   scanToolMarkerLines,
   type MessageCopyTextSource,
 } from './messageCopyText';
@@ -137,6 +139,15 @@ describe('getMessageCopyTextSource body selection', () => {
 });
 
 describe('isCopyTextMessageContent', () => {
+  it('does not offer Copy Text for an approval notice', () => {
+    expect(
+      isCopyTextMessageContent({
+        msgtype: 'm.notice',
+        body: 'Approval requested',
+        'io.mindroom.tool_approval': true,
+      })
+    ).toBe(false);
+  });
   it('allows text-like msgtypes', () => {
     expect(isCopyTextMessageContent({ msgtype: 'm.text' })).toBe(true);
     expect(isCopyTextMessageContent({ msgtype: 'm.notice' })).toBe(true);
@@ -472,6 +483,25 @@ describe('getMessageCopyTexts tool-call copy', () => {
     );
   });
 
+  it.each([
+    ['streaming', 'running'],
+    ['completed', 'no result in this reply'],
+    ['unknown', 'running'],
+  ])('describes a started call in a %s reply as %s', (status, note) => {
+    const content = {
+      body: 'A\n\n🔧 `read_file` [1] ⏳',
+      'io.mindroom.stream_status': status,
+      [TOOL_TRACE_KEY]: {
+        version: 2,
+        events: [{ type: 'tool_call_started', tool_name: 'read_file' }],
+      },
+    };
+    expect(resolveMessageCopyTexts(content, content, undefined, true)).toEqual({
+      text: 'A',
+      textWithToolCalls: `A\n\n**🔧 Tool call 1 (${note})**\n\n\`\`\`\nread_file\n\`\`\``,
+    });
+  });
+
   it('collapses wide gaps before tool calls to one blank line', () => {
     expect(
       copy('Understood.\n\n\n\n\n🔧 `shell` [1]\n\n\n\nGot it.', [
@@ -632,4 +662,17 @@ describe('getMessageCopyTexts backend formatted_body parity', () => {
     expect(texts.text).toBe(expected.text ?? body);
     expect(texts.textWithToolCalls !== undefined).toBe(expected.toolCallCopy);
   });
+});
+
+it('copies a backend handoff as history, not as a result or a job handle', () => {
+  const content = {
+    msgtype: 'm.text',
+    body: '🔧 `shell` [1]\n\n🔧 `demo` [2]\n\nI will follow up.',
+    [TOOL_TRACE_KEY]: handoff.trace,
+  };
+  const copied = resolveMessageCopyTexts(content, content, undefined, true);
+  expect(copied?.text).toBe('I will follow up.');
+  expect(copied?.textWithToolCalls).toContain('Tool call 2 (continued in background)');
+  expect(copied?.textWithToolCalls).toContain('demo(message=hello)');
+  expect(copied?.textWithToolCalls).not.toMatch(/Result:|running|0123456789abcdef/);
 });

@@ -22,7 +22,7 @@ import * as css from './NewVersionNotice.css';
 export const useNewVersion = (): string | undefined =>
   useSyncExternalStore(subscribeToNewVersion, getNewVersion);
 
-/** The new version once its worker has installed, so a reload is quick (config/appUpdate.ts). */
+/** The new version once it can be offered on the reload card (config/appUpdate.ts). */
 export const useReadyNewVersion = (): string | undefined =>
   useSyncExternalStore(subscribeToNewVersion, getReadyVersion);
 
@@ -32,7 +32,7 @@ export const useReadyNewVersion = (): string | undefined =>
  * of the room list while there is one beside the page, else the top of the page. Signed out, it
  * floats over the top of the app. It appears once the server publishes another build than this
  * page's, found when the page starts, when a part fails to load, when the page is shown again, or
- * by a check every five minutes, and that build's worker has installed, so the reload is quick
+ * by a check every five minutes, and that build's worker has installed, failed, or timed out
  * (src/app/config/appUpdate.ts). While the reload prepares, its button spins and says so.
  * Dismissed, it plays its way out and stays away for the life of the page. In the Mac app it
  * appears once the app has downloaded an update, and Reload installs it and restarts the app.

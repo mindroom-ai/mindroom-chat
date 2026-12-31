@@ -1,17 +1,24 @@
+import { useDestinationReturnBack } from '../navigation/useDestinationReturnBack';
 import { ReactNode, Suspense } from 'react';
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { Outlet, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { NavigationProvider, SectionPageRoot, CollapsibleSidebarNav } from '../sidebar/Navigation';
+import { useDesktopPageNav } from '../sidebar/desktopPageNavState';
 import { CollapsiblePageNav } from '../sidebar/ResizablePageNav';
 import { CreateRoomForm } from '../rooms/create/CreateRoom';
 import { JoinRoomPanel } from '../rooms/join/JoinAddressPrompt';
 import { getJoinedHomeRoomPath } from '../rooms/join/joinAddress';
 import { Page } from '../ui/page/Page';
 import { PhonePageHeader } from '../ui/page/PhonePageHeader';
-import { HOME_PATH } from '../routes/paths';
-import { getHomeRoomPath } from '../routes/pathUtils';
+import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH } from '../routes/paths';
+import { getHomeRoomPath, matchesIndexPath } from '../routes/pathUtils';
+import {
+  isDestinationPageVisit,
+  readDestinationVisit,
+  useDestinationReturnActive,
+} from '../routes/historyStack';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
@@ -44,7 +51,7 @@ export { Home } from '../sidebar/home/Home';
 export { Direct } from '../sidebar/direct/Direct';
 export { DirectCreate } from '../sidebar/direct/DirectCreate';
 export { SpaceRouteProvider } from '../sidebar/space/Space';
-export { Lobby } from '../spaces/lobby/Lobby';
+export { Lobby } from './SpaceLobby';
 export { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
 export { Canvases } from '../canvas/page/Canvases';
 export { AccountUsagePage as UsagePage } from '../computer/AccountUsagePage';
@@ -60,7 +67,7 @@ export { InvitePage } from '../invites/InvitePage';
 
 export function AllThreadsPage() {
   return (
-    <SecondThreadOverviewHost scope={ALL_THREADS_SCOPE}>
+    <SecondThreadOverviewHost>
       <AllThreadsView scope={ALL_THREADS_SCOPE} />
     </SecondThreadOverviewHost>
   );
@@ -80,6 +87,7 @@ function RailBesidePage({ rail }: { rail: ReactNode }) {
  * phones, also held sideways, stay full-bleed.
  */
 export function SignedInChrome() {
+  useDestinationReturnBack();
   const floating = useFloatingCardsLayout();
   // Beside the page on wider screens; on phones in the drawer below the top bar.
   const nav = <CollapsibleSidebarNav />;
@@ -117,11 +125,32 @@ export function SignedInChrome() {
   );
 }
 
-/** A section with its navigation; `navId` names the section whose open page is remembered. */
-export function SectionPage({ nav, navId }: { nav: ReactNode; navId?: string }) {
+/** A section with a list that can fill its index for a shared destination visit. */
+export function SectionPage({
+  indexPath,
+  nav,
+  navId,
+}: {
+  indexPath: string;
+  nav: ReactNode;
+  navId?: string;
+}) {
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const { collapsed } = useDesktopPageNav();
+  const location = useLocation();
+  const returning = useDestinationReturnActive();
+  const listIndex =
+    indexPath === HOME_PATH || indexPath === DIRECT_PATH || indexPath === ACTIVITY_PATH;
+  const inline =
+    matchesIndexPath(location.pathname, indexPath) &&
+    (phone || (listIndex && collapsed)) &&
+    (returning || isDestinationPageVisit(readDestinationVisit(location.state)));
   return (
-    <SectionPageRoot navId={navId} nav={<CollapsiblePageNav>{nav}</CollapsiblePageNav>}>
-      <Outlet />
+    <SectionPageRoot
+      navId={navId}
+      nav={inline ? undefined : <CollapsiblePageNav>{nav}</CollapsiblePageNav>}
+    >
+      {inline ? <Page data-inline-section-nav="">{nav}</Page> : <Outlet />}
     </SectionPageRoot>
   );
 }
@@ -207,3 +236,5 @@ export function JoinAddressPage() {
     </Page>
   );
 }
+
+export { DestinationRoute } from '../navigation/DestinationRoute';

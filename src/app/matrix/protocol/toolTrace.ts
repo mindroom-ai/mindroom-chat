@@ -12,6 +12,8 @@ export type ToolTraceEvent = {
   ended_at?: unknown;
   // The provider's ID of the call, which a secret request names (secretRequest.ts `anchor`).
   tool_call_id?: unknown;
+  // On completion, the shell job that took over observation of this nested call.
+  background_job_id?: unknown;
   // True on a completed call that did not succeed (an error, refusal, denial, cancellation or
   // interruption; its result says which).
   is_error?: unknown;
@@ -71,6 +73,39 @@ export const toolTraceCallId = (event: ToolTraceEvent | undefined): string | und
   typeof event?.tool_call_id === 'string' && event.tool_call_id !== ''
     ? event.tool_call_id
     : undefined;
+
+/** Pair legacy audit starts with their completions; v2 frames already represent separate executions. */
+export const resolveAuditToolCalls = <T extends ToolTraceEvent>(
+  content: Record<string, unknown>,
+  frames: readonly T[]
+): readonly (T | undefined)[] => {
+  if (isToolTraceV2(content)) return frames;
+  const calls: (T | undefined)[] = [...frames];
+  const outstanding = new Map<string, number[]>();
+  for (const [index, frame] of frames.entries()) {
+    const name = frame.tool_name;
+    const id = typeof name === 'string' && name ? toolTraceCallId(frame) : undefined;
+    if (!id) continue;
+    const key = JSON.stringify([id, name]);
+    const starts = outstanding.get(key) ?? [];
+    if (frame.type === 'tool_call_started') {
+      starts.push(index);
+      outstanding.set(key, starts);
+    } else if (frame.type === 'tool_call_completed' || frame.type === undefined) {
+      const start = starts.shift();
+      if (start === undefined) continue;
+      calls[index] = {
+        ...calls[start],
+        ...frame,
+        type: frame.type,
+        background_job_id: frame.background_job_id,
+      };
+      calls[start] = undefined;
+      if (!starts.length) outstanding.delete(key);
+    }
+  }
+  return calls;
+};
 
 /**
  * The tool calls a reply runs now: those its trace still shows as started. A stream that ended

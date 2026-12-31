@@ -18,6 +18,7 @@ import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';
 import { getMeetingDetectionAtom } from '../../preferences/meetingDetection';
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
+import { getSpaceOpeningPagesAtom } from '../../preferences/spaceOpeningPage';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
 import {
@@ -78,13 +79,17 @@ vi.mock('../../search/recallSettings', () => {
 
 it('clears just the departing recall settings without loading the search feature', () => {
   const values = stubLocalStorage();
-  const key = (session: string) => getSessionScopedStorageKey(session, 'history-search-v1');
-  values.set(key('departing'), '{"mode":"keywords"}');
-  values.set(key('remaining'), '{"mode":"keywords"}');
+  const placeholder = '{"mode":"keywords","unchosen":true}';
+  for (const session of ['departing', 'remaining']) {
+    values.set(getSessionScopedStorageKey(session, 'history-search-v1'), placeholder);
+    values.set(getSessionScopedStorageKey(session, 'history-search-notice-v1'), '1');
+  }
   clearSessionUiState('departing');
   expect(recallFeature.loaded).toBe(false);
-  expect(values.get(key('departing'))).toBeUndefined();
-  expect(values.get(key('remaining'))).toBe('{"mode":"keywords"}');
+  expect([...values]).toEqual([
+    [getSessionScopedStorageKey('remaining', 'history-search-v1'), placeholder],
+    [getSessionScopedStorageKey('remaining', 'history-search-notice-v1'), '1'],
+  ]);
 });
 
 vi.mock('../../matrix/protocol/longText', () => ({
@@ -150,6 +155,23 @@ it('forgets local meeting detection only for the departing Matrix session', () =
   expect(values.has(`meetingDetection:${departing}`)).toBe(false);
   expect(store.get(getMeetingDetectionAtom(departing))).toEqual({ enabled: false, roomId: null });
   expect(store.get(getMeetingDetectionAtom(remaining))).toEqual(pref);
+});
+
+it('forgets opening pages only for the departing Matrix session', () => {
+  const values = stubLocalStorage();
+  const departing = createSessionId('https://one.example', '@alice:example.org');
+  const remaining = createSessionId('https://two.example', '@alice:example.org');
+  const spaceId = '!garden:example.org';
+  const store = createStore();
+  store.set(getSpaceOpeningPagesAtom(departing), spaceId, 'threads');
+  store.set(getSpaceOpeningPagesAtom(remaining), spaceId, 'overview');
+
+  clearSessionUiState(departing);
+
+  expect([...values.keys()]).toEqual([`spaceOpeningPage:${remaining}`]);
+  expect(store.get(getSpaceOpeningPagesAtom(departing)).has(spaceId)).toBe(false);
+  expect(store.get(getSpaceOpeningPagesAtom(remaining)).get(spaceId)).toBe('overview');
+  clearSessionUiState(remaining);
 });
 
 const seed = (values: Map<string, string>, keys: string[]): string[] => {

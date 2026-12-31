@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import { EventEmitter } from 'node:events';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startUpdater, type AutoUpdaterLike } from '../../../../electron/main/updater';
-import { TAKE_OVER_TIMEOUT_MS } from '../../config/appUpdate';
+import { UPDATE_ATTEMPT_TIMEOUT_MS } from '../../config/appUpdate';
 import type { DesktopShellEvent, DesktopUpdateBridge } from '../../lib/desktopBridge';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { tourAtom } from '../../navigation/tourState';
@@ -821,7 +822,9 @@ describe('About tour', () => {
       renderer = create(
         <Provider store={store}>
           <ScreenSizeProvider value={screenSize}>
-            <About {...callbacks} />
+            <DestinationTestProvider>
+              <About {...callbacks} />
+            </DestinationTestProvider>
           </ScreenSizeProvider>
         </Provider>
       );
@@ -906,6 +909,7 @@ describe('About tour', () => {
 });
 
 describe('About Mac app', () => {
+  const fetchReleases = vi.fn(() => new Promise<Response>(() => undefined));
   const macTile = (renderer: ReactTestRenderer) =>
     renderer.root.findAllByProps({ 'data-setting-id': 'macApp' });
 
@@ -915,10 +919,7 @@ describe('About Mac app', () => {
     mocks.config = { macApp: { offer: true } };
     resetMacAppDownloadUrlForTests();
     // GitHub's list of releases never answers here: the download stays on the releases page.
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => new Promise<Response>(() => undefined))
-    );
+    vi.stubGlobal('fetch', fetchReleases);
   });
 
   afterEach(() => {
@@ -962,6 +963,53 @@ describe('About Mac app', () => {
       MAC_APP_BREW_COMMAND
     );
     mac.unmount();
+  });
+
+  it.each([
+    ['https://chat.example.com/download/MindRoom-Chat.dmg', false],
+    ['http://example.com/Chat.dmg', true],
+  ])('shows the right download and Homebrew controls for %s', (downloadUrl, publicApp) => {
+    mocks.isMacOS.mockReturnValue(true);
+    mocks.config = { macApp: { offer: true, downloadUrl } };
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(<About requestClose={vi.fn()} />);
+    });
+    const download = renderer.root.findByProps({ 'data-mac-app-download': 'about' });
+    expect(download.props.href).toBe(publicApp ? MAC_APP_RELEASES_URL : downloadUrl);
+    const copy = renderer.root
+      .findAllByType('button')
+      .some((button) => button.props['data-mac-app-copy-brew'] === '');
+    expect(copy).toBe(publicApp);
+    const [tile] = macTile(renderer);
+    const command = tile?.findAllByType('span').map((text) => text.children.join(''));
+    if (publicApp) {
+      expect(command).toContain(MAC_APP_BREW_COMMAND);
+      expect(fetchReleases).toHaveBeenCalledOnce();
+    } else {
+      expect(command).not.toContain(MAC_APP_BREW_COMMAND);
+      expect(fetchReleases).not.toHaveBeenCalled();
+    }
+    renderer.unmount();
+  });
+
+  it('keeps the deployment download below the description in the phone layout', () => {
+    const downloadUrl = 'https://downloads.example.com/MindRoom-Chat.dmg';
+    mocks.isMacOS.mockReturnValue(true);
+    mocks.config = { macApp: { offer: true, downloadUrl } };
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <ScreenSizeProvider value={ScreenSize.Mobile}>
+          <About requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      );
+    });
+    const [tile] = macTile(renderer);
+    const under = tile?.findByProps({ 'data-slot': 'under' });
+    expect(under?.findByProps({ 'data-mac-app-download': 'about' }).props.href).toBe(downloadUrl);
+    expect(fetchReleases).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
   });
 
   it.each([
@@ -1207,7 +1255,7 @@ describe('About app updates', () => {
       stop();
       appUpdate.setAppUpdate();
       // Settle any shared install left pending by a failed assertion.
-      await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(UPDATE_ATTEMPT_TIMEOUT_MS);
       visibility.mockRestore();
       vi.unstubAllGlobals();
       vi.useRealTimers();
@@ -1220,7 +1268,7 @@ describe('About app updates', () => {
     });
   const waitForRestart = () =>
     act(async () => {
-      await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(UPDATE_ATTEMPT_TIMEOUT_MS);
     });
   const updateFound = "An update is available. You can restart here once it's ready.";
 
@@ -1283,7 +1331,7 @@ describe('About app updates', () => {
         }
 
         await act(async () => {
-          await vi.advanceTimersByTimeAsync(TAKE_OVER_TIMEOUT_MS);
+          await vi.advanceTimersByTimeAsync(UPDATE_ATTEMPT_TIMEOUT_MS);
           if (restoreWithSettlement) publish(FIRST);
         });
         expect(statusText(row)).toBe(description);

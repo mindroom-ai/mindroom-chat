@@ -12,6 +12,7 @@ import { isRestartMarkerLine } from '../../matrix/protocol/restartMarker';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { isRecord } from '../../lib/isRecord';
 import { revealDirectionControls } from '../../ui/directional';
+import { parseToolApprovalContent } from '../../matrix/protocol/toolApproval';
 import { stripPreviewMath } from './previewMath';
 
 export const VOICE_MESSAGE_PREVIEW_TEXT = 'Voice message';
@@ -359,6 +360,20 @@ const resolvePreview = (
     return { text: VOICE_MESSAGE_PREVIEW_TEXT, localization: { kind: 'voice' } };
   }
 
+  const approval = parseToolApprovalContent('m.room.message', content);
+  if (approval) {
+    const label = {
+      pending: '🔒 Approval required',
+      approved: 'Approved',
+      denied: 'Denied',
+      expired: 'Expired',
+    };
+    return {
+      text: `${label[approval.status]}: ${tidy(boundPreviewSource(approval.toolName))}`,
+      localization: undefined,
+    };
+  }
+
   // A canvas request's body is the fallback for other Matrix clients; Chat names the canvas.
   const canvasTitle = readCanvasNoticeTitle(previewContent);
   if (canvasTitle) return { text: canvasTitle, localization: undefined };
@@ -450,18 +465,15 @@ export const getLocalizedThreadMessagePreviewText = (
   return localizeThreadPreview(text, localization, t);
 };
 
-const MATRIX_USER_ID_CANDIDATE = /@[^\s:]+:\S+/;
-const MATRIX_USER_ID_CANDIDATE_GLOBAL = new RegExp(MATRIX_USER_ID_CANDIDATE, 'g');
+const MATRIX_USER_ID_CANDIDATE_REGEXP = /@[^\s:]+:\S+/g;
 const MATRIX_USER_ID_TRAILING_PUNCTUATION_REGEXP = /[.,!?;:)\]}'"`*_~>]+$/;
-
-export const hasMatrixUserId = (text: string): boolean => MATRIX_USER_ID_CANDIDATE.test(text);
 
 export const replaceMatrixUserIds = (
   text: string,
   resolveDisplayName: (userId: string) => string | undefined,
   prefix = ''
 ): string =>
-  text.replace(MATRIX_USER_ID_CANDIDATE_GLOBAL, (candidate) => {
+  text.replace(MATRIX_USER_ID_CANDIDATE_REGEXP, (candidate) => {
     const exactDisplayName = resolveDisplayName(candidate);
     if (exactDisplayName) return `${prefix}${exactDisplayName}`;
 

@@ -46,7 +46,12 @@ import {
   getThreadSummaryInfosFromEventSources,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
+import {
+  cloneEventData,
+  getSerializedRelationEvent,
+  getShallowSerializedReplacementEvent,
+  isSameSenderEditEvent,
+} from '../../matrix/editEvent';
 import { findPlacedEvent, getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
 import {
@@ -75,6 +80,12 @@ import {
   stripRedactedRelationsFromRawEvent,
   type RelationSnapshotMode,
 } from '../../matrix/eventRevision';
+
+import {
+  createThreadRetryMapper,
+  forgetThreadReaderRetry,
+  type ThreadReaderDomain,
+} from './threadReaderRetry';
 
 // The cache store owns write admission; the repository only serializes events.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
@@ -159,13 +170,14 @@ export {
 export const createPreferLiveEventMapper =
   (
     room: Room,
-    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent
+    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent,
+    mapUnplaced = mapEvent
   ): ((rawEvent: Partial<IEvent>) => MatrixEvent) =>
   (rawEvent) => {
     const eventId = typeof rawEvent.event_id === 'string' ? rawEvent.event_id : undefined;
     const liveEvent = eventId ? room.findEventById(eventId) : undefined;
     if (!liveEvent) {
-      const mappedEvent = mapEvent(rawEvent);
+      const mappedEvent = mapUnplaced(rawEvent);
       const redactedBecause = rawEvent.unsigned?.redacted_because;
       if (redactedBecause) {
         // Mapping a historical observation must not give a reply or redaction a timeline position.
@@ -176,6 +188,20 @@ export const createPreferLiveEventMapper =
 
     return mergeSameIdEventRevision({ liveEvent, rawEvent, mapEvent, room });
   };
+
+export const createThreadReaderEventMapper = (
+  mx: MatrixClient,
+  room: Room,
+  threadId: string,
+  domain: ThreadReaderDomain,
+  mapper = mx.getEventMapper(),
+  pageTimestamps?: WeakMap<MatrixEvent, number>
+) =>
+  createPreferLiveEventMapper(
+    room,
+    mapper,
+    createThreadRetryMapper(mx, room, threadId, domain, mapper, pageTimestamps)
+  );
 
 type SaveThreadEventsToCache = (
   ...args: Parameters<typeof saveThreadEventsToCacheCommitted>
@@ -900,7 +926,7 @@ const collectSnapshotAttachmentOwners = (
   const baseAttachmentOwners = new Set<string>();
   const snapshots = rawEvents.map((raw) => {
     const event = decode(raw);
-    const replacement = getSerializedRelationEvent(new MatrixEvent(raw), RelationType.Replace);
+    const replacement = getShallowSerializedReplacementEvent(new MatrixEvent(raw));
     if (replacement) {
       const decoded = decode(replacement.event);
       if (isSameSenderEditEvent(event, decoded)) {
@@ -915,11 +941,18 @@ const collectSnapshotAttachmentOwners = (
     .filter(
       (message) => !message.redacted && (message.attachments.length > 0 || !!message.revisionId)
     )
-    .map((message) =>
-      message.attachments.length || baseAttachmentOwners.has(message.eventId)
+    .map((message) => {
+      // The scratch events borrow snapshot content. Only encrypted file metadata
+      // can carry a nested reference out into the queued attachment write.
+      for (const attachment of message.attachments) {
+        if (attachment.encryptedFile) {
+          attachment.encryptedFile = cloneEventData(attachment.encryptedFile);
+        }
+      }
+      return message.attachments.length || baseAttachmentOwners.has(message.eventId)
         ? message
-        : { ...message, requiresExistingReference: true as const }
-    );
+        : { ...message, requiresExistingReference: true as const };
+    });
 };
 
 const isCachedSummaryRevision = (
@@ -1118,7 +1151,6 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
 
 export type RoomEventCacheSnapshotWrite = {
   rawEvents: Partial<IEvent>[];
-  sourceEventCount: number;
   beforeTokenForEarliest?: string | null;
   write: Promise<void | boolean>;
 };
@@ -1182,7 +1214,6 @@ export const persistRoomEventCacheSnapshot = ({
 
   return {
     rawEvents,
-    sourceEventCount: snapshot.events.length,
     beforeTokenForEarliest,
     write,
   };
@@ -1225,6 +1256,7 @@ export const rememberEventCacheWriteLease = (
   event: MatrixEvent,
   lease: CacheStoreWriteLease
 ): void => {
+  forgetThreadReaderRetry(event);
   if (!eventWriteLeases.has(event))
     eventWriteLeases.set(event, lease.signal ? { ...lease, signal: undefined } : lease);
 };
@@ -1479,7 +1511,6 @@ export const persistRoomChunkWithPreferLive = async ({
   );
   return {
     rawEvents: roomSave.rawEvents,
-    sourceEventCount: roomEvents.length,
     beforeTokenForEarliest: roomSave.beforeTokenForEarliest,
     write,
     events: resolvedEvents,

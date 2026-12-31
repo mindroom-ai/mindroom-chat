@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DestinationTestProvider } from '../../navigation/test-utils/DestinationTestProvider';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, within } from '@testing-library/react';
@@ -110,10 +111,12 @@ describe('room and space settings dialog', () => {
     act(() =>
       root.render(
         <Provider store={store}>
-          <ScreenSizeProvider value={size}>
-            <Opener />
-            <RoomSettingsRenderer />
-          </ScreenSizeProvider>
+          <DestinationTestProvider>
+            <ScreenSizeProvider value={size}>
+              <Opener />
+              <RoomSettingsRenderer />
+            </ScreenSizeProvider>
+          </DestinationTestProvider>
         </Provider>
       )
     );

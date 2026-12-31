@@ -21,6 +21,7 @@ import { isAtHeldListEnd } from './timelineLiveEnd';
 import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
+import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { getFocusedRoomEventIndex } from '../event-store/timeline/timelinePagination';
 import {
   ROOM_FOCUS_OBSERVER_HARD_TIMEOUT_MS,
@@ -89,6 +90,11 @@ export interface RoomFocusScrollControllerOptions {
   /** The row of each loaded event that a closed fold of the room's rows holds, by event ID. */
   foldedRows?: ReadonlyMap<string, number>;
   threadTimelineTick: number;
+  threadFocusDivider?: {
+    unreadId: string | undefined;
+    canPreserve: () => boolean;
+    commitTileSize: (tile: HTMLElement) => void;
+  };
   threadUserScrolled?: boolean;
   timelineAtLiveEnd: boolean;
   unreadInfo?: { inLiveTimeline: boolean; readUptoEventId: string; scrollTo?: boolean };
@@ -434,6 +440,8 @@ const useThreadJumpTarget = (o: Options) => {
     threadTimelineTick,
     threadTargets,
   } = o;
+  const [placingRestore, setPlacingRestore] = useState<number>();
+  const pending = threadTargets.getPending();
   useLayoutEffect(() => {
     if (!threadId) return;
     const target = threadTargets.getPending();
@@ -441,10 +449,12 @@ const useThreadJumpTarget = (o: Options) => {
     const { requestId, eventId, restoreOffset, align } = target;
     const startsAtTop = align === 'start' || restoreOffset !== undefined;
     if (restoreOffset !== undefined && threadUserScrolled) {
+      setPlacingRestore(undefined);
       threadTargets.complete(requestId, false);
       return;
     }
     if (target.threadId !== threadId) {
+      setPlacingRestore(undefined);
       threadTargets.discard(requestId);
       return;
     }
@@ -466,11 +476,14 @@ const useThreadJumpTarget = (o: Options) => {
       });
     }
     if (row || target.attempts >= THREAD_TARGET_ATTEMPTS) {
+      setPlacingRestore(undefined);
       threadTargets.complete(requestId, !!row);
       return;
     }
-    if (startsAtTop) scrollThreadEventIntoView?.(eventId, 'start');
-    else scrollThreadEventIntoView?.(eventId);
+    if (startsAtTop) {
+      if (scrollThreadEventIntoView?.(eventId, 'start') && restoreOffset !== undefined)
+        setPlacingRestore(requestId);
+    } else scrollThreadEventIntoView?.(eventId);
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
@@ -487,6 +500,86 @@ const useThreadJumpTarget = (o: Options) => {
     threadTargets,
     threadTimelineTick,
   ]);
+  // A virtual jump to the row start is provisional, not a reading place to paint.
+  return (
+    !threadUserScrolled && placingRestore !== undefined && pending?.requestId === placingRestore
+  );
+};
+
+/** Account only for the new divider inside an already visible focus tile. */
+const useThreadFocusDivider = (o: Options) => {
+  const anchor = useRef<{
+    focus: RoomTimelineFocusItem;
+    tile: HTMLElement;
+    offset: number;
+    scrollTop: number;
+    remeasured?: true;
+  }>(undefined);
+  useLayoutEffect(() => {
+    const previous = anchor.current;
+    anchor.current = undefined;
+    const { threadFocusDivider, focusItem, scrollRef, bottomFollow } = o;
+    const eventId = focusItem?.eventId;
+    const scroller = scrollRef.current;
+    if (
+      !threadFocusDivider ||
+      !focusItem?.highlight ||
+      !eventId ||
+      !scroller?.isConnected ||
+      !o.alive() ||
+      o.threadTargets.getPending() ||
+      o.ownsHeldOffset?.() ||
+      bottomFollow?.isArmed() ||
+      bottomFollow?.canAutoWrite() === false ||
+      !threadFocusDivider.canPreserve()
+    )
+      return;
+    const { unreadId } = threadFocusDivider;
+    const inserted = unreadId === eventId;
+    if (inserted && previous?.focus !== focusItem) return;
+    if (!inserted && unreadId !== undefined) {
+      const indexes = o.threadEventIndexMapRef.current;
+      const dividerIndex = indexes.get(unreadId);
+      const targetIndex = indexes.get(eventId);
+      // Removing an earlier visible divider already offsets the insertion at the target.
+      // The ledger handles changes above the viewport.
+      if (dividerIndex === undefined || targetIndex === undefined || dividerIndex <= targetIndex)
+        return;
+    }
+    const row = getEventElementById(scroller, eventId);
+    const tile = row?.closest<HTMLElement>('[data-index]');
+    if (!row || !tile) return;
+    const rect = row.getBoundingClientRect();
+    // The virtualizer already accounts for changes above the tile.
+    const offset = rect.top - tile.getBoundingClientRect().top;
+    const { scrollTop } = scroller;
+    if (inserted) {
+      // A native scroll or ledger adjustment may have moved the viewport since the snapshot.
+      if (previous?.tile !== tile || previous.scrollTop !== scrollTop) return;
+      const delta = offset - previous.offset;
+      if (delta <= 0) return;
+      const roomBelow = scroller.scrollHeight - scroller.clientHeight - scrollTop;
+      if (!previous.remeasured && delta > roomBelow) {
+        // The tile grew, but later tiles can keep the old scroll range in place.
+        // Commit the measured list height before paint instead of waiting for the row observer.
+        anchor.current = { ...previous, remeasured: true };
+        threadFocusDivider.commitTileSize(tile);
+        return;
+      }
+      scroller.scrollBy({ top: delta, behavior: 'instant' });
+      return;
+    }
+    const view = readableScrollBounds(scroller);
+    const fullyReadable = rect.top >= view.top && rect.bottom <= view.bottom;
+    // A tall reply aligns at the readable start, with subpixel error.
+    const tallAtStart = rect.height > view.bottom - view.top && Math.abs(rect.top - view.top) <= 1;
+    if (
+      rect.height > 0 &&
+      (fullyReadable || tallAtStart) &&
+      getComputedStyle(row).visibility !== 'hidden'
+    )
+      anchor.current = { focus: focusItem, tile, offset, scrollTop };
+  });
 };
 
 /** How many frames a smooth bottom pin may run before it is finished at once. */
@@ -698,12 +791,13 @@ export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControll
   // Before paint.
   const endMarkerOpening = useUnreadMarkerOpening(options);
   useRoomFocusJump(options);
-  useThreadJumpTarget(options);
+  const placingThreadRestore = useThreadJumpTarget(options);
+  useThreadFocusDivider(options);
   useBottomPinRequests(options, endMarkerOpening);
   // After paint.
   useReaderGestures(options, endMarkerOpening);
   useFocusIndexTracking(options);
   useEditedRowInView(options);
   useLiveEndAtBottom(options);
-  return endMarkerOpening;
+  return { endMarkerOpening, placingThreadRestore };
 };

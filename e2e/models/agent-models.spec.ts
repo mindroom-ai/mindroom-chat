@@ -91,12 +91,12 @@ test('a thread switches to another model from the picker, and the choice survive
   await expect(secondRow).toContainText(second.displayName);
 
   // After a reload the chip discovers the thread's model again. The picker collects
-  // answers for its whole discovery window (MODEL_TIMEOUT, 12 s) before it shows one.
+  // answers for its whole discovery window (MODEL_DISCOVERY_TIMEOUT, 12 s) before it shows one.
   await openThread(page, stack, rootId);
   await expect(chip).toHaveText(second.displayName, { timeout: 45_000 });
 });
 
-test('a thread runs a model at the reasoning level picked from its own row @webkit', async ({
+test('a thread runs a staged model at the chosen reasoning level @webkit', async ({
   page,
   stack,
 }) => {
@@ -121,15 +121,19 @@ test('a thread runs a model at the reasoning level picked from its own row @webk
   const models = page.getByRole('grid', { name: 'Models' });
   const row = models.getByRole('button', { name: named(think.displayName) });
   await expect(row).toBeVisible({ timeout: 60_000 });
-  await models.getByRole('button', { name: `Effort for ${think.displayName}` }).click();
-  const levels = page.getByRole('radiogroup', { name: `Effort for ${think.displayName}` });
-  await expect(levels.getByRole('radio')).toHaveText(['Low', 'MediumDefault', 'High']);
+  await row.click();
+  await expect(row).toContainText('Selected');
+  const levels = page.getByRole('group', { name: `Effort for ${think.displayName}` });
+  await expect(levels.getByRole('button')).toHaveText(['Low', 'Medium', 'High']);
   const applied = page.locator('[data-model-change="set"]');
   await expect(chip).toHaveText(UNCHOSEN);
   await expect(applied).toHaveCount(0);
-  await expect(levels.getByRole('radio', { name: 'Medium, default' })).toBeFocused();
-  await page.keyboard.press('ArrowDown');
+  await expect(
+    levels.getByRole('button', { name: 'Medium, default', pressed: true })
+  ).toBeFocused();
+  await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
+  await expect(models).toBeHidden();
   await expect(chip).toHaveText(`${think.displayName} · High`, { timeout: 60_000 });
   await expect(applied).toHaveText([`Model set${think.displayName} · High`], { timeout: 60_000 });
   await footer.getByRole('button', { name: 'Hide formatting', exact: true }).click();

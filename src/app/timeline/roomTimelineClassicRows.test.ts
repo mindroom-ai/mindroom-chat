@@ -1,10 +1,11 @@
-import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
-import { describe, expect, it, vi } from 'vitest';
 import {
-  buildClassicRoomRowEntries,
-  countsRoomRows,
-  placeClassicWindow,
-} from './roomTimelineClassicRows';
+  anchorTimelineWindow,
+  captureTimelineRows,
+  resolveTimelineWindow,
+} from '../event-store/timeline/timelinePagination';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { describe, expect, it, vi } from 'vitest';
+import { buildClassicRoomRowEntries } from './roomTimelineClassicRows';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import { shouldRenderUnreadDividerAt } from '../event-store/timeline/timelineScrollUtils';
 import { defined } from '../../test/utils/defined';
@@ -163,64 +164,15 @@ describe('buildClassicRoomRowEntries', () => {
   });
 });
 
-describe('placeClassicWindow', () => {
-  const rows = (...eventIds: string[]) =>
-    eventIds.map((eventId, absoluteIndex) => ({
-      event: event(eventId, absoluteIndex),
-      absoluteIndex,
-    }));
-  const shown = rows('$a', '$b', '$c', '$d');
-  const chain = [{}, {}] as EventTimeline[];
-  const at = (range: { start: number; end: number }, linkedTimelines = chain) => ({
-    linkedTimelines,
-    range,
-  });
-  // A page of history with two replies joins above, a live row below.
-  const paged = rows('$old', '$r1', '$r2', '$a', '$b', '$c', '$d', '$new');
-  const range = { start: 1, end: 3 };
-  const previous = { source: range, chain, range, firstRowId: '$b' };
-
-  it('keeps the first row of a window nobody moved when rows join above it', () => {
-    // The page grew the chain; the window kept its values.
-    expect(
-      placeClassicWindow(previous, at({ ...range }, [{} as EventTimeline, ...chain]), paged, 6)
-    ).toEqual({
-      start: 4,
-      end: 6,
-    });
-    expect(placeClassicWindow(previous, at(previous.range), paged, 6)).toEqual({
-      start: 4,
-      end: 6,
-    });
-  });
-
-  it('moves a window set over the rows of the last commit with its first row', () => {
-    // A pager widened the window up in the render the page arrived in.
-    expect(placeClassicWindow(previous, at({ start: 0, end: 3 }), paged, 6)).toEqual({
-      start: 3,
-      end: 6,
-    });
-    // Without rows joining, even one ending at the room timeline's row count stays.
-    expect(placeClassicWindow(previous, at({ start: 0, end: 3 }), shown, 3)).toEqual({
-      start: 0,
-      end: 3,
-    });
-  });
-
-  it('takes a window over other history, or one counting room rows at its newest, from the start', () => {
-    expect(
-      placeClassicWindow(previous, at({ start: 0, end: 2 }, [{}] as EventTimeline[]), paged, 6)
-    ).toEqual({ start: 0, end: 2 });
-    expect(placeClassicWindow(undefined, at({ start: 1, end: 3 }), shown, 3)).toEqual({
-      start: 2,
-      end: 4,
-    });
-    expect(
-      placeClassicWindow(previous, countsRoomRows(at({ start: 1, end: 3 })), shown, 3)
-    ).toEqual({ start: 2, end: 4 });
-    expect(placeClassicWindow(undefined, at({ start: 0, end: 4 }), shown, 4)).toEqual({
-      start: 0,
-      end: 4,
-    });
-  });
+it('keeps both Classic boundary rows through merged replies, including after a pager moves the first', () => {
+  const rows = ['$a', '$b', '$c', '$d'].map((id) => event(id, 0));
+  const merged = ['$old', '$r1', '$r2', '$a', '$b', '$c', '$d', '$new'].map((id) => event(id, 0));
+  const shown = (start: number, source = merged) => {
+    const window = anchorTimelineWindow(captureTimelineRows(rows), { start, end: 3 }, false, true);
+    const range = resolveTimelineWindow(window, source, false, 3, true);
+    return source.slice(range.start, range.end).map((row) => row.getId());
+  };
+  expect(shown(1)).toEqual(['$b', '$c']);
+  expect(shown(0)).toEqual(['$a', '$b', '$c']);
+  expect(shown(0, rows)).toEqual(['$a', '$b', '$c']);
 });

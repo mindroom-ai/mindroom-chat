@@ -1,31 +1,19 @@
+import type { TourStepId } from '../destinations/destinationDefinitions';
+export type { TourStepId } from '../destinations/destinationDefinitions';
 import { atom } from 'jotai';
 
 /** How much of the tour plays: its first eight steps (about a minute) or all of it (about five). */
 export type TourLevel = 'quick' | 'full';
 
 /** Names a step of the tour; its title and text are `tour.steps.<id>` in the catalogs. */
-export type TourStepId =
-  | 'conversation'
-  | 'start'
-  | 'reply'
-  | 'title'
-  | 'order'
-  | 'states'
-  | 'resolve'
-  | 'filters'
-  | 'snooze'
-  | 'pinAndTag'
-  | 'views'
-  | 'activity';
-
 /** A request to open the interface tour at a level, optionally starting on a specific step. */
-export type TourRequest = { level: TourLevel; initialStep?: TourStepId };
+export type TourRequest = { level: TourLevel; initialStep?: TourStepId; presentationOnly?: true };
 
 /** The open interface tour (src/app/tour/) and its request; undefined while it is closed. */
 export const tourAtom = atom<TourRequest | undefined>(undefined);
 
-/** Whether the Help & guides menu (src/app/tour/HelpMenu.tsx) is open; ContextualTipNotice hides while it is. */
-export const helpMenuOpenAtom = atom(false);
+/** Help & guides is closed, open at its default (`true`), or open at the given button. */
+export const helpMenuOpenAtom = atom<boolean | HTMLElement>(false);
 
 /**
  * The accounts (session IDs, matrix/session/sessions.ts) that answered the offer of the tour

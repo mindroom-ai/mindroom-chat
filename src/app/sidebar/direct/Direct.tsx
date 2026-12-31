@@ -1,6 +1,6 @@
+import { useOpenDestination } from '../../navigation/destinationContext';
 import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { KitButton } from '../../ui/kit/Button';
 import { PageNav, PageNavContent, PageNavHeader } from '../../ui/page/Page';
 import { NavCategory, NavEmptyLayout } from '../../ui/nav/NavItem';
@@ -15,7 +15,7 @@ import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { RecentlyOpenedNavCategory } from '../threads/RecentlyOpenedNavCategory';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { MenuGroup } from '../../ui/MenuEntry';
-import { getDirectCreatePath, getDirectRoomPath } from '../../routes/pathUtils';
+import { getDirectRoomPath } from '../../routes/pathUtils';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
 import { useDirectRooms } from './useDirectRooms';
 import { useRoomListShortcuts } from '../useRoomListShortcuts';
@@ -24,7 +24,7 @@ import { useRoomListShortcuts } from '../useRoomListShortcuts';
 export function Direct() {
   const client = useMatrixClient();
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const openDestination = useOpenDestination();
   const dmRooms = useDirectRooms();
   const notificationPreferences = useRoomsNotificationPreferencesContext();
   const activeRoomId = useSelectedRoom();
@@ -73,7 +73,10 @@ export function Direct() {
               </Text>
             }
             options={
-              <KitButton fill="Solid" onClick={() => void navigate(getDirectCreatePath())}>
+              <KitButton
+                fill="Solid"
+                onClick={() => openDestination({ destination: 'page/direct-create' })}
+              >
                 <Text as="span" size="B300" truncate>
                   {t('nav.directMessage')}
                 </Text>

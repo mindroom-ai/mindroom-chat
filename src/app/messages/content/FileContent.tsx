@@ -81,10 +81,6 @@ export function DockAttachmentButton({ descriptor }: { descriptor: AttachmentDes
   const owner = descriptor.source.owner;
   if (!context || !closeForDock || owner?.roomId !== context.roomId || owner.redacted) return null;
   const label = t('sharedUi.attachmentViewer.dock');
-  const dock = () => {
-    context.dock(descriptor, mode);
-    closeForDock();
-  };
   const compactInHeader = descriptor.kind !== 'pdf' && descriptor.kind !== 'xlsx';
   return (
     <Chip
@@ -94,7 +90,9 @@ export function DockAttachmentButton({ descriptor }: { descriptor: AttachmentDes
       title={compactInHeader ? label : undefined}
       radii="300"
       variant="Primary"
-      onClick={dock}
+      onClick={() => {
+        if (context.dock(descriptor, mode)) closeForDock();
+      }}
     >
       {compactInHeader && <Icon src={SplitIcon} size="200" aria-hidden="true" data-directional />}
       <Text as="span" size="B300">

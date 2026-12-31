@@ -48,12 +48,12 @@ const stateEvent = (type: string, content: Record<string, unknown>) =>
     content,
   });
 
-/** A room of the room version `roomVersion` with these power levels, as its member sees it. */
-const roomWith = (roomVersion: string, powerLevels: Record<string, unknown>) => {
+/** A room with these power levels, as its member sees it, possibly before its create event. */
+const roomWith = (roomVersion: string | undefined, powerLevels: Record<string, unknown>) => {
   const client = createClient({ baseUrl: 'https://example.org', userId: MEMBER });
   const room = new Room('!lobby:example.org', client, MEMBER);
   room.currentState.setStateEvents([
-    stateEvent('m.room.create', { room_version: roomVersion }),
+    ...(roomVersion ? [stateEvent('m.room.create', { room_version: roomVersion })] : []),
     stateEvent('m.room.power_levels', powerLevels),
   ]);
   return room;
@@ -194,11 +194,26 @@ describe('getRoomPermissions', () => {
 
   it('has a change of power levels in the next read', () => {
     const room = roomWith('11', { users_default: 0, events_default: 0 });
-    expect(getRoomPermissions(room).event('m.room.message', MEMBER)).toBe(true);
+    const before = getRoomPermissions(room);
+    expect(before.event('m.room.message', MEMBER)).toBe(true);
     room.currentState.setStateEvents([
       stateEvent('m.room.power_levels', { events_default: 0, events: { 'm.room.message': 50 } }),
     ]);
     expect(getRoomPermissions(room).event('m.room.message', MEMBER)).toBe(false);
+    expect(before.event('m.room.message', MEMBER)).toBe(true);
+  });
+
+  it('uses power levels before the create event and sees version 12 creator power on the next read', () => {
+    const room = roomWith(undefined, levels);
+    const before = getRoomPermissions(room);
+    expect(before.stateEvent('m.room.topic', MODERATOR)).toBe(true);
+    expect(before.stateEvent('m.room.topic', CREATOR)).toBe(false);
+
+    room.currentState.setStateEvents([stateEvent('m.room.create', { room_version: '12' })]);
+    const after = getRoomPermissions(room);
+    expect(after.stateEvent('m.room.topic', CREATOR)).toBe(true);
+    expect(after.stateEvent('m.room.topic', MEMBER)).toBe(false);
+    expect(before.stateEvent('m.room.topic', CREATOR)).toBe(false);
   });
 });
 

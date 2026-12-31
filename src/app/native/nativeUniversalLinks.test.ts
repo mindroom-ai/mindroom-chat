@@ -25,6 +25,7 @@ import {
   getAppPathFromUniversalLink,
   getWebOnlyUniversalLinkUrl,
   moveWaitingUniversalLinkAfterHash,
+  registerNativeDestinationOpener,
   setNativeAppPathNavigator,
 } from './nativeUniversalLinks';
 
@@ -107,6 +108,16 @@ describe('native Universal Links', () => {
     setNativeAppPathNavigator(undefined);
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    'mindroom://ui/settings/appearance?setting=messageSpacing',
+    'mindroom:/ui/settings/appearance?setting=messageSpacing',
+    U('/ui/settings/appearance?setting=messageSpacing'),
+  ])('accepts the same destination from native ingress %s', (url) => {
+    expect(getAppPathFromUniversalLink(url)).toBe('/ui/settings/appearance?setting=messageSpacing');
+    expect(getAppPathFromUniversalLink('mindroom://user@ui/page/usage')).toBeUndefined();
+    expect(getAppPathFromUniversalLink('https://untrusted.invalid/ui/page/usage')).toBeUndefined();
   });
 
   it('parses, sanitizes, and routes cold and warm Universal Links', async () => {
@@ -381,6 +392,53 @@ describe('native Universal Links', () => {
       );
       expect(navigate).toHaveBeenCalledWith(launchPath, PUSH_OUTSIDE);
     });
+  });
+
+  it('uses only the current account shell for warm destinations and still routes ordinary links', async () => {
+    await register();
+    const nav = vi.fn();
+    setNativeAppPathNavigator(nav);
+    const openBeforeSwitch = vi.fn();
+    const openAfterSwitch = vi.fn();
+    const unregisterBeforeSwitch = registerNativeDestinationOpener(openBeforeSwitch);
+    const unregisterAfterSwitch = registerNativeDestinationOpener(openAfterSwitch);
+    const destination = '/ui/settings/appearance';
+    try {
+      unregisterBeforeSwitch();
+      openUrl({ url: U(destination) });
+      expect(openBeforeSwitch).not.toHaveBeenCalled();
+      expect(openAfterSwitch).toHaveBeenCalledExactlyOnceWith(destination);
+      expect(nav).not.toHaveBeenCalled();
+
+      openUrl({ url: U(`/home/${R}`) });
+      expect(openAfterSwitch).toHaveBeenCalledTimes(1);
+      expect(nav).toHaveBeenCalledWith(paths.getHomeRoomPath(R), PUSH_OUTSIDE);
+
+      unregisterAfterSwitch();
+      openUrl({ url: U(destination) });
+      expect(openAfterSwitch).toHaveBeenCalledTimes(1);
+      expect(nav).toHaveBeenLastCalledWith(destination, PUSH_OUTSIDE);
+    } finally {
+      unregisterBeforeSwitch();
+      unregisterAfterSwitch();
+    }
+  });
+
+  it('starts a hash router on a cold Settings destination without dispatching it to the shell', async () => {
+    window.history.replaceState(null, '', '/');
+    const destination = '/ui/settings/server-accounts';
+    const open = vi.fn();
+    const unregister = registerNativeDestinationOpener(open);
+    try {
+      await register(U(destination));
+      expect(window.location.pathname).toBe(destination);
+      moveWaitingUniversalLinkAfterHash('/app/');
+      expect(window.location.pathname).toBe('/');
+      expect(window.location.hash).toBe(`#/app${destination}`);
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
   });
 
   it('hands waiting cold link once, and clears it on reset or SSO callback', async () => {

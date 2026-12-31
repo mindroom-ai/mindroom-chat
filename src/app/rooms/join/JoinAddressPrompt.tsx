@@ -20,7 +20,7 @@ import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
-import { getExplorePath } from '../../routes/pathUtils';
+import { useDestinationPageLink } from '../../destinations/destinationNavigator';
 import { JoinRoomRow, ROW_ACTION_ATTRIBUTE } from './JoinRoomRow';
 import { type JoinAddress, parseJoinAddress } from './joinAddress';
 import * as dialogCss from '../../ui/DialogChrome.css';
@@ -206,6 +206,7 @@ const moveFocus = (container: HTMLElement | null, field: HTMLElement | null, ste
  * Enter in the field joins or opens the pasted room.
  */
 export function JoinRoomPanel({ onOpen, onExplore }: JoinRoomPanelProps) {
+  const explore = useDestinationPageLink('page/explore');
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
   // The server hears of the text once typing pauses: an address typed one key at a time is not
@@ -290,7 +291,14 @@ export function JoinRoomPanel({ onOpen, onExplore }: JoinRoomPanelProps) {
       </SheetScrollArea>
       <div className={css.ExploreFooter}>
         <Text as="span" size="T200">
-          <Link to={getExplorePath()} onClick={onExplore} className={css.ExploreLink}>
+          <Link
+            {...explore}
+            onClick={(event) => {
+              onExplore?.();
+              explore.onClick(event);
+            }}
+            className={css.ExploreLink}
+          >
             {t('sharedUi.joinAddressPrompt.browseExplore')}
           </Link>
         </Text>

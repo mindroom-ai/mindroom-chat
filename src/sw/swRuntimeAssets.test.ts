@@ -19,7 +19,11 @@ const fakeCacheStorage = () => {
     keys: vi.fn(async () => [...entries.keys()].map((url) => new Request(url))),
     delete: vi.fn(async (request: Request) => entries.delete(request.url)),
   };
-  const storage = { open: vi.fn(async () => cache), delete: vi.fn(async () => true) };
+  const storage = {
+    open: vi.fn(async () => cache),
+    match: cache.match,
+    delete: vi.fn(async () => true),
+  };
   vi.stubGlobal('caches', storage);
   return { entries, storage };
 };
@@ -124,7 +128,10 @@ describe('fetchBuildAsset', () => {
   });
 
   it('still answers from the network when the cache cannot be opened', async () => {
-    vi.stubGlobal('caches', { open: vi.fn().mockRejectedValue(new Error('quota')) });
+    vi.stubGlobal('caches', {
+      match: vi.fn().mockRejectedValue(new Error('quota')),
+      open: vi.fn().mockRejectedValue(new Error('quota')),
+    });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer('chunk source')));
     const { event, kept } = assetEvent('https://app.example/assets/emoji-1a2b.js');
     expect(await (await fetchBuildAsset(event)).text()).toBe('chunk source');

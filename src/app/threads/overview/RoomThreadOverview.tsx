@@ -24,7 +24,7 @@ import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
 import { resolveSelectedPersonLabels, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { ThreadInfoPopover } from './ThreadInfoPopover';
 import { ThreadSearchBar, type ThreadSearchBarHandle } from './ThreadSearchBar';
-import { ThreadSortControl } from './ThreadSortControl';
+import { ThreadSortControl, ThreadSortLockIcon } from './ThreadSortControl';
 import type { CompactThreadLayout } from './compactRoomSections';
 import type { RoomsFacet, ThreadFilterView, UpdateThreadFilters } from './threadFilterFacets';
 import { useSavedViewsFacet, type SavedViewsControls } from './useSavedViewsFacet';
@@ -65,6 +65,7 @@ export type RoomThreadOverviewProps = {
   threadCount: number;
   totalThreadCount: number;
   countPending?: boolean | undefined;
+  hideCountTotal?: boolean;
   statusCounts?: StatusCounts;
   ignoredCount?: number;
   tagCounts?: Record<string, number>;
@@ -172,6 +173,7 @@ export function RoomThreadOverview({
   threadCount,
   totalThreadCount,
   countPending,
+  hideCountTotal = false,
   statusCounts,
   ignoredCount = 0,
   tagCounts,
@@ -273,14 +275,15 @@ export function RoomThreadOverview({
     { crossRoomDsl, hasMindroomAgents, grouped }
   );
 
-  const countSummary = filtersActive
-    ? t('mindroomUi.threads.roomThreadOverview.showingFilteredThreads', {
-        count: threadCount,
-        total: totalThreadCount,
-      })
-    : t('mindroomUi.threads.roomThreadOverview.showingAllThreads', {
-        count: threadCount,
-      });
+  const countSummary =
+    filtersActive && !hideCountTotal
+      ? t('mindroomUi.threads.roomThreadOverview.showingFilteredThreads', {
+          count: threadCount,
+          total: totalThreadCount,
+        })
+      : t('mindroomUi.threads.roomThreadOverview.showingAllThreads', {
+          count: threadCount,
+        });
   const filterSummary = state.forMe
     ? t('mindroomUi.threads.roomThreadOverview.forMeSummary', { summary: countSummary })
     : countSummary;
@@ -396,39 +399,38 @@ export function RoomThreadOverview({
           threadCount={threadCount}
           totalThreadCount={totalThreadCount}
           countPending={countPending}
+          hideCountTotal={hideCountTotal}
           staleCleanup={cleanup}
+          sortLock={
+            showFreeze
+              ? { label: freezeLabel, locked: isThreadSortFrozen, toggle: onToggleThreadSortFreeze }
+              : undefined
+          }
         />
         {onSelectLayout && (
           <ThreadLayoutPill layout={layout} showColumns={showColumns} onSelect={onSelectLayout} />
         )}
-        {!grouped && <ThreadSortControl state={state} onChange={onSortDirectionChange} />}
+        {!grouped && (
+          <ThreadSortControl
+            state={state}
+            onChange={onSortDirectionChange}
+            locked={showFreeze && isThreadSortFrozen}
+          />
+        )}
         {showFreeze && (
           <ToolbarTooltipButton
             label={freezeLabel}
             hint={freezeLabel}
             onClick={onToggleThreadSortFreeze}
-            className={classNames(css.ToggleButton, isThreadSortFrozen && css.PauseButtonActive)}
+            className={classNames(
+              css.ToggleButton,
+              css.ToolbarSortLock,
+              isThreadSortFrozen && css.PauseButtonActive
+            )}
             aria-pressed={isThreadSortFrozen}
             data-thread-sort-freeze="true"
           >
-            {/* Keep the shackle mounted so toggling the lock does not restart a gesture. */}
-            <svg
-              data-icon-motion="lock"
-              viewBox="0 0 24 24"
-              style={iconSizeStyle(14)}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6" />
-              <path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" />
-              <path
-                d={isThreadSortFrozen ? 'M8 11v-5a4 4 0 0 1 8 0' : 'M8 11v-4a4 4 0 1 1 8 0v4'}
-              />
-            </svg>
+            <ThreadSortLockIcon locked={isThreadSortFrozen} />
           </ToolbarTooltipButton>
         )}
         {forMeSwitch}

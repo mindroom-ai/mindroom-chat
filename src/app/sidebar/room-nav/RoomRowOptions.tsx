@@ -13,7 +13,8 @@ type RoomRowOptionsProps = {
   /** Anchor button-opened menus to the whole row when a disclosure trails the trigger. */
   buttonAnchorRef?: RefObject<HTMLElement | null>;
   anchor: RectCords | undefined;
-  onAnchorChange: (anchor: RectCords | undefined) => void;
+  /** A button-opened menu can anchor to the row but returns focus to the button. */
+  onAnchorChange: (anchor: RectCords | undefined, opener?: HTMLButtonElement) => void;
   renderMenu: (close: () => void) => ReactNode;
 };
 
@@ -29,7 +30,10 @@ export function RoomRowOptions({
   const menuOpen = anchor !== undefined;
   const closeMenu = () => onAnchorChange(undefined);
   const openFromButton = (event: MouseEvent<HTMLButtonElement>) =>
-    onAnchorChange((buttonAnchorRef?.current ?? event.currentTarget).getBoundingClientRect());
+    onAnchorChange(
+      (buttonAnchorRef?.current ?? event.currentTarget).getBoundingClientRect(),
+      event.currentTarget
+    );
 
   const menu = (
     <FocusTrap

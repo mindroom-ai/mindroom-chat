@@ -189,6 +189,15 @@ describe('forkTargetFor', () => {
     ).toBeUndefined();
     expect(forkTargetFor(makeEvent('$e', 1, '$p', false, { type: 'm.sticker' }))).toBeUndefined();
   });
+  it('does not let a marked notice become a fork point', () => {
+    expect(
+      forkTargetFor(
+        makeEvent('$card', 1, '$p', false, {
+          content: { msgtype: 'm.notice', 'io.mindroom.tool_approval': true },
+        })
+      )
+    ).toBeUndefined();
+  });
   it('preserves roomId from the event unless it matches currentRoomId', () => {
     const ev = makeEvent('$e', 1, '$p', false, { roomId: '!alpha:example.org' });
     expect(forkTargetFor(ev)).toEqual({
@@ -255,6 +264,15 @@ describe('latestForkPoint', () => {
       threadId: '$p',
       eventId: '$b',
     });
+  });
+
+  it('forks at a visible reply after the root is redacted, but not at the redacted root itself', () => {
+    const deleted = makeEvent('$p', 1, undefined, true, { redacted: true });
+    expect(latestForkPoint(roomWith(deleted, [a, b]), '$p')).toEqual({
+      threadId: '$p',
+      eventId: '$b',
+    });
+    expect(latestForkPoint(roomWith(deleted, []), '$p')).toBeUndefined();
   });
 
   it('is the root of a thread without replies', () => {

@@ -20,6 +20,8 @@ vi.mock('workbox-precaching', () => ({
 
     createHandlerBoundToURL = vi.fn(() => () => fetch('index.html'));
 
+    getCacheKeyForURL = () => 'https://app.example/index.html?__WB_REVISION__=test';
+
     install = precacheSpies.install;
 
     matchPrecache = precacheSpies.matchPrecache;

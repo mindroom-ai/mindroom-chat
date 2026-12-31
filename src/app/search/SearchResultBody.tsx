@@ -1,3 +1,4 @@
+import { MessageDestinationSourceContext } from '../rich-text/messageDestinationLinks';
 import React, { Fragment, useMemo } from 'react';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useTranslation } from 'react-i18next';
@@ -14,7 +15,7 @@ import { settingsAtom } from '../preferences/settings';
 import { getMemberDisplayName } from '../matrix/room';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import { MessageEvent, StateEvent } from '../matrix/types/room';
-import { getSearchResultOpenTarget } from './searchResultOpenTarget';
+import { getSearchResultOpenTarget, resolveSyncSearchHitThread } from './searchResultOpenTarget';
 import {
   getSearchResultEffectiveContent,
   getSearchResultLightweightCustomBody,
@@ -28,8 +29,6 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { readCallTranscript } from '../matrix/protocol/callTranscript';
 import { revealDirectionControls } from '../ui/directional';
 import { ThreadSummaryCard } from '../messages/thread-summary/ThreadSummaryCard';
-import { useThreadSummaryStateMap } from '../event-store/threads/threadSummaryState';
-import { useActiveSession } from '../matrix/session/useSessionStore';
 
 /** One search hit and the terms the server matched in it. */
 export type SearchResultBodyProps = {
@@ -96,13 +95,6 @@ const getStateHitText = (
   return undefined;
 };
 
-/** The current title of the thread a title hit names, from the titles this device keeps. */
-const useCurrentThreadTitle = (roomId: string, rootId: string | undefined) => {
-  const sessionId = useActiveSession()?.sessionId;
-  const titles = useThreadSummaryStateMap({ roomId, sessionId: rootId && sessionId });
-  return rootId ? titles.get(rootId) : undefined;
-};
-
 /** A reply quotes a message that search does not return, so the hit says so. */
 const quotesAnotherMessage = (content: Record<string, unknown>): boolean => {
   const relation = content['m.relates_to'] as
@@ -151,16 +143,10 @@ export function SearchResultBody({
     [client, room.roomId, authenticated, highlightRegex, openMention]
   );
 
-  const target = getSearchResultOpenTarget(event);
-  // A thread's titles list once (`collapseThreadTitleHits`), as the one it has now.
-  const currentTitle = useCurrentThreadTitle(
-    room.roomId,
-    target.threadTitle && target.threadRootId
-  );
-  if (currentTitle?.summaryText) {
+  if (item.threadSummary?.summaryText) {
     return (
       <ThreadSummaryCard
-        summaryInfo={currentTitle}
+        summaryInfo={item.threadSummary}
         renderBody={({ body }) => highlightText(revealDirectionControls(body), highlightRegex)}
       />
     );
@@ -172,6 +158,8 @@ export function SearchResultBody({
     return <MarkedText text={preview} highlightRegex={highlightRegex} />;
   }
 
+  const target = item.openTarget ?? getSearchResultOpenTarget(event);
+  const { threadRootId } = resolveSyncSearchHitThread(event, target, room);
   const edited = isSearchResultEdited(event);
   let body: React.ReactNode;
   // A call's transcript shows as its card, open at the match, whatever the length of its body.
@@ -198,6 +186,7 @@ export function SearchResultBody({
       <RenderMessageContent
         mEvent={matrixEvent}
         eventId={target.mainEventId}
+        threadId={threadRootId}
         roomId={room.roomId}
         eventType={event.type}
         msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
@@ -217,15 +206,17 @@ export function SearchResultBody({
   }
 
   return (
-    <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
-      {body}
-      {quotesAnotherMessage(content) && (
-        <Text size="T200" priority="300">
-          {t(
-            'mindroomUi.message-search.searchResultGroup.replyContextHiddenInSearchResultsOpenTheMessageFor'
-          )}
-        </Text>
-      )}
-    </Box>
+    <MessageDestinationSourceContext value={{ roomId: room.roomId, threadId: threadRootId }}>
+      <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
+        {body}
+        {quotesAnotherMessage(content) && (
+          <Text size="T200" priority="300">
+            {t(
+              'mindroomUi.message-search.searchResultGroup.replyContextHiddenInSearchResultsOpenTheMessageFor'
+            )}
+          </Text>
+        )}
+      </Box>
+    </MessageDestinationSourceContext>
   );
 }

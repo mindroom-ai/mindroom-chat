@@ -87,6 +87,37 @@ it('indexes and highlights collapsed HTML whitespace and literal code whitespace
   }
 });
 
+it('highlights the visible pills for indexed raw IDs while keeping prose offsets', () => {
+  const room = '!orchard:example.org';
+  const pair = `$OrchardReference (room ${room})`;
+  const body = `See ${room} and ${pair}, then orchard.`;
+  const root = pane(
+    `<div data-message-id="$row"><div data-find-searchable="body">See ` +
+      `<a data-find-source="${room}">#Garden</a> and ` +
+      `<a data-find-source="${pair}"><bdi>Message in #Garden</bdi></a>, then orchard.</div></div>`
+  );
+  const event = new MatrixEvent({
+    event_id: '$row',
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body },
+  });
+  const query = 'orchard';
+  const matches = buildTimelineFindIndex([{ event }], query);
+  expect(matches).toHaveLength(4);
+  const { all, activeRange } = collectPaneFindRanges(root, query, matches[2]);
+  expect(all.map(String)).toEqual([
+    '#Garden',
+    'Message in #Garden',
+    'Message in #Garden',
+    'orchard',
+  ]);
+  expect(activeRange).toBe(all[2]);
+  expect(collectPaneFindRanges(root, 'see !orchard', undefined).all.map(String)).toEqual([
+    'See #Garden',
+  ]);
+  expect(collectPaneFindRanges(root, 'garden', undefined).all).toEqual([]);
+});
+
 it('finds and highlights multiple visible spaces in a forwarded quote', () => {
   const query = 'Items   Count';
   const content = buildForwardContent(

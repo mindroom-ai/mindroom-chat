@@ -1,5 +1,4 @@
 import { appUrl } from '../lib/basePath';
-import { registerAppServiceWorker } from './serviceWorkerRegistration';
 
 declare const __MINDROOM_BUILD_VERSION__: string;
 declare const __MINDROOM_RELEASE_VERSION__: string;
@@ -10,7 +9,6 @@ export const APP_RELEASE_VERSION =
   typeof __MINDROOM_RELEASE_VERSION__ === 'string'
     ? __MINDROOM_RELEASE_VERSION__
     : 'development-build';
-export const APP_VERSION_POLL_INTERVAL_MS = 5 * 60 * 1000;
 export const APP_VERSION_FETCH_TIMEOUT_MS = 5 * 1000;
 
 type AppVersionManifest = {
@@ -42,70 +40,4 @@ export const fetchPublishedAppVersion = async (): Promise<string | undefined> =>
   } finally {
     globalThis.clearTimeout(timeoutId);
   }
-};
-
-type AppVersionMonitorOptions = {
-  pollIntervalMs?: number;
-};
-
-export const startAppVersionMonitor = ({
-  pollIntervalMs = APP_VERSION_POLL_INTERVAL_MS,
-}: AppVersionMonitorOptions = {}): (() => void) => {
-  let stopped = false;
-  let checking = false;
-  let stagedVersion: string | undefined;
-
-  const check = async () => {
-    if (
-      stopped ||
-      checking ||
-      !navigator.onLine ||
-      document.hidden ||
-      document.visibilityState === 'hidden'
-    ) {
-      return;
-    }
-    checking = true;
-    try {
-      const publishedVersion = await fetchPublishedAppVersion();
-      if (
-        !publishedVersion ||
-        publishedVersion === APP_BUILD_VERSION ||
-        publishedVersion === stagedVersion ||
-        stopped
-      )
-        return;
-
-      await registerAppServiceWorker(navigator.serviceWorker, publishedVersion);
-      stagedVersion = publishedVersion;
-      // Activation may replace the controller, but it must not navigate this
-      // document. The new shell takes over on the user's next reload or visit.
-    } catch {
-      // A failed update check is equivalent to no update. Keep the current,
-      // fully loaded application running, especially when connectivity drops.
-    } finally {
-      checking = false;
-    }
-  };
-
-  const handleVisibilityChange = () => {
-    if (document.visibilityState === 'visible') check().catch(() => undefined);
-  };
-  const handleOnline = () => {
-    check().catch(() => undefined);
-  };
-
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-  window.addEventListener('online', handleOnline);
-  const intervalId = window.setInterval(() => {
-    check().catch(() => undefined);
-  }, pollIntervalMs);
-  check().catch(() => undefined);
-
-  return () => {
-    stopped = true;
-    window.clearInterval(intervalId);
-    document.removeEventListener('visibilitychange', handleVisibilityChange);
-    window.removeEventListener('online', handleOnline);
-  };
 };

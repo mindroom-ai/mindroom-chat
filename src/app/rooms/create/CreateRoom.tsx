@@ -3,7 +3,7 @@ import { Chip } from '../../ui/glass/GlassPrimitives';
 import { TextField } from '../../ui/kit/TextField';
 import { Switch } from '../../ui/kit/Switch';
 import { TextAreaField } from '../../ui/kit/TextAreaField';
-import { FormEvent, ReactNode, useId, useState } from 'react';
+import { FormEvent, ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -20,6 +20,7 @@ import { useClientConfig } from '../../config/useClientConfig';
 import { RoomType } from '../../matrix/types/room';
 import { describeError } from '../../lib/describeError';
 import { ErrorDetail } from '../../ui/ErrorDetail';
+import { useReportUnsavedAnswer } from '../../navigation/unsavedMessageAnswers';
 
 type RoomCreatedHandler = (roomId: string) => void;
 
@@ -118,13 +119,18 @@ export function CreateRoomForm({
   const roomVersions = capabilities['m.room_versions'];
   const versions = Object.keys(roomVersions?.available ?? {});
 
-  const initialAccess =
-    defaultAccess ?? (space ? CreateRoomAccess.Restricted : CreateRoomAccess.Private);
-  const [access, setAccess] = useState<CreateRoomAccess>(initialAccess);
-  const [encryption, setEncryption] = useState(policy?.defaultEncryption ?? true);
-  const [federation, setFederation] = useState(policy?.defaultFederation ?? true);
+  // Compare with the defaults the form opened with, even if capabilities arrive later.
+  const [initial] = useState(() => ({
+    access: defaultAccess ?? (space ? CreateRoomAccess.Restricted : CreateRoomAccess.Private),
+    encryption: policy?.defaultEncryption ?? true,
+    federation: policy?.defaultFederation ?? true,
+    version: roomVersions?.default ?? DEFAULT_ROOM_VERSION,
+  }));
+  const [access, setAccess] = useState(initial.access);
+  const [encryption, setEncryption] = useState(initial.encryption);
+  const [federation, setFederation] = useState(initial.federation);
   const [knock, setKnock] = useState(false);
-  const [version, setVersion] = useState(roomVersions?.default ?? DEFAULT_ROOM_VERSION);
+  const [version, setVersion] = useState(initial.version);
   const [advanced, setAdvanced] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<{ reason: unknown }>();
@@ -133,6 +139,23 @@ export function CreateRoomForm({
   const encryptable = !isSpace && !isPublic;
   const encryptionToggleVisible = encryptable && (policy?.showEncryptionOption ?? true);
   const federationToggleVisible = policy?.showFederationOption ?? true;
+
+  const formRef = useRef<CreateRoomFormElements>(null);
+  const reportUnsaved = useReportUnsavedAnswer(false);
+  const reportDraft = () => {
+    const form = formRef.current;
+    reportUnsaved(
+      creating ||
+        access !== initial.access ||
+        encryption !== initial.encryption ||
+        federation !== initial.federation ||
+        knock ||
+        version !== initial.version ||
+        !!(form?.nameInput?.value || form?.topicTextAria?.value || form?.aliasInput?.value)
+    );
+  };
+  // Option changes can also remove inputs, such as the alias when leaving Public.
+  useLayoutEffect(reportDraft);
 
   const submitRoom = async (form: CreateRoomFormElements) => {
     const name = form.nameInput?.value.trim();
@@ -199,9 +222,11 @@ export function CreateRoomForm({
   return (
     <Box
       as="form"
+      ref={formRef}
       grow="Yes"
       direction="Column"
       gap="500"
+      onInput={reportDraft}
       onSubmit={(event: FormEvent<HTMLFormElement>) => void handleSubmit(event)}
     >
       <LabeledField label={t(`${strings}.access`)}>

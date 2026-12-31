@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { MatrixEvent, Room, createClient } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
@@ -12,7 +13,7 @@ import {
 } from '../matrix/protocol/workflowRunContent';
 import { withLongTextSidecarMetadata } from '../matrix/protocol/longText';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
-import { RecallIndex } from './recallIndex';
+import { parseRecallQuery, RecallIndex } from './recallIndex';
 import { getSearchResultBodySnippet } from './searchResultPreview';
 import {
   projectRecallMessage,
@@ -85,6 +86,22 @@ it('skips controls and does not index markup or hidden payloads', () => {
   expect(projectRecallMessage(room, formatted, [], new Set())?.text).toBe('Visible');
 });
 
+it('still indexes the prose of a scheduled wake', () => {
+  const wake = event(
+    '$wake',
+    'Check the local weather',
+    {
+      'com.mindroom.source_kind': 'scheduled',
+      'io.mindroom.scheduled_task_id': 'task-weather',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+    '@mindroom_helper:example.test'
+  );
+  expect(projectRecallMessage(room, wake, [], new Set(), client)?.text).toBe(
+    'Check the local weather'
+  );
+});
+
 it('bounds even unbroken passages and preserves the original range', () => {
   const text = 'a'.repeat(1600);
   expect(splitRecallText(text)).toEqual([
@@ -92,6 +109,46 @@ it('bounds even unbroken passages and preserves the original range', () => {
     { start: 700, end: 1500 },
     { start: 1400, end: 1600 },
   ]);
+});
+
+it('finishes a sliced projection when MessagePort wakeups are lost', async () => {
+  const { createRecallProjection, projectRecallBatch } = await import('./recallProjection');
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  vi.stubGlobal('scheduler', undefined);
+  vi.stubGlobal(
+    'MessageChannel',
+    class {
+      port1 = { onmessage: null };
+      port2 = { postMessage: () => undefined };
+    }
+  );
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 20));
+  try {
+    const steps: string[] = [];
+    const events = new Map([
+      ['$first', event('$first', 'First message')],
+      ['$second', event('$second', 'Second message')],
+    ]);
+    window.setTimeout(() => steps.push('Foreground'), 0);
+    void projectRecallBatch(
+      createRecallProjection(),
+      room,
+      [...events.keys()],
+      events,
+      new Map(),
+      new Set(),
+      client,
+      async () => new Map(),
+      () => true
+    ).then(({ candidates }) => steps.push(...(candidates ?? []).map(({ text }) => text)));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(steps).toEqual(['Foreground', 'First message', 'Second message']);
+  } finally {
+    clock.mockRestore();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it('finds an independent reply before the root arrives and only titles readable roots', async () => {
@@ -138,9 +195,10 @@ it('finds an independent reply before the root arrives and only titles readable 
         winners,
         new Set(),
         client,
-        async (needed) => read(needed)
+        async (needed) => read(needed),
+        () => true
       )
-    ).candidates;
+    ).candidates!;
   [reply, notice].forEach((item) => durable.set(item.getId()!, item));
   const beforeRoot = await apply('$reply', '$title');
   expect(beforeRoot).toEqual([
@@ -340,10 +398,10 @@ it('separates adjacent header and data cells in searchable prose', () => {
 it('omits voice writebacks and uses only formatted call notes in keyword hits and snippets', () => {
   const index = new RecallIndex();
   const docs = [voice, externalNotes].flatMap((content) => project(content) ?? []);
-  docs.forEach(({ text }, i) => index.put(String(i), [{ start: 0, text }]));
+  index.update(docs.map(({ text }, i) => ({ key: String(i), text, starts: [0], ts: 0 })));
   expect(docs).toHaveLength(1);
-  expect(index.search('quartz')).toEqual([]);
-  const hit = index.search('release')[0]!;
+  expect(index.search(parseRecallQuery('quartz'))).toEqual([]);
+  const hit = index.search(parseRecallQuery('release'))[0]!;
   expect(getSearchResultBodySnippet(docs[Number(hit.key)]!.text, ['release'])).toBe(
     'Release notes'
   );
@@ -371,9 +429,9 @@ it('indexes a native notes reply under its call row, not the card or its hidden 
     sourceIds: ['$notes'],
   });
   const index = new RecallIndex();
-  index.put('$notes', [{ start: 0, text: document!.text }]);
-  expect(index.search('native')).toMatchObject([{ key: '$notes' }]);
-  expect(index.search('quartz')).toEqual([]);
+  index.update([{ key: '$notes', text: document!.text, starts: [0], ts: 0 }]);
+  expect(index.search(parseRecallQuery('native'))).toMatchObject([{ key: '$notes' }]);
+  expect(index.search(parseRecallQuery('quartz'))).toEqual([]);
 });
 
 it('only reads the first direct summary of a closed disclosure and preserves open surrounding prose', () => {

@@ -30,7 +30,8 @@ import {
 } from './toolCallStatus';
 import * as css from './LiveToolPreview.css';
 
-export type StepState = Extract<ToolCallState, 'running' | 'waiting' | 'done' | 'failed'>;
+export type StepState =
+  Extract<ToolCallState, 'running' | 'waiting' | 'done' | 'failed'> | 'handedOff';
 export type TerminalLines = keyof typeof css.LIVE_OUTPUT_LINES;
 
 const COPY_FEEDBACK_MS = 1_500;
@@ -65,6 +66,8 @@ const stepStatusLabelKey = (state: StepState, waitingStatus: ToolCallWaitingStat
       return 'mindroomUi.subagents.completed';
     case 'failed':
       return 'mindroomUi.messages.mindroomHtmlBlocks.toolCallFailed';
+    case 'handedOff':
+      return 'mindroomUi.backgroundJobs.continuedInBackground';
   }
 };
 
@@ -164,6 +167,13 @@ function LiveStepElapsed({
     state === 'running' && startedAt !== undefined && sharedNow === undefined
   );
 
+  if (state === 'handedOff') {
+    return (
+      <span className={css.StepElapsed} aria-hidden>
+        {t(stepStatusLabelKey(state))}
+      </span>
+    );
+  }
   if (startedAt === undefined || state === 'waiting') return null;
   let duration: string | undefined;
   if (state === 'running') {
@@ -300,9 +310,10 @@ export function LiveStepRow({
   const drawerRef = useRef<HTMLDivElement>(null);
   const armReveal = useRevealOnOpen(open, toggleRef, drawerRef);
   const statusLabel = t(stepStatusLabelKey(state, waitingStatus));
-  const stepNameClass = css.StepName[state === 'running' || state === 'waiting' ? 'active' : state];
+  const active = state === 'running' || state === 'waiting';
+  const stepNameClass = css.StepName[active ? 'active' : state === 'failed' ? 'failed' : 'done'];
   const detail = detailText ?? arg;
-  const activeOutput = state === 'running' || state === 'waiting' ? output : undefined;
+  const activeOutput = active ? output : undefined;
   const stepResult = state === 'done' || state === 'failed' ? result : undefined;
   const expandable = Boolean(detail || activeOutput || stepResult);
 
@@ -312,7 +323,11 @@ export function LiveStepRow({
         {state === 'running' ? (
           <Spinner size="50" variant="Secondary" aria-hidden />
         ) : (
-          <Icon size="50" src={TOOL_STATE_ICON[state].src} aria-hidden />
+          <Icon
+            size="50"
+            src={TOOL_STATE_ICON[state === 'handedOff' ? 'unresolved' : state].src}
+            aria-hidden
+          />
         )}
       </span>
       <span className={stepNameClass}>{toolName}</span>

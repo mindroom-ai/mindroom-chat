@@ -7,6 +7,7 @@ import { touchTarget } from '../../ui/styles/touchTarget';
 import {
   COMPACT_LABEL_BAR,
   NARROW_BAR,
+  PHONE_BAR,
   SPLIT_CONTROL_SIZE,
   SplitFilterButton,
   splitInnerRadius,
@@ -24,6 +25,9 @@ export const VisuallyHidden = style(visuallyHidden);
 export const FiltersLabel = style({
   '@container': { [NARROW_BAR]: visuallyHidden },
   '@media': { '(pointer: fine)': { '@container': { [COMPACT_LABEL_BAR]: visuallyHidden } } },
+});
+export const InactiveFiltersLabel = style({
+  '@media': { '(pointer: coarse)': { '@container': { [PHONE_BAR]: visuallyHidden } } },
 });
 export const SavedViewTriggerLabel = style({
   maxInlineSize: toRem(140),

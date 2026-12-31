@@ -306,10 +306,26 @@ it('routes an unloaded agent DM after an m.direct update', async () => {
   expect(send.mock.calls).toEqual([[primary, '/api/client/triggers']]);
 });
 
-it('falls back from one failed direct list to independently attributed Matrix room reads', async () => {
+it('falls back from direct to scoped Matrix room reads, starting with the most recent room', async () => {
   const mx = createMatrixClient();
   const a = makeRoom(mx, '!a:example.org', undefined, 'join', true);
   const b = makeRoom(mx, '!b:example.org', undefined, 'join', true);
+  const activity = (room: Room, ts: number) =>
+    room.addLiveEvents(
+      [
+        new MatrixEvent({
+          type: EventType.RoomMessage,
+          event_id: `$message-${ts}`,
+          room_id: room.roomId,
+          sender: viewer,
+          origin_server_ts: ts,
+          content: { msgtype: 'm.text', body: 'Hello' },
+        }),
+      ],
+      { addToState: false }
+    );
+  await activity(a, 100);
+  await activity(b, 200);
   const transport = directMindroomTransport(mx, primary);
   const queryClient = new QueryClient();
   send.mockImplementation(() => {
@@ -331,10 +347,12 @@ it('falls back from one failed direct list to independently attributed Matrix ro
   expect(
     matrixSend.mock.calls.map(([roomId, path, init]) => [roomId, path, init.background])
   ).toEqual([
-    [a.roomId, '/api/rooms/!a%3Aexample.org/triggers', true],
     [b.roomId, '/api/rooms/!b%3Aexample.org/triggers', true],
+    [a.roomId, '/api/rooms/!a%3Aexample.org/triggers', true],
   ]);
   expect(result.current.has(b.roomId)).toBe(false);
+  await act(async () => activity(a, 300));
+  expect(matrixSend).toHaveBeenCalledTimes(2);
 });
 
 it('starts no routes for an empty scope and watches only the requested Matrix rooms', async () => {

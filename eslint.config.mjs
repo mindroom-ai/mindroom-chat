@@ -117,6 +117,7 @@ const DESKTOP_BRIDGE_SYNTAX = [
 const LAYERS = [
   ['lib', 'src/boot', 'src/types'],
   ['config', 'i18n', 'preferences', 'routes', 'shortcuts', 'src/sw'],
+  ['destinations'],
   ['diagnostics', 'native', 'ui'],
   ['desktop-profiles', 'matrix', 'theme'],
   ['avatars', 'navigation', 'plugins', 'rich-text', 'server-admin', 'ui-actions', 'usage'],

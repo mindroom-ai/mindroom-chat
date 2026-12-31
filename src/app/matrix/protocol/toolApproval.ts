@@ -45,6 +45,26 @@ export type ApprovalArgumentSource = { mxcUri: string; encryptedFile?: IEncrypte
 export const MINDROOM_TOOL_APPROVAL_EVENT = 'io.mindroom.tool_approval';
 export const MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT = 'io.mindroom.tool_approval_response';
 
+export const isToolApprovalContent = (
+  eventType: string | undefined,
+  content: Record<string, unknown>
+): boolean => {
+  if (eventType === MINDROOM_TOOL_APPROVAL_EVENT) return true;
+  if (eventType !== 'm.room.message') return false;
+  const replacement = content['m.new_content'];
+  return (
+    content[MINDROOM_TOOL_APPROVAL_EVENT] === true ||
+    (isRecord(replacement) && replacement[MINDROOM_TOOL_APPROVAL_EVENT] === true)
+  );
+};
+
+/** Read decrypted content, but classify the original rather than an applied edit of it. */
+export const isToolApprovalEvent = (event: MatrixEvent): boolean =>
+  isToolApprovalContent(
+    event.getType(),
+    event.getOriginalContent?.() ?? event.getContent?.() ?? {}
+  );
+
 export type ToolApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired';
 export type ToolApprovalDuration = 300 | 600 | 1800;
 
@@ -439,7 +459,7 @@ export const parseToolApprovalContent = (
   eventType: string,
   content: Record<string, unknown>
 ): ToolApprovalData | null => {
-  if (eventType !== MINDROOM_TOOL_APPROVAL_EVENT) return null;
+  if (!isToolApprovalContent(eventType, content)) return null;
 
   const approvalId = asString(pickCandidateValue(content, 'approval_id'));
   const toolName = asString(pickCandidateValue(content, 'tool_name'));

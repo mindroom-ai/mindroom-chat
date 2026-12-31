@@ -1,3 +1,4 @@
+import { isToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { isRecord } from '../lib/isRecord';
 import { sanitizeCustomHtml } from '../rich-text/sanitize';
 import {
@@ -17,8 +18,10 @@ import {
   isToolTraceV2,
   type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
+import { isToolHandoff } from '../matrix/protocol/toolHandoff';
+import { hasReplyEnded } from '../matrix/protocol/compactions';
 
-const COPY_TEXT_MSGTYPES = new Set(['m.text', 'm.notice', 'm.emote']);
+const COPY_TEXT_MSGTYPES: ReadonlySet<unknown> = new Set(['m.text', 'm.notice', 'm.emote']);
 const TOOL_TRACE_KEY = 'io.mindroom.tool_trace';
 const LONG_TEXT_KEY = 'io.mindroom.long_text';
 
@@ -29,7 +32,7 @@ const asTraceText = (value: unknown): string | undefined =>
   typeof value === 'string' ? value.trim() || undefined : undefined;
 
 export const isCopyTextMessageContent = (content: Record<string, unknown>): boolean =>
-  typeof content.msgtype === 'string' && COPY_TEXT_MSGTYPES.has(content.msgtype);
+  COPY_TEXT_MSGTYPES.has(content.msgtype) && !isToolApprovalContent('m.room.message', content);
 
 export type MessageCopyTextSource = {
   body: string;
@@ -43,6 +46,7 @@ export type MessageCopyTextSource = {
    */
   plainBodyFallback: boolean;
   toolTraceEvents?: ToolTraceEvent[];
+  replyEnded?: boolean;
 };
 
 const getNewContent = (
@@ -74,6 +78,7 @@ export const getMessageCopyTextSource = (
 
   return {
     body: bodySource.body as string,
+    replyEnded: hasReplyEnded(bodySource),
     formattedBody:
       typeof bodySource.formatted_body === 'string' ? bodySource.formatted_body : undefined,
     plainBodyFallback:
@@ -238,22 +243,26 @@ const toFencedCodeBlock = (text: string): string[] => {
 // regardless of the copier's interface language.
 const formatToolCallMarkdown = (
   toolRef: ToolRefParseResult,
-  event: ToolTraceEvent | undefined
+  event: ToolTraceEvent | undefined,
+  replyEnded = false
 ): string[] => {
   const toolName = asTraceText(event?.tool_name) ?? toolRef.toolName;
   const argsPreview = asTraceCodeText(event?.args_preview);
-  const resultPreview = asTraceCodeText(event?.result_preview);
+  const handedOff = isToolHandoff(event);
+  const resultPreview = handedOff ? undefined : asTraceCodeText(event?.result_preview);
   const traceType = asTraceText(event?.type);
 
   const notes: string[] = [];
-  if (
+  if (handedOff) {
+    notes.push('continued in background');
+  } else if (
     traceType === 'tool_call_started' ||
     (traceType !== 'tool_call_completed' && toolRef.pending)
   ) {
-    notes.push('running');
+    notes.push(replyEnded ? 'no result in this reply' : 'running');
   }
   if (!event) notes.push('details unavailable');
-  if (event?.truncated === true) notes.push('preview truncated');
+  if (!handedOff && event?.truncated === true) notes.push('preview truncated');
 
   const heading = `**${MINDROOM_TOOL_REF_ICON} Tool call ${toolRef.index}${
     notes.length > 0 ? ` (${notes.join(', ')})` : ''
@@ -266,10 +275,10 @@ const formatToolCallMarkdown = (
 
 const expandToolMarkerLines = (
   scan: ToolMarkerScan,
-  toolTraceEvents: ToolTraceEvent[] | undefined
+  { toolTraceEvents, replyEnded }: MessageCopyTextSource
 ): string =>
   replaceToolMarkerLines(scan, (toolRef) =>
-    formatToolCallMarkdown(toolRef, toolTraceEvents?.[toolRef.index - 1])
+    formatToolCallMarkdown(toolRef, toolTraceEvents?.[toolRef.index - 1], replyEnded)
   );
 
 export type MessageCopyTexts = {
@@ -288,7 +297,7 @@ export const getMessageCopyTexts = (
 ): MessageCopyTexts => {
   if (!scan) return { text: source.body };
 
-  const textWithToolCalls = expandToolMarkerLines(scan, source.toolTraceEvents);
+  const textWithToolCalls = expandToolMarkerLines(scan, source);
   // A reply made only of tool calls copies those calls instead of nothing.
   const text = stripToolMarkerLines(scan);
   return text ? { text, textWithToolCalls } : { text: textWithToolCalls };

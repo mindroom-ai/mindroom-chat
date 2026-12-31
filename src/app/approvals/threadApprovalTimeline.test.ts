@@ -41,6 +41,27 @@ describe('approval timeline projection', () => {
     expect(plan.historyByResponseId.size).toBe(0);
     expect(plan.fallbackGroupsByEventId.size).toBe(0);
   });
+  it('hides a stale card marked only in new content but keeps a malformed notice', () => {
+    const marked = (id: string, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        ...receipt(id).event,
+        type: 'm.room.message',
+        content: {
+          msgtype: 'm.notice',
+          'm.new_content': { ...content, 'io.mindroom.tool_approval': true },
+        },
+      });
+    const valid = marked('$valid', receipt('$valid').getOriginalContent());
+    const malformed = marked('$malformed', { body: 'Approval notice' });
+    const plan = planThreadApprovalTimeline(
+      [],
+      [valid, malformed],
+      new Set(),
+      new Set(),
+      '$thread'
+    );
+    expect([...plan.hiddenEventIds]).toEqual(['$valid']);
+  });
   it('preserves standalone rows when there is no thread approval owner', () => {
     const plan = planThreadApprovalTimeline(
       undefined,

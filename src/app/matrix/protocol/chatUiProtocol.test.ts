@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readCanvasNoticeTitle, readChatUiAction } from './chatUiProtocol';
+import {
+  chatUiActionToDestination,
+  readCanvasNoticeTitle,
+  readChatUiAction,
+} from './chatUiProtocol';
 import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../../ui-actions/testUtils';
 
 describe('readChatUiAction', () => {
@@ -35,6 +39,24 @@ describe('readChatUiAction', () => {
     ).toMatchObject({ action: 'open_panel', panel: 'members' });
   });
 
+  it('carries the checked authority into a destination request, including unknown future IDs', () => {
+    const { room } = makeUiRoom();
+    const params = { setting: 'messageSpacing' };
+    const action = readChatUiAction(
+      makeUiEvent({ action: 'open_destination', destination: 'settings/future', params }),
+      viewerId,
+      room
+    );
+    if (!action || action.action === 'show_canvas') throw new Error('No destination action');
+    expect(chatUiActionToDestination(action, room.roomId)).toMatchObject({
+      initiator: 'agent',
+      senderAgentUserId: agentId,
+      destination: 'settings/future',
+      params,
+      source: { roomId: room.roomId, threadId: action.threadId },
+    });
+  });
+
   it('accepts a room request only when it has no thread relation', () => {
     const { room } = makeUiRoom();
     const event = makeUiEvent({ thread_id: null });
@@ -49,6 +71,9 @@ describe('readChatUiAction', () => {
     { action: 'eval', javascript: 'alert(1)' },
     { action: 'open_settings', section: 'https://evil.example' },
     { action: 'open_panel', panel: 'unknown' },
+    { action: 'open_destination', destination: '../ui/settings' },
+    { action: 'open_destination', destination: 'settings', params: { section: ['account'] } },
+    { action: 'open_destination', destination: 'settings', requester_id: '@bob:example.org' },
     { requester_id: '@bob:example.org' },
     { action: 'show_canvas', canvas: { title: 'Plan', html: '' }, requester_id: undefined },
     { action: 'show_canvas', canvas: { title: 'Plan', html: '' }, requester_id: 7 },

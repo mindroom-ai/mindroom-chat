@@ -31,7 +31,7 @@ const isActivityMessageEvent = (event: MatrixEvent | null | undefined, room: Roo
   if (!event) return false;
   if (event.getStateKey?.() !== undefined) return false;
   const type = event.getType?.();
-  if (!type || !getTimelineMessageKind(type) || isSilentScheduledEvent(event, room)) return false;
+  if (!type || !getTimelineMessageKind(event) || isSilentScheduledEvent(event, room)) return false;
   if (event.isRedacted?.()) return false;
   if (reactionOrEditEvent(event)) return false;
   if (isHiddenReferenceEvent(event)) return false;

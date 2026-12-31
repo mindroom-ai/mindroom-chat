@@ -10,6 +10,8 @@ export type SectionMenuPopOutProps = {
   anchor: RectCords;
   position?: 'Bottom' | 'Right';
   align?: 'Start' | 'End';
+  /** The menu's maximum width in pixels; defaults to 220. */
+  width?: number;
   menuRole?: string;
   label?: string;
   /** Focus target restored only when Escape closes the menu (outside clicks never steal focus). */
@@ -19,7 +21,7 @@ export type SectionMenuPopOutProps = {
 };
 
 /**
- * Shared anchored `220px` scrollable menu frame for sidebar section menus (`Home` and `Space`).
+ * Shared anchored scrollable menu frame for sidebar section menus (`Home` and `Space`).
  * Traps keyboard navigation inside the popover, returns focus on Escape, and leaves outside clicks
  * focused on their target.
  */
@@ -27,6 +29,7 @@ export function SectionMenuPopOut({
   anchor,
   position = 'Bottom',
   align = 'Start',
+  width = 220,
   menuRole,
   label,
   returnFocusTo,
@@ -75,7 +78,7 @@ export function SectionMenuPopOut({
             role={menuRole}
             aria-label={menuRole ? label : undefined}
             className={scrollableMenuCss.ScrollableMenu}
-            style={{ width: '100vw', maxWidth: toRem(220) }}
+            style={{ width: scrollableMenuCss.anchoredMenuWidth, maxWidth: toRem(width) }}
           >
             <div className={scrollableMenuCss.ScrollableMenuRows}>{children}</div>
           </Menu>

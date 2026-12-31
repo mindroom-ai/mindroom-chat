@@ -1,3 +1,4 @@
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import type { ChildNode } from 'domhandler';
 import {
   EventType,
@@ -170,6 +171,7 @@ export function extractSearchableFields(
   const { event, timelineSet, senderName, voiceTranscript, chronologicalRoom } = entry;
   if (
     event.isRedacted() ||
+    isToolApprovalEvent(event) ||
     !matchesEnum(event.getType(), EventType.RoomMessage) ||
     event.isRelation(RelationType.Replace) ||
     event.isRelation(RelationType.Annotation)

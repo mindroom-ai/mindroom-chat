@@ -170,8 +170,34 @@ const forwardSwitch = async (page: Page, name: string, flip: () => void) => {
   await expect(page.getByText('A new version of MindRoom is available.')).toHaveCount(0);
 };
 
+const uploadProtectedImage = async (accessToken: string): Promise<string> => {
+  const upload = await fetch(`${HOMESERVER}/_matrix/media/v3/upload?filename=rollback.png`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/png', Authorization: `Bearer ${accessToken}` },
+    body: readFileSync(join(CURRENT!, 'res/icons/mindroom-192.png')),
+  });
+  expect(upload.ok).toBe(true);
+  const { content_uri: mxc } = (await upload.json()) as { content_uri: string };
+  const url = `${HOMESERVER}/_matrix/client/v1/media/download/${mxc.slice('mxc://'.length)}`;
+  const anonymous = await fetch(url);
+  expect(anonymous.status).toBe(401);
+  return url;
+};
+
+/** A plain image cannot set an Authorization header; the controlling worker supplies it. */
+const expectProtectedImage = async (page: Page, url: string) => {
+  const loaded = await page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    return image.naturalWidth > 0;
+  }, url);
+  expect(loaded).toBe(true);
+};
+
 const rollback = async (page: Page, name: string, flip: () => void) => {
   const user = await registerDisposableUser(`legacyback_${name}_${RUN}`, PASSWORD);
+  const mediaUrl = await uploadProtectedImage(user.accessToken);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...user });
   await expect
     .poll(() => controllerScript(page), { timeout: 60_000 })
@@ -189,14 +215,23 @@ const rollback = async (page: Page, name: string, flip: () => void) => {
   await expect
     .poll(() => runningEntry(page), { timeout: 60_000, intervals: [1_000] })
     .toBe(entryOf(legacy!));
-  // Still signed in, in the legacy app.
+  // Still signed in to the legacy app, with this client's worker authenticating media.
   await expect(legacyAccountButton(page, user)).toBeVisible({ timeout: 60_000 });
+  const currentWorker = `version=${encodeURIComponent(versionOf(CURRENT!))}`;
+  expect(await controllerScript(page)).toContain(currentWorker);
+  await expectProtectedImage(page, `${mediaUrl}?check=first`);
   await shot(page, `rollback-${name}-2-legacy`);
-  // The legacy app keeps the page through a normal reload, under its own worker.
+  // Legacy does not recognize our marker. Remove it to exercise a truly plain reload.
+  await page.evaluate(() => {
+    const url = new URL(location.href);
+    url.searchParams.delete('new-version-navigation');
+    history.replaceState(history.state, '', url);
+  });
   await page.reload();
   await expect.poll(() => runningEntry(page), { timeout: 60_000 }).toBe(entryOf(legacy!));
   await expect(legacyAccountButton(page, user)).toBeVisible({ timeout: 60_000 });
-  await expect.poll(() => controllerScript(page), { timeout: 60_000 }).not.toBe('');
+  expect(await controllerScript(page)).toContain(currentWorker);
+  await expectProtectedImage(page, `${mediaUrl}?check=after-reload`);
 };
 
 const onWebKitPhone = async (origin: string, check: (page: Page) => Promise<void>) => {

@@ -9,12 +9,15 @@ import type { ClientConfig } from '../config/useClientConfig';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { openTranscriptPanel } from '../calls/transcription/transcriptPanel';
 import { getCallWindowSettingsAtom } from '../calls/window/callWindowState';
+import { openJobPanel } from '../navigation/destinationContext';
 import { subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { RoomPanelEdgeSwipeContext } from '../navigation/roomPanelEdgeSwipeContext';
 import { SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import type { RoomViewHeaderProps } from './RoomViewHeader';
+import { DestinationTestProvider } from '../navigation/test-utils/DestinationTestProvider';
+import { makeUiEvent } from '../ui-actions/testUtils';
 import { Room } from './Room';
 
 const ALICE = '@alice:example.org';
@@ -24,7 +27,7 @@ const { state, mx, room, innerBackSpy } = vi.hoisted(() => {
   const members = [
     { userId: '@alice:example.org', name: 'Alice', membership: 'join', powerLevel: 100 },
     {
-      userId: '@mindroom_assistant:example.org',
+      userId: '@mindroom_helper:example.org',
       name: 'Assistant',
       membership: 'join',
       powerLevel: 50,
@@ -54,15 +57,29 @@ const { state, mx, room, innerBackSpy } = vi.hoisted(() => {
     room: {
       roomId: '!room:example.org',
       name: 'Planning Room',
+      get client() {
+        return mx;
+      },
+      getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => null }) }),
+      isSpaceRoom: () => false,
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
-      findEventById: (eventId: string) =>
-        eventId === '$thread' ? { getId: () => '$thread', isSending: () => false } : undefined,
+      findEventById: (eventId: string) => {
+        if (eventId === canvas.getId()) return canvas;
+        return eventId === '$thread'
+          ? { getId: (): string => '$thread', isSending: (): boolean => false }
+          : undefined;
+      },
       on: () => undefined,
       removeListener: () => undefined,
     },
   };
 });
+
+const canvas = makeUiEvent(
+  { action: 'show_canvas', canvas: { title: 'Chart', html: '<p>Chart</p>' } },
+  { event_id: '$canvas-1' }
+);
 
 vi.mock('../navigation/useRoomRouteParams', () => ({ useRoomRouteParams: () => ({}) }));
 vi.mock('react-router-dom', () => ({
@@ -127,17 +144,7 @@ vi.mock('../subagents/SubagentsPanel', () => ({
 }));
 vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../canvas/canvasIndex')>()),
-  useConversationCanvases: () => [
-    {
-      event: {
-        getId: () => '$canvas-1',
-        getContent: () => ({}),
-        getSender: () => '@mindroom_assistant:example.org',
-      },
-      title: 'Chart',
-      eventId: '$canvas-1',
-    },
-  ],
+  useConversationCanvases: () => [],
   useComputerShown: () => false,
 }));
 vi.mock('../matrix/hooks/useRoom', () => ({ useRoom: () => room }));
@@ -146,7 +153,8 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useOptionalMatrixClient: () => mx,
 }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
-vi.mock('../matrix/hooks/usePowerLevels', () => ({
+vi.mock('../matrix/hooks/usePowerLevels', async (original) => ({
+  ...(await original<typeof import('../matrix/hooks/usePowerLevels')>()),
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,
   usePowerLevels: () => ({}),
 }));
@@ -276,7 +284,9 @@ describe('Room covering side panel interactive swipes on phones', () => {
     render(
       <Provider store={store}>
         <ScreenSizeProvider value={ScreenSize.Mobile}>
-          <Room />
+          <DestinationTestProvider>
+            <Room />
+          </DestinationTestProvider>
         </ScreenSizeProvider>
       </Provider>
     );
@@ -302,6 +312,7 @@ describe('Room covering side panel interactive swipes on phones', () => {
 
     // Canvas panel: no edge catcher blocking taps or vertical scrolls over canvas controls.
     await act(async () => state.view?.onCanvasOpen?.('$canvas-1'));
+    expect(getHost(container)?.querySelector('[data-testid="room-canvas-panel"]')).toBeTruthy();
     expect(getHost(container)).not.toBeNull();
     expect(container.querySelector('[data-swipe-edge-catcher]')).toBeNull();
 
@@ -419,7 +430,7 @@ describe('Room covering side panel interactive swipes on phones', () => {
     });
 
     // Another panel takes over mid-drag before release.
-    await act(async () => store.set(subagentsPanelAtom, { roomId: ROOM_ID }));
+    await act(async () => openJobPanel(store, 'subagents', ROOM_ID));
     expect(container.querySelector('[data-testid="subagents-panel"]')).not.toBeNull();
 
     act(() => {

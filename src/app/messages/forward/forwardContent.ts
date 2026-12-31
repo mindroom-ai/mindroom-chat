@@ -1,3 +1,4 @@
+import { isToolApprovalEvent } from '../../matrix/protocol/toolApproval';
 import { isTag, isText, type ChildNode } from 'domhandler';
 import MarkdownIt from 'markdown-it';
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
@@ -84,6 +85,7 @@ export function getForwardSource(room: Room, event: MatrixEvent): ForwardSource 
     !isConfirmedMatrixEventId(id) ||
     event.status ||
     event.isRedacted() ||
+    isToolApprovalEvent(event) ||
     event.isDecryptionFailure() ||
     !matchesEnum(event.getType(), EventType.RoomMessage) ||
     event.isState() ||
