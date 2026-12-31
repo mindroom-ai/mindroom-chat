@@ -1,7 +1,14 @@
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { daysToMs, formatRelativeTime, hoursToMs, minutesToMs, secondsToMs } from '../lib/time';
+import {
+  daysToMs,
+  formatCompactRelativeTime,
+  formatRelativeTime,
+  hoursToMs,
+  minutesToMs,
+  secondsToMs,
+} from '../lib/time';
 import { getRelativeTimeUpdateInterval, useRelativeTime } from './useRelativeTime';
 
 const languageState = vi.hoisted(() => ({ value: 'en' }));
@@ -193,6 +200,49 @@ describe('useRelativeTime', () => {
     act(() => renderer!.unmount());
   });
 
+  it('keeps the first compact render when time advances without changing its label or cadence', () => {
+    const now = Date.now();
+    const onRender = vi.fn();
+    function Card() {
+      React.useLayoutEffect(() => {
+        vi.setSystemTime(now + 5);
+      }, []);
+      return React.createElement(Harness, {
+        ts: now - minutesToMs(10),
+        format: 'compact',
+        onRender,
+      });
+    }
+
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(React.createElement(Card));
+    });
+
+    expect(onRender.mock.calls).toEqual([['10m']]);
+    act(() => renderer.unmount());
+  });
+
+  it('updates the shared cadence when an unrelated render sees a new age before the next tick', () => {
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    const now = Date.now();
+    const ts = now - secondsToMs(59);
+    const onRender = vi.fn();
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(React.createElement(Harness, { ts, onRender }));
+    });
+
+    vi.setSystemTime(now + secondsToMs(1));
+    act(() => {
+      renderer.update(React.createElement(Harness, { ts, onRender }));
+    });
+
+    expect(onRender.mock.calls).toEqual([['59s ago'], ['1m ago']]);
+    expect(setIntervalSpy).toHaveBeenLastCalledWith(expect.any(Function), secondsToMs(10));
+    act(() => renderer.unmount());
+  });
+
   it('updates immediately when the timestamp changes without waiting for a clock tick', () => {
     const onRender = vi.fn();
     let renderer!: ReactTestRenderer;
@@ -228,19 +278,73 @@ describe('useRelativeTime', () => {
     act(() => renderer.unmount());
   });
 
-  it('ticks the compact label across its own boundaries', () => {
+  it('keeps the first compact countdown render and wakes exactly at one minute', () => {
     const onRender = vi.fn();
-    const ts = Date.now() - secondsToMs(59);
+    const now = Date.now();
+    const ts = now - secondsToMs(59);
+    function Card() {
+      React.useLayoutEffect(() => {
+        vi.setSystemTime(now + 5);
+      }, []);
+      return React.createElement(Harness, { ts, format: 'compact', onRender });
+    }
+
     let renderer!: ReactTestRenderer;
     act(() => {
-      renderer = create(React.createElement(Harness, { ts, format: 'compact', onRender }));
+      renderer = create(React.createElement(Card));
     });
-    expect(onRender).toHaveBeenLastCalledWith('now');
+    expect(onRender.mock.calls).toEqual([['now']]);
 
     act(() => {
-      vi.advanceTimersByTime(secondsToMs(1));
+      vi.advanceTimersByTime(994);
     });
-    expect(onRender).toHaveBeenLastCalledWith('1m');
+    expect(onRender.mock.calls).toEqual([['now']]);
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(onRender.mock.calls).toEqual([['now'], ['1m']]);
+    act(() => renderer.unmount());
+  });
+
+  it('catches the compact minute boundary between render and effect setup', () => {
+    const now = Date.now();
+    const onRender = vi.fn();
+    const ts = now - secondsToMs(60) + 1;
+    function Card() {
+      React.useLayoutEffect(() => {
+        vi.setSystemTime(now + 1);
+      }, []);
+      return React.createElement(Harness, { ts, format: 'compact', onRender });
+    }
+
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(React.createElement(Card));
+    });
+    expect(onRender.mock.calls).toEqual([['now'], ['1m']]);
+    act(() => renderer.unmount());
+  });
+
+  it('catches up after Activity reconnects and needs no clock past a week in compact time', () => {
+    const ts = Date.now() - daysToMs(7) + 1;
+    const onRender = vi.fn();
+    const card = React.createElement(Harness, { ts, format: 'compact', onRender });
+    const view = (mode: 'visible' | 'hidden') =>
+      React.createElement(React.Activity, { mode }, card);
+
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(view('visible'));
+    });
+    expect(onRender).toHaveBeenLastCalledWith('6d');
+    act(() => renderer.update(view('hidden')));
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(1);
+    act(() => renderer.update(view('visible')));
+    expect(onRender).toHaveBeenLastCalledWith(formatCompactRelativeTime(ts, 'en'));
+    expect(vi.getTimerCount()).toBe(0);
     act(() => renderer.unmount());
   });
 
