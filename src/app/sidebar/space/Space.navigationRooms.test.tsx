@@ -1110,7 +1110,7 @@ describe('Space navigation', () => {
         },
       });
 
-    for (const ts of [400, 500]) {
+    const streamText = async (ts: number) => {
       updated.mockClear();
       replaced.mockClear();
       const body = `Streaming ${ts}`;
@@ -1119,6 +1119,9 @@ describe('Space navigation', () => {
       expect(replaced).toHaveBeenCalledExactlyOnceWith(target);
       expect(updated).toHaveBeenCalled();
       expect(newReply).not.toHaveBeenCalled();
+    };
+    for (const ts of [400, 500]) {
+      await streamText(ts);
       expect(rowsWithActivity()).toEqual(original);
     }
     expect(shortcutCalls).toEqual([]);
@@ -1141,6 +1144,20 @@ describe('Space navigation', () => {
       receive(replacement(700, { msgtype: 'm.text', body: 'Back to a reply' }))
     );
     expect(rowsWithActivity()).toEqual(original);
+
+    // A new top-level message wins while the same older reply is still streaming.
+    await act(async () => receive(message(room, 800)));
+    const afterMainMessage = [
+      [joined, 800],
+      [invited, 200],
+    ];
+    expect(rowsWithActivity()).toEqual(afterMainMessage);
+    roomScans.mockClear();
+    shortcutCalls.length = 0;
+    await streamText(900);
+    expect(rowsWithActivity()).toEqual(afterMainMessage);
+    expect(shortcutCalls).toEqual([]);
+    expect(roomScans).not.toHaveBeenCalled();
     expect(siblingScans).not.toHaveBeenCalled();
   });
 

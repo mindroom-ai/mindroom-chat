@@ -58,6 +58,26 @@ const latestActivityMessage = (
   return undefined;
 };
 
+const threadActivityTimestamp = (thread: Thread, room: Room): number => {
+  const placed = validTs(latestActivityMessage(thread.events ?? thread.timeline, room)?.getTs?.());
+  const reply = thread.replyToEvent;
+  if (reply && isActivityMessageEvent(reply, room))
+    return Math.max(placed, validTs(reply.getTs?.()));
+  if (
+    reply ? !reply.isRedacted?.() && !isThreadSummaryEvent(reply) : hasLoadedFirstThreadPage(thread)
+  )
+    return placed;
+
+  // Use the SDK bundle, not a watcher-only copy the SDK cannot redact.
+  const bundled = getBundledThreadPreviews(room, thread.rootEvent, {
+    bundle: thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name),
+  }).reply;
+  const redactedId = reply?.isRedacted?.() ? reply.getId() : undefined;
+  return bundled && bundled.getId() !== redactedId && isActivityMessageEvent(bundled, room)
+    ? Math.max(placed, validTs(bundled.getTs?.()))
+    : placed;
+};
+
 /**
  * Latest message activity timestamp for `room`, combining the live main timeline and all known
  * threads (loaded thread timelines plus bundled `replyToEvent` summaries) while counting only
@@ -66,39 +86,14 @@ const latestActivityMessage = (
  * live-timeline events are loaded yet.
  */
 const scanRoomActivity = (room: Room) => {
-  let latest: MatrixEvent | undefined;
-  let timestamp = 0;
-  const consider = (event: MatrixEvent | undefined) => {
-    const ts = validTs(event?.getTs?.());
-    if (ts <= timestamp) return;
-    latest = event;
-    timestamp = ts;
-  };
   const mainEvents = room.getLiveTimeline?.()?.getEvents?.();
-  consider(latestActivityMessage(mainEvents, room));
-
-  const threads = room.getThreads?.();
-  if (threads) {
-    for (const thread of threads) {
-      consider(latestActivityMessage(thread.events ?? thread.timeline, room));
-      const reply = thread.replyToEvent;
-      if (reply && isActivityMessageEvent(reply, room)) {
-        consider(reply);
-      } else if (
-        reply
-          ? reply.isRedacted?.() || isThreadSummaryEvent(reply)
-          : !hasLoadedFirstThreadPage(thread)
-      ) {
-        // Use the SDK bundle, not a watcher-only copy the SDK cannot redact.
-        const bundled = getBundledThreadPreviews(room, thread.rootEvent, {
-          bundle: thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name),
-        }).reply;
-        const redactedId = reply?.isRedacted?.() ? reply.getId() : undefined;
-        if (bundled && bundled.getId() !== redactedId && isActivityMessageEvent(bundled, room)) {
-          consider(bundled);
-        }
-      }
-    }
+  let source: MatrixEvent | Thread | undefined = latestActivityMessage(mainEvents, room);
+  let timestamp = validTs(source?.getTs?.());
+  for (const thread of room.getThreads?.() ?? []) {
+    const ts = threadActivityTimestamp(thread, room);
+    if (ts <= timestamp) continue;
+    timestamp = ts;
+    source = thread;
   }
 
   // Only fall back when the room has no loaded main-timeline events; if events are loaded (e.g.
@@ -107,7 +102,7 @@ const scanRoomActivity = (room: Room) => {
   if (!timestamp && !mainEvents?.length) {
     timestamp = validTs(room.getLastActiveTimestamp?.());
   }
-  return { timestamp, latest };
+  return { timestamp, source };
 };
 
 export const getRoomActivityTimestamp = (room: Room | null | undefined): number =>
@@ -148,13 +143,20 @@ export const createRoomActivityCache = () => {
       times.set(room.roomId, { room, ...stamp, ...updated });
       return updated.timestamp;
     },
-    // An unchanged contributor can certify an edit or metadata update without scanning the room.
-    hasSameLatest: (room: Room, event: MatrixEvent | null | undefined): boolean => {
-      if (!event) return false;
+    hasSameThreadActivity: (room: Room, thread: Thread): boolean => {
+      const cached = current(room);
+      if (!cached?.source || room.getThread?.(thread.id) !== thread) return false;
+      // Compare the same contribution as a full scan, not the edited event's timestamp: editing
+      // the last eligible event could expose an earlier timeline entry with a higher timestamp.
+      const timestamp = threadActivityTimestamp(thread, room);
+      return cached.source === thread
+        ? timestamp === cached.timestamp
+        : timestamp <= cached.timestamp;
+    },
+    hasSameMainActivity: (room: Room, event: MatrixEvent): boolean => {
       const cached = current(room);
       return (
-        !!cached &&
-        cached.latest === event &&
+        cached?.source === event &&
         event.getTs() === cached.timestamp &&
         isActivityMessageEvent(event, room)
       );
@@ -376,7 +378,8 @@ export const useRoomActivityListener = (
       };
       const onUpdate = (thread: Thread) => {
         // Placed activity changes have timeline events; this update also covers the SDK summary.
-        if (cache && cacheRef.current?.hasSameLatest(room, thread.replyToEvent)) return;
+        if (cache && !pending.has(room) && cacheRef.current?.hasSameThreadActivity(room, thread))
+          return;
         onThread(thread);
       };
       const handler = (name: (typeof threadEvents)[number]) =>
@@ -396,7 +399,24 @@ export const useRoomActivityListener = (
       const room = client.getRoom(roomId);
       if (!room) return;
       if (cache) {
-        if (replacement && cacheRef.current?.hasSameLatest(room, event)) return;
+        if (replacement && !pending.has(room)) {
+          const currentCache = cacheRef.current;
+          const thread = event.getThread?.();
+          const id = thread && event.getId();
+          // A root may also be in the room timeline; only optimize a proven thread-only edit.
+          if (thread) {
+            if (
+              id &&
+              !event.isThreadRoot &&
+              !room.getThread(id) &&
+              !room.getUnfilteredTimelineSet().getTimelineForEvent(id) &&
+              currentCache?.hasSameThreadActivity(room, thread)
+            )
+              return;
+          } else if (currentCache?.hasSameMainActivity(room, event)) {
+            return;
+          }
+        }
         // Decryption and edits can make the previous latest event ineligible.
         queueRefresh(room);
         return;
