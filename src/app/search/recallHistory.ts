@@ -74,12 +74,14 @@ type Disk = {
   state: KeywordRoom;
   trust: string[];
   check: boolean;
+  foreground?: number;
   pressure?: Pressure;
 };
 type DurableBatch = {
   disk: Disk;
   basis: KeywordRoom;
   dirty: string[];
+  reclaim: () => Promise<boolean>;
   cursor?: string | null;
 };
 type RoomScan = {
@@ -163,6 +165,7 @@ export function startRecallHistory(
   let limited = false;
   let ignored = new Set(mx.getIgnoredUsers());
   let scheduled = false;
+  let visibilityRevision = 0;
   const discardedRooms = new Set<RoomScan>();
   const removes = new Set<string>();
   const roomCurrent = (scan: RoomScan) =>
@@ -474,7 +477,7 @@ export function startRecallHistory(
         // A peer claimed a different decision before any receipt existed. Unrelated pages
         // can still commit, but this page must not acknowledge dirty rows or move coverage.
         scan.retryAt = Date.now() + DISK_RETRY_MS;
-        return true;
+        return durable.reclaim();
       }
       const sources: KeywordSourceWrite[] = [];
       await Promise.all(
@@ -733,6 +736,28 @@ export function startRecallHistory(
   const runDisk = async (scan: RoomScan, disk: Disk) => {
     const { store } = disk;
     const roomId = scan.room.roomId;
+    const reclaim = async () => {
+      const activation = disk.foreground;
+      const confirmed = () =>
+        activation === visibilityRevision &&
+        document.visibilityState === 'visible' &&
+        keywordActive() &&
+        roomCurrent(scan);
+      if (!confirmed()) return true;
+      // Spend the foreground attempt only on a real disagreement under the room lock.
+      // Polling or other writers must not continually switch the room's authority.
+      disk.foreground = undefined;
+      const trust = keywordTrust(mx, scan.room);
+      const state = await store
+        .beginRoom(roomId, disk.state.signature, confirmed, trust)
+        .catch(() => undefined);
+      if (state && confirmed()) {
+        disk.trust = trust;
+        disk.check = true;
+        scan.retryAt = undefined;
+      }
+      return true;
+    };
     const run = async () => {
       const [basis, dirty] = await store.roomWork(roomId, DISK_PAGE);
       if (!roomCurrent(scan)) return false;
@@ -740,7 +765,7 @@ export function startRecallHistory(
         fallback(scan);
         return false;
       }
-      if (parkForPeerEpoch(scan, disk, basis)) return true;
+      if (parkForPeerEpoch(scan, disk, basis)) return reclaim();
       const advanced = basis.epoch !== disk.state.epoch || disk.state.revision !== basis.revision;
       if (advanced) scan.epoch++;
       if (advanced || (disk.check && !dirty.length)) {
@@ -767,13 +792,13 @@ export function startRecallHistory(
       if ((!disk.pressure || pressureDone(disk.pressure)) && allowance && allowance.bytes > 0) {
         if (dirty.length) {
           const ids = dirty.map(({ id }) => id);
-          return process(scan, ids, { disk, basis, dirty: ids });
+          return process(scan, ids, { disk, basis, dirty: ids, reclaim });
         }
         const page = await sourcePage(scan, basis.cursor);
         return (
           !!page &&
           roomCurrent(scan) &&
-          process(scan, page.ids, { disk, basis, dirty: [], cursor: page.next })
+          process(scan, page.ids, { disk, basis, dirty: [], cursor: page.next, reclaim })
         );
       }
       const pressure = park(scan, disk, basis);
@@ -1022,9 +1047,11 @@ export function startRecallHistory(
     } else scan.live.delete(id);
   };
   const onVisibility = () => {
+    visibilityRevision++;
     if (document.visibilityState !== 'visible') return;
     for (const scan of rooms.values()) {
       if (!scan.disk) continue;
+      scan.disk.foreground = visibilityRevision;
       scan.disk.check = true;
       scan.retryAt = undefined;
     }

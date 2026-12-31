@@ -130,6 +130,16 @@ const fakeClient = (
   vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
   return { mx, rooms };
 };
+const bindAgent = (room: Room, agent: string) => {
+  const router = '@mindroom_router:example.test';
+  const state = (id: string, type: string, state_key: string, content: Record<string, unknown>) =>
+    new MatrixEvent({ ...raw(room.roomId, id, ''), type, state_key, content, sender: router });
+  room.currentState.setStateEvents([
+    state('$power', 'm.room.power_levels', '', { users: { [viewer]: 100, [router]: 100 } }),
+    state('$binding', 'io.mindroom.router', '', { user_id: router }),
+    state('$roster', 'io.mindroom.accounts', router, { accounts: [agent] }),
+  ]);
+};
 const start = (mx: ReturnType<typeof createClient>, session: string, changed = vi.fn()) =>
   startRecallHistory(mx, session, changed, vi.fn(), vi.fn());
 const searchRanks = async (
@@ -590,16 +600,9 @@ it('reconciles changed discovery trust without replaying unrelated history', asy
   const session = 'persistent-keyword-trust-discovery';
   const agent = '@helper:example.test';
   const bound = '!bound:example.test';
-  const router = '@mindroom_router:example.test';
   const clientWithBoundRoom = () => {
     const fixture = fakeClient([quiet, active, bound]);
-    const state = (id: string, type: string, state_key: string, content: Record<string, unknown>) =>
-      new MatrixEvent({ ...raw(bound, id, ''), type, state_key, content, sender: router });
-    fixture.rooms[2]!.currentState.setStateEvents([
-      state('$power', 'm.room.power_levels', '', { users: { [viewer]: 100, [router]: 100 } }),
-      state('$binding', 'io.mindroom.router', '', { user_id: router }),
-      state('$roster', 'io.mindroom.accounts', router, { accounts: [agent] }),
-    ]);
+    bindAgent(fixture.rooms[2]!, agent);
     return fixture;
   };
   const message = (id: string, body: string, extra: Record<string, unknown>) => ({
@@ -702,6 +705,97 @@ it('reconciles changed discovery trust without replaying unrelated history', asy
     forgetSecond();
   }
 });
+
+it.each(['represented sender', 'first receipt'])(
+  'reclaims a %s trust conflict once on foreground after the offline peer closes',
+  async (kind) => {
+    const session = `persistent-trust-foreground-${kind}`;
+    const agent = '@helper:example.test';
+    const ordinary = raw(active, '$ordinary', 'ordinary prose');
+    const scheduled = {
+      ...raw(active, '$scheduled', 'weekday bulletin'),
+      sender: agent,
+      content: {
+        msgtype: 'm.text',
+        body: 'weekday bulletin',
+        'io.mindroom.silent_scheduled': true,
+      },
+    };
+    const represented = kind === 'represented sender';
+    await saveRoomEventsToCacheCommitted(
+      session,
+      active,
+      represented ? [ordinary, scheduled] : [ordinary]
+    );
+    await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$archive', 'archive prose')]);
+    const fixture = fakeClient([active, quiet]);
+    bindAgent(fixture.rooms[0]!, agent); // Distinct live authority without sharing discovery between test tabs.
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const history = start(fixture.mx, session);
+    const ranks = (word: string) => searchRanks(history, parseRecallQuery(word), false);
+    try {
+      await settled(history);
+      const disk = (await store.openRecallKeywordHistory(session))!;
+      const manifest = async (room: string) => (await disk.roomWork(room, 1))[0]!;
+      const prior = await manifest(active);
+      const archive = await manifest(quiet);
+      expect(prior.trust).toEqual([agent]);
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      const peer = start(fakeClient([active]).mx, session);
+      try {
+        await settled(peer);
+        expect(await searchRanks(peer, parseRecallQuery('weekday'), false)).toHaveLength(
+          represented ? 1 : 0
+        );
+      } finally {
+        peer.stop();
+      }
+      const taken = await manifest(active);
+      expect(taken.trust).toEqual([]);
+      expect(taken.epoch === prior.epoch).toBe(!represented);
+      if (!represented) {
+        // The first contested source is delivered while the old tab sleeps, with no peer left to index it.
+        vi.spyOn(historyChanges, 'notifyHistoryCacheChange').mockImplementationOnce(() => {});
+        await saveRoomEventsToCacheCommitted(session, active, [scheduled]);
+      }
+      expect(await ranks('weekday')).toEqual([]);
+      const begin = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'beginRoom');
+      const page = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+      const read = vi.spyOn(source, 'loadCachedEventsAcrossRoomScopes');
+      visibility.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.waitFor(async () => {
+        const [state, dirty] = await disk.roomWork(active, 1);
+        expect(state).toMatchObject({ trust: [agent], cursor: null, count: 1 });
+        expect(dirty).toEqual([]);
+        expect(await ranks('ordinary')).toHaveLength(1);
+      });
+      expect(await ranks('weekday')).toEqual([]);
+      expect(await ranks('archive')).toHaveLength(1);
+      expect(await manifest(quiet)).toEqual(archive);
+      expect(begin).toHaveBeenCalledExactlyOnceWith(active, prior.signature, expect.any(Function), [
+        agent,
+      ]);
+      expect(page).not.toHaveBeenCalled();
+      expect(new Set(read.mock.calls.flatMap(([, , ids]) => ids))).toEqual(new Set(['$scheduled']));
+
+      // More work from another peer must not spend a second claim in the same activation.
+      await disk.beginRoom(active, prior.signature, () => true, []);
+      begin.mockClear();
+      historyChanges.notifyHistoryCacheChange(session, {
+        roomId: active,
+        ids: [],
+        coverageChanged: true,
+      });
+      await vi.waitFor(() => expect(history.coverage().limited).toBe(true));
+      expect(begin).not.toHaveBeenCalled();
+      expect((await manifest(active)).trust).toEqual([]);
+    } finally {
+      history.stop();
+    }
+  }
+);
 
 it('repairs a committed edit after restart and keeps encrypted room documents out of every keyword store', async () => {
   const session = 'persistent-history-dirty';
