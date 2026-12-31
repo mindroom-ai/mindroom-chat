@@ -706,18 +706,20 @@ it('reconciles changed discovery trust without replaying unrelated history', asy
   }
 });
 
-const peerTrustFixture = async (session: string) => {
+const peerTrustFixture = async (session: string, represented = true) => {
   const agent = '@helper:example.test';
   const ordinary = raw(active, '$ordinary', 'ordinary prose');
-  await saveRoomEventsToCacheCommitted(session, active, [
-    ordinary,
-    {
-      ...ordinary,
-      event_id: '$scheduled',
-      sender: agent,
-      content: { ...ordinary.content, 'io.mindroom.silent_scheduled': true },
-    },
-  ]);
+  const scheduled = {
+    ...ordinary,
+    event_id: '$scheduled',
+    sender: agent,
+    content: { ...ordinary.content, 'io.mindroom.silent_scheduled': true },
+  };
+  await saveRoomEventsToCacheCommitted(
+    session,
+    active,
+    represented ? [ordinary, scheduled] : [ordinary]
+  );
   await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$archive', 'archive prose')]);
   const trustedClient = (rooms: string[], baseUrl?: string) => {
     const fixture = fakeClient(rooms, false, baseUrl);
@@ -733,8 +735,8 @@ const peerTrustFixture = async (session: string) => {
     try {
       await settled(history);
       const [away] = await disk.roomWork(active, 1);
-      expect(away).toMatchObject({ trust: [], cursor: null, count: 2 });
-      expect(away?.epoch).not.toBe(prior?.epoch);
+      expect(away).toMatchObject({ trust: [], cursor: null, count: represented ? 2 : 1 });
+      expect(away?.epoch === prior?.epoch).toBe(!represented);
       if (!converge) return away!;
       // Replace only the peer's room with one whose trust has converged.
       const room = trustedClient([active]).getRoom(active)!;
@@ -753,31 +755,34 @@ const peerTrustFixture = async (session: string) => {
       history.stop();
     }
   };
-  return { peer, trustedClient };
+  return { peer, trustedClient, scheduled };
 };
 
-it.each(['reconverged', 'incompatible'])(
-  'handles a %s peer closing without waking the visible palette',
+it.each(['reconverged', 'incompatible', 'first receipt'])(
+  'recovers an offline peer conflict (%s) only on eligible palette activity',
   async (kind) => {
-    const baseUrl = `https://recall-${kind}.example.test`;
+    const baseUrl = `https://recall-${kind.replace(' ', '-')}.example.test`;
     const session = recallLogin(baseUrl);
     localStorage.setItem(recallSettingsKey(session), '{"mode":"keywords"}');
-    const { peer, trustedClient } = await peerTrustFixture(session);
+    const represented = kind !== 'first receipt';
+    const { peer, trustedClient, scheduled } = await peerTrustFixture(session, represented);
     const mx = trustedClient([active, quiet], baseUrl);
-    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const text = '"ordinary prose"';
+    const query = parseRecallQuery(text);
     const palette = renderHook(
-      ({ query }) => ({
+      ({ query, enabled }) => ({
         ...useRecallRuntime(mx),
-        palette: useCommandPaletteRecall(query, true, false),
+        palette: useCommandPaletteRecall(query, enabled, false),
       }),
-      { wrapper: wrapRecall(mx), initialProps: { query: parseRecallQuery('"archive prose"') } }
+      { wrapper: wrapRecall(mx), initialProps: { query, enabled: true } }
     );
     try {
       const { history } = palette.result.current.runtime!;
       await act(() => settled(history));
       const ids = () => palette.result.current.palette?.items.map(({ id }) => id);
-      await waitFor(() => expect(ids()).toEqual([recallTargetKey('message', quiet, '$archive')]));
       const key = recallTargetKey('message', active, '$ordinary');
+      await waitFor(() => expect(ids()).toEqual([key]));
       const held = (await history.resolve([key])).get(key)!;
       expect(history.current(held)).toBe(true);
       const before = palette.result.current.revision;
@@ -789,15 +794,22 @@ it.each(['reconverged', 'incompatible'])(
       const work = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'roomWork');
       const read = vi.spyOn(source, 'loadCachedEventsAcrossRoomScopes');
       const timer = vi.spyOn(window, 'setTimeout');
-      const query = parseRecallQuery('"ordinary prose"');
-      palette.rerender({ query });
+      // Reranking the existing text must not grant foreground authority.
+      palette.rerender({ query: parseRecallQuery(text), enabled: true });
+      if (!represented)
+        await act(() => saveRoomEventsToCacheCommitted(session, active, [scheduled]));
       if (converged) {
-        await waitFor(() => expect(ids()).toEqual([key]));
+        await waitFor(() => {
+          expect(work.mock.calls).toEqual([[active, expect.any(Number)]]);
+          expect(history.current(held)).toBe(false);
+          expect(ids()).toEqual([key]);
+        });
         expect(history.coverage().limited).toBe(false);
-        expect(work.mock.calls).toEqual([[active, expect.any(Number)]]);
+        expect(begin).not.toHaveBeenCalled();
+        expect(read).not.toHaveBeenCalled();
       } else {
         await waitFor(() => expect(history.coverage().limited).toBe(true));
-        expect(ids()).toEqual([]);
+        expect(ids()).toEqual(represented ? [] : [key]);
         const parked = () => timer.mock.calls.filter(([, delay]) => (delay ?? 0) > 10_000);
         const retry = await waitFor(() => {
           const callback = parked()[0]?.[0];
@@ -813,14 +825,53 @@ it.each(['reconverged', 'incompatible'])(
           expect(work.mock.calls).toEqual(Array(2).fill([active, expect.any(Number)]));
         });
         expect(history.coverage().limited).toBe(true);
-        expect(ids()).toEqual([]);
+        expect(ids()).toEqual(represented ? [] : [key]);
+        expect(begin).not.toHaveBeenCalled();
         const disk = (await store.openRecallKeywordHistory(session))!;
-        expect((await disk.roomWork(active, 1))[0]).toEqual(taken);
+        const [blocked, journal] = await disk.roomWork(active, 1);
+        expect(blocked).toMatchObject({ epoch: taken.epoch, trust: [], cursor: null });
+        expect(journal.map(({ id }) => id)).toEqual(represented ? [] : ['$scheduled']);
+
+        const edit = parseRecallQuery('ordinary');
+        if (!represented) {
+          // Opening the same query in a background tab cannot spend a claim.
+          palette.rerender({ query: edit, enabled: false });
+          visibility.mockReturnValue('hidden');
+          palette.rerender({ query: edit, enabled: true });
+          await waitFor(() => expect(palette.result.current.palette?.ready).toBe(true));
+          expect(begin).not.toHaveBeenCalled();
+          palette.rerender({ query: edit, enabled: false });
+          visibility.mockReturnValue('visible');
+        }
+        palette.rerender({ query: edit, enabled: true });
+        await waitFor(() => {
+          expect(begin).toHaveBeenCalledExactlyOnceWith(
+            active,
+            taken.signature,
+            expect.any(Function),
+            [scheduled.sender]
+          );
+          expect(history.coverage().limited).toBe(false);
+          expect(ids()).toEqual([key]);
+        });
+        const [recovered, dirty] = await disk.roomWork(active, 1);
+        expect(recovered).toMatchObject({ trust: [scheduled.sender], cursor: null, count: 1 });
+        expect(dirty).toEqual([]);
+        expect(new Set(read.mock.calls.flatMap(([, , ids]) => ids))).toEqual(
+          new Set(['$scheduled'])
+        );
+
+        // Another incompatible peer epoch cannot spend the completed action again.
+        await disk.beginRoom(active, taken.signature, () => true, []);
+        begin.mockClear();
+        palette.rerender({ query: parseRecallQuery(edit.text), enabled: true });
+        await waitFor(() => expect(history.coverage().limited).toBe(true));
+        await waitFor(() => expect(parked()).toHaveLength(3));
+        expect(begin).not.toHaveBeenCalled();
       }
-      expect(history.current(held)).toBe(false);
-      expect(begin).not.toHaveBeenCalled();
+      expect(work.mock.calls.every(([id]) => id === active)).toBe(true);
+      expect(read.mock.calls.every(([, id]) => id === active)).toBe(true);
       expect(page).not.toHaveBeenCalled();
-      expect(read).not.toHaveBeenCalled();
     } finally {
       palette.unmount();
       removeSession(session);

@@ -74,8 +74,8 @@ type Disk = {
   state: KeywordRoom;
   trust: string[];
   check: boolean;
-  stale?: boolean;
-  foreground?: number;
+  conflict?: 'epoch' | 'sender';
+  foreground?: { visibility: number; query?: true };
   pressure?: Pressure;
 };
 type DurableBatch = {
@@ -359,10 +359,14 @@ export function startRecallHistory(
     changed();
   };
   const markStale = (scan: RoomScan, disk: Disk) => {
-    if (disk.stale) return false;
-    disk.stale = true;
+    if (disk.conflict === 'epoch') return false;
+    disk.conflict = 'epoch';
     scan.epoch++;
     return true;
+  };
+  const clearConflict = (disk: Disk) => {
+    disk.conflict = undefined;
+    if (disk.foreground?.query) disk.foreground = undefined;
   };
   const parkForPeerEpoch = (scan: RoomScan, disk: Disk, state: KeywordRoom) => {
     if (state.epoch === disk.state.epoch || !changedKeywordTrust(disk.trust, state.trust).size)
@@ -384,7 +388,12 @@ export function startRecallHistory(
       }
     }
     disk.state = state;
-    disk.stale = false;
+    if (
+      disk.conflict === 'epoch' ||
+      (disk.conflict === 'sender' && !changedKeywordTrust(disk.trust, state.trust).size)
+    ) {
+      clearConflict(disk);
+    }
     return true;
   };
   const process = async (scan: RoomScan, ids: string[], mode?: DurableBatch | 'pressure') => {
@@ -489,6 +498,7 @@ export function startRecallHistory(
       ) {
         // A peer claimed a different decision before any receipt existed. Unrelated pages
         // can still commit, but this page must not acknowledge dirty rows or move coverage.
+        durable.disk.conflict = 'sender';
         scan.retryAt = Date.now() + DISK_RETRY_MS;
         return durable.reclaim();
       }
@@ -752,7 +762,7 @@ export function startRecallHistory(
     const reclaim = async () => {
       const activation = disk.foreground;
       const confirmed = () =>
-        activation === visibilityRevision &&
+        activation?.visibility === visibilityRevision &&
         document.visibilityState === 'visible' &&
         keywordActive() &&
         roomCurrent(scan);
@@ -802,6 +812,7 @@ export function startRecallHistory(
       }
       if (!(await adoptDiskState(scan, disk, basis))) return false;
       if (!dirty.length && basis.cursor === null) {
+        clearConflict(disk);
         disk.pressure = undefined;
         return true;
       }
@@ -1069,7 +1080,7 @@ export function startRecallHistory(
     if (document.visibilityState !== 'visible') return;
     for (const scan of rooms.values()) {
       if (!scan.disk) continue;
-      scan.disk.foreground = visibilityRevision;
+      scan.disk.foreground = { visibility: visibilityRevision };
       scan.disk.check = true;
       scan.retryAt = undefined;
     }
@@ -1094,7 +1105,7 @@ export function startRecallHistory(
     const authority = hydrated.get(entry);
     return (
       !!scan.disk &&
-      !scan.disk.stale &&
+      scan.disk.conflict !== 'epoch' &&
       authority?.scan === scan &&
       authority.epoch === scan.epoch &&
       !scan.masked.has(entry.eventId) &&
@@ -1105,7 +1116,8 @@ export function startRecallHistory(
     const selected = new Map<string, { scan: RoomScan; epoch: number; manifest: string }>();
     let store: RecallKeywordHistoryAccess | undefined;
     for (const scan of rooms.values()) {
-      if (!scan.disk || scan.disk.stale || !scan.ready || !roomCurrent(scan)) continue;
+      if (!scan.disk || scan.disk.conflict === 'epoch' || !scan.ready || !roomCurrent(scan))
+        continue;
       store = scan.disk.store;
       selected.set(scan.room.roomId, { scan, epoch: scan.epoch, manifest: scan.disk.state.epoch });
     }
@@ -1124,8 +1136,10 @@ export function startRecallHistory(
     };
     return { store, manifests, accept, selected };
   };
-  const search = async (query: RecallQuery, titlesOnly: boolean) => {
+  const search = async (query: RecallQuery, titlesOnly: boolean, activate = false) => {
     if (!keywordActive()) return undefined;
+    const visibility = visibilityRevision;
+    const visibleAction = activate && query.terms.length && document.visibilityState === 'visible';
     const result = await worker.send({ action: 'search', query, titlesOnly });
     if (!keywordActive()) return undefined;
     if (result?.unavailable) {
@@ -1133,21 +1147,32 @@ export function startRecallHistory(
       storage = undefined;
       schedule();
     }
-    // A stale ranking can only wake its still-bound epoch, once until the disk owner rebinds.
+    const foreground =
+      visibleAction && visibility === visibilityRevision && document.visibilityState === 'visible';
     let recovery = false;
+    let stale = false;
+    const wake = (scan: RoomScan, disk: Disk) => {
+      if (foreground) disk.foreground = { visibility, query: true };
+      disk.check = true;
+      scan.retryAt = undefined;
+      recovery = true;
+    };
+    if (foreground) {
+      // A query only wakes known conflicts, including a blocked page in the same epoch.
+      rooms.forEach((scan) => {
+        if (scan.disk?.conflict) wake(scan, scan.disk);
+      });
+    }
     result?.staleRooms?.forEach((epoch, id) => {
       const scan = rooms.get(id);
       const disk = scan?.disk;
       if (scan && disk && disk.state.epoch === epoch && markStale(scan, disk)) {
-        disk.check = true;
-        scan.retryAt = undefined;
-        recovery = true;
+        wake(scan, disk);
+        stale = true;
       }
     });
-    if (recovery) {
-      schedule();
-      changed();
-    }
+    if (recovery) schedule();
+    if (stale) changed();
     if (result?.ranks && result.stamps) return { ranks: result.ranks, stamps: result.stamps };
     return undefined;
   };
@@ -1232,7 +1257,7 @@ export function startRecallHistory(
       limited:
         limited ||
         [...rooms.values()].some(
-          (room) => room.disk?.stale || room.disk?.pressure || room.retryAt !== undefined
+          (room) => room.disk?.conflict || room.disk?.pressure || room.retryAt !== undefined
         ),
       warming: [...rooms.values()].some((room) => !room.ready && room.retryAt === undefined),
       partial: [...rooms.values()].some((room) => room.disk?.pressure || !room.complete),

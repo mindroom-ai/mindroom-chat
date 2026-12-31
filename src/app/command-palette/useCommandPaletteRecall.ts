@@ -120,6 +120,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
     ranks: RecallRank[];
     entries: Map<string, RecallEntry>;
   }>();
+  const lastQuery = useRef('');
   const refresh = useRef<() => void>(undefined);
   const latestRevision = useEffectEvent(() => revision);
   const latestWarming = useEffectEvent(() => coverage?.warming ?? false);
@@ -152,12 +153,14 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
     };
   }, [parsed]);
   useEffect(() => {
+    const activate = lastQuery.current !== text;
+    if (history || !text) lastQuery.current = text;
     if (!history || !text) return;
     let current = true;
     const warming = latestWarming();
     const rejected = new Set<string>();
     const search = async (retry: boolean): Promise<void> => {
-      const result = await history.search(parsed, titlesOnly);
+      const result = await history.search(parsed, titlesOnly, retry && activate);
       if (!current || !result) return;
       const entries = await history.resolve(
         result.ranks.map(({ key }) => key),
