@@ -224,16 +224,20 @@ export function startRecallHistory(
     if (keys.length) void worker.send({ action: 'update', puts: [], removes: [], mask: keys });
   };
   const unmask = (scan: RoomScan, ids: string[]) => {
+    const retired: string[] = [];
     for (const id of ids) {
-      scan.masked.delete(id);
+      const masked = scan.masked.delete(id);
       scan.live.delete(id);
       scan.liveTitles.delete(id);
       for (const key of keywordKeys(scan.room.roomId, id)) {
+        if (!masked && !entries.has(key)) continue;
         remove(scan, key);
         removes.add(key);
+        retired.push(key);
       }
     }
     flushRemoves();
+    return retired;
   };
   const invalidate = (scan: RoomScan, ids: Iterable<string>, coverageChanged = false) => {
     const affected = new Set(ids);
@@ -593,12 +597,20 @@ export function startRecallHistory(
       await verifyHeld(scan, dirty);
       if (!roomCurrent(scan)) return false;
       const affected = [...dirty].filter((id) => hasOverlay(scan, id));
+      const overlays = new Set(
+        affected.flatMap((id) =>
+          keywordKeys(roomId, id).filter((key) => scan.masked.has(id) || entries.has(key))
+        )
+      );
       if (affected.length && !(await reconcile(scan, affected, false))) durable.disk.check = true;
       if (onDurableKeys && durable.dirty.length && scan.ready && roomCurrent(scan)) {
         const admitted = new Set(result.admitted);
         onDurableKeys(
           projected
-            .filter(({ key, eventId }) => admitted.has(key) && !hasOverlay(scan, eventId))
+            .filter(
+              ({ key, eventId }) =>
+                admitted.has(key) && !overlays.has(key) && !hasOverlay(scan, eventId)
+            )
             .map(({ key }) => key)
         );
       }
@@ -714,6 +726,7 @@ export function startRecallHistory(
     const disk = scan.disk;
     if (!disk) return project ? process(scan, ids) : true;
     const { room, epoch } = scan;
+    const manifest = manifestEpoch ?? disk.state.epoch;
     const get = (id: string) => room.findEventById(id) ?? scan.live.get(id);
     const work = new Map(
       ids.map((id) => {
@@ -739,7 +752,7 @@ export function startRecallHistory(
     const [{ receipts, queued }, docs, redacted] = await Promise.all([
       disk.store.reconcileSources(room.roomId, needed, ids),
       ids.some((id) => keywordKeys(room.roomId, id).some((key) => entries.has(key)))
-        ? diskEntries(scan, ids, manifestEpoch)
+        ? diskEntries(scan, ids, manifest)
         : undefined,
       readCachedRedactedEventIds(
         sessionId,
@@ -780,13 +793,12 @@ export function startRecallHistory(
       })
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
-    unmask(scan, clean);
-    // A peer can retire our overlay without this tab committing the dirty page.
-    if (scan.ready && manifestEpoch === disk.state.epoch && clean.length)
-      onDurableKeys?.(clean.flatMap((id) => keywordKeys(room.roomId, id)));
+    const retired = unmask(scan, clean);
+    // The accepted posting replaces the overlay, regardless of which tab committed it.
+    if (scan.ready && manifest === disk.state.epoch && retired.length) onDurableKeys?.(retired);
     // A newly committed relation can supersede RAM even when the live original still matches.
     if (rebase.length)
-      return (await process(scan, rebase)) && reconcile(scan, rebase, false, manifestEpoch, true);
+      return (await process(scan, rebase)) && reconcile(scan, rebase, false, manifest, true);
     return !project || !changedIds.length || process(scan, changedIds);
   };
   const pressureDone = (pressure: Pressure | undefined) =>

@@ -1569,7 +1569,7 @@ it('keeps displayed disk evidence authorized through unrelated hydration', async
   }
 });
 
-it('admits promoted messages and old edits without starving the historical Meaning window', async () => {
+it('admits peer-promoted messages and old edits without starving the historical Meaning window', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   const session = recallLogin('https://fresh-admission.example.test');
@@ -1613,7 +1613,11 @@ it('admits promoted messages and old edits without starving the historical Meani
   try {
     const { history, meaning } = mounted.result.current!;
     const count = () => meaning!.status().count;
-    const promote = async (rows: ReturnType<typeof raw>[], expected: Map<string, string>) => {
+    const promote = async (
+      rows: ReturnType<typeof raw>[],
+      expected: Map<string, string>,
+      peerWins = false
+    ) => {
       hidden.mockReturnValue(true);
       const events = rows.map((row) => new MatrixEvent(row));
       await room!.addLiveEvents(events, { addToState: false });
@@ -1621,7 +1625,21 @@ it('admits promoted messages and old edits without starving the historical Meani
       await vi.waitFor(() => {
         expected.forEach((text, id) => expect(history.entries.get(id)?.text).toBe(text));
       });
-      await saveRoomEventsToCacheCommitted(session, quiet, rows);
+      const delayed = peerWins
+        ? vi.spyOn(historyChanges, 'notifyHistoryCacheChange').mockImplementation(() => {})
+        : undefined;
+      let notices: Parameters<typeof historyChanges.notifyHistoryCacheChange>[] = [];
+      try {
+        expect(await saveRoomEventsToCacheCommitted(session, quiet, rows)).toBe(true);
+        if (peerWins) await seedHistory(fakeClient([quiet]).mx, session);
+        notices = delayed?.mock.calls.slice() ?? [];
+      } finally {
+        delayed?.mockRestore();
+      }
+      expect(notices).toHaveLength(peerWins ? 1 : 0);
+      const notify = () =>
+        notices.forEach((args) => historyChanges.notifyHistoryCacheChange(...args));
+      notify();
       await vi.waitFor(async () => {
         const disk = await history.resolve([...expected.keys()]);
         expected.forEach((text, id) => {
@@ -1629,6 +1647,8 @@ it('admits promoted messages and old edits without starving the historical Meani
           expect(disk.get(id)?.text).toBe(text);
         });
       });
+      // A later cache notice still invalidates the resolved row, not the outstanding admission.
+      notify();
     };
     await act(async () => {
       await vi.waitFor(() => expect(history.coverage().passages).toBe(archive.length), {
@@ -1654,32 +1674,43 @@ it('admits promoted messages and old edits without starving the historical Meani
         ...raw(quiet, '$another', 'another incoming document'),
         origin_server_ts: 502,
       };
-      await promote([another], new Map([[key(another.event_id), another.content.body]]));
+      const peerEdit = {
+        ...replacement(quiet, '$peeredit', '$archived-1', 'peer edit of old document'),
+        origin_server_ts: 503,
+      };
+      const peerExpected = new Map([
+        [key(another.event_id), another.content.body],
+        [key('$archived-1'), peerEdit.content['m.new_content'].body],
+      ]);
+      const localWrites = vi.spyOn(history.worker, 'send');
+      await promote([another, peerEdit], peerExpected, true);
+      expect(localWrites.mock.calls.some(([work]) => work.action === 'commit')).toBe(false);
       show();
-      await vi.waitFor(() => expect(count()).toBeGreaterThanOrEqual(7), { timeout: 5600 });
-      expect(sent.slice(1, 7)).toEqual(
+      await vi.waitFor(() => expect(count()).toBeGreaterThanOrEqual(8), { timeout: 6500 });
+      expect(sent.slice(1, 8)).toEqual(
         expect.arrayContaining([
           fresh.content.body,
           edit.content['m.new_content'].body,
           another.content.body,
+          peerEdit.content['m.new_content'].body,
           'archived document 454',
           'archived document 453',
         ])
       );
       const { rows } = await store.readRecallVectorBlock(session, quiet);
-      const disk = await history.resolve([...expected.keys(), key(another.event_id)]);
+      const disk = await history.resolve([...expected.keys(), ...peerExpected.keys()]);
       for (const [id, entry] of disk)
         expect(rows).toContainEqual(
           expect.objectContaining({ key: JSON.stringify([id, 0]), revision: entry.stamp })
         );
-      expect(disk.size).toBe(3);
+      expect(disk.size).toBe(4);
     });
   } finally {
     mounted.unmount();
     removeSession(session);
     clearRecallSettings(session);
   }
-}, 14000);
+}, 15000);
 
 it('keeps a pending semantic candidate current through unrelated saves but revokes its revision', async () => {
   const session = 'persistent-semantic-candidate';

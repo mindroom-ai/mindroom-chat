@@ -398,7 +398,8 @@ export function createRecallMeaning(
   const remove = (key: string) => {
     projectionRevision++;
     invalidateRanks.forEach((invalidate) => invalidate(key));
-    fresh.delete(key);
+    // A later cache notice invalidates the row, but an outstanding hint can resolve again.
+    if (fresh.has(key)) fresh.set(key, {});
     forget(key);
     if (indexing?.keys.has(key)) indexing.controller.abort();
   };
