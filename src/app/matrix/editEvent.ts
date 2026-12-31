@@ -1,6 +1,11 @@
-import { IEvent, MatrixEvent, RelationType } from 'matrix-js-sdk';
+import { IEvent, MatrixEvent, RelationType, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../lib/isRecord';
 import { getEventTrustRoomId } from './protocol/untrustedContent';
+
+/** Includes edits known to the SDK only by their bundle when they were redacted. */
+export const isKnownRedactedEventId = (room: Room | null | undefined, eventId: string): boolean =>
+  room?.redactedBundledEdits?.has(eventId) === true ||
+  room?.findEventById?.(eventId)?.isRedacted() === true;
 
 /** Whether the event comes after the given timestamp and ID. */
 export const isEventOrderedAfterKey = (

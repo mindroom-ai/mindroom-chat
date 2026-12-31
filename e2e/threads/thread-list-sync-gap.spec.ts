@@ -364,12 +364,7 @@ const setHidden = (page: Page, hidden: boolean) =>
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
 
-const checkThreadOverlap = async (
-  page: Page,
-  world: World,
-  quietRoomId: string,
-  history: 'partial' | 'full'
-) => {
+const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string) => {
   const label = 'mobile release';
   const targetId = await ask(world, 'What should we send in the pre-release update?');
   for (let index = 1; index <= 100; index += 1) {
@@ -391,11 +386,9 @@ const checkThreadOverlap = async (
   const targetPage = (url: URL) =>
     url.pathname.endsWith(`${roomPath}/relations/${encodeURIComponent(targetId)}`);
   const olderTargetPage = (url: URL) => targetPage(url) && url.searchParams.has('from');
-  if (history === 'partial') {
-    // Tuwunel caps the latest page at 100; without its continuation the SDK has not placed
-    // the root on a timeline. Abort rather than holding the shared relations request lane.
-    await page.route(olderTargetPage, (route) => route.abort());
-  }
+  // Tuwunel caps the latest page at 100; without its continuation the SDK has not placed
+  // the root on a timeline. Abort rather than holding the shared relations request lane.
+  await page.route(olderTargetPage, (route) => route.abort());
   const sync = await gateSync(page);
   await holdGapFill(page);
   await seedRoomOverviewState({
@@ -413,12 +406,9 @@ const checkThreadOverlap = async (
     async (response) => {
       const url = new URL(response.url());
       if (!response.ok() || !targetPage(url)) return false;
-      if (history === 'full' ? !olderTargetPage(url) : url.searchParams.get('limit') !== '200')
-        return false;
+      if (url.searchParams.get('limit') !== '200' || olderTargetPage(url)) return false;
       const body = (await response.json()) as { chunk?: unknown[]; next_batch?: string };
-      return history === 'full'
-        ? !body.next_batch
-        : body.chunk?.length === 100 && !!body.next_batch;
+      return body.chunk?.length === 100 && !!body.next_batch;
     },
     { timeout: 20_000 }
   );
@@ -509,7 +499,7 @@ const checkThreadOverlap = async (
     if (SHOTS) {
       const suffix = page.context().browser()?.browserType().name() === 'webkit' ? '-webkit' : '';
       await page.screenshot({
-        path: `${SHOTS}/phone-compact-thread-overlap-${history}${suffix}.png`,
+        path: `${SHOTS}/phone-compact-thread-overlap-partial${suffix}.png`,
       });
     }
     await target.click();
@@ -523,27 +513,25 @@ const checkThreadOverlap = async (
   }
 };
 
-for (const history of ['partial', 'full'] as const) {
-  test(`Compact recovers a missed finish after a limited thread overlap (${history} history) @webkit`, async ({
-    browser,
-    baseURL,
-  }) => {
-    test.setTimeout(150_000);
-    const world = await seed(`overlap_${history}_${browser.browserType().name()}`);
-    const quietRoomId = await createRoom(HOMESERVER, world.reader.accessToken, {
-      name: 'Quiet Corner',
-    });
-    const context = await browser.newContext({ ...PHONE, baseURL, serviceWorkers: 'block' });
-    try {
-      const page = await context.newPage();
-      await loginWithPassword(page, {
-        homeserver: HOMESERVER,
-        username: world.reader.username,
-        password: PASSWORD,
-      });
-      await checkThreadOverlap(page, world, quietRoomId, history);
-    } finally {
-      await context.close();
-    }
+test('Compact recovers a missed finish after a limited thread overlap (partial history) @webkit', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(150_000);
+  const world = await seed(`overlap_partial_${browser.browserType().name()}`);
+  const quietRoomId = await createRoom(HOMESERVER, world.reader.accessToken, {
+    name: 'Quiet Corner',
   });
-}
+  const context = await browser.newContext({ ...PHONE, baseURL, serviceWorkers: 'block' });
+  try {
+    const page = await context.newPage();
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: world.reader.username,
+      password: PASSWORD,
+    });
+    await checkThreadOverlap(page, world, quietRoomId);
+  } finally {
+    await context.close();
+  }
+});

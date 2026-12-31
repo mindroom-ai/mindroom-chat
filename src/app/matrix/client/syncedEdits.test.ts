@@ -15,6 +15,7 @@ import {
   hasStreamEnded,
   keepSyncedEdits,
   onSyncedEditForgotten,
+  rememberRelistedFinish,
 } from './syncedEdits';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
 import { getSerializedReplacementEvent } from '../editEvent';
@@ -436,6 +437,155 @@ describe('a finishing edit that is redacted', () => {
     mx.emit(ClientEvent.Event, resumed);
     reply.makeReplaced(resumed);
     expect(isEventStreaming(reply, undefined, timelineSet)).toBe(true);
+  });
+});
+
+describe('relisted finishes', () => {
+  const start = () => {
+    const roomId = '!room:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: AGENT });
+    const room = new Room(roomId, mx, AGENT, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    mx.clientRunning = true;
+    const stop = keepSyncedEdits(mx);
+    const message = (id: string, content: Record<string, unknown>, ts = 1) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: roomId,
+        sender: AGENT,
+        origin_server_ts: ts,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', ...content },
+      });
+    const held = message('$pending', {
+      body: 'Thinking…',
+      'io.mindroom.stream_status': 'pending',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    });
+    const replacement = (id: string, status?: string, targetId = '$pending') =>
+      message(
+        id,
+        {
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: id,
+            ...(status && { 'io.mindroom.stream_status': status }),
+          },
+          'm.relates_to': { rel_type: 'm.replace', event_id: targetId },
+        },
+        2
+      );
+    const finish = replacement('$finish', 'completed');
+    const recover = () => rememberRelistedFinish(mx, '$pending', finish);
+    const shown = () => getEditedEvent('$pending', held, undefined)?.getContent()['m.new_content'];
+    return { mx, room, message, held, replacement, finish, recover, shown, stop };
+  };
+
+  it('withdraws a displaced finish when the SDK accepts its redaction', async () => {
+    const { room, message, held, finish, recover, shown, stop } = start();
+    const root = message('$root', { body: 'Question' });
+    const thread = room.createThread('$root', root, [], false);
+    const listReply = (reply: MatrixEvent) =>
+      thread.setServerThreadSummary({
+        unsigned: {
+          'm.relations': {
+            'm.thread': {
+              count: 2,
+              latest_event: reply.event,
+              'io.mindroom.latest_reply': reply.event,
+            },
+          },
+        },
+      });
+    listReply(
+      new MatrixEvent({
+        ...held.event,
+        unsigned: { 'm.relations': { 'm.replace': structuredClone(finish.event) } },
+      })
+    );
+    const changed: string[] = [];
+    const unwatch = onSyncedEditForgotten((id) => changed.push(id));
+    try {
+      recover();
+      listReply(
+        message('$newer-reply', { body: 'New reply', 'm.relates_to': held.getRelation() }, 3)
+      );
+      expect(shown()).toMatchObject({ body: '$finish', 'io.mindroom.stream_status': 'completed' });
+      const redact = new MatrixEvent({
+        ...message('$redaction', { redacts: '$finish' }, 4).event,
+        type: 'm.room.redaction',
+        redacts: '$finish',
+      });
+      await room.addLiveEvents([redact], { addToState: false });
+      expect(redact.getAssociatedId()).toBe('$finish');
+      expect(shown()).toBeUndefined();
+      expect(getFinishingEdit(held)).toBeUndefined();
+      expect(hasStreamEnded(held)).toBe(true);
+      expect(changed).toContain('$pending');
+    } finally {
+      unwatch();
+      stop();
+    }
+  });
+
+  it('keeps terminal activity through a tied correction but permits a later resume', () => {
+    const { mx, held, replacement, recover, shown, stop } = start();
+    try {
+      recover();
+      mx.emit(ClientEvent.Event, replacement('$z-correction'));
+      expect(shown()).toMatchObject({ body: '$z-correction' });
+      expect(getFinishingEdit(held)?.getId()).toBe('$finish');
+      expect(hasStreamEnded(held)).toBe(true);
+      mx.emit(ClientEvent.Event, replacement('$zz-resume', 'streaming'));
+      expect(hasStreamEnded(held)).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each(['eviction', 'supersession', 'delete', 'stop'] as const)(
+    'releases its SDK lease on %s',
+    (cause) => {
+      const { mx, room, finish, replacement, recover, stop } = start();
+      try {
+        recover();
+        expect(room.getKnownEvent('$finish')).toBe(finish);
+        switch (cause) {
+          case 'delete':
+            mx.emit(ClientEvent.DeleteRoom, room.roomId);
+            break;
+          case 'stop':
+            stop();
+            break;
+          case 'supersession':
+            mx.emit(ClientEvent.Event, replacement('$z-terminal', 'completed'));
+            break;
+          case 'eviction':
+            for (let i = 0; i < 5000; i += 1)
+              mx.emit(ClientEvent.Event, replacement(`$edit-${i}`, 'completed', `$reply-${i}`));
+            break;
+        }
+        expect(room.getKnownEvent('$finish')).toBeUndefined();
+        expect(getSyncedEdit('$pending', mx)?.getId()).toBe(
+          cause === 'supersession' ? '$z-terminal' : undefined
+        );
+      } finally {
+        stop();
+      }
+    }
+  );
+
+  it('reuses an SDK row and does not release another owner’s row', () => {
+    const { mx, room, finish, shown, stop } = start();
+    try {
+      room.addKnownEvent(finish);
+      rememberRelistedFinish(mx, '$pending', new MatrixEvent(structuredClone(finish.event)));
+      expect(shown()).toMatchObject({ body: '$finish' });
+      expect(getSyncedEdit('$pending', mx)).toBe(finish);
+    } finally {
+      stop();
+    }
+    expect(room.getKnownEvent('$finish')).toBe(finish);
   });
 });
 

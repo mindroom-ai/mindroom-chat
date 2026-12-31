@@ -19,8 +19,13 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { cloneRawEvent, getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
-import { getReplacementRevision, isKnownRedactedEventId } from '../eventRevision';
+import {
+  cloneRawEvent,
+  getBundledEditActivityTs,
+  getSameSenderBundledEdit,
+  isKnownRedactedEventId,
+} from '../editEvent';
+import { getReplacementRevision } from '../eventRevision';
 import { isStreamedReply, rememberRelistedFinish } from './syncedEdits';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
@@ -112,33 +117,28 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
   return finiteTs(edit.origin_server_ts) > heldEditTs;
 };
 
-/** Keep the terminal revision separately from the SDK's held event and its pagination state. */
+/** Recover the edit of a held streamed reply without changing its history. */
 const recoverListedFinish = (mx: MatrixClient, room: Room, thread: Thread, raw?: IEvent) => {
-  const edit = raw && getSameSenderBundledEdit(raw);
-  if (!raw || !isUsableWireEvent(room, raw) || !isUsableWireEvent(room, edit)) return;
+  if (!isUsableWireEvent(room, raw)) return;
+  const edit = getSameSenderBundledEdit(raw);
+  if (!isUsableWireEvent(room, edit)) return;
   const held = thread.findEventById(raw.event_id);
-  const relation = held?.getRelation();
+  if (!held || held.status || held.isRedacted() || !isStreamedReply(held)) return;
+  const relation = held.getRelation();
+  if (relation?.rel_type !== THREAD_RELATION_TYPE.name || relation.event_id !== thread.id) return;
+  if (raw.type !== 'm.room.message' || held.getWireType() !== raw.type || edit.type !== raw.type)
+    return;
   if (
-    !held ||
-    held.status ||
-    held.isRedacted() ||
-    !isStreamedReply(held) ||
-    raw.type !== 'm.room.message' ||
-    edit.type !== raw.type ||
-    held.getWireType() !== raw.type ||
-    (raw.room_id !== undefined && raw.room_id !== room.roomId) ||
-    (edit.room_id !== undefined && edit.room_id !== room.roomId) ||
-    raw.state_key !== undefined ||
-    edit.state_key !== undefined ||
-    held.getRoomId() !== room.roomId ||
-    relation?.rel_type !== THREAD_RELATION_TYPE.name ||
-    relation.event_id !== thread.id ||
-    !getReplacementRevision(held.getSender(), edit)
+    [raw, edit, held.event].some(
+      (event) =>
+        (event.room_id !== undefined && event.room_id !== room.roomId) ||
+        event.state_key !== undefined
+    )
   )
     return;
+  if (!getReplacementRevision(held.getSender(), edit)) return;
   rememberRelistedFinish(
     mx,
-    room,
     raw.event_id,
     new MatrixEvent(cloneRawEvent({ ...edit, room_id: room.roomId }))
   );

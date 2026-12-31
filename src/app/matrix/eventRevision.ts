@@ -2,11 +2,14 @@ import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk
 import {
   getSerializedReplacementEvent,
   getShallowSerializedReplacementEvent,
+  isKnownRedactedEventId,
   isSameSenderEditEvent,
 } from './editEvent';
 import { getLatestEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
+
+export { isKnownRedactedEventId } from './editEvent';
 
 export type ReplacementRevision = {
   readonly eventId: string;
@@ -189,11 +192,6 @@ export const collectEmbeddedRelationEventIds = (
   rawEvents.forEach(collect);
   return eventIds;
 };
-
-/** Whether the SDK redacted this event in place or accepted its redaction from a bundle alone. */
-export const isKnownRedactedEventId = (room: Room, eventId: string): boolean =>
-  // Optional: room stand-ins in tests have no record.
-  !!room.redactedBundledEdits?.has(eventId) || room.findEventById?.(eventId)?.isRedacted() === true;
 
 /**
  * Union of every event id known to be redacted from the given raw batch: the

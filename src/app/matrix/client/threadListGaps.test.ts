@@ -19,8 +19,7 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { getEditedEvent } from '../room';
-import { getFinishingEdit, getSyncedEdit, hasStreamEnded, keepSyncedEdits } from './syncedEdits';
+import { getSyncedEdit, keepSyncedEdits } from './syncedEdits';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
 
 const ROOM = '!room:example.org';
@@ -470,6 +469,16 @@ describe('relistThreadsAfterGaps', () => {
       const { room, mx, paginate, stop } = setup([{ chunk: [root] }], 600);
       const redacted = new Set(variant === 'redacted' ? [finish.event_id] : []);
       Object.assign(room, { redactedBundledEdits: redacted });
+      // Redaction and canonical ownership are covered with a real SDK room in syncedEdits.test.
+      let known: MatrixEvent | undefined;
+      room.findEventById.mockImplementation((id) => (known?.getId() === id ? known : undefined));
+      Object.assign(room, {
+        getKnownEvent: room.findEventById,
+        addKnownEvent: (event: MatrixEvent) => (known = event),
+        forgetKnownEvent: () => {
+          known = undefined;
+        },
+      });
       const stopEdits = keepSyncedEdits(mx);
       let stopReplacementClient: (() => void) | undefined;
       const thread = fixtureThread(held);
@@ -487,23 +496,9 @@ describe('relistThreadsAfterGaps', () => {
         await settle();
         expect(paginate).not.toHaveBeenCalled();
         expect(held.replacingEvent()).toBeNull();
-        expect(getEditedEvent(replyId, held, undefined)?.getId()).toBe(
+        expect(getSyncedEdit(replyId, mx)?.getId()).toBe(
           variant === 'valid' ? '$finish' : undefined
         );
-        if (variant !== 'valid') return;
-
-        // At the same timestamp a greater event ID wins; ordinary text corrections do not erase
-        // the finish, and a later revision with its own streaming status can resume the run.
-        mx.emit(ClientEvent.Event, new MatrixEvent(replacement('$z-correction')));
-        expect(getEditedEvent(replyId, held, undefined)?.getId()).toBe('$z-correction');
-        expect(getFinishingEdit(held)?.getId()).toBe('$finish');
-        redacted.add('$finish');
-        expect(getFinishingEdit(held)).toBeUndefined();
-        expect(hasStreamEnded(held)).toBe(true);
-        mx.emit(ClientEvent.Event, new MatrixEvent(replacement('$zz-resumed', 'streaming')));
-        expect(hasStreamEnded(held)).toBe(false);
-        redacted.add(replyId);
-        expect(getSyncedEdit(replyId, mx)).toBeUndefined();
       } finally {
         stopReplacementClient?.();
         stopEdits();
