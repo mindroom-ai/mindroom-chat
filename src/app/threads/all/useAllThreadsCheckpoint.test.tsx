@@ -6439,6 +6439,63 @@ const redactedCopy = (event: MatrixEvent) => ({
   },
 });
 
+it('reuses the checkpoint-only sibling on Back after the first page replaces ordinary replies', async () => {
+  const { room, multi } = coldVisit();
+  const support = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  onTestFinished(() => {
+    Thread.hasServerSideSupport = support;
+  });
+  const event = root();
+  const answer = reply('$answer', 200, 'Water the lavender');
+  const { client } = room;
+  vi.spyOn(client, 'fetchRoomEvent').mockResolvedValue(event.event);
+  vi.mocked(client.http.authedRequest).mockImplementation((_method, path) =>
+    path.includes('/relations/')
+      ? Promise.resolve({ chunk: [answer.event], next_batch: 'older' })
+      : new Promise(() => {})
+  );
+  await room.addLiveEvents([event, answer], { addToState: false });
+  room.addReceipt(
+    new MatrixEvent({
+      type: 'm.receipt',
+      content: {
+        $root: { 'm.read': { [ME]: { ts: 100 } } },
+        $answer: { 'm.read': { [ME]: { thread_id: '$root', ts: 200 } } },
+      },
+    })
+  );
+  room.addKnownEvent(new MatrixEvent(redactedCopy(reply('$unrelated', 150, 'Old text'))));
+  const thread = room.getThread('$root')!;
+  const timeline = thread.liveTimeline;
+  expect(thread.findEventById('$answer')).toBe(answer);
+  expect(thread.initialEventsFetched).toBe(false);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$root', 'Plant the lavender'), indexed: true, replyCount: 1 },
+    fact('$sibling', 'Orchard gate'),
+  ]);
+
+  const projected = trackCheckpointProjections();
+  const view = multi('space');
+  const entries = () => view.result.current.checkpoint.entries;
+  await waitFor(() => expect(entries()).toHaveLength(2));
+  expect(entries().find(({ threadRootId }) => threadRootId === '$root')?.isUnread).toBe(false);
+  expect(projected).toContain('$sibling');
+  view.rerender(true);
+  projected.length = 0;
+
+  const version = room.redactionVersion;
+  expect(version).toBeGreaterThan(0);
+  await act(async () => thread.initialize());
+  expect(thread.initialEventsFetched).toBe(true);
+  expect(thread.liveTimeline).not.toBe(timeline);
+  expect(thread.findEventById('$answer')?.getContent().body).toBe('Water the lavender');
+  view.rerender(false);
+  expect(entries()).toHaveLength(2);
+  expect.soft(projected).not.toContain('$sibling');
+  expect(room.redactionVersion).toBe(version);
+});
+
 it('drops a placed reply preview on warm Back after cached history redacts it in place', async () => {
   const { mx, roomById, page, entries } = setup(false, 'lavender');
   const room = roomById.get(ORCHARD)!;

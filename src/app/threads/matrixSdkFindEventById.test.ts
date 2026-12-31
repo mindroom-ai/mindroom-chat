@@ -69,6 +69,13 @@ const threadEvent = (threadId: string, eventId: string, ts = 1) =>
     type: 'm.room.message',
   });
 
+const redact = (event: MatrixEvent, room: Room) =>
+  event.makeRedacted(
+    new MatrixEvent({ type: 'm.room.redaction', event_id: '$redact', redacts: event.getId() }),
+    room,
+    false
+  );
+
 /** Adds an event to a thread's live timeline the way the thread itself does. */
 const addToThread = (thread: Thread, event: MatrixEvent) =>
   thread.timelineSet.addEventToTimeline(event, thread.liveTimeline, {
@@ -387,24 +394,52 @@ describe('matrix-js-sdk Room.findEventById (patched)', () => {
       expect(lookUp(room, '$held')).toEqual(missed);
     });
 
-    it('through a full reset that rejects a late page on the dropped timeline', () => {
-      const room = makeRoom();
-      const thread = room.createThread(
-        '$thread',
-        undefined,
-        [threadEvent('$thread', '$old')],
-        false
-      );
-      const dropped = thread.liveTimeline;
+    it.each(['before', 'after'])(
+      'through a full reset with an event redacted %s indexing, rejecting a late page',
+      (when) => {
+        const room = makeRoom();
+        const thread = room.createThread('$thread', undefined, [], false);
+        const old = threadEvent('$thread', '$old');
+        old.setThreadId(thread.id);
+        if (when === 'before') redact(old, room);
+        addToThread(thread, old);
+        if (when === 'after') redact(old, room);
+        const dropped = thread.liveTimeline;
+        const version = room.redactionVersion;
+        expect(isKnownRedactedEventId(room, '$old')).toBe(true);
 
-      thread.timelineSet.resetLiveTimeline();
-      expect(lookUp(room, '$old')).toEqual(missed);
+        thread.timelineSet.resetLiveTimeline();
+        expect(lookUp(room, '$old')).toEqual(missed);
+        expect(room.redactionVersion).toBeGreaterThan(version);
 
-      const late = threadEvent('$thread', '$late');
-      expect(thread.timelineSet.addEventsToTimeline([late], true, false, dropped)).toBe(false);
-      expect(thread.timelineSet.getTimelines()).not.toContain(dropped);
-      expect(lookUp(room, '$late')).toEqual(missed);
-    });
+        const late = threadEvent('$thread', '$late');
+        expect(thread.timelineSet.addEventsToTimeline([late], true, false, dropped)).toBe(false);
+        expect(thread.timelineSet.getTimelines()).not.toContain(dropped);
+        expect(lookUp(room, '$late')).toEqual(missed);
+      }
+    );
+
+    it.each(['known event', 'another thread'])(
+      'invalidates when a reset reveals a redacted copy in %s',
+      (source) => {
+        const room = makeRoom();
+        const redacted = threadEvent('$other', '$shared');
+        redacted.setThreadId('$other');
+        redact(redacted, room);
+        if (source === 'known event') room.addKnownEvent(redacted);
+        const ordinary = threadEvent('$thread', '$shared');
+        const thread = room.createThread('$thread', undefined, [ordinary], false);
+        if (source === 'another thread') {
+          addToThread(room.createThread('$other', undefined, [], false), redacted);
+        }
+        const version = room.redactionVersion;
+        expect(room.findEventById('$shared')).toBe(ordinary);
+
+        thread.timelineSet.resetLiveTimeline();
+        expect(room.findEventById('$shared')).toBe(redacted);
+        expect(room.redactionVersion).toBeGreaterThan(version);
+      }
+    );
 
     it('from what a thread held before the room registered it', () => {
       const room = makeRoom();
