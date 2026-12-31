@@ -73,12 +73,12 @@ const getAcceptedAttachmentOwner = (
 const writeAttachmentOwner = (
   transaction: IDBTransaction,
   owner: SnapshotAttachmentOwner,
-  pending?: Map<string, Promise<void>>
+  pending: Map<string, Promise<void>>
 ): void => {
   const write = () => replaceCachedAttachmentReferences(transaction, owner);
-  const previous = pending?.get(owner.eventId);
+  const previous = pending.get(owner.eventId);
   const result = previous ? previous.then(write) : write();
-  pending?.set(owner.eventId, result);
+  pending.set(owner.eventId, result);
   void result.catch(() => abortTransaction(transaction));
 };
 
@@ -148,7 +148,7 @@ type SchedulePutsOptions = {
   probeKey: 'roomEventPuts' | 'threadEventPuts';
   attachmentOwners: readonly SnapshotAttachmentOwner[];
   onComplete: (earliestPersistedEventId: string | undefined) => void;
-  onChanged?: (raw: Partial<IEvent>, previous?: Partial<IEvent>) => void;
+  onChanged: (raw: Partial<IEvent>, previous?: Partial<IEvent>) => void;
   onAttachmentOwner: (owner: SnapshotAttachmentOwner) => void;
 };
 
@@ -196,7 +196,7 @@ const scheduleEventPutsWithLedger = ({
         relationSnapshotMode
       );
       if (!arePlainValuesEqual(previous, eventRecord)) {
-        onChanged?.(eventRecord.rawEvent, previous?.rawEvent);
+        onChanged(eventRecord.rawEvent, previous?.rawEvent);
         countCacheProbe(probeKey);
         eventStore.put(eventRecord);
       }
@@ -436,13 +436,12 @@ export const runSaveRoomAndThreadBatchTxn = (
           if (raw.event_id) historyChanges.add(raw.event_id);
           const relation = raw.content?.['m.relates_to'];
           if (
-            relation?.rel_type === 'm.thread' &&
-            typeof relation.event_id === 'string' &&
-            (raw.content?.['io.mindroom.thread_summary'] ||
-              previous?.content?.['io.mindroom.thread_summary'])
+            typeof relation?.event_id === 'string' &&
+            (relation.rel_type === 'm.replace' ||
+              (relation.rel_type === 'm.thread' &&
+                (raw.content?.['io.mindroom.thread_summary'] ||
+                  previous?.content?.['io.mindroom.thread_summary'])))
           )
-            historyChanges.add(relation.event_id);
-          if (relation?.rel_type === 'm.replace' && typeof relation.event_id === 'string')
             historyChanges.add(relation.event_id);
         },
       });

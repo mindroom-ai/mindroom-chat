@@ -18,9 +18,8 @@ import type {
 } from 'matrix-js-sdk';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
-import { discardRecallRoom } from '../cache/db/cacheStoreRecall';
+import { discardRecallRoom, purgeRecallVectors } from '../cache/db/cacheStoreRecall';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
-import { purgeRecallVectors } from '../cache/db/cacheStoreRecall';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -306,16 +305,9 @@ export const createSyncEngine = ({
     dispatchTimelineWrite(event, room);
   };
 
-  const purgeRoomVectors = (roomId: string) => {
-    void purgeRecallVectors(sessionId, roomId).catch(() => undefined);
-  };
-  const scrubEncryptedRoom = (roomId: string) => {
-    void scrubAllThreadsPlaintext(sessionId, roomId);
-  };
-
   const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
     if (matchesEnum(event.getType(), StateEvent.RoomEncryption) && event.getStateKey() === '') {
-      scrubEncryptedRoom(state.roomId);
+      void scrubAllThreadsPlaintext(sessionId, state.roomId);
     }
   };
 
@@ -382,9 +374,11 @@ export const createSyncEngine = ({
   const trackedRooms = new Map<string, Room>();
   const trackRoom = (room: Room) => {
     const before = trackedRooms.get(room.roomId);
-    if (before && before !== room) purgeRoomVectors(room.roomId);
+    if (before && before !== room)
+      void purgeRecallVectors(sessionId, room.roomId).catch(() => undefined);
     trackedRooms.set(room.roomId, room);
-    if (before !== room && room.hasEncryptionStateEvent?.()) scrubEncryptedRoom(room.roomId);
+    if (before !== room && room.hasEncryptionStateEvent?.())
+      void scrubAllThreadsPlaintext(sessionId, room.roomId);
   };
   const clearKnownRoomEvents = (roomId?: string) => {
     if (roomId !== undefined) {

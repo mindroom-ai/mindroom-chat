@@ -38,6 +38,11 @@ async function paletteHit(page: Page, word: string) {
   return { palette, row, input };
 }
 
+async function expectHitAndClose(page: Page, word: string) {
+  const { input } = await paletteHit(page, word);
+  await input.press('Escape');
+}
+
 async function noHit(page: Page, word: string) {
   const palette = await findInHistory(page, word);
   const messages = palette.getByRole('group', { name: 'Messages', exact: true });
@@ -50,15 +55,15 @@ async function noHit(page: Page, word: string) {
   await palette.getByRole('combobox').press('Escape');
 }
 
-/** Observe unrelated saved source rows, not app/worker messages or a keyword store. */
-async function watchArchiveSource(context: BrowserContext, roomId: string, ids: string[]) {
+/** Observe quiet filler event keys on the top-level page's by_room_event cache index. */
+async function watchArchiveEventIndex(context: BrowserContext, roomId: string, ids: string[]) {
   await context.addInitScript(
     ({ roomId, ids }) => {
       if (window !== window.top) return;
       const historical = new Set(ids);
       const seen = new Set<string>();
-      Object.defineProperty(window, 'archiveSourceRowsRead', { get: () => seen.size });
-      const isArchiveSource = (index: IDBIndex) =>
+      Object.defineProperty(window, 'quietArchiveEventKeysObserved', { get: () => seen.size });
+      const isEventIndex = (index: IDBIndex) =>
         index.name === 'by_room_event' &&
         index.objectStore.name === 'events' &&
         index.objectStore.transaction.db.name.startsWith('mindroom-cache::');
@@ -71,14 +76,21 @@ async function watchArchiveSource(context: BrowserContext, roomId: string, ids: 
       const openCursor = IDBIndex.prototype.openCursor;
       IDBIndex.prototype.openCursor = function (this: IDBIndex, ...args) {
         const request = openCursor.apply(this, args);
-        if (isArchiveSource(this))
+        if (isEventIndex(this))
+          request.addEventListener('success', () => observe(request.result?.key));
+        return request;
+      };
+      const openKeyCursor = IDBIndex.prototype.openKeyCursor;
+      IDBIndex.prototype.openKeyCursor = function (this: IDBIndex, ...args) {
+        const request = openKeyCursor.apply(this, args);
+        if (isEventIndex(this))
           request.addEventListener('success', () => observe(request.result?.key));
         return request;
       };
       const getAll = IDBIndex.prototype.getAll;
       IDBIndex.prototype.getAll = function (this: IDBIndex, ...args) {
         const request = getAll.apply(this, args);
-        if (isArchiveSource(this)) observe(args[0]);
+        if (isEventIndex(this)) observe(args[0]);
         return request;
       };
     },
@@ -130,7 +142,7 @@ async function readKeywordCache(page: Page, roomId: string, eventIds: string[] =
   );
 }
 
-test('reopens downloaded keywords offline without replaying the quiet archive', async ({
+test('reopens downloaded keywords offline without revisiting quiet archive event keys', async ({
   baseURL,
   browserName,
   launchOptions,
@@ -200,7 +212,6 @@ test('reopens downloaded keywords offline without replaying the quiet archive', 
     // Neither successful query nor a revocation check may be answered by Matrix search.
     // Routing applies while online to /search only, leaving real history, sync and edits alone.
     await context.route('**/_matrix/client/**/search', (route) => route.abort());
-    await watchArchiveSource(context, archive, quietFiller);
     let page = context.pages()[0]!;
     await page.addLocatorHandler(page.locator('[data-tour-offer-action="dismiss"]'), (locator) =>
       locator.click()
@@ -230,13 +241,11 @@ test('reopens downloaded keywords offline without replaying the quiet archive', 
     });
     const epoch = (await archiveState())?.epoch;
     expect(epoch).toBeTruthy();
-    let hit = await paletteHit(page, beforeWord);
-    await hit.input.press('Escape');
-    hit = await paletteHit(page, removedWord);
-    await hit.input.press('Escape');
-    hit = await paletteHit(page, oldWord);
-    await expect(hit.row).toContainText(archiveName);
-    await hit.input.press('Escape');
+    await expectHitAndClose(page, beforeWord);
+    await expectHitAndClose(page, removedWord);
+    const { row, input } = await paletteHit(page, oldWord);
+    await expect(row).toContainText(archiveName);
+    await input.press('Escape');
 
     // Synced replacements/redactions of old messages, while reading a different room.
     await page.goto(currentUrl);
@@ -252,24 +261,23 @@ test('reopens downloaded keywords offline without replaying the quiet archive', 
       dirty: 0,
       revisions: [reply, edit, null],
     });
-    hit = await paletteHit(page, afterWord);
-    await hit.input.press('Escape');
+    await expectHitAndClose(page, afterWord);
     await noHit(page, beforeWord);
     await noHit(page, removedWord);
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 
     await context.close();
     context = await launch(true);
-    await watchArchiveSource(context, archive, quietFiller);
+    await watchArchiveEventIndex(context, archive, quietFiller);
     page = context.pages()[0]!;
     await page.goto(currentUrl, { waitUntil: 'domcontentloaded' });
     expect(await page.evaluate(() => navigator.onLine)).toBe(false);
     await expect(page.getByRole('heading', { name: currentName, exact: true })).toBeVisible();
-    hit = await paletteHit(page, oldWord);
+    const hit = await paletteHit(page, oldWord);
     await expect(hit.palette.getByText('Showing downloaded history')).toBeVisible();
     await expect(hit.row).toContainText(archiveName);
-    const replayed = await page.evaluate(
-      () => Reflect.get(window, 'archiveSourceRowsRead') as number
+    const quietArchiveKeys = await page.evaluate(
+      () => Reflect.get(window, 'quietArchiveEventKeysObserved') as number
     );
     await hit.input.press('Enter');
     await expect(page).toHaveURL(
@@ -281,13 +289,11 @@ test('reopens downloaded keywords offline without replaying the quiet archive', 
     await expect(target).toContainText(oldWord);
     await expect(target).toBeInViewport();
     await expect(target).toHaveAttribute('data-message-highlighted', 'true');
-    hit = await paletteHit(page, afterWord);
-    await hit.input.press('Escape');
+    await expectHitAndClose(page, afterWord);
     await noHit(page, beforeWord);
     await noHit(page, removedWord);
 
-    hit = await paletteHit(page, ordinaryWord);
-    await hit.input.press('Escape');
+    await expectHitAndClose(page, ordinaryWord);
 
     // Clear the durable room copy without letting the server refill it.
     await page.goto(archiveUrl, { waitUntil: 'domcontentloaded' });
@@ -306,12 +312,14 @@ test('reopens downloaded keywords offline without replaying the quiet archive', 
     page = context.pages()[0]!;
     await page.goto(currentUrl, { waitUntil: 'domcontentloaded' });
     expect(await page.evaluate(() => navigator.onLine)).toBe(false);
-    hit = await paletteHit(page, ordinaryWord);
-    await hit.input.press('Escape');
+    await expectHitAndClose(page, ordinaryWord);
     await noHit(page, oldWord);
     await noHit(page, afterWord);
 
-    expect(replayed, 'Unchanged quiet archive rows replayed before the first offline hit').toBe(0);
+    expect(
+      quietArchiveKeys,
+      'Quiet archive keys observed via by_room_event in the top-level page before the first offline hit'
+    ).toBe(0);
   } finally {
     await context.close();
   }

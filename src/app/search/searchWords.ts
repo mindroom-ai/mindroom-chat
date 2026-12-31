@@ -1,7 +1,5 @@
 import { CJK_CHAR_PATTERN } from '../lib/cjkPattern';
 
-export { CJK_CHAR_PATTERN };
-
 // Word rules for message search. They stay out of lib/regex.ts, which is in the initial bundle.
 
 const escapeForRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

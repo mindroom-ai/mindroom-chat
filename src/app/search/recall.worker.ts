@@ -15,7 +15,7 @@ import {
   type RecallVectorPart,
 } from './recallIndex';
 import { searchRecallPostings } from './recallPostings';
-import { splitRecallText } from './recallText';
+import { recallPut } from './recallText';
 
 export type RecallWorkInput =
   | {
@@ -51,6 +51,7 @@ export type RecallWorkResult = {
   admitted?: string[];
   evicted?: string[];
   ranks?: RecallWordRank[];
+  stamps?: Map<string, string>;
   scores?: (RecallRank & { score: number })[];
   state?: KeywordRoom;
   parked?: boolean;
@@ -90,14 +91,9 @@ export function createRecallWorkHandler() {
         work.unmask?.forEach((key) => shadows.delete(key));
         return memory.update(work.puts, work.budget);
       case 'commit': {
-        if (!snapshot || disconnected) return { unavailable: true };
+        if (!snapshot) return { unavailable: true };
         const puts = work.entries.map(({ entry, proof }) => ({
-          ...prepareRecallText({
-            key: entry.key,
-            text: entry.text,
-            ts: entry.timestamp,
-            starts: splitRecallText(entry.text).map(({ start }) => start),
-          }),
+          ...prepareRecallText(recallPut(entry)),
           entry,
           proof,
         }));
@@ -113,26 +109,33 @@ export function createRecallWorkHandler() {
           )) ?? {}
         );
       }
-      case 'search':
+      case 'search': {
+        const stamps = new Map<string, string>();
+        let ranks: RecallWordRank[] | undefined;
         if (snapshot) {
           try {
-            return {
-              ranks: await searchRecallPostings(
-                snapshot,
-                rooms,
-                memory,
-                shadows,
-                work.query,
-                work.titlesOnly
-              ),
-            };
+            ranks = await searchRecallPostings(
+              snapshot,
+              rooms,
+              memory,
+              shadows,
+              work.query,
+              work.titlesOnly,
+              stamps
+            );
           } catch {
             disconnected = true;
             close();
-            return { ranks: memory.search(work.query, work.titlesOnly), unavailable: true };
           }
         }
-        return { ranks: memory.search(work.query, work.titlesOnly), unavailable: disconnected };
+        const memoryOnly = !ranks;
+        ranks ??= memory.search(work.query, work.titlesOnly);
+        for (const { key } of ranks) {
+          const stamp = memory.stamp(key);
+          if (stamp !== undefined && !stamps.has(key)) stamps.set(key, stamp);
+        }
+        return { ranks, stamps, ...(memoryOnly && { unavailable: disconnected }) };
+      }
       case 'score':
         return { scores: rankRecallVectors(work.query, work.block, work.previous) };
     }

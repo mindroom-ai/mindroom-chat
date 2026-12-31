@@ -34,20 +34,23 @@ export async function keywordWireReceipt(event: MatrixEvent | undefined) {
   return { proof, stamp, bundle };
 }
 
-export async function matchesKeywordSource(
+export async function matchesKeywordLive(
   live: MatrixEvent | undefined,
-  edit: MatrixEvent | undefined,
+  receipt: KeywordSource | undefined
+) {
+  if (!live) return true;
+  const row = await keywordWireReceipt(live);
+  if (!row || row.stamp !== receipt?.stamp) return false;
+  const comparison = compareReplacementRevision(row.bundle, receipt.bundle);
+  return !(comparison > 0 || (comparison === 0 && row.bundle?.stamp !== receipt.bundle?.stamp));
+}
+
+export async function matchesKeywordEdit(
+  edit: MatrixEvent,
   receipt: KeywordSource | undefined,
   receipts: ReadonlyMap<string, KeywordSource>
 ) {
-  if (live) {
-    const row = await keywordWireReceipt(live);
-    if (!row || row.stamp !== receipt?.stamp) return false;
-    const comparison = compareReplacementRevision(row.bundle, receipt.bundle);
-    if (comparison > 0 || (comparison === 0 && row.bundle?.stamp !== receipt.bundle?.stamp))
-      return false;
-  }
-  const id = edit?.getId();
+  const id = edit.getId();
   if (!id) return true;
   const stamp = await keywordWireReceipt(edit);
   return (

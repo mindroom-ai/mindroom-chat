@@ -1,4 +1,3 @@
-import { KEYWORD_STORES, ROOM_LEDGER_STORE, RECALL_VECTORS_STORE } from './cacheStoreSchema';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createClient, Room, type IEvent, type MatrixEvent } from 'matrix-js-sdk';
@@ -30,7 +29,10 @@ import {
 import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import {
   EVENTS_STORE,
+  KEYWORD_STORES,
   META_STORE,
+  RECALL_VECTORS_STORE,
+  ROOM_LEDGER_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
   buildEventCacheKey,

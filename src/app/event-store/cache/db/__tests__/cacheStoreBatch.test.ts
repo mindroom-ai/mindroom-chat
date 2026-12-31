@@ -523,7 +523,6 @@ describe('room delete batching', () => {
     const kept = rawEvent('$kept', 2);
     await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [rawEvent('$shared', 1), kept]);
     await save('$root', '$shared', 1);
-    await readRecallVectorBlock(SESSION_ID, ROOM_ID); // Drain cleanup from setup writes.
     const db = (await openCacheStore(SESSION_ID))!;
     const transactions = vi.spyOn(db, 'transaction');
     const gets = vi.spyOn(IDBObjectStore.prototype, 'get');

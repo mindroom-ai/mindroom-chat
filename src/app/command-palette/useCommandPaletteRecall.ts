@@ -7,9 +7,13 @@ import { useRecallRuntime } from '../search/RecallFeature';
 import { makeHighlightRegex } from '../search/highlightRegex';
 import type { RecallEntry } from '../search/recallHistory';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
-import { recallMatchRanges, type RecallQuery } from '../search/recallIndex';
-import type { RecallRank, RecallWordRank } from '../search/recallIndex';
-import { splitRecallText } from '../search/recallSources';
+import {
+  recallMatchRanges,
+  type RecallQuery,
+  type RecallRank,
+  type RecallWordRank,
+} from '../search/recallIndex';
+import { splitRecallText } from '../search/recallText';
 import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import { getSearchResultBodySnippet } from '../search/searchResultPreview';
 import {
@@ -70,6 +74,27 @@ function keepWinner(
   return true;
 }
 
+function mergeWinners<R extends RecallRank>(
+  ranks: R[],
+  previous: { ranks: R[]; entries: Map<string, RecallEntry> } | undefined,
+  entries: Map<string, RecallEntry>,
+  current: (entry: RecallEntry) => boolean,
+  limit: number,
+  rejected?: ReadonlySet<string>
+) {
+  const next = new Map(ranks.map((hit) => [hit.key, hit]));
+  for (const hit of previous?.ranks ?? []) {
+    if (next.size >= limit) break;
+    if (
+      !next.has(hit.key) &&
+      !rejected?.has(hit.key) &&
+      keepWinner(hit.key, previous?.entries, entries, current)
+    )
+      next.set(hit.key, hit);
+  }
+  return [...next.values()];
+}
+
 type QueryKey = object;
 export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled, titlesOnly) => {
   const mx = useMatrixClient();
@@ -92,7 +117,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const [vector, setVector] = useState<{ scope: typeof scope; value: Float32Array }>();
   const [semantic, setSemantic] = useState<{
     scope: typeof scope;
-    ranks: Map<string, RecallRank>;
+    ranks: RecallRank[];
     entries: Map<string, RecallEntry>;
   }>();
   const refresh = useRef<() => void>(undefined);
@@ -104,7 +129,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
     const terms = new Set(parsed.terms.map(({ exact }) => exact.trim()));
     const cache = new WeakMap<
       RecallEntry,
-      { preview: (start: number, byMeaning: boolean) => ReturnType<typeof excerpt> }
+      (start: number, byMeaning: boolean) => ReturnType<typeof excerpt>
     >();
     return (entry: RecallEntry) => {
       const cached = cache.get(entry);
@@ -122,39 +147,52 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
         last.set(byMeaning, { start, value: row });
         return row;
       };
-      const result = { preview };
-      cache.set(entry, result);
-      return result;
+      cache.set(entry, preview);
+      return preview;
     };
   }, [parsed]);
   useEffect(() => {
     if (!history || !text) return;
     let current = true;
     const warming = latestWarming();
-    void history.search(parsed, titlesOnly).then(async (result) => {
+    const rejected = new Set<string>();
+    const search = async (retry: boolean): Promise<void> => {
+      const result = await history.search(parsed, titlesOnly);
       if (!current || !result) return;
       const entries = await history.resolve(
-        result.map(({ key }) => key),
+        result.ranks.map(({ key }) => key),
         true
       );
       if (!current) return;
-      setLexical((previous) => {
-        const ranks = new Map(result.map((hit) => [hit.key, hit]));
-        for (const hit of previous?.key === key ? previous.ranks : []) {
-          if (ranks.size >= 100) break;
-          if (
-            !ranks.has(hit.key) &&
-            keepWinner(hit.key, previous?.entries, entries, history.current)
-          )
-            ranks.set(hit.key, hit);
-        }
-        return { key, ranks: [...ranks.values()], entries, warming };
+      const ranks = result.ranks.filter((hit) => {
+        const entry = entries.get(hit.key);
+        if (entry && entry.stamp === result.stamps.get(hit.key) && entry.timestamp === hit.ts)
+          return true;
+        rejected.add(hit.key);
+        return false;
       });
-    });
+      // A peer or overlay can change a winner between reads. Re-rank to fill the cutoff,
+      // rather than showing mismatched text or silently dropping a still-matching winner.
+      if (retry && rejected.size) return search(false);
+      setLexical((previous) => ({
+        key,
+        ranks: mergeWinners(
+          ranks,
+          previous?.key === key ? previous : undefined,
+          entries,
+          history.current,
+          100,
+          rejected
+        ),
+        entries,
+        warming,
+      }));
+    };
+    void search(true);
     return () => {
       current = false;
     };
-  }, [history, key, parsed, read, revision, text, titlesOnly]);
+  }, [history, key, parsed, revision, text, titlesOnly]);
   useEffect(() => {
     if (!meaning || !text) return;
     const timer = window.setTimeout(meaning.requestConnection, 250);
@@ -184,15 +222,17 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       running = meaning
         .rank(vector.value, controller.signal, (ranks, entries) => {
           if (controller.signal.aborted) return;
-          setSemantic((previous) => {
-            const next = new Map(ranks.map((hit) => [hit.key, hit]));
-            for (const [id, hit] of previous?.scope === scope ? previous.ranks : []) {
-              if (next.size >= 50) break;
-              if (!next.has(id) && keepWinner(id, previous?.entries, entries, history.current))
-                next.set(id, hit);
-            }
-            return { scope, ranks: next, entries };
-          });
+          setSemantic((previous) => ({
+            scope,
+            ranks: mergeWinners(
+              ranks,
+              previous?.scope === scope ? previous : undefined,
+              entries,
+              history.current,
+              50
+            ),
+            entries,
+          }));
         })
         .finally(() => {
           running = undefined;
@@ -209,16 +249,16 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   useEffect(() => refresh.current?.(), [revision]);
   if (!history || !text || !coverage) return undefined;
   const words = lexical?.key === key ? lexical.ranks : [];
-  const related = ready && semantic?.scope === scope ? semantic.ranks.values() : [];
+  const related = ready && semantic?.scope === scope ? semantic.ranks : [];
   const items = [
     ...words.map((rank) => ({ rank, word: rank })),
-    ...Array.from(related, (rank) => ({ rank, word: undefined })),
+    ...related.map((rank) => ({ rank, word: undefined })),
   ].flatMap(({ rank: { key: id, start }, word }): ExecutableCommandPaletteItem[] => {
     const byMeaning = !word;
     const rows = byMeaning ? semantic?.entries : lexical?.entries;
     const entry = rows?.get(id);
     if (!entry || !history.current(entry) || (titlesOnly && entry.kind !== 'title')) return [];
-    const { preview } = read(entry);
+    const preview = read(entry);
     const room = mx.getRoom(entry.roomId);
     if (!room) return [];
     let threadRootId = entry.threadRootId;

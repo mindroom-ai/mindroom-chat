@@ -11,6 +11,7 @@ import {
   bitSlots,
   KEYWORD_SHARD_SIZE as SHARD,
   KEYWORD_TITLE,
+  keywordTitle,
   type KeywordPositions,
   positionPairs,
   positionSlot,
@@ -21,16 +22,19 @@ import {
 import {
   compareRecallWeight,
   compareRecallWords,
-  isRecallTitle,
+  countRecallMatches,
   matchRecallText,
   PHRASE_TIER,
   recallPartialScore,
   recallPartialWeights,
+  recallTermTier,
+  recallTitlePromotion,
   RECALL_LIMIT,
   type RecallIndex,
   type RecallQuery,
   type RecallWordRank,
 } from './recallIndex';
+import { recallPassage } from './recallText';
 
 const WINDOW = 12;
 const POSITION_ROWS = 16;
@@ -42,7 +46,6 @@ const PARTIAL_CACHE = 256;
 const bits = () => new Uint32Array(SHARD / 32);
 const intersect = (a: Uint32Array, b: Uint32Array) => {
   for (let i = 0; i < a.length; i++) a[i] = a[i]! & b[i]!;
-  return a;
 };
 const strengthAt = (column: Uint32Array | undefined, slot: number) =>
   ((column?.[slot >>> 4] ?? 0) >>> ((slot & 15) * 2)) & 3;
@@ -61,21 +64,20 @@ const makeClause = (needle: string, namespace: string): Clause => {
   const left = needle.startsWith(' ');
   const right = needle.endsWith(' ');
   const runs = needle.trim().split(' ');
-  return {
-    posts: runs.map((word, i) =>
-      i === 0 && !left
-        ? contains(word)
-        : { word: namespace + word, prefix: i === runs.length - 1 && !right }
-    ),
-    positions:
-      runs.length === 1
-        ? []
-        : runs.map((word, i) =>
-            i === 0 && !left
-              ? { word: `r${reverseKeyword(word)}`, prefix: true }
-              : { word: `w${word}`, prefix: i === runs.length - 1 && !right }
-          ),
-  };
+  const posts: Route[] = [];
+  const positions: Route[] = [];
+  runs.forEach((word, i) => {
+    const unbounded = i === 0 && !left;
+    const prefix = i === runs.length - 1 && !right;
+    posts.push(unbounded ? contains(word) : { word: namespace + word, prefix });
+    if (runs.length > 1)
+      positions.push(
+        unbounded
+          ? { word: `r${reverseKeyword(word)}`, prefix: true }
+          : { word: `w${word}`, prefix }
+      );
+  });
+  return { posts, positions };
 };
 function planQuery(query: RecallQuery, titlesOnly: boolean) {
   const namespace = titlesOnly ? 't' : 'w';
@@ -86,12 +88,7 @@ function planQuery(query: RecallQuery, titlesOnly: boolean) {
     !query.strict && query.prefix && query.prefix !== query.whole
       ? makeClause(query.prefix, namespace)
       : undefined;
-  const term = query.terms.length === 1 ? query.terms[0] : undefined;
-  const fourLetters =
-    term && /^ ?\p{L}{4}/u.test(term.exact)
-      ? { ...query, terms: [{ ...term, reverse: term.reverse.slice(1) }] }
-      : undefined;
-  return { namespace, full, prefix, term, fourLetters };
+  return { namespace, full, prefix, ...recallTitlePromotion(query) };
 }
 type Plan = ReturnType<typeof planQuery>;
 
@@ -321,9 +318,7 @@ async function resolvePositions(
   return unknown;
 }
 
-type Rank = RecallWordRank & { title: boolean; disk?: Slot };
-const passage = (text: KeywordText, at: number) =>
-  text.starts[text.offsets.findLastIndex((offset) => offset <= at)] ?? 0;
+type Rank = RecallWordRank & { title: boolean; disk?: Slot; stamp?: string };
 const weight = (a: Rank, b: Rank) => compareRecallWeight(a, b, a.title, b.title);
 const ref = (row: Routed, slot: number): Slot => [row.room, row.shard * SHARD + slot];
 function* candidates(row: Routed, unknown?: Uint32Array) {
@@ -389,7 +384,8 @@ export async function searchRecallPostings(
   memory: RecallIndex,
   shadows: ReadonlySet<string>,
   query: RecallQuery,
-  titlesOnly: boolean
+  titlesOnly: boolean,
+  stamps?: Map<string, string>
 ): Promise<RecallWordRank[]> {
   if (!query.terms.length) return [];
   const stored = await snapshot.read(rooms);
@@ -402,7 +398,7 @@ export async function searchRecallPostings(
   let batch: string[] = [];
   const mask = async (key: string) => {
     const [, room] = JSON.parse(key) as [string, string];
-    if (!activeRooms.has(room) || (titlesOnly && !isRecallTitle(key))) return;
+    if (!activeRooms.has(room) || (titlesOnly && !keywordTitle(key))) return;
     const slot = await stored.slotForKey(room, key);
     if (!slot) return;
     count--;
@@ -430,7 +426,8 @@ export async function searchRecallPostings(
     const { tier, at } = matchRecallText(query, doc.folded, hit.title);
     if (tier !== hit.tier) throw new Error('Inconsistent keyword winner');
     hit.key = doc.entry.key;
-    hit.start = passage(doc, at);
+    hit.start = recallPassage(doc, at);
+    hit.stamp = doc.entry.stamp;
   };
   const top = shortlist(hydrate);
   const promoted = shortlist(hydrate);
@@ -450,9 +447,7 @@ export async function searchRecallPostings(
       if (hit.tier === 1) score(hit, strengths, weights);
       return;
     }
-    if (!query.strict)
-      for (let i = 0; i < strengths.length; i++)
-        if (strengths[i] || hit.tier >= PHRASE_TIER) frequencies[i] = frequencies[i]! + 1;
+    if (!query.strict) countRecallMatches(frequencies, strengths, hit.tier);
     if (hit.tier === 1) {
       if (top.hits.length < RECALL_LIMIT && partial) {
         if (partial.length === PARTIAL_CACHE) partial = undefined;
@@ -463,8 +458,8 @@ export async function searchRecallPostings(
       if (promotes) promoted.offer(hit);
     }
   };
-  const verify = (key: string, ts: number, text: KeywordText, disk?: Slot) => {
-    const title = isRecallTitle(key);
+  const verify = (key: string, ts: number, text: KeywordText, disk?: Slot, stamp?: string) => {
+    const title = keywordTitle(key);
     if (titlesOnly && !title) return;
     const { tier, at } = matchRecallText(query, text.folded, title, strengths);
     const promotes =
@@ -475,18 +470,23 @@ export async function searchRecallPostings(
       (tier !== 2 ||
         !plan.term ||
         !!(plan.fourLetters && matchRecallText(plan.fourLetters, text.folded, true).tier));
-    visit({ key, ts, tier, title, start: passage(text, at), score: 0, disk }, promotes);
+    visit(
+      { key, ts, tier, title, start: recallPassage(text, at), score: 0, disk, stamp },
+      promotes
+    );
   };
   const verifySlots = async (slots: Slot[]) => {
     for (const doc of await Promise.all(slots.map(read))) {
-      if (doc && !shadows.has(doc.entry.key))
-        verify(doc.entry.key, doc.entry.timestamp, doc, [doc.entry.roomId, doc.slot]);
+      if (doc && !shadows.has(doc.entry.key)) {
+        const { key, timestamp, roomId, stamp } = doc.entry;
+        verify(key, timestamp, doc, [roomId, doc.slot], stamp);
+      }
       if (top.pending + promoted.pending >= DOC_BATCH) await settle();
     }
   };
   const visitMemory = async () => {
     for (const [key, doc] of memory.documents()) {
-      if (titlesOnly && !isRecallTitle(key)) continue;
+      if (titlesOnly && !keywordTitle(key)) continue;
       if (!weights) count++;
       verify(key, doc.ts, doc);
       if (top.pending + promoted.pending >= DOC_BATCH) await settle();
@@ -572,9 +572,7 @@ export async function searchRecallPostings(
               ? PHRASE_TIER + 1
               : bitHas(row.prefix, slot)
                 ? PHRASE_TIER
-                : coverage === strengths.length
-                  ? 2 + Number(exact === coverage)
-                  : Number(coverage > 0);
+                : recallTermTier(coverage, exact, strengths.length);
           const promotes =
             !titlesOnly &&
             title &&
@@ -658,12 +656,10 @@ export async function searchRecallPostings(
     await Promise.all(ranks.slice(i, i + DOC_BATCH).map(hydrate));
   /* eslint-enable no-await-in-loop */
   await done;
-  return ranks.sort(compareRecallWords).map(({ key, tier, start, score, ts, promoteTitle }) => ({
-    key,
-    tier,
-    start,
-    score,
-    ts,
-    ...(promoteTitle && { promoteTitle }),
-  }));
+  return ranks
+    .sort(compareRecallWords)
+    .map(({ key, tier, start, score, ts, promoteTitle, stamp }) => {
+      if (stamp !== undefined) stamps?.set(key, stamp);
+      return { key, tier, start, score, ts, ...(promoteTitle && { promoteTitle }) };
+    });
 }

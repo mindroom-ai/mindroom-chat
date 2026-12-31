@@ -1,4 +1,3 @@
-import { KEYWORD_STORES } from '../cacheStoreSchema';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -17,6 +16,7 @@ import {
   ATTACHMENTS_STORE,
   EMBEDDED_EVENTS_STORE,
   EVENTS_STORE,
+  KEYWORD_STORES,
   META_STORE,
   ROOM_LEDGER_STORE,
   ROOM_SCOPE,

@@ -28,6 +28,7 @@ import {
   META_STORE,
   ROOM_LEDGER_STORE,
   RECALL_ENCRYPTION_SCOPE,
+  roomPrefixRange,
   type CachedEventRecord,
   type CachedMetaRecord,
 } from './cacheStoreSchema';
@@ -48,7 +49,7 @@ export type KeywordDoc = KeywordText & { entry: KeywordEntry; slot: number; sour
 export type KeywordPut = KeywordText & { entry: KeywordEntry; proof: Map<string, string> };
 export type KeywordShard = { times: Float64Array; flags: Uint8Array };
 type StoredSource = KeywordSource & { ownerKey?: string[] };
-export type KeywordDirty = { id: string; title?: number; message?: number };
+type KeywordDirty = { id: string; title?: number; message?: number };
 type KeywordGate = { epoch: string; enabled: boolean };
 const GATE = '';
 export const KEYWORD_BY_KEY = 'by_key';
@@ -73,7 +74,6 @@ export const presentKeywordStores = (db: IDBDatabase) =>
   KEYWORD_STORES.filter((name) => db.objectStoreNames.contains(name));
 export const keywordStores = (db: IDBDatabase) =>
   KEYWORD_STORES.every((name) => db.objectStoreNames.contains(name)) ? KEYWORD_STORES : [];
-export const keywordRoomRange = (roomId: string) => IDBKeyRange.bound([roomId], [roomId, []]);
 export const keywordRead = <T>(store: IDBObjectStore | IDBIndex, key: IDBValidKey) =>
   requestResult(store.get(key)) as Promise<T | undefined>;
 export const getKeywordRoom = (txn: IDBTransaction, roomId: string) =>
@@ -86,15 +86,16 @@ export const keywordGateCurrent = async (txn: IDBTransaction, epoch: string) => 
   return gate?.enabled && gate.epoch === epoch;
 };
 
-function eraseRoom(txn: IDBTransaction, roomId: string) {
+export function clearKeywordRoomInTransaction(txn: IDBTransaction, roomId: string) {
   for (const name of KEYWORD_STORES)
     if (txn.objectStoreNames.contains(name))
-      txn.objectStore(name).delete(name === KEYWORD_STATE ? roomId : keywordRoomRange(roomId));
+      txn.objectStore(name).delete(name === KEYWORD_STATE ? roomId : roomPrefixRange(roomId));
 }
 
 export async function openKeywordGate(db: IDBDatabase): Promise<string | undefined> {
   const txn = db.transaction(KEYWORD_STATE, 'readwrite');
   const done = transactionComplete(txn);
+  void done.catch(() => undefined);
   const previous = await getGate(txn);
   const gate = previous ?? { epoch: randomUuid(), enabled: true };
   if (!previous) txn.objectStore(KEYWORD_STATE).put(gate, GATE);
@@ -145,18 +146,19 @@ export async function beginKeywordRoom(
   if (!confirmed()) return undefined;
   const txn = db.transaction([...KEYWORD_STORES, META_STORE, ROOM_LEDGER_STORE], 'readwrite');
   const done = transactionComplete(txn);
-  const [previous, setting, encrypted] = await Promise.all([
+  void done.catch(() => undefined);
+  const [previous, currentGate, encrypted] = await Promise.all([
     getKeywordRoom(txn, roomId),
-    getGate(txn),
+    keywordGateCurrent(txn, gate),
     requestResult(
       txn.objectStore(META_STORE).getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE))
     ),
   ]);
   let result: KeywordRoom | undefined;
-  if (!encrypted && setting?.enabled && setting.epoch === gate && confirmed()) {
+  if (!encrypted && currentGate && confirmed()) {
     if (previous?.signature === signature) result = previous;
     else {
-      eraseRoom(txn, roomId);
+      clearKeywordRoomInTransaction(txn, roomId);
       if (previous) adjustRecallBytes(txn, roomId, -previous.bytes);
       result = {
         roomId,
@@ -175,10 +177,6 @@ export async function beginKeywordRoom(
   return result;
 }
 
-export function clearKeywordRoomInTransaction(txn: IDBTransaction, roomId: string) {
-  eraseRoom(txn, roomId);
-}
-
 export async function purgeKeywordRoomRows(
   txn: IDBTransaction,
   roomId: string,
@@ -187,7 +185,7 @@ export async function purgeKeywordRoomRows(
   const old = txn.objectStoreNames.contains(KEYWORD_STATE)
     ? await getKeywordRoom(txn, roomId)
     : undefined;
-  eraseRoom(txn, roomId);
+  clearKeywordRoomInTransaction(txn, roomId);
   if (encrypted)
     txn.objectStore(META_STORE).put({
       metaKey: buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE),
@@ -198,17 +196,6 @@ export async function purgeKeywordRoomRows(
   return old?.bytes ?? 0;
 }
 
-export async function purgeKeywordRoom(db: IDBDatabase, roomId: string, encrypted = false) {
-  const txn = db.transaction(
-    [...presentKeywordStores(db), META_STORE, ROOM_LEDGER_STORE],
-    'readwrite'
-  );
-  const done = transactionComplete(txn);
-  void done.catch(() => undefined);
-  adjustRecallBytes(txn, roomId, -(await purgeKeywordRoomRows(txn, roomId, encrypted)));
-  await done;
-}
-
 export const keywordDirtyPage = (
   txn: IDBTransaction,
   roomId: string,
@@ -216,14 +203,7 @@ export const keywordDirtyPage = (
   after?: string
 ) =>
   requestResult<KeywordDirty[]>(
-    txn
-      .objectStore(KEYWORD_DIRTY)
-      .getAll(
-        after === undefined
-          ? keywordRoomRange(roomId)
-          : IDBKeyRange.bound([roomId, after], [roomId, []], true),
-        limit
-      )
+    txn.objectStore(KEYWORD_DIRTY).getAll(roomPrefixRange(roomId, after), limit)
   );
 
 export async function readKeywordSources(txn: IDBTransaction, roomId: string, ids: string[]) {
@@ -265,40 +245,32 @@ async function writeKeywordChanges(
   const shardChanges = new Map<number, Map<number, KeywordDoc | undefined>>();
   const postChanges = new Map<number, Map<string, Map<number, boolean>>>();
   const posChanges = new Map<number, Map<string, Map<number, PositionChange>>>();
-  const set = <K, V>(map: Map<K, V>, key: K, create: () => V) => {
+  const mapFor = <K, A, B>(map: Map<K, Map<A, B>>, key: K) => {
     let value = map.get(key);
-    if (!value) {
-      value = create();
-      map.set(key, value);
-    }
+    if (!value) map.set(key, (value = new Map<A, B>()));
     return value;
   };
   for (const { old, next } of changes) {
-    const slot = (old ?? next)!.slot;
+    const slot = (old ?? next)?.slot;
+    if (slot === undefined) continue;
     const shard = Math.floor(slot / KEYWORD_SHARD_SIZE);
     const local = slot % KEYWORD_SHARD_SIZE;
     const before = old && keywordRoutes(old.entry.key, old.folded);
     const after = next && keywordRoutes(next.entry.key, next.folded);
-    set(shardChanges, shard, () => new Map()).set(local, next);
+    mapFor(shardChanges, shard).set(local, next);
     for (const route of new Set([...(before?.post ?? []), ...(after?.post ?? [])])) {
       const had = before?.post.has(route) ?? false;
       const has = after?.post.has(route) ?? false;
-      if (had !== has)
-        set(
-          set(postChanges, shard, () => new Map()),
-          route,
-          () => new Map()
-        ).set(local, has);
+      if (had !== has) mapFor(mapFor(postChanges, shard), route).set(local, has);
     }
     for (const route of new Set([...(before?.pos.keys() ?? []), ...(after?.pos.keys() ?? [])])) {
       const from = before?.pos.get(route);
       const to = after?.pos.get(route) ?? [];
       if (!from || from.length !== to.length || from.some((ordinal, i) => ordinal !== to[i]))
-        set(
-          set(posChanges, shard, () => new Map()),
-          route,
-          () => new Map()
-        ).set(local, { ordinals: to, delta: Number(to.length > 0) - Number(!!from) });
+        mapFor(mapFor(posChanges, shard), route).set(local, {
+          ordinals: to,
+          delta: Number(to.length > 0) - Number(!!from),
+        });
     }
     if (old) {
       state.count--;
@@ -362,8 +334,17 @@ async function writeKeywordChanges(
         else pos.delete(key);
       });
   for (let offset = 0; offset < writes.length; offset += 128) {
-    // eslint-disable-next-line no-await-in-loop
-    await Promise.all(writes.slice(offset, offset + 128).map((write) => write()));
+    const batch = writes.slice(offset, offset + 128).map((write) => write());
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      await Promise.all(batch);
+    } catch (error) {
+      // Source invalidation can erase the room on failure. Drain the current reads first
+      // so none can enqueue a posting or position put after that erasure.
+      // eslint-disable-next-line no-await-in-loop
+      if (trackPut) await Promise.allSettled(batch);
+      throw error;
+    }
   }
 }
 
@@ -463,7 +444,7 @@ export async function dirtyKeywordSources(
     );
   } catch (error) {
     if (txn.error) throw error;
-    eraseRoom(txn, roomId);
+    clearKeywordRoomInTransaction(txn, roomId);
     return result(-oldBytes);
   }
   state.revision++;
@@ -483,13 +464,15 @@ export async function dirtyKeywordSources(
     (await Promise.all(rewrites)).every(Boolean) &&
     (await save(() => txn.objectStore(KEYWORD_STATE).put(state, roomId)));
   // A quota failure in the optional journal must never lose a source write.
-  if (!kept) eraseRoom(txn, roomId);
+  if (!kept) clearKeywordRoomInTransaction(txn, roomId);
   return result((kept ? state.bytes : 0) - oldBytes);
 }
 
 async function committedSources(txn: IDBTransaction, roomId: string, ids: ReadonlySet<string>) {
   const meta = txn.objectStore(META_STORE);
   const events = txn.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
+  const foreign = (raw?: Partial<IEvent>) =>
+    typeof raw?.room_id === 'string' && raw.room_id !== roomId;
   return new Map(
     await Promise.all(
       [...ids].map(async (id) => {
@@ -498,15 +481,15 @@ async function committedSources(txn: IDBTransaction, roomId: string, ids: Readon
           keywordRead<CachedMetaRecord>(meta, buildMetaKey(roomId, id)),
           requestResult(meta.getKey(buildRedactedRelationMetaKey(roomId, id))),
         ]);
-        const rows = [
-          ...copies.map(({ rawEvent }) => rawEvent),
-          ...(record?.rootEvent ? [record.rootEvent] : []),
-        ];
-        const unsafe = redacted !== undefined || rows.some((raw) => !recallRawEvidence(raw));
-        const raw = rows.reduce<Partial<IEvent> | undefined>(
-          (previous, row) => mergeRawEventRevisions(previous, row),
-          undefined
-        );
+        // Match the cross-scope projection: start with the metadata root and apply event rows.
+        let raw = record?.rootEvent;
+        if (foreign(raw)) return [id, { unsafe: true, raw: undefined }] as const;
+        let unsafe = redacted !== undefined || (!!raw && !recallRawEvidence(raw));
+        for (const { rawEvent } of copies) {
+          if (foreign(rawEvent)) continue;
+          unsafe ||= !recallRawEvidence(rawEvent);
+          raw = mergeRawEventRevisions(raw, rawEvent);
+        }
         return [id, { unsafe, raw }] as const;
       })
     )
@@ -539,8 +522,6 @@ function verifiedKeywordPut(
 }
 
 type KeywordPage = [
-  db: IDBDatabase,
-  gate: string,
   basis: KeywordRoom,
   dirtyIds: string[],
   puts: KeywordPut[],
@@ -548,18 +529,24 @@ type KeywordPage = [
   sources?: KeywordSourceWrite[],
   removeKeys?: string[],
 ];
+export type KeywordCommitPage = [...KeywordPage, maxDelta?: number];
 type CommittedKeywordPage = { state: KeywordRoom; admitted: string[] };
 
 /** Compare-and-swap covers both the scan bookmark and every dirty acknowledgement. */
-export function commitKeywordPage(...page: KeywordPage): Promise<CommittedKeywordPage | undefined>;
 export function commitKeywordPage(
-  ...page: [...KeywordPage, maxDelta?: number]
+  db: IDBDatabase,
+  gate: string,
+  ...page: KeywordPage
+): Promise<CommittedKeywordPage | undefined>;
+export function commitKeywordPage(
+  db: IDBDatabase,
+  gate: string,
+  ...page: KeywordCommitPage
 ): Promise<CommittedKeywordPage | { parked: true } | undefined>;
 export async function commitKeywordPage(
-  ...[db, gate, basis, dirtyIds, puts, cursor, sources = [], removeKeys = [], maxDelta]: [
-    ...KeywordPage,
-    maxDelta?: number,
-  ]
+  db: IDBDatabase,
+  gate: string,
+  ...[basis, dirtyIds, puts, cursor, sources = [], removeKeys = [], maxDelta]: KeywordCommitPage
 ): Promise<CommittedKeywordPage | { parked: true } | undefined> {
   const txn = db.transaction(
     [...KEYWORD_STORES, META_STORE, EVENTS_STORE, ROOM_LEDGER_STORE],
@@ -569,14 +556,11 @@ export async function commitKeywordPage(
   // A request rejection may precede the transaction's abort.
   void done.catch(() => undefined);
   const { roomId } = basis;
-  const [state, setting] = await Promise.all([getKeywordRoom(txn, roomId), getGate(txn)]);
-  if (
-    !state ||
-    state.epoch !== basis.epoch ||
-    state.revision !== basis.revision ||
-    !setting?.enabled ||
-    setting.epoch !== gate
-  ) {
+  const [state, currentGate] = await Promise.all([
+    getKeywordRoom(txn, roomId),
+    keywordGateCurrent(txn, gate),
+  ]);
+  if (!state || state.epoch !== basis.epoch || state.revision !== basis.revision || !currentGate) {
     await done;
     return undefined;
   }
@@ -618,11 +602,7 @@ export async function commitKeywordPage(
     })
   );
   const previousBytes = state.bytes;
-  await writeKeywordChanges(
-    txn,
-    state,
-    changes.filter(({ old, next }) => old || next)
-  );
+  await writeKeywordChanges(txn, state, changes);
   const links = txn.objectStore(KEYWORD_LINKS);
   const nextLinks = new Map<string, StoredSource | undefined>(
     dirtyIds.map((id) => [id, undefined])

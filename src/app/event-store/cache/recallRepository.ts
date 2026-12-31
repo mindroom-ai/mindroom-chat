@@ -53,6 +53,7 @@ import {
   ROOM_LEDGER_STORE,
   buildMetaKey,
   buildRedactedRelationMetaKey,
+  roomPrefixRange,
   type CachedMetaRecord,
   type CachedEventRecord,
 } from './db/cacheStoreSchema';
@@ -66,6 +67,7 @@ import {
   type CachedRecallVector,
 } from './db/cacheStoreRecall';
 import {
+  HISTORY_CACHE_CHANNEL,
   setHistoryCacheChangePublisher,
   type HistoryCacheChange,
   type HistoryCacheChangeListener,
@@ -93,7 +95,7 @@ export const subscribeHistoryCacheChanges = (
     Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : undefined;
   if (!channel && typeof BroadcastChannel !== 'undefined') {
     try {
-      channel = new BroadcastChannel('mindroom-cache-history');
+      channel = new BroadcastChannel(HISTORY_CACHE_CHANNEL);
     } catch {
       /* Local reads remain available. */
     }
@@ -516,14 +518,7 @@ export class RecallKeywordHistoryAccess {
   async sourcePage(roomId: string, after: string | undefined, limit: number) {
     const txn = this.#db.transaction([EVENTS_STORE, META_STORE]);
     const index = txn.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
-    const rows = index.openKeyCursor(
-      IDBKeyRange.bound(
-        after === undefined ? [roomId] : [roomId, after],
-        [roomId, []],
-        after !== undefined
-      ),
-      'nextunique'
-    );
+    const rows = index.openKeyCursor(roomPrefixRange(roomId, after), 'nextunique');
     // Some downloaded thread roots exist only in the thread's meta row.
     const prefix = buildMetaKey(roomId, '$');
     const lower = after === undefined ? prefix : buildMetaKey(roomId, after);

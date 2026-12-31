@@ -49,7 +49,7 @@ export async function enqueueRecallVectorWork<T>(
     await purges.get(sessionId);
     return enqueueCacheWork(sessionId, lane, run);
   }
-  // A history commit can queue a purge while this work is waiting for its turn.
+  // A room discard or vector purge can be queued while this work is waiting for its turn.
   // Release the turn if that happens: the purge needs the same lane.
   /* eslint-disable no-await-in-loop */
   for (;;) {
@@ -141,17 +141,16 @@ export async function scrubRecallRoom(txn: IDBTransaction, roomId: string, encry
   return (vectors.get(roomId) ?? 0) - keywords;
 }
 
-async function purge(db: IDBDatabase, roomId?: string, ids?: readonly string[]) {
-  if (ids?.length === 0) return;
+async function purge(db: IDBDatabase, roomId?: string) {
   const txn = db.transaction([RECALL_VECTORS_STORE, ROOM_LEDGER_STORE], 'readwrite');
   const done = transactionComplete(txn);
   void done.catch(() => undefined);
-  const deltas = await purgeVectorRows(txn, roomId, ids && new Set(ids));
+  const deltas = await purgeVectorRows(txn, roomId);
   deltas.forEach((delta, room) => adjustRecallBytes(txn, room, delta));
   await done;
 }
 
-// Publish the barrier before opening IDB so a reprojection cannot reuse rows about to be deleted.
+// Publish the barrier before the task resumes after opening IDB, so reprojection cannot reuse these rows.
 function trackPurge(sessionId: string, task: Promise<void>) {
   const pending = Promise.allSettled([purges.get(sessionId), task]).then(() => {
     if (purges.get(sessionId) === pending) purges.delete(sessionId);
@@ -160,11 +159,11 @@ function trackPurge(sessionId: string, task: Promise<void>) {
   return task;
 }
 
-export function purgeRecallVectors(sessionId: string, roomId?: string, ids?: readonly string[]) {
+export function purgeRecallVectors(sessionId: string, roomId?: string) {
   return trackPurge(
     sessionId,
     openRecallVectorStore(sessionId).then((db) =>
-      enqueueCacheWork(sessionId, 'background', () => purge(db, roomId, ids))
+      enqueueCacheWork(sessionId, 'background', () => purge(db, roomId))
     )
   );
 }

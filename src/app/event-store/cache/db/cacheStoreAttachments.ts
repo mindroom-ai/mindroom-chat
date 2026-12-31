@@ -181,16 +181,13 @@ const putAttachmentTransaction = async (
       await done;
       return false;
     }
+    const sameRevision = (row: CachedAttachmentReferenceRecord) =>
+      row.roomId === options.roomId &&
+      row.eventId === options.eventId &&
+      row.revisionTs === options.revisionTs &&
+      (row.revisionId ?? '') === (options.revisionId ?? '');
     const written =
-      !options.eventId ||
-      references.some(
-        (row) =>
-          row.roomId === options.roomId &&
-          row.eventId === options.eventId &&
-          row.revisionTs === options.revisionTs &&
-          (row.revisionId ?? '') === (options.revisionId ?? '') &&
-          !row.redacted
-      );
+      !options.eventId || references.some((row) => sameRevision(row) && !row.redacted);
     if (written) {
       const now = Date.now();
       const record: CachedAttachmentRecord = {
@@ -208,13 +205,7 @@ const putAttachmentTransaction = async (
         updatedAt: now,
         status:
           record.byteLength <= (row.maxBytes ?? Infinity) &&
-          (!row.essential ||
-            row.status === 'cached' ||
-            (options.essential &&
-              row.roomId === options.roomId &&
-              row.eventId === options.eventId &&
-              row.revisionTs === options.revisionTs &&
-              (row.revisionId ?? '') === (options.revisionId ?? '')))
+          (!row.essential || row.status === 'cached' || (options.essential && sameRevision(row)))
             ? 'cached'
             : 'missing',
       }));

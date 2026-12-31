@@ -9,6 +9,7 @@ import {
   openKeywordGate,
 } from '../event-store/cache/db/cacheStoreKeywords';
 import { parseRecallQuery, prepareRecallText, RecallIndex, type RecallPut } from './recallIndex';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import { KeywordSnapshot } from '../event-store/cache/keywordSnapshot';
 import { searchRecallPostings } from './recallPostings';
 
@@ -20,7 +21,7 @@ function fixture(
   kind: 'message' | 'title' = 'message',
   starts = [0]
 ) {
-  const key = JSON.stringify([kind, room, id]);
+  const key = recallTargetKey(kind, room, id);
   const raw = {
     event_id: id,
     room_id: room,
@@ -73,6 +74,21 @@ async function seedRoom(
   return [room, state.epoch] as const;
 }
 
+async function setupPostings(session: string, groups: [string, ReturnType<typeof fixture>[]][]) {
+  const db = (await openCacheStore(session))!;
+  const gate = (await openKeywordGate(db))!;
+  const rooms = new Map(
+    await Promise.all(groups.map(([room, rows]) => seedRoom(db, session, gate, room, rows)))
+  );
+  return { rooms, snapshot: new KeywordSnapshot(db, gate) };
+}
+
+const oracleIndex = (puts: RecallPut[]) => {
+  const oracle = new RecallIndex(Infinity);
+  oracle.update(puts);
+  return oracle;
+};
+
 it.each([1, 10])(
   'merges real disk and RAM ranks across %s plaintext room partitions',
   async (partitions) => {
@@ -100,25 +116,13 @@ it.each([1, 10])(
       const starts = [0, 10, 25, 720].filter((at) => at < text.length);
       return { disk, ...fixture(room, id, text, i % 7, kind, starts) };
     });
-    const db = (await openCacheStore(session))!;
-    const gate = (await openKeywordGate(db))!;
-    const rooms = new Map(
-      await Promise.all(
-        roomIds.map((room) =>
-          seedRoom(
-            db,
-            session,
-            gate,
-            room,
-            entries.filter(({ raw }) => raw.room_id === room)
-          )
-        )
-      )
+    const { snapshot, rooms } = await setupPostings(
+      session,
+      roomIds.map((room) => [room, entries.filter(({ raw }) => raw.room_id === room)])
     );
     const memory = new RecallIndex(Infinity);
     memory.update(entries.filter(({ disk }) => !disk).map(({ put }) => put));
-    const oracle = new RecallIndex(Infinity);
-    oracle.update(entries.map(({ put }) => put));
+    const oracle = oracleIndex(entries.map(({ put }) => put));
     const inputs = [
       'nep',
       'amber neptune',
@@ -145,7 +149,7 @@ it.each([1, 10])(
             input,
             titlesOnly,
             actual: await searchRecallPostings(
-              new KeywordSnapshot(db, gate),
+              snapshot,
               rooms,
               memory,
               new Set(),
@@ -172,22 +176,26 @@ it('settles a lexical tie that becomes the cutoff after a better hit displaces i
     ...Array.from({ length: 20 }, (_, i) => fixture(room, `$lower${i}`, 'granite')),
     fixture(room, '$newest', 'granite', 3),
   ];
-  const db = (await openCacheStore(session))!;
-  const gate = (await openKeywordGate(db))!;
-  const rooms = new Map([await seedRoom(db, session, gate, room, entries)]);
+  const { snapshot, rooms } = await setupPostings(session, [[room, entries]]);
   const query = parseRecallQuery('granite');
-  const oracle = new RecallIndex(Infinity);
-  oracle.update(entries.map(({ put }) => put));
+  const oracle = oracleIndex(entries.map(({ put }) => put));
+  const stamps = new Map<string, string>();
   const ranks = await searchRecallPostings(
-    new KeywordSnapshot(db, gate),
+    snapshot,
     rooms,
     new RecallIndex(),
     new Set(),
     query,
-    false
+    false,
+    stamps
   );
   expect(ranks).toEqual(oracle.search(query));
   expect(ranks.at(-1)?.key).toBe(entries[49]!.put.key);
+  expect(stamps).toEqual(
+    new Map(
+      ranks.map(({ key }) => [key, entries.find(({ entry }) => entry.key === key)!.entry.stamp])
+    )
+  );
 });
 
 it.each([2, 4097])(
@@ -215,33 +223,23 @@ it.each([2, 4097])(
     const shadows = new Set([
       ...shadowed,
       ...Array.from({ length: size - 2 }, (_, i) =>
-        JSON.stringify(['message', '!other:example.test', `$unused${i}`])
+        recallTargetKey('message', '!other:example.test', `$unused${i}`)
       ),
     ]);
     const replacements: RecallPut[] = [
       { ...entries[0]!.put, text: 'bluebells elsewhere', ts: 20 },
       fixture('!memory:example.test', '$ram', 'quartz blue', 10).put,
     ];
-    const db = (await openCacheStore(session))!;
-    const gate = (await openKeywordGate(db))!;
-    const rooms = new Map([await seedRoom(db, session, gate, room, entries)]);
+    const { snapshot, rooms } = await setupPostings(session, [[room, entries]]);
     const memory = new RecallIndex();
     memory.update(replacements);
-    const oracle = new RecallIndex(Infinity);
-    oracle.update([...entries.slice(2).map(({ put }) => put), ...replacements]);
+    const oracle = oracleIndex([...entries.slice(2).map(({ put }) => put), ...replacements]);
     for (const input of ['quartz blue absent', '"quartz blue"', 'blue']) {
       const query = parseRecallQuery(input);
       // eslint-disable-next-line no-await-in-loop
-      expect(
-        await searchRecallPostings(
-          new KeywordSnapshot(db, gate),
-          rooms,
-          memory,
-          shadows,
-          query,
-          false
-        )
-      ).toEqual(oracle.search(query));
+      expect(await searchRecallPostings(snapshot, rooms, memory, shadows, query, false)).toEqual(
+        oracle.search(query)
+      );
     }
   }
 );
@@ -256,14 +254,11 @@ it('verifies a wide phrase prefix without admitting intervening words', async ()
       fixture(room, `$variant${i}`, `amber ${i % 2 ? 'tin ' : ''}pebble${i}`, i)
     ),
   ];
-  const db = (await openCacheStore(session))!;
-  const gate = (await openKeywordGate(db))!;
-  const rooms = new Map([await seedRoom(db, session, gate, room, entries)]);
-  const oracle = new RecallIndex(Infinity);
-  oracle.update(entries.map(({ put }) => put));
+  const { snapshot, rooms } = await setupPostings(session, [[room, entries]]);
+  const oracle = oracleIndex(entries.map(({ put }) => put));
   const query = parseRecallQuery('amber pebble');
   const ranks = await searchRecallPostings(
-    new KeywordSnapshot(db, gate),
+    snapshot,
     rooms,
     new RecallIndex(),
     new Set(),

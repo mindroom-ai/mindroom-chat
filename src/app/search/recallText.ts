@@ -1,3 +1,5 @@
+import type { KeywordEntry, KeywordText } from '../event-store/cache/keywordEntries';
+
 export function splitRecallText(text: string) {
   const parts: { start: number; end: number }[] = [];
   let start = 0;
@@ -22,3 +24,14 @@ export function splitRecallText(text: string) {
   }
   return parts;
 }
+
+export const recallPut = ({ key, text, timestamp: ts, stamp }: KeywordEntry) => ({
+  key,
+  text,
+  ts,
+  starts: splitRecallText(text).map(({ start }) => start),
+  stamp,
+});
+
+export const recallPassage = ({ starts, offsets }: KeywordText, at: number) =>
+  starts[offsets.findLastIndex((offset) => offset <= at)] ?? 0;

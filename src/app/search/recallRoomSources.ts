@@ -120,7 +120,7 @@ export const createRecallRoomSources = (
         const durable = raw.get(id);
         const found = committed ? undefined : (room.findEventById(id) ?? overlay?.(id));
         const live = found?.status ? undefined : found;
-        const locked = !!live && !live.status && isUndecrypted(live);
+        const locked = !!live && isUndecrypted(live);
         // Never prefer an SDK placeholder over a private decryption of the same wire event.
         const wire =
           locked && durable?.type !== EventType.RoomMessageEncrypted

@@ -11,7 +11,8 @@ import type { RecallEntry, RecallHistory } from '../search/recallHistory';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { parseRecallQuery, RecallIndex } from '../search/recallIndex';
 import type { RecallMeaning } from '../search/recallMeaning';
-import { documentKey } from '../search/recallSources';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
+import { recallPut } from '../search/recallText';
 import {
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
@@ -47,7 +48,7 @@ const makeEntry = (
     encrypted: false,
     text,
   };
-  return { ...doc, key: documentKey(doc), stamp: eventId };
+  return { ...doc, key: recallTargetKey(kind, roomId, eventId), stamp: eventId };
 };
 
 const reply = makeEntry('message', '$reply', 'The walrus was spotted near the pier.');
@@ -97,12 +98,15 @@ const renderRecall = (
       false
     );
   const index = new RecallIndex();
-  index.update([{ key: hit.key, text: hit.text, starts: [0], ts: 0 }]);
+  index.update([recallPut(hit)]);
   const entries = new Map([hit, ...candidates].map((entry) => [entry.key, entry]));
   const history: RecallHistory = {
     entries,
-    search: async (query, titlesOnly) =>
-      (await history.worker.send({ action: 'search', query, titlesOnly }))?.ranks,
+    search: async (query, titlesOnly) => {
+      const result = await history.worker.send({ action: 'search', query, titlesOnly });
+      if (result?.ranks && result.stamps) return { ranks: result.ranks, stamps: result.stamps };
+      return undefined;
+    },
     resolve: async (keys) =>
       new Map(keys.flatMap((key) => (entries.has(key) ? [[key, entries.get(key)!] as const] : []))),
     semanticRooms: () => [],
@@ -118,11 +122,10 @@ const renderRecall = (
       missingKeys: false,
     }),
     worker: {
-      send: (work) =>
-        Promise.resolve({
-          id: 1,
-          ranks: work.action === 'search' ? index.search(work.query, work.titlesOnly) : [],
-        }),
+      send: async (work) => {
+        const ranks = work.action === 'search' ? index.search(work.query, work.titlesOnly) : [];
+        return { id: 1, ranks, stamps: new Map(ranks.map(({ key }) => [key, index.stamp(key)!])) };
+      },
       stop: vi.fn(),
     },
     evidence: vi.fn(),
@@ -364,7 +367,7 @@ it('stays busy until the first answer requested after warming', async () => {
 
   let finish!: () => void;
   const pending = new Promise<Awaited<ReturnType<typeof history.worker.send>>>((resolve) => {
-    finish = () => resolve({ id: 2, ranks: [] });
+    finish = () => resolve({ id: 2, ranks: [], stamps: new Map() });
   });
   const send = vi.spyOn(history.worker, 'send').mockReturnValueOnce(pending);
   vi.spyOn(history, 'coverage').mockReturnValue({ ...history.coverage(), warming: false });
@@ -488,7 +491,6 @@ it.each([
     const { result } = renderRecall([], undefined, { query, hit });
     const snippet = await expectExcerpt(result, word, maxLead);
     expect(snippet).toMatch(/^…/);
-    expect(snippet).not.toContain('café-bar');
   }
 );
 

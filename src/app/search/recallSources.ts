@@ -1,4 +1,4 @@
-import { recallTargetKey } from '../event-store/cache/keywordEntries';
+import type { KeywordEntry } from '../event-store/cache/keywordEntries';
 import {
   EventType,
   MsgType,
@@ -61,20 +61,7 @@ import { readAgentNotice } from '../matrix/protocol/agentNotices';
 import { isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import { TEXT_MSGTYPES } from '../event-store/timeline/timelineRowTypes';
 
-export type RecallDocument = {
-  kind: 'message' | 'title';
-  roomId: string;
-  eventId: string;
-  threadRootId?: string;
-  sender: string;
-  timestamp: number;
-  sourceIds: string[];
-  revision: string;
-  encrypted: boolean;
-  text: string;
-};
-export const documentKey = (doc: RecallDocument) =>
-  recallTargetKey(doc.kind, doc.roomId, doc.eventId);
+export type RecallDocument = Omit<KeywordEntry, 'key' | 'stamp' | 'evidenceStamp'>;
 
 export const recallThreadRootId = (event?: MatrixEvent) => {
   const relation = event?.getRelation();

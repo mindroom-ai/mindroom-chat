@@ -18,12 +18,12 @@ import {
   type RecallProvider,
   type RecallProviderState,
 } from './recallProvider';
-import { splitRecallText } from './recallSources';
+import { splitRecallText } from './recallText';
 
 const rowKey = (key: string, start: number) => JSON.stringify([key, start]);
 type Member = { entry: RecallEntry; start: number; end: number };
 const parseRowKey = (key: string) => JSON.parse(key) as [string, number];
-const DISK_CANDIDATES = 144;
+const CANDIDATE_PAGES = 6;
 const DELAY = 700; // One background batch at a time, with separate capacity for a settled query.
 const metered = () =>
   (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean; type?: string } })
@@ -168,9 +168,14 @@ export function createRecallMeaning(
         const currentWalk = () => isCurrent() && !queryCount && projectionRevision === revision;
         const next = new Map<string, RecallEntry>();
         let before = restart ? undefined : older;
-        for (let page = 0; page < DISK_CANDIDATES / 24 && currentWalk(); page++) {
+        for (let page = 0; page < CANDIDATE_PAGES && currentWalk(); page++) {
           // eslint-disable-next-line no-await-in-loop
-          const read = await history.semanticCandidates(before);
+          const read = await history.semanticCandidates(before).catch(() => undefined);
+          if (!read) {
+            refresh ||= restart;
+            if (currentWalk()) limitCache();
+            return;
+          }
           for (const entry of read.entries) if (guard(entry)) next.set(entry.key, entry);
           before = read.next;
           if (!before) break;
@@ -246,8 +251,8 @@ export function createRecallMeaning(
       if (!canSend()) return;
       connection?.succeeded();
       await Promise.all(
-        unique.map(async (entry, i) => {
-          const proof = proofs[i];
+        unique.map(async (entry) => {
+          const proof = admitted.get(entry);
           if (!proof) return;
           const rows = members.flatMap((member, index): CachedRecallVector[] =>
             member.entry === entry
@@ -263,7 +268,6 @@ export function createRecallMeaning(
                 ]
               : []
           );
-          if (!rows.length) return;
           try {
             if (
               !(await writeRecallVectors(

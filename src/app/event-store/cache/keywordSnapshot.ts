@@ -6,7 +6,7 @@ import {
   keywordRead,
   keywordStores,
   type KeywordDoc,
-  type KeywordPut,
+  type KeywordCommitPage,
   type KeywordShard,
 } from './db/cacheStoreKeywords';
 import { requestResult, transactionComplete } from './db/cacheStorePages';
@@ -18,7 +18,6 @@ import {
   KEYWORD_SHARDS,
   KEYWORD_STATE,
 } from './db/cacheStoreSchema';
-import type { KeywordRoom, KeywordSourceWrite } from './keywordEntries';
 import type { KeywordPositions, KeywordPosting } from './keywordCodec';
 
 export type KeywordTermKey = [room: string, block: number, word: string];
@@ -99,26 +98,8 @@ export class KeywordSnapshot {
     this.#db.close();
   }
 
-  commit(
-    basis: KeywordRoom,
-    dirty: string[],
-    puts: KeywordPut[],
-    cursor?: string | null,
-    sources?: KeywordSourceWrite[],
-    removeKeys?: string[],
-    maxDelta?: number
-  ) {
-    return commitKeywordPage(
-      this.#db,
-      this.#gate,
-      basis,
-      dirty,
-      puts,
-      cursor,
-      sources,
-      removeKeys,
-      maxDelta
-    );
+  commit(...page: KeywordCommitPage) {
+    return commitKeywordPage(this.#db, this.#gate, ...page);
   }
 
   /** Keep manifests and bounded ranking reads in one consistent transaction. */

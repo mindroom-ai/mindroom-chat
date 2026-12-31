@@ -86,8 +86,8 @@ export const saveCachedThreadSummaries = async (
     if (records.some(({ replacingEventId }) => replacingEventId))
       stores.push(EMBEDDED_EVENTS_STORE);
     if (candidates.size) stores.push(META_STORE);
-    if (recallMutationStores(db).length)
-      stores.push(...recallMutationStores(db), ROOM_LEDGER_STORE);
+    const recallStores = recallMutationStores(db);
+    if (recallStores.length) stores.push(...recallStores, ROOM_LEDGER_STORE);
 
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(stores, 'readwrite');
@@ -133,7 +133,7 @@ export const saveCachedThreadSummaries = async (
           roomId,
           candidates,
           NO_REDACTIONS,
-          (removed) => write(removed)
+          write
         );
       } else {
         const start = store.getKey(records[0]!.cacheKey);

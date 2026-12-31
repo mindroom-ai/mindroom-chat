@@ -366,6 +366,13 @@ export const buildEmbeddedSummaryOwnersRange = (
     [roomId, embeddedEventId, EMBED_OWNER_SUMMARY, []]
   );
 
+export const roomPrefixRange = (roomId: string, after?: string) =>
+  IDBKeyRange.bound(
+    after === undefined ? [roomId] : [roomId, after],
+    [roomId, []],
+    after !== undefined
+  );
+
 export const buildRoomEmbedsListedKey = (roomId: string): IDBValidKey => [roomId];
 
 export const buildSummaryCacheKey = (roomId: string, threadRootId: string): string =>

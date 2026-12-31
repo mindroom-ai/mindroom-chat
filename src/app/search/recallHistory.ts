@@ -37,12 +37,8 @@ import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeC
 import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
 import { matchesEnum } from '../lib/matchesEnum';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
-import {
-  documentKey,
-  recallRoomVisible,
-  recallThreadRootId,
-  splitRecallText,
-} from './recallSources';
+import { recallRoomVisible, recallThreadRootId } from './recallSources';
+import { recallPut } from './recallText';
 import { addTo, createRecallProjection, editTarget, projectRecallBatch } from './recallProjection';
 import { readDownloadedLongText } from '../event-store/cache/attachmentRepository';
 import { createRecallRoomSources } from './recallRoomSources';
@@ -63,7 +59,8 @@ import {
   keywordSignature,
   keywordSummaryStamp,
   keywordWireReceipt,
-  matchesKeywordSource,
+  matchesKeywordEdit,
+  matchesKeywordLive,
   possibleKeywordSource,
 } from './recallKeywordHistory';
 
@@ -118,6 +115,10 @@ export type RecallCoverage = {
 };
 const PAGE = 200;
 const DISK_PAGE = 24;
+const noticeRoot = (event: MatrixEvent | undefined) =>
+  event && isThreadSummaryContent(event.getOriginalContent())
+    ? recallThreadRootId(event)
+    : undefined;
 
 export function startRecallHistory(
   mx: MatrixClient,
@@ -342,12 +343,9 @@ export function startRecallHistory(
     schedule();
     changed();
   };
-  const process = async (
-    scan: RoomScan,
-    ids: string[],
-    durable?: DurableBatch,
-    pressure = false
-  ) => {
+  const process = async (scan: RoomScan, ids: string[], mode?: DurableBatch | 'pressure') => {
+    const pressure = mode === 'pressure';
+    const durable = pressure ? undefined : mode;
     const epoch = scan.epoch;
     const batchCurrent = () => epoch === scan.epoch;
     const projectionCurrent = () => roomCurrent(scan) && batchCurrent();
@@ -392,9 +390,7 @@ export function startRecallHistory(
         const owners = new Set(targets);
         for (const [id, event] of scan.live) {
           const edit = editTarget(event);
-          const root = isThreadSummaryContent(event.getOriginalContent())
-            ? recallThreadRootId(event)
-            : undefined;
+          const root = noticeRoot(event);
           if (edit && owners.has(edit)) known.push({ id, owner: edit, relation: 'edit' });
           else if (root && owners.has(root)) known.push({ id, owner: root, relation: 'notice' });
         }
@@ -434,7 +430,7 @@ export function startRecallHistory(
           ]);
           return {
             ...doc,
-            key: documentKey(doc),
+            key: recallTargetKey(doc.kind, doc.roomId, doc.eventId),
             stamp: textStamp,
             evidenceStamp,
           };
@@ -450,10 +446,7 @@ export function startRecallHistory(
           const summary = await keywordSummaryStamp(hints.get(id));
           if (!receipt && !summary) return;
           const parent = event && editTarget(event);
-          const root =
-            event && isThreadSummaryContent(event.getOriginalContent())
-              ? recallThreadRootId(event)
-              : undefined;
+          const root = noticeRoot(event);
           sources.push({
             id,
             ...receipt,
@@ -517,16 +510,8 @@ export function startRecallHistory(
       });
     }
     if (disk && !pressure) mask(scan, dirty);
-    dirty.forEach((id) => {
-      remove(scan, recallTargetKey('title', scan.room.roomId, id));
-      remove(scan, recallTargetKey('message', scan.room.roomId, id));
-    });
-    const updates = projected.map((entry) => ({
-      key: entry.key,
-      ts: entry.timestamp,
-      text: entry.text,
-      starts: splitRecallText(entry.text).map(({ start }) => start),
-    }));
+    dirty.forEach((id) => keywordKeys(roomId, id).forEach((key) => remove(scan, key)));
+    const updates = projected.map(recallPut);
     if (updates.length || removes.size) {
       const result = await update(updates, !!disk);
       const admitted = new Set(result?.admitted);
@@ -647,10 +632,10 @@ export function startRecallHistory(
           matchesTitle &&
           (redacted.has(id) ||
             (!scan.removed.has(id) &&
-              (await matchesKeywordSource(live, undefined, receipt, receipts)) &&
+              (await matchesKeywordLive(live, receipt)) &&
               (
                 await Promise.all(
-                  [...edits].map((edit) => matchesKeywordSource(undefined, edit, receipt, receipts))
+                  [...edits].map((edit) => matchesKeywordEdit(edit, receipt, receipts))
                 )
               ).every(Boolean)))
         )
@@ -747,12 +732,12 @@ export function startRecallHistory(
             : await store.dirtyPage(roomId, DISK_PAGE, pressure.dirtyAfter);
         if (!roomCurrent(scan)) return false;
         const ids = rows.map(({ id }) => id);
-        if (ids.length && !(await process(scan, ids, undefined, true))) return false;
+        if (ids.length && !(await process(scan, ids, 'pressure'))) return false;
         pressure.dirtyAfter = ids.length === DISK_PAGE ? ids.at(-1)! : null;
       } else pressure.dirtyAfter = null;
       if (pressure.dirtyAfter === null && pressure.cursor !== null) {
         const page = await sourcePage(scan, pressure.cursor);
-        if (!page || !(await process(scan, page.ids, undefined, true))) return false;
+        if (!page || !(await process(scan, page.ids, 'pressure'))) return false;
         pressure.cursor = page.next;
       }
       if (pressureDone(pressure)) park(scan, disk, basis);
@@ -946,7 +931,6 @@ export function startRecallHistory(
     });
     refreshRooms();
   }, mx);
-  const onRoomData = () => refreshRooms();
   const onState = (event: MatrixEvent) => {
     if (
       matchesEnum(event.getType(), EventType.RoomEncryption) ||
@@ -973,13 +957,11 @@ export function startRecallHistory(
       : editTarget(event);
     if (affected) {
       if (event.isRedaction()) scan.removed.add(affected);
-      const notice = scan.room.findEventById(affected) ?? scan.live.get(affected);
-      const root =
-        notice && isThreadSummaryContent(notice.getOriginalContent()) && recallThreadRootId(notice);
+      const root = noticeRoot(scan.room.findEventById(affected) ?? scan.live.get(affected));
       const ids = root ? [affected, root] : [affected];
       invalidate(scan, event.isRedaction() ? ids : [id, ...ids]);
     } else if (scan.room.findEventById(id) === event) {
-      const root = isThreadSummaryContent(event.getOriginalContent()) && recallThreadRootId(event);
+      const root = noticeRoot(event);
       invalidate(scan, root ? [id, root] : [id]);
     } else scan.live.delete(id);
   };
@@ -993,10 +975,10 @@ export function startRecallHistory(
     schedule();
   };
   document.addEventListener('visibilitychange', onVisibility);
-  mx.on(ClientEvent.Room, onRoomData);
-  mx.on(ClientEvent.DeleteRoom, onRoomData);
-  mx.on(RoomEvent.MyMembership, onRoomData);
-  mx.on(RoomEvent.AccountData, onRoomData);
+  mx.on(ClientEvent.Room, refreshRooms);
+  mx.on(ClientEvent.DeleteRoom, refreshRooms);
+  mx.on(RoomEvent.MyMembership, refreshRooms);
+  mx.on(RoomEvent.AccountData, refreshRooms);
   mx.on(RoomStateEvent.Events, onState);
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(ClientEvent.Event, onEvent);
@@ -1046,7 +1028,8 @@ export function startRecallHistory(
       storage = undefined;
       schedule();
     }
-    return result?.ranks;
+    if (result?.ranks && result.stamps) return { ranks: result.ranks, stamps: result.stamps };
+    return undefined;
   };
   const semanticRooms = () =>
     [...rooms.values()]
@@ -1090,10 +1073,10 @@ export function startRecallHistory(
     unregisterLease();
     unregisterTrust();
     unregisterClient();
-    mx.off(ClientEvent.Room, onRoomData);
-    mx.off(ClientEvent.DeleteRoom, onRoomData);
-    mx.off(RoomEvent.MyMembership, onRoomData);
-    mx.off(RoomEvent.AccountData, onRoomData);
+    mx.off(ClientEvent.Room, refreshRooms);
+    mx.off(ClientEvent.DeleteRoom, refreshRooms);
+    mx.off(RoomEvent.MyMembership, refreshRooms);
+    mx.off(RoomEvent.AccountData, refreshRooms);
     mx.off(RoomStateEvent.Events, onState);
     mx.off(ClientEvent.AccountData, onAccountData);
     mx.off(ClientEvent.Event, onEvent);

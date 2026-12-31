@@ -548,16 +548,13 @@ it.each(['message', 'reply'] as const)(
       })
     ).toBe(true);
     const read = repository.loadRoomOfflineEventBatch;
-    let releasePage!: () => void;
-    const held = new Promise<void>((resolve) => {
-      releasePage = resolve;
-    });
+    const pageGate = deferred<void>();
     const later = vi.fn();
     vi.spyOn(repository, 'loadRoomOfflineEventBatch').mockImplementation(async (...args) => {
       const page = await read(...args);
       if (args[2]) {
         later(page.events.map(({ event_id }) => event_id));
-        await held;
+        await pageGate.promise;
       }
       return page;
     });
@@ -586,7 +583,7 @@ it.each(['message', 'reply'] as const)(
       await waitForBatch();
       start(replay);
       await waitForBatch();
-      releasePage();
+      pageGate.resolve();
       await vi.waitFor(() => expect(replay.embed.mock.calls.length).toBeGreaterThan(0), {
         timeout: 2000,
       });
@@ -657,7 +654,7 @@ it.each(['message', 'reply'] as const)(
       expect(opened?.getContent().body).toBe(next);
       expect(opened?.replacingEvent()?.getId()).toBe(edit.event_id);
     } finally {
-      releasePage();
+      pageGate.resolve();
       meaning?.stop();
       history.stop();
     }
@@ -1248,23 +1245,17 @@ it.each(['replaced room', 'invalidated batch'] as const)(
     vi.spyOn(repository, 'loadCachedEventsAcrossRoomScopes').mockResolvedValue(
       new Map([[row.event_id, row]])
     );
-    let releaseFirst!: () => void;
-    let releaseSecond!: () => void;
-    const first = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
-    const second = new Promise<void>((resolve) => {
-      releaseSecond = resolve;
-    });
+    const first = deferred<void>();
+    const second = deferred<void>();
     const proof = new Set([row.event_id]);
     const read = vi
       .spyOn(recallRepository, 'readCachedRedactedEventIds')
       .mockImplementationOnce(async () => {
-        await first;
+        await first.promise;
         return proof;
       })
       .mockImplementationOnce(async () => {
-        await second;
+        await second.promise;
         return proof;
       });
     const published = vi.fn();
@@ -1280,15 +1271,15 @@ it.each(['replaced room', 'invalidated batch'] as const)(
       } else {
         cacheChanges.notifyHistoryCacheChange(session, { roomId, ids: [row.event_id] });
       }
-      releaseFirst();
+      first.resolve();
       await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
       expect(room!.redactedBundledEdits).toEqual(new Set());
       expect(active.redactedBundledEdits).toEqual(new Set());
       expect(published).not.toHaveBeenCalled();
     } finally {
       history.stop();
-      releaseFirst();
-      releaseSecond();
+      first.resolve();
+      second.resolve();
     }
   }
 );

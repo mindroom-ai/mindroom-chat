@@ -7,6 +7,8 @@ export type HistoryCacheChange = {
 export type HistoryCacheMessage = HistoryCacheChange & { sessionId: string };
 
 export type HistoryCacheChangeListener = (change: HistoryCacheChange) => void;
+export const HISTORY_CACHE_CHANNEL = 'mindroom-cache-history';
+
 type Publisher = (message: HistoryCacheMessage) => boolean;
 
 // The signed-in reader delivers changes locally before posting to its channel.
@@ -23,7 +25,7 @@ export const notifyHistoryCacheChange = (sessionId: string, change: HistoryCache
   try {
     if (publish?.(message)) return;
     if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
-      const outgoing = new BroadcastChannel('mindroom-cache-history');
+      const outgoing = new BroadcastChannel(HISTORY_CACHE_CHANNEL);
       try {
         outgoing.postMessage(message);
       } finally {
