@@ -75,19 +75,10 @@ function publicModelId(value) {
   if (rest !== undefined || (qualified && !publicProviders.has(family))) return false;
   if (!qualified && publicProviders.has(family)) return true;
   const name = qualified ?? family;
-  if (/^(?:gpt-|o[134])/.test(name)) {
-    const base = name.replace(/-20\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/, '');
-    return /^(?:o[134](?:-mini|-pro)?|gpt-(?:3\.5-turbo|4(?:-turbo|o(?:-mini)?|\.1(?:-mini|-nano)?)?|5(?:\.[1-5])?(?:-mini|-nano|-pro)?))$/.test(
-      base
-    );
-  }
-  const release = name.replace(/-20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/, '');
-  if (name.startsWith('claude-'))
-    return /^claude-(?:3(?:-[57])?-(?:opus|sonnet|haiku)|(?:opus|sonnet|haiku)-4(?:-\d)?)$/.test(
-      release
-    );
   return [
-    /^gemini-(?:1\.5|2\.[05]|3(?:\.1)?)-(?:pro|flash(?:-lite)?)(?:-preview(?:-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))?)?$/,
+    /^(?:o[134](?:-mini|-pro)?|gpt-(?:3\.5-turbo|4(?:-turbo|o(?:-mini)?|\.1(?:-mini|-nano)?)?|5(?:\.[1-5])?(?:-mini|-nano|-pro)?))$/,
+    /^claude-(?:3(?:-[57])?-(?:opus|sonnet|haiku)|(?:opus|sonnet|haiku)-4(?:-\d)?)$/,
+    /^gemini-(?:1\.5|2\.[05]|3(?:\.1)?)-(?:pro|flash(?:-lite)?)(?:-preview)?$/,
     /^(?:deepseek-(?:r1|v3|chat|reasoner)|grok-(?:[234](?:-mini|-fast)?|4\.1-fast))$/,
     /^qwen-?(?:2(?:\.5)?|3(?:\.[123])?)-(?:0\.5|1\.5|3|4|7|8|14|30|32|72|235)b(?:-instruct|-a3b|-a22b)?$/,
     /^llama-?(?:2|3(?:\.[123])?)-(?:1|3|7|8|11|13|70|90|405)b(?:-instruct|-chat)?$/,
@@ -161,6 +152,8 @@ function auditText(text, where) {
   if (where.endsWith('.sid') && /^\d{13}-[a-f\d]{8}$/.test(text)) text = text.slice(14);
   if (publicModelField.test(where)) {
     if (publicModelId(text)) return '';
+    const date = /-(?:20\d{2}-?)?\d{2}-?\d{2}$/.exec(text);
+    if (date && publicModelId(text.slice(0, date.index))) return date[0];
     text = text.replace(modelFamilies, '$1 ');
   }
   text = text.replace(/🔧[^\S\n]*(?:`[^`]*`|<code>[^<]*<\/code>)\s*\[(\d+)\]/gu, (marker) =>

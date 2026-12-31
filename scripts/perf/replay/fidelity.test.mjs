@@ -250,9 +250,9 @@ test('audits surviving long numeric arguments but not protocol quantities', (t) 
   assert.ok(!kept.includes('93261485'));
 });
 
-test('reports a private model deployment version that survived', (t) => {
+test('reports surviving private model versions and dates', (t) => {
   const extra = {
-    'io.mindroom.ai_run': { model: { id: 'gpt-4o-42', config: 'gpt-4o-2024-11-20' } },
+    'io.mindroom.ai_run': { model: { id: 'gpt-4o-42', config: 'azure/gpt-4o-2026-09-17' } },
   };
   const report = compareBundles(
     writeBundle(t, { ...SOURCE, extra }),
@@ -260,7 +260,7 @@ test('reports a private model deployment version that survived', (t) => {
   );
   const kept = report.kept.map(([entry]) => entry.split('\t').at(-1));
   assert.ok(kept.includes('42'));
-  assert.ok(!kept.includes('2024'));
+  assert.ok(kept.includes('2026'));
 });
 
 test('reports reaction groups that merge across aliases', (t) => {

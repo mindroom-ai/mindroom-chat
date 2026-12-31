@@ -84,6 +84,7 @@ const phrases =
 // agentCommandQuery.ts and composer commands.
 const command =
   /(?<![\w/])(?:!(?:model|help|agents|agent|schedule|cancel|status|tools|clear|reset|stop|resume|version)|\/(?:goal|me|notice|shrug|topic|join|leave|invite|kick|ban|unban|nick|poll|help|clear|thread|compact))\b/u;
+const webUrl = /^(https?:\/\/|ftp:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
 const urlToken = /(?:\b(?:https?|mxc|ftp):\/\/|\bwww\.|\bmailto:)[^\s<>"`\\]+/iu;
 const mxidToken =
   /(?<![\p{L}\p{Nd}_])(?:[@#!][\w.=/+-]+:(?:\[[0-9a-f:]+\]|[\w.-]+)(?::\d+)?|![\w.-]{16,}|\$[\w+=/-]+(?::[\w.-]+(?::\d+)?)?)/u;
@@ -147,18 +148,18 @@ const modelFamilies = set(`
 const modelProviders = set(`
   openai anthropic google xai meta alibaba ollama openrouter azure bedrock vertex groq together cohere
 `);
-// Only complete public model IDs may expose version numbers or release dates.
+// Only complete public model IDs may expose version numbers, never release dates.
 const day = '(?:0[1-9]|[12]\\d|3[01])';
 const month = '(?:0[1-9]|1[0-2])';
 const publicModel = [
   new RegExp(
-    `^(?:gpt-(?:3\\.5-turbo|4(?:o(?:-mini)?|\\.1(?:-mini|-nano)?|-turbo)?|5(?:\\.[1-5])?(?:-mini|-nano|-pro)?)|o[134](?:-mini|-pro)?)(?:-20\\d{2}-${month}-${day})?$`
+    `^(?:gpt-(?:3\\.5-turbo|4(?:o(?:-mini)?|\\.1(?:-mini|-nano)?|-turbo)?|5(?:\\.[1-5])?(?:-mini|-nano|-pro)?)|o[134](?:-mini|-pro)?)(?:-(20\\d{2}-${month}-${day}))?$`
   ),
   new RegExp(
-    `^claude-(?:3(?:-[57])?-(?:opus|sonnet|haiku)|(?:opus|sonnet|haiku)-4(?:-[0-9])?)(?:-20\\d{2}${month}${day})?$`
+    `^claude-(?:3(?:-[57])?-(?:opus|sonnet|haiku)|(?:opus|sonnet|haiku)-4(?:-[0-9])?)(?:-(20\\d{2}${month}${day}))?$`
   ),
   new RegExp(
-    `^gemini-(?:1\\.5|2\\.[05]|3(?:\\.1)?)-(?:pro|flash(?:-lite)?)(?:-preview(?:-${month}-${day})?)?$`
+    `^gemini-(?:1\\.5|2\\.[05]|3(?:\\.1)?)-(?:pro|flash(?:-lite)?)(?:-preview(?:-(${month}-${day}))?)?$`
   ),
   /^(?:deepseek-(?:r1|v3|chat|reasoner)|grok-(?:[234](?:-mini|-fast)?|4\.1-fast))$/,
   /^qwen-?(?:2(?:\.5)?|3(?:\.[123])?)-(?:0\.5|1\.5|3|4|7|8|14|30|32|72|235)b(?:-instruct|-a3b|-a22b)?$/,
@@ -274,20 +275,31 @@ const isJson = (text) => {
 };
 
 /** Register words before anonymizing any source strings. */
-export function collectWords(value, vocabulary) {
+export function collectWords(value, vocabulary, hostSizes) {
   if (typeof value === 'string') {
     for (const [word] of value.matchAll(words))
       if (word.length >= 3) vocabulary.add(word.toLowerCase());
+    if (hostSizes && /[\u0080-\u{10FFFF}]/u.test(value)) {
+      for (const [url] of value.matchAll(new RegExp(urlToken, 'giu'))) {
+        const written = /^www\./i.test(url) ? `https://${url}` : url;
+        const host = webUrl.exec(written)?.[2].split('@').at(-1).replace(/:\d+$/, '');
+        const canonical = host && /[\u0080-\u{10FFFF}]/u.test(host) && URL.parse(written)?.hostname;
+        if (canonical) {
+          const key = canonical.replace(/\.$/, '');
+          hostSizes.set(key, Math.min(hostSizes.get(key) ?? Infinity, host.length));
+        }
+      }
+    }
   } else if (value && typeof value === 'object') {
     for (const [key, child] of Object.entries(value)) {
-      collectWords(key, vocabulary);
-      collectWords(child, vocabulary);
+      collectWords(key, vocabulary, hostSizes);
+      collectWords(child, vocabulary, hostSizes);
     }
   }
 }
 
 /** Share global identifiers, with a separate prose word table per logical message. */
-export function createTextScrubber(random, vocabulary, viewerDomain, report) {
+export function createTextScrubber(random, vocabulary, viewerDomain, report, hostSizes) {
   const pick = (v) => v[Math.floor(random() * v.length)];
   // Insert label boundaries without adding characters; the shortest valid alias is v.invalid.
   const stemLength = Math.max(1, Math.min(253, viewerDomain?.length ?? 14) - '.invalid'.length);
@@ -524,9 +536,14 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
         result = `[2001:db8::${Math.floor(random() * 0xffffffff).toString(16)}]`;
       } while (usedHosts.has(result));
     } else {
-      const suffixes = canIcon ? ['.example.com', '.example.net', '.example.org'] : ['.test'];
       const prefix = plain.startsWith('www.') ? 'www.' : '';
-      const n = Math.max(1, hostname.length - prefix.length - suffixes[0].length);
+      const displayed = hostSizes?.get(plain);
+      const size = Math.min(displayed ?? Infinity, hostname.length) - prefix.length;
+      const suffixes =
+        canIcon && (displayed === undefined || size >= 13)
+          ? ['.example.com', '.example.net', '.example.org']
+          : ['.test'];
+      const n = Math.max(1, size - suffixes[0].length);
       const name = hostname
         .slice(prefix.length)
         .slice(0, n)
@@ -597,7 +614,6 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
     }
   }
   const repoPart = (v) => opaqueId(v.toLowerCase());
-  const webUrl = /^(https?:\/\/|ftp:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
   function rewriteUrl(value) {
     const bare = /^www\./i.test(value);
     const written = bare ? `https://${value}` : value;
@@ -732,12 +748,24 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   function model(value, context) {
     const lower = value.toLowerCase();
     const [provider, name, extra] = lower.split(/[/:]/);
-    if (
-      modelProviders.has(lower) ||
-      (extra === undefined &&
-        publicModel.some((re) => re.test(name && modelProviders.has(provider) ? name : lower)))
-    )
-      return value;
+    if (modelProviders.has(lower)) return value;
+    if (extra === undefined) {
+      const publicName = name && modelProviders.has(provider) ? name : lower;
+      const match = publicModel.map((re) => re.exec(publicName)).find(Boolean);
+      if (match) {
+        const date = match[1];
+        const swap = (v, max) =>
+          String(1 + ((Number(v) + Math.floor(random() * (max - 1))) % max)).padStart(2, '0');
+        return date
+          ? value.slice(0, -date.length) +
+              date.replace(
+                /(20\d{2})?(-?)(\d{2})(-?)(\d{2})$/,
+                (_, y, sep, m, dash, d) =>
+                  (y ? `20${swap(y.slice(2), 99)}` : '') + sep + swap(m, 12) + dash + swap(d, 28)
+              )
+          : value;
+      }
+    }
     const family = modelFamilyHead.exec(value);
     const rewrite = (part) => part.replace(words, (word) => fit(word, context));
     if (!family) return rewrite(value);
@@ -856,24 +884,28 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report) {
   }
   function number(value) {
     const printed = String(value);
-    const shape = (v) => v.replace(/\d/g, '#');
-    const expected = shape(printed);
     const digits = printed.match(/^(-?)(\d+)(?:\.(\d+))?(e[+-])?(\d+)?$/);
     if (!digits) throw new Error('Cannot scrub an unrepresentable argument number');
     const [, sign, whole, fraction, exponent, power] = digits;
     const zeros = whole === '0' ? (fraction?.match(/^0+/)?.[0] ?? '') : '';
-    const fresh = (length, first = 0, last = 0) =>
-      Array.from({ length }, (_, i) =>
-        pick(letters[2].slice((i === 0 && first) || (i === length - 1 && last) ? 1 : 0))
-      ).join('');
+    const fresh = (source, first = false, last = false) =>
+      source.replace(/\d/g, (digit, i) => {
+        const nonzero = (first && i === 0) || (last && i === source.length - 1);
+        return pick(letters[2].slice(Number(nonzero)).replace(digit, ''));
+      });
+    const powers =
+      exponent &&
+      Array.from({ length: exponent === 'e-' ? 324 : 308 }, (_, i) => String(i + 1)).filter(
+        (p) => p.length === power.length && [...p].every((d, i) => d !== power[i])
+      );
+    // IEEE-754 rounding can change the generated digits or shorten the printed mantissa.
     for (let i = 0; i < 256; i++) {
       const mantissa =
-        (whole === '0' && fraction ? '0' : fresh(whole.length, whole !== '0')) +
-        (fraction ? `.${zeros + fresh(fraction.length - zeros.length, Boolean(zeros), 1)}` : '');
-      const candidate = Number(
-        sign + mantissa + (exponent ? exponent + fresh(power.length, 1) : '')
-      );
-      if (candidate !== value && shape(String(candidate)) === expected) return candidate;
+        (whole === '0' && fraction ? '0' : fresh(whole, whole !== '0')) +
+        (fraction ? `.${zeros + fresh(fraction.slice(zeros.length), Boolean(zeros), true)}` : '');
+      const proposal = sign + mantissa + (exponent ? exponent + pick(powers) : '');
+      const candidate = Number(proposal);
+      if (String(candidate) === proposal) return candidate;
     }
     if ((whole + (fraction ?? '')).replace(/^0+|0+$/g, '').length <= 2) return value;
     throw new Error('No same-shape substitute for an argument number');

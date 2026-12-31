@@ -436,12 +436,15 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     for (let i = 0; i < n; i++) data[i] = Math.floor(rng() * 256);
     return data;
   };
-  const vocabulary = new Set();
+  const vocabulary = new Set(),
+    hostSizes = new Map();
+  const collect = (value) => collectWords(value, vocabulary, hostSizes);
   const scrub = createTextScrubber(
     rng,
     vocabulary,
     manifest.viewerDomain ?? manifest.userId?.split(':').slice(1).join(':'),
-    report
+    report,
+    hostSizes
   );
   const reactions = new Map();
   const usedReactions = new Set(stopReactions);
@@ -456,7 +459,8 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
           alias = scrub.emoji(key, scrub.context(), false);
         if (available(alias)) break;
       }
-      for (let i = usedReactions.size; !available(alias); i++) alias = `•${i}`;
+      for (let i = usedReactions.size; !available(alias); i++)
+        alias = Array.from(String(i), (d) => [...'🔵🟢🟣🟠🔴🟡⚪⚫🟤🔶'][d]).join('');
       reactions.set(key, alias);
       usedReactions.add(alias);
     }
@@ -547,7 +551,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     write('report.json', JSON.stringify(report, null, 2));
     throw error;
   }
-  for (const v of [manifest, snapshot, live, previews]) collectWords(v, vocabulary);
+  for (const v of [manifest, snapshot, live, previews]) collect(v);
   const prepared = new Map(),
     blobIndex = manifest.blobIndex ?? {};
   function prepareBlob(key) {
@@ -582,13 +586,13 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       try {
         parsed = JSON.parse(data);
       } catch {
-        collectWords(data.toString('utf8'), vocabulary);
+        collect(data.toString('utf8'));
       }
       if (parsed !== undefined) {
         scan(parsed, ref.root);
-        collectWords(parsed, vocabulary);
+        collect(parsed);
       }
-    } else if (data && textMime.test(mime)) collectWords(data.toString('utf8'), vocabulary);
+    } else if (data && textMime.test(mime)) collect(data.toString('utf8'));
     prepared.set(key, {
       ref,
       entry,

@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { anonymize } from './anonymize.mjs';
 import { collectWords, createTextScrubber } from './anonymize-text.mjs';
+import { wrappedLines } from './fidelity.mjs';
 
 const digest = (bytes) => crypto.createHash('sha256').update(bytes).digest();
 const ids = {
@@ -1330,22 +1331,40 @@ test('keeps reasoning segment offsets across explicit default ports and length-c
 });
 
 test('constructs numeric argument aliases without retaining the source mantissa', () => {
-  const numbers = [1.23456789, -0.0000012345678901234567, Number('1.2345678901234567e234')];
+  const numbers = [
+    12.6378,
+    1.23456789,
+    -0.0000012345678901234567,
+    Number('1.2345678901234567e234'),
+  ];
   for (let seed = 1; seed <= 20; seed++) {
     const scrub = createTextScrubber(randomFrom(seed), new Set(), undefined, reportObject());
     for (const number of numbers) {
       const original = String(number);
       const clone = JSON.stringify(scrub.number(number, scrub.context()));
       assert.equal(clone.replace(/\d/g, '#'), original.replace(/\d/g, '#'));
-      assert.doesNotMatch(clone, /23456789/);
+      const padding = /^-?0\.0*/.exec(original)?.[0].length ?? 0;
+      for (let i = padding; i < original.length; i++)
+        if (/\d/.test(original[i]))
+          assert.notEqual(clone[i], original[i], `${original} -> ${clone}`);
     }
   }
 });
 
 test('only retains versions in complete public model names', () => {
   const scrub = createTextScrubber(randomFrom(36), new Set(), undefined, reportObject());
-  const iso = 'gpt-4o-2024-11-20';
-  assert.equal(scrub.model(iso, scrub.context()), iso);
+  for (const [name, shape] of [
+    ['azure/gpt-4o-2026-09-17', /^azure\/gpt-4o-20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d)$/],
+    ['claude-opus-4-20260917', /^claude-opus-4-20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d)$/],
+    [
+      'gemini-2.5-pro-preview-09-17',
+      /^gemini-2\.5-pro-preview-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d)$/,
+    ],
+  ]) {
+    const clone = scrub.model(name, scrub.context());
+    assert.match(clone, shape);
+    assert.notEqual(clone, name);
+  }
   for (const name of ['gpt-4o-42', 'gpt-4o-client-4819']) {
     const clone = scrub.model(name, scrub.context());
     assert.equal(clone.length, name.length);
@@ -1401,7 +1420,12 @@ test('keeps the specialized approval layout while scrubbing contact data', (t) =
 
 test('keeps reaction aliases injective and reserves stop reactions', (t) => {
   const { input, out, source } = fixture(t);
-  const keys = [...'😀😃😄😁😆😅😂🙂🙃😉😊😋😎🤩😍🥳🦊🐱🐻🐼', '🛑', '⏹', '⏹️'];
+  const keys = [
+    ...[...'😀😃😄😁😆😅😂🙂🙃😉😊😋😎🤩😍🥳🦊🐱🐻🐼🐨🦁🐸🐵🦄🐙🦋🍀🌵🌻🌼🍅🍉🍎🍐🍒🍓🚀🛸💎🎈🎉'],
+    '🛑',
+    '⏹',
+    '⏹️',
+  ];
   const reactions = keys.map((key, i) => ({
     ...event(`$emoji${i}`, {
       'm.relates_to': { rel_type: 'm.annotation', event_id: ids.root, key },
@@ -1417,6 +1441,7 @@ test('keeps reaction aliases injective and reserves stop reactions', (t) => {
   );
   const aliases = relations.slice(-keys.length).map((ev) => ev.content['m.relates_to'].key);
   assert.equal(new Set(aliases).size, keys.length);
+  for (const alias of aliases.slice(0, -3)) assert.match(alias, /^\p{Extended_Pictographic}+$/u);
   assert.deepEqual(aliases.slice(-3), keys.slice(-3));
 });
 
@@ -1492,4 +1517,33 @@ test('Unicode message links share one alias with their canonical preview keys', 
   assert.equal(body.href, new URL(/href="([^"]+)"/.exec(c.formatted_body)[1]).href);
   assert.ok(Object.hasOwn(readJson(out, 'previews.json'), `60000_${body.href}`));
   assert.equal(c.body.length, url.length + 2);
+});
+
+test('internationalized host aliases fit their visible spelling and still find previews', (t) => {
+  const url = 'https://münchen.de/straße';
+  const canonical = new URL(url).href;
+  const body = `City guide: ${url}`;
+  const punycodeOnly = 'https://xn--caf-dma.fr/';
+  const { input, out } = fixture(t, {
+    extra: {
+      body,
+      formatted_body: `<a href="${canonical}">${url}</a> <a href="${punycodeOnly}">Café</a>`,
+    },
+  });
+  fs.writeFileSync(
+    path.join(input, 'previews.json'),
+    JSON.stringify({ [`60000_${canonical}`]: { 'og:title': 'City guide' } })
+  );
+  anonymize({ in: input, out, seed: 4 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const { content: c } = readJson(out, 'snapshot.json').rooms[primaryRoomId].threads[0];
+  const alias = new URL(c.body.match(/https:\/\/\S+/)[0]);
+  assert.equal(alias.hostname.length, 'münchen.de'.length);
+  assert.equal(wrappedLines(c.body, 340), wrappedLines(body, 340));
+  const [first, second] = [...c.formatted_body.matchAll(/href="([^"]+)"/g)].map(
+    (m) => new URL(m[1])
+  );
+  assert.equal(alias.href, first.href);
+  assert.equal(second.hostname.length, new URL(punycodeOnly).hostname.length);
+  assert.ok(Object.hasOwn(readJson(out, 'previews.json'), `60000_${alias.href}`));
 });
