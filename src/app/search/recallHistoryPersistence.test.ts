@@ -35,7 +35,11 @@ import {
 import { setKeywordEnabled } from '../event-store/cache/db/cacheStoreKeywords';
 import { scrubAllThreadsPlaintext } from '../event-store/cache/db/cacheStoreAllThreads';
 import { saveCachedThreadSummary } from '../event-store/cache/db/cacheStoreEncryptedRooms';
-import { ensureThreadSummaryStateLoaded } from '../event-store/threads/threadSummaryState';
+import {
+  clearThreadSummarySharedState,
+  ensureThreadSummaryStateLoaded,
+} from '../event-store/threads/threadSummaryState';
+import { keepThreadTitles } from '../threads/summary/threadTitleWatch';
 import { deleteRoomEventsFromCache } from '../event-store/cache/db/cacheStoreDeletes';
 import {
   EMBEDDED_EVENTS_STORE,
@@ -1569,6 +1573,169 @@ it.each(['listed', 'pre-v7'] as const)(
     } finally {
       second?.stop();
       first.stop();
+      clearRecallSettings(session);
+      await deleteCacheStoreDb(session);
+    }
+  }
+);
+
+it.each([
+  ['listed', 'notice'],
+  ['listed', 'edit'],
+  ['pre-v7', 'notice'],
+  ['pre-v7', 'edit'],
+] as const)(
+  'restores a downloaded title after a %s scrub of a hint-only %s',
+  async (schema, kind) => {
+    const session = `persistent-title-redaction-${schema}-${kind}`;
+    const root = raw(quiet, '$root', 'root content');
+    const older = '$older';
+    const newer = '$newer';
+    const edit = '$edit';
+    const key = recallTargetKey('title', quiet, root.event_id);
+    const type = 'io.mindroom.thread_summary';
+    const summary = (text: string) => ({ version: 1, summary: text });
+    const titleContent = (text: string) => ({
+      msgtype: 'm.notice',
+      body: text,
+      [type]: summary(text),
+    });
+    const notice = (id: string, text: string, ts: number) => ({
+      ...raw(quiet, id, text),
+      origin_server_ts: ts,
+      content: {
+        ...titleContent(text),
+        'm.relates_to': { rel_type: 'm.thread', event_id: root.event_id },
+      },
+    });
+    const query = parseRecallQuery('kingfisher');
+    const {
+      mx,
+      rooms: [room],
+    } = fakeClient([quiet]);
+    const removed = kind === 'notice' ? newer : edit;
+    let history: ReturnType<typeof start> | undefined;
+    let stopTitles: (() => void) | undefined;
+    try {
+      if (schema === 'pre-v7') {
+        const legacy = indexedDB.open(getCacheStoreDbName(session), 6);
+        legacy.onupgradeneeded = () =>
+          legacy.result.createObjectStore(META_STORE, { keyPath: 'metaKey' });
+        (await requestResult(legacy)).close();
+      }
+      expect(
+        await saveThreadEventsToCacheCommitted(
+          session,
+          quiet,
+          root.event_id,
+          [notice(older, 'Kingfisher inlet', 2)],
+          root
+        )
+      ).toBe(true);
+      setRecallSettings(session, { mode: 'keywords' });
+      const consent = () => recallKeywordConsent(session);
+      const current = () => !!consent();
+      const restart = () => {
+        const offline = fakeClient([quiet]).mx;
+        vi.spyOn(offline, 'getSyncState').mockReturnValue(SyncState.Reconnecting);
+        return startRecallHistory(offline, session, vi.fn(), vi.fn(), vi.fn(), undefined, {
+          current,
+          persisted: consent,
+        });
+      };
+      history = restart();
+      await settled(history);
+      expect(await searchRanks(history, query, true)).toMatchObject([{ key }]);
+      history.stop();
+
+      if (kind === 'notice') {
+        // The normal state producer knows B's ID without downloading its notice.
+        room!.currentState.setStateEvents([
+          new MatrixEvent({
+            ...raw(quiet, '$title-state', ''),
+            type,
+            state_key: root.event_id,
+            origin_server_ts: 5,
+            content: { ...summary('New heading'), event_id: newer },
+          }),
+        ]);
+      }
+      stopTitles = keepThreadTitles(mx, session);
+      if (kind === 'edit') {
+        // A detached, edited notice announces the revision to the title watcher, not the event cache.
+        const map = mx.getEventMapper({ decrypt: false });
+        map(notice(newer, 'New heading', 4)).makeReplaced(
+          map({
+            ...replacement(quiet, edit, newer, 'Edited heading'),
+            origin_server_ts: 5,
+            content: {
+              ...titleContent('* Edited heading'),
+              'm.new_content': titleContent('Edited heading'),
+              'm.relates_to': { rel_type: 'm.replace', event_id: newer },
+            },
+          })
+        );
+      }
+      const disk = (await store.openRecallKeywordHistory(session, current, consent))!;
+      const hints = () => disk.titleHints(quiet, [root.event_id]);
+      await vi.waitFor(async () =>
+        expect((await hints()).get(root.event_id)).toMatchObject(
+          kind === 'notice'
+            ? { eventId: newer, summaryText: 'New heading' }
+            : { eventId: newer, replacingEventId: edit, summaryText: 'Edited heading' }
+        )
+      );
+      expect(
+        await source.loadCachedEventsAcrossRoomScopes(session, quiet, [newer, edit], 'background')
+      ).toEqual(new Map());
+      stopTitles();
+      clearThreadSummarySharedState(session);
+
+      history = restart();
+      await settled(history);
+      expect(await searchRanks(history, query, true)).toEqual([]);
+      expect(await searchRanks(history, parseRecallQuery('heading'), true)).toEqual([]);
+      const [basis, pending] = await disk.roomWork(quiet, 10);
+      expect(basis).toMatchObject({ cursor: null, titles: 0 });
+      expect(pending).toEqual([]);
+      history.stop();
+
+      expect(
+        await saveRoomEventsToCacheCommitted(session, quiet, [
+          {
+            ...raw(quiet, '$redaction', ''),
+            origin_server_ts: 6,
+            type: 'm.room.redaction',
+            redacts: removed,
+            content: {},
+          },
+        ])
+      ).toBe(true);
+      expect(await hints()).toEqual(new Map());
+      const db = (await openCacheStore(session))!;
+      expect(
+        await requestResult(
+          db
+            .transaction(EMBEDDED_EVENTS_STORE)
+            .objectStore(EMBEDDED_EVENTS_STORE)
+            .get(buildRoomEmbedsListedKey(quiet))
+        )
+      ).toBe(schema === 'pre-v7' ? 1 : undefined);
+      const [, dirty] = await disk.roomWork(quiet, 10);
+      expect.soft(dirty.map(({ id }) => id)).toContain(root.event_id);
+
+      history = restart();
+      await settled(history);
+      expect(await searchRanks(history, query, true)).toMatchObject([{ key }]);
+      expect((await history.resolve([key])).get(key)).toMatchObject({
+        text: 'Kingfisher inlet',
+        sourceIds: [root.event_id, older],
+      });
+      expect(history.entries.size).toBe(0);
+    } finally {
+      history?.stop();
+      stopTitles?.();
+      clearThreadSummarySharedState(session);
       clearRecallSettings(session);
       await deleteCacheStoreDb(session);
     }
