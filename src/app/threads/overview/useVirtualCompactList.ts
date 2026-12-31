@@ -13,9 +13,8 @@ type VirtualListOptions = Parameters<typeof useCompactBlocks>[0] & {
 };
 
 export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptions) {
-  const { groups, scrollRef, contentRef, memory, roomId, target, getRowId } = options;
+  const { groups, scrollRef, contentRef, memory, roomId, target, getRowId, projection } = options;
   const scope = keyScope ?? roomId;
-  const ids = useMemo(() => groups.flatMap(({ rootIds }) => rootIds), [groups]);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const [intent, setIntent] = useState<{
     id: string;
@@ -24,8 +23,13 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
     focusTarget?: CompactCardFocusTarget;
     at: readonly [number, number];
   }>();
-  const pending = intent?.scope === scope && ids.includes(intent.id) ? intent : undefined;
+  const pending =
+    intent?.scope === scope && groups.some(({ rootIds }) => rootIds.includes(intent.id))
+      ? intent
+      : undefined;
   const blocks = useCompactBlocks({ ...options, target: target ?? pending?.id });
+  const { ids } = blocks;
+  const prepareProjectedEnd = projection ? blocks.prepareEnd : undefined;
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
@@ -41,7 +45,7 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
       }
       return true;
     };
-    compactCardNavigation.set(view, { ids, idOf, focus });
+    compactCardNavigation.set(view, { ids, idOf, focus, prepareEnd: prepareProjectedEnd });
     const active = document.activeElement;
     const left = pending && at().every((now, i) => now !== pending.at[i]);
     if (intent && (!pending || left || (active !== pending.from && active !== document.body)))
@@ -52,7 +56,18 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
       setIntent(undefined);
     }
     return () => void compactCardNavigation.delete(view);
-  }, [blocks.progress, blocks.targetReady, idOf, ids, intent, pending, scope, scrollRef, target]);
+  }, [
+    blocks.progress,
+    blocks.targetReady,
+    idOf,
+    ids,
+    intent,
+    pending,
+    prepareProjectedEnd,
+    scope,
+    scrollRef,
+    target,
+  ]);
 
   const scrollAnchorProps = {
     memory,
@@ -61,6 +76,8 @@ export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptio
     contentRef,
     progress: blocks.progress,
     getRowId,
+    namedAfterFallback: blocks.namedAfterFallback,
+    getRowIndex: projection ? (id: string) => ids.indexOf(id) : undefined,
   };
-  return { ids, idOf, scrollAnchorProps, ...blocks };
+  return { idOf, scrollAnchorProps, prepareProjectedEnd, ...blocks };
 }

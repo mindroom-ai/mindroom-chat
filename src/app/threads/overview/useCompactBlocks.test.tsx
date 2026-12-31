@@ -6,8 +6,17 @@ import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePan
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { applyAppTheme } from '../../theme/appliedTheme';
 import { LightTheme, resolveDeploymentThemes } from '../../theme/useTheme';
-import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { stubCompactLayout, tickFrames as tick } from './compactBlocks.test.shared';
+import {
+  captureScrollAnchors,
+  type ScrollAnchorMemory,
+  type ScrollAnchorSnapshot,
+  useScrollAnchorMemory,
+} from '../../ui/scrollAnchorMemory';
+import {
+  clearCompactLayoutOverrides,
+  stubCompactLayout,
+  tickFrames as tick,
+} from './compactBlocks.test.shared';
 import type { CompactBlockGroup } from './compactBlockGroups';
 import { takeCompactFocusRequest } from './compactFocusRequest';
 import { useCompactBlocks } from './useCompactBlocks';
@@ -44,9 +53,11 @@ type Props = {
   restoreAnchors?: boolean;
   rowGap?: number;
   onIds?: (ids: string[]) => void;
-  onEnd?: (prepareEnd: () => void) => void;
+  onEnd?: (prepareEnd?: () => void) => void;
   roomId?: string;
   blank?: (id: string) => boolean;
+  projection?: Parameters<typeof useCompactBlocks>[0]['projection'];
+  onReady?: (snapshot: ScrollAnchorSnapshot) => void;
   renderCard?: (id: string) => ReactNode;
 };
 
@@ -69,18 +80,18 @@ function List(props: Props) {
     scrollRef,
     contentRef,
     progress: block.progress,
+    namedAfterFallback: block.namedAfterFallback,
     ready: props.restoreAnchors === true && block.placeReady,
+  });
+  useEffect(() => {
+    if (block.placeReady && block.progress.placed && scrollRef.current)
+      props.onReady?.(captureScrollAnchors(scrollRef.current));
   });
   props.onIds?.(block.liveIds);
   props.onEnd?.(block.prepareEnd);
   const rows = block.groups.flatMap((group) => group.rows);
   return (
-    <div
-      ref={scrollRef}
-      data-view=""
-      data-complete={block.extentComplete}
-      data-ready={block.placeReady}
-    >
+    <div ref={scrollRef} data-view="" data-sized={block.extentSized} data-ready={block.placeReady}>
       <div ref={contentRef} style={{ rowGap: props.rowGap ?? gap, fontSize }}>
         {rows.map((row) =>
           // eslint-disable-next-line no-nested-ternary
@@ -134,7 +145,9 @@ const visibleSpacerKeys = (view: HTMLElement) => {
     .map((spacer) => spacer.dataset.compactSpacer);
 };
 
-const setupLayout = (options: { gap?: number; clampScrollTop?: boolean } = {}) =>
+const setupLayout = (
+  options: { gap?: number; clampScrollTop?: boolean; rowHeight?: typeof getHeight } = {}
+) =>
   stubCompactLayout({
     viewAttr: 'data-view',
     width: () => width,
@@ -157,13 +170,435 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  clearCompactLayoutOverrides();
+});
+
+it('reaches distant cards without mounting untouched offscreen history', () => {
+  layout = setupLayout({ clampScrollTop: true });
+  const seen = new Set<string>();
+  const { view } = mount({
+    projection: { cardHeight: 100, hasCard: () => true },
+    onIds: (live) => live.forEach((id) => seen.add(id)),
+  });
+  tick(12);
+  expect(seen.has('$row48')).toBe(false);
+  expect(view.dataset.sized).toBe('true');
+  expect(visibleSpacerKeys(view)).toEqual([]);
+
+  layout.scroll(view, 6000);
+  expect(anchor(view, '$row60')).not.toBeNull();
+  expect(visibleSpacerKeys(view)).toEqual([]);
+
+  layout.scroll(view, view.scrollHeight);
+  expect(anchor(view, '$row95')).not.toBeNull();
+  expect(visibleSpacerKeys(view)).toEqual([]);
+
+  layout.scroll(view, 0);
+  expect(anchor(view, '$row0')).not.toBeNull();
+  expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
+it('records first heights without rerendering a stable estimated window', () => {
+  const estimateHeight = 125;
+  const onIds = vi.fn();
+  const { view } = mount({
+    projection: { cardHeight: estimateHeight, hasCard: () => true },
+    onIds,
+    shown: cardGroup(ids),
+  });
+  tick(2);
+  const spacer = view.querySelector<HTMLElement>('[data-compact-spacer]')!;
+  const initialHeight = spacerHeight(view);
+  const newlyMeasured = ids.slice(36, 72);
+  onIds.mockClear();
+
+  layout.scroll(view, spacer.getBoundingClientRect().top + 24 * (estimateHeight + gap) + 150);
+  tick(3);
+  expect(visibleSpacerKeys(view)).toEqual([]);
+  expect(onIds).toHaveBeenCalledExactlyOnceWith(newlyMeasured);
+
+  layout.scroll(view, 0);
+  expect(anchor(view, '$row48')).toBeNull();
+  const measuredDelta = newlyMeasured.reduce((delta, id) => delta + height(id) - estimateHeight, 0);
+  expect(spacerHeight(view)).toBeCloseTo(initialHeight + measuredDelta);
+});
+
+it('expands the estimated buffer when measuring a short block reveals more fresh rows', () => {
+  const onIds = vi.fn();
+  const shown = [
+    { key: 'first', rootIds: ids.slice(0, 24) },
+    { key: 'short', rootIds: ids.slice(24, 25) },
+    { key: 'rest', rootIds: ids.slice(25) },
+  ];
+  const { view } = mount({ shown, projection: { cardHeight: 100, hasCard: () => true }, onIds });
+  tick(2);
+  const next = view.querySelector<HTMLElement>('[data-compact-spacer="short:"]')!;
+  onIds.mockClear();
+
+  layout.scroll(view, next.getBoundingClientRect().top + 100 + gap + 150);
+  tick(3);
+  expect(onIds.mock.calls[0]?.[0]).not.toContain('$row23');
+  expect(anchor(view, '$row23')).not.toBeNull();
+  expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
+it('waits for pending saved rooms, then uses the surviving card after filters settle', () => {
+  layout = setupLayout({ clampScrollTop: true });
+  const key = '$row72';
+  const second = '$row73';
+  const records = new Map(ids.map((id) => [id, {} as ThreadRecord]));
+  const memory = new Map([
+    [
+      '!room',
+      {
+        scrollTop: 7100,
+        anchors: [
+          { key, offset: 20 },
+          { key: second, offset: 105.5 },
+        ],
+      },
+    ],
+  ]);
+  let eligible = false;
+  const hasCard = (id: string) => (id !== key && id !== second) || eligible;
+  const ready = vi.fn<(snapshot: ScrollAnchorSnapshot) => void>();
+  const { view, rerender } = mount({
+    blank: (id) => !hasCard(id),
+    projection: { cardHeight: 100, hasCard },
+    indexPending: true,
+    memory,
+    records,
+    restoreAnchors: true,
+    onReady: ready,
+  });
+  tick(12);
+  expect(view.scrollTop).toBe(0);
+  expect(view.dataset.ready).toBe('false');
+  expect(ready).not.toHaveBeenCalled();
+  expect(anchor(view, key)).toBeNull();
+
+  eligible = true;
+  // The first saved card is filtered, even though its record still exists.
+  rerender({ indexPending: false, shown: cardGroup(ids.filter((id) => id !== key)) });
+  expect(ready.mock.calls[0]?.[0].anchors).toContainEqual({ key: second, offset: 105.5 });
+  expect(anchor(view, second)?.getBoundingClientRect().top).toBeCloseTo(105.5);
+  expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
+it.each([false, true])(
+  'follows an ordinal fallback until a name arrives (reader scroll: %s)',
+  (scroll) => {
+    layout = setupLayout({ clampScrollTop: true });
+    const key = '$row36';
+    const short = '$row72';
+    const next = '$row73';
+    const initial = ids.filter((id) => id !== key);
+    const shown = cardGroup(initial);
+    const hasCard = (id: string) => id !== short;
+    const memory = new Map([
+      [
+        '!room',
+        {
+          scrollTop: 5555,
+          anchors: [
+            { key: '$removed', index: -1, offset: 0 },
+            { key, index: 71, offset: -250 },
+          ],
+        },
+      ],
+    ]);
+    const { view, rerender } = mount({
+      shown,
+      blank: (id) => !hasCard(id),
+      memory,
+      projection: { cardHeight: 96, hasCard },
+      indexPending: true,
+      restoreAnchors: true,
+    });
+    tick(6);
+    expect(view.scrollTop).toBe(0);
+    rerender({ indexPending: false });
+    tick(6);
+    expect(anchor(view, short)).toBeNull();
+    expect(anchor(view, next)?.getBoundingClientRect().top).toBeCloseTo(1 - height(next));
+
+    // Moving the ordinal by prepending a row must not change the chosen card.
+    const prepended = ['$row100', ...initial];
+    rerender({ indexPending: false, shown: cardGroup(prepended) });
+    layout.resize();
+    tick(4);
+    expect(anchor(view, next)?.getBoundingClientRect().top).toBeCloseTo(1 - height(next));
+    if (scroll) layout.scroll(view, view.scrollTop + 40);
+    const beforeArrival = view.scrollTop;
+    prepended.splice(15, 0, key);
+    rerender({ indexPending: false, shown: cardGroup([...prepended]) });
+    tick(6);
+    if (scroll) expect(view.scrollTop).toBe(beforeArrival);
+    else expect(anchor(view, key)?.getBoundingClientRect().top).toBeCloseTo(-250);
+  }
+);
+
+it('clamps an ordinal beyond the catalogue to its last drawable card', () => {
+  layout = setupLayout({ clampScrollTop: true });
+  const hasCard = (id: string) => id !== ids.at(-1);
+  const { view } = mount({
+    blank: (id) => !hasCard(id),
+    projection: { cardHeight: 96, hasCard },
+    restoreAnchors: true,
+    memory: new Map([
+      [
+        '!room',
+        {
+          scrollTop: 3500,
+          anchors: [{ key: '$gone', offset: 0, index: 6000 }],
+        },
+      ],
+    ]),
+  });
+  tick(6);
+  expect(view.scrollTop).toBeCloseTo(view.scrollHeight - view.clientHeight);
+  expect(anchor(view, '$row94')).not.toBeNull();
+  expect(anchor(view, '$row0')).toBeNull();
+});
+
+it('places the oldest cold Back window from saved rows, not from the old pixel in estimates', () => {
+  layout = setupLayout({ clampScrollTop: true });
+  fontSize = 8;
+  const history = Array.from({ length: 5040 }, (_, i) => `$row${i}`);
+  const first = 5028;
+  const anchors = [
+    { key: history[first]!, offset: -15 },
+    { key: history[first + 1]!, offset: height(history[first]!) + gap - 15 },
+  ];
+  const scrollTop = history.slice(0, first).reduce((top, id) => top + height(id) + gap, 15);
+  const ready = vi.fn<(snapshot: ScrollAnchorSnapshot) => void>();
+  const { view } = mount({
+    shown: cardGroup(history),
+    projection: { cardHeight: 140, hasCard: () => true },
+    memory: new Map([['!room', { scrollTop, anchors }]]),
+    restoreAnchors: true,
+    onReady: ready,
+  });
+  for (let frame = 0; frame < 4 && view.dataset.ready === 'false'; frame += 1) {
+    expect(view.scrollTop).toBe(0);
+    tick(1);
+  }
+  expect(ready.mock.calls[0]?.[0].anchors.slice(0, 2)).toEqual(anchors);
+  expect(captureScrollAnchors(view).anchors.slice(0, 2)).toEqual(anchors);
+  layout.scroll(view, view.scrollTop);
+  layout.resize();
+  tick(2);
+  expect(captureScrollAnchors(view).anchors.slice(0, 2)).toEqual(anchors);
+  expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
+it.each([
+  { disruption: 'reversed across blocks', start: 96, count: 2, move: [1], to: 48 },
+  { disruption: 'separated within a block', start: 61, count: 2, move: [0], to: 60 },
+  { disruption: 'two tied pairs in different groups', start: 96, count: 4, move: [2, 3], to: 52 },
+])(
+  'lets exact geometry decide legacy cold Back with anchors $disruption',
+  ({ start, count, move, to }) => {
+    const history = Array.from({ length: 240 }, (_, i) => `$row${i}`);
+    const savedIds = history.slice(start, start + count);
+    const moved = move.map((i) => savedIds[i]!);
+    const reordered = history.filter((id) => !moved.includes(id));
+    reordered.splice(to, 0, ...moved);
+    const rowHeight = 40;
+    const anchorHeight = clientHeight / count;
+    layout = setupLayout({
+      gap: 0,
+      clampScrollTop: true,
+      rowHeight: (row) => {
+        const id = row.dataset.scrollAnchor;
+        if (id === undefined) return getHeight(row);
+        return savedIds.includes(id) ? anchorHeight : rowHeight;
+      },
+    });
+    const anchors = savedIds.map((key, i) => ({ key, offset: i * anchorHeight }));
+    const stationary = anchors.filter(({ key }) => !moved.includes(key));
+    const onReady = vi.fn<(snapshot: ScrollAnchorSnapshot) => void>();
+    const { view } = mount({
+      shown: [
+        { key: 'early', rootIds: reordered.slice(0, 72) },
+        { key: 'late', rootIds: reordered.slice(72) },
+      ],
+      rowGap: 0,
+      projection: { cardHeight: 100, hasCard: () => true },
+      memory: new Map([['!room', { scrollTop: start * rowHeight, anchors }]]),
+      restoreAnchors: true,
+      onReady,
+    });
+    tick(14);
+    const firstPlacement = onReady.mock.calls[0]?.[0];
+    expect(firstPlacement?.anchors).toEqual(expect.arrayContaining(stationary));
+    expect(view.dataset.sized).toBe('true');
+    expect(view.scrollHeight).toBeGreaterThan((history.length - count) * rowHeight + clientHeight);
+    expect(view.scrollTop).toBe(firstPlacement?.scrollTop);
+    layout.resize();
+    tick(3);
+    expect(view.scrollTop).toBe(firstPlacement?.scrollTop);
+    expect(captureScrollAnchors(view).anchors).toEqual(expect.arrayContaining(stationary));
+  }
+);
+
+const endTail = ids.slice(60);
+const endGroups = [
+  ...cardGroup(ids.slice(0, 60)),
+  ...endTail.map((id) => ({ key: id, rootIds: [id] })),
+];
+
+it.each([
+  { input: 'scrollbar', tailHeight: 10 },
+  { input: 'scrollbar', tailHeight: 250 },
+  { input: 'native', tailHeight: 10 },
+  { input: 'native', tailHeight: 250 },
+  { input: 'stale tail', tailHeight: 250 },
+  { input: 'unmeasured overscan', tailHeight: 250 },
+  { input: 'native during width resize', tailHeight: 250 },
+  { input: 'native during font change', tailHeight: 250 },
+])(
+  'handles $input at the provisional end of groups with $tailHeight px cards',
+  ({ input, tailHeight }) => {
+    let extra = 0;
+    layout = setupLayout({
+      gap: 0,
+      clampScrollTop: true,
+      rowHeight: (row) => {
+        const id = row.dataset.scrollAnchor;
+        return endTail.includes(id ?? '')
+          ? tailHeight * (width < 390 ? 1.5 : 1) + (id === '$row95' ? extra : 0)
+          : getHeight(row);
+      },
+    });
+    let end: (() => void) | undefined;
+    const missingOverscan = input === 'unmeasured overscan';
+    const { view, rerender } = mount({
+      shown: missingOverscan ? endGroups.filter(({ key }) => key !== '$row93') : endGroups,
+      rowGap: 0,
+      projection: { cardHeight: 100, hasCard: () => true },
+      onEnd: (prepare) => {
+        end = prepare;
+      },
+    });
+    tick(2);
+    expect(anchor(view, '$row95')).toBeNull();
+    if (input === 'stale tail' || missingOverscan) {
+      act(end!);
+      view.scrollTop = view.scrollHeight;
+      layout.scroll(view, view.scrollTop);
+      expect(anchor(view, '$row95')?.getBoundingClientRect().bottom).toBe(clientHeight);
+      layout.scroll(view, 0);
+      if (missingOverscan) rerender({ shown: endGroups });
+      else {
+        width = 320;
+        layout.resize();
+        tick(8);
+      }
+      expect(anchor(view, '$row95')).toBeNull();
+      expect(anchor(view, '$row93')).toBeNull();
+    }
+    if (input === 'scrollbar') act(end!);
+    if (input === 'native during width resize') {
+      width = 320;
+      layout.resize();
+    }
+    if (input === 'native during font change') {
+      fontSize = 20;
+      (view.firstElementChild as HTMLElement).style.fontSize = `${fontSize}px`;
+    }
+    // Simulate the browser's native scroll write and event, without preparing End first.
+    view.scrollTop = view.scrollHeight;
+    layout.scroll(view, view.scrollTop);
+    expect(view.scrollTop + view.clientHeight).toBeCloseTo(view.scrollHeight);
+    expect(anchor(view, '$row95')?.getBoundingClientRect().bottom).toBeCloseTo(clientHeight);
+    expect(visibleSpacerKeys(view)).toEqual([]);
+    const bottom = view.scrollTop;
+    extra = 75;
+    layout.resize();
+    layout.scroll(view, bottom);
+    tick(2);
+    expect(view.scrollTop).toBe(bottom);
+    expect(view.scrollHeight - view.clientHeight).toBeGreaterThan(bottom);
+    layout.scroll(view, view.scrollTop - clientHeight / 2);
+    expect(visibleSpacerKeys(view)).toEqual([]);
+    expect(captureScrollAnchors(view).anchors.length).toBeGreaterThan(0);
+  }
+);
+
+it.each(['takeover', 'typing'])('does not follow the provisional end during %s', (input) => {
+  layout = setupLayout({
+    gap: 0,
+    clampScrollTop: true,
+    rowHeight: (row) => (endTail.includes(row.dataset.scrollAnchor ?? '') ? 250 : getHeight(row)),
+  });
+  const takingOver = input === 'takeover';
+  const { view } = mount({
+    shown: endGroups,
+    rowGap: 0,
+    projection: { cardHeight: 100, hasCard: () => true },
+    indexPending: takingOver,
+    memory: takingOver
+      ? new Map([['!room', { scrollTop: 7200, anchors: [{ key: '$pending', offset: 0 }] }]])
+      : undefined,
+  });
+  tick(2);
+  expect(anchor(view, '$row95')).toBeNull();
+  if (takingOver) expect(view.dataset.ready).toBe('false');
+  else {
+    const editor = view.appendChild(document.createElement('textarea'));
+    editor.focus();
+  }
+  // Simulate the browser's native scroll write and event, without preparing End first.
+  view.scrollTop = view.scrollHeight;
+  const requested = view.scrollTop;
+  layout.scroll(view, requested);
+  expect(view.scrollTop).toBe(requested);
+  expect(view.scrollHeight - view.clientHeight).toBeGreaterThan(requested);
+});
+
+it('measures the last screen on End immediately after the viewport shrinks', () => {
+  const liveHeight = 1100;
+  let viewport = 1400;
+  layout = stubCompactLayout({
+    viewAttr: 'data-view',
+    clientHeight: liveHeight,
+    clampScrollTop: true,
+    rowHeight: (row) => {
+      const id = row.dataset.scrollAnchor;
+      if (!id) return getHeight(row);
+      return Number(id.slice(4)) < 83 ? 130 : 70;
+    },
+  });
+  // Only the first layout uses the old clientHeight; the simulated End clamps to the new one.
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => viewport);
+  let end: (() => void) | undefined;
+  const { view } = mount({
+    shown: [
+      ...cardGroup(ids.slice(0, 83)),
+      { key: 'one', rootIds: ids.slice(83, 84) },
+      { key: 'last', rootIds: ids.slice(84) },
+    ],
+    rowGap: 0,
+    projection: { cardHeight: 96, hasCard: () => true },
+    onEnd: (prepare) => {
+      end = prepare;
+    },
+  });
+  tick(2);
+  expect(anchor(view, '$row82')).toBeNull();
+  viewport = liveHeight;
+  act(end!);
+  view.scrollTop = view.scrollHeight;
+  expect(visibleSpacerKeys(view)).toEqual([]);
+  expect(anchor(view, '$row82')).not.toBeNull();
 });
 
 it('measures in blocks, slides without detaching staying cards, and remounts evicted rows without shifting', () => {
   const { view } = mount();
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   expect(anchor(view, '$row60')).toBeNull();
 
   const stays = anchor(view, '$row12');
@@ -214,7 +649,7 @@ it.each([-1, 1])(
     const blank = (id: string) => id === '$row37';
     const { view } = mount({ shown, blank });
     tick(12);
-    expect(view.dataset.complete).toBe('true');
+    expect(view.dataset.sized).toBe('true');
     const boundary = shown[0]!.rootIds.reduce(
       (top, id) => top + (blank(id) ? 0 : height(id) + gap),
       0
@@ -240,7 +675,7 @@ it('only admits the next offscreen probe on a frame, even when the parent rerend
     expect(anchor(view, id)).not.toBeNull();
   }
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
 });
 
 it('discovers hundreds of cards without a commit and passive-effect update loop', () => {
@@ -271,12 +706,12 @@ it('discovers hundreds of cards without a commit and passive-effect update loop'
   const { container } = render(<Parent />);
   const view = container.querySelector<HTMLElement>('[data-view]')!;
   expect(mounts).toBe(24);
-  for (let i = 0; i < cards.length / 12 && view.dataset.complete !== 'true'; i += 1) {
+  for (let i = 0; i < cards.length / 12 && view.dataset.sized !== 'true'; i += 1) {
     const before = mounts;
     tick(1);
     expect(mounts - before).toBeLessThanOrEqual(12);
   }
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   expect(mounts).toBe(cards.length);
 });
 
@@ -373,12 +808,12 @@ it('bounds two distant runs, ignores no-op scrolls, and settles when empty', () 
   onIds.mockClear();
   const idle = mount({ onIds });
   tick(2);
-  expect(idle.view.dataset.complete).toBe('false');
+  expect(idle.view.dataset.sized).toBe('false');
   const before = onIds.mock.calls.length;
   for (const top of [1, 2, 3]) layout.scroll(idle.view, top);
   expect(onIds.mock.calls.length).toBe(before);
   tick(12);
-  expect(idle.view.dataset.complete).toBe('true');
+  expect(idle.view.dataset.sized).toBe('true');
   idle.unmount();
 
   onIds.mockClear();
@@ -393,7 +828,7 @@ it('keeps 8 idle rooms plus saved-Back rooms, and ignores thrown-away renders', 
   const memory: ScrollAnchorMemory = new Map();
   const visit = (roomId: string) => {
     const r = mount({ memory, roomId });
-    const warm = r.view.dataset.complete;
+    const warm = r.view.dataset.sized;
     tick(12);
     r.unmount();
     return warm;
@@ -422,7 +857,7 @@ it('keeps 8 idle rooms plus saved-Back rooms, and ignores thrown-away renders', 
 
   const back = mount({ memory, roomId: '!deep' });
   expect(back.view.dataset.ready).toBe('true');
-  expect(back.view.dataset.complete).toBe('true');
+  expect(back.view.dataset.sized).toBe('true');
   expect(anchor(back.view, '$row60')).not.toBeNull();
 });
 
@@ -431,19 +866,19 @@ it('handles late blank-card models, ignores rebuilt records, and bounds bulk arr
   const onIds = vi.fn();
   const rebuilt = mount({ blank: (id) => id === '$row60', records: records(), onIds });
   tick(12);
-  expect(rebuilt.view.dataset.complete).toBe('true');
+  expect(rebuilt.view.dataset.sized).toBe('true');
   rebuilt.rerender({ records: records() });
-  expect(rebuilt.view.dataset.complete).toBe('true');
+  expect(rebuilt.view.dataset.sized).toBe('true');
   expect(onIds.mock.lastCall?.[0]).not.toContain('$row60');
   rebuilt.unmount();
 
   const bulk = mount({ blank: () => true });
   tick(12);
-  expect(bulk.view.dataset.complete).toBe('true');
+  expect(bulk.view.dataset.sized).toBe('true');
   bulk.rerender({ blank: undefined, records: records() });
   expect(bulk.view.querySelectorAll('[data-scroll-anchor]').length).toBeLessThanOrEqual(36);
   tick(12);
-  expect(bulk.view.dataset.complete).toBe('true');
+  expect(bulk.view.dataset.sized).toBe('true');
   expect(bulk.view.querySelectorAll('[data-scroll-anchor]').length).toBeLessThanOrEqual(36);
   const extent = ([...bulk.view.firstElementChild!.children] as HTMLElement[]).reduce(
     (s, r) => s + getHeight(r) + gap,
@@ -468,19 +903,19 @@ it('keeps observer, liveIds, and spacer stable on index refreshes, and rediscove
   });
   expect(onIds.mock.lastCall?.[0]).toBe(lastIds);
   expect(layout.observers).toBe(measuredObservers);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   expect(anchor(view, id)).toBeNull();
   expect(view.querySelector('[data-compact-spacer]')).toBe(spacer);
 
   const filtered = cardGroup(ids.filter((key) => key !== id));
   rerender({ records, shown: filtered });
   rerender({ records, shown: cardGroup(ids) });
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   rerender({ records: new Map(), shown: filtered });
   rerender({ records, shown: cardGroup(ids) });
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
   tick(2);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
 });
 
 it('parks discovery and preserves extent while hidden, and ignores inert leave copies', () => {
@@ -493,12 +928,12 @@ it('parks discovery and preserves extent while hidden, and ignores inert leave c
   const renders = onIds.mock.calls.length;
   tick(30);
   expect(onIds.mock.calls.length).toBe(renders);
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
 
   width = 390;
   layout.resize();
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   const measured = spacerHeight(view);
   width = 0;
   layout.resize();
@@ -545,18 +980,19 @@ it('spaces resized mounted cards without extra renders, and places warm Back ove
 });
 
 it('prepares the full last screen on End across short sections, releases on scroll/idle, and skips small lists', () => {
-  let prepareEnd = () => {};
-  const onEnd = (prepare: () => void) => {
+  let prepareEnd: (() => void) | undefined;
+  const onEnd = (prepare?: () => void) => {
     prepareEnd = prepare;
   };
   const grouped = mount({ shown: shortTailGroups, onEnd });
+  expect(prepareEnd).toBeUndefined();
   tick(14);
   layout.scroll(grouped.view, 20 * 199.25);
   width = 320;
   layout.resize();
   tick(2);
   expect(anchor(grouped.view, '$row95')).toBeNull();
-  act(() => prepareEnd());
+  act(prepareEnd!);
   const mounted = [...grouped.view.querySelectorAll<HTMLElement>('[data-scroll-anchor]')].map(
     (r) => r.dataset.scrollAnchor
   );
@@ -564,7 +1000,7 @@ it('prepares the full last screen on End across short sections, releases on scro
   expect(anchor(grouped.view, '$row95')?.nextElementSibling).toBeNull();
   layout.scroll(grouped.view, 20 * 199.25 + 1);
   expect(anchor(grouped.view, '$row95')).toBeNull();
-  act(() => prepareEnd());
+  act(prepareEnd!);
   const extent = () =>
     [...grouped.view.querySelectorAll<HTMLElement>('[data-view] > div > *')].reduce(
       (s, r) => s + getHeight(r) + gap,
@@ -579,7 +1015,7 @@ it('prepares the full last screen on End across short sections, releases on scro
   const filtered = mount({ shown: cardGroup(ids.slice(0, 60)), onEnd });
   tick(12);
   layout.scroll(filtered.view, 30 * 199.25 - clientHeight);
-  act(() => prepareEnd());
+  act(prepareEnd!);
   tick(1);
   filtered.rerender({ shown: cardGroup(ids) });
   expect(anchor(filtered.view, '$row59')).not.toBeNull();
@@ -590,7 +1026,7 @@ it('prepares the full last screen on End across short sections, releases on scro
   mount({ shown: cardGroup(ids.slice(0, 20)), onIds, onEnd });
   tick(3);
   const renders = onIds.mock.calls.length;
-  act(() => prepareEnd());
+  act(prepareEnd!);
   expect(onIds.mock.calls.length).toBe(renders);
 });
 
@@ -672,7 +1108,7 @@ it('advances probes from commit measurements and remeasures after a real resize'
   tick(2);
   expect(rects.mock.contexts.filter((node) => node === view)).toHaveLength(1);
   tick(14);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   expect(spacerHeight(view)).toBe(10602.3);
 });
 
@@ -686,7 +1122,7 @@ it('cancels pending measurement while collapsed and catches up on current rows a
   const { container, rerender } = render(tree(false));
   const view = container.querySelector<HTMLElement>('[data-view]')!;
   const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
   rects.mockClear();
   rerender(tree(true));
   width = 320;
@@ -695,12 +1131,12 @@ it('cancels pending measurement while collapsed and catches up on current rows a
   layout.resize();
   tick(12);
   expect(rects).not.toHaveBeenCalled();
-  expect(view.dataset.complete).toBe('false');
+  expect(view.dataset.sized).toBe('false');
 
   rerender(tree(false, cards));
   expect(rects.mock.contexts).toContain(view);
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
   const top = cards.slice(0, 59).reduce((sum, id) => sum + height(id) + gap, 0);
   layout.scroll(view, top);
   expect(anchor(view, '$row60')?.getBoundingClientRect().top).toBeCloseTo(0, 0);
@@ -782,7 +1218,7 @@ it('shows the new first card on a passive Back peek when the list was left at th
   const { container, rerender } = render(tree('active'));
   const view = container.querySelector<HTMLElement>('[data-view]')!;
   tick(12);
-  expect(view.dataset.complete).toBe('true');
+  expect(view.dataset.sized).toBe('true');
 
   rerender(tree('hidden'));
   const reordered = [...ids.slice(-24), ...ids.slice(0, -24)];
@@ -811,7 +1247,7 @@ it('shows no spacers in the viewport on a warm passive Back remount at the top',
   // At zero there is nothing to restore, so isolate Compact from anchor restoration.
   const active = mount({ shown });
   tick(12);
-  expect(active.view.dataset.complete).toBe('true');
+  expect(active.view.dataset.sized).toBe('true');
   expect(active.view.scrollTop).toBe(0);
   expect(anchor(active.view, '$row2')!.getBoundingClientRect().top).toBeLessThan(
     active.view.getBoundingClientRect().bottom
@@ -878,7 +1314,7 @@ it('freezes a warm passive Back peek but discovers enough to show an explicit co
   expect(coldView.dataset.ready).toBe('true');
   expect(anchor(coldView, '$row30')).not.toBeNull();
   expect(anchor(coldView, '$row31')).not.toBeNull();
-  expect(coldView.dataset.complete).toBe('false');
+  expect(coldView.dataset.sized).toBe('false');
   rects.mockClear();
   tick(6);
   expect(rects).not.toHaveBeenCalled();

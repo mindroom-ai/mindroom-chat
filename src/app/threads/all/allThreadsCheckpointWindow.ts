@@ -55,11 +55,11 @@ export const checkpointLocation = ({
 }: ScrollAnchorSnapshot): AllThreadsLocation => ({
   scrollTop,
   ...(columns && { columns }),
-  anchors: anchors.flatMap(({ key, offset }) => {
+  anchors: anchors.flatMap(({ key, offset, index }) => {
     const entry = parseCrossRoomThreadIndexKey(key);
-    return entry && entry.threadRootId.startsWith('$')
-      ? [{ roomId: entry.roomId, rootId: entry.threadRootId, offset }]
-      : [];
+    if (!entry?.threadRootId.startsWith('$')) return [];
+    const { roomId, threadRootId: rootId } = entry;
+    return [{ roomId, rootId, offset, ...(index !== undefined && { index }) }];
   }),
 });
 
@@ -70,9 +70,10 @@ export const scrollSnapshot = (
   scrollTop: location.scrollTop,
   anchors: location.anchors
     .filter(({ roomId }) => rooms.has(roomId))
-    .map(({ roomId, rootId, offset }) => ({
+    .map(({ roomId, rootId, offset, index }) => ({
       key: getCrossRoomThreadIndexKey(roomId, rootId),
       offset,
+      ...(index !== undefined && { index }),
     })),
 });
 

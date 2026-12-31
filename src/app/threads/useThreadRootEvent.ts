@@ -60,7 +60,8 @@ export const useThreadRootEvent = (
       // RoomEvent.LocalEchoUpdated fires for every local echo in the room; if we
       // react to unrelated reply sends, we can retarget the open thread URL from
       // the real root to a reply event and blank the thread view.
-      if (!oldEventId || oldEventId !== threadId) return;
+      // Match the resolved root: the URL can still hold the temporary ID when sync confirms it.
+      if (!oldEventId || oldEventId !== rootIdRef.current) return;
 
       const canonicalEventId = event.getId();
       const nextRootId =
@@ -68,7 +69,9 @@ export const useThreadRootEvent = (
         resolveCanonicalThreadRootId(room, oldEventId) ??
         canonicalEventId ??
         threadId;
-      if (rootIdRef.current === nextRootId) return;
+      // After the send response named the root, its confirmation by sync keeps the ID but still
+      // enables the actions that wait for a confirmed root.
+      if (rootIdRef.current === nextRootId && event.isSending()) return;
 
       rootIdRef.current = nextRootId;
       bumpRootIdVersion();

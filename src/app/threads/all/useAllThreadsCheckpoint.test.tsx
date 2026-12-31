@@ -1192,7 +1192,10 @@ it('keeps the last viewport across a quick tap, Back without scrolling, and cold
   await screen.findByText('Orchard bench');
   const position = {
     scrollTop: 950,
-    anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, '$root'), offset: 12 }],
+    anchors: [
+      { key: getCrossRoomThreadIndexKey(GARDEN, '$other'), offset: -8, index: 6000 },
+      { key: getCrossRoomThreadIndexKey(ORCHARD, '$root'), offset: 12, index: 6001 },
+    ],
   };
   act(() => {
     reportViewport(position);
@@ -1204,10 +1207,10 @@ it('keeps the last viewport across a quick tap, Back without scrolling, and cold
   });
 
   unmount();
-  const cold = setup();
+  const cold = setup(false, '', false, false, [ORCHARD]);
   render(cold.page(false));
   await screen.findByText('Orchard bench');
-  expect(cold.scrollMemory.get('all')).toEqual(position);
+  expect(cold.scrollMemory.get('all')).toEqual({ ...position, anchors: position.anchors.slice(1) });
 });
 
 const liveBench = (room: Room, eventId = '$bench', text = 'Orchard bench', ts = 10) => {

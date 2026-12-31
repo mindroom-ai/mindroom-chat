@@ -27,6 +27,7 @@ import {
 } from './compactFocusRequest';
 import { type CompactBodyCards, useCompactBodyCards } from './useCompactBodyCards';
 import type { CompactBlockGroup } from './compactBlockGroups';
+import { handleProjectedViewEnd } from './compactCardKeys';
 import { sectionOfRow, sectionRowKey } from './compactShownOrder';
 import type { CompactThreadSectionId } from './compactThreadSections';
 import { useCompactFocusRecovery } from './useCompactFocusRecovery';
@@ -63,6 +64,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   filterBarShown?: boolean;
   indexPending?: boolean;
   deferRestore: boolean;
+  estimateCardHeight?: number;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
@@ -93,6 +95,7 @@ export function CompactRoomVerticalBody({
   filterBarShown = false,
   indexPending,
   deferRestore,
+  estimateCardHeight,
   onViewport,
   menuProtectedId,
   pinError,
@@ -108,8 +111,20 @@ export function CompactRoomVerticalBody({
   const viewRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const passivePeek = usePassivePeek();
+  const projection =
+    estimateCardHeight === undefined
+      ? undefined
+      : { cardHeight: estimateCardHeight, hasCard: cards.hasCard ?? (() => true) };
 
-  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
+  // Compensate before the virtual window measures, then tell Back what this write moved.
+  useCompactScrollFallback(
+    shownRows,
+    viewRef,
+    sectionOfRow,
+    sectionRowKey,
+    getRowId,
+    (before, after) => acceptCompensation(before, after)
+  );
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
   const placing = useRef<string>(undefined);
@@ -135,6 +150,7 @@ export function CompactRoomVerticalBody({
     getRowId,
     indexPending,
     deferRestore,
+    projection,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({
@@ -159,7 +175,7 @@ export function CompactRoomVerticalBody({
 
   // Replies can sort above the saved rows even if Back interrupts the forward
   // slide before Activity hides the overview.
-  const placeList = useScrollAnchorMemory({
+  const { place: placeList, acceptCompensation } = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
     ready: hasRenderedCards && blocks.placeReady,
     passive: variant === 'room' || onViewport ? passivePeek : undefined,
@@ -219,10 +235,12 @@ export function CompactRoomVerticalBody({
       className={variant === 'room' ? css.View : css.ViewPage}
       data-compact-room-view={variant === 'room' ? 'true' : undefined}
       data-space-threads-list={variant === 'page' ? 'true' : undefined}
+      data-defer-fast-thread-inits={projection ? '' : undefined}
       // For e2e: the cards the list has, which is more than it mounts.
       data-compact-card-count={blocks.ids.length}
-      data-cards-pending={!blocks.extentComplete || undefined}
+      data-cards-pending={!blocks.extentSized || undefined}
       tabIndex={-1}
+      onKeyDown={projection ? handleProjectedViewEnd : undefined}
       style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
       inert={placingCheckpoint || undefined}
     >
@@ -258,7 +276,8 @@ export function CompactRoomVerticalBody({
           contentRef={contentRef}
           className={scrollbarClassName}
           label={t('threadNav.messages')}
-          beforeEnd={blocks.extentComplete ? blocks.prepareEnd : undefined}
+          beforeEnd={blocks.prepareEnd}
+          beforeDragEnd={blocks.prepareProjectedEnd}
         />
       )}
     </Box>
