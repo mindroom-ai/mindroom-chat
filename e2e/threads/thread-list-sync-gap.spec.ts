@@ -364,7 +364,12 @@ const setHidden = (page: Page, hidden: boolean) =>
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
 
-const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string) => {
+const checkThreadOverlap = async (
+  page: Page,
+  world: World,
+  quietRoomId: string,
+  history: 'partial' | 'full'
+) => {
   const label = 'mobile release';
   const targetId = await ask(world, 'What should we send in the pre-release update?');
   for (let index = 1; index <= 100; index += 1) {
@@ -382,6 +387,15 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
     ...inThread(targetId),
   });
 
+  const roomPath = `/rooms/${encodeURIComponent(world.roomId)}`;
+  const targetPage = (url: URL) =>
+    url.pathname.endsWith(`${roomPath}/relations/${encodeURIComponent(targetId)}`);
+  const olderTargetPage = (url: URL) => targetPage(url) && url.searchParams.has('from');
+  if (history === 'partial') {
+    // Tuwunel caps the latest page at 100; without its continuation the SDK has not placed
+    // the root on a timeline. Abort rather than holding the shared relations request lane.
+    await page.route(olderTargetPage, (route) => route.abort());
+  }
   const sync = await gateSync(page);
   await holdGapFill(page);
   await seedRoomOverviewState({
@@ -395,8 +409,25 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
   const target = threadCard(page, targetId);
   const back = page.getByRole('button', { name: 'Back', exact: true });
   await expect(target).toContainText(titleOf(label), { timeout: 30_000 });
-  await target.click();
-  await expect(page.getByRole('status', { name: 'AI is responding' })).toBeVisible();
+  const openedHistory = page.waitForResponse(
+    async (response) => {
+      const url = new URL(response.url());
+      if (!response.ok() || !targetPage(url)) return false;
+      if (history === 'full' ? !olderTargetPage(url) : url.searchParams.get('limit') !== '200')
+        return false;
+      const body = (await response.json()) as { chunk?: unknown[]; next_batch?: string };
+      return history === 'full'
+        ? !body.next_batch
+        : body.chunk?.length === 100 && !!body.next_batch;
+    },
+    { timeout: 20_000 }
+  );
+  await Promise.all([
+    openedHistory,
+    target
+      .click()
+      .then(() => expect(page.getByRole('status', { name: 'AI is responding' })).toBeVisible()),
+  ]);
   await back.click();
   await expect(target).toContainText(PLACEHOLDER);
 
@@ -407,7 +438,6 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
     ...inThread(otherId),
   });
   // The other thread's normal foreground history load can beat the delayed /sync.
-  const roomPath = `/rooms/${encodeURIComponent(world.roomId)}`;
   let releaseHistory!: () => void;
   const historyGate = new Promise<void>((resolve) => {
     releaseHistory = resolve;
@@ -422,12 +452,12 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
       await route.continue();
     }
   );
-  const isTargetRelations = (url: URL) => {
+  const isTargetRecovery = (url: URL) => {
     const [room, endpoint, event] =
       url.pathname.split('/rooms/')[1]?.split('/').map(decodeURIComponent) ?? [];
     return (
       room === world.roomId &&
-      endpoint === 'relations' &&
+      (endpoint === 'relations' || endpoint === 'event') &&
       (event === targetId || event === pendingId)
     );
   };
@@ -444,6 +474,14 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
       body: 'Wake the held sync.',
     });
     await answered;
+    const targetRecoveryRequests: string[] = [];
+    page.on('request', (request) => {
+      if (isTargetRecovery(new URL(request.url()))) targetRecoveryRequests.push(request.url());
+    });
+    await page.route(isTargetRecovery, async (route) => {
+      await targetHistoryGate;
+      await route.continue();
+    });
     await setHidden(page, true);
     const finishId = await streamEdit(world, pendingId, finished(label), 'completed');
     let overlapId = '';
@@ -460,24 +498,19 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
     await setHidden(page, false);
     await back.click();
     await expect(target).toContainText(PLACEHOLDER);
-    const targetRelationRequests: string[] = [];
-    page.on('request', (request) => {
-      if (isTargetRelations(new URL(request.url()))) targetRelationRequests.push(request.url());
-    });
-    await page.route(isTargetRelations, async (route) => {
-      await targetHistoryGate;
-      await route.continue();
-    });
     sync.release();
 
     await expect.poll(() => sync.limitedEvents(world.roomId)).toContain(overlapId);
+    expect(sync.limitedEvents(world.roomId)).toHaveLength(20);
     expect(sync.limitedEvents(world.roomId)).not.toContain(finishId);
     await expect(target).toContainText(finishedStart(label), { timeout: 15_000 });
     await expect(target).toContainText(titleOf(label));
-    expect(targetRelationRequests).toEqual([]);
+    expect(targetRecoveryRequests).toEqual([]);
     if (SHOTS) {
       const suffix = page.context().browser()?.browserType().name() === 'webkit' ? '-webkit' : '';
-      await page.screenshot({ path: `${SHOTS}/phone-compact-thread-overlap${suffix}.png` });
+      await page.screenshot({
+        path: `${SHOTS}/phone-compact-thread-overlap-${history}${suffix}.png`,
+      });
     }
     await target.click();
     const threadColumn = page.getByTestId('thread-column');
@@ -490,25 +523,27 @@ const checkThreadOverlap = async (page: Page, world: World, quietRoomId: string)
   }
 };
 
-test('Compact recovers a missed finish when the limited sync overlaps another loaded thread @webkit', async ({
-  browser,
-  baseURL,
-}) => {
-  test.setTimeout(150_000);
-  const world = await seed(`overlap_${browser.browserType().name()}`);
-  const quietRoomId = await createRoom(HOMESERVER, world.reader.accessToken, {
-    name: 'Quiet Corner',
-  });
-  const context = await browser.newContext({ ...PHONE, baseURL, serviceWorkers: 'block' });
-  try {
-    const page = await context.newPage();
-    await loginWithPassword(page, {
-      homeserver: HOMESERVER,
-      username: world.reader.username,
-      password: PASSWORD,
+for (const history of ['partial', 'full'] as const) {
+  test(`Compact recovers a missed finish after a limited thread overlap (${history} history) @webkit`, async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(150_000);
+    const world = await seed(`overlap_${history}_${browser.browserType().name()}`);
+    const quietRoomId = await createRoom(HOMESERVER, world.reader.accessToken, {
+      name: 'Quiet Corner',
     });
-    await checkThreadOverlap(page, world, quietRoomId);
-  } finally {
-    await context.close();
-  }
-});
+    const context = await browser.newContext({ ...PHONE, baseURL, serviceWorkers: 'block' });
+    try {
+      const page = await context.newPage();
+      await loginWithPassword(page, {
+        homeserver: HOMESERVER,
+        username: world.reader.username,
+        password: PASSWORD,
+      });
+      await checkThreadOverlap(page, world, quietRoomId, history);
+    } finally {
+      await context.close();
+    }
+  });
+}

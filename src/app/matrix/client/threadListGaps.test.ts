@@ -19,6 +19,8 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
+import { getEditedEvent } from '../room';
+import { getFinishingEdit, getSyncedEdit, hasStreamEnded, keepSyncedEdits } from './syncedEdits';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
 
 const ROOM = '!room:example.org';
@@ -90,6 +92,8 @@ const setup = (pages: (Page | Promise<Page>)[], knownTs: number) => {
   const requests: (string | null)[] = [];
   const mx = Object.assign(new EventEmitter(), {
     getRooms: () => [room],
+    getRoom: () => room,
+    clientRunning: true,
     getEventMapper: () => mapped,
     paginateEventTimeline: vi.fn<() => Promise<boolean>>(),
     createThreadListMessagesRequest: vi.fn(async (_roomId: string, from: string | null) => {
@@ -104,7 +108,17 @@ const setup = (pages: (Page | Promise<Page>)[], knownTs: number) => {
     room.processListedThreadRoots.mock.calls.flatMap(([events]) => events.map((e) => e.getId()));
   const ready = threadListGapReadyAtom(room as unknown as Room);
   const sync = (data?: SyncStateData) => mx.emit(ClientEvent.Sync, SyncState.Syncing, null, data);
-  return { room, requests, gap, listedIds, ready, sync, stop, paginate: mx.paginateEventTimeline };
+  return {
+    room,
+    mx: mx as unknown as MatrixClient,
+    requests,
+    gap,
+    listedIds,
+    ready,
+    sync,
+    stop,
+    paginate: mx.paginateEventTimeline,
+  };
 };
 
 const deferred = <T>() => {
@@ -389,6 +403,114 @@ describe('relistThreadsAfterGaps', () => {
     stop();
     page.resolve(false);
   });
+
+  it.each([
+    'valid',
+    'wrong target',
+    'wrong sender',
+    'wrong room',
+    'wrong type',
+    'redacted',
+    'missing content',
+    'nonterminal',
+    'not streamed',
+    'stopped',
+    'deleted',
+    'superseded',
+  ] as const)(
+    'recovers only a usable terminal edit for the held streamed reply (%s)',
+    async (variant) => {
+      const replyId = '$pending';
+      const raw = sdkReply('$loaded', replyId, 500);
+      if (variant !== 'not streamed') raw.content['io.mindroom.stream_status'] = 'pending';
+      const held = new MatrixEvent(raw);
+      const replacement = (id: string, status?: string): IEvent => ({
+        ...raw,
+        event_id: id,
+        origin_server_ts: 700,
+        content: {
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: id,
+            ...(status && { 'io.mindroom.stream_status': status }),
+          },
+          // A reply fallback is not the target of a replacement.
+          'm.relates_to': {
+            rel_type: 'm.replace',
+            event_id: replyId,
+            'm.in_reply_to': { event_id: '$other' },
+          },
+        },
+      });
+      const finish = replacement('$finish', variant === 'nonterminal' ? 'streaming' : 'completed');
+      if (variant === 'wrong target')
+        finish.content['m.relates_to'] = {
+          rel_type: 'm.replace',
+          event_id: '$other',
+          'm.in_reply_to': { event_id: replyId },
+        };
+      if (variant === 'wrong sender') finish.sender = '@other:example.org';
+      if (variant === 'wrong room') finish.room_id = '!other:example.org';
+      if (variant === 'wrong type') finish.type = 'm.reaction';
+      if (variant === 'missing content') {
+        delete finish.content['m.new_content'];
+        finish.content['io.mindroom.stream_status'] = 'completed';
+      }
+      const withFinish = { ...raw, unsigned: { 'm.relations': { 'm.replace': finish } } };
+      const root = listedRoot('$loaded', 500, {
+        latest_event:
+          variant === 'valid'
+            ? {
+                ...withFinish,
+                unsigned: { 'm.relations': { 'm.replace': { ...finish, type: 'm.reaction' } } },
+              }
+            : withFinish,
+        'io.mindroom.latest_reply': withFinish,
+      });
+      const { room, mx, paginate, stop } = setup([{ chunk: [root] }], 600);
+      const redacted = new Set(variant === 'redacted' ? [finish.event_id] : []);
+      Object.assign(room, { redactedBundledEdits: redacted });
+      const stopEdits = keepSyncedEdits(mx);
+      let stopReplacementClient: (() => void) | undefined;
+      const thread = fixtureThread(held);
+      Object.assign(thread, { id: '$loaded', flushPendingTimelineReset: vi.fn() });
+      room.getThread.mockReturnValue(thread);
+      room.processListedThreadRoots.mockImplementation(() => {
+        thread.serverThreadSummary = wireBundle(root);
+      });
+      try {
+        room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        if (variant === 'stopped') mx.clientRunning = false;
+        if (variant === 'deleted') mx.emit(ClientEvent.DeleteRoom, ROOM);
+        if (variant === 'superseded')
+          stopReplacementClient = keepSyncedEdits(createClient({ baseUrl: 'https://example.org' }));
+        await settle();
+        expect(paginate).not.toHaveBeenCalled();
+        expect(held.replacingEvent()).toBeNull();
+        expect(getEditedEvent(replyId, held, undefined)?.getId()).toBe(
+          variant === 'valid' ? '$finish' : undefined
+        );
+        if (variant !== 'valid') return;
+
+        // At the same timestamp a greater event ID wins; ordinary text corrections do not erase
+        // the finish, and a later revision with its own streaming status can resume the run.
+        mx.emit(ClientEvent.Event, new MatrixEvent(replacement('$z-correction')));
+        expect(getEditedEvent(replyId, held, undefined)?.getId()).toBe('$z-correction');
+        expect(getFinishingEdit(held)?.getId()).toBe('$finish');
+        redacted.add('$finish');
+        expect(getFinishingEdit(held)).toBeUndefined();
+        expect(hasStreamEnded(held)).toBe(true);
+        mx.emit(ClientEvent.Event, new MatrixEvent(replacement('$zz-resumed', 'streaming')));
+        expect(hasStreamEnded(held)).toBe(false);
+        redacted.add(replyId);
+        expect(getSyncedEdit(replyId, mx)).toBeUndefined();
+      } finally {
+        stopReplacementClient?.();
+        stopEdits();
+        stop();
+      }
+    }
+  );
 
   it('publishes a changed title on an unopened thread that keeps its shown reply', async () => {
     const root = listedRoot('$unopened', 500, {

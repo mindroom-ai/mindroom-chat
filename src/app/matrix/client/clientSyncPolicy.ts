@@ -116,7 +116,7 @@ export const startClient = async (
     // a closed client in memory and save its store once more.
     onClientClose(mx, keepRedactionsInSavedSync(mx, isNavigationMotionActive, isInteractionActive));
     dropRoomsForgottenElsewhere(mx);
-    keepSyncedEdits(mx);
+    onClientClose(mx, keepSyncedEdits(mx));
     emptySupersededJobsState(mx);
     onClientClose(mx, keepUnthreadedReceiptEvents(mx));
     onClientClose(mx, keepEncryptedRoomCounts(mx));

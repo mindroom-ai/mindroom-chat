@@ -3,6 +3,7 @@ import {
   ClientEvent,
   Direction,
   FeatureSupport,
+  MatrixEvent,
   RoomEvent,
   SyncState,
   THREAD_RELATION_TYPE,
@@ -18,8 +19,9 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
-import { isKnownRedactedEventId } from '../eventRevision';
+import { cloneRawEvent, getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
+import { getReplacementRevision, isKnownRedactedEventId } from '../eventRevision';
+import { isStreamedReply, rememberRelistedFinish } from './syncedEdits';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
 import { pendingThreadReplyCount } from './threadReplyCounts';
@@ -108,6 +110,38 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
       .map((candidate) => finiteTs(candidate?.origin_server_ts))
   );
   return finiteTs(edit.origin_server_ts) > heldEditTs;
+};
+
+/** Keep the terminal revision separately from the SDK's held event and its pagination state. */
+const recoverListedFinish = (mx: MatrixClient, room: Room, thread: Thread, raw?: IEvent) => {
+  const edit = raw && getSameSenderBundledEdit(raw);
+  if (!raw || !isUsableWireEvent(room, raw) || !isUsableWireEvent(room, edit)) return;
+  const held = thread.findEventById(raw.event_id);
+  const relation = held?.getRelation();
+  if (
+    !held ||
+    held.status ||
+    held.isRedacted() ||
+    !isStreamedReply(held) ||
+    raw.type !== 'm.room.message' ||
+    edit.type !== raw.type ||
+    held.getWireType() !== raw.type ||
+    (raw.room_id !== undefined && raw.room_id !== room.roomId) ||
+    (edit.room_id !== undefined && edit.room_id !== room.roomId) ||
+    raw.state_key !== undefined ||
+    edit.state_key !== undefined ||
+    held.getRoomId() !== room.roomId ||
+    relation?.rel_type !== THREAD_RELATION_TYPE.name ||
+    relation.event_id !== thread.id ||
+    !getReplacementRevision(held.getSender(), edit)
+  )
+    return;
+  rememberRelistedFinish(
+    mx,
+    room,
+    raw.event_id,
+    new MatrixEvent(cloneRawEvent({ ...edit, room_id: room.roomId }))
+  );
 };
 
 type GapState = { preGap: EventTimeline; gap: number; unfinished: boolean };
@@ -255,7 +289,7 @@ const relistSince = async (
       if (!catchUp && state?.gap === listingGap && !state.unfinished && !hasPendingReset(thread))
         gaps.delete(thread);
       const stale = catchUp || summaryChanged(previousBundle, bundle);
-      return { raw, ts, stale, existing: { thread, previous, catchUp } };
+      return { raw, ts, stale, existing: { thread, previous, catchUp, bundle } };
     });
     const news = entries.filter(({ ts, stale }) => since === 0 || ts > since || stale);
     const wire = news.map(({ raw }) => raw);
@@ -263,8 +297,11 @@ const relistSince = async (
     if (roots.length) room.processListedThreadRoots(roots, false, wire);
     if (isStopped()) break;
     const existing = news.flatMap((entry) => entry.existing ?? []);
-    for (const { thread, previous } of existing) {
+    for (const { thread, previous, bundle } of existing) {
       if (isStopped()) break;
+      if (isThreadLoaded(thread) && bundle) {
+        for (const key of replyKeys) recoverListedFinish(mx, room, thread, bundle[key]);
+      }
       if (summaryChanged(previous, thread.serverThreadSummary))
         thread.emit(ThreadEvent.Update, thread);
     }
