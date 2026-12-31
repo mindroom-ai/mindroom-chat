@@ -7343,7 +7343,7 @@
       "question": "How do I open the command palette and what can it find?"
     },
     {
-      "answer": "Use “Compact view” in the room header or the room menu (“More Options”, ⋮) when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. Choose “Use room default” in the menu when offered to clear your personal choice.",
+      "answer": "Use “Compact view” in the room header or the room menu (“More Options”, ⋮) when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. When a thread fills the room, use “Back” in its header to leave it, or swipe back from inside the thread on a phone, iPad, or Android tablet. Choose “Use room default” in the menu when offered to clear your personal choice.",
       "group": "threads",
       "id": "compact-view",
       "keywords": [

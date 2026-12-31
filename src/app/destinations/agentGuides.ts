@@ -174,7 +174,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'compact-view',
       'threads',
       'What does the Compact view switch do?',
-      `Use “${t('mindroomUi.threads.mindroomRoomViewHeader.compactView')}” in the room header or the ${roomMenu} when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault')}” in the menu when offered to clear your personal choice.`,
+      `Use “${t('mindroomUi.threads.mindroomRoomViewHeader.compactView')}” in the room header or the ${roomMenu} when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. When a thread fills the room, use “${t('thread.back')}” in its header to leave it, or swipe back from inside the thread on a phone, iPad, or Android tablet. Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault')}” in the menu when offered to clear your personal choice.`,
       ['layout', 'toggle', 'timeline'],
     ],
     activity: [

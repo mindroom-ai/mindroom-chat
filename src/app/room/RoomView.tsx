@@ -22,7 +22,7 @@ import { Icon, Icons, Text } from 'folds';
 import { Page, PageHero, PageHeroSection } from '../ui/page/Page';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { desktopBridge } from '../lib/nativeShell';
-import { isNativeIOS } from '../native/nativeSso';
+import { isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
@@ -196,6 +196,7 @@ export function RoomView(props: RoomViewProps) {
   const canCancelJobs = permissions.event(BACKGROUND_JOB_CANCEL_EVENT, myUserId);
 
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const phoneOrMobileTouch = phone || isMobileTouchPlatform();
   const phoneLayerOpen = useAtomValue(phoneLayerOpenAtom);
   const spaceUnderLayer = useSpaceUnderLayer();
   const allThreadsUnderLayer = useAllThreadsUnderLayer();
@@ -336,7 +337,8 @@ export function RoomView(props: RoomViewProps) {
     viewOverride: stableHeaderProps.viewOverride?.viewMode,
     enterLiveForwardPeek,
     enterLiveRoomPeek,
-    threadBodySwipeWithin: phone && threadFillsPage && !crossRoomFork ? columnRef : undefined,
+    threadBodySwipeWithin:
+      phoneOrMobileTouch && threadFillsPage && !crossRoomFork ? columnRef : undefined,
   });
   const { effectiveThreadId: openThreadId, viewMode, handleExitThread } = threadState;
   const store = useStore();
@@ -624,19 +626,19 @@ export function RoomView(props: RoomViewProps) {
   const { setLayout } = threadLayout;
   const showBeside = useCallback(() => setLayout('beside'), [setLayout]);
   const showFull = useCallback(() => setLayout('full'), [setLayout]);
-  // Focus left in a thread column that closed goes to the room's composer; not on a phone, where
-  // that would raise the keyboard over the room's messages.
+  // Focus left in a thread column that closed goes to the room's composer, except where that
+  // would raise the touch keyboard over the room's messages.
   const hadColumn = useRef(false);
   useEffect(() => {
     const closed = hadColumn.current && !columnOpen;
     hadColumn.current = columnOpen;
-    if (!closed || phone) return;
+    if (!closed || phoneOrMobileTouch) return;
     // Not before the card of a thread the keys left had its pass to show: the focus moves once.
     unlessCardTakesFocus(() => {
       const doc = areaRef.current?.ownerDocument;
       if (doc && (!doc.activeElement || doc.activeElement === doc.body)) focusConversation();
     });
-  }, [columnOpen, focusConversation, phone, unlessCardTakesFocus]);
+  }, [columnOpen, focusConversation, phoneOrMobileTouch, unlessCardTakesFocus]);
 
   const onShowBeside = columnFills && threadLayout.roomy ? showBeside : undefined;
   const onShowFull = columnFills ? undefined : showFull;
