@@ -23,6 +23,7 @@ import { splitRecallText } from './recallSources';
 const rowKey = (key: string, start: number) => JSON.stringify([key, start]);
 type Member = { entry: RecallEntry; start: number; end: number };
 const parseRowKey = (key: string) => JSON.parse(key) as [string, number];
+const DISK_CANDIDATES = 144;
 const DELAY = 700; // One background batch at a time, with separate capacity for a settled query.
 const metered = () =>
   (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean; type?: string } })
@@ -31,7 +32,10 @@ const metered = () =>
 export function createRecallMeaning(
   mx: MatrixClient,
   session: string,
-  history: Pick<RecallHistory, 'worker' | 'entries' | 'current' | 'evidence'>,
+  history: Pick<
+    RecallHistory,
+    'worker' | 'current' | 'evidence' | 'resolve' | 'semanticRooms' | 'semanticCandidates'
+  >,
   authorized: () => boolean,
   changed: () => void,
   onDrift: () => void,
@@ -53,6 +57,10 @@ export function createRecallMeaning(
   let timer: number | undefined;
   let documentRetryAt = 0;
   let cacheLimited = false;
+  let refreshAt = 0;
+  let refresh = true;
+  let projectionRevision = 0;
+  const recent = new Map<string, string>();
   const baseAuthority = () =>
     !stopped && !isClientDeactivated(mx) && authorized() && navigator.onLine;
   const active = () => !!provider && baseAuthority();
@@ -120,10 +128,11 @@ export function createRecallMeaning(
       remember(row);
     };
 
-    const ordered = [...pending.values()].sort(
-      (a, b) => Number(b.kind === 'title') - Number(a.kind === 'title') || b.timestamp - a.timestamp
-    );
     const select = () => {
+      const ordered = [...pending.values()].sort(
+        (a, b) =>
+          Number(b.kind === 'title') - Number(a.kind === 'title') || b.timestamp - a.timestamp
+      );
       const parts: Member[] = [];
       for (const entry of ordered) {
         if (pending.get(entry.key) !== entry) continue;
@@ -142,6 +151,31 @@ export function createRecallMeaning(
       return parts;
     };
     try {
+      if (refresh && Date.now() >= refreshAt) {
+        refresh = false;
+        refreshAt = Date.now() + 10_000;
+        const next = new Map<string, string>();
+        let before: Awaited<ReturnType<RecallHistory['semanticCandidates']>>['next'];
+        for (let page = 0; page < DISK_CANDIDATES / 24 && isCurrent(); page++) {
+          // eslint-disable-next-line no-await-in-loop
+          const read = await history.semanticCandidates(before);
+          for (const entry of read.entries) {
+            if (!guard(entry)) continue;
+            next.set(entry.key, entry.stamp);
+            if (recent.get(entry.key) !== entry.stamp || pending.has(entry.key)) {
+              if (recent.has(entry.key) && recent.get(entry.key) !== entry.stamp) remove(entry.key);
+              pending.set(entry.key, entry);
+            }
+          }
+          before = read.next;
+          if (!before) break;
+        }
+        recent.forEach((_stamp, key) => {
+          if (!next.has(key)) remove(key);
+        });
+        recent.clear();
+        next.forEach((stamp, key) => recent.set(key, stamp));
+      }
       const missing: Member[] = [];
       // Drain reusable disk vectors without spending the network batch cadence on each page.
       while (isCurrent() && !queryCount && !missing.length && pending.size) {
@@ -246,8 +280,20 @@ export function createRecallMeaning(
     }
   };
   const schedule = () => {
-    if (timer !== undefined || !pending.size || indexing || queryCount || !background()) return;
-    const wait = Math.max(DELAY, provider?.documentIntervalMs ?? 0, documentRetryAt - Date.now());
+    if (
+      timer !== undefined ||
+      (!pending.size && !refresh) ||
+      indexing ||
+      queryCount ||
+      !background()
+    )
+      return;
+    const wait = Math.max(
+      DELAY,
+      provider?.documentIntervalMs ?? 0,
+      documentRetryAt - Date.now(),
+      pending.size ? 0 : refreshAt - Date.now()
+    );
     timer = window.setTimeout(
       () => {
         timer = undefined;
@@ -276,6 +322,21 @@ export function createRecallMeaning(
   window.addEventListener('online', online);
   window.addEventListener('offline', connectivity);
   mx.on(ClientEvent.Sync, connectivity);
+  const remove = (key: string) => {
+    projectionRevision++;
+    pending.delete(key);
+    const starts = completed.get(key);
+    if (starts) {
+      for (const start of starts) {
+        const id = rowKey(key, start);
+        bytes -= hot.get(id)?.vector.byteLength ?? 0;
+        hot.delete(id);
+      }
+      count -= starts.size;
+      completed.delete(key);
+    }
+    if (indexing?.keys.has(key)) indexing.controller.abort();
+  };
   return {
     requestConnection: () => connection?.request(),
     ready: (next: RecallProvider) => {
@@ -291,19 +352,10 @@ export function createRecallMeaning(
       pending.set(entry.key, entry);
       schedule();
     },
-    remove: (key: string) => {
-      pending.delete(key);
-      const starts = completed.get(key);
-      if (starts) {
-        for (const start of starts) {
-          const id = rowKey(key, start);
-          bytes -= hot.get(id)?.vector.byteLength ?? 0;
-          hot.delete(id);
-        }
-        count -= starts.size;
-        completed.delete(key);
-      }
-      if (indexing?.keys.has(key)) indexing.controller.abort();
+    remove,
+    historyChanged: () => {
+      refresh = true;
+      schedule();
     },
     stop: () => {
       stopped = true;
@@ -317,6 +369,7 @@ export function createRecallMeaning(
       resetHot();
       pending.clear();
       completed.clear();
+      recent.clear();
       count = 0;
     },
     status: () => ({
@@ -350,34 +403,47 @@ export function createRecallMeaning(
       publish: (ranks: RecallRank[]) => void
     ) => {
       const model = provider;
-      const allowed = () => !stopped && model === provider && !signal.aborted;
+      const revision = projectionRevision;
+      const allowed = () =>
+        !stopped && model === provider && !signal.aborted && revision === projectionRevision;
       if (!model || !allowed() || !baseAuthority()) return;
-      const entries = new Map(history.entries);
-      const eligible = (key: string) => {
-        const entry = entries.get(key);
-        return entry && guard(entry) ? entry : undefined;
-      };
       let best: (RecallRank & { score: number })[] = [];
+      let revisions = new Map<string, string>();
       const score = async (rows: CachedRecallVector[]) => {
-        if (!allowed()) return;
-        const block = rows.flatMap((row): RecallVectorPart[] => {
-          if (row.signature !== model.signature || row.vector.length !== model.dimensions)
-            return [];
-          const [key, start] = parseRowKey(row.key);
-          const entry = eligible(key);
-          if (!entry || entry.stamp !== row.revision) return [];
-          return [{ key, start, revision: row.revision, scale: row.scale, vector: row.vector }];
-        });
-        if (block.length)
-          best =
-            (
-              await history.worker.send({
-                action: 'score',
-                query,
-                block,
-                previous: best.filter(({ key }) => eligible(key)),
-              })
-            )?.scores ?? best;
+        for (let start = 0; start < rows.length && allowed(); start += 48) {
+          const parsed = rows
+            .slice(start, start + 48)
+            .flatMap((row) =>
+              row.signature === model.signature && row.vector.length === model.dimensions
+                ? [{ row, target: parseRowKey(row.key) }]
+                : []
+            );
+          if (!parsed.length) continue;
+          const keys = [
+            ...new Set([...parsed.map(({ target }) => target[0]), ...best.map(({ key }) => key)]),
+          ];
+          // eslint-disable-next-line no-await-in-loop
+          const entries = await history.resolve(keys);
+          const eligible = (key: string, stamp: string | undefined) => {
+            const entry = entries.get(key);
+            return entry && entry.stamp === stamp && guard(entry);
+          };
+          if (!allowed()) return;
+          const block = parsed.flatMap(({ row, target: [key, start] }): RecallVectorPart[] =>
+            eligible(key, row.revision)
+              ? [{ key, start, revision: row.revision, scale: row.scale, vector: row.vector }]
+              : []
+          );
+          const prior = best.filter(({ key }) => eligible(key, revisions.get(key)));
+          // eslint-disable-next-line no-await-in-loop
+          if (block.length)
+            best =
+              (await history.worker.send({ action: 'score', query, block, previous: prior }))
+                ?.scores ?? prior;
+          else best = prior;
+          const next = new Map(block.map(({ key, revision }) => [key, revision]));
+          revisions = new Map(best.map(({ key }) => [key, next.get(key) ?? revisions.get(key)!]));
+        }
       };
       const resident = [...hot.values()];
       const seen = new Set(resident.map((row) => row.key));
@@ -387,7 +453,7 @@ export function createRecallMeaning(
       }
       try {
         if (!cacheLimited) {
-          const rooms = new Set([...entries.values()].filter(guard).map((entry) => entry.roomId));
+          const rooms = history.semanticRooms();
           rooms: for (const roomId of rooms) {
             let after: string | undefined;
             do {
@@ -404,7 +470,15 @@ export function createRecallMeaning(
       } catch {
         if (allowed()) limitCache();
       }
-      if (allowed() && baseAuthority()) publish(best.filter(({ key }) => eligible(key)));
+      if (!allowed() || !baseAuthority()) return;
+      const entries = await history.resolve(best.map(({ key }) => key));
+      if (allowed() && baseAuthority())
+        publish(
+          best.filter(({ key }) => {
+            const entry = entries.get(key);
+            return entry && guard(entry) && entry.stamp === revisions.get(key);
+          })
+        );
     },
   };
 }

@@ -28,6 +28,9 @@ const createRuntime = (allowed: () => boolean, drift = vi.fn()) => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   const mx = createClient({ baseUrl: 'https://matrix.example' });
   const history = {
+    resolve: vi.fn(async () => new Map<string, RecallEntry>()),
+    semanticRooms: () => [],
+    semanticCandidates: async () => ({ entries: [], next: undefined }),
     worker: { stop: vi.fn(), send: vi.fn() },
     entries: new Map(),
     current: vi.fn(() => false),
@@ -179,6 +182,14 @@ const documentRuntime = (session = 'fixture', durable = false) => {
     kind: 'message',
   };
   const history = {
+    resolve: async (keys: string[]): Promise<Map<string, RecallEntry>> =>
+      new Map(
+        keys.flatMap((key) =>
+          history.entries.has(key) ? [[key, history.entries.get(key)!] as const] : []
+        )
+      ),
+    semanticRooms: () => [entry.roomId],
+    semanticCandidates: async () => ({ entries: [], next: undefined }),
     entries: new Map([[entry.key, entry]]),
     worker: { stop: vi.fn(), send: vi.fn() },
     current: (candidate: RecallEntry): boolean => history.entries.get(candidate.key) === candidate,

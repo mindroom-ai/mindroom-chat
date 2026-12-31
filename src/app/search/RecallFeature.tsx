@@ -1,3 +1,4 @@
+import { configureRecallKeywords } from '../event-store/cache/recallRepository';
 import { useCallback, useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useAuthoritativeClientConfig } from '../config/useClientConfig';
@@ -234,11 +235,22 @@ export function RecallFeature() {
   const sync = useClientSyncReadiness(auto && runtime?.automatic === undefined ? mx : undefined);
   const { origins, pending } = useRecallOrigins(approval?.kind === 'mindroom' || !!auto);
   useEffect(() => {
-    if (!session || !enabled || !hasRecallLogin(mx, session)) return;
+    if (!session || !hasRecallLogin(mx, session)) return;
+    if (!enabled) {
+      void configureRecallKeywords(
+        session,
+        false,
+        () => getRecallSettings(session).mode === 'off'
+      ).catch(() => undefined);
+      return;
+    }
     const history = startRecallHistory(
       mx,
       session,
-      () => publishRecall(mx, 'history'),
+      () => {
+        publishRecall(mx, 'history');
+        runtimes.get(mx)?.meaning?.historyChanged();
+      },
       (entry) => runtimes.get(mx)?.meaning?.put(entry),
       (key) => runtimes.get(mx)?.meaning?.remove(key),
       () => scanRoom()

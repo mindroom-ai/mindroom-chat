@@ -101,6 +101,12 @@ const renderRecall = (
   const entries = new Map([hit, ...candidates].map((entry) => [entry.key, entry]));
   const history: RecallHistory = {
     entries,
+    search: async (query, titlesOnly) =>
+      (await history.worker.send({ action: 'search', query, titlesOnly }))?.ranks,
+    resolve: async (keys) =>
+      new Map(keys.flatMap((key) => (entries.has(key) ? [[key, entries.get(key)!] as const] : []))),
+    semanticRooms: () => [],
+    semanticCandidates: async () => ({ entries: [], next: undefined }),
     current: (entry) => entries.get(entry.key) === entry && !stale.has(entry),
     coverage: () => ({
       rooms: 1,
@@ -188,6 +194,7 @@ describe('Related refresh', () => {
       failure: vi.fn(),
       put: vi.fn(),
       remove: vi.fn(),
+      historyChanged: vi.fn(),
       stop: vi.fn(),
       status: () => ({ state: undefined, ready: true, count: 1, cacheLimited: false }),
       query: vi.fn(async () => Float32Array.of(1)),

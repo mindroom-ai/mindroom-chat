@@ -1,3 +1,4 @@
+import { configureRecallKeywords } from '../event-store/cache/recallRepository';
 import { useCallback, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { createSessionId } from '../matrix/session/sessions';
@@ -124,6 +125,7 @@ export const setRecallSettings = (session: string, value: RecallSettingsValue) =
     values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
     publish(storageKey);
   };
+  const wasOff = getRecallSettings(session).mode === 'off';
   const encoded = JSON.stringify(value);
   try {
     localStorage.setItem(storageKey, encoded);
@@ -131,7 +133,14 @@ export const setRecallSettings = (session: string, value: RecallSettingsValue) =
     if (value.mode !== 'meaning') remember(getStorageItemSafe(getSafeLocalStorage(), storageKey));
     throw error;
   }
+  const enabled = value.mode !== 'off';
   remember(encoded);
+  if (wasOff === enabled)
+    void configureRecallKeywords(
+      session,
+      enabled,
+      () => (getRecallSettings(session).mode !== 'off') === enabled
+    ).catch(() => undefined);
 };
 
 setRecallSettingsClearListener((storageKey) => {

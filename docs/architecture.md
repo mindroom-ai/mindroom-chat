@@ -125,17 +125,23 @@ All and Space restore up to 5,000 distinct roots across their eligible rooms, sa
 ### Searching downloaded history
 
 Find anything projects visible text from the account's committed event cache and SDK, independently of the quick title and server search paths.
-A bounded worker indexes text in memory, including readable encrypted messages, and the client verifies the original target under the current room lease before opening it.
+The search worker keeps compact keyword postings and phrase positions for positively confirmed plaintext rooms in the account cache.
+Readable encrypted or unconfirmed history uses the bounded memory index instead.
+Both partitions share keyword ranking, and the client verifies the original target under the current room lease before opening it.
+Clean opens reuse the room manifests without scanning or preparing downloaded history again.
+Search reads postings in bounded windows and retrieves projected text and thread context for the results it needs.
+Committed source changes retire stale projections in the same transaction and journal the affected targets for incremental replay, even when search is closed.
 Cache pages and committed changes can fill gaps without fetching history on a keystroke.
 Search reads the account's message cache for currently joined rooms, using the same redactions and edits as the timelines.
-Leaving or losing a room removes its results and deletes its search vectors without clearing the downloaded messages.
+Leaving or losing a room removes its results and deletes its search derivatives without clearing the downloaded messages.
 Downloaded messages are searchable again after rejoining.
 Search and Offline settings both count history as complete only when the download reaches the start and there is no sync gap.
 
 The v10 cache adds one optional vector store for meaning search, keyed by room, canonical result and passage offset.
 Its rows carry the provider signature, a source revision digest and a quantized vector, not passage text or vectors from encrypted rooms.
 Writes require current committed source revisions and a room lease; source changes invalidate projections and scrub optional derivatives, while eviction removes them with the room.
-Vector bytes count toward eviction without increasing the room's downloaded text depth.
+Keyword and vector bytes count toward eviction without increasing the room's downloaded text depth.
+Evicting a room, confirming encryption or turning off history search clears the affected durable keyword data.
 If the optional store is unavailable, existing history is retained and text search can continue.
 
 ### Attachment cache accounting
