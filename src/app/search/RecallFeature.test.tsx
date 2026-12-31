@@ -637,9 +637,9 @@ const meaningFixture = (scenario?: {
     drift: (next = 'sample-v2') => {
       signature = next;
     },
-    config: (next: ClientConfig) => {
+    config: (next: ClientConfig, shown = displayed) => {
       authority = next;
-      displayed = next;
+      displayed = shown;
       view.rerender();
     },
   };
@@ -731,7 +731,8 @@ it('will not dispatch or accept an in-flight result after fresh config stops nam
   await fixture.ready();
   const pending = fixture.query('First invented question');
   await waitFor(() => expect(fixture.requests.at(-1)?.texts).toEqual(['First invented question']));
-  fixture.config({ mindroom: { computers: { apiUrl: otherOrigin } } });
+  const next = { mindroom: { computers: { apiUrl: otherOrigin } } };
+  fixture.config(next, next);
   release();
   expect(await pending).toBeUndefined();
   const count = fixture.requests.length;
@@ -965,7 +966,10 @@ it.each(['keywords', 'off'] as const)(
 
 const turnOn = () => screen.queryByRole('button', { name: 'Turn on' });
 const tapOffer = () => fireEvent.click(turnOn()!);
-const offerFailed = () => screen.queryByText('The meaning search test failed. Try again.');
+const offerFailed = () =>
+  screen.queryByText(
+    'The meaning search test failed. Try again. Settings → Storage & offline → Search downloaded history'
+  );
 const unavailable = () =>
   screen.queryByText(/meaning search (is )?unavailable/i, { selector: '[data-recall-notice]' });
 

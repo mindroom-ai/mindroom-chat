@@ -474,7 +474,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'message-search',
       'navigation',
       'How do I search messages? Does it work in encrypted rooms?',
-      `Press ${keys('messageSearch')} to search messages in all your rooms, or choose “${t('nav.messageSearch')}” in the ${roomMenu} for one room. The server cannot search encrypted rooms, so “${t('nav.messageSearch')}” is not available there. To find encrypted messages saved and readable on this device, go to ${t('settings.title')} → ${t('featureUi.settings.menu.pages.storage')} → “${t('recall.title')}” and choose “Keywords”, then use the shortcut or “${t('commandPalette.findAnything')}”.`,
+      `Press ${keys('messageSearch')} to search messages in all your rooms, or choose “${t('nav.messageSearch')}” in the ${roomMenu} for one room. The server cannot search encrypted rooms, so “${t('nav.messageSearch')}” is not available there. To find encrypted messages saved and readable on this device, go to ${t('settings.title')} → ${t('featureUi.settings.menu.pages.storage')} → “${t('recall.title')}” and choose “${t('recall.keywords')}”, then use the shortcut or “${t('commandPalette.findAnything')}”.`,
       ['find', 'look', 'lookup', 'history', 'private'],
       link('dialog/command-palette', t('commandPalette.findAnything'), { mode: 'messages' }),
       link('page/search', t('nav.messageSearch')),

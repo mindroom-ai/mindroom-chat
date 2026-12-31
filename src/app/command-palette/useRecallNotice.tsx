@@ -63,7 +63,8 @@ export function useRecallNotice(visible: boolean, focusField: () => void) {
   const { origins } = useRecallOrigins(!!hinted.length);
   if (!visible) return undefined;
   if (navigator.onLine) {
-    if (unchosen && failed) return t('recall.setupFailed');
+    if (unchosen && failed)
+      return `${t('recall.setupFailed')} ${t('settings.title')} → ${t('featureUi.settings.menu.pages.storage')} → ${t('recall.title')}`;
     if (settings.mode === 'meaning' && runtime?.meaning?.status().state)
       return t('recall.unavailable');
   }
