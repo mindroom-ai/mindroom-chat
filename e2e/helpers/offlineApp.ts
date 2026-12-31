@@ -16,7 +16,8 @@ export const goOffline = async (context: BrowserContext, baseURL: string, browse
     const resourceType = request.resourceType();
     let response: APIResponse;
     try {
-      response = await route.fetch();
+      // Playwright retries only connection resets, which can occur during dev module loads.
+      response = await route.fetch({ maxRetries: request.method() === 'GET' ? 2 : 0 });
     } catch (error) {
       console.warn('[offline app] fetch failed', { resourceType });
       throw error;
