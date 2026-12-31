@@ -2058,6 +2058,14 @@ index e22e2ee..684c656 100644
      if (this.unstableStickyInfo) {
        if (this.unstableStickyInfo.duration_ttl_ms !== undefined) {
          this.unstableStickyExpiresAt = now + this.unstableStickyInfo.duration_ttl_ms;
+@@ -946,3 +944,7 @@ export class MatrixEvent extends TypedEventEmitter {
+   setUnsigned(unsigned) {
++    const thread = this.thread;
++    if (thread?.rootEvent === this && this.event.unsigned?.["m.relations"]?.[THREAD_RELATION_TYPE.name] !== unsigned["m.relations"]?.[THREAD_RELATION_TYPE.name] && thread.room.getThread(thread.id) === thread) {
++      thread.room.threadBundleVersion++;
++    }
+     this.event.unsigned = unsigned;
+   }
 @@ -1017,8 +1015,9 @@ export class MatrixEvent extends TypedEventEmitter {
     *
     * @param redactionEvent - event causing the redaction
@@ -2811,13 +2819,15 @@ index eef73ab..5ded680 100644
      readonly polls: Map<string, Poll>;
      /**
       * Empty array if the timeline sets have not been initialised. After initialisation:
-@@ -307,6 +313,27 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
+@@ -307,6 +313,29 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
       * This is not a comprehensive list of the threads that exist in this room
       */
      private threads;
 +    private readonly knownEvents;
 +    /** Advances when the redaction of a held event changes lookup evidence. */
 +    redactionVersion: number;
++    /** Advances when a registered thread root’s bundle changes. */
++    threadBundleVersion: number;
 +    private threadByFoundEventId;
 +    /**
 +     * MindRoom: how many of the room's threads hold each event ID in their timeline set. A thread counts while the
@@ -2970,13 +2980,15 @@ index 0a4c443..a83c452 100644
      _defineProperty(this, "polls", new Map());
      /**
       * Empty array if the timeline sets have not been initialised. After initialisation:
-@@ -211,6 +215,21 @@ export class Room extends ReadReceipt {
+@@ -211,6 +215,23 @@ export class Room extends ReadReceipt {
       * This is not a comprehensive list of the threads that exist in this room
       */
      _defineProperty(this, "threads", new Map());
 +    _defineProperty(this, "knownEvents", new Map());
 +    /** Advances when the redaction of a held event changes lookup evidence. */
 +    _defineProperty(this, "redactionVersion", 0);
++    /** Advances when a registered thread root’s bundle changes. */
++    _defineProperty(this, "threadBundleVersion", 0);
 +    _defineProperty(this, "threadByFoundEventId", new Map());
 +    /**
 +     * MindRoom: how many of the room's threads hold each event ID in their timeline set. A thread counts while the
@@ -8733,6 +8745,19 @@ index 850308a..517f666 100644
          if (this.unstableStickyInfo) {
              if (this.unstableStickyInfo.duration_ttl_ms !== undefined) {
                  this.unstableStickyExpiresAt = now + this.unstableStickyInfo.duration_ttl_ms;
+@@ -1171,3 +1168,12 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+     public setUnsigned(unsigned: IUnsigned): void {
++        const thread = this.thread;
++        if (
++            thread?.rootEvent === this &&
++            this.event.unsigned?.["m.relations"]?.[THREAD_RELATION_TYPE.name] !==
++                unsigned["m.relations"]?.[THREAD_RELATION_TYPE.name] &&
++            thread.room.getThread(thread.id) === thread
++        ) {
++            thread.room.threadBundleVersion++;
++        }
+         this.event.unsigned = unsigned;
+     }
 @@ -1244,8 +1240,9 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
       *
       * @param redactionEvent - event causing the redaction
@@ -9370,13 +9395,15 @@ index 1e288a5..699e68b 100644
      public readonly polls: Map<string, Poll> = new Map<string, Poll>();
  
      /**
-@@ -445,6 +452,21 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -445,6 +452,23 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
       * This is not a comprehensive list of the threads that exist in this room
       */
      private threads = new Map<string, Thread>();
 +    private readonly knownEvents = new Map<string, MatrixEvent>();
 +    /** Advances when the redaction of a held event changes lookup evidence. */
 +    public redactionVersion = 0;
++    /** Advances when a registered thread root’s bundle changes. */
++    public threadBundleVersion = 0;
 +    private threadByFoundEventId = new Map<string, Thread>();
 +    /**
 +     * MindRoom: how many of the room's threads hold each event ID in their timeline set. A thread counts while the

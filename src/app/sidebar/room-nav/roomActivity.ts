@@ -115,16 +115,18 @@ export const createRoomActivityCache = () => {
     ReturnType<typeof scanRoomActivity> & {
       room: Room;
       redactionVersion: number;
+      threadBundleVersion: number;
       bundledRedactions: number;
     }
   >();
-  // History recovery can silently redact placed events or add tombstones for bundle-only replies.
+  // History recovery can silently redact events, record tombstones, or change thread bundles.
   const bundledRedactions = (room: Room) => room.redactedBundledEdits?.size ?? 0;
   const current = (room: Room) => {
     const cached = times.get(room.roomId);
     if (
       cached?.room === room &&
       cached.redactionVersion === room.redactionVersion &&
+      cached.threadBundleVersion === room.threadBundleVersion &&
       cached.bundledRedactions === bundledRedactions(room)
     )
       return cached;
@@ -137,6 +139,7 @@ export const createRoomActivityCache = () => {
       if (cached) return cached.timestamp;
       const stamp = {
         redactionVersion: room.redactionVersion,
+        threadBundleVersion: room.threadBundleVersion,
         bundledRedactions: bundledRedactions(room),
       };
       const updated = scanRoomActivity(room);

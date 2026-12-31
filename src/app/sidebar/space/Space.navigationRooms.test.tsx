@@ -17,6 +17,7 @@ import {
   Thread,
   ThreadEvent,
 } from 'matrix-js-sdk';
+import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import { SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
 import { Space } from './Space';
@@ -944,8 +945,8 @@ describe('Space navigation', () => {
     ]);
   });
 
-  it.each(['placed', 'bundled'] as const)(
-    'refreshes row times and Recent order on Back after cached history redacts a %s reply',
+  it.each(['placed', 'bundled', 'pruned bundle'] as const)(
+    'refreshes row times and Recent order on Back after cached history redacts a reply (%s)',
     async (placement) => {
       const { space, invited, joined } = rooms.ids;
       const compost = makeSdkRoom(invited);
@@ -1039,11 +1040,20 @@ describe('Space navigation', () => {
             })
           ).toBe(reply);
           expect(seedlings.findEventById(reply.getId()!)).toBe(reply);
-        } else {
+        } else if (placement === 'bundled') {
           // Standalone history recovery replays the cached tombstone without publishing it as live.
           seedlings.tryApplyRedaction(new MatrixEvent(redactedBecause), [], false);
           expect(seedlings.redactionVersion).toBe(redactionVersion);
           expect(seedlings.redactedBundledEdits.has(reply.getId()!)).toBe(true);
+        } else {
+          const bundledRoot = seedlings.getThread(root.getId()!)!.rootEvent!;
+          const redactedBundleCount = seedlings.redactedBundledEdits.size;
+          hydrateCachedEvents({
+            room: seedlings,
+            events: [bundledRoot, new MatrixEvent(redactedBecause)],
+          });
+          expect(seedlings.redactionVersion).toBe(redactionVersion);
+          expect(seedlings.redactedBundledEdits.size).toBe(redactedBundleCount);
         }
       });
       expect(getRoomActivityTimestamp(seedlings)).toBe(100);
@@ -1051,7 +1061,7 @@ describe('Space navigation', () => {
       expect(rowsWithActivity()).toEqual(before);
 
       const compostScans = vi.spyOn(compost, 'getThreads');
-      if (placement === 'bundled') focusRoute.pathname = getSpacePath(space);
+      if (placement !== 'placed') focusRoute.pathname = getSpacePath(space);
       focusRoute.search = '';
       focusRoute.key = 'default';
       rerender();
