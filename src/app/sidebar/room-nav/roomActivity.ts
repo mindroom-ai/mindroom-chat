@@ -9,7 +9,6 @@ import {
   ThreadEvent,
   type MatrixClient,
   type MatrixEvent,
-  type MatrixEventHandlerMap,
   type Room,
   type RoomEventHandlerMap,
   type Thread,
@@ -46,18 +45,17 @@ const isActivityMessageEvent = (event: MatrixEvent | null | undefined, room: Roo
   return true;
 };
 
-const latestActivityMessageTs = (
+const latestActivityMessage = (
   events: readonly MatrixEvent[] | undefined,
   room: Room
-): number => {
-  if (!events) return 0;
+): MatrixEvent | undefined => {
+  if (!events) return;
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
     if (!event || !isActivityMessageEvent(event, room)) continue;
-    const ts = validTs(event.getTs?.());
-    if (ts > 0) return ts;
+    if (validTs(event.getTs?.())) return event;
   }
-  return 0;
+  return undefined;
 };
 
 /**
@@ -67,18 +65,25 @@ const latestActivityMessageTs = (
  * redactions, and hidden references). Falls back to `room.getLastActiveTimestamp()` only when no
  * live-timeline events are loaded yet.
  */
-export const getRoomActivityTimestamp = (room: Room | null | undefined): number => {
-  if (!room) return 0;
+const scanRoomActivity = (room: Room) => {
+  let latest: MatrixEvent | undefined;
+  let timestamp = 0;
+  const consider = (event: MatrixEvent | undefined) => {
+    const ts = validTs(event?.getTs?.());
+    if (ts <= timestamp) return;
+    latest = event;
+    timestamp = ts;
+  };
   const mainEvents = room.getLiveTimeline?.()?.getEvents?.();
-  let maxTs = latestActivityMessageTs(mainEvents, room);
+  consider(latestActivityMessage(mainEvents, room));
 
   const threads = room.getThreads?.();
   if (threads) {
     for (const thread of threads) {
-      maxTs = Math.max(maxTs, latestActivityMessageTs(thread.events ?? thread.timeline, room));
+      consider(latestActivityMessage(thread.events ?? thread.timeline, room));
       const reply = thread.replyToEvent;
       if (reply && isActivityMessageEvent(reply, room)) {
-        maxTs = Math.max(maxTs, validTs(reply.getTs?.()));
+        consider(reply);
       } else if (
         reply
           ? reply.isRedacted?.() || isThreadSummaryEvent(reply)
@@ -90,7 +95,7 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
         }).reply;
         const redactedId = reply?.isRedacted?.() ? reply.getId() : undefined;
         if (bundled && bundled.getId() !== redactedId && isActivityMessageEvent(bundled, room)) {
-          maxTs = Math.max(maxTs, validTs(bundled.getTs()));
+          consider(bundled);
         }
       }
     }
@@ -99,38 +104,66 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
   // Only fall back when the room has no loaded main-timeline events; if events are loaded (e.g.
   // only state events or `m.replace` edits), never fall back because `getLastActiveTimestamp()`
   // counts non-message events.
-  if (maxTs === 0 && (!mainEvents || mainEvents.length === 0)) {
-    return validTs(room.getLastActiveTimestamp?.());
+  if (!timestamp && !mainEvents?.length) {
+    timestamp = validTs(room.getLastActiveTimestamp?.());
   }
-  return maxTs;
+  return { timestamp, latest };
 };
+
+export const getRoomActivityTimestamp = (room: Room | null | undefined): number =>
+  room ? scanRoomActivity(room).timestamp : 0;
 
 /** A mounted pane's lazy snapshot of individual room times, not a client-wide cache. */
 export const createRoomActivityCache = () => {
   const times = new Map<
     string,
-    { room: Room; redactionVersion: number; bundledRedactions: number; timestamp: number }
+    ReturnType<typeof scanRoomActivity> & {
+      room: Room;
+      redactionVersion: number;
+      bundledRedactions: number;
+    }
   >();
+  // History recovery can silently redact placed events or add tombstones for bundle-only replies.
+  const bundledRedactions = (room: Room) => room.redactedBundledEdits?.size ?? 0;
+  const current = (room: Room) => {
+    const cached = times.get(room.roomId);
+    if (
+      cached?.room === room &&
+      cached.redactionVersion === room.redactionVersion &&
+      cached.bundledRedactions === bundledRedactions(room)
+    )
+      return cached;
+    return undefined;
+  };
   return {
     read: (room: Room | null): number => {
       if (!room) return 0;
-      const cached = times.get(room.roomId);
-      // History recovery can silently redact placed events or add tombstones for bundle-only replies.
-      const { redactionVersion } = room;
-      const bundledRedactions = room.redactedBundledEdits?.size ?? 0;
-      if (
-        cached?.room === room &&
-        cached.redactionVersion === redactionVersion &&
-        cached.bundledRedactions === bundledRedactions
-      )
-        return cached.timestamp;
-      const timestamp = getRoomActivityTimestamp(room);
-      times.set(room.roomId, { room, redactionVersion, bundledRedactions, timestamp });
-      return timestamp;
+      const cached = current(room);
+      if (cached) return cached.timestamp;
+      const stamp = {
+        redactionVersion: room.redactionVersion,
+        bundledRedactions: bundledRedactions(room),
+      };
+      const updated = scanRoomActivity(room);
+      times.set(room.roomId, { room, ...stamp, ...updated });
+      return updated.timestamp;
     },
-    invalidate: (roomId?: string): void => {
-      if (roomId === undefined) times.clear();
-      else times.delete(roomId);
+    // An unchanged contributor can certify an edit or metadata update without scanning the room.
+    hasSameLatest: (room: Room, event: MatrixEvent | null | undefined): boolean => {
+      if (!event) return false;
+      const cached = current(room);
+      return (
+        !!cached &&
+        cached.latest === event &&
+        event.getTs() === cached.timestamp &&
+        isActivityMessageEvent(event, room)
+      );
+    },
+    invalidate: (roomId?: string) => {
+      if (roomId === undefined) return times.clear();
+      const before = times.get(roomId);
+      times.delete(roomId);
+      return before;
     },
   };
 };
@@ -238,9 +271,8 @@ export const useRoomActivityListener = (
         (section) => tracksActivity(section) && section.trackedRoomIds.has(roomId)
       );
 
-    const refreshTrackedSections = (roomId?: string): void => {
+    const publishTrackedSections = (roomId?: string): void => {
       const currentCache = cacheRef.current;
-      currentCache?.invalidate(roomId);
       for (const section of sectionsRef.current) {
         if (!tracksActivity(section)) continue;
         if (
@@ -260,19 +292,34 @@ export const useRoomActivityListener = (
         }
       }
     };
+    const refreshTrackedSections = (roomId?: string): void => {
+      cacheRef.current?.invalidate(roomId);
+      publishTrackedSections(roomId);
+    };
 
     const pending = new Map<Room, number>();
     const queueRefresh = (room: Room, ts = Infinity) => {
       // Drop the old value now, even if a route render gets ahead of the coalesced update.
-      cacheRef.current?.invalidate(room.roomId);
+      const currentCache = cacheRef.current;
+      const before = currentCache?.invalidate(room.roomId);
       const previous = pending.get(room);
       pending.set(room, Math.max(previous ?? 0, ts));
       if (previous !== undefined) return;
       queueMicrotask(() => {
         const latest = pending.get(room);
         pending.delete(room);
-        if (latest === Infinity || (latest && latest >= getRoomActivityTimestamp(room)))
+        if (latest !== Infinity && !(latest && latest >= getRoomActivityTimestamp(room))) return;
+        if (
+          before?.room === room &&
+          currentCache &&
+          currentCache === cacheRef.current &&
+          client.getRoom(room.roomId) === room
+        ) {
+          // Replacement and thread metadata events need not change the displayed room time.
+          if (currentCache.read(room) !== before.timestamp) publishTrackedSections(room.roomId);
+        } else {
           refreshTrackedSections(room.roomId);
+        }
       });
     };
     const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
@@ -327,8 +374,15 @@ export const useRoomActivityListener = (
         }
         queueRefresh(room);
       };
-      threadEvents.forEach((name) => room.on(name, onThread));
-      stopThreads.set(roomId, () => threadEvents.forEach((name) => room.off(name, onThread)));
+      const onUpdate = (thread: Thread) => {
+        // Placed activity changes have timeline events; this update also covers the SDK summary.
+        if (cache && cacheRef.current?.hasSameLatest(room, thread.replyToEvent)) return;
+        onThread(thread);
+      };
+      const handler = (name: (typeof threadEvents)[number]) =>
+        name === ThreadEvent.Update ? onUpdate : onThread;
+      threadEvents.forEach((name) => room.on(name, handler(name)));
+      stopThreads.set(roomId, () => threadEvents.forEach((name) => room.off(name, handler(name))));
     };
     watchedThreadRoomIds?.forEach(watchThreadRoom);
 
@@ -336,12 +390,13 @@ export const useRoomActivityListener = (
       if (room) refreshTrackedSections(room.roomId);
     };
 
-    const onEventChanged: MatrixEventHandlerMap[MatrixEventEvent.Decrypted] = (event) => {
+    const onEventChanged = (event: MatrixEvent, replacement = false) => {
       const roomId = event?.getRoomId?.();
       if (!roomId || !isTrackedRoom(roomId)) return;
       const room = client.getRoom(roomId);
       if (!room) return;
       if (cache) {
+        if (replacement && cacheRef.current?.hasSameLatest(room, event)) return;
         // Decryption and edits can make the previous latest event ineligible.
         queueRefresh(room);
         return;
@@ -363,7 +418,7 @@ export const useRoomActivityListener = (
     const core = listen(coreStops);
     core(RoomEvent.Timeline, onTimeline);
     core(RoomEvent.Redaction, onRedaction);
-    core(MatrixEventEvent.Decrypted, onEventChanged);
+    core(MatrixEventEvent.Decrypted, (event) => onEventChanged(event));
     const cacheStops: Array<() => void> = [];
     if (cache) {
       const onRoomChanged = (roomId: string) => {
@@ -391,7 +446,7 @@ export const useRoomActivityListener = (
         if (matchesEnum(event.getType(), EventType.RoomEncryption))
           refreshTrackedSections(state.roomId);
       });
-      cached(MatrixEventEvent.Replaced, onEventChanged);
+      cached(MatrixEventEvent.Replaced, (event) => onEventChanged(event, true));
     }
     const stopTrust = subscribeAgentTrust(refreshTrackedSections, client);
     return () => {

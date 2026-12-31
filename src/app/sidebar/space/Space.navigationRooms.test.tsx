@@ -15,6 +15,7 @@ import {
   RoomEvent,
   RoomStateEvent,
   Thread,
+  ThreadEvent,
 } from 'matrix-js-sdk';
 import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import { SPACE_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
@@ -1061,6 +1062,87 @@ describe('Space navigation', () => {
       expect(compostScans).not.toHaveBeenCalled();
     }
   );
+
+  it('only republishes sidebar activity when a streamed reply edit changes its timestamp contribution', async () => {
+    const { space, invited, joined } = rooms.ids;
+    const room = makeSdkRoom(joined);
+    const sibling = makeSdkRoom(invited);
+    const root = message(room, 100);
+    const reply = message(room, 300, root.getId());
+    const map = room.client.getEventMapper();
+    const receive = (...events: MatrixEvent[]) =>
+      addLive(room, ...events.map((event) => map(event.event)));
+    await act(async () => {
+      await addLive(sibling, message(sibling, 200));
+      await receive(root, reply);
+    });
+    const target = room.findEventById(reply.getId()!)!;
+    const updated = vi.fn();
+    const newReply = vi.fn();
+    const replaced = vi.fn();
+    room.on(ThreadEvent.Update, updated);
+    room.on(ThreadEvent.NewReply, newReply);
+    room.client.on(MatrixEventEvent.Replaced, (event) => {
+      replaced(event);
+      eventBus.emit(MatrixEventEvent.Replaced, event);
+    });
+
+    storeRoomOrder({ modes: { [space]: 'recent' }, showTimes: true });
+    renderSpace([space, invited, joined], { [invited]: [space], [joined]: [space] });
+    const original = [
+      [joined, 300],
+      [invited, 200],
+    ];
+    expect(rowsWithActivity()).toEqual(original);
+    shortcutCalls.length = 0;
+    const siblingScans = vi.spyOn(sibling, 'getThreads');
+    // The SDK looks up its synthetic receipt through getThreads, independently of activity.
+    vi.spyOn(room, 'addLocalEchoReceipt').mockImplementation(() => {});
+    const roomScans = vi.spyOn(room, 'getThreads');
+    const replacement = (ts: number, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        ...message(room, ts).event,
+        content: {
+          msgtype: 'm.text',
+          body: '* edit',
+          'm.new_content': content,
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: target.getId() },
+        },
+      });
+
+    for (const ts of [400, 500]) {
+      updated.mockClear();
+      replaced.mockClear();
+      const body = `Streaming ${ts}`;
+      await act(async () => receive(replacement(ts, { msgtype: 'm.text', body })));
+      expect(target.getContent().body).toBe(body);
+      expect(replaced).toHaveBeenCalledExactlyOnceWith(target);
+      expect(updated).toHaveBeenCalled();
+      expect(newReply).not.toHaveBeenCalled();
+      expect(rowsWithActivity()).toEqual(original);
+    }
+    expect(shortcutCalls).toEqual([]);
+    expect(roomScans).not.toHaveBeenCalled();
+
+    await act(async () =>
+      receive(
+        replacement(600, {
+          msgtype: 'm.notice',
+          body: 'Seedlings',
+          'io.mindroom.thread_summary': { version: 1, summary: 'Seedlings' },
+        })
+      )
+    );
+    expect(rowsWithActivity()).toEqual([
+      [invited, 200],
+      [joined, 100],
+    ]);
+    await act(async () =>
+      receive(replacement(700, { msgtype: 'm.text', body: 'Back to a reply' }))
+    );
+    expect(rowsWithActivity()).toEqual(original);
+    expect(siblingScans).not.toHaveBeenCalled();
+  });
 
   it('updates cached activity when decryption and viewer trust change whether a reply counts', async () => {
     const { space, joined } = rooms.ids;

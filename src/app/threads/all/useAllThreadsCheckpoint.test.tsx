@@ -6927,6 +6927,17 @@ const spaceListing = () => {
   const visit = coldVisit([ORCHARD], [ORCHARD]);
   const { room } = visit;
   vi.mocked(room.fetchRoomThreads).mockRestore();
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: ORCHARD,
+      event_id: '$create',
+      type: StateEvent.RoomCreate,
+      state_key: '',
+      sender: ME,
+      origin_server_ts: 100,
+      content: { creator: ME, room_version: '10' },
+    }),
+  ]);
   const response: IRoomEvent = {
     room_id: ORCHARD,
     event_id: '$root',
@@ -6934,23 +6945,13 @@ const spaceListing = () => {
     type: 'm.room.message',
     origin_server_ts: 100,
     content: { msgtype: 'm.text', body: 'Plant the lavender' },
-  };
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      ...response,
-      event_id: '$create',
-      type: StateEvent.RoomCreate,
-      state_key: '',
-      sender: ME,
-      content: { creator: ME, room_version: '10' },
-    }),
-  ]);
-  response.unsigned = {
-    'm.relations': {
-      'm.thread': {
-        count: 1,
-        current_user_participated: false,
-        latest_event: reply('$answer', 200, 'Use cedar').event,
+    unsigned: {
+      'm.relations': {
+        'm.thread': {
+          count: 1,
+          current_user_participated: false,
+          latest_event: reply('$answer', 200, 'Use cedar').event,
+        },
       },
     },
   };
@@ -6999,7 +7000,7 @@ it.each(['on reconnect', 'while disconnected'] as const)(
         ...projections,
         invalidateRoom: (snapshot) => {
           invalidated.push(snapshot.room);
-          projections.invalidateRoom(snapshot);
+          return projections.invalidateRoom(snapshot);
         },
       };
     });
