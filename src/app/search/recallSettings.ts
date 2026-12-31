@@ -95,14 +95,29 @@ const parse = (raw: string | null): RecallSettingsValue => {
 const values = new Map<string, { raw: string | null; value: RecallSettingsValue }>();
 const listeners = new Map<string, Set<() => void>>();
 const publish = (storageKey: string) => listeners.get(storageKey)?.forEach((notify) => notify());
+const consentRevisions = new Map<string, number>();
+const retireConsent = (storageKey: string) => {
+  if (listeners.has(storageKey))
+    consentRevisions.set(storageKey, (consentRevisions.get(storageKey) ?? 0) + 1);
+};
 const onStorage = (event: StorageEvent) => {
   if (event.storageArea && event.storageArea !== localStorage) return;
   // Retire the old approval identity even if another tab restored the same raw value.
   if (event.key === null) {
     values.clear();
-    listeners.forEach((_, storageKey) => publish(storageKey));
+    listeners.forEach((_, storageKey) => {
+      retireConsent(storageKey);
+      publish(storageKey);
+    });
   } else {
     values.delete(event.key);
+    // A sleeping tab can read Keywords for both events. Use Off to retire the old
+    // runtime, but only the current preference may authorize storage work.
+    if (
+      listeners.has(event.key) &&
+      (event.newValue === null || parse(event.newValue).mode === 'off')
+    )
+      retireConsent(event.key);
     publish(event.key);
   }
 };
@@ -122,6 +137,7 @@ export const setRecallSettings = (session: string, value: RecallSettingsValue) =
   const storageKey = recallSettingsKey(session);
   const remember = (raw: string | null) => {
     values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
+    if (value.mode === 'off') retireConsent(storageKey);
     publish(storageKey);
   };
   const encoded = JSON.stringify(value);
@@ -136,6 +152,7 @@ export const setRecallSettings = (session: string, value: RecallSettingsValue) =
 
 setRecallSettingsClearListener((storageKey) => {
   values.delete(storageKey);
+  retireConsent(storageKey);
   publish(storageKey);
 });
 
@@ -186,4 +203,14 @@ export const useRecallSettings = (session?: string) =>
     useCallback((notify) => subscribeRecallSettings(session, notify), [session]),
     () => getRecallSettings(session),
     () => OFF
+  );
+
+export const getRecallConsentRevision = (session?: string) =>
+  session ? (consentRevisions.get(recallSettingsKey(session)) ?? 0) : 0;
+
+export const useRecallConsentRevision = (session?: string) =>
+  useSyncExternalStore(
+    useCallback((notify) => subscribeRecallSettings(session, notify), [session]),
+    () => getRecallConsentRevision(session),
+    () => 0
   );

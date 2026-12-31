@@ -10,6 +10,7 @@ import {
   KnownMembership,
   MatrixEvent,
   Room,
+  RoomEvent,
   SyncState,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -18,6 +19,7 @@ import * as dbStore from '../event-store/cache/db/cacheStoreDb';
 import * as store from '../event-store/cache/recallRepository';
 import * as historyChanges from '../event-store/cache/historyCacheChanges';
 import * as attachments from '../event-store/cache/attachmentRepository';
+import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { putCachedAttachment } from '../event-store/cache/db/cacheStoreAttachments';
 import { collectEventAttachments } from '../matrix/protocol/eventAttachments';
 import {
@@ -89,8 +91,12 @@ const raw = (roomId: string, id: string, body: string) => ({
   type: 'm.room.message',
   content: { msgtype: 'm.text', body },
 });
-const fakeClient = (plainRooms: readonly string[], withEncrypted = false) => {
-  const mx = createClient({ baseUrl: 'https://example.test', userId: viewer, deviceId: 'TEST' });
+const fakeClient = (
+  plainRooms: readonly string[],
+  withEncrypted = false,
+  baseUrl = 'https://example.test'
+) => {
+  const mx = createClient({ baseUrl, userId: viewer, deviceId: 'TEST' });
   const rooms = [...plainRooms, ...(withEncrypted ? [encrypted] : [])].map((id) => {
     const room = new Room(id, mx, viewer);
     room.updateMyMembership(KnownMembership.Join);
@@ -167,9 +173,9 @@ const mountRecall = (mx: ReturnType<typeof createClient>) =>
     wrapper: wrapRecall(mx),
   });
 
-const recallLogin = () =>
+const recallLogin = (baseUrl = 'https://example.test') =>
   putSession({
-    baseUrl: 'https://example.test',
+    baseUrl,
     userId: viewer,
     deviceId: 'TEST',
     accessToken: 'fixture',
@@ -291,6 +297,161 @@ it('recovers a persisted Keywords choice after navigation interrupted the gate w
     clearRecallSettings(sessionId);
   }
 });
+
+it('reuses the peer index when a sleeping tab gets Off and Keywords after the rebuild', async () => {
+  const baseUrl = 'https://recall-sleeping.example.test';
+  const sessionId = recallLogin(baseUrl);
+  const key = recallSettingsKey(sessionId);
+  const keywords = '{"mode":"keywords"}';
+  const review = '{"mode":"keywords","review":true}';
+  const off = '{"mode":"off"}';
+  const change = (oldValue: string, newValue: string) =>
+    window.dispatchEvent(
+      new StorageEvent('storage', { key, oldValue, newValue, storageArea: localStorage })
+    );
+  localStorage.setItem(key, keywords);
+  await saveRoomEventsToCacheCommitted(sessionId, quiet, [
+    raw(quiet, '$original', 'original signal'),
+  ]);
+  const sleeping = mountRecall(fakeClient([quiet], false, baseUrl).mx);
+  let awake: ReturnType<typeof mountRecall> | undefined;
+  try {
+    const before = sleeping.result.current!.history;
+    await act(() => settled(before));
+    const oldStore = (await store.openRecallKeywordHistory(sessionId))!;
+    const query = parseRecallQuery('signal');
+    expect(await searchRanks(before, query, false)).toHaveLength(1);
+    act(() => {
+      localStorage.setItem(key, review);
+      change(keywords, review);
+    });
+    expect(sleeping.result.current!.history).toBe(before);
+    act(() => {
+      localStorage.setItem(key, keywords);
+      change(review, keywords);
+    });
+    expect(sleeping.result.current!.history).toBe(before);
+
+    localStorage.setItem(key, off);
+    awake = mountRecall(fakeClient([quiet], false, baseUrl).mx);
+    await vi.waitFor(async () =>
+      expect(await store.openRecallKeywordHistory(sessionId)).toBeUndefined()
+    );
+    expect((await oldStore.roomWork(quiet, 1))[0]).toBeUndefined();
+    awake.unmount();
+    // Room writes are durable, but the sleeping tab has handled neither the preference nor history notifications.
+    vi.spyOn(historyChanges, 'notifyHistoryCacheChange').mockImplementation(() => {});
+    await saveRoomEventsToCacheCommitted(sessionId, quiet, [raw(quiet, '$new', 'new signal')]);
+    localStorage.setItem(key, keywords);
+    awake = mountRecall(fakeClient([quiet], false, baseUrl).mx);
+    const rebuilt = awake.result.current!.history;
+    await act(() => settled(rebuilt));
+    const newStore = (await store.openRecallKeywordHistory(sessionId))!;
+    const [manifest] = await newStore.roomWork(quiet, 1);
+    expect(newStore.gate).not.toBe(oldStore.gate);
+    expect(manifest).toMatchObject({ count: 2, cursor: null });
+
+    const scan = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+    const ramScan = vi.spyOn(source, 'loadRoomOfflineEventBatch');
+    const project = vi.spyOn(projection, 'projectRecallBatch');
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    act(() => {
+      change(keywords, off);
+      change(off, keywords);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await act(async () => {
+      await vi.waitFor(async () => {
+        const history = sleeping.result.current!.history;
+        expect(await searchRanks(history, parseRecallQuery('new'), false)).toHaveLength(1);
+        expect(history.entries.size).toBe(0);
+      });
+    });
+    const reopened = (await store.openRecallKeywordHistory(sessionId))!;
+    expect(reopened.gate).toBe(newStore.gate);
+    expect((await reopened.roomWork(quiet, 1))[0]).toEqual(manifest);
+    for (const probe of [scan, ramScan, project]) expect(probe).not.toHaveBeenCalled();
+  } finally {
+    awake?.unmount();
+    sleeping.unmount();
+    removeSession(sessionId);
+    clearRecallSettings(sessionId);
+  }
+});
+
+it('withholds held results before a tab handles a peer Off event', async () => {
+  const baseUrl = 'https://recall-off.example.test';
+  const sessionId = recallLogin(baseUrl);
+  const key = recallSettingsKey(sessionId);
+  localStorage.setItem(key, '{"mode":"keywords"}');
+  await saveRoomEventsToCacheCommitted(sessionId, quiet, [
+    raw(quiet, '$private', 'private signal'),
+  ]);
+  const mounted = mountRecall(fakeClient([quiet], false, baseUrl).mx);
+  try {
+    const { history } = mounted.result.current!;
+    await act(() => settled(history));
+    const query = parseRecallQuery('private');
+    const [rank] = (await searchRanks(history, query, false))!;
+    const entry = (await history.resolve([rank!.key])).get(rank!.key)!;
+    expect(history.current(entry)).toBe(true);
+    localStorage.setItem(key, '{"mode":"off"}');
+    expect(history.current(entry)).toBe(false);
+    expect(await history.resolve([rank!.key])).toEqual(new Map());
+    expect(await history.search(query, false)).toBeUndefined();
+  } finally {
+    mounted.unmount();
+    removeSession(sessionId);
+    clearRecallSettings(sessionId);
+  }
+});
+
+it.each(['leave', 'delete'] as const)(
+  'erases the room index once on %s while dropping the view immediately',
+  async (loss) => {
+    const {
+      mx,
+      rooms: [room],
+    } = fakeClient([quiet], false, `https://recall-${loss}.example.test`);
+    const engine = createSyncEngine({ mx });
+    engine.start();
+    const { sessionId } = engine;
+    await saveRoomEventsToCacheCommitted(sessionId, quiet, [
+      raw(quiet, '$cached', 'retained signal'),
+    ]);
+    const history = start(mx, sessionId);
+    try {
+      await settled(history);
+      const access = (await store.openRecallKeywordHistory(sessionId))!;
+      expect((await access.roomWork(quiet, 1))[0]?.count).toBe(1);
+      const [rank] = (await searchRanks(history, parseRecallQuery('retained'), false))!;
+      const entry = (await history.resolve([rank!.key])).get(rank!.key)!;
+      const notify = vi.spyOn(historyChanges, 'notifyHistoryCacheChange');
+      if (loss === 'delete') {
+        vi.mocked(mx.getRoom).mockReturnValue(null);
+        vi.mocked(mx.getRooms).mockReturnValue([]);
+        mx.emit(ClientEvent.DeleteRoom, quiet);
+      } else {
+        room!.updateMyMembership(KnownMembership.Leave);
+        mx.emit(RoomEvent.MyMembership, room!, KnownMembership.Leave, KnownMembership.Join);
+      }
+      expect(history.current(entry)).toBe(false);
+      expect(history.coverage().rooms).toBe(0);
+      // The read waits for queued Recall purges, so a second writer cannot escape the count.
+      await store.readRecallVectorBlock(sessionId, quiet);
+      expect((await access.roomWork(quiet, 1))[0]).toBeUndefined();
+      expect(
+        notify.mock.calls.filter(
+          ([id, change]) => id === sessionId && change.roomId === quiet && change.ids === null
+        )
+      ).toHaveLength(1);
+    } finally {
+      history.stop();
+      engine.stop();
+      await deleteCacheStoreDb(sessionId);
+    }
+  }
+);
 
 it.each(['logout', 'cache reset', 'settings clear', 'unmount', 'cross-tab Off'] as const)(
   'does not reopen a closed gate if %s supersedes a queued recovery',

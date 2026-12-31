@@ -1,6 +1,7 @@
 import {
   ClientEvent,
   EventType,
+  KnownMembership,
   type MatrixEvent,
   MatrixEventEvent,
   RoomEvent,
@@ -279,7 +280,13 @@ export function startRecallHistory(
     rooms.forEach((scan, id) => {
       if (roomCurrent(scan)) return;
       const room = mx.getRoom(id);
-      if (!isClientDeactivated(mx) && (!room || !recallRoomVisible(mx, room))) {
+      // The sync engine owns membership loss and deletion, even without a mounted search.
+      if (
+        !isClientDeactivated(mx) &&
+        room &&
+        matchesEnum(room.getMyMembership(), KnownMembership.Join) &&
+        !recallRoomVisible(mx, room)
+      ) {
         void discardRecallRoom(sessionId, id).catch(() => undefined);
       }
       dropRoom(scan);
@@ -461,6 +468,7 @@ export function startRecallHistory(
       );
       const allowance = await availableSpace();
       if (!projectionCurrent()) return false;
+      if (!keywordActive()) return false;
       if (!allowance || allowance.bytes <= 0) {
         park(scan, durable.disk, durable.basis);
         return true;
@@ -561,7 +569,11 @@ export function startRecallHistory(
     const store = await openStorage();
     if (!store || !roomCurrent(scan)) return;
     const signature = await keywordSignature(mx, scan.room, ignored);
-    const state = await store.beginRoom(scan.room.roomId, signature, () => roomCurrent(scan));
+    const state = await store.beginRoom(
+      scan.room.roomId,
+      signature,
+      () => keywordActive() && roomCurrent(scan)
+    );
     if (!state || !roomCurrent(scan)) return;
     scan.disk = { store, state, check: true };
     mask(scan, scan.pending);
@@ -985,7 +997,8 @@ export function startRecallHistory(
   mx.on(MatrixEventEvent.Decrypted, onEvent);
   const current = (entry: RecallEntry) => {
     const scan = rooms.get(entry.roomId);
-    if (!scan?.ready || !roomCurrent(scan) || ignored.has(entry.sender)) return false;
+    if (!keywordActive() || !scan?.ready || !roomCurrent(scan) || ignored.has(entry.sender))
+      return false;
     if (entry.sourceIds.some((id) => scan.removed.has(id) || isKnownRedactedEventId(scan.room, id)))
       return false;
     if (entries.has(entry.key)) return entries.get(entry.key) === entry;
@@ -1022,8 +1035,10 @@ export function startRecallHistory(
     return { store, manifests, accept, selected };
   };
   const search = async (query: RecallQuery, titlesOnly: boolean) => {
+    if (!keywordActive()) return undefined;
     const result = await worker.send({ action: 'search', query, titlesOnly });
-    if (result?.unavailable && !signal.aborted) {
+    if (!keywordActive()) return undefined;
+    if (result?.unavailable) {
       rooms.forEach(fallback);
       storage = undefined;
       schedule();
@@ -1036,6 +1051,7 @@ export function startRecallHistory(
       .filter((scan) => roomCurrent(scan) && !scan.encrypted && scan.ready)
       .map((scan) => scan.room.roomId);
   const resolve = async (keys: string[], context = false) => {
+    if (!keywordActive()) return new Map<string, RecallEntry>();
     const { store, manifests, accept, selected } = storageSnapshot();
     try {
       const rows = store
@@ -1059,6 +1075,7 @@ export function startRecallHistory(
     }
   };
   const semanticCandidates = async (before?: KeywordTimeCursor) => {
+    if (!keywordActive()) return { entries: [], next: undefined };
     const { store, manifests, accept } = storageSnapshot();
     if (!store) return { entries: [], next: undefined };
     const { entries, next } = await store.newestEntries(manifests, DISK_PAGE, before);

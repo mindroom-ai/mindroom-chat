@@ -14,12 +14,14 @@ import { purgeRecallVectors } from '../event-store/cache/eventRepository';
 import { startRecallHistory, type RecallHistory } from './recallHistory';
 import { createRecallMeaning, type RecallMeaning } from './recallMeaning';
 import {
+  getRecallConsentRevision,
   getRecallSettings,
   recallKeywordsPersisted,
   recallSessionId,
   recallUnchosen,
   reserveRecallOptOut,
   setRecallSettings,
+  useRecallConsentRevision,
   useRecallSettings,
   type RecallApproval,
   type RecallSettingsValue,
@@ -225,6 +227,7 @@ export function RecallFeature() {
   const mx = useMatrixClient();
   const session = recallSessionId(mx);
   const settings = useRecallSettings(session);
+  const consentRevision = useRecallConsentRevision(session);
   // This lifecycle owner does not render history entries or coverage.
   const { runtime } = useRecallSnapshot(mx, runtimeRevisions);
   const authority = useAuthoritativeClientConfig();
@@ -237,12 +240,14 @@ export function RecallFeature() {
   const { origins, pending } = useRecallOrigins(approval?.kind === 'mindroom' || !!auto);
   useEffect(() => {
     if (!session || !hasRecallLogin(mx, session)) return;
+    const current = () =>
+      getRecallConsentRevision(session) === consentRevision && hasRecallLogin(mx, session);
     if (!enabled) {
       let active = true;
       void configureRecallKeywords(
         session,
         false,
-        () => active && hasRecallLogin(mx, session) && getRecallSettings(session).mode === 'off'
+        () => active && current() && getRecallSettings(session).mode === 'off'
       ).catch(() => undefined);
       return () => {
         active = false;
@@ -259,7 +264,7 @@ export function RecallFeature() {
       (key) => runtimes.get(mx)?.meaning?.remove(key),
       () => scanRoom(),
       {
-        current: () => hasRecallLogin(mx, session) && getRecallSettings(session).mode !== 'off',
+        current: () => current() && getRecallSettings(session).mode !== 'off',
         restore: () => recallKeywordsPersisted(session),
       }
     );
@@ -280,7 +285,7 @@ export function RecallFeature() {
       unlisten();
       clear();
     };
-  }, [enabled, mx, session]);
+  }, [consentRevision, enabled, mx, session]);
   useEffect(() => {
     if (runtime && runtime.failedChoice !== settings) runtime.failedChoice = undefined;
     const previous = previousApproval.get(mx);
