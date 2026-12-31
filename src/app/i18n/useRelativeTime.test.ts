@@ -213,8 +213,10 @@ describe('useRelativeTime', () => {
     const ts = Date.now() - daysToMs(7) + 1;
     const onRender = vi.fn<(value: string) => void>();
     const card = React.createElement(Harness, { ts, format: 'compact', onRender });
-    const view = (mode: 'visible' | 'hidden') =>
-      React.createElement(React.Activity, { mode, children: card });
+    const view = (mode: 'visible' | 'hidden') => {
+      const props: React.ComponentProps<typeof React.Activity> = { mode, children: card };
+      return React.createElement(React.Activity, props);
+    };
 
     render(view('visible'));
     expect(onRender).toHaveBeenLastCalledWith('6d');
