@@ -126,7 +126,8 @@ export const createSyncEngine = ({
   subscribePrefetchConfig,
   connection,
 }: CreateSyncEngineOptions): SyncEngine => {
-  const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
+  const userId = mx.getSafeUserId();
+  const sessionId = createSessionId(mx.getHomeserverUrl(), userId);
 
   const effectiveScheduler = scheduler ?? createBackfillScheduler({ mx });
   const effectivePersist = persist ?? createEnginePersistFacade({ sessionId });
@@ -221,13 +222,13 @@ export const createSyncEngine = ({
   };
 
   type MembershipCheckReason = 'event' | 'retry' | 'observed';
-  let recheckMembership: ((reason?: MembershipCheckReason) => void) | undefined;
+  let membership: ReturnType<typeof membershipRecheck> | undefined;
   const membershipRecheck = () => {
     let pending = false;
     let again: Exclude<MembershipCheckReason, 'retry'> | undefined;
     let retry = false;
     const attempted = new Map<string, string>();
-    const active = () => recheckMembership === check;
+    const active = () => membership?.check === check;
     const verify = async (onlyNew: boolean) => {
       const losses = await readRecallMembershipLosses(sessionId);
       if (!active() || !losses?.length) return;
@@ -283,12 +284,15 @@ export const createSyncEngine = ({
       )
         check('observed');
     };
-    return { check, observeRecallLoss };
+    const observeJoin = (roomId: string) => {
+      if (attempted.delete(roomId)) check('observed');
+    };
+    return { check, observeRecallLoss, observeJoin };
   };
 
   const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current, previous, data) => {
     if (current === SyncState.Syncing && data?.nextSyncToken)
-      recheckMembership?.(previous === current ? 'retry' : 'event');
+      membership?.check(previous === current ? 'retry' : 'event');
     const enteredLiveMode = !liveMode && isLiveSyncState(current);
     if (enteredLiveMode) liveMode = true;
     const prepared = current === SyncState.Prepared;
@@ -316,7 +320,7 @@ export const createSyncEngine = ({
       void discardRecallRoom(sessionId, room.roomId, true).catch(() => undefined);
       if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
     }
-    if (isJoined && !wasJoined && mx.getSyncState() === SyncState.Syncing) recheckMembership?.();
+    if (isJoined && !wasJoined && mx.getSyncState() === SyncState.Syncing) membership?.check();
     if (liveMode && isJoined !== wasJoined) offline.recheck();
   };
 
@@ -378,10 +382,30 @@ export const createSyncEngine = ({
     dispatchTimelineWrite(event, room);
   };
 
-  const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
+  const handleRoomState = (event: MatrixEvent, state: RoomState, previous: MatrixEvent | null) => {
     if (matchesEnum(event.getType(), StateEvent.RoomEncryption) && event.getStateKey() === '') {
       void scrubAllThreadsPlaintext(sessionId, state.roomId);
+      return;
     }
+    const id = event.getId();
+    if (
+      !id ||
+      previous?.getId() === id ||
+      event.status ||
+      !matchesEnum(event.getType(), StateEvent.RoomMember) ||
+      event.getStateKey() !== userId ||
+      !matchesEnum(event.getContent().membership, KnownMembership.Join) ||
+      mx.getSyncState() !== SyncState.Syncing
+    )
+      return;
+    // Sync can fold a leave and rejoin into one current-state update without a membership transition.
+    const room = mx.getRoom(state.roomId);
+    if (
+      room?.currentState === state &&
+      matchesEnum(room.getMyMembership(), KnownMembership.Join) &&
+      state.getStateEvents(StateEvent.RoomMember, userId) === event
+    )
+      membership?.observeJoin(state.roomId);
   };
 
   const handleDecrypted = (event: MatrixEvent) => {
@@ -455,7 +479,7 @@ export const createSyncEngine = ({
       matchesEnum(room.getMyMembership?.(), KnownMembership.Join) &&
       mx.getSyncState() === SyncState.Syncing
     )
-      recheckMembership?.();
+      membership?.check();
     if (before !== room && room.hasEncryptionStateEvent?.())
       void scrubAllThreadsPlaintext(sessionId, room.roomId);
   };
@@ -481,10 +505,9 @@ export const createSyncEngine = ({
     if (previous && previous.stop !== stop) previous.stop();
     started = true;
     mx.getRooms?.().forEach(trackRoom);
-    const { check, observeRecallLoss } = membershipRecheck();
-    recheckMembership = check;
-    activeSyncEngines.set(mx, { stop, observeRecallLoss });
-    if (mx.getSyncState() === SyncState.Syncing) recheckMembership();
+    membership = membershipRecheck();
+    activeSyncEngines.set(mx, { stop, observeRecallLoss: membership.observeRecallLoss });
+    if (mx.getSyncState() === SyncState.Syncing) membership.check();
     mx.on(ClientEvent.Room, trackRoom);
     mx.on(ClientEvent.Room, effectiveGapTracker.handleRoomStored);
     mx.on(ClientEvent.NewJoinedRoomTimeline, effectiveGapTracker.handleNewJoinedRoom);
@@ -510,7 +533,7 @@ export const createSyncEngine = ({
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(ClientEvent.Event, handleUnplacedEvent);
     mx.on(RoomEvent.Redaction, handleRedaction);
-    mx.on(RoomStateEvent.Events, handleEncryptionState);
+    mx.on(RoomStateEvent.Events, handleRoomState);
     mx.on(RoomEvent.TimelineReset, handleTimelineReset);
     mx.on(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
     mx.on(MatrixEventEvent.Decrypted, handleDecrypted);
@@ -535,7 +558,7 @@ export const createSyncEngine = ({
   const stop = () => {
     if (!started) return;
     started = false;
-    recheckMembership = undefined;
+    membership = undefined;
     if (activeSyncEngines.get(mx)?.stop === stop) activeSyncEngines.delete(mx);
 
     try {
@@ -556,7 +579,7 @@ export const createSyncEngine = ({
       mx.removeListener(RoomEvent.MyMembership, handleMembership);
       mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
-      mx.removeListener(RoomStateEvent.Events, handleEncryptionState);
+      mx.removeListener(RoomStateEvent.Events, handleRoomState);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
       mx.removeListener(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
       mx.removeListener(MatrixEventEvent.Decrypted, handleDecrypted);

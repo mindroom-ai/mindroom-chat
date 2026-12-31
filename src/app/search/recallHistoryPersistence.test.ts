@@ -12,6 +12,7 @@ import {
   MatrixEvent,
   Room,
   RoomEvent,
+  RoomStateEvent,
   SyncState,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -2465,12 +2466,28 @@ it('can rebuild a joined room after ordinary history derivative discard', async 
   }
 });
 
-it.each(['notice', 'missed', 'denied', 'restart'] as const)(
+it.each(['notice', 'missed', 'denied', 'in-flight', 'restart'] as const)(
   'rechecks a delayed loss without another local membership transition (%s)',
   async (mode) => {
     const base = `https://delayed-membership-${mode}.example.test`;
     const late = fakeClient([quiet], false, base);
     const peer = fakeClient([quiet], false, base);
+    const room = peer.rooms[0]!;
+    peer.mx.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomEvent.MyMembership]);
+    const join = (id: string, user = viewer) => {
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          ...raw(quiet, id, ''),
+          sender: user,
+          type: 'm.room.member',
+          state_key: user,
+          content: { membership: 'join' },
+        }),
+      ]);
+      room.recalculate();
+    };
+    join('$original-join');
+    const transitions = vi.fn();
     const authority = createSyncEngine({ mx: late.mx });
     const engine = createSyncEngine({ mx: peer.mx });
     const session = engine.sessionId;
@@ -2517,6 +2534,15 @@ it.each(['notice', 'missed', 'denied', 'restart'] as const)(
       expect(peer.rooms[0]!.getMyMembership()).toBe(KnownMembership.Join);
       expect(peer.mx.getSyncState()).toBe(SyncState.Syncing);
       await vi.waitFor(() => expect(first).toHaveBeenCalledOnce());
+      const denied = mode === 'denied' || mode === 'in-flight';
+      if (denied) peer.mx.on(RoomEvent.MyMembership, transitions);
+      const coalesced = deferred<{ joined_rooms: string[] }>();
+      if (mode === 'in-flight') {
+        first.mockReturnValue(coalesced.promise);
+        join('$coalesced-join');
+        join('$coalesced-join');
+        expect(first).toHaveBeenCalledOnce();
+      }
       if (mode === 'restart') {
         engine.stop();
         second.resolve({ joined_rooms: [quiet] });
@@ -2528,8 +2554,8 @@ it.each(['notice', 'missed', 'denied', 'restart'] as const)(
         await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2));
         expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined();
         restarted.resolve({ joined_rooms: [quiet] });
-      } else second.resolve({ joined_rooms: mode === 'denied' ? [] : [quiet] });
-      if (mode !== 'denied') {
+      } else second.resolve({ joined_rooms: denied ? [] : [quiet] });
+      if (!denied) {
         await vi.waitFor(async () =>
           expect(await searchRanks(history, query, false)).toMatchObject([{ key }])
         );
@@ -2541,7 +2567,29 @@ it.each(['notice', 'missed', 'denied', 'restart'] as const)(
         expect(await searchRanks(history, query, false)).toEqual([]);
         expect(await history.resolve([key])).toEqual(new Map());
         expect(await store.readRecallMembershipLoss(session, quiet)).toBeDefined();
-        expect(first).toHaveBeenCalledOnce();
+        if (mode === 'denied') {
+          expect(first).toHaveBeenCalledOnce();
+          join('$original-join');
+          join('$another-member', writer);
+          expect(await searchRanks(history, query, false)).toEqual([]);
+          expect(first).toHaveBeenCalledOnce();
+          first.mockReturnValue(coalesced.promise);
+          join('$coalesced-join');
+          join('$coalesced-join');
+        }
+        await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(2));
+        expect(await searchRanks(history, query, false)).toEqual([]);
+        coalesced.resolve({ joined_rooms: [] });
+        join('$coalesced-join');
+        expect(await searchRanks(history, query, false)).toEqual([]);
+        expect(first).toHaveBeenCalledTimes(2);
+        first.mockResolvedValue({ joined_rooms: [quiet] });
+        join('$confirmed-join');
+        await vi.waitFor(async () =>
+          expect(await searchRanks(history, query, false)).toMatchObject([{ key }])
+        );
+        expect(first).toHaveBeenCalledTimes(3);
+        expect(transitions).not.toHaveBeenCalled();
       }
     } finally {
       history.stop();
