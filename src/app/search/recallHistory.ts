@@ -63,7 +63,7 @@ import {
   type KeywordRoom,
   type KeywordSourceWrite,
 } from '../event-store/cache/keywordEntries';
-import { getSyncedEdit } from '../matrix/client/syncedEdits';
+import { forEachSyncedEdit, getSyncedEdit } from '../matrix/client/syncedEdits';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
 import {
   keywordKeys,
@@ -386,6 +386,7 @@ export function startRecallHistory(
       dropRoom(scan);
     });
     const seedRooms: (() => void)[] = [];
+    const seedEdits = new Map<string, RoomScan>();
     for (const room of mx.getRooms()) {
       if (rooms.has(room.roomId) || fenced.has(room.roomId) || !recallRoomVisible(mx, room))
         continue;
@@ -429,6 +430,7 @@ export function startRecallHistory(
         epoch: 0,
       };
       rooms.set(roomId, scan);
+      if (!previous && scan.confirmed) seedEdits.set(roomId, scan);
       const titlesChanged = (redacted?: ReadonlySet<string>) => {
         if (!roomCurrent(scan)) return;
         const next = getThreadSummaryStateSnapshot(sessionId, roomId);
@@ -448,6 +450,18 @@ export function startRecallHistory(
       seedRooms.push(() => {
         titlesChanged();
         if (!previous?.disk) seedLive(scan);
+      });
+    }
+    if (seedEdits.size && keywordActive()) {
+      // An unopened thread's edit may have arrived before Recall and be on no timeline.
+      // Check the target's receipt first so an already folded edit does not need projection.
+      forEachSyncedEdit(mx, (edit, target) => {
+        const roomId = edit.getRoomId();
+        const scan = roomId ? seedEdits.get(roomId) : undefined;
+        const id = edit.getId();
+        if (scan && id && !edit.status && !isKnownRedactedEventId(scan.room, id)) {
+          scan.pending.add(target);
+        }
       });
     }
     seedRooms.forEach((seed) => seed());
@@ -862,19 +876,35 @@ export function startRecallHistory(
         return true;
       });
     }
+    const consume = (id: string, event: MatrixEvent) =>
+      observeKeywordSource(id, event).then((seen) => ({ seen, event }));
     const consumed =
       disk && !ram
         ? await Promise.all(
             ids.flatMap((id) => {
               const event = scan.live.get(id);
-              return event
-                ? [observeKeywordSource(id, event).then((seen) => ({ seen, event }))]
-                : [];
+              const inputs = event ? [consume(id, event)] : [];
+              // A pre-mount edit can affect projection without having passed through onEvent.
+              const edit = pressure ? undefined : getSyncedEdit(id, mx);
+              const editId = edit?.getId();
+              if (
+                edit &&
+                editId &&
+                !edit.status &&
+                edit.getRoomId() === roomId &&
+                !scan.live.has(editId) &&
+                !scan.observed.has(editId) &&
+                !scan.removed.has(editId) &&
+                !isKnownRedactedEventId(scan.room, editId)
+              ) {
+                inputs.push(consume(editId, edit));
+              }
+              return inputs;
             })
           )
         : [];
     if (!projectionCurrent()) return requeue();
-    if (disk && !pressure && !ram) mask(scan, dirty);
+    if (disk && !pressure && !ram) mask(scan, [...dirty, ...consumed.map(({ seen }) => seen.id)]);
     for (const id of ramIds ?? dirty)
       for (const key of keywordKeys(roomId, id))
         if (!ram || entries.get(key)?.encrypted) remove(scan, key);

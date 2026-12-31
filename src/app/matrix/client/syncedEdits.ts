@@ -177,6 +177,18 @@ export const getSyncedEdit = (eventId: string, mx?: MatrixClient): MatrixEvent |
   return edit && !edit.isRedacted() && !isRedactedBundledEdit(edit) ? edit : undefined;
 };
 
+/** Visit the current client's bounded edit cache without subscribing to future edits. */
+export const forEachSyncedEdit = (
+  mx: MatrixClient,
+  visit: (edit: MatrixEvent, targetId: string) => void
+) => {
+  if (mx !== client) return;
+  for (const targetId of newestEdits.keys()) {
+    const edit = getSyncedEdit(targetId, mx);
+    if (edit) visit(edit, targetId);
+  }
+};
+
 /** Whether the client can read `edit`: sent in the clear, or decrypted. */
 const isReadable = (edit: MatrixEvent): boolean =>
   !edit.isEncrypted?.() || (!!edit.getClearContent?.() && !edit.isDecryptionFailure?.());

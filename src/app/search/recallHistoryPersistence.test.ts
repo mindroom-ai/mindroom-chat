@@ -2220,26 +2220,155 @@ it.each(['exact', 'wrong wire'] as const)(
   }
 );
 
+const unopenedThread = () => {
+  const {
+    mx,
+    rooms: [room],
+  } = fakeClient([quiet]);
+  const root = new MatrixEvent(raw(quiet, '$root', 'thread root'));
+  const threadRelation = { rel_type: 'm.thread', event_id: root.getId()! };
+  const reply = new MatrixEvent({
+    ...raw(quiet, '$reply', 'original ibis'),
+    content: { msgtype: 'm.text', body: 'original ibis', 'm.relates_to': threadRelation },
+  });
+  const edit = new MatrixEvent(replacement(quiet, '$edit', reply.getId()!, 'revised egret'));
+  const deliver = (event: MatrixEvent) => {
+    room!.processThreadedEvents([event], false);
+    mx.emit(ClientEvent.Event, event);
+  };
+  const watch = () => {
+    const support = Thread.hasServerSideSupport;
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const stopSyncedEdits = keepSyncedEdits(mx);
+    const stopWatchingThreads = keepUnopenedThreadEditsShown(mx);
+    return () => {
+      stopWatchingThreads();
+      stopSyncedEdits();
+      Thread.hasServerSideSupport = support;
+    };
+  };
+  return { mx, room: room!, root, reply, edit, threadRelation, deliver, watch };
+};
+
+it.each(['unsaved', 'already saved', 'other client'] as const)(
+  'reopens clean postings after an unopened-thread edit arrives before Recall (%s)',
+  async (mode) => {
+    const session = `persistent-keyword-premount-${mode}`;
+    const { mx, room, root, reply, edit, deliver, watch } = unopenedThread();
+    const rootId = root.getId()!;
+    const replyId = reply.getId()!;
+    const editId = edit.getId()!;
+    const key = recallTargetKey('message', quiet, replyId);
+    const saved = mode === 'already saved';
+    expect(
+      await saveThreadEventsToCacheCommitted(session, quiet, rootId, [
+        reply.event,
+        ...(saved ? [edit.event] : []),
+      ])
+    ).toBe(true);
+    await seedHistory(fakeClient([quiet]).mx, session);
+    const disk = (await store.openRecallKeywordHistory(session))!;
+    const clean = await disk.roomWork(quiet, DISK_PAGE);
+    expect(clean).toMatchObject([{ cursor: null, count: 1 }, []]);
+    const db = (await openCacheStore(session))!;
+    const durableDocs = () =>
+      requestResult(db.transaction(KEYWORD_DOCS).objectStore(KEYWORD_DOCS).getAll());
+    const cleanDocs = await durableDocs();
+
+    const stopWatching = watch();
+    let history: ReturnType<typeof start> | undefined;
+    try {
+      // The unopened thread's root is off the latest page and its reply never enters that page.
+      const recent = Array.from(
+        { length: 200 },
+        (_, i) =>
+          new MatrixEvent({
+            ...raw(quiet, `$recent-${i}`, ''),
+            type: EventType.RoomTopic,
+            state_key: '',
+            content: { topic: 'Recent room state' },
+          })
+      );
+      await room.addLiveEvents([root, ...recent], { addToState: false });
+      deliver(reply);
+      deliver(edit);
+      if (!saved) {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        reportCacheWriteError('fixture', new DOMException('Full', 'QuotaExceededError'));
+        expect(await saveThreadEventsToCacheCommitted(session, quiet, rootId, [edit.event])).toBe(
+          false
+        );
+        resetCacheHealthForTesting();
+      }
+      await vi.waitFor(() => expect(reply.replacingEvent()).toBe(edit));
+      expect(room.getThread(rootId)?.initialEventsFetched).toBe(false);
+      expect(room.findEventById(editId)).toBeUndefined();
+      expect(room.getLiveTimeline().getEvents().slice(-200)).not.toContain(reply);
+      expect(room.getLiveTimeline().getEvents().slice(-200)).not.toContain(root);
+      expect(getSyncedEdit(replyId, mx)).toBe(edit);
+
+      const replay = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+      const archive = vi.spyOn(source, 'loadRoomOfflineEventBatch');
+      const read = vi.spyOn(source, 'loadCachedEventsAcrossRoomScopes');
+      const client = mode === 'other client' ? fakeClient([quiet]).mx : mx;
+      const reopened = (history = start(client, session));
+      await settled(reopened);
+      const revised = mode !== 'other client';
+      expect
+        .soft(await searchRanks(reopened, parseRecallQuery('ibis'), false))
+        .toMatchObject(revised ? [] : [{ key }]);
+      expect
+        .soft(await searchRanks(reopened, parseRecallQuery('egret'), false))
+        .toMatchObject(revised ? [{ key }] : []);
+      expect(replay).not.toHaveBeenCalled();
+      expect(archive).not.toHaveBeenCalled();
+      if (mode === 'unsaved') {
+        expect.soft(reopened.entries.get(key)).toMatchObject({ text: 'revised egret' });
+        const { receipts } = await disk.reconcileSources(quiet, [replyId, editId], []);
+        expect(receipts.has(editId)).toBe(false);
+        expect(receipts.get(replyId)?.bundle).toBeUndefined();
+      } else {
+        expect(reopened.entries.size).toBe(0);
+        expect(read).not.toHaveBeenCalled();
+      }
+      expect(await disk.roomWork(quiet, DISK_PAGE)).toEqual(clean);
+      expect(await durableDocs()).toEqual(cleanDocs);
+      if (mode === 'unsaved') {
+        // After pruning, a newer wrong-sender edit can displace the only readable revision.
+        room.getThread(rootId)!.getUnfilteredTimelineSet().removeEvent(replyId);
+        expect(room.findEventById(replyId)).toBeUndefined();
+        const foreign = new MatrixEvent({
+          ...replacement(quiet, '$foreign', replyId, 'foreign curlew'),
+          sender: viewer,
+          origin_server_ts: edit.getTs() + 1,
+        });
+        deliver(foreign);
+        expect(getSyncedEdit(replyId, mx)).toBe(foreign);
+        const control = new MatrixEvent(raw(quiet, '$control', 'live heron'));
+        await room.addLiveEvents([control], { addToState: false });
+        mx.emit(ClientEvent.Event, control);
+        await vi.waitFor(async () => {
+          expect(await searchRanks(reopened, parseRecallQuery('heron'), false)).toHaveLength(1);
+        });
+        expect(await searchRanks(reopened, parseRecallQuery('ibis'), false)).toEqual([]);
+        expect(await searchRanks(reopened, parseRecallQuery('curlew'), false)).toEqual([]);
+      }
+    } finally {
+      history?.stop();
+      stopWatching();
+      resetCacheHealthForTesting();
+    }
+  }
+);
+
 it.each(['power levels', 'changed trust', 'ignored users'] as const)(
   'preserves an unopened-thread edit across a room refresh (%s)',
   async (mode) => {
     const session = `persistent-keyword-overlay-refresh-${mode}`;
-    const {
-      mx,
-      rooms: [room],
-    } = fakeClient([quiet]);
+    const { mx, room, root, reply, edit, threadRelation, deliver, watch } = unopenedThread();
     const agent = '@helper:example.test';
-    const root = new MatrixEvent(raw(quiet, '$root', 'thread root'));
-    const threadRelation = { rel_type: 'm.thread', event_id: root.getId()! };
-    const reply = new MatrixEvent({
-      ...raw(quiet, '$reply', 'original ibis'),
-      content: {
-        msgtype: 'm.text',
-        body: 'original ibis',
-        'm.relates_to': threadRelation,
-      },
-    });
-    const edit = new MatrixEvent(replacement(quiet, '$edit', reply.getId()!, 'revised egret'));
     const control = new MatrixEvent({
       ...raw(quiet, '$control', 'scheduled curlew'),
       sender: agent,
@@ -2255,20 +2384,12 @@ it.each(['power levels', 'changed trust', 'ignored users'] as const)(
       raw(quiet, '$archive', 'archived albatross'),
     ]);
     await saveThreadEventsToCacheCommitted(session, quiet, root.getId()!, [reply.event]);
-    const support = Thread.hasServerSideSupport;
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    Thread.hasServerSideSupport = FeatureSupport.Stable;
     installEventContentGuard();
-    mx.reEmitter.reEmit(room!, [RoomStateEvent.Events]);
+    mx.reEmitter.reEmit(room, [RoomStateEvent.Events]);
     const stopTrust = registerTrustClient(mx);
-    const stopSyncedEdits = keepSyncedEdits(mx);
-    const stopWatchingThreads = keepUnopenedThreadEditsShown(mx);
+    const stopWatching = watch();
     const history = start(mx, session);
     const ranks = (query: string) => searchRanks(history, parseRecallQuery(query), false);
-    const deliver = (event: MatrixEvent) => {
-      room!.processThreadedEvents([event], false);
-      mx.emit(ClientEvent.Event, event);
-    };
     try {
       await settled(history);
       expect(await ranks('ibis')).toMatchObject([{ key }]);
@@ -2279,16 +2400,16 @@ it.each(['power levels', 'changed trust', 'ignored users'] as const)(
       expect(
         await saveThreadEventsToCacheCommitted(session, quiet, root.getId()!, [edit.event])
       ).toBe(false);
-      await room!.addLiveEvents([root], { addToState: false });
+      await room.addLiveEvents([root], { addToState: false });
       deliver(reply);
       if (mode !== 'power levels') deliver(control);
       deliver(edit);
-      const thread = room!.getThread(root.getId()!)!;
+      const thread = room.getThread(root.getId()!)!;
       await vi.waitFor(() => expect(reply.replacingEvent()).toBe(edit));
-      expect(room!.findEventById(reply.getId()!)).toBe(reply);
-      expect(room!.findEventById(edit.getId()!)).toBeUndefined();
+      expect(room.findEventById(reply.getId()!)).toBe(reply);
+      expect(room.findEventById(edit.getId()!)).toBeUndefined();
       expect(getSyncedEdit(reply.getId()!, mx)).toBe(edit);
-      expect(room!.getLiveTimeline().getEvents()).not.toContain(reply);
+      expect(room.getLiveTimeline().getEvents()).not.toContain(reply);
       await vi.waitFor(async () => {
         expect(await ranks('egret')).toMatchObject([{ key }]);
         if (mode !== 'power levels') expect(await ranks('curlew')).toHaveLength(1);
@@ -2299,7 +2420,7 @@ it.each(['power levels', 'changed trust', 'ignored users'] as const)(
       const archiveReplay = vi.spyOn(source, 'loadRoomOfflineEventBatch');
       const reads = vi.spyOn(source, 'loadCachedEventsAcrossRoomScopes');
       if (mode === 'power levels') {
-        room!.currentState.setStateEvents([
+        room.currentState.setStateEvents([
           new MatrixEvent({
             ...raw(quiet, '$power', ''),
             type: EventType.RoomPowerLevels,
@@ -2334,10 +2455,8 @@ it.each(['power levels', 'changed trust', 'ignored users'] as const)(
       expect(archiveReplay).not.toHaveBeenCalled();
     } finally {
       history.stop();
-      stopWatchingThreads();
-      stopSyncedEdits();
+      stopWatching();
       stopTrust();
-      Thread.hasServerSideSupport = support;
       resetCacheHealthForTesting();
     }
   }
