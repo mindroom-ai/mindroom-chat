@@ -6,9 +6,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { find } from 'linkifyjs';
 import { anonymize } from './anonymize.mjs';
 import { collectWords, createTextScrubber } from './anonymize-text.mjs';
-import { wrappedLines } from './fidelity.mjs';
+import { compareBundles, wrappedLines } from './fidelity.mjs';
 
 const digest = (bytes) => crypto.createHash('sha256').update(bytes).digest();
 const ids = {
@@ -465,7 +466,7 @@ test('clones edits, relations, encrypted sidecars, preview cards, live wakes, an
   assert.equal(p[page.href]['og:url'], lines[1]);
   assert.equal(p[page.href]['twitter:card'], 'summary');
   const al = Object.keys(p).find((v) => v.endsWith('/favicon.ico'));
-  assert.match(al, /^https:\/\/[^/]+\.example\.(?:com|net|org)\/favicon\.ico$/);
+  assert.match(al, /^https:\/\/[^/]+\.zz\/favicon\.ico$/);
   assert.ok(
     Object.keys(p).some((v) => new URL(v).host === new URL(al).host && !v.endsWith('/favicon.ico'))
   );
@@ -910,7 +911,7 @@ test('a live splice still fits after a URL alias changes manuscript length', (t)
   const { input, out } = fixture(t);
   const s = readJson(input, 'snapshot.json');
   const c = { v: 1, sid: '1720000000000-1234abcd', seq: 0, reply: ids.root };
-  const md = 'https://fig.io/a';
+  const md = 'www.fig.io/a';
   const frame = (content) => ({ type: 'io.mindroom.live', content });
   s.initialSync.rooms.join[ids.room].ephemeral.events.push(
     frame({ ...c, snapshot: { md, reasoning: '', activity: '', tools: [], status: 'streaming' } }),
@@ -1274,7 +1275,7 @@ test('preserves checked and unchecked task markers in Markdown and HTML list ite
 
 test('keeps reasoning segment offsets across explicit default ports and length-changing URLs', (t) => {
   const first = '🌼 https://orchid.test:443/a\n';
-  const second = 'https://fig.io/b\n';
+  const second = 'www.fig.io/b\n';
   const last = 'Tulip';
   const text = first + second + last;
   const segments = [0, first.length, first.length + second.length].map((start, after_tool) => ({
@@ -1348,6 +1349,21 @@ test('constructs numeric argument aliases without retaining the source mantissa'
         if (/\d/.test(original[i]))
           assert.notEqual(clone[i], original[i], `${original} -> ${clone}`);
     }
+  }
+});
+
+test('scrubs large rounded argument numbers without leaking or throwing', () => {
+  const scrub = createTextScrubber(randomFrom(8), new Set(), undefined, reportObject());
+  for (const number of [1735689600000000000, 100000000000000000000]) {
+    const alias = scrub.number(number);
+    assert.notEqual(alias, number);
+    assert.match(String(alias), new RegExp(`^\\d{${String(number).length}}$`));
+    assert.notEqual(String(alias).replace(/0+$/, ''), String(number).replace(/0+$/, ''));
+  }
+  for (const number of [0, Number.MIN_VALUE, Number.MAX_VALUE]) {
+    const alias = scrub.number(number);
+    assert.ok(Number.isFinite(alias));
+    assert.notEqual(alias, number);
   }
 });
 
@@ -1445,6 +1461,23 @@ test('keeps reaction aliases injective and reserves stop reactions', (t) => {
   assert.deepEqual(aliases.slice(-3), keys.slice(-3));
 });
 
+test('keeps media before the encrypted sidecar in the clone blob index', (t) => {
+  const {
+    input,
+    out,
+    source: { manifest },
+  } = fixture(t);
+  const sidecar = ids.sidecar.slice(6);
+  const entry = manifest.blobIndex[sidecar];
+  delete manifest.blobIndex[sidecar];
+  manifest.blobIndex[sidecar] = entry;
+  fs.writeFileSync(path.join(input, 'manifest.json'), JSON.stringify(manifest));
+  anonymize({ in: input, out, seed: 4 });
+  const { identifiers, differences } = compareBundles(input, out);
+  assert.equal(identifiers.conflicts, 0);
+  assert.ok(!Object.keys(differences).some((key) => key.startsWith('blob decryption')));
+});
+
 test('re-encrypts inline images registered only in a hydrated sidecar', (t) => {
   const { input, out, key, iv, source } = fixture(t);
   const { manifest, snapshot } = source;
@@ -1519,10 +1552,11 @@ test('Unicode message links share one alias with their canonical preview keys', 
   assert.equal(c.body.length, url.length + 2);
 });
 
-test('internationalized host aliases fit their visible spelling and still find previews', (t) => {
+test('short and internationalized aliases keep their width, previews, and favicons', (t) => {
   const url = 'https://münchen.de/straße';
   const canonical = new URL(url).href;
-  const body = `City guide: ${url}`;
+  const short = 'https://ab.co/x';
+  const body = `City guide: ${url}\nShort guide: ${short}\nwww.aster.com/x`;
   const punycodeOnly = 'https://xn--caf-dma.fr/';
   const { input, out } = fixture(t, {
     extra: {
@@ -1532,18 +1566,31 @@ test('internationalized host aliases fit their visible spelling and still find p
   });
   fs.writeFileSync(
     path.join(input, 'previews.json'),
-    JSON.stringify({ [`60000_${canonical}`]: { 'og:title': 'City guide' } })
+    JSON.stringify({
+      [`60000_${canonical}`]: { 'og:title': 'City guide' },
+      [`60000_${short}`]: { 'og:title': 'Short guide' },
+    })
   );
   anonymize({ in: input, out, seed: 4 });
   const { primaryRoomId } = readJson(out, 'manifest.json');
   const { content: c } = readJson(out, 'snapshot.json').rooms[primaryRoomId].threads[0];
-  const alias = new URL(c.body.match(/https:\/\/\S+/)[0]);
-  assert.equal(alias.hostname.length, 'münchen.de'.length);
+  const [, bare] = c.body.match(/\n(www\.\S+)$/);
+  assert.equal(find(bare, { defaultProtocol: 'https' })[0]?.href, `https://${bare}`);
+  const [internationalAlias, shortAlias] = c.body.match(/https:\/\/\S+/g);
+  const previews = readJson(out, 'previews.json');
+  for (const [written, original] of [
+    [internationalAlias, url],
+    [shortAlias, short],
+  ]) {
+    assert.equal(written.length, original.length);
+    const alias = new URL(written);
+    assert.match(alias.hostname, /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.zz$/);
+    assert.ok(Object.hasOwn(previews, `60000_${alias.href}`));
+  }
   assert.equal(wrappedLines(c.body, 340), wrappedLines(body, 340));
   const [first, second] = [...c.formatted_body.matchAll(/href="([^"]+)"/g)].map(
     (m) => new URL(m[1])
   );
-  assert.equal(alias.href, first.href);
+  assert.equal(new URL(internationalAlias).href, first.href);
   assert.equal(second.hostname.length, new URL(punycodeOnly).hostname.length);
-  assert.ok(Object.hasOwn(readJson(out, 'previews.json'), `60000_${alias.href}`));
 });

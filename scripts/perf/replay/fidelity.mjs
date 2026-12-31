@@ -85,7 +85,7 @@ function publicModelId(value) {
   ].some((pattern) => pattern.test(name));
 }
 const publicHosts =
-  /\b(?:github\.com|gist\.github\.com|raw\.githubusercontent\.com|matrix\.to|youtube(?:-nocookie)?\.com|youtu\.be|x\.com|twitter\.com|localhost|127\.0\.0\.1|example\.(?:com|org|net)|wikipedia\.org)\b/gi;
+  /\b(?:github\.com|gist\.github\.com|raw\.githubusercontent\.com|matrix\.to|youtube(?:-nocookie)?\.com|youtu\.be|x\.com|twitter\.com|localhost|127\.0\.0\.1|example\.(?:com|org|net)|wikipedia\.org)\b|(?<=[a-z\d])\.zz\b(?![.-])/gi;
 const publicModelField =
   /\.model(?:\.(?:id|config|provider|display_name))?$|\.(?:summary_model|fallback_from)$/;
 const publicNumeric =

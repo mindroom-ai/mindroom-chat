@@ -604,8 +604,8 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   }
   // Hydration can discover encrypted descriptors for entries already in the blob index.
   for (const [key, ref] of refs) if (ref.sidecar) prepareBlob(key);
-  for (const key of new Set([...Object.keys(blobIndex), ...refs.keys()]))
-    if (!prepared.has(key)) prepareBlob(key);
+  const blobKeys = new Set([...Object.keys(blobIndex), ...refs.keys()]);
+  for (const key of blobKeys) if (!prepared.has(key)) prepareBlob(key);
   scrub.orderEvents(eventIds, bytes(5).readUIntBE(0, 5));
   const sidAliases = new Map();
   const orderedSids = [...sids].sort();
@@ -1074,7 +1074,8 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     ['manifest'],
     message()
   );
-  for (const [key, item] of prepared) {
+  for (const key of blobKeys) {
+    const item = prepared.get(key);
     const stand = stands.get(key);
     if (item.entry) {
       const entry = walk(item.entry, ['manifest', 'blobIndex', 'blob_entry'], message());

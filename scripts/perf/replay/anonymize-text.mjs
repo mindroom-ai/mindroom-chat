@@ -520,9 +520,8 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     // Match the hostname class tested by rich-text/MessageLink.tsx. No generated name resolves
     // to a private service. Matrix server aliases are independent of browser destination names.
     const canIcon =
-      plain !== viewerDomain &&
       plain.length <= 253 &&
-      /\.[a-z][a-z\d-]*$/.test(plain) &&
+      /\.[a-z\d-]*[a-z][a-z\d-]*$/.test(plain) &&
       !/\.(?:localhost|local|internal|lan|home|arpa|test|invalid|example|onion)$/.test(plain) &&
       plain.split('.').every((label) => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/.test(label));
     let result;
@@ -537,13 +536,10 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       } while (usedHosts.has(result));
     } else {
       const prefix = plain.startsWith('www.') ? 'www.' : '';
-      const displayed = hostSizes?.get(plain);
-      const size = Math.min(displayed ?? Infinity, hostname.length) - prefix.length;
-      const suffixes =
-        canIcon && (displayed === undefined || size >= 13)
-          ? ['.example.com', '.example.net', '.example.org']
-          : ['.test'];
-      const n = Math.max(1, size - suffixes[0].length);
+      const size = Math.min(hostSizes?.get(plain) ?? Infinity, hostname.length) - prefix.length;
+      // ZZ is undelegated; bare www links still need a TLD that linkify recognizes.
+      const suffix = canIcon ? (prefix ? '.example.com' : '.zz') : '.test';
+      const n = Math.max(1, size - suffix.length);
       const name = hostname
         .slice(prefix.length)
         .slice(0, n)
@@ -564,7 +560,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
             .filter(Boolean)
             .flatMap((v) => v.match(/.{1,60}/g))
             .join('.') +
-          suffixes[i % suffixes.length];
+          suffix;
         if (!usedHosts.has(result) && result !== hostname) break;
       }
     }
@@ -884,31 +880,32 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
   }
   function number(value) {
     const printed = String(value);
-    const digits = printed.match(/^(-?)(\d+)(?:\.(\d+))?(e[+-])?(\d+)?$/);
-    if (!digits) throw new Error('Cannot scrub an unrepresentable argument number');
-    const [, sign, whole, fraction, exponent, power] = digits;
-    const zeros = whole === '0' ? (fraction?.match(/^0+/)?.[0] ?? '') : '';
-    const fresh = (source, first = false, last = false) =>
-      source.replace(/\d/g, (digit, i) => {
-        const nonzero = (first && i === 0) || (last && i === source.length - 1);
-        return pick(letters[2].slice(Number(nonzero)).replace(digit, ''));
+    const shape = (v) => v.replace(/\d/g, '#');
+    const expected = shape(printed);
+    const start = /^-?(?:0\.0*)?/.exec(printed)[0].length;
+    const end = printed.length - (/^-?\d+?(0+)$/.exec(printed)?.[1].length ?? 0);
+    const editable = [...printed].map((d, i) => /\d/.test(d) && i >= start && i < end);
+    let best = -value || 1;
+    let score = Math.abs(String(best).length - printed.length);
+    for (let i = 0; i < 1024; i++) {
+      const proposal = printed.replace(/\d/g, (d, at) => {
+        if (!editable[at]) return d;
+        const nonzero = at === start || /[+-]/.test(printed[at - 1] ?? '');
+        return pick(letters[2].slice(Number(nonzero)).replace(d, ''));
       });
-    const powers =
-      exponent &&
-      Array.from({ length: exponent === 'e-' ? 324 : 308 }, (_, i) => String(i + 1)).filter(
-        (p) => p.length === power.length && [...p].every((d, i) => d !== power[i])
-      );
-    // IEEE-754 rounding can change the generated digits or shorten the printed mantissa.
-    for (let i = 0; i < 256; i++) {
-      const mantissa =
-        (whole === '0' && fraction ? '0' : fresh(whole, whole !== '0')) +
-        (fraction ? `.${zeros + fresh(fraction.slice(zeros.length), Boolean(zeros), true)}` : '');
-      const proposal = sign + mantissa + (exponent ? exponent + pick(powers) : '');
       const candidate = Number(proposal);
-      if (String(candidate) === proposal) return candidate;
+      if (!Number.isFinite(candidate) || candidate === value) continue;
+      const out = String(candidate);
+      if (out === proposal) return candidate;
+      const sameShape =
+        shape(out) === expected && !editable.some((yes, j) => yes && out[j] === printed[j]);
+      const rank = sameShape ? -1 : Math.abs(out.length - printed.length);
+      if (rank < score) {
+        best = candidate;
+        score = rank;
+      }
     }
-    if ((whole + (fraction ?? '')).replace(/^0+|0+$/g, '').length <= 2) return value;
-    throw new Error('No same-shape substitute for an argument number');
+    return best;
   }
   function json(value, context, keepTopKeys, fieldAliases) {
     if (!isJson(value)) return undefined;
