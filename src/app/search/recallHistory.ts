@@ -38,7 +38,13 @@ import {
 import { noteRecallMembershipLoss } from '../event-store/engine/activeSyncEngines';
 import { subscribeAgentTrust } from '../matrix/protocol/agentTrustStore';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
-import { collectExplicitRedactedEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
+import {
+  collectExplicitRedactedEventIds,
+  compareReplacementRevision,
+  getReplacementRevision,
+  isKnownRedactedEventId,
+} from '../matrix/eventRevision';
+import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { matchesEnum } from '../lib/matchesEnum';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { recallRoomVisible, recallThreadRootId } from './recallSources';
@@ -67,6 +73,8 @@ import {
   keywordWireReceipt,
   coveredKeywordEdits,
   matchesKeywordLive,
+  observeKeywordSource,
+  type KeywordObservation,
   possibleKeywordSource,
 } from './recallKeywordHistory';
 
@@ -98,6 +106,9 @@ type RoomScan = {
   disk?: Disk;
   masked: Set<string>;
   live: Map<string, MatrixEvent>;
+  observed: Map<string, KeywordObservation & { titleRoot?: string }>;
+  observedEdits: Map<string, Set<string>>;
+  detached: Map<string, MatrixEvent>;
   liveTitles: Set<string>;
   cacheOptional?: boolean;
   cursor?: string | null;
@@ -231,6 +242,14 @@ export function startRecallHistory(
     for (const id of ids) {
       const masked = scan.masked.delete(id);
       scan.live.delete(id);
+      const owner = scan.observed.get(id)?.owner;
+      if (owner) {
+        const edits = scan.observedEdits.get(owner);
+        edits?.delete(id);
+        if (!edits?.size) scan.observedEdits.delete(owner);
+      }
+      scan.observed.delete(id);
+      scan.detached.delete(id);
       scan.liveTitles.delete(id);
       for (const key of keywordKeys(scan.room.roomId, id)) {
         if (keepRam.has(id) && entries.get(key)?.encrypted) continue;
@@ -346,6 +365,9 @@ export function startRecallHistory(
         confirmed: isConfirmedPlaintextRoom(room),
         initialized: false,
         live: new Map(),
+        observed: new Map(),
+        observedEdits: new Map(),
+        detached: new Map(),
         liveTitles: new Set(),
         masked: new Set(),
         sources: createRecallRoomSources(
@@ -507,6 +529,15 @@ export function startRecallHistory(
     }
     return true;
   };
+  const syncedSource = (id: string, owner?: string) => {
+    const edit = owner ? getSyncedEdit(owner, mx) : undefined;
+    return edit?.getId() === id ? edit : undefined;
+  };
+  const liveInput = (scan: RoomScan, id: string) =>
+    scan.live.get(id) ?? scan.detached.get(id) ?? syncedSource(id, scan.observed.get(id)?.owner);
+  const releaseDetached = (scan: RoomScan, ids: Iterable<string>) => {
+    for (const id of ids) if (!scan.dependents.has(id)) scan.detached.delete(id);
+  };
   const process = async (
     scan: RoomScan,
     ids: string[],
@@ -532,7 +563,7 @@ export function startRecallHistory(
         batchCurrent,
         committed,
         scan.cacheOptional,
-        (id) => scan.live.get(id)
+        (id) => liveInput(scan, id)
       );
     };
     const disk = scan.disk;
@@ -556,7 +587,11 @@ export function startRecallHistory(
       (async (targets: string[]) => {
         if (!targets.length) return [];
         const known = await disk.store.ownedSources(roomId, targets);
-        if (committed || !scan.live.size) return known;
+        if (committed) return known;
+        for (const owner of targets) {
+          for (const id of scan.observedEdits.get(owner) ?? [])
+            known.push({ id, owner, relation: 'edit' });
+        }
         const owners = new Set(targets);
         for (const [id, event] of scan.live) {
           const edit = editTarget(event);
@@ -590,10 +625,56 @@ export function startRecallHistory(
     };
     if (!candidates || !projectionCurrent()) return requeue();
     const ramIds = ram ? new Set(ids) : undefined;
+    // Without a reader for a released revision, do not turn an older cached copy into a RAM hit.
+    const unsupported = new Set<string>();
+    if (!committed && scan.observed.size) {
+      const inputs = new Set([...dirty, ...initial.keys()]);
+      for (const id of inputs) {
+        for (const edit of scan.observedEdits.get(id) ?? []) inputs.add(edit);
+      }
+      await Promise.all(
+        [...inputs].map(async (id) => {
+          const seen = scan.observed.get(id);
+          if (!seen || scan.removed.has(id) || isKnownRedactedEventId(scan.room, id)) return;
+          if (scan.room.findEventById(id) || liveInput(scan, id)) return;
+          const source = initial.get(id);
+          if (!source || !matchesKeywordLive(seen, (await observeKeywordSource(id, source)).wire)) {
+            unsupported.add(id);
+          }
+        })
+      );
+    }
+    const supports = (doc: (typeof candidates)[number]) =>
+      doc.sourceIds.every((id) => {
+        if (unsupported.has(id)) return false;
+        const source = initial.get(id);
+        const revision = [
+          initial.get(doc.revision)?.event,
+          bundledEdits.get(id)?.event,
+          source?.replacingEvent()?.event,
+          source && getSameSenderBundledEdit(source.event),
+          getSyncedEdit(id, mx)?.event,
+        ].find((edit) => edit?.event_id === doc.revision);
+        const winner = getReplacementRevision(source?.getSender(), revision);
+        for (const edit of scan.observedEdits.get(id) ?? []) {
+          if (!unsupported.has(edit)) continue;
+          const seen = scan.observed.get(edit)!;
+          if (
+            seen.revision &&
+            seen.sender === source?.getSender() &&
+            (!winner ||
+              winner.eventId === edit ||
+              compareReplacementRevision(winner, seen.revision) <= 0)
+          )
+            return false;
+        }
+        return true;
+      });
     let projected = await Promise.all(
       candidates
         .filter((doc) => !ramIds || (doc.encrypted && ramIds.has(doc.eventId)))
         .filter((doc) => durable || doc.sourceIds.every((id) => !scan.removed.has(id)))
+        .filter((doc) => !unsupported.size || supports(doc))
         .map(async (doc): Promise<RecallEntry> => {
           const proof = !doc.encrypted && recallRevisionProof(doc, (id) => initial.get(id)?.event);
           const [textStamp, evidenceStamp] = await Promise.all([
@@ -723,6 +804,18 @@ export function startRecallHistory(
         return true;
       });
     }
+    const consumed =
+      disk && !ram
+        ? await Promise.all(
+            ids.flatMap((id) => {
+              const event = scan.live.get(id);
+              return event
+                ? [observeKeywordSource(id, event).then((seen) => ({ seen, event }))]
+                : [];
+            })
+          )
+        : [];
+    if (!projectionCurrent()) return requeue();
     if (disk && !pressure && !ram) mask(scan, dirty);
     for (const id of ramIds ?? dirty)
       for (const key of keywordKeys(roomId, id))
@@ -733,8 +826,12 @@ export function startRecallHistory(
       const admitted = new Set(result?.admitted);
       if (admitted.size !== projected.length || !result || result.evicted?.length) limited = true;
       for (const key of result?.evicted ?? []) {
-        const scan = rooms.get(entries.get(key)?.roomId ?? '');
-        if (scan) remove(scan, key);
+        const entry = entries.get(key);
+        const scan = entry && rooms.get(entry.roomId);
+        if (scan) {
+          remove(scan, key);
+          releaseDetached(scan, entry.sourceIds);
+        }
       }
       if (!projectionCurrent()) {
         updates.forEach(({ key }) => removes.add(key));
@@ -754,8 +851,26 @@ export function startRecallHistory(
         if (scan.ready && !entry.encrypted) onEntry(entry);
       }
     }
-    // Disk overlays await a committed receipt. RAM has no receipt: successful projection
-    // consumes the queued input, even when the worker could not keep its posting.
+    // A current projection consumes inputs, not the mask's obligation to prove the same revision.
+    // Only detached edits still needed by an admitted posting get extra wrapper ownership.
+    for (const { seen, event } of consumed) {
+      const { id, owner } = seen;
+      scan.live.delete(id);
+      const before = scan.observed.get(id)?.owner;
+      if (before && before !== owner) {
+        const edits = scan.observedEdits.get(before);
+        edits?.delete(id);
+        if (!edits?.size) scan.observedEdits.delete(before);
+      }
+      scan.observed.set(id, { ...seen, titleRoot: noticeRoot(event) });
+      if (owner) {
+        addTo(scan.observedEdits, owner, id);
+        if (scan.dependents.has(id) && !scan.room.findEventById(id) && !syncedSource(id, owner)) {
+          scan.detached.set(id, event);
+        } else scan.detached.delete(id);
+      }
+    }
+    if (disk) releaseDetached(scan, [...dirty, ...initial.keys()]);
     if (!disk)
       for (const id of ids) {
         scan.live.delete(id);
@@ -777,7 +892,7 @@ export function startRecallHistory(
     limited = true;
     void worker.send({ action: 'room', roomId: scan.room.roomId });
     releaseMasks(scan);
-    for (const id of scan.live.keys()) scan.pending.add(id);
+    for (const id of [...scan.live.keys(), ...scan.detached.keys()]) scan.pending.add(id);
     seedLive(scan);
   };
   const init = async (scan: RoomScan) => {
@@ -839,17 +954,25 @@ export function startRecallHistory(
     if (!disk) return project ? process(scan, ids) : true;
     const { room, epoch } = scan;
     const manifest = manifestEpoch ?? disk.state.epoch;
-    const get = (id: string) => room.findEventById(id) ?? scan.live.get(id);
+    const get = (id: string) => room.findEventById(id) ?? liveInput(scan, id);
     const work = new Map(
       ids.map((id) => {
         const live = get(id);
         const edits = [live?.replacingEvent(), getSyncedEdit(id, mx)].filter(
           (event): event is MatrixEvent => !!event
         );
-        return [id, { live, edits: new Set(edits) }] as const;
+        const released = scan.observedEdits.get(id) ?? new Set<string>();
+        released.forEach((edit) => {
+          const event = get(edit);
+          if (event) edits.push(event);
+        });
+        return [id, { live, edits: new Set(edits), released }] as const;
       })
     );
     const checkRedacted = new Set(ids.filter((id) => scan.removed.has(id)));
+    for (const [owner, { released }] of work) {
+      for (const id of released) if (scan.masked.has(id)) checkRedacted.add(id).add(owner);
+    }
     for (const [id, event] of scan.live) {
       const owner = editTarget(event);
       const target = owner ? work.get(owner) : undefined;
@@ -860,9 +983,10 @@ export function startRecallHistory(
     const needed = [
       ...new Set([
         ...ids,
-        ...[...work.values()].flatMap(({ edits }) =>
-          [...edits].flatMap((edit) => edit.getId() ?? [])
-        ),
+        ...[...work.values()].flatMap(({ edits, released }) => [
+          ...released,
+          ...[...edits].flatMap((edit) => edit.getId() ?? []),
+        ]),
       ]),
     ];
     const [{ receipts, queued }, docs, redacted] = await Promise.all([
@@ -891,7 +1015,8 @@ export function startRecallHistory(
     const rebase: string[] = [];
     await Promise.all(
       ids.map(async (id) => {
-        const { live, edits } = work.get(id)!;
+        const { live, edits, released } = work.get(id)!;
+        const observed = live ? await observeKeywordSource(id, live) : scan.observed.get(id);
         const receipt = receipts.get(id);
         const matchesEntries = keywordKeys(room.roomId, id).every((key) => {
           const local = entries.get(key);
@@ -908,14 +1033,28 @@ export function startRecallHistory(
         if (
           dirty.has(id) ||
           !matchesTitle ||
-          (!removed && (scan.removed.has(id) || !(await matchesKeywordLive(live, receipt))))
+          (!removed && (scan.removed.has(id) || !matchesKeywordLive(observed, receipt)))
         ) {
           changedIds.push(id);
           return;
         }
+        const liveEdits = await Promise.all(
+          [...edits].flatMap((event) => {
+            const edit = event.getId();
+            return edit ? [observeKeywordSource(edit, event)] : [];
+          })
+        );
+        const readEdits = new Set(liveEdits.map(({ id }) => id));
+        const known = [
+          ...liveEdits,
+          ...[...released].flatMap((edit) => {
+            const seen = scan.observed.get(edit);
+            return seen && !readEdits.has(edit) ? [seen] : [];
+          }),
+        ];
         const folded = removed
           ? []
-          : await coveredKeywordEdits(edits, receipt, receipts, readOwner);
+          : await coveredKeywordEdits(known, receipt, receipts, readOwner);
         const winner = receipt?.bundle?.eventId;
         if (
           !folded ||
@@ -924,7 +1063,7 @@ export function startRecallHistory(
             (blocked(id) ||
               blocked(winner) ||
               folded.some(blocked) ||
-              [...edits].some((edit) => pending(edit.getId() ?? ''))))
+              known.some((edit) => pending(edit.id))))
         ) {
           changedIds.push(id);
           return;
@@ -935,8 +1074,7 @@ export function startRecallHistory(
           return;
         }
         for (const source of folded) {
-          const edit = scan.live.get(source);
-          if (edit && edits.has(edit) && scan.masked.has(source)) clean.add(source);
+          if (scan.masked.has(source)) clean.add(source);
         }
         clean.add(id);
         if (receipt?.ramKey && !removed) {
@@ -1349,7 +1487,9 @@ export function startRecallHistory(
       : editTarget(event);
     if (affected) {
       if (event.isRedaction()) scan.removed.add(affected);
-      const root = noticeRoot(scan.room.findEventById(affected) ?? scan.live.get(affected));
+      const root =
+        noticeRoot(scan.room.findEventById(affected) ?? liveInput(scan, affected)) ??
+        scan.observed.get(affected)?.titleRoot;
       const ids = root ? [affected, root] : [affected];
       invalidate(scan, event.isRedaction() ? ids : [id, ...ids]);
     } else if (scan.room.findEventById(id) === event) {

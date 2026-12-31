@@ -2,7 +2,11 @@ import { EventType, MatrixEvent, type IEvent, type MatrixClient, type Room } fro
 import { recallRawBaseEvidence, recallRawEvidence } from '../event-store/cache/recallEvidence';
 import { matchesEnum } from '../lib/matchesEnum';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
-import { compareReplacementRevision, getReplacementRevision } from '../matrix/eventRevision';
+import {
+  compareReplacementRevision,
+  getReplacementRevision,
+  type ReplacementRevision,
+} from '../matrix/eventRevision';
 import { recallTargetKey, type KeywordSource } from '../event-store/cache/keywordEntries';
 import { getKnownMindroomAgents, isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
@@ -44,37 +48,55 @@ export async function keywordWireReceipt(event: MatrixEvent | undefined) {
   return { proof, stamp, bundle };
 }
 
-export async function matchesKeywordLive(
-  live: MatrixEvent | undefined,
-  receipt: KeywordSource | undefined
+type KeywordWire = Pick<KeywordSource, 'stamp' | 'bundle'>;
+export type KeywordObservation = {
+  id: string;
+  wire?: KeywordWire;
+  sender?: string;
+  owner?: string;
+  revision?: ReplacementRevision;
+};
+
+export async function observeKeywordSource(
+  id: string,
+  event: MatrixEvent
+): Promise<KeywordObservation> {
+  const receipt = await keywordWireReceipt(event);
+  const owner = editTarget(event);
+  const sender = event.getSender();
+  return {
+    id,
+    wire: receipt && { stamp: receipt.stamp, bundle: receipt.bundle },
+    owner,
+    sender,
+    revision: owner && !event.status ? getReplacementRevision(sender, event.event) : undefined,
+  };
+}
+
+export function matchesKeywordLive(
+  live: KeywordObservation | undefined,
+  receipt: KeywordWire | undefined
 ) {
   if (!live) return true;
-  const row = await keywordWireReceipt(live);
-  if (!row || row.stamp !== receipt?.stamp) return false;
+  const row = live.wire;
+  if (!row || !receipt || row.stamp !== receipt.stamp) return false;
   const comparison = compareReplacementRevision(row.bundle, receipt.bundle);
   return !(comparison > 0 || (comparison === 0 && row.bundle?.stamp !== receipt.bundle?.stamp));
 }
 
 export async function coveredKeywordEdits(
-  edits: ReadonlySet<MatrixEvent>,
+  edits: readonly KeywordObservation[],
   receipt: KeywordSource | undefined,
   receipts: ReadonlyMap<string, KeywordSource>,
   readOwner: (owner: string, winner: string) => Promise<Partial<IEvent> | undefined>
 ) {
-  const observed = await Promise.all(
-    [...edits].flatMap((edit) => {
-      const id = edit.getId();
-      return id
-        ? [keywordWireReceipt(edit).then((wire) => ({ id, edit, stamp: wire?.stamp }))]
-        : [];
-    })
-  );
+  const observed = edits.map(({ wire, ...edit }) => ({ ...edit, stamp: wire?.stamp }));
   const folded = observed.filter(({ id, stamp }) => !stamp || stamp !== receipts.get(id)?.stamp);
   if (!folded.length) return [];
   if (!receipt?.bundle) return undefined;
   const { bundle } = receipt;
   const winners = observed.filter(({ id }) => id === bundle.eventId);
-  let winner = winners[0]?.edit;
+  let winner: KeywordObservation | undefined = winners[0];
   if (winner) {
     if (winners.some(({ stamp }) => stamp !== bundle.stamp)) return undefined;
   } else {
@@ -90,18 +112,17 @@ export async function coveredKeywordEdits(
       cached.bundle?.eventId !== bundle.eventId
     )
       return undefined;
-    winner = new MatrixEvent(replacement);
+    winner = await observeKeywordSource(bundle.eventId, new MatrixEvent(replacement));
   }
-  const sender = winner.getSender();
-  if (!sender || winner.status || editTarget(winner) !== receipt.id) return undefined;
-  for (const { id, edit, stamp } of folded) {
-    const revision = getReplacementRevision(sender, edit.event);
+  if (!winner?.sender || !winner.revision || winner.owner !== receipt.id) return undefined;
+  const { sender } = winner;
+  for (const { id, owner, sender: editSender, stamp, revision } of folded) {
     if (
       !stamp ||
       !revision ||
-      edit.status ||
+      editSender !== sender ||
       receipts.has(id) ||
-      editTarget(edit) !== receipt.id ||
+      owner !== receipt.id ||
       (id !== bundle.eventId && compareReplacementRevision(revision, bundle) >= 0)
     )
       return undefined;

@@ -2063,6 +2063,143 @@ it.each(['unavailable cache', 'read-only cache', 'worker fallback'] as const)(
   }
 );
 
+it('keeps attached postings after source quota without resurrecting a pruned SDK event', async () => {
+  const session = 'attached-source-quota';
+  const {
+    mx,
+    rooms: [room],
+  } = fakeClient([quiet]);
+  const archived = raw(quiet, '$archive', 'archived albatross');
+  const live = raw(quiet, '$live', 'live ibis');
+  const detached = replacement(quiet, '$detached', archived.event_id, 'detached egret');
+  await saveRoomEventsToCacheCommitted(session, quiet, [archived]);
+  const stopSyncedEdits = keepSyncedEdits(mx);
+  const history = start(mx, session);
+  const ranks = (query: string) => searchRanks(history, parseRecallQuery(query), false);
+  const place = async (row: typeof live) => {
+    const event = new MatrixEvent(row);
+    await room!.addLiveEvents([event], { addToState: false });
+    mx.emit(ClientEvent.Event, event);
+  };
+  try {
+    await settled(history);
+    const archivedKey = recallTargetKey('message', quiet, archived.event_id);
+    expect(await ranks('albatross')).toMatchObject([{ key: archivedKey }]);
+    expect(history.entries.size).toBe(0);
+    const replay = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+    const archiveReplay = vi.spyOn(source, 'loadRoomOfflineEventBatch');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    reportCacheWriteError('fixture', new DOMException('Full', 'QuotaExceededError'));
+    expect(await saveRoomEventsToCacheCommitted(session, quiet, [live])).toBe(false);
+    await place(live);
+    mx.emit(ClientEvent.Event, new MatrixEvent(detached));
+    expect(room!.findEventById(detached.event_id)).toBeUndefined();
+    await vi.waitFor(async () => {
+      expect(await ranks('ibis')).toHaveLength(1);
+      expect(await ranks('egret')).toMatchObject([{ key: archivedKey }]);
+    });
+
+    expect(room!.removeEvent(live.event_id)).toBe(true);
+    expect(room!.findEventById(live.event_id)).toBeUndefined();
+    mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent(replacement(quiet, '$late', live.event_id, 'unbacked curlew'))
+    );
+    await place(raw(quiet, '$visible', 'live heron'));
+    await vi.waitFor(async () => expect(await ranks('heron')).toHaveLength(1));
+    expect(await ranks('curlew')).toEqual([]);
+    expect(await ranks('ibis')).toEqual([]);
+    expect(await ranks('egret')).toMatchObject([{ key: archivedKey }]);
+    expect(await ranks('albatross')).toEqual([]);
+    expect(replay).not.toHaveBeenCalled();
+    expect(archiveReplay).not.toHaveBeenCalled();
+  } finally {
+    history.stop();
+    stopSyncedEdits();
+    resetCacheHealthForTesting();
+  }
+});
+
+it('keeps a detached revision masked after RAM eviction and accepts only its exact receipt', async () => {
+  const session = 'attached-evicted-revision';
+  const {
+    mx,
+    rooms: [room],
+  } = fakeClient([quiet]);
+  const original = raw(quiet, '$original', 'older albatross');
+  const other = raw(quiet, '$other', 'unchanged pelican');
+  const edit = replacement(quiet, '$detached', original.event_id, 'revised egret');
+  const key = recallTargetKey('message', quiet, original.event_id);
+  await saveRoomEventsToCacheCommitted(session, quiet, [original, other]);
+  const history = start(mx, session);
+  const ranks = (query: string) => searchRanks(history, parseRecallQuery(query), false);
+  try {
+    await settled(history);
+    expect(await ranks('albatross')).toMatchObject([{ key }]);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    reportCacheWriteError('fixture', new DOMException('Full', 'QuotaExceededError'));
+    mx.emit(ClientEvent.Event, new MatrixEvent(edit));
+    await vi.waitFor(async () => expect(await ranks('egret')).toMatchObject([{ key }]));
+    expect(await ranks('albatross')).toEqual([]);
+
+    // Exercise actual RAM eviction, not a mock response asserting a made-up admission.
+    const update = index.RecallIndex.prototype.update;
+    const budget = vi.spyOn(index.RecallIndex.prototype, 'update').mockImplementation(function (
+      this: index.RecallIndex,
+      puts
+    ) {
+      return update.call(this, puts, 245);
+    });
+    const filler = new MatrixEvent({
+      ...raw(quiet, '$filler', 'live flamingo'),
+      origin_server_ts: 10,
+    });
+    await room!.addLiveEvents([filler], { addToState: false });
+    mx.emit(ClientEvent.Event, filler);
+    await vi.waitFor(async () => {
+      expect(await ranks('flamingo')).toHaveLength(1);
+      expect(history.entries.has(key)).toBe(false);
+    });
+    budget.mockRestore();
+    expect(await ranks('albatross')).toEqual([]);
+    expect(await ranks('egret')).toEqual([]);
+
+    // The local quota latch is page-scoped. Reset it here to simulate a writable peer.
+    // A same-ID, older wire copy must not acknowledge the detached live revision.
+    resetCacheHealthForTesting();
+    const stale = {
+      ...replacement(quiet, edit.event_id, original.event_id, 'stale sparrow'),
+      origin_server_ts: edit.origin_server_ts - 1,
+    };
+    expect(await saveRoomEventsToCacheCommitted(session, quiet, [stale])).toBe(true);
+    const db = (await openCacheStore(session))!;
+    await vi.waitFor(async () => {
+      const rows = await requestResult(
+        db.transaction(KEYWORD_DOCS).objectStore(KEYWORD_DOCS).getAll()
+      );
+      expect(rows).toContainEqual(
+        expect.objectContaining({
+          entry: expect.objectContaining({ key, revision: edit.event_id }),
+        })
+      );
+    });
+    expect(await ranks('albatross')).toEqual([]);
+    expect(await ranks('sparrow')).toEqual([]);
+    expect(await ranks('egret')).toEqual([]);
+    expect(await ranks('pelican')).toHaveLength(1);
+    expect(await saveRoomEventsToCacheCommitted(session, quiet, [edit])).toBe(true);
+    await vi.waitFor(async () => {
+      expect(history.entries.has(key)).toBe(false);
+      expect(await ranks('egret')).toMatchObject([{ key }]);
+    });
+  } finally {
+    history.stop();
+    resetCacheHealthForTesting();
+  }
+});
+
 it('hydrates only winners and their context, including a downloaded meta-only thread root', async () => {
   const session = 'persistent-title-context';
   const root = raw(quiet, '$root', 'root content');
