@@ -597,14 +597,22 @@ export const getCurrentReplyPhase = (
   const edits = id
     ? collectMessageEdits(id, reply, timelineSet ?? room ?? undefined, getSyncedEdit(id))
     : [];
-  const evidence = edits.filter(
-    (edit) =>
-      !room?.redactedBundledEdits?.has(edit.getId() ?? '') &&
-      (isReadableEdit(edit) || isUnreadableYet(edit)) &&
-      getSyncedOwnReplyPhase(edit)
-  );
-  // Of two copies of one edit, the first wins: the readable one.
-  const latest = getLatestEdit(reply, [...evidence.filter(isReadableEdit), ...evidence]);
+  // Newest first, so a long stream's older edits stay unread. Of two copies of one edit, the
+  // readable one wins.
+  const latest = [...edits]
+    .sort((a, b) =>
+      a.getTs() === b.getTs() && a.getId() === b.getId()
+        ? Number(isReadableEdit(b)) - Number(isReadableEdit(a))
+        : isEventOrderedAfter(a, b)
+          ? -1
+          : 1
+    )
+    .find(
+      (edit) =>
+        !room?.redactedBundledEdits?.has(edit.getId() ?? '') &&
+        (isReadableEdit(edit) || isUnreadableYet(edit)) &&
+        getSyncedOwnReplyPhase(edit)
+    );
   if (hasRememberedReplyFinish(reply, latest)) return 'ended';
   if (latest) return getSyncedOwnReplyPhase(latest);
   return edits.some(isReadableEdit) ? undefined : getSyncedReplyPhase(reply);
