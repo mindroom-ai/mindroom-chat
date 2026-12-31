@@ -1,10 +1,11 @@
-import { MatrixEvent, type IEvent, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import {
   getSerializedReplacementEvent,
   getShallowSerializedReplacementEvent,
+  isKnownRedactedEventId,
   isSameSenderEditEvent,
 } from './editEvent';
-import { getLatestEdit } from './room';
+import { getLatestEdit, isReadableEdit } from './room';
 import {
   collectEmbeddedRelationEventIds,
   collectExplicitRedactedEventIds,
@@ -15,7 +16,10 @@ import {
   withRawReplacement,
   withoutRawReplacement,
   type EventRevisionDescriptor,
+  type ReplacementRevision,
 } from './rawEventRevision';
+
+export { isKnownRedactedEventId } from './editEvent';
 
 // Keep the existing revision API for callers that combine raw and live observations.
 export {
@@ -38,10 +42,29 @@ export {
   type ReplacementRevision,
 } from './rawEventRevision';
 
-/** Whether the SDK redacted this event in place or accepted its redaction from a bundle alone. */
-export const isKnownRedactedEventId = (room: Room, eventId: string): boolean =>
-  // Optional: room stand-ins in tests have no record.
-  !!room.redactedBundledEdits?.has(eventId) || room.findEventById?.(eventId)?.isRedacted() === true;
+/** A readable replacement for the exact message, not its reply fallback. */
+export const getReadableReplacementRevision = (
+  room: Room,
+  id: string,
+  sender: string | undefined,
+  edit: MatrixEvent,
+  type: string
+): ReplacementRevision | undefined => {
+  const revision = getReplacementRevision(sender, edit.event);
+  const target = edit.getRelation();
+  if (
+    revision &&
+    target?.rel_type === RelationType.Replace &&
+    target.event_id === id &&
+    edit.getType() === type &&
+    (!room.roomId || !edit.getRoomId() || edit.getRoomId() === room.roomId) &&
+    !edit.isRedacted() &&
+    !isKnownRedactedEventId(room, revision.eventId) &&
+    isReadableEdit(edit)
+  )
+    return revision;
+  return undefined;
+};
 
 /**
  * Union of every event id known to be redacted from the given raw batch: the

@@ -1,37 +1,12 @@
 import { MatrixEvent, Room } from 'matrix-js-sdk';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import { STOP_REACTION_KEYS } from '../../matrix/protocol/stopReaction';
-import {
-  getShallowSerializedReplacementEvent,
-  isSameSenderEditEvent,
-} from '../../matrix/editEvent';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { getActiveAnnotationsByKey } from '../../matrix/protocol/reactionAnnotations';
 import { canReadAgentWireMetadata } from '../../matrix/protocol/untrustedContent';
-import { getEditedEvent, getEventReactions } from '../../matrix/room';
+import { getCurrentReplyPhase, getEventReactions } from '../../matrix/room';
 import { DEFAULT_THREAD_TAIL_EVENT_COUNT, getThreadTailEvents } from '../../matrix/thread';
-import { getCurrentReplyPhase } from '../../matrix/client/syncedEdits';
-
-const getPreferredEdit = (
-  mEvent: MatrixEvent,
-  timelineSet?: ReturnType<Room['getUnfilteredTimelineSet']>
-): MatrixEvent | undefined => {
-  const replacingEventCandidate = mEvent.replacingEvent() ?? undefined;
-  // Every record rebuild checks the tail of every thread, so copy only what
-  // getEditedEvent writes to instead of deep-copying each bundled edit.
-  const serializedReplacementCandidate = getShallowSerializedReplacementEvent(mEvent);
-  const hasResolvableReplacement =
-    isSameSenderEditEvent(mEvent, replacingEventCandidate) ||
-    isSameSenderEditEvent(mEvent, serializedReplacementCandidate);
-
-  const eventId = mEvent.getId();
-  // Reuse the detached bundle from the eligibility check. The shared resolver
-  // still owns ordering, sender validation and metadata fallbacks.
-  return eventId && hasResolvableReplacement && timelineSet
-    ? getEditedEvent(eventId, mEvent, timelineSet, serializedReplacementCandidate)
-    : undefined;
-};
 
 const hasStopReaction = (relations: Relations | undefined): boolean =>
   getActiveAnnotationsByKey(relations).some(
@@ -54,7 +29,7 @@ export const isEventStreaming = (
   timelineSet: ReturnType<Room['getUnfilteredTimelineSet']>
 ): boolean => {
   if (mEvent.isRedacted()) return false;
-  const phase = getCurrentReplyPhase(mEvent, getPreferredEdit(mEvent, timelineSet));
+  const phase = getCurrentReplyPhase(mEvent, timelineSet);
   return (
     phase === 'live' ||
     (phase === undefined &&

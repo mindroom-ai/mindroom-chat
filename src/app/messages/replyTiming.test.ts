@@ -55,7 +55,12 @@ describe('getReplyTiming', () => {
     } as never;
 
     const shown = getEditedEvent('$reply', reply, timelineSet);
-    expect(shown).toBe(byHand);
+    expect(shown?.getId()).toBe(byHand.getId());
+    expect(shown?.event).toBe(byHand.event);
+    expect(byHand.getContent()['m.new_content']).toEqual({
+      msgtype: 'm.text',
+      body: 'Done, and corrected',
+    });
     const content = getLatestMessageContent(reply, shown);
     expect(getReplyTiming(START, content, shown)?.endTs).toBe(at(5, 10, 11, 24));
   });

@@ -452,10 +452,11 @@ describe('bindLiveReplyFrames', () => {
     // The reply can render from the room's relations before sync emits the saved events.
     const reply = room.findEventById('$reply')!;
     const shown = getEditedEvent('$reply', reply, room.getUnfilteredTimelineSet());
-    expect(shown?.getWireContent()['m.new_content']).toMatchObject({
+    expect(shown?.getContent()['m.new_content']).toMatchObject({
       'io.mindroom.stream_status': 'completed',
       [STREAM_STATUS_TS_KEY]: 2,
     });
+    expect(shown?.getWireContent()['m.new_content']?.[STREAM_STATUS_TS_KEY]).toBeUndefined();
     events.forEach((event) => mx.emit(ClientEvent.Event, event));
     mx.emit(
       ClientEvent.Event,

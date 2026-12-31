@@ -1,6 +1,11 @@
-import { MatrixEvent, RelationType, type IEvent } from 'matrix-js-sdk';
+import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../lib/isRecord';
 import { getEventTrustRoomId } from './protocol/untrustedContent';
+
+/** Includes edits known to the SDK only by their bundle when they were redacted. */
+export const isKnownRedactedEventId = (room: Room | null | undefined, eventId: string): boolean =>
+  room?.redactedBundledEdits?.has(eventId) === true ||
+  room?.findEventById?.(eventId)?.isRedacted() === true;
 
 /** Whether the event comes after the given timestamp and ID. */
 export const isEventOrderedAfterKey = (
@@ -79,8 +84,8 @@ export const getSerializedReplacementEvent = (mEvent: MatrixEvent): MatrixEvent 
 
 /**
  * Shallow-copy the bundled edit's event, content and `m.relates_to` before the SDK interns strings in them.
- * Also copy `m.new_content` so `getEditedEvent` can fill in fallback metadata.
- * Other nested values stay shared, so callers must not mutate or retain them.
+ * Copy the replacement content as well, leaving other nested values shared.
+ * Callers must not mutate or retain shared values.
  */
 export const getShallowSerializedReplacementEvent = (
   mEvent: MatrixEvent

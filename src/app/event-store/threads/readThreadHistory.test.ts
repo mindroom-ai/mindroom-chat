@@ -320,8 +320,11 @@ it('decrypts server ciphertext without leaking borrowed cost or reasoning from a
   const timeline = room.getUnfilteredTimelineSet();
   await timeline.relations.aggregateChildEvent(new MatrixEvent(finish), timeline, target);
   target.makeReplaced(live);
-  expect(getEditedEvent('$one', target, timeline)).toBe(live);
-  expect(live.getContent()['m.new_content']).toMatchObject({
+  const display = getEditedEvent('$one', target, timeline);
+  expect(display?.getId()).toBe(live.getId());
+  expect(display?.event).toBe(live.event);
+  expect(live.getContent()['m.new_content']).toEqual(correction.content['m.new_content']);
+  expect(display?.getContent()['m.new_content']).toMatchObject({
     ...run(5),
     [reasoning]: 'private trace',
   });

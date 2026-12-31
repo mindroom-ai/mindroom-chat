@@ -534,8 +534,9 @@ describe('resolveMessageEdits', () => {
 
     const rows = relationsOf(...candidates);
     const shown = getEditedEvent('$target', target, rows);
-    expect(shown).toBe(result.shown);
-    expect(newest.getContent()['m.new_content']).toEqual(result.content);
+    expect(shown?.getId()).toBe(result.shown?.getId());
+    expect(shown?.event).toBe(newest.event);
+    expect(newest.getContent()['m.new_content']).toEqual({ body: '$newest', msgtype: 'm.text' });
     expect(getLatestMessageContent(target, shown)).toEqual(result.content);
     expect(getPendingEdits('$target', target, rows)).toEqual(result.pending);
   });
@@ -619,6 +620,15 @@ describe('undecryptable edits', () => {
     const editedEvent = getEditedEvent('$target', targetEvent, undefined);
     expect(editedEvent).toBe(edit);
     expect(getLatestMessageContent(targetEvent, editedEvent).body).toBe('now readable');
+
+    const finish = makeEditEvent('$finish', 1500, '$target');
+    finish.getContent()['m.new_content']['io.mindroom.stream_status'] = 'completed';
+    const display = getEditedEvent('$target', targetEvent, relationsOf(finish, edit));
+    expect(display?.getId()).toBe(edit.getId());
+    expect(display?.getWireContent()).toBe(edit.getWireContent());
+    expect(display?.getClearContent()).toBe(edit.getClearContent());
+    expect(display?.getContent()['m.new_content']['io.mindroom.stream_status']).toBe('completed');
+    expect(edit.getClearContent()?.['m.new_content']['io.mindroom.stream_status']).toBeUndefined();
     expect(hasUndecryptedNewerEdit('$target', targetEvent, undefined, editedEvent)).toBe(false);
   });
 
@@ -744,7 +754,9 @@ describe('undecryptable edits', () => {
       withNewerEdit,
       relationsOf(wireCompleted, newerTextOnly)
     );
-    expect(resolved).toBe(newerTextOnly);
+    expect(resolved?.getId()).toBe(newerTextOnly.getId());
+    expect(resolved?.event).toBe(newerTextOnly.event);
+    expect(newerTextOnly.getContent()['m.new_content']['io.mindroom.tool_trace']).toBeUndefined();
     expect(getLatestMessageContent(withNewerEdit, resolved)['io.mindroom.tool_trace']).toEqual(
       traceMetadata
     );
@@ -943,13 +955,15 @@ describe('the finish of a stream an edit borrows its status from', () => {
     const timelineSet = relationsOf(finish, manual, later);
 
     const editedEvent = getEditedEvent('$target', targetEvent, timelineSet);
-    expect(editedEvent).toBe(later);
+    expect(editedEvent?.getId()).toBe(later.getId());
+    expect(editedEvent?.event).toBe(later.event);
+    expect(later.getContent()['m.new_content']['io.mindroom.stream_status']).toBeUndefined();
     // The newest edit shows the finished status it borrowed, from the edit that carries it.
     expect(getLatestMessageContent(targetEvent, editedEvent)['io.mindroom.stream_status']).toBe(
       'completed'
     );
     expect(getEditStreamFinishTs(editedEvent!)).toBe(2000);
-    // Again, after the first call wrote the borrowed status into the edit.
+    // Repeated reads derive it from the unchanged source.
     expect(getEditStreamFinishTs(getEditedEvent('$target', targetEvent, timelineSet)!)).toBe(2000);
   });
 
@@ -957,10 +971,10 @@ describe('the finish of a stream an edit borrows its status from', () => {
     const targetEvent = makeMessageEvent('$target', 1000);
     const finish = statusEdit('$finish', 2000, 'completed');
     const manual = statusEdit('$manual', 9000);
-    getEditedEvent('$target', targetEvent, relationsOf(finish, manual));
+    const displayed = getEditedEvent('$target', targetEvent, relationsOf(finish, manual));
     const later = statusEdit('$later', 12000);
 
-    const editedEvent = getEditedEvent('$target', targetEvent, relationsOf(finish, manual, later));
+    const editedEvent = getEditedEvent('$target', targetEvent, relationsOf(displayed!, later));
     expect(getEditStreamFinishTs(editedEvent!)).toBe(2000);
   });
 
