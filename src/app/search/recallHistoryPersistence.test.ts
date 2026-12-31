@@ -49,10 +49,11 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { useCommandPaletteRecall } from '../command-palette/useCommandPaletteRecall';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { putSession, removeSession } from '../matrix/session/sessions';
-import { RecallFeature, useRecallRuntime } from './RecallFeature';
+import { RecallFeature, rememberRecallProvider, useRecallRuntime } from './RecallFeature';
 import * as recallRuntime from './RecallFeature';
 import { clearRecallSettings, recallSettingsKey } from './recallSettingsStorage';
 import { parseRecallQuery } from './recallIndex';
+import { setRecallSettings, type RecallApproval } from './recallSettings';
 import { startRecallHistory } from './recallHistory';
 import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import * as projection from './recallProjection';
@@ -1567,6 +1568,118 @@ it('keeps displayed disk evidence authorized through unrelated hydration', async
     history.stop();
   }
 });
+
+it('admits promoted messages and old edits without starving the historical Meaning window', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const session = recallLogin('https://fresh-admission.example.test');
+  const {
+    mx,
+    rooms: [room],
+  } = fakeClient([quiet], false, 'https://fresh-admission.example.test');
+  const archive = Array.from({ length: 456 }, (_, i) => ({
+    ...raw(quiet, `$archived-${i}`, `archived document ${i}`),
+    origin_server_ts: i + 1,
+  }));
+  const key = (id: string) => recallTargetKey('message', quiet, id);
+  const endpoint = 'https://embedding.example.test/v1/embeddings';
+  const approval: RecallApproval = {
+    kind: 'custom',
+    destination: endpoint,
+    dimensions: 2,
+    signature: 'fixture',
+    model: 'fixture',
+    provider: 'fixture',
+    tags: [],
+    settings: { endpoint, model: 'fixture', queryPrefix: '', documentPrefix: '' },
+  };
+  const sent: string[] = [];
+  setRecallSettings(session, { mode: 'meaning', approval });
+  rememberRecallProvider(mx, approval, {
+    ...approval,
+    maxBatch: 1,
+    embed: (_purpose, texts, _signal, allowed) => {
+      expect(allowed()).toBe(true);
+      sent.push(...texts);
+      return Promise.resolve(texts.map(() => Float32Array.of(1, 0)));
+    },
+  });
+  await saveRoomEventsToCacheCommitted(session, quiet, archive);
+  const mounted = mountRecall(mx);
+  const show = () => {
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  try {
+    const { history, meaning } = mounted.result.current!;
+    const count = () => meaning!.status().count;
+    const promote = async (rows: ReturnType<typeof raw>[], expected: Map<string, string>) => {
+      hidden.mockReturnValue(true);
+      const events = rows.map((row) => new MatrixEvent(row));
+      await room!.addLiveEvents(events, { addToState: false });
+      events.forEach((event) => mx.emit(ClientEvent.Event, event));
+      await vi.waitFor(() => {
+        expected.forEach((text, id) => expect(history.entries.get(id)?.text).toBe(text));
+      });
+      await saveRoomEventsToCacheCommitted(session, quiet, rows);
+      await vi.waitFor(async () => {
+        const disk = await history.resolve([...expected.keys()]);
+        expected.forEach((text, id) => {
+          expect(history.entries.has(id)).toBe(false);
+          expect(disk.get(id)?.text).toBe(text);
+        });
+      });
+    };
+    await act(async () => {
+      await vi.waitFor(() => expect(history.coverage().passages).toBe(archive.length), {
+        timeout: 4000,
+      });
+      await settled(history);
+      show();
+      await vi.waitFor(() => expect(count()).toBe(1), { timeout: 3000 });
+      expect(sent).toEqual(['archived document 455']);
+      const fresh = { ...raw(quiet, '$fresh', 'new incoming document'), origin_server_ts: 500 };
+      const edit = {
+        ...replacement(quiet, '$edit', '$archived-0', 'final edit of old document'),
+        origin_server_ts: 501,
+      };
+      const expected = new Map([
+        [key(fresh.event_id), fresh.content.body],
+        [key('$archived-0'), edit.content['m.new_content'].body],
+      ]);
+      await promote([fresh, edit], expected);
+      show();
+      await vi.waitFor(() => expect(count()).toBeGreaterThanOrEqual(2), { timeout: 2600 });
+      const another = {
+        ...raw(quiet, '$another', 'another incoming document'),
+        origin_server_ts: 502,
+      };
+      await promote([another], new Map([[key(another.event_id), another.content.body]]));
+      show();
+      await vi.waitFor(() => expect(count()).toBeGreaterThanOrEqual(7), { timeout: 5600 });
+      expect(sent.slice(1, 7)).toEqual(
+        expect.arrayContaining([
+          fresh.content.body,
+          edit.content['m.new_content'].body,
+          another.content.body,
+          'archived document 454',
+          'archived document 453',
+        ])
+      );
+      const { rows } = await store.readRecallVectorBlock(session, quiet);
+      const disk = await history.resolve([...expected.keys(), key(another.event_id)]);
+      for (const [id, entry] of disk)
+        expect(rows).toContainEqual(
+          expect.objectContaining({ key: JSON.stringify([id, 0]), revision: entry.stamp })
+        );
+      expect(disk.size).toBe(3);
+    });
+  } finally {
+    mounted.unmount();
+    removeSession(session);
+    clearRecallSettings(session);
+  }
+}, 14000);
 
 it('keeps a pending semantic candidate current through unrelated saves but revokes its revision', async () => {
   const session = 'persistent-semantic-candidate';

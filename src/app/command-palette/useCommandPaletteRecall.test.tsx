@@ -197,6 +197,7 @@ describe('Related refresh', () => {
       ready: vi.fn(),
       failure: vi.fn(),
       put: vi.fn(),
+      promote: vi.fn(),
       remove: vi.fn(),
       historyChanged: vi.fn(),
       stop: vi.fn(),

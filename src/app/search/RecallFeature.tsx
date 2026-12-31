@@ -266,7 +266,8 @@ export function RecallFeature() {
       {
         current: () => current() && getRecallSettings(session).mode !== 'off',
         restore: () => recallKeywordsPersisted(session),
-      }
+      },
+      (keys) => runtimes.get(mx)?.meaning?.promote(keys)
     );
     runtimes.set(mx, { history });
     notifyRecall(mx);

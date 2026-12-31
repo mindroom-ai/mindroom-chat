@@ -12,7 +12,7 @@ import {
   type RecallRank,
   type RecallVectorPart,
 } from './recallIndex';
-import type { RecallEntry, RecallHistory } from './recallHistory';
+import { DISK_PAGE, type RecallEntry, type RecallHistory } from './recallHistory';
 import {
   RecallProviderError,
   type RecallProvider,
@@ -24,6 +24,7 @@ const rowKey = (key: string, start: number) => JSON.stringify([key, start]);
 type Member = { entry: RecallEntry; start: number; end: number };
 const parseRowKey = (key: string) => JSON.parse(key) as [string, number];
 const CANDIDATE_PAGES = 6;
+const FRESH_LIMIT = DISK_PAGE * CANDIDATE_PAGES;
 const DELAY = 700; // One background batch at a time, with separate capacity for a settled query.
 const metered = () =>
   (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean; type?: string } })
@@ -42,6 +43,8 @@ export function createRecallMeaning(
   connection?: { failed: (error: unknown) => void; succeeded: () => void; request: () => void }
 ) {
   const pending = new Map<string, RecallEntry>();
+  const fresh = new Map<string, { hydrated?: true }>();
+  let preferFresh = true;
   // Coverage belongs to verified durable rows, not the discovery window or the hot cache.
   const completed = new Map<string, { roomId: string; stamp: string; starts: Set<number> }>();
   const completedRooms = new Set<string>();
@@ -119,6 +122,7 @@ export function createRecallMeaning(
       if (pending.get(entry.key) !== entry) return;
       pending.delete(entry.key);
       candidateKeys.delete(entry.key);
+      if (fresh.get(entry.key)?.hydrated) fresh.delete(entry.key);
     };
     const controller = new AbortController();
     const keys = new Set<string>();
@@ -142,7 +146,9 @@ export function createRecallMeaning(
     const select = () => {
       const ordered = [...pending.values()].sort(
         (a, b) =>
-          Number(b.kind === 'title') - Number(a.kind === 'title') || b.timestamp - a.timestamp
+          (Number(fresh.has(b.key)) - Number(fresh.has(a.key))) * (preferFresh ? 1 : -1) ||
+          Number(b.kind === 'title') - Number(a.kind === 'title') ||
+          b.timestamp - a.timestamp
       );
       const parts: Member[] = [];
       for (const entry of ordered) {
@@ -202,6 +208,26 @@ export function createRecallMeaning(
         windowStart = start;
         older = before;
       }
+      const waiting = [...fresh].filter(([, hint]) => !hint.hydrated).slice(0, DISK_PAGE);
+      if (waiting.length) {
+        const stale = new Set<string>();
+        const entries = await history.resolve(
+          waiting.map(([key]) => key),
+          false,
+          (key) => stale.add(key)
+        );
+        if (!isCurrent() || queryCount) return;
+        for (const [key, hint] of waiting) {
+          if (fresh.get(key) !== hint || stale.has(key)) continue;
+          const entry = entries.get(key);
+          if (!entry || !guard(entry)) fresh.delete(key);
+          else {
+            updated = forgetDrift(entry) || updated;
+            hint.hydrated = true;
+            pending.set(key, entry);
+          }
+        }
+      }
       const missing: Member[] = [];
       // Drain reusable disk vectors without spending the network batch cadence on each page.
       while (isCurrent() && !queryCount && !missing.length && pending.size) {
@@ -242,7 +268,10 @@ export function createRecallMeaning(
       });
       const members = missing.filter(({ entry }) => admitted.get(entry));
       const canSend = () => isCurrent() && members.every(({ entry }) => guard(entry));
-      if (!members.length || queryCount || !canSend()) return;
+      if (!members[0] || queryCount || !canSend()) return;
+      // Alternate priority so a stream of promotions cannot starve the older window,
+      // even when the provider accepts only one passage per batch.
+      preferFresh = !fresh.has(members[0].entry.key);
       const vectors = await batchProvider.embed(
         'document',
         members.map(({ entry, start, end }) => entry.text.slice(start, end)),
@@ -307,7 +336,7 @@ export function createRecallMeaning(
   const schedule = () => {
     if (
       timer !== undefined ||
-      (!pending.size && !needsCandidates()) ||
+      (!pending.size && !fresh.size && !needsCandidates()) ||
       indexing ||
       queryCount ||
       !background()
@@ -317,7 +346,7 @@ export function createRecallMeaning(
       DELAY,
       provider?.documentIntervalMs ?? 0,
       documentRetryAt - Date.now(),
-      pending.size ? 0 : refreshAt - Date.now()
+      pending.size || fresh.size ? 0 : refreshAt - Date.now()
     );
     timer = window.setTimeout(
       () => {
@@ -369,6 +398,7 @@ export function createRecallMeaning(
   const remove = (key: string) => {
     projectionRevision++;
     invalidateRanks.forEach((invalidate) => invalidate(key));
+    fresh.delete(key);
     forget(key);
     if (indexing?.keys.has(key)) indexing.controller.abort();
   };
@@ -386,6 +416,23 @@ export function createRecallMeaning(
       if (!guard(entry)) return;
       if (forgetDrift(entry)) changed();
       pending.set(entry.key, entry);
+      schedule();
+    },
+    promote: (keys: string[]) => {
+      if (stopped || !keys.length) return;
+      if (!pending.size && !fresh.size && timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+      for (const key of keys) {
+        fresh.delete(key);
+        fresh.set(key, {});
+      }
+      for (const key of fresh.keys()) {
+        if (fresh.size <= FRESH_LIMIT) break;
+        if (!candidateKeys.has(key)) pending.delete(key);
+        fresh.delete(key);
+      }
       schedule();
     },
     remove,
@@ -412,6 +459,7 @@ export function createRecallMeaning(
       mx.off(ClientEvent.Sync, connectivity);
       resetHot();
       pending.clear();
+      fresh.clear();
       completed.clear();
       completedRooms.clear();
       candidateKeys.clear();

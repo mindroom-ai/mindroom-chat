@@ -122,7 +122,7 @@ export type RecallCoverage = {
   missingKeys: boolean;
 };
 const PAGE = 200;
-const DISK_PAGE = 24;
+export const DISK_PAGE = 24;
 const DISK_RETRY_MS = 15000;
 const sameEntry = (row: RecallEntry, other?: RecallEntry) =>
   row.stamp === other?.stamp &&
@@ -140,7 +140,8 @@ export function startRecallHistory(
   onEntry: (entry: RecallEntry) => void,
   onRemove: (key: string) => void,
   selectedRoom?: () => string | undefined,
-  keywordConsent?: { current: () => boolean; restore: () => boolean }
+  keywordConsent?: { current: () => boolean; restore: () => boolean },
+  onDurableKeys?: (keys: string[]) => void
 ) {
   const worker = createRecallWorker();
   const budget = (window.matchMedia?.('(max-width: 600px)').matches ? 12 : 64) * 1024 * 1024;
@@ -593,6 +594,14 @@ export function startRecallHistory(
       if (!roomCurrent(scan)) return false;
       const affected = [...dirty].filter((id) => hasOverlay(scan, id));
       if (affected.length && !(await reconcile(scan, affected, false))) durable.disk.check = true;
+      if (onDurableKeys && durable.dirty.length && scan.ready && roomCurrent(scan)) {
+        const admitted = new Set(result.admitted);
+        onDurableKeys(
+          projected
+            .filter(({ key, eventId }) => admitted.has(key) && !hasOverlay(scan, eventId))
+            .map(({ key }) => key)
+        );
+      }
       return true;
     }
     if (disk && pressure) {
@@ -772,6 +781,9 @@ export function startRecallHistory(
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
     unmask(scan, clean);
+    // A peer can retire our overlay without this tab committing the dirty page.
+    if (scan.ready && manifestEpoch === disk.state.epoch && clean.length)
+      onDurableKeys?.(clean.flatMap((id) => keywordKeys(room.roomId, id)));
     // A newly committed relation can supersede RAM even when the live original still matches.
     if (rebase.length)
       return (await process(scan, rebase)) && reconcile(scan, rebase, false, manifestEpoch, true);
@@ -1177,7 +1189,7 @@ export function startRecallHistory(
   };
   const semanticCurrent = (entry: RecallEntry) =>
     !entry.encrypted && rooms.get(entry.roomId)?.confirmed === true && current(entry);
-  const storageSnapshot = (hold = false) => {
+  const storageSnapshot = (hold = false, onStale?: (key: string) => void) => {
     const selected = new Map<string, { scan: RoomScan; epoch: number; manifest: string }>();
     let store: RecallKeywordHistoryAccess | undefined;
     for (const scan of rooms.values()) {
@@ -1205,7 +1217,7 @@ export function startRecallHistory(
           return entry;
         }
         hydrated.delete(entry);
-      }
+      } else if (authority) onStale?.(entry.key);
       return undefined;
     };
     return { store, manifests, accept, selected };
@@ -1254,9 +1266,9 @@ export function startRecallHistory(
     [...rooms.values()]
       .filter((scan) => roomCurrent(scan) && scan.confirmed && scan.ready)
       .map((scan) => scan.room.roomId);
-  const resolve = async (keys: string[], context = false) => {
+  const resolve = async (keys: string[], context = false, onStale?: (key: string) => void) => {
     if (!keywordActive()) return new Map<string, RecallEntry>();
-    const { store, manifests, accept, selected } = storageSnapshot(context);
+    const { store, manifests, accept, selected } = storageSnapshot(context || !!onStale, onStale);
     try {
       const rows = store
         ? await store.hydrateWinners(manifests, keys, (key) => entries.get(key), context)
