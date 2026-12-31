@@ -84,8 +84,8 @@ export const getSerializedReplacementEvent = (mEvent: MatrixEvent): MatrixEvent 
 
 /**
  * Shallow-copy the bundled edit's event, content and `m.relates_to` before the SDK interns strings in them.
- * Also copy `m.new_content` so `getEditedEvent` can fill in fallback metadata.
- * Other nested values stay shared, so callers must not mutate or retain them.
+ * Copy the replacement content as well, leaving other nested values shared.
+ * Callers must not mutate or retain shared values.
  */
 export const getShallowSerializedReplacementEvent = (
   mEvent: MatrixEvent

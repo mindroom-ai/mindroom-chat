@@ -3,7 +3,7 @@ import {
   MatrixEventEvent,
   RelationType,
   type MatrixClient,
-  MatrixEvent,
+  type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
 import {
@@ -14,14 +14,8 @@ import {
   TERMINAL_STREAM_STATUSES,
   type ReplyPhase,
 } from '../protocol/aiRun';
-import { isEventOrderedAfter, isEventOrderedAfterKey, isKnownRedactedEventId } from '../editEvent';
-import {
-  canReadAgentWireMetadata,
-  getEventTrustRoomId,
-  isUsableEdit,
-} from '../protocol/untrustedContent';
-import { isClientDeactivated } from './closeClient';
-import { registerScopedKnownEvent } from '../scopedKnownEvent';
+import { isEventOrderedAfter, isEventOrderedAfterKey } from '../editEvent';
+import { canReadAgentWireMetadata, getEventTrustRoomId } from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
 
 // The SDK puts an edit on its message, and among the message's relations, only once it decrypted
@@ -83,7 +77,8 @@ export const getUnplacedEditThread = (
 };
 
 /**
- * Calls `listener` when this module withdraws evidence without a timeline update for the target.
+ * Calls `listener` with each message a full map drops: what this module says of that message may
+ * differ from then on, and no event of a room tells so. Returns a function that stops it.
  */
 export const onSyncedEditForgotten = (listener: (messageId: string) => void): (() => void) => {
   forgottenListeners.add(listener);
@@ -97,58 +92,35 @@ const keepNewest = <Value>(
   map: Map<string, Value>,
   key: string,
   value: Value,
-  messageIdOf = (key: string) => key,
-  dispose?: (value: Value | undefined) => void
+  messageIdOf = (key: string) => key
 ) => {
-  const previous = map.get(key);
   map.delete(key);
   if (map.size >= REMEMBERED_LIMIT) {
     const [oldest] = map.keys();
     if (oldest !== undefined) {
-      const dropped = map.get(oldest);
       map.delete(oldest);
-      dispose?.(dropped);
-      notifyForgotten(messageIdOf(oldest));
+      forgottenListeners.forEach((listener) => listener(messageIdOf(oldest)));
     }
   }
   map.set(key, value);
-  dispose?.(previous);
-};
-
-const notifyForgotten = (id: string) => forgottenListeners.forEach((listener) => listener(id));
-
-type RelistedFinish = { room: Room; edit: MatrixEvent; release: () => void };
-type KeptFinish = MatrixEvent | RelistedFinish;
-const releaseFinish = (finish?: KeptFinish) => {
-  if (finish && !(finish instanceof MatrixEvent)) finish.release();
 };
 
 // By message ID, which no two rooms or accounts share for different events.
 const newestEdits = new Map<string, MatrixEvent>();
-const finishingEdits = new Map<string, KeptFinish>();
+const finishingEdits = new Map<string, MatrixEvent>();
 // Keep a finish even after the edit is redacted. A wrong-sender edit must not overwrite it.
 const finishKey = (messageId: string, sender: string) => `${messageId}\0${sender}`;
-type EventOrderKey = { ts: number; id: string; relistedRoom?: string };
+type EventOrderKey = { ts: number; id: string };
 const finishes = new Map<string, EventOrderKey>();
 let client: MatrixClient | undefined;
-let acceptingRelists = false;
 
-const isKnownRedacted = (event: MatrixEvent) => {
-  const id = event.getId();
-  return !!id && isKnownRedactedEventId(client?.getRoom(event.getRoomId()), id);
-};
-
-const readFinish = (replyId: string, entry = finishingEdits.get(replyId)) => {
-  if (!entry || entry instanceof MatrixEvent) return entry;
-  const { room, edit } = entry;
-  const id = edit.getId();
-  // A promoted SDK copy replaces our display row, not the other way around.
-  return id &&
-    !edit.isRedacted() &&
-    room.findEventById(id) === edit &&
-    !isKnownRedactedEventId(room, replyId)
-    ? edit
-    : undefined;
+/**
+ * Whether the room of `edit` took a redaction of it while it knew the edit only from its message's
+ * bundle (eventRevision.ts), whichever way the redaction came: synced or paginated back.
+ */
+const isRedactedBundledEdit = (edit: MatrixEvent): boolean => {
+  const editId = edit.getId();
+  return !!editId && !!client?.getRoom(edit.getRoomId())?.redactedBundledEdits?.has(editId);
 };
 
 /** For presentation, read through the guard; encrypted envelopes are a trusted fallback only. */
@@ -173,7 +145,7 @@ export const isStreamedReply = (event: MatrixEvent): boolean => {
 };
 
 /** Unread accounting follows the server's wire status regardless of the sender's UI trust. */
-const isFinishingEdit = (edit: MatrixEvent): boolean => {
+export const isFinishingEdit = (edit: MatrixEvent): boolean => {
   const wire = edit.getWireContent?.() ?? {};
   const status = getStreamStatusFromContent(wire);
   if (status) {
@@ -192,14 +164,14 @@ export const getSyncedReplyPhase = (event: MatrixEvent): ReplyPhase | undefined 
 export const getSyncedOwnReplyPhase = (event: MatrixEvent): ReplyPhase | undefined =>
   readSynced(event, readOwnReplyPhase);
 
-/** The newest known edit of the message `eventId`, whether synced or recovered by a relist. */
+/**
+ * The newest edit of the message `eventId` the sync brought, readable or not, unless the room took
+ * its redaction while it knew the edit only from the message's bundle.
+ */
 export const getSyncedEdit = (eventId: string, mx?: MatrixClient): MatrixEvent | undefined => {
   if (mx && mx !== client) return undefined;
   const edit = newestEdits.get(eventId);
-  const synced = edit && !edit.isRedacted() && !isKnownRedacted(edit) ? edit : undefined;
-  const finish = finishingEdits.get(eventId);
-  const relisted = finish instanceof MatrixEvent ? undefined : readFinish(eventId, finish);
-  return relisted && (!synced || isNewerEditCopy(relisted, synced)) ? relisted : synced;
+  return edit && !edit.isRedacted() && !isRedactedBundledEdit(edit) ? edit : undefined;
 };
 
 /** Whether the client can read `edit`: sent in the clear, or decrypted. */
@@ -218,9 +190,15 @@ export const getLatestSyncedReplyRevision = (
   reply?: MatrixEvent,
   shown?: MatrixEvent
 ): MatrixEvent | undefined => {
-  const applied = shown ?? reply?.replacingEvent?.();
+  const valid = (edit?: MatrixEvent | null): edit is MatrixEvent =>
+    !!edit && edit.getSender() === sender && !edit.isRedacted() && !isRedactedBundledEdit(edit);
+  const applied = reply?.replacingEvent?.();
   const current =
-    applied && applied.getSender() === sender && !applied.isRedacted?.() ? applied : reply;
+    valid(applied) && (!valid(shown) || isNewerEditCopy(applied, shown))
+      ? applied
+      : valid(shown)
+        ? shown
+        : reply;
   const edit = replyId ? getSyncedEdit(replyId) : undefined;
   return edit &&
     edit.getSender() === sender &&
@@ -239,14 +217,23 @@ export const getFinishingEdit = (
   reply: MatrixEvent,
   bundled?: MatrixEvent
 ): MatrixEvent | undefined => {
-  if (reply.isRedacted() || isKnownRedacted(reply)) return undefined;
   const replyId = reply.getId();
-  const candidates = [bundled, reply.replacingEvent?.(), replyId ? readFinish(replyId) : undefined];
+  const room = client?.getRoom(reply.getRoomId());
+  if (reply.isRedacted() || room?.redactedBundledEdits?.has(replyId ?? '')) return undefined;
+  const related =
+    replyId &&
+    room?.relations?.getChildEventsForEvent(replyId, RelationType.Replace, reply.getType());
+  const candidates = [
+    bundled,
+    ...(related ? related.getRelations() : []),
+    reply.replacingEvent?.(),
+    replyId ? finishingEdits.get(replyId) : undefined,
+  ];
   return candidates.reduce<MatrixEvent | undefined>((newest, edit) => {
     if (
       !edit ||
       edit.isRedacted() ||
-      isKnownRedacted(edit) ||
+      room?.redactedBundledEdits?.has(edit.getId() ?? '') ||
       edit.getSender() !== reply.getSender() ||
       !isFinishingEdit(edit)
     )
@@ -300,92 +287,28 @@ export const hasSyncedStreamEnded = (
   latestActive?: MatrixEvent
 ): boolean => mx === client && finishedAtOrAfter(replyId, sender, latestActive);
 
-const shouldKeep = (edit: MatrixEvent, known?: MatrixEvent) =>
-  !known || known.isRedacted() || isNewerEditCopy(edit, known) || isKnownRedacted(known);
-
-const rememberPhase = (event: MatrixEvent, replyId: string, relistedRoom?: string) => {
-  const sender = event.getSender();
-  if (sender && !finishedAtOrAfter(replyId, sender, event)) {
-    keepNewest(
-      finishes,
-      finishKey(replyId, sender),
-      { ts: event.getTs(), id: event.getId() ?? '', relistedRoom },
-      (key) => key.split('\0')[0] ?? key
-    );
-  }
+const keepNewer = (edits: Map<string, MatrixEvent>, eventId: string, edit: MatrixEvent) => {
+  const known = edits.get(eventId);
+  if (known && !isNewerEditCopy(edit, known) && !isRedactedBundledEdit(known)) return;
+  keepNewest(edits, eventId, edit);
 };
 
-const rememberEdit = (mx: MatrixClient, event: MatrixEvent, targetId: string) => {
-  const previous = finishingEdits.get(targetId);
-  const known = readFinish(targetId, previous);
-  // A sync echo does not need a second copy while the scoped SDK row owns the edit.
-  if (!(previous instanceof MatrixEvent) && known?.getId() && known.getId() === event.getId())
-    return;
-  const redacted = isKnownRedacted(event);
-  if (!redacted && shouldKeep(event, newestEdits.get(targetId)))
-    keepNewest(newestEdits, targetId, event);
-  if (isFinishingEdit(event)) {
-    if (shouldKeep(event, known))
-      keepNewest(finishingEdits, targetId, event, undefined, releaseFinish);
-    rememberPhase(event, targetId);
-  }
-  if (!redacted && newestEdits.get(targetId) === event)
-    editListeners.forEach(({ listener }) => listener(mx, event, targetId));
-};
-
-/** A relist can witness a terminal edit that was never in the room's /sync timeline. */
-export const rememberRelistedFinish = (mx: MatrixClient, replyId: string, listed: MatrixEvent) => {
-  if (!acceptingRelists || mx !== client || !mx.clientRunning || isClientDeactivated(mx)) return;
-  const room = mx.getRoom(listed.getRoomId());
-  const id = listed.getId();
-  if (!room || !id || isKnownRedactedEventId(room, id) || isKnownRedactedEventId(room, replyId))
-    return;
-  const usable = (edit: MatrixEvent) =>
-    replacementTarget(edit) === replyId && isUsableEdit(edit) && isFinishingEdit(edit);
-  if (!usable(listed)) return;
-  const existing = room.findEventById(id);
-  const candidate = existing ?? listed;
+/** Keep only lifecycle evidence when the SDK owns the actual replacement. */
+export const rememberReplyFinish = (mx: MatrixClient, replyId: string, edit: MatrixEvent) => {
+  const sender = edit.getSender();
   if (
-    existing &&
-    (existing.getSender() !== listed.getSender() ||
-      existing.getWireType() !== listed.getWireType() ||
-      !usable(existing))
+    mx !== client ||
+    !sender ||
+    !isFinishingEdit(edit) ||
+    finishedAtOrAfter(replyId, sender, edit)
   )
     return;
-  if (!shouldKeep(candidate, readFinish(replyId))) return;
-  const scope = existing
-    ? { event: existing }
-    : registerScopedKnownEvent(room, candidate, { displayOnly: true });
-  // The SDK's accepted redaction prunes this row; its relation can no longer tell readers which
-  // reply changed. Notify them after the SDK finishes, not while it still holds the text.
-  const beforeRedaction = () =>
-    queueMicrotask(() => {
-      if (finishingEdits.get(replyId) === entry && scope.event.isRedacted())
-        notifyForgotten(replyId);
-    });
-  const entry: RelistedFinish = {
-    room,
-    edit: scope.event,
-    release: () => {
-      scope.event.removeListener(MatrixEventEvent.BeforeRedaction, beforeRedaction);
-      scope.release?.();
-    },
-  };
-  scope.event.on(MatrixEventEvent.BeforeRedaction, beforeRedaction);
-  keepNewest(finishingEdits, replyId, entry, undefined, releaseFinish);
-  rememberPhase(scope.event, replyId, room.roomId);
-  editListeners.forEach(({ listener }) => listener(mx, scope.event, replyId));
-};
-
-const releaseRelistedFinishes = (roomId?: string) => {
-  finishingEdits.forEach((finish, replyId) => {
-    if (finish instanceof MatrixEvent || (roomId && finish.room.roomId !== roomId)) return;
-    finishingEdits.delete(replyId);
-    releaseFinish(finish);
-  });
-  finishes.forEach(({ relistedRoom }, key) => {
-    if (relistedRoom && (!roomId || relistedRoom === roomId)) finishes.delete(key);
-  });
+  keepNewest(
+    finishes,
+    finishKey(replyId, sender),
+    { ts: edit.getTs(), id: edit.getId() ?? '' },
+    (key) => key.split('\0')[0] ?? key
+  );
 };
 
 /**
@@ -393,20 +316,25 @@ const releaseRelistedFinishes = (roomId?: string) => {
  * client starts.
  */
 export const keepSyncedEdits = (mx: MatrixClient): (() => void) => {
-  finishingEdits.forEach(releaseFinish);
   newestEdits.clear();
   finishingEdits.clear();
   finishes.clear();
   client = mx;
-  acceptingRelists = true;
   const remember = (event: MatrixEvent) => {
     const targetId = replacementTarget(event);
-    if (mx === client && targetId) rememberEdit(mx, event, targetId);
+    if (!targetId) return;
+    if (!isRedactedBundledEdit(event)) {
+      keepNewer(newestEdits, targetId, event);
+      if (newestEdits.get(targetId) === event)
+        editListeners.forEach(({ listener }) => listener(mx, event, targetId));
+    }
+    if (!isFinishingEdit(event)) return;
+    keepNewer(finishingEdits, targetId, event);
+    rememberReplyFinish(mx, targetId, event);
   };
-  // Forget these copies with the room that records their accepted redactions.
+  // A room the account forgets goes with its record of redacted edits, so its newest kept edits
+  // go too.
   const forgetRoom = (roomId: string) => {
-    if (client !== mx) return;
-    releaseRelistedFinishes(roomId);
     newestEdits.forEach((edit, messageId) => {
       if (edit.getRoomId() === roomId) newestEdits.delete(messageId);
     });
@@ -418,9 +346,5 @@ export const keepSyncedEdits = (mx: MatrixClient): (() => void) => {
     mx.removeListener(ClientEvent.Event, remember);
     mx.removeListener(MatrixEventEvent.Decrypted, remember);
     mx.removeListener(ClientEvent.DeleteRoom, forgetRoom);
-    if (client === mx) {
-      acceptingRelists = false;
-      releaseRelistedFinishes();
-    }
   };
 };

@@ -19,7 +19,9 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { getSyncedEdit, keepSyncedEdits } from './syncedEdits';
+import { getCurrentReplyPhase, getFinishingEdit, keepSyncedEdits } from './syncedEdits';
+import { getEditedEvent } from '../room';
+import { markClientDeactivated } from './closeClient';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
 
 const ROOM = '!room:example.org';
@@ -281,6 +283,7 @@ describe('relistThreadsAfterGaps', () => {
     const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
     const room = new Room(ROOM, mx, READER, { timelineSupport: true });
     mx.store.storeRoom(room);
+    mx.clientRunning = true;
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
     const root = (id: string, ts = 700, replyId = `${id}-reply`) => ({
@@ -403,6 +406,179 @@ describe('relistThreadsAfterGaps', () => {
     page.resolve(false);
   });
 
+  const loadedReplyAcrossRelists = async () => {
+    const previous = Thread.hasServerSideListSupport;
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    const mx = createClient({
+      baseUrl: 'https://example.org',
+      userId: READER,
+      timelineSupport: true,
+    });
+    const room = new Room(ROOM, mx, READER, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    mx.clientRunning = true;
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const pending = sdkReply('$loaded', '$pending', 500);
+    pending.content['io.mindroom.stream_status'] = 'pending';
+    const held = new MatrixEvent(pending);
+    const root = new MatrixEvent({ ...listedRoot('$loaded', 500), room_id: ROOM, unsigned: {} });
+    const thread = room.createThread('$loaded', root, [], false);
+    thread.initialEventsFetched = true;
+    thread.replayEvents = null;
+    await room.addLiveEvents([held], { addToState: false });
+    const pages = vi.spyOn(mx, 'createThreadListMessagesRequest');
+    const stopRelist = relistThreadsAfterGaps(mx);
+    const stopEdits = keepSyncedEdits(mx);
+    const edit = (event_id: string, origin_server_ts: number, status?: string): IEvent => ({
+      ...sdkReply('$loaded', event_id, origin_server_ts),
+      content: {
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: event_id,
+          ...(status && { 'io.mindroom.stream_status': status }),
+        },
+        'm.relates_to': {
+          rel_type: 'm.replace',
+          event_id: '$pending',
+          'm.in_reply_to': { event_id: '$other' },
+        },
+      },
+    });
+    const bundle = (edit?: IEvent) => {
+      const reply = edit
+        ? { ...pending, unsigned: { 'm.relations': { 'm.replace': edit } } }
+        : sdkReply('$loaded', '$new-reply', 1000);
+      return listedRoot('$loaded', reply.origin_server_ts, {
+        latest_event: reply,
+        'io.mindroom.latest_reply': reply,
+      });
+    };
+    const relist = async (edit?: IEvent) => {
+      pages.mockResolvedValue({ start: 'recent', chunk: [bundle(edit)] });
+      room.emit(RoomEvent.LimitedSyncThreadOverlap);
+      await settle();
+      expect(pages).toHaveBeenCalled();
+    };
+    const stop = () => {
+      stopRelist();
+      stopEdits();
+      Thread.hasServerSideListSupport = previous;
+    };
+    return { room, thread, held, edit, bundle, relist, stop };
+  };
+
+  it('recovers a correction and a resumed stream from later relists without sync edits', async () => {
+    const { held, thread, edit, relist, stop } = await loadedReplyAcrossRelists();
+    const shown = () => getEditedEvent('$pending', held, thread.timelineSet)?.getId();
+    try {
+      await relist(edit('$finish', 700, 'completed'));
+      expect(shown()).toBe('$finish');
+      expect(getCurrentReplyPhase(held)).toBe('ended');
+      await relist(edit('$z-correction', 700));
+      expect(shown()).toBe('$z-correction');
+      expect(getFinishingEdit(held)?.getId()).toBe('$finish');
+      await relist(edit('$resume', 800, 'streaming'));
+      expect(shown()).toBe('$resume');
+      expect(getCurrentReplyPhase(held)).toBe('live');
+      expect(thread.events.map((event) => event.getId())).not.toContain('$resume');
+    } finally {
+      stop();
+    }
+  });
+
+  it('does not remember a finish redacted while relation aggregation is pending', async () => {
+    const { room, held, thread, edit, relist, stop } = await loadedReplyAcrossRelists();
+    const aggregate = room.relations.aggregateChildEvent.bind(room.relations);
+    const spy = vi
+      .spyOn(room.relations, 'aggregateChildEvent')
+      .mockImplementationOnce(async (...args) => {
+        await aggregate(...args);
+        await room.addLiveEvents(
+          [
+            new MatrixEvent({
+              room_id: ROOM,
+              sender: READER,
+              event_id: '$withdraw-pending',
+              origin_server_ts: 750,
+              type: 'm.room.redaction',
+              redacts: '$finish',
+              content: { redacts: '$finish' },
+            }),
+          ],
+          { addToState: false }
+        );
+      });
+    try {
+      await relist(edit('$finish', 700, 'completed'));
+      expect(spy).toHaveBeenCalled();
+      expect(room.redactedBundledEdits.has('$finish')).toBe(true);
+      expect(getEditedEvent('$pending', held, thread.timelineSet)).toBeUndefined();
+      expect(getCurrentReplyPhase(held)).toBe('live');
+    } finally {
+      spy.mockRestore();
+      stop();
+    }
+  });
+
+  it.each(['retained', 'displaced', 'known', 'superseded'] as const)(
+    'withdraws a relisted edit with the bundle %s',
+    async (summary) => {
+      const { room, held, thread, edit, relist, stop } = await loadedReplyAcrossRelists();
+      const shown = () => getEditedEvent('$pending', held, thread.timelineSet);
+      const finish = edit('$finish', 700, 'completed');
+      finish.content['m.new_content']['io.mindroom.synthetic_note'] = 'withdrawn metadata';
+      try {
+        await relist(finish);
+        expect(shown()?.getContent()['m.new_content']).toMatchObject({ body: '$finish' });
+        if (summary === 'known') room.addKnownEvent(new MatrixEvent(structuredClone(finish)));
+        if (summary === 'displaced') await relist();
+        let beforeRedaction: MatrixEvent | undefined;
+        if (summary === 'superseded') {
+          await relist(edit('$correction', 800));
+          beforeRedaction = shown();
+          expect(beforeRedaction?.getContent()['m.new_content']).toMatchObject({
+            body: '$correction',
+            'io.mindroom.synthetic_note': 'withdrawn metadata',
+          });
+        }
+        await room.addLiveEvents(
+          [
+            new MatrixEvent({
+              room_id: ROOM,
+              sender: READER,
+              event_id: '$withdraw',
+              origin_server_ts: 1100,
+              type: 'm.room.redaction',
+              redacts: '$finish',
+              content: { redacts: '$finish' },
+            }),
+          ],
+          { addToState: false }
+        );
+        expect(room.redactedBundledEdits.has('$finish')).toBe(true);
+        expect(shown()?.getId()).toBe(summary === 'superseded' ? '$correction' : undefined);
+        expect(
+          shown()?.getContent()['m.new_content']?.['io.mindroom.synthetic_note']
+        ).toBeUndefined();
+        expect(
+          beforeRedaction?.getContent()['m.new_content']?.['io.mindroom.synthetic_note']
+        ).toBeUndefined();
+        expect(getFinishingEdit(held)).toBeUndefined();
+        expect(getCurrentReplyPhase(held)).toBe('ended');
+        // A withdrawn raw copy cannot return after loss of the owning row or a stale listing.
+        room.forgetKnownEvent('$finish');
+        expect(
+          thread.serverThreadSummary?.latest_event?.unsigned?.['m.relations']?.['m.replace']
+            ?.event_id
+        ).not.toBe('$finish');
+        await relist(finish);
+        expect(shown()?.getId()).toBe(summary === 'superseded' ? '$correction' : undefined);
+      } finally {
+        stop();
+      }
+    }
+  );
+
   it.each([
     'valid',
     'wrong target',
@@ -411,13 +587,12 @@ describe('relistThreadsAfterGaps', () => {
     'wrong type',
     'redacted',
     'missing content',
-    'nonterminal',
     'not streamed',
     'stopped',
     'deleted',
     'superseded',
   ] as const)(
-    'recovers only a usable terminal edit for the held streamed reply (%s)',
+    'recovers only a usable replacement for the held streamed reply (%s)',
     async (variant) => {
       const replyId = '$pending';
       const raw = sdkReply('$loaded', replyId, 500);
@@ -441,7 +616,7 @@ describe('relistThreadsAfterGaps', () => {
           },
         },
       });
-      const finish = replacement('$finish', variant === 'nonterminal' ? 'streaming' : 'completed');
+      const finish = replacement('$finish', 'completed');
       if (variant === 'wrong target')
         finish.content['m.relates_to'] = {
           rel_type: 'm.replace',
@@ -469,18 +644,10 @@ describe('relistThreadsAfterGaps', () => {
       const { room, mx, paginate, stop } = setup([{ chunk: [root] }], 600);
       const redacted = new Set(variant === 'redacted' ? [finish.event_id] : []);
       Object.assign(room, { redactedBundledEdits: redacted });
-      // Redaction and canonical ownership are covered with a real SDK room in syncedEdits.test.
-      let known: MatrixEvent | undefined;
-      room.findEventById.mockImplementation((id) => (known?.getId() === id ? known : undefined));
+      const aggregateChildEvent = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
       Object.assign(room, {
-        getKnownEvent: room.findEventById,
-        addKnownEvent: (event: MatrixEvent) => (known = event),
-        forgetKnownEvent: () => {
-          known = undefined;
-        },
+        relations: { aggregateChildEvent, getChildEventsForEvent: () => undefined },
       });
-      const stopEdits = keepSyncedEdits(mx);
-      let stopReplacementClient: (() => void) | undefined;
       const thread = fixtureThread(held);
       Object.assign(thread, { id: '$loaded', flushPendingTimelineReset: vi.fn() });
       room.getThread.mockReturnValue(thread);
@@ -491,17 +658,12 @@ describe('relistThreadsAfterGaps', () => {
         room.emit(RoomEvent.LimitedSyncThreadOverlap);
         if (variant === 'stopped') mx.clientRunning = false;
         if (variant === 'deleted') mx.emit(ClientEvent.DeleteRoom, ROOM);
-        if (variant === 'superseded')
-          stopReplacementClient = keepSyncedEdits(createClient({ baseUrl: 'https://example.org' }));
+        if (variant === 'superseded') markClientDeactivated(mx);
         await settle();
         expect(paginate).not.toHaveBeenCalled();
         expect(held.replacingEvent()).toBeNull();
-        expect(getSyncedEdit(replyId, mx)?.getId()).toBe(
-          variant === 'valid' ? '$finish' : undefined
-        );
+        expect(aggregateChildEvent).toHaveBeenCalledTimes(variant === 'valid' ? 1 : 0);
       } finally {
-        stopReplacementClient?.();
-        stopEdits();
         stop();
       }
     }
@@ -793,6 +955,7 @@ describe('relistThreadsAfterGaps', () => {
       });
       const room = new Room(ROOM, mx, READER, { timelineSupport: true });
       mx.store.storeRoom(room);
+      mx.clientRunning = true;
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
       const thread = room.createThread(
         '$loaded',
@@ -868,6 +1031,7 @@ describe('relistThreadsAfterGaps', () => {
       });
       const room = new Room(ROOM, mx, READER, { timelineSupport: true });
       mx.store.storeRoom(room);
+      mx.clientRunning = true;
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
       vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
         chunk: [],

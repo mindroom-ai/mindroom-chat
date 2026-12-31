@@ -480,21 +480,20 @@ const getBorrowableMetadata = (
  * it is. A borrowed stream status remembers when the edit that carries it was sent
  * (`getEditStreamFinishTs`).
  */
-const fillMetadataFromOlderEdits = (
-  newContent: IContent,
-  wrapper: IContent,
-  older: MatrixEvent[]
-): void => {
-  if (older.length === 0) return;
+const withOlderEditMetadata = (content: IContent, wrapper: IContent, older: MatrixEvent[]) => {
+  if (older.length === 0) return content;
   const borrowed = getBorrowableMetadata(older.map((edit) => edit.getContent()));
-  Object.entries(borrowed).forEach(([key, value]) => {
-    if (newContent[key] !== undefined || wrapper[key] !== undefined) return;
-    newContent[key] = value;
-    if (key === AI_RUN_METADATA_KEY) newContent[BORROWED_AI_RUN_KEY] = true;
+  let resolved = content;
+  for (const [key, value] of Object.entries(borrowed)) {
+    if (content[key] !== undefined || wrapper[key] !== undefined) continue;
+    if (resolved === content) resolved = { ...content };
+    resolved[key] = value;
+    if (key === AI_RUN_METADATA_KEY) resolved[BORROWED_AI_RUN_KEY] = true;
     const source =
       key === STREAM_STATUS_KEY ? older.find((edit) => carriesMetadata(edit, key)) : undefined;
-    if (source) newContent[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
-  });
+    if (source) resolved[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
+  }
+  return resolved;
 };
 
 const getRelationEdits = (
@@ -590,7 +589,8 @@ export const collectMessageEdits = (
 export const getEditedEvent = (
   eventId: string,
   mEvent: MatrixEvent,
-  timelineSet: Pick<EventTimelineSet, 'relations'> | undefined,
+  timelineSet:
+    (Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>) | undefined,
   serializedReplacementCandidate?: MatrixEvent
 ): MatrixEvent | undefined => {
   const candidates = collectMessageEdits(
@@ -607,10 +607,32 @@ export const getEditedEvent = (
   const latest = getLatestEdit(mEvent, candidates);
   if (!latest) return undefined;
 
-  const newContent = getNewContent(latest);
-  if (newContent)
-    fillMetadataFromOlderEdits(newContent, latest.getContent(), olderEdits(latest, candidates));
-  return latest;
+  const older = olderEdits(latest, candidates);
+  if (!older.length) return latest;
+  const project = (wrapper = latest.getContent()) => {
+    const content: unknown = wrapper['m.new_content'];
+    if (mEvent.isRedacted()) return mEvent.getContent();
+    if (latest.isRedacted() || !isRecord(content)) return wrapper;
+    const sources = older.filter(
+      (edit) =>
+        !edit.isRedacted() && !timelineSet?.room?.redactedBundledEdits?.has(edit.getId() ?? '')
+    );
+    const resolved = withOlderEditMetadata(content, wrapper, sources);
+    return content === resolved ? wrapper : { ...wrapper, 'm.new_content': resolved };
+  };
+  const wrapper = latest.getContent();
+  if (project(wrapper) === wrapper) return latest;
+  // Only the display read is projected. The SDK object remains the source of wire content,
+  // decryption, trust, and redactions, including for a view already held by a caller.
+  return new Proxy(latest, {
+    get(event, property) {
+      if (property === 'getContent') return project;
+      const value: unknown = Reflect.get(event, property, event);
+      return typeof value === 'function' && property !== 'constructor'
+        ? (value.bind(event) as unknown)
+        : value;
+    },
+  });
 };
 
 /** The MindRoom metadata `getEditedEvent` would borrow from `edit` for a newer edit lacking it. */
@@ -729,8 +751,12 @@ export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly Ma
   const aiRunSource = carriesMetadata(shown, AI_RUN_METADATA_KEY)
     ? shown
     : older.find((edit) => carriesMetadata(edit, AI_RUN_METADATA_KEY));
-  fillMetadataFromOlderEdits(content, shown.getContent(), older);
-  return { shown, content, pending, aiRunSource };
+  return {
+    shown,
+    content: withOlderEditMetadata(content, shown.getContent(), older),
+    pending,
+    aiRunSource,
+  };
 };
 
 export const getEventReactions = (

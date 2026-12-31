@@ -4,6 +4,7 @@ import {
   Direction,
   FeatureSupport,
   MatrixEvent,
+  RelationType,
   RoomEvent,
   SyncState,
   THREAD_RELATION_TYPE,
@@ -24,9 +25,13 @@ import {
   getBundledEditActivityTs,
   getSameSenderBundledEdit,
   isKnownRedactedEventId,
+  getSerializedReplacementEvent,
+  isEventOrderedAfter,
 } from '../editEvent';
 import { getReplacementRevision } from '../eventRevision';
-import { isStreamedReply, rememberRelistedFinish } from './syncedEdits';
+import { isFinishingEdit, isStreamedReply, rememberReplyFinish } from './syncedEdits';
+import { isUsableEdit } from '../protocol/untrustedContent';
+import { isClientDeactivated } from './closeClient';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
 import { pendingThreadReplyCount } from './threadReplyCounts';
@@ -117,31 +122,83 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
   return finiteTs(edit.origin_server_ts) > heldEditTs;
 };
 
-/** Recover the edit of a held streamed reply without changing its history. */
-const recoverListedFinish = (mx: MatrixClient, room: Room, thread: Thread, raw?: IEvent) => {
-  if (!isUsableWireEvent(room, raw)) return;
+const relisted = Symbol('relisted replacement');
+type ListedEdit = MatrixEvent & { [relisted]?: true };
+
+/** Feed the held reply's SDK relation collection, not its timeline or summary. */
+const recoverListedEdit = async (
+  mx: MatrixClient,
+  room: Room,
+  thread: Thread,
+  isStopped: () => boolean,
+  raw?: IEvent
+) => {
+  if (isStopped() || !isUsableWireEvent(room, raw)) return;
   const edit = getSameSenderBundledEdit(raw);
-  if (!isUsableWireEvent(room, edit)) return;
   const held = thread.findEventById(raw.event_id);
   if (!held || held.status || held.isRedacted() || !isStreamedReply(held)) return;
   const relation = held.getRelation();
   if (relation?.rel_type !== THREAD_RELATION_TYPE.name || relation.event_id !== thread.id) return;
-  if (raw.type !== 'm.room.message' || held.getWireType() !== raw.type || edit.type !== raw.type)
+  if (raw.type !== 'm.room.message' || held.getWireType() !== raw.type || edit?.type !== raw.type)
     return;
+  if ((raw.room_id !== undefined && raw.room_id !== room.roomId) || raw.state_key !== undefined)
+    return;
+  const valid = (candidate: MatrixEvent) =>
+    getReplacementRevision(held.getSender(), candidate.event) &&
+    isUsableWireEvent(room, candidate.event) &&
+    candidate.getWireType() === held.getWireType() &&
+    candidate.getRoomId() === room.roomId &&
+    !candidate.isState() &&
+    isUsableEdit(candidate) &&
+    candidate.getRelation()?.rel_type === RelationType.Replace &&
+    candidate.getRelation()?.event_id === raw.event_id;
+  if (edit.room_id !== undefined && edit.room_id !== room.roomId) return;
+  const incoming = new MatrixEvent(cloneRawEvent({ ...edit, room_id: room.roomId }));
+  if (!valid(incoming)) return;
+  const bundled = getSerializedReplacementEvent(held);
+  const applied = held.replacingEvent();
   if (
-    [raw, edit, held.event].some(
-      (event) =>
-        (event.room_id !== undefined && event.room_id !== room.roomId) ||
-        event.state_key !== undefined
+    [bundled, applied].some(
+      (known) => known && valid(known) && isEventOrderedAfter(known, incoming)
     )
   )
     return;
-  if (!getReplacementRevision(held.getSender(), edit)) return;
-  rememberRelistedFinish(
-    mx,
-    raw.event_id,
-    new MatrixEvent(cloneRawEvent({ ...edit, room_id: room.roomId }))
+  const add = async (edit: MatrixEvent) => {
+    if (isStopped() || held.isRedacted() || !valid(edit)) return false;
+    const current = held.replacingEvent();
+    if (edit === incoming && current && valid(current) && isEventOrderedAfter(current, edit))
+      return false;
+    const placed = room.findEventById(edit.getId()!);
+    if (placed && !valid(placed)) return false;
+    const candidate = placed ?? Object.assign(edit, { [relisted]: true as const });
+    await room.relations.aggregateChildEvent(candidate, thread.timelineSet, held);
+    if (isStopped() || held.isRedacted() || !valid(candidate)) return false;
+    rememberReplyFinish(mx, raw.event_id, candidate);
+    return true;
+  };
+  // A correction must not discard an already known finish and its activity.
+  const finish = [applied, bundled].find(
+    (known) => known && known.getId() !== incoming.getId() && valid(known) && isFinishingEdit(known)
   );
+  if (finish) await add(finish);
+  if (!(await add(incoming))) return;
+  // Native history owns its own retention. Do not accumulate past rounds from relists alone.
+  if (isFinishingEdit(incoming)) {
+    const edits = room.relations.getChildEventsForEvent(
+      raw.event_id,
+      RelationType.Replace,
+      raw.type
+    );
+    for (const old of (edits?.getRelations() as ListedEdit[]) ?? []) {
+      if (
+        old[relisted] &&
+        isFinishingEdit(old) &&
+        isEventOrderedAfter(incoming, old) &&
+        !room.findEventById(old.getId()!)
+      )
+        void edits?.removeEvent(old);
+    }
+  }
 };
 
 type GapState = { preGap: EventTimeline; gap: number; unfinished: boolean };
@@ -300,7 +357,11 @@ const relistSince = async (
     for (const { thread, previous, bundle } of existing) {
       if (isStopped()) break;
       if (isThreadLoaded(thread) && bundle) {
-        for (const key of replyKeys) recoverListedFinish(mx, room, thread, bundle[key]);
+        for (const key of replyKeys) {
+          // eslint-disable-next-line no-await-in-loop
+          await recoverListedEdit(mx, room, thread, isStopped, bundle[key]);
+        }
+        if (isStopped()) break;
       }
       if (summaryChanged(previous, thread.serverThreadSummary))
         thread.emit(ThreadEvent.Update, thread);
@@ -345,29 +406,24 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
       let pendingTs: number | undefined;
       let reading = false;
       let stopped = false;
+      const isStopped = () =>
+        stopped || !mx.clientRunning || isClientDeactivated(mx) || mx.getRoom(room.roomId) !== room;
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
       const read = async () => {
-        if (stopped || reading || retryTimer !== undefined || pendingTs === undefined) return;
+        if (isStopped() || reading || retryTimer !== undefined || pendingTs === undefined) return;
         mx.removeListener(ClientEvent.Sync, onSync);
         reading = true;
         const ready = threadListGapReadyAtom(room);
         appJotaiStore.set(ready, false);
-        while (!stopped && pendingTs !== undefined) {
+        while (!isStopped() && pendingTs !== undefined) {
           const since = pendingTs;
           pendingTs = undefined;
           try {
             // eslint-disable-next-line no-await-in-loop
-            const listedTs = await relistSince(
-              mx,
-              room,
-              since,
-              gaps,
-              () => gapSeq,
-              () => stopped
-            );
-            if (!stopped) lastListedTs = Math.max(lastListedTs, listedTs);
+            const listedTs = await relistSince(mx, room, since, gaps, () => gapSeq, isStopped);
+            if (!isStopped()) lastListedTs = Math.max(lastListedTs, listedTs);
           } catch (error) {
-            if (stopped) break;
+            if (isStopped()) break;
             // eslint-disable-next-line no-console
             console.warn('[threadList] reading the thread list after a sync gap failed:', error);
             pendingTs = Math.min(pendingTs ?? since, since);
@@ -388,7 +444,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           }
         }
         reading = false;
-        if (!stopped && pendingTs === undefined) appJotaiStore.set(ready, true);
+        if (!isStopped() && pendingTs === undefined) appJotaiStore.set(ready, true);
       };
       const onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
         if (state === SyncState.Syncing && data?.fromCache !== true && data?.catchingUp !== true) {
