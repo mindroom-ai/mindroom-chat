@@ -7,13 +7,11 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventType, MatrixEvent, RoomEvent, type IPushRules } from 'matrix-js-sdk';
 import { mDirectAtom } from '../matrix/state/mDirectList';
-import type { CallMember } from './callMemberships';
 import * as callRings from './callRings';
 import type { IncomingRing } from './callRings';
 import {
   activeCallAtom,
   callPanelRoomAtom,
-  callStartingAtom,
   callStartProblemAtom,
   type ActiveCall,
   type StartCallResult,
@@ -24,7 +22,6 @@ import type { CallPhase } from './RoomCall';
 const ROOM_ID = '!direct:calls.test';
 const ME = '@me:calls.test';
 const THIS_DEVICE = 'DESKTOP';
-const PHONE = 'PHONE';
 
 const calls = vi.hoisted(() => ({
   ring: undefined as ((ring: IncomingRing) => void) | undefined,
@@ -37,7 +34,10 @@ const calls = vi.hoisted(() => ({
   startRingtone: vi.fn(),
   navigateRoom: vi.fn(),
   rememberHandledRing: vi.fn(),
-  members: [{ userId: '@maya:calls.test', deviceId: 'CALLER' }] as Omit<CallMember, 'createdTs'>[],
+  members: [{ userId: '@maya:calls.test', deviceId: 'CALLER' }] as {
+    userId: string;
+    deviceId: string;
+  }[],
 }));
 const client = Object.assign(new EventEmitter(), {
   clientRunning: true,
@@ -155,18 +155,26 @@ afterEach(() => {
 });
 
 describe('IncomingCalls Answer', () => {
-  it("opens the room's call panel with why the call did not start", async () => {
-    const store = createStore();
-    const renderer = answerRing(store);
-    await act(async () => {
-      calls.answer?.('busy');
-      await Promise.resolve();
-    });
+  it.each(['busy', 'failed'] as const)(
+    'remembers Answer immediately and shows why the call did not start (%s)',
+    async (result) => {
+      const store = createStore();
+      const renderer = answerRing(store);
+      expect(calls.rememberHandledRing).toHaveBeenCalledExactlyOnceWith(
+        ME,
+        '$ring',
+        expect.any(Number)
+      );
+      await act(async () => {
+        calls.answer?.(result);
+        await Promise.resolve();
+      });
 
-    expect(store.get(callStartProblemAtom)).toEqual({ roomId: ROOM_ID, result: 'busy' });
-    expect(store.get(callPanelRoomAtom)).toBe(ROOM_ID);
-    act(() => renderer.unmount());
-  });
+      expect(store.get(callStartProblemAtom)).toEqual({ roomId: ROOM_ID, result });
+      expect(store.get(callPanelRoomAtom)).toBe(ROOM_ID);
+      act(() => renderer.unmount());
+    }
+  );
 
   it('leaves the next account nothing when the account that answered went away meanwhile', async () => {
     const store = createStore();
@@ -210,6 +218,26 @@ const mountAndRing = (store: ReturnType<typeof createStore>, eventId = '$ring') 
   return renderer;
 };
 
+const replayCallback = async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_000_000);
+  const actual = await vi.importActual<typeof callRings>('./callRings');
+  vi.spyOn(callRings, 'watchRings').mockImplementation(actual.watchRings);
+  calls.rememberHandledRing.mockImplementation(actual.rememberHandledRing);
+  const callback = new MatrixEvent({
+    type: EventType.RTCNotification,
+    event_id: '$callback',
+    room_id: ROOM_ID,
+    sender: '@maya:calls.test',
+    origin_server_ts: Date.now(),
+    content: { notification_type: 'ring', 'm.mentions': { user_ids: [ME] } },
+  });
+  return () =>
+    act(async () => {
+      client.emit(RoomEvent.Timeline, callback, undefined, false, false, { liveEvent: true });
+    });
+};
+
 describe('IncomingCalls handling', () => {
   it.each(['ignore', 'answer', 'reject'] as const)('remembers the exact ring on %s', (action) => {
     vi.useFakeTimers();
@@ -221,36 +249,35 @@ describe('IncomingCalls handling', () => {
     act(() => renderer.unmount());
   });
 
-  it.each([
-    { label: 'same device', deviceId: THIS_DEVICE },
-    { label: 'unknown member device', deviceId: '' },
-    { label: 'unknown current device', deviceId: PHONE, currentDevice: null },
-    { label: 'screen only', deviceId: 'DESKTOP-screen', screenOnly: true },
-    { label: 'screen companion', deviceId: 'DESKTOP-screen', screenParentDeviceId: THIS_DEVICE },
-    { label: 'different device', deviceId: PHONE, handled: true },
-  ])('clears the card during startup with $label, persisting only a proven answer', (row) => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000_000);
-    if (row.currentDevice === null) vi.spyOn(client, 'getDeviceId').mockReturnValue(null);
-    const store = createStore();
-    store.set(callStartingAtom, { roomId: ROOM_ID });
-    const renderer = mountAndRing(store);
-    calls.members.push({
-      userId: ME,
-      deviceId: row.deviceId,
-      screenOnly: row.screenOnly,
-      screenParentDeviceId: row.screenParentDeviceId,
-    });
-    act(() => {
-      vi.advanceTimersByTime(1000);
-    });
-    expect(renderer.toJSON()).toBeNull();
-    if (row.handled) {
-      expect(calls.rememberHandledRing).toHaveBeenCalledExactlyOnceWith(ME, '$ring', 1_030_000);
-    } else {
-      expect(calls.rememberHandledRing).not.toHaveBeenCalled();
+  it('replays a live ring after a provisional join on another device is withdrawn', async () => {
+    const deliver = await replayCallback();
+    const callerRoster = calls.members;
+    const first = mountIncomingCalls(createStore());
+    try {
+      await deliver();
+      expect(first.toJSON()).not.toBeNull();
+      calls.members = [...callerRoster, { userId: ME, deviceId: 'PHONE' }];
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(first.toJSON()).toBeNull();
+      calls.members = callerRoster;
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(first.toJSON()).toBeNull();
+    } finally {
+      act(() => first.unmount());
     }
-    act(() => renderer.unmount());
+
+    const reloaded = mountIncomingCalls(createStore());
+    try {
+      await deliver();
+      expect(reloaded.toJSON()).not.toBeNull();
+      expect(calls.rememberHandledRing).not.toHaveBeenCalled();
+    } finally {
+      act(() => reloaded.unmount());
+    }
   });
 
   it('remembers a ring when this tab starts a call in its room', () => {
@@ -270,18 +297,10 @@ describe('IncomingCalls handling', () => {
     act(() => renderer.unmount());
   });
 
-  it.each([
-    { label: 'fails with a provisional local row', phase: 'failed', rosterDevice: THIS_DEVICE },
-    { label: 'connects before the roster echo', phase: 'connected', rosterDevice: undefined },
-    { label: 'fails after another device answers', phase: 'failed', rosterDevice: PHONE },
-  ] as const)(
-    'keeps a callback eligible only without proof when setup $label',
-    async ({ phase, rosterDevice }) => {
-      vi.useFakeTimers();
-      vi.setSystemTime(1_000_000);
-      const actual = await vi.importActual<typeof callRings>('./callRings');
-      vi.spyOn(callRings, 'watchRings').mockImplementation(actual.watchRings);
-      calls.rememberHandledRing.mockImplementation(actual.rememberHandledRing);
+  it.each(['failed', 'connected'] as const)(
+    'remembers a callback only after local setup connects (%s)',
+    async (phase) => {
+      const deliver = await replayCallback();
       const store = createStore();
       const changes = new EventEmitter();
       let state: { phase: CallPhase } = { phase: 'connecting' };
@@ -298,30 +317,16 @@ describe('IncomingCalls handling', () => {
       store.set(activeCallAtom, { call, kind: 'room' } as unknown as ActiveCall);
       store.set(callPanelRoomAtom, ROOM_ID);
 
-      const callback = new MatrixEvent({
-        type: EventType.RTCNotification,
-        event_id: '$callback',
-        room_id: ROOM_ID,
-        sender: '@maya:calls.test',
-        origin_server_ts: Date.now(),
-        content: { notification_type: 'ring', 'm.mentions': { user_ids: [ME] } },
-      });
-      const deliver = () =>
-        act(async () => {
-          client.emit(RoomEvent.Timeline, callback, undefined, false, false, { liveEvent: true });
-        });
-
       const callerRoster = calls.members;
       const first = mountIncomingCalls(store);
-      let handlingDuringSetup: number;
       try {
         await deliver();
         expect(first.toJSON()).toBeNull();
-        calls.members = rosterDevice ? [{ userId: ME, deviceId: rosterDevice }] : [];
+        calls.members = phase === 'failed' ? [{ userId: ME, deviceId: THIS_DEVICE }] : [];
         act(() => {
           vi.advanceTimersByTime(1000);
         });
-        handlingDuringSetup = calls.rememberHandledRing.mock.calls.length;
+        expect(calls.rememberHandledRing).not.toHaveBeenCalled();
         act(() => {
           state = { phase };
           changes.emit('change');
@@ -344,8 +349,7 @@ describe('IncomingCalls handling', () => {
         const answers = reloaded.root.findAllByProps({
           children: 'sharedUi.callEmbedProvider.answer',
         });
-        expect(answers.length > 0).toBe(rosterDevice === THIS_DEVICE);
-        expect(handlingDuringSetup).toBe(rosterDevice === PHONE ? 1 : 0);
+        expect(answers.length > 0).toBe(phase === 'failed');
       } finally {
         act(() => reloaded.unmount());
       }

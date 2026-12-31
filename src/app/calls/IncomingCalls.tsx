@@ -257,9 +257,6 @@ export function IncomingCalls() {
   const [ring, setRing] = useState<IncomingRing>();
   const matchingCall = ring && active?.call.room.roomId === ring.roomId ? active.call : undefined;
   const { phase } = useCallState(matchingCall);
-  const connected = !!matchingCall && phase === 'connected';
-  const finished = !!matchingCall && (phase === 'failed' || phase === 'ended');
-  const pending = !!matchingCall && !connected && !finished;
   const clear = useCallback((eventId: string) => {
     setRing((current) => (current?.eventId === eventId ? undefined : current));
   }, []);
@@ -280,35 +277,24 @@ export function IncomingCalls() {
     [clear, mx]
   );
 
-  // Local membership can appear before the media connection succeeds.
+  // A roster can change before media connects, so it only controls the current card.
   useEffect(() => {
     if (!ring) return undefined;
     const room = mx.getRoom(ring.roomId);
+    const finished = phase === 'failed' || phase === 'ended';
     const check = () => {
-      if (!room || Date.now() >= ring.expiresAt) {
-        clear(ring.eventId);
-        return;
-      }
-      const members = activeMemberships(mx.matrixRTC.getRoomSession(room));
-      const myUserId = mx.getSafeUserId();
-      const myDeviceId = mx.getDeviceId();
-      const own = members.filter((member) => member.userId === myUserId);
-      const answeredElsewhere =
-        myDeviceId &&
-        own.some(
-          ({ deviceId, screenOnly, screenParentDeviceId }) =>
-            deviceId && deviceId !== myDeviceId && !screenOnly && !screenParentDeviceId
-        );
-      if (connected || answeredElsewhere) dismiss(ring);
-      else if (finished || (!pending && (!members.length || own.length))) clear(ring.eventId);
+      if (matchingCall) {
+        if (!room || Date.now() >= ring.expiresAt || finished) clear(ring.eventId);
+        else if (phase === 'connected') dismiss(ring);
+      } else if (!isRingCallLive(mx, room, ring.expiresAt)) clear(ring.eventId);
     };
-    if (connected || finished) {
+    if (matchingCall && (phase === 'connected' || finished)) {
       check();
       return undefined;
     }
     const timer = window.setInterval(check, 1000);
     return () => window.clearInterval(timer);
-  }, [clear, connected, dismiss, finished, mx, pending, ring]);
+  }, [clear, dismiss, matchingCall, mx, phase, ring]);
 
   const room = ring ? mx.getRoom(ring.roomId) : undefined;
   if (!ring || !room || active) return null;

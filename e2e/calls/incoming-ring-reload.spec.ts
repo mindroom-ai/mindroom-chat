@@ -19,7 +19,7 @@ type Sync = {
   rooms?: { join?: Record<string, { timeline?: { events: SyncEvent[] } }> };
 };
 
-const verifyRingReplay = async (page: Page, action: 'ignore' | 'answer elsewhere') => {
+const verifyRingReplay = async (page: Page, action: 'ignore' | 'provisional join') => {
   test.skip(!(await disposableHomeserverIsUp()), 'Requires a disposable Matrix homeserver');
   const suffix = randomUUID().slice(0, 8);
   const password = 'synthetic-ring-test-password';
@@ -153,7 +153,7 @@ const verifyRingReplay = async (page: Page, action: 'ignore' | 'answer elsewhere
   await loginWithPassword(page, { homeserver: hs, username: listener.username, password });
   await expect.poll(() => since).toBeTruthy();
   const beforeRing = since!;
-  const { event_id: handled } = await sendRing();
+  const { event_id: firstRing } = await sendRing();
   const card = page.getByRole('alertdialog', { name: 'Incoming Call' });
   await expect(card).toContainText('Maya Rivers is calling in Studio planning');
   await expect.poll(async () => (await alerts()).notes).toBeGreaterThan(0);
@@ -162,9 +162,9 @@ const verifyRingReplay = async (page: Page, action: 'ignore' | 'answer elsewhere
     await card.getByRole('button', { name: 'Ignore' }).click();
     await expect(card).toHaveCount(0);
   } else {
-    // The listener's API login is a different device from the browser login.
-    const answerElsewhere = await membership(listener);
-    await answerElsewhere(true);
+    // The other device publishes membership without connecting media.
+    const provisionalJoin = await membership(listener);
+    await provisionalJoin(true);
     await expect(card).toHaveCount(0);
 
     // Wait until the browser has applied the withdrawal, while the caller remains in the call.
@@ -180,37 +180,47 @@ const verifyRingReplay = async (page: Page, action: 'ignore' | 'answer elsewhere
         ) ?? false
       );
     });
-    await answerElsewhere(false);
+    await provisionalJoin(false);
     const sync = await withdrawalSync;
     const body = (await sync.json()) as Sync;
     await expect.poll(() => requestedBatches.has(body.next_batch)).toBe(true);
+    await expect(card).toHaveCount(0);
   }
   page.once('framenavigated', () => {
     requestedBatches.clear();
-    replay = { since: beforeRing, id: handled };
+    replay = { since: beforeRing, id: firstRing };
   });
   await page.reload();
   await waitForLoggedInShell(page);
-  await expect.poll(() => replayedId).toBe(handled);
+  await expect.poll(() => replayedId).toBe(firstRing);
   await expect
     .poll(() => replayBatch !== undefined && requestedBatches.has(replayBatch))
     .toBe(true);
-  await expect(card).toHaveCount(0);
-  expect(await alerts()).toEqual({ cards: 0, notes: 0, notifications: 0 });
+  if (action === 'ignore') {
+    await expect(card).toHaveCount(0);
+    expect(await alerts()).toEqual({ cards: 0, notes: 0, notifications: 0 });
+  } else {
+    await expect(card).toContainText('Maya Rivers is calling in Studio planning');
+    await expect.poll(async () => (await alerts()).notifications).toBe(1);
+    await expect.poll(async () => (await alerts()).notes).toBeGreaterThan(0);
+    await card.getByRole('button', { name: 'Ignore' }).click();
+    await expect(card).toHaveCount(0);
+  }
 
+  const beforeFresh = await alerts();
   await sendRing();
   await expect(card).toContainText('Maya Rivers is calling in Studio planning');
-  await expect.poll(async () => (await alerts()).notifications).toBe(1);
-  await expect.poll(async () => (await alerts()).notes).toBeGreaterThan(0);
-  expect((await alerts()).cards).toBe(1);
+  await expect.poll(async () => (await alerts()).notifications).toBe(beforeFresh.notifications + 1);
+  await expect.poll(async () => (await alerts()).notes).toBeGreaterThan(beforeFresh.notes);
+  expect((await alerts()).cards).toBe(beforeFresh.cards + 1);
 };
 
 test('an ignored incoming ring stays quiet when sync replays it after reload', async ({ page }) => {
   await verifyRingReplay(page, 'ignore');
 });
 
-test('a ring answered and left on another device stays quiet when replayed after reload', async ({
+test('a provisional join on another device does not suppress a replayed ring after reload', async ({
   page,
 }) => {
-  await verifyRingReplay(page, 'answer elsewhere');
+  await verifyRingReplay(page, 'provisional join');
 });
