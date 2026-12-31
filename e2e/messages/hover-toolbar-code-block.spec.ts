@@ -286,6 +286,11 @@ test('the hover toolbar keeps off the code block buttons of a row without a send
   await page.mouse.move(toggle.x + 24, covered + 20);
   await expect(diagramRow.locator('[data-message-toolbar]')).toBeAttached();
   await twoFrames(page);
+  const reachable = await ask.evaluate((button) => {
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
+  expect(reachable).toBe(true);
   await ask.click({ timeout: 5_000 });
   await diagramRow.getByRole('button', { name: 'Undo', exact: true }).click({ timeout: 2_000 });
   await expect(ask).toBeVisible();

@@ -4,7 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { type MatrixClient } from 'matrix-js-sdk';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
-import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import {
+  getEditedEvent,
+  getLatestMessageContent,
+  getPendingEdits,
+  isEventOrderedAfter,
+} from '../matrix/room';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { isMemberJoinedOrUnloaded } from '../matrix/protocol/roomAgentTrust';
@@ -61,6 +66,9 @@ function liveTarget(mx: MatrixClient, message: ToolCallMessage) {
   const latestEdit = getEditedEvent(eventId, event, editTimelineSet);
   if (
     latestEdit?.getId() !== revisionId ||
+    getPendingEdits(eventId, event, editTimelineSet).some(
+      (pending) => !latestEdit || isEventOrderedAfter(pending, latestEdit)
+    ) ||
     isIncompleteAgentReply(getLatestMessageContent(event, latestEdit))
   )
     return undefined;

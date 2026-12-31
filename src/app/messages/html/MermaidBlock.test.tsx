@@ -1154,6 +1154,47 @@ describe('unavailable Mermaid diagrams', () => {
     }
   );
 
+  it.each(['pending', 'failed'])(
+    'blocks repair when decryption of a newer edit is %s',
+    async (state) => {
+      failSyntax();
+      const { makeTree, sendMessage } = actionFixture();
+      const edits: MatrixEvent[] = [];
+      const timelineSet = {
+        relations: { getChildEventsForEvent: () => ({ getRelations: () => edits }) },
+      } as unknown as Pick<EventTimelineSet, 'relations'>;
+      const newer = new MatrixEvent({
+        type: 'm.room.encrypted',
+        event_id: '$encrypted-edit',
+        origin_server_ts: 10,
+        room_id: ROOM,
+        sender: AGENT,
+        content: {
+          algorithm: 'm.megolm.v1.aes-sha2',
+          ciphertext: 'unreadable',
+          'm.relates_to': { rel_type: 'm.replace', event_id: EVENT },
+        },
+      });
+      if (state === 'failed') {
+        await newer.attemptDecryption({
+          decryptEvent: async () => {
+            throw new Error('missing key');
+          },
+        } as never);
+      }
+      const tree = () => makeTree(basicSource, { editTimelineSet: timelineSet });
+      const view = render(tree());
+      await folded();
+      vi.useFakeTimers();
+      fireEvent.click(ask());
+      edits.push(newer);
+      await advance(2500);
+      expect(sendMessage).not.toHaveBeenCalled();
+      view.rerender(tree());
+      expect(screen.queryByRole('button', { name: 'Ask to fix' })).toBeNull();
+    }
+  );
+
   it('keeps the previous diagram visible but cannot repair it while a new sidecar edit loads', async () => {
     failSyntax();
     const { client, makeEvent, setEvent } = actionFixture();
@@ -1169,9 +1210,12 @@ describe('unavailable Mermaid diagrams', () => {
       format: 'org.matrix.custom.html',
       formatted_body: block(source),
     });
-    const nextSidecar = Promise.withResolvers<Record<string, unknown>>();
+    let resolveNextSidecar!: (content: Record<string, unknown>) => void;
+    const nextSidecar = new Promise<Record<string, unknown>>((resolve) => {
+      resolveNextSidecar = resolve;
+    });
     using hydrate = vi.spyOn(attachmentRepository, 'hydrateCachedLongText');
-    hydrate.mockResolvedValueOnce(sidecar(basicSource)).mockReturnValueOnce(nextSidecar.promise);
+    hydrate.mockResolvedValueOnce(sidecar(basicSource)).mockReturnValueOnce(nextSidecar);
     const event = makeEvent(preview('first'));
     setEvent(event);
     const replacement = preview('second');
@@ -1216,7 +1260,7 @@ describe('unavailable Mermaid diagrams', () => {
     expect(screen.getByRole('button', { name: 'Diagram unavailable' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Ask to fix' })).toBeNull();
 
-    await act(async () => nextSidecar.resolve(sidecar('graph LR\n  other -->')));
+    await act(async () => resolveNextSidecar(sidecar('graph LR\n  other -->')));
     expect(await screen.findByRole('button', { name: 'Ask to fix' })).toBeTruthy();
   });
 
