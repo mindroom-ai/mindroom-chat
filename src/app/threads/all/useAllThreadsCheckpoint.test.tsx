@@ -22,14 +22,13 @@ import {
 } from 'matrix-js-sdk';
 import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { Activity, Suspense, use, useLayoutEffect, type PropsWithChildren } from 'react';
-import { flushSync } from 'react-dom';
+import { Activity, useLayoutEffect, type PropsWithChildren } from 'react';
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
+import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import {
   MINDROOM_ACTIVE_RUNS_EVENT,
@@ -6986,193 +6985,63 @@ it('reuses a covered Space listing without invalidating its off-index card on re
   expect(projected).toEqual([]);
 });
 
-it('retries a refused Space listing when Activity reconnects and adds roots outside the live index', async () => {
-  const { room, space, wrapper, listing } = spaceListing();
-  listing.mockRejectedValueOnce(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const List = () => {
-    const { displayKeys, isSettled } = useAllThreadsController({ kind: 'space', space });
-    return <output data-settled={isSettled}>{displayKeys.join(',')}</output>;
-  };
-  const page = (visible: boolean) => (
-    <Activity mode={visible ? 'visible' : 'hidden'}>
-      <List />
-    </Activity>
-  );
-  const view = render(page(true), { wrapper });
-  const status = () => screen.getByRole('status');
-  await waitFor(() => expect(status().dataset.settled).toBe('true'));
-  expect(status().textContent).toBe('');
-  expect(roomThreadListIsListed(room)).toBe(false);
-  expect(warn).toHaveBeenCalledWith(
-    '[threadList] fetchRoomThreads failed:',
-    expect.any(MatrixError)
-  );
-
-  view.rerender(page(false));
-  view.rerender(page(true));
-  await waitFor(() => {
-    expect(status().textContent).toBe(getCrossRoomThreadIndexKey(ORCHARD, '$root'));
-  });
-  expect(listing).toHaveBeenCalledTimes(2);
-  expect(roomThreadListIsListed(room)).toBe(true);
-});
-
-it.each(['SDK changes', 'detached edit', 'Space link'] as const)(
-  'reconciles current Space cards on a frozen Activity reveal before deferred updates (%s)',
-  async (change) => {
-    const scopeChanged = change === 'Space link';
-    const targetRoom = scopeChanged ? GARDEN : ORCHARD;
-    const { room, space, wrapper, store } = coldVisit(scopeChanged ? [ORCHARD, GARDEN] : [ORCHARD]);
-    const { client: mx } = room;
-    const cached = root();
-    room.currentState.setStateEvents([
-      new MatrixEvent({
-        ...cached.event,
-        event_id: '$create',
-        type: StateEvent.RoomCreate,
-        state_key: '',
-        sender: ME,
-        content: { creator: ME, room_version: '10' },
-      }),
-    ]);
-    const removed = new MatrixEvent({
-      ...cached.event,
-      event_id: '$removed',
-      content: { msgtype: 'm.text', body: 'Move the planter' },
+it.each(['on reconnect', 'while disconnected'] as const)(
+  'adds off-index Space roots after a refused listing when the page arrives %s',
+  async (arrival) => {
+    const { room, space, wrapper, listing } = spaceListing();
+    listing.mockRejectedValueOnce(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const create = checkpointProjections.createCheckpointProjections;
+    const invalidated: Room[] = [];
+    vi.spyOn(checkpointProjections, 'createCheckpointProjections').mockImplementation(() => {
+      const projections = create();
+      return {
+        ...projections,
+        invalidateRoom: (snapshot) => {
+          invalidated.push(snapshot.room);
+          projections.invalidateRoom(snapshot);
+        },
+      };
     });
-    await room.addLiveEvents(
-      [
-        removed,
-        reply('$answer', 200, 'Use the cedar planter', {
-          'm.relates_to': { rel_type: 'm.thread', event_id: '$removed' },
-        }),
-      ],
-      { addToState: false }
-    );
-    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-      {
-        ...fact('$root', 'Plant the lavender'),
-        senderId: cached.getSender(),
-        indexed: true,
-        replyCount: 1,
-        unreadReply: { eventId: '$reply', ts: 200 },
-        replyTs: 200,
-        replyId: '$reply',
-      },
-      captureLive(room, liveEntry(room, removed)),
-    ]);
-    mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
-    onTestFinished(keepUnthreadedReceiptEvents(mx));
-    onTestFinished(keepSyncedEdits(mx));
-    rememberThreadReceiptTargets(ME, ORCHARD, [
-      { threadId: '$root', raw: reply('$reply', 200, 'Use compost').event, find: () => undefined },
-    ]);
-
-    let renders = 0;
     const List = () => {
-      const { checkpoint } = useAllThreadsController({ kind: 'space', space });
-      renders++;
-      return (
-        <ul data-restoring={checkpoint.firstReadPending}>
-          {checkpoint.entries.map((entry) => (
-            <li key={entry.key} data-unread={entry.isUnread}>
-              {entry.rootPreviewText}
-            </li>
-          ))}
-        </ul>
-      );
+      const { displayKeys, isSettled } = useAllThreadsController({ kind: 'space', space });
+      return <output data-settled={isSettled}>{displayKeys.join(',')}</output>;
     };
-    const pending = new Promise<never>(() => {});
-    const Gate = ({ hidden }: { hidden: boolean }) => {
-      if (hidden) use(pending);
-      return <List />;
-    };
-    const page = (visible: boolean) => (
-      <PassivePeekContext.Provider value={!visible}>
+    const page = (visible: boolean, paused = false) => (
+      <PaneCollapsedContext.Provider value={paused}>
         <Activity mode={visible ? 'visible' : 'hidden'}>
-          <Suspense fallback={null}>
-            <Gate hidden={!visible} />
-          </Suspense>
+          <List />
         </Activity>
-      </PassivePeekContext.Provider>
+      </PaneCollapsedContext.Provider>
     );
     const view = render(page(true), { wrapper });
-    await waitFor(() => expect(screen.getByRole('list').dataset.restoring).toBe('false'));
-    const list = screen.getByRole('list');
-    const keptCard = screen.getByText('Plant the lavender');
-    expect(keptCard.dataset.unread).toBe('true');
-    expect(screen.getByText('Move the planter')).toBeDefined();
+    const status = () => screen.getByRole('status');
+    await waitFor(() => expect(status().dataset.settled).toBe('true'));
+    expect(status().textContent).toBe('');
+    expect(roomThreadListIsListed(room)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      '[threadList] fetchRoomThreads failed:',
+      expect.any(MatrixError)
+    );
 
-    const before = renders;
-    await act(async () => view.rerender(page(false)));
-    vi.mocked(mx.http.authedRequest).mockResolvedValue({ chunk: [] });
-    await act(async () => {
-      if (change === 'detached edit') {
-        const edit = reply('$edit', 400, '* Prune the lavender', {
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
-          'm.new_content': { msgtype: 'm.text', body: 'Prune the lavender' },
-        });
-        await room.addLiveEvents([edit], { addToState: false });
-        mx.emit(ClientEvent.Event, edit);
-      } else if (scopeChanged) {
-        store.set(roomToParentsAtom, {
-          type: 'PUT',
-          parent: space.roomId,
-          children: [GARDEN],
-          chatRoom: false,
-        });
-      } else {
-        room.addReceipt(
-          new MatrixEvent({
-            type: 'm.receipt',
-            room_id: ORCHARD,
-            content: { $reply: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
-          })
-        );
-        await room.addLiveEvents(
-          [
-            new MatrixEvent(redactedCopy(removed).unsigned.redacted_because),
-            new MatrixEvent({
-              ...cached.event,
-              event_id: '$new',
-              content: { msgtype: 'm.text', body: 'Sow the basil' },
-            }),
-          ],
-          { addToState: false }
-        );
-        expect(removed.isRedacted()).toBe(true);
-      }
-      await seedFacts(captureAllThreadsWriteLease(SESSION, targetRoom), [
-        fact('$cache-only', 'Fix the trellis'),
-      ]);
-    });
-    expect(renders).toBe(before);
-    expect(room.findEventById('$root')).toBeFalsy();
+    view.rerender(page(true, true));
+    await act(async () => view.rerender(page(true)));
+    expect(listing).toHaveBeenCalledOnce();
 
-    const { release } = holdNextCheckpointRead();
-    try {
-      await act(async () => {
-        flushSync(() => view.rerender(page(true)));
-        // Layout updates have been committed, without waiting for normal-priority updates or
-        // the async reread. This is a synchronous reveal witness, not a jsdom paint assertion.
-        expect(screen.getByRole('list')).toBe(list);
-        expect(screen.queryByText('Fix the trellis')).toBeNull();
-        if (change === 'detached edit') {
-          expect.soft(screen.queryByText('Prune the lavender')).toBe(keptCard);
-        } else if (scopeChanged) {
-          expect.soft(screen.queryByText('Plant the lavender')).toBeNull();
-          expect.soft(screen.queryByText('Move the planter')).toBeNull();
-        } else {
-          expect.soft(screen.queryByText('Move the planter')).toBeNull();
-          expect.soft(screen.queryByText('Sow the basil')).not.toBeNull();
-          expect.soft(keptCard.dataset.unread).toBe('false');
-        }
-      });
-    } finally {
-      release();
+    view.rerender(page(false));
+    const fetch = vi.spyOn(room, 'fetchRoomThreads');
+    if (arrival === 'while disconnected') {
+      await act(() => loadRoomThreads(room));
+      expect(invalidated).toEqual([]);
     }
-    await screen.findByText('Fix the trellis');
+    view.rerender(page(true));
+    await waitFor(() => {
+      expect(status().textContent).toBe(getCrossRoomThreadIndexKey(ORCHARD, '$root'));
+    });
+    expect(listing).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(invalidated).toEqual([room]);
+    expect(roomThreadListIsListed(room)).toBe(true);
   }
 );
 

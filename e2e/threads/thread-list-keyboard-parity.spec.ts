@@ -36,7 +36,7 @@ test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
 async function openThreadList(
   page: Page,
   scope: (typeof SCOPES)[number],
-  scenario: 'keyboard' | 'geometry' | 'entry' | 'clipped-entry' | 'search-return'
+  scenario: 'keyboard' | 'geometry' | 'entry' | 'clipped-entry'
 ) {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
   const { accessToken, userId, username, password } = await registerDisposableUser(
@@ -60,11 +60,11 @@ async function openThreadList(
   });
   await addRoomToSpace(HOMESERVER, accessToken, spaceId, roomId);
   const roots: string[] = [];
-  const count = scenario === 'entry' || scenario === 'search-return' ? 6 : COUNT;
+  const count = scenario === 'entry' ? 6 : COUNT;
   for (let index = 0; index < count; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     const thread = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
-      rootBody: scenario === 'search-return' && index === 0 ? 'Blueberry' : `Review item ${index}`,
+      rootBody: `Review item ${index}`,
       replyBody: `A reply to item ${index}`,
     });
     roots.push(thread.rootId);
@@ -82,40 +82,6 @@ async function openThreadList(
   await expectCompactCardCount(list, count, { timeout: 25_000 });
   return { list, roomId, spaceId, roots };
 }
-
-test('Space Back leaves focus with the card or rail when search is expanded', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 780 });
-  const { list, roots } = await openThreadList(page, 'space', 'search-return');
-  const bar = threadOverview(page);
-  const searchToggle = bar.getByRole('button', { name: 'Search threads' });
-  const search = bar.getByRole('textbox', { name: 'Search threads' });
-  const banner = page.locator('[data-thread-context-banner]');
-  const card = list.locator(cardSelector(roots[0]!));
-  await searchToggle.click();
-  await expect(search).toBeFocused();
-  await search.fill('Blueberry');
-  // Wait for the filter to commit independently of the immediate input value.
-  await expect(list.locator('[data-thread-root-id]')).toHaveCount(1);
-  await expect(card).toBeVisible();
-
-  await card.press('Enter');
-  await expect(banner).toBeVisible();
-  await page.keyboard.press('Alt+ArrowLeft');
-  await expect(banner).toHaveCount(0);
-  await expect(card).toBeFocused();
-  await expect(search).toHaveValue('Blueberry');
-
-  await searchToggle.click();
-  await expect(search).toBeFocused();
-  await card.press('Enter');
-  await expect(banner).toBeVisible();
-  const home = page.getByRole('button', { name: 'Home', exact: true });
-  await home.focus();
-  await page.keyboard.press('Alt+ArrowLeft');
-  await expect(banner).toHaveCount(0);
-  await expect(home).toBeFocused();
-  await expect(search).toHaveValue('Blueberry');
-});
 
 for (const scope of ['all', 'space'] as const) {
   test(`${scope}: enter the thread list before a card has focus`, async ({ page }) => {

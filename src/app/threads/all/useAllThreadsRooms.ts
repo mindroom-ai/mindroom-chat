@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -194,25 +186,6 @@ export const useAllThreadsRooms = (
     },
     [indexOnly]
   );
-  const refreshDirtyCatalog = useCallback(() => {
-    if (!catalogDirtyOnReveal.current) return;
-    catalogDirtyOnReveal.current = false;
-    bumpCatalogVersion((version) => version + 1);
-    bumpMetaVersion((version) => version + 1);
-    const rooms = latest.current.roomById;
-    if (!indexOnly && rooms.size) refreshStandalone(rooms, rooms.keys(), mx.getSafeUserId());
-  }, [indexOnly, latest, mx, refreshStandalone]);
-  const inSpace = scope.kind === 'space';
-  // A frozen Space visit can reconnect without rendering with passive=true. Refresh the
-  // catalog and checkpoint inputs together before paint, even if no SDK references changed.
-  useLayoutEffect(() => {
-    if (!inSpace || passive) return undefined;
-    refreshDirtyCatalog();
-    return () => {
-      catalogDirtyOnReveal.current = true;
-    };
-  }, [inSpace, passive, refreshDirtyCatalog]);
-
   const nextExpiryTs = useMemo(() => {
     if (passive || indexOnly) return undefined;
     return nextSnoozeWakeTs(
@@ -401,7 +374,13 @@ export const useAllThreadsRooms = (
           if (roomId === undefined) latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
           else dirtyRoom(roomId);
         }, mx);
-    if (!inSpace) refreshDirtyCatalog();
+    if (catalogDirtyOnReveal.current) {
+      catalogDirty = true;
+      metadataDirty = true;
+      if (!indexOnly) latest.current.roomById.forEach((_room, id) => dirtyRoomIds.add(id));
+      flush();
+    }
+    catalogDirtyOnReveal.current = false;
     mx.on(RoomEvent.Name, onName);
     mx.on(RoomEvent.TimelineReset, onReset);
     mx.on(RoomStateEvent.Members, onMembers);
@@ -426,7 +405,7 @@ export const useAllThreadsRooms = (
       unsubscribePendingTags?.();
       stopTrust?.();
       stopWaitingForActiveRuns?.();
-      if (!inSpace) catalogDirtyOnReveal.current = true;
+      catalogDirtyOnReveal.current = true;
       onDirectSummary.current = undefined;
       clearTimeout(timer);
       mx.removeListener(RoomEvent.Name, onName);
@@ -441,7 +420,7 @@ export const useAllThreadsRooms = (
         mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       }
     };
-  }, [inSpace, indexOnly, latest, mx, passive, refreshDirtyCatalog, refreshStandalone, store]);
+  }, [indexOnly, latest, mx, passive, refreshStandalone, store]);
 
   // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
   useEffect(() => {

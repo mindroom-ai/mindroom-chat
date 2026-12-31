@@ -3,16 +3,7 @@ import { Activity, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createStore, Provider } from 'jotai';
-import {
-  createMemoryRouter,
-  createRoutesFromElements,
-  MemoryRouter,
-  Route,
-  RouterProvider,
-  Routes,
-  useLocation,
-  useNavigate,
-} from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   ClientEvent,
   MatrixEvent,
@@ -55,9 +46,6 @@ import {
 } from '../../event-store/threads/savedThreadViews';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
-import { SPACE_PATH, SPACE_ROOM_PATH, SPACE_THREADS_PATH } from '../../routes/paths';
-import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
-import { SpaceSectionPage } from '../../shell/SpaceSectionPage';
 import { AllThreadsPassiveContext } from '../../threads/all/allThreadsPassiveContext';
 import { clearAllThreadsLastDestinationStore } from '../../threads/all/allThreadsLastDestination';
 import {
@@ -105,17 +93,6 @@ vi.mock('../../triggers/roomTriggersApi', async (original) => ({
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
-
-vi.mock('../../sidebar/Navigation', () => ({
-  SpacePageRoot: ({ children }: { children: ReactNode }) => (
-    <>
-      <button type="button">Home</button>
-      {children}
-    </>
-  ),
-}));
-vi.mock('../../sidebar/ResizablePageNav', () => ({ CollapsiblePageNav: () => null }));
-vi.mock('../../sidebar/space/Space', () => ({ Space: () => null }));
 
 vi.mock('../../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({
@@ -230,7 +207,6 @@ const renderSpaceThreads = ({
   store = createStore(),
   phase = 'active',
   triggerApiUrl,
-  routed = false,
 }: {
   rooms: FakeRoom[];
   entries: CrossRoomThreadIndexEntry[];
@@ -241,7 +217,6 @@ const renderSpaceThreads = ({
   store?: ReturnType<typeof createStore>;
   phase?: SpaceThreadsPhase;
   triggerApiUrl?: string;
-  routed?: boolean;
 }) => {
   mocks.threadListsSettled = threadListsSettled;
   const space = makeRoom(SPACE_ID, 'Product', { isSpace: true });
@@ -302,54 +277,23 @@ const renderSpaceThreads = ({
 
   const queryClient = new QueryClient();
   const clientConfig = triggerApiUrl ? { mindroom: { computers: { apiUrl: triggerApiUrl } } } : {};
-  const path = `/${encodeURIComponent(SPACE_ID)}/threads/`;
-  const router = routed
-    ? createMemoryRouter(
-        createRoutesFromElements(
-          <Route path={SPACE_PATH} element={<SpaceSectionPage />}>
-            <Route path={SPACE_THREADS_PATH} element={null} />
-            <Route path={SPACE_ROOM_PATH} element={<div>Thread detail</div>} />
-          </Route>
-        ),
-        { initialEntries: [path] }
-      )
-    : undefined;
-  if (router) {
-    mocks.navigateRoomThread.mockImplementation((roomId: string, threadId: string) =>
-      router.navigate(
-        `/${encodeURIComponent(SPACE_ID)}/${encodeURIComponent(roomId)}/?${new URLSearchParams({ threadId })}`,
-        {
-          state: withRoomThreadExitTargetState(null, {
-            roomId,
-            threadId,
-            exitPath: path,
-            returnToOrigin: true,
-          }),
-        }
-      )
-    );
-  }
   const renderPage = (current: SpaceThreadsPhase) => (
     <ClientConfigProvider value={clientConfig}>
       <QueryClientProvider client={queryClient}>
         <Provider store={store}>
           <ScreenSizeProvider value={screenSize}>
             <MatrixClientProvider value={client}>
-              <SpaceProvider value={space}>
-                {router ? (
-                  <RouterProvider router={router} />
-                ) : (
-                  <MemoryRouter initialEntries={[path]}>
-                    <PassivePeekContext.Provider value={current !== 'active'}>
-                      <AllThreadsPassiveContext.Provider value={current === 'peek'}>
-                        <Activity mode={current === 'hidden' ? 'hidden' : 'visible'}>
-                          <SpaceThreadsPage />
-                        </Activity>
-                      </AllThreadsPassiveContext.Provider>
-                    </PassivePeekContext.Provider>
-                  </MemoryRouter>
-                )}
-              </SpaceProvider>
+              <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads/`]}>
+                <SpaceProvider value={space}>
+                  <PassivePeekContext.Provider value={current !== 'active'}>
+                    <AllThreadsPassiveContext.Provider value={current === 'peek'}>
+                      <Activity mode={current === 'hidden' ? 'hidden' : 'visible'}>
+                        <SpaceThreadsPage />
+                      </Activity>
+                    </AllThreadsPassiveContext.Provider>
+                  </PassivePeekContext.Provider>
+                </SpaceProvider>
+              </MemoryRouter>
             </MatrixClientProvider>
           </ScreenSizeProvider>
         </Provider>
@@ -362,15 +306,7 @@ const renderSpaceThreads = ({
     clientEmitter.emit(ClientEvent.AccountData, ignoredEvent);
   };
   const setPhase = (next: SpaceThreadsPhase) => view.rerender(renderPage(next));
-  return {
-    ...view,
-    client,
-    store,
-    router,
-    emitClient: clientEmitter.emit,
-    setIgnoredUsers,
-    setPhase,
-  };
+  return { ...view, client, store, emitClient: clientEmitter.emit, setIgnoredUsers, setPhase };
 };
 
 afterEach(() => {
@@ -411,57 +347,6 @@ const toggleRoomOption = (container: HTMLElement, roomId: string) => {
 };
 
 describe('SpaceThreadsPage', () => {
-  it.each(['Draft', '', undefined])(
-    'returns to the committed search without taking focus from Home (pending query: %s)',
-    async (pendingQuery) => {
-      vi.useFakeTimers();
-      const { container, router } = renderSpaceThreads({
-        routed: true,
-        rooms: [makeRoom(ROOM_ENG, 'Engineering')],
-        entries: [
-          makeEntry(ROOM_ENG, 'Engineering', '$garden', 'Garden plans', NOW),
-          makeEntry(ROOM_ENG, 'Engineering', '$design', 'Design System', NOW - 1000),
-        ],
-      });
-      try {
-        fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
-        const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search threads' });
-        fireEvent.change(input, { target: { value: 'Garden' } });
-        act(() => {
-          vi.advanceTimersByTime(250);
-        });
-        expect(screen.queryByText('Design System')).toBeNull();
-
-        if (pendingQuery === '')
-          fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
-        else if (pendingQuery !== undefined)
-          fireEvent.change(input, { target: { value: pendingQuery } });
-        expect(input.value).toBe(pendingQuery ?? 'Garden');
-        const gardenCard = () => container.querySelector('[data-thread-root-id="$garden"]');
-        const card = gardenCard()!;
-        await act(async () => fireEvent.click(card));
-        expect(screen.getByText('Thread detail')).toBeTruthy();
-        expect(screen.queryByRole('textbox', { name: 'Search threads' })).toBeNull();
-        expect(card.isConnected).toBe(true);
-        act(() => {
-          vi.advanceTimersByTime(250);
-        });
-
-        const home = screen.getByRole('button', { name: 'Home' });
-        act(() => home.focus());
-        await act(async () => router!.navigate(-1));
-        expect(
-          screen.getByRole<HTMLInputElement>('textbox', { name: 'Search threads' }).value
-        ).toBe('Garden');
-        expect(screen.queryByText('Design System')).toBeNull();
-        expect(gardenCard()).toBe(card);
-        expect(document.activeElement).toBe(home);
-      } finally {
-        router?.dispose();
-      }
-    }
-  );
-
   it('keeps read standalone trigger threads in Later, including during a back peek', async () => {
     const store = createStore();
     store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });

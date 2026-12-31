@@ -66,6 +66,13 @@ export const useJoinedRoomThreadLists = (
   );
   const priority = useLatestRef(priorityRoomIds);
   const [finished, setFinished] = useState<{ rooms: Room[]; withinDays?: number | null }>();
+  const foregroundAllPages = allPages && mode === 'foreground';
+
+  useEffect(() => {
+    // Activity reconnects effects without remounting. Recheck Space lists then, not when
+    // the room set changes or a still-mounted list pauses. Keep the evidence cursor.
+    if (foregroundAllPages) attemptsRef.current?.rooms.clear();
+  }, [foregroundAllPages]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -76,14 +83,10 @@ export const useJoinedRoomThreadLists = (
       attemptsRef.current.withinDays = withinDays;
       attemptsRef.current.rooms.clear();
     }
-    const { rooms, initialRevisions } = attemptsRef.current;
+    const { rooms: attempted, initialRevisions } = attemptsRef.current;
     const background = mode === 'background';
     const breadthFirst = allPages && mode === 'all-threads';
     const resume = breadthFirst || withinDays !== undefined;
-    const foregroundAllPages = allPages && mode === 'foreground';
-    // A reconnect is another foreground visit. In particular, an earlier attempt may
-    // have failed, left a partial list, or missed pages from another consumer.
-    const attempted = foregroundAllPages ? new Set<string>() : rooms;
     const cutoff = typeof withinDays === 'number' ? Date.now() - withinDays * DAY_MS : undefined;
     const needsList = (room: Room) =>
       !attempted.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
@@ -227,7 +230,18 @@ export const useJoinedRoomThreadLists = (
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRooms, allPages, enabled, mode, priority, onListed, onPage, withinDays]);
+  }, [
+    mx,
+    targetRooms,
+    allPages,
+    enabled,
+    mode,
+    priority,
+    onListed,
+    onPage,
+    withinDays,
+    foregroundAllPages,
+  ]);
 
   return (
     (allPages && finished?.rooms === targetRooms && finished.withinDays === withinDays) ||

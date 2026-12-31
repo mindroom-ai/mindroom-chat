@@ -8,7 +8,7 @@ import { AllThreadsNotice } from '../../threads/all/AllThreadsList';
 import { Page } from '../../ui/page/Page';
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
 
-export function SpaceThreadsPage({ toolbarVisit }: { toolbarVisit?: number } = {}) {
+export function SpaceThreadsPage() {
   const space = useSpace();
   const { t } = useTranslation();
   return (
@@ -24,7 +24,7 @@ export function SpaceThreadsPage({ toolbarVisit }: { toolbarVisit?: number } = {
       }
       onError={(error: unknown, info) => reportBoundaryError(error, info.componentStack)}
     >
-      <AllThreadsView scope={{ kind: 'space', space }} toolbarVisit={toolbarVisit} />
+      <AllThreadsView scope={{ kind: 'space', space }} />
     </ErrorBoundary>
   );
 }
