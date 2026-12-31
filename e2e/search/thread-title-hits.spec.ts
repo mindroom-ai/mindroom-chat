@@ -158,6 +158,13 @@ test('quotes on the search page follow the current title', async ({ page }) => {
 
 test('the palette lists the thread once per tab', async ({ page }) => {
   await login(page);
+  // Exercise deduplication across downloaded and server results.
+  await page.goto('/settings/storage');
+  await page
+    .getByRole('group', { name: 'Search downloaded history' })
+    .getByRole('button', { name: 'Keywords', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
   await pressPaletteShortcut(page);
   await palette(page).getByRole('combobox').fill('roadmap');
   const rows = palette(page).locator('[role="option"][data-kind="message"]');

@@ -124,7 +124,7 @@ All and Space restore up to 5,000 distinct roots across their eligible rooms, sa
 
 ### Searching downloaded history
 
-Find anything projects visible text from the account's committed event cache and SDK, independently of the quick title and server search paths.
+After you enable downloaded-history search, Find anything projects visible text from the account's committed event cache and SDK, independently of the quick title and server search paths.
 The search worker keeps compact keyword postings and phrase positions for positively confirmed plaintext rooms in the account cache.
 Readable encrypted or unconfirmed history uses the bounded memory index instead.
 Both partitions share keyword ranking, and the client verifies the original target under the current room lease before opening it.

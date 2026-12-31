@@ -6,7 +6,7 @@ import {
   getRecallKeywordGeneration,
   getRecallSettings,
   recallKeywordConsent,
-  reserveRecallOptOut,
+  recallUnchosen,
   setRecallSettings,
   subscribeRecallSettings,
   useRecallSettings,
@@ -14,6 +14,44 @@ import {
   type RecallApproval,
 } from './recallSettings';
 import { clearRecallSettings } from './recallSettingsStorage';
+
+it.each([null, '{"mode":"keywords","unchosen":true}'])(
+  'starts off without recording a choice for %s',
+  (raw) => {
+    const session = 'recall-unchosen';
+    const key = getSessionScopedStorageKey(session, 'history-search-v1');
+    if (raw !== null) localStorage.setItem(key, raw);
+    try {
+      const settings = getRecallSettings(session);
+      expect(settings).toEqual({ mode: 'off' });
+      expect(recallUnchosen(session)).toBe(true);
+      expect(localStorage.getItem(key)).toBe(raw);
+
+      setRecallSettings(session, settings);
+      expect(getRecallSettings(session)).toEqual({ mode: 'off' });
+      expect(recallUnchosen(session)).toBe(false);
+      expect(localStorage.getItem(key)).toBe('{"mode":"off"}');
+    } finally {
+      clearRecallSettings(session);
+    }
+  }
+);
+
+it.each([
+  ['{"mode":"off"}', { mode: 'off' }],
+  ['{"mode":"keywords"}', { mode: 'keywords' }],
+  ['{"mode":"keywords","review":true}', { mode: 'keywords', review: true }],
+  ['{"mode":"keywords", "unchosen":true}', { mode: 'keywords' }],
+])('keeps %s as a saved choice', (raw, settings) => {
+  const session = 'recall-saved';
+  localStorage.setItem(getSessionScopedStorageKey(session, 'history-search-v1'), raw);
+  try {
+    expect(getRecallSettings(session)).toEqual(settings);
+    expect(recallUnchosen(session)).toBe(false);
+  } finally {
+    clearRecallSettings(session);
+  }
+});
 
 it('isolates approval per account, validates reloaded destinations, and resets on logout', () => {
   const destination = 'https://embeddings.example/v1/embeddings';
@@ -35,10 +73,11 @@ it('isolates approval per account, validates reloaded destinations, and resets o
   };
   const session = 'recall-account-one';
   const storageKey = getSessionScopedStorageKey(session, 'history-search-v1');
-  expect(getRecallSettings(session)).toEqual({ mode: 'keywords' });
+  expect(getRecallSettings(session)).toEqual({ mode: 'off' });
   setRecallSettings(session, { mode: 'meaning', approval });
   expect(getRecallSettings(session)).toEqual({ mode: 'meaning', approval });
-  expect(getRecallSettings('recall-account-two')).toEqual({ mode: 'keywords' });
+  expect(recallUnchosen(session)).toBe(false);
+  expect(getRecallSettings('recall-account-two')).toEqual({ mode: 'off' });
   localStorage.setItem(
     storageKey,
     JSON.stringify({
@@ -52,7 +91,7 @@ it('isolates approval per account, validates reloaded destinations, and resets o
   expect(localStorage.getItem(storageKey)).not.toContain('embeddings.example');
   clearRecallSettings(session);
   expect(localStorage.getItem(storageKey)).toBeNull();
-  expect(getRecallSettings(session)).toEqual({ mode: 'keywords' });
+  expect(getRecallSettings(session)).toEqual({ mode: 'off' });
 });
 
 it('notifies live subscribers on clear and never reuses consent after an identical cross-tab save', () => {
@@ -78,7 +117,7 @@ it('notifies live subscribers on clear and never reuses consent after an identic
   try {
     expect(result.current).toBe(consent);
     act(() => clearRecallSettings(session));
-    expect(result.current).toEqual({ mode: 'keywords' });
+    expect(result.current).toEqual({ mode: 'off' });
     expect(getRecallSettings(otherSession)).toBe(consent);
     act(() => {
       localStorage.setItem(key, stored);
@@ -160,7 +199,7 @@ it('retires a suspended tab’s approval even when another tab restores identica
       localStorage.setItem(otherKey, raw);
       window.dispatchEvent(new StorageEvent('storage', { storageArea: localStorage }));
     });
-    expect(result.current.slice(0, 2)).toEqual([{ mode: 'keywords' }, { mode: 'keywords' }]);
+    expect(result.current.slice(0, 2)).toEqual([{ mode: 'off' }, { mode: 'off' }]);
     expect(result.current[2]).toEqual(consent);
     expect(result.current[2]).not.toBe(consent);
   } finally {
@@ -186,6 +225,7 @@ it.each(['saved here', 'made in another tab'] as const)(
     try {
       act(() => expect(() => setRecallSettings(session, { mode: 'off' })).toThrow('Storage full'));
       expect(view.result.current).toEqual({ mode: 'off' });
+      expect(recallUnchosen(session)).toBe(false);
       write.mockRestore();
       view.unmount();
       view = hook();
@@ -231,6 +271,7 @@ it('does not make a refused meaning approval current', () => {
       })
     ).toThrow('Storage full');
     expect(getRecallSettings(session)).toBe(prior);
+    expect(recallUnchosen(session)).toBe(true);
   } finally {
     write.mockRestore();
     clearRecallSettings(session);
@@ -243,6 +284,7 @@ it('stays off when settings storage throws', () => {
   });
   try {
     expect(getRecallSettings('recall-blocked')).toEqual({ mode: 'off' });
+    expect(recallUnchosen('recall-blocked')).toBe(false);
   } finally {
     read.mockRestore();
   }
@@ -254,6 +296,7 @@ it.each(['{', 'null', '[]'])(
     const session = 'recall-corrupt';
     localStorage.setItem(getSessionScopedStorageKey(session, 'history-search-v1'), raw);
     expect(getRecallSettings(session)).toEqual({ mode: 'off' });
+    expect(recallUnchosen(session)).toBe(false);
     clearRecallSettings(session);
   }
 );
@@ -261,9 +304,10 @@ it.each(['{', 'null', '[]'])(
 it('requires a durable choice rather than the default or a refused Keywords save to reopen a cache gate', () => {
   const session = 'recall-durable-keywords';
   try {
-    expect(recallKeywordConsent(session)).toBe(false);
-    expect(reserveRecallOptOut(session)).toBe(true);
-    expect(recallKeywordConsent(session)).toBe(false);
+    expect(recallKeywordConsent(session)).toBeUndefined();
+    const key = getSessionScopedStorageKey(session, 'history-search-v1');
+    localStorage.setItem(key, '{"mode":"keywords","unchosen":true}');
+    expect(recallKeywordConsent(session)).toBeUndefined();
     setRecallSettings(session, { mode: 'off' });
     const refused = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('Storage full', 'QuotaExceededError');
@@ -278,7 +322,7 @@ it('requires a durable choice rather than the default or a refused Keywords save
     setRecallSettings(session, { mode: 'keywords' });
     expect(recallKeywordConsent(session)).toEqual(expect.any(String));
     clearRecallSettings(session);
-    expect(recallKeywordConsent(session)).toBe(false);
+    expect(recallKeywordConsent(session)).toBeUndefined();
   } finally {
     clearRecallSettings(session);
   }
@@ -300,6 +344,7 @@ it('persists one keyword generation across enabled choices and keeps Off compact
     },
   };
   try {
+    localStorage.setItem(key, '{"mode":"keywords"}');
     setRecallSettings(session, { mode: 'keywords' });
     expect(localStorage.getItem(key)).toBe('{"mode":"keywords"}');
     expect(recallKeywordConsent(session)).toBe(true);

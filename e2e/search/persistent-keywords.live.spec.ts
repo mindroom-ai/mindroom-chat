@@ -113,13 +113,25 @@ async function readKeywordCache(page: Page, roomId: string, eventIds: string[] =
         });
       const db = await read(indexedDB.open(database.name));
       try {
-        const txn = db.transaction(['keyword_room_state', 'keyword_docs', 'keyword_dirty']);
+        const stores = [
+          'keyword_room_state',
+          'keyword_shard_meta',
+          'keyword_docs',
+          'keyword_post',
+          'keyword_pos',
+          'keyword_dirty',
+          'keyword_links',
+        ];
+        const txn = db.transaction([...stores, 'events']);
+        const sources = txn.objectStore('events').index('by_room_event');
         const state = txn.objectStore('keyword_room_state');
         const docs = txn.objectStore('keyword_docs').index('by_key');
-        const [gate, manifest, dirty, ...entries] = await Promise.all([
+        const [gate, manifest, dirty, counts, downloaded, ...entries] = await Promise.all([
           read(state.get('')) as Promise<{ enabled: boolean } | undefined>,
           read(state.get(roomId)) as Promise<{ cursor?: string | null; epoch: string } | undefined>,
           read(txn.objectStore('keyword_dirty').count(IDBKeyRange.bound([roomId], [roomId, []]))),
+          Promise.all(stores.map((name) => read(txn.objectStore(name).count()))),
+          Promise.all(eventIds.map((id) => read(sources.getKey([roomId, id])))),
           ...eventIds.map(
             (id) =>
               read(docs.get([roomId, JSON.stringify(['message', roomId, id])])) as Promise<
@@ -129,6 +141,8 @@ async function readKeywordCache(page: Page, roomId: string, eventIds: string[] =
         ]);
         return {
           enabled: gate?.enabled,
+          dataRows: counts.reduce((sum, count) => sum + count, 0) - Number(gate !== undefined),
+          downloaded: downloaded.every((key) => key !== undefined),
           complete: manifest?.cursor === null,
           epoch: manifest?.epoch,
           dirty,
@@ -221,12 +235,7 @@ test('reopens downloaded keywords offline without revisiting quiet archive event
     const mode = page.getByRole('group', { name: 'Search downloaded history' });
     const off = mode.getByRole('button', { name: 'Off', exact: true });
     const keywords = mode.getByRole('button', { name: 'Keywords', exact: true });
-    await off.click();
     await expect(off).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(async () => (await readKeywordCache(page, archive))?.enabled).toBe(false);
-    await keywords.click();
-    await expect(keywords).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(async () => (await readKeywordCache(page, archive))?.enabled).toBe(true);
     const archiveUrl = `/home/${encodeURIComponent(archive)}`;
     const currentUrl = `/home/${encodeURIComponent(current)}`;
     await page.goto(archiveUrl);
@@ -234,11 +243,44 @@ test('reopens downloaded keywords offline without revisiting quiet archive event
     await page.getByRole('button', { name: 'Download entire room', exact: true }).click();
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     const archiveState = () => readKeywordCache(page, archive, [reply, changed, removed]);
+    // A fresh Off session has downloaded content, but no enabled gate or derivatives.
     await expect.poll(archiveState, { timeout: 30_000 }).toMatchObject({
+      enabled: undefined,
+      dataRows: 0,
+      downloaded: true,
+      revisions: [null, null, null],
+    });
+    await noHit(page, oldWord);
+    await page.goto('/settings/storage');
+    const indexed = {
+      enabled: true,
       complete: true,
       dirty: 0,
       revisions: [reply, changed, removed],
+    };
+    await keywords.click();
+    await expect(keywords).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(archiveState, { timeout: 30_000 }).toMatchObject(indexed);
+
+    // Revoke an index that demonstrably contains the archive, not a never-used setting.
+    await off.click();
+    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(archiveState).toMatchObject({
+      enabled: false,
+      dataRows: 0,
+      downloaded: true,
+      epoch: undefined,
+      dirty: 0,
+      revisions: [null, null, null],
     });
+    await page.goto(archiveUrl);
+    await noHit(page, oldWord);
+
+    await page.goto('/settings/storage');
+    await keywords.click();
+    await expect(keywords).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(archiveState, { timeout: 30_000 }).toMatchObject(indexed);
+    await page.goto(archiveUrl);
     const epoch = (await archiveState())?.epoch;
     expect(epoch).toBeTruthy();
     await expectHitAndClose(page, beforeWord);

@@ -80,6 +80,10 @@ describe('settings search', () => {
     expect(result?.location).toEqual(['Agents & servers', 'Connections & computers']);
   });
 
+  it('finds Search downloaded history by its Keywords mode', () => {
+    expect(ids('Keywords')).toContain('recall');
+  });
+
   it('finds iOS Push Notifications on iOS and Android Push Notifications on configured Android', () => {
     const iosContext: SettingsContext = { ...WEB, native: true, capacitor: true, nativeIOS: true };
     const androidContext: SettingsContext = {

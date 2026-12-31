@@ -6781,7 +6781,7 @@
         ],
         "requires": []
       },
-      "description": "Keywords is on by default. Find old messages and thread titles in Find anything using history on this device.",
+      "description": "Find anything can search old messages and thread titles saved on this device.",
       "fixed_params": {
         "setting": "recall"
       },
@@ -6789,6 +6789,7 @@
       "keywords": [
         "downloaded",
         "history",
+        "keywords",
         "search",
         "settings",
         "storage"
@@ -7807,7 +7808,7 @@
       "question": "How do I see who read a message?"
     },
     {
-      "answer": "Press Ctrl+Shift+F or ⌘⇧F to search messages in all your rooms, or choose “Message Search” in the room menu (“More Options”, ⋮) for one room. The server cannot search encrypted rooms, so “Message Search” is not available there. The shortcut and “Find anything” still find encrypted messages that are saved and readable on this device, unless “Search downloaded history” is turned off in Settings → Storage & offline.",
+      "answer": "Press Ctrl+Shift+F or ⌘⇧F to search messages in all your rooms, or choose “Message Search” in the room menu (“More Options”, ⋮) for one room. The server cannot search encrypted rooms, so “Message Search” is not available there. To find encrypted messages saved and readable on this device, go to Settings → Storage & offline → “Search downloaded history” and choose “Keywords”, then use the shortcut or “Find anything”.",
       "group": "navigation",
       "id": "message-search",
       "keywords": [

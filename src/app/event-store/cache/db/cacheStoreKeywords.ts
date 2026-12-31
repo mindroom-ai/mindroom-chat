@@ -124,7 +124,11 @@ async function updateKeywordGate(
   void done.catch(() => undefined);
   const hasState = stores.includes(KEYWORD_STATE);
   const previous = hasState ? await getGate(txn) : undefined;
-  if (!current() || (enabled && previous && !previous.enabled && consent === false)) {
+  if (
+    !current() ||
+    // A disabled gate was committed in the same transaction as the erasure.
+    (previous?.enabled === false && (!enabled || consent === false))
+  ) {
     await done;
     return;
   }

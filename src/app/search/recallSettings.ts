@@ -15,8 +15,9 @@ export type { RecallApproval, RecallSettingsValue } from './recallSettingsStorag
 
 const OFF: RecallSettingsValue = { mode: 'off' };
 const KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
-const DEFAULT_KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
-const UNCHOSEN = JSON.stringify({ mode: 'keywords', unchosen: true });
+// Unchosen uses the same mode as explicit Off, but has its own snapshot identity.
+const DEFAULT_OFF: RecallSettingsValue = { mode: 'off' };
+const LEGACY_UNCHOSEN = '{"mode":"keywords","unchosen":true}';
 const NEEDS_REVIEW: RecallSettingsValue = { mode: 'keywords', review: true };
 export const recallSessionId = (mx: MatrixClient) => {
   const userId = mx.getUserId();
@@ -94,12 +95,14 @@ const parse = (raw: string | null) => {
   } catch {
     // Corrupt storage is not an unset preference.
   }
-  const value = raw === null || raw === UNCHOSEN ? DEFAULT_KEYWORDS : parseValue(input);
+  const reserved = raw === LEGACY_UNCHOSEN;
+  const value = raw === null || reserved ? DEFAULT_OFF : parseValue(input);
   const generation =
     isRecord(input) && value.mode !== 'off' && typeof input.keywordGeneration === 'string'
       ? input.keywordGeneration
       : undefined;
-  return { raw, value, generation };
+  const eraseKeywords = reserved || (isRecord(input) && input.mode === 'off');
+  return { raw, value, generation, eraseKeywords };
 };
 
 const values = new Map<string, ReturnType<typeof parse>>();
@@ -159,8 +162,9 @@ export const setRecallSettings = (session: string, value: RecallSettingsValue) =
   const remember = (raw: string | null) => {
     values.set(storageKey, {
       raw,
-      value: value === DEFAULT_KEYWORDS ? KEYWORDS : value,
+      value: value === DEFAULT_OFF ? OFF : value,
       generation,
+      eraseKeywords: value.mode === 'off',
     });
     if (value.mode === 'off') retireConsent(storageKey);
     publish(storageKey);
@@ -200,13 +204,13 @@ export function getRecallSettings(session?: string): RecallSettingsValue {
     return OFF;
   }
 }
-export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_KEYWORDS;
+export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_OFF;
 
-// Only the stored choice can rotate or reopen a keyword gate. Defaults can use an open gate.
+// Only a stored explicit choice can open or rebind the durable keyword index.
 export const recallKeywordConsent = (session: string) => {
   try {
     const { value, generation } = parse(localStorage.getItem(recallSettingsKey(session)));
-    if (value.mode !== 'off') return value === DEFAULT_KEYWORDS ? false : (generation ?? true);
+    if (value.mode !== 'off') return generation ?? true;
   } catch {
     /* Inaccessible settings cannot authorize durable keywords. */
   }
@@ -230,12 +234,12 @@ export const useRecallKeywordGeneration = (session?: string) =>
     () => null
   );
 
-export const reserveRecallOptOut = (session: string) => {
-  if (!recallUnchosen(session)) return false;
+export const hasLegacyRecallReservation = (session: string) =>
+  getStorageItemSafe(getSafeLocalStorage(), recallSettingsKey(session)) === LEGACY_UNCHOSEN;
+
+export const shouldEraseRecallKeywords = (session: string) => {
   try {
-    const key = recallSettingsKey(session);
-    if (localStorage.getItem(key) === null) localStorage.setItem(key, UNCHOSEN);
-    return true;
+    return readRecallSettingsCached(session).eraseKeywords;
   } catch {
     return false;
   }

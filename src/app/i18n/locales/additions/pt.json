@@ -4119,14 +4119,12 @@
     "close": "Fechar busca"
   },
   "recall": {
-    "automaticNotice": "A pesquisa por significado está ativa através de {{host}}.",
     "meaningOffer": "Pesquisar também por significado através de {{host}}",
     "meaningDisclosure": "Envia as suas pesquisas e as mensagens e títulos de salas não encriptadas, incluindo mensagens diretas.",
     "turnMeaningOn": "Ativar",
-    "turnMeaningOff": "Desativar a pesquisa por significado",
     "dismissMeaning": "Ignorar",
     "title": "Pesquisar no histórico baixado",
-    "description": "A pesquisa por palavras-chave está ativada por predefinição. Encontre mensagens antigas e títulos de tópicos em Encontrar qualquer coisa usando o histórico neste dispositivo.",
+    "description": "Com «Encontrar qualquer coisa», pode pesquisar mensagens antigas e títulos de tópicos guardados neste dispositivo.",
     "off": "Desativado",
     "keywords": "Palavras-chave",
     "meaning": "Palavras-chave + significado",
