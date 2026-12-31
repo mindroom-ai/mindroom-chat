@@ -269,6 +269,64 @@ describe('relistThreadsAfterGaps', () => {
     }
   );
 
+  it.each(['wrong target', 'unusable content', 'valid'] as const)(
+    'reconciles a held reply with an unchanged older summary (%s held bundle)',
+    async (variant) => {
+      const reply = sdkReply('$loaded', '$answer', 500);
+      const edit = {
+        ...sdkReply('$loaded', '$finish', 700),
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$answer' },
+          'm.new_content': { msgtype: 'm.text', body: 'Finished reply' },
+        },
+      };
+      const heldEdit = {
+        ...edit,
+        event_id: '$held-edit',
+        origin_server_ts: 800,
+        content: {
+          'm.relates_to': {
+            rel_type: 'm.replace',
+            event_id: variant === 'wrong target' ? '$unrelated' : '$answer',
+          },
+          'm.new_content': variant === 'unusable content' ? null : edit.content['m.new_content'],
+        },
+      };
+      const withEdit = (replacement: IEvent) => ({
+        ...reply,
+        unsigned: { 'm.relations': { 'm.replace': replacement } },
+      });
+      const thread = fixtureThread(new MatrixEvent(withEdit(heldEdit)));
+      const listedReply = withEdit(edit);
+      const listed = listedRoot('$loaded', 500, {
+        latest_event: listedReply,
+        'io.mindroom.latest_reply': listedReply,
+      });
+      thread.serverThreadSummary = wireBundle(listed);
+      const { room, requests, listedIds, paginate, stop } = setup(
+        [{ chunk: [listed], end: 'older' }],
+        900
+      );
+      room.getThreads.mockReturnValue([
+        thread,
+        fixtureThread(new MatrixEvent(sdkReply('$busy', '$later', 900))),
+      ]);
+      room.getThread.mockReturnValue(thread);
+      try {
+        room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        await settle();
+        expect(thread.replyToEvent.replacingEvent()?.getId()).toBe(
+          variant === 'valid' ? '$held-edit' : '$finish'
+        );
+        expect(listedIds()).toEqual([]);
+        expect(requests).toEqual([null]);
+        expect(paginate).not.toHaveBeenCalled();
+      } finally {
+        stop();
+      }
+    }
+  );
+
   it.each([
     { support: FeatureSupport.Stable, loaded: true, requests: [null] },
     { support: FeatureSupport.Stable, loaded: false, requests: [] },
