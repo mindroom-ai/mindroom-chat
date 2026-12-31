@@ -148,12 +148,6 @@ export function startRecallHistory(
   const controller = new AbortController();
   const { signal } = controller;
   const keywordActive = () => !signal.aborted && (keywordConsent?.current() ?? true);
-  const startupLease = captureCacheStoreWriteLease(sessionId);
-  const consent = () => {
-    const persisted = keywordConsent ? keywordConsent.persisted() : false;
-    if (isCacheStoreWriteLeaseCurrent(startupLease)) return persisted;
-    return typeof persisted === 'boolean' ? false : undefined;
-  };
   const rooms = new Map<string, RoomScan>();
   const scrubbed = new WeakSet<Room>();
   const entries = new Map<string, RecallEntry>();
@@ -176,7 +170,7 @@ export function startRecallHistory(
   let storage: Promise<RecallKeywordHistoryAccess | undefined> | undefined;
   const availableSpace = createRecallKeywordSpaceReader(sessionId);
   const openStorage = () =>
-    (storage ??= openRecallKeywordHistory(sessionId, keywordActive, consent)
+    (storage ??= openRecallKeywordHistory(sessionId, keywordActive, keywordConsent?.persisted)
       .then(async (store) => {
         if (!store || !keywordActive()) return undefined;
         const ready = await worker.send({

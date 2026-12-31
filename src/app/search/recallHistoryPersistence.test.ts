@@ -55,7 +55,7 @@ import { RecallFeature, rememberRecallProvider, useRecallRuntime } from './Recal
 import * as recallRuntime from './RecallFeature';
 import { clearRecallSettings, recallSettingsKey } from './recallSettingsStorage';
 import { parseRecallQuery } from './recallIndex';
-import { setRecallSettings, type RecallApproval } from './recallSettings';
+import { recallKeywordConsent, setRecallSettings, type RecallApproval } from './recallSettings';
 import { DISK_PAGE, startRecallHistory } from './recallHistory';
 import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import * as projection from './recallProjection';
@@ -639,6 +639,57 @@ it('recovers a persisted Keywords choice after navigation interrupted the gate w
     ).toBe(1);
   } finally {
     mounted?.unmount();
+    removeSession(sessionId);
+    clearRecallSettings(sessionId);
+  }
+});
+
+it('rebinds the durable keyword index after session cache revocation', async () => {
+  const baseUrl = 'https://recall-rebind.example.test';
+  const sessionId = recallLogin(baseUrl);
+  const event = raw(quiet, '$rebind', 'durable signal');
+  const key = recallTargetKey('message', quiet, event.event_id);
+  await saveRoomEventsToCacheCommitted(sessionId, quiet, [event]);
+  setRecallSettings(sessionId, { mode: 'off' });
+  const mounted = mountRecall(fakeClient([quiet], false, baseUrl).mx);
+  try {
+    await vi.waitFor(async () =>
+      expect(await store.openRecallKeywordHistory(sessionId)).toBeUndefined()
+    );
+    act(() => setRecallSettings(sessionId, { mode: 'keywords' }));
+    const generation = recallKeywordConsent(sessionId);
+    expect(generation).toEqual(expect.any(String));
+    const { history } = mounted.result.current!;
+    await act(() => settled(history));
+    const durable = (await store.openRecallKeywordHistory(sessionId))!;
+    const [manifest] = await durable.roomWork(quiet, 1);
+    expect(manifest).toMatchObject({ count: 1, cursor: null });
+    const held = (await history.resolve([key], true)).get(key)!;
+    expect(history.current(held)).toBe(true);
+
+    const diskReplay = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+    const ramReplay = vi.spyOn(source, 'loadRoomOfflineEventBatch');
+    act(() => revokeCacheStoreWrites(sessionId));
+    expect(history.current(held)).toBe(false);
+    await act(() =>
+      vi.waitFor(() =>
+        expect(history.coverage()).toMatchObject({ passages: 1, warming: false, limited: false })
+      )
+    );
+
+    expect(mounted.result.current?.history).toBe(history);
+    expect(ramReplay).not.toHaveBeenCalled();
+    expect(diskReplay).not.toHaveBeenCalled();
+    expect(await searchRanks(history, parseRecallQuery('signal'), false)).toMatchObject([{ key }]);
+    expect(history.entries.size).toBe(0);
+    expect(history.current((await history.resolve([key], true)).get(key)!)).toBe(true);
+    expect(history.current(held)).toBe(false);
+    expect(recallKeywordConsent(sessionId)).toBe(generation);
+    const rebound = (await store.openRecallKeywordHistory(sessionId))!;
+    expect(rebound.gate).toBe(durable.gate);
+    expect((await rebound.roomWork(quiet, 1))[0]).toEqual(manifest);
+  } finally {
+    mounted.unmount();
     removeSession(sessionId);
     clearRecallSettings(sessionId);
   }
