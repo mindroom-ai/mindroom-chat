@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read-only (GET-only) Matrix CS-API capture CLI for MindRoom Chat replay performance benchmarks.
 //
-// IMPORTANT — DEVICE SAFETY:
+// IMPORTANT: DEVICE SAFETY:
 // Calling GET /_matrix/client/v3/sync?since=... advances the homeserver's sync cursor (and
 // to-device delivery position) for the access token's device. Operators MUST use a fresh,
 // dedicated capture device/login and NEVER reuse an active MindRoom Chat session token.
@@ -42,18 +42,30 @@ export function parseMxcUri(uri) {
 /** Collect deduplicated `mxc://` refs, prioritizing `io.mindroom.long_text` sidecars over media. */
 export function extractMxcReferences(snapshot, liveEntries = []) {
   const byKey = new Map();
-  const add = (uri, priority) => {
+  const add = (uri, priority, longTextTs) => {
     const parsed = parseMxcUri(uri);
     if (!parsed) return;
     const key = `${parsed.server}/${parsed.mediaId}`;
     const prev = byKey.get(key);
-    if (!prev || priority < prev.priority) byKey.set(key, { ...parsed, key, priority });
+    if (
+      !prev ||
+      priority < prev.priority ||
+      (longTextTs !== undefined && prev.longTextTs === undefined)
+    ) {
+      byKey.set(key, {
+        ...parsed,
+        key,
+        priority,
+        ...(longTextTs !== undefined ? { longTextTs } : {}),
+      });
+    }
   };
-  const visitContent = (c) => {
+  const visitContent = (c, ts) => {
     if (!isRecord(c)) return;
-    const p = isRecord(c['io.mindroom.long_text']) ? 1 : 2;
-    add(c.url, p);
-    add(c.file?.url, p);
+    const longText = isRecord(c['io.mindroom.long_text']);
+    const p = longText ? 1 : 2;
+    add(c.url, p, longText ? (ts ?? 0) : undefined);
+    add(c.file?.url, p, longText ? (ts ?? 0) : undefined);
     add(c.avatar_url, 2);
     add(c.info?.thumbnail_url, 2);
     add(c.info?.thumbnail_file?.url, 2);
@@ -64,11 +76,11 @@ export function extractMxcReferences(snapshot, liveEntries = []) {
       add(doc.mxc_url, 1);
       add(doc.mxcUrl, 1);
     }
-    if (isRecord(c['m.new_content'])) visitContent(c['m.new_content']);
+    if (isRecord(c['m.new_content'])) visitContent(c['m.new_content'], ts);
   };
   const visitEvent = (ev) => {
     if (!isRecord(ev)) return;
-    visitContent(ev.content);
+    visitContent(ev.content, ev.origin_server_ts);
     const rels = ev.unsigned?.['m.relations'];
     if (!isRecord(rels)) return;
     visitEvent(rels['m.replace']);
@@ -113,11 +125,12 @@ export async function matrixGet(
   homeserver,
   token,
   pathAndQuery,
-  { binary = false, maxBytes = Infinity, fetchFn = fetch } = {}
+  { binary = false, maxBytes = Infinity, redirect = 'follow', fetchFn = fetch } = {}
 ) {
   const controller = new AbortController();
   const res = await fetchFn(`${trimSlash(homeserver)}${pathAndQuery}`, {
     method: 'GET',
+    redirect,
     headers: { Authorization: `Bearer ${token}` },
     signal: controller.signal,
   });
@@ -177,25 +190,86 @@ async function paginateGet(
   homeserver,
   token,
   buildPath,
-  { maxPages, maxItems, tokenField, fetchFn }
+  { maxPages, maxItems, tokenField, fetchFn, complete = false }
 ) {
   const items = [];
   let cursor = '';
+  const tokens = new Set();
   for (let i = 0; i < maxPages && items.length < maxItems; i += 1) {
     let page;
     try {
       const limit = Math.min(100, maxItems - items.length);
       page = await matrixGet(homeserver, token, buildPath(cursor, limit), { fetchFn });
-    } catch (_err) {
+    } catch (err) {
+      if (complete) throw err;
       break;
     }
+    if (complete && !Array.isArray(page.chunk)) throw new Error('Invalid thread relation page');
     const chunk = Array.isArray(page.chunk) ? page.chunk : [];
     items.push(...chunk);
     const next = page[tokenField];
-    if (!next || next === cursor || chunk.length === 0) break;
+    if (!next) break;
+    if (tokens.has(next)) {
+      if (complete) throw new Error('Thread relation pagination repeated a cursor');
+      break;
+    }
+    if (!complete && chunk.length === 0) break;
+    tokens.add(next);
     cursor = next;
   }
   return items.slice(0, maxItems);
+}
+
+const decodeUrlEntities = (value) => value.replace(/&(?:amp|#38|#x26);/gi, '&');
+
+function collectPreviewUrls(value, urls, ts = 0) {
+  if (Array.isArray(value)) {
+    for (const item of value) collectPreviewUrls(item, urls, ts);
+    return;
+  }
+  if (!isRecord(value)) return;
+  ts = Number.isFinite(value.origin_server_ts) ? value.origin_server_ts : ts;
+  const add = (text) => {
+    const url = URL.parse(/^www\./i.test(text) ? `https://${text}` : text);
+    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) return;
+    url.hash = '';
+    if (!urls.has(url.href)) urls.set(url.href, Math.floor(ts / 60_000) * 60_000);
+  };
+  for (const [key, child] of Object.entries(value)) {
+    if (typeof child === 'string' && (key === 'body' || key === 'formatted_body')) {
+      const body = decodeUrlEntities(child);
+      if (key === 'formatted_body') {
+        for (const [, quoted, single, unquoted] of body.matchAll(
+          /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
+        )) {
+          add((quoted ?? single ?? unquoted).trim());
+        }
+      }
+      for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi)) {
+        let url = raw.replace(/[.,!?:;]+$/, '');
+        while (/\)$/.test(url) && url.split(')').length > url.split('(').length)
+          url = url.slice(0, -1);
+        add(url.replace(/\]+$/, ''));
+      }
+    } else {
+      collectPreviewUrls(child, urls, ts);
+    }
+  }
+}
+
+function faviconUrl(page) {
+  const { hostname, port } = new URL(page);
+  const host = hostname.replace(/\.$/, '');
+  // Message links only ask for icons at the HTTPS origin of public-looking DNS names.
+  if (
+    port ||
+    !/^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/i.test(host) ||
+    /(?:^matrix\.to$|\.(?:localhost|local|internal|lan|home|arpa|test|invalid|example|onion)$)/i.test(
+      host
+    )
+  )
+    return null;
+  return `https://${host}/favicon.ico`;
 }
 
 /** Return true if `targetPath` lies inside a git repository or worktree. */
@@ -229,6 +303,8 @@ export function parseCaptureArgs(argv) {
     deviceId: '',
     out: '',
     rooms: [],
+    thread: '',
+    previews: false,
     duration: 60,
     maxThreads: 600,
     heavyThreads: 25,
@@ -237,6 +313,10 @@ export function parseCaptureArgs(argv) {
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (arg === '--previews') {
+      opts.previews = true;
+      continue;
+    }
     const next = argv[++i] ?? '';
     if (arg === '--homeserver') opts.homeserver = next;
     else if (arg === '--token-file') opts.tokenFile = next;
@@ -247,6 +327,9 @@ export function parseCaptureArgs(argv) {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
+    } else if (arg === '--thread') {
+      if (!next.startsWith('$')) throw new Error('--thread requires a root event id');
+      opts.thread = next;
     } else if (arg === '--duration') opts.duration = Number(next);
     else if (arg === '--max-threads') opts.maxThreads = Number(next);
     else if (arg === '--heavy-threads') opts.heavyThreads = Number(next);
@@ -266,6 +349,8 @@ export async function runCapture(options) {
     out,
     allowInRepo = false,
     rooms: requestedRooms = [],
+    thread = '',
+    previews: capturePreviews = false,
     duration = 60,
     maxThreads = 600,
     heavyThreads = 25,
@@ -276,6 +361,8 @@ export async function runCapture(options) {
   if (!homeserver) throw new Error('Missing --homeserver');
   if (!token) throw new Error('Missing token (--token-file or MINDROOM_CAPTURE_TOKEN)');
   if (!out) throw new Error('Missing --out');
+  if (thread && requestedRooms.length !== 1)
+    throw new Error('--thread requires exactly one --rooms value');
   if (!allowInRepo && isInsideGitRepo(out)) {
     throw new Error(
       `Refusing to write private capture inside a git repository (${path.resolve(out)}). ` +
@@ -330,35 +417,69 @@ export async function runCapture(options) {
     ? requestedRooms.filter((id) => id in joined)
     : allRoomIds.filter((id) => !isSpace(id));
 
+  if (thread && !focusedRoomIds.length) throw new Error('The --thread room is not joined');
+
   const roomsCapture = {};
   for (const roomId of focusedRoomIds) {
     const encR = encodeURIComponent(roomId);
-    const threads = await paginateGet(
-      homeserver,
-      token,
-      (from, lim) =>
-        `/_matrix/client/v1/rooms/${encR}/threads?limit=${lim}` +
-        (from ? `&from=${encodeURIComponent(from)}` : ''),
-      { maxPages: 50, maxItems: maxThreads, tokenField: 'next_batch', fetchFn }
-    );
+    const roomPath = `/_matrix/client/v3/rooms/${encR}`;
+    let threads;
+    if (thread) {
+      const encEv = encodeURIComponent(thread);
+      const root = await matrixGet(homeserver, token, `${roomPath}/event/${encEv}`, { fetchFn });
+      if (root.event_id !== thread)
+        throw new Error('Homeserver did not return the --thread root event');
+      // Context may carry aggregations that /event omits. Keep the original event content.
+      const context = await matrixGet(homeserver, token, `${roomPath}/context/${encEv}?limit=0`, {
+        fetchFn,
+      }).catch(() => undefined);
+      const relations = context?.event?.unsigned?.['m.relations'];
+      threads = [
+        relations
+          ? {
+              ...root,
+              unsigned: {
+                ...root.unsigned,
+                'm.relations': { ...relations, ...root.unsigned?.['m.relations'] },
+              },
+            }
+          : root,
+      ];
+    } else {
+      threads = await paginateGet(
+        homeserver,
+        token,
+        (from, lim) =>
+          `/_matrix/client/v1/rooms/${encR}/threads?limit=${lim}` +
+          (from ? `&from=${encodeURIComponent(from)}` : ''),
+        { maxPages: 50, maxItems: maxThreads, tokenField: 'next_batch', fetchFn }
+      );
+    }
     const score = (e) => e?.unsigned?.['m.relations']?.['m.thread']?.count ?? 0;
     const latestTs = (e) =>
       e?.unsigned?.['m.relations']?.['m.thread']?.latest_event?.origin_server_ts ??
       e?.origin_server_ts ??
       0;
     const threadRelations = {};
+    const relationFilter = thread ? '?dir=b&recurse=true' : '/m.thread?dir=b';
     for (const root of [...threads]
       .sort((a, b) => score(b) - score(a) || latestTs(b) - latestTs(a))
-      .slice(0, heavyThreads)) {
+      .slice(0, thread ? 1 : heavyThreads)) {
       if (!root?.event_id) continue;
       const encEv = encodeURIComponent(root.event_id);
       const rels = await paginateGet(
         homeserver,
         token,
         (from, lim) =>
-          `/_matrix/client/v1/rooms/${encR}/relations/${encEv}/m.thread?dir=b&limit=${lim}` +
+          `/_matrix/client/v1/rooms/${encR}/relations/${encEv}${relationFilter}&limit=${lim}` +
           (from ? `&from=${encodeURIComponent(from)}` : ''),
-        { maxPages: 10, maxItems: 1000, tokenField: 'next_batch', fetchFn }
+        {
+          maxPages: thread ? Infinity : 10,
+          maxItems: thread ? Infinity : 1000,
+          tokenField: 'next_batch',
+          fetchFn,
+          complete: Boolean(thread),
+        }
       );
       threadRelations[root.event_id] = rels;
     }
@@ -409,34 +530,87 @@ export async function runCapture(options) {
 
   const snapshot = { initialSync, rooms: roomsCapture };
   const blobIndex = {};
-  for (const ref of extractMxcReferences(snapshot, liveEntries).slice(0, maxBlobs)) {
-    const encS = encodeURIComponent(ref.server);
-    const encM = encodeURIComponent(ref.mediaId);
+  const previews = {};
+  const refs = extractMxcReferences(snapshot, liveEntries);
+  const attempted = new Set();
+  let blobsTooLarge = 0;
+  const download = async (ref) => {
+    if (!ref || attempted.has(ref.key)) return;
+    attempted.add(ref.key);
+    if (attempted.size > maxBlobs) return;
+    const mediaPath = `/download/${encodeURIComponent(ref.server)}/${encodeURIComponent(ref.mediaId)}`;
+    const options = { binary: true, maxBytes: maxBlobBytes, fetchFn };
     let dl;
     try {
-      dl = await matrixGet(homeserver, token, `/_matrix/client/v1/media/download/${encS}/${encM}`, {
-        binary: true,
-        maxBytes: maxBlobBytes,
-        fetchFn,
+      dl = await matrixGet(
+        homeserver,
+        token,
+        `/_matrix/client/v1/media${mediaPath}`,
+        options
+      ).catch((err) => {
+        if (err.code === 'BLOB_TOO_LARGE') throw err;
+        return matrixGet(homeserver, token, `/_matrix/media/v3${mediaPath}`, options);
       });
     } catch (err) {
-      if (err?.code === 'BLOB_TOO_LARGE') continue;
-      try {
-        dl = await matrixGet(homeserver, token, `/_matrix/media/v3/download/${encS}/${encM}`, {
-          binary: true,
-          maxBytes: maxBlobBytes,
-          fetchFn,
-        });
-      } catch (_fallbackErr) {
-        continue;
-      }
+      if (err.code === 'BLOB_TOO_LARGE') blobsTooLarge += 1;
+      return;
     }
-    if (!dl || dl.buffer.length > maxBlobBytes) continue;
     const sha = crypto.createHash('sha256').update(dl.buffer).digest('hex');
     const blobPath = path.join(blobsDir, sha);
     if (!fs.existsSync(blobPath)) fs.writeFileSync(blobPath, dl.buffer, { mode: 0o600 });
     blobIndex[ref.key] = { file: sha, contentType: dl.contentType, bytes: dl.buffer.length };
+    return dl.buffer;
+  };
+  const urls = new Map();
+  if (capturePreviews) collectPreviewUrls([snapshot, liveEntries], urls);
+  for (const ref of refs.filter((entry) => entry.priority === 1)) {
+    const buffer = await download(ref);
+    if (!capturePreviews || !buffer || ref.longTextTs === undefined) continue;
+    const text = buffer.toString('utf8');
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch (_err) {
+      body = { body: text };
+    }
+    collectPreviewUrls(body, urls, ref.longTextTs);
   }
+  if (capturePreviews) {
+    const icons = new Set([...urls.keys()].map(faviconUrl).filter(Boolean));
+    const lookup = async (url, ts) => {
+      if (Object.hasOwn(previews, url)) return;
+      const query = new URLSearchParams({ url });
+      if (ts !== undefined) query.set('ts', String(ts));
+      const result = await matrixGet(
+        homeserver,
+        token,
+        `/_matrix/client/v1/media/preview_url?${query}`,
+        { fetchFn, redirect: ts === undefined ? 'error' : 'follow' }
+      ).catch((err) =>
+        ts !== undefined && (err.status === 404 || err.status === 400)
+          ? matrixGet(homeserver, token, `/_matrix/media/v3/preview_url?${query}`, {
+              fetchFn,
+            }).catch(() => undefined)
+          : undefined
+      );
+      if (!isRecord(result)) return;
+      previews[url] = result;
+      const image = parseMxcUri(result['og:image']);
+      if (image) await download({ ...image, key: `${image.server}/${image.mediaId}` });
+    };
+    for (const [url, ts] of urls) await lookup(url, ts);
+    for (const url of icons) await lookup(url);
+    fs.writeFileSync(path.join(out, 'previews.json'), `${JSON.stringify(previews)}\n`, {
+      mode: 0o600,
+    });
+  }
+  for (const ref of refs) await download(ref);
+  const blobs = Object.keys(blobIndex).length;
+  const blobsSkipped = attempted.size - blobs;
+  if (blobsSkipped)
+    console.warn(
+      `capture.mjs: skipped ${blobsSkipped} blob(s), ${blobsTooLarge} over --max-blob-bytes (${maxBlobBytes})`
+    );
 
   const primaryRoomId =
     focusedRoomIds
@@ -466,7 +640,9 @@ export async function runCapture(options) {
       rooms: allRoomIds.length,
       threads: Object.values(roomsCapture).reduce((n, r) => n + r.threads.length, 0),
       liveEntries: liveEntries.length,
-      blobs: Object.keys(blobIndex).length,
+      blobs,
+      blobsSkipped,
+      blobsTooLarge,
     },
     blobIndex,
   };

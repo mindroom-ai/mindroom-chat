@@ -781,6 +781,187 @@ test('runCapture enforces GET-only, set_presence=offline, 0700 perms, and downlo
   }
 });
 
+test('capture: one thread has uncapped relations and original content with the server-bundled edit', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-target-thread-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const id = '$selected';
+  const latest = { event_id: '$edit', content: { 'm.new_content': { body: 'Edited root' } } };
+  const root = { event_id: id, type: 'm.room.message', content: { body: 'Original root' } };
+  const events = Array.from({ length: 1031 }, (_, i) => ({
+    event_id: `$relation${i}`,
+    type: i === 0 ? 'io.mindroom.scheduled.run' : 'm.room.message',
+    content: { 'm.relates_to': { event_id: id, rel_type: i === 0 ? 'm.reference' : 'm.thread' } },
+  }));
+  const args = parseCaptureArgs([
+    '--rooms',
+    ROOM_ID,
+    '--thread',
+    id,
+    '--duration',
+    '0',
+    '--heavy-threads',
+    '0',
+  ]);
+  let repeatCursor = false;
+  let relationCalls = 0;
+  const fetchFn = async (url, init) => {
+    assert.equal(init.method, 'GET');
+    const u = new URL(url);
+    if (u.pathname.endsWith('/whoami')) return Response.json({ user_id: VIEWER });
+    if (u.pathname.endsWith('/sync'))
+      return Response.json({ rooms: { join: { [ROOM_ID]: {}, [SPACE_ID]: {} } } });
+    assert.equal(decodeURIComponent(u.pathname.split('/')[5]), ROOM_ID);
+    const endpoint = u.pathname.split('/').slice(6).map(decodeURIComponent).join('/');
+    if (endpoint === `event/${id}`) return Response.json(root);
+    if (endpoint === `context/${id}`) {
+      assert.equal(u.searchParams.get('limit'), '0');
+      return Response.json({
+        event: { ...root, unsigned: { 'm.relations': { 'm.replace': latest } } },
+      });
+    }
+    if (endpoint === 'members') return Response.json({ chunk: [] });
+    assert.equal(endpoint, `relations/${id}`);
+    assert.equal(u.searchParams.get('recurse'), 'true');
+    assert.equal(u.searchParams.get('dir'), 'b');
+    relationCalls++;
+    const from = u.searchParams.get('from');
+    if (from === 'empty' || !from)
+      return Response.json({ chunk: [], next_batch: from ? '0' : 'empty' });
+    const start = Number(from);
+    const end = start + Number(u.searchParams.get('limit'));
+    return Response.json({
+      chunk: events.slice(start, end),
+      next_batch: repeatCursor ? from : end < events.length ? String(end) : undefined,
+    });
+  };
+  const opts = {
+    ...args,
+    homeserver: 'https://matrix.example.test',
+    token: 'fixture',
+    out,
+    fetchFn,
+  };
+  await assert.rejects(runCapture({ ...opts, rooms: [] }), /exactly one --rooms/);
+  await assert.rejects(runCapture({ ...opts, rooms: [ROOM_ID, SPACE_ID] }), /exactly one --rooms/);
+  await runCapture(opts);
+  assert.ok(relationCalls > 10);
+  const snapshot = JSON.parse(fs.readFileSync(path.join(out, 'snapshot.json'), 'utf8'));
+  assert.deepEqual(Object.keys(snapshot.rooms), [ROOM_ID]);
+  assert.deepEqual(snapshot.rooms[ROOM_ID].threads, [
+    { ...root, unsigned: { 'm.relations': { 'm.replace': latest } } },
+  ]);
+  assert.deepEqual(snapshot.rooms[ROOM_ID].threadRelations[id], events);
+  repeatCursor = true;
+  await assert.rejects(runCapture(opts), /repeated a cursor/);
+});
+
+test('capture: saves SDK-style previews and favicon media, including links from downloaded sidecars', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-previews-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const article = 'https://replay-fixture.test/article?a=1&b=2';
+  const sidecar = 'https://replay-fixture.com/long-text';
+  const favicon = 'https://replay-fixture.com/favicon.ico';
+  const articlePreview = { 'og:title': 'Example article', 'og:image': 'mxc://example.test/card' };
+  const iconPreview = { 'og:image': 'mxc://example.test/icon', 'matrix:image:size': 4 };
+  const ts = BASE_TS + 123;
+  const message = (event_id, content) => ({
+    event_id,
+    type: 'm.room.message',
+    origin_server_ts: ts,
+    content,
+  });
+  const requested = [];
+  const warnings = [];
+  t.mock.method(console, 'warn', (line) => warnings.push(line));
+  const fetchFn = async (url, init) => {
+    assert.equal(init.method, 'GET');
+    const u = new URL(url);
+    assert.equal(u.host, 'matrix.example.test');
+    const endpoint = decodeURIComponent(u.pathname);
+    if (endpoint.endsWith('/whoami')) return Response.json({ user_id: VIEWER });
+    if (endpoint.endsWith('/sync'))
+      return Response.json({
+        rooms: {
+          join: {
+            [ROOM_ID]: {
+              timeline: {
+                events: [
+                  message('$html', {
+                    body: `${article}#first`,
+                    formatted_body:
+                      '<a href="https://replay-fixture.test/article?a=1&amp;b=2#second">Example</a>',
+                  }),
+                  message('$long', {
+                    'io.mindroom.long_text': { version: 2 },
+                    url: 'mxc://example.test/long',
+                  }),
+                  message('$too-large', {
+                    'io.mindroom.long_text': { version: 2 },
+                    url: 'mxc://example.test/huge',
+                  }),
+                ],
+              },
+            },
+          },
+        },
+      });
+    if (endpoint.endsWith('/threads') || endpoint.endsWith('/members'))
+      return Response.json({ chunk: [] });
+    if (endpoint.endsWith('/preview_url')) {
+      const target = u.searchParams.get('url');
+      requested.push([endpoint, target, u.searchParams.get('ts'), init.redirect]);
+      if (target === article) return Response.json(articlePreview);
+      if (target === favicon) return Response.json(iconPreview);
+      if (target === sidecar && endpoint.startsWith('/_matrix/media/v3/'))
+        return Response.json({ 'og:title': 'Long-text link' });
+      return new Response(null, { status: 404 });
+    }
+    const mediaId = endpoint.split('/').at(-1);
+    if (mediaId === 'long')
+      return Response.json({ body: `Visit ${sidecar} and https://unavailable.test/next` });
+    if (mediaId === 'huge' && endpoint.startsWith('/_matrix/media/v3/')) {
+      return new Response(null, { headers: { 'content-length': String(2 * 1024 * 1024 + 1) } });
+    }
+    if (mediaId === 'card' || mediaId === 'icon')
+      return new Response('fake', { headers: { 'content-type': 'image/png' } });
+    return new Response(null, { status: 404 });
+  };
+  const opts = parseCaptureArgs(['--previews', '--duration', '0']);
+  const manifest = await runCapture({
+    ...opts,
+    homeserver: 'https://matrix.example.test',
+    token: 'fixture',
+    out,
+    fetchFn,
+  });
+  const previewsPath = path.join(out, 'previews.json');
+  assert.equal(fs.statSync(previewsPath).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(fs.readFileSync(previewsPath, 'utf8')), {
+    [article]: articlePreview,
+    [sidecar]: { 'og:title': 'Long-text link' },
+    [favicon]: iconPreview,
+  });
+  const modern = '/_matrix/client/v1/media/preview_url';
+  const legacy = '/_matrix/media/v3/preview_url';
+  const bucket = String(Math.floor(ts / 60_000) * 60_000);
+  assert.deepEqual(requested, [
+    [modern, article, bucket, 'follow'],
+    [modern, sidecar, bucket, 'follow'],
+    [legacy, sidecar, bucket, 'follow'],
+    [modern, 'https://unavailable.test/next', bucket, 'follow'],
+    [legacy, 'https://unavailable.test/next', bucket, 'follow'],
+    [modern, favicon, null, 'error'],
+  ]);
+  assert.deepEqual(Object.keys(manifest.blobIndex).sort(), [
+    'example.test/card',
+    'example.test/icon',
+    'example.test/long',
+  ]);
+  assert.equal(manifest.stats.blobsSkipped, 1);
+  assert.equal(manifest.stats.blobsTooLarge, 1);
+  assert.match(warnings[0], /skipped 1 blob.*1 over --max-blob-bytes/);
+});
+
 // ============================================================================
 // 2. multiplier.mjs unit tests
 // ============================================================================
