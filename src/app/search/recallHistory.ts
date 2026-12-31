@@ -19,12 +19,13 @@ import {
 import {
   discardRecallRoom,
   enqueueRecallHistoryScan,
-  keywordSourcePage,
-  keywordTitleHints,
+  createRecallKeywordSpaceReader,
+  isConfirmedPlaintextRoom,
   openRecallKeywordHistory,
-  readSessionTotalCachedBytes,
   readCachedRedactedEventIds,
   subscribeHistoryCacheChanges,
+  type KeywordTimeCursor,
+  type RecallKeywordHistoryAccess,
 } from '../event-store/cache/recallRepository';
 import {
   ensureThreadSummaryStateLoaded,
@@ -39,7 +40,6 @@ import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import {
   documentKey,
   recallRoomVisible,
-  recallTargetKey,
   recallThreadRootId,
   splitRecallText,
 } from './recallSources';
@@ -50,43 +50,31 @@ import { createRecallWorker } from './recallWorkerClient';
 import type { RecallPut, RecallQuery } from './recallIndex';
 import { recallRevisionProof, recallStamp } from './recallRevisionProof';
 
-import { isConfirmedPlaintextRoom } from '../event-store/cache/keywordAccess';
-import { isCacheWritable } from '../event-store/cache/cacheHealth';
 import {
-  getCacheStoreByteBudget,
-  KEYWORD_DIRTY,
-  KEYWORD_LINKS,
-  KEYWORD_STATE,
-} from '../event-store/cache/keywordAccess';
-import {
-  beginKeywordRoom,
-  getKeywordRoom,
-  keywordDirtyPage,
-  readKeywordOwnedSources,
-  readKeywordSources,
-  requestResult,
+  recallTargetKey,
   type KeywordEntry,
   type KeywordRoom,
   type KeywordSourceWrite,
-} from '../event-store/cache/keywordAccess';
+} from '../event-store/cache/keywordEntries';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
 import {
-  hydrateKeywordWinners,
   keywordKeys,
   keywordSignature,
   keywordSummaryStamp,
   keywordWireReceipt,
   matchesKeywordSource,
-  newestKeywordEntries,
   possibleKeywordSource,
-  type KeywordTimeCursor,
 } from './recallKeywordHistory';
 
 export type RecallEntry = KeywordEntry;
-type Storage = NonNullable<Awaited<ReturnType<typeof openRecallKeywordHistory>>>;
 type Pressure = { revision: number; dirtyAfter?: string | null; cursor?: string | null };
-type Disk = { store: Storage; state: KeywordRoom; check: boolean; pressure?: Pressure };
+type Disk = {
+  store: RecallKeywordHistoryAccess;
+  state: KeywordRoom;
+  check: boolean;
+  pressure?: Pressure;
+};
 type DurableBatch = {
   disk: Disk;
   basis: KeywordRoom;
@@ -151,27 +139,20 @@ export function startRecallHistory(
   const rooms = new Map<string, RoomScan>();
   const entries = new Map<string, RecallEntry>();
   const hydrated = new WeakMap<RecallEntry, { scan: RoomScan; epoch: number }>();
-  let storage: Promise<Storage | undefined> | undefined;
-  let space: { bytes: number; budget: number; until: number } | undefined;
+  let storage: Promise<RecallKeywordHistoryAccess | undefined> | undefined;
+  const availableSpace = createRecallKeywordSpaceReader(sessionId);
   const openStorage = () =>
     (storage ??= openRecallKeywordHistory(sessionId, keywordActive, restore)
       .then(async (store) => {
         if (!store || !keywordActive()) return undefined;
         const ready = await worker.send({
           action: 'storage',
-          name: store.db.name,
+          name: store.name,
           gate: store.gate,
         });
         return ready && !ready.unavailable && keywordActive() ? store : undefined;
       })
       .catch(() => undefined));
-  const availableSpace = async () => {
-    if (!isCacheWritable()) return undefined;
-    const budget = getCacheStoreByteBudget();
-    if (space?.budget === budget && Date.now() < space.until) return space;
-    const used = await readSessionTotalCachedBytes(sessionId);
-    return (space = { budget, bytes: Math.floor(budget * 0.95) - used, until: Date.now() + 5000 });
-  };
   let titles = 0;
   let limited = false;
   let ignored = new Set(mx.getIgnoredUsers());
@@ -392,11 +373,7 @@ export function startRecallHistory(
     const winnersFor =
       disk &&
       (async (targets: string[]) => {
-        const cached: Map<string, ThreadSummaryInfo> = await keywordTitleHints(
-          disk.store.db,
-          roomId,
-          targets
-        );
+        const cached: Map<string, ThreadSummaryInfo> = await disk.store.titleHints(roomId, targets);
         if (!durable)
           for (const id of targets) {
             const info = scan.winners.get(id);
@@ -410,8 +387,7 @@ export function startRecallHistory(
       disk &&
       (async (targets: string[]) => {
         if (!targets.length) return [];
-        const txn = disk.store.db.transaction(KEYWORD_LINKS);
-        const known = (await readKeywordOwnedSources(txn, roomId, targets)).flat();
+        const known = await disk.store.ownedSources(roomId, targets);
         if (durable || !scan.live.size) return known;
         const owners = new Set(targets);
         for (const [id, event] of scan.live) {
@@ -600,9 +576,7 @@ export function startRecallHistory(
     const store = await openStorage();
     if (!store || !roomCurrent(scan)) return;
     const signature = await keywordSignature(mx, scan.room, ignored);
-    const state = await beginKeywordRoom(store.db, store.gate, scan.room.roomId, signature, () =>
-      roomCurrent(scan)
-    );
+    const state = await store.beginRoom(scan.room.roomId, signature, () => roomCurrent(scan));
     if (!state || !roomCurrent(scan)) return;
     scan.disk = { store, state, check: true };
     mask(scan, scan.pending);
@@ -612,8 +586,7 @@ export function startRecallHistory(
   const diskEntries = (scan: RoomScan, ids: string[]) => {
     const disk = scan.disk!;
     const roomId = scan.room.roomId;
-    return hydrateKeywordWinners(
-      disk.store.db,
+    return disk.store.hydrateWinners(
       new Map([[roomId, disk.state.epoch]]),
       ids.flatMap((id) => keywordKeys(roomId, id)),
       () => undefined,
@@ -644,12 +617,8 @@ export function startRecallHistory(
         ),
       ]),
     ];
-    const txn = disk.store.db.transaction([KEYWORD_LINKS, KEYWORD_DIRTY]);
-    const [rows, queued, docs, redacted] = await Promise.all([
-      readKeywordSources(txn, room.roomId, needed),
-      Promise.all(
-        ids.map((id) => requestResult(txn.objectStore(KEYWORD_DIRTY).getKey([room.roomId, id])))
-      ),
+    const [{ receipts, queued }, docs, redacted] = await Promise.all([
+      disk.store.reconcileSources(room.roomId, needed, ids),
       ids.some((id) => keywordKeys(room.roomId, id).some((key) => entries.has(key)))
         ? diskEntries(scan, ids)
         : undefined,
@@ -659,7 +628,6 @@ export function startRecallHistory(
         ids.filter((id) => scan.removed.has(id))
       ),
     ]);
-    const receipts = new Map(rows.flatMap((row) => (row ? [[row.id, row] as const] : [])));
     const clean: string[] = [];
     const changedIds: string[] = [];
     await Promise.all(
@@ -709,7 +677,7 @@ export function startRecallHistory(
     if (!disk && !after) await ensureThreadSummaryStateLoaded(sessionId, roomId);
     return enqueueRecallHistoryScan(sessionId, async () => {
       if (!roomCurrent(scan)) return;
-      if (disk) return keywordSourcePage(disk.store.db, roomId, after ?? undefined, DISK_PAGE);
+      if (disk) return disk.store.sourcePage(roomId, after ?? undefined, DISK_PAGE);
       const page = await loadRoomOfflineEventBatch(
         sessionId,
         roomId,
@@ -724,14 +692,10 @@ export function startRecallHistory(
     });
   };
   const runDisk = async (scan: RoomScan, disk: Disk) => {
-    const { db } = disk.store;
+    const { store } = disk;
     const roomId = scan.room.roomId;
     const run = async () => {
-      const txn = db.transaction([KEYWORD_STATE, KEYWORD_DIRTY]);
-      const [basis, dirty] = await Promise.all([
-        getKeywordRoom(txn, roomId),
-        keywordDirtyPage(txn, roomId, DISK_PAGE),
-      ]);
+      const [basis, dirty] = await store.roomWork(roomId, DISK_PAGE);
       if (!roomCurrent(scan)) return false;
       if (!basis || basis.epoch !== disk.state.epoch) {
         fallback(scan);
@@ -780,12 +744,7 @@ export function startRecallHistory(
         const rows =
           pressure.dirtyAfter === undefined
             ? dirty
-            : await keywordDirtyPage(
-                db.transaction(KEYWORD_DIRTY),
-                roomId,
-                DISK_PAGE,
-                pressure.dirtyAfter
-              );
+            : await store.dirtyPage(roomId, DISK_PAGE, pressure.dirtyAfter);
         if (!roomCurrent(scan)) return false;
         const ids = rows.map(({ id }) => id);
         if (ids.length && !(await process(scan, ids, undefined, true))) return false;
@@ -801,7 +760,7 @@ export function startRecallHistory(
     };
     return navigator.locks?.request
       ? navigator.locks.request(
-          `mindroom-keywords:${db.name}:${roomId}`,
+          `mindroom-keywords:${store.name}:${roomId}`,
           { ifAvailable: true },
           (lock) => {
             if (lock) return run();
@@ -1059,10 +1018,10 @@ export function startRecallHistory(
   };
   const storageSnapshot = () => {
     const selected = new Map<string, { scan: RoomScan; epoch: number; manifest: string }>();
-    let db: IDBDatabase | undefined;
+    let store: RecallKeywordHistoryAccess | undefined;
     for (const scan of rooms.values()) {
       if (!scan.disk || !scan.ready || !roomCurrent(scan)) continue;
-      db = scan.disk.store.db;
+      store = scan.disk.store;
       selected.set(scan.room.roomId, { scan, epoch: scan.epoch, manifest: scan.disk.state.epoch });
     }
     const manifests = new Map([...selected].map(([id, { manifest }]) => [id, manifest]));
@@ -1078,7 +1037,7 @@ export function startRecallHistory(
       }
       return undefined;
     };
-    return { db, manifests, accept, selected };
+    return { store, manifests, accept, selected };
   };
   const search = async (query: RecallQuery, titlesOnly: boolean) => {
     const result = await worker.send({ action: 'search', query, titlesOnly });
@@ -1094,10 +1053,10 @@ export function startRecallHistory(
       .filter((scan) => roomCurrent(scan) && !scan.encrypted && scan.ready)
       .map((scan) => scan.room.roomId);
   const resolve = async (keys: string[], context = false) => {
-    const { db, manifests, accept, selected } = storageSnapshot();
+    const { store, manifests, accept, selected } = storageSnapshot();
     try {
-      const rows = db
-        ? await hydrateKeywordWinners(db, manifests, keys, (key) => entries.get(key), context)
+      const rows = store
+        ? await store.hydrateWinners(manifests, keys, (key) => entries.get(key), context)
         : keys.flatMap((key) => {
             const entry = entries.get(key);
             return entry ? [[key, entry] as const] : [];
@@ -1117,9 +1076,9 @@ export function startRecallHistory(
     }
   };
   const semanticCandidates = async (before?: KeywordTimeCursor) => {
-    const { db, manifests, accept } = storageSnapshot();
-    if (!db) return { entries: [], next: undefined };
-    const { entries, next } = await newestKeywordEntries(db, manifests, DISK_PAGE, before);
+    const { store, manifests, accept } = storageSnapshot();
+    if (!store) return { entries: [], next: undefined };
+    const { entries, next } = await store.newestEntries(manifests, DISK_PAGE, before);
     return { entries: entries.flatMap((entry) => accept(entry) ?? []), next };
   };
   const stop = () => {

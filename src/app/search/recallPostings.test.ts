@@ -2,13 +2,14 @@ import 'fake-indexeddb/auto';
 import { expect, it } from 'vitest';
 import { openCacheStore } from '../event-store/cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
-import { recallRawEvidence } from '../event-store/cache/db/cacheStoreRecallEvidence';
+import { recallRawEvidence } from '../event-store/cache/recallEvidence';
 import {
   beginKeywordRoom,
   commitKeywordPage,
   openKeywordGate,
 } from '../event-store/cache/db/cacheStoreKeywords';
 import { parseRecallQuery, prepareRecallText, RecallIndex, type RecallPut } from './recallIndex';
+import { KeywordSnapshot } from '../event-store/cache/keywordSnapshot';
 import { searchRecallPostings } from './recallPostings';
 
 function fixture(
@@ -144,8 +145,7 @@ it.each([1, 10])(
             input,
             titlesOnly,
             actual: await searchRecallPostings(
-              db,
-              gate,
+              new KeywordSnapshot(db, gate),
               rooms,
               memory,
               new Set(),
@@ -179,8 +179,7 @@ it('settles a lexical tie that becomes the cutoff after a better hit displaces i
   const oracle = new RecallIndex(Infinity);
   oracle.update(entries.map(({ put }) => put));
   const ranks = await searchRecallPostings(
-    db,
-    gate,
+    new KeywordSnapshot(db, gate),
     rooms,
     new RecallIndex(),
     new Set(),
@@ -233,9 +232,16 @@ it.each([2, 4097])(
     for (const input of ['quartz blue absent', '"quartz blue"', 'blue']) {
       const query = parseRecallQuery(input);
       // eslint-disable-next-line no-await-in-loop
-      expect(await searchRecallPostings(db, gate, rooms, memory, shadows, query, false)).toEqual(
-        oracle.search(query)
-      );
+      expect(
+        await searchRecallPostings(
+          new KeywordSnapshot(db, gate),
+          rooms,
+          memory,
+          shadows,
+          query,
+          false
+        )
+      ).toEqual(oracle.search(query));
     }
   }
 );
@@ -257,8 +263,7 @@ it('verifies a wide phrase prefix without admitting intervening words', async ()
   oracle.update(entries.map(({ put }) => put));
   const query = parseRecallQuery('amber pebble');
   const ranks = await searchRecallPostings(
-    db,
-    gate,
+    new KeywordSnapshot(db, gate),
     rooms,
     new RecallIndex(),
     new Set(),

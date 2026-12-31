@@ -24,7 +24,7 @@ import {
   captureCacheStoreWriteLease,
   recordAllThreadsRemovals,
 } from '../event-store/cache/eventRepository';
-import { recallTargetKey } from '../search/recallSources';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import { revealHomeRoomOptions } from '../routes/roomNavigateState';
 import {
   COMMAND_PALETTE_MESSAGE_SEARCH_DELAY_MS,

@@ -1,3 +1,4 @@
+import { recallRawEvidence } from '../../recallEvidence';
 import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
 import {
@@ -8,11 +9,7 @@ import {
   resetCacheStoreForTesting,
 } from '../cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../cacheStoreSaves';
-import {
-  readRecallVectorBlock,
-  recallRawEvidence,
-  writeRecallVectors,
-} from '../../recallRepository';
+import { readRecallVectorBlock, writeRecallVectors } from '../../recallRepository';
 import { purgeRecallVectors } from '../cacheStoreRecall';
 import { beginEvictionProof, getEvictionProof } from '../cacheEvictionProof';
 import { updateMetaRecord } from '../cacheStoreMeta';

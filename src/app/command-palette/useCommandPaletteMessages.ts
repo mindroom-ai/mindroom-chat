@@ -1,4 +1,5 @@
-import { recallRoomVisible, recallTargetKey } from '../search/recallSources';
+import { recallRoomVisible } from '../search/recallSources';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import type { RecallQuery } from '../search/recallIndex';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';

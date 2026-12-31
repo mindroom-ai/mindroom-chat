@@ -1,11 +1,9 @@
-import {
-  commitKeywordPage,
-  keywordStores,
-  type KeywordEntry,
-  type KeywordRoom,
-  type KeywordSourceWrite,
-} from '../event-store/cache/keywordAccess';
-import { CACHE_STORE_DB_VERSION } from '../event-store/cache/keywordAccess';
+import { KeywordSnapshot } from '../event-store/cache/keywordSnapshot';
+import type {
+  KeywordEntry,
+  KeywordRoom,
+  KeywordSourceWrite,
+} from '../event-store/cache/keywordEntries';
 import {
   prepareRecallText,
   RecallIndex,
@@ -59,38 +57,15 @@ export type RecallWorkResult = {
   unavailable?: boolean;
 };
 
-function openExisting(name: string) {
-  return new Promise<IDBDatabase | undefined>((resolve) => {
-    const request = indexedDB.open(name, CACHE_STORE_DB_VERSION);
-    let blocked = false;
-    // The main cache owner alone may create, migrate or repair this database.
-    request.onupgradeneeded = () => request.transaction?.abort();
-    request.onerror = () => resolve(undefined);
-    request.onblocked = () => {
-      blocked = true;
-      resolve(undefined);
-    };
-    request.onsuccess = () => {
-      const db = request.result;
-      if (blocked || !keywordStores(db).length) {
-        db.close();
-        resolve(undefined);
-      } else resolve(db);
-    };
-  });
-}
-
 export function createRecallWorkHandler() {
   const memory = new RecallIndex();
   const rooms = new Map<string, string>();
   const shadows = new Set<string>();
-  let db: IDBDatabase | undefined;
-  let gate: string | undefined;
+  let snapshot: KeywordSnapshot | undefined;
   let disconnected = false;
   const close = () => {
-    db?.close();
-    db = undefined;
-    gate = undefined;
+    snapshot?.close();
+    snapshot = undefined;
     rooms.clear();
   };
   const run = async (work: RecallWorkInput): Promise<Omit<RecallWorkResult, 'id'>> => {
@@ -99,16 +74,11 @@ export function createRecallWorkHandler() {
         close();
         disconnected = false;
         if (!work.name || !work.gate) return {};
-        db = await openExisting(work.name);
-        if (!db) return { unavailable: true };
-        gate = work.gate;
-        const lost = () => {
+        snapshot = await KeywordSnapshot.open(work.name, work.gate, () => {
           disconnected = true;
           close();
-        };
-        db.onclose = lost;
-        db.onversionchange = lost;
-        return {};
+        });
+        return snapshot ? {} : { unavailable: true };
       }
       case 'room':
         if (work.epoch) rooms.set(work.roomId, work.epoch);
@@ -120,7 +90,7 @@ export function createRecallWorkHandler() {
         work.unmask?.forEach((key) => shadows.delete(key));
         return memory.update(work.puts, work.budget);
       case 'commit': {
-        if (!db || !gate || disconnected) return { unavailable: true };
+        if (!snapshot || disconnected) return { unavailable: true };
         const puts = work.entries.map(({ entry, proof }) => ({
           ...prepareRecallText({
             key: entry.key,
@@ -132,9 +102,7 @@ export function createRecallWorkHandler() {
           proof,
         }));
         return (
-          (await commitKeywordPage(
-            db,
-            gate,
+          (await snapshot.commit(
             work.basis,
             work.dirty,
             puts,
@@ -146,12 +114,11 @@ export function createRecallWorkHandler() {
         );
       }
       case 'search':
-        if (db && gate) {
+        if (snapshot) {
           try {
             return {
               ranks: await searchRecallPostings(
-                db,
-                gate,
+                snapshot,
                 rooms,
                 memory,
                 shadows,

@@ -1,4 +1,4 @@
-import { CJK_CHAR_PATTERN } from '../../../lib/cjkPattern';
+import { CJK_CHAR_PATTERN } from '../../lib/cjkPattern';
 
 export const KEYWORD_SHARD_SIZE = 2048;
 export const KEYWORD_TITLE = 2;

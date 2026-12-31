@@ -1,4 +1,4 @@
-import type { KeywordSource } from '../event-store/cache/keywordAccess';
+import type { KeywordSource } from '../event-store/cache/keywordEntries';
 import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   isThreadSummaryContent,

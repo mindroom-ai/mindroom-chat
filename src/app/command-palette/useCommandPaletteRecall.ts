@@ -9,7 +9,8 @@ import type { RecallEntry } from '../search/recallHistory';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
 import { recallMatchRanges, type RecallQuery } from '../search/recallIndex';
 import type { RecallRank, RecallWordRank } from '../search/recallIndex';
-import { recallTargetKey, splitRecallText } from '../search/recallSources';
+import { splitRecallText } from '../search/recallSources';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import { getSearchResultBodySnippet } from '../search/searchResultPreview';
 import {
   crossRoomThreadIndexAtom,

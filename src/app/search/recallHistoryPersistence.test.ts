@@ -14,6 +14,7 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as source from '../event-store/cache/eventRepository';
+import * as dbStore from '../event-store/cache/db/cacheStoreDb';
 import * as store from '../event-store/cache/recallRepository';
 import * as attachments from '../event-store/cache/attachmentRepository';
 import { putCachedAttachment } from '../event-store/cache/db/cacheStoreAttachments';
@@ -38,7 +39,7 @@ import { RecallFeature, useRecallRuntime } from './RecallFeature';
 import { clearRecallSettings, recallSettingsKey } from './recallSettingsStorage';
 import { parseRecallQuery } from './recallIndex';
 import { startRecallHistory } from './recallHistory';
-import { recallTargetKey } from './recallSources';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import * as projection from './recallProjection';
 import * as index from './recallIndex';
 import { createRecallWorkHandler } from './recall.worker';
@@ -262,7 +263,7 @@ it('reopens quiet and active downloaded results without reading or preparing unc
     first.stop();
   }
   const read = vi.spyOn(source, 'loadCachedEventsAcrossRoomScopes');
-  const scan = vi.spyOn(store, 'keywordSourcePage');
+  const scan = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
   const projected = vi.spyOn(projection, 'projectRecallBatch');
   const prepared = vi.spyOn(index, 'prepareRecallText');
   const again = fakeClient([quiet, active]);
@@ -285,7 +286,7 @@ it('reopens quiet and active downloaded results without reading or preparing unc
     );
     expect(hydrated.size).toBe(2);
     expect(second.entries.size).toBe(0);
-    const checked = vi.spyOn(store, 'readSessionTotalCachedBytes');
+    const checked = vi.spyOn(dbStore, 'readSessionTotalCachedBytes');
     changed.mockClear();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     document.dispatchEvent(new Event('visibilitychange'));
@@ -353,9 +354,9 @@ it('closes its dedicated cache handle on versionchange without blocking account 
   const session = 'persistent-history-worker-delete';
   const storage = (await store.openRecallKeywordHistory(session))!;
   const worker = createRecallWorkHandler();
-  expect(
-    await worker.run({ action: 'storage', name: storage.db.name, gate: storage.gate })
-  ).toEqual({});
+  expect(await worker.run({ action: 'storage', name: storage.name, gate: storage.gate })).toEqual(
+    {}
+  );
   const { deleteCacheStoreDb } = await import('../event-store/cache/db/cacheStoreDb');
   await deleteCacheStoreDb(session);
   expect(
@@ -629,7 +630,7 @@ it('reuses clean postings when the SDK replaces a joined Room with the same ID',
     await settled(history);
     const before = await history.search(parseRecallQuery('retained'), false);
     expect(before).toHaveLength(1);
-    const scan = vi.spyOn(store, 'keywordSourcePage');
+    const scan = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
     const replacement = new Room(quiet, mx, viewer);
     replacement.updateMyMembership(KnownMembership.Join);
     replacement.currentState = rooms[0]!.currentState;
@@ -689,7 +690,7 @@ it('projects unfinished source and dirty pages in RAM without advancing durable 
     Array.from({ length: 27 }, (_, i) => raw(active, `$offline${i}`, `source doc ${i}`))
   );
   const used = vi
-    .spyOn(store, 'readSessionTotalCachedBytes')
+    .spyOn(dbStore, 'readSessionTotalCachedBytes')
     .mockResolvedValue(Math.floor(getCacheStoreByteBudget() * 0.95) - 1);
   const history = start(fakeClient([quiet, active]).mx, session);
   const terms = [
@@ -722,7 +723,7 @@ it('projects unfinished source and dirty pages in RAM without advancing durable 
       db.transaction(KEYWORD_STATE).objectStore(KEYWORD_STATE).get(active)
     );
     expect(unfinished.cursor).toBeUndefined();
-    const pages = vi.spyOn(store, 'keywordSourcePage');
+    const pages = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
     const now = Date.now();
     vi.spyOn(Date, 'now').mockReturnValue(now + 6000);
     used.mockResolvedValue(0);
@@ -730,7 +731,7 @@ it('projects unfinished source and dirty pages in RAM without advancing durable 
     document.dispatchEvent(new Event('visibilitychange'));
     await settled(history);
     expect(history.entries.size).toBe(0);
-    expect(pages.mock.calls.map(([, room]) => room)).not.toContain(quiet);
+    expect(pages.mock.calls.map(([room]) => room)).not.toContain(quiet);
     expect(await results()).toEqual(ram);
   } finally {
     history.stop();

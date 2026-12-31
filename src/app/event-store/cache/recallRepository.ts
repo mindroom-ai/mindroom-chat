@@ -1,10 +1,18 @@
 import {
+  beginKeywordRoom,
+  getKeywordRoom,
+  keywordDirtyPage,
+  KEYWORD_BY_KEY,
+  KEYWORD_BY_TIME,
   keywordRead,
+  readKeywordOwnedSources,
+  readKeywordSources,
+  type KeywordDoc,
   keywordStores,
   openKeywordGate,
   setKeywordEnabled,
 } from './db/cacheStoreKeywords';
-import type { IEvent } from 'matrix-js-sdk';
+import type { IEvent, Room } from 'matrix-js-sdk';
 import { isCacheWritable, reportCacheWriteError } from './cacheHealth';
 import { isRecord } from '../../lib/isRecord';
 import { describeRawEventRevision, mergeRawEventRevisions } from '../../matrix/eventRevision';
@@ -18,13 +26,19 @@ import {
 import { enqueueCacheWork } from './db/cacheScheduler';
 import { requestResult, transactionComplete } from './db/cacheStorePages';
 import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
-import { recallRawEvidence } from './db/cacheStoreRecallEvidence';
-export { discardRecallRoom, recallRawEvidence, readSessionTotalCachedBytes };
+import { recallRawEvidence } from './recallEvidence';
+import { recallTargetKey, type KeywordEntry } from './keywordEntries';
+export { discardRecallRoom };
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
 import { maybeScheduleEvictionCheck } from './db/cacheEviction';
 import { adjustRecallBytes } from './db/cacheStoreLedger';
 import {
   buildSummaryCacheKey,
+  getCacheStoreByteBudget,
+  KEYWORD_DIRTY,
+  KEYWORD_DOCS,
+  KEYWORD_LINKS,
+  KEYWORD_STATE,
   THREAD_SUMMARIES_STORE,
   type CachedThreadSummaryRecord,
   RECALL_VECTORS_STORE,
@@ -415,7 +429,7 @@ export async function openRecallKeywordHistory(
     await setKeywordEnabled(db, true, canRestore);
     if (canRestore()) gate = await openKeywordGate(db);
   }
-  return gate && current() ? { db, gate } : undefined;
+  return gate && current() ? new RecallKeywordHistoryAccess(db, gate) : undefined;
 }
 
 export async function configureRecallKeywords(
@@ -430,74 +444,229 @@ export async function configureRecallKeywords(
   if (db && current()) await setKeywordEnabled(db, enabled, current);
 }
 
-export async function keywordSourcePage(
-  db: IDBDatabase,
-  roomId: string,
-  after: string | undefined,
-  limit: number
-) {
-  const txn = db.transaction([EVENTS_STORE, META_STORE]);
-  const index = txn.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
-  const rows = index.openKeyCursor(
-    IDBKeyRange.bound(
-      after === undefined ? [roomId] : [roomId, after],
-      [roomId, []],
-      after !== undefined
-    ),
-    'nextunique'
-  );
-  // Some downloaded thread roots exist only in the thread's meta row.
-  const prefix = buildMetaKey(roomId, '$');
-  const lower = after === undefined ? prefix : buildMetaKey(roomId, after);
-  const upper = buildMetaKey(roomId, '%');
-  const roots =
-    lower < upper
-      ? txn
-          .objectStore(META_STORE)
-          .openKeyCursor(
-            IDBKeyRange.bound(
-              lower < prefix ? prefix : lower,
-              upper,
-              after !== undefined && lower >= prefix,
-              true
-            )
-          )
-      : undefined;
-  function read(cursor: IDBRequest<IDBCursor | null>, eventId: (key: IDBValidKey) => string) {
-    return new Promise<string[]>((resolve, reject) => {
-      const ids: string[] = [];
-      cursor.onsuccess = () => {
-        const row = cursor.result;
-        if (!row || ids.length > limit) {
-          resolve(ids);
-          return;
-        }
-        ids.push(eventId(row.key));
-        row.continue();
-      };
-      cursor.onerror = () => reject(cursor.error);
-    });
-  }
-  const [eventIds, rootIds] = await Promise.all([
-    read(rows, (key) => (key as [string, string])[1]),
-    roots ? read(roots, (key) => String(key).slice(prefix.length - 1)) : [],
-  ]);
-  const all = [...new Set([...eventIds, ...rootIds])].sort();
-  const ids = all.slice(0, limit);
-  return { ids, next: all.length > limit ? ids.at(-1)! : null };
+/** A missing room or stripped state does not prove that plaintext may be retained. */
+export const isConfirmedPlaintextRoom = (room: Room | null | undefined) => {
+  if (!room || room.hasEncryptionStateEvent() || room.getMyMembership() !== 'join') return false;
+  const creation = room.currentState?.getStateEvents('m.room.create', '');
+  return !!creation?.getId() && !creation.status && creation.getRoomId() === room.roomId;
+};
+
+export function createRecallKeywordSpaceReader(sessionId: string) {
+  let space: { bytes: number; budget: number; until: number } | undefined;
+  return async () => {
+    if (!isCacheWritable()) return undefined;
+    const budget = getCacheStoreByteBudget();
+    if (space?.budget === budget && Date.now() < space.until) return space;
+    const used = await readSessionTotalCachedBytes(sessionId);
+    return (space = { budget, bytes: Math.floor(budget * 0.95) - used, until: Date.now() + 5000 });
+  };
 }
 
-export async function keywordTitleHints(db: IDBDatabase, roomId: string, ids: string[]) {
-  const txn = db.transaction(THREAD_SUMMARIES_STORE);
-  const store = txn.objectStore(THREAD_SUMMARIES_STORE);
-  const rows = await Promise.all(
-    ids.map(async (id) => {
-      const row = await keywordRead<CachedThreadSummaryRecord>(
-        store,
-        buildSummaryCacheKey(roomId, id)
+export type KeywordTimeCursor = [number, string, number];
+
+/** Main-thread access to durable history without exposing the cache connection. */
+export class RecallKeywordHistoryAccess {
+  readonly #db: IDBDatabase;
+  readonly gate: string;
+
+  constructor(db: IDBDatabase, gate: string) {
+    this.#db = db;
+    this.gate = gate;
+  }
+
+  get name() {
+    return this.#db.name;
+  }
+
+  beginRoom(roomId: string, signature: string, confirmed: () => boolean) {
+    return beginKeywordRoom(this.#db, this.gate, roomId, signature, confirmed);
+  }
+
+  roomWork(roomId: string, limit: number) {
+    const txn = this.#db.transaction([KEYWORD_STATE, KEYWORD_DIRTY]);
+    return Promise.all([getKeywordRoom(txn, roomId), keywordDirtyPage(txn, roomId, limit)]);
+  }
+
+  dirtyPage(roomId: string, limit: number, after: string) {
+    return keywordDirtyPage(this.#db.transaction(KEYWORD_DIRTY), roomId, limit, after);
+  }
+
+  async ownedSources(roomId: string, targets: string[]) {
+    if (!targets.length) return [];
+    const rows = await readKeywordOwnedSources(
+      this.#db.transaction(KEYWORD_LINKS),
+      roomId,
+      targets
+    );
+    return rows.flat();
+  }
+
+  async reconcileSources(roomId: string, needed: string[], ids: string[]) {
+    const txn = this.#db.transaction([KEYWORD_LINKS, KEYWORD_DIRTY]);
+    const [rows, queued] = await Promise.all([
+      readKeywordSources(txn, roomId, needed),
+      Promise.all(
+        ids.map((id) => requestResult(txn.objectStore(KEYWORD_DIRTY).getKey([roomId, id])))
+      ),
+    ]);
+    const receipts = new Map(rows.flatMap((row) => (row ? [[row.id, row] as const] : [])));
+    return { receipts, queued };
+  }
+
+  async sourcePage(roomId: string, after: string | undefined, limit: number) {
+    const txn = this.#db.transaction([EVENTS_STORE, META_STORE]);
+    const index = txn.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
+    const rows = index.openKeyCursor(
+      IDBKeyRange.bound(
+        after === undefined ? [roomId] : [roomId, after],
+        [roomId, []],
+        after !== undefined
+      ),
+      'nextunique'
+    );
+    // Some downloaded thread roots exist only in the thread's meta row.
+    const prefix = buildMetaKey(roomId, '$');
+    const lower = after === undefined ? prefix : buildMetaKey(roomId, after);
+    const upper = buildMetaKey(roomId, '%');
+    const roots =
+      lower < upper
+        ? txn
+            .objectStore(META_STORE)
+            .openKeyCursor(
+              IDBKeyRange.bound(
+                lower < prefix ? prefix : lower,
+                upper,
+                after !== undefined && lower >= prefix,
+                true
+              )
+            )
+        : undefined;
+    function read(cursor: IDBRequest<IDBCursor | null>, eventId: (key: IDBValidKey) => string) {
+      return new Promise<string[]>((resolve, reject) => {
+        const ids: string[] = [];
+        cursor.onsuccess = () => {
+          const row = cursor.result;
+          if (!row || ids.length > limit) {
+            resolve(ids);
+            return;
+          }
+          ids.push(eventId(row.key));
+          row.continue();
+        };
+        cursor.onerror = () => reject(cursor.error);
+      });
+    }
+    const [eventIds, rootIds] = await Promise.all([
+      read(rows, (key) => (key as [string, string])[1]),
+      roots ? read(roots, (key) => String(key).slice(prefix.length - 1)) : [],
+    ]);
+    const all = [...new Set([...eventIds, ...rootIds])].sort();
+    const ids = all.slice(0, limit);
+    return { ids, next: all.length > limit ? ids.at(-1)! : null };
+  }
+
+  async titleHints(roomId: string, ids: string[]) {
+    const txn = this.#db.transaction(THREAD_SUMMARIES_STORE);
+    const store = txn.objectStore(THREAD_SUMMARIES_STORE);
+    const rows = await Promise.all(
+      ids.map(async (id) => {
+        const row = await keywordRead<CachedThreadSummaryRecord>(
+          store,
+          buildSummaryCacheKey(roomId, id)
+        );
+        return [id, row] as const;
+      })
+    );
+    return new Map(rows.flatMap(([id, row]) => (row ? [[id, row] as const] : [])));
+  }
+
+  async hydrateWinners(
+    rooms: ReadonlyMap<string, string>,
+    keys: string[],
+    getMemory: (key: string) => KeywordEntry | undefined,
+    context: boolean
+  ) {
+    const txn = this.#db.transaction([KEYWORD_DOCS, KEYWORD_STATE]);
+    const done = transactionComplete(txn);
+    void done.catch(() => undefined);
+    const docs = txn.objectStore(KEYWORD_DOCS).index(KEYWORD_BY_KEY);
+    const checked = new Map<string, Promise<boolean>>();
+    const read = async (key: string) => {
+      const memory = getMemory(key);
+      if (memory) return memory;
+      const [, room] = JSON.parse(key) as [string, string];
+      const epoch = rooms.get(room);
+      if (!epoch) return undefined;
+      let valid = checked.get(room);
+      if (!valid) {
+        valid = getKeywordRoom(txn, room).then((state) => state?.epoch === epoch);
+        checked.set(room, valid);
+      }
+      return (await valid) ? (await keywordRead<KeywordDoc>(docs, [room, key]))?.entry : undefined;
+    };
+    const out = new Map<string, KeywordEntry>();
+    const add = async (keys: Iterable<string>) => {
+      await Promise.all(
+        [...keys].map(async (key) => {
+          const entry = await read(key);
+          if (entry) out.set(key, entry);
+        })
       );
-      return [id, row] as const;
-    })
-  );
-  return new Map(rows.flatMap(([id, row]) => (row ? [[id, row] as const] : [])));
+    };
+    await add(keys);
+    if (context) {
+      const roots = new Set<string>();
+      for (const { kind, roomId, threadRootId, eventId } of out.values())
+        if (kind === 'message') {
+          const root = threadRootId ?? eventId;
+          roots.add(recallTargetKey('title', roomId, root));
+          if (root !== eventId) roots.add(recallTargetKey('message', roomId, root));
+        }
+      await add([...roots].filter((key) => !out.has(key)));
+    }
+    await done;
+    return out;
+  }
+
+  /** Newest candidates are consumed in small pages; a cache entry is not provider consent. */
+  async newestEntries(
+    rooms: ReadonlyMap<string, string>,
+    limit: number,
+    before?: KeywordTimeCursor
+  ) {
+    const txn = this.#db.transaction([KEYWORD_DOCS, KEYWORD_STATE]);
+    const done = transactionComplete(txn);
+    void done.catch(() => undefined);
+    const index = txn.objectStore(KEYWORD_DOCS).index(KEYWORD_BY_TIME);
+    const entries: KeywordEntry[] = [];
+    let next: KeywordTimeCursor | undefined;
+    const request = index.openCursor(
+      before ? IDBKeyRange.upperBound(before, true) : undefined,
+      'prev'
+    );
+    const valid = new Map<string, boolean>();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const key = cursor.key as KeywordTimeCursor;
+      const room = key[1];
+      const expected = rooms.get(room);
+      const accept = (allowed: boolean) => {
+        if (allowed) entries.push((cursor.value as KeywordDoc).entry);
+        if (entries.length >= limit) next = key;
+        else cursor.continue();
+      };
+      if (!expected) return cursor.continue();
+      const known = valid.get(room);
+      if (known !== undefined) return accept(known);
+      const state = txn.objectStore(KEYWORD_STATE).get(room);
+      state.onsuccess = () => {
+        const allowed = (state.result as { epoch?: string } | undefined)?.epoch === expected;
+        valid.set(room, allowed);
+        accept(allowed);
+      };
+    };
+    await done;
+    return { entries, next };
+  }
 }

@@ -28,9 +28,9 @@ import * as eventRepository from '../event-store/cache/eventRepository';
 import * as cacheChanges from '../event-store/cache/historyCacheChanges';
 import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
+import { recallRawEvidence } from '../event-store/cache/recallEvidence';
 import * as recallRepository from '../event-store/cache/recallRepository';
 import {
-  recallRawEvidence,
   writeRecallVectors,
   readCachedRedactedEventIds,
 } from '../event-store/cache/recallRepository';

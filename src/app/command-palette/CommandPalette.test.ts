@@ -2,7 +2,7 @@ import React from 'react';
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RecallIndex, type RecallQuery } from '../search/recallIndex';
-import { recallTargetKey } from '../search/recallSources';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import type { CommandPaletteSource } from './commandPaletteItems';
 import { CommandPalette } from './CommandPalette';
 import { CommandPaletteList, type CommandPaletteListSection } from './CommandPaletteList';

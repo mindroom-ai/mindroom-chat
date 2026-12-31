@@ -1,3 +1,4 @@
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import {
   EventType,
   MsgType,
@@ -72,8 +73,6 @@ export type RecallDocument = {
   encrypted: boolean;
   text: string;
 };
-export const recallTargetKey = (kind: RecallDocument['kind'], roomId: string, eventId: string) =>
-  JSON.stringify([kind, roomId, eventId]);
 export const documentKey = (doc: RecallDocument) =>
   recallTargetKey(doc.kind, doc.roomId, doc.eventId);
 

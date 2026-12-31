@@ -1,3 +1,4 @@
+import { recallRawEvidence } from '../recallEvidence';
 import 'fake-indexeddb/auto';
 import { expect, it } from 'vitest';
 import {
@@ -14,7 +15,7 @@ import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import { clearRoomCachedContent } from './cacheEviction';
 import { enqueueCacheWork } from './cacheScheduler';
 import { purgeRecallVectors } from './cacheStoreRecall';
-import { readRecallVectorBlock, recallRawEvidence, writeRecallVectors } from '../recallRepository';
+import { readRecallVectorBlock, writeRecallVectors } from '../recallRepository';
 
 it('charges one copy and rejects a revoked, changed or encrypted source without disturbing history', async () => {
   const session = 'recall-vector-test';

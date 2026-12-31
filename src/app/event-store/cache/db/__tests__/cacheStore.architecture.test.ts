@@ -76,6 +76,18 @@ describe('CacheStore boundary architecture (ISSUE-207 P2.3)', () => {
     }
   });
 
+  it('keeps search on cache operations rather than IndexedDB handles or schema', () => {
+    const offenders = walkSourceFiles(path.resolve(APP_ROOT, 'search'))
+      .filter((file) => !/\.test\.tsx?$/.test(file))
+      .filter((file) =>
+        /\b(?:indexedDB|IDBDatabase|IDBTransaction|IDBKeyRange|IDBObjectStore)\b|\.objectStore\(|\.transaction\(/.test(
+          readSource(file)
+        )
+      )
+      .map((file) => path.relative(APP_ROOT, file));
+    expect(offenders).toEqual([]);
+  });
+
   it('(c) exactly the allowlisted modules import cacheStore', () => {
     // The eventRepository seam is the primary sanctioned consumer;
     // sessionCleanup (session logout) and threadSummaryState /
@@ -100,8 +112,8 @@ describe('CacheStore boundary architecture (ISSUE-207 P2.3)', () => {
         path.resolve(APP_ROOT, 'event-store/cache/eventRepository.ts'),
         // Recall reads and vector writes live behind the signed-in shell, not the startup repository.
         path.resolve(APP_ROOT, 'event-store/cache/recallRepository.ts'),
-        path.resolve(APP_ROOT, 'event-store/cache/keywordAccess.ts'),
-        path.resolve(APP_ROOT, 'event-store/cache/historyCacheChanges.ts'),
+        // The worker opens existing keyword data and owns its snapshot transactions.
+        path.resolve(APP_ROOT, 'event-store/cache/keywordSnapshot.ts'),
         // Compact's read-only cursor lives behind the lazy Room route, not the startup repository.
         path.resolve(APP_ROOT, 'event-store/threads/roomStandaloneRoots.ts'),
         path.resolve(APP_ROOT, 'event-store/threads/threadSummaryState.ts'),

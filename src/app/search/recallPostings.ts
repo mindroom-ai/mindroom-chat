@@ -1,18 +1,11 @@
+import type {
+  KeywordSnapshot,
+  KeywordSnapshotRead,
+  KeywordSlot as Slot,
+  KeywordTermKey as RowKey,
+} from '../event-store/cache/keywordSnapshot';
+import type { KeywordText } from '../event-store/cache/keywordEntries';
 import {
-  getKeywordRoom,
-  keywordRead,
-  keywordGateCurrent,
-  KEYWORD_BY_KEY,
-  type KeywordDoc,
-  type KeywordShard,
-  type KeywordText,
-  requestResult,
-  transactionComplete,
-  KEYWORD_DOCS,
-  KEYWORD_POS,
-  KEYWORD_POST,
-  KEYWORD_SHARDS,
-  KEYWORD_STATE,
   bitAdd,
   bitHas,
   bitSlots,
@@ -24,7 +17,7 @@ import {
   postingSlots,
   reverseKeyword,
   type KeywordPosting,
-} from '../event-store/cache/keywordAccess';
+} from '../event-store/cache/keywordCodec';
 import {
   compareRecallWeight,
   compareRecallWords,
@@ -58,13 +51,6 @@ const strengthen = (column: Uint32Array, slot: number, value: number) => {
   const shift = (slot & 15) * 2;
   column[slot >>> 4] = (column[slot >>> 4]! & ~(3 << shift)) | (value << shift);
 };
-const upperPrefix = (prefix: string) => {
-  for (let i = prefix.length - 1; i >= 0; i--)
-    if (prefix.charCodeAt(i) < 65535)
-      return prefix.slice(0, i) + String.fromCharCode(prefix.charCodeAt(i) + 1);
-  throw new Error('Keyword prefix has no bound');
-};
-
 type Route = { word: string; prefix?: boolean; contains?: string };
 const contains = (word: string): Route =>
   Array.from(word).length <= 3 ? { word: `c${word}` } : { word: 'u', prefix: true, contains: word };
@@ -109,33 +95,8 @@ function planQuery(query: RecallQuery, titlesOnly: boolean) {
 }
 type Plan = ReturnType<typeof planQuery>;
 
-type RowKey = [room: string, block: number, word: string];
-async function readPrefix<T>(store: IDBObjectStore, key: RowKey, count: number, after?: RowKey) {
-  const range = IDBKeyRange.bound(
-    after ?? key,
-    [key[0], key[1], upperPrefix(key[2])],
-    !!after,
-    true
-  );
-  const bulk: IDBObjectStore & {
-    getAllRecords?: (options: {
-      query: IDBKeyRange;
-      count: number;
-    }) => IDBRequest<{ key: IDBValidKey; value: unknown }[]>;
-  } = store;
-  if (bulk.getAllRecords) {
-    const records = await requestResult(bulk.getAllRecords({ query: range, count }));
-    return records.map(({ key, value }) => ({ key: key as RowKey, value: value as T }));
-  }
-  const [keys, rows] = await Promise.all([
-    requestResult(store.getAllKeys(range, count)),
-    requestResult(store.getAll(range, count)) as Promise<T[]>,
-  ]);
-  return keys.map((key, i) => ({ key: key as RowKey, value: rows[i]! }));
-}
-
 async function routeShard(
-  post: IDBObjectStore,
+  { posting, postingPrefix }: KeywordSnapshotRead,
   room: string,
   shard: number,
   query: RecallQuery,
@@ -221,14 +182,14 @@ async function routeShard(
       }
     };
     if (!prefix) {
-      const row = await keywordRead<KeywordPosting>(post, key);
+      const row = await posting(key);
       if (row) apply(word, row);
       return;
     }
     let after: RowKey | undefined;
     for (;;) {
       // eslint-disable-next-line no-await-in-loop
-      const rows = await readPrefix<KeywordPosting>(post, key, 32, after);
+      const rows = await postingPrefix(key, 32, after);
       rows.forEach(({ key, value }) => apply(key[2], value));
       if (rows.length < 32) return;
       after = rows.at(-1)!.key;
@@ -296,7 +257,11 @@ function joinPositions(rows: Uint8Array[][], allowed: Uint32Array) {
 }
 
 /** Share prefix and exact position reads across all clauses in this shard. */
-async function resolvePositions(store: IDBObjectStore, row: Routed, plan: Plan) {
+async function resolvePositions(
+  { position, positionPrefix }: KeywordSnapshotRead,
+  row: Routed,
+  plan: Plan
+) {
   const unknown = bits();
   const clauses = [
     ...plan.full.map((clause) => ({ clause, hits: row.full })),
@@ -319,9 +284,9 @@ async function resolvePositions(store: IDBObjectStore, row: Routed, plan: Plan) 
       await Promise.all(
         legs.slice(i, i + 4).map(async ([word, prefix]) => {
           const key: RowKey = [row.room, row.shard, word];
-          const exact = prefix ? undefined : await keywordRead<KeywordPositions>(store, key);
+          const exact = prefix ? undefined : await position(key);
           const rows = prefix
-            ? await readPrefix<KeywordPositions>(store, key, POSITION_ROWS)
+            ? await positionPrefix(key, POSITION_ROWS)
             : exact === undefined
               ? []
               : [{ key, value: exact }];
@@ -356,7 +321,6 @@ async function resolvePositions(store: IDBObjectStore, row: Routed, plan: Plan) 
   return unknown;
 }
 
-type Slot = [room: string, id: number];
 type Rank = RecallWordRank & { title: boolean; disk?: Slot };
 const passage = (text: KeywordText, at: number) =>
   text.starts[text.offsets.findLastIndex((offset) => offset <= at)] ?? 0;
@@ -420,8 +384,7 @@ function shortlist(hydrate: (hit: Rank) => Promise<void>) {
 }
 
 export async function searchRecallPostings(
-  db: IDBDatabase,
-  gate: string,
+  snapshot: KeywordSnapshot,
   rooms: ReadonlyMap<string, string>,
   memory: RecallIndex,
   shadows: ReadonlySet<string>,
@@ -429,29 +392,10 @@ export async function searchRecallPostings(
   titlesOnly: boolean
 ): Promise<RecallWordRank[]> {
   if (!query.terms.length) return [];
-  const txn = db.transaction([
-    KEYWORD_STATE,
-    KEYWORD_DOCS,
-    KEYWORD_SHARDS,
-    KEYWORD_POST,
-    KEYWORD_POS,
-  ]);
-  const done = transactionComplete(txn);
-  void done.catch(() => undefined);
-  if (!(await keywordGateCurrent(txn, gate))) return memory.search(query, titlesOnly);
-  const docs = txn.objectStore(KEYWORD_DOCS);
-  const post = txn.objectStore(KEYWORD_POST);
-  const positions = txn.objectStore(KEYWORD_POS);
-  const manifests = (
-    await Promise.all(
-      [...rooms].map(async ([room, epoch]) => {
-        const state = await getKeywordRoom(txn, room);
-        return state?.epoch === epoch ? state : undefined;
-      })
-    )
-  ).filter((state) => state !== undefined);
+  const stored = await snapshot.read(rooms);
+  if (!stored) return memory.search(query, titlesOnly);
+  const { manifests, done, doc: read } = stored;
   const activeRooms = new Set(manifests.map(({ roomId }) => roomId));
-  const byKey = docs.index(KEYWORD_BY_KEY);
   const masks = shadows.size <= MASK_LIMIT ? new Map<string, Set<number>>() : undefined;
   let count = manifests.reduce((n, state) => n + (titlesOnly ? state.titles : state.count), 0);
   /* eslint-disable no-await-in-loop */
@@ -459,7 +403,7 @@ export async function searchRecallPostings(
   const mask = async (key: string) => {
     const [, room] = JSON.parse(key) as [string, string];
     if (!activeRooms.has(room) || (titlesOnly && !isRecallTitle(key))) return;
-    const slot = (await requestResult(byKey.getKey([room, key]))) as Slot | undefined;
+    const slot = await stored.slotForKey(room, key);
     if (!slot) return;
     count--;
     if (masks) {
@@ -479,7 +423,6 @@ export async function searchRecallPostings(
   const plan = planQuery(query, titlesOnly);
   const frequencies = new Uint32Array(query.terms.length);
   const strengths = new Uint8Array(query.terms.length);
-  const read = (slot: Slot) => keywordRead<KeywordDoc>(docs, slot);
   const hydrate = async (hit: Rank) => {
     if (hit.key || !hit.disk) return;
     const doc = await read(hit.disk);
@@ -564,15 +507,12 @@ export async function searchRecallPostings(
   const route = async (window: Slot[], phrases: boolean) =>
     (
       await Promise.all(
-        window.map(([room, shard]) => routeShard(post, room, shard, query, plan, phrases))
+        window.map(([room, shard]) => routeShard(stored, room, shard, query, plan, phrases))
       )
     ).filter((row) => row.active.some(Boolean));
-  const metadata = txn.objectStore(KEYWORD_SHARDS);
   const higher = new Map<string, Set<number>>();
   const rankWindow = async (rows: Routed[]) => {
-    const shards = await Promise.all(
-      rows.map(({ room, shard }) => keywordRead<KeywordShard>(metadata, [room, shard]))
-    );
+    const shards = await Promise.all(rows.map(({ room, shard }) => stored.shard([room, shard])));
     for (let start = 0; start < rows.length; start += 3) {
       const group = rows.slice(start, start + 3);
       const unresolved = await Promise.all(
@@ -596,7 +536,7 @@ export async function searchRecallPostings(
               row.full[word] = row.full[word]! & keep;
               row.prefix[word] = row.prefix[word]! & keep;
             }
-          return resolvePositions(positions, row, plan);
+          return resolvePositions(stored, row, plan);
         })
       );
       for (const [i, row] of group.entries()) {

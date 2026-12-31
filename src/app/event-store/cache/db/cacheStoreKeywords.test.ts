@@ -7,7 +7,8 @@ import { loadCachedThreadSummaries, saveCachedThreadSummaries } from './cacheSto
 import { subscribeHistoryCacheChanges, writeRecallVectors } from '../recallRepository';
 import { scrubAllThreadsPlaintext } from './cacheStoreAllThreads';
 import { clearRoomCachedContent, runCacheEvictionIfOverBudget } from './cacheEviction';
-import { recallRawEvidence } from './cacheStoreRecallEvidence';
+import type { KeywordRoom } from '../keywordEntries';
+import { recallRawEvidence } from '../recallEvidence';
 import { requestResult } from './cacheStorePages';
 import {
   beginKeywordRoom,
@@ -17,7 +18,6 @@ import {
   openKeywordGate,
   purgeKeywordRoom,
   setKeywordEnabled,
-  type KeywordRoom,
 } from './cacheStoreKeywords';
 import {
   __setCacheStoreByteBudgetForTests,

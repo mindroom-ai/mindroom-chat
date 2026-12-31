@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { recallRawEvidence } from '../event-store/cache/recallEvidence';
 import 'fake-indexeddb/auto';
 import { createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
 import { createElement, useMemo } from 'react';
@@ -197,7 +198,7 @@ const documentRuntime = (session = 'fixture', durable = false) => {
     current: (candidate: RecallEntry): boolean => history.entries.get(candidate.key) === candidate,
     evidence: vi.fn(async () => ({
       lease: captureCacheStoreWriteLease(session, entry.roomId),
-      proof: new Map([['$one', durable ? disk.recallRawEvidence(raw)! : 'proof']]),
+      proof: new Map([['$one', durable ? recallRawEvidence(raw)! : 'proof']]),
     })),
   };
   const changed = vi.fn();

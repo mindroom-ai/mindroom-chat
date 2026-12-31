@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { recallRawEvidence } from '../event-store/cache/recallEvidence';
 import 'fake-indexeddb/auto';
 import { BroadcastChannel } from 'node:worker_threads';
 import { webcrypto } from 'node:crypto';
@@ -1164,7 +1165,7 @@ it.each(['archived', 'upgraded'] as const)(
       vector: Int8Array.of(127, 0),
     };
     const lease = captureCacheStoreWriteLease(session, roomId);
-    const proof = new Map([[event.event_id, recallRepository.recallRawEvidence(event)!]]);
+    const proof = new Map([[event.event_id, recallRawEvidence(event)!]]);
     expect(
       await recallRepository.writeRecallVectors(session, roomId, lease, proof, [vector], () => true)
     ).toBe(true);

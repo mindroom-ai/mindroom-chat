@@ -1,0 +1,41 @@
+import type { ReplacementRevision } from '../../matrix/rawEventRevision';
+
+export type KeywordEntry = {
+  key: string;
+  kind: 'message' | 'title';
+  roomId: string;
+  eventId: string;
+  threadRootId?: string;
+  sender: string;
+  timestamp: number;
+  sourceIds: string[];
+  revision: string;
+  encrypted: boolean;
+  text: string;
+  stamp: string;
+  evidenceStamp?: string;
+};
+export type KeywordText = { folded: string; offsets: number[]; starts: number[] };
+export type KeywordRoom = {
+  roomId: string;
+  epoch: string;
+  revision: number;
+  signature: string;
+  cursor?: string | null;
+  next: number;
+  count: number;
+  titles: number;
+  bytes: number;
+};
+export type KeywordSource = {
+  id: string;
+  stamp?: string;
+  bundle?: ReplacementRevision & { stamp: string };
+  owner?: string;
+  relation?: 'notice' | 'edit';
+  summary?: string;
+};
+export type KeywordSourceWrite = KeywordSource & { proof?: string };
+
+export const recallTargetKey = (kind: KeywordEntry['kind'], roomId: string, eventId: string) =>
+  JSON.stringify([kind, roomId, eventId]);

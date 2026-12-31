@@ -1,3 +1,4 @@
+import { recallRawEvidence } from '../../cache/recallEvidence';
 import 'fake-indexeddb/auto';
 import {
   ClientEvent,
@@ -16,11 +17,7 @@ import {
 } from '../../cache/db/cacheStoreDb';
 import { RECALL_VECTORS_STORE } from '../../cache/db/cacheStoreSchema';
 import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreSaves';
-import {
-  readRecallVectorBlock,
-  recallRawEvidence,
-  writeRecallVectors,
-} from '../../cache/recallRepository';
+import { readRecallVectorBlock, writeRecallVectors } from '../../cache/recallRepository';
 import { createSyncEngine } from '../syncEngine';
 
 const reader = '@reader:example.test';

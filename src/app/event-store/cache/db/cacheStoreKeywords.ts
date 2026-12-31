@@ -1,10 +1,17 @@
+import type {
+  KeywordEntry,
+  KeywordRoom,
+  KeywordSource,
+  KeywordSourceWrite,
+  KeywordText,
+} from '../keywordEntries';
 import type { IEvent } from 'matrix-js-sdk';
 import { randomUuid } from '../../../lib/randomUuid';
 import { getSameSenderBundledEdit } from '../../../matrix/rawEditEvent';
-import { mergeRawEventRevisions, type ReplacementRevision } from '../../../matrix/rawEventRevision';
+import { mergeRawEventRevisions } from '../../../matrix/rawEventRevision';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import { requestResult, transactionComplete } from './cacheStorePages';
-import { recallRawEvidence } from './cacheStoreRecallEvidence';
+import { recallRawEvidence } from '../recallEvidence';
 import {
   buildMetaKey,
   buildRedactedRelationMetaKey,
@@ -35,47 +42,11 @@ import {
   type KeywordPositions,
   type KeywordPosting,
   type PositionChange,
-} from './keywordCodec';
+} from '../keywordCodec';
 
-export type KeywordEntry = {
-  key: string;
-  kind: 'message' | 'title';
-  roomId: string;
-  eventId: string;
-  threadRootId?: string;
-  sender: string;
-  timestamp: number;
-  sourceIds: string[];
-  revision: string;
-  encrypted: boolean;
-  text: string;
-  stamp: string;
-  evidenceStamp?: string;
-};
-export type KeywordText = { folded: string; offsets: number[]; starts: number[] };
 export type KeywordDoc = KeywordText & { entry: KeywordEntry; slot: number; sources: string[][] };
 export type KeywordPut = KeywordText & { entry: KeywordEntry; proof: Map<string, string> };
-export type KeywordRoom = {
-  roomId: string;
-  epoch: string;
-  revision: number;
-  signature: string;
-  cursor?: string | null;
-  next: number;
-  count: number;
-  titles: number;
-  bytes: number;
-};
 export type KeywordShard = { times: Float64Array; flags: Uint8Array };
-export type KeywordSource = {
-  id: string;
-  stamp?: string;
-  bundle?: ReplacementRevision & { stamp: string };
-  owner?: string;
-  relation?: 'notice' | 'edit';
-  summary?: string;
-};
-export type KeywordSourceWrite = KeywordSource & { proof?: string };
 type StoredSource = KeywordSource & { ownerKey?: string[] };
 export type KeywordDirty = { id: string; title?: number; message?: number };
 type KeywordGate = { epoch: string; enabled: boolean };
