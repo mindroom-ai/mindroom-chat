@@ -28,6 +28,7 @@ import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/
 import { installEventContentGuard } from '../matrix/protocol/untrustedContent';
 import {
   deleteCacheStoreDb,
+  getCacheStoreDbName,
   openCacheStore,
   revokeCacheStoreWrites,
 } from '../event-store/cache/db/cacheStoreDb';
@@ -38,10 +39,19 @@ import { ensureThreadSummaryStateLoaded } from '../event-store/threads/threadSum
 import { deleteRoomEventsFromCache } from '../event-store/cache/db/cacheStoreDeletes';
 import {
   EMBEDDED_EVENTS_STORE,
+  EMBED_OWNER_META,
+  EVENTS_BY_ROOM_EVENT_INDEX,
+  EVENTS_STORE,
   getCacheStoreByteBudget,
   KEYWORD_DOCS,
   KEYWORD_STATE,
   KEYWORD_STORES,
+  META_STORE,
+  PRE_V7_ROWS_KEY,
+  buildEmbeddedEventOwnersRange,
+  buildMetaKey,
+  buildRoomEmbedsListedKey,
+  type CachedMetaRecord,
   standaloneReplacementKey,
 } from '../event-store/cache/db/cacheStoreSchema';
 import { requestResult } from '../event-store/cache/db/cacheStorePages';
@@ -1431,6 +1441,139 @@ it('repairs a committed edit after restart and keeps encrypted room documents ou
     second.stop();
   }
 });
+
+it.each(['listed', 'pre-v7'] as const)(
+  'restores a metadata-only caption in downloaded search after a %s redaction',
+  async (schema) => {
+    const session = `persistent-caption-redaction-${schema}`;
+    const id = '$image';
+    const editId = '$remove-caption';
+    const caption = 'kingfisher beside the inlet';
+    const media = { msgtype: 'm.image', filename: 'photo.png', url: 'mxc://example.test/photo' };
+    const edit = {
+      ...replacement(quiet, editId, id, media.filename),
+      content: {
+        ...media,
+        body: `* ${media.filename}`,
+        'm.new_content': { ...media, body: media.filename },
+        'm.relates_to': { rel_type: 'm.replace', event_id: id },
+      },
+    };
+    const root = {
+      ...raw(quiet, id, caption),
+      content: { ...media, body: caption },
+      unsigned: { 'm.relations': { 'm.replace': edit } },
+    };
+    const metaKey = buildMetaKey(quiet, id);
+    const {
+      mx,
+      rooms: [room],
+    } = fakeClient([quiet]);
+    if (schema === 'pre-v7') {
+      // The v6 root lives in metadata without an embedded-owner store.
+      const old = indexedDB.open(getCacheStoreDbName(session), 6);
+      old.onupgradeneeded = () => {
+        old.result.createObjectStore(META_STORE, { keyPath: 'metaKey' }).put({
+          metaKey,
+          roomId: quiet,
+          scope: id,
+          rootEvent: root,
+          updatedAt: 1,
+        } satisfies CachedMetaRecord);
+      };
+      (await requestResult(old)).close();
+    } else {
+      const saved = source.persistThreadEventCacheSnapshotCommitted({
+        sessionId: session,
+        room: room!,
+        threadId: id,
+        events: [],
+        rootEvent: new MatrixEvent(root),
+      });
+      expect(await saved.write).toBe(true);
+    }
+
+    setRecallSettings(session, { mode: 'keywords' });
+    const consent = () => recallKeywordConsent(session);
+    const current = () => !!consent();
+    const restart = (client: typeof mx) =>
+      startRecallHistory(client, session, vi.fn(), vi.fn(), vi.fn(), undefined, {
+        current,
+        persisted: consent,
+      });
+    const query = parseRecallQuery('kingfisher');
+    const first = restart(mx);
+    let second: ReturnType<typeof restart> | undefined;
+    try {
+      await settled(first);
+      expect(await searchRanks(first, query, false)).toEqual([]);
+      first.stop();
+
+      const disk = (await store.openRecallKeywordHistory(session, current, consent))!;
+      const [manifest, pending] = await disk.roomWork(quiet, 10);
+      expect(manifest).toMatchObject({ count: 0, cursor: null });
+      expect(pending).toEqual([]);
+      const db = (await openCacheStore(session))!;
+      const txn = db.transaction([EVENTS_STORE, EMBEDDED_EVENTS_STORE]);
+      const rows = txn.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
+      const embeds = txn.objectStore(EMBEDDED_EVENTS_STORE);
+      const [rootRow, editRow, oldRows, owners] = await Promise.all([
+        requestResult(rows.getKey([quiet, id])),
+        requestResult(rows.getKey([quiet, editId])),
+        requestResult(embeds.get(PRE_V7_ROWS_KEY)),
+        requestResult(embeds.getAllKeys(buildEmbeddedEventOwnersRange(quiet, editId))),
+      ]);
+      expect(rootRow).toBeUndefined();
+      expect(editRow).toBeUndefined();
+      expect(oldRows).toBe(schema === 'pre-v7' ? 1 : undefined);
+      expect(owners).toEqual(
+        schema === 'listed' ? [[quiet, editId, EMBED_OWNER_META, metaKey]] : []
+      );
+      const cachedRoot = async () =>
+        (await source.loadLatestCachedThreadEvents(session, quiet, id, 10)).rootEvent;
+      expect(await cachedRoot()).toMatchObject({ unsigned: root.unsigned });
+
+      expect(
+        await saveRoomEventsToCacheCommitted(session, quiet, [
+          {
+            ...raw(quiet, '$redaction', ''),
+            origin_server_ts: 4,
+            type: 'm.room.redaction',
+            redacts: editId,
+            content: {},
+          },
+        ])
+      ).toBe(true);
+      const restored = await cachedRoot();
+      expect(restored?.content?.body).toBe(caption);
+      expect(restored?.unsigned?.['m.relations']).toBeUndefined();
+      const listed = await requestResult(
+        db
+          .transaction(EMBEDDED_EVENTS_STORE)
+          .objectStore(EMBEDDED_EVENTS_STORE)
+          .get(buildRoomEmbedsListedKey(quiet))
+      );
+      expect(listed).toBe(schema === 'pre-v7' ? 1 : undefined);
+      const [, dirty] = await disk.roomWork(quiet, 10);
+      expect.soft(dirty).toContainEqual({ id });
+
+      second = restart(fakeClient([quiet]).mx);
+      await settled(second);
+      const key = recallTargetKey('message', quiet, id);
+      expect(await searchRanks(second, query, false)).toMatchObject([{ key }]);
+      expect((await second.resolve([key])).get(key)).toMatchObject({
+        text: caption,
+        sourceIds: [id],
+      });
+      expect(second.entries.size).toBe(0);
+    } finally {
+      second?.stop();
+      first.stop();
+      clearRecallSettings(session);
+      await deleteCacheStoreDb(session);
+    }
+  }
+);
 
 it('closes its dedicated cache handle on versionchange without blocking account deletion', async () => {
   const session = 'persistent-history-worker-delete';
