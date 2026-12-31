@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useEffect } from 'react';
+import React, { useEffect, useLayoutEffect } from 'react';
 import { EventEmitter } from 'events';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -543,7 +543,8 @@ describe('Space navigation', () => {
   const renderSpace = (
     joined: string[],
     parents: Record<string, string[]> = {},
-    chatRooms: string[] = []
+    chatRooms: string[] = [],
+    sibling?: React.ReactNode
   ) => {
     const store = createStore();
     seedSidebarFolds(store, '@alice:example.org');
@@ -559,6 +560,7 @@ describe('Space navigation', () => {
       <Provider store={store}>
         <ClosedNavCategoriesProvider value={closedAtom}>
           <Space />
+          {sibling}
         </ClosedNavCategoriesProvider>
       </Provider>
     );
@@ -854,6 +856,48 @@ describe('Space navigation', () => {
 
   const rowsWithActivity = () =>
     rows().map((node) => [node.props['data-row-room'], node.props['data-activity-ts']]);
+
+  it('catches up Recent order and row times for a live message before activity subscription', async () => {
+    const { space, invited, joined } = rooms.ids;
+    const compost = makeSdkRoom(invited);
+    const seedlings = makeSdkRoom(joined);
+    await addLive(compost, message(compost, 200));
+    await addLive(seedlings, message(seedlings, 100));
+    const liveMessage = message(seedlings, 300);
+    const onTimeline = vi.fn();
+    eventBus.once(RoomEvent.Timeline, onTimeline);
+
+    function DeliverMessage() {
+      useLayoutEffect(() => {
+        // The sidebar has read its initial activity, but its passive listener has not run.
+        seedlings.getUnfilteredTimelineSet().addLiveEvent(liveMessage, { addToState: false });
+      }, []);
+      return null;
+    }
+
+    storeRoomOrder({ modes: { [space]: 'recent' }, showTimes: true });
+    focusRoute.pathname = getSpacePath(space);
+    const { rerender } = renderSpace(
+      [space, invited, joined],
+      { [invited]: [space], [joined]: [space] },
+      [],
+      <DeliverMessage />
+    );
+    expect(onTimeline.mock.calls[0]?.[0]).toBe(liveMessage);
+    const expected = [
+      [joined, 300],
+      [invited, 200],
+    ];
+    expect.soft(rowsWithActivity(), 'after subscription setup').toEqual(expected);
+    focusRoute.pathname = getSpaceRoomPath(space, joined);
+    focusRoute.key = 'room';
+    rerender();
+    expect.soft(rowsWithActivity(), 'after opening the room').toEqual(expected);
+    focusRoute.pathname = getSpacePath(space);
+    focusRoute.key = 'default';
+    rerender();
+    expect(rowsWithActivity(), 'after Back').toEqual(expected);
+  });
 
   it('reuses A to Z row times across room open and Back, but reflects real SDK history and live replies', async () => {
     const { space, invited, joined } = rooms.ids;

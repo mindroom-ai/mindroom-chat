@@ -363,8 +363,8 @@ export const useRoomActivityListener = (
       if (!watchedThreadRoomIds?.has(roomId)) return;
       const room = client.getRoom(roomId);
       if (!room) return;
-      // Do not enumerate threads when setting up a timestamp cache. Thread notifications cover
-      // readiness and detached replies; order-only listeners keep the existing bundle filter.
+      // Cached listeners rely on thread notifications for readiness and detached replies;
+      // only uncached listeners retain a separate bundle snapshot.
       const bundles = cache
         ? undefined
         : new WeakMap(room.getThreads().map((thread) => [thread, bundleOf(thread)]));
@@ -472,6 +472,9 @@ export const useRoomActivityListener = (
       cached(MatrixEventEvent.Replaced, (event) => onEventChanged(event, true));
     }
     const stopTrust = subscribeAgentTrust(refreshTrackedSections, client);
+    // Catch changes between the initial activity read and subscription. The cache follows
+    // the pane's structural scope, so unchanged navigation does not repeat this refresh.
+    if (cache) refreshTrackedSections();
     return () => {
       pending.clear();
       stopThreads.forEach((stop) => stop());
