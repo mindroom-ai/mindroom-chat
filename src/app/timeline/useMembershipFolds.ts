@@ -18,17 +18,20 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
   foldFormedOverRows,
+  isFoldOpen,
   loadedRangeOfRows,
   planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
   rowRangeOfLoaded,
   viewMembershipFolds,
-  type MembershipFold,
+  toggleFoldIds,
+  type FoldSpan,
   type MembershipFoldView,
   type RenderedRoomRows,
   type RoomRowProjection,
 } from './membershipFolds';
+import { useQuietUpdates, type QuietUpdateRules } from './quietUpdateFolds';
 
 type UseMembershipFoldsOptions = {
   mx: MatrixClient;
@@ -42,6 +45,7 @@ type UseMembershipFoldsOptions = {
   isSkipped: (event: MatrixEvent) => boolean;
   /** Event IDs that must remain visible (route or jump targets). */
   pinnedIds: ReadonlySet<string>;
+  quiet?: QuietUpdateRules;
   /** Persistent expanded-fold anchors shared across surface switches (e.g. RoomSurface ↔ Compact). */
   openState?: [ReadonlySet<string>, Dispatch<SetStateAction<ReadonlySet<string>>>];
 };
@@ -60,10 +64,11 @@ export const useMembershipFolds = ({
   isSkipped,
   pinnedIds,
   openState,
+  quiet,
 }: UseMembershipFoldsOptions): {
   view: MembershipFoldView;
   rows: RoomRowProjection;
-  toggle: (fold: MembershipFold) => void;
+  toggle: (fold: FoldSpan) => void;
 } => {
   // An event that decrypts in place brings no new rows. One that then draws nothing (a call
   // invite, an edit) no longer parts the membership events around it, wherever it is loaded.
@@ -88,38 +93,29 @@ export const useMembershipFolds = ({
     return enabled ? planMembershipFolds(events, { isSkipped, pinnedIds }) : [];
   }, [decryptions, enabled, events, isSkipped, pinnedIds]);
 
-  const silentFolds = useMemo(() => {
+  const audits = useMemo(() => {
     void decryptions;
     return planSilentRunFolds(events, isSkipped);
   }, [decryptions, events, isSkipped]);
-
+  const quietFolds = useQuietUpdates(events, mx, quiet, audits);
   const internalOpenState = useState<ReadonlySet<string>>(() => new Set());
   const [openAnchorIds, setOpenAnchorIds] = openState ?? internalOpenState;
-
   const view = useMemo(
     () =>
       viewMembershipFolds(
         folds,
-        (fold) => fold.eventIds.some((id) => openAnchorIds.has(id)),
-        silentFolds
+        (fold) => isFoldOpen(fold.eventIds, openAnchorIds),
+        audits,
+        quietFolds
       ),
-    [folds, openAnchorIds, silentFolds]
+    [audits, folds, openAnchorIds, quietFolds]
   );
 
   const rows = useMemo(() => projectRoomRows(events, entries, view), [events, entries, view]);
 
   const toggle = useCallback(
-    (fold: MembershipFold) => {
-      setOpenAnchorIds((anchors) => {
-        const next = new Set(anchors);
-        const isOpen = fold.eventIds.some((id) => next.has(id));
-        // Every event of the run holds it open: it stays open when its first one leaves the rows.
-        for (const id of fold.eventIds) {
-          if (isOpen) next.delete(id);
-          else next.add(id);
-        }
-        return next;
-      });
+    (fold: FoldSpan) => {
+      setOpenAnchorIds((anchors) => toggleFoldIds(fold.eventIds, anchors));
     },
     [setOpenAnchorIds]
   );

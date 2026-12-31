@@ -1,47 +1,20 @@
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { StateEvent } from '../../matrix/types/room';
-import { ErrorCode } from '../../matrix/cs-errorcode';
-import { getRoomStatePermissions, getStateEvent } from '../../matrix/room';
-import { PackContent, PackImage, PackMeta } from '../custom/types';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
+import { canEditRoomPack, getPackSubmission, readFreshPack } from '../custom/packSubmission';
+import { isDeletedPack } from '../custom/ImagePack';
+import { PackContent, PackImage } from '../custom/types';
 import {
   addEmoticonToPackContent,
   getRoomImagePacks,
   MAX_PACK_CONTENT_BYTES,
   nextPackStateKey,
   packContentBytes,
+  packContentHasShortcode,
   packsHaveShortcode,
   ShortcodeTakenError,
 } from '../custom/utils';
 
-/** Whether the user's power level allows adding to the room's emoji packs. */
-export const canAddServerEmoji = (mx: MatrixClient, room: Room): boolean => {
-  if (!getStateEvent(room, StateEvent.RoomCreate)) return false;
-  return getRoomStatePermissions(room).stateEvent(StateEvent.PoniesRoomEmotes, mx.getSafeUserId());
-};
-
-/** The pack as the server has it; `undefined` when the room has no pack at that state key. */
-const fetchPackContent = async (
-  mx: MatrixClient,
-  roomId: string,
-  stateKey: string
-): Promise<PackContent | undefined> => {
-  try {
-    return await mx.getStateEvent(roomId, StateEvent.PoniesRoomEmotes, stateKey);
-  } catch (error) {
-    if ((error as { errcode?: string })?.errcode !== ErrorCode.M_NOT_FOUND) throw error;
-    return undefined;
-  }
-};
-
-/** Whether pack content as the server holds it is a live pack; a deleted pack has empty content. */
-const isLivePack = (content: PackContent | undefined): boolean =>
-  content?.pack !== undefined || content?.images !== undefined;
-
-/** Whether pack content as the server holds it has an image under the shortcode. */
-const hasImage = (content: PackContent | undefined, shortcode: string): boolean =>
-  typeof content?.images === 'object' &&
-  content.images !== null &&
-  Object.prototype.hasOwnProperty.call(content.images, shortcode);
+export { canEditRoomPack as canAddServerEmoji };
 
 /**
  * Adds an image to the server emoji room's first pack with room for it, or to a new pack
@@ -53,53 +26,42 @@ export const addToServerPack = async (
   shortcode: string,
   image: PackImage
 ): Promise<void> => {
-  // Synced state only names the pack keys this client knows, deleted ones included. What each holds,
-  // whether it is live, and which names are taken come from the server right before writing, so an
-  // edit, a restored pack, or a name another device added since the last sync is taken into account.
-  const synced = getRoomImagePacks(room);
-  // A name the synced packs already show is refused without any request.
-  if (packsHaveShortcode(synced, shortcode)) throw new ShortcodeTakenError(shortcode);
-  // The first pack's key is always read too: the fallback below starts it, and another device may
-  // have created it since the last sync.
-  const keys = [
-    ...new Set(['', ...synced.flatMap((pack) => (pack.address ? [pack.address.stateKey] : []))]),
-  ].sort();
-  const serverPacks = await Promise.all(keys.map((key) => fetchPackContent(mx, room.roomId, key)));
-  if (serverPacks.some((content) => hasImage(content, shortcode))) {
+  const assertNameAvailable = () => {
+    const packs = getRoomImagePacks(room);
+    if (packsHaveShortcode(packs, shortcode)) throw new ShortcodeTakenError(shortcode);
+    return packs;
+  };
+  const synced = assertNameAvailable();
+  if (!canEditRoomPack(mx, room)) throw new Error('Cannot edit server emoji packs');
+  const address = (stateKey: string) => ({ roomId: room.roomId, stateKey });
+  const keys = [...new Set(['', ...synced.map((pack) => pack.address!.stateKey)])].sort();
+  const serverPacks = await Promise.all(keys.map((key) => readFreshPack(mx, address(key))));
+  if (serverPacks.some((content) => packContentHasShortcode(content, shortcode))) {
     throw new ShortcodeTakenError(shortcode);
   }
-  const firstMeta: PackMeta | undefined = serverPacks.find((content) => content?.pack)?.pack;
-  const livePacks = keys.flatMap((key, index) =>
-    isLivePack(serverPacks[index]) ? [{ key, content: serverPacks[index] }] : []
-  );
-  // No live pack, not even '' as just read: start the first one.
-  if (livePacks.length === 0) {
-    const content = addEmoticonToPackContent({ pack: firstMeta }, shortcode, image);
-    await mx.sendStateEvent(room.roomId, StateEvent.PoniesRoomEmotes as any, content, '');
-    return;
-  }
-  for (const { key, content: current } of livePacks) {
-    const content = addEmoticonToPackContent(current, shortcode, image);
-    if (packContentBytes(content) <= MAX_PACK_CONTENT_BYTES) {
-      await mx.sendStateEvent(room.roomId, StateEvent.PoniesRoomEmotes as any, content, key);
-      return;
-    }
-  }
-
-  // The next free key in this client's view may already hold a pack another device opened since
-  // the last sync, so read it as well: add to it if it fits, otherwise try the key after it.
+  const firstMeta = serverPacks.find((content) => content.pack)?.pack;
+  const live = (content: PackContent) => !isDeletedPack(content);
+  const add = (pack: PackContent) => addEmoticonToPackContent(pack, shortcode, image);
+  const fits = (content: PackContent) => packContentBytes(content) <= MAX_PACK_CONTENT_BYTES;
+  const fit = serverPacks.findIndex((content) => live(content) && fits(add(content)));
+  const selected = fit >= 0 ? keys[fit]! : serverPacks.some(live) ? undefined : '';
   for (;;) {
-    const key = nextPackStateKey(keys);
-    const current = await fetchPackContent(mx, room.roomId, key);
-    const live = isLivePack(current);
-    const content = addEmoticonToPackContent(
-      live ? current : { pack: firstMeta },
-      shortcode,
-      image
-    );
-    if (!live || packContentBytes(content) <= MAX_PACK_CONTENT_BYTES) {
-      await mx.sendStateEvent(room.roomId, StateEvent.PoniesRoomEmotes as any, content, key);
-      return;
+    const key = selected ?? nextPackStateKey(keys);
+    let full = false;
+    const added = await getPackSubmission(mx, address(key)).submit((fresh) => {
+      assertNameAvailable();
+      const exists = !isDeletedPack(fresh);
+      const content = add(exists ? fresh : { pack: firstMeta });
+      // Re-read the selected key under its claim; the room-wide scan is not a write base.
+      if (selected !== undefined && !arePlainValuesEqual(serverPacks[keys.indexOf(key)], fresh))
+        return undefined;
+      full = selected === undefined && exists && !fits(content);
+      return full ? undefined : content;
+    });
+    if (added) return;
+    if (!full) {
+      assertNameAvailable();
+      throw new Error('Server emoji pack changed');
     }
     keys.push(key);
   }

@@ -22,10 +22,14 @@ const IMAGE = 'moon-fair-gradient.png';
 // The composer can convert the generated PNG to WebP before sending it.
 const IMAGE_NAME = /^moon-fair-gradient\.(png|webp)$/;
 const CAPTION = 'These are the colors for the moon fair kite.';
+const REPLY = 'The blue should go on the tail.';
 
 test.use({ serviceWorkers: 'block' });
 
-type Echo = { unsigned?: { transaction_id?: string; 'm.relations'?: { 'm.thread'?: unknown } } };
+type Echo = {
+  event_id: string;
+  unsigned?: { transaction_id?: string; 'm.relations'?: { 'm.thread'?: unknown } };
+};
 type RoomSync = { rooms?: { join?: Record<string, { timeline?: { events?: Echo[] } }> } };
 
 const observeOwnEchoes = (page: Page, roomId: string) => {
@@ -44,7 +48,7 @@ const observeOwnEchoes = (page: Page, roomId: string) => {
 
 for (const encrypted of [false, true]) {
   const kind = encrypted ? 'encrypted' : 'unencrypted';
-  test(`sending an image with a caption adds a first-reply chip in an ${kind} DM`, async ({
+  test(`an image caption groups on remote echo and only a real reply adds a chip in an ${kind} DM`, async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -81,30 +85,24 @@ for (const encrypted of [false, true]) {
     await loginWithPassword(page, { homeserver: HOMESERVER, username: sender.username, password });
     await seedRoomOverviewState({ page, roomId, userId: sender.userId, viewMode: 'threaded' });
     const roomPath = `/home/${encodeURIComponent(roomId)}/`;
-    // Opening the overview fetches the All and Participated lists. Let both empty lists finish
-    // before sending, so neither can discover the new thread instead of the reply's remote echo.
-    const initialLists = Promise.all(
-      ['all', 'participated'].map((include) =>
-        page.waitForResponse(
-          (response) => {
-            const url = new URL(response.url());
-            return (
-              url.origin === HOMESERVER &&
-              decodeURIComponent(url.pathname).endsWith(`/rooms/${roomId}/threads`) &&
-              url.searchParams.get('include') === include &&
-              response.ok()
-            );
-          },
-          { timeout: 30_000 }
-        )
-      )
+    // Let the empty list finish before sending, so the reply's remote echo discovers the thread.
+    const initialAll = page.waitForResponse(
+      (response) => {
+        const url = new URL(response.url());
+        return (
+          url.origin === HOMESERVER &&
+          decodeURIComponent(url.pathname).endsWith(`/rooms/${roomId}/threads`) &&
+          url.searchParams.get('include') === 'all' &&
+          !url.searchParams.has('from') &&
+          response.ok()
+        );
+      },
+      { timeout: 30_000 }
     );
-    const [lists] = await Promise.all([initialLists, page.goto(roomPath)]);
-    const pages = await Promise.all(lists.map((response) => response.json() as Promise<unknown>));
-    expect(pages).toEqual([
-      expect.objectContaining({ chunk: [] }),
-      expect.objectContaining({ chunk: [] }),
-    ]);
+    const [response] = await Promise.all([initialAll, page.goto(roomPath)]);
+    const list = (await response.json()) as { chunk: unknown; next_batch?: string | null };
+    expect(list.chunk).toEqual([]);
+    expect(list.next_batch ?? null).toBeNull();
     const composer = page.locator('[data-editable-name="RoomInput"]');
     await expect(composer).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 60_000 });
@@ -116,6 +114,7 @@ for (const encrypted of [false, true]) {
     const echoes = observeOwnEchoes(page, roomId);
     let imageTxn = '';
     let captionTxn = '';
+    let replyTxn = '';
     let releaseCaption = () => {};
     const captionGate = new Promise<void>((resolve) => {
       releaseCaption = resolve;
@@ -130,8 +129,12 @@ for (const encrypted of [false, true]) {
           const txn = decodeURIComponent(new URL(request.url()).pathname.split('/').at(-1) ?? '');
           const content = request.postDataJSON() as { 'm.relates_to'?: { rel_type?: string } };
           if (content['m.relates_to']?.rel_type === 'm.thread') {
-            captionTxn = txn;
-            await captionGate;
+            if (captionTxn && txn !== captionTxn) {
+              replyTxn = txn;
+            } else {
+              captionTxn = txn;
+              await captionGate;
+            }
           } else {
             imageTxn = txn;
           }
@@ -165,8 +168,34 @@ for (const encrypted of [false, true]) {
     await expect
       .poll(() => echoes.has(captionTxn), { message: 'caption remote echo', timeout: 30_000 })
       .toBe(true);
-    await expect(rows.filter({ hasText: CAPTION })).toHaveCount(0);
-    await expect(page).toHaveURL((url) => url.pathname === roomPath && !url.search);
+    const rootId = echoes.get(imageTxn)?.event_id ?? '';
+    const captionId = echoes.get(captionTxn)?.event_id ?? '';
+    expect(rootId).toMatch(/^\$/);
+    expect(captionId).toMatch(/^\$/);
+    await expect(imageRow).toHaveAttribute('data-message-id', rootId);
+    await expect(imageRow.getByText(CAPTION, { exact: true })).toBeVisible();
+    await expect(page.locator(`[data-message-item][data-message-id="${captionId}"]`)).toHaveCount(
+      0
+    );
+    await expect(chip).toHaveCount(0);
+    const inRoom = (url: URL) => url.pathname === roomPath && !url.search;
+    await expect(page).toHaveURL(inRoom);
+
+    const banner = page.locator('[data-thread-context-banner]');
+    await imageRow.hover();
+    await imageRow.getByRole('button', { name: 'Reply in Thread', exact: true }).click();
+    await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === rootId);
+    await expect(banner).toBeVisible();
+    await composer.click();
+    await page.keyboard.type(REPLY);
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => echoes.has(replyTxn), { message: 'reply remote echo', timeout: 30_000 })
+      .toBe(true);
+    await expect(rows.getByText(REPLY, { exact: true })).toBeVisible();
+    await banner.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page).toHaveURL(inRoom);
+    await expect(rows.getByText(REPLY, { exact: true })).toHaveCount(0);
 
     const shot = async (name: string) => {
       if (!SHOTS) return;
@@ -185,10 +214,10 @@ for (const encrypted of [false, true]) {
     }
     await shot(kind);
 
-    const rootId = await chip.getAttribute('data-thread-root-id');
+    await expect(chip).toHaveAttribute('data-thread-root-id', rootId);
     await chip.click();
-    await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(rootId);
-    await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
-    await expect(rows.getByText(CAPTION, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === rootId);
+    await expect(banner).toBeVisible({ timeout: 30_000 });
+    await expect(rows.getByText(REPLY, { exact: true })).toBeVisible({ timeout: 30_000 });
   });
 }

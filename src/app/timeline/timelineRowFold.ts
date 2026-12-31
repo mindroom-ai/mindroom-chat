@@ -97,22 +97,25 @@ export const timelineRow = (
   const id = event.getId() ?? '';
   const turn = turnFolds?.breaks.get(id);
   const membership = membershipFolds?.breaks.get(id);
-  const fold = turn?.row ?? membership?.row;
-  const silent = membership && 'runs' in membership.fold ? membership.fold : undefined;
+  const quiet = membership && 'count' in membership.fold ? membership.fold : undefined;
+  const hiddenByTurn = !!turnFolds?.hiddenIds.has(id);
+  const fold = turn?.row ?? (hiddenByTurn ? undefined : membership?.row);
+  const silent =
+    hiddenByTurn || (turn?.fold.quiet && !turn.open) || (quiet && membership?.open === false)
+      ? undefined
+      : membership?.audit;
   const membershipDisclosure =
     membership && 'summary' in membership.fold ? membership.fold : undefined;
-  // A scheduled or audit break is part of the context even if a plan hides the event.
-  // An ordinary closed turn has a tile but is transparent to the context walk.
+  // A dated break stays in context; an ordinary closed turn is transparent to the walk.
   const skipsContext =
-    !silent &&
-    !turn?.row &&
-    (turn?.open === false || !!turnFolds?.hiddenIds?.has(id) || !!isMessageHidden?.(event, id));
+    !fold?.dated && (turn?.open === false || hiddenByTurn || !!isMessageHidden?.(event, id));
   const rowless = !skipsContext && !fold && isRowlessTimelineEvent(event);
   return {
     id,
     turn,
     membership,
     membershipDisclosure,
+    quiet,
     fold,
     silent,
     skipsContext,

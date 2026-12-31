@@ -19,10 +19,9 @@ import { revealDirectionControls } from '../ui/directional';
 import type { FoldedSilentRun } from './membershipFolds';
 import {
   getContentToolTraceEvents,
-  isToolTraceV2,
+  resolveAuditToolCalls,
   toolEndedAt,
   toolStartedAt,
-  toolTraceCallId,
   type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
 import { isToolHandoff } from '../matrix/protocol/toolHandoff';
@@ -55,38 +54,12 @@ const auditStepState = (call: ToolTraceEvent): StepState => {
   return call.type === 'tool_call_started' ? 'waiting' : 'done';
 };
 const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
-  const calls: ((ToolTraceEvent & { name: string }) | undefined)[] = [];
-  // Version 2 audits already carry one row per execution, even across restarts.
-  const foldLegacyCalls = !isToolTraceV2(run.content);
-  const outstanding = new Map<string, number[]>();
-  for (const frame of getContentToolTraceEvents(run.content) ?? []) {
-    const name = frame.tool_name;
-    if (typeof name !== 'string' || !name) continue;
-    const id = foldLegacyCalls ? toolTraceCallId(frame) : undefined;
-    const key = id && JSON.stringify([id, name]);
-    let started: ToolTraceEvent | undefined;
-    if (key) {
-      const starts = outstanding.get(key) ?? [];
-      if (frame.type === 'tool_call_started') {
-        starts.push(calls.length);
-        outstanding.set(key, starts);
-      } else if (frame.type === 'tool_call_completed' || frame.type === undefined) {
-        const index = starts.shift();
-        if (index !== undefined) {
-          started = calls[index];
-          calls[index] = undefined;
-        }
-        if (!starts.length) outstanding.delete(key);
-      }
-    }
-    calls.push({
-      ...started,
-      ...frame,
-      type: frame.type,
-      background_job_id: frame.background_job_id,
-      name,
-    });
-  }
+  const frames = (getContentToolTraceEvents(run.content) ?? []).flatMap((frame) =>
+    typeof frame.tool_name === 'string' && frame.tool_name
+      ? [{ ...frame, name: frame.tool_name }]
+      : []
+  );
+  const calls = resolveAuditToolCalls(run.content, frames);
   const senderLabel =
     isTrustedMindroomAgent(run.sender, viewerId) &&
     getMxIdLocalPart(run.sender) === `${AGENT_USERNAME_PREFIX}${run.agent}`

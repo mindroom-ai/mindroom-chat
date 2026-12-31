@@ -7899,6 +7899,18 @@
       "question": "What is the difference between pinning a message and pinning a thread?"
     },
     {
+      "answer": "Press the “nothing to report” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.",
+      "group": "automation",
+      "id": "quiet-agent-replies",
+      "keywords": [
+        "quiet check",
+        "no reply",
+        "tool work"
+      ],
+      "links": [],
+      "question": "How do I see what an agent did when there was nothing to report?"
+    },
+    {
       "answer": "Open the room menu (“More Options”, ⋮) and choose Room Settings → General. Press “Edit” to change the name or topic, then “Save”; use “Upload” for the picture. These buttons only appear if you are allowed to change them.",
       "group": "rooms-and-spaces",
       "id": "rename-room",
@@ -8124,7 +8136,7 @@
       "question": "How do I save a message for later or set a reminder?"
     },
     {
-      "answer": "Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “Scheduled tasks” and its count in the room header or room menu (“More Options”, ⋮) to see scheduled tasks.",
+      "answer": "Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “Scheduled tasks” and its count in the room header or room menu (“More Options”, ⋮) to see scheduled tasks. Click the schedule in a thread’s header to find its tasks directly.",
       "group": "automation",
       "id": "scheduled-tasks",
       "keywords": [
@@ -8298,7 +8310,7 @@
       "question": "Can I hide a thread until tomorrow morning?"
     },
     {
-      "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Resume where I left off”, “All threads”, or “Overview” for the next time you open it.",
+      "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Last view”, “All threads”, or “Overview” for the next time you open it.",
       "group": "rooms-and-spaces",
       "id": "sort-room-list",
       "keywords": [

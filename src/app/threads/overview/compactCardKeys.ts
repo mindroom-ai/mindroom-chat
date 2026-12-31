@@ -1,5 +1,7 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { isComposingKey } from '../../lib/keyboard';
 import { tabbablesOf } from '../../lib/overlayFocus';
+import { usesCommandKey } from '../../shortcuts/shortcuts';
 
 /** The button of a Compact room card (room overview or Thread Board column) that opens its thread. */
 const COMPACT_ROOM_CARD_SELECTOR = '[data-compact-room-view] [data-thread-root-id]';
@@ -20,6 +22,7 @@ export const compactCardNavigation = new WeakMap<
   {
     ids: readonly string[];
     idOf?: (card: HTMLElement) => string | undefined;
+    prepareEnd?: () => void;
     focus: (id: string | undefined, target?: CompactCardFocusTarget) => boolean;
   }
 >();
@@ -221,5 +224,53 @@ export const handleCardArrowKey = (event: ReactKeyboardEvent<HTMLElement>): void
     return;
   event.preventDefault();
   const next = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: navigation.ids.length - 1 }[key];
+  if (key === 'End') navigation.prepareEnd?.();
   navigation.focus(navigation.ids[next]);
+};
+
+/** Finish a projected view's End before native scrolling can aim at an estimated extent. */
+export const handleProjectedViewEnd = (event: ReactKeyboardEvent<HTMLElement>): void => {
+  const { currentTarget: view, target, key, ctrlKey, metaKey } = event;
+  const plainEnd = key === 'End' && !ctrlKey && !metaKey;
+  const alias =
+    (key === 'ArrowDown' && metaKey && !ctrlKey && usesCommandKey()) ||
+    (key === 'End' && ctrlKey && !metaKey && !usesCommandKey());
+  if (
+    event.defaultPrevented ||
+    (!plainEnd && !alias) ||
+    event.altKey ||
+    event.shiftKey ||
+    isComposingKey(event) ||
+    !(target instanceof HTMLElement) ||
+    compactViewOf(target) !== view
+  )
+    return;
+  // Plain End stays with the existing card and track handlers.
+  const button =
+    target.matches('button[type="button"]:enabled') &&
+    (alias || !target.hasAttribute('data-thread-root-id'));
+  const track = alias && target.parentElement === view && target.matches('[role="scrollbar"]');
+  if (target !== view && !button && !track) return;
+  if (
+    target.closest(
+      'dialog, [role="dialog"], [role="menu"], [contenteditable]:not([contenteditable="false"])'
+    )
+  )
+    return;
+  for (
+    let parent = target.parentElement;
+    target !== view && parent && parent !== view;
+    parent = parent.parentElement
+  ) {
+    if (
+      /^(auto|scroll)$/.test(getComputedStyle(parent).overflowY) &&
+      parent.scrollHeight > parent.clientHeight
+    )
+      return;
+  }
+  const prepareEnd = compactCardNavigation.get(view)?.prepareEnd;
+  if (!prepareEnd) return;
+  event.preventDefault();
+  prepareEnd();
+  view.scrollTop = view.scrollHeight - view.clientHeight;
 };
