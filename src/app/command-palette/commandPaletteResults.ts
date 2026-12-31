@@ -32,7 +32,14 @@ export type CommandPaletteLocalSection = {
 
 type Source = Pick<CommandPaletteSource, 'actions' | 'commands' | 'rooms' | 'threads' | 'getUsers'>;
 
-type SearchOptions = { source: Source; tab: CommandPaletteTab; query: RecallQuery };
+export type PressedPaletteThread = { id: string; origin: 'local' | 'recall' };
+
+type SearchOptions = {
+  source: Source;
+  tab: CommandPaletteTab;
+  query: RecallQuery;
+  pressedThread?: PressedPaletteThread;
+};
 
 // The actions and the commands as the one list typed text searches, for as long as both lists
 // keep their identity, so its search index is kept too.
@@ -51,7 +58,7 @@ const getSearchedActions = ({ actions, commands }: Source): Source['actions'] =>
 
 const matchSection = (
   sectionId: LocalSectionId,
-  { source, tab, query }: SearchOptions,
+  { source, tab, query, pressedThread }: SearchOptions,
   representedDmRooms: ReadonlySet<string> = new Set()
 ): CommandPaletteMatch<ExecutableCommandPaletteItem>[] => {
   const limit = getCommandPaletteSectionLimit(sectionId, tab);
@@ -68,6 +75,9 @@ const matchSection = (
       return matchCommandPaletteSection({
         items: source.threads,
         historyFirst: tab === 'threads',
+        // Don't let local deduplication evict a pressed Recall hit from its current group.
+        excludedId: pressedThread?.origin === 'recall' ? pressedThread.id : undefined,
+        reservedId: pressedThread?.origin === 'local' ? pressedThread.id : undefined,
         query,
         config: { ...commandPaletteSearchConfig.threads, limit },
       });

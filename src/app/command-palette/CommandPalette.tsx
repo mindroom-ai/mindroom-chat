@@ -9,6 +9,7 @@ import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
 import { useIOSThreadTap } from '../lib/hooks/useIOSThreadTap';
+import { isIOS } from '../lib/user-agent';
 import {
   KeyboardEventHandler,
   type RefObject,
@@ -33,8 +34,8 @@ import {
   getCommandPaletteLocalSections,
   rankCommandPalettePeople,
   type CommandPaletteLocalSection,
+  type PressedPaletteThread,
 } from './commandPaletteResults';
-import { keepPressedThread, type PressedPaletteThread } from './commandPalettePressedThread';
 import { countLeadingRecentVisits } from './commandPaletteRecentVisits';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 import {
@@ -103,6 +104,7 @@ type Snapshot = {
 const emptySnapshot: Snapshot = { cursor: { index: 0 }, orders: {}, phase: 'pending' };
 type OpenPage = { id: CommandPalettePageId; query: string; cursor: Cursor };
 const PAGE_LIMIT = 50;
+const THREAD_OPTION = '[role="option"][data-kind="thread"]';
 
 const phraseTier = ({ recallRank }: ExecutableCommandPaletteItem) =>
   recallRank && recallRank.tier >= PHRASE_TIER ? recallRank.tier : 0;
@@ -317,6 +319,7 @@ export function CommandPalette({
   const [tab, setTab] = useState<CommandPaletteTab>(initialTab);
   const [snapshot, setSnapshot] = useState(emptySnapshot);
   const [heldThread, setHeldThread] = useState<PressedPaletteThread & { scope: string }>();
+  const pressedOption = useRef<{ pointerId: number; owner: Element }>(undefined);
   const [previousSections, setPreviousSections] = useState<CommandPaletteListSection[]>([]);
   const { cursor } = snapshot;
   const [chatStart, setChatStart] = useState<ChatStart>();
@@ -336,7 +339,8 @@ export function CommandPalette({
   const searchText = parsed.text;
   const pageId = page?.id;
   const listed = [tab, pageId, chatStart?.person.id, query].join();
-  const pressed = heldThread?.scope === listed ? heldThread : undefined;
+  const pressedThread = heldThread?.scope === listed ? heldThread : undefined;
+  const ios = isIOS();
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
   const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'));
@@ -372,8 +376,9 @@ export function CommandPalette({
         ? 'backfilling'
         : 'pending';
   const localSections = useMemo(
-    () => (pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed })),
-    [pageId, source, tab, parsed]
+    () =>
+      pageId ? [] : getCommandPaletteLocalSections({ source, tab, query: parsed, pressedThread }),
+    [pageId, source, tab, parsed, pressedThread]
   );
   const orders: Snapshot['orders'] = {};
   let ordersChanged = false;
@@ -542,39 +547,25 @@ export function CommandPalette({
       sections.push({ id: 'related', title: t('recall.related'), items: related });
     return sections;
   };
-  const rankedSections = chatStart ? [buildStartChatSection(chatStart, t)] : resultSections();
-  const visibleSections = pressed
-    ? keepPressedThread(rankedSections, pressed, source.threads, parsed, tab)
-    : rankedSections;
+  const visibleSections = chatStart ? [buildStartChatSection(chatStart, t)] : resultSections();
   const items = visibleSections.flatMap((section) => section.items);
   const pin = !!searchText && !page && !chatStart;
   // Bridge the worker's reply with paint-only rows, never with an old keyboard target.
   const canBridge = !offline && pin && recall?.ready === false && previousSections.length > 0;
   const bridging = canBridge && items.every(isMessageSearchAction);
   const displayedSections = bridging ? previousSections : visibleSections;
-  const threadTap = useIOSThreadTap(
-    '[role="option"][data-kind="thread"]',
-    !bridging,
-    listed,
-    (owner) => {
-      const id = owner.getAttribute('data-item-id');
-      const sectionId = owner.closest('[data-section]')?.getAttribute('data-section');
-      const sectionIndex = visibleSections.findIndex((section) => section.id === sectionId);
-      const section = visibleSections[sectionIndex];
-      if (!id || !section) return undefined;
-      const rowIndex = section.items.findIndex((item) => item.id === id);
-      if (rowIndex < 0) return undefined;
-      const held = {
-        id,
-        scope: listed,
-        section: { id: section.id, title: section.title },
-        sectionIndex,
-        rowIndex,
-      };
-      setHeldThread(held);
-      return () => setHeldThread((current) => (current === held ? undefined : current));
-    }
-  );
+  const threadTap = useIOSThreadTap(THREAD_OPTION, !bridging, listed, (owner) => {
+    const itemId = owner.getAttribute('data-item-id');
+    const item = items.find(({ id }) => id === itemId);
+    if (item?.kind !== 'thread') return undefined;
+    const held: PressedPaletteThread & { scope: string } = {
+      id: item.id,
+      scope: listed,
+      origin: item.openRecall ? 'recall' : 'local',
+    };
+    setHeldThread(held);
+    return () => setHeldThread((current) => (current === held ? undefined : current));
+  });
   const offlineNote = offline && searchText ? offlineMessageNote(recall, t) : undefined;
   const countLabel = getResultCountLabel(displayedSections, t, !offlineNote);
   const visibleItems = bridging ? [] : items;
@@ -865,7 +856,29 @@ export function CommandPalette({
   return (
     <div
       className={css.Palette}
-      {...threadTap}
+      data-ios={ios || undefined}
+      onTouchStart={threadTap.onTouchStart}
+      onPointerDownCapture={(event) => {
+        threadTap.onPointerDownCapture(event);
+        if (!ios || !event.isPrimary) return;
+        const owner =
+          event.pointerType === 'touch' && event.target instanceof Element
+            ? event.target.closest(THREAD_OPTION)
+            : null;
+        pressedOption.current = owner ? { pointerId: event.pointerId, owner } : undefined;
+      }}
+      onClickCapture={(event) => {
+        const pressed = pressedOption.current;
+        const { pointerId } = event.nativeEvent as PointerEvent;
+        // WebKit may label the compatibility click as a mouse click with the same pointer ID.
+        if (!pressed || !event.detail || pointerId !== pressed.pointerId) return;
+        pressedOption.current = undefined;
+        // A withdrawn option can lose touchend, yet WebKit clicks a different palette action.
+        if (!event.currentTarget.contains(pressed.owner)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       style={{ paddingBottom: mobileSheet ? 'env(safe-area-inset-bottom, 0px)' : undefined }}
     >
       <div className={css.Search}>

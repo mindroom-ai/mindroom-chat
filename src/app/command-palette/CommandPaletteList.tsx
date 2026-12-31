@@ -338,25 +338,15 @@ function ActionRowEnd({ item }: { item: CommandPaletteActionItem }) {
 const NO_MARKS: CommandPaletteMarks = {};
 
 /** Only a rendered fallback hydrates titles or warms its thread. */
-function WarmShownThread({
-  item,
-  titleRef,
-}: {
-  item: CommandPaletteThreadItem;
-  titleRef: RefObject<HTMLSpanElement | null>;
-}) {
+function ShownThreadTitle({ item, title }: { item: CommandPaletteThreadItem; title: ReactNode }) {
   const { roomId, threadId } = item;
   const sessionId = useActiveSession()?.sessionId;
   const shown = useInitializeShownThread(roomId, threadId);
   useEffect(() => {
-    shown(titleRef.current);
-    return () => shown(null);
-  }, [shown, titleRef]);
-  useEffect(() => {
     if (sessionId && !isThreadSummaryStateLoaded(sessionId, roomId))
       void ensureThreadSummaryStateLoaded(sessionId, roomId);
   }, [roomId, sessionId]);
-  return null;
+  return <span ref={shown}>{title}</span>;
 }
 
 function ItemText({
@@ -367,7 +357,6 @@ function ItemText({
   marks?: CommandPaletteMarks;
 }) {
   const { t } = useTranslation();
-  const titleRef = useRef<HTMLSpanElement>(null);
   if (item.kind === 'message') return <MessageRowText item={item} />;
   if (item.kind === 'search-page') {
     return (
@@ -386,17 +375,17 @@ function ItemText({
       <span className={css.RowHeading}>
         <span
           className={css.RowTitle}
-          ref={titleRef}
           data-palette-title
           {...ownDirectionLine}
           lang={item.kind === 'action' ? item.lang : undefined}
         >
-          {title}
           {item.kind === 'thread' &&
-            item.isFallbackSummary &&
-            item.recentVisitRank !== undefined && (
-              <WarmShownThread item={item} titleRef={titleRef} />
-            )}
+          item.isFallbackSummary &&
+          item.recentVisitRank !== undefined ? (
+            <ShownThreadTitle item={item} title={title} />
+          ) : (
+            title
+          )}
         </span>
         {item.kind === 'action' && item.tag && <span className={css.Tag}>{item.tag}</span>}
         {item.kind === 'space' && <span className={css.Tag}>{t('commandPalette.space')}</span>}
@@ -523,7 +512,12 @@ export function CommandPaletteList({
                 // Keyboard activation belongs to the combobox, which retains DOM focus.
                 // eslint-disable-next-line jsx-a11y/click-events-have-key-events
                 <div
-                  key={item.id}
+                  // Local and Recall titles can share an ID, but not a DOM touch target.
+                  key={
+                    item.kind === 'thread'
+                      ? `${item.id}:${item.openRecall ? 'recall' : 'local'}`
+                      : item.id
+                  }
                   id={getCommandPaletteOptionId(id, item.id)}
                   ref={isSelected ? selectedRef : undefined}
                   role="option"

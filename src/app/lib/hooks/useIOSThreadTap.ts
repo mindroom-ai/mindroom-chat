@@ -12,11 +12,11 @@ import { usePanePaused } from './usePaneCollapsed';
 export function useIOSThreadTap(
   selector: string,
   enabled: boolean,
-  scopeKey?: string,
+  scopeKey: string,
   hold?: (owner: Element) => (() => void) | undefined
 ) {
   const cancelRef = useRef<() => void>(undefined);
-  const pointerDown = useRef<PointerEvent>(undefined);
+  const pointerDown = useRef<{ target: Element; id: number }>(undefined);
   const paused = usePanePaused();
   const active = enabled && !paused;
   useLayoutEffect(
@@ -28,18 +28,15 @@ export function useIOSThreadTap(
   );
 
   const onPointerDownCapture = (event: ReactPointerEvent<HTMLElement>) => {
-    if (
-      active &&
-      event.isPrimary &&
-      event.pointerType === 'touch' &&
-      isIOS() &&
-      event.target instanceof Element &&
-      event.target.closest(selector)
-    )
-      pointerDown.current = event.nativeEvent;
+    if (!active || !isIOS() || !event.isPrimary || event.pointerType !== 'touch') return;
+    const { target, pointerId } = event;
+    pointerDown.current =
+      target instanceof Element && target.closest(selector) ? { target, id: pointerId } : undefined;
   };
 
   const onTouchStart = (event: ReactTouchEvent<HTMLElement>) => {
+    const down = pointerDown.current;
+    pointerDown.current = undefined;
     if (!active || !isIOS() || event.defaultPrevented) return;
     const start = event.nativeEvent;
     const scope = event.currentTarget;
@@ -62,7 +59,6 @@ export function useIOSThreadTap(
     const cancel = () => {
       if (signal.aborted) return;
       controller.abort();
-      pointerDown.current = undefined;
       cancelRef.current = undefined;
       view.clearTimeout(expiry);
       stopHolding?.();
@@ -76,8 +72,6 @@ export function useIOSThreadTap(
       if (touches.length !== 1 || !touches[0] || !stationary(touches[0])) cancel();
     };
     const click = (end: TouchEvent) => {
-      // Touch identifiers are not pointer IDs.
-      const down = pointerDown.current;
       const point = end.changedTouches[0];
       if (
         start.defaultPrevented ||
@@ -88,7 +82,8 @@ export function useIOSThreadTap(
         !point ||
         !stationary(point) ||
         end.timeStamp - start.timeStamp >= LONG_PRESS_MS ||
-        end.target !== leaf ||
+        // React normalizes a native Text target to its parent.
+        end.target !== start.target ||
         !live()
       )
         return;
@@ -102,7 +97,8 @@ export function useIOSThreadTap(
           cancelable: true,
           composed: true,
           detail: 1,
-          pointerId: down?.target === leaf ? down.pointerId : undefined,
+          // Touch identifiers are not pointer IDs; list motion accepts -1 for an unknown ID.
+          pointerId: down?.target === leaf ? down.id : -1,
           pointerType: 'touch',
           isPrimary: true,
           clientX: point.clientX,
@@ -118,9 +114,11 @@ export function useIOSThreadTap(
     };
     const watch = { signal, capture: true, passive: true };
     // A pan moves the touch or cancels the pointer; a scroll event can just be a reveal.
-    const cancelOn = ['touchstart', 'touchcancel', 'pointercancel', 'contextmenu', 'blur'];
+    const cancelOn = ['touchstart', 'touchcancel', 'pointercancel', 'contextmenu'];
     for (const type of cancelOn) view.addEventListener(type, cancel, watch);
     view.addEventListener('touchmove', move, watch);
+    // Only the window losing focus cancels a press, not a blur inside it.
+    view.addEventListener('blur', cancel, { signal });
     // Bubble past the long-press guard and other native handlers before taking over.
     view.addEventListener(
       'touchend',

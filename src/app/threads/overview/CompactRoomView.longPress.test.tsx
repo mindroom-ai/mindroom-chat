@@ -124,19 +124,23 @@ it('opens the Compact thread once when an unrelated button appears under a stati
   );
   const { rerender } = render(view(false));
   const leaf = firstCard().querySelector('[title="$a"]')!;
+  const text = leaf.lastChild!;
+  expect(text).toBeInstanceOf(Text);
   const clicks = vi.fn();
   leaf.addEventListener('click', clicks);
   const touch = finger(40, 60);
-  fireEvent.touchStart(leaf, { touches: [touch] });
+  fireEvent.pointerDown(text, { pointerType: 'touch', pointerId: 7, isPrimary: true });
+  fireEvent.touchStart(text, { touches: [touch] });
   rerender(view(true));
-  expect(firstCard()).toContain(leaf);
-  expect(fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] })).toBe(false);
+  expect(firstCard()).toContain(text);
+  expect(fireEvent.touchEnd(text, { touches: [], changedTouches: [touch] })).toBe(false);
   expect(onThreadClick).toHaveBeenCalledExactlyOnceWith('$a', undefined, ['$a']);
   expect(clicks).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       target: leaf,
       detail: 1,
       pointerType: 'touch',
+      pointerId: 7,
       clientX: 40,
       clientY: 60,
     })
@@ -145,6 +149,7 @@ it('opens the Compact thread once when an unrelated button appears under a stati
   fireEvent.touchStart(leaf, { touches: [touch] });
   expect(fireEvent.touchEnd(leaf, { touches: [], changedTouches: [touch] })).toBe(false);
   expect(clicks).toHaveBeenCalledTimes(2);
+  expect(clicks).toHaveBeenLastCalledWith(expect.objectContaining({ pointerId: -1 }));
   expect(onThreadClick).toHaveBeenCalledTimes(1);
 });
 
