@@ -16,16 +16,19 @@ export function useIOSThreadTap(
   {
     enabled = true,
     paintOnly = false,
+    actionSelector,
     hold,
   }: {
     enabled?: boolean;
     paintOnly?: boolean;
+    actionSelector?: string;
     hold?: (owner: Element) => (() => void) | undefined;
   } = {}
 ) {
   const cancelRef = useRef<() => void>(undefined);
   const pointerDown = useRef<{
     owner: WeakRef<Element>;
+    action: WeakRef<Element>;
     target?: WeakRef<Element>;
     id: number;
     selectable: boolean;
@@ -46,6 +49,8 @@ export function useIOSThreadTap(
     const owner = leaf.closest(selector);
     return scope.contains(owner) ? owner : null;
   };
+  const actionAt = (owner: Element) =>
+    actionSelector ? owner.querySelector(actionSelector) : owner;
   const onPointerDownCapture = (event: ReactPointerEvent<HTMLElement>) => {
     if (!event.isPrimary) return;
     pointerDown.current = undefined;
@@ -53,9 +58,11 @@ export function useIOSThreadTap(
     if (!available || !isIOS() || event.pointerType !== 'touch' || !(target instanceof Element))
       return;
     const owner = ownerAt(currentTarget, target);
-    if (owner)
+    const action = owner && actionAt(owner);
+    if (owner && action)
       pointerDown.current = {
         owner: new WeakRef(owner),
+        action: new WeakRef(action),
         target: new WeakRef(target),
         id: pointerId,
         // A paint-only row can become selectable before its compatibility click arrives.
@@ -81,7 +88,8 @@ export function useIOSThreadTap(
       down.selectable &&
       owner &&
       event.currentTarget.contains(owner) &&
-      owner.contains(event.target)
+      owner.contains(event.target) &&
+      actionAt(owner) === down.action.deref()
     )
       return;
     event.preventDefault();
@@ -91,21 +99,24 @@ export function useIOSThreadTap(
   const onTouchStart = (event: ReactTouchEvent<HTMLElement>) => {
     const down = pointerDown.current;
     const { currentTarget: scope, target: leaf, nativeEvent: start } = event;
-    const paired = down?.target?.deref() === leaf ? down : undefined;
+    const paired = down?.target ? down : undefined;
+    // Touch identifiers are not pointer IDs; list motion accepts -1 for an unknown ID.
+    const pointerId = paired && paired.target?.deref() === leaf ? paired.id : -1;
     // Consume the pairing, but keep the owner receipt in case WebKit dispatches a click later.
     if (down) down.target = undefined;
     if (!active || paired?.selectable === false || !isIOS() || event.defaultPrevented) return;
-    // Touch identifiers are not pointer IDs; list motion accepts -1 for an unknown ID.
-    const pointerId = paired?.id ?? -1;
     const touch = start.touches[0];
     if (start.touches.length !== 1 || !touch || !(leaf instanceof Element)) return;
     const owner = ownerAt(scope, leaf);
+    const action = owner && actionAt(owner);
+    const view = scope.ownerDocument.defaultView;
+    if (!owner || !action || !view || (paired && paired.action.deref() !== action)) return;
     const live = () =>
       scope.isConnected &&
       ownerAt(scope, leaf) === owner &&
+      actionAt(owner) === action &&
       !leaf.closest('[inert], [hidden], :disabled');
-    const view = scope.ownerDocument.defaultView;
-    if (!owner || !view || !live()) return;
+    if (!live()) return;
 
     cancelRef.current?.();
     const controller = new view.AbortController();

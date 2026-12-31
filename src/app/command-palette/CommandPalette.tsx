@@ -562,6 +562,7 @@ export function CommandPalette({
   const displayedSections = bridging ? previousSections : visibleSections;
   const threadTap = useIOSThreadTap(THREAD_OPTION, listScope, {
     paintOnly: bridging,
+    actionSelector: '[data-palette-action]',
     hold: (owner) => {
       const itemId = owner.getAttribute('data-item-id');
       const item = items.find(({ id }) => id === itemId);

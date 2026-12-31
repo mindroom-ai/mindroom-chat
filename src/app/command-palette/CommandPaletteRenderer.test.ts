@@ -229,6 +229,11 @@ const compatibilityClick = (target: Element) =>
       pointerType: 'mouse',
     })
   );
+const expireTap = () => {
+  act(() => {
+    vi.advanceTimersByTime(LONG_PRESS_MS + 60);
+  });
+};
 
 const tapAtAllThreadCutoff = (query = '') => {
   hotkeyState.ios = true;
@@ -333,11 +338,6 @@ describe('CommandPaletteRenderer', () => {
     sourceState.threads = [first, { ...second, sortRank: 3 }];
     store.showArrival();
     expect(options()).toEqual([neighbor, original]);
-    const expireTap = () => {
-      act(() => {
-        vi.advanceTimersByTime(LONG_PRESS_MS + 60);
-      });
-    };
     expireTap();
     expect(lift()).toBe(true);
     expect(compatibilityClick(neighbor!)).toBe(false);
@@ -468,43 +468,50 @@ describe('CommandPaletteRenderer', () => {
     }
   );
 
-  it('preserves a pressed desktop Messages option when Recall replaces the server hit', async () => {
-    const serverOpen = vi.fn(async () => true);
-    const openRecall = vi.fn(async () => true);
-    const recalled = { ...thread('$a', 1), onSelect: undefined, openRecall };
-    sourceState.messageItems = [
-      {
-        id: recalled.id,
-        kind: 'message',
-        senderName: 'Server title',
-        roomName: recalled.roomName,
-        snippet: recalled.summaryText,
-        highlights: [],
-        timestamp: 1_700_000_000_000,
-        openRecall: serverOpen,
-      },
-    ];
-    sourceState.messagesDone = true;
-    sourceState.recallPending = true;
-    const store = renderRenderer('all');
-    fireEvent.change(field(), { target: { value: 'Thread' } });
-    const option = within(dialog()).getByRole('option', { name: /Server title/ });
-    const group = option.closest('[role="group"]');
-    expect(group?.getAttribute('data-section')).toBe('messages');
-    fireEvent.mouseDown(option);
+  it.each([false, true])(
+    'preserves a mouse-pressed Messages option when Recall arrives (iOS: %s)',
+    async (ios) => {
+      hotkeyState.ios = ios;
+      const serverOpen = vi.fn(async () => true);
+      const openRecall = vi.fn(async () => true);
+      const recalled = { ...thread('$a', 1), onSelect: undefined, openRecall };
+      sourceState.messageItems = [
+        {
+          id: recalled.id,
+          kind: 'message',
+          senderName: 'Server title',
+          roomName: recalled.roomName,
+          snippet: recalled.summaryText,
+          highlights: [],
+          timestamp: 1_700_000_000_000,
+          openRecall: serverOpen,
+        },
+      ];
+      sourceState.messagesDone = true;
+      sourceState.recallPending = true;
+      const store = renderRenderer('all');
+      fireEvent.change(field(), { target: { value: 'Thread' } });
+      const option = within(dialog()).getByRole('option', { name: /Server title/ });
+      const group = option.closest('[role="group"]');
+      expect(group?.getAttribute('data-section')).toBe('messages');
+      const mouse = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+      fireEvent.pointerDown(option, mouse);
+      fireEvent.mouseDown(option);
 
-    sourceState.recalledThreads = [recalled];
-    sourceState.recallPending = false;
-    store.showArrival();
-    expect(within(dialog()).getByRole('option', { name: /Thread \$a/ })).toBe(option);
-    expect(option.closest('[role="group"]')).toBe(group);
-    expect(option.getAttribute('data-kind')).toBe('thread');
-    fireEvent.mouseUp(option);
-    fireEvent.click(option, { detail: 1 });
-    expect(serverOpen).not.toHaveBeenCalled();
-    expect(openRecall).toHaveBeenCalledOnce();
-    await waitFor(() => expect(store.get(commandPaletteOpenAtom)).toBeUndefined());
-  });
+      sourceState.recalledThreads = [recalled];
+      sourceState.recallPending = false;
+      store.showArrival();
+      expect(within(dialog()).getByRole('option', { name: /Thread \$a/ })).toBe(option);
+      expect(option.closest('[role="group"]')).toBe(group);
+      expect(option.getAttribute('data-kind')).toBe('thread');
+      fireEvent.pointerUp(option, mouse);
+      fireEvent.mouseUp(option);
+      fireEvent(option, new PointerEvent('click', { ...mouse, bubbles: true, detail: 1 }));
+      expect(serverOpen).not.toHaveBeenCalled();
+      expect(openRecall).toHaveBeenCalledOnce();
+      await waitFor(() => expect(store.get(commandPaletteOpenAtom)).toBeUndefined());
+    }
+  );
 
   it('drops a withdrawn Recall title without retargeting its tap or Enter in Messages', () => {
     hotkeyState.ios = true;
@@ -578,27 +585,48 @@ describe('CommandPaletteRenderer', () => {
     await waitFor(() => expect(store.get(commandPaletteOpenAtom)).toBeUndefined());
   });
 
-  it('does not transfer a local tap to a same-thread Recall match when the local title stops matching', () => {
-    hotkeyState.ios = true;
-    screenSizeState.value = 'Mobile';
-    const local = { ...thread('$a', 1), summaryText: 'Observatory' };
-    sourceState.threads = [local];
-    const store = renderRenderer('threads');
-    fireEvent.change(field(), { target: { value: 'Observatory' } });
-    const option = within(dialog()).getByRole('option', { name: /Observatory/ });
-    const lift = beginTouch(option);
+  it.each(['Recall', 'local again', 'Recall after expiry'])(
+    'discards a stale touch when a thread option changes source to %s',
+    async (source) => {
+      hotkeyState.ios = true;
+      screenSizeState.value = 'Mobile';
+      if (source === 'Recall after expiry') vi.useFakeTimers();
+      const local = { ...thread('$a', 1), summaryText: 'Observatory' };
+      sourceState.threads = [local];
+      const store = renderRenderer('threads');
+      fireEvent.change(field(), { target: { value: 'Observatory' } });
+      const result = () => within(dialog()).getByRole('option', { name: /Observatory/ });
+      const option = result();
+      const lift = beginTouch(option);
 
-    const openRecall = vi.fn(async () => true);
-    sourceState.threads = [{ ...local, summaryText: 'Bananas' }];
-    sourceState.recalledThreads = [{ ...local, onSelect: undefined, openRecall }];
-    store.showArrival();
-    expect(within(dialog()).getByRole('option', { name: /Observatory/ })).not.toBe(option);
-    expect(dialog()).not.toContain(option);
-    expect(lift()).toBe(true);
-    expect(openRecall).not.toHaveBeenCalled();
-    expect(local.onSelect).not.toHaveBeenCalled();
-    expect(store.get(commandPaletteOpenAtom)).toBe('threads');
-  });
+      const openRecall = vi.fn(async () => true);
+      sourceState.threads = [{ ...local, summaryText: 'Bananas' }];
+      sourceState.recalledThreads = [{ ...local, onSelect: undefined, openRecall }];
+      store.showArrival();
+      expect(result()).toBe(option);
+      if (source === 'local again') {
+        sourceState.threads = [local];
+        sourceState.recalledThreads = [];
+        store.showArrival();
+        expect(result()).toBe(option);
+      }
+      if (source === 'Recall after expiry') {
+        expireTap();
+        vi.useRealTimers();
+      }
+
+      expect(lift()).toBe(true);
+      expect(compatibilityClick(option)).toBe(false);
+      expect(openRecall).not.toHaveBeenCalled();
+      expect(local.onSelect).not.toHaveBeenCalled();
+      expect(store.get(commandPaletteOpenAtom)).toBe('threads');
+
+      expect(beginTouch(option)()).toBe(false);
+      expect(openRecall).toHaveBeenCalledTimes(source === 'local again' ? 0 : 1);
+      expect(local.onSelect).toHaveBeenCalledTimes(source === 'local again' ? 1 : 0);
+      await waitFor(() => expect(store.get(commandPaletteOpenAtom)).toBeUndefined());
+    }
+  );
 
   it('opens a recent thread when its title hydrates and another option appears during the tap', () => {
     hotkeyState.ios = true;
