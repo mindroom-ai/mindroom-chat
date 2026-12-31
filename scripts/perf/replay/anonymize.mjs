@@ -772,23 +772,25 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         loc.some((part) => baseKey(part) === 'tools' || part === 'io.mindroom.tool_trace'))
     ) {
       const handle = jsonObject(value);
+      // toolJobHandle.ts and subagentJobHints.ts read these fields; the rest is untyped tool output.
+      const fieldAliases = new Map();
       if (
         typeof handle?.job_id === 'string' &&
         handle.job_id &&
         typeof handle.tool === 'string' &&
         typeof handle.status === 'string'
       ) {
-        // toolJobHandle.ts reads these fields; the rest belongs to untyped tool output.
-        const fieldAliases = new Map([
-          ['job_id', scrub.id(handle.job_id)],
-          ['tool', scrub.tool(handle.tool)],
-          [
-            'status',
-            enumValues.status.test(handle.status) ? handle.status : scrub.text(handle.status, ctx),
-          ],
-        ]);
-        return scrub.text(value, ctx, { args: key === 'result_preview', fieldAliases });
+        fieldAliases.set('job_id', scrub.id(handle.job_id));
+        fieldAliases.set('tool', scrub.tool(handle.tool));
+        fieldAliases.set(
+          'status',
+          enumValues.status.test(handle.status) ? handle.status : scrub.text(handle.status, ctx)
+        );
       }
+      if (typeof handle?.subagent_id === 'string')
+        fieldAliases.set('subagent_id', scrub.id(handle.subagent_id));
+      if (fieldAliases.size)
+        return scrub.text(value, ctx, { args: key === 'result_preview', fieldAliases });
     }
     if (/^(?:filename|body|file)$/.test(key) && /^mindroom-paste-[\da-f]{6}\.txt$/.test(value))
       return scrub.pasteName(value);

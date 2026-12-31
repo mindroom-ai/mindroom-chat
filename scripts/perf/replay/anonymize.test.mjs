@@ -1122,6 +1122,60 @@ test('strict cloning treats extra job-handle output as free text', (t) => {
   assert.equal(trace.result_preview.split('\n').length, handle('running').split('\n').length);
 });
 
+test('keeps the subagent receipt fields the client reads', (t) => {
+  const subagent_id = '0123456789abcdef0123456789abcdef';
+  const { input, out } = fixture(t, {
+    extra: {
+      'io.mindroom.tool_trace': {
+        events: [
+          {
+            type: 'tool_call_completed',
+            tool_name: 'run_subagent',
+            args_preview:
+              'title=Orchid survey, model=orchid@high, minimal=true, background_after=0, SecretFlag=1, task=Count tulips',
+            result_preview: JSON.stringify({ subagent_id, SecretField: 'Tulip' }),
+          },
+          {
+            type: 'tool_call_completed',
+            tool_name: 'continue_subagent',
+            args_preview: `subagent_id=${subagent_id}, model=null, message=Tulip`,
+            result_preview: 'Tulip',
+          },
+        ],
+      },
+    },
+  });
+  anonymize({ in: input, out, seed: 45 });
+  const { primaryRoomId } = readJson(out, 'manifest.json');
+  const snapshot = readJson(out, 'snapshot.json');
+  const [run, next] =
+    snapshot.rooms[primaryRoomId].threads[0].content['io.mindroom.tool_trace'].events;
+  assert.match(
+    run.args_preview,
+    /^title=[^,]{13}, model=[\w./:@+-]{11}, minimal=true, background_after=\d, \w{10}=\d, task=[^,]{12}$/
+  );
+  const receipt = JSON.parse(run.result_preview);
+  assert.equal(Object.keys(receipt)[0], 'subagent_id');
+  assert.match(next.args_preview, /^subagent_id=\w{32}, model=null, message=\w{5}$/);
+  assert.equal(next.args_preview.slice(12, 44), receipt.subagent_id);
+  assert.notEqual(receipt.subagent_id, subagent_id);
+  assert.doesNotMatch(JSON.stringify([run, next]), /orchid|tulip|secret/i);
+  const names = () =>
+    Object.keys(compareBundles(input, out).differences).filter((kind) =>
+      /^(?:argument name|type) .*(?:args|result)_preview/.test(kind)
+    );
+  assert.deepEqual(names(), []);
+  run.args_preview = run.args_preview.replace('model=', 'mdole=');
+  run.result_preview = run.result_preview.replace('subagent_id', 'subagent_di');
+  fs.writeFileSync(path.join(out, 'snapshot.json'), JSON.stringify(snapshot));
+  assert.deepEqual(
+    names()
+      .map((kind) => kind.split(' ')[0])
+      .sort(),
+    ['argument', 'type']
+  );
+});
+
 test('scrubs nested free-form argument numbers without changing their printed length', (t) => {
   const arguments_ = { invoice: 84729651, options: [{ size: -102.75 }, 6.123e-18], count: 0 };
   const { input, out } = fixture(t, {

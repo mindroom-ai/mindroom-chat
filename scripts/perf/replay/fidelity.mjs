@@ -37,12 +37,16 @@ const schema = set(`
   revision owner name title result_preview workflow schedule_type execute_at scheduled_at created_at updated_at
   created_by cron_schedule cron_timezone minute hour day month weekday new_thread source_event_id thread_id
   snapshot delta sid seq reply run root parent pending_mid_turn tools md reasoning activity tool tool_name
-  tool_call_id job_id background_job_id result args_preview chars width height size w h duration
+  tool_call_id job_id subagent_id background_job_id result args_preview chars width height size w h duration
   approval_id args arguments full_arguments requested_at expires_at resolved_at granted_at approved_at revoked_at scheduled_for
   m.relates_to m.new_content m.relations m.thread m.replace m.reference m.annotation m.in_reply_to
   m.mentions m.direct m.receipt m.read m.read.private io.mindroom.long_text io.mindroom.stream_status
   io.mindroom.inline_media io.mindroom.ai_run io.mindroom.tool_trace io.mindroom.paste_attachment
 `);
+// Argument names read by src/app/messages/agent-run/LiveStepRow.tsx and subagentJobHints.ts.
+const ARGUMENT =
+  /(?:^|, )(command|args|path|file_path|file_name|query|pattern|url|question|prompt|task|title|model|agent_name|minimal|background_after)=/g;
+const argumentNames = (preview) => [...preview.matchAll(ARGUMENT)].map(([, name]) => name).join();
 const enumField = set(`
   type msgtype format membership join_rule history_visibility guest_access rel_type status state kind stage
   phase mode outcome decision action operation role encoding schedule_type mimetype alg kty v key_ops
@@ -112,7 +116,7 @@ function readProtocolJson(value, where) {
     const parsed = JSON.parse(value);
     if (
       /\.(?:workflow|state_key)$/.test(where) ||
-      (isRecord(parsed) && typeof parsed.job_id === 'string')
+      (isRecord(parsed) && typeof (parsed.job_id ?? parsed.subagent_id) === 'string')
     )
       return parsed;
   } catch {
@@ -456,6 +460,8 @@ export function compareBundles(sourceDir, cloneDir) {
     if (a.length !== b.length) differ('string length', where);
     if (a.split('\n').length !== b.split('\n').length) differ('line count', where);
     if (a !== b && isEnum(where)) differ('protocol enum', where);
+    if (where.endsWith('.args_preview') && argumentNames(a) !== argumentNames(b))
+      differ('argument name', where);
     if (IDENTIFIER.test(a)) {
       const known = aliases.forward.get(a) ?? b;
       const origin = aliases.backward.get(b) ?? a;
