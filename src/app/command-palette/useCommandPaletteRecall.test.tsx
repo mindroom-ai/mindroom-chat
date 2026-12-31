@@ -112,6 +112,7 @@ const renderRecall = (
     semanticRooms: () => [],
     semanticCandidates: async () => ({ entries: [], next: undefined }),
     current: (entry) => entries.get(entry.key) === entry && !stale.has(entry),
+    semanticCurrent: (entry) => history.current(entry) && !entry.encrypted,
     coverage: () => ({
       rooms: 1,
       titles: 0,
