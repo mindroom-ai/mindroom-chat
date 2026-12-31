@@ -109,6 +109,7 @@ const renderRecall = (
     },
     resolve: async (keys) =>
       new Map(keys.flatMap((key) => (entries.has(key) ? [[key, entries.get(key)!] as const] : []))),
+    revalidateMembership: async () => {},
     semanticRooms: () => [],
     semanticCandidates: async () => ({ entries: [], next: undefined }),
     current: (entry) => entries.get(entry.key) === entry && !stale.has(entry),

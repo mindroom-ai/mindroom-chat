@@ -129,12 +129,12 @@ The search worker keeps compact keyword postings and phrase positions for positi
 Readable encrypted or unconfirmed history uses the bounded memory index instead.
 Both partitions share keyword ranking, and the client verifies the original target under the current room lease before opening it.
 Clean opens reuse the room manifests without scanning or preparing downloaded history again.
-Search reads postings in bounded windows and retrieves projected text and thread context for the results it needs.
+Compact postings can leave matches unresolved, so search verifies them in bounded batches of projected text before final ranking and hydrates only winners and their thread context for the UI.
 Committed source changes retire stale projections in the same transaction and journal the affected targets for incremental replay, even when search is closed.
 Cache pages and committed changes can fill gaps without fetching history on a keystroke.
 Search reads the account's message cache for currently joined rooms, using the same redactions and edits as the timelines.
 Leaving or losing a room removes its results and deletes its search derivatives without clearing the downloaded messages.
-Downloaded messages are searchable again after rejoining.
+An account-local membership fence blocks keyword and Meaning search for that room, even in a stale offline tab, until the server confirms the account has rejoined after the recorded loss.
 Search and Offline settings both count history as complete only when the download reaches the start and there is no sync gap.
 
 The v10 cache adds one optional vector store for meaning search, keyed by room, canonical result and passage offset.

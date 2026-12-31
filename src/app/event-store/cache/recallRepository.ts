@@ -30,7 +30,7 @@ import { requestResult, transactionComplete } from './db/cacheStorePages';
 import { loadKnownRedactedRelationEventIds } from './db/cacheStoreRedactions';
 import { recallRawEvidence } from './recallEvidence';
 import { recallTargetKey, type KeywordEntry, type KeywordRoom } from './keywordEntries';
-export { discardRecallRoom };
+export { discardRecallRoom, readRecallMembershipLoss, readRecallMembershipLosses };
 import { isEncryptedRoom } from './db/cacheStoreEncryption';
 import { maybeScheduleEvictionCheck } from './db/cacheEviction';
 import { adjustRecallBytes } from './db/cacheStoreLedger';
@@ -45,6 +45,7 @@ import {
   type CachedThreadSummaryRecord,
   RECALL_VECTORS_STORE,
   RECALL_ENCRYPTION_SCOPE,
+  recallMembershipKey,
   META_STORE,
   EMBEDDED_EVENTS_STORE,
   EMBED_REPLACEMENT,
@@ -62,6 +63,8 @@ import {
 
 import {
   discardRecallRoom,
+  readRecallMembershipLoss,
+  readRecallMembershipLosses,
   openRecallVectorStore,
   enqueueRecallVectorWork,
   recallVectorCost,
@@ -116,6 +119,8 @@ export const subscribeHistoryCacheChanges = (
             removed: safeIds(data.removed),
             coverageChanged: data.coverageChanged === true,
             plaintextScrub: data.plaintextScrub === true,
+            membershipLost:
+              typeof data.membershipLost === 'boolean' ? data.membershipLost : undefined,
           });
       };
   }
@@ -360,10 +365,12 @@ const writeRecallVectorsTxn = (
       removed: meta.getKey(buildRedactedRelationMetaKey(roomId, id)),
     }));
     const encryption = meta.getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE));
-    let remaining = requests.length + 1;
+    const left = meta.getKey(recallMembershipKey(roomId));
+    let remaining = requests.length + 2;
     let accepted = false;
     const verify = () => {
-      if (--remaining || encryption.result !== undefined || !current()) return;
+      if (--remaining || encryption.result !== undefined || left.result !== undefined || !current())
+        return;
       if (
         !requests.every(({ proof, copies, root, removed }) => {
           if (removed.result !== undefined) return false;
@@ -405,6 +412,7 @@ const writeRecallVectorsTxn = (
     };
     // Requests are issued in order. Each final getKey follows the two reads it guards.
     encryption.onsuccess = verify;
+    left.onsuccess = verify;
     requests.forEach(({ removed }) => {
       removed.onsuccess = verify;
     });

@@ -24,6 +24,8 @@ import {
   isConfirmedPlaintextRoom,
   openRecallKeywordHistory,
   readCachedRedactedEventIds,
+  readRecallMembershipLoss,
+  readRecallMembershipLosses,
   subscribeHistoryCacheChanges,
   type KeywordTimeCursor,
   type RecallKeywordHistoryAccess,
@@ -150,6 +152,8 @@ export function startRecallHistory(
   const { signal } = controller;
   const keywordActive = () => !signal.aborted && (keywordConsent?.current() ?? true);
   const rooms = new Map<string, RoomScan>();
+  const fenced = new Set<string>();
+  let membershipCheck: Promise<void> | undefined;
   const scrubbed = new WeakSet<Room>();
   const entries = new Map<string, RecallEntry>();
   const hydrated = new WeakMap<RecallEntry, { scan: RoomScan; manifest: string; epoch?: number }>();
@@ -329,7 +333,8 @@ export function startRecallHistory(
     });
     const seedRooms: (() => void)[] = [];
     for (const room of mx.getRooms()) {
-      if (rooms.has(room.roomId) || !recallRoomVisible(mx, room)) continue;
+      if (rooms.has(room.roomId) || fenced.has(room.roomId) || !recallRoomVisible(mx, room))
+        continue;
       if (scrubbed.has(room) && !room.hasEncryptionStateEvent()) continue;
       const { roomId } = room;
       const removed = new Set<string>();
@@ -388,6 +393,37 @@ export function startRecallHistory(
     schedule();
     changed();
   };
+  const revalidateMembership = () => {
+    if (membershipCheck) return membershipCheck;
+    const check: Promise<void> = readRecallMembershipLosses(sessionId)
+      .then((losses) => {
+        if (!losses || signal.aborted || membershipCheck !== check) return;
+        const next = new Set(losses.map(({ roomId }) => roomId));
+        let changed = false;
+        for (const id of fenced) {
+          if (!next.has(id)) {
+            fenced.delete(id);
+            changed = true;
+          }
+        }
+        for (const id of next) {
+          fenced.add(id);
+          const scan = rooms.get(id);
+          if (scan) {
+            dropRoom(scan);
+            changed = true;
+          }
+        }
+        if (changed) refreshRooms();
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (membershipCheck === check) membershipCheck = undefined;
+      });
+    return (membershipCheck = check);
+  };
+  const initialMembership = revalidateMembership();
+
   const markStale = (scan: RoomScan, disk: Disk) => {
     if (disk.conflict === 'epoch') return false;
     disk.conflict = 'epoch';
@@ -696,7 +732,8 @@ export function startRecallHistory(
   };
   const init = async (scan: RoomScan) => {
     scan.initialized = true;
-    if (!scan.confirmed) return;
+    await initialMembership;
+    if (!roomCurrent(scan) || !scan.confirmed) return;
     const store = await openStorage();
     if (!store || !roomCurrent(scan)) return;
     const signature = await keywordSignature(ignored);
@@ -707,6 +744,7 @@ export function startRecallHistory(
       () => keywordActive() && roomCurrent(scan),
       trust
     );
+    if (!state) await revalidateMembership();
     if (!state || !roomCurrent(scan)) return;
     scan.disk = { store, state, trust, check: true, ramAfter: [0] };
     mask(scan, scan.pending);
@@ -944,7 +982,8 @@ export function startRecallHistory(
       const [basis, dirty] = await store.roomWork(roomId, DISK_PAGE);
       if (!roomCurrent(scan)) return false;
       if (!basis || basis.signature !== disk.state.signature) {
-        fallback(scan);
+        await revalidateMembership();
+        if (roomCurrent(scan)) fallback(scan);
         return false;
       }
       if (parkForPeerEpoch(scan, disk, basis)) return reclaim();
@@ -1148,6 +1187,7 @@ export function startRecallHistory(
         }
         if ((scan.retryAt ?? 0) <= Date.now()) scan.retryAt = undefined;
       } catch {
+        await revalidateMembership();
         if (roomCurrent(scan)) {
           if (scan.disk) fallback(scan);
           ids.forEach((id) => scan.pending.add(id));
@@ -1173,8 +1213,17 @@ export function startRecallHistory(
   };
   const unregisterChanges = subscribeHistoryCacheChanges(
     sessionId,
-    ({ roomId, ids, removed, coverageChanged, plaintextScrub }) => {
+    ({ roomId, ids, removed, coverageChanged, plaintextScrub, membershipLost }) => {
       const scan = rooms.get(roomId);
+      if (membershipLost !== undefined) {
+        // A read started before this commit must not reopen the room.
+        membershipCheck = undefined;
+        if (membershipLost) fenced.add(roomId);
+        if (scan) dropRoom(scan);
+        void revalidateMembership();
+        refreshRooms();
+        return;
+      }
       if (plaintextScrub) {
         // Do not rebuild stale plaintext or tear down an already encrypted RAM index.
         if (scan?.encrypted && roomCurrent(scan)) return;
@@ -1338,6 +1387,8 @@ export function startRecallHistory(
   };
   const search = async (query: RecallQuery, titlesOnly: boolean, activate = false) => {
     if (!keywordActive()) return undefined;
+    await revalidateMembership();
+    if (!keywordActive()) return undefined;
     const visibility = visibilityRevision;
     const visibleAction = activate && query.terms.length && document.visibilityState === 'visible';
     const result = await worker.send({ action: 'search', query, titlesOnly });
@@ -1390,6 +1441,7 @@ export function startRecallHistory(
             const entry = entries.get(key);
             return entry ? [[key, entry] as const] : [];
           });
+      await revalidateMembership();
       return new Map(
         [...rows].flatMap(([key, entry]) => {
           const eligible = entries.get(key) === entry ? current(entry) : !!accept(entry);
@@ -1397,6 +1449,7 @@ export function startRecallHistory(
         })
       );
     } catch {
+      await revalidateMembership();
       selected.forEach(({ scan }) => {
         if (roomCurrent(scan)) fallback(scan);
       });
@@ -1409,6 +1462,7 @@ export function startRecallHistory(
     const { store, manifests, accept } = storageSnapshot(true);
     if (!store) return { entries: [], next: undefined };
     const { entries, next } = await store.newestEntries(manifests, DISK_PAGE, before);
+    await revalidateMembership();
     return { entries: entries.flatMap((entry) => accept(entry) ?? []), next };
   };
   const stop = () => {
@@ -1444,6 +1498,7 @@ export function startRecallHistory(
     resolve,
     semanticRooms,
     semanticCandidates,
+    revalidateMembership,
     coverage: (): RecallCoverage => ({
       rooms: rooms.size,
       titles:
@@ -1467,13 +1522,18 @@ export function startRecallHistory(
     evidence: async (entry: RecallEntry) => {
       const scan = rooms.get(entry.roomId);
       if (!scan || !semanticCurrent(entry) || !entry.evidenceStamp) return undefined;
-      const [raw, redacted, currentRow] = await Promise.all([
+      const [raw, redacted, currentRow, lost] = await Promise.all([
         scan.sources.read(entry.sourceIds),
         readCachedRedactedEventIds(sessionId, entry.roomId, entry.sourceIds),
         scan.disk && hydrated.has(entry)
           ? diskEntries(scan, [entry.eventId]).then((rows) => sameEntry(entry, rows.get(entry.key)))
           : undefined,
+        readRecallMembershipLoss(sessionId, entry.roomId),
       ]);
+      if (lost !== undefined) {
+        await revalidateMembership();
+        return undefined;
+      }
       if (
         currentRow === false ||
         !semanticCurrent(entry) ||

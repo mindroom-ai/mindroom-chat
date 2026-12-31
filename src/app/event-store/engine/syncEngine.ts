@@ -18,7 +18,12 @@ import type {
 } from 'matrix-js-sdk';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
-import { discardRecallRoom, purgeRecallVectors } from '../cache/db/cacheStoreRecall';
+import {
+  clearRecallMembershipLosses,
+  discardRecallRoom,
+  purgeRecallVectors,
+  readRecallMembershipLosses,
+} from '../cache/db/cacheStoreRecall';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
@@ -216,7 +221,61 @@ export const createSyncEngine = ({
     }
   };
 
-  const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current) => {
+  let recheckMembership: ((retryOnly?: boolean) => void) | undefined;
+  const membershipRecheck = () => {
+    let pending = false;
+    let again = false;
+    let retry = false;
+    const active = () => recheckMembership === check;
+    const verify = async () => {
+      const losses = await readRecallMembershipLosses(sessionId);
+      if (!active() || !losses?.length) return;
+      const joined = new Map<string, Room>();
+      const asked = losses.filter(({ roomId }) => {
+        const room = mx.getRoom(roomId);
+        if (!room || !matchesEnum(room.getMyMembership(), KnownMembership.Join)) return false;
+        joined.set(roomId, room);
+        return true;
+      });
+      if (!asked.length) return;
+      const { joined_rooms } = await mx.getJoinedRooms();
+      const confirmed = new Set(joined_rooms);
+      await clearRecallMembershipLosses(
+        sessionId,
+        asked.filter(({ roomId }) => confirmed.has(roomId)),
+        (roomId) =>
+          active() &&
+          mx.getRoom(roomId) === joined.get(roomId) &&
+          matchesEnum(joined.get(roomId)?.getMyMembership(), KnownMembership.Join)
+      );
+    };
+    const check = (retryOnly = false) => {
+      if (retryOnly && !retry) return;
+      if (pending) {
+        again = true;
+        return;
+      }
+      retry = false;
+      pending = true;
+      // One transient failure can retry on the next real batch without polling.
+      void verify()
+        .catch(() => {
+          retry = !retryOnly;
+        })
+        .finally(() => {
+          pending = false;
+          if (again && active()) {
+            again = false;
+            check();
+          }
+        });
+    };
+    return check;
+  };
+
+  const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current, previous, data) => {
+    if (current === SyncState.Syncing && data?.nextSyncToken)
+      recheckMembership?.(previous === current);
     const enteredLiveMode = !liveMode && isLiveSyncState(current);
     if (enteredLiveMode) liveMode = true;
     const prepared = current === SyncState.Prepared;
@@ -241,9 +300,10 @@ export const createSyncEngine = ({
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      void discardRecallRoom(sessionId, room.roomId).catch(() => undefined);
+      void discardRecallRoom(sessionId, room.roomId, true).catch(() => undefined);
       if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
     }
+    if (isJoined && !wasJoined && mx.getSyncState() === SyncState.Syncing) recheckMembership?.();
     if (liveMode && isJoined !== wasJoined) offline.recheck();
   };
 
@@ -377,6 +437,12 @@ export const createSyncEngine = ({
     if (before && before !== room)
       void purgeRecallVectors(sessionId, room.roomId).catch(() => undefined);
     trackedRooms.set(room.roomId, room);
+    if (
+      before !== room &&
+      matchesEnum(room.getMyMembership?.(), KnownMembership.Join) &&
+      mx.getSyncState() === SyncState.Syncing
+    )
+      recheckMembership?.();
     if (before !== room && room.hasEncryptionStateEvent?.())
       void scrubAllThreadsPlaintext(sessionId, room.roomId);
   };
@@ -389,7 +455,7 @@ export const createSyncEngine = ({
     }
   };
   const handleDeleteRoom = (roomId: string) => {
-    void discardRecallRoom(sessionId, roomId).catch(() => undefined);
+    void discardRecallRoom(sessionId, roomId, true).catch(() => undefined);
     void discardAllThreadsRoom(sessionId, roomId);
     clearKnownRoomEvents(roomId);
     trackedRooms.delete(roomId);
@@ -403,6 +469,8 @@ export const createSyncEngine = ({
     activeEngineStops.set(mx, stop);
     started = true;
     mx.getRooms?.().forEach(trackRoom);
+    recheckMembership = membershipRecheck();
+    if (mx.getSyncState() === SyncState.Syncing) recheckMembership();
     mx.on(ClientEvent.Room, trackRoom);
     mx.on(ClientEvent.Room, effectiveGapTracker.handleRoomStored);
     mx.on(ClientEvent.NewJoinedRoomTimeline, effectiveGapTracker.handleNewJoinedRoom);
@@ -453,6 +521,7 @@ export const createSyncEngine = ({
   const stop = () => {
     if (!started) return;
     started = false;
+    recheckMembership = undefined;
     if (activeEngineStops.get(mx) === stop) activeEngineStops.delete(mx);
 
     try {

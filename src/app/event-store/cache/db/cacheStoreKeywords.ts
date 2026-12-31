@@ -30,6 +30,7 @@ import {
   META_STORE,
   ROOM_LEDGER_STORE,
   RECALL_ENCRYPTION_SCOPE,
+  recallMembershipKey,
   roomPrefixRange,
   type CachedEventRecord,
   type CachedMetaRecord,
@@ -175,15 +176,15 @@ export async function beginKeywordRoom(
   const txn = db.transaction([...KEYWORD_STORES, META_STORE, ROOM_LEDGER_STORE], 'readwrite');
   const done = transactionComplete(txn);
   void done.catch(() => undefined);
-  const [previous, currentGate, encrypted] = await Promise.all([
+  const meta = txn.objectStore(META_STORE);
+  const [previous, currentGate, encrypted, left] = await Promise.all([
     getKeywordRoom(txn, roomId),
     keywordGateCurrent(txn, gate),
-    requestResult(
-      txn.objectStore(META_STORE).getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE))
-    ),
+    requestResult(meta.getKey(buildMetaKey(roomId, RECALL_ENCRYPTION_SCOPE))),
+    requestResult(meta.getKey(recallMembershipKey(roomId))),
   ]);
   let result: KeywordRoom | undefined;
-  if (!encrypted && currentGate && confirmed()) {
+  if (!encrypted && !left && currentGate && confirmed()) {
     if (previous?.signature === signature) {
       result = await reconcileKeywordTrust(txn, previous, trust);
     } else {

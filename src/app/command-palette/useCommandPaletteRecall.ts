@@ -285,6 +285,7 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       if (threadName !== undefined) threadRootId = rootId;
     }
     const select = async () => {
+      await history.revalidateMembership();
       const opened = await open(
         entry.roomId,
         {

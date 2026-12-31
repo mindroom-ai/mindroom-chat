@@ -1077,7 +1077,10 @@ it.each(['leave', 'ban', 'delete'] as const)(
   'drops results on %s and rescans retained downloads after rejoining',
   async (loss) => {
     const roomId = '!retained:example.test';
-    const mx = createClient({ baseUrl: 'https://replacement.example.test', userId: viewer });
+    const mx = createClient({ baseUrl: `https://rejoin-${loss}.example.test`, userId: viewer });
+    vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+    const proof = deferred<{ joined_rooms: string[] }>();
+    const server = vi.spyOn(mx, 'getJoinedRooms').mockReturnValue(proof.promise);
     const room = new Room(roomId, mx, viewer);
     const join = (id: string, ts: number) => {
       room.currentState.setStateEvents([
@@ -1132,6 +1135,9 @@ it.each(['leave', 'ban', 'delete'] as const)(
       expect(history.entries.size).toBe(0);
       mx.store.storeRoom(room);
       join('$rejoined', 2);
+      await vi.waitFor(() => expect(server).toHaveBeenCalledOnce());
+      await expectPassages(0);
+      proof.resolve({ joined_rooms: [roomId] });
       await expectPassages(1);
 
       await clearRoomCachedContent(sessionId, roomId);

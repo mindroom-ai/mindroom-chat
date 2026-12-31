@@ -1,3 +1,4 @@
+import { randomUuid } from '../../../lib/randomUuid';
 import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import {
   dirtyKeywordSources,
@@ -9,7 +10,12 @@ import { enqueueCacheWork } from './cacheScheduler';
 import { openCacheStore } from './cacheStoreDb';
 import { adjustRecallBytes } from './cacheStoreLedger';
 import { requestResult, transactionComplete } from './cacheStorePages';
-import { META_STORE, RECALL_VECTORS_STORE, ROOM_LEDGER_STORE } from './cacheStoreSchema';
+import {
+  META_STORE,
+  recallMembershipKey,
+  RECALL_VECTORS_STORE,
+  ROOM_LEDGER_STORE,
+} from './cacheStoreSchema';
 
 export type CachedRecallVector = {
   roomId: string;
@@ -117,7 +123,53 @@ export async function invalidateRecallSources(
   targets.forEach((id) => ids.add(id));
 }
 
-export function discardRecallRoom(sessionId: string, roomId: string) {
+type MembershipLoss = { metaKey: string; roomId: string; generation: string };
+
+export async function readRecallMembershipLosses(sessionId: string) {
+  const db = await openCacheStore(sessionId, false);
+  if (!db) return;
+  const range = IDBKeyRange.bound(recallMembershipKey(''), recallMembershipKey('\uffff'));
+  return requestResult<MembershipLoss[]>(
+    db.transaction(META_STORE).objectStore(META_STORE).getAll(range)
+  );
+}
+
+export async function readRecallMembershipLoss(sessionId: string, roomId: string) {
+  const db = await openCacheStore(sessionId, false);
+  if (!db) throw new Error('History cache unavailable');
+  return requestResult(
+    db.transaction(META_STORE).objectStore(META_STORE).getKey(recallMembershipKey(roomId))
+  );
+}
+
+/** Only clear the loss generation that preceded the joined-rooms request. */
+export async function clearRecallMembershipLosses(
+  sessionId: string,
+  confirmed: MembershipLoss[],
+  current: (roomId: string) => boolean
+) {
+  if (!confirmed.length) return;
+  const db = await openCacheStore(sessionId, false);
+  if (!db) return;
+  const txn = db.transaction(META_STORE, 'readwrite');
+  const done = transactionComplete(txn);
+  const meta = txn.objectStore(META_STORE);
+  const cleared: string[] = [];
+  for (const { metaKey, generation, roomId } of confirmed) {
+    const get = meta.get(metaKey);
+    get.onsuccess = () => {
+      if ((get.result as MembershipLoss | undefined)?.generation !== generation || !current(roomId))
+        return;
+      meta.delete(metaKey);
+      cleared.push(roomId);
+    };
+  }
+  await done;
+  for (const roomId of cleared)
+    notifyHistoryCacheChange(sessionId, { roomId, ids: null, membershipLost: false });
+}
+
+export function discardRecallRoom(sessionId: string, roomId: string, membershipLost?: true) {
   const task = openCacheStore(sessionId, false).then(async (db) => {
     if (!db) return;
     const txn = db.transaction(
@@ -126,9 +178,15 @@ export function discardRecallRoom(sessionId: string, roomId: string) {
     );
     const done = transactionComplete(txn);
     void done.catch(() => undefined);
+    if (membershipLost)
+      txn.objectStore(META_STORE).put({
+        metaKey: recallMembershipKey(roomId),
+        roomId,
+        generation: randomUuid(),
+      } satisfies MembershipLoss);
     adjustRecallBytes(txn, roomId, await scrubRecallRoom(txn, roomId));
     await done;
-    notifyHistoryCacheChange(sessionId, { roomId, ids: null });
+    notifyHistoryCacheChange(sessionId, { roomId, ids: null, membershipLost });
   });
   return trackPurge(sessionId, task);
 }

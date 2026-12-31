@@ -2376,3 +2376,91 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
     removeSession(session);
   }
 });
+
+it.each([false, true])(
+  'fences a stale peer after membership loss (missed notice: %s)',
+  async (missed) => {
+    const base = `https://membership-fence-${missed}.example.test`;
+    const owner = fakeClient([quiet, active], false, base);
+    const peer = fakeClient([quiet, active], false, base);
+    const engine = createSyncEngine({ mx: owner.mx });
+    const session = engine.sessionId;
+    const query = parseRecallQuery('othertab');
+    const left = raw(quiet, '$left', 'othertab retained');
+    const keep = raw(active, '$keep', 'othertab accessible');
+    const leftKey = recallTargetKey('message', quiet, left.event_id);
+    const keepKey = recallTargetKey('message', active, keep.event_id);
+    await saveRoomEventsToCacheCommitted(session, quiet, [left]);
+    await saveRoomEventsToCacheCommitted(session, active, [keep]);
+    const history = start(peer.mx, session);
+    engine.start();
+    try {
+      await settled(history);
+      const held = (await history.resolve([leftKey], true)).get(leftKey)!;
+      expect(history.current(held)).toBe(true);
+      expect(await history.evidence(held)).toBeDefined();
+      const disk = (await store.openRecallKeywordHistory(session))!;
+      const notify = missed
+        ? vi.spyOn(historyChanges, 'notifyHistoryCacheChange').mockImplementation(() => {})
+        : undefined;
+      const room = owner.rooms[0]!;
+      room.updateMyMembership(KnownMembership.Leave);
+      owner.mx.emit(RoomEvent.MyMembership, room, KnownMembership.Leave, KnownMembership.Join);
+      await vi.waitFor(async () => expect((await disk.roomWork(quiet, 1))[0]).toBeUndefined());
+      expect(peer.rooms[0]!.getMyMembership()).toBe(KnownMembership.Join);
+      if (!missed) expect(history.current(held)).toBe(false);
+      expect(await history.evidence(held)).toBeUndefined();
+      expect(history.semanticCurrent(held)).toBe(false);
+      expect(await searchRanks(history, query, false)).toMatchObject([{ key: keepKey }]);
+      expect([...(await history.resolve([leftKey, keepKey], true))].map(([key]) => key)).toEqual([
+        keepKey,
+      ]);
+      expect(history.semanticRooms()).toEqual([active]);
+      history.stop();
+
+      // A restarted peer has neither the post-commit notice nor the optional keyword store.
+      const unavailable = vi.spyOn(store, 'openRecallKeywordHistory').mockResolvedValue(undefined);
+      const restarted = start(peer.mx, session);
+      try {
+        await settled(restarted);
+        expect(await searchRanks(restarted, query, false)).toMatchObject([{ key: keepKey }]);
+        expect((await disk.roomWork(quiet, 1))[0]).toBeUndefined();
+        expect((await source.loadRoomOfflineEventBatch(session, quiet)).events).toMatchObject([
+          left,
+        ]);
+        vi.spyOn(owner.mx, 'getJoinedRooms').mockResolvedValue({ joined_rooms: [quiet, active] });
+        room.updateMyMembership(KnownMembership.Join);
+        owner.mx.emit(RoomEvent.MyMembership, room, KnownMembership.Join, KnownMembership.Leave);
+        await vi.waitFor(async () => {
+          const reopened = await searchRanks(restarted, query, false);
+          expect(reopened?.map(({ key }) => key).sort()).toEqual([leftKey, keepKey].sort());
+        });
+      } finally {
+        restarted.stop();
+        unavailable.mockRestore();
+        notify?.mockRestore();
+      }
+    } finally {
+      history.stop();
+      engine.stop();
+    }
+  }
+);
+
+it('can rebuild a joined room after ordinary history derivative discard', async () => {
+  const session = 'ordinary-recall-discard';
+  const { mx } = fakeClient([quiet]);
+  const query = parseRecallQuery('ordinary');
+  await saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$keep', 'ordinary history')]);
+  const history = start(mx, session);
+  try {
+    await settled(history);
+    const ranks = await searchRanks(history, query, false);
+    expect(ranks).toHaveLength(1);
+    await store.discardRecallRoom(session, quiet);
+    await settled(history);
+    expect(await searchRanks(history, query, false)).toEqual(ranks);
+  } finally {
+    history.stop();
+  }
+});

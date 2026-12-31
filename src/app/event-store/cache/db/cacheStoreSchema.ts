@@ -316,6 +316,9 @@ export const buildEventCacheKey = (roomId: string, scope: string, eventId: strin
 
 export const buildMetaKey = (roomId: string, scope: string): string => `${roomId}|${scope}`;
 
+// Outside ordinary room eviction's key range; clearing downloaded data is not a rejoin.
+export const recallMembershipKey = (roomId: string) => buildMetaKey('__recall_membership', roomId);
+
 export const buildEmbeddedEventKey = (
   roomId: string,
   embeddedEventId: string,
