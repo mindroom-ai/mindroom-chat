@@ -12,7 +12,7 @@ import {
   rowIndexOfLoaded,
   rowRangeOfLoaded,
   viewMembershipFolds,
-  type MembershipFold,
+  type FoldSpan,
 } from './membershipFolds';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
@@ -64,7 +64,7 @@ type TileOptions = {
   stateRange?: TimelineRange;
   /** The read marker's place in the loaded timeline, where each loaded row is at its index. */
   readUptoAbsoluteIndex?: number;
-  toggle?: (fold: MembershipFold) => void;
+  toggle?: (fold: FoldSpan) => void;
 };
 
 /**

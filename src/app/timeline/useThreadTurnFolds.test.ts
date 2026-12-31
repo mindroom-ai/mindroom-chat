@@ -6,9 +6,9 @@ import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import type { ThreadReadingMemory } from './roomTimelineScroll';
+import { isTurnCard } from './threadTurnFolds';
 import {
   isTurnAnswer,
-  isTurnCard,
   startsTurn,
   turnAnswerRank,
   turnRowWaits,

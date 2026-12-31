@@ -449,6 +449,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('room/dialog/triggers', t('roomTriggers.title'))
     ),
     guide(
+      'quiet-agent-replies',
+      'automation',
+      'How do I see what an agent did when there was nothing to report?',
+      `Press the “${t('mindroomUi.messages.silentRun.nothingToReport')}” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.`,
+      ['quiet check', 'no reply', 'tool work']
+    ),
+    guide(
       'edit-delete-message',
       'messages',
       'How do I edit or delete a message?',

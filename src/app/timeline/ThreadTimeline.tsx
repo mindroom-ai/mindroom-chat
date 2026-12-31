@@ -143,6 +143,7 @@ import {
   createGroupedTurnContentLookup,
   isSilentScheduledWake,
   usePluginGroupPlan,
+  keepsGroupedSourceRow,
 } from './pluginMessageGroups';
 import { isTurnAnswer, useThreadTurnFolds } from './useThreadTurnFolds';
 import {
@@ -1006,42 +1007,39 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     threadState.thread,
   ]);
-  const pluginGroups = usePluginGroupPlan(
-    useMemo(
-      () => ({
-        ...shelfRows,
-        ...baseRowPlans,
-        threadId,
-        pasteAttachments,
-        attachmentSends,
-        secretRequestPlan,
-        workflowRunShelves,
-        editingEventId: feature.editingEventId,
-        isQuietMarker: isTurnQuietMarker,
-        isFoldBreak: (id: string) => {
-          // Even an inlined secret request can own a closed TurnBreak.
-          return silentRuns?.breaks.has(id) || drawnSecretRequestIds.has(id);
-        },
-        hasThreadReplies: (id: string) => (room.getThread(id)?.length ?? 0) > 0,
-      }),
-      [
-        drawnSecretRequestIds,
-        shelfRows,
-        baseRowPlans,
-        threadId,
-        pasteAttachments,
-        attachmentSends,
-        secretRequestPlan,
-        workflowRunShelves,
-        feature.editingEventId,
-        isTurnQuietMarker,
-        silentRuns,
-        room,
-      ]
-    ),
-    !findSearching,
-    collectBreakBeforeEventIds
+  const groupRows = useMemo(
+    () => ({
+      ...shelfRows,
+      ...baseRowPlans,
+      threadId,
+      pasteAttachments,
+      attachmentSends,
+      secretRequestPlan,
+      workflowRunShelves,
+      editingEventId: feature.editingEventId,
+      isQuietMarker: isTurnQuietMarker,
+      isFoldBreak: (id: string) => {
+        // Even an inlined secret request can own a closed TurnBreak.
+        return silentRuns?.breaks.has(id) || drawnSecretRequestIds.has(id);
+      },
+      hasThreadReplies: (id: string) => (room.getThread(id)?.length ?? 0) > 0,
+    }),
+    [
+      drawnSecretRequestIds,
+      shelfRows,
+      baseRowPlans,
+      threadId,
+      pasteAttachments,
+      attachmentSends,
+      secretRequestPlan,
+      workflowRunShelves,
+      feature.editingEventId,
+      isTurnQuietMarker,
+      silentRuns,
+      room,
+    ]
   );
+  const pluginGroups = usePluginGroupPlan(groupRows, !findSearching, collectBreakBeforeEventIds);
   const getTurnRowContent = useMemo(
     () => createGroupedTurnContentLookup(getRowContent, pluginGroups),
     [getRowContent, pluginGroups]
@@ -1105,6 +1103,22 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]
   );
   const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
+  const quiet = useMemo(
+    () => ({
+      room,
+      mx,
+      timelineSetFor: groupRows.timelineSetFor,
+      pinnedIds: groupRows.pinnedIds,
+      isSkipped: scheduledTurns.isSkipped,
+      breakBefore: (_event: MatrixEvent, index: number) => index - 1 === threadLoadOlderAt,
+      audits: silentRuns,
+      protects: (event: MatrixEvent, id: string) =>
+        groupRows.forkPrefixEventIds.has(id) ||
+        !!pluginGroups?.byAnchor.has(id) ||
+        keepsGroupedSourceRow(groupRows, event, id),
+    }),
+    [groupRows, mx, pluginGroups, room, scheduledTurns, silentRuns, threadLoadOlderAt]
+  );
   const turnFolds = useThreadTurnFolds({
     room,
     threadId,
@@ -1118,6 +1132,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     backgroundState,
     readingMemory: threadReadingMemory,
     scheduled: scheduledTurns,
+    quiet,
     revealTarget: focusToken.current?.item ?? routeFoldTarget,
   });
   const timelineAtLiveEnd = isTimelineAtLiveEnd({

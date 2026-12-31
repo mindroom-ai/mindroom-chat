@@ -7912,6 +7912,18 @@
       "question": "What is the difference between pinning a message and pinning a thread?"
     },
     {
+      "answer": "Press the “nothing to report” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.",
+      "group": "automation",
+      "id": "quiet-agent-replies",
+      "keywords": [
+        "quiet check",
+        "no reply",
+        "tool work"
+      ],
+      "links": [],
+      "question": "How do I see what an agent did when there was nothing to report?"
+    },
+    {
       "answer": "Open the room menu (“More Options”, ⋮) and choose Room Settings → General. Press “Edit” to change the name or topic, then “Save”; use “Upload” for the picture. These buttons only appear if you are allowed to change them.",
       "group": "rooms-and-spaces",
       "id": "rename-room",
