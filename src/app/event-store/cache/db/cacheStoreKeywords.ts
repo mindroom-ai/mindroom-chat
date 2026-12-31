@@ -5,6 +5,7 @@ import type {
   KeywordSourceWrite,
   KeywordText,
 } from '../keywordEntries';
+import { changedKeywordTrust } from '../keywordEntries';
 import type { IEvent } from 'matrix-js-sdk';
 import { randomUuid } from '../../../lib/randomUuid';
 import { getSameSenderBundledEdit } from '../../../matrix/rawEditEvent';
@@ -48,7 +49,7 @@ import {
 export type KeywordDoc = KeywordText & { entry: KeywordEntry; slot: number; sources: string[][] };
 export type KeywordPut = KeywordText & { entry: KeywordEntry; proof: Map<string, string> };
 export type KeywordShard = { times: Float64Array; flags: Uint8Array };
-type StoredSource = KeywordSource & { ownerKey?: string[] };
+type StoredSource = KeywordSource & { ownerKey?: string[]; senderKey?: string[] };
 type KeywordDirty = { id: string; title?: number; message?: number };
 type KeywordGate = { epoch: string; enabled: boolean };
 const GATE = '';
@@ -56,6 +57,7 @@ export const KEYWORD_BY_KEY = 'by_key';
 export const KEYWORD_BY_TIME = 'by_time';
 const SOURCES = 'sources';
 const OWNER = 'owner';
+const SENDER = 'sender';
 
 export function createKeywordStores(db: IDBDatabase) {
   if (db.objectStoreNames.contains(KEYWORD_STATE)) return;
@@ -67,6 +69,7 @@ export function createKeywordStores(db: IDBDatabase) {
       store.createIndex(SOURCES, 'sources', { multiEntry: true });
     } else if (name === KEYWORD_LINKS) {
       store.createIndex(OWNER, 'ownerKey');
+      store.createIndex(SENDER, 'senderKey');
     }
   });
 }
@@ -141,7 +144,8 @@ export async function beginKeywordRoom(
   gate: string,
   roomId: string,
   signature: string,
-  confirmed: () => boolean
+  confirmed: () => boolean,
+  trust: string[] = []
 ) {
   if (!confirmed()) return undefined;
   const txn = db.transaction([...KEYWORD_STORES, META_STORE, ROOM_LEDGER_STORE], 'readwrite');
@@ -156,14 +160,16 @@ export async function beginKeywordRoom(
   ]);
   let result: KeywordRoom | undefined;
   if (!encrypted && currentGate && confirmed()) {
-    if (previous?.signature === signature) result = previous;
-    else {
+    if (previous?.signature === signature) {
+      result = await reconcileKeywordTrust(txn, previous, trust);
+    } else {
       clearKeywordRoomInTransaction(txn, roomId);
       if (previous) adjustRecallBytes(txn, roomId, -previous.bytes);
       result = {
         roomId,
         epoch: randomUuid(),
         signature,
+        trust,
         revision: 0,
         next: 0,
         count: 0,
@@ -173,8 +179,45 @@ export async function beginKeywordRoom(
       txn.objectStore(KEYWORD_STATE).put(result, roomId);
     }
   }
+  if (!confirmed()) {
+    txn.abort();
+    await done.catch(() => undefined);
+    return undefined;
+  }
   await done;
   return result;
+}
+
+function rotateKeywordEpoch(state: KeywordRoom) {
+  state.epoch = randomUuid();
+  delete state.contestedTrust;
+}
+
+async function reconcileKeywordTrust(txn: IDBTransaction, previous: KeywordRoom, trust: string[]) {
+  const changed = changedKeywordTrust(previous.trust, trust);
+  if (!changed.size) return previous;
+  const { roomId } = previous;
+  const bySender = txn.objectStore(KEYWORD_LINKS).index(SENDER);
+  const keys = await Promise.all(
+    [...changed].map((sender) => requestResult(bySender.getAllKeys([roomId, sender])))
+  );
+  const ids = new Set(keys.flatMap((page) => page.map((key) => (key as [string, string])[1])));
+  let state = previous;
+  if (ids.size) {
+    const { delta } = await dirtyKeywordSources(txn, roomId, ids);
+    adjustRecallBytes(txn, roomId, delta);
+    const retained = await getKeywordRoom(txn, roomId);
+    if (!retained) return undefined; // The optional journal was erased under quota pressure.
+    state = retained;
+    rotateKeywordEpoch(state);
+  } else {
+    // Readers may share an epoch only while its disagreements are unrepresented.
+    // Keep all differences until rotation: a peer can still hold any prior basis.
+    state.contestedTrust = [...new Set([...(state.contestedTrust ?? []), ...changed])];
+  }
+  state.trust = trust;
+  txn.objectStore(KEYWORD_STATE).put(state, roomId);
+  return state;
 }
 
 export async function purgeKeywordRoomRows(
@@ -219,7 +262,7 @@ export function readKeywordOwnedSources(txn: IDBTransaction, roomId: string, ids
 
 const rowBytes = (route: string, row?: { byteLength: number } | number) =>
   row === undefined ? 0 : 72 + 2 * route.length + (typeof row === 'number' ? 8 : row.byteLength);
-// Include both the stored row (including any owner index key) and its primary key.
+// Include the stored row (with any index keys) and its primary key.
 const sourceRowBytes = (roomId: string, row?: StoredSource | KeywordDirty) =>
   row ? 72 + 2 * (roomId.length + row.id.length + JSON.stringify(row).length) : 0;
 const docBytes = (doc: KeywordDoc) =>
@@ -560,7 +603,13 @@ export async function commitKeywordPage(
     getKeywordRoom(txn, roomId),
     keywordGateCurrent(txn, gate),
   ]);
-  if (!state || state.epoch !== basis.epoch || state.revision !== basis.revision || !currentGate) {
+  if (
+    !state ||
+    state.epoch !== basis.epoch ||
+    state.revision !== basis.revision ||
+    !currentGate ||
+    changedKeywordTrust(state.trust, basis.trust).size
+  ) {
     await done;
     return undefined;
   }
@@ -573,6 +622,13 @@ export async function commitKeywordPage(
     ])
   );
   const accepted = puts.filter((put) => verifiedKeywordPut(roomId, put, committed));
+  const contested = new Set(state.contestedTrust);
+  const isContested = (sender: unknown) => typeof sender === 'string' && contested.has(sender);
+  let representsContested =
+    contested.size > 0 &&
+    accepted.some(({ entry }) =>
+      entry.sourceIds.some((id) => isContested(committed.get(id)?.raw?.sender))
+    );
   const byKey = txn.objectStore(KEYWORD_DOCS).index(KEYWORD_BY_KEY);
   const journal = txn.objectStore(KEYWORD_DIRTY);
   const keys = new Map(
@@ -611,8 +667,11 @@ export async function commitKeywordPage(
     const raw = committed.get(source.id);
     if (proof && (raw?.unsafe || proof !== recallRawEvidence(raw?.raw))) return;
     if (!proof && !source.summary) return;
+    const sender = proof ? raw?.raw?.sender : undefined;
+    representsContested ||= isContested(sender);
     nextLinks.set(source.id, {
       ...source,
+      senderKey: typeof sender === 'string' ? [roomId, sender] : undefined,
       ownerKey: source.owner ? [roomId, source.owner] : undefined,
     });
   });
@@ -639,6 +698,8 @@ export async function commitKeywordPage(
     return { parked: true };
   }
   if (cursor !== undefined) state.cursor = cursor;
+  // Fence every old reader before the first contested receipt or posting is visible.
+  if (representsContested) rotateKeywordEpoch(state);
   state.revision++;
   txn.objectStore(KEYWORD_STATE).put(state, roomId);
   adjustRecallBytes(txn, roomId, delta);

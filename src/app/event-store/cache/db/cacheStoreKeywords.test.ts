@@ -8,7 +8,12 @@ import {
 import { loadCachedEventAcrossRoomScopes, loadCachedRoomEvent } from './cacheStoreEvents';
 import { putLegacyRows } from './__tests__/legacyRows';
 import { loadCachedThreadSummaries, saveCachedThreadSummaries } from './cacheStoreSummaries';
-import { subscribeHistoryCacheChanges, writeRecallVectors } from '../recallRepository';
+import {
+  RecallKeywordHistoryAccess,
+  subscribeHistoryCacheChanges,
+  writeRecallVectors,
+} from '../recallRepository';
+import { KeywordSnapshot } from '../keywordSnapshot';
 import { scrubAllThreadsPlaintext } from './cacheStoreAllThreads';
 import { clearRoomCachedContent, runCacheEvictionIfOverBudget } from './cacheEviction';
 import { recallTargetKey, type KeywordRoom } from '../keywordEntries';
@@ -48,8 +53,8 @@ const original = {
 };
 const prepare = (raw: typeof original, proof = recallRawEvidence(raw)!) => ({
   entry: {
-    key: recallTargetKey('message', roomId, raw.event_id),
-    roomId,
+    key: recallTargetKey('message', raw.room_id, raw.event_id),
+    roomId: raw.room_id,
     kind: 'message' as const,
     eventId: raw.event_id,
     sourceIds: [raw.event_id],
@@ -102,6 +107,88 @@ const writeVector = (session: string) =>
     ],
     () => true
   );
+
+it('fences a first receipt under a superseded trust basis without resetting coverage', async () => {
+  const { db, gate, state } = await seedKeywords('keyword-first-trust-basis');
+  const begin = (trust: string[]) =>
+    beginKeywordRoom(db, gate, roomId, state.signature, () => true, trust);
+  const trust = [original.sender];
+  const updated = (await begin(trust))!;
+  expect(updated).toMatchObject({ ...state, trust });
+  const receipt = { id: original.event_id, proof: recallRawEvidence(original), stamp: 'raw' };
+  expect(await commitKeywordPage(db, gate, state, [], [put], null, [receipt])).toBeUndefined();
+  expect(await counts(db, [KEYWORD_DOCS, KEYWORD_LINKS])).toEqual([0, 0]);
+  expect(await begin(trust)).toEqual(updated);
+  const admitted = await commitKeywordPage(db, gate, updated, [], [], null, [receipt]);
+  expect(admitted?.state).toMatchObject({ count: 0, cursor: null, trust });
+  expect(admitted?.state.epoch).not.toBe(updated.epoch);
+  const revoked = await begin([]);
+  expect(revoked).toMatchObject({ count: 0, cursor: null, trust: [] });
+  expect(revoked?.epoch).not.toBe(admitted?.state.epoch);
+  expect(await counts(db, [KEYWORD_DIRTY, KEYWORD_LINKS])).toEqual([1, 1]);
+  expect(await begin([])).toEqual(revoked);
+  expect(await commitKeywordPage(db, gate, admitted!.state, [], [put], null)).toBeUndefined();
+});
+
+it.each([false, true])(
+  'fences readers on the first contested receipt (peer trusts: %s)',
+  async (peerTrusts) => {
+    const session = `keyword-first-contested-read-${peerTrusts}`;
+    const quiet = '!quiet:example.test';
+    const other = { ...original, event_id: '$other', sender: '@other:example.test' };
+    const quietRaw = { ...other, room_id: quiet };
+    const { db, gate } = await seedKeywords(session, [original, other]);
+    await saveRoomEventsToCacheCommitted(session, quiet, [quietRaw]);
+    const begin = (room: string, trust: string[]) =>
+      beginKeywordRoom(db, gate, room, 'projection', () => true, trust);
+    const reader = new RecallKeywordHistoryAccess(db, gate);
+    const receipt = (raw: typeof original) => ({
+      id: raw.event_id,
+      stamp: 'raw',
+      proof: recallRawEvidence(raw),
+    });
+    const quietPut = prepare(quietRaw);
+    const otherPut = prepare(other);
+    const quietState = (await begin(quiet, []))!;
+    await commitKeywordPage(db, gate, quietState, [], [quietPut], null, [receipt(quietRaw)]);
+    const trust = [original.sender];
+    const before = (await begin(roomId, peerTrusts ? [] : trust))!;
+    const peer = (await begin(roomId, peerTrusts ? trust : []))!;
+    const admitted = (await commitKeywordPage(db, gate, peer, [], [otherPut], null, [
+      receipt(other),
+    ]))!.state;
+    expect(admitted.epoch).toBe(before.epoch);
+    const epochs = new Map([
+      [roomId, before.epoch],
+      [quiet, quietState.epoch],
+    ]);
+    const hydrate = () =>
+      reader.hydrateWinners(
+        epochs,
+        [key, otherPut.entry.key, quietPut.entry.key],
+        () => undefined,
+        false
+      );
+    expect([...(await hydrate()).keys()]).toEqual([otherPut.entry.key, quietPut.entry.key]);
+    const snapshot = (await KeywordSnapshot.open(db.name, gate, () => {}))!;
+    try {
+      // The peer's projection and receipt become visible in one transaction.
+      const first = (await commitKeywordPage(db, gate, admitted, [], [put], undefined, [
+        receipt(original),
+      ]))!.state;
+      expect([...(await hydrate())]).toEqual([[quietPut.entry.key, quietPut.entry]]);
+      expect((await reader.newestEntries(epochs, 10)).entries).toEqual([quietPut.entry]);
+      expect(await reader.roomEpochCurrent(roomId, before.epoch)).toBe(false);
+      const ranked = (await snapshot.read(epochs))!;
+      await ranked.done;
+      expect(ranked.manifests.map(({ roomId }) => roomId)).toEqual([quiet]);
+      expect(first).toMatchObject({ count: 2, cursor: null });
+      expect(await reader.roomEpochCurrent(roomId, first.epoch)).toBe(true);
+    } finally {
+      snapshot.close();
+    }
+  }
+);
 
 it('journals changed sources and rejects an older writer without affecting history', async () => {
   const session = 'keyword-journal';

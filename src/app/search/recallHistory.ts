@@ -48,6 +48,7 @@ import type { RecallPut, RecallQuery } from './recallIndex';
 import { recallRevisionProof, recallStamp } from './recallRevisionProof';
 
 import {
+  changedKeywordTrust,
   recallTargetKey,
   type KeywordEntry,
   type KeywordRoom,
@@ -59,6 +60,7 @@ import {
   keywordKeys,
   keywordSignature,
   keywordSummaryStamp,
+  keywordTrust,
   keywordWireReceipt,
   matchesKeywordEdit,
   matchesKeywordLive,
@@ -70,6 +72,7 @@ type Pressure = { revision: number; dirtyAfter?: string | null; cursor?: string 
 type Disk = {
   store: RecallKeywordHistoryAccess;
   state: KeywordRoom;
+  trust: string[];
   check: boolean;
   pressure?: Pressure;
 };
@@ -116,6 +119,7 @@ export type RecallCoverage = {
 };
 const PAGE = 200;
 const DISK_PAGE = 24;
+const DISK_RETRY_MS = 15000;
 const noticeRoot = (event: MatrixEvent | undefined) =>
   event && isThreadSummaryContent(event.getOriginalContent())
     ? recallThreadRootId(event)
@@ -350,6 +354,23 @@ export function startRecallHistory(
     schedule();
     changed();
   };
+  const parkForPeerEpoch = (scan: RoomScan, disk: Disk, state: KeywordRoom) => {
+    if (state.epoch === disk.state.epoch || !changedKeywordTrust(disk.trust, state.trust).size)
+      return false;
+    // Do not adopt a peer's authority or replay this room into memory. Its disk rows
+    // cannot be read with our old epoch. Retry on visibility, work, or new local trust.
+    scan.epoch++;
+    disk.check = true;
+    scan.retryAt = Date.now() + DISK_RETRY_MS;
+    return true;
+  };
+  const adoptDiskState = (scan: RoomScan, disk: Disk, state: KeywordRoom) => {
+    const newEpoch = disk.state.epoch !== state.epoch;
+    disk.state = state;
+    return newEpoch && scan.ready
+      ? worker.send({ action: 'room', roomId: state.roomId, epoch: state.epoch })
+      : undefined;
+  };
   const process = async (scan: RoomScan, ids: string[], mode?: DurableBatch | 'pressure') => {
     const pressure = mode === 'pressure';
     const durable = pressure ? undefined : mode;
@@ -445,9 +466,21 @@ export function startRecallHistory(
     );
     if (!projectionCurrent()) return requeue();
     if (durable) {
+      const disagreement = changedKeywordTrust(durable.disk.trust, durable.basis.trust);
+      if (
+        disagreement.size &&
+        [...initial.values()].some((event) => disagreement.has(event.getSender() ?? ''))
+      ) {
+        // A peer claimed a different decision before any receipt existed. Unrelated pages
+        // can still commit, but this page must not acknowledge dirty rows or move coverage.
+        scan.retryAt = Date.now() + DISK_RETRY_MS;
+        return true;
+      }
       const sources: KeywordSourceWrite[] = [];
       await Promise.all(
-        [...dirty].map(async (id) => {
+        // Owners and omitted projections can depend on raw rows loaded through a relation
+        // or title hint before their own source page reaches those rows.
+        [...new Set([...dirty, ...initial.keys()])].map(async (id) => {
           const event = initial.get(id);
           const receipt = await keywordWireReceipt(event);
           const summary = await keywordSummaryStamp(hints.get(id));
@@ -498,7 +531,9 @@ export function startRecallHistory(
       }
       if (!result.state) return false; // A source or another tab won the CAS.
       allowance.bytes -= result.state.bytes - durable.basis.bytes;
-      durable.disk.state = result.state;
+      if (parkForPeerEpoch(scan, durable.disk, result.state)) return true;
+      if (durable.disk.state.epoch !== result.state.epoch) scan.epoch++;
+      await adoptDiskState(scan, durable.disk, result.state);
       if (durable.disk.pressure) durable.disk.pressure.revision = result.state.revision;
       const affected = [...dirty].filter((id) => hasOverlay(scan, id));
       if (affected.length && !(await reconcile(scan, affected, false))) durable.disk.check = true;
@@ -568,29 +603,36 @@ export function startRecallHistory(
     if (!scan.confirmed) return;
     const store = await openStorage();
     if (!store || !roomCurrent(scan)) return;
-    const signature = await keywordSignature(mx, scan.room, ignored);
+    const signature = await keywordSignature(ignored);
+    const trust = keywordTrust(mx, scan.room);
     const state = await store.beginRoom(
       scan.room.roomId,
       signature,
-      () => keywordActive() && roomCurrent(scan)
+      () => keywordActive() && roomCurrent(scan),
+      trust
     );
     if (!state || !roomCurrent(scan)) return;
-    scan.disk = { store, state, check: true };
+    scan.disk = { store, state, trust, check: true };
     mask(scan, scan.pending);
   };
   const hasOverlay = (scan: RoomScan, id: string) =>
     scan.masked.has(id) || keywordKeys(scan.room.roomId, id).some((key) => entries.has(key));
-  const diskEntries = (scan: RoomScan, ids: string[]) => {
+  const diskEntries = (scan: RoomScan, ids: string[], epoch?: string) => {
     const disk = scan.disk!;
     const roomId = scan.room.roomId;
     return disk.store.hydrateWinners(
-      new Map([[roomId, disk.state.epoch]]),
+      new Map([[roomId, epoch ?? disk.state.epoch]]),
       ids.flatMap((id) => keywordKeys(roomId, id)),
       () => undefined,
       false
     );
   };
-  const reconcile = async (scan: RoomScan, ids: string[], project = true) => {
+  const reconcile = async (
+    scan: RoomScan,
+    ids: string[],
+    project = true,
+    manifestEpoch?: string
+  ) => {
     const disk = scan.disk;
     if (!disk) return project ? process(scan, ids) : true;
     const { room, epoch } = scan;
@@ -617,7 +659,7 @@ export function startRecallHistory(
     const [{ receipts, queued }, docs, redacted] = await Promise.all([
       disk.store.reconcileSources(room.roomId, needed, ids),
       ids.some((id) => keywordKeys(room.roomId, id).some((key) => entries.has(key)))
-        ? diskEntries(scan, ids)
+        ? diskEntries(scan, ids, manifestEpoch)
         : undefined,
       readCachedRedactedEventIds(
         sessionId,
@@ -664,7 +706,7 @@ export function startRecallHistory(
   const park = (scan: RoomScan, disk: Disk, basis: KeywordRoom) => {
     const pressure = (disk.pressure ??= { revision: basis.revision, cursor: basis.cursor });
     // Keep already projected coverage while waiting to sample space again.
-    if (pressureDone(pressure)) scan.retryAt = Date.now() + 15000;
+    if (pressureDone(pressure)) scan.retryAt = Date.now() + DISK_RETRY_MS;
     return pressure;
   };
   const diskHasWork = (disk: Disk) => disk.check || disk.state.cursor !== null || !!disk.pressure;
@@ -694,11 +736,12 @@ export function startRecallHistory(
     const run = async () => {
       const [basis, dirty] = await store.roomWork(roomId, DISK_PAGE);
       if (!roomCurrent(scan)) return false;
-      if (!basis || basis.epoch !== disk.state.epoch) {
+      if (!basis || basis.signature !== disk.state.signature) {
         fallback(scan);
         return false;
       }
-      const advanced = disk.state.revision !== basis.revision;
+      if (parkForPeerEpoch(scan, disk, basis)) return true;
+      const advanced = basis.epoch !== disk.state.epoch || disk.state.revision !== basis.revision;
       if (advanced) scan.epoch++;
       if (advanced || (disk.check && !dirty.length)) {
         const overlays = new Set(scan.masked);
@@ -709,10 +752,11 @@ export function startRecallHistory(
         const ids = [...overlays];
         for (let i = 0; i < ids.length; i += DISK_PAGE) {
           // eslint-disable-next-line no-await-in-loop
-          if (!(await reconcile(scan, ids.slice(i, i + DISK_PAGE), false))) return false;
+          if (!(await reconcile(scan, ids.slice(i, i + DISK_PAGE), false, basis.epoch)))
+            return false;
         }
       }
-      disk.state = basis;
+      await adoptDiskState(scan, disk, basis);
       disk.check = dirty.length > 0;
       if (!disk.check && basis.cursor === null) {
         disk.pressure = undefined;
@@ -982,7 +1026,7 @@ export function startRecallHistory(
     for (const scan of rooms.values()) {
       if (!scan.disk) continue;
       scan.disk.check = true;
-      if (scan.disk.pressure) scan.retryAt = undefined;
+      scan.retryAt = undefined;
     }
     schedule();
   };
@@ -1134,11 +1178,19 @@ export function startRecallHistory(
     evidence: async (entry: RecallEntry) => {
       const scan = rooms.get(entry.roomId);
       if (!scan || !current(entry) || entry.encrypted || !entry.evidenceStamp) return undefined;
-      const [raw, redacted] = await Promise.all([
+      const [raw, redacted, currentEpoch] = await Promise.all([
         scan.sources.read(entry.sourceIds),
         readCachedRedactedEventIds(sessionId, entry.roomId, entry.sourceIds),
+        scan.disk && hydrated.has(entry)
+          ? scan.disk.store.roomEpochCurrent(entry.roomId, scan.disk.state.epoch)
+          : undefined,
       ]);
-      if (!current(entry) || entry.sourceIds.some((id) => redacted.has(id))) return undefined;
+      if (
+        currentEpoch === false ||
+        !current(entry) ||
+        entry.sourceIds.some((id) => redacted.has(id))
+      )
+        return undefined;
       const proof = recallRevisionProof(entry, (id) => raw.get(id));
       // The post-write guard compares this read to the eventual commit; compare it
       // to the displayed sources first, before any document can leave the device.

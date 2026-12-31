@@ -2,6 +2,7 @@ import {
   beginKeywordRoom,
   getKeywordRoom,
   keywordDirtyPage,
+  keywordGateCurrent,
   KEYWORD_BY_KEY,
   KEYWORD_BY_TIME,
   keywordRead,
@@ -480,13 +481,27 @@ export class RecallKeywordHistoryAccess {
     return this.#db.name;
   }
 
-  beginRoom(roomId: string, signature: string, confirmed: () => boolean) {
-    return beginKeywordRoom(this.#db, this.gate, roomId, signature, confirmed);
+  beginRoom(roomId: string, signature: string, confirmed: () => boolean, trust: string[]) {
+    return beginKeywordRoom(this.#db, this.gate, roomId, signature, confirmed, trust);
   }
 
-  roomWork(roomId: string, limit: number) {
+  async roomEpochCurrent(roomId: string, epoch: string) {
+    const txn = this.#db.transaction(KEYWORD_STATE);
+    const [state, currentGate] = await Promise.all([
+      getKeywordRoom(txn, roomId),
+      keywordGateCurrent(txn, this.gate),
+    ]);
+    return !!currentGate && state?.epoch === epoch;
+  }
+
+  async roomWork(roomId: string, limit: number) {
     const txn = this.#db.transaction([KEYWORD_STATE, KEYWORD_DIRTY]);
-    return Promise.all([getKeywordRoom(txn, roomId), keywordDirtyPage(txn, roomId, limit)]);
+    const [state, dirty, currentGate] = await Promise.all([
+      getKeywordRoom(txn, roomId),
+      keywordDirtyPage(txn, roomId, limit),
+      keywordGateCurrent(txn, this.gate),
+    ]);
+    return [currentGate ? state : undefined, currentGate ? dirty : []] as const;
   }
 
   dirtyPage(roomId: string, limit: number, after: string) {

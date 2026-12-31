@@ -22,6 +22,8 @@ import * as attachments from '../event-store/cache/attachmentRepository';
 import { createSyncEngine } from '../event-store/engine/syncEngine';
 import { putCachedAttachment } from '../event-store/cache/db/cacheStoreAttachments';
 import { collectEventAttachments } from '../matrix/protocol/eventAttachments';
+import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
+import { installEventContentGuard } from '../matrix/protocol/untrustedContent';
 import {
   deleteCacheStoreDb,
   openCacheStore,
@@ -580,6 +582,124 @@ it('reopens quiet and active downloaded results without reading or preparing unc
     expect(prepared).toHaveBeenCalledOnce();
   } finally {
     second.stop();
+  }
+});
+
+it('reconciles changed discovery trust without replaying unrelated history', async () => {
+  installEventContentGuard();
+  const session = 'persistent-keyword-trust-discovery';
+  const agent = '@helper:example.test';
+  const bound = '!bound:example.test';
+  const router = '@mindroom_router:example.test';
+  const clientWithBoundRoom = () => {
+    const fixture = fakeClient([quiet, active, bound]);
+    const state = (id: string, type: string, state_key: string, content: Record<string, unknown>) =>
+      new MatrixEvent({ ...raw(bound, id, ''), type, state_key, content, sender: router });
+    fixture.rooms[2]!.currentState.setStateEvents([
+      state('$power', 'm.room.power_levels', '', { users: { [viewer]: 100, [router]: 100 } }),
+      state('$binding', 'io.mindroom.router', '', { user_id: router }),
+      state('$roster', 'io.mindroom.accounts', router, { accounts: [agent] }),
+    ]);
+    return fixture;
+  };
+  const message = (id: string, body: string, extra: Record<string, unknown>) => ({
+    ...raw(active, id, body),
+    sender: agent,
+    content: { msgtype: 'm.text', body, ...extra },
+  });
+  const scheduled = message('$scheduled', 'weekday bulletin', {
+    'io.mindroom.silent_scheduled': true,
+  });
+  const call = message('$call', 'voice fallback', { 'io.mindroom.call': {} });
+  const reply = message('$reply', 'original reply', {});
+  const edited = message('$edit', '* amended reply', {
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+    'm.new_content': {
+      msgtype: 'm.text',
+      body: '🔧 `toolprobe` [1]\n\nAmended reply.',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>🔧 <code>toolprobe</code> [1]<br>Amended reply.</p>',
+    },
+  });
+  edited.origin_server_ts++;
+  await Promise.all([
+    saveRoomEventsToCacheCommitted(session, quiet, [raw(quiet, '$archive', 'archive prose')]),
+    saveRoomEventsToCacheCommitted(session, bound, [{ ...scheduled, room_id: bound }]),
+    saveRoomEventsToCacheCommitted(session, active, [
+      scheduled,
+      call,
+      reply,
+      edited,
+      raw(active, '$ordinary', 'ordinary prose'),
+    ]),
+  ]);
+  const first = clientWithBoundRoom();
+  const forgetFirst = registerTrustClient(first.mx);
+  setKnownMindroomAgents(viewer, new Set([agent]));
+  try {
+    await seedHistory(first.mx, session);
+  } finally {
+    forgetFirst(); // Simulate process restart: no in-memory discovery is carried forward.
+  }
+  const disk = (await store.openRecallKeywordHistory(session))!;
+  const manifest = async (room: string) => (await disk.roomWork(room, 1))[0]!;
+  const quietBefore = await manifest(quiet);
+  const activeBefore = await manifest(active);
+  const boundBefore = await manifest(bound);
+  expect(boundBefore.count).toBe(0);
+  const sameCoverage = async (room: string, before: Awaited<ReturnType<typeof manifest>>) => {
+    const { epoch, revision, next, cursor, count, titles } = before;
+    expect(await manifest(room)).toMatchObject({ epoch, revision, next, cursor, count, titles });
+  };
+  const scan = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
+  const read = vi.spyOn(source, 'loadCachedEventsAcrossRoomScopes');
+  const project = vi.spyOn(projection, 'projectRecallBatch');
+  const second = clientWithBoundRoom();
+  const forgetSecond = registerTrustClient(second.mx);
+  const restarted = start(second.mx, session);
+  const ranks = (word: string) => searchRanks(restarted, parseRecallQuery(word), false);
+  const assertSelective = async () => {
+    const fetched = read.mock.calls.flatMap(([, room, ids]) => ids.map((id) => [room, id]));
+    expect(fetched.length).toBeGreaterThan(0);
+    expect([...new Set(fetched.map(([room]) => room))]).toEqual([active]);
+    expect(new Set(fetched.map(([, id]) => id))).toEqual(
+      new Set(['$scheduled', '$call', '$reply', '$edit'])
+    );
+    expect(project.mock.calls.every(([, room]) => room.roomId === active)).toBe(true);
+    expect(scan).not.toHaveBeenCalled();
+    await sameCoverage(quiet, quietBefore);
+    await sameCoverage(bound, boundBefore);
+    expect(await manifest(active)).toMatchObject({ cursor: null });
+  };
+  try {
+    await settled(restarted);
+    expect(await ranks('archive')).toHaveLength(1);
+    expect(await ranks('ordinary')).toHaveLength(1);
+    expect(await ranks('weekday')).toHaveLength(1);
+    const [fallback] = (await ranks('fallback'))!;
+    expect(fallback).toBeDefined();
+    const held = (await restarted.resolve([fallback!.key])).get(fallback!.key)!;
+    expect(restarted.current(held)).toBe(true);
+    expect(await ranks('toolprobe')).toHaveLength(1);
+    expect(await ranks('original')).toEqual([]);
+    await assertSelective();
+    expect((await manifest(active)).epoch).not.toBe(activeBefore.epoch);
+    read.mockClear();
+    project.mockClear();
+    setKnownMindroomAgents(viewer, new Set([agent]));
+    expect(restarted.current(held)).toBe(false);
+    await settled(restarted);
+    expect(await ranks('weekday')).toEqual([]);
+    expect(await ranks('fallback')).toEqual([]);
+    expect(await ranks('toolprobe')).toEqual([]);
+    expect(await ranks('amended')).toHaveLength(1);
+    expect(await ranks('archive')).toHaveLength(1);
+    expect(await ranks('ordinary')).toHaveLength(1);
+    expect(restarted.entries.size).toBe(0);
+    await assertSelective();
+  } finally {
+    restarted.stop();
+    forgetSecond();
   }
 });
 

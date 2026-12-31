@@ -5,6 +5,7 @@ import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import { compareReplacementRevision, getReplacementRevision } from '../matrix/eventRevision';
 import { recallTargetKey, type KeywordSource } from '../event-store/cache/keywordEntries';
 import { getKnownMindroomAgents, isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { recallTerms } from './recallIndex';
@@ -13,12 +14,20 @@ import { recallStamp } from './recallRevisionProof';
 // Bump on projection or lexical-format changes, including dependencies whose behavior changes.
 const VERSION = 3;
 const tokenizer = recallTerms('Áﬁ ＡＢＣ İ １２ مُرَحَّبًا Straße ㄱᅡ 猫の生活 𠀀 😀');
-export function keywordSignature(mx: MatrixClient, room: Room, ignored: Set<string>) {
+export const keywordSignature = (ignored: Set<string>) =>
+  recallStamp([VERSION, tokenizer, [...ignored].sort()]);
+
+export function keywordTrust(mx: MatrixClient, room: Room) {
   const viewer = mx.getUserId();
   const roster = roomBoundRoster(room);
   const ids = new Set([...(getKnownMindroomAgents(viewer) ?? []), ...(roster?.roster ?? [])]);
-  const trusted = [...ids].filter((id) => isTrustedMindroomAgent(id, viewer, room)).sort();
-  return recallStamp([VERSION, tokenizer, [...ignored].sort(), trusted]);
+  // Same-server prefix trust is invariant for this account. Only mutable decisions need receipts.
+  return [...ids]
+    .filter(
+      (id) =>
+        !isMindroomAgentUserIdForViewer(id, viewer) && isTrustedMindroomAgent(id, viewer, room)
+    )
+    .sort();
 }
 
 export async function keywordWireReceipt(event: MatrixEvent | undefined) {

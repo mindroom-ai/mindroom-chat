@@ -21,6 +21,10 @@ export type KeywordRoom = {
   epoch: string;
   revision: number;
   signature: string;
+  /** Previously applied decisions, never evidence of authority. */
+  trust: string[];
+  /** Unrepresented differences allowed to share this epoch, until their first receipt. */
+  contestedTrust?: string[];
   cursor?: string | null;
   next: number;
   count: number;
@@ -39,3 +43,9 @@ export type KeywordSourceWrite = KeywordSource & { proof?: string };
 
 export const recallTargetKey = (kind: KeywordEntry['kind'], roomId: string, eventId: string) =>
   JSON.stringify([kind, roomId, eventId]);
+
+export function changedKeywordTrust(before: string[], after: string[]) {
+  const changed = new Set(before);
+  for (const sender of after) if (!changed.delete(sender)) changed.add(sender);
+  return changed;
+}
