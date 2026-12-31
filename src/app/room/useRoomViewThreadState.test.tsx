@@ -6,6 +6,7 @@ import { MatrixEvent, type Room, type Thread } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import {
   getRoomThreadFilterStorageKey,
   roomThreadFilterAtomFamily,
@@ -184,6 +185,7 @@ const mountThreadState = ({
   spaceUnderLayer?: SpaceUnderLayerContextValue | null;
   allThreadsUnderLayer?: ReturnType<typeof useAllThreadsUnderLayer>;
   locationState?: unknown;
+  screenSize?: ScreenSize;
 } = {}) => {
   const store = createStore();
   let latest: RoomViewThreadState | undefined;
@@ -191,6 +193,7 @@ const mountThreadState = ({
     spaceUnderLayer = null,
     allThreadsUnderLayer = null,
     locationState,
+    screenSize: initialScreenSize = ScreenSize.Desktop,
     ...initialHookOptions
   } = options;
   let currentHookOptions = initialHookOptions;
@@ -199,7 +202,7 @@ const mountThreadState = ({
     return null;
   }
   // A new element each time, so an update renders the probe again.
-  const tree = () => (
+  const tree = (screenSize: ScreenSize) => (
     <Provider store={store}>
       <AllThreadsUnderLayerContext value={allThreadsUnderLayer}>
         <SpaceUnderLayerContext value={spaceUnderLayer}>
@@ -215,18 +218,20 @@ const mountThreadState = ({
               navigationType: NavigationType.Push,
             }}
           >
-            <Probe />
+            <ScreenSizeProvider value={screenSize}>
+              <Probe />
+            </ScreenSizeProvider>
           </UNSAFE_LocationContext>
         </SpaceUnderLayerContext>
       </AllThreadsUnderLayerContext>
     </Provider>
   );
   act(() => {
-    renderer = create(tree());
+    renderer = create(tree(initialScreenSize));
   });
-  const rerender = (overrides?: Partial<typeof initialHookOptions>) => {
+  const rerender = (overrides?: Partial<typeof initialHookOptions>, size = initialScreenSize) => {
     if (overrides) currentHookOptions = { ...currentHookOptions, ...overrides };
-    act(() => renderer?.update(tree()));
+    act(() => renderer?.update(tree(size)));
   };
   return { store, current: () => latest as RoomViewThreadState, rerender };
 };
@@ -1099,7 +1104,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
   });
 
   it.each([
-    'valid',
+    'valid before widening',
     'collapsed',
     'summary',
     'current thread first',
@@ -1114,9 +1119,9 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
   ])('handles a previous thread that is %s', async (status) => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
-    const { page } = mountPhoneStage('Thread B');
+    const { stage, page } = mountPhoneStage('Thread B');
     const previousRoom = Object.assign(roomHolding(ROOM_ID, ['$a']), { name: 'Room A' });
-    const hasChrome = ['valid', 'collapsed', 'summary'].includes(status);
+    const hasChrome = ['valid before widening', 'collapsed', 'summary'].includes(status);
     const collapsed = status === 'collapsed';
     const summary = status === 'summary';
     if (summary) {
@@ -1175,7 +1180,8 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     );
     const frame = { ...target, path, state: withRoomThreadExitTargetState(null, target) };
     const usable = hasChrome || status === 'current thread first';
-    const { current, store } = mountThreadState({
+    const { current, rerender, store } = mountThreadState({
+      screenSize: ScreenSize.Mobile,
       threadId: '$b',
       threadBodySwipeWithin: status === 'not filling' ? undefined : { current: page },
       locationState: withPreviousThreads(
@@ -1254,6 +1260,17 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     expect(navigation.navigatePath).toHaveBeenLastCalledWith(...expected);
     await act(async () => current().handleExitThread());
     expect(navigation.navigatePath).toHaveBeenLastCalledWith(exitPath, { replace: true });
+    if (status === 'valid before widening') {
+      stage.remove();
+      rerender(undefined, ScreenSize.Tablet);
+      const [wideBack, enabled, wideOptions] = vi.mocked(useEdgeSwipeBack).mock.lastCall!;
+      expect(enabled).toBe(true);
+      expect(wideOptions?.allowBodyStart).toBe(true);
+      expect(wideOptions?.begin?.({ dirSign: 1, axisSign: 1 })).toBeNull();
+      navigation.navigatePath.mockClear();
+      act(wideBack);
+      expect(navigation.navigatePath).toHaveBeenCalledExactlyOnceWith(exitPath, { replace: true });
+    }
   });
 
   it('exits a swipe-restored thread to its own room entry, not the older thread behind it', async () => {

@@ -626,19 +626,19 @@ export function RoomView(props: RoomViewProps) {
   const { setLayout } = threadLayout;
   const showBeside = useCallback(() => setLayout('beside'), [setLayout]);
   const showFull = useCallback(() => setLayout('full'), [setLayout]);
-  // Focus left in a thread column that closed goes to the room's composer, except where that
-  // would raise the touch keyboard over the room's messages.
+  // Don't raise the keyboard on phones, or on touch tablets after a passive exit.
   const hadColumn = useRef(false);
   useEffect(() => {
     const closed = hadColumn.current && !columnOpen;
     hadColumn.current = columnOpen;
-    if (!closed || phoneOrMobileTouch) return;
+    if (!closed || phone) return;
     // Not before the card of a thread the keys left had its pass to show: the focus moves once.
-    unlessCardTakesFocus(() => {
+    unlessCardTakesFocus((byKey) => {
+      if (phoneOrMobileTouch && !byKey) return;
       const doc = areaRef.current?.ownerDocument;
       if (doc && (!doc.activeElement || doc.activeElement === doc.body)) focusConversation();
     });
-  }, [columnOpen, focusConversation, phoneOrMobileTouch, unlessCardTakesFocus]);
+  }, [columnOpen, focusConversation, phone, phoneOrMobileTouch, unlessCardTakesFocus]);
 
   const onShowBeside = columnFills && threadLayout.roomy ? showBeside : undefined;
   const onShowFull = columnFills ? undefined : showFull;

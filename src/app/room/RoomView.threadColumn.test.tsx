@@ -1213,6 +1213,13 @@ it("gives the focus the keys took out of a thread to the composer where that thr
   expect(screen.getByRole('button', { name: 'Card $other' })).toBeDefined();
 });
 
+it('gives keyboard exits on a wide iPad composer focus when the card is missing', async () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  expect(await leaveThreadByKey({ cards: ['$other'] })).toEqual(['Message']);
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
+});
+
 it('leaves the focus the keys took out of a thread alone on a phone without its card', async () => {
   const phone = { cards: ['$other'], screenSize: ScreenSize.Mobile };
   expect(await leaveThreadByKey(phone)).toEqual([]);
