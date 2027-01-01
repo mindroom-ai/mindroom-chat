@@ -79,6 +79,11 @@ const keptAtRuntime = async (page: Page): Promise<string[]> =>
 const emojiButton = (page: Page) => page.getByRole('button', { name: 'Emoji', exact: true }).last();
 const anEmoji = (page: Page) => page.getByRole('button', { name: /^grinning face/i }).first();
 const retryButton = (page: Page) => page.getByRole('button', { name: 'Retry', exact: true });
+const waitForLazyFailure = (page: Page) =>
+  page.waitForEvent('console', {
+    predicate: (message) => message.text().includes('[lazy-part] could not load'),
+    timeout: 30_000,
+  });
 
 const expectRoom = async (page: Page): Promise<void> => {
   // The Compact view shows a thread's first message as its title and its preview.
@@ -101,6 +106,8 @@ const goOnline = async (context: BrowserContext): Promise<void> => {
 
 const reloadOffline = async (context: BrowserContext, page: Page): Promise<void> => {
   await goOffline(context);
+  // Restore normal motion only once the optional renderer cannot be fetched.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expectRoom(page);
 };
@@ -221,15 +228,9 @@ test(
     // see the worker's requests but do fail navigations, so there the page goes offline as it is,
     // through offline mode alone, and the last offline step runs in Chromium only.
     const chromium = browserName === 'chromium';
-    if (chromium) {
-      // A normal-motion start must also work offline without that renderer already fetched.
-      await page.emulateMedia({ reducedMotion: 'no-preference' });
-      await reloadOffline(context, page);
-    } else await context.setOffline(true);
-    const failedLoad = page.waitForEvent('console', {
-      predicate: (message) => message.text().includes('[lazy-part] could not load'),
-      timeout: 30_000,
-    });
+    if (chromium) await reloadOffline(context, page);
+    else await context.setOffline(true);
+    const failedLoad = waitForLazyFailure(page);
     await emojiButton(page).click();
     await failedLoad;
     await expect(
@@ -275,10 +276,7 @@ test(
       if (frame === page.mainFrame()) reloaded = true;
     };
     page.on('framenavigated', onNavigation);
-    const failedRetry = page.waitForEvent('console', {
-      predicate: (message) => message.text().includes('[lazy-part] could not load'),
-      timeout: 30_000,
-    });
+    const failedRetry = waitForLazyFailure(page);
     await retryButton(page).click();
     await failedRetry;
     await expect(retryButton(page)).toBeEnabled();

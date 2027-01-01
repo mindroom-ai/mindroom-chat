@@ -9,8 +9,8 @@ Some files began as code and artwork that Bas Nijholt wrote for an earlier
 MindRoom client. He licenses his lines in them, his MindRoom artwork, and the
 Android icons and splash screens that scripts/generate-android-icons.sh draws
 from it under the Apache License, Version 2.0 for this project. Third-party
-material among those files (the Capacitor templates, the Gradle wrapper
-scripts, the T3 Code minimap port, the sign-in marks, the code block icons and
+material among those files (the Capacitor templates, the Gradle wrapper,
+the T3 Code minimap port, the sign-in marks, the code block icons and
 the context lines of the dependency patches) keeps the license its entry below
 gives.
 
@@ -136,9 +136,9 @@ Capacitor native project templates
   android/ and ios/ began as the native project templates of the Capacitor
   CLI (@capacitor/cli 8.5.2, https://capacitorjs.com), Copyright (c)
   2017-present Drifty Co., MIT License. License text:
-  licenses/Capacitor-MIT.txt. The Android Gradle settings and wrapper were
-  subsequently updated against the @capacitor/cli 9.0.0 template.
-  The Gradle wrapper was subsequently updated to Gradle 9.9.4.
+  licenses/Capacitor-MIT.txt.
+  The Android Gradle settings were subsequently updated against the
+  @capacitor/cli 9.0.0 template.
   Unchanged from the corresponding templates:
     android/.gitignore, android/app/.gitignore,
     android/app/proguard-rules.pro, android/gradle.properties,
@@ -159,14 +159,21 @@ Capacitor native project templates
     App/Base.lproj/LaunchScreen.storyboard,
     App/Assets.xcassets/AppIcon.appiconset/Contents.json,
     App/Assets.xcassets/Splash.imageset/Contents.json.
-  android/gradlew and android/gradlew.bat are the Gradle wrapper scripts,
-  Copyright 2015 the original authors, Apache License 2.0; their
-  headers are kept. The Android launcher icons and launch screens are not
+  The Android launcher icons and launch screens are not
   the template's: scripts/generate-android-icons.sh draws them from the
   MindRoom logo. The iOS launch screen's M is drawn by
   scripts/generate-ios-icons.sh from scripts/branding/mindroom-logo-mark.svgz,
   a copy of assets/logo/logo-mark.svgz from mindroom-ai/mindroom (Apache
   License 2.0).
+
+Gradle wrapper (Android)
+  android/gradlew, android/gradlew.bat, and
+  android/gradle/wrapper/gradle-wrapper.jar come from Gradle 9.9.4
+  (https://github.com/gradle/gradle/tree/v9.9.4), Apache License 2.0.
+  The scripts retain their original 2015 copyright and license headers.
+  android/gradle/wrapper/gradle-wrapper.properties is the Capacitor
+  template's generated wrapper configuration, updated here to pin the
+  Gradle 9.9.4 all distribution and its SHA-256 checksum.
 
 Sign-in marks
   public/res/svg/sso-apple-white.svg and public/res/svg/sso-github.svg are
