@@ -2766,6 +2766,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "「後で」を並べ替え",
+        "laterLastReply": "最後の返信",
+        "laterNextUp": "次の予定",
         "noThreads": "スレッドはありません"
       },
       "compactThreadCard": {

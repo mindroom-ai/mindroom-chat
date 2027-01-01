@@ -1,4 +1,4 @@
-import { getThreadRecordActivityTs } from './threadRecordOverview';
+import { getThreadRecordActivityTs } from './threadRecordActivity';
 import { isConfirmedMatrixEventId } from './threadRouteUtils';
 import { isSnoozedAt } from './threadSnooze';
 import { DAY_MS } from './threadTimeFilter';

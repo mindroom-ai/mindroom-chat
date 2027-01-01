@@ -11,7 +11,7 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
-import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
+import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordActivity';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { ThreadRecord } from '../../event-store/threads/types';

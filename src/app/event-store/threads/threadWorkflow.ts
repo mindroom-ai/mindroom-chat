@@ -72,7 +72,7 @@ export const isRestingLater = (status: ThreadWorkflowStatus, now: number): boole
 
 /**
  * When a Later thread comes back: the end of its active snooze, else its next scheduled run, else
- * `Infinity` (unknown, so it sorts last). Every Later section orders by it, soonest first.
+ * `Infinity` (unknown, so it sorts last in soonest-first order).
  */
 export const threadReturnTs = (
   status: Pick<ThreadWorkflowStatus, 'snoozedUntilTs'> & { nextScheduledTs?: number },
