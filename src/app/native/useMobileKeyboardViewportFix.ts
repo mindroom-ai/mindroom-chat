@@ -80,14 +80,14 @@ export function useMobileKeyboardViewportFix(): void {
       const activeElement = document.activeElement;
       const editorFocused = isTextEditor(activeElement);
 
-      // A layout-resizing keyboard can open in steps. Keep the last full height at this width
-      // while editing or holding a reply press, and use that height for orientation too.
+      // While editing, keep the last full layout through both stepped keyboard resizes and
+      // rotation away from its width. Only growth at that width can raise the baseline.
       if (
         layoutWidth !== undefined &&
         layoutHeight !== undefined &&
-        (layoutWidth !== restingWidth ||
-          layoutHeight > restingHeight ||
-          (!editorFocused && !phoneReply))
+        (restingWidth === 0 ||
+          (!editorFocused && !phoneReply) ||
+          (layoutWidth === restingWidth && layoutHeight > restingHeight))
       ) {
         restingHeight = layoutHeight;
         restingWidth = layoutWidth;
@@ -120,8 +120,15 @@ export function useMobileKeyboardViewportFix(): void {
         layoutWidth === undefined ||
         Math.abs(viewportWidth - layoutWidth) < 1;
 
-      const portraitAtRest = layoutWidth === restingWidth && restingHeight > restingWidth;
+      const atRestingWidth = layoutWidth === restingWidth;
+      // A visual-only keyboard can still use the layout's orientation at an unknown width.
+      const orientationHeight = atRestingWidth ? restingHeight : layoutHeight;
+      const portraitAtRest =
+        layoutWidth !== undefined &&
+        orientationHeight !== undefined &&
+        orientationHeight > layoutWidth;
       const layoutShrunk =
+        atRestingWidth &&
         layoutHeight !== undefined &&
         layoutHeight <= restingHeight - MIN_KEYBOARD_VIEWPORT_REDUCTION;
       const retainReply = retainWithoutFocus || replyPress !== undefined;

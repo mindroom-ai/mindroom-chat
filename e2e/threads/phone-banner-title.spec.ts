@@ -979,7 +979,7 @@ test('a cramped phone thread keeps reading space when the keyboard shrinks the l
   }
 });
 
-test('a cramped portrait reply compacts below its width without changing sideways phone chrome', async ({
+test('a cramped portrait reply survives rotation with the keyboard open', async ({
   browser,
   baseURL,
 }) => {
@@ -1001,6 +1001,21 @@ test('a cramped portrait reply compacts below its width without changing sideway
     await expect(draft).toBeFocused();
     await expect(chrome).toBeHidden();
     await expect(banner(page).getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+
+    const portraitWithKeyboard = { width: 390, height: 508 };
+    await page.setViewportSize(portraitWithKeyboard);
+    await expect(chrome).toBeHidden();
+    const portraitGap = (await replySpace(page)).gap;
+
+    await page.setViewportSize({ width: 650, height: 330 });
+    await expect(draft).toBeFocused();
+    await expect(chrome).toBeVisible();
+
+    await page.setViewportSize(portraitWithKeyboard);
+    await expect(draft).toBeFocused();
+    await expect(chrome, 'the cramped layout returns with the keyboard still open').toBeHidden();
+    await expect.poll(async () => (await replySpace(page)).gap).toBe(portraitGap);
+    console.log(`portrait reply after turning back: ${portraitGap}px of reading space`);
 
     await page.setViewportSize(PHONE.viewport!);
     await expect(chrome).toBeVisible();
