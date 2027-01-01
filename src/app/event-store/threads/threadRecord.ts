@@ -460,7 +460,7 @@ export const buildThreadRecord = ({
   fallbackReplyCount,
   ignoreReplyFallback,
   history,
-  revisionPage = history,
+  revisionPage: checkpointRevisionPage,
   fallbackParticipantIds,
   threadResolution,
   currentUserId,
@@ -474,6 +474,7 @@ export const buildThreadRecord = ({
   const fallbackMessageCount = ignoreReplyFallback ? undefined : history?.messageCount;
   const historyReply = ignoreReplyFallback ? undefined : history?.reply;
   const pageCoverage = history?.coverage;
+  const revisionPage: ThreadRevisionPage | undefined = checkpointRevisionPage ?? history;
   const thread = room.getThread(threadRootId);
   // Share this snapshot only within this synchronous build; SDK events can
   // change in place between updates through edits, decryption and redaction.
@@ -698,7 +699,13 @@ export const buildThreadRecord = ({
   );
   const currentUserParticipated =
     !!currentUserId &&
-    currentUserTookPart(currentUserId, thread, resolvedThreadRootEvent, bundledPreviews?.source);
+    currentUserTookPart(
+      currentUserId,
+      thread,
+      resolvedThreadRootEvent,
+      bundledPreviews?.source,
+      checkpointRevisionPage
+    );
 
   return {
     roomId: room.roomId,

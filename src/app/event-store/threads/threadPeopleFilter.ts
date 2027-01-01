@@ -10,6 +10,7 @@ import {
 } from '../../matrix/protocol/agentTrustStore';
 import type { ThreadRecord } from './types';
 import { getRootThreadBundle, type ThreadBundleEvidence } from './threadBundledPreviews';
+import { isThreadEventRemoved, type ThreadRevisionPage } from './threadRevision';
 import {
   getThreadParticipantSenderId,
   getThreadReplyEventsForRoot,
@@ -34,7 +35,8 @@ export const currentUserTookPart = (
   userId: string,
   thread: Thread | null | undefined,
   rootEvent: MatrixEvent | undefined,
-  selected?: ThreadBundleEvidence
+  selected?: ThreadBundleEvidence,
+  revisionPage?: ThreadRevisionPage
 ): boolean => {
   if (thread && hasLoadedEveryThreadReply(thread)) {
     // Direct replies include non-visible contributions such as tool approval responses.
@@ -42,7 +44,8 @@ export const currentUserTookPart = (
       (event) =>
         !event.isRedacted?.() &&
         !event.isRedaction?.() &&
-        getThreadParticipantSenderId(event) === userId
+        getThreadParticipantSenderId(event) === userId &&
+        (!revisionPage || !isThreadEventRemoved(thread.room, event.getId()!, revisionPage))
     );
   }
   const bundle = (selected ? selected.bundle : getRootThreadBundle(rootEvent)) as

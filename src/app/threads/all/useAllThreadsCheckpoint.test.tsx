@@ -7115,8 +7115,10 @@ it.each([
   ['reply edit', 'quiet', 'edit'],
   ['reply edit', 'quiet', 'edit and original'],
   ['reply', 'quiet', 'new and independent reply'],
+  ['reply', 'quiet', 'viewer reply'],
+  ['reply', 'quiet', 'viewer reply and approval'],
 ] as const)(
-  'rejects a durably removed live-only Space source without rewriting the older fact (%s, %s, mentions: %s)',
+  'rejects a durably removed live-only Space source without rewriting the older fact (%s, %s, participation: %s)',
   async (source, discoveryState, mentions) => {
     const { room, multi, store } = coldVisit([ORCHARD], [ORCHARD], true);
     const event = root();
@@ -7131,7 +7133,7 @@ it.each([
     expect(old.replyId).toBe('$older');
     await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [old]);
     const forbidden = 'Removed seed plan';
-    const newer = reply(
+    const sdkReply = reply(
       '$newer',
       300,
       source === 'reply' ? forbidden : 'Plant the newer seed',
@@ -7143,7 +7145,36 @@ it.each([
           ? directMention
           : {}
     );
-    expect(newer.getSender()).not.toBe(ME);
+    const ownReply = mentions === 'viewer reply' || mentions === 'viewer reply and approval';
+    const approval = mentions === 'viewer reply and approval';
+    const newer = ownReply ? new MatrixEvent({ ...sdkReply.event, sender: ME }) : sdkReply;
+    expect(newer.getSender() === ME).toBe(ownReply);
+    const thread = room.getThread('$root')!;
+    if (ownReply) {
+      // Back-pagination reached the root before the newer live reply arrived.
+      thread.initialEventsFetched = true;
+      const timelines = thread.getUnfilteredTimelineSet();
+      timelines.addEventsToTimeline([event], true, false, timelines.getLiveTimeline(), null);
+    }
+    if (approval) {
+      const decision = new MatrixEvent({
+        ...older.event,
+        event_id: '$decision',
+        origin_server_ts: 250,
+        sender: ME,
+        type: MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT,
+        content: {
+          status: 'approved',
+          'm.relates_to': {
+            rel_type: 'm.thread',
+            event_id: '$root',
+            is_falling_back: true,
+            'm.in_reply_to': { event_id: '$older' },
+          },
+        },
+      });
+      await room.addLiveEvents([decision], { addToState: false, fromCache: true });
+    }
     await room.addLiveEvents([newer], { addToState: false, fromCache: true });
     const edit = new MatrixEvent({
       ...newer.event,
@@ -7161,7 +7192,7 @@ it.each([
       },
     });
     if (source === 'reply edit') newer.makeReplaced(edit);
-    const thread = room.getThread('$root')!;
+    if (ownReply) expect(hasLoadedEveryThreadReply(thread)).toBe(true);
     expect(thread.findEventById('$newer')).toBe(newer);
     const current = liveEntry(room, event);
     const live = { ...current, indexedEventIds: [...current.indexedEventIds, '$historical'] };
@@ -7236,9 +7267,16 @@ it.each([
       expect(card(back).threadRecord.presentation.latestReplyPreviewText).toBe(
         source === 'reply edit' ? 'Plant the newer seed' : 'Plant the older seed'
       );
-      expect(viewerMatches(room, card(back))[0]).toBe(
-        mentions === 'edit and original' || mentions === 'new and independent reply'
-      );
+      const matches = viewerMatches(room, card(back));
+      expect
+        .soft(matches[0])
+        .toBe(
+          mentions === 'edit and original' || mentions === 'new and independent reply' || approval
+        );
+      if (ownReply) {
+        expect(card(back).isInvolved).toBe(false);
+        expect.soft(matches.slice(1)).toEqual([approval, approval]);
+      }
       expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, removedId)).toBe(true);
       expect(read).toHaveBeenCalledOnce();
       const known = read.mock.calls[0]?.[2]?.known?.(ORCHARD);

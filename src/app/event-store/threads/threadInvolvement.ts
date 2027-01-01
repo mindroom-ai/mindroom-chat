@@ -237,7 +237,7 @@ export const resolveThreadInvolvement = ({
     (!!userId &&
       (bundledPreviews?.source
         ? room.myUserId === userId &&
-          currentUserTookPart(userId, thread, rootEvent, bundledPreviews.source)
+          currentUserTookPart(userId, thread, rootEvent, bundledPreviews.source, revisionPage)
         : thread?.hasCurrentUserParticipated === true && thread.client?.getUserId?.() === userId));
   return { isInvolved, isForUser, pendingOwnFirstReplyTs };
 };
