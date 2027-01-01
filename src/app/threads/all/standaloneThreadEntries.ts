@@ -5,6 +5,7 @@ import {
 } from '../../event-store/cache/db';
 import {
   getAllThreadsRoomRevision,
+  isAllThreadsEventRemoved,
   subscribeAllThreadsInvalidation,
 } from '../../event-store/cache/eventRepository';
 import { hasTrackedPendingThreadEvents } from '../../event-store/cache/pendingThreadEvents';
@@ -223,14 +224,21 @@ const scanStandalone = (
   room: Room,
   userId: string,
   onRoot?: (root: MatrixEvent) => void,
-  now?: number
+  now?: number,
+  isRootRemoved?: (id: string) => boolean
 ): UnretainedRoomEntries => {
   const entries = new Map<string, CrossRoomThreadIndexEntry>();
   let schedules: ReturnType<typeof getRoomThreadSchedules> | undefined;
   let snapshot: ReturnType<typeof createCrossRoomThreadEntrySnapshot> | undefined;
   (room.getLiveTimeline?.()?.getEvents?.() ?? []).forEach((event) => {
     const eventId = event.getId?.();
-    if (!eventId || !isZeroReplyStandaloneThreadRootEvent(event, now, room)) return;
+    if (
+      !eventId ||
+      event.messageVisibility?.().visible === false ||
+      !isZeroReplyStandaloneThreadRootEvent(event, now, room) ||
+      isRootRemoved?.(eventId)
+    )
+      return;
     const key = getCrossRoomThreadIndexKey(room.roomId, eventId);
     if (entries.has(key)) return;
     schedules ??= getRoomThreadSchedules(room, now);
@@ -373,14 +381,6 @@ export const peekStandaloneRoom = (
   return accepted && readReusable(room, generation, now, accepted) ? accepted.result : undefined;
 };
 
-const freezePlain = <T>(value: T): T => {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.values(value).forEach(freezePlain);
-    Object.freeze(value);
-  }
-  return value;
-};
-
 /** Recheck after the caller subscribes, from its current committed activation only. */
 export const reconcileStandaloneRoom = (
   room: Room,
@@ -416,21 +416,23 @@ export const reconcileStandaloneRoom = (
     (event) => {
       if (isSilentRunAuditCandidate(event.event)) candidates.push(event);
     },
-    now
+    now,
+    // Confirmed removals can precede SDK repair. The checkpoint still resolves saved preview and reply evidence.
+    (rootId) => isAllThreadsEventRemoved(generation.sessionId, room.roomId, rootId)
   );
   if (!isCurrent() || demand.accepted !== previous) return undefined;
   const after = captureEvidence(room, userId, now + Date.now() - startedAt);
   if (!after || !isCurrent() || demand.accepted !== previous || !canReuseStandalone(before, after))
     return undefined;
 
-  const previousByKey =
-    previous && new Map(previous.result.entries.map((entry) => [entry.key, entry]));
-  const entries = scanned.entries.map((entry) => {
-    const prior = previousByKey?.get(entry.key);
-    return prior && areCrossRoomThreadIndexEntriesEquivalent(prior, entry)
-      ? prior
-      : freezePlain(entry);
-  });
+  let entries = scanned.entries;
+  if (previous) {
+    const previousByKey = new Map(previous.result.entries.map((entry) => [entry.key, entry]));
+    entries = entries.map((entry) => {
+      const prior = previousByKey.get(entry.key);
+      return prior && areCrossRoomThreadIndexEntriesEquivalent(prior, entry) ? prior : entry;
+    });
+  }
   const result = Object.freeze({
     room,
     entries: Object.freeze(entries),

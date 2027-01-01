@@ -3,7 +3,6 @@ import {
   createClient,
   EventStatus,
   MatrixEvent,
-  MatrixEventEvent,
   RoomEvent,
   SyncState,
   ClientEvent,
@@ -31,6 +30,7 @@ import { useBindArchivedRoomsAtom } from '../../matrix/state/archivedRooms';
 import { useBindReplacedRoomsAtom } from '../../matrix/state/replacedRooms';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
+import { ENCRYPTED_MESSAGE_PREVIEW } from '../../event-store/threads/threadMessagePreview';
 import { keepNewerEditsOnMappedCopies } from '../../matrix/client/mappedCopyEdits';
 import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
 import { closeClient, markClientDeactivated, onClientClose } from '../../matrix/client/closeClient';
@@ -760,7 +760,7 @@ it('reconciles coalesced changes for either subscriber without consuming a dirty
   const equivalent = demand(f)!;
   expect(equivalent).not.toBe(updated);
   expect(equivalent.entries.every((entry, i) => entry === updated.entries[i])).toBe(true);
-  expect(Object.isFrozen(equivalent.entries[0]?.threadRecord.presentation)).toBe(true);
+  expect(Object.isFrozen(equivalent.entries)).toBe(true);
 });
 
 it('passes fresh audit candidates to the valid demand, never to another consumer', async () => {
@@ -841,12 +841,6 @@ const coveredRevocations = {
     mx.store.storeRoom(room);
     mx.emit(ClientEvent.Room, room);
   },
-  visibility: ({ root }: Fixture) => root.emit(MatrixEventEvent.VisibilityChange, root, false),
-  removal: ({ room }: Fixture, sessionId: string) =>
-    recordAllThreadsRemovals(
-      captureCacheStoreWriteLease(sessionId, room.roomId),
-      new Set(['$root'])
-    ),
   'encryption scrub': ({ room }: Fixture, sessionId: string) =>
     scrubAllThreadsPlaintext(sessionId, room.roomId),
   'room cache revocation': ({ room }: Fixture, sessionId: string) =>
@@ -868,6 +862,81 @@ it.each(Object.entries(coveredRevocations))(
     expect(demand(f)?.entries[0]).not.toBe(first.entries[0]);
   }
 );
+
+it('drops a root hidden by the SDK while the list is absent and restores it on reveal', async () => {
+  const f = fixture();
+  await f.add(f.root);
+  await f.add(f.event('$other'));
+  f.state('m.room.member', { membership: 'join' }, AGENT);
+  f.state('m.room.power_levels', { users: { [AGENT]: 100 } });
+  expect(ids(demand(f)!)).toEqual(['$root', '$other']);
+  const setVisibility = (id: string, visible: boolean, ts: number) =>
+    f.add(
+      f.event(
+        id,
+        {},
+        {
+          type: 'm.visibility',
+          sender: AGENT,
+          origin_server_ts: ts,
+          content: { visible, 'm.relates_to': { rel_type: 'm.reference', event_id: '$root' } },
+        }
+      )
+    );
+  await setVisibility('$hide', false, NOW);
+  expect(f.root.messageVisibility().visible).toBe(false);
+  expect(peek(f)).toBeUndefined();
+  const hidden = demand(f)!;
+  expect(ids(hidden)).toEqual(['$other']);
+  expect(peek(f)).toBe(hidden);
+  expect(f.facts(ids)).toEqual(['$other']);
+  await setVisibility('$reveal', true, NOW + 1);
+  expect(f.root.messageVisibility().visible).toBe(true);
+  expect(peek(f)).toBeUndefined();
+  expect(ids(demand(f)!)).toEqual(['$root', '$other']);
+});
+
+it('honors confirmed root removals despite stale SDK copies without bleeding across rooms', async () => {
+  const f = fixture();
+  const other = { ...f, room: f.makeRoom('!other:example.org') };
+  const otherRoot = f.event('$root', { body: 'other room' }, { room_id: other.room.roomId });
+  await other.room.addLiveEvents([otherRoot], { addToState: false });
+  await f.add(f.root);
+  await f.add(f.event('$survivor', { body: 'same room' }));
+  const clean = demand(other)!;
+  expect(ids(demand(f)!)).toEqual(['$root', '$survivor']);
+  const sessionId = createSessionId(f.mx.getHomeserverUrl(), USER);
+  try {
+    recordAllThreadsRemovals(
+      captureCacheStoreWriteLease(sessionId, f.room.roomId),
+      new Set(['$root'])
+    );
+    expect(f.room.findEventById('$root')).toBe(f.root);
+    expect(f.facts(ids)).toEqual(['$root', '$survivor']);
+    expect(peek(f)).toBeUndefined();
+    const repaired = demand(f)!;
+    expect(repaired.entries.map((entry) => [entry.threadRootId, entry.rootPreviewText])).toEqual([
+      ['$survivor', 'same room'],
+    ]);
+    expect(peek(f)).toBe(repaired);
+    expect(peek(other)).toBe(clean);
+    expect(preview(clean)).toBe('other room');
+  } finally {
+    revokeRoomCacheStoreWrites(sessionId, f.room.roomId);
+  }
+});
+
+it('publishes immutable containers without freezing shared preview localization', async () => {
+  const f = fixture();
+  await f.add(f.event('$encrypted', { msgtype: 'm.bad.encrypted' }));
+  const localization = ENCRYPTED_MESSAGE_PREVIEW.localization;
+  expect(Object.isFrozen(localization)).toBe(false);
+  const result = demand(f)!;
+  expect(result.entries[0]?.threadRecord.presentation.rootPreviewLocalization).toBe(localization);
+  expect(Object.isFrozen(result)).toBe(true);
+  expect(Object.isFrozen(result.entries)).toBe(true);
+  expect(Object.isFrozen(localization)).toBe(false);
+});
 
 it('evicts trust, storage, and engine generations without a mounted consumer', async () => {
   const f = fixture();
