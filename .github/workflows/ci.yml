@@ -1,5 +1,5 @@
-# On pushes to main and pull requests, run type and license checks, ESLint and unit tests.
-# The end-to-end job checks both production bundle budgets and runs bare-build smoke specs
+# On pushes to main and pull requests, run type and license checks, the shipped bundle budget, ESLint and unit tests.
+# The end-to-end job checks the bare bundle budget and runs bare-build smoke specs
 # against a disposable Tuwunel homeserver.
 name: CI
 
@@ -55,6 +55,7 @@ jobs:
       # The strict check includes tests and e2e specs; check the app alone so test-only
       # declarations cannot hide app errors.
       - name: Type check and strict check
+        id: check-types
         shell: bash
         run: |
           logs="$(mktemp -d)"
@@ -81,6 +82,14 @@ jobs:
           node --test scripts/license-check.test.mjs
           node --test scripts/ci-workflows.test.mjs
           npm run check:licenses
+      # The type step only starts after setup succeeds.
+      # Still check the shipped bundle if type or license checks fail.
+      - name: Bundled production build and size budget
+        if: ${{ !cancelled() && (steps.check-types.outcome == 'success' || steps.check-types.outcome == 'failure') }}
+        run: |
+          unset MINDROOM_CLIENT_PLUGINS
+          bash scripts/build.sh --outDir build/bundled-web
+          node scripts/perf/bundle-report.mjs build/bundled-web --budget scripts/perf/bundle-budget-bundled.json
 
   lint:
     name: Lint
@@ -207,13 +216,6 @@ jobs:
       # as scripts/push-gate.sh checks it.
       - name: Bundle size budget
         run: node scripts/perf/bundle-report.mjs dist --budget scripts/perf/bundle-budget.json
-      # Check what we ship with the pinned plugins, without replacing the bare preview build.
-      - name: Bundled production build and size budget
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
-        run: |
-          unset MINDROOM_CLIENT_PLUGINS
-          bash scripts/build.sh --outDir build/bundled-web
-          node scripts/perf/bundle-report.mjs build/bundled-web --budget scripts/perf/bundle-budget-bundled.json
       # The production build through `vite preview`, as `scripts/e2e-slot.sh --preview` serves it.
       # Playwright retries a failed test once on CI (playwright.config.ts). The specs share one
       # homeserver and run in path order, so none of them looks for its room in a long room list.
