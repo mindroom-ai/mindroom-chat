@@ -44,6 +44,7 @@ import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import {
+  checkpointEntryEventIds,
   createThreadDiscoveryReader,
   promoteDiscovery,
   usesRemovedCheckpointSource,
@@ -337,14 +338,15 @@ export function useAllThreadsCheckpoint({
       const memory = saved?.anchors.length ? checkpointLocation(saved) : undefined;
       const finishRestore = global ? startDeepTracePhase('allThreads.restore') : undefined;
       const catalogueStartedAt = finishRestore ? performance.now() : 0;
-      const liveIds = new Map<string, string[]>();
+      const liveIds = new Map<string, Set<string>>();
       if (!after && visit.placement) {
-        for (const { roomId, threadRootId } of latest.current.live) {
+        for (const entry of latest.current.live) {
+          const { roomId } = entry;
           const room = roomById.get(roomId);
           if (!room || !joined(mx, room)) continue;
           let ids = liveIds.get(roomId);
-          if (!ids) liveIds.set(roomId, (ids = []));
-          ids.push(threadRootId);
+          if (!ids) liveIds.set(roomId, (ids = new Set()));
+          for (const id of checkpointEntryEventIds(entry)) ids.add(id);
         }
       }
       const page = await loadAllThreadsCheckpoint(sessionId, [...roomById.keys()], {

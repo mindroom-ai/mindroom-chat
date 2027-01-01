@@ -104,7 +104,14 @@ import {
 import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
 import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db/cacheStoreGap';
 import { readMetaRecord, updateMetaRecord } from '../../event-store/cache/db/cacheStoreMeta';
-import { buildRedactedRelationMetaKey } from '../../event-store/cache/db/cacheStoreSchema';
+import {
+  buildEventCacheKey,
+  buildRedactedRelationMetaKey,
+  EVENTS_STORE,
+  META_STORE,
+  ROOM_SCOPE,
+} from '../../event-store/cache/db/cacheStoreSchema';
+import { transactionComplete } from '../../event-store/cache/db/cacheStorePages';
 import {
   factKey,
   SCOPE as CHECKPOINT_SCOPE,
@@ -117,6 +124,7 @@ import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEv
 import {
   resetCacheStoreForTesting,
   deleteCacheStoreDb,
+  openCacheStore,
 } from '../../event-store/cache/db/cacheStoreDb';
 import {
   ALL_THREADS_LOCATION_ROOM,
@@ -7090,6 +7098,106 @@ it.each([
           )
       ).toBe(false);
       expect((await savedRow())?.replyEdit).toBeUndefined();
+    } finally {
+      release();
+      back.unmount();
+    }
+  }
+);
+
+it.each(['reply', 'reply edit', 'title'] as const)(
+  'rejects a durably removed live-only Space source without rewriting the older fact (%s)',
+  async (source) => {
+    const { room, multi, store } = coldVisit([ORCHARD], [ORCHARD], true);
+    const event = root();
+    const older = reply('$older', 200, 'Plant the older seed');
+    const old = captureLive(room, listRoot(room, event, older));
+    expect(old.replyId).toBe('$older');
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [old]);
+    const forbidden = 'Removed seed plan';
+    const newer = reply(
+      '$newer',
+      300,
+      source === 'reply' ? forbidden : 'Plant the newer seed',
+      source === 'title'
+        ? { msgtype: 'm.notice', 'io.mindroom.thread_summary': { version: 1, summary: forbidden } }
+        : {}
+    );
+    await room.addLiveEvents([newer], { addToState: false, fromCache: true });
+    const edit = new MatrixEvent({
+      ...newer.event,
+      event_id: '$newer-edit',
+      origin_server_ts: 400,
+      content: {
+        msgtype: 'm.text',
+        body: `* ${forbidden}`,
+        'm.new_content': { msgtype: 'm.text', body: forbidden },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$newer' },
+      },
+    });
+    if (source === 'reply edit') newer.makeReplaced(edit);
+    const thread = room.getThread('$root')!;
+    expect(thread.findEventById('$newer')).toBe(newer);
+    const current = liveEntry(room, event);
+    const live = { ...current, indexedEventIds: [...current.indexedEventIds, '$historical'] };
+    store.set(crossRoomThreadIndexAtom, {
+      ...store.get(crossRoomThreadIndexAtom),
+      entries: new Map([[live.key, live]]),
+    });
+    const card = (view: ReturnType<typeof multi>) => view.result.current.checkpoint.entries[0]!;
+    const first = multi('space');
+    await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+    expect(card(first)).toBe(live);
+    expect(entrySearchText(card(first))).toContain(forbidden.toLowerCase());
+    first.unmount();
+    const saved = (await savedRow())!;
+    expect(saved.replyId).toBe('$older');
+    expect(saved.replyEdit).toBeUndefined();
+    expect(saved.titleId).toBeUndefined();
+
+    // Simulate another context's atomic event scrub, without publishing to this reader's fence.
+    // The older fact does not refer to the removed event and therefore stays intact.
+    const removed = source === 'reply edit' ? edit : newer;
+    const removedId = removed.getId()!;
+    await saveRoomEventsToCache(SESSION, ORCHARD, [removed.event]);
+    const db = (await openCacheStore(SESSION))!;
+    const scrub = db.transaction([EVENTS_STORE, META_STORE], 'readwrite');
+    scrub
+      .objectStore(META_STORE)
+      .put({ metaKey: buildRedactedRelationMetaKey(ORCHARD, removedId) });
+    scrub.objectStore(EVENTS_STORE).delete(buildEventCacheKey(ORCHARD, ROOM_SCOPE, removedId));
+    await transactionComplete(scrub);
+    expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, removedId)).toBe(false);
+
+    const saves = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
+    const scan = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
+    const { read, release } = holdNextCheckpointRead();
+    const back = multi('space');
+    try {
+      expect(card(back)).toBe(live);
+      release();
+      await waitFor(() =>
+        expect(entrySearchText(card(back))).not.toContain(forbidden.toLowerCase())
+      );
+      expect(thread.findEventById('$newer')).toBe(newer);
+      if (source === 'reply edit') expect(newer.replacingEvent()).toBe(edit);
+      expect(card(back).threadRecord.presentation.latestReplyPreviewText).toBe(
+        source === 'reply edit' ? 'Plant the newer seed' : 'Plant the older seed'
+      );
+      expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, removedId)).toBe(true);
+      expect(read).toHaveBeenCalledOnce();
+      const known = read.mock.calls[0]?.[2]?.known?.(ORCHARD);
+      expect(new Set(known?.liveIds)).toEqual(
+        new Set([
+          '$root',
+          '$newer',
+          ...(source === 'reply edit' ? ['$newer-edit'] : source === 'title' ? ['$older'] : []),
+        ])
+      );
+      expect(scan).not.toHaveBeenCalled();
+      back.unmount();
+      expect(saves).not.toHaveBeenCalled();
+      expect(await savedRow()).toEqual(saved);
     } finally {
       release();
       back.unmount();

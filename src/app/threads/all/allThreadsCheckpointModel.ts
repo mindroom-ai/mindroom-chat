@@ -370,16 +370,29 @@ export const createThreadDiscoveryReader = (room: Room, page?: ThreadRevisionPag
   };
 };
 
+/** Only selected card sources, not the index's reverse lookups or loaded history. */
+export function* checkpointEntryEventIds({
+  threadRootId,
+  threadRecord: { presentation: p },
+}: CrossRoomThreadIndexEntry) {
+  yield threadRootId;
+  for (const source of [p.rootSource, p.captionSource, p.replySource]) {
+    if (!source) continue;
+    if (source.eventId !== threadRootId) yield source.eventId;
+    if (source.edit) yield source.edit.eventId;
+  }
+  if (p.summaryInfo?.eventId) yield p.summaryInfo.eventId;
+  if (p.summaryInfo?.replacingEventId) yield p.summaryInfo.replacingEventId;
+}
+
 /** A Space live stub owns its record unless the room fence revokes one of its sources. */
 export const usesRemovedCheckpointSource = (
-  { threadRecord: { presentation: p } }: CrossRoomThreadIndexEntry,
+  entry: CrossRoomThreadIndexEntry,
   removed: (id: string) => boolean
-) =>
-  [p.rootSource, p.captionSource, p.replySource].some(
-    (source) => source && (removed(source.eventId) || (source.edit && removed(source.edit.eventId)))
-  ) ||
-  (!!p.summaryInfo?.eventId && removed(p.summaryInfo.eventId)) ||
-  (!!p.summaryInfo?.replacingEventId && removed(p.summaryInfo.replacingEventId));
+) => {
+  for (const id of checkpointEntryEventIds(entry)) if (removed(id)) return true;
+  return false;
+};
 
 /** Add missing evidence to the ordinary cross-room record, before filtering or grouping. */
 export const createCheckpointRoomReader = (
