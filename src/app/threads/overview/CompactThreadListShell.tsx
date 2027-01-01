@@ -40,6 +40,7 @@ import { type ThreadActionsMenuState, useThreadActionsMenu } from './useThreadAc
 import { LazyThreadActionsMenu } from '../LazyThreadActionsMenu';
 import {
   COMPACT_THREAD_SECTION_ORDER,
+  compareCompactLaterIds,
   type CompactLaterSort,
   type CompactThreadSection,
   type CompactThreadSectionId,
@@ -69,7 +70,7 @@ type CompactThreadListShellProps = {
   sections?: readonly CompactThreadSection[];
   sectionOrder?: readonly CompactThreadSectionId[];
   laterSort?: CompactSectionHeaderProps['laterSort'] & {
-    compare: (left: string, right: string) => number;
+    now: number;
   };
   foldedSections: readonly CompactThreadSectionId[];
   expandDone?: boolean;
@@ -166,6 +167,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     resolveRoom,
     getActivityTs,
     getCardId,
+    getRecord,
   } = props;
   const internalHostRef = useRef<HTMLDivElement>(null);
   const resolvedHostRef = props.hostRef ?? internalHostRef;
@@ -186,7 +188,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const threadTap = useIOSThreadTap('button[data-thread-root-id]', scopeKey, {
     enabled: !passive && !menu,
   });
-  const menuRecord = menuKey === undefined ? undefined : props.getRecord(menuKey);
+  const menuRecord = menuKey === undefined ? undefined : getRecord(menuKey);
   useLayoutEffect(() => {
     if (menu && !menuTarget) clearMenu(menu);
   }, [clearMenu, menu, menuTarget]);
@@ -278,7 +280,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
   const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const laterSortValue = laterSort?.value;
-  const compareLater = laterSort?.compare;
+  const laterSortNow = laterSort?.now;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -304,16 +306,21 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, {
       bypassIds,
       sortGroup:
-        compareLater && laterSortValue !== snapshot.laterSort
-          ? { id: 'later', compare: compareLater }
+        laterSortValue && laterSortValue !== snapshot.laterSort && laterSortNow !== undefined
+          ? {
+              id: 'later',
+              compare: compareCompactLaterIds(laterSortValue, laterSortNow, pinnedIds, getRecord),
+            }
           : undefined,
     });
   }, [
     bypassIds,
-    compareLater,
     deferArrivals,
     getHeldOrder,
+    getRecord,
+    laterSortNow,
     laterSortValue,
+    pinnedIds,
     sectionOrder,
     sections,
   ]);
@@ -487,7 +494,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           scopeKey={scopeKey}
           cards={cards}
           getRowId={props.getRowId}
-          getRecord={props.getRecord}
+          getRecord={getRecord}
           memory={props.memory}
           focusRequest={props.focusRequest}
           pinError={props.pinError}

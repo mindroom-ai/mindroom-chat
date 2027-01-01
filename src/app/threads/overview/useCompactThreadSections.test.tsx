@@ -375,6 +375,10 @@ describe('useCompactThreadSections', () => {
     paused = true;
     rerender({ laterSort: 'lastReply' });
     expect(result.current).toBe(lastReply);
+    expect(result.current).toStrictEqual({
+      sections: lastReply?.sections,
+      needsYouActivityTs: new Map(),
+    });
     rerender({ laterSort: 'nextUp' });
     expect(result.current?.sections.at(-1)?.rootIds).toEqual(['$scheduled', '$trigger']);
   });
