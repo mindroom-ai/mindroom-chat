@@ -7,6 +7,7 @@ import type { ResizeEdge } from './callWindowGeometry';
 // IncomingCalls.css.ts); folds draws its overlays, the settings dialog among them, at 9999.
 const WINDOW_LAYER = 999;
 const GLIDE = '160ms ease';
+const BOX_BORDER = config.borderWidth.B300;
 const { Background } = color;
 
 export const Frame = style({
@@ -27,7 +28,7 @@ export const Box = style({
   blockSize: '100%',
   // The border is drawn inside the placed box, so the window is exactly the stored size.
   boxSizing: 'border-box',
-  border: `${config.borderWidth.B300} solid ${Background.ContainerLine}`,
+  border: `${BOX_BORDER} solid ${Background.ContainerLine}`,
   borderRadius: corner.panel,
   // The rounded corners clip the call view's square ones.
   overflow: 'hidden',
@@ -39,14 +40,22 @@ export const Box = style({
 // The call view's title bar moves the window: a touch on it drags instead of scrolling the page,
 // selecting text or opening the callout a long press opens, and keyboard focus on it shows.
 const FOCUS_RING = config.borderWidth.B400;
-const HANDLE = `${Frame} [data-call-window-handle]`;
+const HANDLE = '[data-call-window-handle]';
+const innerRadius = `calc(${corner.panel} - ${BOX_BORDER})`;
 // WebKit reads only the prefixed form of user-select.
 const NO_SELECT = { userSelect: 'none', WebkitUserSelect: 'none' } as const;
 const DRAGS_ONLY = { ...NO_SELECT, touchAction: 'none', WebkitTouchCallout: 'none' } as const;
-globalStyle(HANDLE, DRAGS_ONLY);
-globalStyle(`${HANDLE}:focus-visible`, {
+globalStyle(`${Frame} ${HANDLE}`, DRAGS_ONLY);
+globalStyle(`${Frame} ${HANDLE}:focus-visible`, {
+  borderStartStartRadius: innerRadius,
+  borderStartEndRadius: innerRadius,
   outline: `${FOCUS_RING} solid ${color.Primary.Main}`,
   outlineOffset: `calc(-1 * ${FOCUS_RING})`,
+});
+// The minimized handle fills the box, so its focus ring also follows the bottom corners.
+globalStyle(`${Frame}[data-bar] ${HANDLE}:focus-visible`, {
+  borderEndStartRadius: innerRadius,
+  borderEndEndRadius: innerRadius,
 });
 
 // Each grip reaches `outside` px past the border and a few px in, so the title bar's buttons keep

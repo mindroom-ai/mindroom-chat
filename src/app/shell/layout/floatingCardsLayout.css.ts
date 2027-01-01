@@ -1,7 +1,7 @@
 import { createVar, fallbackVar, globalStyle } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { DropArea, DropZone } from '../../room/SecondThreadDropZone.css';
-import { Recovery } from '../../room/SecondThreadRecovery.css';
+import { Open as RecoveryOpen, Recovery } from '../../room/SecondThreadRecovery.css';
 import {
   FloatingShell,
   PageDivider,
@@ -10,6 +10,7 @@ import {
 } from '../../ui/page/floatingCards.css';
 import { PageNavContent, PageNavHeader, PageNavTrack } from '../../ui/page/style.css';
 import { Handle, Panel, panelPillAccent } from '../../ui/panels/ResizablePanel.css';
+import { corner } from '../../ui/styles/corners';
 import { MinimapContainer } from '../../timeline/TimelineMinimap.css';
 import { RecentlyOpenedPanel } from '../../sidebar/threads/threadNav.css';
 
@@ -73,6 +74,9 @@ globalStyle(`${FloatingShell} ${SIDE_PANEL}[data-filled]`, {
 });
 globalStyle(`${FloatingShell} ${SIDE_PANEL} > :first-child, ${RECOVERY}`, card);
 globalStyle(RECOVERY, { marginBlock: CARD_BLOCK_GAPS });
+
+// Round the inset focus outline without changing the recovery tab at rest.
+globalStyle(`${RECOVERY} > ${RecoveryOpen}:focus-visible`, { borderRadius: corner.row });
 
 // Inset only the paint to match the side panel; the drag target still spans the row's height.
 globalStyle(`${PANEL_ROW} > ${DropZone}`, { paddingBlock: CARD_BLOCK_GAPS, paddingInline: 0 });
