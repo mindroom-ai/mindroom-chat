@@ -52,6 +52,7 @@ import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../../matrix/protocol/backgroundJobsContract';
 import { SCHEDULED_TASK_EVENT_TYPES } from '../../matrix/protocol/scheduledTaskContract';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
+import { isJoined } from '../../matrix/state/roomList';
 import { StateEvent } from '../../matrix/types/room';
 import {
   crossRoomThreadIndexAtom,
@@ -289,7 +290,10 @@ export const useAllThreadsRooms = (
               (audits.current ??= new Map()).set(event, [room, current]);
             });
           if (result) entries.set(id, result);
-          else complete = false;
+          else if (room.client === mx && mx.getRoom(id) === room && !isJoined(room)) {
+            // Storage invalidation can run before React commits the smaller joined room set.
+            entries.delete(id);
+          } else complete = false;
         }
         if (connection.current !== active || latest.current.roomById !== rooms) return;
         if (!complete || ids.some((id) => dirtyRoomIds.has(id))) continue;

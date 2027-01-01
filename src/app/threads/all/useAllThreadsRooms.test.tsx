@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { createStore, Provider } from 'jotai';
 import {
   ClientEvent,
@@ -14,7 +16,15 @@ import {
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { Activity, StrictMode, Suspense, useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { ClientConfigProvider } from '../../config/useClientConfig';
+import {
+  captureAllThreadsWriteLease,
+  isAllThreadsWriteLeaseCurrent,
+} from '../../event-store/cache/eventRepository';
+import { SyncEngineProvider } from '../../event-store/engine/engineContext';
+import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { getRenderableEvents } from '../../event-store/timeline/roomTimelineEvents';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
@@ -47,6 +57,8 @@ import {
   setPendingThreadTag,
 } from '../tags/threadTagPending';
 import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
+import { stubCompactLayout } from '../overview/compactBlocks.test.shared';
+import { AllThreadsView } from './AllThreadsView';
 import * as roomCatalog from './roomCatalog';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
 import { peekStandaloneRoom } from './standaloneThreadEntries';
@@ -375,6 +387,78 @@ it('publishes an uncertifiable room once per demand without polling or a render 
     vi.advanceTimersByTime(1000);
   });
   expect(visits).toHaveBeenCalledOnce();
+});
+
+it('keeps the other cards and scroll mounted while a synced leave removes a room', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const { mx, makeRoom } = continuityClient();
+  const rooms = ['!kept-one:example.org', '!kept-two:example.org', '!left:example.org'].map((id) =>
+    makeRoom(id)
+  );
+  const leaving = rooms[2]!;
+  rooms.forEach((room, i) => {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomPowerLevels,
+        room_id: room.roomId,
+        state_key: '',
+        sender: '@owner:example.org',
+        content: { events_default: 50 },
+      }),
+    ]);
+    addRoot(room, `$card-${i}`);
+  });
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: rooms.map(({ roomId }) => roomId) });
+  const engine = createSyncEngine({ mx });
+  engine.start();
+  onTestFinished(engine.stop);
+  const lease = captureAllThreadsWriteLease(engine.sessionId, leaving.roomId);
+  const Wrapper = roomsWrapper(store, mx);
+  const queryClient = new QueryClient();
+  const listAttr = 'data-space-threads-list';
+  stubCompactLayout({ viewAttr: listAttr });
+  const { container } = render(
+    <Wrapper>
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ClientConfigProvider value={{}}>
+            <SyncEngineProvider engine={engine}>
+              <AllThreadsView scope={ALL_THREADS_SCOPE} />
+            </SyncEngineProvider>
+          </ClientConfigProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    </Wrapper>
+  );
+  const viewport = () => container.querySelector<HTMLElement>(`[${listAttr}]`);
+  const card = (i: number) => container.querySelector(`[data-scroll-anchor="$card-${i}"]`);
+  await waitFor(() => expect([card(0), card(1), card(2)]).not.toContain(null));
+  const before = [card(0), card(1)];
+  const list = viewport()!;
+  list.scrollTop = 35;
+  expect(isAllThreadsWriteLeaseCurrent(lease)).toBe(true);
+
+  // Let the engine invalidate discovery while React still has the previous room set.
+  await act(async () => {
+    leaving.updateMyMembership('leave');
+    await Promise.resolve();
+  });
+  expect(isAllThreadsWriteLeaseCurrent(lease)).toBe(false);
+  expect(store.get(allRoomsAtom)).toContain(leaving.roomId);
+  expect.soft(card(2)).toBeNull();
+  before.forEach((node, i) => expect.soft(card(i)).toBe(node));
+
+  act(() => store.set(allRoomsAtom, { type: 'DELETE', roomId: leaving.roomId }));
+  await waitFor(() => expect([card(0), card(1)]).not.toContain(null));
+  expect(viewport()).toBe(list);
+  expect(viewport()?.scrollTop).toBe(35);
+  before.forEach((node, i) => expect(card(i)).toBe(node));
+  expect(card(2)).toBeNull();
 });
 
 function harness({

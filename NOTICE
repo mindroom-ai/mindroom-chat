@@ -255,6 +255,14 @@ Modified dependencies
     lib/sync-accumulator.js, lib/sync.d.ts, lib/sync.js, lib/thread-utils.js,
     lib/utils.js.
 
+  patches/matrix-js-sdk+45.4.0+001+standalone-discovery.patch modifies:
+    src/event-mapper.ts, src/models/event-timeline-set.ts, src/models/event.ts,
+    src/models/room.ts, src/models/thread.ts,
+    and the compiled files built from them:
+    lib/event-mapper.js, lib/models/event-timeline-set.js, lib/models/event.d.ts,
+    lib/models/event.js, lib/models/room.d.ts, lib/models/room.js,
+    lib/models/thread.js.
+
   folds 2.7.3 (Apache-2.0), patches/folds+2.7.3.patch modifies:
     dist/index.js, dist/style.css.
 
