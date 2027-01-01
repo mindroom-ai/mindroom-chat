@@ -52,7 +52,11 @@ import { isThreadSummaryEvent } from '../matrix/protocol/threadSummary';
 import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 import { pauseBackgroundDecryption, prioritizeDecryption } from '../matrix/client/decryptionQueue';
 import { isFirstDecryptionPending } from '../matrix/decryptionWaits';
-import { SCREEN_REPLIES, THREAD_FIRST_PAINT_CAP_MS } from '../threads/open/threadOpenFirstPaint';
+import {
+  FIRST_PAINT_TICK_MS,
+  FIRST_PAINT_TICKS,
+  SCREEN_REPLIES,
+} from '../threads/open/threadOpenFirstPaint';
 import { useViewScopedState } from './roomTimelineViewScope';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
@@ -101,9 +105,6 @@ const HELD_PROJECTION: ReturnType<typeof buildThreadEvents> = {
 };
 const NO_IGNORED_USERS = new Set<string>();
 
-/** The hold counts timer ticks, so time in which the page is too busy to decrypt is not lost. */
-const HOLD_TICKS = 12;
-
 /**
  * Whether the newest rows of an open still wait for their first decryption, which goes first.
  * Meanwhile `openHeld` can hold the first paint for reasons of its own. Rows that painted stay.
@@ -115,7 +116,7 @@ const useTailHold = (
   events: MatrixEvent[],
   openHeld: boolean
 ) => {
-  const [gate] = useViewScopedState(key, () => ({ ticks: HOLD_TICKS, painted: false }));
+  const [gate] = useViewScopedState(key, () => ({ ticks: FIRST_PAINT_TICKS, painted: false }));
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const holds =
     !!key &&
@@ -164,7 +165,7 @@ const useTailHold = (
     const timer = setInterval(() => {
       gate.ticks -= 1;
       if (gate.ticks <= 0) refresh();
-    }, THREAD_FIRST_PAINT_CAP_MS / HOLD_TICKS);
+    }, FIRST_PAINT_TICK_MS);
     return () => clearInterval(timer);
   }, [held, gate]);
   return held;

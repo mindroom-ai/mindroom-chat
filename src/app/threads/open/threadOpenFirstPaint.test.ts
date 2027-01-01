@@ -396,6 +396,19 @@ describe('createThreadFirstPaintGate', () => {
     expect(notHeld.held).toBe(false);
     expect(hydrateCachedLongText).toHaveBeenCalledTimes(1);
   });
+
+  it('does not count the time a busy page takes from the replies it waits for', async () => {
+    const onRelease = vi.fn();
+    const mx = {} as MatrixClient;
+    const gate = createThreadFirstPaintGate({ held: true, mx, readTail: () => [], onRelease });
+    const busyUntil = performance.now() + THREAD_FIRST_PAINT_CAP_MS + 20;
+    while (performance.now() < busyUntil);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(onRelease).not.toHaveBeenCalled();
+    gate.cancel();
+  });
 });
 
 const canvasDoc = (index: number) => ({ mxcUrl: `mxc://example.org/canvas-${index}`, size: 12 });

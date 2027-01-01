@@ -46,6 +46,9 @@ import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '..
 
 /** How long a first open waits for a view without missing replies before it paints what it has. */
 export const THREAD_FIRST_PAINT_CAP_MS = 600;
+/** The cap counts timer ticks: a page too busy to tick is also too busy to take in the replies. */
+export const FIRST_PAINT_TICKS = 12;
+export const FIRST_PAINT_TICK_MS = THREAD_FIRST_PAINT_CAP_MS / FIRST_PAINT_TICKS;
 /** The last rows whose long texts load before the first paint, so they mount whole. */
 const FIRST_PAINT_LONG_TEXT_ROWS = 10;
 /** Newest replies in one piece that fill a screen: what loads above them is out of view. */
@@ -236,15 +239,20 @@ export const createThreadFirstPaintGate = ({
   onRelease: () => void;
 }) => {
   let open = !held;
+  let ticks = FIRST_PAINT_TICKS;
   let tailLoad: AbortController | undefined;
   const tried = new Set<string>();
   const release = () => {
     if (open) return;
     open = true;
-    clearTimeout(timer);
+    clearInterval(timer);
     onRelease();
   };
-  const timer = held ? setTimeout(release, THREAD_FIRST_PAINT_CAP_MS) : undefined;
+  const tick = () => {
+    ticks -= 1;
+    if (ticks === 0) release();
+  };
+  const timer = held ? setInterval(tick, FIRST_PAINT_TICK_MS) : undefined;
   const loadTail = async (signal: AbortSignal) => {
     while (!open) {
       const cold = readTail().filter((source) => {
@@ -269,7 +277,7 @@ export const createThreadFirstPaintGate = ({
     },
     cancel: () => {
       open = true;
-      clearTimeout(timer);
+      clearInterval(timer);
       tailLoad?.abort();
     },
   };
