@@ -1,0 +1,206 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { useState } from 'react';
+import { afterEach, expect, it } from 'vitest';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
+import {
+  parseWorkflowRunCard,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../matrix/protocol/workflowRunContent';
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
+import { getWorkflowRunStore } from '../messages/live/workflowRunStore';
+import {
+  AGENT,
+  ROOM,
+  START,
+  VIEWER,
+  runId,
+  workflowContent,
+} from '../messages/workflow-run/workflowRunEvents.test-utils';
+import { ManualExpansionStateContext } from '../ui/manualExpansionState';
+import { planQuietUpdates } from './quietUpdateFolds';
+import { renderTimelineTiles } from './roomTimelineRows';
+import { viewThreadTurnFolds } from './threadTurnFolds';
+import type { TimelineMessageData } from './message-rendering/types';
+
+const root = '$root';
+const wake = (index: number) =>
+  new MatrixEvent({
+    type: 'm.room.message',
+    room_id: ROOM,
+    sender: AGENT,
+    event_id: `$wake${index}`,
+    origin_server_ts: START + index * 1000,
+    content: {
+      msgtype: 'm.text',
+      [SOURCE_KIND_KEY]: 'reactive_trigger',
+      body: `Inspect sample ${index}.\n<untrusted_event_data>\n${JSON.stringify({
+        source_type: 'github_pr',
+        data: { repo: 'sample/widgets', number: index, items: [{ type: 'comment' }] },
+      })}\n</untrusted_event_data>`,
+    },
+  });
+const content = workflowContent(1);
+const workflow = new MatrixEvent({
+  type: 'm.room.message',
+  room_id: ROOM,
+  sender: AGENT,
+  event_id: '$run1',
+  origin_server_ts: START + 2000,
+  content: {
+    ...content,
+    [WORKFLOW_RUN_CONTENT_KEY]: { ...content[WORKFLOW_RUN_CONTENT_KEY], graph: { log: ['Done'] } },
+  },
+});
+const messageData = {
+  threadSummaryTimeline: { hiddenEventIds: new Set() },
+  secretRequestTimeline: { hiddenEventIds: new Set() },
+} as unknown as TimelineMessageData;
+const renderActivity = (startOpen = false) => {
+  trustAgentsOfViewer(VIEWER);
+  const mx = createClient({ baseUrl: 'https://example.test', userId: VIEWER });
+  const room = new Room(ROOM, mx, VIEWER);
+  const jotai = createStore();
+  const manualExpansion = new Map<string, boolean>();
+  const timelineSet = room.getUnfilteredTimelineSet();
+  const events = [wake(1), workflow, wake(3)];
+  const {
+    activityFolds: [fold],
+  } = planQuietUpdates(events, {
+    room,
+    timelineSetFor: () => timelineSet,
+    isSkipped: () => false,
+    protects: () => false,
+    completedWorkflows: new Map([
+      [
+        '$run1',
+        {
+          event: workflow,
+          eventId: '$run1',
+          record: {
+            sender: AGENT,
+            card: parseWorkflowRunCard(workflow.getContent())!,
+            receivedAt: START + 2000,
+            threadId: root,
+          },
+        },
+      ],
+    ]),
+  });
+  function Timeline({ initiallyOpen }: { initiallyOpen: boolean }) {
+    const [open, setOpen] = useState(initiallyOpen);
+    const view = viewThreadTurnFolds(
+      [{ ...fold!, hiddenIds: fold!.eventIds, count: 3 }],
+      () => open
+    );
+    return (
+      <>
+        {renderTimelineTiles({
+          virtualItems: events.map((event, index) => ({
+            index,
+            key: event.getId()!,
+            start: 0,
+            end: 0,
+            size: index ? 0 : 40,
+            lane: 0,
+          })),
+          threadId: root,
+          threadEvents: events,
+          timelineSet,
+          messageData,
+          focusItem: undefined,
+          ignoredUsersSet: new Set(),
+          showHiddenEvents: false,
+          isQuietMarkerRow: () => false,
+          measureElement: () => undefined,
+          renderEvent: ({ eventId }) => <p data-source-row>{eventId}</p>,
+          showFirstDate: true,
+          threadUnreadId: '$wake1',
+          turnFolds: { view, toggle: () => setOpen(!open) },
+        })}
+      </>
+    );
+  }
+  return {
+    jotai,
+    mx,
+    mount: (initiallyOpen = startOpen) =>
+      render(
+        <Provider store={jotai}>
+          <MatrixClientProvider value={mx}>
+            <ManualExpansionStateContext value={manualExpansion}>
+              <Timeline initiallyOpen={initiallyOpen} />
+            </ManualExpansionStateContext>
+          </MatrixClientProvider>
+        </Provider>
+      ),
+  };
+};
+afterEach(cleanup);
+
+it('keeps one dated, unread anchor and reveals the original details and Graph directly from groups', () => {
+  const { jotai, mx, mount } = renderActivity();
+  const { container } = mount();
+  const line = screen.getByRole('button', { name: '2 PR updates · 1 workflow' });
+  const panel = document.getElementById(line.getAttribute('aria-controls')!);
+  const anchor = line.closest('[data-index]')!;
+  expect(line.getAttribute('aria-expanded')).toBe('false');
+  expect(panel?.hidden).toBe(true);
+  const dividers = screen.getAllByRole('separator');
+  expect(dividers).toHaveLength(2);
+  expect(dividers.every((divider) => anchor.contains(divider))).toBe(true);
+  expect(getWorkflowRunStore(mx).getView(ROOM, runId(1))).toBeUndefined();
+  line.focus();
+  fireEvent.click(line);
+  expect(document.activeElement).toBe(line);
+  expect(line.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getAllByRole('separator')).toEqual(dividers);
+  expect(container.querySelectorAll('[data-index]')).toHaveLength(1);
+  expect(container.querySelector('[data-source-row]')).toBeNull();
+  expect(container.querySelector('[data-trigger-wake-details]')).toBeNull();
+  const pr = screen.getByRole('button', { name: 'sample/widgets#1 · 1 update' });
+  fireEvent.click(pr);
+  expect(
+    within(document.getElementById(pr.getAttribute('aria-controls')!)!).getByText(
+      'Inspect sample 1.'
+    )
+  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Graph' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Workflows (1)' }));
+  expect(container.querySelectorAll('[data-workflow-run-card]')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+  expect(jotai.get(pendingRoomDestinationAtom)).toMatchObject({
+    id: 'workflow',
+    threadId: root,
+    request: runId(1),
+  });
+});
+
+it('shows chronological rows in timestamp order and remembers the mode and expansion across remount', () => {
+  const { mount } = renderActivity(true);
+  const { unmount } = mount();
+  fireEvent.click(screen.getByRole('button', { name: 'View by time' }));
+  const disclosures = screen
+    .getAllByRole('button')
+    .filter((button) => /Comment|Example workflow/.test(button.textContent ?? ''));
+  expect(disclosures.map((button) => button.querySelector('time')?.dateTime)).toEqual(
+    [1, 2, 3].map((seconds) => new Date(START + seconds * 1000).toISOString())
+  );
+  expect(
+    screen.getByRole('button', { name: /Example workflow 1/ }).querySelector('bdi')?.textContent
+  ).toBe('Example workflow 1');
+  const secondPr = screen.getByRole('button', { name: /sample\/widgets#3.*Comment/ });
+  fireEvent.click(secondPr);
+  expect(screen.getByText('Inspect sample 3.')).toBeTruthy();
+  unmount();
+  mount();
+  expect(screen.getByRole('button', { name: 'Group by source' })).toBeTruthy();
+  expect(
+    screen.getByRole('button', { name: /sample\/widgets#3.*Comment/ }).getAttribute('aria-expanded')
+  ).toBe('true');
+  expect(screen.getByText('Inspect sample 3.')).toBeTruthy();
+});

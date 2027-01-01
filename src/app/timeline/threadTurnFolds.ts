@@ -13,6 +13,7 @@ import {
 } from '../event-store/timeline/timelineRowTypes';
 import { isTrustedAgentSender } from '../matrix/protocol/untrustedContent';
 import { planFolds } from './membershipFolds';
+import type { ThreadActivityFoldData } from './quietUpdateFolds';
 import type { FoldBreakRow } from './timelineRowFold';
 import { isTrustedMindroomAgent, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
 
@@ -80,6 +81,7 @@ export type ThreadTurnFold = {
   count: number;
   scheduled?: { firstTs: number; lastTs: number };
   quiet?: { lastTs: number };
+  activity?: ThreadActivityFoldData;
 };
 
 export type ScheduledTurnRules = {
@@ -212,18 +214,18 @@ export const planThreadTurnFolds = (
 type ThreadTurnBreak = {
   fold: ThreadTurnFold;
   open: boolean;
-  /** Only a scheduled break takes part in the row context walk. */
+  /** Dated disclosures take part in the row context walk instead of their source rows. */
   row?: FoldBreakRow & { lastTs: number };
 };
 
 /** What the open thread shows of its fold groups, with the reader's choice for each. */
 export type ThreadTurnFoldView = {
-  /** Rows of closed groups sized as nothing: all but the first, which draws the break. */
+  /** Unprojected members of closed groups or activity disclosures. */
   hiddenIds: ReadonlySet<string>;
   /** Each group's break, under the ID of its first row. */
   breaks: ReadonlyMap<string, ThreadTurnBreak>;
   closedBreakKeys: ReadonlySet<string>;
-  /** The break representing each closed member, including the first. */
+  /** The break representing each folded member, including the first. */
   closedAnchorById: ReadonlyMap<string, string>;
 };
 
@@ -255,13 +257,13 @@ export const viewThreadTurnFolds = (
     const open = isOpen(fold);
     const state: ThreadTurnBreak = { fold, open };
     breaks.set(breakRowId, state);
-    if (open) continue;
-    closedBreakKeys.add(breakRowId);
+    if (open && !fold.activity) continue;
+    if (!open) closedBreakKeys.add(breakRowId);
     for (const id of fold.hiddenIds) {
       closedAnchorById.set(id, breakRowId);
       if (id !== breakRowId) hiddenIds.add(id);
     }
-    const dated = fold.scheduled ?? fold.quiet;
+    const dated = fold.scheduled ?? fold.quiet ?? fold.activity;
     if (dated) {
       state.row = {
         dated: true,

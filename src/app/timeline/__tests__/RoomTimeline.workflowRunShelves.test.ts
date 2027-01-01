@@ -9,6 +9,7 @@ import {
   workflowContent,
 } from '../../messages/workflow-run/workflowRunEvents.test-utils';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
 import { MessageLayout } from '../../preferences/settings';
 import { toggleReaction } from '../../messages/reactions/reactionToggle';
 import { useFindTarget } from '../../shortcuts/findTarget';
@@ -74,6 +75,7 @@ const openTimeline = async ({
   attachments = false,
   find = false,
   runCount = 2,
+  withPr = false,
 }: {
   thread?: boolean;
   target?: string;
@@ -85,6 +87,7 @@ const openTimeline = async ({
   attachments?: boolean;
   find?: boolean;
   runCount?: number;
+  withPr?: boolean;
 } = {}) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
@@ -118,12 +121,25 @@ const openTimeline = async ({
       return makeEvent(`$run${index}`, {
         sender: timelineAgent,
         ts: START + index * 1000 + (index === 2 && differentDay ? 86_400_000 : 0),
-        content: workflowContent(index),
+        content: workflowContent(index, withPr && index === 1 ? 'failed' : 'completed'),
         isThreadRoot: latestFirst,
         threadRootId: thread ? threadId : undefined,
       });
     }),
   ];
+  if (withPr)
+    rows.push(
+      makeEvent('$pr', {
+        sender: timelineAgent,
+        ts: START + 3000,
+        threadRootId: thread ? threadId : undefined,
+        content: {
+          msgtype: 'm.text',
+          [SOURCE_KIND_KEY]: 'reactive_trigger',
+          body: 'Sample update\n<untrusted_event_data>\n{"source_type":"github_pr","data":{"repo":"sample/widgets","number":7,"items":[{"type":"comment"}]}}\n</untrusted_event_data>',
+        },
+      })
+    );
   if (replyTo !== undefined)
     rows.push(
       makeEvent('$reply', {
@@ -152,6 +168,7 @@ const openTimeline = async ({
     : undefined;
   Object.assign(room.getUnfilteredTimelineSet(), { relations });
   if (thread) {
+    Object.assign(room, { myUserId: room.client.getUserId() });
     room.getThread = () =>
       ({
         rootEvent: root,
@@ -199,6 +216,20 @@ const replyEstimate = () => {
 
 const drawn = () => getRenderedEventIds(renderer!);
 const shelves = () => renderer!.root.findAllByProps({ 'data-workflow-run-shelf': '' });
+
+it('claims a completed receipt next to a PR but leaves the failed receipt out of both folds', async () => {
+  await openTimeline({ thread: true, withPr: true });
+  expect(shelves()).toHaveLength(0);
+  expect(drawn()).toEqual([threadId, '$run1', '$run2']);
+  const activity = renderer!.root
+    .findByProps({ 'data-message-id': '$run2' })
+    .findByProps({ 'data-thread-activity-break': '' });
+  const button = activity.findByType('button');
+  expect(button.props['aria-expanded']).toBe(false);
+  act(() => (button.props.onClick as () => void)());
+  expect(button.props['aria-expanded']).toBe(true);
+  expect(drawn()).toEqual([threadId, '$run1', '$run2']);
+});
 
 it.each([false, true])(
   'projects one shelf at the first row and reacts to a resumed run (thread=%s)',

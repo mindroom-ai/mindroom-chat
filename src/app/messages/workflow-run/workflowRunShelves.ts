@@ -25,12 +25,13 @@ import { withWarmupActivity } from '../live/useLiveReplyContent';
 import {
   isFinishedWorkflowStatus,
   workflowRunCardUpdatedAt,
+  workflowRunFailedSteps,
   type FinishedWorkflowStatus,
   type WorkflowRunShelfSummary,
 } from './workflowRunLabels';
 
-type Candidate = { event: MatrixEvent; eventId: string; record: WorkflowCardRecord };
-type ShelfMember = Candidate & { status: FinishedWorkflowStatus };
+export type WorkflowCandidate = { event: MatrixEvent; eventId: string; record: WorkflowCardRecord };
+type ShelfMember = WorkflowCandidate & { status: FinishedWorkflowStatus };
 export type WorkflowRunShelfGroup = {
   members: readonly [ShelfMember, ShelfMember, ...ShelfMember[]];
   summary: WorkflowRunShelfSummary;
@@ -66,9 +67,9 @@ type GetLive = (run: string) => WorkflowRunEntry | undefined;
 const collectCandidates = (
   rows: ShelfRows,
   hasPluginRenderer?: (event: PluginEvent) => boolean
-): Candidate[][] => {
-  const segments: Candidate[][] = [];
-  let segment: Candidate[] = [];
+): WorkflowCandidate[][] => {
+  const segments: WorkflowCandidate[][] = [];
+  let segment: WorkflowCandidate[] = [];
   let lastAbsoluteIndex: number | undefined;
   const flush = () => {
     if (segment.length) segments.push(segment);
@@ -155,12 +156,20 @@ const collectCandidates = (
   return segments;
 };
 
-const effectiveRun = ({ record }: Candidate, getLive?: GetLive) =>
+const effectiveRun = ({ record }: WorkflowCandidate, getLive?: GetLive) =>
   selectWorkflowRun(getLive?.(record.card.run), record)!;
 
-const groupFinishedRuns = (
-  segments: readonly Candidate[][],
-  getLive?: GetLive
+const isRoutineCompletion = ({ status, counts, error }: WorkflowRunView) =>
+  status === 'completed' &&
+  !workflowRunFailedSteps(counts) &&
+  !counts.running &&
+  !counts.waiting &&
+  !error;
+
+export const groupWorkflowRunShelves = (
+  segments: readonly WorkflowCandidate[][],
+  getLive?: GetLive,
+  excludedEventIds?: ReadonlySet<string>
 ): WorkflowRunShelfPlan => {
   const hiddenEventIds = new Set<string>();
   const byAnchor = new Map<string, WorkflowRunShelfGroup>();
@@ -205,6 +214,10 @@ const groupFinishedRuns = (
       finished = [];
     };
     for (const candidate of segment) {
+      if (excludedEventIds?.has(candidate.eventId)) {
+        flush();
+        continue;
+      }
       const run = effectiveRun(candidate, getLive);
       if (!isFinishedWorkflowStatus(run.status)) {
         flush();
@@ -219,9 +232,9 @@ const groupFinishedRuns = (
 
 /** Pure row projection: never registers cards with the live store. */
 export const planWorkflowRunShelves = (rows: ShelfRows) =>
-  groupFinishedRuns(collectCandidates(rows));
+  groupWorkflowRunShelves(collectCandidates(rows));
 
-export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): WorkflowRunShelfPlan => {
+export const useWorkflowRunLookup = (rows: ShelfRows, enabled = true, includeCompleted = true) => {
   const mx = useMatrixClient();
   const store = getWorkflowRunStore(mx);
   const { roomId, viewerId } = rows;
@@ -252,23 +265,35 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
       segments
         .flatMap((segment) =>
           segment.map((candidate) => {
-            const { run, status, attempt, endedAt, counts, usage } = effectiveRun(
-              candidate,
-              getLive
-            );
+            const view = effectiveRun(candidate, getLive);
+            const { run, status, attempt, endedAt, counts, usage } = view;
             return isFinishedWorkflowStatus(status)
-              ? `${run}:${status}:${attempt}:${endedAt}:${counts.completed}:${usage.costUsd}:${!!usage.costUnknown}`
+              ? `${run}:${status}:${attempt}:${endedAt}:${counts.completed}:${includeCompleted && isRoutineCompletion(view)}:${usage.costUsd}:${usage.costUnknown}`
               : `${run}:${status}:${attempt}:${endedAt}`;
           })
         )
         .join('|'),
-    [getLive, segments]
+    [getLive, includeCompleted, segments]
   );
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const plan = useMemo(() => {
+  const completedById = useMemo(() => {
     void snapshot;
-    return groupFinishedRuns(segments, getLive);
-  }, [getLive, segments, snapshot]);
+    const completed = new Map<string, WorkflowCandidate>();
+    if (!includeCompleted) return completed;
+    for (const candidate of segments.flat()) {
+      if (isRoutineCompletion(effectiveRun(candidate, getLive)))
+        completed.set(candidate.eventId, candidate);
+    }
+    return completed;
+  }, [getLive, includeCompleted, segments, snapshot]);
+  return { segments, getLive, completedById, snapshot };
+};
+
+export const useForwardOpenWorkflowCards = (
+  roomId: string,
+  records: readonly WorkflowCardRecord[]
+) => {
+  const store = getWorkflowRunStore(useMatrixClient());
 
   // A durable edit can move a live card into a closed shelf before the card publishes it.
   // Only forward records used by open Graph panels, which can belong to several conversations.
@@ -281,14 +306,25 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
           : []
       )
     );
-    for (const { members } of plan.byAnchor.values()) {
-      for (const {
-        record: { sender, card, receivedAt },
-      } of members) {
-        const threadId = threads.get(card.run);
-        if (threadId !== undefined) store.showCard(roomId, sender, card, receivedAt, threadId);
-      }
+    for (const { sender, card, receivedAt } of records) {
+      const threadId = threads.get(card.run);
+      if (threadId !== undefined) store.showCard(roomId, sender, card, receivedAt, threadId);
     }
-  }, [panels, plan, roomId, store]);
+  }, [panels, records, roomId, store]);
+};
+
+export const shelfWorkflowRecords = (plan: WorkflowRunShelfPlan) =>
+  [...plan.byAnchor.values()].flatMap(({ members }) => members.map(({ record }) => record));
+
+export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): WorkflowRunShelfPlan => {
+  const { segments, getLive, snapshot } = useWorkflowRunLookup(rows, enabled, false);
+  const plan = useMemo(() => {
+    void snapshot;
+    return groupWorkflowRunShelves(segments, getLive);
+  }, [getLive, segments, snapshot]);
+  useForwardOpenWorkflowCards(
+    rows.roomId,
+    useMemo(() => shelfWorkflowRecords(plan), [plan])
+  );
   return plan;
 };

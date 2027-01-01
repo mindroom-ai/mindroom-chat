@@ -2273,6 +2273,8 @@
         "recoveredTitle": "Gatilho voltou a funcionar"
       },
       "triggerWakeMarker": {
+        "ciFailed": "Falha na CI",
+        "changesRequested": "Alterações solicitadas",
         "pullRequestUpdate": "Atualização de pull request",
         "triggered": "Acionado",
         "webhook": "Webhook",
@@ -2310,6 +2312,31 @@
         "hide_one": "Ocultar {{count}} mensagem",
         "hide_many": "Ocultar {{count}} mensagens",
         "hide_other": "Ocultar {{count}} mensagens"
+      },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count, number}} atualização de PR",
+        "prUpdates_many": "{{count, number}} atualizações de PR",
+        "prUpdates_other": "{{count, number}} atualizações de PR",
+        "workflows_one": "{{count, number}} fluxo de trabalho",
+        "workflows_many": "{{count, number}} fluxos de trabalho",
+        "workflows_other": "{{count, number}} fluxos de trabalho",
+        "summaryPair": "{{pr}} · {{workflows}}",
+        "groupUpdates_one": "{{count, number}} atualização",
+        "groupUpdates_many": "{{count, number}} atualizações",
+        "groupUpdates_other": "{{count, number}} atualizações",
+        "workflowsGroup": "Fluxos de trabalho ({{count, number}})",
+        "viewByTime": "Ver por horário",
+        "groupBySource": "Agrupar por origem",
+        "showAll": "Mostrar todos",
+        "itemType": {
+          "comment": "Comentário",
+          "review": "Revisão",
+          "reviewComments": "Comentários da revisão",
+          "ciPassing": "CI aprovada",
+          "merged": "Mesclada",
+          "closed": "Encerrada",
+          "other": "Atividade de PR"
+        }
       },
       "silentRun": {
         "checksOnce": "Verificado uma vez",

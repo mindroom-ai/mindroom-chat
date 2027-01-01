@@ -2273,6 +2273,8 @@
         "recoveredTitle": "El activador vuelve a funcionar"
       },
       "triggerWakeMarker": {
+        "ciFailed": "Falló la integración continua",
+        "changesRequested": "Cambios solicitados",
         "pullRequestUpdate": "Actualización de solicitud de cambios",
         "triggered": "Activado",
         "webhook": "Webhook",
@@ -2310,6 +2312,31 @@
         "hide_one": "Ocultar {{count}} mensaje",
         "hide_many": "Ocultar {{count}} mensajes",
         "hide_other": "Ocultar {{count}} mensajes"
+      },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count, number}} actualización de PR",
+        "prUpdates_many": "{{count, number}} actualizaciones de PR",
+        "prUpdates_other": "{{count, number}} actualizaciones de PR",
+        "workflows_one": "{{count, number}} flujo de trabajo",
+        "workflows_many": "{{count, number}} flujos de trabajo",
+        "workflows_other": "{{count, number}} flujos de trabajo",
+        "summaryPair": "{{pr}} · {{workflows}}",
+        "groupUpdates_one": "{{count, number}} actualización",
+        "groupUpdates_many": "{{count, number}} actualizaciones",
+        "groupUpdates_other": "{{count, number}} actualizaciones",
+        "workflowsGroup": "Flujos de trabajo ({{count, number}})",
+        "viewByTime": "Ver por hora",
+        "groupBySource": "Agrupar por origen",
+        "showAll": "Mostrar todos",
+        "itemType": {
+          "comment": "Comentario",
+          "review": "Revisión",
+          "reviewComments": "Comentarios de revisión",
+          "ciPassing": "CI correcta",
+          "merged": "Fusionada",
+          "closed": "Cerrada",
+          "other": "Actividad de PR"
+        }
       },
       "silentRun": {
         "checksOnce": "Se comprobó una vez",

@@ -53,7 +53,7 @@ const auditStepState = (call: ToolTraceEvent): StepState => {
   if (call.is_error === true) return 'failed';
   return call.type === 'tool_call_started' ? 'waiting' : 'done';
 };
-const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
+export const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
   const frames = (getContentToolTraceEvents(run.content) ?? []).flatMap((frame) =>
     typeof frame.tool_name === 'string' && frame.tool_name
       ? [{ ...frame, name: frame.tool_name }]
@@ -81,7 +81,25 @@ const duration = (run: FoldedSilentRun, locale: string) =>
 const MIDDOT = ' · ';
 const Dot = () => <span aria-hidden>·</span>;
 
-function SilentRunAuditCard({
+export function AuditToolStep({ call }: { call: ToolTraceEvent }) {
+  const name = call.tool_name;
+  if (typeof name !== 'string' || !name) return null;
+  const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
+  return (
+    <LiveStepRow
+      state={auditStepState(call)}
+      toolName={name}
+      arg={extractPrimaryArg(args)}
+      detailText={extractStepDetail(name, args)}
+      startedAt={toolStartedAt(call)}
+      endedAt={toolEndedAt(call)}
+      output={normalizeToolOutput(call.progress)}
+      result={normalizeToolOutput(call.result_preview)}
+    />
+  );
+}
+
+export function SilentRunAuditCard({
   run,
   calls,
   title,
@@ -144,22 +162,9 @@ function SilentRunAuditCard({
       )}
       {calls.length > 0 && (
         <div className={css.AuditTools}>
-          {calls.map(([id, call]) => {
-            const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
-            return (
-              <LiveStepRow
-                key={id}
-                state={auditStepState(call)}
-                toolName={call.name}
-                arg={extractPrimaryArg(args)}
-                detailText={extractStepDetail(call.name, args)}
-                startedAt={toolStartedAt(call)}
-                endedAt={toolEndedAt(call)}
-                output={normalizeToolOutput(call.progress)}
-                result={normalizeToolOutput(call.result_preview)}
-              />
-            );
-          })}
+          {calls.map(([id, call]) => (
+            <AuditToolStep key={id} call={call} />
+          ))}
         </div>
       )}
       {run.truncated && (

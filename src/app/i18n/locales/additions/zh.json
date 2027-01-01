@@ -2209,6 +2209,8 @@
         "recoveredTitle": "触发器已恢复"
       },
       "triggerWakeMarker": {
+        "ciFailed": "CI 失败",
+        "changesRequested": "已请求修改",
         "pullRequestUpdate": "拉取请求更新",
         "triggered": "已触发",
         "webhook": "Webhook",
@@ -2238,6 +2240,25 @@
       "turnFold": {
         "earlier_other": "{{count}} 条较早的消息",
         "hide_other": "隐藏 {{count}} 条消息"
+      },
+      "threadActivityFold": {
+        "prUpdates_other": "{{count, number}}条拉取请求更新",
+        "workflows_other": "{{count, number}}个工作流",
+        "summaryPair": "{{pr}} · {{workflows}}",
+        "groupUpdates_other": "{{count, number}}条更新",
+        "workflowsGroup": "工作流 ({{count, number}})",
+        "viewByTime": "按时间查看",
+        "groupBySource": "按来源分组",
+        "showAll": "显示全部",
+        "itemType": {
+          "comment": "评论",
+          "review": "审查",
+          "reviewComments": "审查评论",
+          "ciPassing": "CI 已通过",
+          "merged": "已合并",
+          "closed": "已关闭",
+          "other": "拉取请求活动"
+        }
       },
       "silentRun": {
         "checksOnce": "已检查一次",

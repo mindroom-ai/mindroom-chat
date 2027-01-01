@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useReducer } from 'react';
 import {
   MatrixEventEvent,
+  RoomEvent,
   type EventTimelineSet,
   type MatrixClient,
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
 import { isEventOrderedAfter } from '../matrix/editEvent';
+import { inSameDay } from '../lib/time';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { readAgentNotice } from '../matrix/protocol/agentNotices';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadUtils';
+import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { ClientConfig } from '../config/useClientConfig';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { isTurnCard } from './threadTurnFolds';
@@ -40,7 +43,13 @@ import { getContentToolTraceEvents, resolveAuditToolCalls } from '../matrix/prot
 import { HOOK_SOURCE_KEY } from '../matrix/protocol/todoPoke';
 import { parseWorkflowRunQuestion } from '../matrix/protocol/workflowRunContent';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
-import { isScheduleOrTriggerKind, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
+import {
+  isPrTriggerWake,
+  routinePullRequest,
+  isScheduleOrTriggerKind,
+  SOURCE_KIND_KEY,
+  type TriggerWakeInfo,
+} from '../matrix/protocol/triggerWake';
 import {
   getEditedEvent,
   getLatestMessageContent,
@@ -50,9 +59,11 @@ import {
 import { MINDROOM_TOOL_REF_HTML_REG_G } from '../messages/html/blocks';
 import { getFormattedMessageBody } from '../messages/content/bodyUrls';
 import { scanToolMarkerLines, stripToolMarkerLines } from '../messages/messageCopyText';
+import type { WorkflowCandidate } from '../messages/workflow-run/workflowRunShelves';
 import {
   planFolds,
   type FoldRules,
+  type FoldedSilentRun,
   type MembershipFoldView,
   type QuietUpdateFold,
   type SilentRunFold,
@@ -64,6 +75,43 @@ export type QuietUpdateRules = FoldRules & {
   protects: (event: MatrixEvent, id: string) => boolean;
   /** A thread may already have projected adjacent detached audits to one legacy audit row. */
   audits?: MembershipFoldView;
+  /** Undefined in rooms; null while Find shows the original thread rows. */
+  completedWorkflows?: ReadonlyMap<string, WorkflowCandidate> | null;
+};
+
+type PrActivity = {
+  kind: 'pr';
+  id: string;
+  ts: number;
+  wake: TriggerWakeInfo & { pullRequest: NonNullable<TriggerWakeInfo['pullRequest']> };
+  event: MatrixEvent;
+  run?: FoldedSilentRun;
+  reply?: { event: MatrixEvent; content: Record<string, unknown> };
+};
+export type ThreadActivityItem =
+  | PrActivity
+  | {
+      kind: 'workflow';
+      id: string;
+      ts: number;
+      candidate: WorkflowCandidate;
+    };
+export type ThreadActivityFoldData = {
+  items: readonly ThreadActivityItem[];
+  prCount: number;
+  workflowCount: number;
+  firstTs: number;
+  lastTs: number;
+};
+
+const EMPTY_QUIET_PLAN = {
+  quietFolds: [] as QuietUpdateFold[],
+  activityFolds: [] as {
+    eventIds: readonly string[];
+    activity: ThreadActivityFoldData;
+  }[],
+  claimedWorkflowIds: new Set<string>(),
+  claimedActivityIds: new Set<string>(),
 };
 
 const hasWakeSource = (content: Record<string, unknown>) => {
@@ -139,16 +187,27 @@ const replyTarget = (event: MatrixEvent) =>
   );
 
 /** Classify source neighbors before any quiet rows are removed. A prompt adds no outcome. */
-const planQuietUpdates = (
+export const planQuietUpdates = (
   events: readonly MatrixEvent[],
   rules: QuietUpdateRules,
-  config: ClientConfig | undefined,
-  roomAudits: readonly SilentRunFold[]
+  config?: ClientConfig,
+  roomAudits: readonly SilentRunFold[] = []
 ) => {
-  const { room } = rules;
+  const { room, completedWorkflows } = rules;
   const trusted = (sender: string | undefined) =>
     isTrustedMindroomAgent(sender, room.myUserId, room);
-  const qualifies = (event: MatrixEvent, wake = false) => {
+  const isThread = completedWorkflows !== undefined;
+  const hasControls = (
+    event: MatrixEvent,
+    original: Record<string, unknown>,
+    revision: Record<string, unknown>
+  ) =>
+    (isThread && (CHAT_UI_ACTION_KEY in revision || RUN_ERROR_ACTION_KEY in revision)) ||
+    MINDROOM_SECRET_REQUEST_KEY in revision ||
+    isToolApprovalContent(event.getType(), revision) ||
+    !!readInteractiveQuestion(revision, original) ||
+    !!parseWorkflowRunQuestion(revision);
+  const qualifiedRow = (event: MatrixEvent, mode: 'reply' | 'wake' | 'pr' = 'reply') => {
     if (
       event.getRoomId() !== room.roomId ||
       event.getType() !== 'm.room.message' ||
@@ -156,20 +215,20 @@ const planQuietUpdates = (
       event.isRedacted() ||
       !trusted(event.getSender())
     )
-      return false;
+      return undefined;
     const id = event.getId()!;
     const original = event.getOriginalContent<Record<string, unknown>>();
     const set = rules.timelineSetFor(event);
     const edit = getEditedEvent(id, event, set);
     const latest = getLatestMessageContent(event, edit);
-    const source = !wake && latest.msgtype === 'm.file' && getLongTextSource(latest);
+    const source = mode !== 'wake' && latest.msgtype === 'm.file' && getLongTextSource(latest);
     const content = source ? getCachedLongTextContent(source, room.client) : latest;
     if (
       edit?.status ||
       !content ||
       (content.msgtype !== 'm.text' && content.msgtype !== 'm.notice')
     )
-      return false;
+      return undefined;
     const ts = event.getTs();
     // A preview can veto the cached reply, but cannot supply completion evidence.
     if (
@@ -178,79 +237,233 @@ const planQuietUpdates = (
         CHAT_UI_ACTION_KEY in latest ||
         RUN_ERROR_ACTION_KEY in latest)
     )
-      return false;
-    if (wake) {
-      const notice = readAgentNotice(content, ts);
+      return undefined;
+    const notice = mode !== 'reply' ? readAgentNotice(content, ts) : undefined;
+    const wake = notice?.kind === 'trigger-wake' ? notice.wake : undefined;
+    if (mode !== 'reply') {
       if (
         getAiRunInfo(content) ||
         readOwnStreamStatus(content) ||
-        (notice ? !isWakeNotice(notice.kind) : !hasWakeSource(original))
+        (mode === 'pr' ? !wake : notice ? !isWakeNotice(notice.kind) : !hasWakeSource(original))
       )
-        return false;
-    } else if (!isQuietReply(content, ts)) return false;
+        return undefined;
+      // Attention and incomplete metadata must not fall back to hiding in a legacy reply pair.
+      if (isThread && isPrTriggerWake(wake) && !routinePullRequest(wake)) return undefined;
+    } else if (!isQuietReply(content, ts)) return undefined;
 
     const revisions = source ? [latest, content] : [content];
-    return (
-      event.getStateKey() === undefined &&
+    return event.getStateKey() === undefined &&
       !event.isThreadRoot &&
       !getKnownThreadReplyCount(event) &&
+      !rules.pinnedIds?.has(id) &&
       !rules.protects(event, id) &&
       !hasLongTextMetadata(content) &&
       !revisions.some(
         (revision) =>
           runHasProblem(revision) ||
-          readInteractiveQuestion(revision, original) ||
-          parseWorkflowRunQuestion(revision) ||
+          hasControls(event, original, revision) ||
           isTurnCard(event, revision, config, room.myUserId, room)
       ) &&
+      !(MINDROOM_SECRET_REQUEST_KEY in original) &&
+      !isToolApprovalContent(event.getType(), original) &&
       ![original, ...revisions].some(
-        (revision) =>
-          isRelay(revision) ||
-          MINDROOM_SECRET_REQUEST_KEY in revision ||
-          isToolApprovalContent(event.getType(), revision) ||
-          isThreadSummaryContent(revision)
+        (revision) => isRelay(revision) || isThreadSummaryContent(revision)
       ) &&
       !getPendingEdits(id, event, set).some(
         (pending) => !edit || isEventOrderedAfter(pending, edit)
       )
-    );
+      ? { content, wake }
+      : undefined;
   };
   const quietAudit = ({ outcome, content, sender }: SilentRun) =>
     outcome === 'no_report' && !runHasProblem(content, true) && trusted(sender);
   // Legacy audit groups remain whole. Room groups have source rows; thread groups have one anchor.
   const auditRows = new Map<string, { count: number; target: string } | null>();
   const addAuditRows = ({ runs, eventIds }: SilentRunFold, projected: boolean) => {
-    const eligible = runs.every(quietAudit) && !eventIds.some((id) => rules.pinnedIds?.has(id));
+    const eligible =
+      runs.every(
+        (run) =>
+          quietAudit(run) &&
+          (!isThread || !isPrTriggerWake(run.wake?.info) || routinePullRequest(run.wake?.info))
+      ) && !eventIds.some((id) => rules.pinnedIds?.has(id));
     for (const { id, triggerEventId: target } of projected ? runs.slice(0, 1) : runs) {
       auditRows.set(id, eligible ? { count: projected ? runs.length : 1, target } : null);
     }
   };
   roomAudits.forEach((fold) => addAuditRows(fold, false));
-  for (const { audit } of rules.audits?.breaks.values() ?? []) if (audit) addAuditRows(audit, true);
+  const activityAudits = new Map<string, SilentRunFold>();
+  for (const { audit } of rules.audits?.breaks.values() ?? [])
+    if (audit) {
+      addAuditRows(audit, true);
+      if (completedWorkflows) activityAudits.set(audit.key, audit);
+    }
   const isSkipped = (event: MatrixEvent) =>
     !auditRows.has(event.getId()!) && rules.isSkipped(event);
+  const claimedWorkflowIds = new Set<string>();
+  const claimedActivityIds = new Set<string>();
+  const readPr = (event: MatrixEvent): PrActivity | undefined => {
+    const wake = qualifiedRow(event, 'pr')?.wake;
+    const pullRequest = routinePullRequest(wake);
+    if (!wake || !pullRequest) return undefined;
+    return {
+      kind: 'pr',
+      event,
+      id: event.getId()!,
+      ts: event.getTs(),
+      wake: { ...wake, pullRequest },
+    };
+  };
+  let pairedReply: MatrixEvent | undefined;
+  const activityFolds = completedWorkflows
+    ? planFolds(
+        events,
+        {
+          ...rules,
+          isSkipped,
+          contextFor: (event) =>
+            `${new Date(event.getTs()).setHours(0, 0, 0, 0)}:${rules.contextFor?.(event) ?? ''}`,
+          breakBefore: (event, index) =>
+            rules.breakBefore?.(event, index) ||
+            (!isRowlessTimelineEvent(event) &&
+              isSkipped(event) &&
+              (event.isRedacted() ||
+                event.getType() === 'm.room.encrypted' ||
+                rules.protects(event, event.getId()!) ||
+                !trusted(event.getSender()))),
+        },
+        1,
+        (event, next): ThreadActivityItem[] | undefined => {
+          const id = event.getId()!;
+          if (event === pairedReply) {
+            pairedReply = undefined;
+            return [];
+          }
+          if (!Number.isFinite(new Date(event.getTs()).getTime()) || rules.protects(event, id))
+            return undefined;
+          const audit = activityAudits.get(id);
+          if (audit) {
+            if (
+              audit.eventIds.some(
+                (member) => rules.pinnedIds?.has(member) || rules.protects(event, member)
+              )
+            )
+              return undefined;
+            const items: PrActivity[] = [];
+            for (const run of audit.runs) {
+              const item = run.wake && quietAudit(run) && readPr(run.wake.event);
+              if (
+                !item ||
+                !inSameDay(event.getTs(), run.endedAt) ||
+                !inSameDay(event.getTs(), item.ts)
+              )
+                return undefined;
+              items.push({ ...item, id: run.id, ts: run.endedAt, run });
+            }
+            return items;
+          }
+          const candidate = completedWorkflows.get(id);
+          if (
+            candidate &&
+            event.getRoomId() === room.roomId &&
+            !event.status &&
+            !event.isRedacted() &&
+            !event.isThreadRoot &&
+            !getKnownThreadReplyCount(event) &&
+            trusted(event.getSender())
+          ) {
+            const set = rules.timelineSetFor(event);
+            const edit = getEditedEvent(id, event, set);
+            if (
+              edit?.status ||
+              hasControls(
+                event,
+                event.getOriginalContent(),
+                getLatestMessageContent(event, edit)
+              ) ||
+              getPendingEdits(id, event, set).some(
+                (pending) => !edit || isEventOrderedAfter(pending, edit)
+              )
+            )
+              return undefined;
+            return [{ kind: 'workflow', id, ts: event.getTs(), candidate }];
+          }
+          const item = readPr(event);
+          if (!item) return undefined;
+          if (next && replyTarget(next) === id) {
+            const reply = qualifiedRow(next);
+            if (reply) {
+              item.reply = { event: next, content: reply.content };
+              pairedReply = next;
+            }
+          }
+          return [item];
+        }
+      ).flatMap(({ eventIds, values }) => {
+        const items = values.flat();
+        const workflows = items.filter((item) => item.kind === 'workflow');
+        const prCount = items.length - workflows.length;
+        if (!prCount || items.length < 2) return [];
+        const members = [
+          ...new Set([
+            ...eventIds.flatMap((id) => activityAudits.get(id)?.eventIds ?? [id]),
+            ...items.flatMap((item) =>
+              item.kind === 'pr' && item.run ? [item.event.getId()!] : []
+            ),
+          ]),
+        ];
+        for (const id of members) claimedActivityIds.add(id);
+        for (const item of workflows) claimedWorkflowIds.add(item.id);
+        let firstTs = Infinity;
+        let lastTs = -Infinity;
+        for (const item of items) {
+          firstTs = Math.min(firstTs, item.ts);
+          lastTs = Math.max(
+            lastTs,
+            item.ts,
+            item.kind === 'pr' ? (item.reply?.event.getTs() ?? item.ts) : item.ts
+          );
+        }
+        return [
+          {
+            eventIds: members,
+            activity: { items, prCount, workflowCount: workflows.length, firstTs, lastTs },
+          },
+        ];
+      })
+    : EMPTY_QUIET_PLAN.activityFolds;
   const read = (event: MatrixEvent) => {
-    if (event.getRoomId() !== room.roomId) return undefined;
+    if (event.getRoomId() !== room.roomId || claimedActivityIds.has(event.getId()!))
+      return undefined;
     const audit = auditRows.get(event.getId()!);
     if (audit === null) return undefined;
     if (audit) return { event, count: audit.count, unread: false };
-    if (qualifies(event)) return { event, count: 1, unread: true };
+    if (qualifiedRow(event)) return { event, count: 1, unread: true };
     return undefined;
   };
-  return planFolds(events, { ...rules, isSkipped }, 1, (event, next) => {
-    const outcome = read(event);
-    if (outcome) return outcome;
-    // A wake contributes no outcome and may only precede the result that explicitly names it.
-    const target = next && (auditRows.get(next.getId()!)?.target ?? replyTarget(next));
-    return next && target === event.getId() && qualifies(event, true) && read(next)
-      ? { event, count: 0, unread: true }
-      : undefined;
-  }).flatMap(({ values, ...span }): QuietUpdateFold[] => {
+  const quietFolds = planFolds(
+    events,
+    {
+      ...rules,
+      isSkipped: (event) => !claimedActivityIds.has(event.getId()!) && isSkipped(event),
+    },
+    1,
+    (event, next) => {
+      if (claimedActivityIds.has(event.getId()!)) return undefined;
+      const outcome = read(event);
+      if (outcome) return outcome;
+      // A wake contributes no outcome and may only precede the result that explicitly names it.
+      const target = next && (auditRows.get(next.getId()!)?.target ?? replyTarget(next));
+      return next && target === event.getId() && qualifiedRow(event, 'wake') && read(next)
+        ? { event, count: 0, unread: true }
+        : undefined;
+    }
+  ).flatMap(({ values, ...span }): QuietUpdateFold[] => {
     const unreadEventId = values.findLast(({ unread }) => unread)?.event.getId();
     if (!unreadEventId) return []; // Audit-only runs belong to the legacy audit disclosure.
     const count = values.reduce((sum, row) => sum + row.count, 0);
     return [{ ...span, count, lastTs: values.at(-1)!.event.getTs(), unreadEventId }];
   });
+  return { quietFolds, activityFolds, claimedWorkflowIds, claimedActivityIds };
 };
 
 /** Closed rows are not mounted, so row-local repaint listeners cannot observe their later edits. */
@@ -271,14 +484,16 @@ export const useQuietUpdates = (
     };
     const signals = [MatrixEventEvent.Decrypted, MatrixEventEvent.Replaced] as const;
     signals.forEach((signal) => mx.on(signal, change));
+    room.on(RoomEvent.Redaction, repaint);
     const unsubscribeHydration = subscribeLongTextHydration(mx, repaint);
     return () => {
       unsubscribeHydration();
+      room.removeListener(RoomEvent.Redaction, repaint);
       signals.forEach((signal) => mx.removeListener(signal, change));
     };
   }, [mx, room]);
   return useMemo(() => {
     void [revision, trustVersion];
-    return rules ? planQuietUpdates(events, rules, config, roomAudits ?? []) : [];
+    return rules ? planQuietUpdates(events, rules, config, roomAudits) : EMPTY_QUIET_PLAN;
   }, [config, events, revision, roomAudits, rules, trustVersion]);
 };

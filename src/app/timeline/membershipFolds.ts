@@ -142,6 +142,7 @@ export type FoldRules = {
   isSkipped: MembershipFoldRules['isSkipped'];
   pinnedIds?: ReadonlySet<string>;
   breakBefore?: (event: MatrixEvent, index: number) => boolean;
+  splitGroupBefore?: (previousId: string, id: string) => boolean;
   contextFor?: (event: MatrixEvent) => string | undefined;
 };
 
@@ -185,7 +186,7 @@ export const planFolds = <T>(
     }
     previous = next;
   };
-  const { contextFor } = rules;
+  const { contextFor, splitGroupBefore } = rules;
   const endRun = () => {
     consume(-1);
     flush();
@@ -195,7 +196,12 @@ export const planFolds = <T>(
     const pinned = !!id && rules.pinnedIds?.has(id);
     if (pinned || rules.breakBefore?.(event, index)) endRun();
     if (!id || pinned || isRowlessTimelineEvent(event) || rules.isSkipped(event)) continue;
-    if (previous >= 0 && contextFor && contextFor(events[previous]!) !== contextFor(event))
+    const previousEvent = events[previous];
+    if (
+      previousEvent &&
+      (splitGroupBefore?.(previousEvent.getId()!, id) ||
+        (contextFor && contextFor(previousEvent) !== contextFor(event)))
+    )
       endRun();
     consume(index);
   }

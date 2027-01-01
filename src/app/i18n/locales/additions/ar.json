@@ -2369,6 +2369,8 @@
         "recoveredTitle": "عاد المشغّل للعمل"
       },
       "triggerWakeMarker": {
+        "ciFailed": "فشل التكامل المستمر",
+        "changesRequested": "طُلبت تعديلات",
         "pullRequestUpdate": "تحديث طلب دمج",
         "triggered": "تم التشغيل",
         "webhook": "Webhook",
@@ -2418,6 +2420,40 @@
         "hide_few": "إخفاء ⁨{{count}}⁩ رسائل",
         "hide_many": "إخفاء ⁨{{count}}⁩ رسالة",
         "hide_other": "إخفاء ⁨{{count}}⁩ رسالة"
+      },
+      "threadActivityFold": {
+        "prUpdates_zero": "⁨{{count, number}}⁩ تحديثات طلبات الدمج",
+        "prUpdates_one": "⁨{{count, number}}⁩ تحديث لطلب دمج",
+        "prUpdates_two": "⁨{{count, number}}⁩ تحديث لطلبات الدمج",
+        "prUpdates_few": "⁨{{count, number}}⁩ تحديثات لطلبات الدمج",
+        "prUpdates_many": "⁨{{count, number}}⁩ تحديثًا لطلبات الدمج",
+        "prUpdates_other": "⁨{{count, number}}⁩ تحديث لطلبات الدمج",
+        "workflows_zero": "⁨{{count, number}}⁩ سير عمل",
+        "workflows_one": "⁨{{count, number}}⁩ سير عمل",
+        "workflows_two": "⁨{{count, number}}⁩ مسار عمل",
+        "workflows_few": "⁨{{count, number}}⁩ مسارات عمل",
+        "workflows_many": "⁨{{count, number}}⁩ مسار عمل",
+        "workflows_other": "⁨{{count, number}}⁩ مسار عمل",
+        "summaryPair": "⁨{{pr}}⁩ · ⁨{{workflows}}⁩",
+        "groupUpdates_zero": "⁨{{count, number}}⁩ تحديثات",
+        "groupUpdates_one": "⁨{{count, number}}⁩ تحديث",
+        "groupUpdates_two": "⁨{{count, number}}⁩ تحديث",
+        "groupUpdates_few": "⁨{{count, number}}⁩ تحديثات",
+        "groupUpdates_many": "⁨{{count, number}}⁩ تحديثًا",
+        "groupUpdates_other": "⁨{{count, number}}⁩ تحديث",
+        "workflowsGroup": "سير العمل (⁨{{count, number}}⁩)",
+        "viewByTime": "عرض حسب الوقت",
+        "groupBySource": "تجميع حسب المصدر",
+        "showAll": "عرض الكل",
+        "itemType": {
+          "comment": "تعليق",
+          "review": "مراجعة",
+          "reviewComments": "تعليقات المراجعة",
+          "ciPassing": "نجحت فحوص CI",
+          "merged": "تم الدمج",
+          "closed": "أُغلق",
+          "other": "نشاط طلب الدمج"
+        }
       },
       "silentRun": {
         "checksOnce": "تم التحقق مرة واحدة",

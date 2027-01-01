@@ -46,7 +46,21 @@ export type TriggerWakeInfo = {
   prompt: string;
   eventJson?: string;
   rawBody: string;
+  pullRequest?: {
+    repo: string;
+    number: number;
+    attention: readonly ('ciFailed' | 'changesRequested')[];
+    itemTypes: readonly string[];
+  };
 };
+
+export const isPrTriggerWake = (wake: TriggerWakeInfo | undefined): boolean =>
+  wake?.sourceType === 'github_pr' ||
+  (wake?.sourceKind === 'external' &&
+    (wake.kind === 'github_pr' || wake.kind?.startsWith('github_pr.') === true));
+
+export const routinePullRequest = (wake: TriggerWakeInfo | null | undefined) =>
+  wake?.pullRequest && !wake.pullRequest.attention.length ? wake.pullRequest : undefined;
 
 type ContextKey = 'trigger' | 'source' | 'kind' | 'triage';
 
@@ -125,6 +139,35 @@ const parseJsonObject = (raw: string | undefined): Record<string, unknown> | und
   }
 };
 
+const readPullRequest = (data: unknown): TriggerWakeInfo['pullRequest'] => {
+  if (!isRecord(data)) return undefined;
+  const { repo, number, items } = data;
+  if (
+    typeof repo !== 'string' ||
+    !/^[\w.-]+\/[\w.-]+$/.test(repo) ||
+    typeof number !== 'number' ||
+    !Number.isSafeInteger(number) ||
+    number <= 0 ||
+    !Array.isArray(items) ||
+    !items.length
+  )
+    return undefined;
+  const itemTypes: string[] = [];
+  const attention = new Set<'ciFailed' | 'changesRequested'>();
+  for (const item of items) {
+    if (!isRecord(item) || typeof item.type !== 'string' || !item.type.trim()) return undefined;
+    itemTypes.push(item.type);
+    if (item.type === 'ci_failure') attention.add('ciFailed');
+    if (
+      item.type === 'review' &&
+      typeof item.state === 'string' &&
+      item.state.trim().toLowerCase() === 'changes_requested'
+    )
+      attention.add('changesRequested');
+  }
+  return { repo, number, attention: [...attention], itemTypes };
+};
+
 /**
  * MindRoom's reactive or direct external trigger wake message: its trigger metadata, human prompt
  * (with any single leading `@mindroom_<localpart>:<server>` mention stripped) and event JSON.
@@ -156,7 +199,7 @@ export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeIn
   const sourceType = ctx.source ?? nonEmpty(json?.source_type);
   const eventJson = rawJson?.replace(/<\\\//g, '</');
 
-  return {
+  const wake: TriggerWakeInfo = {
     sourceKind,
     ...(triggerId !== undefined && { triggerId }),
     ...(kind !== undefined && { kind }),
@@ -166,4 +209,6 @@ export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeIn
     ...(eventJson !== undefined && { eventJson }),
     rawBody,
   };
+  const pullRequest = isPrTriggerWake(wake) ? readPullRequest(json?.data) : undefined;
+  return pullRequest ? { ...wake, pullRequest } : wake;
 };

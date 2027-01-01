@@ -108,3 +108,23 @@ export const LiveMeta = style({
   fontVariantNumeric: 'tabular-nums',
 });
 export const Chevron = style({ flexShrink: 0 });
+
+export const Activity = style([
+  Divider,
+  {
+    gridTemplateColumns: 'minmax(0, auto) minmax(6px, 1fr)',
+    columnGap: config.space.S200,
+    color: color.SurfaceVariant.OnContainer,
+    selectors: { '&::before': { content: 'none' } },
+  },
+]);
+export const ActivityCaption = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: config.space.S200,
+  minInlineSize: 0,
+  paddingInline: config.space.S200,
+  fontSize: toRem(13),
+  textAlign: 'start',
+  selectors: { [`${Control}:hover &`]: { color: color.Surface.OnContainer } },
+});

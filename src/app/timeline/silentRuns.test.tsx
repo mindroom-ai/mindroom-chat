@@ -89,6 +89,7 @@ import { useTimelinePagination } from './timelinePaginationController';
 import { useMembershipFolds } from './useMembershipFolds';
 import { useThreadRenderState } from './useThreadRenderState';
 import { useThreadTurnFolds } from './useThreadTurnFolds';
+import { useQuietUpdates } from './quietUpdateFolds';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
@@ -140,7 +141,7 @@ const run = (id: string, offset: number, metadata = {}, extra = {}) =>
 const wake = (id: string, offset: number, root = ROOT) =>
   event(id, offset, 'm.room.message', {
     msgtype: 'm.notice',
-    body: 'Check example/app.\n\nReactive trigger context: trigger=tr_demo, source=github_pr, kind=github_pr.update\n\n```json\n{"repo":"example/app"}\n```',
+    body: 'Check example/app.\n\nReactive trigger context: trigger=tr_demo, source=github_pr, kind=github_pr.update\n\n<untrusted_event_data>\n```json\n{"data":{"repo":"example/app","number":1,"items":[{"type":"comment"}]}}\n```\n</untrusted_event_data>',
     'com.mindroom.source_kind': 'reactive_trigger',
     ...(id !== root && { 'm.relates_to': { rel_type: RelationType.Thread, event_id: root } }),
   });
@@ -402,6 +403,7 @@ function QuietTimeline({
     isSkipped: neverSkip,
     ...(!thread && { quiet }),
   });
+  const quietPlan = useQuietUpdates(events, room.client, thread ? quiet : undefined);
   const turnFolds = useThreadTurnFolds({
     room,
     threadId: thread ? ROOT : undefined,
@@ -413,7 +415,7 @@ function QuietTimeline({
     isSkipped: (event) => audits?.view.breaks.has(event.getId()!) ?? false,
     isQuietMarker: neverSkip,
     backgroundState: undefined,
-    ...(thread && { quiet }),
+    quietPlan,
   });
   return (
     <>

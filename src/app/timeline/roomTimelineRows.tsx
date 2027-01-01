@@ -77,6 +77,7 @@ import {
   type SilentRunFold,
 } from './membershipFolds';
 import { SilentRunBreak } from './SilentRunAuditCard';
+import { ThreadActivityBreak } from './ThreadActivityBreak';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
@@ -645,6 +646,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   }, [secretRequestPlan.drawn, plannedSecrets, row, p.rowDataRevision, p.renderEvent]);
   const dayDivider = p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />;
   const scheduledBreak = turnBreakFold?.scheduled;
+  const activity = turnBreakFold?.activity;
   const roomQuiet = roomFold && 'count' in roomFold ? roomFold : undefined;
   const breakFold = roomQuiet ?? turnBreakFold;
   const breakOpen = roomQuiet ? p.membershipFoldOpen : p.turnBreakOpen;
@@ -694,13 +696,20 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     captureRowEvents?.run(tileKey, () => null)
   );
   return (
-    <div data-room-row-index={p.roomRowIndex}>
+    <div data-room-row-index={p.roomRowIndex} data-message-id={activity ? p.eventId : undefined}>
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />
       )}
-      {(scheduledBreak || (quietClosed && p.roomRowIndex === undefined)) && threadDividers}
+      {(activity || scheduledBreak || (quietClosed && p.roomRowIndex === undefined)) &&
+        threadDividers}
       {p.roomRowIndex !== undefined && quietClosed && dayDivider}
-      {breakFold ? (
+      {activity ? (
+        <ThreadActivityBreak
+          fold={activity}
+          open={!!breakOpen}
+          onToggle={() => p.onToggleTurnFold?.(turnBreakFold)}
+        />
+      ) : breakFold ? (
         <TurnBreak
           count={breakFold.count}
           quiet={quiet}

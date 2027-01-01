@@ -101,7 +101,10 @@ export const timelineRow = (
   const hiddenByTurn = !!turnFolds?.hiddenIds.has(id);
   const fold = turn?.row ?? (hiddenByTurn ? undefined : membership?.row);
   const silent =
-    hiddenByTurn || (turn?.fold.quiet && !turn.open) || (quiet && membership?.open === false)
+    hiddenByTurn ||
+    turn?.fold.activity ||
+    (turn?.fold.quiet && !turn.open) ||
+    (quiet && membership?.open === false)
       ? undefined
       : membership?.audit;
   const membershipDisclosure =

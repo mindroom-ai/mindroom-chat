@@ -2209,6 +2209,8 @@
         "recoveredTitle": "觸發器已恢復"
       },
       "triggerWakeMarker": {
+        "ciFailed": "CI 失敗",
+        "changesRequested": "已要求變更",
         "pullRequestUpdate": "合併請求更新",
         "triggered": "已觸發",
         "webhook": "Webhook",
@@ -2238,6 +2240,25 @@
       "turnFold": {
         "earlier_other": "{{count}} 則較早的訊息",
         "hide_other": "隱藏 {{count}} 則訊息"
+      },
+      "threadActivityFold": {
+        "prUpdates_other": "{{count, number}}則提取請求更新",
+        "workflows_other": "{{count, number}}個工作流程",
+        "summaryPair": "{{pr}} · {{workflows}}",
+        "groupUpdates_other": "{{count, number}}則更新",
+        "workflowsGroup": "工作流程 ({{count, number}})",
+        "viewByTime": "依時間檢視",
+        "groupBySource": "依來源分組",
+        "showAll": "顯示全部",
+        "itemType": {
+          "comment": "留言",
+          "review": "審查",
+          "reviewComments": "審查留言",
+          "ciPassing": "CI 已通過",
+          "merged": "已合併",
+          "closed": "已關閉",
+          "other": "提取請求活動"
+        }
       },
       "silentRun": {
         "checksOnce": "已檢查一次",

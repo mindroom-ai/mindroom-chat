@@ -2209,6 +2209,8 @@
         "recoveredTitle": "トリガーが復旧しました"
       },
       "triggerWakeMarker": {
+        "ciFailed": "CI 失敗",
+        "changesRequested": "変更がリクエストされました",
         "pullRequestUpdate": "プルリクエストの更新",
         "triggered": "トリガー起動",
         "webhook": "Webhook",
@@ -2238,6 +2240,25 @@
       "turnFold": {
         "earlier_other": "以前のメッセージ {{count}} 件",
         "hide_other": "{{count}} 件のメッセージを非表示"
+      },
+      "threadActivityFold": {
+        "prUpdates_other": "{{count, number}}件のPR更新",
+        "workflows_other": "{{count, number}}件のワークフロー",
+        "summaryPair": "{{pr}} · {{workflows}}",
+        "groupUpdates_other": "{{count, number}}件の更新",
+        "workflowsGroup": "ワークフロー ({{count, number}})",
+        "viewByTime": "時系列で表示",
+        "groupBySource": "ソースごとにまとめる",
+        "showAll": "すべて表示",
+        "itemType": {
+          "comment": "コメント",
+          "review": "レビュー",
+          "reviewComments": "レビューコメント",
+          "ciPassing": "CI成功",
+          "merged": "マージ済み",
+          "closed": "クローズ済み",
+          "other": "PRアクティビティ"
+        }
       },
       "silentRun": {
         "checksOnce": "1 回確認",

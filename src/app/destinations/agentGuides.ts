@@ -452,8 +452,8 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'quiet-agent-replies',
       'automation',
       'How do I see what an agent did when there was nothing to report?',
-      `Press the “${t('mindroomUi.messages.silentRun.nothingToReport')}” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.`,
-      ['quiet check', 'no reply', 'tool work']
+      `Press the “${t('mindroomUi.messages.silentRun.nothingToReport')}” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt. In a thread, press the PR updates line, then open a pull request or the workflows group to inspect it. Use “${t('mindroomUi.messages.threadActivityFold.viewByTime')}” to open an individual update in time order, or press “${t('mindroomUi.workflowRun.graph')}” on a workflow to inspect its graph.`,
+      ['quiet check', 'no reply', 'tool work', 'pull requests', 'completed workflows']
     ),
     guide(
       'edit-delete-message',

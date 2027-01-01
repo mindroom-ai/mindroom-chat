@@ -2273,6 +2273,8 @@
         "recoveredTitle": "Déclencheur de nouveau opérationnel"
       },
       "triggerWakeMarker": {
+        "ciFailed": "Échec de la CI",
+        "changesRequested": "Modifications demandées",
         "pullRequestUpdate": "Mise à jour de la demande de fusion",
         "triggered": "Déclenché",
         "webhook": "Webhook",
@@ -2310,6 +2312,31 @@
         "hide_one": "Masquer {{count}} message",
         "hide_many": "Masquer {{count}} messages",
         "hide_other": "Masquer {{count}} messages"
+      },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count, number}} mise à jour de PR",
+        "prUpdates_many": "{{count, number}} mises à jour de PR",
+        "prUpdates_other": "{{count, number}} mises à jour de PR",
+        "workflows_one": "{{count, number}} workflow",
+        "workflows_many": "{{count, number}} workflows",
+        "workflows_other": "{{count, number}} workflows",
+        "summaryPair": "{{pr}} · {{workflows}}",
+        "groupUpdates_one": "{{count, number}} mise à jour",
+        "groupUpdates_many": "{{count, number}} mises à jour",
+        "groupUpdates_other": "{{count, number}} mises à jour",
+        "workflowsGroup": "Workflows ({{count, number}})",
+        "viewByTime": "Afficher par heure",
+        "groupBySource": "Regrouper par source",
+        "showAll": "Tout afficher",
+        "itemType": {
+          "comment": "Commentaire",
+          "review": "Revue",
+          "reviewComments": "Commentaires de revue",
+          "ciPassing": "CI réussie",
+          "merged": "Fusionnée",
+          "closed": "Fermée",
+          "other": "Activité de PR"
+        }
       },
       "silentRun": {
         "checksOnce": "Vérifié une fois",

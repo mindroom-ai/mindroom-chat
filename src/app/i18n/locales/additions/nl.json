@@ -2241,6 +2241,8 @@
         "recoveredTitle": "Trigger werkt weer"
       },
       "triggerWakeMarker": {
+        "ciFailed": "CI mislukt",
+        "changesRequested": "Wijzigingen gevraagd",
         "pullRequestUpdate": "Pullrequestupdate",
         "triggered": "Geactiveerd",
         "webhook": "Webhook",
@@ -2274,6 +2276,28 @@
         "earlier_other": "{{count}} eerdere berichten",
         "hide_one": "{{count}} bericht verbergen",
         "hide_other": "{{count}} berichten verbergen"
+      },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count, number}} pullrequestupdate",
+        "prUpdates_other": "{{count, number}} pullrequestupdates",
+        "workflows_one": "{{count, number}} workflow",
+        "workflows_other": "{{count, number}} workflows",
+        "summaryPair": "{{pr}} · {{workflows}}",
+        "groupUpdates_one": "{{count, number}} update",
+        "groupUpdates_other": "{{count, number}} updates",
+        "workflowsGroup": "Workflows ({{count, number}})",
+        "viewByTime": "Op tijd weergeven",
+        "groupBySource": "Op bron groeperen",
+        "showAll": "Alles tonen",
+        "itemType": {
+          "comment": "Opmerking",
+          "review": "Review",
+          "reviewComments": "Reviewopmerkingen",
+          "ciPassing": "CI geslaagd",
+          "merged": "Samengevoegd",
+          "closed": "Gesloten",
+          "other": "Pullrequestactiviteit"
+        }
       },
       "silentRun": {
         "checksOnce": "Eén keer gecontroleerd",

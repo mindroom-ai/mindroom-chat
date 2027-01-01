@@ -909,14 +909,19 @@ vi.mock('../../lib/dom', async (importOriginal) => ({
   scrollToBottom: vi.fn(),
 }));
 
-vi.mock('../../lib/time', async (importOriginal) => ({
-  dateTimeFormat: (await importOriginal<typeof import('../../lib/time')>()).dateTimeFormat,
-  inSameDay: inSameDayMock,
-  minuteDifference: () => 0,
-  timeDayMonthYear: timeDayMonthYearMock,
-  today: () => false,
-  yesterday: () => false,
-}));
+vi.mock('../../lib/time', async (importOriginal) => {
+  const { dateTimeFormat, formatWorkDuration } =
+    await importOriginal<typeof import('../../lib/time')>();
+  return {
+    dateTimeFormat,
+    formatWorkDuration,
+    inSameDay: inSameDayMock,
+    minuteDifference: () => 0,
+    timeDayMonthYear: timeDayMonthYearMock,
+    today: () => false,
+    yesterday: () => false,
+  };
+});
 
 vi.mock('../../editor/utils', () => ({
   createMentionElement: () => ({}),

@@ -2305,6 +2305,8 @@
         "recoveredTitle": "Триггер снова работает"
       },
       "triggerWakeMarker": {
+        "ciFailed": "Сбой CI",
+        "changesRequested": "Запрошены изменения",
         "pullRequestUpdate": "Обновление запроса на слияние",
         "triggered": "Сработал триггер",
         "webhook": "Вебхук",
@@ -2346,6 +2348,34 @@
         "hide_few": "Скрыть {{count}} сообщения",
         "hide_many": "Скрыть {{count}} сообщений",
         "hide_other": "Скрыть {{count}} сообщения"
+      },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count, number}} обновление PR",
+        "prUpdates_few": "{{count, number}} обновления PR",
+        "prUpdates_many": "{{count, number}} обновлений PR",
+        "prUpdates_other": "{{count, number}} обновления PR",
+        "workflows_one": "{{count, number}} рабочий процесс",
+        "workflows_few": "{{count, number}} рабочих процесса",
+        "workflows_many": "{{count, number}} рабочих процессов",
+        "workflows_other": "{{count, number}} рабочего процесса",
+        "summaryPair": "{{pr}} · {{workflows}}",
+        "groupUpdates_one": "{{count, number}} обновление",
+        "groupUpdates_few": "{{count, number}} обновления",
+        "groupUpdates_many": "{{count, number}} обновлений",
+        "groupUpdates_other": "{{count, number}} обновления",
+        "workflowsGroup": "Рабочие процессы ({{count, number}})",
+        "viewByTime": "Показать по времени",
+        "groupBySource": "Сгруппировать по источнику",
+        "showAll": "Показать все",
+        "itemType": {
+          "comment": "Комментарий",
+          "review": "Ревью",
+          "reviewComments": "Комментарии к ревью",
+          "ciPassing": "Проверки CI пройдены",
+          "merged": "Слито",
+          "closed": "Закрыто",
+          "other": "Активность PR"
+        }
       },
       "silentRun": {
         "checksOnce": "Одна проверка",

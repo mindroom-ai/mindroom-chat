@@ -25,7 +25,11 @@ import { settingsAtom } from '../preferences/settings';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomOptionally } from '../matrix/hooks/useRoom';
 import { testMatrixTo } from '../matrix/matrix-to';
-import { readTriggerWake, type TriggerWakeInfo } from '../matrix/protocol/triggerWake';
+import {
+  isPrTriggerWake,
+  readTriggerWake,
+  type TriggerWakeInfo,
+} from '../matrix/protocol/triggerWake';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { CheckIcon, CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { stripBidiControls } from '../rich-text/linkDestination';
@@ -240,8 +244,6 @@ const describeSource = (wake: TriggerWakeInfo): string | undefined => {
 
 const wakeSourceNameKey = (source: string | undefined) => {
   switch (source) {
-    case 'github_pr':
-      return `${KEY}.pullRequestUpdate`;
     case 'webhook':
       return 'roomTriggers.kind.webhook';
     case 'room_message':
@@ -259,8 +261,10 @@ const wakeSourceNameKey = (source: string | undefined) => {
 
 export const triggerWakeNameKey = (wake: TriggerWakeInfo | undefined) =>
   wake &&
-  (wakeSourceNameKey(wake.sourceType) ??
-    (wake.sourceKind === 'external' ? wakeSourceNameKey(wake.kind?.split('.')[0]) : undefined));
+  (isPrTriggerWake(wake)
+    ? `${KEY}.pullRequestUpdate`
+    : (wakeSourceNameKey(wake.sourceType) ??
+      (wake.sourceKind === 'external' ? wakeSourceNameKey(wake.kind?.split('.')[0]) : undefined)));
 
 export function TriggerWakeDetails({
   wake: preview,
@@ -302,9 +306,7 @@ export function TriggerWakeDetails({
           className={css.MetaLink}
           aria-haspopup="dialog"
           aria-label={t(`${KEY}.openTriggerLabel`, { id })}
-          onClick={(event) =>
-            openTriggers(roomId, event.currentTarget, triggerId)
-          }
+          onClick={(event) => openTriggers(roomId, event.currentTarget, triggerId)}
         >
           {label}
         </InlineAction>
@@ -389,6 +391,8 @@ export function TriggerWakeMarker(props: TriggerWakeMarkerProps) {
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
   const nameKey = triggerWakeNameKey(wake);
+  const pr = wake.pullRequest;
+  const attention = pr?.attention.length ? pr : undefined;
   const summary = nameKey ? [] : summaryParts(wake);
   return (
     <div className={css.Marker} data-trigger-wake={wake.sourceKind}>
@@ -403,9 +407,17 @@ export function TriggerWakeMarker(props: TriggerWakeMarkerProps) {
       >
         <IconBolt size={14} aria-hidden />
         <Text as="span" size="T200" className={css.Title}>
-          {nameKey
-            ? t(nameKey)
-            : t(wake.sourceKind === 'reactive' ? `${KEY}.triggered` : `${KEY}.webhook`)}
+          {attention ? (
+            <>
+              <bdi>{revealDirectionControls(`${attention.repo}#${attention.number}`)}</bdi>
+              {' · '}
+              {attention.attention.map((reason) => t(`${KEY}.${reason}`)).join(' · ')}
+            </>
+          ) : nameKey ? (
+            t(nameKey)
+          ) : (
+            t(wake.sourceKind === 'reactive' ? `${KEY}.triggered` : `${KEY}.webhook`)
+          )}
         </Text>
         {summary.length > 0 && (
           <Text as="span" size="T200" className={css.Summary}>
