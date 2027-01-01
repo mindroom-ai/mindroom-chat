@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -29,10 +29,11 @@ type Frame = {
   scrollTop?: number;
 };
 type Row = { id: string; room: string; title: string; reply?: string };
+type WarmWindow = Window & { firstWarmFrame?: Frame; checkpointReadFinished?: boolean };
 
 // Arm before Back, and don't wait for the intended card (a wrong first frame must fail).
 function listFrame(args: { selector: string; path?: string; point?: Point; record?: boolean }) {
-  const state = window as Window & { firstWarmFrame?: Frame };
+  const state = window as WarmWindow;
   const hitAt = ({ x, y }: Point) =>
     document.elementFromPoint(x, y)?.closest<HTMLButtonElement>('button[data-thread-root-id]');
   const read = (): Frame => {
@@ -96,12 +97,57 @@ const landed = async (page: Page, row: Row) => {
   await expect(page.locator(`${BACK} [data-thread-context-root-title]`)).toHaveText(row.title);
 };
 
-const back = async (page: Page, selector: string, path: string, point: Point, touch: boolean) => {
+// The bounded by_thread range read is the checkpoint catalogue transaction, not card sizing.
+function watchCheckpointRead(path: string) {
+  const state = window as WarmWindow;
+  state.checkpointReadFinished = false;
+  const getAll = IDBIndex.prototype.getAll;
+  IDBIndex.prototype.getAll = function (this: IDBIndex, query, count) {
+    const request = getAll.call(this, query, count);
+    const transaction = this.objectStore.transaction;
+    if (
+      location.pathname === path &&
+      !new URLSearchParams(location.search).has('threadId') &&
+      this.name === 'by_thread' &&
+      this.objectStore.name === 'meta' &&
+      transaction.db.name.startsWith('mindroom-cache::') &&
+      transaction.mode === 'readonly' &&
+      query instanceof IDBKeyRange &&
+      count !== undefined
+    ) {
+      IDBIndex.prototype.getAll = getAll;
+      transaction.addEventListener(
+        'complete',
+        () => {
+          state.checkpointReadFinished = true;
+        },
+        { once: true }
+      );
+    }
+    return request;
+  };
+}
+
+const checkpointRead = async (page: Page) => {
+  await expect
+    .poll(() => page.evaluate(() => (window as WarmWindow).checkpointReadFinished), {
+      message: 'the warm checkpoint catalogue transaction completed',
+    })
+    .toBe(true);
+};
+
+const back = async (
+  page: Page,
+  selector: string,
+  path: string,
+  point: Point,
+  touch: boolean,
+  observeRead = true
+) => {
+  if (observeRead) await page.evaluate(watchCheckpointRead, path);
   await page.evaluate(listFrame, { selector, path, point, record: true });
   await activate(page.locator(BACK).getByRole('button', { name: 'Back', exact: true }), touch);
-  const first = await page.waitForFunction(
-    () => (window as Window & { firstWarmFrame?: Frame }).firstWarmFrame
-  );
+  const first = await page.waitForFunction(() => (window as WarmWindow).firstWarmFrame);
   return (await first.jsonValue())!;
 };
 
@@ -121,6 +167,7 @@ const waitForCount = async (list: Locator, count: number) => {
 
 // Sweep the small fixture's real viewport so virtualized rows outside overscan are checked too.
 const expectOrder = async (page: Page, selector: string, ordered: Row[]) => {
+  await checkpointRead(page);
   const list = page.locator(selector);
   await waitForCount(list, ordered.length);
   const seen = new Map<string, Frame['cards'][number]>();
@@ -206,16 +253,45 @@ const position = async (page: Page, selector: string) => {
   return { before, target };
 };
 
-const synced = (page: Page, body: string) =>
-  page.waitForResponse(async (response) => {
-    const url = new URL(response.url());
-    return (
-      url.origin === HOMESERVER &&
-      url.pathname.endsWith('/sync') &&
-      response.ok() &&
-      (await response.text()).includes(body)
-    );
-  });
+const syncUrl = (rawUrl: string) => {
+  const url = new URL(rawUrl);
+  return url.origin === HOMESERVER && url.pathname.endsWith('/sync') ? url : undefined;
+};
+
+const appliedThroughSync = async (page: Page, roomId: string, body: string) => {
+  // The SDK continues from next_batch only after processing that sync, not on HTTP delivery.
+  const seenSince = new Set<string>();
+  const rememberSince = (request: Request) => {
+    const since = syncUrl(request.url())?.searchParams.get('since');
+    if (since) seenSince.add(since);
+  };
+  page.on('request', rememberSince);
+  try {
+    let nextBatch: string | undefined;
+    await page.waitForResponse(async (response) => {
+      if (!syncUrl(response.url()) || !response.ok()) return false;
+      const sync = (await response.json()) as {
+        next_batch: string;
+        rooms?: {
+          join?: Record<string, { timeline?: { events: { content?: { body?: string } }[] } }>;
+        };
+      };
+      if (
+        !sync.rooms?.join?.[roomId]?.timeline?.events.some((event) => event.content?.body === body)
+      )
+        return false;
+      nextBatch = sync.next_batch;
+      return true;
+    });
+    await expect
+      .poll(() => nextBatch !== undefined && seenSince.has(nextBatch), {
+        message: 'browser sync continued from the batch containing the fixture event',
+      })
+      .toBe(true);
+  } finally {
+    page.off('request', rememberSince);
+  }
+};
 
 test.use({
   viewport: { width: 1280, height: 864 },
@@ -243,15 +319,17 @@ for (const touch of [false, true]) {
       const selected = rows.find(({ id }) => id === target.id)!;
       await at(page, target.point, touch);
       await landed(page, selected);
-      const clean = await back(page, ALL_LIST, '/threads/', target.point, touch);
+      const clean = await back(page, ALL_LIST, '/threads/', target.point, touch, false);
       expectReturn(before, clean, target.id);
 
       // Reopen without waiting for the clean return to drain its durable work.
       await at(page, target.point, touch);
       await landed(page, selected);
       const title = 'First root in the empty room';
-      const [id] = await Promise.all([send(emptyRoom, title), synced(page, title)]);
-      await painted(page);
+      const [id] = await Promise.all([
+        send(emptyRoom, title),
+        appliedThroughSync(page, emptyRoom, title),
+      ]);
       const changed = await back(page, ALL_LIST, '/threads/', target.point, touch);
       expectReturn(before, changed, target.id);
       expect(changed.count, 'new live root was already synced before Back').toBe(
@@ -273,12 +351,16 @@ test('a changing room does not move a pressed card', async ({ page }) => {
   const bumped = rows.find(({ id, room }) => keys(before).includes(id) && room !== selected.room)!;
   const preview = byId(list, bumped.id).locator('[data-compact-card-preview]');
   const reply = 'Latest notes from the other room';
+  const held = list.locator('[data-order-held="true"]');
   await page.mouse.move(target.point.x, target.point.y);
+  await expect(held).toHaveCount(1);
+  await expect(held).toHaveCount(0);
   await page.mouse.down();
-  await expect(list.locator('[data-order-held]')).toHaveAttribute('data-order-held', 'true');
+  await expect(held).toHaveCount(1);
   await send(bumped.room, reply, bumped.id);
   // Observe the accepted change while the real pointer is still down.
   await expect(preview).toContainText(reply);
+  await expect(held).toHaveCount(1);
   expectReturn(before, await frame(page, ALL_LIST, target.point), target.id);
   await page.mouse.up();
   await landed(page, selected);
@@ -287,13 +369,24 @@ test('a changing room does not move a pressed card', async ({ page }) => {
   // A real wheel gesture overrides the restored position; wait for the user's position to persist.
   const from = returned.cards[2]!.point;
   await page.mouse.move(from.x, from.y);
-  await page.mouse.wheel(0, 280);
+  const delta = 280;
+  const { start, chosenTop } = await list.evaluate(
+    (el, dy) => ({
+      start: Math.round(el.scrollTop),
+      chosenTop: Math.round(Math.min(el.scrollTop + dy, el.scrollHeight - el.clientHeight)),
+    }),
+    delta
+  );
+  expect(chosenTop).toBeGreaterThan(start);
+  await page.mouse.wheel(0, delta);
   await page.mouse.move(5, 5);
-  await expect.poll(async () => keys(await frame(page, ALL_LIST))[0]).not.toBe(keys(returned)[0]);
-  await painted(page);
+  await expect.poll(async () => (await frame(page, ALL_LIST)).scrollTop).toBe(chosenTop);
   const chosen = await frame(page, ALL_LIST);
-  await expect.poll(() => savedScrollTop(page)).toBe(chosen.scrollTop);
+  expect(chosen.scrollTop).toBe(chosenTop);
+  await checkpointRead(page);
+  await expect.poll(() => savedScrollTop(page)).toBe(chosenTop);
   const persisted = await frame(page, ALL_LIST);
+  expect(persisted.scrollTop).toBe(chosenTop);
   expect(persisted.cards[0]?.id, 'user-chosen anchor survives checkpoint publication').toBe(
     chosen.cards[0]?.id
   );
@@ -316,7 +409,7 @@ test('returns to the Space list without including another joined room', async ({
   await at(page, target.point, false);
   await landed(page, selected);
   const outside = 'Seed trays outside the Space';
-  await Promise.all([send(emptyRoom, outside), synced(page, outside)]);
+  await Promise.all([send(emptyRoom, outside), appliedThroughSync(page, emptyRoom, outside)]);
   expectReturn(before, await back(page, selector, path, target.point, false), target.id);
   await expectOrder(page, selector, rows);
 });
@@ -344,7 +437,9 @@ test('warm All threads retains encrypted reply-only matches', async ({ page }) =
   const point = before.cards.find(({ id }) => id === target.id)!.point;
   await at(page, point, false);
   await expect(replyRow(page, target.replyId)).toContainText(target.reply);
-  expectReturn(before, await back(page, ALL_LIST, '/threads/', point, false), target.id);
+  const first = await back(page, ALL_LIST, '/threads/', point, false);
+  expectReturn(before, first, target.id);
+  expect(first.cards.find(({ id }) => id === target.id)?.preview).toContain(target.reply);
   await expect(search).toHaveValue(QUERY);
   await expectOrder(
     page,
