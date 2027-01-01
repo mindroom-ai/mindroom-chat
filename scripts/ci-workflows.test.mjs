@@ -62,34 +62,44 @@ test('trusted CI and Agent Contract runs request all four AWS labels for their a
   assert.ok(resolve.run.includes(forkGuard));
 });
 
-test('CI enforces separate budgets for the bare and shipped bundles', () => {
+test('CI checks the shipped bundle after type and license checks, separate from bare smoke', () => {
   const report = 'node scripts/perf/bundle-report.mjs';
   const bundledDir = 'build/bundled-web';
   const bundledBudgetPath = 'scripts/perf/bundle-budget-bundled.json';
-  const { steps } = ci.jobs.e2e;
-  const bare = steps.find((step) => step.id === 'build');
-  const budgets = steps.filter((step) => step.run?.includes(`${report} `));
-  assert.equal(
-    budgets.length,
-    2,
-    'expected separate budgets for the bare and default-plugin builds'
-  );
-  const [bareBudget, bundledBudget] = budgets;
+  const { typecheck, e2e } = ci.jobs;
+  assert.equal(typecheck.name, 'Type check');
+  assert.equal(e2e.name, 'End-to-end smoke specs');
+  const budgets = (job) => job.steps.filter((step) => step.run?.includes(`${report} `));
+  assert.equal(budgets(e2e).length, 1, 'expected only the bare budget in the smoke job');
+  assert.equal(budgets(typecheck).length, 1, 'expected the shipped budget in the type check job');
+  const [bareBudget] = budgets(e2e);
+  const [bundledBudget] = budgets(typecheck);
+  const bare = e2e.steps.find((step) => step.id === 'build');
   assert.equal(bare.run, 'npx vite build');
   assert.equal(bare.env.MINDROOM_CLIENT_PLUGINS, '');
   assert.equal(bareBudget.run, `${report} dist --budget scripts/perf/bundle-budget.json`);
+  assert.equal(bareBudget.if, undefined);
+  const [types, licenses, last] = typecheck.steps.slice(-3);
+  assert.equal(types.name, 'Type check and strict check');
+  assert.equal(types.id, 'check-types');
+  assert.equal(types.if, undefined, 'type checking must wait for successful setup');
+  assert.equal(licenses.name, 'License and workflow checks');
+  assert.equal(last, bundledBudget);
+  assert.deepEqual(typecheck.steps.slice(0, -3), e2e.steps.slice(0, 4));
   assert.deepEqual(bundledBudget.run.trim().split('\n'), [
     'unset MINDROOM_CLIENT_PLUGINS',
     `bash scripts/build.sh --outDir ${bundledDir}`,
     `${report} ${bundledDir} --budget ${bundledBudgetPath}`,
   ]);
-  // A bare budget failure must not suppress the bundled budget or the bare smoke specs.
-  assert.equal(bundledBudget.if, "${{ !cancelled() && steps.build.outcome != 'skipped' }}");
+  // Build even after a type or license error, but only if setup succeeded and the job was not cancelled.
   assert.equal(
-    steps.find((step) => step.name === 'Smoke specs').if,
-    "${{ !cancelled() && steps.build.outcome == 'success' }}"
+    bundledBudget.if,
+    "${{ !cancelled() && (steps.check-types.outcome == 'success' || steps.check-types.outcome == 'failure') }}"
   );
-  budgets.forEach(assertBlockingStep);
+  // A bare budget failure must not suppress the bare smoke specs.
+  const smoke = e2e.steps.find((step) => step.name === 'Smoke specs');
+  assert.equal(smoke.if, "${{ !cancelled() && steps.build.outcome == 'success' }}");
+  [types, licenses, bare, bareBudget, bundledBudget, smoke].forEach(assertBlockingStep);
   const limits = JSON.parse(
     readFileSync(new URL(`../${bundledBudgetPath}`, import.meta.url), 'utf8')
   );
