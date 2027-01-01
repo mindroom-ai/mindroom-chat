@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   APP_ROOT,
@@ -9,6 +10,8 @@ import {
   findDependencyCycles,
   type MemberAccess,
   memberAccesses,
+  moduleSpecifiers,
+  parseSourceFile,
   pathExists,
   resolvedDependencies,
   walkProductionSources,
@@ -82,6 +85,59 @@ describe('feature ownership architecture', () => {
     expect(cycles.map((cycle) => [...new Set(cycle.map(appRelativePath))].sort())).toEqual([
       ['emoji/emoji.ts', 'emoji/emojiData.ts'],
     ]);
+  }, 16_000);
+
+  it('keeps raw standalone discovery out of the All and Space list lifecycles', () => {
+    const owner = appFile('threads/all/standaloneThreadEntries.ts');
+    const violations = walkProductionSources(APP_ROOT).flatMap((file) => {
+      if (file === owner) return [];
+      const source = parseSourceFile(file);
+      // Reject named imports, re-exports, aliases and namespace accesses, including computed names.
+      const raw = new Set(['scanStandaloneThreadEntries', 'scanUnretainedStandaloneRoom']);
+      let usesRawScan = false;
+      const visit = (node: ts.Node) => {
+        if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && raw.has(node.text))
+          usesRawScan = true;
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      return usesRawScan ? [appRelativePath(file)] : [];
+    });
+    expect(violations).toEqual([]);
+
+    // Projection may validate a listed root by ID, but the screen and checkpoint adapters
+    // cannot replace demand with a timeline walk.
+    for (const file of [
+      'threads/all/useAllThreadsRooms.ts',
+      'threads/all/useAllThreadsController.ts',
+      'threads/all/useAllThreadsCheckpoint.ts',
+      'threads/all/AllThreadsView.tsx',
+      'threads/all/AllThreadsList.tsx',
+      'shell/AllThreadsStage.tsx',
+    ]) {
+      const enumeration =
+        /^(?:getEvents|getLiveTimeline|getLinkedTimelines|getTimelines|getTimelineForEvent|timeline)$/;
+      expect(
+        memberAccesses(appFile(file)).filter(({ name }) => enumeration.test(name)),
+        file
+      ).toEqual([]);
+    }
+    expect(
+      moduleSpecifiers(owner).filter((name) =>
+        /^(?:react(?:-|\/|$)|jotai|react-dom)|(?:^|\/)(?:navigation|routes|ui|shell|dom)(?:\/|$)|scroll/i.test(
+          name
+        )
+      )
+    ).toEqual([]);
+    const globals =
+      /^(?:window|document|HTMLElement|Element|Node|MutationObserver|ResizeObserver)$/;
+    const domReferences: string[] = [];
+    const checkDOM = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && globals.test(node.text)) domReferences.push(node.text);
+      ts.forEachChild(node, checkDOM);
+    };
+    checkDOM(parseSourceFile(owner));
+    expect(domReferences).toEqual([]);
   }, 16_000);
 
   it('requires every reviewed owner and makes parent composition explicit', () => {

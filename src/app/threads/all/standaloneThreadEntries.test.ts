@@ -194,6 +194,18 @@ const mutation = (
   options?: Pick<MutationCase, 'prepare' | 'requiresRevocation' | 'uncacheableBefore'>
 ): MutationCase => ({ name, mutate, fact, expected, ...options });
 
+// Review all mutable dependencies of the standalone builder here, including dependencies of
+// helpers it calls. Adding a stateful read requires a disconnected mutation under its source.
+const reviewedBuilderInputs = {
+  timeline: 'live root, visibility, related edits, decryption and cached event copies',
+  thread: 'SDK models, pending echoes, reply bounds, unsigned previews and listing state',
+  reads: 'own receipt boundary, receipt proof and locally seen roots',
+  metadata: 'room name, member labels and roles, encryption and loaded roster',
+  workflow: 'committed and optimistic tags, pins, jobs, schedules and active runs',
+  authority: 'joined exact Room, viewer and agent trust',
+  clock: 'workflow deadlines and unstable activity clocks',
+} satisfies Record<keyof StandaloneEvidence, string>;
+
 const cases = {
   timeline: [
     mutation('first insertion', (f) => f.add(f.root), ids, ['$root'], { prepare: () => {} }),
@@ -534,8 +546,9 @@ const cases = {
   ],
 } satisfies Record<keyof StandaloneEvidence, readonly MutationCase[]>;
 
-for (const [source, casesForSource] of Object.entries(cases)) {
-  expect(casesForSource.length).toBeGreaterThan(0);
+for (const source of Object.keys(reviewedBuilderInputs) as (keyof StandaloneEvidence)[]) {
+  const casesForSource: readonly MutationCase[] = cases[source];
+  expect(casesForSource.length, reviewedBuilderInputs[source]).toBeGreaterThan(0);
   it.each<MutationCase>(casesForSource)(
     `closed mutations invalidate or match a fresh room: ${source}, $name`,
     async (test) => {
@@ -783,7 +796,7 @@ it('passes fresh audit candidates to the valid demand, never to another consumer
   expect(demand(f, audit)).toBeUndefined();
   expect(audit).not.toHaveBeenCalled();
   expect(demand(f, audit)?.entries[0]?.roomName).toBe(f.room.name);
-  expect(audit).toHaveBeenCalledExactlyOnceWith(candidate);
+  expect(audit).toHaveBeenCalledExactlyOnceWith(candidate, expect.any(Function));
   const otherAudit = vi.fn();
   expect(demand(f, otherAudit)).toBe(peek(f));
   expect(otherAudit).not.toHaveBeenCalled();

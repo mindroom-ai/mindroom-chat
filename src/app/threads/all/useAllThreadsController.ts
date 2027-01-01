@@ -120,6 +120,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     checkpointVersion,
     standalone,
     standalonesReady,
+    discoveryPending,
+    isDiscoveryCurrent,
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
   });
@@ -228,12 +230,14 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
 
   const liveEntries = useMemo(
     () =>
-      outsideView
-        ? outsideNeedsYou
-        : measureDeepTracePhase('spaceThreads.collect', () =>
-            mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById)
-          ),
-    [indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
+      discoveryPending
+        ? NO_OUTSIDE_THREADS
+        : outsideView
+          ? outsideNeedsYou
+          : measureDeepTracePhase('spaceThreads.collect', () =>
+              mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById)
+            ),
+    [discoveryPending, indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
   );
   const withinDays = nativeIOS
     ? filterState.time?.kind === 'within'
@@ -258,6 +262,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     live: liveEntries,
     liveSource: global ? { index: indexSnapshot, standalone } : undefined,
     paused,
+    discoveryPending,
+    isDiscoveryCurrent,
     global: outsideView ? undefined : global,
     space,
     showLiveWhileRestoring,
@@ -519,13 +525,15 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const resetFilters = () => applyView(createDefaultThreadFilterState());
   const getCurrentViewState = () => readPendingSearch(result.effectiveFilterState);
   const handleOpenThread = useCallback(
-    (roomId: string, threadRootId: string, listOrder?: ThreadListOrder) =>
+    (roomId: string, threadRootId: string, listOrder?: ThreadListOrder) => {
+      if (!isDiscoveryCurrent()) return;
       navigateRoomThread(roomId, threadRootId, undefined, {
         returnToOrigin: true,
         overviewCard: getCrossRoomThreadIndexKey(roomId, threadRootId),
         listOrder,
-      }),
-    [navigateRoomThread]
+      });
+    },
+    [isDiscoveryCurrent, navigateRoomThread]
   );
   const handleThreadCreated = useCallback(
     (roomId: string, eventId: string) => {
@@ -539,7 +547,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     [mx, navigateRoom, navigateRoomThread]
   );
 
-  const countPending = !checkpoint.ready || (!!space && !standalonesReady);
+  const countPending = discoveryPending || !checkpoint.ready || (!!space && !standalonesReady);
   const isSettled =
     !countPending &&
     indexSnapshot.bootstrapped &&
@@ -554,7 +562,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     result.scopedTotalCount === 0 &&
     result.ignoredCount > 0 &&
     effectiveIgnoredFilter(result.effectiveFilterState) === 'exclude';
-  const hideEmptyState = (!!space && countPending) || showLoading || allIgnored;
+  const hideEmptyState = discoveryPending || (!!space && countPending) || showLoading || allIgnored;
   const emptyKey: AllThreadsEmptyKey | undefined =
     hideEmptyState ||
     showsFilteredEmptyState(
@@ -592,6 +600,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     snoozeNow,
     metaVersion,
     isSettled,
+    isDiscoveryCurrent,
     countPending,
     hideCountTotal: typeof withinDays === 'number',
     showLoading,

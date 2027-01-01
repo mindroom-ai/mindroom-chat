@@ -83,6 +83,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     snoozeNow,
     metaVersion,
     isSettled,
+    isDiscoveryCurrent,
     countPending,
     hideCountTotal,
     showLoading,
@@ -112,6 +113,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     ids: displayKeys,
     settled: isSettled,
     enabled: !paused,
+    isDiscoveryCurrent,
     onViewport: checkpoint.onViewport,
   });
   const showOverview = !outsideView && (rooms.length > 0 || scopeActive);

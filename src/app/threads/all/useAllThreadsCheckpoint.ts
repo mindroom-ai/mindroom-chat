@@ -71,6 +71,7 @@ import { roomThreadListHasFirstPage } from '../../event-store/threads/roomThread
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
 const CHECKPOINT_INTERVAL_MS = 250;
 const NO_PRIORITY: readonly string[] = [];
+const NO_ENTRIES: readonly CrossRoomThreadIndexEntry[] = [];
 
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
 
@@ -89,6 +90,8 @@ export function useAllThreadsCheckpoint({
   live,
   liveSource,
   paused,
+  discoveryPending = false,
+  isDiscoveryCurrent,
   global,
   space,
   showLiveWhileRestoring = false,
@@ -107,6 +110,8 @@ export function useAllThreadsCheckpoint({
     standalone: ReadonlyMap<string, StandaloneRoomEntries>;
   };
   paused: boolean;
+  discoveryPending?: boolean;
+  isDiscoveryCurrent?: () => boolean;
   global?: boolean;
   space?: Room;
   showLiveWhileRestoring?: boolean;
@@ -178,7 +183,7 @@ export function useAllThreadsCheckpoint({
         pending.delete(room);
         const { roomId } = room;
         const held = visit.rooms.get(roomId);
-        if (held?.room !== room) continue;
+        if (held?.room !== room || !held.current() || !joined(mx, room)) continue;
         const anchors = () =>
           room.hasEncryptionStateEvent() && latest.current.searchRoomIds?.has(roomId)
             ? Array.from(roots, (rootId) => ({ roomId, rootId }))
@@ -190,7 +195,14 @@ export function useAllThreadsCheckpoint({
         const result = await read(rooms, anchors(), facts, { signal, reads }).catch(
           () => undefined
         );
-        if (signal.aborted || !result || visit.rooms.get(roomId) !== held) continue;
+        if (
+          signal.aborted ||
+          !result ||
+          visit.rooms.get(roomId) !== held ||
+          !held.current() ||
+          !joined(mx, room)
+        )
+          continue;
         const visible = new Set(anchors().map(keyOf));
         for (const [key, { waiting }] of result.events)
           if (!visible.has(key)) result.events.set(key, { waiting });
@@ -277,7 +289,8 @@ export function useAllThreadsCheckpoint({
         owners.set(id, held);
         return Array.from(held.read().values(), ({ fact }) => fact);
       };
-      const owns = (held: RoomSnapshot) => owners.get(held.room.roomId) === held && held.current();
+      const owns = (held: RoomSnapshot) =>
+        owners.get(held.room.roomId) === held && held.current() && joined(mx, held.room);
       const retainedRows = (room: Room) => {
         const held = visit.rooms.get(room.roomId);
         return held?.room === room && current() && owns(held) ? held.read() : undefined;
@@ -342,7 +355,7 @@ export function useAllThreadsCheckpoint({
         const room = roomById.get(roomId)!;
         const held = visit.rooms.get(roomId);
         const facts = page?.facts.get(roomId);
-        const valid = isAllThreadsWriteLeaseCurrent(lease);
+        const valid = joined(mx, room) && isAllThreadsWriteLeaseCurrent(lease);
         if (!valid) revoked.add(roomId);
         if (held?.room === room && held.current()) {
           if (valid) held.include(facts ?? [], mode, lease.version);
@@ -467,10 +480,11 @@ export function useAllThreadsCheckpoint({
       (liveChanged ? !!indexRooms : roomReads !== previous.roomReads) &&
       fullInputs.every((input, i) => Object.is(input, previous.fullInputs[i]));
     const publication = { visit, fullInputs, live, indexEntries, roomReads };
-    if (!ready || !sessionId)
+    if (discoveryPending || !ready || !sessionId)
       return {
         ...publication,
-        entries: ready || paused || showLiveWhileRestoring ? live : [],
+        entries:
+          !discoveryPending && (ready || paused || showLiveWhileRestoring) ? live : NO_ENTRIES,
         roots: undefined,
         catalogue: undefined,
         signalVersions: undefined,
@@ -493,7 +507,7 @@ export function useAllThreadsCheckpoint({
     let workflowDeadline = Infinity;
     visit.rooms.forEach((snapshot, roomId) => {
       const { room } = snapshot;
-      if (roomById.get(roomId) !== room || !snapshot.current()) return;
+      if (roomById.get(roomId) !== room || !snapshot.current() || !joined(mx, room)) return;
       const rows = snapshot.read();
       const inputs = byRoom.get(roomId) ?? new Map<string, Input>();
       // The sidebar index is bounded. A real listing can contain older threads that
@@ -570,6 +584,7 @@ export function useAllThreadsCheckpoint({
           : roots,
     };
   }, [
+    discoveryPending,
     global,
     indexChange,
     indexEntries,
@@ -617,6 +632,7 @@ export function useAllThreadsCheckpoint({
   }, [flush, paused, sessionId]);
 
   useLayoutEffect(() => {
+    if (discoveryPending || isDiscoveryCurrent?.() === false) return;
     published.current = merged;
     // Replacing revoked snapshots in a mounted visit cannot make it warm again.
     if (space) forgetSpaceVisit(mx, space, visit, roomById);
@@ -654,7 +670,20 @@ export function useAllThreadsCheckpoint({
           )
         );
     });
-  }, [flush, global, merged, mx, paused, ready, roomById, sessionId, space, visit]);
+  }, [
+    discoveryPending,
+    flush,
+    global,
+    isDiscoveryCurrent,
+    merged,
+    mx,
+    paused,
+    ready,
+    roomById,
+    sessionId,
+    space,
+    visit,
+  ]);
   useLayoutEffect(() => {
     if (clearSearchWindow(visit, scrollMemory.get(scopeKey), searchRoomIds)) refreshWindow();
     onSearch.current?.();
@@ -663,6 +692,7 @@ export function useAllThreadsCheckpoint({
   const onViewport = useCallback(
     (snapshot: ScrollAnchorSnapshot, departing?: boolean) => {
       const { paused, roomById } = latest.current;
+      if (departing ? published.current?.visit !== visit : isDiscoveryCurrent?.() === false) return;
       if ((paused && !departing) || (!snapshot.anchors.length && !snapshot.columns)) return;
       void reportCheckpointViewport(visit, mx, roomById, snapshot, departing, global, opened.reads)
         .then((changed) => {
@@ -670,7 +700,7 @@ export function useAllThreadsCheckpoint({
         })
         .catch(() => {});
     },
-    [latest, mx, opened, visit, global]
+    [latest, mx, opened, visit, global, isDiscoveryCurrent]
   );
 
   return {
@@ -679,14 +709,14 @@ export function useAllThreadsCheckpoint({
     loadMore,
     ready,
     priority: visit.placement?.priority ?? NO_PRIORITY,
-    coldPosition: visit.placement?.coldPosition ?? false,
-    restored: !!visit.placement,
+    coldPosition: !discoveryPending && (visit.placement?.coldPosition ?? false),
+    restored: !discoveryPending && !!visit.placement,
     firstReadPending:
       !!(space && visit.locationLease && roomById.size) && !paused && firstRead !== opened,
     roots: merged.roots,
     signalVersions: merged.signalVersions,
     onListed: sessionId ? invalidateRoom : undefined,
     refresh: sessionId ? refreshWindow : undefined,
-    onViewport: sessionId && visit.placement ? onViewport : undefined,
+    onViewport: sessionId && visit.placement && !discoveryPending ? onViewport : undefined,
   };
 }

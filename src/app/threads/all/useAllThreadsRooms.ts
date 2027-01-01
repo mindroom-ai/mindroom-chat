@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -7,6 +15,7 @@ import {
   RelationType,
   RoomEvent,
   RoomStateEvent,
+  type MatrixClient,
   type MatrixEvent,
   type Room,
   type RoomMember,
@@ -17,9 +26,9 @@ import {
   isNestedThreadReplyEvent,
   isZeroReplyStandaloneThreadRootEvent,
 } from '../../event-store/threads/compactThreadRootData';
+import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { nextSnoozeWakeTs } from '../../event-store/threads/threadSnooze';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
-import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
@@ -40,11 +49,9 @@ import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../../matrix/protocol/backgroundJobsContract';
 import { SCHEDULED_TASK_EVENT_TYPES } from '../../matrix/protocol/scheduledTaskContract';
-import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleRun';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
 import {
-  areCrossRoomThreadIndexEntriesEquivalent,
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
@@ -58,7 +65,25 @@ import {
   type AllThreadsScope,
 } from './roomCatalog';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
-import { scanUnretainedStandaloneRoom } from './standaloneThreadEntries';
+import {
+  hasAcceptedStandaloneDemand,
+  peekStandaloneRoom,
+  reconcileStandaloneRoom,
+  type StandaloneRoomEntries,
+} from './standaloneThreadEntries';
+
+type Discovery = ReadonlyMap<string, StandaloneRoomEntries>;
+const NO_DISCOVERY: Discovery = new Map();
+
+type DiscoveryBatch = {
+  mx: MatrixClient;
+  activation: object;
+  entries: Discovery;
+  pending: boolean;
+};
+
+const sameDiscovery = (before: Discovery, next: Discovery) =>
+  before.size === next.size && [...next].every(([id, result]) => before.get(id) === result);
 
 const DEBOUNCE_MS = 150;
 const ROOT_STATE_TYPES: ReadonlySet<string> = new Set([
@@ -106,11 +131,63 @@ export const useAllThreadsRooms = (
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
-  const [standalone, setStandalone] = useState(
-    () => new Map<string, ReturnType<typeof scanUnretainedStandaloneRoom>>()
+  const engine = useOptionalSyncEngine();
+  const myUserId = mx.getSafeUserId();
+  const space = scope.kind === 'space' ? scope.space : undefined;
+  const activation = useMemo(
+    () => ({ mx, myUserId, passive, indexOnly, space, engine }),
+    [mx, myUserId, passive, indexOnly, space, engine]
   );
-  const standaloneCache = useRef(standalone);
-  const catalogDirtyOnReveal = useRef(false);
+  const [batch, setBatch] = useState<DiscoveryBatch>();
+  const connection = useRef<{
+    activation: typeof activation;
+    batch?: DiscoveryBatch | undefined;
+    audits?: (readonly [Room, MatrixEvent, () => boolean])[] | undefined;
+    reconcile: (all: boolean) => void;
+    refreshExpired: () => void;
+  }>(undefined);
+  const connected = connection.current?.activation === activation;
+  const warm = !passive && !indexOnly && !connected && hasAcceptedStandaloneDemand(mx, myUserId);
+  const previous =
+    !indexOnly && batch?.mx === mx && (passive || batch.activation === activation)
+      ? batch.entries
+      : NO_DISCOVERY;
+  // A screen can peek once for a complete warm input, but only a live subscription can accept it.
+  const peeked = useMemo(() => {
+    if (!warm) return undefined;
+    const now = Date.now();
+    const entries = new Map<string, StandaloneRoomEntries>();
+    for (const [id, room] of roomById) {
+      const result = room.client === mx && peekStandaloneRoom(room, myUserId, now);
+      if (!result) return undefined;
+      entries.set(id, result);
+    }
+    return sameDiscovery(previous, entries) ? previous : entries;
+  }, [mx, myUserId, previous, roomById, warm]);
+  const discoveryPending = warm
+    ? peeked === undefined
+    : !passive && !indexOnly && batch?.activation === activation && batch.pending;
+  const standalone = discoveryPending ? NO_DISCOVERY : (peeked ?? previous);
+  const isDiscoveryCurrent = useCallback(() => {
+    if (discoveryPending) return false;
+    if (passive || indexOnly) return true;
+    const active = connection.current;
+    return (
+      active?.activation === activation &&
+      active.batch?.entries === standalone &&
+      !active.batch.pending
+    );
+  }, [activation, discoveryPending, indexOnly, passive, standalone]);
+  const nextExpiryTs = useMemo(() => {
+    if (passive || indexOnly) return undefined;
+    return nextSnoozeWakeTs(
+      Array.from(standalone.values(), (s) => s.nextExpiryTs),
+      -Infinity
+    );
+  }, [indexOnly, passive, standalone]);
+  const refreshExpired = useCallback(() => connection.current?.refreshExpired(), []);
+  useWorkflowDeadline(refreshExpired, nextExpiryTs);
+  const observedCatalogue = useRef<typeof activation>(undefined);
   const trustVersion = useAgentTrustVersion();
   const [roomReads, refreshCheckpoint] = useReducer(
     (versions: ReadonlyMap<string, number>, id: string) =>
@@ -118,7 +195,7 @@ export const useAllThreadsRooms = (
     new Map<string, number>()
   );
   const roomsById = useMemo(() => {
-    void [catalogVersion, trustVersion];
+    void [activation, catalogVersion, trustVersion];
     return buildRoomCatalog({
       mx,
       rooms: conversationRooms,
@@ -130,6 +207,7 @@ export const useAllThreadsRooms = (
       agentLabel: (name) => t('allThreads.badge.agent', { name }),
     });
   }, [
+    activation,
     catalogVersion,
     conversationRooms,
     directIds,
@@ -149,66 +227,16 @@ export const useAllThreadsRooms = (
       conversationRooms.some((room) => hasActiveRoomMindroomAgent(room))
     );
   }, [conversationRooms, metaVersion, rooms, trustVersion]);
-  const latest = useLatestRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById });
+  const latest = useRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById });
+  const rendered = useRef({ standalone, warm });
+  useLayoutEffect(() => {
+    latest.current = { roomById, visibleIdSet, directIds, rawDirects, roomsById };
+    rendered.current = { standalone, warm };
+  });
   const onDirectSummary = useRef<(room: Room) => void>(undefined);
 
-  const refreshStandalone = useCallback(
-    (rooms: ReadonlyMap<string, Room>, refreshIds: Iterable<string>, userId: string) => {
-      if (indexOnly) return;
-      const next = new Map(standaloneCache.current);
-      for (const id of next.keys()) if (!rooms.has(id)) next.delete(id);
-      for (const id of refreshIds) {
-        const room = rooms.get(id);
-        if (!room) continue;
-        let entries = scanUnretainedStandaloneRoom(room, userId, (event) => {
-          // Only try loaded standalone roots once. The SDK owns retries when keys arrive, and
-          // the Decrypted listener rescans without using the marker as a visibility rule.
-          if (
-            isSilentRunAuditCandidate(event.event) &&
-            event.shouldAttemptDecryption?.() &&
-            room.client?.getCrypto?.()
-          ) {
-            void room.client.decryptEventIfNeeded?.(event).catch(() => undefined);
-          }
-        });
-        const previous = next.get(id);
-        if (previous?.room === room) {
-          const stableEntries = entries.entries.map((entry, i) => {
-            const before = previous.entries[i];
-            return before && areCrossRoomThreadIndexEntriesEquivalent(before, entry)
-              ? before
-              : entry;
-          });
-          entries = { ...entries, entries: stableEntries };
-        }
-        // Even an equivalent scan can be the only notification of mutable SDK evidence.
-        next.set(id, entries);
-      }
-      standaloneCache.current = next;
-      setStandalone(next);
-    },
-    [indexOnly]
-  );
-  const nextExpiryTs = useMemo(() => {
-    if (passive || indexOnly) return undefined;
-    return nextSnoozeWakeTs(
-      Array.from(standalone.values(), (s) => s.nextScheduleExpiryTs),
-      -Infinity
-    );
-  }, [indexOnly, passive, standalone]);
-  const refreshExpired = useCallback(() => {
-    const now = Date.now();
-    const due: string[] = [];
-    standaloneCache.current.forEach(({ nextScheduleExpiryTs }, roomId) => {
-      if (nextScheduleExpiryTs !== undefined && nextScheduleExpiryTs <= now) due.push(roomId);
-    });
-    if (due.length) refreshStandalone(latest.current.roomById, due, mx.getSafeUserId());
-  }, [latest, mx, refreshStandalone]);
-  useWorkflowDeadline(refreshExpired, nextExpiryTs);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (passive && indexOnly) return undefined;
-    const myUserId = mx.getSafeUserId();
     const dirtyRoomIds = new Set<string>();
     const changedDirects = new Set<string>();
     type MemberReplay = readonly [ReturnType<typeof memberPresentation>, number];
@@ -216,6 +244,60 @@ export const useAllThreadsRooms = (
     let metadataDirty = false;
     let catalogDirty = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let live = true;
+    const reconcile = (all: boolean) => {
+      const active = connection.current;
+      if (!live || !active || active.activation !== activation) return;
+      const { roomById: rooms } = latest.current;
+      const held = active.batch;
+      const base = held?.entries ?? rendered.current.standalone;
+      const candidates = new Map<MatrixEvent, readonly [Room, MatrixEvent, () => boolean]>();
+      // A failed check never acknowledges obsolete work. Retry once with fresh evidence, not a
+      // timer loop. A later producer notification or demand retries a still-revoked room.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const entries = new Map(base);
+        for (const [id, result] of entries) if (rooms.get(id) !== result.room) entries.delete(id);
+        const ids =
+          all || held?.pending
+            ? [...rooms.keys()]
+            : [
+                ...new Set([
+                  ...dirtyRoomIds,
+                  ...[...rooms.keys()].filter((id) => !entries.has(id)),
+                ]),
+              ];
+        dirtyRoomIds.clear();
+        const now = Date.now();
+        let complete = true;
+        for (const id of ids) {
+          const room = rooms.get(id);
+          if (!room) continue;
+          const result =
+            room.client === mx &&
+            reconcileStandaloneRoom(room, myUserId, now, (event, current) => {
+              candidates.set(event, [room, event, current]);
+            });
+          if (result) entries.set(id, result);
+          else complete = false;
+        }
+        if (!live || connection.current !== active || latest.current.roomById !== rooms) return;
+        if (!complete || dirtyRoomIds.size) {
+          all = true;
+          continue;
+        }
+        const stable = sameDiscovery(base, entries) ? base : entries;
+        if (held && stable === held.entries && !held.pending && !candidates.size) return;
+        const next = { mx, activation, entries: stable, pending: false };
+        active.audits = [...candidates.values()];
+        active.batch = next;
+        setBatch(next);
+        return;
+      }
+      const next = { mx, activation, entries: base, pending: true };
+      active.audits = undefined;
+      active.batch = next;
+      setBatch(next);
+    };
     const flush = () => {
       timer = undefined;
       const current = latest.current;
@@ -230,10 +312,7 @@ export const useAllThreadsRooms = (
       metadataDirty = false;
       catalogDirty = false;
       changedDirects.clear();
-      if (dirtyRoomIds.size === 0) return;
-      const presentIds = [...dirtyRoomIds].filter((id) => current.roomById.has(id));
-      dirtyRoomIds.clear();
-      if (presentIds.length > 0) refreshStandalone(current.roomById, presentIds, myUserId);
+      if (!indexOnly && dirtyRoomIds.size) reconcile(false);
     };
     // Batch bursts without starving refreshes when events keep arriving.
     const schedule = () => {
@@ -241,6 +320,7 @@ export const useAllThreadsRooms = (
     };
     const dirtyRoom = (id: string | undefined) => {
       if (indexOnly || !id || !latest.current.roomById.has(id)) return;
+      // The client producers record mutations synchronously, even without this subscriber.
       dirtyRoomIds.add(id);
       schedule();
     };
@@ -377,13 +457,6 @@ export const useAllThreadsRooms = (
           if (roomId === undefined) latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
           else dirtyRoom(roomId);
         }, mx);
-    if (catalogDirtyOnReveal.current) {
-      catalogDirty = true;
-      metadataDirty = true;
-      if (!indexOnly) latest.current.roomById.forEach((_room, id) => dirtyRoomIds.add(id));
-      flush();
-    }
-    catalogDirtyOnReveal.current = false;
     mx.on(RoomEvent.Name, onName);
     mx.on(RoomEvent.TimelineReset, onReset);
     mx.on(RoomStateEvent.Members, onMembers);
@@ -400,15 +473,38 @@ export const useAllThreadsRooms = (
           const { roomId } = room;
           const { roomById } = latest.current;
           if (roomById.get(roomId) !== room || mx.getRoom(roomId) !== room) return;
-          dirtyRoomIds.delete(roomId);
+          dirtyRoomIds.add(roomId);
           bumpMetaVersion((version) => version + 1);
-          refreshStandalone(roomById, [roomId], myUserId);
+          reconcile(false);
         });
+    const active = {
+      activation,
+      reconcile,
+      refreshExpired: () => {
+        const now = Date.now();
+        connection.current?.batch?.entries.forEach(({ nextExpiryTs }, roomId) => {
+          if (nextExpiryTs !== undefined && nextExpiryTs <= now) dirtyRoomIds.add(roomId);
+        });
+        if (dirtyRoomIds.size) reconcile(false);
+      },
+    };
+    connection.current = active;
+    // Activity reconnects layout effects even when React kept the previous render. Refresh the
+    // presentation here as well as on a fresh mount, without marking every standalone stale.
+    if (
+      observedCatalogue.current &&
+      (observedCatalogue.current !== activation || !rendered.current.warm)
+    ) {
+      bumpMetaVersion((version) => version + 1);
+    }
+    if (observedCatalogue.current) bumpCatalogVersion((version) => version + 1);
+    observedCatalogue.current = activation;
     return () => {
       unsubscribePendingTags?.();
       stopTrust?.();
       stopWaitingForActiveRuns?.();
-      catalogDirtyOnReveal.current = true;
+      live = false;
+      if (connection.current === active) connection.current = undefined;
       onDirectSummary.current = undefined;
       clearTimeout(timer);
       mx.removeListener(RoomEvent.Name, onName);
@@ -423,29 +519,34 @@ export const useAllThreadsRooms = (
         mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       }
     };
-  }, [indexOnly, latest, mx, passive, refreshStandalone, store]);
+  }, [activation, indexOnly, latest, mx, myUserId, passive, rendered, store]);
 
-  // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
+  // Subscribe first, then recheck before paint. Run once per connection or eligible room set,
+  // not after publishing a one-shot result that the owner cannot certify for later reuse.
+  useLayoutEffect(() => {
+    if (passive || indexOnly) return;
+    const active = connection.current;
+    active?.reconcile(!active.batch);
+  }, [activation, indexOnly, passive, roomById]);
+
   useEffect(() => {
-    // Outside does not subscribe to standalone updates and cannot reuse this snapshot.
-    if (indexOnly) {
-      if (standaloneCache.current.size) {
-        const empty = new Map<string, ReturnType<typeof scanUnretainedStandaloneRoom>>();
-        standaloneCache.current = empty;
-        setStandalone(empty);
+    const active = connection.current;
+    if (passive || indexOnly || !active || !batch || batch !== active.batch) return;
+    const audits = active.audits;
+    active.audits = undefined;
+    for (const [room, event, current] of audits ?? []) {
+      if (
+        connection.current !== active ||
+        latest.current.roomById.get(room.roomId) !== room ||
+        !current()
+      )
+        continue;
+      // Only try loaded candidates. The SDK owns retries when keys arrive.
+      if (event.shouldAttemptDecryption() && mx.getCrypto()) {
+        void mx.decryptEventIfNeeded(event).catch(() => undefined);
       }
-      return;
     }
-    if (passive) return;
-    const previous = standaloneCache.current;
-    const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
-    if (missing.length === 0 && previous.size === roomById.size) return;
-    refreshStandalone(
-      roomById,
-      missing.map((room) => room.roomId),
-      mx.getSafeUserId()
-    );
-  }, [conversationRooms, indexOnly, mx, passive, refreshStandalone, roomById]);
+  }, [batch, indexOnly, mx, passive]);
 
   // The SDK emits Summary on the room, not on the client.
   useEffect(() => {
@@ -473,6 +574,8 @@ export const useAllThreadsRooms = (
     metaVersion,
     checkpointVersion: { metadata: metaVersion + trustVersion, roomReads },
     standalone,
+    discoveryPending,
+    isDiscoveryCurrent,
     standalonesReady: conversationRooms.every((room) => standalone.get(room.roomId)?.room === room),
   };
 };

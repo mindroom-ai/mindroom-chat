@@ -63,8 +63,6 @@ export type StandaloneRoomEntries = Readonly<{
   nextExpiryTs?: number | undefined;
 }>;
 
-type UnretainedRoomEntries = StandaloneRoomEntries & { nextScheduleExpiryTs?: number | undefined };
-
 /** Values and producer revisions, not the index's last change batch or a view's counters. */
 export type StandaloneEvidence = {
   timeline: {
@@ -226,7 +224,7 @@ const scanStandalone = (
   onRoot?: (root: MatrixEvent) => void,
   now?: number,
   isEventRemoved?: (id: string) => boolean
-): UnretainedRoomEntries => {
+): StandaloneRoomEntries => {
   const entries = new Map<string, CrossRoomThreadIndexEntry>();
   let schedules: ReturnType<typeof getRoomThreadSchedules> | undefined;
   let snapshot: ReturnType<typeof createCrossRoomThreadEntrySnapshot> | undefined;
@@ -265,21 +263,11 @@ const scanStandalone = (
     entries.set(key, entry);
     onRoot?.(event);
   });
-  const roots = [...entries.values()];
-  return {
-    room,
-    entries: roots,
-    nextScheduleExpiryTs: roots.some((entry) => entry.threadRecord.status.scheduledTaskCount)
-      ? schedules?.nextExpiryTs
-      : undefined,
-  };
+  return { room, entries: [...entries.values()] };
 };
 
 /** Reference scan for the forced-scan oracle. */
 export const scanStandaloneThreadEntries = scanStandalone;
-
-/** The existing screen keeps its cold policy until it adopts commit-time reconciliation. */
-export const scanUnretainedStandaloneRoom = scanStandalone;
 
 type Accepted = {
   result: StandaloneRoomEntries;
@@ -387,7 +375,7 @@ export const reconcileStandaloneRoom = (
   room: Room,
   userId: string,
   now: number,
-  onRoot: (event: MatrixEvent) => void
+  onRoot: (event: MatrixEvent, isCurrent: () => boolean) => void
 ): StandaloneRoomEntries | undefined => {
   if (!isCurrentRoom(room, userId, now)) return undefined;
   const mx = room.client;
@@ -448,7 +436,8 @@ export const reconcileStandaloneRoom = (
   }
   for (const event of candidates) {
     if (!isCurrent()) return undefined;
-    onRoot(event);
+    // The visible effect can run after another commit, revocation or SDK update.
+    onRoot(event, () => isCurrent() && !event.isRedacted() && event.messageVisibility().visible);
   }
   return isCurrent() ? result : undefined;
 };

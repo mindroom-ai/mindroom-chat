@@ -44,6 +44,9 @@ import {
 } from '../../matrix/threadReceiptTargets';
 import { keepUnthreadedReceiptEvents, setThreadReceiptFailed } from '../../matrix/receiptReadTs';
 import { keepCachedHistoryReplies } from '../../event-store/cache/cachedHistoryReplies';
+import { closeClient, onClientClose } from '../../matrix/client/closeClient';
+import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
+import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import * as engineContext from '../../event-store/engine/engineContext';
@@ -135,6 +138,8 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import * as crossRoomIndex from '../cross-room/crossRoomThreadIndex';
+import * as discovery from './standaloneThreadEntries';
 import { useCrossRoomThreadIndex } from '../cross-room/useCrossRoomThreadIndex';
 import { QUESTION_WAITS_MS } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
@@ -185,7 +190,8 @@ const setup = (
   freeText = '',
   lazyLoadMembers = false,
   checkWaiting = false,
-  roomIds = [ORCHARD, GARDEN]
+  roomIds = [ORCHARD, GARDEN],
+  continuousDiscovery = false
 ) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
@@ -195,6 +201,19 @@ const setup = (
     room.updateMyMembership(KnownMembership.Join);
     mx.store.storeRoom(room);
   });
+  if (continuousDiscovery) {
+    onClientClose(mx, relistThreadsAfterGaps(mx));
+    onClientClose(mx, registerTrustClient(mx));
+    observeActiveRunsSync(mx);
+    for (const room of roomById.values()) {
+      mx.reEmitter.reEmit(room, [
+        RoomEvent.Timeline,
+        RoomEvent.TimelineReset,
+        RoomEvent.MyMembership,
+      ]);
+    }
+    onTestFinished(() => closeClient(mx));
+  }
   const store = createStore();
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [...roomById.keys()] });
   const scrollMemory: ScrollAnchorMemory = new Map();
@@ -4871,8 +4890,8 @@ it.each([
 
 // Mount the actual list consumers, without any card or viewport. A fresh client has
 // no saved SDK sync. Leave both the room listing and /messages outstanding.
-const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
-  const client = setup(false, '', false, false, roomIds);
+const coldVisit = (children = [ORCHARD], roomIds?: string[], continuousDiscovery = false) => {
+  const client = setup(false, '', false, false, roomIds, continuousDiscovery);
   const { store, roomById, mx } = client;
   vi.mocked(mx.http.authedRequest).mockReturnValue(new Promise(() => {}));
   const room = roomById.get(ORCHARD)!;
@@ -5896,7 +5915,7 @@ it('updates All Threads sections when an old question is answered with Waiting u
 
 it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
   const ids = [ORCHARD, GARDEN, ...Array.from({ length: 198 }, (_, i) => `!room${i}:example.org`)];
-  const { room, multi, store, wrapper } = coldVisit([ORCHARD], ids);
+  const { room, multi, store, wrapper } = coldVisit([ORCHARD], ids, true);
   const mx = room.client;
   const { root: ownRoot, question, now } = await saveQuestion();
   const original = new MatrixEvent(question);
@@ -6072,7 +6091,7 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
       counts,
       `${Math.round(performance.now() - start)} ms`
     );
-    expect(untouched()).toBe(originalSibling);
+    expect(untouched() === originalSibling, name).toBe(true);
     return counts;
   };
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -6168,6 +6187,63 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
     expect.soft(waiting.filterSort).toBe(1);
     expect.soft(rescan).toMatchObject({ projected: 0, entries: 0, roots: 0, filterSort: 0 });
     expect.soft(skipped.rooms).toBe(ids.length);
+    fullRefresh = false;
+    // The active update exercise starts before the initial listings. Establish a complete,
+    // settled reference for the unchanged return after those sources have all advanced.
+    view.unmount();
+    const settled = multi('all');
+    const reference = settled.result.current.displayKeys;
+    expect(reference).toHaveLength(6000);
+    settled.unmount();
+    const scannedRooms: string[] = [];
+    let scanning = false;
+    for (const id of ids) {
+      const events = mx.getRoom(id)!.getLiveTimeline().getEvents();
+      const iterate = events.forEach.bind(events);
+      vi.spyOn(events, 'forEach').mockImplementation((...args) => {
+        scannedRooms.push(id);
+        scanning = true;
+        try {
+          iterate(...args);
+        } finally {
+          scanning = false;
+        }
+      });
+    }
+    const durable = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+    const build = crossRoomIndex.buildCrossRoomThreadIndexEntry;
+    let rediscoveryBuilds = 0;
+    vi.spyOn(crossRoomIndex, 'buildCrossRoomThreadIndexEntry').mockImplementation((args) => {
+      if (scanning) rediscoveryBuilds++;
+      return build(args);
+    });
+    const inputPhase = vi.spyOn(discovery, 'mergeMultiRoomThreadEntries');
+    durable.mockClear();
+    inputPhase.mockClear();
+    const commits: View[] = [];
+    let back = multi('all', undefined, (frame) => commits.push(frame));
+    expect(scannedRooms).toEqual([]);
+    expect(rediscoveryBuilds).toBe(0);
+    expect(durable.mock.calls.length).toBeGreaterThan(0);
+    expect(inputPhase.mock.calls.every(([, roots]) => roots.size === ids.length)).toBe(true);
+    expect(commits[0]?.showLoading).toBe(false);
+    expect(commits[0]?.displayKeys).toEqual(reference);
+    back.unmount();
+
+    const changedRoom = mx.getRoom(ids.at(-1))!;
+    const added = liveBench(changedRoom, '$not-stored', 'Discovered while away', Date.now());
+    scannedRooms.length = 0;
+    commits.length = 0;
+    inputPhase.mockClear();
+    back = multi('all', undefined, (frame) => commits.push(frame));
+    expect(scannedRooms).toEqual([changedRoom.roomId]);
+    expect(inputPhase.mock.calls.every(([, roots]) => roots.size === ids.length)).toBe(true);
+    expect(commits.find((frame) => !frame.countPending)?.displayKeys).toEqual([
+      added.key,
+      ...reference,
+    ]);
+    expect(back.result.current.displayKeys).toHaveLength(6001);
+    back.unmount();
   } finally {
     vi.useRealTimers();
   }
@@ -6666,6 +6742,133 @@ it.each(['root', 'saved reply', 'listed reply'] as const)(
   }
 );
 
+it('accepts the durable winner of two competing edits during a warm opening', async () => {
+  await save(ORCHARD, 'Original preview');
+  const before = (await savedRow())!;
+  const { multi } = coldVisit([ORCHARD], [ORCHARD], true);
+  const first = multi('all');
+  await waitFor(() =>
+    expect(first.result.current.checkpoint.entries[0]?.summaryText).toBe('Original preview')
+  );
+  first.unmount();
+  const { read, release } = holdNextCheckpointRead();
+  const frames: string[][] = [];
+  const back = multi('all', undefined, ({ checkpoint }) =>
+    frames.push(checkpoint.entries.map(({ summaryText }) => summaryText))
+  );
+  expect(read).toHaveBeenCalledOnce();
+  expect(frames[0]).toEqual(['Original preview']);
+  const revision = (eventId: string, ts: number, text: string) => ({
+    ...fact('$root', text),
+    rootEdit: { eventId, ts },
+  });
+  const newer = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  const older = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  try {
+    const winner = revision('$newer', 300, 'Newer preview');
+    expect(
+      await saveAllThreadsFacts(newer, new Map([['$root', { before, next: winner }]]))
+    ).toEqual(new Map());
+    const olderProposal = revision('$older', 200, 'Older preview');
+    expect(
+      await saveAllThreadsFacts(older, new Map([['$root', { before, next: olderProposal }]]))
+    ).toEqual(new Map([['$root', winner]]));
+    release();
+    await waitFor(() =>
+      expect(back.result.current.checkpoint.entries[0]?.summaryText).toBe('Newer preview')
+    );
+    expect(frames.flat()).not.toContain('Older preview');
+    expect((await savedRow())?.rootEdit?.eventId).toBe('$newer');
+  } finally {
+    release();
+  }
+});
+
+it('ignores a delayed catalogue after its client has been replaced', async () => {
+  const oldClient = coldVisit([ORCHARD], [ORCHARD], true);
+  const newClient = coldVisit([ORCHARD], [ORCHARD], true);
+  const oldRoot = liveBench(oldClient.room, '$old-client', 'Old client');
+  const newRoot = liveBench(newClient.room, '$new-client', 'New client');
+  const oldRead = deferred<Awaited<ReturnType<typeof loadAllThreadsCheckpoint>>>();
+  const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+  read.mockReturnValueOnce(oldRead.promise);
+  const writes = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
+  const frames: (readonly string[])[] = [];
+  const queryClient = new QueryClient();
+  let client = oldClient;
+  const view = renderHook(
+    () => {
+      const { displayKeys } = useAllThreadsController(ALL_THREADS_SCOPE);
+      useLayoutEffect(() => {
+        frames.push(displayKeys);
+      });
+      return displayKeys;
+    },
+    {
+      wrapper: ({ children }) => (
+        <Provider store={client.store}>
+          <MemoryRouter>
+            <QueryClientProvider client={queryClient}>
+              <ClientConfigProvider value={{}}>
+                <MatrixClientProvider value={client.room.client}>{children}</MatrixClientProvider>
+              </ClientConfigProvider>
+            </QueryClientProvider>
+          </MemoryRouter>
+        </Provider>
+      ),
+    }
+  );
+  expect(read).toHaveBeenCalledOnce();
+  client = newClient;
+  frames.length = 0;
+  view.rerender();
+  await waitFor(() => expect(view.result.current).toEqual([newRoot.key]));
+  await act(async () =>
+    oldRead.resolve({
+      facts: new Map([[ORCHARD, [fact('$old-client', 'Old client')]]]),
+      location: undefined,
+      next: undefined,
+    })
+  );
+  expect(frames.flat()).not.toContain(oldRoot.key);
+  expect(writes.mock.calls.some(([, rows]) => rows.has('$old-client'))).toBe(false);
+});
+
+it.each(['lose lease', 'leave and rejoin'] as const)(
+  'does not restore or write a delayed old room window after %s',
+  async (revocation) => {
+    await save(ORCHARD, 'Revoked preview');
+    const { room, multi, store } = coldVisit([ORCHARD], [ORCHARD], true);
+    const open = windowReader.readCheckpointWindow;
+    const held = deferred<Awaited<ReturnType<typeof open>>>();
+    const firstRead = vi
+      .spyOn(windowReader, 'readCheckpointWindow')
+      .mockReturnValueOnce(held.promise);
+    const writes = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
+    const frames: string[][] = [];
+    const view = multi('all', undefined, ({ checkpoint }) =>
+      frames.push(checkpoint.entries.map(({ summaryText }) => summaryText))
+    );
+    await waitFor(() => expect(firstRead).toHaveBeenCalled());
+    const stale = await open(...firstRead.mock.calls[0]!);
+    await act(async () => {
+      if (revocation === 'leave and rejoin') {
+        room.updateMyMembership(KnownMembership.Leave);
+        await discardAllThreadsRoom(SESSION, ORCHARD);
+        const next = new Room(ORCHARD, room.client, ME);
+        next.updateMyMembership(KnownMembership.Join);
+        room.client.store.storeRoom(next);
+        room.client.emit(ClientEvent.Room, next);
+        store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ORCHARD] });
+      } else await clearRoomCachedContent(SESSION, ORCHARD);
+      held.resolve(stale);
+    });
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(frames.flat()).not.toContain('Revoked preview');
+    expect(writes.mock.calls.some(([, rows]) => rows.has('$root'))).toBe(false);
+  }
+);
+
 it('picks up another visit on a warm All return without sharing position with Space', async () => {
   await save(ORCHARD, 'First');
   const target = coldVisit();
@@ -6854,7 +7057,7 @@ it.each(['scope', 'Space object', 'room object', 'room set', 'room lease'] as co
   'does not borrow a completed Space catalogue after a change of %s',
   async (change) => {
     await save(ORCHARD, 'Cached orchard notes');
-    const { room, space, store, multi } = coldVisit();
+    const { room, space, store, multi } = coldVisit([ORCHARD], undefined, true);
     const mx = room.client;
     const first = multi('space');
     await waitFor(() => expect(first.result.current.displayKeys).toHaveLength(1));
@@ -6889,7 +7092,7 @@ it.each(['scope', 'Space object', 'room object', 'room set', 'room lease'] as co
 
 it('keeps cached Space cards in every commit when an eligible room is added', async () => {
   await save(ORCHARD, 'Cached orchard notes');
-  const { space, store, multi } = coldVisit();
+  const { space, store, multi } = coldVisit([ORCHARD], undefined, true);
   const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
   const frames: (readonly string[])[] = [];
   const view = multi('space', space, ({ displayKeys }) => frames.push(displayKeys));
@@ -6956,7 +7159,7 @@ it.each(['remount', 'Outside'] as const)(
 );
 
 it('discovers a standalone Space message once, then promotes it when it is listed with replies', async () => {
-  const { room, store, multi } = coldVisit();
+  const { room, store, multi } = coldVisit([ORCHARD], undefined, true);
   const live = liveBench(room, '$root');
   store.set(crossRoomThreadIndexAtom, {
     ...store.get(crossRoomThreadIndexAtom),
@@ -7392,7 +7595,7 @@ it.each(['group', 'columns'] as const)(
 it('holds a pressed cached Space card while warm counts include a new discovery', async () => {
   stubResizeObserver();
   await save(GARDEN, 'Cached garden notes');
-  const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
+  const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN], undefined, true);
   const children = [room, room.client.getRoom(GARDEN)!];
   for (const child of children) vi.mocked(child.fetchRoomThreads).mockResolvedValue(undefined);
   const live = liveBench(room);

@@ -16,6 +16,7 @@ import { useAllThreadsCardReturn } from '../useAllThreadsCardReturn';
 function AllThreadsListWithReturn(props: AllThreadsListProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const onViewport = useAllThreadsCardReturn({
+    isDiscoveryCurrent: () => true,
     hostRef,
     ids: props.entryKeys,
     settled: props.isSettled,

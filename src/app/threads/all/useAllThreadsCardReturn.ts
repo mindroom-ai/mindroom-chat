@@ -19,12 +19,14 @@ export function useAllThreadsCardReturn({
   ids,
   settled,
   enabled,
+  isDiscoveryCurrent,
   onViewport,
 }: {
   hostRef: RefObject<HTMLElement | null>;
   ids: readonly string[];
   settled: boolean;
   enabled: boolean;
+  isDiscoveryCurrent: () => boolean;
   onViewport?: ReportScrollViewport;
 }): ReportScrollViewport | undefined {
   const mx = useMatrixClient();
@@ -32,20 +34,27 @@ export function useAllThreadsCardReturn({
   const location = useLocation();
   // Keep the report attached after this entry consumes its request to avoid resetting placement.
   const request = useMemo(() => overviewCardReturnAt(mx, location), [mx, location]);
-  const latest = useLatestRef({ enabled, settled, location, request });
+  const latest = useLatestRef({ enabled, settled, location, request, isDiscoveryCurrent });
   const onViewportRef = useRef(onViewport);
   // A list unmounting in this commit must still report to the outgoing checkpoint.
   useLayoutEffect(() => {
     onViewportRef.current = onViewport;
   }, [onViewport]);
   useLayoutEffect(() => {
-    if (enabled && request && settled && !ids.includes(request.id)) request.finish();
-  }, [enabled, ids, request, settled]);
+    if (enabled && request && settled && isDiscoveryCurrent() && !ids.includes(request.id))
+      request.finish();
+  }, [enabled, ids, isDiscoveryCurrent, request, settled]);
   const report = useCallback<ReportScrollViewport>(
     (snapshot, departing) => {
       onViewportRef.current?.(snapshot, departing);
-      const { enabled, settled, location, request } = latest.current;
-      if (departing || !enabled || !request || overviewCardReturnAt(mx, location) !== request)
+      const { enabled, settled, location, request, isDiscoveryCurrent } = latest.current;
+      if (
+        departing ||
+        !enabled ||
+        !request ||
+        !isDiscoveryCurrent() ||
+        overviewCardReturnAt(mx, location) !== request
+      )
         return;
       const view = hostRef.current?.querySelector<HTMLElement>('[data-space-threads-list]');
       if (!view) return;

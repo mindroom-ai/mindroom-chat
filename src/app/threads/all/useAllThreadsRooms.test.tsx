@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { EventEmitter } from 'node:events';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import {
   ClientEvent,
@@ -11,15 +10,21 @@ import {
   Room,
   RoomEvent,
   RoomStateEvent,
-  type MatrixClient,
+  SyncState,
 } from 'matrix-js-sdk';
-import type { ReactNode } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { Activity, StrictMode, Suspense, useLayoutEffect, type ReactNode } from 'react';
+import { logger } from 'matrix-js-sdk/lib/logger';
+import { SyncApi } from 'matrix-js-sdk/lib/sync';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { getRenderableEvents } from '../../event-store/timeline/roomTimelineEvents';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
+import { closeClient, onClientClose } from '../../matrix/client/closeClient';
+import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
+import { observeActiveRunsSync } from '../../matrix/protocol/activeRunsContract';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { registerTrustClient, setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import slot from '../../matrix/protocol/__fixtures__/schedule-slot.json';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
@@ -33,17 +38,14 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { RoomType } from '../../matrix/types/room';
 import { planSilentRunFolds } from '../../timeline/membershipFolds';
-import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import {
   clearPendingThreadTag,
   resetPendingThreadTagsForTests,
   setPendingThreadTag,
 } from '../tags/threadTagPending';
+import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
-import * as standaloneThreadEntries from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
-
-const scanStandalone = standaloneThreadEntries.scanUnretainedStandaloneRoom;
 
 afterEach(() => {
   cleanup();
@@ -53,8 +55,253 @@ afterEach(() => {
 });
 
 const USER_ID = '@tester:example.org';
-const makeRoom = (roomId: string) =>
-  new Room(roomId, createClient({ baseUrl: 'https://example.org', userId: USER_ID }), USER_ID);
+const continuityClient = () => {
+  const mx = createClient({
+    baseUrl: 'https://example.org',
+    userId: USER_ID,
+    timelineSupport: true,
+  });
+  onTestFinished(() => closeClient(mx));
+  onClientClose(mx, relistThreadsAfterGaps(mx));
+  onClientClose(mx, registerTrustClient(mx));
+  keepUnthreadedReceiptEvents(mx);
+  observeActiveRunsSync(mx);
+  getThreadSignalChangeReader(mx);
+  const sync = new SyncApi(mx, {}, { logger, canResetEntireTimeline: () => true });
+  const makeRoom = (id: string) => {
+    const room = sync.createRoom(id);
+    room.updateMyMembership('join');
+    mx.store.storeRoom(room);
+    mx.emit(ClientEvent.Room, room);
+    return room;
+  };
+  return { mx, makeRoom };
+};
+
+it.each(['unmount', 'Activity'] as const)(
+  'keeps a complete unchanged warm input after %s',
+  async (departure) => {
+    const { mx, makeRoom } = continuityClient();
+    const room = makeRoom('!warm:example.org');
+    await room.addLiveEvents(
+      [
+        new MatrixEvent({
+          type: EventType.RoomMessage,
+          room_id: room.roomId,
+          event_id: '$warm',
+          sender: USER_ID,
+          origin_server_ts: 100,
+          content: { msgtype: 'm.text', body: 'Warm standalone' },
+        }),
+      ],
+      { addToState: false }
+    );
+    const visits = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    const frames: (string[] | undefined)[] = [];
+    const List = () => {
+      const { standalone } = useAllThreadsRooms(ALL_THREADS_SCOPE);
+      useLayoutEffect(() => {
+        frames.push(standalone.get(room.roomId)?.entries.map(({ threadRootId }) => threadRootId));
+      });
+      return null;
+    };
+    const page = (show: boolean) => (
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>
+          {departure === 'Activity' ? (
+            <Activity mode={show ? 'visible' : 'hidden'}>
+              <List />
+            </Activity>
+          ) : (
+            show && <List />
+          )}
+        </MatrixClientProvider>
+      </Provider>
+    );
+    const view = render(page(true));
+    expect(frames.at(-1)).toEqual(['$warm']);
+    view.rerender(page(false));
+    frames.length = 0;
+    visits.mockClear();
+    view.rerender(page(true));
+    expect.soft(visits).not.toHaveBeenCalled();
+    expect(frames).not.toContain(undefined);
+    expect(frames[0]).toEqual(['$warm']);
+  }
+);
+
+const makeRoom = (id: string) => continuityClient().makeRoom(id);
+const addRoot = (room: Room, id: string) => {
+  const event = room.client.getEventMapper()({
+    type: EventType.RoomMessage,
+    room_id: room.roomId,
+    event_id: id,
+    sender: USER_ID,
+    origin_server_ts: Date.now(),
+    content: { msgtype: 'm.text', body: id },
+  });
+  room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+  return event;
+};
+
+it.each(['before debounce', 'before subscribe', 'several batches'] as const)(
+  'reconciles only changed rooms on Activity reveal (%s)',
+  (change) => {
+    vi.useFakeTimers();
+    const { mx, makeRoom } = continuityClient();
+    const rooms = ['!one:example.org', '!two:example.org', '!quiet:example.org'].map(makeRoom);
+    const [first, second] = rooms as [Room, Room, Room];
+    addRoot(first, '$old');
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: rooms.map(({ roomId }) => roomId) });
+    const visits = rooms.map((room) => vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach'));
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded');
+    const actionable: string[][] = [];
+    let race = false;
+    const List = () => {
+      useLayoutEffect(() => {
+        if (race) {
+          race = false;
+          addRoot(first, '$new');
+        }
+      }, []);
+      const { standalone, discoveryPending, isDiscoveryCurrent } =
+        useAllThreadsRooms(ALL_THREADS_SCOPE);
+      useLayoutEffect(() => {
+        if (!discoveryPending && isDiscoveryCurrent())
+          actionable.push(
+            [...standalone.values()].flatMap(({ entries }) =>
+              entries.map(({ threadRootId }) => threadRootId)
+            )
+          );
+      });
+      return null;
+    };
+    const page = (show: boolean) => (
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>
+          <Activity mode={show ? 'visible' : 'hidden'}>
+            <List />
+          </Activity>
+        </MatrixClientProvider>
+      </Provider>
+    );
+    const view = render(page(true));
+    expect(actionable.at(-1)).toEqual(['$old']);
+    visits.forEach((visit) => visit.mockClear());
+    actionable.length = 0;
+    if (change === 'before debounce')
+      act(() => {
+        addRoot(first, '$new');
+      });
+    view.rerender(page(false));
+    if (change === 'several batches') {
+      act(() => {
+        addRoot(first, '$new');
+        vi.advanceTimersByTime(150);
+        addRoot(second, '$other');
+        vi.advanceTimersByTime(150);
+        addRoot(first, '$newest');
+      });
+    }
+    expect(
+      visits.map((visit) => visit.mock.calls.length).reduce((a, b) => a + b, 0) +
+        decrypt.mock.calls.length
+    ).toBe(0);
+    expect(actionable).toEqual([]);
+    if (change === 'before subscribe') race = true;
+    view.rerender(page(true));
+    expect(actionable[0]).toEqual(
+      change === 'several batches' ? ['$old', '$new', '$newest', '$other'] : ['$old', '$new']
+    );
+    expect(visits.map((visit) => visit.mock.calls.length)).toEqual(
+      change === 'several batches' ? [1, 1, 0] : [1, 0, 0]
+    );
+    visits.forEach((visit) => visit.mockClear());
+    for (let i = 0; i < 2; i++) {
+      view.rerender(page(false));
+      view.rerender(page(true));
+    }
+    expect(visits.every((visit) => visit.mock.calls.length === 0)).toBe(true);
+  }
+);
+
+it('does no discovery for an abandoned render and shares accepted work in Strict Mode', () => {
+  const { mx, makeRoom } = continuityClient();
+  const room = makeRoom('!test:example.org');
+  const space = makeRoom('!space:example.org');
+  space.currentState.setStateEvents([
+    new MatrixEvent({
+      type: EventType.RoomCreate,
+      state_key: '',
+      content: { type: RoomType.Space },
+    }),
+  ]);
+  addRoot(room, '$note');
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId, space.roomId] });
+  store.set(roomToParentsAtom, {
+    type: 'PUT',
+    parent: space.roomId,
+    children: [room.roomId],
+    chatRoom: false,
+  });
+  const visits = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
+  const blocked = new Promise(() => {});
+  const List = ({ suspend, scoped }: { suspend: boolean; scoped?: boolean }) => {
+    useAllThreadsRooms(scoped ? { kind: 'space', space } : ALL_THREADS_SCOPE);
+    if (suspend) throw blocked;
+    return null;
+  };
+  const page = (suspend: boolean) => (
+    <Provider store={store}>
+      <MatrixClientProvider value={mx}>
+        <StrictMode>
+          <Suspense fallback={null}>
+            <List suspend={suspend} />
+            <List suspend={suspend} scoped />
+          </Suspense>
+        </StrictMode>
+      </MatrixClientProvider>
+    </Provider>
+  );
+  const view = render(page(true));
+  expect(visits).not.toHaveBeenCalled();
+  view.rerender(page(false));
+  expect(visits).toHaveBeenCalledOnce();
+});
+
+it('publishes an uncertifiable room once per demand without polling or a render loop', () => {
+  vi.useFakeTimers();
+  const { mx, makeRoom } = continuityClient();
+  const room = makeRoom('!one:example.org');
+  addRoot(room, '$one');
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <Provider store={store}>
+      <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+    </Provider>
+  );
+  const visits = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
+  const view = renderHook(({ paused }) => useAllThreadsRooms(ALL_THREADS_SCOPE, paused), {
+    wrapper,
+    initialProps: { paused: false },
+  });
+  view.rerender({ paused: true });
+  mx.emit(ClientEvent.Sync, SyncState.Catchup, null);
+  visits.mockClear();
+  view.rerender({ paused: false });
+  expect(view.result.current.standalone.get(room.roomId)?.entries[0]?.threadRootId).toBe('$one');
+  expect(view.result.current.discoveryPending).toBe(false);
+  view.rerender({ paused: false });
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  expect(visits).toHaveBeenCalledOnce();
+});
 
 function harness({
   firstExpiry,
@@ -69,40 +316,68 @@ function harness({
   standaloneRoom?: Room;
   indexOnly?: boolean;
 } = {}) {
-  const rooms = ['!first', '!second', '!hidden'].map((roomId) => ({
-    roomId,
-    myUserId: USER_ID,
-    name: roomId,
-    on: vi.fn(),
-  }));
-  const allRooms = [
-    ...rooms,
-    ...(direct ? [direct.room] : []),
-    ...(parentSpace ? [parentSpace] : []),
-    ...(standaloneRoom ? [standaloneRoom] : []),
-  ];
-  const emitter = new EventEmitter();
-  const mx = Object.assign(emitter, {
-    getSafeUserId: () => USER_ID,
-    getAccountData: () =>
-      direct && new MatrixEvent({ content: { [direct.partner]: [direct.room.roomId] } }),
-    getRoom: (id: string) => allRooms.find((room) => room.roomId === id) ?? null,
-  }) as unknown as MatrixClient;
-  const scans = vi.spyOn(standaloneThreadEntries, 'scanUnretainedStandaloneRoom');
-  scans.mockImplementation((room, userId, onRoot) => {
-    if (room === standaloneRoom) return scanStandalone(room, userId, onRoot);
-    return {
-      room,
-      ...(room.roomId === '!first' &&
-        firstExpiry !== undefined &&
-        firstExpiry > Date.now() && {
-          nextScheduleExpiryTs: firstExpiry,
-        }),
-      entries: [
-        { key: `${room.roomId}:$root`, roomId: room.roomId },
-      ] as CrossRoomThreadIndexEntry[],
-    };
-  });
+  const existing = direct?.room ?? parentSpace ?? standaloneRoom;
+  const fixture = existing ? undefined : continuityClient();
+  const mx = (existing?.client ?? fixture?.mx)!;
+  const addRoom =
+    fixture?.makeRoom ??
+    ((id: string) => {
+      const room = new Room(id, mx, USER_ID);
+      room.updateMyMembership('join');
+      mx.store.storeRoom(room);
+      mx.emit(ClientEvent.Room, room);
+      return room;
+    });
+  const rooms = ['!first', '!second', '!hidden'].map(addRoom);
+  for (const room of rooms) addRoot(room, '$root');
+  const allRooms = existing ? [...rooms, existing] : rooms;
+  if (direct)
+    vi.spyOn(mx, 'getAccountData').mockReturnValue(
+      new MatrixEvent({ content: { [direct.partner]: [direct.room.roomId] } })
+    );
+  if (firstExpiry !== undefined) {
+    const room = rooms[0]!;
+    const sender = '@scheduler:example.org';
+    setKnownMindroomAgents(USER_ID, new Set([sender]));
+    onTestFinished(() => setKnownMindroomAgents(USER_ID, new Set()));
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...slot,
+        room_id: room.roomId,
+        sender,
+        content: {
+          ...slot.content,
+          status: 'pending',
+          workflow: JSON.stringify({
+            ...(JSON.parse(slot.content.workflow) as object),
+            room_id: room.roomId,
+            thread_id: '$root',
+            execute_at: new Date(firstExpiry).toISOString(),
+          }),
+        },
+      }),
+    ]);
+  }
+  const roomListeners = rooms.map((room) => vi.spyOn(room, 'on'));
+  const scanned: string[] = [];
+  for (const room of allRooms) {
+    const events = room.getLiveTimeline().getEvents();
+    const iterate = events.forEach.bind(events);
+    vi.spyOn(events, 'forEach').mockImplementation((...args) => {
+      scanned.push(room.roomId);
+      iterate(...args);
+    });
+  }
+  const events = [
+    RoomEvent.Timeline,
+    RoomEvent.Receipt,
+    RoomStateEvent.Events,
+    RoomEvent.Name,
+    RoomStateEvent.Members,
+  ] as const;
+  const before = new Map(events.map((event) => [event, mx.listenerCount(event)]));
+  const listenerCount = (event: (typeof events)[number]) =>
+    mx.listenerCount(event) - (before.get(event) ?? 0);
   const store = createStore();
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: allRooms.map(({ roomId }) => roomId) });
   store.set(archivedRoomsAtom, new Set(['!hidden']));
@@ -124,75 +399,78 @@ function harness({
     ({ passive, indexOnly }) => useAllThreadsRooms(ALL_THREADS_SCOPE, passive, { indexOnly }),
     { wrapper, initialProps: { passive: false, indexOnly } }
   );
-  return { ...hook, emitter, rooms, scans };
+  return { ...hook, emitter: mx, listenerCount, rooms, scanned, roomListeners };
 }
 
 it('rescans only dirty visible rooms, coalesces bursts, and keeps other cache entries by identity', () => {
   vi.useFakeTimers();
-  const { result, emitter, rooms, scans, unmount } = harness();
-  expect(scans.mock.calls.map(([room]) => room.roomId)).toEqual(['!first', '!second']);
-  const event = { getId: () => undefined };
+  const { result, listenerCount, rooms, scanned, roomListeners, unmount } = harness();
+  expect(scanned).toEqual(['!first', '!second']);
   const second = result.current.standalone.get('!second');
-  expect(emitter.listenerCount(RoomEvent.Timeline)).toBe(1);
-  expect(rooms.every(({ on }) => on.mock.calls.length === 0)).toBe(true);
+  expect(listenerCount(RoomEvent.Timeline)).toBe(1);
+  expect(roomListeners.every(({ mock }) => mock.calls.length === 0)).toBe(true);
 
   act(() => {
-    emitter.emit(RoomEvent.Timeline, event, rooms[0]);
-    emitter.emit(RoomEvent.Timeline, event, rooms[0]);
-    emitter.emit(RoomEvent.Timeline, event, rooms[2]);
+    addRoot(rooms[0]!, '$new');
+    addRoot(rooms[0]!, '$newer');
+    addRoot(rooms[2]!, '$hidden');
     vi.advanceTimersByTime(149);
   });
-  expect(scans).toHaveBeenCalledTimes(2);
+  expect(scanned).toHaveLength(2);
   act(() => {
     vi.advanceTimersByTime(1);
   });
-  expect(scans).toHaveBeenCalledTimes(3);
-  expect(scans.mock.lastCall?.[0].roomId).toBe('!first');
+  expect(scanned).toHaveLength(3);
+  expect(scanned.at(-1)).toBe('!first');
   expect(result.current.standalone.get('!second')).toBe(second);
   unmount();
-  expect(emitter.listenerCount(RoomEvent.Timeline)).toBe(0);
+  expect(listenerCount(RoomEvent.Timeline)).toBe(0);
 });
 
 it('skips scan work in index-only mode but refreshes metadata and resumes scans in normal mode', () => {
   vi.useFakeTimers();
-  const { result, emitter, rerender, rooms, scans } = harness({ indexOnly: true });
-  expect(emitter.listenerCount(RoomEvent.Receipt)).toBe(0);
-  expect(emitter.listenerCount(RoomStateEvent.Events)).toBe(1);
+  const { result, emitter, listenerCount, rerender, rooms, scanned } = harness({ indexOnly: true });
+  expect(listenerCount(RoomEvent.Receipt)).toBe(0);
+  expect(listenerCount(RoomStateEvent.Events)).toBe(1);
   const room = rooms[0]!;
   const event = new MatrixEvent({ room_id: room.roomId, type: EventType.RoomMessage });
   const getRelation = vi.spyOn(event, 'getRelation');
   const timers = vi.getTimerCount();
   act(() => {
-    emitter.emit(RoomEvent.Timeline, event, room);
+    emitter.emit(RoomEvent.Timeline, event, room, false, false, {
+      liveEvent: true,
+      timeline: room.getLiveTimeline(),
+    });
     emitter.emit(MatrixEventEvent.Decrypted, event);
     emitter.emit(RoomEvent.LocalEchoUpdated, event, room);
     emitter.emit(RoomEvent.Receipt, new MatrixEvent({ type: EventType.Receipt }), room);
   });
+  // The client producer can inspect events without starting list discovery.
   expect(getRelation).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(timers);
-  expect(scans).not.toHaveBeenCalled();
+  expect(scanned).toEqual([]);
 
   const metaVersion = result.current.metaVersion;
   act(() => {
-    emitter.emit(RoomEvent.TimelineReset, room);
+    emitter.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);
     vi.advanceTimersByTime(150);
   });
   expect(result.current.metaVersion).toBe(metaVersion + 1);
-  expect(scans).not.toHaveBeenCalled();
+  expect(scanned).toEqual([]);
 
   rerender({ passive: true, indexOnly: true });
-  expect(emitter.listenerCount(RoomEvent.Receipt)).toBe(0);
-  expect(emitter.listenerCount(RoomStateEvent.Events)).toBe(0);
+  expect(listenerCount(RoomEvent.Receipt)).toBe(0);
+  expect(listenerCount(RoomStateEvent.Events)).toBe(0);
   rerender({ passive: false, indexOnly: false });
-  expect(emitter.listenerCount(RoomEvent.Receipt)).toBe(1);
-  expect(emitter.listenerCount(RoomStateEvent.Events)).toBe(1);
+  expect(listenerCount(RoomEvent.Receipt)).toBe(1);
+  expect(listenerCount(RoomStateEvent.Events)).toBe(1);
   expect(result.current.standalone.has(room.roomId)).toBe(true);
-  scans.mockClear();
+  scanned.length = 0;
   act(() => {
-    emitter.emit(RoomEvent.Timeline, event, room);
+    addRoot(room, '$visible');
     vi.advanceTimersByTime(150);
   });
-  expect(scans.mock.calls.map(([scanned]) => scanned.roomId)).toEqual([room.roomId]);
+  expect(scanned).toEqual([room.roomId]);
 });
 
 it('optimistically resolves and rolls back a cached standalone thread without Matrix events', async () => {
@@ -211,11 +489,11 @@ it('optimistically resolves and rolls back a cached standalone thread without Ma
     ],
     { addToState: false }
   );
-  const { result, scans } = harness({ standaloneRoom: room });
+  const { result, scanned } = harness({ standaloneRoom: room });
   const entry = () => result.current.standalone.get(room.roomId)?.entries[0];
   const unaffected = result.current.standalone.get('!first');
   expect(entry()).toMatchObject({ threadRootId: rootId, isResolved: false });
-  scans.mockClear();
+  scanned.length = 0;
 
   act(() =>
     setPendingThreadTag(room, rootId, RESOLVED_TAG, {
@@ -226,16 +504,16 @@ it('optimistically resolves and rolls back a cached standalone thread without Ma
   expect(entry()?.isResolved).toBe(true);
   act(() => clearPendingThreadTag(room, rootId, RESOLVED_TAG));
   expect(entry()?.isResolved).toBe(false);
-  expect(scans.mock.calls.map(([room]) => room.roomId)).toEqual([room.roomId, room.roomId]);
+  expect(scanned).toEqual([room.roomId, room.roomId]);
   expect(result.current.standalone.get('!first')).toBe(unaffected);
 
-  const outgoing = makeRoom(room.roomId);
-  scans.mockClear();
+  const outgoing = new Room(room.roomId, room.client, USER_ID);
+  scanned.length = 0;
   act(() => {
     setPendingThreadTag(outgoing, rootId, RESOLVED_TAG, null);
     clearPendingThreadTag(outgoing, rootId, RESOLVED_TAG);
   });
-  expect(scans).not.toHaveBeenCalled();
+  expect(scanned).toEqual([]);
 });
 
 it('decrypts a room audit after its sender leaves and drops out of the roster', async () => {
@@ -293,10 +571,10 @@ it('decrypts a room audit after its sender leaves and drops out of the roster', 
       decryptEvent: async () => ({ clearEvent: event === audit ? clearRun : clearMessage }),
     } as never)
   );
-  const { result, emitter } = harness({ standaloneRoom: room });
   for (const event of [audit, message, unmarked]) {
-    event.on(MatrixEventEvent.Decrypted, (item) => emitter.emit(MatrixEventEvent.Decrypted, item));
+    room.client.reEmitter.reEmit(event, [MatrixEventEvent.Decrypted]);
   }
+  const { result } = harness({ standaloneRoom: room });
   await waitFor(() =>
     expect(
       result.current.standalone.get(room.roomId)?.entries.map(({ threadRootId }) => threadRootId)
@@ -347,7 +625,7 @@ it('refreshes a cached zero-reply thread schedule on discovery grants and revoca
     ],
     { addToState: false }
   );
-  const { result, emitter } = harness({ standaloneRoom: room });
+  const { result } = harness({ standaloneRoom: room });
   const standalone = () => result.current.standalone.get(room.roomId);
   const status = () => standalone()?.entries[0]?.threadRecord.status;
   const publish = (ids: string[]) => {
@@ -360,18 +638,17 @@ it('refreshes a cached zero-reply thread schedule on discovery grants and revoca
     expect(status()?.scheduledTaskCount).toBe(0);
     publish([sender]);
     expect(status()?.scheduledTaskCount).toBe(1);
-    expect(standalone()?.nextScheduleExpiryTs).toBe(expiry);
+    expect(standalone()?.nextExpiryTs).toBe(expiry);
     publish([]);
     expect(status()?.scheduledTaskCount).toBe(0);
     publish([sender]);
     const completed = schedule('completed');
     act(() => {
       room.currentState.setStateEvents([completed]);
-      emitter.emit(RoomStateEvent.Events, completed, room.currentState, null);
       vi.advanceTimersByTime(150);
     });
     expect(status()?.scheduledTaskCount).toBe(0);
-    expect(standalone()?.nextScheduleExpiryTs).toBeUndefined();
+    expect(standalone()?.nextExpiryTs).toBeUndefined();
   } finally {
     act(() => setKnownMindroomAgents(USER_ID, new Set()));
   }
@@ -380,28 +657,28 @@ it('refreshes a cached zero-reply thread schedule on discovery grants and revoca
 it('refreshes only the standalone room whose schedule expires without a Matrix event', () => {
   vi.useFakeTimers();
   const expiry = Date.now() + 1_000;
-  const { scans, result } = harness({ firstExpiry: expiry });
-  expect(result.current.standalone.get('!first')?.nextScheduleExpiryTs).toBe(expiry);
+  const { scanned, result } = harness({ firstExpiry: expiry });
+  expect(result.current.standalone.get('!first')?.nextExpiryTs).toBe(expiry);
   const unaffected = result.current.standalone.get('!second');
-  scans.mockClear();
+  scanned.length = 0;
   act(() => {
     vi.advanceTimersByTime(1_000);
   });
-  expect(scans.mock.calls.map(([room]) => room.roomId)).toEqual(['!first']);
-  expect(result.current.standalone.get('!first')?.nextScheduleExpiryTs).toBeUndefined();
+  expect(scanned).toEqual(['!first']);
+  expect(result.current.standalone.get('!first')?.nextExpiryTs).toBeUndefined();
   expect(result.current.standalone.get('!second')).toBe(unaffected);
 });
 
 it('pauses subscriptions and refreshes names and cached entries on reveal', () => {
-  const { result, emitter, rerender, rooms, scans } = harness();
+  const { result, emitter, listenerCount, rerender, rooms, scanned } = harness();
   rerender({ passive: true, indexOnly: false });
-  expect(emitter.listenerCount(RoomEvent.Name)).toBe(0);
+  expect(listenerCount(RoomEvent.Name)).toBe(0);
   rooms[0]!.name = 'Renamed';
-  emitter.emit(RoomEvent.Name, rooms[0]);
-  emitter.emit(ClientEvent.Event, {});
-  expect(scans).toHaveBeenCalledTimes(2);
+  emitter.emit(RoomEvent.Name, rooms[0]!);
+  emitter.emit(ClientEvent.Event, new MatrixEvent({ type: EventType.RoomMessage }));
+  expect(scanned).toHaveLength(2);
   rerender({ passive: false, indexOnly: false });
-  expect(scans).toHaveBeenCalledTimes(4);
+  expect(scanned).toEqual(['!first', '!second', '!first']);
   expect(result.current.roomsById.get('!first')?.name).toBe('Renamed');
 });
 
@@ -410,9 +687,7 @@ it('ignores only unchanged sender state replayed by the SDK while All threads is
   const room = makeRoom('!studio:example.org');
   const sender = '@fern:example.org';
   const peer = '@moss:example.org';
-  const { result, emitter, rerender, scans } = harness({ standaloneRoom: room });
-  room.on(RoomStateEvent.Members, (...args) => emitter.emit(RoomStateEvent.Members, ...args));
-  room.on(RoomEvent.TimelineReset, (...args) => emitter.emit(RoomEvent.TimelineReset, ...args));
+  const { result, listenerCount, rerender, scanned } = harness({ standaloneRoom: room });
   const membership = (
     userId: string,
     eventId: string | undefined,
@@ -449,12 +724,12 @@ it('ignores only unchanged sender state replayed by the SDK while All threads is
 
   expectRefresh(replay);
   const before = result.current;
-  scans.mockClear();
+  scanned.length = 0;
   replay();
   replay();
   expect(meta()).toBe(before.metaVersion);
   expect(result.current.checkpointVersion).toBe(before.checkpointVersion);
-  expect(scans).not.toHaveBeenCalled();
+  expect(scanned).toEqual([]);
 
   // A new event still counts even when its visible content matches the old event.
   expectRefresh(() => apply(membership(sender, '$new', { ...profile })));
@@ -505,7 +780,7 @@ it('ignores only unchanged sender state replayed by the SDK while All threads is
   });
   expectRefresh(replay);
   rerender({ passive: true, indexOnly: false });
-  expect(emitter.listenerCount(RoomStateEvent.Members)).toBe(0);
+  expect(listenerCount(RoomStateEvent.Members)).toBe(0);
   const parked = meta();
   apply(membership(sender, '$renamed-again', { ...renamed }));
   expect(meta()).toBe(parked);
@@ -527,19 +802,17 @@ it('reclassifies a human DM when the trusted router adds its partner to the live
     stateEvent('m.room.power_levels', '', { state_default: 50, users: { [router]: 100 } }),
     stateEvent(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: router }),
   ]);
-  const { result, emitter } = harness({ direct: { partner, room } });
+  const { result } = harness({ direct: { partner, room } });
   expect(result.current.roomsById.get(state.roomId)?.kind).toBe('dm');
 
   const roster = stateEvent(MINDROOM_ACCOUNTS_STATE_EVENT, router, { accounts: [partner] });
   act(() => {
     state.setStateEvents([roster]);
-    emitter.emit(RoomStateEvent.Events, roster, state, null);
     vi.runOnlyPendingTimers();
   });
   expect(result.current.roomsById.get(state.roomId)?.kind).toBe('agent-dm');
 
   const guest = '@moss:example.org';
-  room.on(RoomStateEvent.Members, (...args) => emitter.emit(RoomStateEvent.Members, ...args));
   const member = (user: string, membership: string) =>
     stateEvent(EventType.RoomMember, user, { membership });
   act(() => {
@@ -566,13 +839,12 @@ it('refreshes in: search names when a visible parent Space changes its canonical
     stateEvent(EventType.RoomCreate, { type: RoomType.Space }),
     stateEvent(EventType.RoomCanonicalAlias, { alias: oldAlias }),
   ]);
-  const { result, emitter } = harness({ parentSpace: space });
+  const { result } = harness({ parentSpace: space });
   expect(result.current.roomsById.get('!first')?.searchNames).toContain(oldAlias);
 
   act(() => {
     const alias = stateEvent(EventType.RoomCanonicalAlias, { alias: newAlias });
     state.setStateEvents([alias]);
-    emitter.emit(RoomStateEvent.Events, alias, state, null);
     vi.runOnlyPendingTimers();
   });
   expect(result.current.roomsById.get('!first')?.searchNames).toContain(newAlias);
