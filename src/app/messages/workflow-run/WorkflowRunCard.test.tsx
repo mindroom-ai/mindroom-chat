@@ -800,10 +800,13 @@ describe('WorkflowRunCard', () => {
       expect(graph.getByRole<HTMLButtonElement>('button', { name: 'Starting…' }).disabled).toBe(
         true
       );
-      const expire = async () => {
+      const advance = async () => {
         await act(async () => {
           vi.advanceTimersByTime(15_000);
         });
+      };
+      const expire = async () => {
+        await advance();
         expect(screen.getAllByRole('button', { name: 'Run again' })).toHaveLength(2);
       };
       if (timing !== 'before timeout') await expire();
@@ -817,6 +820,7 @@ describe('WorkflowRunCard', () => {
         expect(sendEvent).toHaveBeenCalledTimes(2);
         if (timing === 'after a retry') await expire();
       }
+      if (!retried) fireEvent.click(receiptToggle());
       onError.mockClear();
       await act(async () => reject(new Error('Run again failed')));
       if (retried) {
@@ -826,8 +830,11 @@ describe('WorkflowRunCard', () => {
           timing === 'during a retry' ? 2 : 0
         );
       } else {
+        expect(screen.queryByRole('alert')).toBeNull();
+        await advance();
+        fireEvent.click(receiptToggle());
         expect(screen.getByRole('alert')).toBeTruthy();
-        expect(onError).toHaveBeenCalledWith(screen.getByRole('alert').textContent);
+        expect(onError).toHaveBeenLastCalledWith(screen.getByRole('alert').textContent);
         expect(screen.getAllByRole('button', { name: 'Run again' })).toHaveLength(2);
       }
     }

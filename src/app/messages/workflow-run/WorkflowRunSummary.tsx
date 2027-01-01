@@ -1,7 +1,16 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { atom, type PrimitiveAtom, useAtomValue } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 import { Icon, Icons, Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
@@ -98,25 +107,32 @@ function WorkflowRunAttemptControls({
   const stopping = isLive && !!jobId && sentCancels.has(jobId);
   const pending = pendingResumesFor(mx);
   const resumeKey = JSON.stringify([viewerId, room.roomId, run, view?.attempt ?? 1]);
-  const request = useAtomValue(pending, { store: appJotaiStore }).get(resumeKey);
-  const resuming = request?.state === 'pending';
+  const resumeRequest = useMemo(
+    () => selectAtom(pending, (requests) => requests.get(resumeKey)),
+    [pending, resumeKey]
+  );
+  const resuming = useAtomValue(resumeRequest, { store: appJotaiStore })?.state === 'pending';
 
-  const setError = (message: string | null) => {
-    if (onError) onError(message);
-    else setActionError(message);
-  };
+  const setError = useCallback(
+    (message: string | null) => {
+      if (onError) onError(message);
+      else setActionError(message);
+    },
+    [onError]
+  );
 
   const active = !readOnly && canActOnWorkflowRun(view, viewerId, room);
   const showStop = active && isLive && !!jobId && canCancel;
   const canResume = active && !isLive && viewerId && view?.requester === viewerId;
   const resumeMode = canResume ? (status === 'completed' ? 'runAgain' : 'resume') : null;
-  const resumeError =
-    resumeMode && request?.state === 'failed' ? t('activity.actions.failed') : null;
-  useEffect(() => {
-    if (!onError || !request || !resumeMode) return undefined;
-    onError(resumeError);
-    return resumeError ? () => onError(null) : undefined;
-  }, [onError, request, resumeError, resumeMode]);
+  useLayoutEffect(() => {
+    if (!resumeMode) return undefined;
+    return appJotaiStore.sub(resumeRequest, () => {
+      const state = appJotaiStore.get(resumeRequest)?.state;
+      if (state === 'failed') setError(t('activity.actions.failed'));
+      else if (state === 'pending') setError(null);
+    });
+  }, [resumeMode, resumeRequest, setError, t]);
 
   useEffect(() => {
     if (focusTargetRef.current === 'cancel' && confirmingRunAgain && !resuming) {
@@ -152,7 +168,6 @@ function WorkflowRunAttemptControls({
       get(pending).get(resumeKey)?.state === 'pending'
     )
       return;
-    setActionError(null);
     const id = Symbol();
     set(pending, (prev) => new Map(prev).set(resumeKey, { id, state: 'pending' }));
     const update = (state?: ResumeRequest['state']) => {
@@ -173,7 +188,7 @@ function WorkflowRunAttemptControls({
     } catch {
       window.clearTimeout(timer);
       update('failed');
-      window.setTimeout(() => update(), RESUME_TIMEOUT_MS);
+      update();
     }
   };
 
@@ -270,9 +285,9 @@ function WorkflowRunAttemptControls({
   return (
     <>
       {(leading || showStop || resumeMode) && <div className={css.Actions}>{buttons}</div>}
-      {(resumeError ?? actionError) && (
+      {actionError && (
         <Text role="alert" size="T200" className={`${questionCss.Failed} ${css.ActionError}`}>
-          {resumeError ?? actionError}
+          {actionError}
         </Text>
       )}
     </>
