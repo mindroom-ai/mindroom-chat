@@ -1,4 +1,5 @@
-import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
+import { EventType, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
+import { matchesEnum } from '../lib/matchesEnum';
 
 /**
  * Whether `event` is encrypted and not readable yet: its decryption is running, has not started,
@@ -18,6 +19,10 @@ export const isAwaitingDecryption = (event: MatrixEvent): boolean =>
  */
 export const isUnreadableYet = (event: MatrixEvent): boolean =>
   !!event.isEncrypted?.() && isAwaitingDecryption(event);
+
+// A failed event already has a clear m.room.message placeholder, even during a key retry.
+export const isFirstDecryptionPending = (event: MatrixEvent): boolean =>
+  matchesEnum(event.getType(), EventType.RoomMessageEncrypted) && isUnreadableYet(event);
 
 /** The encrypted events a listener waits for, each until it decrypts or its time runs out. */
 export type DecryptionWaits = {

@@ -438,6 +438,18 @@ describe('unread counts of an encrypted room', () => {
     }
   );
 
+  it('recounts decryptions settling in different microtasks once', async () => {
+    const f = await fixture(true);
+    await f.deliver([encrypted(ROOT, ME, 1), encrypted('$encrypted', CUSTOM_AGENT, 2)]);
+    const event = f.find('$encrypted');
+    const threads = vi.spyOn(f.mx.getRoom(ROOM)!, 'getThreads');
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    await Promise.resolve();
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    await settle();
+    expect(threads).toHaveBeenCalledTimes(1);
+  });
+
   it('count a reply that finished after the reader left it, once', async () => {
     const f = await threadWithReadReply(true);
     expect(f.threadCount()).toBe(0);

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { isPageHidden } from '../../lib/isPageHidden';
 
 /**
  * How long past its long-poll timeout a /sync request may stay unanswered before the connection
@@ -28,9 +29,6 @@ const watchVisibility = (): void => {
     waitsToRestart.forEach((restart) => restart());
   });
 };
-
-const isPageHidden = (): boolean =>
-  typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
 const requestUrl = (input: Parameters<typeof fetch>[0]): URL | undefined => {
   try {

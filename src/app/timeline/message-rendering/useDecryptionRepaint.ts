@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, type RefObject } from 'react';
-import { EventType, MatrixEventEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
-import { matchesEnum } from '../../lib/matchesEnum';
-import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { MatrixEventEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import { prioritizeDecryption } from '../../matrix/client/decryptionQueue';
+import { isFirstDecryptionPending, isUnreadableYet } from '../../matrix/decryptionWaits';
 
 const REPAINT_EVENTS = [MatrixEventEvent.Decrypted, MatrixEventEvent.Replaced] as const;
 
@@ -11,10 +11,6 @@ export type RowEventCapture = {
   run: <T>(key: RowKey, fn: () => T) => T;
   prune: (activeKeys: ReadonlySet<RowKey>) => void;
 };
-
-// A failed event already has a clear m.room.message placeholder, even during a key retry.
-const isFirstDecryptionPending = (event: MatrixEvent): boolean =>
-  matchesEnum(event.getType(), EventType.RoomMessageEncrypted) && isUnreadableYet(event);
 
 /**
  * Re-render the host when an encrypted row on screen decrypts or gets new content from an edit,
@@ -72,6 +68,7 @@ export const useDecryptionRepaint = (
   const deferUntilDecrypted = useCallback(
     (event: MatrixEvent): boolean => {
       if (!hasCrypto || !isFirstDecryptionPending(event)) return false;
+      prioritizeDecryption(event);
       deferredRef.current.push(event);
       return true;
     },

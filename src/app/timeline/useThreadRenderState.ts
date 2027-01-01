@@ -5,6 +5,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from 'react';
@@ -45,6 +46,11 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
+import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
+import { prioritizeDecryption } from '../matrix/client/decryptionQueue';
+import { isFirstDecryptionPending } from '../matrix/decryptionWaits';
+import { THREAD_FIRST_PAINT_CAP_MS } from '../threads/open/threadOpenFirstPaint';
+import { useViewScopedState } from './roomTimelineViewScope';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
@@ -57,6 +63,7 @@ type UseThreadRenderStateOpts = {
   threadInitialSdkLoaded?: boolean;
   /** The open holds its first paint (`firstPaintHeld`): no rows yet, the loading state shows. */
   threadFirstPaintHeld?: boolean;
+  decryptOpenKey?: string;
   timelineRevision?: number;
   detachedTarget?: MatrixEvent;
   debugTraceId?: string;
@@ -80,7 +87,57 @@ type ThreadFallbackState = {
 };
 
 const EMPTY_THREAD_EVENTS: MatrixEvent[] = [];
+const HELD_PROJECTION: ReturnType<typeof buildThreadEvents> = {
+  events: EMPTY_THREAD_EVENTS,
+  ownEvents: EMPTY_THREAD_EVENTS,
+  ownRows: EMPTY_THREAD_EVENTS,
+  prefixLength: 0,
+  forkPointIndex: undefined,
+  ownIndexMap: new Map(),
+  initialRenderMode: 'loading',
+};
 const NO_IGNORED_USERS = new Set<string>();
+
+const useTailHold = (key: string, room: Room, thread: Thread | null, rows: MatrixEvent[]) => {
+  const [gate] = useViewScopedState(key, () => ({ until: Infinity }));
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+  const tail =
+    key && gate.until && room.hasEncryptionStateEvent?.() && room.client.getCrypto?.()
+      ? rows.slice(-10)
+      : EMPTY_THREAD_EVENTS;
+  const pending = tail
+    .flatMap((row) => [row, row.replacingEvent()])
+    .filter((event): event is MatrixEvent => !!event && isFirstDecryptionPending(event));
+  const viewer = pending.length ? room.client.getUserId?.() : undefined;
+  const unread = thread && viewer ? getUnreadThreadReply(thread, viewer) : undefined;
+  const held = pending.length > 0 && !(unread && unread.getTs() < tail.at(-1)!.getTs());
+  useLayoutEffect(() => {
+    if (!held) {
+      if (rows.length) gate.until = 0;
+      return undefined;
+    }
+    const check = () => {
+      if (!pending.some(isFirstDecryptionPending)) refresh();
+    };
+    pending.forEach((event) => {
+      prioritizeDecryption(event);
+      event.on(MatrixEventEvent.Decrypted, check);
+      if (event.shouldAttemptDecryption())
+        void room.client.decryptEventIfNeeded(event).catch(() => undefined);
+    });
+    check();
+    gate.until = Math.min(gate.until, performance.now() + THREAD_FIRST_PAINT_CAP_MS);
+    const timer = setTimeout(() => {
+      gate.until = 0;
+      refresh();
+    }, gate.until - performance.now());
+    return () => {
+      clearTimeout(timer);
+      pending.forEach((event) => event.removeListener(MatrixEventEvent.Decrypted, check));
+    };
+  });
+  return held;
+};
 
 // SDK timelines can seed quiet references that look like missing-key messages.
 // Keep them out of ordinary rows; the separate audit projection still adds silent runs.
@@ -213,6 +270,7 @@ export const useThreadRenderState = ({
   threadInitialCacheHydrated,
   threadInitialSdkLoaded = false,
   threadFirstPaintHeld = false,
+  decryptOpenKey = '',
   timelineRevision = 0,
   detachedTarget,
   debugTraceId,
@@ -482,27 +540,9 @@ export const useThreadRenderState = ({
     !forkAt && detachedTarget && isVisibleThreadReplyEvent(detachedTarget, room)
       ? detachedTarget
       : undefined;
-  const {
-    events,
-    ownEvents: ownThreadEvents,
-    ownRows: ownThreadRows,
-    ownIndexMap: ownThreadEventIndexMap,
-    prefixLength,
-    forkPointIndex: baseForkPointIndex,
-    initialRenderMode: threadInitialRenderMode,
-  } = useMemo(() => {
+  const projection = useMemo(() => {
     void trustVersion;
-    if (threadFirstPaintHeld) {
-      return {
-        events: EMPTY_THREAD_EVENTS,
-        ownEvents: EMPTY_THREAD_EVENTS,
-        ownRows: EMPTY_THREAD_EVENTS,
-        forkPointIndex: undefined,
-        prefixLength: 0,
-        ownIndexMap: new Map<string, number>(),
-        initialRenderMode: 'loading' as const,
-      };
-    }
+    if (threadFirstPaintHeld) return HELD_PROJECTION;
 
     return buildThreadEvents({
       room,
@@ -530,6 +570,16 @@ export const useThreadRenderState = ({
     threadFirstPaintHeld,
     trustVersion,
   ]);
+  const decryptionHeld = useTailHold(decryptOpenKey, room, thread, projection.events);
+  const {
+    events,
+    ownEvents: ownThreadEvents,
+    ownRows: ownThreadRows,
+    ownIndexMap: ownThreadEventIndexMap,
+    prefixLength,
+    forkPointIndex: baseForkPointIndex,
+    initialRenderMode: threadInitialRenderMode,
+  } = decryptionHeld ? HELD_PROJECTION : projection;
   const runs = useThreadSilentRuns(room, threadId);
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];
   const audits = useMemo(
@@ -584,7 +634,7 @@ export const useThreadRenderState = ({
 
   useThreadEventRefresh(
     thread ?? undefined,
-    threadEvents,
+    decryptionHeld ? projection.events.slice(-10) : threadEvents,
     refreshThreadEvents,
     handleThreadNewReply,
     false // The SDK timeline subscription already checks for arrivals before mount.
