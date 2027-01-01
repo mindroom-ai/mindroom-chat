@@ -55,7 +55,8 @@ export const queueDecryption = (
       queued.findIndex(({ event }) => onScreen.has(event)),
       queued.length - BATCH
     );
-    const batch = queued.splice(isPageHidden() ? 0 : start).reverse();
+    // Oldest first within the batch: a room's newest notification must come last.
+    const batch = queued.splice(isPageHidden() ? 0 : start);
     if (!batch.length) {
       timer = undefined;
       return;

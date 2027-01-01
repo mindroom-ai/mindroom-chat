@@ -45,7 +45,7 @@ describe('queued decryption', () => {
     await expect(backend.decryptEvent(live)).resolves.toBe(clear);
     expect(original.mock.calls.map(([event]) => event.getId())).toEqual([live.getId()]);
     await vi.advanceTimersToNextTimerAsync();
-    expect(original.mock.calls.flat()).toEqual([live, ...visible.slice(12).reverse()]);
+    expect(original.mock.calls.flat()).toEqual([live, ...visible.slice(12)]);
     await expect(waiting.at(-2)).resolves.toBe(clear);
     const arrived = backend.decryptEvent(message(270));
     await vi.advanceTimersByTimeAsync(249);
@@ -57,9 +57,11 @@ describe('queued decryption', () => {
     await expect(arrived).resolves.toBe(clear);
     expect(original.mock.calls.map(([event]) => event.getTs())).toEqual([
       0,
-      ...Array.from({ length: 140 }, (_, i) => 139 - i),
-      270,
-      ...Array.from({ length: 130 }, (_, i) => 269 - i),
+      // Newest batch first, oldest first within each.
+      ...Array.from({ length: 128 }, (_, i) => 12 + i),
+      ...Array.from({ length: 12 }, (_, i) => i),
+      ...Array.from({ length: 128 }, (_, i) => 143 + i),
+      ...Array.from({ length: 3 }, (_, i) => 140 + i),
     ]);
     stalled.resolve(clear);
     await Promise.all(waiting);

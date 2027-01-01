@@ -22,7 +22,9 @@ export const isUnreadableYet = (event: MatrixEvent): boolean =>
 
 // A failed event already has a clear m.room.message placeholder, even during a key retry.
 export const isFirstDecryptionPending = (event: MatrixEvent): boolean =>
-  matchesEnum(event.getType(), EventType.RoomMessageEncrypted) && isUnreadableYet(event);
+  matchesEnum(event.getType(), EventType.RoomMessageEncrypted) &&
+  !event.isRedacted?.() &&
+  isUnreadableYet(event);
 
 /** The encrypted events a listener waits for, each until it decrypts or its time runs out. */
 export type DecryptionWaits = {

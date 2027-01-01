@@ -306,7 +306,8 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
 export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   const queued = new Set<string>();
   const schedule = (roomId: string | undefined, defer = queueMicrotask) => {
-    if (!roomId || queued.has(roomId) || isClientClosed(mx)) return;
+    // A recount that waits for a task does not hold up one due in a microtask.
+    if (!roomId || isClientClosed(mx) || (queued.has(roomId) && defer !== queueMicrotask)) return;
     queued.add(roomId);
     defer(() => {
       if (!queued.delete(roomId) || isClientClosed(mx)) return;
