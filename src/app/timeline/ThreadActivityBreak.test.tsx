@@ -14,6 +14,11 @@ import {
   PowerLevelsContextProvider,
 } from '../matrix/hooks/usePowerLevels';
 import { STREAM_STATUS_KEY } from '../matrix/protocol/aiRun';
+import {
+  getLongTextSource,
+  hydrateLongTextSource,
+  withLongTextSidecarMetadata,
+} from '../matrix/protocol/longText';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import {
@@ -193,6 +198,7 @@ const renderActivity = (startOpen = false) => {
   return {
     jotai,
     mx,
+    timelineSet,
     mount: (
       initiallyOpen = startOpen,
       rows = [wake(1), workflow, wake(3)],
@@ -352,6 +358,53 @@ it('shows the silent audit’s trusted sender and individual duration without re
   expect(screen.queryByText(AGENT)).toBeNull();
   expect(screen.getByText('1s', { exact: true })).toBeTruthy();
   expect(screen.getAllByText('Inspect sample 1.')).toHaveLength(1);
+});
+
+it.each([false, true])('shows the classified PR wake details (inline edit: %s)', async (edited) => {
+  const { mx, mount, timelineSet } = renderActivity(true);
+  vi.spyOn(mx, 'getVersions').mockRejectedValue(new Error('Unexpected request'));
+  const original = wake(1).getContent();
+  const latest = wake(2).getContent();
+  const preview = withLongTextSidecarMetadata(
+    {
+      msgtype: 'm.file',
+      url: 'mxc://example.test/activity-original',
+      body: 'Preview only',
+      [SOURCE_KIND_KEY]: 'reactive_trigger',
+    },
+    500
+  );
+  const target = new MatrixEvent({ ...wake(1).event, content: preview });
+  await hydrateLongTextSource(
+    getLongTextSource(preview)!,
+    async () => JSON.stringify(original),
+    mx
+  );
+  if (edited) {
+    // Relation history can supply the latest visible edit without the SDK applying it to the row.
+    timelineSet.relations.aggregateChildEvent(
+      new MatrixEvent({
+        ...wake(2).event,
+        event_id: '$wake-edit',
+        origin_server_ts: START + 1500,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$wake1' },
+          'm.new_content': latest,
+        },
+      })
+    );
+    expect(target.getContent().msgtype).toBe('m.file');
+  }
+  mount(true, [target, workflow], [auditForWake1(1750)]);
+  const number = edited ? 2 : 1;
+  fireEvent.click(screen.getByRole('button', { name: `sample/widgets#${number} · 1 update` }));
+  expect(screen.queryByText(`Inspect sample ${number}.`)).toBeTruthy();
+  expect(screen.queryByText(`Inspect sample ${edited ? 1 : 2}.`)).toBeNull();
+  const copy = vi.spyOn(dom, 'copyToClipboard').mockResolvedValue(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Copy Text' }));
+  await waitFor(() =>
+    expect(copy).toHaveBeenCalledWith((edited ? latest : original).body, expect.any(HTMLElement))
+  );
 });
 
 it.each([false, true])(

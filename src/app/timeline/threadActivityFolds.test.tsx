@@ -195,7 +195,7 @@ describe('thread activity planning', () => {
     expect(plan([wake(1), reply(2), wake(3)]).activityFolds).toEqual([]);
   });
 
-  it('counts each projected PR audit once; rejects mixed and silent-only audits', () => {
+  it('counts each projected PR audit once without claiming unrelated audits', () => {
     const { room, rules } = fixture();
     const w1 = wake(1);
     const w2 = wake(2);
@@ -225,8 +225,56 @@ describe('thread activity planning', () => {
       },
     ]);
     expect(plan([first, second], '$audit4').activityFolds).toEqual([]);
-    expect(plan([first, run(4, '$not-loaded')]).activityFolds).toEqual([]);
+    expect(plan([first, run(4, '$not-loaded')]).activityFolds).toMatchObject([
+      { eventIds: ['$pr2', '$audit3', '$pr1'] },
+    ]);
     expect(plan([run(4, '$not-loaded')]).claimedActivityIds.has('$audit4')).toBe(false);
+  });
+
+  it('keeps preceding scheduled audits together without swallowing a PR audit and workflow', () => {
+    const workflow = workflowEvent(1);
+    const { room, rules } = fixture({
+      completedWorkflows: completedWorkflowCandidates([workflow]),
+    });
+    const { rows, view } = projectThreadSilentRuns(
+      [wake(3), workflow],
+      [run(1, '$scheduled1'), run(2, '$scheduled2'), run(4, '$pr3')],
+      ROOT,
+      undefined,
+      new Set(),
+      room
+    );
+    expect(planQuietUpdates(rows, { ...rules, audits: view }).activityFolds).toMatchObject([
+      {
+        eventIds: ['$audit4', '$run1', '$pr3'],
+        activity: { prCount: 1, workflowCount: 1 },
+      },
+    ]);
+    expect(view.breaks.get('$audit1')?.audit?.eventIds).toEqual(['$audit1', '$audit2']);
+  });
+
+  it('does not project neighboring PR audits from different days into a single row', () => {
+    const midnight = new Date(2026, 0, 16).getTime() - START;
+    const workflow = workflowEvent(1, { ts: START + midnight + 3 });
+    const { room, rules } = fixture({
+      completedWorkflows: completedWorkflowCandidates([workflow]),
+    });
+    const prior = wake(midnight - 2);
+    const current = wake(midnight);
+    const olderAudit = run(midnight - 1, prior.getId()!);
+    const newerAudit = run(midnight + 1, current.getId()!);
+    const { rows, view } = projectThreadSilentRuns(
+      [prior, current, workflow],
+      [olderAudit, newerAudit],
+      ROOT,
+      undefined,
+      new Set(),
+      room
+    );
+    expect(planQuietUpdates(rows, { ...rules, audits: view }).activityFolds).toMatchObject([
+      { eventIds: [newerAudit.getId(), '$run1', current.getId()] },
+    ]);
+    expect(view.breaks.get(olderAudit.getId()!)?.audit?.eventIds).toEqual([olderAudit.getId()]);
   });
 
   it('does not absorb an attention-needed wake into a legacy audit', () => {

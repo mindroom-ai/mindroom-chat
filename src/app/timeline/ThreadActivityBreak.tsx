@@ -102,9 +102,10 @@ function ActivityDetail({
     );
   }
   const { event, wake, reply, run } = item;
+  // The planner resolved the selected revision; the source event can still hold an older sidecar.
   return (
     <>
-      <TriggerWakeDetails wake={wake} event={event} roomId={event.getRoomId()} />
+      <TriggerWakeDetails wake={wake} roomId={event.getRoomId()} />
       {run && <SilentRunAuditCard {...summarizeAudit(run, viewerId)} embedded />}
       {reply && renderMessage(reply)}
     </>

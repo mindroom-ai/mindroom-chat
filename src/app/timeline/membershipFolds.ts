@@ -221,12 +221,12 @@ export const planMembershipFolds = (events: readonly MatrixEvent[], rules: Membe
 
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
-  isSkipped: MembershipFoldRules['isSkipped']
+  isSkipped: MembershipFoldRules['isSkipped'],
+  contextFor?: FoldRules['contextFor']
 ) =>
-  planFolds(events, { isSkipped }, 1, readSilentRun).map(({ values, ...span }): SilentRunFold => ({
-    ...span,
-    runs: values,
-  }));
+  planFolds(events, { isSkipped, contextFor }, 1, readSilentRun).map(
+    ({ values, ...span }): SilentRunFold => ({ ...span, runs: values })
+  );
 
 export const isFoldOpen = (ids: readonly string[], open: ReadonlySet<string>): boolean =>
   ids.some((id) => open.has(id));
