@@ -290,10 +290,13 @@ export const useAllThreadsRooms = (
               (audits.current ??= new Map()).set(event, [room, current]);
             });
           if (result) entries.set(id, result);
-          else if (room.client === mx && mx.getRoom(id) === room && !isJoined(room)) {
-            // Storage invalidation can run before React commits the smaller joined room set.
-            entries.delete(id);
-          } else complete = false;
+          else {
+            // Storage invalidation can precede React's room set update, but a joined replacement
+            // still needs discovery for its exact SDK Room.
+            const stored = mx.getRoom(id);
+            if (room.client === mx && (!stored || !isJoined(stored))) entries.delete(id);
+            else complete = false;
+          }
         }
         if (connection.current !== active || latest.current.roomById !== rooms) return;
         if (!complete || ids.some((id) => dirtyRoomIds.has(id))) continue;
