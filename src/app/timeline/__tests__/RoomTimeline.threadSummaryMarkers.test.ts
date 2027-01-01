@@ -292,6 +292,34 @@ describe('thread summary markers', () => {
           .map((node) => node.props['data-message-id'] as string)
       );
 
+  it('restores a saved older title without highlighting it', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const { room, show } = mountThread([
+      makeEvent(threadId, { isThreadRoot: true, ts: 1_000 }),
+      summary('$s1', 'Sketch a garden', 2_000),
+      summary('$s2', 'Plan a greenhouse', 3_000),
+    ]);
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    let renderer: ReturnType<typeof create> | undefined;
+    try {
+      show();
+      await act(async () => {
+        renderer = create(
+          React.createElement(Harness, {
+            room,
+            threadId,
+            extraProps: { threadReadingMemory: { place: { eventId: '$s1', offset: -12 } } },
+          })
+        );
+        await flushAsyncWork();
+      });
+      expect(getRenderedEventIds(renderer!)).toEqual(['$s1', '$s2']);
+      expect(renderer!.root.findAllByProps({ 'data-message-highlight': 'true' })).toHaveLength(0);
+    } finally {
+      act(() => renderer?.unmount());
+    }
+  });
+
   it('folds titles when a replacement decrypts and a plugin hides the reply between them', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     pluginRowHiddenMock.test = (event) => event.content['org.example.relay'] === true;

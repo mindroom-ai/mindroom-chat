@@ -378,9 +378,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (restore?.closedActivity) return restore.closedActivity === 'native' ? savedId : undefined;
     return savedId && threadReadingMemory?.recalledTurnEventIds?.has(savedId) ? savedId : undefined;
   });
+  const preserveRestoreFold = !!restore?.closedActivity || savedNativeId !== undefined;
   const newlyRevealed = [
-    eventId ??
-      (restore?.closedActivity === 'audit' || savedId === savedNativeId ? undefined : savedId),
+    eventId ?? (preserveRestoreFold ? undefined : savedId),
     focusEventId,
     pendingTarget?.restoreOffset === undefined ? pendingTarget?.eventId : undefined,
   ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));
@@ -1609,6 +1609,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
+    preserveRestoreFold,
     restoreActivityId,
     restoreActivityTile:
       restoreActivityIndex === undefined ? undefined : restoreActivityIndex + threadLeadingOffset,

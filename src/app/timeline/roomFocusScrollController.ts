@@ -69,6 +69,8 @@ export interface RoomFocusScrollControllerOptions {
   latestAtTopRef?: MutableRefObject<boolean>;
   threadTargets: ThreadTargetCommands;
   pendingThreadOpenTick: number;
+  /** Leave the recalled disclosure in control of a saved turn-fold member. */
+  preserveRestoreFold?: boolean;
   /** The current disclosure tile for a saved closed activity place. */
   restoreActivityId?: string;
   restoreActivityTile?: number;
@@ -438,6 +440,7 @@ const useThreadJumpTarget = (o: Options) => {
     threadEventIndexMapRef,
     scrollRef,
     pendingThreadOpenTick,
+    preserveRestoreFold,
     restoreActivityId,
     restoreActivityTile,
     threadTimelineTick,
@@ -463,7 +466,7 @@ const useThreadJumpTarget = (o: Options) => {
     }
     bottomFollow?.disarm();
     const index = threadEventIndexMapRef.current.get(eventId);
-    if (index !== undefined && restoreOffset === undefined) {
+    if (index !== undefined && (restoreOffset === undefined || !preserveRestoreFold)) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
     const activityAnchor = restoreOffset === undefined ? undefined : restoreActivityId;
@@ -499,6 +502,7 @@ const useThreadJumpTarget = (o: Options) => {
   }, [
     bottomFollow,
     pendingThreadOpenTick,
+    preserveRestoreFold,
     restoreActivityId,
     restoreActivityTile,
     threadUserScrolled,
