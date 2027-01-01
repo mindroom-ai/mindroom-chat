@@ -172,6 +172,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   getReaderScrollWait?: GetReaderScrollWait;
   /** Persistent expansion choices shared across room surface switches (`useTimelineExpansionState`). */
   expansionState?: TimelineExpansionState;
+  recalledActivityDisclosureKeys?: readonly string[];
 };
 
 /**
@@ -360,9 +361,9 @@ const useLiveExpansion = () => {
 };
 
 /** Persistent message expansion choices and live-arrival auto-expand state. */
-export const useTimelineExpansionState = () => {
+export const useTimelineExpansionState = (openKeys?: readonly string[]) => {
   const liveExpansion = useLiveExpansion();
-  const manualExpansionState = useRef(new Map<string, boolean>()).current;
+  const [manualExpansionState] = useState(() => new Map(openKeys?.map((key) => [key, true])));
   return { liveExpansion, manualExpansionState };
 };
 
@@ -464,6 +465,7 @@ export const useTimelineMessageFeature = ({
   messageLayout,
   messageSpacing,
   expansionState,
+  recalledActivityDisclosureKeys,
 }: UseTimelineMessageFeatureOptions) => {
   const client = useMatrixClient();
   const matchMessageLink = useMessageLinkMatcher(registeredPlugins, usePluginClientConfig());
@@ -480,7 +482,7 @@ export const useTimelineMessageFeature = ({
     },
     [onStartEdit, setEditingEventId]
   );
-  const internalExpansionState = useTimelineExpansionState();
+  const internalExpansionState = useTimelineExpansionState(recalledActivityDisclosureKeys);
   const { liveExpansion, manualExpansionState } = expansionState ?? internalExpansionState;
   const {
     mark: markLiveExpansionCandidate,

@@ -309,6 +309,18 @@ it('shows chronological rows in timestamp order and remembers the mode and expan
   expect(screen.getByText('Inspect sample 3.')).toBeTruthy();
 });
 
+it('keeps Show all open across remount', () => {
+  const { mount } = renderActivity(true);
+  const rows = Array.from({ length: 11 }, (_, i) => wake(i + 1, 7));
+  const first = mount(true, rows);
+  fireEvent.click(screen.getByRole('button', { name: 'sample/widgets#7 · 11 updates' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+  first.unmount();
+  mount(true, rows);
+  expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
+  expect(screen.getAllByRole('button', { name: /Comment/ })).toHaveLength(11);
+});
+
 it('renders a paired quiet reply through the original timeline renderer at its source index', () => {
   const replyContent: Record<string, unknown> = {
     msgtype: 'm.text',

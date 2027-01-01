@@ -46,6 +46,7 @@ vi.mock('../../messages/reactions/reactionToggle', () => ({
 
 importBeforeTests(async () => {
   vi.doUnmock('../../messages/content/MsgTypeRenderers');
+  vi.doUnmock('../../rich-text/CustomHtml.css');
   await import('../RoomTimeline');
 });
 
@@ -77,6 +78,7 @@ const openTimeline = async ({
   find = false,
   runCount = 2,
   withPr = false,
+  firstRunSucceeded = false,
   readingMemory,
   scroller,
 }: {
@@ -91,6 +93,7 @@ const openTimeline = async ({
   find?: boolean;
   runCount?: number;
   withPr?: boolean;
+  firstRunSucceeded?: boolean;
   readingMemory?: ThreadReadingMemory;
   scroller?: object;
 } = {}) => {
@@ -126,7 +129,10 @@ const openTimeline = async ({
       return makeEvent(`$run${index}`, {
         sender: timelineAgent,
         ts: START + index * 1000 + (index === 2 && differentDay ? 86_400_000 : 0),
-        content: workflowContent(index, withPr && index === 1 ? 'failed' : 'completed'),
+        content: workflowContent(
+          index,
+          withPr && !firstRunSucceeded && index === 1 ? 'failed' : 'completed'
+        ),
         isThreadRoot: latestFirst,
         threadRootId: thread ? threadId : undefined,
       });
@@ -239,11 +245,22 @@ it('claims a completed receipt next to a PR but leaves the failed receipt out of
 
 it.each([
   { action: 'restores an open activity panel', open: true, target: undefined },
+  { action: 'restores a moved activity anchor', open: true, target: undefined, moved: true },
   { action: 'restores a closed activity panel', open: false, target: undefined },
   { action: 'reveals the activity source for a permalink', open: true, target: '$run2' },
-])('$action with a saved activity anchor', async ({ open, target }) => {
-  const anchor = '$run2';
-  const place = { eventId: anchor, offset: -30, activityAnchor: true } as const;
+])('$action with a saved activity anchor', async ({ open, target, moved }) => {
+  const anchor = moved ? '$run1' : '$run2';
+  const place = { eventId: '$run2', offset: open ? -250 : -30, activityAnchor: true } as const;
+  const readingMemory = {
+    place,
+    recalledTurnEventIds: open ? new Set([place.eventId]) : undefined,
+    recalledActivityDisclosureKeys: open
+      ? [
+          'disclosure:thread-activity:source:sample/widgets#7:$pr',
+          'disclosure:thread-activity:workflows:$run2',
+        ]
+      : undefined,
+  };
   const scrollBy = vi.fn();
   const height = open ? 400 : 45;
   const row = {
@@ -255,7 +272,8 @@ it.each([
     thread: true,
     target,
     withPr: true,
-    readingMemory: { place, recalledTurnEventIds: open ? new Set([anchor]) : undefined },
+    firstRunSucceeded: moved,
+    readingMemory,
     scroller: {
       getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600 }),
       scrollHeight: 1800,
@@ -279,7 +297,10 @@ it.each([
     expect(wrapper.props['data-message-id']).toBe(anchor);
     const button = wrapper.findByProps({ 'data-thread-activity-break': '' }).findByType('button');
     expect(button.props['aria-expanded']).toBe(open);
-    expect(scrollBy).toHaveBeenCalledWith({ top: 130, behavior: 'instant' });
+    expect(
+      wrapper.findAllByProps({ 'aria-expanded': true }).filter((node) => node.type === 'button')
+    ).toHaveLength(open ? 3 : 0);
+    expect(scrollBy).toHaveBeenCalledWith({ top: 100 - place.offset, behavior: 'instant' });
   }
 });
 

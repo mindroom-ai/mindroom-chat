@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useId, useRef, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
@@ -19,7 +19,8 @@ import { TimelineDisclosure } from './TimelineDisclosure';
 import * as css from './ThreadActivityBreak.css';
 
 const KEY = 'mindroomUi.messages.threadActivityFold';
-const PREFIX = `${DISCLOSURE_KEY_PREFIX}thread-activity:`;
+export const THREAD_ACTIVITY_DISCLOSURE_PREFIX = `${DISCLOSURE_KEY_PREFIX}thread-activity:`;
+const PREFIX = THREAD_ACTIVITY_DISCLOSURE_PREFIX;
 const LIMIT = 10;
 const ITEM_TYPE_ENTRIES = [
   ['comment', 'comment'],
@@ -123,7 +124,9 @@ function ActivityItems({
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const [hour24Clock] = useHour24Clock();
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = usePersistedDisclosure(
+    items.map(({ id }) => `${PREFIX}all:${byTime ? 'time' : 'source'}:${id}`)
+  );
   return (
     <div className={css.Items}>
       {(showAll ? items : items.slice(-LIMIT)).map((item) => {

@@ -644,16 +644,18 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             return;
           const { eventId, offset, finish, activityAnchor } = initialPlace;
           const loaded = () => readRows().some((row) => row.getId() === eventId);
-          if (nextRequestId === initialRequest && !loaded()) {
+          if (nextRequestId === initialRequest && (activityAnchor || !loaded())) {
             if (!liveProgressed) await cacheWork;
-            else {
+            else if (!activityAnchor) {
               const timelines = room.getThread(threadId)?.getUnfilteredTimelineSet();
               if (timelines && eventId !== threadId)
                 await mx.getEventTimeline(timelines, eventId).catch(() => undefined);
             }
           }
           if (!isCurrentTarget() || runtime.readInitialPlace?.() !== initialPlace) return;
-          if (nextRequestId !== initialRequest || (!liveProgressed && !loaded())) return finish();
+          // Projected activity is not necessarily in the ordinary reply rows.
+          if (nextRequestId !== initialRequest || (!activityAnchor && !liveProgressed && !loaded()))
+            return finish();
           notifyEventsChanged();
           targets.queue({
             threadId,

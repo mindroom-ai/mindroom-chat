@@ -150,6 +150,7 @@ import {
   keepsGroupedSourceRow,
 } from './pluginMessageGroups';
 import { isTurnAnswer, useThreadTurnFolds } from './useThreadTurnFolds';
+import { THREAD_ACTIVITY_DISCLOSURE_PREFIX } from './ThreadActivityBreak';
 import {
   isTimelineRowHidden,
   pasteFileOwnsRow,
@@ -510,10 +511,21 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ownThreadEvents,
     showThreadRepliesInRoom: false,
     onStartEdit,
+    recalledActivityDisclosureKeys: threadReadingMemory?.recalledActivityDisclosureKeys,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
     hideActivity: settings.hideActivity,
   });
+  const { manualExpansionState } = feature;
+  useLayoutEffect(() => {
+    if (!threadReadingMemory) return undefined;
+    threadReadingMemory.recalledActivityDisclosureKeys = undefined;
+    return () => {
+      threadReadingMemory.activityDisclosureKeys = [...manualExpansionState]
+        .filter(([key, open]) => open && key.startsWith(THREAD_ACTIVITY_DISCLOSURE_PREFIX))
+        .map(([key]) => key);
+    };
+  }, [manualExpansionState, threadReadingMemory]);
   const { threadTimelineSet } = threadState;
   // The feature revision includes trust changes in this room and cross-room fork prefixes.
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
@@ -1559,6 +1571,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
+    threadTurnFolds: turnFolds.view,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,

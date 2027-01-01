@@ -145,6 +145,8 @@ export type ThreadReadingMemory = {
   openTurnEventIds?: ReadonlySet<string>;
   /** Seed only the first timeline mount after a swipe return, not a kept-thread handoff. */
   recalledTurnEventIds?: ReadonlySet<string>;
+  activityDisclosureKeys?: readonly string[];
+  recalledActivityDisclosureKeys?: readonly string[];
   capture?: () => void;
 };
 

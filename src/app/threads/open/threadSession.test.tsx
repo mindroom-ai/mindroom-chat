@@ -1426,7 +1426,7 @@ describe('thread session opening', () => {
     });
   });
 
-  it.each(['cached', 'missing', 'latest', 'explicit'] as const)(
+  it.each(['cached', 'activity', 'missing', 'latest', 'explicit'] as const)(
     'settles a moved reading target when SDK bootstrap fails (%s)',
     async (mode) => {
       const fixture = openFixture();
@@ -1436,7 +1436,10 @@ describe('thread session opening', () => {
         mode === 'missing' ? undefined : fixture.cache()
       );
       const finish = vi.fn();
-      const place = { eventId: '$reply', offset: -41, finish };
+      const place =
+        mode === 'activity'
+          ? { eventId: '$audit', offset: -41, finish, activityAnchor: true as const }
+          : { eventId: '$reply', offset: -41, finish };
       let initial: typeof place | undefined = place;
       const runtime = { ...fixture.runtime, readInitialPlace: () => initial };
       const route = { roomId: runtime.room.roomId, threadId: '$a' };
@@ -1453,8 +1456,17 @@ describe('thread session opening', () => {
       expect(view.session.snapshot.route).toEqual(route);
       expect(fixture.bootstrap).toHaveBeenCalledTimes(1);
       const target = view.session.targets.getPending();
-      if (mode === 'cached') {
-        expect(target).toMatchObject({ eventId: '$reply', restoreOffset: -41, highlight: false });
+      if (mode === 'cached' || mode === 'activity') {
+        expect(target).toMatchObject({
+          eventId: place.eventId,
+          restoreOffset: -41,
+          highlight: false,
+        });
+        if (mode === 'activity') {
+          expect(target?.activityAnchor).toBe(true);
+          expect(fixture.rendered.has('$audit')).toBe(false);
+          expect(fixture.context).not.toHaveBeenCalled();
+        }
         initial = undefined;
         act(() => view.session.targets.complete(target!.requestId, true));
       } else {
