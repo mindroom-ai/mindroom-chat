@@ -334,6 +334,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   getBackgroundJobs,
   bundledPreviews: previews,
   evidence,
+  isEventRemoved,
 }: {
   room: Room;
   threadRootId: string;
@@ -346,6 +347,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   activeRunThreads?: ReadonlySet<string>;
   getBackgroundJobs?: () => ReadonlyMap<string, ThreadBackgroundState>;
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
+  isEventRemoved?: ((id: string) => boolean) | undefined;
   evidence?: ThreadCardEvidence & { rootTs?: number; involved?: boolean; forUser?: boolean };
 }): CrossRoomThreadIndexEntry | undefined => {
   const thread = room.getThread(threadRootId);
@@ -365,7 +367,13 @@ export const buildCrossRoomThreadIndexEntry = ({
     evidence?.preview?.root ??
     (threadRootEvent === null
       ? undefined
-      : resolveThreadRootRevision(room, threadRootId, resolvedRootEvent));
+      : resolveThreadRootRevision(
+          room,
+          threadRootId,
+          resolvedRootEvent,
+          undefined,
+          isEventRemoved && { isRemoved: isEventRemoved }
+        ));
   const record = buildThreadRecord({
     room,
     threadRootId,

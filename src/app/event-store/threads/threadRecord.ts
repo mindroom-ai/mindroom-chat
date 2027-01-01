@@ -52,7 +52,11 @@ import {
 } from '../timeline/attachmentSendPresentation';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { getRoomPinnedEventIds } from './threadPinning';
-import { resolveThreadRevision, type ThreadSource } from './threadRevision';
+import {
+  resolveThreadRevision,
+  type ThreadRevisionPage,
+  type ThreadSource,
+} from './threadRevision';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
 
@@ -432,7 +436,7 @@ export const resolveThreadRootRevision = (
   id: string,
   root?: MatrixEvent,
   saved?: ThreadSource,
-  history?: ThreadHistory
+  page?: ThreadRevisionPage
 ) =>
   resolveThreadRevision(
     room,
@@ -440,7 +444,7 @@ export const resolveThreadRootRevision = (
     [room.getThread(id)?.rootEvent, room.findEventById?.(id), getThreadListRoot(room, id), root],
     saved,
     room.getUnfilteredTimelineSet?.(),
-    history
+    page
   );
 
 export const buildThreadRecord = ({

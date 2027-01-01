@@ -926,6 +926,31 @@ it('honors confirmed root removals despite stale SDK copies without bleeding acr
   }
 });
 
+it('falls back to the original root preview when a confirmed edit removal precedes SDK repair', async () => {
+  const f = fixture();
+  const edit = f.edit('edited');
+  await f.add(f.root);
+  await f.add(edit);
+  expect(preview(demand(f)!)).toBe('edited');
+  const sessionId = createSessionId(f.mx.getHomeserverUrl(), USER);
+  try {
+    recordAllThreadsRemovals(
+      captureCacheStoreWriteLease(sessionId, f.room.roomId),
+      new Set(['$edit'])
+    );
+    expect(f.room.findEventById('$root')).toBe(f.root);
+    expect(f.room.findEventById('$edit')).toBe(edit);
+    expect(f.facts(preview)).toBe('edited');
+    expect(peek(f)).toBeUndefined();
+    const repaired = demand(f)!;
+    expect(ids(repaired)).toEqual(['$root']);
+    expect(preview(repaired)).toBe('root');
+    expect(peek(f)).toBe(repaired);
+  } finally {
+    revokeRoomCacheStoreWrites(sessionId, f.room.roomId);
+  }
+});
+
 it('publishes immutable containers without freezing shared preview localization', async () => {
   const f = fixture();
   await f.add(f.event('$encrypted', { msgtype: 'm.bad.encrypted' }));

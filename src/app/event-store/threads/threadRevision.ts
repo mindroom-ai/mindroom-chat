@@ -41,11 +41,16 @@ export type ThreadSource = {
 /** Only confirmed tombstone IDs survive a page read. Raw edits stay in this pass. */
 export type ThreadRevisionPage = {
   removed?: readonly string[];
+  /** Live removal evidence, scoped to the current synchronous selection. */
+  isRemoved?: (id: string) => boolean;
   edits?: ReadonlyMap<string, ReadonlySet<MatrixEvent>>;
 };
 
+const isPageEventRemoved = (id: string, page?: ThreadRevisionPage) =>
+  page?.isRemoved?.(id) || page?.removed?.includes(id);
+
 export const isThreadEventRemoved = (room: Room, id: string, page?: ThreadRevisionPage) =>
-  page?.removed?.includes(id) || isKnownRedactedEventId(room, id);
+  isPageEventRemoved(id, page) || isKnownRedactedEventId(room, id);
 
 // Textless originals can identify a renderer, but only edits can clear an earlier preview.
 export const isPreviewFallback = (source: ThreadSource) => !source.text && !source.edit;
@@ -96,7 +101,7 @@ export const threadEditRevision = (
   page?: ThreadRevisionPage
 ) => {
   const revision = getReadableReplacementRevision(room, id, sender, edit, type);
-  return revision && !page?.removed?.includes(revision.eventId) ? revision : undefined;
+  return revision && !isPageEventRemoved(revision.eventId, page) ? revision : undefined;
 };
 
 export type ThreadRevision = {

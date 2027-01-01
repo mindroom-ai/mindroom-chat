@@ -225,7 +225,7 @@ const scanStandalone = (
   userId: string,
   onRoot?: (root: MatrixEvent) => void,
   now?: number,
-  isRootRemoved?: (id: string) => boolean
+  isEventRemoved?: (id: string) => boolean
 ): UnretainedRoomEntries => {
   const entries = new Map<string, CrossRoomThreadIndexEntry>();
   let schedules: ReturnType<typeof getRoomThreadSchedules> | undefined;
@@ -236,7 +236,7 @@ const scanStandalone = (
       !eventId ||
       event.messageVisibility?.().visible === false ||
       !isZeroReplyStandaloneThreadRootEvent(event, now, room) ||
-      isRootRemoved?.(eventId)
+      isEventRemoved?.(eventId)
     )
       return;
     const key = getCrossRoomThreadIndexKey(room.roomId, eventId);
@@ -258,6 +258,7 @@ const scanStandalone = (
       threadRootId: eventId,
       threadRootEvent: event,
       currentUserId: userId,
+      isEventRemoved,
       ...snapshot(eventId),
     });
     if (!entry) return;
@@ -418,7 +419,7 @@ export const reconcileStandaloneRoom = (
     },
     now,
     // Confirmed removals can precede SDK repair. The checkpoint still resolves saved preview and reply evidence.
-    (rootId) => isAllThreadsEventRemoved(generation.sessionId, room.roomId, rootId)
+    (id) => isAllThreadsEventRemoved(generation.sessionId, room.roomId, id)
   );
   if (!isCurrent() || demand.accepted !== previous) return undefined;
   const after = captureEvidence(room, userId, now + Date.now() - startedAt);
