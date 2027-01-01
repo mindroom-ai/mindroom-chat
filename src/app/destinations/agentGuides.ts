@@ -537,6 +537,16 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['add', 'upload', 'image', 'photo', 'picture', 'pdf', 'document', 'attachment']
     ),
     guide(
+      'fit-image',
+      'messages',
+      'How do I swipe to another photo after zooming in?',
+      'Open a photo in a conversation and pinch to zoom. ' +
+        `To swipe between photos again, tap “${t('sharedUi.imageViewer.fit')}” at the top of the viewer, or double-tap the zoomed photo. ` +
+        'If the controls are hidden, tap the photo once to show them. ' +
+        'Then swipe left or right to see another photo.',
+      ['viewer', 'picture', 'gallery', 'pan', 'pinch', 'double tap', 'reset zoom']
+    ),
+    guide(
       'connect-service',
       'connections',
       'How do I connect a service such as GitHub or Google to an agent?',

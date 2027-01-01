@@ -7594,6 +7594,22 @@
       "question": "How do I filter or sort threads in a room?"
     },
     {
+      "answer": "Open a photo in a conversation and pinch to zoom. To swipe between photos again, tap “Fit image” at the top of the viewer, or double-tap the zoomed photo. If the controls are hidden, tap the photo once to show them. Then swipe left or right to see another photo.",
+      "group": "messages",
+      "id": "fit-image",
+      "keywords": [
+        "viewer",
+        "picture",
+        "gallery",
+        "pan",
+        "pinch",
+        "double tap",
+        "reset zoom"
+      ],
+      "links": [],
+      "question": "How do I swipe to another photo after zooming in?"
+    },
+    {
       "answer": "If you can reply and the agent’s finished diagram has a syntax error, choose “Ask to fix” beside “Diagram unavailable”. This sends the agent the original source and parser details; choose “Undo” before it sends to cancel. If the action isn’t available, open “Diagram unavailable” to see the source and any “Technical details”, or select “Copy code” there to fix the source yourself.",
       "group": "agent-replies",
       "id": "fix-mermaid-diagram",

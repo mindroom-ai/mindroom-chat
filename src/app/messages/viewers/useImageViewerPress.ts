@@ -70,6 +70,25 @@ export function useImageViewerPress({
   };
   const isPicture = (target: EventTarget) => pictureRef.current?.contains(target as Node);
 
+  const imageTap = (at: Point, mouse: boolean, detail: number) => {
+    if (!src) return;
+    const previous = tap.current;
+    cancelTap();
+    if (previous?.mouse === mouse && (mouse ? detail === 2 : distance(at, previous.point) < 32)) {
+      if (previous.timer === undefined) toggleChrome();
+      toggleZoom(at);
+    } else {
+      const next: Tap = { point: at, mouse };
+      next.timer = setTimeout(() => {
+        // The platform may still count a second mouse click after this timer fires.
+        if (mouse) next.timer = undefined;
+        else tap.current = undefined;
+        toggleChrome();
+      }, TAP_DELAY_MS);
+      tap.current = next;
+    }
+  };
+
   return {
     cancel,
     cancelTap,
@@ -108,7 +127,12 @@ export function useImageViewerPress({
       const dx = event.clientX - press.point.x;
       const dy = event.clientY - press.point.y;
       if (!press.moved && Math.hypot(dx, dy) < TAP_SLOP_PX) {
-        click.current = { area: press.area, mouse: event.pointerType === 'mouse' };
+        // Chromium can suppress the click after a pan even when it delivers both touch releases.
+        if (press.area === 'image' && event.pointerType === 'touch') {
+          imageTap(point(event), false, 0);
+        } else {
+          click.current = { area: press.area, mouse: event.pointerType === 'mouse' };
+        }
         return;
       }
       cancelTap();
@@ -132,29 +156,11 @@ export function useImageViewerPress({
         return;
       }
       if (area !== 'image') return;
-      // A mouse/touch tap on the spinner does nothing; Space still controls the chrome.
-      if (!src && event.detail !== 0) return;
-      const at = point(event);
-      const mouse = pressed?.mouse ?? false;
-      const previous = tap.current;
-      cancelTap();
       if (event.detail === 0) {
+        cancelTap();
         toggleChrome();
-      } else if (
-        previous?.mouse === mouse &&
-        (mouse ? event.detail === 2 : distance(at, previous.point) < 32)
-      ) {
-        if (previous.timer === undefined) toggleChrome();
-        toggleZoom(at);
       } else {
-        const next: Tap = { point: at, mouse };
-        next.timer = setTimeout(() => {
-          // The platform may still count a second mouse click after this timer fires.
-          if (mouse) next.timer = undefined;
-          else tap.current = undefined;
-          toggleChrome();
-        }, TAP_DELAY_MS);
-        tap.current = next;
+        imageTap(point(event), pressed?.mouse ?? false, event.detail);
       }
     },
   };

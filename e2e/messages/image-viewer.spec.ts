@@ -10,7 +10,22 @@ async function transform(image: Locator) {
 
 const more = (page: Page) => page.getByRole('button', { name: 'More actions', exact: true });
 const zoomFit = (page: Page) => page.getByRole('menuitem', { name: /^Fit image/ });
+const fitPill = (page: Page) => page.getByRole('button', { name: 'Fit image', exact: true });
 const close = (page: Page) => page.getByRole('button', { name: 'Close', exact: true });
+
+/** One finger from `fromX` to `toX` at mid-height, in moves of 16 px as a finger makes them. */
+const swipe = async (page: Page, fromX: number, toX: number) => {
+  const session = await page.context().newCDPSession(page);
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
+    session.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: x === undefined ? [] : [{ id: 1, x, y: 420 }],
+    });
+  await send('touchStart', fromX);
+  for (let x = fromX + 16; x <= toX; x += 16) await send('touchMove', x);
+  await send('touchEnd');
+  await session.detach();
+};
 
 test.describe('quiet image viewer on phones', { tag: '@webkit' }, () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -66,7 +81,7 @@ test.describe('quiet image viewer on phones', { tag: '@webkit' }, () => {
 test.describe('image viewer touch gestures', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('pinch, continue dragging with one finger, and start another drag', async ({ page }) => {
+  test('pinch, pan, then double-tap to fit and swipe to the previous image', async ({ page }) => {
     await page.goto('/e2e/fixtures/image-viewer.html?phone');
     const image = page.getByRole('img', { name: 'Test image' });
     await expect(image).toBeVisible();
@@ -98,11 +113,41 @@ test.describe('image viewer touch gestures', () => {
     await expect.poll(async () => (await transform(image)).y).toBeCloseTo(before.y + 10);
     expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
 
-    // Chromium can suppress a tap immediately after a synthetic fling.
-    await more(page).click();
-    await expect(zoomFit(page)).toContainText('200%');
-    await zoomFit(page).click();
+    await page.touchscreen.tap(195, 420);
+    await page.touchscreen.tap(195, 420);
     await expect.poll(() => transform(image)).toEqual({ scale: 1, x: 0, y: 0 });
+    await expect(close(page)).toBeVisible();
+    await swipe(page, 120, 320);
+    await expect(page.locator('#viewer-state')).toHaveText('open 0');
+  });
+
+  test('the Fit image pill resets a small pinch so a swipe can page again', async ({ page }) => {
+    await page.goto('/e2e/fixtures/image-viewer.html?phone');
+    const image = page.getByRole('img', { name: 'Test image' });
+    await expect(image).toBeVisible();
+    const fit = fitPill(page);
+    await expect(fit).toHaveCount(0);
+    const touch = await fingersOn(page);
+    await touch('touchStart', [
+      [1, 150, 400],
+      [2, 250, 400],
+    ]);
+    await touch('touchMove', [
+      [1, 140, 400],
+      [2, 260, 400],
+    ]);
+    await touch('touchEnd', []);
+    await expect.poll(async () => (await transform(image)).scale).toBeCloseTo(1.2);
+
+    await close(page).focus();
+    await page.keyboard.press('Tab');
+    await expect(fit).toBeFocused();
+    await fit.tap();
+    await expect.poll(() => transform(image)).toEqual({ scale: 1, x: 0, y: 0 });
+    await expect(fit).toHaveCount(0);
+    await expect(more(page)).toBeFocused();
+    await swipe(page, 120, 320);
+    await expect(page.locator('#viewer-state')).toHaveText('open 0');
   });
 });
 
@@ -147,19 +192,6 @@ test.describe('phone dismiss gesture', () => {
 test.describe('image viewer left-edge close on phones', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  /** One finger from `fromX` to `toX` at mid-height, in moves of 16 px as a finger makes them. */
-  const swipe = async (page: Page, fromX: number, toX: number) => {
-    const session = await page.context().newCDPSession(page);
-    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
-      session.send('Input.dispatchTouchEvent', {
-        type,
-        touchPoints: x === undefined ? [] : [{ id: 1, x, y: 420 }],
-      });
-    await send('touchStart', fromX);
-    for (let x = fromX + 16; x <= toX; x += 16) await send('touchMove', x);
-    await send('touchEnd');
-    await session.detach();
-  };
   const state = (page: Page) => page.locator('#viewer-state');
 
   test('a swipe from the left edge closes it, and does not also step back', async ({ page }) => {
@@ -274,8 +306,10 @@ test('the desktop viewer is unframed and its chrome never moves the picture', as
   await image.dblclick();
   await expect.poll(async () => (await transform(image)).scale).toBe(2);
   await expect(close(page)).toBeHidden();
+  await expect(fitPill(page)).toBeHidden();
   await image.click();
   await expect(close(page)).toBeVisible();
+  await expect(fitPill(page)).toBeVisible();
   await more(page).click();
   const zoomIn = dialog.getByRole('menuitem', { name: 'Zoom In' });
   await expect(zoomIn).toBeFocused();
