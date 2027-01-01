@@ -34,8 +34,8 @@ const containsHas = (token: Selector): boolean =>
 const isDocumentRoot = (token: Selector) =>
   token.type === SelectorType.Tag && token.namespace === null && /^(html|body)$/i.test(token.name);
 
-// First-letter and first-line force whole-subtree invalidation, even with a class. The parser
-// treats their legacy single-colon forms as pseudo-classes.
+// First-letter and first-line force whole-subtree invalidation, even with a class.
+// css-what normalizes their legacy single-colon forms to pseudo-elements.
 const isSubtreePseudo = (token: Selector) =>
   (token.type === SelectorType.PseudoElement || token.type === SelectorType.Pseudo) &&
   /^(first-letter|first-line)$/i.test(token.name);

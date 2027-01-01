@@ -107,7 +107,7 @@ ELK in Mermaid
   others, offered under the Eclipse Public License 2.0 or GPL-3.0-or-later. Chat
   takes it under EPL-2.0 and ships it unmodified inside mermaid.min.js. Its
   source is at https://github.com/kieler/elkjs (tag 0.12.0). The license text is
-  in THIRD_PARTY_NOTICES.txt, under the elkjs 0.12.1 that npm installs beside
+  in THIRD_PARTY_NOTICES.txt, under the elkjs 0.12.2 that npm installs beside
   Mermaid, whose license is the same.
 
 Voice-activity detector
