@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { webcrypto } from 'node:crypto';
 import { BroadcastChannel } from 'node:worker_threads';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
+import { createElement, useSyncExternalStore, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   ClientEvent,
@@ -380,7 +380,7 @@ it('commits a late standalone replacement with its early dirty target', async ()
     sender: viewer,
     origin_server_ts: 20,
   };
-  const filler = Array.from({ length: DISK_PAGE }, (_, i) => ({
+  const filler = Array.from({ length: 200 }, (_, i) => ({
     ...raw(active, `$middle-${i}`, 'filler'),
     origin_server_ts: 1,
   }));
@@ -423,6 +423,7 @@ it('commits a late standalone replacement with its early dirty target', async ()
     undefined,
     admitted
   );
+  const downloadCommitted = deferred<void>();
   const unblock = deferred<void>();
   try {
     await settled(history);
@@ -437,6 +438,7 @@ it('commits a late standalone replacement with its early dirty target', async ()
       this: store.RecallKeywordHistoryAccess,
       ...args
     ) {
+      await downloadCommitted.promise;
       const result = await roomWork.apply(this, args);
       const ids = result[1].map(({ id }) => id);
       if (ids.includes(edit.event_id) && !ids.includes(original.event_id)) {
@@ -446,16 +448,31 @@ it('commits a late standalone replacement with its early dirty target', async ()
       return result;
     });
     const replay = vi.spyOn(access, 'sourcePage');
+    const send = vi.spyOn(history.worker, 'send');
+    const commitSizes = () =>
+      send.mock.calls.flatMap(([work]) => (work.action === 'commit' ? [work.dirty.length] : []));
     const saved = source.persistRoomEventCacheSnapshot({
       sessionId: session,
       room: room!,
-      events: [...filler, edit, foreign].map((row) => new MatrixEvent(row)),
+      events: [edit, foreign].map((row) => new MatrixEvent(row)),
       save: saveRoomEventsToCacheCommitted,
     });
     expect(saved.rawEvents).toContainEqual(edit);
     expect(saved.rawEvents.map(({ event_id }) => event_id)).not.toContain(original.event_id);
     expect(await saved.write).toBe(true);
-    await vi.waitFor(() => expect(remaining).toContain(edit.event_id));
+    // Accumulate a real download page alongside the standalone edit journal.
+    const download = await source.persistRoomChunkWithPreferLive({
+      mx,
+      sessionId: session,
+      room: room!,
+      chunk: filler,
+      offlineProgressPatch: (_, savedEvents) => ({ exhausted: true, savedEvents }),
+    });
+    expect(download?.pageEvents).toHaveLength(200);
+    downloadCommitted.resolve();
+    await vi.waitFor(() => expect(remaining ?? []).toContain(edit.event_id));
+    expect(commitSizes()).toEqual([200]);
+    expect(remaining).toHaveLength(3);
 
     expect(await searchRanks(history, parseRecallQuery('obsolete'), false)).toEqual([]);
     expect(history.semanticCurrent(old)).toBe(false);
@@ -480,6 +497,7 @@ it('commits a late standalone replacement with its early dirty target', async ()
       expect(state?.cursor).toBeNull();
       expect(dirty).toEqual([]);
     });
+    expect(commitSizes()).toEqual([200, 3]);
     expect(replay).not.toHaveBeenCalled();
     expect(history.entries.size).toBe(0);
     expect(await searchRanks(history, parseRecallQuery('obsolete'), false)).toEqual([]);
@@ -487,10 +505,228 @@ it('commits a late standalone replacement with its early dirty target', async ()
       { key },
     ]);
   } finally {
+    downloadCommitted.resolve();
     unblock.resolve();
     history.stop();
   }
 });
+
+it.each([true, false])(
+  'keeps the displayed disk winner through both reads interrupted by one unrelated redaction only with admission (%s)',
+  async (admitted) => {
+    const session = `persistent-palette-survivor-${admitted}`;
+    const {
+      mx,
+      rooms: [room],
+    } = fakeClient([active]);
+    const kept = raw(active, '$kept', 'A spark behind some blue glass.');
+    const under = raw(active, '$under', 'A spark in the blue display.');
+    const redaction = {
+      ...raw(active, '$redaction', ''),
+      type: 'm.room.redaction',
+      redacts: under.event_id,
+    };
+    const key = recallTargetKey('message', active, kept.event_id);
+    const underKey = recallTargetKey('message', active, under.event_id);
+    const query = parseRecallQuery('blue spark');
+    await saveRoomEventsToCacheCommitted(session, active, [kept, under]);
+    const callbacks = new Set<() => void>();
+    const subscribe = (callback: () => void) => {
+      callbacks.add(callback);
+      return () => {
+        callbacks.delete(callback);
+      };
+    };
+    let revision = 0;
+    const history = start(mx, session, () => {
+      revision++;
+      callbacks.forEach((cb) => cb());
+    });
+    const getSnapshot = () => revision;
+    vi.spyOn(recallRuntime, 'useRecallRuntime').mockImplementation(function useTestRecallRuntime() {
+      return { runtime: { history }, revision: useSyncExternalStore(subscribe, getSnapshot) };
+    });
+    await settled(history);
+    const idle: IdleRequestCallback[] = [];
+    const runIdle = () => {
+      const next = idle.shift();
+      if (!next) throw new Error('No idle work');
+      next({ didTimeout: true, timeRemaining: () => 0 });
+    };
+    vi.stubGlobal('requestIdleCallback', (callback: IdleRequestCallback) => idle.push(callback));
+    const held = (await history.resolve([key], true)).get(key)!;
+    expect(history.entries.has(key)).toBe(false);
+    const palette = renderHook(() => useCommandPaletteRecall(query, true, false), {
+      wrapper: wrapRecall(mx, false),
+    });
+    const ids = () => palette.result.current?.items.map(({ id }) => id);
+    const reads = [deferred<void>(), deferred<void>()];
+    const releaseDisk = deferred<void>();
+    const releasePublication = deferred<void>();
+    try {
+      await waitFor(() => expect(ids()).toEqual(expect.arrayContaining([underKey, key])));
+      const resolve = history.resolve;
+      const afterRedaction = deferred<void>();
+      const redactedRead = vi.spyOn(history, 'resolve').mockImplementation(async (...args) => {
+        const rows = await resolve(...args);
+        if (args[0].length === 1 && args[0][0] === key && rows.has(key)) afterRedaction.resolve();
+        return rows;
+      });
+      await act(async () => {
+        const event = new MatrixEvent(redaction);
+        await room!.addLiveEvents([event], { addToState: false });
+        mx.emit(ClientEvent.Event, event);
+        expect(await saveRoomEventsToCacheCommitted(session, active, [redaction])).toBe(true);
+      });
+      // The removed row disappears at render time, before the redaction refresh has settled.
+      await act(async () => {
+        await afterRedaction.promise;
+      });
+      redactedRead.mockRestore();
+      await waitFor(() => expect(ids()).toEqual([key]));
+      expect(idle).toHaveLength(1);
+      const access = store.RecallKeywordHistoryAccess.prototype;
+      const hydrate = access.hydrateWinners;
+      const readKeys: string[][] = [];
+      vi.spyOn(access, 'hydrateWinners').mockImplementation(async function (
+        this: store.RecallKeywordHistoryAccess,
+        ...args
+      ) {
+        const rows = await hydrate.apply(this, args);
+        if (args[3]) {
+          const gate = reads[readKeys.length];
+          readKeys.push([...rows.keys()]);
+          if (gate) await gate.promise;
+        }
+        return rows;
+      });
+      const reconcile = access.reconcileSources;
+      let advanced = false;
+      let committed = false;
+      let postCommit = false;
+      let diskArmed = false;
+      const send = history.worker.send;
+      vi.spyOn(history.worker, 'send').mockImplementation(async (work) => {
+        const result = await send(work);
+        if (work.action === 'commit' && result?.state) committed = true;
+        return result;
+      });
+      vi.spyOn(access, 'reconcileSources').mockImplementation(async function (
+        this: store.RecallKeywordHistoryAccess,
+        ...args
+      ) {
+        const rows = await reconcile.apply(this, args);
+        if (committed) {
+          postCommit = true;
+          await releasePublication.promise;
+        } else if (diskArmed) {
+          advanced = true;
+          await releaseDisk.promise;
+        }
+        return rows;
+      });
+      await act(async () => {
+        runIdle();
+        await vi.waitFor(() => expect(idle).toHaveLength(1));
+      });
+      await waitFor(() => expect(readKeys).toEqual([[key]]));
+      expect(idle).toHaveLength(1);
+      diskArmed = true;
+      const before = revision;
+      act(runIdle);
+      await waitFor(() => expect(advanced).toBe(true));
+      await act(async () => {
+        reads[0]!.resolve();
+      });
+      await waitFor(() => expect(readKeys).toEqual([[key], [key]]));
+      await act(async () => {
+        releaseDisk.resolve();
+      });
+      await waitFor(() => expect(postCommit).toBe(true));
+      expect(revision).toBe(before);
+      const check = admitted
+        ? undefined
+        : vi.spyOn(store, 'readRecallAccountAdmission').mockRejectedValue(new Error('Read failed'));
+      await act(async () => {
+        reads[1]!.resolve();
+      });
+      if (check) {
+        expect(check).toHaveBeenCalledTimes(1);
+        check.mockRestore();
+      }
+      expect(history.current(held)).toBe(true);
+      expect(await searchRanks(history, query, false)).toMatchObject([{ key }]);
+      expect(ids()).toEqual(admitted ? [key] : []);
+    } finally {
+      reads.forEach((read) => read.resolve());
+      releaseDisk.resolve();
+      releasePublication.resolve();
+      palette.unmount();
+      history.stop();
+    }
+  }
+);
+
+it.each([true, false])(
+  'keeps held RAM authority after promotion only with identical disk evidence (%s)',
+  async (identical) => {
+    const session = `persistent-held-ram-handoff-${identical}`;
+    const { mx } = fakeClient([active]);
+    const kept = raw(active, '$kept', 'A spark behind some blue glass.');
+    const under = raw(active, '$under', 'A spark in the blue display.');
+    const keptKey = recallTargetKey('message', active, kept.event_id);
+    const query = parseRecallQuery('blue spark');
+    await saveRoomEventsToCacheCommitted(session, active, [kept, under]);
+    const used = vi
+      .spyOn(dbStore, 'readSessionTotalCachedBytes')
+      .mockResolvedValue(Math.floor(getCacheStoreByteBudget() * 0.95));
+    const history = start(mx, session);
+    try {
+      await vi.waitFor(() =>
+        expect(history.coverage()).toMatchObject({ warming: false, limited: true })
+      );
+      expect(await searchRanks(history, query, false)).toHaveLength(2);
+      const held = (await history.resolve([keptKey], true)).get(keptKey)!;
+      expect(held).toBe(history.entries.get(keptKey));
+      expect(history.current(held)).toBe(true);
+      const access = store.RecallKeywordHistoryAccess.prototype;
+      const hydrate = access.hydrateWinners;
+      const proof = identical
+        ? undefined
+        : vi.spyOn(access, 'hydrateWinners').mockImplementation(async function (
+            this: store.RecallKeywordHistoryAccess,
+            ...args
+          ) {
+            const rows = await hydrate.apply(this, args);
+            const row = rows.get(keptKey);
+            if (row) rows.set(keptKey, { ...row, evidenceStamp: 'different evidence' });
+            return rows;
+          });
+      const now = Date.now();
+      vi.spyOn(Date, 'now').mockReturnValue(now + 6000);
+      used.mockResolvedValue(0);
+      const redaction = {
+        ...raw(active, '$redaction', ''),
+        type: 'm.room.redaction',
+        redacts: under.event_id,
+      };
+      mx.emit(ClientEvent.Event, new MatrixEvent(redaction));
+      expect(await saveRoomEventsToCacheCommitted(session, active, [redaction])).toBe(true);
+      await settled(history);
+      proof?.mockRestore();
+      expect(history.entries.has(keptKey)).toBe(false);
+      const durable = (await history.resolve([keptKey], true)).get(keptKey)!;
+      expect(durable).toEqual(held);
+      expect(history.current(durable)).toBe(true);
+      expect(await searchRanks(history, query, false)).toMatchObject([{ key: keptKey }]);
+      expect(history.current(held)).toBe(identical);
+      await deleteRoomEventsFromCache(session, active, [kept.event_id]);
+      expect(history.current(held)).toBe(false);
+    } finally {
+      history.stop();
+    }
+  }
+);
 
 it('keeps held palette winners in order across unrelated room work, but not across revision or erasure', async () => {
   const session = 'persistent-held-palette';
@@ -3066,6 +3302,7 @@ it('projects unfinished source and dirty pages in RAM without advancing durable 
   const used = vi
     .spyOn(dbStore, 'readSessionTotalCachedBytes')
     .mockResolvedValue(Math.floor(getCacheStoreByteBudget() * 0.95) - 1);
+  const dirtyPage = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'dirtyPage');
   const history = start(fakeClient([quiet, active]).mx, session);
   const terms = [
     ['retained', 1],
@@ -3085,6 +3322,7 @@ it('projects unfinished source and dirty pages in RAM without advancing durable 
       { timeout: 3000 }
     );
     const ram = await results();
+    expect(dirtyPage).toHaveBeenCalledExactlyOnceWith(quiet, DISK_PAGE, expect.any(String));
     expect(await searchRanks(history, parseRecallQuery('outdated'), false)).toEqual([]);
     expect(history.coverage()).toMatchObject({ partial: true, limited: true, warming: false });
     const db = (await openCacheStore(session))!;

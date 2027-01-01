@@ -166,14 +166,26 @@ export function startRecallHistory(
   const keywordActive = () => !signal.aborted && (keywordConsent?.current() ?? true);
   const rooms = new Map<string, RoomScan>();
   const fenced = new Set<string>();
-  let admissionCheck: Promise<void> | undefined;
+  let admissionCheck: Promise<boolean> | undefined;
   const scrubbed = new WeakSet<Room>();
   const entries = new Map<string, RecallEntry>();
-  const hydrated = new WeakMap<RecallEntry, { scan: RoomScan; manifest: string; epoch?: number }>();
+  const hydrated = new WeakMap<
+    RecallEntry,
+    { scan: RoomScan; manifest?: string; epoch?: number }
+  >();
   // Track published rows weakly; one-use scans carry only their snapshot epoch.
   const collectHeld = new FinalizationRegistry<[RoomScan['held'], WeakRef<RecallEntry>]>(
     ([held, ref]) => held.delete(ref)
   );
+  const trackHeld = (scan: RoomScan, entry: RecallEntry) => {
+    const ref = new WeakRef(entry);
+    scan.held.add(ref);
+    collectHeld.register(entry, [scan.held, ref], ref);
+  };
+  const heldInRam = (scan: RoomScan, entry: RecallEntry) => {
+    const authority = hydrated.get(entry);
+    return authority?.scan === scan && authority.manifest === undefined;
+  };
   const visitHeld = (scan: RoomScan, retire = (_entry: RecallEntry) => true) => {
     for (const ref of scan.held) {
       const entry = ref.deref();
@@ -239,7 +251,12 @@ export function startRecallHistory(
     }
     if (keys.length) void worker.send({ action: 'update', puts: [], removes: [], mask: keys });
   };
-  const unmask = (scan: RoomScan, ids: string[], keepRam: ReadonlySet<string>) => {
+  const unmask = (
+    scan: RoomScan,
+    ids: ReadonlySet<string>,
+    keepRam: ReadonlySet<string>,
+    handoff: (entry: RecallEntry) => string | undefined
+  ) => {
     const retired: string[] = [];
     for (const id of ids) {
       const masked = scan.masked.delete(id);
@@ -254,8 +271,13 @@ export function startRecallHistory(
       scan.detached.delete(id);
       scan.liveTitles.delete(id);
       for (const key of keywordKeys(scan.room.roomId, id)) {
-        if (keepRam.has(id) && entries.get(key)?.encrypted) continue;
-        if (!masked && !entries.has(key)) continue;
+        const entry = entries.get(key);
+        if (keepRam.has(id) && entry?.encrypted) continue;
+        if (!masked && !entry) continue;
+        if (entry && heldInRam(scan, entry)) {
+          const manifest = handoff(entry);
+          if (manifest !== undefined) hydrated.set(entry, { scan, manifest });
+        }
         remove(scan, key);
         removes.add(key);
         retired.push(key);
@@ -482,9 +504,9 @@ export function startRecallHistory(
   };
   const revalidateMembership = () => {
     if (admissionCheck) return admissionCheck;
-    const check: Promise<void> = readRecallAccountAdmission(sessionId)
+    const check: Promise<boolean> = readRecallAccountAdmission(sessionId)
       .then((admission) => {
-        if (!admission || signal.aborted || admissionCheck !== check) return;
+        if (!admission || signal.aborted || admissionCheck !== check) return false;
         const { losses, encrypted } = admission;
         const next = new Set(losses.map(({ roomId }) => roomId));
         let changed = false;
@@ -507,8 +529,9 @@ export function startRecallHistory(
           if (rooms.has(id) && scrubPlaintextRoom(id)) changed = true;
         }
         if (changed) refreshRooms();
+        return !signal.aborted && admissionCheck === check;
       })
-      .catch(() => undefined)
+      .catch(() => false)
       .finally(() => {
         if (admissionCheck === check) admissionCheck = undefined;
       });
@@ -595,7 +618,7 @@ export function startRecallHistory(
   const process = async (
     scan: RoomScan,
     ids: string[],
-    mode?: DurableBatch | 'pressure' | 'ram'
+    mode?: DurableBatch | 'pressure' | 'ram' | 'rebase'
   ) => {
     const pressure = mode === 'pressure';
     const ram = mode === 'ram';
@@ -905,9 +928,19 @@ export function startRecallHistory(
         : [];
     if (!projectionCurrent()) return requeue();
     if (disk && !pressure && !ram) mask(scan, [...dirty, ...consumed.map(({ seen }) => seen.id)]);
+    const retained = mode === 'rebase' ? new Set<string>() : undefined;
+    if (retained) {
+      // A pre-commit reconciliation can reproject an identical RAM winner before promotion.
+      projected = projected.filter((next) => {
+        const entry = entries.get(next.key);
+        if (!entry || !heldInRam(scan, entry) || !sameEntry(entry, next)) return true;
+        retained.add(entry.key);
+        return false;
+      });
+    }
     for (const id of ramIds ?? dirty)
       for (const key of keywordKeys(roomId, id))
-        if (!ram || entries.get(key)?.encrypted) remove(scan, key);
+        if (!retained?.has(key) && (!ram || entries.get(key)?.encrypted)) remove(scan, key);
     const updates = projected.map(recallPut);
     if (updates.length || removes.size) {
       const result = await update(updates, !!disk);
@@ -1024,7 +1057,11 @@ export function startRecallHistory(
     const held = new Set(
       [...scan.held].flatMap((ref) => {
         const entry = ref.deref();
-        return entry && (!ids || ids.has(entry.eventId)) ? [entry] : [];
+        return entry &&
+          hydrated.get(entry)?.manifest !== undefined &&
+          (!ids || ids.has(entry.eventId))
+          ? [entry]
+          : [];
       })
     );
     if (!held.size) return;
@@ -1186,12 +1223,26 @@ export function startRecallHistory(
       })
     );
     if (!roomCurrent(scan) || epoch !== scan.epoch) return false;
-    const retired = unmask(scan, [...clean], keepRam);
+    const retired = unmask(scan, clean, keepRam, (entry) => {
+      // Only a held RAM row proven identical in the current clean manifest can inherit authority.
+      if (
+        scan.disk === disk &&
+        disk.conflict !== 'epoch' &&
+        manifest === disk.state.epoch &&
+        sameEntry(entry, docs?.get(entry.key)) &&
+        !blocked(entry.eventId) &&
+        entry.sourceIds.every((id) => !blocked(id) && (!scan.masked.has(id) || clean.has(id)))
+      )
+        return manifest;
+      return undefined;
+    });
     // The accepted posting replaces the overlay, regardless of which tab committed it.
     if (scan.ready && manifest === disk.state.epoch && retired.length) onDurableKeys?.(retired);
     // A newly committed relation can supersede RAM even when the live original still matches.
     if (rebase.length)
-      return (await process(scan, rebase)) && reconcile(scan, rebase, false, manifest, true);
+      return (
+        (await process(scan, rebase, 'rebase')) && reconcile(scan, rebase, false, manifest, true)
+      );
     if (!project) return true;
     const remaining = changedIds.filter((id) => !clean.has(id));
     if (remaining.length && !(await process(scan, remaining))) return false;
@@ -1261,7 +1312,8 @@ export function startRecallHistory(
       // Consume this wakeup before reading. A newer wakeup can arrive during reconciliation or ack.
       const check = disk.check;
       disk.check = false;
-      const [basis, dirty] = await store.roomWork(roomId, DISK_PAGE);
+      // Replay committed dirty work at the same granularity as a downloaded history page.
+      const [basis, dirty] = await store.roomWork(roomId, PAGE);
       if (!roomCurrent(scan)) return false;
       if (!basis || basis.signature !== disk.state.signature) {
         await fallback(scan);
@@ -1337,7 +1389,7 @@ export function startRecallHistory(
       if (pressure.dirtyAfter !== null && dirty.length) {
         const rows =
           pressure.dirtyAfter === undefined
-            ? dirty
+            ? dirty.slice(0, DISK_PAGE)
             : await store.dirtyPage(roomId, DISK_PAGE, pressure.dirtyAfter);
         if (!roomCurrent(scan)) return false;
         const ids = rows.map(({ id }) => id);
@@ -1622,7 +1674,7 @@ export function startRecallHistory(
   };
   const semanticCurrent = (entry: RecallEntry) =>
     !entry.encrypted && rooms.get(entry.roomId)?.confirmed === true && current(entry);
-  const storageSnapshot = (hold = false, onStale?: (key: string) => void) => {
+  const storageSnapshot = (hold = false) => {
     const selected = new Map<string, { scan: RoomScan; epoch: number; manifest: string }>();
     let store: RecallKeywordHistoryAccess | undefined;
     for (const scan of rooms.values()) {
@@ -1632,7 +1684,10 @@ export function startRecallHistory(
       selected.set(scan.room.roomId, { scan, epoch: scan.epoch, manifest: scan.disk.state.epoch });
     }
     const manifests = new Map([...selected].map(([id, { manifest }]) => [id, manifest]));
-    const accept = (entry: RecallEntry) => {
+    const accept = (
+      entry: RecallEntry,
+      onStale?: (key: string, interrupted?: RecallEntry) => void
+    ) => {
       const authority = selected.get(entry.roomId);
       if (
         authority &&
@@ -1642,15 +1697,20 @@ export function startRecallHistory(
         const { scan, manifest } = authority;
         hydrated.set(entry, hold ? { scan, manifest } : authority);
         if (current(entry)) {
-          if (hold) {
-            const ref = new WeakRef(entry);
-            scan.held.add(ref);
-            collectHeld.register(entry, [scan.held, ref], ref);
-          }
+          if (hold) trackHeld(scan, entry);
           return entry;
         }
         hydrated.delete(entry);
-      } else if (authority) onStale?.(entry.key);
+      } else if (authority && onStale) {
+        const { scan, manifest } = authority;
+        // Report the read as evidence, not as authority to publish a new row.
+        const interrupted =
+          keywordActive() &&
+          roomCurrent(scan) &&
+          scan.disk?.state.epoch === manifest &&
+          scan.disk.conflict !== 'epoch';
+        onStale(entry.key, interrupted ? entry : undefined);
+      }
       return undefined;
     };
     return { store, manifests, accept, selected };
@@ -1701,9 +1761,14 @@ export function startRecallHistory(
     [...rooms.values()]
       .filter((scan) => roomCurrent(scan) && scan.confirmed && scan.ready)
       .map((scan) => scan.room.roomId);
-  const resolve = async (keys: string[], context = false, onStale?: (key: string) => void) => {
+  const resolve = async (
+    keys: string[],
+    context = false,
+    onStale?: (key: string, interrupted?: RecallEntry) => void
+  ) => {
     if (!keywordActive()) return new Map<string, RecallEntry>();
-    const { store, manifests, accept, selected } = storageSnapshot(context || !!onStale, onStale);
+    const hold = context || !!onStale;
+    const { store, manifests, accept, selected } = storageSnapshot(hold);
     try {
       const rows = store
         ? await store.hydrateWinners(manifests, keys, (key) => entries.get(key), context)
@@ -1711,11 +1776,27 @@ export function startRecallHistory(
             const entry = entries.get(key);
             return entry ? [[key, entry] as const] : [];
           });
-      await revalidateMembership();
+      const admitted = await revalidateMembership();
+      const stale: typeof onStale =
+        onStale && ((key, interrupted) => onStale(key, admitted ? interrupted : undefined));
       return new Map(
         [...rows].flatMap(([key, entry]) => {
-          const eligible = entries.get(key) === entry ? current(entry) : !!accept(entry);
-          return eligible ? [[key, entry] as const] : [];
+          if (entries.get(key) !== entry)
+            return accept(entry, stale) ? [[key, entry] as const] : [];
+          if (!current(entry)) return [];
+          const scan = selected.get(entry.roomId)?.scan;
+          if (
+            hold &&
+            admitted &&
+            scan &&
+            roomCurrent(scan) &&
+            !entry.encrypted &&
+            !hydrated.has(entry)
+          ) {
+            hydrated.set(entry, { scan });
+            trackHeld(scan, entry);
+          }
+          return [[key, entry] as const];
         })
       );
     } catch {
@@ -1792,7 +1873,7 @@ export function startRecallHistory(
       const [raw, redacted, currentRow] = await Promise.all([
         scan.sources.read(entry.sourceIds),
         readCachedRedactedEventIds(sessionId, entry.roomId, entry.sourceIds),
-        scan.disk && hydrated.has(entry)
+        scan.disk && hydrated.get(entry)?.manifest !== undefined
           ? diskEntries(scan, [entry.eventId]).then((rows) => sameEntry(entry, rows.get(entry.key)))
           : undefined,
       ]);

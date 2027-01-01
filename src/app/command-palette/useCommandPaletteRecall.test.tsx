@@ -109,7 +109,7 @@ const renderRecall = (
     },
     resolve: async (keys) =>
       new Map(keys.flatMap((key) => (entries.has(key) ? [[key, entries.get(key)!] as const] : []))),
-    revalidateMembership: async () => {},
+    revalidateMembership: async () => true,
     semanticRooms: () => [],
     semanticCandidates: async () => ({ entries: [], next: undefined }),
     current: (entry) => entries.get(entry.key) === entry && !stale.has(entry),
@@ -630,3 +630,41 @@ it('retains an earlier rank until its current text stops matching', async () => 
   rerender();
   await waitFor(() => expect(result.current.recall?.items).toHaveLength(0));
 });
+
+it.each([
+  ['interrupted', 'interrupted', true],
+  ['missing', 'interrupted', false],
+  ['interrupted', 'missing', false],
+  ['wrong stamp', 'interrupted', false],
+  ['interrupted', 'wrong timestamp', false],
+  ['different rank', 'different rank', false],
+] as const)(
+  'after %s then %s hydration, retains only a confirmed previous winner',
+  async (first, second, keep) => {
+    const { result, rerender, index, history } = renderRecall([]);
+    await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+    const newcomer = { ...reply, eventId: '$new', key: recallTargetKey('message', ROOM, '$new') };
+    history.entries.set(newcomer.key, newcomer);
+    const replacement = { ...reply, stamp: 'other revision' };
+    index.update([
+      recallPut(newcomer),
+      ...(first === 'different rank' ? [recallPut(replacement)] : []),
+    ]);
+    let attempt = 0;
+    vi.spyOn(history, 'resolve').mockImplementation(async (keys, _, stale) => {
+      const mode = [first, second][attempt++];
+      expect(keys).toEqual(expect.arrayContaining([reply.key, newcomer.key]));
+      stale?.(newcomer.key, newcomer);
+      if (mode === 'interrupted') stale?.(reply.key, reply);
+      if (mode === 'different rank') stale?.(reply.key, replacement);
+      if (mode === 'wrong stamp') stale?.(reply.key, replacement);
+      if (mode === 'wrong timestamp')
+        stale?.(reply.key, { ...reply, timestamp: reply.timestamp + 1 });
+      return new Map();
+    });
+    vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 1 });
+    await act(async () => rerender());
+    expect(attempt).toBe(2);
+    expect(result.current.recall?.items.map(({ id }) => id)).toEqual(keep ? [reply.key] : []);
+  }
+);

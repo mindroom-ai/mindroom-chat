@@ -80,14 +80,14 @@ function mergeWinners<R extends RecallRank>(
   entries: Map<string, RecallEntry>,
   current: (entry: RecallEntry) => boolean,
   limit: number,
-  rejected?: ReadonlySet<string>
+  canKeep?: (key: string, entry?: RecallEntry) => boolean
 ) {
   const next = new Map(ranks.map((hit) => [hit.key, hit]));
   for (const hit of previous?.ranks ?? []) {
     if (next.size >= limit) break;
     if (
       !next.has(hit.key) &&
-      !rejected?.has(hit.key) &&
+      (!canKeep || canKeep(hit.key, previous?.entries.get(hit.key))) &&
       keepWinner(hit.key, previous?.entries, entries, current)
     )
       next.set(hit.key, hit);
@@ -158,25 +158,38 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
     if (!history || !text) return;
     let current = true;
     const warming = latestWarming();
-    const rejected = new Set<string>();
+    const checked = new Map<string, RecallEntry | undefined>();
     const search = async (retry: boolean): Promise<void> => {
       const result = await history.search(parsed, titlesOnly, retry && activate);
       if (!current) return;
       const keys = result?.ranks.map(({ key }) => key) ?? [];
+      const interrupted = new Map<string, RecallEntry>();
       const entries = keys.length
-        ? await history.resolve(keys, true)
+        ? await history.resolve(keys, true, (key, entry) => {
+            if (entry) interrupted.set(key, entry);
+          })
         : new Map<string, RecallEntry>();
       if (!current) return;
+      let rerank = false;
       const ranks = (result?.ranks ?? []).filter((hit) => {
+        const matches = (entry?: RecallEntry) =>
+          entry && entry.stamp === result?.stamps.get(hit.key) && entry.timestamp === hit.ts;
         const entry = entries.get(hit.key);
-        if (entry && entry.stamp === result?.stamps.get(hit.key) && entry.timestamp === hit.ts)
-          return true;
-        rejected.add(hit.key);
-        return false;
+        const accepted = !!matches(entry);
+        const read = entry ?? interrupted.get(hit.key);
+        // An interruption can confirm an earlier winner, but cannot undo a definite miss.
+        checked.set(
+          hit.key,
+          matches(read) && (!checked.has(hit.key) || matches(checked.get(hit.key)))
+            ? read
+            : undefined
+        );
+        rerank ||= !accepted;
+        return accepted;
       });
       // A peer or overlay can change a winner between reads. Re-rank to fill the cutoff,
       // rather than showing mismatched text or silently dropping a still-matching winner.
-      if (retry && rejected.size) return search(false);
+      if (retry && rerank) return search(false);
       setLexical((previous) => ({
         key,
         ranks: mergeWinners(
@@ -185,7 +198,13 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
           entries,
           history.current,
           100,
-          rejected
+          (id, entry) => {
+            const read = checked.get(id);
+            return (
+              !checked.has(id) ||
+              (!!read && read.stamp === entry?.stamp && read.timestamp === entry.timestamp)
+            );
+          }
         ),
         entries,
         warming,
