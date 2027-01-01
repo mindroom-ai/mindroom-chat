@@ -84,7 +84,8 @@ const emit = (listeners: Map<string, Set<Listener>>, eventName: string) => {
   listeners.get(eventName)?.forEach((listener) => listener());
 };
 
-const createActiveElement = (): Pick<Element, 'getAttribute' | 'nodeName'> => ({
+const createActiveElement = (): Pick<Element, 'closest' | 'getAttribute' | 'nodeName'> => ({
+  closest: vi.fn(() => null),
   getAttribute: vi.fn(() => null),
   nodeName: 'TEXTAREA',
 });
@@ -105,7 +106,7 @@ const installViewportTestEnv = ({
   let visualViewportHeight = 800;
   let visualViewportOffsetTop = 0;
   let visualViewportScale = 1;
-  let activeElement: Pick<Element, 'getAttribute' | 'nodeName'> | undefined;
+  let activeElement: Pick<Element, 'closest' | 'getAttribute' | 'nodeName'> | undefined;
   const animationFrames = new Map<number, FrameRequestCallback>();
 
   const style = {
@@ -483,6 +484,71 @@ describe('useMobileKeyboardViewportFix', () => {
       renderer?.unmount();
     });
   });
+
+  it.each(['keyboardDidHide', 'pageshow'])(
+    'restores a native reply on rotation but clears it on %s at the same shortened width',
+    async (restEvent) => {
+      const env = installViewportTestEnv({
+        isNativePlatform: true,
+        keyboardAvailable: true,
+        platform: 'android',
+      });
+      env.setActiveElement('editable');
+      const attributes = new Set<string>();
+      const pane = {
+        matches: (selector: string) => selector === '[data-conversation-pane="active"]',
+        closest: () => document.documentElement,
+        setAttribute: (name: string) => attributes.add(name),
+        removeAttribute: (name: string) => attributes.delete(name),
+      };
+      vi.mocked(document.activeElement!.closest).mockReturnValue({
+        closest: () => ({ parentElement: pane }),
+      } as unknown as Element);
+      const marked = () => attributes.has('data-phone-thread-reply');
+      const setLayout = (width: number, height: number) => {
+        Object.defineProperty(document.documentElement, 'clientWidth', {
+          configurable: true,
+          value: width,
+        });
+        env.setInnerHeight(height);
+      };
+      const resize = async (event: string, width: number, height: number, visual = height) => {
+        setLayout(width, height);
+        env.setVisualViewportHeight(visual);
+        await act(async () => env.emitWindow(event));
+      };
+      setLayout(390, 800);
+      let renderer: ReturnType<typeof create> | undefined;
+      await act(async () => {
+        renderer = create(React.createElement(TestViewportHook));
+      });
+      try {
+        await resize('resize', 390, 480);
+        expect(marked()).toBe(true);
+        await resize('orientationchange', 800, 260);
+        expect(marked()).toBe(false);
+        await resize('orientationchange', 390, 480);
+        expect(marked()).toBe(true);
+        expect(env.styleValues.get('--app-height')).toBe('480px');
+        expect(env.styleValues.get('--app-viewport-offset-top')).toBe('0px');
+
+        await act(async () => {
+          if (restEvent === 'pageshow') env.emitWindow(restEvent);
+          else env.emitKeyboard(restEvent);
+        });
+        expect(marked()).toBe(false);
+        expect(env.styleValues.get('--app-height')).toBe('480px');
+
+        await resize('orientationchange', 390, 480);
+        expect(marked()).toBe(false);
+        await resize('resize', 390, 800, 480);
+        expect(marked()).toBe(false);
+        expect(env.styleValues.get('--app-height')).toBe('800px');
+      } finally {
+        await act(async () => renderer?.unmount());
+      }
+    }
+  );
 
   it.each(['orientationchange', 'pageshow'])(
     'uses native layout height after %s when visualViewport is stale',
