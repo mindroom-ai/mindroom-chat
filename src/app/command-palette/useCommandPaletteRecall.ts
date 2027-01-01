@@ -21,6 +21,7 @@ import {
   getCrossRoomThreadIndexKey,
 } from '../threads/cross-room/crossRoomThreadIndex';
 import type { ExecutableCommandPaletteItem } from './commandPaletteItems';
+import type { OpenRecall } from './commandPaletteTypes';
 import { safeSnippetOffset, snippetLeadStart, touchesUnspacedScript } from './snippetLead';
 
 export type CommandPaletteRecall = {
@@ -303,8 +304,9 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       }
       if (threadName !== undefined) threadRootId = rootId;
     }
-    const select = async () => {
+    const select: OpenRecall = async (isCurrent = () => true) => {
       await history.revalidateMembership();
+      if (!isCurrent()) return false;
       const opened = await open(
         entry.roomId,
         {
@@ -312,9 +314,9 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
           threadRootId,
           ...(entry.kind === 'title' ? { threadTitle: true } : {}),
         },
-        { knownTarget: true, authorize: () => history.current(entry) }
+        { knownTarget: true, authorize: () => isCurrent() && history.current(entry) }
       );
-      if (!opened) setUnavailable(key);
+      if (!opened && isCurrent()) setUnavailable(key);
       return opened;
     };
     const row = {

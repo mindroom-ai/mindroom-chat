@@ -19,6 +19,7 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../threads/cross-room/crossRoomThreadIndex';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
 
@@ -600,6 +601,39 @@ it('routes the reply when its root was not downloaded', async () => {
   const { expectLabel, openReply } = renderRecall([]);
   await waitFor(() => expectLabel(''));
   await openReply();
+});
+
+it.each([
+  { activation: 'current', cancelled: false, removed: false },
+  { activation: 'query changed', cancelled: true, removed: false },
+  { activation: 'cancelled and removed', cancelled: true, removed: true },
+  { activation: 'current but removed', cancelled: false, removed: true },
+])('rechecks deferred selection admission when $activation', async ({ cancelled, removed }) => {
+  const stale = new Set<RecallEntry>();
+  const { history, result, rerender } = renderRecall([], stale);
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  const select = result.current.recall!.items[0]!.openRecall!;
+  const before = result.current.location.pathname;
+  const admission = deferred<boolean>();
+  const revalidate = vi.spyOn(history, 'revalidateMembership').mockReturnValue(admission.promise);
+  let current = true;
+  const opening = select(() => current);
+  expect(revalidate).toHaveBeenCalledOnce();
+  expect(result.current.location.pathname).toBe(before);
+  current = !cancelled;
+  if (cancelled && !removed) await act(async () => rerender('lighthouse'));
+  if (removed) stale.add(reply);
+  const opened = !cancelled && !removed;
+  await act(async () => {
+    admission.resolve(true);
+    expect(await opening).toBe(opened);
+  });
+  expect(result.current.location.pathname).toBe(
+    opened ? getHomeRoomPath(ROOM, reply.eventId) : before
+  );
+  expect(result.current.recall?.note).toBe(
+    !cancelled && removed ? 'recall.messageUnavailable' : undefined
+  );
 });
 
 it('drops stale context immediately without falling back to another room', async () => {
