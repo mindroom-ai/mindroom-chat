@@ -250,10 +250,14 @@ it('keeps an explicitly targeted workflow visible on a permalink', async () => {
 });
 
 it.each([
-  { saved: '$run2', audited: false },
-  { saved: '$pr', audited: true },
-])('restores $saved on guarded return (audit=$audited)', async ({ saved, audited }) => {
-  if (audited) {
+  { saved: '$run2', auditTiming: 'none' },
+  { saved: '$pr', auditTiming: 'initial' },
+  { saved: '$pr', auditTiming: 'late' },
+  { saved: '$pr', auditTiming: 'late-after-latest' },
+])('restores $saved on guarded return (audit=$auditTiming)', async ({ saved, auditTiming }) => {
+  let audited = auditTiming === 'initial';
+  let deliverAudit: (() => void) | undefined;
+  if (auditTiming !== 'none') {
     const audit = new MatrixEvent({
       type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
       room_id: '!room:example.org',
@@ -275,8 +279,12 @@ it.each([
     });
     const renderState = await import('../useThreadRenderState');
     const read = renderState.useThreadRenderState;
-    vi.spyOn(renderState, 'useThreadRenderState').mockImplementation((options) => {
+    const useAuditedState: typeof read = (options) => {
       const state = read(options);
+      const [hasAudit, setHasAudit] = React.useState(auditTiming === 'initial');
+      deliverAudit = () => setHasAudit(true);
+      audited = hasAudit;
+      if (!audited) return state;
       const { rows, foldedRows, view } = projectThreadSilentRuns(
         state.threadEvents,
         [audit],
@@ -297,7 +305,8 @@ it.each([
         threadEventIndexMapRef: { current: indexes },
         silentRuns: view,
       };
-    });
+    };
+    vi.spyOn(renderState, 'useThreadRenderState').mockImplementation(useAuditedState);
   }
   const place = { eventId: saved, offset: -30 };
   const scrollBy = vi.fn();
@@ -306,6 +315,7 @@ it.each([
     getAttribute: (name: string) => (name === 'data-message-id' ? saved : null),
     getBoundingClientRect: () => ({ top: 100, bottom: 160, height: 60 }),
   };
+  const checkedRow = { getBoundingClientRect: () => ({ top: 230, bottom: 290, height: 60 }) };
   const checked = () => renderer?.root.findAllByProps({ 'data-silent-run-break': '' }) ?? [];
   await openTimeline({
     thread: true,
@@ -319,13 +329,27 @@ it.each([
       querySelectorAll: (selector: string) =>
         !audited && selector === '[data-message-id]' ? [row] : [],
       querySelector: (selector: string) =>
-        audited && selector === '[data-index="3"] [data-silent-run-break]' ? row : null,
+        audited && selector === '[data-index="3"] [data-silent-run-break]' ? checkedRow : null,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       scrollTo: vi.fn(),
       scrollBy,
     },
   });
+  const restoredAt = (top: number) => ({ top: top - place.offset, behavior: 'instant' });
+  expect(scrollBy).toHaveBeenCalledWith(restoredAt(audited ? 230 : 100));
+  if (auditTiming === 'late' || auditTiming === 'late-after-latest') {
+    expect(drawn()).toContain(saved);
+    expect(checked()).toHaveLength(0);
+    if (auditTiming === 'late-after-latest') {
+      const { TimelineViewport } = await import('../TimelineViewport');
+      await act(async () => renderer!.root.findByType(TimelineViewport).props.onJumpToLatest());
+    }
+    scrollBy.mockClear();
+    await act(async () => deliverAudit!());
+    if (auditTiming === 'late') expect(scrollBy).toHaveBeenCalledWith(restoredAt(230));
+    else expect(scrollBy).not.toHaveBeenCalledWith(restoredAt(230));
+  }
   expect(activityButton().props['aria-expanded']).toBe(true);
   expect(drawn()).toContain('$run2');
   if (audited) {
@@ -333,7 +357,6 @@ it.each([
     expect(checked()).toHaveLength(1);
     expect(checked()[0]!.findByType('button').props['aria-expanded']).toBe(false);
   }
-  expect(scrollBy).toHaveBeenCalledWith({ top: 100 - place.offset, behavior: 'instant' });
 });
 
 it.each([false, true])(

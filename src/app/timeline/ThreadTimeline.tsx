@@ -1584,11 +1584,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const getThreadRestoreRow = useCallback(
     (id: string) => {
       const index = threadEventIndexMap.get(id);
-      if (index === undefined) return null;
+      if (index === undefined) return undefined;
       const anchorId = threadEvents[index]?.getId();
       const audit = anchorId ? silentRuns?.breaks.get(anchorId)?.audit : undefined;
-      // A detached audit can replace the saved wake while the reader is away.
-      if (!audit?.runs.some(({ wake }) => wake?.event.getId() === id)) return null;
+      // A detached audit can replace the saved wake while the reader is away or on return.
+      if (!audit?.runs.some(({ wake }) => wake?.event.getId() === id)) return undefined;
       return (
         scrollRef.current?.querySelector<HTMLElement>(
           `[data-index="${index + threadLeadingOffset}"] [data-silent-run-break]`
@@ -1603,7 +1603,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
-    getThreadRestoreRow: restoring ? getThreadRestoreRow : undefined,
+    getThreadRestoreRow,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,
