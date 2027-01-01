@@ -32,7 +32,10 @@ import { VirtualTile } from '../ui/VirtualTile';
 import { RowInteractionScope, type BeginRowInteraction } from '../ui/rowInteraction';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
-import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
+import {
+  isFirstDecryptionPending,
+  type RowEventCapture,
+} from './message-rendering/useDecryptionRepaint';
 import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';
@@ -944,8 +947,16 @@ export const renderTimelineTiles = (p: {
       p.forkingDivider !== undefined &&
       (p.forkingDivider.index === eventIndex ||
         !!context?.quietRunIndexes?.includes(p.forkingDivider.index));
+    // A message shows nothing before its first decryption. It keeps its room, because the list
+    // would fill the room of messages without height with ever older ones, up to the whole thread.
+    const waiting = row && isFirstDecryptionPending(event);
     return (
-      <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
+      <VirtualTile
+        key={item.key}
+        ref={p.measureElement}
+        virtualItem={item}
+        style={waiting ? { minHeight: item.size } : undefined}
+      >
         <MemoizedTimelineRowContent
           tileKey={item.key}
           beginRowInteraction={p.beginRowInteraction}
