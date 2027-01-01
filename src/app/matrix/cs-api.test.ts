@@ -108,9 +108,7 @@ describe('specVersions', () => {
       .fn()
       .mockResolvedValue(createResponse(200, { versions: ['r0.6.1'], unstable_features: {} }));
 
-    await expect(
-      specVersions(request as unknown as typeof fetch, 'https://matrix.example.com')
-    ).resolves.toEqual({
+    await expect(specVersions(request, 'https://matrix.example.com')).resolves.toEqual({
       versions: ['r0.6.1'],
       unstable_features: {},
     });
@@ -119,9 +117,7 @@ describe('specVersions', () => {
   it('fails on non-2xx homeserver response', async () => {
     const request = vi.fn().mockResolvedValue(createResponse(502));
 
-    await expect(
-      specVersions(request as unknown as typeof fetch, 'https://matrix.example.com')
-    ).rejects.toThrow('HTTP 502');
+    await expect(specVersions(request, 'https://matrix.example.com')).rejects.toThrow('HTTP 502');
   });
 
   it.each(['headers', 'body'])('aborts the transport on a stalled %s deadline', async (phase) => {

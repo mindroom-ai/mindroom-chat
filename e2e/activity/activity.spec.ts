@@ -244,6 +244,7 @@ test.describe('phone approval', () => {
   }) => {
     await signIn(page, fixture.person);
     const sheet = page.getByRole('dialog', { name: 'Activity' });
+    const modal = sheet.locator(':scope > div').first();
     const unread = sheet.getByRole('switch', { name: 'Unread', exact: true });
     const header = unread.locator('xpath=../..');
     const markRead = header.getByRole('button', { name: 'Mark all read', exact: true });
@@ -271,6 +272,11 @@ test.describe('phone approval', () => {
           .getByRole('button', { name: /^Activity/ })
           .tap();
         await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 60_000 });
+        // Folds animates the inner modal even under reduced motion.
+        // WebKit can report both sides of a moving seam in its hit stack.
+        await modal.evaluate((element) =>
+          Promise.all(element.getAnimations().map((animation) => animation.finished))
+        );
         const [headerBox, switchBox] = await Promise.all([bounds(header), bounds(unread)]);
         expect.soft(headerBox.height, 'Unread header').toBeCloseTo(44, 0);
         expect.soft(switchBox.height, 'in-flow switch').toBeCloseTo(44, 0);

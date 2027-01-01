@@ -1884,7 +1884,7 @@ describe('timeline message feature', () => {
           ...renderer.root.findAllByType(CompactionNoticeSeam),
         ].length,
         quiet: events.filter((event) =>
-          feature().isQuietMarkerRow(event, data as never, {} as EventTimelineSet)
+          feature().isQuietMarkerRow(event, data, {} as EventTimelineSet)
         ),
       }));
     };
@@ -1942,9 +1942,9 @@ describe('timeline message feature', () => {
     });
     expect(thread.renderer.root.findAllByType(Message)).toHaveLength(0);
     expect(renderedContent(thread.renderer)).toHaveLength(0);
-    expect(thread.feature().isQuietMarkerRow(ack, thread.data as never, noSet)).toBe(true);
+    expect(thread.feature().isQuietMarkerRow(ack, thread.data, noSet)).toBe(true);
     // Its details open under it, so it never shares a row with other markers.
-    expect(thread.feature().joinsQuietMarkerRun(ack, thread.data as never, noSet)).toBe(false);
+    expect(thread.feature().joinsQuietMarkerRun(ack, thread.data, noSet)).toBe(false);
     // The line stands for the command too: an edit of it that decrypts into another message
     // repaints, so the plan gives the command its row back.
     expect(watched()).toEqual([1, 1]);
@@ -2017,11 +2017,11 @@ describe('timeline message feature', () => {
     });
     expect(renderer.root.findAllByType(Message)).toHaveLength(1);
     expect(renderedContent(renderer)).toHaveLength(1);
-    expect(feature().isQuietMarkerRow(reactive, data as never, noSet)).toBe(true);
-    expect(feature().joinsQuietMarkerRun(reactive, data as never, noSet)).toBe(false);
-    expect(feature().isQuietMarkerRow(external, data as never, noSet)).toBe(true);
-    expect(feature().joinsQuietMarkerRun(external, data as never, noSet)).toBe(false);
-    expect(feature().isQuietMarkerRow(spoof, data as never, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(reactive, data, noSet)).toBe(true);
+    expect(feature().joinsQuietMarkerRun(reactive, data, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(external, data, noSet)).toBe(true);
+    expect(feature().joinsQuietMarkerRun(external, data, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(spoof, data, noSet)).toBe(false);
   });
 
   it('folds six consecutive scheduled prompts into one break while a result streams', async () => {
@@ -2286,7 +2286,7 @@ describe('timeline message feature', () => {
     }) as unknown as MatrixEvent;
     const { renderer, feature, data } = await mountFeature([rowFor(notice)], '$thread');
     expect(renderer.root.findAllByType(Message)).toHaveLength(1);
-    expect(feature().isQuietMarkerRow(notice, data as never, {} as EventTimelineSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(notice, data, {} as EventTimelineSet)).toBe(false);
   });
 
   it("draws an agent todo wake as its own quiet marker row in a thread, and ignores a person's lookalike", async () => {
@@ -2342,9 +2342,9 @@ describe('timeline message feature', () => {
       senderDisplayName: 'Maya',
     });
     expect(renderer.root.findAllByType(Message)).toHaveLength(1);
-    expect(feature().isQuietMarkerRow(poke, data as never, noSet)).toBe(true);
-    expect(feature().joinsQuietMarkerRun(poke, data as never, noSet)).toBe(false);
-    expect(feature().isQuietMarkerRow(spoof, data as never, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(poke, data, noSet)).toBe(true);
+    expect(feature().joinsQuietMarkerRun(poke, data, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(spoof, data, noSet)).toBe(false);
   });
 
   it('keeps the summary card for a summary outside an open thread', async () => {

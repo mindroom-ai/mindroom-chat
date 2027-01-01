@@ -22,7 +22,7 @@ index 19272e6..ff5acff 100644
  
  @objc extension NSNotification {
 diff --git a/node_modules/@capacitor/ios/Sources/Capacitor/CapacitorBridge.swift b/node_modules/@capacitor/ios/Sources/Capacitor/CapacitorBridge.swift
-index 30c21c0..ab30f46 100644
+index c7b9458..3465084 100644
 --- a/node_modules/@capacitor/ios/Sources/Capacitor/CapacitorBridge.swift
 +++ b/node_modules/@capacitor/ios/Sources/Capacitor/CapacitorBridge.swift
 @@ -262,6 +262,7 @@ open class CapacitorBridge: NSObject, CAPBridgeProtocol {
@@ -34,10 +34,10 @@ index 30c21c0..ab30f46 100644
              return
          }
 diff --git a/node_modules/@capacitor/ios/Sources/Capacitor/WebViewAssetHandler.swift b/node_modules/@capacitor/ios/Sources/Capacitor/WebViewAssetHandler.swift
-index 2a98ee1..f5f8eb2 100644
+index 5eac13e..07ca682 100644
 --- a/node_modules/@capacitor/ios/Sources/Capacitor/WebViewAssetHandler.swift
 +++ b/node_modules/@capacitor/ios/Sources/Capacitor/WebViewAssetHandler.swift
-@@ -54,7 +54,9 @@ open class WebViewAssetHandler: NSObject, WKURLSchemeHandler {
+@@ -57,7 +57,9 @@ open class WebViewAssetHandler: NSObject, WKURLSchemeHandler {
  
          do {
              var data = Data()
@@ -48,7 +48,7 @@ index 2a98ee1..f5f8eb2 100644
              var headers =  [
                  "Content-Type": mimeType,
                  "Cache-Control": "no-cache"
-@@ -88,8 +90,8 @@ open class WebViewAssetHandler: NSObject, WKURLSchemeHandler {
+@@ -91,8 +93,8 @@ open class WebViewAssetHandler: NSObject, WKURLSchemeHandler {
                  urlSchemeTask.didReceive(response!)
                  try fileHandle.close()
              } else {
@@ -59,7 +59,7 @@ index 2a98ee1..f5f8eb2 100644
                          data = try Data(contentsOf: fileUrl, options: Data.ReadingOptions.mappedIfSafe)
                      } else {
                          data = try Data(contentsOf: fileUrl)
-@@ -97,7 +99,7 @@ open class WebViewAssetHandler: NSObject, WKURLSchemeHandler {
+@@ -100,7 +102,7 @@ open class WebViewAssetHandler: NSObject, WKURLSchemeHandler {
                  }
                  let urlResponse = URLResponse(url: localUrl, mimeType: mimeType, expectedContentLength: data.count, textEncodingName: nil)
                  let httpResponse = HTTPURLResponse(url: localUrl, statusCode: 200, httpVersion: nil, headerFields: headers)
