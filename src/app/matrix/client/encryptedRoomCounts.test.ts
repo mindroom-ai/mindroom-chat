@@ -438,6 +438,33 @@ describe('unread counts of an encrypted room', () => {
     }
   );
 
+  it('recounts now and then while a backlog decrypts, and at once for any other change', async () => {
+    const f = await fixture(true);
+    await f.deliver([encrypted(ROOT, ME, 1), encrypted('$encrypted', CUSTOM_AGENT, 2)]);
+    const event = f.find('$encrypted');
+    const recounts = vi.spyOn(f.room(), 'getThreads');
+    // Every recount takes 25 ms.
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 25));
+    f.mx.emit(ClientEvent.Event, event);
+    await Promise.resolve();
+    expect(recounts).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < 5; i += 1) {
+      f.mx.emit(MatrixEventEvent.Decrypted, event);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+    expect(recounts).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(recounts).toHaveBeenCalledTimes(2));
+
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    f.mx.emit(ClientEvent.Event, event);
+    await Promise.resolve();
+    expect(recounts).toHaveBeenCalledTimes(3);
+  });
+
   it('count a reply that finished after the reader left it, once', async () => {
     const f = await threadWithReadReply(true);
     expect(f.threadCount()).toBe(0);
