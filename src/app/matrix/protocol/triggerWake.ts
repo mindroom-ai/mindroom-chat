@@ -188,7 +188,7 @@ export const classifyPullRequestWake = (content: Record<string, unknown>) => {
   const { items } = data;
   if (!Array.isArray(items) || !items.length) return 'non-routine';
   const routine = items.every((item: unknown) => {
-    if (!isRecord(item) || !nonEmpty(item.type) || item.type === 'ci_failure') return false;
+    if (!isRecord(item) || !nonEmpty(item.type)) return false;
     if (item.type !== 'review') return true;
     const state = nonEmpty(item.state);
     return !!state && state.toLowerCase() !== 'changes_requested';

@@ -284,8 +284,19 @@ describe('classifyPullRequestWake', () => {
   const fenced = (json: unknown) =>
     `Check whether CI failed or changes were requested.\nReactive trigger context: trigger=sample, source=github_pr\n<untrusted_event_data>\n\`\`\`json\n${JSON.stringify(json)}\n\`\`\`\n</untrusted_event_data>`;
 
-  it('uses the structured items, not the wording of the prompt', () => {
-    expect(classifyPullRequestWake(content(fenced(payload)))).toBe('routine');
+  const failedCheck = { type: 'ci_failure' };
+  it.each([
+    { items: payload.data.items, expected: 'routine' },
+    { items: [failedCheck], expected: 'routine' },
+    { items: [failedCheck, { type: 'comment' }], expected: 'routine' },
+    {
+      items: [failedCheck, { type: 'review', state: 'changes_requested' }],
+      expected: 'non-routine',
+    },
+  ])('uses the structured items, not the wording of the prompt ($items)', ({ items, expected }) => {
+    expect(classifyPullRequestWake(content(fenced({ ...payload, data: { items } })))).toBe(
+      expected
+    );
     expect(classifyPullRequestWake(content('A pull request was updated.'))).toBeUndefined();
   });
 

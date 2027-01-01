@@ -277,27 +277,41 @@ const labels = async () => {
 };
 
 it('opens mixed activity to the original rows and keeps the workflow shelf intact', async () => {
-  const summary = '2 PR updates · 3 workflows';
+  const summary = '3 PR updates · 3 workflows';
   await openTimeline({
     thread: true,
-    extraRows: [pullRequest('$first'), quietReply('$first'), workflow(3), pullRequest('$last')],
+    extraRows: [
+      pullRequest('$first'),
+      quietReply('$first'),
+      pullRequest('$ci', [{ type: 'comment' }, { type: 'ci_failure' }]),
+      workflow(3),
+      pullRequest('$last'),
+    ],
   });
   expect(await labels()).toEqual([summary]);
   expect(drawn()).toEqual([threadId]);
   expect(shelves()).toHaveLength(0);
 
   act(() => (disclose(summary).props.onClick as () => void)());
-  expect(drawn()).toEqual([threadId, '$run1', '$first', '$quiet', '$run3', '$last']);
+  expect(drawn()).toEqual([threadId, '$run1', '$first', '$quiet', '$ci', '$run3', '$last']);
   expect(shelves()).toHaveLength(1);
   act(() => (shelves()[0]!.findByType('button').props.onClick as () => void)());
-  expect(drawn()).toEqual([threadId, '$run1', '$run2', '$first', '$quiet', '$run3', '$last']);
+  expect(drawn()).toEqual([
+    threadId,
+    '$run1',
+    '$run2',
+    '$first',
+    '$quiet',
+    '$ci',
+    '$run3',
+    '$last',
+  ]);
 
   act(() => (disclose(summary).props.onClick as () => void)());
   expect(drawn()).toEqual([threadId]);
 });
 
 it.each([
-  ['CI failure', pullRequest('$boundary', [{ type: 'comment' }, { type: 'ci_failure' }])],
   ['changes requested', pullRequest('$boundary', [{ type: 'review', state: 'changes_requested' }])],
   ['truncated payload', pullRequest('$boundary', undefined, true)],
   ['failed workflow', { ...workflow(3, 'failed'), id: '$boundary' }],
