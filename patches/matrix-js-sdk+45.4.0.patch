@@ -2121,6 +2121,12 @@ index e22e2ee..684c656 100644
      if (this.unstableStickyInfo) {
        if (this.unstableStickyInfo.duration_ttl_ms !== undefined) {
          this.unstableStickyExpiresAt = now + this.unstableStickyInfo.duration_ttl_ms;
+@@ -755,1 +753,1 @@
+-        this.setClearData(res);
++        if (!this.isRedacted()) this.setClearData(res);
+@@ -787,1 +785,1 @@
+-        this.setClearDataForDecryptionFailure(String(e));
++        if (!this.isRedacted()) this.setClearDataForDecryptionFailure(String(e));
 @@ -946,3 +944,7 @@ export class MatrixEvent extends TypedEventEmitter {
    setUnsigned(unsigned) {
 +    const thread = this.thread;
@@ -8903,6 +8909,12 @@ index 850308a..517f666 100644
          if (this.unstableStickyInfo) {
              if (this.unstableStickyInfo.duration_ttl_ms !== undefined) {
                  this.unstableStickyExpiresAt = now + this.unstableStickyInfo.duration_ttl_ms;
+@@ -972,1 +969,1 @@
+-                this.setClearData(res);
++                if (!this.isRedacted()) this.setClearData(res);
+@@ -1006,1 +1003,1 @@
+-                this.setClearDataForDecryptionFailure(String(e));
++                if (!this.isRedacted()) this.setClearDataForDecryptionFailure(String(e));
 @@ -1171,3 +1168,12 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
      public setUnsigned(unsigned: IUnsigned): void {
 +        const thread = this.thread;

@@ -238,6 +238,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [finishReadingPlace, restore]
   );
   const visitOpensAtLatest = !eventId && !restore && !isLocalEchoEventId(threadId);
+  const [holdDecryptions] = useViewScopedState(visit, () => visitOpensAtLatest && !forkAt);
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
   const env = useTimelineEnvironment();
@@ -391,6 +392,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadInitialCacheHydrated: session.snapshot.open.initialCacheHydrated,
     threadInitialSdkLoaded: session.snapshot.open.sdkReady,
     threadFirstPaintHeld: session.snapshot.open.firstPaintHeld,
+    decryptOpenKey: holdDecryptions ? visit : undefined,
     timelineRevision: session.snapshot.timelineRevision,
     detachedTarget: session.snapshot.open.detachedTarget,
     debugTraceId: threadDebugTraceId,

@@ -37,6 +37,7 @@ import { createStoredSessionTokenRefresh } from '../../matrix/client/sessionToke
 import { cryptoCallbacks } from '../../matrix/client/secretStorageKeys';
 import { renewExpiredCloudflareAccess } from '../../native/cloudflareAccess';
 import { keepEveryReceiptInSavedSync } from '../../matrix/client/savedSyncReceipts';
+import { queueDecryption } from '../../matrix/client/decryptionQueue';
 import { skipEmptyCryptoSyncs } from '../../matrix/client/skipEmptyCryptoSyncs';
 import type { MarkClientStartup } from '../../lib/startupTimeline';
 import { recordSyncStoreFailure, startSyncStoreSaveTrace } from '../../diagnostics/deepTrace';
@@ -417,7 +418,9 @@ const openClientStores = async (
   });
   const cryptoInit = mx.initRustCrypto({ cryptoDatabasePrefix }).then(() => {
     // startClient passes this same backend to the sync loop as its crypto callbacks.
-    skipEmptyCryptoSyncs(mx.getCrypto() as CryptoBackend | undefined);
+    const crypto = mx.getCrypto() as CryptoBackend | undefined;
+    skipEmptyCryptoSyncs(crypto);
+    queueDecryption(mx, crypto);
   });
   if (markStartup) void onCompletion(cryptoInit, () => markStartup('crypto.init.done'));
   const results = await Promise.allSettled([storeStartup, cryptoInit]);

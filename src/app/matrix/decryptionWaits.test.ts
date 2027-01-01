@@ -1,6 +1,10 @@
 import { MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDecryptionWaits, isAwaitingDecryption } from './decryptionWaits';
+import {
+  createDecryptionWaits,
+  isAwaitingDecryption,
+  isFirstDecryptionPending,
+} from './decryptionWaits';
 
 /** An encrypted event whose decryption attempts the test decides. */
 const encryptedEvent = () => {
@@ -26,6 +30,17 @@ const encryptedEvent = () => {
   };
   return { event, begin, attempt };
 };
+
+it('does not wait for the first decryption of a deleted event', () => {
+  const { event } = encryptedEvent();
+  expect(isFirstDecryptionPending(event)).toBe(true);
+  const deleted = new MatrixEvent({
+    ...event.event,
+    content: {},
+    unsigned: { redacted_because: { event_id: '$deletion', type: 'm.room.redaction' } as never },
+  });
+  expect(isFirstDecryptionPending(deleted)).toBe(false);
+});
 
 describe('createDecryptionWaits', () => {
   beforeEach(() => {
