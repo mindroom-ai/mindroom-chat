@@ -373,7 +373,18 @@ describe('Compact order while scanning with the mouse', () => {
     expect(header('later').getAttribute('aria-expanded')).toBe('true');
     await waitFor(() => expect(document.activeElement).toBe(sort));
 
+    const key = `compactLaterSort:${ME}`;
+    const sortFromOtherTab = (value: string) => {
+      localStorage.setItem(key, JSON.stringify(value));
+      fireEvent(window, new StorageEvent('storage', { key, storageArea: localStorage }));
+    };
+    sortFromOtherTab('lastReply');
+    expect(list().getAttribute('data-order-held')).toBe('true');
+    expect(order()).toEqual(nextUp);
     fireEvent.pointerLeave(list(), mouse);
+    expect(order()).toEqual(['$soon', '$b', '$a', '$pin', '$trigger', '$snoozed']);
+
+    sortFromOtherTab('nextUp');
     const released = ['$soon', '$b', '$a', '$pin', '$snoozed', '$trigger'];
     expect(order()).toEqual(released);
     fireEvent.click(header('later'));
@@ -390,7 +401,6 @@ describe('Compact order while scanning with the mouse', () => {
     expect(order()).toEqual(released);
     unmount();
 
-    const key = `compactLaterSort:${ME}`;
     const stored = localStorage.getItem(key)!;
     expect(stored).toBe(JSON.stringify('nextUp'));
     clearCompactLaterSortStore(ME);

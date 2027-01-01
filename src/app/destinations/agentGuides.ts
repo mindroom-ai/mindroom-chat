@@ -436,7 +436,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'sort-later',
       'threads',
       'How do I sort the Later section?',
-      `If the filter bar is hidden in a room’s Compact view, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. ` +
+      `In a room with a MindRoom agent, open Compact view. If the filter bar is hidden, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. ` +
         `Select “${t('threadNav.group')}” from the layout picker in the filter bar, then expand “${t('thread.workflow.later')}”. ` +
         `Open “${t('mindroomUi.threads.compactRoomView.sortLater')}” (the current sort next to the section name), then choose “${t('mindroomUi.threads.compactRoomView.laterLastReply')}” for newest replies first or “${t('mindroomUi.threads.compactRoomView.laterNextUp')}” for soonest snooze end or scheduled run first.`,
       ['order', 'grouped', 'scheduled', 'snoozed']

@@ -142,7 +142,7 @@ type ShownOrder = {
   scopeKey: string;
   filterScopeKey: string;
   sections?: readonly CompactThreadSection[];
-  laterSort?: CompactLaterSort;
+  requestedLaterSort?: CompactLaterSort;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   rows: readonly string[];
   provisional: boolean;
@@ -279,7 +279,6 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   }, [getCardId, orderHeld, resolveRoom, room, roomId]);
   // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
   const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
-  const laterSortValue = laterSort?.value;
   const laterSortNow = laterSort?.now;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
@@ -289,6 +288,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       : undefined;
   }, [filterScopeKey, orderHeld, scopeKey]);
   const held = getHeldOrder();
+  const requestedLaterSort = held?.requestedLaterSort;
   // Defer discoveries until release, even if the catalogue finishes during this hold.
   const deferArrivals = held && (held.provisional || (restorePending && held.rows.length > 0));
   const heldSections = useMemo(() => {
@@ -306,13 +306,15 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, {
       bypassIds,
       sortGroup:
-        laterSortValue &&
-        snapshot.laterSort !== undefined &&
-        laterSortValue !== snapshot.laterSort &&
-        laterSortNow !== undefined
+        requestedLaterSort && laterSortNow !== undefined
           ? {
               id: 'later',
-              compare: compareCompactLaterIds(laterSortValue, laterSortNow, pinnedIds, getRecord),
+              compare: compareCompactLaterIds(
+                requestedLaterSort,
+                laterSortNow,
+                pinnedIds,
+                getRecord
+              ),
             }
           : undefined,
     });
@@ -322,8 +324,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     getHeldOrder,
     getRecord,
     laterSortNow,
-    laterSortValue,
     pinnedIds,
+    requestedLaterSort,
     sectionOrder,
     sections,
   ]);
@@ -393,7 +395,6 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       scopeKey,
       filterScopeKey,
       sections: heldSections,
-      laterSort: laterSortValue,
       needsYouActivityTs: columnNeedsYouActivityTs,
       rows: shownRows,
       provisional: deferArrivals || (restorePending && shownRows.length > 0),
@@ -404,7 +405,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     deferArrivals,
     filterScopeKey,
     heldSections,
-    laterSortValue,
+    requestedLaterSort,
     restorePending,
     scopeKey,
     shownRows,
@@ -549,7 +550,17 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           notice={notice}
           listProps={sharedInteractionProps}
           scrollbarClassName={props.scrollbarClassName}
-          laterSort={laterSort}
+          laterSort={
+            laterSort && {
+              value: laterSort.value,
+              onChange: (sort) => {
+                // Only this picker can bypass the hold. The next snapshot drops the request.
+                const snapshot = getHeldOrder();
+                if (snapshot) snapshot.requestedLaterSort = sort;
+                laterSort.onChange(sort);
+              },
+            }
+          }
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
           onToggleFold={props.onToggleFold}

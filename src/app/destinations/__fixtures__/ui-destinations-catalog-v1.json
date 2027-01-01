@@ -8340,7 +8340,7 @@
       "question": "Can I hide a thread until tomorrow morning?"
     },
     {
-      "answer": "If the filter bar is hidden in a room’s Compact view, use the filter icon in the room header or look for “Thread filters” or “Thread filters (active)” in the room menu (“More Options”, ⋮). Select “Group” from the layout picker in the filter bar, then expand “Later”. Open “Sort Later” (the current sort next to the section name), then choose “Last reply” for newest replies first or “Next up” for soonest snooze end or scheduled run first.",
+      "answer": "In a room with a MindRoom agent, open Compact view. If the filter bar is hidden, use the filter icon in the room header or look for “Thread filters” or “Thread filters (active)” in the room menu (“More Options”, ⋮). Select “Group” from the layout picker in the filter bar, then expand “Later”. Open “Sort Later” (the current sort next to the section name), then choose “Last reply” for newest replies first or “Next up” for soonest snooze end or scheduled run first.",
       "group": "threads",
       "id": "sort-later",
       "keywords": [
