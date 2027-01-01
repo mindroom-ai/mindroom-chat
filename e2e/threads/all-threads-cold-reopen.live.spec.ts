@@ -228,6 +228,8 @@ test(
       );
     }, reader.userId);
     await page.goto('/threads/');
+    // Let the route guard save the deep link before the login helper navigates again.
+    await expect(page).toHaveURL(/\/login(?:\/|$)/);
     await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
     await expect(page).toHaveURL(/\/threads\//);
     const list = page.locator(LIST);
