@@ -19,17 +19,7 @@ import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUti
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../lib/matchesEnum';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
-import { getEventAttachmentOwnerForEdit } from '../matrix/protocol/eventAttachments';
-import { getLongTextSource, subscribeLongTextHydration } from '../matrix/protocol/longText';
-import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../matrix/room';
-import { isEventOrderedAfter } from '../matrix/editEvent';
-import {
-  EXTERNAL_TRIGGER_KIND_KEY,
-  getCachedTriggerWakeContent,
-  isNonRoutinePrWake,
-  readTriggerWake,
-  type TriggerWakeInfo,
-} from '../matrix/protocol/triggerWake';
+import { readTriggerWake, type TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import {
   isSilentScheduledEvent,
   isSilentRunAuditCandidate,
@@ -38,13 +28,7 @@ import {
   silentRunTargets,
   silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
-import {
-  isSelfRedactedAgentMessage,
-  planSilentRunFolds,
-  projectRoomRows,
-  viewMembershipFolds,
-  type FoldedSilentRun,
-} from './membershipFolds';
+import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
 // Count only detached targets installed by this hook, not other users of the room lookup.
@@ -230,16 +214,6 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       ingest(event);
       publishLive(event);
     };
-    const repaintWake = (event: MatrixEvent) => {
-      if (
-        event.getRoomId() === room.roomId &&
-        [...visible.values()].some((audit) => {
-          const target = readSilentRun(audit)?.triggerEventId;
-          return target && (target === event.getId() || target === event.getRelation()?.event_id);
-        })
-      )
-        publishRows();
-    };
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
       if (!id || event.getRoomId() !== room.roomId) return;
@@ -370,10 +344,6 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     room.on(RoomEvent.TimelineReset, onReset);
     mx.on(ClientEvent.Event, onEvent);
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
-    mx.on(MatrixEventEvent.Replaced, repaintWake);
-    const stopHydration = subscribeLongTextHydration(mx, () => {
-      if (visible.size) publishRows();
-    });
     mx.on(ClientEvent.Sync, onSync);
     room.getLiveTimeline().getEvents().forEach(ingest);
     publishHistory();
@@ -385,8 +355,6 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       room.off(RoomEvent.TimelineReset, onReset);
       mx.off(ClientEvent.Event, onEvent);
       mx.off(MatrixEventEvent.Decrypted, onDecrypted);
-      mx.off(MatrixEventEvent.Replaced, repaintWake);
-      stopHydration();
       mx.off(ClientEvent.Sync, onSync);
       releaseTargets();
       loader.dispose();
@@ -418,12 +386,10 @@ export const projectThreadSilentRuns = (
   const isSkipped = (event: MatrixEvent) =>
     ignored.has(event.getSender() ?? '') || (!showHiddenEvents && event.isRedacted());
   const ownById = new Map(ownRows.map((event) => [event.getId(), event]));
-  const absorbed = new Map<string, NonNullable<FoldedSilentRun['wake']> & { runId: string }>();
+  const absorbed = new Map<string, { runId: string; info: TriggerWakeInfo; event: MatrixEvent }>();
   const trusted = (event: MatrixEvent) =>
     event.getRoomId() === room.roomId &&
     isTrustedMindroomAgent(event.getSender(), room.myUserId, room);
-  const timelineSet =
-    room.getThread(rootId)?.getUnfilteredTimelineSet() ?? room.getUnfilteredTimelineSet();
   const auditEvents = runs.filter((event) => {
     const run = readSilentRun(event);
     if (
@@ -435,8 +401,6 @@ export const projectThreadSilentRuns = (
     const trigger = ownById.get(run.triggerEventId);
     if (
       trigger &&
-      !trigger.status &&
-      !trigger.isRedacted() &&
       trigger !== forkEnd &&
       !absorbed.has(run.triggerEventId) &&
       !keepIds?.has(run.triggerEventId) &&
@@ -447,40 +411,8 @@ export const projectThreadSilentRuns = (
       trusted(event) &&
       trusted(trigger)
     ) {
-      const id = run.triggerEventId;
-      const edit = getEditedEvent(id, trigger, timelineSet);
-      const latest = getLatestMessageContent(trigger, edit);
-      const content = getCachedTriggerWakeContent(latest, room.client);
-      const info = readCachedWake(content ?? latest);
-      const kind = latest[EXTERNAL_TRIGGER_KIND_KEY];
-      // A cold preview needs a declared external kind; a PR still needs complete routine data.
-      if (
-        !edit?.status &&
-        info &&
-        !isNonRoutinePrWake(info) &&
-        (content ||
-          (info.sourceKind === 'external' && typeof kind === 'string' && kind.trim() !== '')) &&
-        !getPendingEdits(id, trigger, timelineSet).some(
-          (pending) => !edit || isEventOrderedAfter(pending, edit)
-        )
-      ) {
-        // The audit must hydrate this revision, not redo the edit lookup in the view.
-        const source = !content && getLongTextSource(latest);
-        const previewSource = source
-          ? {
-              ...source,
-              previewContent: latest,
-              owner: getEventAttachmentOwnerForEdit(trigger, edit),
-            }
-          : undefined;
-        absorbed.set(id, {
-          runId: run.id,
-          info: previewSource ? { ...info, previewSource } : info,
-          event: trigger,
-          content: content ?? latest,
-          preview: content && content !== latest ? latest : undefined,
-        });
-      }
+      const info = readCachedWake(trigger.getContent<Record<string, unknown>>());
+      if (info) absorbed.set(run.triggerEventId, { runId: run.id, info, event: trigger });
     }
     return true;
   });
@@ -493,15 +425,6 @@ export const projectThreadSilentRuns = (
   ];
   const folds = planSilentRunFolds(events, isSkipped).map((fold) => ({
     ...fold,
-    spansHiddenRows: fold.spanIds.some((id) => {
-      const event = ownById.get(id);
-      return (
-        event &&
-        isSkipped(event) &&
-        !isRowlessTimelineEvent(event) &&
-        (ignored.has(event.getSender() ?? '') || !isSelfRedactedAgentMessage(event, room))
-      );
-    }),
     runs: fold.runs.map((run) => {
       const wake = absorbed.get(run.triggerEventId);
       return { ...run, wake: wake?.runId === run.id ? wake : undefined };

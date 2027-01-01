@@ -8,11 +8,10 @@ import { getMxIdLocalPart } from '../matrix/matrix';
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
-import { readTriggerWake, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
+import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import { Time } from '../messages/Time';
 import { TriggerWakeDetails, triggerWakeNameKey } from '../messages/TriggerWakeMarker';
-import { useResolvedMessageContent } from '../messages/content/useResolvedMessageContent';
 import { settingsAtom } from '../preferences/settings';
 import { useHour24Clock } from '../preferences/useHour24Clock';
 import { useSettingValue } from '../preferences/useSettingValue';
@@ -170,22 +169,6 @@ function SilentRunAuditCard({
   );
 }
 
-const EMPTY_WAKE_CONTENT: Record<string, unknown> = {};
-
-function AuditWakeDetails({ event, info }: NonNullable<FoldedSilentRun['wake']>) {
-  const source = info.previewSource;
-  const content = source?.previewContent ?? EMPTY_WAKE_CONTENT;
-  // Once absorbed, the wake no longer has a message row to hydrate it.
-  const resolved = useResolvedMessageContent({
-    outerContent: content,
-    content,
-    longTextSource: source,
-    fromMindroomAgent: true,
-  });
-  const wake = (source && resolved.isCompleteContent && readTriggerWake(resolved.content)) || info;
-  return <TriggerWakeDetails wake={wake} roomId={event.getRoomId()} />;
-}
-
 function AuditRunRow({
   audit,
   sharedTitle,
@@ -248,7 +231,13 @@ function AuditRunRow({
       </button>
       {open && (
         <>
-          {wake && <AuditWakeDetails {...wake} />}
+          {wake && (
+            <TriggerWakeDetails
+              wake={wake.info}
+              roomId={wake.event.getRoomId()}
+              event={wake.event}
+            />
+          )}
           <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />
         </>
       )}

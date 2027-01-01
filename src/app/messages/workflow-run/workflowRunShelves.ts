@@ -2,18 +2,15 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useAtomValue } from 'jotai';
 import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
 import { forkPrefixThreadId } from '../../event-store/threads/threadFork';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadUtils';
 import { shouldRenderUnreadDividerAt } from '../../event-store/timeline/timelineScrollUtils';
 import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
 import { inSameDay } from '../../lib/time';
-import { isEventOrderedAfter } from '../../matrix/editEvent';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { hasAgentMessageControls } from '../../matrix/protocol/agentNotices';
 import { MICROS_PER_USD, readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { parseWorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
-import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../../matrix/room';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { conversationRoomId, conversationPanelsAtom } from '../../navigation/conversationPanels';
 import { pickRenderer, type PluginEvent } from '../../plugins/messageRenderers';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
@@ -28,14 +25,12 @@ import { withWarmupActivity } from '../live/useLiveReplyContent';
 import {
   isFinishedWorkflowStatus,
   workflowRunCardUpdatedAt,
-  workflowRunFailedSteps,
   type FinishedWorkflowStatus,
   type WorkflowRunShelfSummary,
 } from './workflowRunLabels';
 
-type WorkflowCandidate = { event: MatrixEvent; eventId: string; record: WorkflowCardRecord };
-type ShelfCandidate = WorkflowCandidate & { activityEligible: boolean };
-type ShelfMember = WorkflowCandidate & { status: FinishedWorkflowStatus };
+type Candidate = { event: MatrixEvent; eventId: string; record: WorkflowCardRecord };
+type ShelfMember = Candidate & { status: FinishedWorkflowStatus };
 export type WorkflowRunShelfGroup = {
   members: readonly [ShelfMember, ShelfMember, ...ShelfMember[]];
   summary: WorkflowRunShelfSummary;
@@ -70,11 +65,10 @@ type GetLive = (run: string) => WorkflowRunEntry | undefined;
 // Resolve the SDK's mutable edit relations only when the rows change, not on every live frame.
 const collectCandidates = (
   rows: ShelfRows,
-  hasPluginRenderer?: (event: PluginEvent) => boolean,
-  includeCompleted = false
-): ShelfCandidate[][] => {
-  const segments: ShelfCandidate[][] = [];
-  let segment: ShelfCandidate[] = [];
+  hasPluginRenderer?: (event: PluginEvent) => boolean
+): Candidate[][] => {
+  const segments: Candidate[][] = [];
+  let segment: Candidate[] = [];
   let lastAbsoluteIndex: number | undefined;
   const flush = () => {
     if (segment.length) segments.push(segment);
@@ -118,8 +112,7 @@ const collectCandidates = (
       flush();
       return;
     }
-    const timelineSet = rows.timelineSetFor(event);
-    const edit = getEditedEvent(eventId, event, timelineSet);
+    const edit = getEditedEvent(eventId, event, rows.timelineSetFor(event));
     const content = getLatestMessageContent(event, edit);
     const card = parseWorkflowRunCard(content);
     if (
@@ -150,17 +143,6 @@ const collectCandidates = (
     segment.push({
       event,
       eventId,
-      activityEligible:
-        includeCompleted &&
-        event.getRoomId() === rows.roomId &&
-        !event.isThreadRoot &&
-        !getKnownThreadReplyCount(event) &&
-        !event.status &&
-        !edit?.status &&
-        !hasAgentMessageControls(event.getType(), content, event.getOriginalContent()) &&
-        !getPendingEdits(eventId, event, timelineSet).some(
-          (pending) => !edit || isEventOrderedAfter(pending, edit)
-        ),
       record: {
         sender,
         card,
@@ -173,21 +155,12 @@ const collectCandidates = (
   return segments;
 };
 
-const effectiveRun = ({ record }: WorkflowCandidate, getLive?: GetLive) =>
+const effectiveRun = ({ record }: Candidate, getLive?: GetLive) =>
   selectWorkflowRun(getLive?.(record.card.run), record)!;
 
-const isRoutineCompletion = ({ status, counts, error }: WorkflowRunView) =>
-  status === 'completed' &&
-  !workflowRunFailedSteps(counts) &&
-  !counts.running &&
-  !counts.waiting &&
-  !error;
-
-const groupWorkflowRunShelves = (
-  segments: readonly WorkflowCandidate[][],
-  getLive?: GetLive,
-  excludedEventIds?: ReadonlySet<string>,
-  standaloneEventId?: string
+const groupFinishedRuns = (
+  segments: readonly Candidate[][],
+  getLive?: GetLive
 ): WorkflowRunShelfPlan => {
   const hiddenEventIds = new Set<string>();
   const byAnchor = new Map<string, WorkflowRunShelfGroup>();
@@ -232,10 +205,6 @@ const groupWorkflowRunShelves = (
       finished = [];
     };
     for (const candidate of segment) {
-      if (candidate.eventId === standaloneEventId || excludedEventIds?.has(candidate.eventId)) {
-        flush();
-        continue;
-      }
       const run = effectiveRun(candidate, getLive);
       if (!isFinishedWorkflowStatus(run.status)) {
         flush();
@@ -250,9 +219,9 @@ const groupWorkflowRunShelves = (
 
 /** Pure row projection: never registers cards with the live store. */
 export const planWorkflowRunShelves = (rows: ShelfRows) =>
-  groupWorkflowRunShelves(collectCandidates(rows));
+  groupFinishedRuns(collectCandidates(rows));
 
-export const useWorkflowRunLookup = (rows: ShelfRows, enabled = true, includeCompleted = true) => {
+export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): WorkflowRunShelfPlan => {
   const mx = useMatrixClient();
   const store = getWorkflowRunStore(mx);
   const { roomId, viewerId } = rows;
@@ -261,13 +230,9 @@ export const useWorkflowRunLookup = (rows: ShelfRows, enabled = true, includeCom
   const segments = useMemo(() => {
     void trustVersion;
     return enabled
-      ? collectCandidates(
-          rows,
-          (event) => !!pickRenderer(pluginConfig, event, viewerId),
-          includeCompleted
-        )
+      ? collectCandidates(rows, (event) => !!pickRenderer(pluginConfig, event, viewerId))
       : [];
-  }, [enabled, includeCompleted, pluginConfig, rows, trustVersion, viewerId]);
+  }, [enabled, pluginConfig, rows, trustVersion, viewerId]);
   const hasRuns = segments.length > 0;
   const subscribe = useCallback(
     (listener: () => void) => (hasRuns ? store.subscribe(roomId, listener) : () => {}),
@@ -282,36 +247,28 @@ export const useWorkflowRunLookup = (rows: ShelfRows, enabled = true, includeCom
     },
     [mx, roomId, store, trustVersion, viewerId]
   );
-  const candidates = useMemo(() => segments.flat(), [segments]);
   const getSnapshot = useCallback(
     () =>
-      candidates
-        .map((candidate) => {
-          const view = effectiveRun(candidate, getLive);
-          const { run, status, attempt, endedAt, counts, usage } = view;
-          const key = `${run}:${status}:${attempt}:${endedAt}`;
-          return isFinishedWorkflowStatus(status)
-            ? `${key}:${counts.completed}:${candidate.activityEligible && isRoutineCompletion(view)}:${usage.costUsd}:${usage.costUnknown}`
-            : key;
-        })
+      segments
+        .flatMap((segment) =>
+          segment.map((candidate) => {
+            const { run, status, attempt, endedAt, counts, usage } = effectiveRun(
+              candidate,
+              getLive
+            );
+            return isFinishedWorkflowStatus(status)
+              ? `${run}:${status}:${attempt}:${endedAt}:${counts.completed}:${usage.costUsd}:${!!usage.costUnknown}`
+              : `${run}:${status}:${attempt}:${endedAt}`;
+          })
+        )
         .join('|'),
-    [candidates, getLive]
+    [getLive, segments]
   );
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const completedIds = useMemo(() => {
+  const plan = useMemo(() => {
     void snapshot;
-    const completed = new Set<string>();
-    for (const candidate of candidates) {
-      if (candidate.activityEligible && isRoutineCompletion(effectiveRun(candidate, getLive)))
-        completed.add(candidate.eventId);
-    }
-    return completed;
-  }, [candidates, getLive, snapshot]);
-  return { roomId, segments, getLive, completedIds, snapshot };
-};
-
-const useForwardOpenWorkflowCards = (roomId: string, records: readonly WorkflowCardRecord[]) => {
-  const store = getWorkflowRunStore(useMatrixClient());
+    return groupFinishedRuns(segments, getLive);
+  }, [getLive, segments, snapshot]);
 
   // A durable edit can move a live card into a closed shelf before the card publishes it.
   // Only forward records used by open Graph panels, which can belong to several conversations.
@@ -324,37 +281,14 @@ const useForwardOpenWorkflowCards = (roomId: string, records: readonly WorkflowC
           : []
       )
     );
-    for (const { sender, card, receivedAt } of records) {
-      const threadId = threads.get(card.run);
-      if (threadId !== undefined) store.showCard(roomId, sender, card, receivedAt, threadId);
-    }
-  }, [panels, records, roomId, store]);
-};
-
-export const useGroupedWorkflowRunShelves = (
-  { roomId, segments, getLive, snapshot }: ReturnType<typeof useWorkflowRunLookup>,
-  claimedWorkflowIds?: ReadonlySet<string>,
-  standaloneEventId?: string
-): WorkflowRunShelfPlan => {
-  const plan = useMemo(() => {
-    void snapshot;
-    return groupWorkflowRunShelves(segments, getLive, claimedWorkflowIds, standaloneEventId);
-  }, [claimedWorkflowIds, getLive, segments, snapshot, standaloneEventId]);
-  const hiddenRecords = useMemo(() => {
-    const records = [...plan.byAnchor.values()].flatMap(({ members }) =>
-      members.map(({ record }) => record)
-    );
-    if (claimedWorkflowIds?.size) {
-      for (const segment of segments) {
-        for (const { eventId, record } of segment)
-          if (claimedWorkflowIds.has(eventId)) records.push(record);
+    for (const { members } of plan.byAnchor.values()) {
+      for (const {
+        record: { sender, card, receivedAt },
+      } of members) {
+        const threadId = threads.get(card.run);
+        if (threadId !== undefined) store.showCard(roomId, sender, card, receivedAt, threadId);
       }
     }
-    return records;
-  }, [claimedWorkflowIds, plan, segments]);
-  useForwardOpenWorkflowCards(roomId, hiddenRecords);
+  }, [panels, plan, roomId, store]);
   return plan;
 };
-
-export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true) =>
-  useGroupedWorkflowRunShelves(useWorkflowRunLookup(rows, enabled, false));

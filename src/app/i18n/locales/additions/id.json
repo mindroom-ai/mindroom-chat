@@ -2209,8 +2209,6 @@
         "recoveredTitle": "Pemicu berfungsi kembali"
       },
       "triggerWakeMarker": {
-        "ciFailed": "CI gagal",
-        "changesRequested": "Perubahan diminta",
         "pullRequestUpdate": "Pembaruan pull request",
         "triggered": "Dipicu",
         "webhook": "Webhook",
@@ -2240,11 +2238,6 @@
       "turnFold": {
         "earlier_other": "{{count}} pesan sebelumnya",
         "hide_other": "Sembunyikan {{count}} pesan"
-      },
-      "threadActivityFold": {
-        "prUpdates_other": "{{count, number}} pembaruan PR",
-        "workflows_other": "{{count, number}} alur kerja",
-        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Diperiksa sekali",

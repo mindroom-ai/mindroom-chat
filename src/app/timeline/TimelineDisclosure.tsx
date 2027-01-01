@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import { Icon, Icons } from 'folds';
-import { IconActivity } from '@tabler/icons-react';
 import * as css from './TimelineDisclosure.css';
 
 /** A centered timeline pill, optionally disclosing more rows. */
@@ -21,12 +20,10 @@ export function TimelineDisclosure({
   controlsId?: string;
   open?: boolean;
   onToggle?: () => void;
-  kind?: 'turn' | 'membership' | 'silent' | 'live' | 'scheduled' | 'activity';
+  kind?: 'turn' | 'membership' | 'silent' | 'live' | 'scheduled';
 }) {
-  const activity = kind === 'activity';
   const capsule = (
-    <span className={activity ? css.ActivityCaption : css.Capsule}>
-      {activity && <IconActivity size={16} aria-hidden />}
+    <span className={css.Capsule}>
       <span className={css.LabelGroup}>
         <span className={kind === 'silent' || kind === 'live' ? css.TruncatedLabel : css.Label}>
           {label}
@@ -45,8 +42,7 @@ export function TimelineDisclosure({
   );
   return (
     <div
-      className={activity ? css.Activity : onToggle ? css.Divider : css.Separator}
-      data-thread-activity-break={activity ? '' : undefined}
+      className={onToggle ? css.Divider : css.Separator}
       data-turn-break={kind === 'turn' || undefined}
       data-membership-break={kind === 'membership' || undefined}
       data-silent-run-break={kind === 'silent' ? '' : undefined}

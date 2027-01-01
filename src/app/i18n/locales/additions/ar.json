@@ -2369,8 +2369,6 @@
         "recoveredTitle": "عاد المشغّل للعمل"
       },
       "triggerWakeMarker": {
-        "ciFailed": "فشل التكامل المستمر",
-        "changesRequested": "طُلبت تعديلات",
         "pullRequestUpdate": "تحديث طلب دمج",
         "triggered": "تم التشغيل",
         "webhook": "Webhook",
@@ -2420,21 +2418,6 @@
         "hide_few": "إخفاء ⁨{{count}}⁩ رسائل",
         "hide_many": "إخفاء ⁨{{count}}⁩ رسالة",
         "hide_other": "إخفاء ⁨{{count}}⁩ رسالة"
-      },
-      "threadActivityFold": {
-        "prUpdates_zero": "⁨{{count, number}}⁩ تحديثات طلبات الدمج",
-        "prUpdates_one": "⁨{{count, number}}⁩ تحديث لطلب دمج",
-        "prUpdates_two": "⁨{{count, number}}⁩ تحديث لطلبات الدمج",
-        "prUpdates_few": "⁨{{count, number}}⁩ تحديثات لطلبات الدمج",
-        "prUpdates_many": "⁨{{count, number}}⁩ تحديثًا لطلبات الدمج",
-        "prUpdates_other": "⁨{{count, number}}⁩ تحديث لطلبات الدمج",
-        "workflows_zero": "⁨{{count, number}}⁩ سير عمل",
-        "workflows_one": "⁨{{count, number}}⁩ سير عمل",
-        "workflows_two": "⁨{{count, number}}⁩ مسار عمل",
-        "workflows_few": "⁨{{count, number}}⁩ مسارات عمل",
-        "workflows_many": "⁨{{count, number}}⁩ مسار عمل",
-        "workflows_other": "⁨{{count, number}}⁩ مسار عمل",
-        "summaryPair": "⁨{{pr}}⁩ · ⁨{{workflows}}⁩"
       },
       "silentRun": {
         "checksOnce": "تم التحقق مرة واحدة",

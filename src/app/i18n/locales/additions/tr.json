@@ -2241,8 +2241,6 @@
         "recoveredTitle": "Tetikleyici yeniden çalışıyor"
       },
       "triggerWakeMarker": {
-        "ciFailed": "CI başarısız",
-        "changesRequested": "Değişiklik istendi",
         "pullRequestUpdate": "Çekme isteği güncellemesi",
         "triggered": "Tetiklendi",
         "webhook": "Webhook",
@@ -2276,13 +2274,6 @@
         "earlier_other": "{{count}} önceki mesaj",
         "hide_one": "{{count}} mesajı gizle",
         "hide_other": "{{count}} mesajı gizle"
-      },
-      "threadActivityFold": {
-        "prUpdates_one": "{{count, number}} PR güncellemesi",
-        "prUpdates_other": "{{count, number}} PR güncellemesi",
-        "workflows_one": "{{count, number}} iş akışı",
-        "workflows_other": "{{count, number}} iş akışı",
-        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Bir kez kontrol edildi",

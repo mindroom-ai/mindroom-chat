@@ -579,7 +579,6 @@ type TimelineRowContentProps = {
   liveExpansionCandidate?: boolean;
   turnBreakFold: ThreadTurnFold | undefined;
   turnBreakOpen: boolean | undefined;
-  activityAuditWakeId?: string;
   onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
   silentRunFold: SilentRunFold | undefined;
   silentRunViewerId?: string;
@@ -646,8 +645,6 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   }, [secretRequestPlan.drawn, plannedSecrets, row, p.rowDataRevision, p.renderEvent]);
   const dayDivider = p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />;
   const scheduledBreak = turnBreakFold?.scheduled;
-  const activity = turnBreakFold?.activity;
-  const closedActivity = activity && !p.turnBreakOpen;
   const roomQuiet = roomFold && 'count' in roomFold ? roomFold : undefined;
   const breakFold = roomQuiet ?? turnBreakFold;
   const breakOpen = roomQuiet ? p.membershipFoldOpen : p.turnBreakOpen;
@@ -666,7 +663,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     if (rendered === null) return chronologicalRoom ? dayDivider : null;
     return (
       <>
-        {!scheduledBreak && !activity && threadDividers}
+        {!scheduledBreak && threadDividers}
         {p.roomRowIndex !== undefined && dayDivider}
         {p.forkDraftPrefixClassName ? (
           <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
@@ -682,7 +679,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   // MessageRowBoundary calls render in its child, not while we build its JSX.
   const content = p.silentRunFold ? (
     <>
-      {!activity && (p.roomRowIndex === undefined ? threadDividers : dayDivider)}
+      {dayDivider}
       <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
     </>
   ) : row ? (
@@ -697,23 +694,17 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     captureRowEvents?.run(tileKey, () => null)
   );
   return (
-    <div
-      data-room-row-index={p.roomRowIndex}
-      data-thread-activity-place={closedActivity ? (p.activityAuditWakeId ?? p.eventId) : undefined}
-      data-thread-activity-audit={closedActivity && p.activityAuditWakeId ? '' : undefined}
-    >
+    <div data-room-row-index={p.roomRowIndex}>
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />
       )}
-      {(activity || scheduledBreak || (quietClosed && p.roomRowIndex === undefined)) &&
-        threadDividers}
+      {(scheduledBreak || (quietClosed && p.roomRowIndex === undefined)) && threadDividers}
       {p.roomRowIndex !== undefined && quietClosed && dayDivider}
       {breakFold ? (
         <TurnBreak
           count={breakFold.count}
           quiet={quiet}
           scheduled={scheduledBreak}
-          activity={activity}
           open={!!breakOpen}
           onToggle={() =>
             roomQuiet
@@ -861,8 +852,6 @@ export const renderTimelineTiles = (p: {
     return undefined;
   };
   const { byAnchor, anchorByTail } = messageData.attachmentSends ?? {};
-  const startsActivity = (event: MatrixEvent) =>
-    !!turnView?.breaks.get(event.getId() ?? '')?.fold.activity;
   const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
       .filter((item) => item.index >= leadingOffset)
@@ -897,8 +886,9 @@ export const renderTimelineTiles = (p: {
     groupStartIndex: p.forkDivider?.index,
     showFirstDate: p.showFirstDate,
     isQuietMarker: (event) => p.isQuietMarkerRow(event, messageData, timelineSet),
-    joinsQuietRun: (event) =>
-      !startsActivity(event) && (p.joinsQuietMarkerRun?.(event, messageData, timelineSet) ?? true),
+    joinsQuietRun: p.joinsQuietMarkerRun
+      ? (event) => p.joinsQuietMarkerRun!(event, messageData, timelineSet)
+      : undefined,
   });
 
   const renderTile = (item: VirtualItem): ReactNode => {
@@ -973,9 +963,6 @@ export const renderTimelineTiles = (p: {
           dayDividerTs={context?.dayDivider ? event.getTs() : undefined}
           turnBreakFold={turnBreak?.fold}
           turnBreakOpen={turnBreak?.open}
-          activityAuditWakeId={
-            turnBreak?.fold.activity && fold?.audit?.runs[0]?.wake?.event.getId()
-          }
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
           silentRunFold={silentRunFold}
           silentRunViewerId={silentRunFold ? timelineSet.room?.myUserId : undefined}

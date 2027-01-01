@@ -2273,8 +2273,6 @@
         "recoveredTitle": "Gatilho voltou a funcionar"
       },
       "triggerWakeMarker": {
-        "ciFailed": "Falha na CI",
-        "changesRequested": "Alterações solicitadas",
         "pullRequestUpdate": "Atualização de pull request",
         "triggered": "Acionado",
         "webhook": "Webhook",
@@ -2312,15 +2310,6 @@
         "hide_one": "Ocultar {{count}} mensagem",
         "hide_many": "Ocultar {{count}} mensagens",
         "hide_other": "Ocultar {{count}} mensagens"
-      },
-      "threadActivityFold": {
-        "prUpdates_one": "{{count, number}} atualização de PR",
-        "prUpdates_many": "{{count, number}} atualizações de PR",
-        "prUpdates_other": "{{count, number}} atualizações de PR",
-        "workflows_one": "{{count, number}} fluxo de trabalho",
-        "workflows_many": "{{count, number}} fluxos de trabalho",
-        "workflows_other": "{{count, number}} fluxos de trabalho",
-        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Verificado uma vez",

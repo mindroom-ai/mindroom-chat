@@ -2209,8 +2209,6 @@
         "recoveredTitle": "트리거 복구됨"
       },
       "triggerWakeMarker": {
-        "ciFailed": "CI 실패",
-        "changesRequested": "변경 요청됨",
         "pullRequestUpdate": "풀 리퀘스트 업데이트",
         "triggered": "트리거됨",
         "webhook": "웹훅",
@@ -2240,11 +2238,6 @@
       "turnFold": {
         "earlier_other": "이전 메시지 {{count}}개",
         "hide_other": "메시지 {{count}}개 숨기기"
-      },
-      "threadActivityFold": {
-        "prUpdates_other": "{{count, number}}개의 PR 업데이트",
-        "workflows_other": "{{count, number}}개의 워크플로",
-        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "한 번 확인함",

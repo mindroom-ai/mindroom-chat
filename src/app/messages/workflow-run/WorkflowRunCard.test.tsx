@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
-import { Activity } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MatrixEvent, type IContent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,12 +17,10 @@ import {
 } from '../../matrix/protocol/workflowRunContent';
 import { parseWorkflowFrame, parseWorkflowRunGraph } from '../../matrix/protocol/workflowFrame';
 import { Button as kitButton } from '../../ui/kit/Button.css';
-import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
 import frames from '../live/__fixtures__/workflow-frames-v1.json';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import { WorkflowRunCard } from './WorkflowRunCard';
-import { WorkflowRunControls } from './WorkflowRunSummary';
 
 const ROOM_ID = '!room:example.org';
 const THREAD_ID = '$thread-sample-1';
@@ -745,108 +742,6 @@ describe('WorkflowRunCard', () => {
       </JotaiProvider>
     );
     expect(screen.getByRole('button', { name: 'Graph' })).toBeTruthy();
-  });
-
-  it.each([
-    'before timeout',
-    'after timeout',
-    'during a retry',
-    'after a retry',
-    'in a hidden shelf',
-  ])('shares a Run again guard across remounts and handles failure %s', async (timing) => {
-    vi.useFakeTimers();
-    let reject!: (error: Error) => void;
-    const first = new Promise<{ event_id: string }>((_, fail) => {
-      reject = fail;
-    });
-    const sendEvent = vi
-      .fn()
-      .mockReturnValueOnce(first)
-      .mockResolvedValueOnce({ event_id: '$retry' });
-    const mx = makeClient({ sendEvent });
-    const card = makeCard({ status: 'completed', endedAt: 1795389800 });
-    const expansion = new Map<string, boolean>();
-    const onError = vi.fn();
-    const hiddenShelf = timing === 'in a hidden shelf';
-    const wrap = (showRow: boolean, showGraph = false, hideShelf = false) => (
-      <MatrixClientProvider value={mx}>
-        <ManualExpansionStateContext value={expansion}>
-          <Activity mode={hideShelf ? 'hidden' : 'visible'}>
-            {showRow && (
-              <WorkflowRunCard card={card} roomId={ROOM_ID} threadId={THREAD_ID} sender={AGENT} />
-            )}
-          </Activity>
-        </ManualExpansionStateContext>
-        {showGraph && (
-          <section aria-label="Graph controls">
-            <WorkflowRunControls
-              room={mx.getRoom(ROOM_ID)!}
-              run={RUN}
-              view={{ ...card, sender: AGENT, live: undefined }}
-              jobId={null}
-              threadId={THREAD_ID}
-              onError={onError}
-            />
-          </section>
-        )}
-      </MatrixClientProvider>
-    );
-    const { rerender } = render(wrap(true));
-    fireEvent.click(receiptToggle());
-    fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm run again' }));
-    expect(sendEvent).toHaveBeenCalledTimes(1);
-
-    if (!hiddenShelf) {
-      rerender(wrap(false));
-      expect(screen.queryByRole('button', { name: 'Starting…' })).toBeNull();
-      rerender(wrap(true));
-    }
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Starting…' }).disabled).toBe(
-      true
-    );
-    rerender(wrap(true, true));
-    const graph = within(screen.getByRole('region', { name: 'Graph controls' }));
-    expect(graph.getByRole<HTMLButtonElement>('button', { name: 'Starting…' }).disabled).toBe(true);
-    const advance = async () => {
-      await act(async () => {
-        vi.advanceTimersByTime(15_000);
-      });
-    };
-    const expire = async () => {
-      await advance();
-      expect(screen.getAllByRole('button', { name: 'Run again' })).toHaveLength(2);
-    };
-    if (timing !== 'before timeout' && !hiddenShelf) await expire();
-
-    const retried = timing === 'during a retry' || timing === 'after a retry';
-    if (retried) {
-      fireEvent.click(graph.getByRole('button', { name: 'Run again' }));
-      await act(async () => {
-        fireEvent.click(graph.getByRole('button', { name: 'Confirm run again' }));
-      });
-      expect(sendEvent).toHaveBeenCalledTimes(2);
-      if (timing === 'after a retry') await expire();
-    }
-    if (hiddenShelf) rerender(wrap(true, true, true));
-    else if (!retried) fireEvent.click(receiptToggle());
-    onError.mockClear();
-    await act(async () => reject(new Error('Run again failed')));
-    if (retried) {
-      expect(screen.queryByRole('alert')).toBeNull();
-      expect(onError).not.toHaveBeenCalled();
-      expect(screen.queryAllByRole('button', { name: 'Starting…' })).toHaveLength(
-        timing === 'during a retry' ? 2 : 0
-      );
-    } else {
-      expect(screen.queryByRole('alert')).toBeNull();
-      await advance();
-      if (hiddenShelf) rerender(wrap(true, true));
-      else fireEvent.click(receiptToggle());
-      expect(screen.getByRole('alert')).toBeTruthy();
-      expect(onError).toHaveBeenLastCalledWith(screen.getByRole('alert').textContent);
-      expect(screen.getAllByRole('button', { name: 'Run again' })).toHaveLength(2);
-    }
   });
 
   it('keeps action tones and restores focus around Run again confirmation', async () => {

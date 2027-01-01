@@ -38,12 +38,7 @@ import {
   workflowEvent,
 } from './workflowRunEvents.test-utils';
 import { WorkflowRunShelf } from './WorkflowRunShelf';
-import {
-  planWorkflowRunShelves,
-  useGroupedWorkflowRunShelves,
-  useWorkflowRunLookup,
-  useWorkflowRunShelfPlan,
-} from './workflowRunShelves';
+import { planWorkflowRunShelves, useWorkflowRunShelfPlan } from './workflowRunShelves';
 
 afterEach(() => {
   cleanup();
@@ -329,90 +324,6 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
   expect(showCard).toHaveBeenCalledTimes(1);
   expect(store.getView(ROOM, runId(1))).toBeUndefined();
   cleanup();
-  store.clear();
-});
-
-it.each(['running', 'failed', 'interrupted', 'cancelled'] as const)(
-  'does not offer a %s workflow to activity, and leaves the other completed singleton claimable',
-  (status) => {
-    const { wrapper } = shelfHarness();
-    const { result } = renderHook(
-      (rows: ReturnType<typeof shelfRows>) => {
-        const lookup = useWorkflowRunLookup(rows);
-        const shelf = useGroupedWorkflowRunShelves(lookup);
-        const remaining = useGroupedWorkflowRunShelves(lookup, new Set(['$run2']));
-        return { lookup, shelf, remaining };
-      },
-      {
-        wrapper,
-        initialProps: shelfRows([workflowEvent(1, { status }), workflowEvent(2)]),
-      }
-    );
-    expect([...result.current.lookup.completedIds]).toEqual(['$run2']);
-    expect(result.current.shelf.byAnchor.size).toBe(status === 'running' ? 0 : 1);
-    expect(result.current.remaining.byAnchor.size).toBe(0);
-  }
-);
-
-it('offers a singleton on live completion and forwards its durable edit to an open Graph', () => {
-  const { wrapper, jotai, store } = shelfHarness();
-  const event = workflowEvent(1, { status: 'running' });
-  const card = parseWorkflowRunCard(event.getContent())!;
-  const run = card.run;
-  const threadId = '$root';
-  jotai.set(conversationPanelsAtom, {
-    [conversationKey(ROOM, threadId)]: { kind: 'workflow', run, threadId },
-  });
-  const { result, rerender } = renderHook(
-    (rows: ReturnType<typeof shelfRows>) => {
-      const lookup = useWorkflowRunLookup(rows);
-      useGroupedWorkflowRunShelves(lookup, new Set(['$run1']));
-      return lookup;
-    },
-    { wrapper, initialProps: shelfRows([event]) }
-  );
-  expect(result.current.completedIds.size).toBe(0);
-  const now = Date.now();
-  act(() =>
-    store.ingest(
-      ROOM,
-      AGENT,
-      {
-        run,
-        seq: 1,
-        sid: `${now}-aaaaaaaa`,
-        snapshot: parseWorkflowRunGraph({})!,
-        meta: {
-          ...card,
-          status: 'completed',
-          startedAt: now / 1000 - 1,
-          endedAt: now / 1000,
-          agent: 'sample',
-          threadId,
-        },
-      },
-      now
-    )
-  );
-  expect([...result.current.completedIds]).toEqual(['$run1']);
-  const durable = workflowContent(1);
-  event.makeReplaced(
-    workflowEdit(
-      '$run1',
-      {
-        ...durable,
-        [WORKFLOW_RUN_CONTENT_KEY]: {
-          ...durable[WORKFLOW_RUN_CONTENT_KEY],
-          ended_at: now / 1000 + 1,
-          graph: { log: ['Done'] },
-        },
-      },
-      { eventId: '$edit', ts: now + 1000 }
-    )
-  );
-  rerender(shelfRows([event]));
-  expect(store.getView(ROOM, run)?.graph?.log).toEqual(['Done']);
-  expect(store.getView(ROOM, run)?.threadId).toBe(threadId);
   store.clear();
 });
 

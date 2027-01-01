@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import type { ThreadBackgroundState } from '../matrix/protocol/threadBackgroundJobs';
@@ -30,8 +30,8 @@ import {
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { ThreadReadingMemory } from './roomTimelineScroll';
 import { genuineReplyEventId } from './timelineRowFold';
-import { isFoldOpen, toggleFoldIds, type QuietUpdateFold } from './membershipFolds';
-import { EMPTY_QUIET_PLAN, type QuietUpdatePlan } from './quietUpdateFolds';
+import { isFoldOpen, toggleFoldIds } from './membershipFolds';
+import { useQuietUpdates, type QuietUpdateRules } from './quietUpdateFolds';
 
 type TurnRowContext = {
   room: Room;
@@ -137,8 +137,7 @@ type UseThreadTurnFoldsOptions = {
   backgroundState: ThreadBackgroundState | undefined;
   readingMemory?: ThreadReadingMemory;
   scheduled?: ScheduledTurnRules;
-  quietFolds?: readonly QuietUpdateFold[];
-  activityPlan?: QuietUpdatePlan;
+  quiet?: QuietUpdateRules & { mx: MatrixClient };
   revealTarget?: { eventId?: string };
 };
 
@@ -159,8 +158,7 @@ export const useThreadTurnFolds = ({
   backgroundState,
   readingMemory,
   scheduled,
-  quietFolds = EMPTY_QUIET_PLAN.quietFolds,
-  activityPlan = EMPTY_QUIET_PLAN,
+  quiet,
   revealTarget,
 }: UseThreadTurnFoldsOptions): {
   view: ThreadTurnFoldView;
@@ -174,6 +172,7 @@ export const useThreadTurnFolds = ({
   const lastTurnBusy =
     !!backgroundState?.hasBackgroundJob || !!backgroundState?.hasBackgroundApproval;
   const trustVersion = useAgentTrustVersion();
+  const quietFolds = useQuietUpdates(events, quiet?.mx, quiet);
   const folds = useMemo(() => {
     void trustVersion;
     const roomFor = (event: MatrixEvent) => roomTrustContextFor(event.getRoomId?.(), room);
@@ -192,20 +191,15 @@ export const useThreadTurnFolds = ({
     const now = Date.now();
     const quietIds = new Set(quietFolds.flatMap((fold) => fold.eventIds));
     const inQuietFold = (event: MatrixEvent) => quietIds.has(event.getId() ?? '');
-    const inActivityFold = (event: MatrixEvent) =>
-      activityPlan.claimedActivityIds.has(event.getId() ?? '');
     const isAnswer = (event: MatrixEvent) =>
-      !inActivityFold(event) &&
       isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event));
     const turns = planThreadTurnFolds(events, {
       scheduled: scheduled && {
         ...scheduled,
-        qualifies: (event) =>
-          !inQuietFold(event) && !inActivityFold(event) && scheduled.qualifies(event),
+        qualifies: (event) => !inQuietFold(event) && scheduled.qualifies(event),
       },
       startsTurn: (event) => startsTurn(event, viewerId, roomFor(event)),
       keepsRow: (event) => {
-        if (inActivityFold(event)) return true;
         const targetId = genuineReplyEventId(event);
         return (
           (!!targetId && !knownNonPersonIds.has(targetId) && isAnswer(event)) ||
@@ -216,9 +210,7 @@ export const useThreadTurnFolds = ({
       isAnswer,
       answerRank: (event) => turnAnswerRank(event, getContent),
       isQuietMarker,
-      isQuietUpdate: (event) =>
-        inQuietFold(event) ||
-        (inActivityFold(event) && !activityPlan.claimedWorkflowIds.has(event.getId()!)),
+      isQuietUpdate: inQuietFold,
       holdsTurn: (event) =>
         turnRowWaits(event, { room, timelineSet, getContent, pendingApprovalIds, viewerId, now }),
       pinnedIds,
@@ -229,11 +221,6 @@ export const useThreadTurnFolds = ({
         hiddenIds: eventIds,
         count,
         quiet: { lastTs },
-      })),
-      activityPlan.activityFolds.map(({ eventIds, count, prCount, lastTs }) => ({
-        hiddenIds: eventIds,
-        count,
-        activity: { prCount, lastTs },
       }))
     );
   }, [
@@ -246,7 +233,6 @@ export const useThreadTurnFolds = ({
     pendingApprovalIds,
     pinnedIds,
     quietFolds,
-    activityPlan,
     room,
     scheduled,
     threadId,
@@ -285,11 +271,7 @@ export const useThreadTurnFolds = ({
   useLayoutEffect(() => {
     const id = revealTarget?.eventId;
     if (!id || revealTarget === lastReveal.current) return;
-    if (
-      !folds.some(
-        (fold) => (fold.scheduled || fold.quiet || fold.activity) && fold.hiddenIds.includes(id)
-      )
-    )
+    if (!folds.some((fold) => (fold.scheduled || fold.quiet) && fold.hiddenIds.includes(id)))
       return;
     lastReveal.current = revealTarget;
     openForEvent(id);

@@ -1,12 +1,9 @@
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { atom, type PrimitiveAtom, useAtomValue } from 'jotai';
-import { selectAtom } from 'jotai/utils';
+import type { Room } from 'matrix-js-sdk';
 import { Icon, Icons, Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
-import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
@@ -29,17 +26,6 @@ import {
 import * as css from './WorkflowRunCard.css';
 
 const RESUME_TIMEOUT_MS = 15_000;
-type ResumeRequest = { id: symbol; state: 'pending' | 'expired' | 'failed' };
-// The receipt can unmount while the Graph controls for the same run are still available.
-const pendingResumes = new WeakMap<
-  MatrixClient,
-  PrimitiveAtom<ReadonlyMap<string, ResumeRequest>>
->();
-const pendingResumesFor = (client: MatrixClient) => {
-  const pending = pendingResumes.get(client) ?? atom<ReadonlyMap<string, ResumeRequest>>(new Map());
-  pendingResumes.set(client, pending);
-  return pending;
-};
 
 export const useCanCancelBackgroundJob = (room: Room, readOnly = false): boolean => {
   const viewerId = useMatrixClient().getUserId();
@@ -88,6 +74,7 @@ function WorkflowRunAttemptControls({
   const viewerId = mx.getUserId();
   const canCancel = useCanCancelBackgroundJob(room, readOnly);
   const sentCancels = useSentCancels(room.roomId);
+  const [resumeDeadline, setResumeDeadline] = useState<number>();
   const [confirmingRunAgain, setConfirmingRunAgain] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const runAgainRef = useRef<HTMLButtonElement | null>(null);
@@ -97,28 +84,26 @@ function WorkflowRunAttemptControls({
   const status = view?.status ?? 'starting';
   const isLive = isLiveWorkflowRunStatus(status);
   const stopping = isLive && !!jobId && sentCancels.has(jobId);
-  const pending = pendingResumesFor(mx);
-  const resumeKey = JSON.stringify([viewerId, room.roomId, run, view?.attempt ?? 1]);
-  const resumeRequest = useMemo(
-    () => selectAtom(pending, (requests) => requests.get(resumeKey)),
-    [pending, resumeKey]
-  );
-  const resuming = useAtomValue(resumeRequest, { store: appJotaiStore })?.state === 'pending';
+  const resuming = resumeDeadline !== undefined;
 
-  const setError = onError ?? setActionError;
+  useEffect(() => {
+    if (resumeDeadline === undefined) return undefined;
+    const timer = window.setTimeout(
+      () => setResumeDeadline(undefined),
+      Math.max(0, resumeDeadline - Date.now())
+    );
+    return () => window.clearTimeout(timer);
+  }, [resumeDeadline]);
+
+  const setError = (message: string | null) => {
+    if (onError) onError(message);
+    else setActionError(message);
+  };
 
   const active = !readOnly && canActOnWorkflowRun(view, viewerId, room);
   const showStop = active && isLive && !!jobId && canCancel;
   const canResume = active && !isLive && viewerId && view?.requester === viewerId;
   const resumeMode = canResume ? (status === 'completed' ? 'runAgain' : 'resume') : null;
-  useLayoutEffect(() => {
-    if (!resumeMode) return undefined;
-    return appJotaiStore.sub(resumeRequest, () => {
-      const state = appJotaiStore.get(resumeRequest)?.state;
-      if (state === 'failed') setError(t('activity.actions.failed'));
-      else if (state === 'pending') setError(null);
-    });
-  }, [resumeMode, resumeRequest, setError, t]);
 
   useEffect(() => {
     if (focusTargetRef.current === 'cancel' && confirmingRunAgain && !resuming) {
@@ -146,37 +131,14 @@ function WorkflowRunAttemptControls({
       setError(t('activity.actions.failed'));
   };
   const resume = async () => {
-    const { get, set } = appJotaiStore;
-    if (
-      !canResume ||
-      viewerId !== mx.getUserId() ||
-      !canActOnWorkflowRun(view, viewerId, room) ||
-      get(pending).get(resumeKey)?.state === 'pending'
-    )
-      return;
-    const id = Symbol();
-    set(pending, (prev) => new Map(prev).set(resumeKey, { id, state: 'pending' }));
-    const update = (state?: ResumeRequest['state']) => {
-      const requests = get(pending);
-      if (requests.get(resumeKey)?.id !== id) return false;
-      const next = new Map(requests);
-      if (state) next.set(resumeKey, { id, state });
-      else next.delete(resumeKey);
-      set(pending, next);
-      return true;
-    };
-    let sent = false;
-    // Reopen after timeout without forgetting which unresolved send was the latest.
-    const timer = window.setTimeout(() => update(sent ? undefined : 'expired'), RESUME_TIMEOUT_MS);
+    if (resuming || !canActOnWorkflowRun(view, mx.getUserId(), room)) return;
+    setError(null);
+    setResumeDeadline(Date.now() + RESUME_TIMEOUT_MS);
     try {
       await sendWorkflowRunResume(mx, room, threadId, run);
-      sent = true;
-      if (get(pending).get(resumeKey)?.state === 'expired') update();
     } catch {
-      window.clearTimeout(timer);
-      // Hidden shelves retain the sender's local state but disconnect its subscription.
-      if (update('failed') && !onError) setActionError(t('activity.actions.failed'));
-      update();
+      setResumeDeadline(undefined);
+      setError(t('activity.actions.failed'));
     }
   };
 

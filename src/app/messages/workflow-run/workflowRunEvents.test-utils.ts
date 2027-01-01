@@ -89,6 +89,3 @@ export const shelfRows = (
   timelineSetFor: () => undefined,
   ...overrides,
 });
-
-export const completedWorkflowIds = (events: MatrixEvent[]) =>
-  new Set(events.map((event) => event.getId()!));

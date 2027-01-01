@@ -2235,8 +2235,6 @@
         "recoveredTitle": "Trigger recovered"
       },
       "triggerWakeMarker": {
-        "ciFailed": "CI failed",
-        "changesRequested": "Changes requested",
         "pullRequestUpdate": "Pull request update",
         "triggered": "Triggered",
         "webhook": "Webhook",
@@ -2270,13 +2268,6 @@
         "earlier_other": "{{count}} earlier messages",
         "hide_one": "Hide {{count}} message",
         "hide_other": "Hide {{count}} messages"
-      },
-      "threadActivityFold": {
-        "prUpdates_one": "{{count, number}} PR update",
-        "prUpdates_other": "{{count, number}} PR updates",
-        "workflows_one": "{{count, number}} workflow",
-        "workflows_other": "{{count, number}} workflows",
-        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Checked once",

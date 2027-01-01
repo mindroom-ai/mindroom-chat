@@ -1,9 +1,8 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixEvent } from 'matrix-js-sdk';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
-import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import type { FoldBreakRow } from './timelineRowFold';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
@@ -37,38 +36,8 @@ export type FoldSpan = {
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
 export type QuietUpdateFold = FoldSpan & { count: number; lastTs: number; unreadEventId: string };
-export type FoldedSilentRun = SilentRun & {
-  wake?: {
-    info: TriggerWakeInfo;
-    event: MatrixEvent;
-    content: Record<string, unknown>;
-    /** The selected wrapper, when content came from its sidecar. */
-    preview?: Record<string, unknown>;
-  };
-};
-export type SilentRunFold = FoldSpan & {
-  runs: readonly FoldedSilentRun[];
-  /** The last audit in render order, even when the fold only projects its first row. */
-  lastEvent: MatrixEvent;
-  /** The projected anchor hides a skipped source row, not merely a rowless event. */
-  spansHiddenRows?: boolean;
-};
-
-/** A hidden agent message can pass through activity folds when the agent itself removed it. */
-export const isSelfRedactedAgentMessage = (event: MatrixEvent, room: Room): boolean => {
-  const sender = event.getSender();
-  const type = event.getType();
-  return (
-    !!sender &&
-    event.getRoomId() === room.roomId &&
-    (type === 'm.room.message' || type === 'm.room.encrypted') &&
-    event.getStateKey() === undefined &&
-    event.isRedacted() &&
-    event.getRedactionEvent?.()?.sender === sender &&
-    isTrustedMindroomAgent(sender, room.myUserId, room) &&
-    !room.client.isUserIgnored(sender)
-  );
-};
+export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
+export type SilentRunFold = FoldSpan & { runs: readonly FoldedSilentRun[] };
 
 export type MembershipFoldRules = {
   /** Events hidden by other timeline rules that pass through without breaking a run. */
@@ -180,7 +149,7 @@ export const planFolds = <T>(
   events: readonly MatrixEvent[],
   rules: FoldRules,
   min: number,
-  read: (event: MatrixEvent, nextVisible?: MatrixEvent, lastBarrier?: MatrixEvent) => T | undefined
+  read: (event: MatrixEvent, nextVisible?: MatrixEvent) => T | undefined
 ): (FoldSpan & { values: T[] })[] => {
   const folds: (FoldSpan & { values: T[] })[] = [];
   let values: T[] = [];
@@ -188,8 +157,6 @@ export const planFolds = <T>(
   let first = 0;
   let last = 0;
   let previous = -1;
-  // A nonmember or structural seam can block a member projected from an earlier source row.
-  let barrier = -1;
   const flush = () => {
     const key = eventIds[0];
     if (key && values.length >= min) {
@@ -207,11 +174,9 @@ export const planFolds = <T>(
   const consume = (next: number) => {
     if (previous >= 0) {
       const event = events[previous]!;
-      const value = read(event, events[next], events[barrier]);
-      if (value === undefined) {
-        flush();
-        barrier = previous;
-      } else {
+      const value = read(event, events[next]);
+      if (value === undefined) flush();
+      else {
         if (!values.length) first = previous;
         last = previous;
         values.push(value);
@@ -228,11 +193,7 @@ export const planFolds = <T>(
   for (const [index, event] of events.entries()) {
     const id = event.getId();
     const pinned = !!id && rules.pinnedIds?.has(id);
-    if (pinned || rules.breakBefore?.(event, index)) {
-      endRun();
-      // A pin blocks this row; a structural seam keeps the first row on the new side.
-      barrier = pinned ? index : index - 1;
-    }
+    if (pinned || rules.breakBefore?.(event, index)) endRun();
     if (!id || pinned || isRowlessTimelineEvent(event) || rules.isSkipped(event)) continue;
     if (previous >= 0 && contextFor && contextFor(events[previous]!) !== contextFor(event))
       endRun();
@@ -254,13 +215,9 @@ export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
   isSkipped: MembershipFoldRules['isSkipped']
 ) =>
-  planFolds(events, { isSkipped }, 1, (event) => {
-    const run = readSilentRun(event);
-    return run && { run, event };
-  }).map(({ values, ...span }): SilentRunFold => ({
+  planFolds(events, { isSkipped }, 1, readSilentRun).map(({ values, ...span }): SilentRunFold => ({
     ...span,
-    runs: values.map(({ run }) => run),
-    lastEvent: values.at(-1)!.event,
+    runs: values,
   }));
 
 export const isFoldOpen = (ids: readonly string[], open: ReadonlySet<string>): boolean =>

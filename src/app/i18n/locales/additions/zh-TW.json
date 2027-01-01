@@ -2209,8 +2209,6 @@
         "recoveredTitle": "觸發器已恢復"
       },
       "triggerWakeMarker": {
-        "ciFailed": "CI 失敗",
-        "changesRequested": "已要求變更",
         "pullRequestUpdate": "合併請求更新",
         "triggered": "已觸發",
         "webhook": "Webhook",
@@ -2240,11 +2238,6 @@
       "turnFold": {
         "earlier_other": "{{count}} 則較早的訊息",
         "hide_other": "隱藏 {{count}} 則訊息"
-      },
-      "threadActivityFold": {
-        "prUpdates_other": "{{count, number}}則提取請求更新",
-        "workflows_other": "{{count, number}}個工作流程",
-        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "已檢查一次",

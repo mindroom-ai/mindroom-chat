@@ -8,11 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ar from '../i18n/locales/additions/ar.json';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { RoomProvider } from '../matrix/hooks/useRoom';
-import {
-  readTriggerWake,
-  SOURCE_KIND_KEY,
-  type TriggerWakeInfo,
-} from '../matrix/protocol/triggerWake';
+import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import { userRoomProfileAtom } from '../navigation/userRoomProfile';
 import { roomTriggersDialogAtom } from '../navigation/roomDestinationDialogs';
 import { getHomeRoomPath } from '../routes/pathUtils';
@@ -39,7 +35,6 @@ vi.mock('../lib/dom', async () => {
 vi.mock('./TriggerWakeMarker.css', () => ({
   Marker: 'Marker',
   Trigger: 'Trigger',
-  AttentionTrigger: 'AttentionTrigger',
   Title: 'Title',
   Summary: 'Summary',
   Panel: 'Panel',
@@ -131,25 +126,6 @@ describe('TriggerWakeMarker', () => {
     expect(toggle.textContent).not.toContain('tr_demo_watch');
     fireEvent.click(toggle);
     expect(screen.getByText(/Trigger tr_demo_watch/)).toBeTruthy();
-  });
-
-  it.each([
-    [{ type: 'ci_failure' }, 'CI failed'],
-    [{ type: 'review', state: 'changes_requested' }, 'Changes requested'],
-  ])('names the PR and reason when it needs attention (%j)', (item, reason) => {
-    const wake = readTriggerWake({
-      msgtype: 'm.text',
-      [SOURCE_KIND_KEY]: 'reactive_trigger',
-      body: `Review status.\n<untrusted_event_data>\n${JSON.stringify({
-        source_type: 'github_pr',
-        data: { repo: 'sample/widgets', number: 7, items: [item] },
-      })}\n</untrusted_event_data>`,
-    });
-    render(<TriggerWakeMarker wake={wake!} />);
-    const toggle = screen.getByRole('button', { name: `sample/widgets#7 · ${reason}` });
-    expect(toggle.querySelector('bdi')?.textContent).toBe('sample/widgets#7');
-    fireEvent.click(toggle);
-    expect(screen.getByText('Review status.')).toBeTruthy();
   });
 
   it('renders an external webhook wake without timestamp or JSON payload', () => {

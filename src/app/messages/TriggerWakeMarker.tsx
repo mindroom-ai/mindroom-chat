@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext } from 'react-router-dom';
-import type { MatrixClient } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { isTag, isText, type ChildNode } from 'domhandler';
 import { domToReact, type DOMNode, type HTMLReactParserOptions } from 'html-react-parser';
 import Linkify from 'linkify-react';
@@ -25,7 +25,7 @@ import { settingsAtom } from '../preferences/settings';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomOptionally } from '../matrix/hooks/useRoom';
 import { testMatrixTo } from '../matrix/matrix-to';
-import { isPrTriggerWake, type TriggerWakeInfo } from '../matrix/protocol/triggerWake';
+import { readTriggerWake, type TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { CheckIcon, CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { stripBidiControls } from '../rich-text/linkDestination';
@@ -48,6 +48,8 @@ import {
 } from './html/react-custom-html-parser';
 import { useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
 import { useMentionClickHandler } from './useMentionClickHandler';
+import { getRenderableLongTextSource } from './content/renderableLongText';
+import { useResolvedMessageContent } from './content/useResolvedMessageContent';
 import { Time } from './Time';
 import { renderProse, type MatrixReferenceContext } from './html/matrixIdReferences';
 import { tokenizeTextWithLatex } from '../rich-text/math';
@@ -56,6 +58,7 @@ import * as css from './TriggerWakeMarker.css';
 
 const KEY = 'mindroomUi.messages.triggerWakeMarker';
 const COPIED_FEEDBACK_MS = 2000;
+const NO_CONTENT: Record<string, unknown> = {};
 
 const PROMPT_INLINE_RULES = [BoldRule, ItalicRule1, ItalicRule2, StrikeRule, LinkRule, EscapeRule];
 
@@ -237,6 +240,8 @@ const describeSource = (wake: TriggerWakeInfo): string | undefined => {
 
 const wakeSourceNameKey = (source: string | undefined) => {
   switch (source) {
+    case 'github_pr':
+      return `${KEY}.pullRequestUpdate`;
     case 'webhook':
       return 'roomTriggers.kind.webhook';
     case 'room_message':
@@ -254,17 +259,26 @@ const wakeSourceNameKey = (source: string | undefined) => {
 
 export const triggerWakeNameKey = (wake: TriggerWakeInfo | undefined) =>
   wake &&
-  (isPrTriggerWake(wake)
-    ? `${KEY}.pullRequestUpdate`
-    : (wakeSourceNameKey(wake.sourceType) ??
-      (wake.sourceKind === 'external' ? wakeSourceNameKey(wake.kind?.split('.')[0]) : undefined)));
+  (wakeSourceNameKey(wake.sourceType) ??
+    (wake.sourceKind === 'external' ? wakeSourceNameKey(wake.kind?.split('.')[0]) : undefined));
 
 export function TriggerWakeDetails({
-  wake,
+  wake: preview,
   ts,
   roomId,
   id,
-}: TriggerWakeMarkerProps & { id?: string }) {
+  event,
+}: TriggerWakeMarkerProps & { id?: string; event?: MatrixEvent }) {
+  // A folded wake has not been through the normal message renderer's long-text hydration.
+  const content = event?.getContent<Record<string, unknown>>() ?? NO_CONTENT;
+  const longTextSource = getRenderableLongTextSource(content, true, event);
+  const resolved = useResolvedMessageContent({
+    outerContent: content,
+    content: longTextSource?.previewContent ?? content,
+    longTextSource,
+    fromMindroomAgent: true,
+  });
+  const wake = (longTextSource && readTriggerWake(resolved.content)) || preview;
   const { t } = useTranslation();
   const [hour24Clock] = useHour24Clock();
   const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');
@@ -288,7 +302,9 @@ export function TriggerWakeDetails({
           className={css.MetaLink}
           aria-haspopup="dialog"
           aria-label={t(`${KEY}.openTriggerLabel`, { id })}
-          onClick={(event) => openTriggers(roomId, event.currentTarget, triggerId)}
+          onClick={(event) =>
+            openTriggers(roomId, event.currentTarget, triggerId)
+          }
         >
           {label}
         </InlineAction>
@@ -373,33 +389,23 @@ export function TriggerWakeMarker(props: TriggerWakeMarkerProps) {
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
   const nameKey = triggerWakeNameKey(wake);
-  const pr = wake.pullRequest;
-  const attention = pr?.attention.length ? pr : undefined;
   const summary = nameKey ? [] : summaryParts(wake);
   return (
     <div className={css.Marker} data-trigger-wake={wake.sourceKind}>
       {/* eslint-disable-next-line mindroom/no-raw-button -- The quiet-marker fold stays above the independent metadata and copy targets. */}
       <button
         type="button"
-        className={attention ? css.AttentionTrigger : css.Trigger}
+        className={css.Trigger}
         data-message-disclosure-toggle=""
         aria-expanded={expanded}
         aria-controls={expanded ? panelId : undefined}
         onClick={() => setExpanded((value) => !value)}
       >
         <IconBolt size={14} aria-hidden />
-        <Text as="span" size="T200" className={attention ? css.Summary : css.Title}>
-          {attention ? (
-            <>
-              <bdi>{revealDirectionControls(`${attention.repo}#${attention.number}`)}</bdi>
-              {' · '}
-              {attention.attention.map((reason) => t(`${KEY}.${reason}`)).join(' · ')}
-            </>
-          ) : nameKey ? (
-            t(nameKey)
-          ) : (
-            t(wake.sourceKind === 'reactive' ? `${KEY}.triggered` : `${KEY}.webhook`)
-          )}
+        <Text as="span" size="T200" className={css.Title}>
+          {nameKey
+            ? t(nameKey)
+            : t(wake.sourceKind === 'reactive' ? `${KEY}.triggered` : `${KEY}.webhook`)}
         </Text>
         {summary.length > 0 && (
           <Text as="span" size="T200" className={css.Summary}>

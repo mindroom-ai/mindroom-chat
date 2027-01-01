@@ -69,11 +69,6 @@ export interface RoomFocusScrollControllerOptions {
   latestAtTopRef?: MutableRefObject<boolean>;
   threadTargets: ThreadTargetCommands;
   pendingThreadOpenTick: number;
-  /** Leave the recalled disclosure in control of a saved turn-fold member. */
-  preserveRestoreFold?: boolean;
-  /** The current disclosure tile for a saved closed activity place. */
-  restoreActivityId?: string;
-  restoreActivityTile?: number;
   retryPagination: (opts?: RetryPaginationOptions) => void;
   roomId: string;
   /** Runs before an explicit bottom/top pin writes scrollTop (clears held virtualizer offset). */
@@ -440,9 +435,6 @@ const useThreadJumpTarget = (o: Options) => {
     threadEventIndexMapRef,
     scrollRef,
     pendingThreadOpenTick,
-    preserveRestoreFold,
-    restoreActivityId,
-    restoreActivityTile,
     threadTimelineTick,
     threadTargets,
   } = o;
@@ -466,17 +458,10 @@ const useThreadJumpTarget = (o: Options) => {
     }
     bottomFollow?.disarm();
     const index = threadEventIndexMapRef.current.get(eventId);
-    if (index !== undefined && (restoreOffset === undefined || !preserveRestoreFold)) {
+    if (index !== undefined) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
-    const activityAnchor = restoreOffset === undefined ? undefined : restoreActivityId;
-    const row =
-      getEventElementById(scrollRef.current, eventId) ??
-      (activityAnchor && restoreActivityTile !== undefined
-        ? scrollRef.current?.querySelector<HTMLElement>(
-            `[data-index="${restoreActivityTile}"] > :is([data-thread-activity-place], :has(> [data-silent-run-break]))`
-          )
-        : null);
+    const row = getEventElementById(scrollRef.current, eventId);
     if (row) {
       scrollToElement(row, {
         align: startsAtTop ? 'start' : 'center',
@@ -493,8 +478,7 @@ const useThreadJumpTarget = (o: Options) => {
       return;
     }
     if (startsAtTop) {
-      const targetId = activityAnchor ?? eventId;
-      if (scrollThreadEventIntoView?.(targetId, 'start') && restoreOffset !== undefined)
+      if (scrollThreadEventIntoView?.(eventId, 'start') && restoreOffset !== undefined)
         setPlacingRestore(requestId);
     } else scrollThreadEventIntoView?.(eventId);
     threadTargets.advanceAttempt(requestId);
@@ -502,9 +486,6 @@ const useThreadJumpTarget = (o: Options) => {
   }, [
     bottomFollow,
     pendingThreadOpenTick,
-    preserveRestoreFold,
-    restoreActivityId,
-    restoreActivityTile,
     threadUserScrolled,
     scrollRef,
     scrollThreadEventIntoView,

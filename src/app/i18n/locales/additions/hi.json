@@ -2241,8 +2241,6 @@
         "recoveredTitle": "ट्रिगर फिर से काम कर रहा है"
       },
       "triggerWakeMarker": {
-        "ciFailed": "CI विफल रहा",
-        "changesRequested": "बदलावों का अनुरोध किया गया",
         "pullRequestUpdate": "पुल रिक्वेस्ट का अपडेट",
         "triggered": "ट्रिगर किया गया",
         "webhook": "वेबहुक",
@@ -2276,13 +2274,6 @@
         "earlier_other": "{{count}} पिछले संदेश",
         "hide_one": "{{count}} संदेश छिपाएँ",
         "hide_other": "{{count}} संदेश छिपाएँ"
-      },
-      "threadActivityFold": {
-        "prUpdates_one": "{{count, number}} पुल रिक्वेस्ट अपडेट",
-        "prUpdates_other": "{{count, number}} पुल रिक्वेस्ट अपडेट",
-        "workflows_one": "{{count, number}} वर्कफ़्लो",
-        "workflows_other": "{{count, number}} वर्कफ़्लो",
-        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "एक बार जाँच की गई",

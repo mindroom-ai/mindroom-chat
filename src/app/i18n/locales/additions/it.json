@@ -2273,8 +2273,6 @@
         "recoveredTitle": "Trigger di nuovo operativo"
       },
       "triggerWakeMarker": {
-        "ciFailed": "CI non riuscita",
-        "changesRequested": "Modifiche richieste",
         "pullRequestUpdate": "Aggiornamento della pull request",
         "triggered": "Attivato",
         "webhook": "Webhook",
@@ -2312,15 +2310,6 @@
         "hide_one": "Nascondi {{count}} messaggio",
         "hide_many": "Nascondi {{count}} messaggi",
         "hide_other": "Nascondi {{count}} messaggi"
-      },
-      "threadActivityFold": {
-        "prUpdates_one": "{{count, number}} aggiornamento di PR",
-        "prUpdates_many": "{{count, number}} aggiornamenti di PR",
-        "prUpdates_other": "{{count, number}} aggiornamenti di PR",
-        "workflows_one": "{{count, number}} flusso di lavoro",
-        "workflows_many": "{{count, number}} flussi di lavoro",
-        "workflows_other": "{{count, number}} flussi di lavoro",
-        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Controllato una volta",

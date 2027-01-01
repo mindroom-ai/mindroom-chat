@@ -81,11 +81,7 @@ import {
   hiddenBeforeAttachmentSendFolding,
   loadedRoomAttachmentSiblings,
 } from './attachmentSendRows';
-import {
-  useGroupedWorkflowRunShelves,
-  useWorkflowRunLookup,
-} from '../messages/workflow-run/workflowRunShelves';
-import { EMPTY_QUIET_PLAN, useQuietUpdatePlanner } from './quietUpdateFolds';
+import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
 import {
@@ -371,29 +367,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const focusEventId = focusItem?.eventId;
 
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
-  const pendingTarget = session.targets.getPending();
-  // Keep the saved native source out of audit absorption for the visit without pinning it.
-  const savedId = restore?.eventId;
-  const [savedNativeId] = useViewScopedState(visit, () => {
-    if (restore?.closedActivity) return restore.closedActivity === 'native' ? savedId : undefined;
-    return savedId && threadReadingMemory?.recalledTurnEventIds?.has(savedId) ? savedId : undefined;
-  });
-  const preserveRestoreFold = !!restore?.closedActivity || savedNativeId !== undefined;
   const newlyRevealed = [
-    eventId ?? (preserveRestoreFold ? undefined : savedId),
+    eventId ?? restore?.eventId,
     focusEventId,
-    pendingTarget?.restoreOffset === undefined ? pendingTarget?.eventId : undefined,
+    session.targets.getPending()?.eventId,
   ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));
   if (newlyRevealed.length)
     pluginRevealedRef.current = new Set([...pluginRevealedRef.current, ...newlyRevealed]);
   const revealed = pluginRevealedRef.current;
   const forksByPoint = useThreadForks(room, threadId);
-  const roomPins = usePinnedEventIds(room);
-  const keepAuditWakeIds = useMemo(() => {
-    const ids = new Set([...revealed, ...forksByPoint.keys(), ...roomPins]);
-    if (savedNativeId) ids.add(savedNativeId);
-    return ids;
-  }, [revealed, forksByPoint, roomPins, savedNativeId]);
+  const keepIds = useMemo(
+    () => new Set([...revealed, ...forksByPoint.keys()]),
+    [revealed, forksByPoint]
+  );
 
   const liveThreadRoot = getThreadRootCandidate(room, threadId);
   const cachedThreadRoot = useCachedThreadRoot(room, threadId, liveThreadRoot);
@@ -412,7 +398,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkAt,
     ignoredUsersSet,
     showHiddenEvents: settings.showHiddenEvents,
-    keepIds: keepAuditWakeIds,
+    keepIds,
   });
   threadStateRef.current = threadState;
   const {
@@ -475,16 +461,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   };
   const showThreadLoadOlder = showThreadLoadOlderMessages(threadOlderHistoryCheck);
   const gapThread = session.snapshot.history.cacheCoverage?.hasSyncGap ? threadState.thread : null;
-  const { threadLoadOlderAt, activitySyncGap } = useMemo(() => {
-    if (!showThreadLoadOlder) return {};
-    // Replies missing after a sync gap load below the cached history and above the SDK replies.
-    // Keep the source boundary too: the row index can point to a later audit that absorbed it.
+  const threadLoadOlderAt = useMemo(() => {
+    if (!showThreadLoadOlder) return undefined;
+    // Replies missing after a sync gap load where they belong: below the cached history, above the
+    // newest replies, which the SDK holds in one piece.
     for (const event of gapThread ? getThreadTimelineEvents(gapThread) : []) {
       const id = event.getId() ?? '';
       const index = id === threadId ? undefined : threadEventIndexMap.get(id);
-      if (index !== undefined) return { threadLoadOlderAt: index - 1, activitySyncGap: event };
+      if (index !== undefined) return index - 1;
     }
-    return { threadLoadOlderAt: threadEventIndexMap.get(threadId) ?? -1 };
+    return threadEventIndexMap.get(threadId) ?? -1;
   }, [showThreadLoadOlder, gapThread, threadEventIndexMap, threadId]);
   const threadLeadingOffset = threadLoadOlderAt === -1 ? 1 : 0;
   const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
@@ -823,6 +809,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       }),
     [baseRowPlans, ignoredUsersSet, settings.showHiddenEvents, isHiddenByPlugin]
   );
+  const roomPins = usePinnedEventIds(room);
   const forkStartId = forkPrefix.parent ? ownThreadRows[0]?.getId() : undefined;
   const pinnedRowIds = useMemo(() => {
     const ids = new Set(revealed);
@@ -983,75 +970,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     drawnSecretRequestIds,
     isHiddenBeforeFolding,
   ]);
-  const workflowLookup = useWorkflowRunLookup(shelfRows, !findSearching);
-  const sourceRows = useMemo(
-    () => ({
-      ...shelfRows,
-      ...baseRowPlans,
-      threadId,
-      pasteAttachments,
-      attachmentSends,
-      secretRequestPlan,
-      editingEventId: feature.editingEventId,
-      isQuietMarker: isTurnQuietMarker,
-      hasThreadReplies: (id: string) => (room.getThread(id)?.length ?? 0) > 0,
-    }),
-    [
-      shelfRows,
-      baseRowPlans,
-      threadId,
-      pasteAttachments,
-      attachmentSends,
-      secretRequestPlan,
-      feature.editingEventId,
-      isTurnQuietMarker,
-      room,
-    ]
-  );
-  const isThreadSeam = useCallback(
-    (event: MatrixEvent, index: number) => {
-      const id = event.getId();
-      return index - 1 === threadLoadOlderAt || id === forkStartId || id === shownForkPoint;
-    },
-    [forkStartId, shownForkPoint, threadLoadOlderAt]
-  );
-  const activityUnreadBoundary = openingUnread?.candidates.values().next().value?.row;
-  const planQuiet = useQuietUpdatePlanner(threadEvents, mx, room, !findSearching);
-  const activityPlan = useMemo(() => {
-    if (findSearching) return EMPTY_QUIET_PLAN;
-    return planQuiet({
-      room,
-      timelineSetFor: sourceRows.timelineSetFor,
-      pinnedIds: sourceRows.pinnedIds,
-      activityUnreadBoundary,
-      activitySyncGap,
-      activityPinnedIds: new Set(roomPins),
-      isSkipped: sourceRows.isHidden,
-      breakBefore: isThreadSeam,
-      audits: silentRuns,
-      protects: (event, id) =>
-        sourceRows.forkPrefixEventIds.has(id) || keepsGroupedSourceRow(sourceRows, event, id),
-      completedWorkflowIds: workflowLookup.completedIds,
-      activityOnly: true,
-    });
-  }, [
-    activitySyncGap,
-    activityUnreadBoundary,
-    findSearching,
-    isThreadSeam,
-    planQuiet,
-    room,
-    roomPins,
-    silentRuns,
-    sourceRows,
-    workflowLookup.completedIds,
-  ]);
-  const workflowRunShelves = useGroupedWorkflowRunShelves(
-    workflowLookup,
-    activityPlan.claimedWorkflowIds,
-    savedNativeId
-  );
-  const activityEventIds = activityPlan.claimedActivityIds;
+  const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
   const collectBreakBeforeEventIds = useCallback(() => {
     void rowDataRevision;
     void silentWakeRevision;
@@ -1090,16 +1009,35 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   ]);
   const groupRows = useMemo(
     () => ({
-      ...sourceRows,
+      ...shelfRows,
+      ...baseRowPlans,
+      threadId,
+      pasteAttachments,
+      attachmentSends,
+      secretRequestPlan,
       workflowRunShelves,
+      editingEventId: feature.editingEventId,
+      isQuietMarker: isTurnQuietMarker,
       isFoldBreak: (id: string) => {
         // Even an inlined secret request can own a closed TurnBreak.
-        return (
-          activityEventIds.has(id) || silentRuns?.breaks.has(id) || drawnSecretRequestIds.has(id)
-        );
+        return silentRuns?.breaks.has(id) || drawnSecretRequestIds.has(id);
       },
+      hasThreadReplies: (id: string) => (room.getThread(id)?.length ?? 0) > 0,
     }),
-    [sourceRows, activityEventIds, drawnSecretRequestIds, silentRuns, workflowRunShelves]
+    [
+      drawnSecretRequestIds,
+      shelfRows,
+      baseRowPlans,
+      threadId,
+      pasteAttachments,
+      attachmentSends,
+      secretRequestPlan,
+      workflowRunShelves,
+      feature.editingEventId,
+      isTurnQuietMarker,
+      silentRuns,
+      room,
+    ]
   );
   const pluginGroups = usePluginGroupPlan(groupRows, !findSearching, collectBreakBeforeEventIds);
   const getTurnRowContent = useMemo(
@@ -1148,48 +1086,39 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         );
       },
       breakBefore: (event: MatrixEvent, index: number) => {
-        const id = event.getId() ?? '';
-        return (
-          isThreadSeam(event, index) || activityEventIds.has(id) || !!silentRuns?.breaks.has(id)
-        );
+        if (index - 1 === threadLoadOlderAt) return true;
+        const id = event.getId();
+        return id === forkStartId || id === shownForkPoint || !!silentRuns?.breaks.has(id ?? '');
       },
     }),
     [
-      activityEventIds,
       isScheduledPromptRow,
-      isThreadSeam,
+      threadLoadOlderAt,
       isHiddenBeforeTurnFolds,
       groupedTailIds,
       drawnSecretRequestIds,
+      forkStartId,
+      shownForkPoint,
       silentRuns,
     ]
   );
-  const { quietFolds } = useMemo(() => {
-    return planQuiet({
+  const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
+  const quiet = useMemo(
+    () => ({
       room,
-      thread: true,
+      mx,
       timelineSetFor: groupRows.timelineSetFor,
       pinnedIds: groupRows.pinnedIds,
       isSkipped: scheduledTurns.isSkipped,
-      breakBefore: (_event, index) => index - 1 === threadLoadOlderAt,
+      breakBefore: (_event: MatrixEvent, index: number) => index - 1 === threadLoadOlderAt,
       audits: silentRuns,
-      protects: (event, id) =>
+      protects: (event: MatrixEvent, id: string) =>
         groupRows.forkPrefixEventIds.has(id) ||
         !!pluginGroups?.byAnchor.has(id) ||
         keepsGroupedSourceRow(groupRows, event, id),
-      claimedActivityIds: activityEventIds,
-    });
-  }, [
-    activityEventIds,
-    groupRows,
-    planQuiet,
-    pluginGroups,
-    room,
-    scheduledTurns,
-    silentRuns,
-    threadLoadOlderAt,
-  ]);
-  const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
+    }),
+    [groupRows, mx, pluginGroups, room, scheduledTurns, silentRuns, threadLoadOlderAt]
+  );
   const turnFolds = useThreadTurnFolds({
     room,
     threadId,
@@ -1203,8 +1132,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     backgroundState,
     readingMemory: threadReadingMemory,
     scheduled: scheduledTurns,
-    quietFolds,
-    activityPlan,
+    quiet,
     revealTarget: focusToken.current?.item ?? routeFoldTarget,
   });
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
@@ -1298,17 +1226,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       hiddenCanvasIds.has(id) ||
       ignoredUsersSet.has(event.getSender() ?? '') ||
       isHiddenBeforeTurnFolds(event) ||
-      // Quiet markers do not take the opening unread divider, even as activity anchors.
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );
   const isOpeningRowHidden = useCallback(
     (event: MatrixEvent, id: string) =>
-      !turnFolds.view.breaks.get(id)?.fold.activity &&
-      (isRowlessTimelineEvent(event) ||
-        turnFolds.view.closedAnchorById.has(id) ||
-        isHiddenOutsideTurn(event, id)),
-    [turnFolds.view, isHiddenOutsideTurn]
+      isRowlessTimelineEvent(event) ||
+      turnFolds.view.closedAnchorById.has(id) ||
+      isHiddenOutsideTurn(event, id),
+    [turnFolds.view.closedAnchorById, isHiddenOutsideTurn]
   );
   const committedAlignment =
     openingAlignment.current?.visit === visit ? openingAlignment.current.startAligned : undefined;
@@ -1352,14 +1278,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [openingUnread, isHiddenOutsideTurn, turnFolds.view]
   );
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
-  const unreadId = unreadAtOpen?.covered
+  const threadUnreadId = unreadAtOpen?.covered
     ? (unreadAtOpen.dividerId ?? unreadAtOpen.candidateId)
     : undefined;
-  // An absorbed wake has no native message row. Its open Checked row owns the divider.
-  const threadUnreadId =
-    unreadId && activityEventIds.has(unreadId)
-      ? (threadEvents[threadEventIndexMap.get(unreadId) ?? -1]?.getId() ?? unreadId)
-      : unreadId;
 
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
   const openCanvasId = useContext(ChatUiActionContext)?.openCanvasId;
@@ -1595,24 +1516,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomOverviewOrderActive: false,
     threadId,
   });
-  // Checked projects absorbed wakes into its tile; the current turn fold may own that tile.
-  const projectedRestoreId = restore?.closedActivity
-    ? threadEvents[threadEventIndexMap.get(restore.eventId) ?? -1]?.getId()
-    : undefined;
-  const restoreActivityId = projectedRestoreId
-    ? (turnFolds.view.closedAnchorById.get(projectedRestoreId) ?? projectedRestoreId)
-    : undefined;
-  const restoreActivityIndex = threadEventIndexMap.get(restoreActivityId ?? '');
   const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
-    preserveRestoreFold,
-    restoreActivityId,
-    restoreActivityTile:
-      restoreActivityIndex === undefined ? undefined : restoreActivityIndex + threadLeadingOffset,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,

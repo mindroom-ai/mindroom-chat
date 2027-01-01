@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { withLongTextSidecarMetadata } from './longText';
 import { TRIGGER_HEALTH_KEY, TRIGGER_HEALTH_SOURCE_KIND } from './triggerHealth';
 import {
   EXTERNAL_TRIGGER_EVENT_ID_KEY,
@@ -8,87 +7,10 @@ import {
   REACTIVE_TRIGGER_DEDUPE_KEY,
   REACTIVE_TRIGGER_ID_KEY,
   SOURCE_KIND_KEY,
-  isPrTriggerWake,
   readTriggerWake,
 } from './triggerWake';
 
 describe('readTriggerWake', () => {
-  const prWake = (data: unknown, reactive = false) =>
-    readTriggerWake({
-      msgtype: 'm.text',
-      [SOURCE_KIND_KEY]: reactive ? 'reactive_trigger' : 'external_trigger',
-      ...(!reactive && { [EXTERNAL_TRIGGER_KIND_KEY]: 'github_pr.update' }),
-      body: `Prompt mentions a CI failure.\n<untrusted_event_data>\n${JSON.stringify({
-        ...(reactive && { source_type: 'github_pr' }),
-        data,
-      })}\n</untrusted_event_data>`,
-    });
-  const pr = { repo: 'sample/widgets', number: 42, items: [{ type: 'comment' }] };
-
-  it.each([false, true])('reads only structured PR data (reactive: %s)', (reactive) => {
-    const wake = prWake(pr, reactive);
-    expect(isPrTriggerWake(wake ?? undefined)).toBe(true);
-    expect(wake?.pullRequest).toEqual({
-      repo: pr.repo,
-      number: 42,
-      attention: [],
-    });
-  });
-
-  it.each([
-    [{ type: 'ci_failure' }, 'ciFailed'],
-    [{ type: 'review', state: 'Changes_Requested' }, 'changesRequested'],
-  ])('requires attention when any item is %j', (item, reason) => {
-    expect(prWake({ ...pr, items: [...pr.items, item] })?.pullRequest?.attention).toEqual([reason]);
-  });
-
-  it.each([
-    JSON.stringify(pr),
-    { ...pr, repo: 'sample/widgets/extra' },
-    { ...pr, repo: 'sample widgets/project' },
-    { ...pr, number: 0 },
-    { ...pr, number: 2 ** 53 },
-    { ...pr, number: '42' },
-    { ...pr, items: undefined },
-    { ...pr, items: [] },
-    { ...pr, items: ['ci_failure'] },
-    { ...pr, items: [pr.items[0], { type: '  ' }] },
-  ])('leaves malformed or truncated PR data unclassified: %j', (data) => {
-    expect(prWake(data)?.pullRequest).toBeUndefined();
-  });
-
-  it('does not classify a PR from prose or a trailing JSON fence', () => {
-    const wake = readTriggerWake({
-      msgtype: 'm.text',
-      [SOURCE_KIND_KEY]: 'external_trigger',
-      [EXTERNAL_TRIGGER_KIND_KEY]: 'github_pr.update',
-      body: `PR sample/widgets#42\n\`\`\`json\n${JSON.stringify({ data: pr })}\n\`\`\``,
-    });
-    expect(wake?.pullRequest).toBeUndefined();
-  });
-
-  it('identifies PR wakes without trusting an incomplete payload or a sidecar preview', () => {
-    const body = `Sample update.\n<untrusted_event_data>\n${JSON.stringify({
-      source_type: 'github_pr',
-      data: pr,
-    })}`;
-    const notice = { msgtype: 'm.text', [SOURCE_KIND_KEY]: 'external_trigger', body };
-    const preview = withLongTextSidecarMetadata(
-      {
-        ...notice,
-        msgtype: 'm.file',
-        url: 'mxc://example.org/preview',
-        body: `${body}\n</untrusted_event_data>`,
-      },
-      80_000
-    );
-    for (const content of [notice, preview]) {
-      const wake = readTriggerWake(content);
-      expect(isPrTriggerWake(wake)).toBe(true);
-      expect(wake?.pullRequest).toBeUndefined();
-    }
-  });
-
   it.each([
     { [REACTIVE_TRIGGER_ID_KEY]: 'daily-check' },
     { [EXTERNAL_TRIGGER_ID_KEY]: 'daily-check', [EXTERNAL_TRIGGER_KIND_KEY]: 'trigger.heartbeat' },

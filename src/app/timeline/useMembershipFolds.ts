@@ -97,7 +97,7 @@ export const useMembershipFolds = ({
     void decryptions;
     return planSilentRunFolds(events, isSkipped);
   }, [decryptions, events, isSkipped]);
-  const { quietFolds } = useQuietUpdates(events, mx, quiet, audits);
+  const quietFolds = useQuietUpdates(events, mx, quiet, audits);
   const internalOpenState = useState<ReadonlySet<string>>(() => new Set());
   const [openAnchorIds, setOpenAnchorIds] = openState ?? internalOpenState;
   const view = useMemo(

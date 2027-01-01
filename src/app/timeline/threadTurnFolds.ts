@@ -80,7 +80,6 @@ export type ThreadTurnFold = {
   count: number;
   scheduled?: { firstTs: number; lastTs: number };
   quiet?: { lastTs: number };
-  activity?: { prCount: number; lastTs: number };
 };
 
 export type ScheduledTurnRules = {
@@ -213,7 +212,7 @@ export const planThreadTurnFolds = (
 type ThreadTurnBreak = {
   fold: ThreadTurnFold;
   open: boolean;
-  /** Dated disclosures take part in the row context walk instead of their source rows. */
+  /** Only a scheduled break takes part in the row context walk. */
   row?: FoldBreakRow & { lastTs: number };
 };
 
@@ -262,7 +261,7 @@ export const viewThreadTurnFolds = (
       closedAnchorById.set(id, breakRowId);
       if (id !== breakRowId) hiddenIds.add(id);
     }
-    const dated = fold.scheduled ?? fold.quiet ?? fold.activity;
+    const dated = fold.scheduled ?? fold.quiet;
     if (dated) {
       state.row = {
         dated: true,

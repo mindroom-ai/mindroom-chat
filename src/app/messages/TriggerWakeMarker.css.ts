@@ -1,16 +1,13 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as modelCss from './ModelChangeMarker.css';
-import { focusRing, HighContrastTrigger } from './quietMarker.css';
+import { focusRing } from './quietMarker.css';
 
 export { Marker, Title, Model as Summary } from './ModelChangeMarker.css';
 
 // Keep >= 4.5:1 WCAG AA contrast across all 23 palettes: resting P400 (0.9) is >= 5.35:1 on
 // Surface/SurfaceVariant, and highlighted Primary.OnContainer on Primary.Container is >= 7.26:1.
-export { HighContrastTrigger as Trigger };
-
-// The PR and its reason wrap between the bolt and disclosure chevron.
-export const AttentionTrigger = style([HighContrastTrigger, { flexWrap: 'nowrap' }]);
+export { HighContrastTrigger as Trigger } from './quietMarker.css';
 
 globalStyle('[data-message-highlight] > [data-trigger-wake]', {
   backgroundColor: color.Primary.Container,

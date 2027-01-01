@@ -2241,8 +2241,6 @@
         "recoveredTitle": "Auslöser funktioniert wieder"
       },
       "triggerWakeMarker": {
-        "ciFailed": "CI fehlgeschlagen",
-        "changesRequested": "Änderungen angefordert",
         "pullRequestUpdate": "Pull-Request-Update",
         "triggered": "Ausgelöst",
         "webhook": "Webhook",
@@ -2276,13 +2274,6 @@
         "earlier_other": "{{count}} frühere Nachrichten",
         "hide_one": "{{count}} Nachricht ausblenden",
         "hide_other": "{{count}} Nachrichten ausblenden"
-      },
-      "threadActivityFold": {
-        "prUpdates_one": "{{count, number}} Pull-Request-Update",
-        "prUpdates_other": "{{count, number}} Pull-Request-Updates",
-        "workflows_one": "{{count, number}} Workflow",
-        "workflows_other": "{{count, number}} Workflows",
-        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Einmal geprüft",
