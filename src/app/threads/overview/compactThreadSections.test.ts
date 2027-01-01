@@ -13,6 +13,7 @@ import {
   isNeedsYouEmptyFiltered,
   KEEP_EMPTY_NEEDS_YOU,
   shouldKeepEmptyNeedsYou,
+  type CompactLaterSort,
 } from './compactThreadSections';
 
 const NOW = 1_000;
@@ -39,6 +40,7 @@ const build = ({
   resolvedTsOf,
   signals = new Map<string, Partial<ThreadSignals>>(),
   pinnedRootIds = [],
+  laterSort,
 }: {
   threadRootIds: string[];
   records: Map<string, ThreadRecord>;
@@ -46,6 +48,7 @@ const build = ({
   resolvedTsOf?: (rootId: string) => number | undefined;
   signals?: Map<string, Partial<ThreadSignals>>;
   pinnedRootIds?: string[];
+  laterSort?: CompactLaterSort;
 }) =>
   buildCompactThreadSections({
     threadRootIds,
@@ -54,6 +57,7 @@ const build = ({
     resolvedTsOf,
     signalsOf: (_entry, item) => signals.get(item.threadRootId) as ThreadSignals | undefined,
     pinnedRootIds,
+    laterSort,
     now: NOW,
   }).sections.map(({ id, rootIds }) => [id, rootIds]);
 
@@ -302,6 +306,23 @@ describe('buildCompactThreadSections', () => {
         records,
       })
     ).toEqual([['later', ['$snoozed-soon', '$scheduled-soon', '$snoozed-late', '$unknown']]]);
+  });
+
+  it('keeps pins first and uses the flat Last Reply tie-break in Later', () => {
+    const records = recordsOf(
+      { ...record('$b', { activeTriggerCount: 1, lastActivityTs: 3 }), absoluteIndex: 1 },
+      { ...record('$a', { activeTriggerCount: 1 }, 3), absoluteIndex: 2 },
+      record('$pin', { snoozedUntilTs: NOW + 100, lastActivityTs: 1 })
+    );
+
+    expect(
+      build({
+        threadRootIds: ['$a', '$pin', '$b'],
+        records,
+        pinnedRootIds: ['$pin'],
+        laterSort: 'lastReply',
+      })
+    ).toEqual([['later', ['$pin', '$b', '$a']]]);
   });
 
   it('orders Done by resolution, then activity and root ID regardless of list order', () => {

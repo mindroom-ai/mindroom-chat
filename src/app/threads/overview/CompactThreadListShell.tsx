@@ -33,6 +33,7 @@ import { findCompactCard, isVisibleCompactCard } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
+import type { CompactSectionHeaderProps } from './CompactSectionHeader';
 import * as css from './CompactRoomView.css';
 import { holdCompactRowOrder, sectionRowKey, step } from './compactShownOrder';
 import { type ThreadActionsMenuState, useThreadActionsMenu } from './useThreadActionsMenu';
@@ -66,6 +67,7 @@ type CompactThreadListShellProps = {
   pinnedIds?: readonly string[];
   sections?: readonly CompactThreadSection[];
   sectionOrder?: readonly CompactThreadSectionId[];
+  laterSort?: CompactSectionHeaderProps['laterSort'];
   foldedSections: readonly CompactThreadSectionId[];
   expandDone?: boolean;
   columnsMode?: boolean;
@@ -151,6 +153,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     itemIds,
     sections,
     sectionOrder,
+    laterSort,
     foldedSections,
     filterScopeKey = '',
     restorePending = false,
@@ -511,6 +514,17 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           notice={notice}
           listProps={sharedInteractionProps}
           scrollbarClassName={props.scrollbarClassName}
+          laterSort={
+            laterSort && {
+              value: laterSort.value,
+              onChange: (sort) => {
+                if (sort === laterSort.value) return;
+                // An explicit sort starts a fresh shown order without ending the pointer hold.
+                shownRef.current = undefined;
+                laterSort.onChange(sort);
+              },
+            }
+          }
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
           onToggleFold={props.onToggleFold}

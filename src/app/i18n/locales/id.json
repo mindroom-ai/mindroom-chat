@@ -2766,6 +2766,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "Urutkan bagian Nanti",
+        "laterLastReply": "Balasan terakhir",
+        "laterNextUp": "Berikutnya",
         "noThreads": "Tidak ada utas"
       },
       "compactThreadCard": {

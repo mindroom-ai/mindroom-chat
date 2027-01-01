@@ -2896,6 +2896,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "Сортировка раздела «Позже»",
+        "laterLastReply": "Последний ответ",
+        "laterNextUp": "Далее",
         "noThreads": "Нет веток"
       },
       "compactThreadCard": {

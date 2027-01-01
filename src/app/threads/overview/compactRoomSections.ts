@@ -10,6 +10,7 @@ import {
   COMPACT_THREAD_SECTION_ORDER,
   isCompactThreadSectionId,
   normalizeCompactSectionOrder,
+  type CompactLaterSort,
   type CompactThreadSectionId,
 } from './compactThreadSections';
 
@@ -19,14 +20,15 @@ const COMPACT_ROOM_SECTIONS_VERSION = 3;
 /**
  * Whether Compact rooms show their cards in sections (Open, Working, Later, Quiet, Done),
  * whether wide views transpose those sections into columns, which sections are folded, and their
- * display order. One choice for the account in every room, where the filters and the sort the
- * filter bar sets are kept per room.
+ * display order, plus how cards in Group's Later section are sorted. These choices are shared by
+ * the account across rooms, while the filters and sort the filter bar sets are kept per room.
  */
 export type CompactRoomSections = {
   on: boolean;
   columns: boolean;
   folded: CompactThreadSectionId[];
   order: CompactThreadSectionId[];
+  laterSort: CompactLaterSort;
 };
 
 export type CompactThreadLayout = 'list' | 'group' | 'columns';
@@ -34,7 +36,8 @@ export type CompactThreadLayout = 'list' | 'group' | 'columns';
 export type CompactRoomSectionsAction =
   | { type: 'SET_LAYOUT'; layout: CompactThreadLayout }
   | { type: 'TOGGLE_FOLD'; id: CompactThreadSectionId }
-  | { type: 'REORDER_SECTIONS'; order: readonly CompactThreadSectionId[] };
+  | { type: 'REORDER_SECTIONS'; order: readonly CompactThreadSectionId[] }
+  | { type: 'SET_LATER_SORT'; sort: CompactLaterSort };
 
 type CompactRoomSectionsAtom = WritableAtom<CompactRoomSections, [CompactRoomSectionsAction], void>;
 
@@ -44,6 +47,7 @@ export const DEFAULT_COMPACT_ROOM_SECTIONS: CompactRoomSections = {
   columns: false,
   folded: ['quiet', 'done'],
   order: [...COMPACT_THREAD_SECTION_ORDER],
+  laterSort: 'lastReply',
 };
 
 const storeKey = (userId: string): string => `${COMPACT_ROOM_SECTIONS}:${userId}`;
@@ -66,6 +70,7 @@ const readSections = (key: string): CompactRoomSections => {
     columns: on && stored.columns === true,
     folded,
     order: normalizeCompactSectionOrder(stored.order),
+    laterSort: stored.laterSort === 'nextUp' ? 'nextUp' : DEFAULT_COMPACT_ROOM_SECTIONS.laterSort,
   };
 };
 
@@ -79,6 +84,7 @@ const reduce = (
   if (action.type === 'REORDER_SECTIONS') {
     return { ...current, order: normalizeCompactSectionOrder(action.order) };
   }
+  if (action.type === 'SET_LATER_SORT') return { ...current, laterSort: action.sort };
   const folded = current.folded.includes(action.id)
     ? current.folded.filter((id) => id !== action.id)
     : [...current.folded, action.id];

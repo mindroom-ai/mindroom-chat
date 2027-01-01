@@ -169,6 +169,17 @@ export const filterThreadRecordsBySearch = (
   });
 };
 
+export const compareThreadRecordsByLastReply = (
+  a: ThreadRecord,
+  b: ThreadRecord,
+  direction: ThreadFilterState['sortDirection'] = 'desc'
+): number => {
+  const aTs = getThreadRecordActivityTs(a) ?? 0;
+  const bTs = getThreadRecordActivityTs(b) ?? 0;
+  const diff = direction === 'asc' ? aTs - bTs : bTs - aTs;
+  return diff !== 0 ? diff : a.absoluteIndex - b.absoluteIndex;
+};
+
 export const sortThreadRecordRootIds = (
   threadRootIds: string[],
   sortBy: 'natural' | 'lastReply',
@@ -182,14 +193,7 @@ export const sortThreadRecordRootIds = (
     const b = recordMap.get(bId);
     if (!a || !b) return 0;
 
-    const aLastActivityTs = getThreadRecordActivityTs(a) ?? 0;
-    const bLastActivityTs = getThreadRecordActivityTs(b) ?? 0;
-    const diff =
-      sortDirection === 'asc'
-        ? aLastActivityTs - bLastActivityTs
-        : bLastActivityTs - aLastActivityTs;
-
-    return diff !== 0 ? diff : a.absoluteIndex - b.absoluteIndex;
+    return compareThreadRecordsByLastReply(a, b, sortDirection);
   });
 };
 

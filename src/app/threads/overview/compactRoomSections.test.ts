@@ -24,6 +24,7 @@ describe('compactRoomSections', () => {
       columns: false,
       folded: ['quiet', 'done'],
       order: DEFAULT_ORDER,
+      laterSort: 'lastReply',
     });
     expect(DEFAULT_COMPACT_ROOM_SECTIONS.on).toBe(false);
     expect(DEFAULT_COMPACT_ROOM_SECTIONS.columns).toBe(false);
@@ -36,12 +37,14 @@ describe('compactRoomSections', () => {
     store.set(sectionsAtom, { type: 'SET_LAYOUT', layout: 'group' });
     store.set(sectionsAtom, { type: 'TOGGLE_FOLD', id: 'done' });
     store.set(sectionsAtom, { type: 'TOGGLE_FOLD', id: 'later' });
+    store.set(sectionsAtom, { type: 'SET_LATER_SORT', sort: 'nextUp' });
 
     expect(store.get(sectionsAtom)).toEqual({
       on: true,
       columns: false,
       folded: ['quiet', 'later'],
       order: DEFAULT_ORDER,
+      laterSort: 'nextUp',
     });
     expect(JSON.parse(localStorage.getItem(KEY) ?? 'null')).toEqual({
       v: 3,
@@ -49,6 +52,7 @@ describe('compactRoomSections', () => {
       columns: false,
       folded: ['quiet', 'later'],
       order: DEFAULT_ORDER,
+      laterSort: 'nextUp',
     });
   });
 
@@ -79,14 +83,15 @@ describe('compactRoomSections', () => {
     const sectionsAtom = getCompactRoomSectionsAtom(ME);
     store.set(sectionsAtom, { type: 'TOGGLE_FOLD', id: 'later' });
     store.set(sectionsAtom, { type: 'REORDER_SECTIONS', order: ['working', 'needsYou'] });
-    const { folded, order } = store.get(sectionsAtom);
+    store.set(sectionsAtom, { type: 'SET_LATER_SORT', sort: 'nextUp' });
+    const { folded, order, laterSort } = store.get(sectionsAtom);
     for (const [layout, on, columns] of [
       ['columns', true, true],
       ['group', true, false],
       ['list', false, false],
     ] as const) {
       store.set(sectionsAtom, { type: 'SET_LAYOUT', layout });
-      expect(store.get(sectionsAtom)).toEqual({ on, columns, folded, order });
+      expect(store.get(sectionsAtom)).toEqual({ on, columns, folded, order, laterSort });
     }
   });
 
@@ -116,6 +121,7 @@ describe('compactRoomSections', () => {
       columns: false,
       folded: ['quiet', 'done'],
       order: DEFAULT_ORDER,
+      laterSort: 'lastReply',
     });
 
     store.set(sectionsAtom, { type: 'TOGGLE_FOLD', id: 'quiet' });
@@ -125,6 +131,7 @@ describe('compactRoomSections', () => {
       columns: false,
       folded: ['done'],
       order: DEFAULT_ORDER,
+      laterSort: 'lastReply',
     });
 
     // Reloading v2 storage preserves unfolded Quiet and fills missing columns/order defaults.
@@ -135,6 +142,7 @@ describe('compactRoomSections', () => {
       columns: false,
       folded: ['done'],
       order: DEFAULT_ORDER,
+      laterSort: 'lastReply',
     });
   });
 
@@ -147,6 +155,7 @@ describe('compactRoomSections', () => {
         columns: true,
         folded: ['needsYou', 'nonsense', 4],
         order: ['done', 'bogus', 'done', 'working'],
+        laterSort: 'natural',
       })
     );
     expect(createStore().get(getCompactRoomSectionsAtom(ME))).toEqual({
@@ -154,6 +163,7 @@ describe('compactRoomSections', () => {
       columns: true,
       folded: ['needsYou'],
       order: ['done', 'working', 'needsYou', 'later', 'quiet'],
+      laterSort: 'lastReply',
     });
     clearCompactRoomSectionsStore(ME);
 

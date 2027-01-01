@@ -433,6 +433,14 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('page/activity', t('featureUi.reminders.tab'), { tab: 'reminders' })
     ),
     guide(
+      'sort-later',
+      'threads',
+      'How do I sort the Later section?',
+      `In a room’s Compact view, select “${t('threadNav.group')}” from the layout picker in the filter bar, then expand “${t('thread.workflow.later')}”. ` +
+        `Open “${t('mindroomUi.threads.compactRoomView.sortLater')}” (the current sort next to the section name), then choose “${t('mindroomUi.threads.compactRoomView.laterLastReply')}” for newest replies first or “${t('mindroomUi.threads.compactRoomView.laterNextUp')}” for soonest snooze end or scheduled run first.`,
+      ['order', 'grouped', 'scheduled', 'snoozed']
+    ),
+    guide(
       'scheduled-tasks',
       'automation',
       'Can I schedule a message to send automatically tomorrow at 9?',

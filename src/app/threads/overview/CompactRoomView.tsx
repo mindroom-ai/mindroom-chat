@@ -30,6 +30,7 @@ import { CompactThreadListShell } from './CompactThreadListShell';
 import {
   isNeedsYouEmptyFiltered,
   shouldKeepEmptyNeedsYou,
+  type CompactLaterSort,
   type CompactThreadSectionId,
 } from './compactThreadSections';
 import { useCompactThreadSections } from './useCompactThreadSections';
@@ -100,6 +101,12 @@ export function CompactRoomView({
   const [sectionsChoice, updateSectionsChoice] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(room.myUserId ?? ''), [room.myUserId])
   );
+  const laterSort =
+    sectionsNow !== undefined && !shellProps.columnsMode ? sectionsChoice.laterSort : undefined;
+  const setLaterSort = useCallback(
+    (sort: CompactLaterSort) => updateSectionsChoice({ type: 'SET_LATER_SORT', sort }),
+    [updateSectionsChoice]
+  );
   const sectionResult = useCompactThreadSections({
     room,
     now: sectionsNow,
@@ -107,6 +114,7 @@ export function CompactRoomView({
     threadRecordMap,
     pinnedRootIds,
     sectionOrder: sectionsChoice.order,
+    laterSort,
     keepEmptyNeedsYou: shouldKeepEmptyNeedsYou(effectiveFilterState),
   });
   const toggleFold = useCallback(
@@ -205,6 +213,7 @@ export function CompactRoomView({
       sections={sectionResult?.sections}
       needsYouActivityTs={sectionResult?.needsYouActivityTs}
       sectionOrder={sectionsChoice.order}
+      laterSort={laterSort && { value: laterSort, onChange: setLaterSort }}
       foldedSections={sectionsChoice.folded}
       emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
       ignoredFilter={ignoredFilter}

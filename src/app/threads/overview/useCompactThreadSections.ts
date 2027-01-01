@@ -13,6 +13,7 @@ import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import {
   buildCompactThreadSections,
   KEEP_EMPTY_NEEDS_YOU,
+  type CompactLaterSort,
   type CompactThreadSectionId,
 } from './compactThreadSections';
 import { useQuietClock, useQuietClockDeadline } from './useQuietClock';
@@ -26,6 +27,7 @@ const warmSectionsByRoom = new WeakMap<
     threadRootIds: string[];
     sectionOrder: readonly CompactThreadSectionId[] | undefined;
     keepEmptyNeedsYou: boolean;
+    laterSort: CompactLaterSort | undefined;
     result: SectionSnapshot;
   }
 >();
@@ -51,6 +53,7 @@ export const useCompactThreadSections = ({
   pinnedRootIds,
   sectionOrder,
   keepEmptyNeedsYou = true,
+  laterSort,
 }: {
   room: Room;
   now: number | undefined;
@@ -59,6 +62,7 @@ export const useCompactThreadSections = ({
   pinnedRootIds: readonly string[];
   sectionOrder?: readonly CompactThreadSectionId[];
   keepEmptyNeedsYou?: boolean;
+  laterSort?: CompactLaterSort;
 }): SectionSnapshot | undefined => {
   const enabled = now !== undefined;
   const paused = usePanePaused();
@@ -67,7 +71,8 @@ export const useCompactThreadSections = ({
     warm &&
     warm.threadRootIds === threadRootIds &&
     warm.sectionOrder === sectionOrder &&
-    warm.keepEmptyNeedsYou === keepEmptyNeedsYou
+    warm.keepEmptyNeedsYou === keepEmptyNeedsYou &&
+    warm.laterSort === laterSort
       ? warm.result
       : undefined;
   const entries = useAtomValue(
@@ -123,6 +128,7 @@ export const useCompactThreadSections = ({
       now,
       quietNow,
       sectionOrder,
+      laterSort,
       keepEmpty: keepEmptyNeedsYou ? KEEP_EMPTY_NEEDS_YOU : undefined,
     });
     // roomUnread and unreadVersion trigger the rebuild; the signals read the counts themselves.
@@ -130,6 +136,7 @@ export const useCompactThreadSections = ({
   }, [
     entries,
     keepEmptyNeedsYou,
+    laterSort,
     now,
     pinnedRootIds,
     quietNow,
@@ -144,9 +151,15 @@ export const useCompactThreadSections = ({
   useLayoutEffect(() => {
     if (paused) return;
     if (result)
-      warmSectionsByRoom.set(room, { threadRootIds, sectionOrder, keepEmptyNeedsYou, result });
+      warmSectionsByRoom.set(room, {
+        threadRootIds,
+        sectionOrder,
+        keepEmptyNeedsYou,
+        laterSort,
+        result,
+      });
     else warmSectionsByRoom.delete(room);
-  }, [keepEmptyNeedsYou, paused, result, room, sectionOrder, threadRootIds]);
+  }, [keepEmptyNeedsYou, laterSort, paused, result, room, sectionOrder, threadRootIds]);
 
   useQuietClockDeadline(quietClock, running ? result?.nextQuietWakeTs : undefined);
 

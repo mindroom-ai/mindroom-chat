@@ -3,6 +3,7 @@ import {
   THREAD_FILTER_KEYS,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { compareThreadRecordsByLastReply } from '../../event-store/threads/threadRecordOverview';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import {
   classifyThreadWorkflow,
@@ -17,6 +18,7 @@ import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadInd
 import type { ThreadSignals } from '../cross-room/threadSignals';
 
 export type CompactThreadSectionId = ThreadWorkflowBucket | 'quiet';
+export type CompactLaterSort = 'lastReply' | 'nextUp';
 
 export const KEEP_EMPTY_NEEDS_YOU: readonly CompactThreadSectionId[] = ['needsYou'];
 
@@ -93,6 +95,7 @@ type BuildCompactThreadSectionsInput = {
   quietNow?: number;
   sectionOrder?: readonly CompactThreadSectionId[];
   keepEmpty?: readonly CompactThreadSectionId[];
+  laterSort?: CompactLaterSort;
 };
 
 type Compare = (left: ThreadRecord, right: ThreadRecord) => number;
@@ -115,6 +118,7 @@ export const buildCompactThreadSections = ({
   quietNow = now,
   sectionOrder,
   keepEmpty,
+  laterSort = 'nextUp',
 }: BuildCompactThreadSectionsInput): {
   sections: CompactThreadSection[];
   needsYouActivityTs: ReadonlyMap<string, number>;
@@ -174,9 +178,12 @@ export const buildCompactThreadSections = ({
       (item) => entryOf(item.threadRootId)?.rootTs ?? item.eventBounds?.oldestTs ?? activityOf(item)
     ),
     needsYou: byFinished,
-    later: (left, right) =>
-      threadReturnTs(left.status, now) - threadReturnTs(right.status, now) ||
-      byActivity(left, right),
+    later:
+      laterSort === 'lastReply'
+        ? compareThreadRecordsByLastReply
+        : (left, right) =>
+            threadReturnTs(left.status, now) - threadReturnTs(right.status, now) ||
+            byActivity(left, right),
     quiet: byFinished,
     done: newestFirst((item) => {
       const id = item.threadRootId;

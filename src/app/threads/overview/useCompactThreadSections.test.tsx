@@ -26,6 +26,7 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { useCompactThreadSections } from './useCompactThreadSections';
+import type { CompactLaterSort } from './compactThreadSections';
 
 const readSignals = vi.hoisted(() => vi.fn<() => Record<string, unknown>>(() => ({})));
 vi.mock('../cross-room/threadSignalsReader', () => ({
@@ -343,6 +344,39 @@ describe('useCompactThreadSections', () => {
     paused = false;
     peek.rerender({ activeRoom: firstRoom, records: changed });
     expect(peek.result.current?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'done', rootIds: ids }]);
+  });
+
+  it('does not reuse a warm peek when the Later sort changes', () => {
+    const input = {
+      room: room().room,
+      now: NOW,
+      threadRootIds: ['$scheduled', '$trigger'],
+      threadRecordMap: recordsOf(
+        record('$scheduled', {
+          scheduledTaskCount: 1,
+          nextScheduledTs: NOW + 10,
+          lastActivityTs: 1,
+        }),
+        record('$trigger', { activeTriggerCount: 1, lastActivityTs: 2 })
+      ),
+      pinnedRootIds: [],
+    };
+    let paused = false;
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <PassivePeekContext value={paused}>{children}</PassivePeekContext>
+    );
+    const { result, rerender } = renderHook(
+      ({ laterSort }: { laterSort: CompactLaterSort }) =>
+        useCompactThreadSections({ ...input, laterSort }),
+      { wrapper, initialProps: { laterSort: 'lastReply' } }
+    );
+    const lastReply = result.current;
+    expect(lastReply?.sections.at(-1)?.rootIds).toEqual(['$trigger', '$scheduled']);
+    paused = true;
+    rerender({ laterSort: 'lastReply' });
+    expect(result.current).toBe(lastReply);
+    rerender({ laterSort: 'nextUp' });
+    expect(result.current?.sections.at(-1)?.rootIds).toEqual(['$scheduled', '$trigger']);
   });
 
   it('orders Done by the resolve time the index holds for the room', () => {
