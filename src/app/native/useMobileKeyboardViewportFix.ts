@@ -7,7 +7,7 @@ const PHONE_THREAD_REPLY = 'data-phone-thread-reply';
 const activeReplyPane = '[data-conversation-pane="active"]';
 const threadReplyPane = (editor: Element | null) =>
   editor
-    ?.closest('[data-editable-name="RoomInput"]')
+    ?.closest('[data-editable-name="RoomInput"]:not([data-fork-draft-composer] *)')
     ?.closest('[data-footer-of="thread"]')
     ?.parentElement?.closest(activeReplyPane);
 
@@ -79,12 +79,13 @@ export function useMobileKeyboardViewportFix(): void {
       const layoutWidth = positiveFinite(document.documentElement.clientWidth);
       const activeElement = document.activeElement;
       const editorFocused = isTextEditor(activeElement);
+      const layoutIsPortrait =
+        layoutWidth !== undefined && layoutHeight !== undefined && layoutHeight > layoutWidth;
 
-      // While editing, keep the last full layout through both stepped keyboard resizes and
-      // rotation away from its width. Only growth at that width can raise the baseline.
+      // Only portrait replies need a baseline. Keep it when the phone turns sideways, even
+      // between edits, and don't let stepped keyboard resizes lower it while editing.
       if (
-        layoutWidth !== undefined &&
-        layoutHeight !== undefined &&
+        layoutIsPortrait &&
         (restingWidth === 0 ||
           (!editorFocused && !phoneReply) ||
           (layoutWidth === restingWidth && layoutHeight > restingHeight))
@@ -122,11 +123,7 @@ export function useMobileKeyboardViewportFix(): void {
 
       const atRestingWidth = layoutWidth === restingWidth;
       // A visual-only keyboard can still use the layout's orientation at an unknown width.
-      const orientationHeight = atRestingWidth ? restingHeight : layoutHeight;
-      const portraitAtRest =
-        layoutWidth !== undefined &&
-        orientationHeight !== undefined &&
-        orientationHeight > layoutWidth;
+      const portraitAtRest = atRestingWidth || layoutIsPortrait;
       const layoutShrunk =
         atRestingWidth &&
         layoutHeight !== undefined &&

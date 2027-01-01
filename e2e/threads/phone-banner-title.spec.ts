@@ -1031,6 +1031,51 @@ test('a cramped portrait reply survives rotation with the keyboard open', async 
     await expect(draft).toBeFocused();
     await expect(chrome).toBeVisible();
     await expect(page.locator('[data-room-header="true"]')).toBeHidden();
+
+    await page.keyboard.insertText('I can check that.');
+    await page.setViewportSize(portraitWithKeyboard);
+    await expect(draft).toBeFocused();
+    await expect(draft).toHaveText('I can check that.');
+    await expect(chrome, 'a reply begun sideways compacts when turned upright').toBeHidden();
+    await page.setViewportSize(PHONE.viewport!);
+    await expect(chrome).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test('a same-room fork draft keeps its headers with a cramped portrait keyboard', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(420_000);
+  const world = await seedOnce();
+  const { context, page } = await signIn(browser, baseURL, world, PHONE);
+  try {
+    await standInVisualViewport(context);
+    await setPageZoom(page, 125);
+    await openThread(page, world, 'long');
+    const forkPoint = await page
+      .locator('[data-message-item]')
+      .filter({ hasText: LAST_REPLY })
+      .first()
+      .getAttribute('data-message-id');
+    if (!forkPoint) throw new Error('The fork point has no message ID');
+    await page.goto(
+      `${threadUrl(world, world.roots.long)}&forkAt=${encodeURIComponent(forkPoint)}`
+    );
+
+    const draft = page.locator('[data-fork-draft-composer] [data-editable-name="RoomInput"]');
+    const chrome = page.locator('#phone-nav-menu-button');
+    const roomHeader = page.locator('[data-room-header="true"]');
+    await expect(page.locator('[data-fork-draft-banner]')).toBeVisible();
+    await expect(roomHeader).toBeVisible();
+    await draft.tap();
+    await page.evaluate(() => window.__setKeyboardViewport?.(508, 0, 'resize'));
+    await expect(page.locator('#root')).toHaveCSS('height', '508px');
+    await expect(draft).toBeFocused();
+    await expect(chrome).toBeVisible();
+    await expect(roomHeader).toBeVisible();
   } finally {
     await context.close();
   }
