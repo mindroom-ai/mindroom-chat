@@ -484,16 +484,20 @@ it.each(['idle', 'explicit scroll', 'new view'] as const)(
   }
 );
 
-it('does not take the browser moving the offset to the end of a shortened list for a scroll', () => {
-  let height = 5000;
-  const { v, move, writes, onExternalScroll } = mount(undefined, true, () => height);
-  height = 1500;
-  move(900); // The old offset, 1000, is past the new end.
-  expect(onExternalScroll).not.toHaveBeenCalled();
-  v.resizeItem(0, 160); // Cold row above the fold.
-  expect(readVirtualizerHoldOffset(v)).toBe(0);
-  expect(writes()).toEqual([960]);
-});
+it.each([1500, 1599])(
+  'does not take the browser moving the offset to the end of a list shortened to %i px for a scroll',
+  (shortened) => {
+    let height = 5000;
+    const { v, move, writes, onExternalScroll } = mount(undefined, true, () => height);
+    height = shortened;
+    const end = height - 600;
+    move(end); // The old offset, 1000, is past the new end.
+    expect(onExternalScroll).not.toHaveBeenCalled();
+    v.resizeItem(0, 160); // Cold row above the fold.
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+    expect(writes()).toEqual([end + 60]);
+  }
+);
 
 it('keeps holding cold rows while a scroll continues past a shortened list', () => {
   let height = 5000;

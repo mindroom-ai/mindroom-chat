@@ -477,13 +477,14 @@ describe('virtualizerPort contract against real patched Virtualizer', () => {
     v.resizeItem(18, 40);
     v.scrollToEnd();
     expect(el.scrollTop).toBe(1640);
+    scroll(el);
     vi.advanceTimersToNextFrame();
 
     Object.defineProperty(el, 'scrollHeight', { value: v.getTotalSize() });
-    vi.advanceTimersToNextFrame();
-    vi.advanceTimersToNextFrame();
+    vi.advanceTimersByTime(200);
     expect(el.scrollTop).toBe(1640);
     expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0); // The command is done, not waiting for its time limit.
   });
 
   it('rebuilds measurements after evicting itemSizeCache entries via markItemSizeCacheInvalidated', () => {

@@ -452,7 +452,7 @@ index 6bc0dd8d8..380025c89 100644
 +            const previousElementOffset = this._lastElementOffset;
 +            const hadCommand = this.scrollState !== null;
 +            // A shorter list or taller viewport makes the browser move the offset to the new end. Nobody scrolled.
-+            const movedByShrink = elementMax !== null && previousElementOffset !== null && previousElementOffset > elementMax + 1 && Math.abs(elementOffset - elementMax) < 1.5;
++            const movedByShrink = elementMax !== null && previousElementOffset !== null && previousElementOffset >= elementMax + 1 && Math.abs(elementOffset - elementMax) < 1.5;
 +            // PR 5: preserve _lastElementOffset during idle debounce callbacks while an iOS tail is active.
 +            if (isScrolling || this._lastElementOffset === null || this._iosGesture.tail() === null) {
 +              this._lastElementOffset = elementOffset;
@@ -1494,7 +1494,7 @@ index e4c578b7f..570fa7627 100644
 +            const previousElementOffset = this._lastElementOffset;
 +            const hadCommand = this.scrollState !== null;
 +            // A shorter list or taller viewport makes the browser move the offset to the new end. Nobody scrolled.
-+            const movedByShrink = elementMax !== null && previousElementOffset !== null && previousElementOffset > elementMax + 1 && Math.abs(elementOffset - elementMax) < 1.5;
++            const movedByShrink = elementMax !== null && previousElementOffset !== null && previousElementOffset >= elementMax + 1 && Math.abs(elementOffset - elementMax) < 1.5;
 +            // PR 5: preserve _lastElementOffset during idle debounce callbacks while an iOS tail is active.
 +            if (isScrolling || this._lastElementOffset === null || this._iosGesture.tail() === null) {
 +              this._lastElementOffset = elementOffset;
