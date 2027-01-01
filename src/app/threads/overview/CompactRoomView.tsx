@@ -12,7 +12,7 @@ import { useAtom } from 'jotai';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
-import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
+import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordActivity';
 import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { useThreadPinning } from '../../event-store/threads/useThreadPinning';

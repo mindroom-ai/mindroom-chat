@@ -3,7 +3,7 @@ import {
   THREAD_FILTER_KEYS,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
-import { compareThreadRecordsByLastReply } from '../../event-store/threads/threadRecordOverview';
+import { compareThreadRecordsByLastReply } from '../../event-store/threads/threadRecordActivity';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import {
   classifyThreadWorkflow,
