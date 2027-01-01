@@ -36,8 +36,12 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-const mount = (shouldDeferResizeObserve?: () => boolean, activeOffsetSampling = true) => {
-  const geometry = scrollGeometry(() => 5000, 600);
+const mount = (
+  shouldDeferResizeObserve?: () => boolean,
+  activeOffsetSampling = true,
+  getHeight = () => 5000
+) => {
+  const geometry = scrollGeometry(getHeight, 600);
   const { element, scrollTo } = geometry;
   const onChange = vi.fn();
   const onExternalScroll = vi.fn<(offset: number, moving: boolean) => void>();
@@ -479,6 +483,28 @@ it.each(['idle', 'explicit scroll', 'new view'] as const)(
     expect(readVirtualizerHoldOffset(v)).toBe(0);
   }
 );
+
+it('does not take the browser moving the offset to the end of a shortened list for a scroll', () => {
+  let height = 5000;
+  const { v, move, writes, onExternalScroll } = mount(undefined, true, () => height);
+  height = 1500;
+  move(900); // The old offset, 1000, is past the new end.
+  expect(onExternalScroll).not.toHaveBeenCalled();
+  v.resizeItem(0, 160); // Cold row above the fold.
+  expect(readVirtualizerHoldOffset(v)).toBe(0);
+  expect(writes()).toEqual([960]);
+});
+
+it('keeps holding cold rows while a scroll continues past a shortened list', () => {
+  let height = 5000;
+  const { v, move, writes } = mount(undefined, true, () => height);
+  move(950);
+  height = 1500;
+  move(900);
+  v.resizeItem(0, 160);
+  expect(readVirtualizerHoldOffset(v)).toBe(60);
+  expect(writes()).toEqual([]);
+});
 
 it('defers only native row observation, skipping replacements and detached rows and canceling on cleanup', () => {
   const observe = vi.fn();
