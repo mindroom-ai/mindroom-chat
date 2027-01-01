@@ -2,7 +2,7 @@ import { DataPacket } from '@livekit/protocol';
 import { DataPacket_Kind, Encryption_Type, Room, RoomEvent } from 'livekit-client';
 import { expect, it, vi } from 'vitest';
 
-// patches/livekit-client+2.26.2.patch targets the ESM entry Chat imports. The SFU cannot
+// patches/livekit-client+2.26.3.patch targets the ESM entry Chat imports. The SFU cannot
 // route by an encrypted inner UserPacket, and missing enum fields default to NONE on send
 // and RELIABLE on receipt. On upgrade, drop the patch once these pass against stock LiveKit.
 it.each([
