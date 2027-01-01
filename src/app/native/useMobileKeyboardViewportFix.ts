@@ -94,16 +94,6 @@ export function useMobileKeyboardViewportFix(): void {
         restingWidth = layoutWidth;
       }
 
-      if (nativeLayoutHeightForced) {
-        markPhoneReply(null);
-        keyboardGeometryActive = false;
-        if (layoutHeight !== undefined) {
-          document.documentElement.style.setProperty(APP_HEIGHT, `${layoutHeight}px`);
-          document.documentElement.style.setProperty(APP_VIEWPORT_OFFSET_TOP, '0px');
-        }
-        return;
-      }
-
       const scale = window.visualViewport?.scale ?? 1;
       const unzoomed = Number.isFinite(scale) && Math.abs(scale - 1) < 0.01;
       const layoutStillFullHeight =
@@ -135,7 +125,7 @@ export function useMobileKeyboardViewportFix(): void {
         portraitAtRest &&
         unzoomed &&
         viewportMatchesLayout &&
-        (layoutShrunk || layoutStillFullHeight)
+        (layoutShrunk || (!nativeLayoutHeightForced && layoutStillFullHeight))
       ) {
         markPhoneReply(
           editorFocused
@@ -145,6 +135,15 @@ export function useMobileKeyboardViewportFix(): void {
               : null
         );
       } else markPhoneReply(null);
+
+      if (nativeLayoutHeightForced) {
+        keyboardGeometryActive = false;
+        if (layoutHeight !== undefined) {
+          document.documentElement.style.setProperty(APP_HEIGHT, `${layoutHeight}px`);
+          document.documentElement.style.setProperty(APP_VIEWPORT_OFFSET_TOP, '0px');
+        }
+        return;
+      }
 
       if (
         !unzoomed ||

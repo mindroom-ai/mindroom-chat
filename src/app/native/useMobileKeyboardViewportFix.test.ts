@@ -485,6 +485,59 @@ describe('useMobileKeyboardViewportFix', () => {
     });
   });
 
+  it('restores a native reply at its known portrait width without another keyboard-show event', async () => {
+    const env = installViewportTestEnv({
+      isNativePlatform: true,
+      keyboardAvailable: true,
+      platform: 'android',
+    });
+    env.setActiveElement('editable');
+    const attributes = new Set<string>();
+    const pane = {
+      matches: (selector: string) => selector === '[data-conversation-pane="active"]',
+      closest: () => document.documentElement,
+      setAttribute: (name: string) => attributes.add(name),
+      removeAttribute: (name: string) => attributes.delete(name),
+    };
+    vi.mocked(document.activeElement!.closest).mockReturnValue({
+      closest: () => ({ parentElement: pane }),
+    } as unknown as Element);
+    const marked = () => attributes.has('data-phone-thread-reply');
+    const setLayout = (width: number, height: number) => {
+      Object.defineProperty(document.documentElement, 'clientWidth', {
+        configurable: true,
+        value: width,
+      });
+      env.setInnerHeight(height);
+    };
+    const resize = async (event: string, width: number, height: number, visual = height) => {
+      setLayout(width, height);
+      env.setVisualViewportHeight(visual);
+      await act(async () => env.emitWindow(event));
+    };
+    setLayout(390, 800);
+    let renderer: ReturnType<typeof create> | undefined;
+    await act(async () => {
+      renderer = create(React.createElement(TestViewportHook));
+    });
+    try {
+      await resize('resize', 390, 480);
+      expect(marked()).toBe(true);
+      await resize('orientationchange', 800, 260);
+      expect(marked()).toBe(false);
+      await resize('orientationchange', 390, 480);
+      expect(marked()).toBe(true);
+      expect(env.styleValues.get('--app-height')).toBe('480px');
+      expect(env.styleValues.get('--app-viewport-offset-top')).toBe('0px');
+
+      await resize('pageshow', 390, 800, 480);
+      expect(marked()).toBe(false);
+      expect(env.styleValues.get('--app-height')).toBe('800px');
+    } finally {
+      await act(async () => renderer?.unmount());
+    }
+  });
+
   it.each(['orientationchange', 'pageshow'])(
     'uses native layout height after %s when visualViewport is stale',
     async (eventName) => {
