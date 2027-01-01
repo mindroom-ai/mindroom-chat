@@ -207,7 +207,6 @@ it('rejects subjects Blink widens despite alternatives or a direct class', () =>
     '.toolbar:has(.busy) > :is(button, [role="button"]):where(.primary, .secondary)',
     '.else:has(.x) > .label::first-letter',
     '.else:has(.x) > .label::first-line',
-    '.else:has(.x) > .label:first-line',
     '.else:has(.x)::first-letter',
     '.else:has(.x)::first-line',
   ];
@@ -220,6 +219,15 @@ it('rejects subjects Blink widens despite alternatives or a direct class', () =>
   ];
   expect(invalidSubjects([...invalid, ...valid].join(', '))).toEqual(invalid);
 });
+
+it.each([':first-line', '::first-line'])(
+  'rejects the %s subject with canonical output',
+  (pseudo) => {
+    expect(invalidSubjects(`.else:has(.x) > .label${pseudo}`)).toEqual([
+      '.else:has(.x) > .label::first-line',
+    ]);
+  }
+);
 
 it('checks the subject of each selector-list branch independently of the outer subject', () => {
   const invalid = [
