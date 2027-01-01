@@ -17,7 +17,7 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeClient, onClientClose } from './closeClient';
 import { isRoomMuted, roomMuteRule } from '../hooks/useRoomsNotificationPreferences';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
@@ -195,6 +195,12 @@ const settle = async () => {
 
 const clients: MatrixClient[] = [];
 const stopCounts: (() => void)[] = [];
+
+// A slow recount delays the next one. Without this clock a busy machine would decide which tests see
+// that; the tests of the delay set their own.
+beforeEach(() => {
+  vi.spyOn(performance, 'now').mockReturnValue(0);
+});
 
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
