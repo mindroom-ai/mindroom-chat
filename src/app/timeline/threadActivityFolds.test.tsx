@@ -101,6 +101,60 @@ const fixture = (overrides?: Partial<QuietUpdateRules>) => {
   };
   return { mx, room, rules, plan: (events: MatrixEvent[]) => planQuietUpdates(events, rules) };
 };
+const inThread = (row: MatrixEvent) => {
+  const content = row.getContent<{ 'm.relates_to'?: Record<string, unknown> }>();
+  return new MatrixEvent({
+    ...row.event,
+    content: {
+      ...content,
+      'm.relates_to': {
+        ...content['m.relates_to'],
+        rel_type: RelationType.Thread,
+        event_id: ROOT,
+      },
+    },
+  });
+};
+
+const openingEvidence = (room: Room, ownEvents: MatrixEvent[], read?: MatrixEvent) => {
+  const thread = room.createThread(
+    ROOT,
+    event(ROOT, 0, { msgtype: 'm.text', body: 'Root' }),
+    [],
+    false
+  );
+  if (read) {
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: ROOM,
+        content: {
+          [read.getId()!]: {
+            [ReceiptType.Read]: { [VIEWER]: { ts: read.getTs(), thread_id: ROOT } },
+          },
+        },
+      })
+    );
+  }
+  const replies = getThreadReplyEventsForRoot(ownEvents, ROOT);
+  const { result } = renderHook(() =>
+    useThreadUnreadAtOpen({
+      viewKey: ROOT,
+      room,
+      threadId: ROOT,
+      thread,
+      viewerId: VIEWER,
+      tail: true,
+      hasOlder: false,
+      ownEvents,
+      replies,
+      revision: '0',
+    })
+  );
+  expect(result.current?.covered).toBe(true);
+  return result.current!;
+};
+
 afterEach(cleanup);
 
 describe('thread activity planning', () => {
@@ -225,14 +279,6 @@ describe('thread activity planning', () => {
     'uses the opening receipt boundary across projected audits (read prefix: %s)',
     (readPrefix) => {
       const workflows = [workflowEvent(1), workflowEvent(2), workflowEvent(3)];
-      const inThread = (row: MatrixEvent) =>
-        new MatrixEvent({
-          ...row.event,
-          content: {
-            ...row.getContent(),
-            'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
-          },
-        });
       const rows = [
         wake(100),
         workflows[0]!,
@@ -244,23 +290,6 @@ describe('thread activity planning', () => {
       const { room, rules } = fixture({
         completedWorkflows: completedWorkflowCandidates(workflows),
       });
-      const thread = room.createThread(
-        ROOT,
-        event(ROOT, 0, { msgtype: 'm.text', body: 'Root' }),
-        [],
-        false
-      );
-      if (readPrefix) {
-        room.addReceipt(
-          new MatrixEvent({
-            type: 'm.receipt',
-            room_id: ROOM,
-            content: {
-              $run1: { [ReceiptType.Read]: { [VIEWER]: { ts: START + 1000, thread_id: ROOT } } },
-            },
-          })
-        );
-      }
       const runs = [run(200, '$pr100'), run(1300, '$pr1200'), run(2300, '$pr2200')];
       const { rows: projected, view } = projectThreadSilentRuns(
         rows,
@@ -270,31 +299,14 @@ describe('thread activity planning', () => {
         new Set(),
         room
       );
-      const replies = getThreadReplyEventsForRoot(rows, ROOT);
-      const { result } = renderHook(() =>
-        useThreadUnreadAtOpen({
-          viewKey: ROOT,
-          room,
-          threadId: ROOT,
-          thread,
-          viewerId: VIEWER,
-          tail: true,
-          hasOlder: false,
-          ownEvents: rows,
-          replies,
-          revision: '0',
-        })
-      );
-      const evidence = result.current!;
+      const evidence = openingEvidence(room, rows, readPrefix ? rows[1] : undefined);
       const boundary = evidence.candidates.values().next().value?.row;
-      expect(evidence.covered).toBe(true);
       expect(boundary?.getId()).toBe(readPrefix ? '$pr1200' : '$pr100');
       expect(evidence.candidates.has('$audit1300')).toBe(false);
       const { activityFolds } = planQuietUpdates(projected, {
         ...rules,
         audits: view,
         activityUnreadBoundary: boundary,
-        splitGroupBefore: evidence.splitGroupBefore,
       });
       expect(activityFolds.map(({ activity }) => activity.items.map(({ id }) => id))).toEqual(
         readPrefix
@@ -304,6 +316,63 @@ describe('thread activity planning', () => {
             ]
           : [['$audit200', '$run1', '$audit1300', '$run2', '$audit2300', '$run3']]
       );
+    }
+  );
+
+  it.each([
+    { withAudits: false, readPrefix: true },
+    { withAudits: true, readPrefix: true },
+    { withAudits: true, readPrefix: false },
+  ])(
+    'keeps ordinary quiet groups whole at opening (audits: $withAudits, read prefix: $readPrefix)',
+    ({ withAudits, readPrefix }) => {
+      const { room, rules } = fixture();
+      const scheduled = (ts: number) =>
+        event(`$scheduled${ts}`, ts, {
+          msgtype: 'm.notice',
+          body: 'Check the sample.',
+          [SOURCE_KIND_KEY]: 'reactive_trigger',
+        });
+      const rows = [
+        scheduled(1),
+        reply(2, '$scheduled1'),
+        ...(withAudits ? [scheduled(3)] : []),
+        scheduled(5),
+        reply(6, '$scheduled5'),
+        ...(withAudits ? [scheduled(7)] : []),
+        scheduled(9),
+        reply(10, '$scheduled9'),
+      ].map(inThread);
+      const audits = withAudits ? [run(4, '$scheduled3'), run(8, '$scheduled7')] : [];
+      const projection = projectThreadSilentRuns(rows, audits, ROOT, undefined, new Set(), room);
+      const evidence = openingEvidence(room, rows, readPrefix ? rows[1] : undefined);
+      const boundary = evidence.candidates.values().next().value?.row;
+      expect(boundary?.getId()).toBe(
+        !readPrefix ? '$scheduled1' : withAudits ? '$scheduled3' : '$scheduled5'
+      );
+      // Shelves and plugin groups may split on reply membership; quiet folds must not use it.
+      const { quietFolds, activityFolds } = planQuietUpdates(projection.rows, {
+        ...rules,
+        ...evidence,
+        activityUnreadBoundary: boundary,
+        audits: projection.view,
+      });
+      expect(activityFolds).toEqual([]);
+      expect(quietFolds).toMatchObject([
+        {
+          count: withAudits ? 5 : 3,
+          eventIds: [
+            '$scheduled1',
+            '$reply2',
+            ...(withAudits ? ['$audit4'] : []),
+            '$scheduled5',
+            '$reply6',
+            ...(withAudits ? ['$audit8'] : []),
+            '$scheduled9',
+            '$reply10',
+          ],
+        },
+      ]);
     }
   );
 

@@ -1012,7 +1012,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       room,
       timelineSetFor: sourceRows.timelineSetFor,
       pinnedIds: sourceRows.pinnedIds,
-      splitGroupBefore: sourceRows.splitGroupBefore,
       activityUnreadBoundary,
       activityPinnedIds: new Set(roomPins),
       isSkipped: sourceRows.isHidden,

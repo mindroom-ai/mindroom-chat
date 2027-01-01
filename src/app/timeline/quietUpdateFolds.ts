@@ -323,9 +323,8 @@ export const planQuietUpdates = (
         {
           ...rules,
           pinnedIds: activityPins,
-          // Compare source positions to the opening boundary, not projected audit IDs to candidates.
-          splitGroupBefore: undefined,
           isSkipped,
+          // Compare source positions to the opening boundary, not projected audit IDs to candidates.
           contextFor: (event) =>
             `${new Date(event.getTs()).setHours(0, 0, 0, 0)}:${beforeOpeningUnread(activitySource(event))}:${rules.contextFor?.(event) ?? ''}`,
           breakBefore: (event, index) =>
