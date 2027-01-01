@@ -18,7 +18,6 @@ import {
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../lib/matchesEnum';
-import { inSameDay } from '../lib/time';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { subscribeLongTextHydration } from '../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../matrix/room';
@@ -27,7 +26,6 @@ import {
   getCachedTriggerWakeContent,
   isNonRoutinePrWake,
   readTriggerWake,
-  routinePullRequest,
   type TriggerWakeInfo,
 } from '../matrix/protocol/triggerWake';
 import {
@@ -37,7 +35,6 @@ import {
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   silentRunTargets,
   silentRunWireReference,
-  type SilentRun,
 } from '../matrix/protocol/silentScheduleRun';
 import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
 
@@ -460,29 +457,16 @@ export const projectThreadSilentRuns = (
       .concat(auditEvents)
       .sort(compareThreadRenderOrder),
   ];
-  const absorbedWakeFor = (run: SilentRun) => {
-    const wake = absorbed.get(run.triggerEventId);
-    return wake?.runId === run.id ? wake : undefined;
-  };
-  // Preserve potential PR activity as separate, same-day anchors before projecting the audits.
-  const contextFor = (event: MatrixEvent) => {
-    const run = readSilentRun(event);
-    if (run?.outcome !== 'no_report') return undefined;
-    const wake = absorbedWakeFor(run);
-    const ts = event.getTs();
-    if (
-      wake &&
-      routinePullRequest(wake.info) &&
-      inSameDay(ts, wake.event.getTs()) &&
-      inSameDay(ts, run.endedAt)
-    ) {
-      return `pr:${new Date(ts).setHours(0, 0, 0, 0)}`;
-    }
-    return undefined;
-  };
-  const folds = planSilentRunFolds(events, isSkipped, contextFor).map((fold) => ({
+  const folds = planSilentRunFolds(events, isSkipped).map((fold) => ({
     ...fold,
-    runs: fold.runs.map((run) => ({ ...run, wake: absorbedWakeFor(run) })),
+    spansHiddenRows: fold.spanIds.some((id) => {
+      const event = ownById.get(id);
+      return event && isSkipped(event) && !isRowlessTimelineEvent(event);
+    }),
+    runs: fold.runs.map((run) => {
+      const wake = absorbed.get(run.triggerEventId);
+      return { ...run, wake: wake?.runId === run.id ? wake : undefined };
+    }),
   }));
   const view = viewMembershipFolds([], () => false, folds);
   return { ...projectRoomRows(events, [], view), view };

@@ -354,6 +354,7 @@ export const planQuietUpdates = (
           const audit = auditFor(id);
           if (audit) {
             if (
+              audit.spansHiddenRows ||
               audit.eventIds.some(
                 (member) => activityPins.has(member) || rules.protects(event, member)
               )

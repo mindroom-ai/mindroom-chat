@@ -37,7 +37,11 @@ export type FoldSpan = {
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
 export type QuietUpdateFold = FoldSpan & { count: number; lastTs: number; unreadEventId: string };
 export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
-export type SilentRunFold = FoldSpan & { runs: readonly FoldedSilentRun[] };
+export type SilentRunFold = FoldSpan & {
+  runs: readonly FoldedSilentRun[];
+  /** The projected anchor hides a skipped source row, not merely a rowless event. */
+  spansHiddenRows?: boolean;
+};
 
 export type MembershipFoldRules = {
   /** Events hidden by other timeline rules that pass through without breaking a run. */
@@ -221,12 +225,12 @@ export const planMembershipFolds = (events: readonly MatrixEvent[], rules: Membe
 
 export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
-  isSkipped: MembershipFoldRules['isSkipped'],
-  contextFor?: FoldRules['contextFor']
+  isSkipped: MembershipFoldRules['isSkipped']
 ) =>
-  planFolds(events, { isSkipped, contextFor }, 1, readSilentRun).map(
-    ({ values, ...span }): SilentRunFold => ({ ...span, runs: values })
-  );
+  planFolds(events, { isSkipped }, 1, readSilentRun).map(({ values, ...span }): SilentRunFold => ({
+    ...span,
+    runs: values,
+  }));
 
 export const isFoldOpen = (ids: readonly string[], open: ReadonlySet<string>): boolean =>
   ids.some((id) => open.has(id));

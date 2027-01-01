@@ -1316,8 +1316,8 @@ describe('silent scheduled audits', () => {
           threadInitialCacheHydrated: true,
         })
       );
-      const noon = new Date(2026, 10, 2, 12).getTime() - now;
-      const visible = wake('$visible', noon - 10);
+      const midnight = new Date(2026, 10, 2).getTime() - now;
+      const visible = wake('$visible', midnight - 10);
       for (const [n, offset] of [
         [1, -90],
         [2, -50],
@@ -1329,7 +1329,7 @@ describe('silent scheduled audits', () => {
           if (scenario === 'visible reply') {
             await act(() =>
               add(
-                event('$reply', noon - 5, 'm.room.message', {
+                event('$reply', midnight - 5, 'm.room.message', {
                   msgtype: 'm.text',
                   body: 'Checks passed',
                   'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
@@ -1337,15 +1337,20 @@ describe('silent scheduled audits', () => {
               )
             );
           } else {
-            const forged = run('$forged', noon - 5, { trigger_event_id: '$visible' }, reference());
+            const forged = run(
+              '$forged',
+              midnight - 5,
+              { trigger_event_id: '$visible' },
+              reference()
+            );
             forged.event.sender = MEMBER;
             await act(() => add(forged));
           }
         }
-        const clear = wake(`$wake-${n}`, noon + offset);
+        const clear = wake(`$wake-${n}`, midnight + offset);
         const trigger =
           scenario === 'adjacent' && n === 2
-            ? event(`$wake-${n}`, noon + offset, 'm.room.encrypted', {
+            ? event(`$wake-${n}`, midnight + offset, 'm.room.encrypted', {
                 ciphertext: 'waiting for keys',
                 'm.relates_to': clear.getRelation(),
               })
@@ -1361,7 +1366,7 @@ describe('silent scheduled audits', () => {
           add(
             run(
               `$audit-${n}`,
-              noon + offset + 2,
+              midnight + offset + 2,
               { trigger_event_id: trigger.getId(), description: undefined },
               { ...reference(), 'com.mindroom.source_kind': 'reactive_trigger' }
             )
@@ -1377,7 +1382,7 @@ describe('silent scheduled audits', () => {
           });
         }
         expect(result.current.threadEvents).not.toContain(trigger);
-        const redaction = event(`$redaction-${n}`, noon + offset + 3, 'm.room.redaction');
+        const redaction = event(`$redaction-${n}`, midnight + offset + 3, 'm.room.redaction');
         redaction.event.redacts = thinking.getId();
         await act(() => add(redaction));
       }
@@ -1391,7 +1396,7 @@ describe('silent scheduled audits', () => {
         'runs' in fold ? [fold.runs] : []
       );
       expect(audits.map((group) => group.length)).toEqual(
-        scenario === 'adjacent' ? [4] : scenario === 'visible reply' ? [2, 2] : [2, 1, 2]
+        scenario === 'adjacent' ? [4] : scenario === 'visible reply' ? [2, 2] : [2, 3]
       );
       if (scenario !== 'adjacent') expect(threadEvents).toContain(visible);
       if (scenario === 'adjacent') {
@@ -1415,7 +1420,7 @@ describe('silent scheduled audits', () => {
         expect(screen.getByRole('region', { name: 'Event payload JSON' }).textContent).toContain(
           'example/app'
         );
-        const removeRun = event('$redact-audit-4', noon + 60, 'm.room.redaction');
+        const removeRun = event('$redact-audit-4', midnight + 60, 'm.room.redaction');
         removeRun.event.redacts = '$audit-4';
         await act(() => add(removeRun));
         expect(ids(result.current.threadEvents)).toContain('$wake-4');
@@ -2075,18 +2080,19 @@ describe('silent scheduled audits', () => {
         new Set(),
         room
       ).view;
-      const runs = [...view.breaks.values()].flatMap(({ audit }) => audit?.runs ?? []);
-      const show = (checks: typeof runs) => (
+      const fold = view.breaks.get('$matched')!.fold;
+      if (!('runs' in fold)) throw new Error('Expected a run fold');
+      const show = (runs: typeof fold.runs) => (
         <Provider store={store}>
-          <SilentRunBreak runs={checks} />
+          <SilentRunBreak runs={runs} />
         </Provider>
       );
-      const { rerender } = render(show(runs));
+      const { rerender } = render(show(fold.runs));
       const mixed = screen.getByRole('button', {
         name: /^Checked 2 times\s*·\s*20:31\s*·\s*1 tool error$/,
       });
       expect(mixed.hasAttribute('aria-label')).toBe(false);
-      rerender(show(runs.slice(0, 1)));
+      rerender(show(fold.runs.slice(0, 1)));
       expect(
         screen.getByRole('button', {
           name: /^Checked 1 update · nothing to report\s*·\s*Yesterday$/,
@@ -2097,7 +2103,7 @@ describe('silent scheduled audits', () => {
         screen.getByRole('button', { name: /Pull request update.*Yesterday 23:40/ })
       ).toBeTruthy();
       vi.setSystemTime(new Date(2026, 10, 4));
-      rerender(show(runs.slice(0, 1)));
+      rerender(show([fold.runs[0]!]));
       expect(
         screen.getByRole('button', {
           name: /^Checked 1 update · nothing to report\s*·\s*2026\/11\/01$/,
