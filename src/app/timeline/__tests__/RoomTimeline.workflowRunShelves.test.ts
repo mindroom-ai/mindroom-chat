@@ -54,6 +54,7 @@ importBeforeTests(async () => {
 });
 
 const threadId = '$root';
+const prReadingDay = START + 4 * 86_400_000;
 const timelineAgent = AGENT.replace('example.test', 'example.org');
 const store = getWorkflowRunStore(matrixClientMock as never);
 let renderer: ReturnType<typeof create> | undefined;
@@ -155,14 +156,19 @@ const openTimeline = async ({
     const ts = START + day * 86_400_000;
     rows.push(prWake(`$pr-${day}-1`, ts), prWake(`$pr-${day}-2`, ts + 1000));
   }
-  if (replyTo !== undefined)
-    rows.push(
+  if (replyTo !== undefined) {
+    const ts = prDays ? prReadingDay + 2000 : START + 3000;
+    const before = rows.findIndex((row) => row.getTs() > ts);
+    rows.splice(
+      before === -1 ? rows.length : before,
+      0,
       makeEvent('$reply', {
-        ts: START + 3000,
+        ts,
         replyTo: replyTo ?? undefined,
         threadRootId: thread ? threadId : undefined,
       })
     );
+  }
   const timeline = makeTimeline(rows, { backwardToken: null });
   const room = makeRoom({
     liveEvents: thread ? [root] : rows,
@@ -254,6 +260,61 @@ it('keeps an explicitly targeted workflow visible on a permalink', async () => {
   expect(drawn()).toContain('$run2');
 });
 
+const mockReturnAudit = async (saved: string, endedAt: number, onMount: boolean) => {
+  let deliverAudit: (() => void) | undefined;
+  const audit = new MatrixEvent({
+    type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+    room_id: '!room:example.org',
+    sender: timelineAgent,
+    event_id: '$audit',
+    origin_server_ts: endedAt,
+    content: {
+      'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
+      [SOURCE_KIND_KEY]: 'reactive_trigger',
+      'io.mindroom.scheduled_run': {
+        version: 1,
+        task_id: 'check-pr',
+        agent_name: 'sample',
+        trigger_event_id: saved,
+        outcome: 'no_report',
+        started_at_ms: endedAt - 1000,
+        ended_at_ms: endedAt,
+      },
+    },
+  });
+  const renderState = await import('../useThreadRenderState');
+  const read = renderState.useThreadRenderState;
+  // Inject an audit into the real row projection, not a replacement scroll element.
+  const useAuditedState: typeof read = (options) => {
+    const state = read(options);
+    const [hasAudit, setHasAudit] = React.useState(onMount);
+    deliverAudit = () => setHasAudit(true);
+    if (!hasAudit) return state;
+    const { rows, foldedRows, view } = projectThreadSilentRuns(
+      state.ownThreadRows,
+      [audit],
+      threadId,
+      undefined,
+      options.ignoredUsersSet ?? new Set(),
+      options.room,
+      options.showHiddenEvents,
+      0,
+      options.keepIds
+    );
+    const indexes = new Map(foldedRows);
+    rows.forEach((event, index) => indexes.set(event.getId()!, index));
+    return {
+      ...state,
+      threadEvents: rows,
+      threadEventIndexMap: indexes,
+      threadEventIndexMapRef: { current: indexes },
+      silentRuns: view,
+    };
+  };
+  vi.spyOn(renderState, 'useThreadRenderState').mockImplementation(useAuditedState);
+  return () => deliverAudit!();
+};
+
 it.each([
   { saved: '$run2', auditTiming: 'none' },
   { saved: '$pr', auditTiming: 'initial' },
@@ -261,56 +322,7 @@ it.each([
 ])('restores $saved on guarded return (audit=$auditTiming)', async ({ saved, auditTiming }) => {
   let deliverAudit: (() => void) | undefined;
   if (auditTiming !== 'none') {
-    const audit = new MatrixEvent({
-      type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
-      room_id: '!room:example.org',
-      sender: timelineAgent,
-      event_id: '$audit',
-      origin_server_ts: START + 4000,
-      content: {
-        'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
-        [SOURCE_KIND_KEY]: 'reactive_trigger',
-        'io.mindroom.scheduled_run': {
-          version: 1,
-          task_id: 'check-pr',
-          agent_name: 'sample',
-          trigger_event_id: saved,
-          outcome: 'no_report',
-          started_at_ms: START + 3000,
-          ended_at_ms: START + 4000,
-        },
-      },
-    });
-    const renderState = await import('../useThreadRenderState');
-    const read = renderState.useThreadRenderState;
-    // Inject an audit into the real row projection, not a replacement scroll element.
-    const useAuditedState: typeof read = (options) => {
-      const state = read(options);
-      const [hasAudit, setHasAudit] = React.useState(auditTiming === 'initial');
-      deliverAudit = () => setHasAudit(true);
-      if (!hasAudit) return state;
-      const { rows, foldedRows, view } = projectThreadSilentRuns(
-        state.ownThreadRows,
-        [audit],
-        threadId,
-        undefined,
-        options.ignoredUsersSet ?? new Set(),
-        options.room,
-        options.showHiddenEvents,
-        0,
-        options.keepIds
-      );
-      const indexes = new Map(foldedRows);
-      rows.forEach((event, index) => indexes.set(event.getId()!, index));
-      return {
-        ...state,
-        threadEvents: rows,
-        threadEventIndexMap: indexes,
-        threadEventIndexMapRef: { current: indexes },
-        silentRuns: view,
-      };
-    };
-    vi.spyOn(renderState, 'useThreadRenderState').mockImplementation(useAuditedState);
+    deliverAudit = await mockReturnAudit(saved, START + 4000, auditTiming === 'initial');
   }
   const place = { eventId: saved, offset: -30 };
   const scrollBy = vi.fn();
@@ -368,68 +380,92 @@ it.each([
   expect(drawn()).toContain('$pr');
 });
 
-it('restores closed activity on guarded return from a viewport of daily PR summaries', async () => {
-  const anchor = '$pr-4-1';
-  const readingMemory: ThreadReadingMemory = {};
-  const key = 'data-thread-activity-place';
-  let anchorTop = -12;
-  const scrollBy = vi.fn(({ top }: { top: number }) => {
-    anchorTop -= top;
-  });
-  const activityBoxes = () => {
-    if (!renderer?.toJSON()) return [];
-    return renderer.root.findAllByType('div').flatMap((tile) => {
-      const index: unknown = tile.props['data-virtual-index'];
-      if (typeof index !== 'number') return [];
-      const id: unknown = tile.findAll((row) => typeof row.props[key] === 'string')[0]?.props[key];
-      if (typeof id !== 'string') return [];
-      return [
-        {
-          index,
-          getAttribute: (name: string) => (name === key ? id : null),
-          getBoundingClientRect: () => {
-            const top = id === anchor ? anchorTop : id === '$pr-5-1' ? 85 : 400;
-            return { top, bottom: top + 95, height: 95 };
-          },
-        },
-      ];
+it.each(['none', 'after exit', 'already projected'])(
+  'restores closed activity on guarded return from daily PR summaries (audit=%s)',
+  async (auditTiming) => {
+    const anchor = '$pr-4-1';
+    const readingMemory: ThreadReadingMemory = {};
+    const key = 'data-thread-activity-place';
+    let anchorTop = -12;
+    const scrollBy = vi.fn(({ top }: { top: number }) => {
+      anchorTop -= top;
     });
-  };
-  const scroller = {
-    getBoundingClientRect: () => ({ top: 0, bottom: 200, height: 200 }),
-    scrollHeight: 1200,
-    scrollTop: 400,
-    clientHeight: 200,
-    querySelectorAll: (selector: string) => (selector === `[${key}]` ? activityBoxes() : []),
-    querySelector: (selector: string) =>
-      activityBoxes().find(({ index }) => selector === `[data-index="${index}"] [${key}]`) ?? null,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    scrollTo: vi.fn(),
-    scrollBy,
-  };
-  const open = () =>
-    openTimeline({ thread: true, runCount: 0, prDays: 8, readingMemory, scroller });
-  const summaries = () => renderer!.root.findAllByProps({ 'data-thread-activity-break': '' });
-  await open();
-  expect(summaries()).toHaveLength(8);
-  expect(drawn()).toEqual([threadId]);
-  readingMemory.place = { eventId: threadId, offset: 0 };
-  readingMemory.capture?.();
-  expect(readingMemory.place).toMatchObject({ eventId: anchor, offset: -12 });
+    const activityBoxes = () => {
+      if (!renderer?.toJSON()) return [];
+      return renderer.root.findAllByType('div').flatMap((tile) => {
+        const index: unknown = tile.props['data-virtual-index'];
+        if (typeof index !== 'number') return [];
+        const el = tile.findAll((row) => typeof row.props[key] === 'string')[0];
+        const id: unknown = el?.props[key];
+        if (typeof id !== 'string') return [];
+        return [
+          {
+            index,
+            getAttribute: (name: string) => {
+              const value: unknown = el?.props[name];
+              return typeof value === 'string' ? value : null;
+            },
+            getBoundingClientRect: () => {
+              const top = id === anchor ? anchorTop : id === '$pr-5-1' ? 85 : 400;
+              return { top, bottom: top + 95, height: 95 };
+            },
+          },
+        ];
+      });
+    };
+    const scroller = {
+      getBoundingClientRect: () => ({ top: 0, bottom: 200, height: 200 }),
+      scrollHeight: 1200,
+      scrollTop: 400,
+      clientHeight: 200,
+      querySelectorAll: (selector: string) => (selector === `[${key}]` ? activityBoxes() : []),
+      querySelector: (selector: string) =>
+        activityBoxes().find(({ index }) => selector === `[data-index="${index}"] [${key}]`) ??
+        null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      scrollTo: vi.fn(),
+      scrollBy,
+    };
+    const open = () =>
+      openTimeline({
+        thread: true,
+        runCount: 0,
+        prDays: 8,
+        replyTo: null,
+        readingMemory,
+        scroller,
+      });
+    const summaries = () => renderer!.root.findAllByProps({ 'data-thread-activity-break': '' });
+    if (auditTiming === 'already projected') await mockReturnAudit(anchor, prReadingDay + 500, true);
+    await open();
+    expect(summaries()).toHaveLength(8);
+    expect(drawn()).toEqual([threadId, '$reply']);
+    readingMemory.place = { eventId: threadId, offset: 0 };
+    readingMemory.capture?.();
+    expect(readingMemory.place).toEqual({
+      eventId: anchor,
+      offset: -12,
+      closedActivity: auditTiming === 'already projected' ? 'audit' : 'native',
+    });
 
-  act(() => renderer?.unmount());
-  renderer = undefined;
-  readingMemory.recalledTurnEventIds = readingMemory.openTurnEventIds;
-  scrollBy.mockClear();
-  anchorTop = 20;
-  await open();
-  expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 32, behavior: 'instant' });
-  expect(drawn()).toEqual([threadId]);
-  expect(summaries()).toHaveLength(8);
-  for (const summary of summaries())
-    expect(summary.findByType('button').props['aria-expanded']).toBe(false);
-});
+    act(() => renderer?.unmount());
+    renderer = undefined;
+    readingMemory.recalledTurnEventIds = readingMemory.openTurnEventIds;
+    scrollBy.mockClear();
+    anchorTop = 20;
+    if (auditTiming === 'after exit') await mockReturnAudit(anchor, prReadingDay + 4000, true);
+    await open();
+    expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 32, behavior: 'instant' });
+    expect(drawn()).toEqual([threadId, '$reply']);
+    expect(summaries()).toHaveLength(8);
+    expect(renderer!.root.findAllByProps({ 'data-silent-run-break': '' })).toHaveLength(
+      auditTiming === 'after exit' ? 1 : 0
+    );
+    for (const summary of summaries())
+      expect(summary.findByType('button').props['aria-expanded']).toBe(false);
+  }
+);
 
 it.each([false, true])(
   'projects one shelf at the first row and reacts to a resumed run (thread=%s)',

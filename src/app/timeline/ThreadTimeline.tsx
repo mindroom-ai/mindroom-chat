@@ -372,14 +372,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
   const pendingTarget = session.targets.getPending();
-  // The recalled IDs seed this visit's open folds. Keep the saved row native for the visit,
-  // even after placement clears the restore, without revealing or pinning it.
+  // Keep the saved native source out of audit absorption for the visit without pinning it.
   const savedId = restore?.eventId;
-  const [savedNativeId] = useViewScopedState(visit, () =>
-    savedId && threadReadingMemory?.recalledTurnEventIds?.has(savedId) ? savedId : undefined
-  );
+  const [savedNativeId] = useViewScopedState(visit, () => {
+    if (restore?.closedActivity) return restore.closedActivity === 'native' ? savedId : undefined;
+    return savedId && threadReadingMemory?.recalledTurnEventIds?.has(savedId) ? savedId : undefined;
+  });
   const newlyRevealed = [
-    eventId ?? (restore?.closedActivity || savedId === savedNativeId ? undefined : savedId),
+    eventId ??
+      (restore?.closedActivity === 'audit' || savedId === savedNativeId ? undefined : savedId),
     focusEventId,
     pendingTarget?.restoreOffset === undefined ? pendingTarget?.eventId : undefined,
   ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));

@@ -137,7 +137,11 @@ const readRoomRowsPlace = (
   return place;
 };
 
-export type ThreadReadingPlace = { eventId: string; offset: number; closedActivity?: true };
+export type ThreadReadingPlace = {
+  eventId: string;
+  offset: number;
+  closedActivity?: 'native' | 'audit';
+};
 export type ThreadReadingMemory = {
   place?: ThreadReadingPlace;
   /** Event IDs of rows in groups the reader opened. */
@@ -184,7 +188,10 @@ export const useThreadReadingPlace = (
           const box = row.getBoundingClientRect();
           if (box.bottom > top && box.top < view.bottom) {
             memory.place = { eventId, offset: box.top - top };
-            if (attribute === 'data-thread-activity-place') memory.place.closedActivity = true;
+            if (attribute === 'data-thread-activity-place') {
+              memory.place.closedActivity =
+                row.getAttribute('data-thread-activity-audit') === null ? 'native' : 'audit';
+            }
             return;
           }
         }

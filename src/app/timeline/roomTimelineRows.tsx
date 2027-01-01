@@ -579,7 +579,7 @@ type TimelineRowContentProps = {
   liveExpansionCandidate?: boolean;
   turnBreakFold: ThreadTurnFold | undefined;
   turnBreakOpen: boolean | undefined;
-  closedActivitySourceId?: string;
+  activityAuditWakeId?: string;
   onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
   silentRunFold: SilentRunFold | undefined;
   silentRunViewerId?: string;
@@ -647,6 +647,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   const dayDivider = p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />;
   const scheduledBreak = turnBreakFold?.scheduled;
   const activity = turnBreakFold?.activity;
+  const closedActivity = activity && !p.turnBreakOpen;
   const roomQuiet = roomFold && 'count' in roomFold ? roomFold : undefined;
   const breakFold = roomQuiet ?? turnBreakFold;
   const breakOpen = roomQuiet ? p.membershipFoldOpen : p.turnBreakOpen;
@@ -696,7 +697,11 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     captureRowEvents?.run(tileKey, () => null)
   );
   return (
-    <div data-room-row-index={p.roomRowIndex} data-thread-activity-place={p.closedActivitySourceId}>
+    <div
+      data-room-row-index={p.roomRowIndex}
+      data-thread-activity-place={closedActivity ? (p.activityAuditWakeId ?? p.eventId) : undefined}
+      data-thread-activity-audit={closedActivity && p.activityAuditWakeId ? '' : undefined}
+    >
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />
       )}
@@ -968,10 +973,8 @@ export const renderTimelineTiles = (p: {
           dayDividerTs={context?.dayDivider ? event.getTs() : undefined}
           turnBreakFold={turnBreak?.fold}
           turnBreakOpen={turnBreak?.open}
-          closedActivitySourceId={
-            turnBreak?.fold.activity && !turnBreak.open
-              ? (fold?.audit?.runs[0]?.wake?.event.getId() ?? id)
-              : undefined
+          activityAuditWakeId={
+            turnBreak?.fold.activity && fold?.audit?.runs[0]?.wake?.event.getId()
           }
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
           silentRunFold={silentRunFold}
