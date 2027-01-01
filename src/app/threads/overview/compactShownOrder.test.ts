@@ -97,7 +97,7 @@ describe('step in sections', () => {
     ]);
   });
 
-  it('takes live order within the sorted section without moving cards between sections', () => {
+  it('sorts held members without admitting a card held in another section', () => {
     const shown: CompactThreadSection[] = [
       { id: 'needsYou', rootIds: ['$a', '$b', '$c'] },
       { id: 'later', rootIds: ['$x', '$y'] },
@@ -106,7 +106,9 @@ describe('step in sections', () => {
       { id: 'needsYou', rootIds: ['$b', '$a'] },
       { id: 'later', rootIds: ['$y', '$c', '$x'] },
     ];
-    const held = step(shown, live, true, COMPACT_THREAD_SECTION_ORDER, { liveOrderGroup: 'later' });
+    const held = step(shown, live, true, COMPACT_THREAD_SECTION_ORDER, {
+      sortGroup: { id: 'later', compare: (left, right) => right.localeCompare(left) },
+    });
     expect(held).toEqual([shown[0], { id: 'later', rootIds: ['$y', '$x'] }]);
   });
 });

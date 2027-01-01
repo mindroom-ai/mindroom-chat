@@ -213,7 +213,14 @@ export function CompactRoomView({
       sections={sectionResult?.sections}
       needsYouActivityTs={sectionResult?.needsYouActivityTs}
       sectionOrder={sectionsChoice.order}
-      laterSort={laterSort && { value: laterSort, onChange: setLaterSort }}
+      laterSort={
+        laterSort &&
+        sectionResult && {
+          value: laterSort,
+          onChange: setLaterSort,
+          compare: sectionResult.compareLater,
+        }
+      }
       foldedSections={sectionsChoice.folded}
       emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
       ignoredFilter={ignoredFilter}

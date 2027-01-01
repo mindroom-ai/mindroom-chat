@@ -122,6 +122,7 @@ export const buildCompactThreadSections = ({
 }: BuildCompactThreadSectionsInput): {
   sections: CompactThreadSection[];
   needsYouActivityTs: ReadonlyMap<string, number>;
+  compareLater: (left: string, right: string) => number;
   nextQuietWakeTs?: number;
 } => {
   const grouped: Record<CompactThreadSectionId, ThreadRecord[]> = {
@@ -202,6 +203,7 @@ export const buildCompactThreadSections = ({
       return compare(left, right);
     };
 
+  const compareLater = pinnedFirst(compares.later);
   const orderedIds = sectionOrder
     ? normalizeCompactSectionOrder(sectionOrder)
     : COMPACT_THREAD_SECTION_ORDER;
@@ -211,7 +213,9 @@ export const buildCompactThreadSections = ({
       ? [
           {
             id,
-            rootIds: grouped[id].sort(pinnedFirst(compares[id])).map((item) => item.threadRootId),
+            rootIds: grouped[id]
+              .sort(id === 'later' ? compareLater : pinnedFirst(compares[id]))
+              .map((item) => item.threadRootId),
           },
         ]
       : []
@@ -222,6 +226,8 @@ export const buildCompactThreadSections = ({
   return {
     sections,
     needsYouActivityTs,
+    // Both IDs come from the live sections built from this map.
+    compareLater: (left, right) => compareLater(recordMap.get(left)!, recordMap.get(right)!),
     ...(nextQuietWakeTs !== undefined && { nextQuietWakeTs }),
   };
 };

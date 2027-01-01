@@ -68,7 +68,9 @@ type CompactThreadListShellProps = {
   pinnedIds?: readonly string[];
   sections?: readonly CompactThreadSection[];
   sectionOrder?: readonly CompactThreadSectionId[];
-  laterSort?: CompactSectionHeaderProps['laterSort'];
+  laterSort?: CompactSectionHeaderProps['laterSort'] & {
+    compare: (left: string, right: string) => number;
+  };
   foldedSections: readonly CompactThreadSectionId[];
   expandDone?: boolean;
   columnsMode?: boolean;
@@ -276,6 +278,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
   const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const laterSortValue = laterSort?.value;
+  const compareLater = laterSort?.compare;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -300,9 +303,20 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     }
     return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, {
       bypassIds,
-      liveOrderGroup: laterSortValue && laterSortValue !== snapshot.laterSort ? 'later' : undefined,
+      sortGroup:
+        compareLater && laterSortValue !== snapshot.laterSort
+          ? { id: 'later', compare: compareLater }
+          : undefined,
     });
-  }, [bypassIds, deferArrivals, getHeldOrder, laterSortValue, sectionOrder, sections]);
+  }, [
+    bypassIds,
+    compareLater,
+    deferArrivals,
+    getHeldOrder,
+    laterSortValue,
+    sectionOrder,
+    sections,
+  ]);
   const doneForcedOpen = Boolean(heldSections && props.expandDone);
   const folded = useMemo(
     () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),

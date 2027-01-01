@@ -281,8 +281,9 @@ describe('Compact order while scanning with the mouse', () => {
 
   it('sorts only Later immediately under the mouse and keeps the choice across rooms and reload', async () => {
     state.sections = undefined;
+    state.pinned = ['$pin'];
     let records = new Map(
-      ['$soon', '$trigger', '$snoozed'].map((id) => [
+      ['$pin', '$soon', '$trigger', '$snoozed'].map((id) => [
         id,
         makeSpaceThreadEntry({ roomId: ROOM_ID, threadRootId: id }).threadRecord,
       ])
@@ -291,6 +292,13 @@ describe('Compact order while scanning with the mouse', () => {
       makeSpaceThreadEntry({ roomId: ROOM_ID, threadRootId, lastActivityTs }).threadRecord;
     records.set('$a', openRecord('$a', NOW - 20));
     records.set('$b', openRecord('$b', NOW - 30));
+    const pin = records.get('$pin')!;
+    pin.status = {
+      ...pin.status,
+      lastActivityTs: NOW - 60,
+      scheduledTaskCount: 1,
+      nextScheduledTs: NOW + 100,
+    };
     const soon = records.get('$soon')!;
     soon.status = { ...soon.status, scheduledTaskCount: 1, nextScheduledTs: NOW + 10 };
     soon.status.lastActivityTs = undefined;
@@ -305,15 +313,15 @@ describe('Compact order while scanning with the mouse', () => {
       nextScheduledTs: NOW + 1,
       lastActivityTs: NOW - 50,
     };
-    const flat = ['$trigger', '$snoozed', '$soon', '$a', '$b'];
+    const flat = ['$pin', '$trigger', '$snoozed', '$soon', '$a', '$b'];
     const draw = (activeRoom = room, columns = false, sections = true) =>
       view(flat, sections, activeRoom, undefined, columns, false, records);
     const order = () => rows().filter((id) => id?.startsWith('$'));
     const label = 'mindroomUi.threads.compactRoomView.sortLater';
     const choice = () => screen.getByRole('button', { name: label });
-    const nextUp = ['$a', '$b', '$soon', '$snoozed', '$trigger'];
+    const nextUp = ['$a', '$b', '$pin', '$soon', '$snoozed', '$trigger'];
     const { rerender, unmount } = render(draw());
-    const lastReply = ['$a', '$b', '$trigger', '$soon', '$snoozed'];
+    const lastReply = ['$a', '$b', '$pin', '$trigger', '$soon', '$snoozed'];
     expect(order()).toEqual(lastReply);
     rerender(draw(room, true));
     expect(screen.queryByRole('button', { name: label })).toBeNull();
@@ -328,8 +336,11 @@ describe('Compact order while scanning with the mouse', () => {
     act(() => sort.focus());
     move();
     expect(list().getAttribute('data-order-held')).toBe('true');
-    // A new reply changes the live Open order, but the mouse still holds it in place.
-    records = new Map(records).set('$b', openRecord('$b', NOW - 10));
+    // Replies reorder Open and wake a scheduled card, but the mouse holds both sections.
+    records = new Map(records).set('$b', openRecord('$b', NOW - 10)).set('$soon', {
+      ...soon,
+      status: { ...soon.status, lastActivityTs: NOW, isUnread: true },
+    });
     rerender(draw());
     expect(order()).toEqual(lastReply);
     fireEvent.keyDown(sort, { key: 'ArrowUp' });
@@ -351,7 +362,7 @@ describe('Compact order while scanning with the mouse', () => {
     await waitFor(() => expect(document.activeElement).toBe(sort));
 
     fireEvent.pointerLeave(list(), mouse);
-    const released = ['$b', '$a', '$soon', '$snoozed', '$trigger'];
+    const released = ['$soon', '$b', '$a', '$pin', '$snoozed', '$trigger'];
     expect(order()).toEqual(released);
     fireEvent.click(header('later'));
     expect(screen.queryByRole('button', { name: label })).toBeNull();
