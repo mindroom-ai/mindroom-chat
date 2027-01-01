@@ -131,6 +131,23 @@ describe('seen thread roots', () => {
     expect(told).toHaveBeenCalledExactlyOnceWith(ROOM, undefined, 'forget');
   });
 
+  it('keeps a seen root after a failed storage write and an older receipt', async () => {
+    const seen = await load();
+    const told = vi.fn();
+    seen.onSeenThreadRootsChange(told);
+    vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+      throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+    });
+    seen.rememberSeenThreadRoot(ME, ROOM, root('$mine', 20), 0);
+    expect(seen.isSeenThreadRoot(ME, ROOM, '$mine')).toBe(true);
+    expect(told).toHaveBeenCalledExactlyOnceWith(ROOM, '$mine', 'remember');
+
+    seen.forgetReadThreadRoots(ME, ROOM, 10);
+
+    expect(seen.isSeenThreadRoot(ME, ROOM, '$mine')).toBe(true);
+    expect(told).toHaveBeenCalledExactlyOnceWith(ROOM, '$mine', 'remember');
+  });
+
   it('keeps cached seen roots when storage throws during a no-op forget', async () => {
     const seen = await load();
     seen.rememberSeenThreadRoot(ME, ROOM, root('$mine', 10), 0);

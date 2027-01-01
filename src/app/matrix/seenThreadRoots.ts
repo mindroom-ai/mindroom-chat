@@ -136,13 +136,7 @@ const update = (
   const before = cache.get(userId) ?? stored ?? {};
   const roots = { ...(stored ?? before) };
   const room = change({ ...roots[roomId] });
-  if (sameRecord(roots[roomId], room)) {
-    if (stored && stored !== before) {
-      cache.set(userId, roots);
-      notifyChanges(before, roots, 'storage');
-    }
-    return;
-  }
+  if (sameRecord(roots[roomId], room)) return;
   if (Object.keys(room).length > 0) roots[roomId] = room;
   else delete roots[roomId];
   cache.set(userId, roots);
