@@ -91,10 +91,14 @@ export const keyOf = ({ roomId, rootId }: WindowAnchor) =>
   getCrossRoomThreadIndexKey(roomId, rootId);
 
 /** Tagged standalones can enter the shared index without ever becoming threads. */
-export const hasCheckpointThreadEvidence = (room: Room, id: string, retained?: AllThreadsFact) => {
-  const thread = room.getThread(id);
+export const hasCheckpointThreadEvidence = (
+  room: Room,
+  id: string,
+  retained?: AllThreadsFact,
+  thread = room.getThread(id),
+  root = getThreadRootCandidate(room, id, thread)
+) => {
   if (retained?.indexed && (thread || !hasCompleteServerThreadList(room))) return true;
-  const root = getThreadRootCandidate(room, id, thread);
   return (
     !!getThreadListRoot(room, id) ||
     !!thread?.serverThreadSummary ||
@@ -102,6 +106,23 @@ export const hasCheckpointThreadEvidence = (room: Room, id: string, retained?: A
     (!!root && (getKnownThreadReplyCount(root) ?? 0) > 0) ||
     (!!retained?.indexed && !isZeroReplyStandaloneThreadRootEvent(root, undefined, room))
   );
+};
+
+/** Admission precedes both live fallback and durable proposals; hidden is not removed. */
+export const checkpointRootRejection = (
+  room: Room,
+  id: string,
+  root: MatrixEvent | undefined,
+  retained?: AllThreadsFact,
+  removed?: (id: string) => boolean
+) => {
+  if (removed?.(id) || room.redactedBundledEdits?.has(id) || root?.isRedacted()) return 'removed';
+  if (
+    root?.messageVisibility?.().visible === false &&
+    !hasCheckpointThreadEvidence(room, id, retained)
+  )
+    return 'hidden';
+  return undefined;
 };
 
 type WindowReads = WeakMap<Room, Map<string, string[]>>;
@@ -401,17 +422,21 @@ export const reportCheckpointViewport = async (
   const missing = location.anchors.filter((anchor) => {
     const { roomId, rootId } = anchor;
     const snapshot = visit.rooms.get(roomId);
-    if (!snapshot || rooms.get(roomId) !== snapshot.room) return false;
+    if (!snapshot?.current() || rooms.get(roomId) !== snapshot.room) return false;
     const { room } = snapshot;
     const row = snapshot.read().get(rootId);
     const root = getThreadRootCandidate(room, rootId);
+    if (checkpointRootRejection(room, rootId, root, row?.fact, snapshot.removed)) return false;
+    const page = { isRemoved: snapshot.removed };
     const key = keyOf(anchor);
     const encrypted = room.hasEncryptionStateEvent();
     if (
       root &&
       !root.isRedacted() &&
       !root.isSending() &&
-      root === resolveThreadRevision(room, rootId, [root, row?.local?.root])?.event &&
+      root ===
+        resolveThreadRevision(room, rootId, [root, row?.local?.root], undefined, undefined, page)
+          ?.event &&
       (!encrypted || root.isEncrypted())
     ) {
       const persist = engine.persist.forRoom(room);
@@ -439,7 +464,9 @@ export const reportCheckpointViewport = async (
         room,
         id,
         encrypted ? copies.filter((event) => event?.isEncrypted()) : copies,
-        { eventId: id, edit }
+        { eventId: id, edit },
+        thread?.timelineSet,
+        page
       )?.event;
     });
     if (needed) {

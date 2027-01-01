@@ -225,6 +225,7 @@ export const scanStandaloneThreadEntries = (
   isEventRemoved?: (id: string) => boolean
 ): StandaloneRoomEntries => {
   const entries = new Map<string, CrossRoomThreadIndexEntry>();
+  const revisionPage = isEventRemoved && { isRemoved: isEventRemoved };
   let snapshot: ReturnType<typeof createCrossRoomThreadEntrySnapshot> | undefined;
   (room.getLiveTimeline?.()?.getEvents?.() ?? []).forEach((event) => {
     const eventId = event.getId?.();
@@ -251,7 +252,7 @@ export const scanStandaloneThreadEntries = (
       threadRootId: eventId,
       threadRootEvent: event,
       currentUserId: userId,
-      isEventRemoved,
+      revisionPage,
       ...snapshot(eventId),
     });
     if (!entry) return;

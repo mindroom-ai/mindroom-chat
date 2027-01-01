@@ -1,3 +1,4 @@
+import type { ThreadRevisionPage } from '../../event-store/threads/threadRevision';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { THREAD_CATALOGUE_LIMIT } from '../../event-store/cache/eventRepository';
 import {
@@ -334,7 +335,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   getBackgroundJobs,
   bundledPreviews: previews,
   evidence,
-  isEventRemoved,
+  revisionPage,
 }: {
   room: Room;
   threadRootId: string;
@@ -347,7 +348,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   activeRunThreads?: ReadonlySet<string>;
   getBackgroundJobs?: () => ReadonlyMap<string, ThreadBackgroundState>;
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
-  isEventRemoved?: ((id: string) => boolean) | undefined;
+  revisionPage?: ThreadRevisionPage;
   evidence?: ThreadCardEvidence & { rootTs?: number; involved?: boolean; forUser?: boolean };
 }): CrossRoomThreadIndexEntry | undefined => {
   const thread = room.getThread(threadRootId);
@@ -367,18 +368,13 @@ export const buildCrossRoomThreadIndexEntry = ({
     evidence?.preview?.root ??
     (threadRootEvent === null
       ? undefined
-      : resolveThreadRootRevision(
-          room,
-          threadRootId,
-          resolvedRootEvent,
-          undefined,
-          isEventRemoved && { isRemoved: isEventRemoved }
-        ));
+      : resolveThreadRootRevision(room, threadRootId, resolvedRootEvent, undefined, revisionPage));
   const record = buildThreadRecord({
     room,
     threadRootId,
     threadRootEvent: resolvedRootEvent ?? (evidence ? null : undefined),
     evidence: root ? { ...evidence, preview: { ...evidence?.preview, root } } : evidence,
+    revisionPage,
     bundledPreviews,
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
@@ -394,7 +390,8 @@ export const buildCrossRoomThreadIndexEntry = ({
         : undefined,
     currentUserId,
   });
-  const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';
+  const selectedSummary = revisionPage ? record.presentation.summaryInfo : summaryInfo;
+  const rootPreviewText = record.presentation.rootPreviewText ?? selectedSummary?.summaryText ?? '';
   const visibleReplies = getPreferredVisibleThreadReplyEvents(thread);
   // Checkpoint evidence is only used in view-local projections, never in the shared reverse index.
   // Authorship is on the wire even when no readable revision can supply mentions.

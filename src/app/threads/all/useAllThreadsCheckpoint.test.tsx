@@ -6911,10 +6911,19 @@ it.each(['anchor', 'offscreen', 'live'] as const)(
   }
 );
 
-it.each(['all', 'space'] as const)(
-  'hides and reveals a saved standalone without removing its fact (%s)',
-  async (scope) => {
-    const { room, multi } = coldVisit([ORCHARD], [ORCHARD], true);
+it.each([
+  ['all', 'saved'],
+  ['space', 'saved'],
+  ['all', 'tagged saved'],
+  ['space', 'tagged saved'],
+  ['all', 'tagged live only'],
+  ['space', 'tagged live only'],
+] as const)(
+  'hides and reveals a saved standalone without removing its fact (%s, %s)',
+  async (scope, source) => {
+    const { room, multi, store, wrapper } = coldVisit([ORCHARD], [ORCHARD], true);
+    const saved = source !== 'tagged live only';
+    if (!saved) vi.spyOn(engineContext, 'useOptionalSyncEngine').mockReturnValue(undefined);
     const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
     const target = new MatrixEvent({ ...root().event, sender: ME });
     await room.addLiveEvents([target], { addToState: false });
@@ -6961,24 +6970,130 @@ it.each(['all', 'space'] as const)(
         ],
         { addToState: false }
       );
-    await save(ORCHARD, 'Saved standalone');
+    if (source !== 'saved') {
+      const index = renderHook(useCrossRoomThreadIndex, { wrapper });
+      const tag = new MatrixEvent({
+        room_id: ORCHARD,
+        event_id: '$tag',
+        sender: ME,
+        type: MINDROOM_THREAD_TAGS_EVENT,
+        state_key: JSON.stringify(['$root', 'orchard']),
+        content: { set_by: ME, set_at: new Date().toISOString() },
+      });
+      act(() => {
+        room.currentState.setStateEvents([tag]);
+        room.client.emit(RoomStateEvent.Events, tag, room.currentState, null);
+      });
+      await waitFor(() => expect(store.get(crossRoomThreadIndexAtom).entries.has(key)).toBe(true));
+      index.unmount(); // Hold the last genuine tagged index row, as with a quiet SDK change.
+      expect(room.getThread('$root')).toBeFalsy();
+    }
+    if (saved) await save(ORCHARD, 'Saved standalone');
     const first = multi(scope);
     await waitFor(() => expect(first.result.current.displayKeys).toEqual([key]));
     first.unmount();
 
     await setVisibility(false, 200);
     expect(target.messageVisibility().visible).toBe(false);
-    const hidden = multi(scope);
-    await waitFor(() => expect(hidden.result.current.checkpoint.restored).toBe(true));
+    const shown: (readonly string[])[] = [];
+    const hidden = multi(scope, undefined, ({ displayKeys }) => shown.push(displayKeys));
+    await waitFor(() => expect(hidden.result.current.checkpoint.ready).toBe(true));
     expect(hidden.result.current.displayKeys).toEqual([]);
+    expect(shown.flat()).not.toContain(key);
     hidden.unmount();
-    expect(await savedIds(ORCHARD)).toEqual(['$root']);
+    if (saved) expect(await savedIds(ORCHARD)).toEqual(['$root']);
     expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, '$root')).toBe(false);
 
     await setVisibility(true, 300);
     expect(target.messageVisibility().visible).toBe(true);
     const back = multi(scope);
     await waitFor(() => expect(back.result.current.displayKeys).toEqual([key]));
+  }
+);
+
+it.each([
+  ['all', 'live'],
+  ['space', 'saved'],
+  ['space', 'live'],
+] as const)(
+  'vetoes a durable reply edit held by the SDK on warm return (%s, %s)',
+  async (scope, source) => {
+    const { room, multi, store } = coldVisit([ORCHARD], [ORCHARD], true);
+    const original = root();
+    const answer = reply('$reply', 200, 'Use the original planter');
+    const edit = new MatrixEvent({
+      ...answer.event,
+      event_id: '$edit',
+      origin_server_ts: 300,
+      content: {
+        msgtype: 'm.text',
+        body: '* Use the removed planter',
+        'm.new_content': { msgtype: 'm.text', body: 'Use the removed planter' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      },
+    });
+    listRoot(room, original, answer);
+    answer.makeReplaced(edit);
+    const live = liveEntry(room, original);
+    expect(live.threadRecord.presentation.latestReplyPreviewText).toBe('Use the removed planter');
+    if (source === 'live')
+      store.set(crossRoomThreadIndexAtom, {
+        ...store.get(crossRoomThreadIndexAtom),
+        entries: new Map([[live.key, live]]),
+      });
+    const captured = captureLive(room, live);
+    expect(captured.replyEdit?.eventId).toBe('$edit');
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [captured]);
+    const first = multi(scope);
+    const current = (view: ReturnType<typeof multi>) => view.result.current.checkpoint.entries[0];
+    await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+    expect(current(first)?.threadRecord.presentation.latestReplyPreviewText).toBe(
+      'Use the removed planter'
+    );
+    first.unmount();
+
+    // Another context's durable scrub changed the saved fact, not this SDK's winning edit.
+    await updateMetaRecord(SESSION, ORCHARD, CHECKPOINT_SCOPE, (_row, meta) => {
+      const read = meta.get(factKey(ORCHARD, '$root'));
+      read.onsuccess = () => {
+        const row = read.result as { fact: AllThreadsFact };
+        row.fact = eventRepository.scrubAllThreadsFact(row.fact, (id) => id === '$edit')!;
+        meta.put(row);
+      };
+      meta.put({ metaKey: buildRedactedRelationMetaKey(ORCHARD, '$edit') });
+      return true;
+    });
+    expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, '$edit')).toBe(false);
+    const writes = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
+    const { release } = holdNextCheckpointRead();
+    const back = multi(scope);
+    try {
+      release();
+      await waitFor(() =>
+        expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, '$edit')).toBe(true)
+      );
+      expect(answer.replacingEvent()).toBe(edit);
+      const entry = current(back)!;
+      expect(entry.threadRecord.presentation.latestReplyPreviewText).toBe(
+        'Use the original planter'
+      );
+      expect(entrySearchText(entry)).toContain('original planter');
+      expect(entrySearchText(entry)).not.toContain('removed planter');
+      back.unmount();
+      expect(
+        writes.mock.calls
+          .flatMap(([, rows]) => [...rows.values()])
+          .some(
+            ({ next }) =>
+              next?.replyEdit?.eventId === '$edit' ||
+              next?.presentation?.preview?.includes('removed planter')
+          )
+      ).toBe(false);
+      expect((await savedRow())?.replyEdit).toBeUndefined();
+    } finally {
+      release();
+      back.unmount();
+    }
   }
 );
 

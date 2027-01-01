@@ -90,6 +90,7 @@ type BuildThreadRecordOptions = {
   ignoreReplyFallback?: boolean;
   fallbackReplyCount?: number;
   history?: ThreadHistory;
+  revisionPage?: ThreadRevisionPage;
   fallbackParticipantIds?: string[];
   threadResolution?: ThreadResolutionLike;
   currentUserId?: string;
@@ -459,6 +460,7 @@ export const buildThreadRecord = ({
   fallbackReplyCount,
   ignoreReplyFallback,
   history,
+  revisionPage = history,
   fallbackParticipantIds,
   threadResolution,
   currentUserId,
@@ -476,12 +478,14 @@ export const buildThreadRecord = ({
   // Share this snapshot only within this synchronous build; SDK events can
   // change in place between updates through edits, decryption and redaction.
   const loaded = getPreferredVisibleThreadReplyEvents(thread);
-  const removed = history?.removed;
-  const visibleReplyEvents = removed
-    ? loaded.filter((event) => !removed.includes(event.getId()!))
-    : loaded;
+  const removed = (id: string) =>
+    revisionPage?.isRemoved?.(id) || revisionPage?.removed?.includes(id);
+  const visibleReplyEvents =
+    revisionPage?.isRemoved || revisionPage?.removed
+      ? loaded.filter((event) => !removed(event.getId()!))
+      : loaded;
   const resolvedThreadRootEvent =
-    threadRootEvent === null || removed?.includes(threadRootId)
+    threadRootEvent === null || removed(threadRootId)
       ? undefined
       : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
   const selected = evidence?.preview?.root;
@@ -494,7 +498,7 @@ export const buildThreadRecord = ({
           threadRootId,
           resolvedThreadRootEvent,
           history?.root,
-          history
+          revisionPage
         ));
   const zeroReplyThreadRoot = resolvedThreadRootEvent
     ? shouldRenderZeroReplyThreadBadge(room, resolvedThreadRootEvent)
@@ -590,7 +594,7 @@ export const buildThreadRecord = ({
           [event, root ? selected?.event : evidence?.preview?.reply?.event],
           undefined,
           root ? room.getUnfilteredTimelineSet?.() : set,
-          history
+          revisionPage
         )?.content ?? {}
       );
     }
@@ -619,7 +623,7 @@ export const buildThreadRecord = ({
     rootCaptionId,
     rootMemberIds,
     historyReply,
-    page: history,
+    page: revisionPage,
     relatedReplies: originalTextByFile.size ? { originalTextByFile, peers } : undefined,
     fallbackMessageCount: serverCounted
       ? recordReplyCount

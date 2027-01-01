@@ -15,6 +15,7 @@ import {
   captureAllThreadsWriteLease,
   captureCacheStoreWriteLease,
   getAllThreadsRevision,
+  isAllThreadsEventRemoved,
   isAllThreadsWriteLeaseCurrent,
   isCacheStoreWriteLeaseCurrent,
   loadAllThreadsCheckpoint,
@@ -42,7 +43,11 @@ import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
-import { createThreadDiscoveryReader, promoteDiscovery } from './allThreadsCheckpointModel';
+import {
+  createThreadDiscoveryReader,
+  promoteDiscovery,
+  usesRemovedCheckpointSource,
+} from './allThreadsCheckpointModel';
 import {
   editTargetRoot,
   forgetSpaceVisit,
@@ -56,6 +61,7 @@ import {
 import {
   checkpointEventIds,
   checkpointLocation,
+  checkpointRootRejection,
   keyOf,
   type RoomSnapshot,
   clearSearchWindow,
@@ -68,6 +74,7 @@ import { createAllThreadsRoomSnapshot, type AllThreadsRow } from './allThreadsRo
 import type { StandaloneRoomEntries } from './standaloneThreadEntries';
 
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { roomThreadListHasFirstPage } from '../../event-store/threads/roomThreadList';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
 const CHECKPOINT_INTERVAL_MS = 250;
@@ -464,7 +471,19 @@ export function useAllThreadsCheckpoint({
       onSearch.current = undefined;
       more.current = undefined;
     };
-  }, [mx, opened, paused, roomById, scopeKey, scrollMemory, sessionId, visit, global, space]);
+  }, [
+    latest,
+    mx,
+    opened,
+    paused,
+    roomById,
+    scopeKey,
+    scrollMemory,
+    sessionId,
+    visit,
+    global,
+    space,
+  ]);
 
   const invalidateRoom = useCallback(
     (room: Room) => {
@@ -522,11 +541,34 @@ export function useAllThreadsCheckpoint({
       (liveChanged ? !!indexRooms : roomReads !== previous.roomReads) &&
       fullInputs.every((input, i) => Object.is(input, previous.fullInputs[i]));
     const publication = { visit, fullInputs, live, indexEntries, roomReads };
+    const admitLive = (entry: CrossRoomThreadIndexEntry) => {
+      const { roomId, threadRootId: id } = entry;
+      const room = roomById.get(roomId);
+      if (!room || !joined(mx, room)) return false;
+      const held = visit.rooms.get(roomId);
+      const removed = sessionId
+        ? (key: string) => isAllThreadsEventRemoved(sessionId, roomId, key)
+        : undefined;
+      return (
+        !checkpointRootRejection(
+          room,
+          id,
+          getThreadRootCandidate(room, id),
+          held?.room === room ? held.read().get(id)?.fact : undefined,
+          removed
+        ) &&
+        (!removed || !usesRemovedCheckpointSource(entry, removed))
+      );
+    };
     if (discoveryPending || !ready || !sessionId)
       return {
         ...publication,
         entries:
-          !discoveryPending && (ready || paused || showLiveWhileRestoring) ? live : NO_ENTRIES,
+          !discoveryPending && (ready || paused || showLiveWhileRestoring)
+            ? global === undefined
+              ? live
+              : live.filter(admitLive)
+            : NO_ENTRIES,
         roots: undefined,
         catalogue: undefined,
         signalVersions: undefined,
@@ -537,7 +579,12 @@ export function useAllThreadsCheckpoint({
     const catalogue: Candidate[] = [];
     type Input = CrossRoomThreadIndexEntry | 'listed' | undefined;
     const byRoom = new Map<string, Map<string, Input>>();
+    const ownsRoom = new Set<string>();
+    visit.rooms.forEach((held, id) => {
+      if (roomById.get(id) === held.room && holdsRoom(mx, held, held.room)) ownsRoom.add(id);
+    });
     for (const entry of live) {
+      if (!ownsRoom.has(entry.roomId) && !admitLive(entry)) continue;
       entries.set(entry.key, entry);
       let rows = byRoom.get(entry.roomId);
       if (!rows) byRoom.set(entry.roomId, (rows = new Map()));
@@ -549,7 +596,7 @@ export function useAllThreadsCheckpoint({
     let workflowDeadline = Infinity;
     visit.rooms.forEach((snapshot, roomId) => {
       const { room } = snapshot;
-      if (roomById.get(roomId) !== room || !holdsRoom(mx, snapshot, room)) return;
+      if (!ownsRoom.has(roomId)) return;
       const rows = snapshot.read();
       const inputs = byRoom.get(roomId) ?? new Map<string, Input>();
       // The sidebar index is bounded. A real listing can contain older threads that
@@ -578,17 +625,17 @@ export function useAllThreadsCheckpoint({
         const live = listed ? undefined : input;
         const key = live?.key ?? getCrossRoomThreadIndexKey(roomId, id);
         const canDiscover = input && (!global || listed);
-        if (canDiscover && snapshot.removed(id)) {
+        const row = rows.get(id);
+        let fact = row?.fact;
+        const thread = canDiscover ? room.getThread(id) : null;
+        const root = canDiscover ? getThreadRootCandidate(room, id, thread) : undefined;
+        if (canDiscover && checkpointRootRejection(room, id, root, fact, snapshot.removed)) {
           entries.delete(key);
           return;
         }
-        const row = rows.get(id);
-        let fact = row?.fact;
-        const thread = canDiscover && !fact?.indexed ? room.getThread(id) : null;
         // Once known, only a listing with replies can promote a standalone message.
         if (canDiscover && !fact?.indexed && (!fact || thread?.serverThreadSummary?.count)) {
-          discover ??= createThreadDiscoveryReader(room);
-          const root = thread?.rootEvent ?? room.getUnfilteredTimelineSet().findEventById(id);
+          discover ??= createThreadDiscoveryReader(room, { isRemoved: snapshot.removed });
           const candidate = discover(root, thread);
           const next = candidate && promoteDiscovery(fact, candidate);
           if (next) {
@@ -597,12 +644,12 @@ export function useAllThreadsCheckpoint({
           }
         }
         // Space adds missing cards only. Even a live stub owns its signals and counts.
-        if (live && !global) return;
+        if (live && !global && !usesRemovedCheckpointSource(live, snapshot.removed)) return;
         const { entry, local: hydrated, removed, next } = project.read(id, fact, live, row);
         if (entry) entries.set(key, entry);
         else entries.delete(key);
         if (hydrated) roots.set(key, hydrated);
-        if (next || (removed && global && !listed))
+        if ((!live || global) && (next || (removed && global && !listed)))
           catalogue.push({ snapshot, id, row: removed ? undefined : next });
       });
     });

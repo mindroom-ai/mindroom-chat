@@ -28,9 +28,10 @@ import {
 import {
   resolveThreadRevision,
   type ThreadRevision,
+  type ThreadRevisionPage,
   type ThreadSource,
 } from '../../event-store/threads/threadRevision';
-import { hasCheckpointThreadEvidence } from './allThreadsCheckpointWindow';
+import { checkpointRootRejection, hasCheckpointThreadEvidence } from './allThreadsCheckpointWindow';
 import {
   scrubAllThreadsLocalEvents,
   type AllThreadsLocalEvents,
@@ -256,7 +257,7 @@ export const promoteDiscovery = (before: AllThreadsFact | undefined, next: AllTh
 
 /** A discovery is not a card. The SDK can merge older unsigned data into a mapped
  * root and restore a cached tail into its thread. Read neither as a server reply. */
-export const createThreadDiscoveryReader = (room: Room) => {
+export const createThreadDiscoveryReader = (room: Room, page?: ThreadRevisionPage) => {
   const userId = room.myUserId;
   const receipts: RoomReceiptLookup = { room, targets: new Map() };
   const readTs = getMainTimelineReadTs(room, userId, receipts);
@@ -288,6 +289,7 @@ export const createThreadDiscoveryReader = (room: Room) => {
       threadRootId: id,
       rootEvent: event,
       bundledPreviews,
+      page,
     });
     const latest = wire && serverThreadReplyBoundary(thread);
     const senderId = event.getSender();
@@ -368,6 +370,17 @@ export const createThreadDiscoveryReader = (room: Room) => {
   };
 };
 
+/** A Space live stub owns its record unless the room fence revokes one of its sources. */
+export const usesRemovedCheckpointSource = (
+  { threadRecord: { presentation: p } }: CrossRoomThreadIndexEntry,
+  removed: (id: string) => boolean
+) =>
+  [p.rootSource, p.captionSource, p.replySource].some(
+    (source) => source && (removed(source.eventId) || (source.edit && removed(source.edit.eventId)))
+  ) ||
+  (!!p.summaryInfo?.eventId && removed(p.summaryInfo.eventId)) ||
+  (!!p.summaryInfo?.replacingEventId && removed(p.summaryInfo.replacingEventId));
+
 /** Add missing evidence to the ordinary cross-room record, before filtering or grouping. */
 export const createCheckpointRoomReader = (
   room: Room,
@@ -380,6 +393,7 @@ export const createCheckpointRoomReader = (
   const mainReadTs = getMainTimelineReadTs(room, userId, receipts);
   const gone = (id: string) => removed?.(id) || isKnownRedactedEventId(room, id);
   const now = Date.now();
+  const revisionPage = removed && { isRemoved: removed };
   return (
     retainedFact: AllThreadsFact | undefined,
     live?: CrossRoomThreadIndexEntry,
@@ -393,8 +407,15 @@ export const createCheckpointRoomReader = (
       return { removed: true };
     const restored = scrubAllThreadsLocalEvents(detachedEvents, gone);
     const thread = room.getThread(id);
+    const sdkRoot = getThreadRootCandidate(room, id, thread);
+    const listed = getThreadListRoot(room, id);
+    const liveRoot = sdkRoot ?? listed;
+    const rejection = checkpointRootRejection(room, id, liveRoot, fact, removed);
+    if (rejection) return rejection === 'removed' ? { removed: true } : {};
     const visible = getPreferredVisibleThreadReplyEvents(thread);
-    const indexed = live ? hasCheckpointThreadEvidence(room, id, fact) : !!fact?.indexed;
+    const indexed = live
+      ? hasCheckpointThreadEvidence(room, id, fact, thread, sdkRoot)
+      : !!fact?.indexed;
     const omissionProvesZero = !!fact?.indexed && !indexed;
     // A live count already accounts for its redaction. The scrubbed count is only the fallback
     // when there is no previous live observation to reconcile against.
@@ -407,11 +428,6 @@ export const createCheckpointRoomReader = (
       omissionProvesZero
     );
     const { complete, exactCount, decreased, superseded } = evidence;
-    const listed = getThreadListRoot(room, id);
-    const sdkRoot = getThreadRootCandidate(room, id, thread);
-    const liveRoot = sdkRoot ?? listed;
-    // Visibility is reversible and the current SDK event can disagree with a saved copy.
-    if (!indexed && liveRoot?.messageVisibility?.().visible === false) return {};
     const encrypted =
       room.hasEncryptionStateEvent() || liveRoot?.isEncrypted() || restored?.root?.isEncrypted();
     const permitted = (event: MatrixEvent | undefined) =>
@@ -428,7 +444,6 @@ export const createCheckpointRoomReader = (
             senderId: fact?.senderId,
           }
         : undefined;
-    const revisionPage = { isRemoved: gone };
     const selectedRoot = resolveThreadRootRevision(room, id, localRoot, savedRoot, revisionPage);
     // An older live copy can still establish identity, not content or mentions.
     const root = selectedRoot?.event ?? liveRoot ?? localRoot;
@@ -608,13 +623,18 @@ export const createCheckpointRoomReader = (
       (fact?.senderId !== userId && retained?.people.includes(userId));
     // Keep an ordinary new live entry as-is, unless confirmed replies already supersede it.
     let entry = live;
-    if (fact || exactCount !== undefined) {
+    if (
+      fact ||
+      exactCount !== undefined ||
+      (live && removed && usesRemovedCheckpointSource(live, removed))
+    ) {
       const projected = buildCrossRoomThreadIndexEntry({
         room,
         threadRootId: id,
         threadRootEvent:
           !selectedRoot && root?.isDecryptionFailure() ? root : (selectedRoot?.event ?? null),
         currentUserId: userId,
+        revisionPage,
         summaryInfo,
         bundledPreviews,
         ...snapshot(id),
