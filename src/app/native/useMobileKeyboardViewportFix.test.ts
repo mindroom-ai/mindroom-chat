@@ -84,7 +84,8 @@ const emit = (listeners: Map<string, Set<Listener>>, eventName: string) => {
   listeners.get(eventName)?.forEach((listener) => listener());
 };
 
-const createActiveElement = (): Pick<Element, 'getAttribute' | 'nodeName'> => ({
+const createActiveElement = (): Pick<Element, 'closest' | 'getAttribute' | 'nodeName'> => ({
+  closest: vi.fn(() => null),
   getAttribute: vi.fn(() => null),
   nodeName: 'TEXTAREA',
 });
@@ -105,7 +106,7 @@ const installViewportTestEnv = ({
   let visualViewportHeight = 800;
   let visualViewportOffsetTop = 0;
   let visualViewportScale = 1;
-  let activeElement: Pick<Element, 'getAttribute' | 'nodeName'> | undefined;
+  let activeElement: Pick<Element, 'closest' | 'getAttribute' | 'nodeName'> | undefined;
   const animationFrames = new Map<number, FrameRequestCallback>();
 
   const style = {

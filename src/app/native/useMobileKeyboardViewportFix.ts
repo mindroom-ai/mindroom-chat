@@ -3,6 +3,14 @@ import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { Keyboard } from '@capacitor/keyboard';
 import { isTextEditor } from '../lib/textEditor';
 
+const PHONE_THREAD_REPLY = 'data-phone-thread-reply';
+const activeReplyPane = '[data-conversation-pane="active"]';
+const threadReplyPane = (editor: Element | null) =>
+  editor
+    ?.closest('[data-editable-name="RoomInput"]')
+    ?.closest('[data-footer-of="thread"]')
+    ?.parentElement?.closest(activeReplyPane);
+
 const APP_HEIGHT = '--app-height';
 const APP_VIEWPORT_OFFSET_TOP = '--app-viewport-offset-top';
 // iOS 26 can leave visualViewport 24px shorter after keyboard dismissal.
@@ -36,6 +44,21 @@ export function useMobileKeyboardViewportFix(): void {
     let nativeLayoutHeightForced = false;
     let retainWithoutFocusForQueuedFrame = false;
     let disposed = false;
+    let restingHeight = 0;
+    let restingWidth = 0;
+    let phoneReply: { pane: Element; area: Element; stage: Element } | undefined;
+    let replyPress: number | undefined;
+
+    const markPhoneReply = (pane: Element | null | undefined) => {
+      if (pane === phoneReply?.pane) return;
+      phoneReply?.area.removeAttribute(PHONE_THREAD_REPLY);
+      const area = pane?.parentElement;
+      const stage = area?.closest('[data-phone-stage]');
+      if (stage !== phoneReply?.stage) phoneReply?.stage.removeAttribute(PHONE_THREAD_REPLY);
+      phoneReply = pane && area && stage ? { pane, area, stage } : undefined;
+      phoneReply?.stage.setAttribute(PHONE_THREAD_REPLY, '');
+      phoneReply?.area.setAttribute(PHONE_THREAD_REPLY, '');
+    };
 
     const clearGeometry = () => {
       keyboardGeometryActive = false;
@@ -55,6 +78,7 @@ export function useMobileKeyboardViewportFix(): void {
           : (innerHeight ?? clientHeight);
 
       if (nativeLayoutHeightForced) {
+        markPhoneReply(null);
         keyboardGeometryActive = false;
         if (layoutHeight !== undefined) {
           document.documentElement.style.setProperty(APP_HEIGHT, `${layoutHeight}px`);
@@ -65,7 +89,8 @@ export function useMobileKeyboardViewportFix(): void {
 
       const scale = window.visualViewport?.scale ?? 1;
       const unzoomed = Number.isFinite(scale) && Math.abs(scale - 1) < 0.01;
-      const editorFocused = isTextEditor(document.activeElement);
+      const activeElement = document.activeElement;
+      const editorFocused = isTextEditor(activeElement);
       const layoutStillFullHeight =
         viewportHeight !== undefined &&
         layoutHeight !== undefined &&
@@ -82,11 +107,33 @@ export function useMobileKeyboardViewportFix(): void {
         layoutWidth === undefined ||
         Math.abs(viewportWidth - layoutWidth) < 1;
 
+      // Resizes-content keyboards shorten both viewports. Compare with the resting layout at
+      // this width, not the room's height (which changes when its chrome is hidden).
+      const layoutShrunk =
+        layoutWidth === restingWidth &&
+        layoutHeight !== undefined &&
+        layoutHeight <= restingHeight - MIN_KEYBOARD_VIEWPORT_REDUCTION;
+      if (!layoutShrunk || (!editorFocused && !phoneReply)) {
+        restingHeight = layoutHeight ?? 0;
+        restingWidth = layoutWidth ?? 0;
+      }
+      const retainReply = retainWithoutFocus || replyPress !== undefined;
+      if (unzoomed && viewportMatchesLayout && (layoutShrunk || layoutStillFullHeight)) {
+        const pane = phoneReply?.pane;
+        markPhoneReply(
+          editorFocused
+            ? threadReplyPane(activeElement)
+            : retainReply && pane?.isConnected && pane.matches(activeReplyPane)
+              ? pane
+              : null
+        );
+      } else markPhoneReply(null);
+
       if (
         !unzoomed ||
         !viewportMatchesLayout ||
         !layoutStillFullHeight ||
-        (!editorFocused && (!keyboardGeometryActive || !retainWithoutFocus)) ||
+        (!editorFocused && (!keyboardGeometryActive || !retainReply)) ||
         viewportHeight === undefined
       ) {
         clearGeometry();
@@ -131,6 +178,19 @@ export function useMobileKeyboardViewportFix(): void {
       }, SETTLE_DELAY_MS);
     };
 
+    // A touch can blur the editor on press, before its click. Keep the short layout during that
+    // press, but still restore it immediately when the viewport itself has room again.
+    const startReplyPress = (event: PointerEvent) => {
+      if (event.target instanceof Node && phoneReply?.stage.contains(event.target)) {
+        replyPress ??= event.pointerId;
+      }
+    };
+    const endReplyPress = (event: PointerEvent) => {
+      if (replyPress !== event.pointerId) return;
+      replyPress = undefined;
+      scheduleSync();
+    };
+
     const forceNativeLayoutHeight = () => {
       nativeLayoutHeightForced = true;
       scheduleSync();
@@ -169,6 +229,9 @@ export function useMobileKeyboardViewportFix(): void {
     window.addEventListener('pageshow', handleOrientationOrPageShow);
     window.addEventListener('focusin', handleFocusIn);
     window.addEventListener('focusout', scheduleSync);
+    window.addEventListener('pointerdown', startReplyPress, true);
+    window.addEventListener('pointerup', endReplyPress, true);
+    window.addEventListener('pointercancel', endReplyPress, true);
 
     if (nativePlatform && Capacitor.isPluginAvailable('Keyboard')) {
       addKeyboardListener(Keyboard.addListener('keyboardWillShow', startNativeKeyboardShow));
@@ -190,6 +253,10 @@ export function useMobileKeyboardViewportFix(): void {
       window.removeEventListener('pageshow', handleOrientationOrPageShow);
       window.removeEventListener('focusin', handleFocusIn);
       window.removeEventListener('focusout', scheduleSync);
+      window.removeEventListener('pointerdown', startReplyPress, true);
+      window.removeEventListener('pointerup', endReplyPress, true);
+      window.removeEventListener('pointercancel', endReplyPress, true);
+      markPhoneReply(null);
 
       if (animationFrameId !== undefined) cancelAnimationFrame(animationFrameId);
       if (settleTimeoutId !== undefined) window.clearTimeout(settleTimeoutId);

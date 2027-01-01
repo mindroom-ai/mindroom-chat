@@ -194,6 +194,10 @@ const usePhoneRowLayout = (row: HTMLElement | null, text: string | undefined): R
     const title = row.querySelector<HTMLElement>(`:scope > .${css.TitleColumn}`);
     const actions = row.querySelector<HTMLElement>(`:scope > .${css.RowActions}`);
     const measure = () => {
+      if (getComputedStyle(row).getPropertyValue(css.inlineReplyTitle) === '1') {
+        setLayout('row');
+        return;
+      }
       if (row.getBoundingClientRect().width <= NARROW_PHONE_ROW_REM * rootFontSize()) {
         setLayout('narrow');
         return;

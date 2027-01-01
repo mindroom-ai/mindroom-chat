@@ -118,7 +118,10 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'reply-in-thread',
       'threads',
       'How do I reply in a thread?',
-      `Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it.`,
+      `Open the thread and send your reply from its composer, not from the room composer.
+In Compact view, use a thread card to open it.
+If the keyboard leaves little room on your phone, the thread keeps “${t('thread.back')}” and ${threadMenu} at the top and makes more space for replies.
+Dismiss the keyboard to bring the top bars and full title back.`,
       ['respond', 'continue'],
     ],
     title: [

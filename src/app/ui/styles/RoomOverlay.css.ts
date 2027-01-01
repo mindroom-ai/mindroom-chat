@@ -5,6 +5,7 @@ import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { Viewport } from '../InsetScrollbar.css';
 import { glassFadeDown, glassFlat, glassFloating, glassSurface } from './Glass.css';
 import { shortViewport } from './shortViewport';
+import { crampedPhoneReply, phoneThreadReply } from './roomArea.css';
 import {
   ROOM_OVERVIEW_HEIGHT,
   ROOM_OVERVIEW_HEIGHT_FALLBACK,
@@ -48,6 +49,7 @@ export const Header = style([
 // The thread banner already offers the way back, so on short screens it is the
 // only bar; the room header returns once the thread closes.
 export const HeaderInThread = style({ '@media': { [shortViewport]: { display: 'none' } } });
+globalStyle(`${phoneThreadReply} > ${HeaderInThread}`, crampedPhoneReply({ display: 'none' }));
 const normalComposerGap = config.space.S300;
 const composerGutterVar = createVar();
 export const composerGutter = fallbackVar(composerGutterVar, config.space.S400);

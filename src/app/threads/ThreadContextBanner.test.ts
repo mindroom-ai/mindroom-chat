@@ -197,6 +197,7 @@ vi.mock('./ThreadContextBanner.css', () => ({
   CompactHidden: 'CompactHidden',
   EyebrowRow: 'EyebrowRow',
   MetadataDot: 'MetadataDot',
+  inlineReplyTitle: '--thread-inline-reply-title',
   NarrowPhoneTitleRow: 'NarrowPhoneTitleRow',
   StackedPhoneTitleRow: 'StackedPhoneTitleRow',
   OverflowChip: 'OverflowChip',
@@ -828,6 +829,12 @@ describe('ThreadContextBanner rendering', () => {
       tablet.unmount();
     });
 
+    const stubRowStyle = (inlineReply = false) =>
+      vi.stubGlobal('getComputedStyle', () => ({
+        fontSize: '16px',
+        getPropertyValue: () => (inlineReply ? '1' : ''),
+      }));
+
     // The tab stops in DOM order: buttons by name, the title by its role here.
     const tabStops = (renderer: ReturnType<typeof renderBanner>) =>
       renderer.root
@@ -889,7 +896,7 @@ describe('ThreadContextBanner rendering', () => {
 
     it('puts a title under the buttons after them in the tab order, as on the screen', () => {
       vi.stubGlobal('document', { documentElement: {} });
-      vi.stubGlobal('getComputedStyle', () => ({ fontSize: '16px' }));
+      stubRowStyle();
       try {
         screenSize = ScreenSize.Mobile;
         // 19rem is 304 px: a 280 px row stacks the title under the buttons.
@@ -904,6 +911,11 @@ describe('ThreadContextBanner rendering', () => {
         expect(tabStops(wide)).toEqual(['Back', 'title', 'Thread options', 'Resolve']);
         expect(wide.root.findByProps({ className: 'TitleRow PhoneTitleRow' })).toBeDefined();
         wide.unmount();
+
+        stubRowStyle(true);
+        const replying = renderBanner('A concise thread summary', rowOf(280));
+        expect(tabStops(replying)).toEqual(['Back', 'title', 'Thread options', 'Resolve']);
+        replying.unmount();
       } finally {
         vi.unstubAllGlobals();
       }
@@ -911,7 +923,7 @@ describe('ThreadContextBanner rendering', () => {
 
     it('keeps the buttons in a row on a short screen held sideways, which hides Resolve', () => {
       vi.stubGlobal('document', { documentElement: {} });
-      vi.stubGlobal('getComputedStyle', () => ({ fontSize: '16px' }));
+      stubRowStyle();
       const sideways = vi.fn((query: string) => ({
         matches: query.includes('landscape'),
         addEventListener: vi.fn(),
@@ -939,7 +951,7 @@ describe('ThreadContextBanner rendering', () => {
 
     it('decides again when the title changes in place, though no box it shows resizes', () => {
       vi.stubGlobal('document', { documentElement: {} });
-      vi.stubGlobal('getComputedStyle', () => ({ fontSize: '16px' }));
+      stubRowStyle();
       const rowClass = (renderer: ReturnType<typeof renderBanner>) =>
         renderer.root.find(
           (node) => typeof node.type === 'string' && /^TitleRow/.test(node.props.className ?? '')
@@ -969,7 +981,7 @@ describe('ThreadContextBanner rendering', () => {
 
     it('stacks the buttons beside a title as tall as them, keeps them in a row beside a short one', () => {
       vi.stubGlobal('document', { documentElement: {} });
-      vi.stubGlobal('getComputedStyle', () => ({ fontSize: '16px' }));
+      stubRowStyle();
       const rowClass = (renderer: ReturnType<typeof renderBanner>) =>
         renderer.root.find(
           (node) => typeof node.type === 'string' && /^TitleRow/.test(node.props.className ?? '')
@@ -1003,7 +1015,7 @@ describe('ThreadContextBanner rendering', () => {
       // Page Zoom (the root's style) makes the banner measure again, as a resize would.
       const measuredAgain: (() => void)[] = [];
       vi.stubGlobal('document', { documentElement: {} });
-      vi.stubGlobal('getComputedStyle', () => ({ fontSize: '16px' }));
+      stubRowStyle();
       vi.stubGlobal(
         'MutationObserver',
         class {
@@ -1057,7 +1069,7 @@ describe('ThreadContextBanner rendering', () => {
       let fontSize = '16px';
       const rootStyleChanged: (() => void)[] = [];
       vi.stubGlobal('document', { documentElement: {} });
-      vi.stubGlobal('getComputedStyle', () => ({ fontSize }));
+      vi.stubGlobal('getComputedStyle', () => ({ fontSize, getPropertyValue: () => '' }));
       vi.stubGlobal(
         'MutationObserver',
         class {

@@ -1,6 +1,7 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentType, PropsWithChildren, ReactNode } from 'react';
 import { Box } from 'folds';
+import classNames from 'classnames';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { matchPath, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { bindRoomDestinationAlias } from '../navigation/destinationContext';
@@ -197,7 +198,7 @@ function ClientFrame({ nav, phoneTopBar, phoneNavDrawer, className, children }: 
     <Box
       grow="Yes"
       direction={phone ? 'Column' : 'Row'}
-      className={className}
+      className={classNames(className, phone && css.PhoneStage)}
       style={{ height: '100%', minHeight: 0, position: 'relative' }}
       {...(phone ? { [PHONE_STAGE]: '' } : {})}
     >

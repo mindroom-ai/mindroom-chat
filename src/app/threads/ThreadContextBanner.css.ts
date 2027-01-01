@@ -11,7 +11,7 @@ import { corner } from '../ui/styles/corners';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { touchTarget } from '../ui/styles/touchTarget';
-import { roomArea } from '../ui/styles/roomArea.css';
+import { crampedPhoneReply, phoneThreadReply, roomArea } from '../ui/styles/roomArea.css';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
   HEADER_OUT_OF_PADDING,
@@ -47,6 +47,10 @@ const whenCompact = (compact: CSSProperties) => ({
 // No top margin: under the room header, a strip between them would show the scrolled messages, cut
 // in half. Beside the messages, with no room header, its header draws the gap (`GapAbove`).
 const bannerPadding = createVar();
+const compactBanner = {
+  vars: { [bannerPadding]: config.space.S200 },
+  borderRadius: corner.composer,
+};
 const BannerLayout = style({
   vars: { [bannerPadding]: config.space.S300 },
   margin: `0 ${config.space.S300} ${THREAD_BANNER_BOTTOM_MARGIN}`,
@@ -61,13 +65,12 @@ const BannerLayout = style({
       borderRadius: corner.card,
     },
   },
-  '@media': {
-    [shortViewport]: {
-      vars: { [bannerPadding]: config.space.S200 },
-      borderRadius: corner.composer,
-    },
-  },
+  '@media': { [shortViewport]: compactBanner },
 });
+globalStyle(
+  `${phoneThreadReply} ${BannerLayout}:not(${Collapsed})`,
+  crampedPhoneReply(compactBanner)
+);
 
 export const CompactHidden = style(whenCompact({ display: 'none' }));
 
@@ -261,6 +264,18 @@ export const OverflowChip = style({
   verticalAlign: 'middle',
 });
 
+// Override the measured wide/stacked row immediately, then let the banner sync its tab order.
+export const inlineReplyTitle = '--thread-inline-reply-title';
+const replyingRow = `${phoneThreadReply} ${TitleRow}`;
+globalStyle(replyingRow, crampedPhoneReply({ vars: { [inlineReplyTitle]: '1' } }));
+globalStyle(`${replyingRow} > ${RowActions}`, crampedPhoneReply({ flexDirection: 'row' }));
+globalStyle(`${replyingRow} > ${TitleColumn}`, crampedPhoneReply({ gridColumn: 2, gridRow: 1 }));
+
+const oneLineSummary = {
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+} as const;
 // A compact banner's title in full, on a line of its own: it wraps onto as many lines as it needs.
 // Taller than three lines or 38% of the room area, it scrolls in itself, so the conversation keeps
 // its room; a keyboard's short area keeps one line of it (in rem for Page Zoom, as the row).
@@ -307,6 +322,12 @@ export const PhoneRootTitle = style({
   },
 });
 
+globalStyle(
+  `${replyingRow} .${PhoneTitle}`,
+  crampedPhoneReply({ ...oneLineSummary, maxBlockSize: config.lineHeight.T300 })
+);
+globalStyle(`${replyingRow} .${PhoneRootTitle}`, crampedPhoneReply({ WebkitLineClamp: 1 }));
+
 // The thread title is the one thing in this bar that differs per thread, so
 // it carries the weight the "Thread View" eyebrow used to take.
 export const SummaryText = style({
@@ -316,10 +337,8 @@ export const SummaryText = style({
   // Fills the row only as far as the title is long, so a schedule or a
   // byline follows it instead of the far end of the row.
   maxWidth: 'max-content',
-  overflow: 'hidden',
+  ...oneLineSummary,
   flex: '1 1 0px',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
   ...whenCompact({ flexBasis: 'auto' }),
 });
 

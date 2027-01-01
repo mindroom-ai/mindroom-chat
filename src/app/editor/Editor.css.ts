@@ -2,7 +2,12 @@ import { createContainer, createVar, fallbackVar, globalStyle, style } from '@va
 import { color, config, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
-import { shortRoomArea } from '../ui/styles/roomArea.css';
+import {
+  crampedPhoneReply,
+  phoneThreadReply,
+  roomArea,
+  shortRoomArea,
+} from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { MIN_TARGET } from '../ui/styles/touchTarget';
 
@@ -151,6 +156,17 @@ export const EditorGridStacked = style({
     },
   },
 });
+
+// Only an empty, otherwise idle reply borrows the resting editor's one-row grid. Keep at least
+// a typical phone's width for its existing controls and restore the stacked grid as text grows.
+globalStyle(
+  `${phoneThreadReply} [data-simple-thread-reply] ${EditorGridStacked}`,
+  crampedPhoneReply({
+    '@container': {
+      [`${roomArea} (width >= max(360px, 16rem))`]: { ...rowLayout, alignItems: 'start' },
+    },
+  })
+);
 
 const shortInlineText = { vars: { [textMinHeight]: '0px' } };
 const singleRowHeight = `max(${MIN_TARGET}, ${config.lineHeight.T400})`;
