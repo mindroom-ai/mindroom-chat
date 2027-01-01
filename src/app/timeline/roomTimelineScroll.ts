@@ -137,7 +137,7 @@ const readRoomRowsPlace = (
   return place;
 };
 
-export type ThreadReadingPlace = { eventId: string; offset: number };
+export type ThreadReadingPlace = { eventId: string; offset: number; closedActivity?: true };
 export type ThreadReadingMemory = {
   place?: ThreadReadingPlace;
   /** Event IDs of rows in groups the reader opened. */
@@ -177,13 +177,16 @@ export const useThreadReadingPlace = (
         return;
       }
       const top = view.top + readScrollPadding(scrollElement).top;
-      for (const row of scrollElement.querySelectorAll<HTMLElement>('[data-message-id]')) {
-        const eventId = row.dataset.messageId;
-        if (!eventId?.startsWith('$')) continue;
-        const box = row.getBoundingClientRect();
-        if (box.bottom > top && box.top < view.bottom) {
-          memory.place = { eventId, offset: box.top - top };
-          return;
+      for (const attribute of ['data-message-id', 'data-thread-activity-place']) {
+        for (const row of scrollElement.querySelectorAll<HTMLElement>(`[${attribute}]`)) {
+          const eventId = row.getAttribute(attribute);
+          if (!eventId?.startsWith('$')) continue;
+          const box = row.getBoundingClientRect();
+          if (box.bottom > top && box.top < view.bottom) {
+            memory.place = { eventId, offset: box.top - top };
+            if (attribute === 'data-thread-activity-place') memory.place.closedActivity = true;
+            return;
+          }
         }
       }
     };

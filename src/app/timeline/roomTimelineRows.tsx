@@ -579,6 +579,7 @@ type TimelineRowContentProps = {
   liveExpansionCandidate?: boolean;
   turnBreakFold: ThreadTurnFold | undefined;
   turnBreakOpen: boolean | undefined;
+  closedActivitySourceId?: string;
   onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
   silentRunFold: SilentRunFold | undefined;
   silentRunViewerId?: string;
@@ -695,7 +696,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     captureRowEvents?.run(tileKey, () => null)
   );
   return (
-    <div data-room-row-index={p.roomRowIndex}>
+    <div data-room-row-index={p.roomRowIndex} data-thread-activity-place={p.closedActivitySourceId}>
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />
       )}
@@ -967,6 +968,11 @@ export const renderTimelineTiles = (p: {
           dayDividerTs={context?.dayDivider ? event.getTs() : undefined}
           turnBreakFold={turnBreak?.fold}
           turnBreakOpen={turnBreak?.open}
+          closedActivitySourceId={
+            turnBreak?.fold.activity && !turnBreak.open
+              ? (fold?.audit?.runs[0]?.wake?.event.getId() ?? id)
+              : undefined
+          }
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
           silentRunFold={silentRunFold}
           silentRunViewerId={silentRunFold ? timelineSet.room?.myUserId : undefined}

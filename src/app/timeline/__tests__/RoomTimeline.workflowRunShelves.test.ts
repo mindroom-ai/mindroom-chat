@@ -82,6 +82,7 @@ const openTimeline = async ({
   find = false,
   runCount = 2,
   withPr = false,
+  prDays = 0,
   readingMemory,
   scroller,
 }: {
@@ -96,6 +97,7 @@ const openTimeline = async ({
   find?: boolean;
   runCount?: number;
   withPr?: boolean;
+  prDays?: number;
   readingMemory?: ThreadReadingMemory;
   scroller?: object;
 } = {}) => {
@@ -137,19 +139,22 @@ const openTimeline = async ({
       });
     }),
   ];
-  if (withPr)
-    rows.push(
-      makeEvent('$pr', {
-        sender: timelineAgent,
-        ts: START + 3000,
-        threadRootId: thread ? threadId : undefined,
-        content: {
-          msgtype: 'm.text',
-          [SOURCE_KIND_KEY]: 'reactive_trigger',
-          body: 'Sample update\n<untrusted_event_data>\n{"source_type":"github_pr","data":{"repo":"sample/widgets","number":7,"items":[{"type":"comment"}]}}\n</untrusted_event_data>',
-        },
-      })
-    );
+  const prWake = (id: string, ts: number) =>
+    makeEvent(id, {
+      sender: timelineAgent,
+      ts,
+      threadRootId: thread ? threadId : undefined,
+      content: {
+        msgtype: 'm.text',
+        [SOURCE_KIND_KEY]: 'reactive_trigger',
+        body: 'Sample update\n<untrusted_event_data>\n{"source_type":"github_pr","data":{"repo":"sample/widgets","number":7,"items":[{"type":"comment"}]}}\n</untrusted_event_data>',
+      },
+    });
+  if (withPr) rows.push(prWake('$pr', START + 3000));
+  for (let day = 1; day <= prDays; day += 1) {
+    const ts = START + day * 86_400_000;
+    rows.push(prWake(`$pr-${day}-1`, ts), prWake(`$pr-${day}-2`, ts + 1000));
+  }
   if (replyTo !== undefined)
     rows.push(
       makeEvent('$reply', {
@@ -361,6 +366,69 @@ it.each([
   expect(checked()).toHaveLength(1);
   act(() => (activityButton().props.onClick as () => void)());
   expect(drawn()).toContain('$pr');
+});
+
+it('restores closed activity on guarded return from a viewport of daily PR summaries', async () => {
+  const anchor = '$pr-4-1';
+  const readingMemory: ThreadReadingMemory = {};
+  const key = 'data-thread-activity-place';
+  let anchorTop = -12;
+  const scrollBy = vi.fn(({ top }: { top: number }) => {
+    anchorTop -= top;
+  });
+  const activityBoxes = () => {
+    if (!renderer?.toJSON()) return [];
+    return renderer.root.findAllByType('div').flatMap((tile) => {
+      const index: unknown = tile.props['data-virtual-index'];
+      if (typeof index !== 'number') return [];
+      const id: unknown = tile.findAll((row) => typeof row.props[key] === 'string')[0]?.props[key];
+      if (typeof id !== 'string') return [];
+      return [
+        {
+          index,
+          getAttribute: (name: string) => (name === key ? id : null),
+          getBoundingClientRect: () => {
+            const top = id === anchor ? anchorTop : id === '$pr-5-1' ? 85 : 400;
+            return { top, bottom: top + 95, height: 95 };
+          },
+        },
+      ];
+    });
+  };
+  const scroller = {
+    getBoundingClientRect: () => ({ top: 0, bottom: 200, height: 200 }),
+    scrollHeight: 1200,
+    scrollTop: 400,
+    clientHeight: 200,
+    querySelectorAll: (selector: string) => (selector === `[${key}]` ? activityBoxes() : []),
+    querySelector: (selector: string) =>
+      activityBoxes().find(({ index }) => selector === `[data-index="${index}"] [${key}]`) ?? null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    scrollTo: vi.fn(),
+    scrollBy,
+  };
+  const open = () =>
+    openTimeline({ thread: true, runCount: 0, prDays: 8, readingMemory, scroller });
+  const summaries = () => renderer!.root.findAllByProps({ 'data-thread-activity-break': '' });
+  await open();
+  expect(summaries()).toHaveLength(8);
+  expect(drawn()).toEqual([threadId]);
+  readingMemory.place = { eventId: threadId, offset: 0 };
+  readingMemory.capture?.();
+  expect(readingMemory.place).toMatchObject({ eventId: anchor, offset: -12 });
+
+  act(() => renderer?.unmount());
+  renderer = undefined;
+  readingMemory.recalledTurnEventIds = readingMemory.openTurnEventIds;
+  scrollBy.mockClear();
+  anchorTop = 20;
+  await open();
+  expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 32, behavior: 'instant' });
+  expect(drawn()).toEqual([threadId]);
+  expect(summaries()).toHaveLength(8);
+  for (const summary of summaries())
+    expect(summary.findByType('button').props['aria-expanded']).toBe(false);
 });
 
 it.each([false, true])(

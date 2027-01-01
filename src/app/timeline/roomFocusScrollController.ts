@@ -69,6 +69,9 @@ export interface RoomFocusScrollControllerOptions {
   latestAtTopRef?: MutableRefObject<boolean>;
   threadTargets: ThreadTargetCommands;
   pendingThreadOpenTick: number;
+  /** A closed activity tile, used only for a passive reading-place restore. */
+  restoreActivityId?: string;
+  restoreActivityTile?: number;
   retryPagination: (opts?: RetryPaginationOptions) => void;
   roomId: string;
   /** Runs before an explicit bottom/top pin writes scrollTop (clears held virtualizer offset). */
@@ -435,6 +438,8 @@ const useThreadJumpTarget = (o: Options) => {
     threadEventIndexMapRef,
     scrollRef,
     pendingThreadOpenTick,
+    restoreActivityId,
+    restoreActivityTile,
     threadTimelineTick,
     threadTargets,
   } = o;
@@ -461,7 +466,14 @@ const useThreadJumpTarget = (o: Options) => {
     if (index !== undefined && restoreOffset === undefined) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
-    const row = getEventElementById(scrollRef.current, eventId);
+    const activityAnchor = restoreOffset === undefined ? undefined : restoreActivityId;
+    const row =
+      getEventElementById(scrollRef.current, eventId) ??
+      (activityAnchor && restoreActivityTile !== undefined
+        ? scrollRef.current?.querySelector<HTMLElement>(
+            `[data-index="${restoreActivityTile}"] [data-thread-activity-place]`
+          )
+        : null);
     if (row) {
       scrollToElement(row, {
         align: startsAtTop ? 'start' : 'center',
@@ -478,7 +490,8 @@ const useThreadJumpTarget = (o: Options) => {
       return;
     }
     if (startsAtTop) {
-      if (scrollThreadEventIntoView?.(eventId, 'start') && restoreOffset !== undefined)
+      const targetId = activityAnchor ?? eventId;
+      if (scrollThreadEventIntoView?.(targetId, 'start') && restoreOffset !== undefined)
         setPlacingRestore(requestId);
     } else scrollThreadEventIntoView?.(eventId);
     threadTargets.advanceAttempt(requestId);
@@ -486,6 +499,8 @@ const useThreadJumpTarget = (o: Options) => {
   }, [
     bottomFollow,
     pendingThreadOpenTick,
+    restoreActivityId,
+    restoreActivityTile,
     threadUserScrolled,
     scrollRef,
     scrollThreadEventIntoView,

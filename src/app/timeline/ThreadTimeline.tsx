@@ -379,7 +379,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     savedId && threadReadingMemory?.recalledTurnEventIds?.has(savedId) ? savedId : undefined
   );
   const newlyRevealed = [
-    eventId ?? (savedId === savedNativeId ? undefined : savedId),
+    eventId ?? (restore?.closedActivity || savedId === savedNativeId ? undefined : savedId),
     focusEventId,
     pendingTarget?.restoreOffset === undefined ? pendingTarget?.eventId : undefined,
   ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));
@@ -1593,12 +1593,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomOverviewOrderActive: false,
     threadId,
   });
+  const restoreActivityId = restore?.closedActivity
+    ? turnFolds.view.closedAnchorById.get(restore.eventId)
+    : undefined;
+  const restoreActivityIndex = threadEventIndexMap.get(restoreActivityId ?? '');
   const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
+    restoreActivityId,
+    restoreActivityTile:
+      restoreActivityIndex === undefined ? undefined : restoreActivityIndex + threadLeadingOffset,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,
