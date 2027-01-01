@@ -16,10 +16,13 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "MindRoomCall")
 public class MindRoomCallPlugin extends Plugin {
 
+    private final Object owner = new Object();
+    private boolean destroyed;
+
     @PluginMethod
-    public void start(PluginCall call) {
+    public synchronized void start(PluginCall call) {
         Context context = getContext();
-        if (context == null) {
+        if (destroyed || context == null) {
             resolveActive(call, false);
             return;
         }
@@ -40,8 +43,7 @@ public class MindRoomCallPlugin extends Plugin {
         }
 
         try {
-            ContextCompat.startForegroundService(context, intent);
-            resolveActive(call, true);
+            resolveActive(call, MindRoomCallService.submitStart(context, intent, owner));
         } catch (SecurityException | IllegalStateException e) {
             Logger.warn("MindRoomCall unable to start foreground service: " + e.getMessage());
             resolveActive(call, false);
@@ -50,25 +52,14 @@ public class MindRoomCallPlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
-        stopCallService();
+        MindRoomCallService.cancelStart(owner);
         call.resolve();
     }
 
     @Override
-    protected void handleOnDestroy() {
-        stopCallService();
-    }
-
-    private void stopCallService() {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
-        try {
-            context.stopService(new Intent(context, MindRoomCallService.class));
-        } catch (RuntimeException e) {
-            Logger.warn("MindRoomCall unable to stop foreground service: " + e.getMessage());
-        }
+    protected synchronized void handleOnDestroy() {
+        destroyed = true;
+        MindRoomCallService.cancelStart(owner);
     }
 
     private static void resolveActive(PluginCall call, boolean active) {
