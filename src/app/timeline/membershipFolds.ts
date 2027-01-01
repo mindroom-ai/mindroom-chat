@@ -37,7 +37,15 @@ export type FoldSpan = {
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
 export type QuietUpdateFold = FoldSpan & { count: number; lastTs: number; unreadEventId: string };
-export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
+export type FoldedSilentRun = SilentRun & {
+  wake?: {
+    info: TriggerWakeInfo;
+    event: MatrixEvent;
+    content: Record<string, unknown>;
+    /** The selected wrapper, when content came from its sidecar. */
+    preview?: Record<string, unknown>;
+  };
+};
 export type SilentRunFold = FoldSpan & {
   runs: readonly FoldedSilentRun[];
   /** The last audit in render order, even when the fold only projects its first row. */

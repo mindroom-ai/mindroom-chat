@@ -1,4 +1,4 @@
-import { type MatrixEvent } from 'matrix-js-sdk';
+import { RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { STREAM_STATUS_KEY } from '../matrix/protocol/aiRun';
 import {
@@ -19,6 +19,7 @@ import {
   ROOT,
   run,
   wake,
+  wakeContent,
 } from './threadActivityFolds.test-utils';
 
 describe('thread activity planning', () => {
@@ -78,6 +79,39 @@ describe('thread activity planning', () => {
     expect(plan([first, second], '$audit4').activityFolds).toEqual([]);
     expect(plan([first, run(4, '$not-loaded')]).activityFolds).toEqual([]);
     expect(plan([run(4, '$not-loaded')]).claimedActivityIds.has('$audit4')).toBe(false);
+  });
+
+  it('uses the revision selected for Checked without looking up the absorbed wake again', () => {
+    const workflow = workflowEvent(1);
+    const { project, room, rules } = fixture({
+      completedWorkflowIds: completedWorkflowIds([workflow]),
+    });
+    const source = wake(1);
+    const audit = run(3, '$pr1');
+    source.makeReplaced(
+      event('$edit', 2, {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$pr1' },
+        'm.new_content': wakeContent({ ...prData, number: 8 }),
+      })
+    );
+    const { rows, view } = project([source, workflow], [audit]);
+    expect(view.breaks.get('$audit3')?.audit?.runs[0]?.wake?.info.pullRequest?.number).toBe(8);
+
+    const timelineSetFor = vi.fn(rules.timelineSetFor);
+    const activity = () =>
+      planQuietUpdates(rows, { ...rules, audits: view, timelineSetFor, activityOnly: true })
+        .activityFolds;
+    expect(activity()).toMatchObject([
+      { eventIds: ['$audit3', '$run1', '$pr1'], prCount: 1, count: 2 },
+    ]);
+    expect(timelineSetFor).not.toHaveBeenCalled();
+
+    source.makeReplaced(event('$pending', 4, {}, AGENT, 'm.room.encrypted'));
+    expect(project([source, workflow], [audit]).rows).toContain(source);
+
+    source.makeRedacted(event('$redact', 5, {}, AGENT, 'm.room.redaction'), room);
+    expect(activity()).toEqual([]);
+    expect(project([source, workflow], [audit], undefined, true).rows).toContain(source);
   });
 
   it('keeps six alternating PR and scheduled audits in one legacy row beside a workflow', () => {

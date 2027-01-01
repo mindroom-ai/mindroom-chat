@@ -11,6 +11,7 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
+import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import {
   getLongTextSource,
   hydrateLongTextSource,
@@ -224,9 +225,13 @@ describe('thread activity lifecycle', () => {
     expect(result.current.activityFolds).toEqual([]);
   });
 
-  it.each(['comment', 'ci_failure'])(
-    'reprojects a silent audit after wake hydration (%s)',
-    async (type) => {
+  it.each([
+    { type: 'comment', previewControl: false },
+    { type: 'comment', previewControl: true },
+    { type: 'ci_failure', previewControl: false },
+  ])(
+    'reprojects a silent audit after wake hydration ($type, preview control: $previewControl)',
+    async ({ type, previewControl }) => {
       const { mx, project, room, rules } = fixture();
       vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
       const preview = withLongTextSidecarMetadata(
@@ -235,6 +240,7 @@ describe('thread activity lifecycle', () => {
           url: 'mxc://example.test/audited-wake',
           body: 'Preview without PR context',
           [SOURCE_KIND_KEY]: 'reactive_trigger',
+          ...(previewControl && { [CHAT_UI_ACTION_KEY]: {} }),
         },
         500
       );
@@ -264,10 +270,13 @@ describe('thread activity lifecycle', () => {
       }
       expect(result.current.rows).not.toContain(target);
       expect(result.current.view.breaks.get('$audit2')?.audit?.runs[0]?.wake?.event).toBe(target);
-      expect(
-        planQuietUpdates(result.current.rows, { ...rules, audits: result.current.view })
-          .activityFolds[0]?.eventIds
-      ).toEqual(['$audit2', '$pr3', '$sidecar']);
+      const { activityFolds } = planQuietUpdates(result.current.rows, {
+        ...rules,
+        audits: result.current.view,
+      });
+      expect(activityFolds.map(({ eventIds }) => eventIds)).toEqual(
+        previewControl ? [] : [['$audit2', '$pr3', '$sidecar']]
+      );
       act(() => {
         target.makeReplaced(
           event('$attention-edit', 4, {

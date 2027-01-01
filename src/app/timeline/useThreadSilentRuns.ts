@@ -43,6 +43,7 @@ import {
   planSilentRunFolds,
   projectRoomRows,
   viewMembershipFolds,
+  type FoldedSilentRun,
 } from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
@@ -417,7 +418,7 @@ export const projectThreadSilentRuns = (
   const isSkipped = (event: MatrixEvent) =>
     ignored.has(event.getSender() ?? '') || (!showHiddenEvents && event.isRedacted());
   const ownById = new Map(ownRows.map((event) => [event.getId(), event]));
-  const absorbed = new Map<string, { runId: string; info: TriggerWakeInfo; event: MatrixEvent }>();
+  const absorbed = new Map<string, NonNullable<FoldedSilentRun['wake']> & { runId: string }>();
   const trusted = (event: MatrixEvent) =>
     event.getRoomId() === room.roomId &&
     isTrustedMindroomAgent(event.getSender(), room.myUserId, room);
@@ -435,6 +436,7 @@ export const projectThreadSilentRuns = (
     if (
       trigger &&
       !trigger.status &&
+      !trigger.isRedacted() &&
       trigger !== forkEnd &&
       !absorbed.has(run.triggerEventId) &&
       !keepIds?.has(run.triggerEventId) &&
@@ -475,6 +477,8 @@ export const projectThreadSilentRuns = (
           runId: run.id,
           info: previewSource ? { ...info, previewSource } : info,
           event: trigger,
+          content: content ?? latest,
+          preview: content && content !== latest ? latest : undefined,
         });
       }
     }

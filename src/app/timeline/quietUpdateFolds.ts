@@ -46,7 +46,9 @@ import {
   getCachedTriggerWakeContent,
   isNonRoutinePrWake,
   isScheduleOrTriggerKind,
+  routinePullRequest,
   SOURCE_KIND_KEY,
+  type TriggerWakeInfo,
 } from '../matrix/protocol/triggerWake';
 import {
   getEditedEvent,
@@ -60,6 +62,7 @@ import { scanToolMarkerLines, stripToolMarkerLines } from '../messages/messageCo
 import {
   isSelfRedactedAgentMessage,
   planFolds,
+  type FoldedSilentRun,
   type FoldRules,
   type MembershipFoldView,
   type QuietUpdateFold,
@@ -190,57 +193,53 @@ export const planQuietUpdates = (
   const trusted = (sender: string | undefined) =>
     isTrustedMindroomAgent(sender, room.myUserId, room);
   const isThread = !!rules.thread || completedWorkflowIds !== undefined;
-  const qualifiedRow = (event: MatrixEvent, mode: 'reply' | 'wake' | 'pr' = 'reply') => {
-    if (
-      event.getRoomId() !== room.roomId ||
-      event.getType() !== 'm.room.message' ||
-      event.status ||
-      event.isRedacted() ||
-      !trusted(event.getSender())
-    )
-      return undefined;
+  const qualifiesEvent = (event: MatrixEvent) =>
+    event.getRoomId() === room.roomId &&
+    event.getType() === 'm.room.message' &&
+    !event.status &&
+    !event.isRedacted() &&
+    trusted(event.getSender());
+  const qualifiesContent = (
+    event: MatrixEvent,
+    mode: 'reply' | 'wake' | 'pr',
+    content: Record<string, unknown>,
+    preview?: Record<string, unknown>,
+    wakeInfo?: TriggerWakeInfo
+  ) => {
     const id = event.getId()!;
     const original = event.getOriginalContent<Record<string, unknown>>();
-    const set = rules.timelineSetFor(event);
-    const edit = getEditedEvent(id, event, set);
-    const latest = getLatestMessageContent(event, edit);
-    const source = mode !== 'wake' && latest.msgtype === 'm.file' && getLongTextSource(latest);
-    const content =
-      mode === 'pr'
-        ? getCachedTriggerWakeContent(latest, room.client)
-        : source
-          ? getCachedLongTextContent(source, room.client)
-          : latest;
-    if (
-      edit?.status ||
-      !content ||
-      (content.msgtype !== 'm.text' && content.msgtype !== 'm.notice')
-    )
-      return undefined;
+    if (content.msgtype !== 'm.text' && content.msgtype !== 'm.notice') return false;
     const ts = event.getTs();
-    // A preview can veto the cached reply, but cannot supply completion evidence.
+    // A preview can veto the cached content, but cannot supply completion evidence.
     if (
-      source &&
-      (!runAllowsQuiet(latest, ts, false) ||
-        CHAT_UI_ACTION_KEY in latest ||
-        RUN_ERROR_ACTION_KEY in latest)
+      preview &&
+      (!runAllowsQuiet(preview, ts, false) ||
+        CHAT_UI_ACTION_KEY in preview ||
+        RUN_ERROR_ACTION_KEY in preview)
     )
-      return undefined;
-    const notice = mode !== 'reply' ? readAgentNotice(content, ts) : undefined;
-    const wake = notice?.kind === 'trigger-wake' ? notice.wake : undefined;
-    if (mode !== 'reply') {
+      return false;
+    if (mode === 'reply') {
+      if (!isQuietReply(content, ts)) return false;
+    } else {
+      // Other agent notices still take priority over a wake in the same selected content.
+      const notice = readAgentNotice(content, ts);
+      const wake = notice?.kind === 'trigger-wake' ? (wakeInfo ?? notice.wake) : undefined;
       if (
         getAiRunInfo(content) ||
         readOwnStreamStatus(content) ||
-        (mode === 'pr' ? !wake : notice ? !isWakeNotice(notice.kind) : !hasWakeSource(original))
+        (mode === 'pr'
+          ? !routinePullRequest(wake)
+          : notice
+            ? !isWakeNotice(notice.kind)
+            : !hasWakeSource(original))
       )
-        return undefined;
+        return false;
       // Attention and incomplete metadata must not fall back to hiding in a legacy reply pair.
-      if (isThread && isNonRoutinePrWake(wake)) return undefined;
-    } else if (!isQuietReply(content, ts)) return undefined;
-
-    const revisions = source ? [latest, content] : [content];
-    return event.getStateKey() === undefined &&
+      if (mode === 'wake' && isThread && isNonRoutinePrWake(wake)) return false;
+    }
+    const revisions = preview ? [preview, content] : [content];
+    return (
+      event.getStateKey() === undefined &&
       !event.isThreadRoot &&
       !getKnownThreadReplyCount(event) &&
       !rules.pinnedIds?.has(id) &&
@@ -256,12 +255,30 @@ export const planQuietUpdates = (
       !isToolApprovalContent(event.getType(), original) &&
       ![original, ...revisions].some(
         (revision) => isRelay(revision) || isThreadSummaryContent(revision)
-      ) &&
+      )
+    );
+  };
+  const qualifiedRow = (event: MatrixEvent, mode: 'reply' | 'wake' | 'pr' = 'reply') => {
+    if (!qualifiesEvent(event)) return false;
+    const id = event.getId()!;
+    const set = rules.timelineSetFor(event);
+    const edit = getEditedEvent(id, event, set);
+    const latest = getLatestMessageContent(event, edit);
+    const source = mode === 'reply' && latest.msgtype === 'm.file' && getLongTextSource(latest);
+    const content =
+      mode === 'pr'
+        ? getCachedTriggerWakeContent(latest, room.client)
+        : source
+          ? getCachedLongTextContent(source, room.client)
+          : latest;
+    return (
+      !!content &&
+      !edit?.status &&
+      qualifiesContent(event, mode, content, content !== latest ? latest : undefined) &&
       !getPendingEdits(id, event, set).some(
         (pending) => !edit || isEventOrderedAfter(pending, edit)
       )
-      ? { wake }
-      : undefined;
+    );
   };
   const quietAudit = ({ outcome, content, sender }: SilentRun) =>
     outcome === 'no_report' && !runHasProblem(content, true) && trusted(sender);
@@ -307,8 +324,12 @@ export const planQuietUpdates = (
     compareThreadRenderOrder(event, activitySyncGap, activitySyncGap.threadRootId) < 0;
   const activitySource = (event: MatrixEvent) =>
     auditFor(event.getId()!)?.runs[0]?.wake?.event ?? event;
-  const isRoutinePr = (event: MatrixEvent) =>
-    !activityPins.has(event.getId()!) && !!qualifiedRow(event, 'pr')?.wake?.pullRequest;
+  const isRoutinePr = (event: MatrixEvent, wake?: FoldedSilentRun['wake']) =>
+    !activityPins.has(event.getId()!) &&
+    (wake
+      ? qualifiesEvent(event) &&
+        qualifiesContent(event, 'pr', wake.content, wake.preview, wake.info)
+      : qualifiedRow(event, 'pr'));
   let pairedReply: MatrixEvent | undefined;
   const activityFolds = completedWorkflowIds
     ? planFolds(
@@ -344,11 +365,12 @@ export const planQuietUpdates = (
             )
               return undefined;
             for (const run of audit.runs) {
-              const source = run.wake?.event;
+              const wake = run.wake;
+              if (!wake) return undefined;
+              const source = wake.event;
               if (
-                !source ||
                 !quietAudit(run) ||
-                !isRoutinePr(source) ||
+                !isRoutinePr(source, wake) ||
                 beforeSyncGap(source) !== beforeGap ||
                 // A late result must not fold across conversation after its original wake.
                 (lastBarrier &&
