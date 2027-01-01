@@ -1,7 +1,17 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
-import { createClient, MatrixEvent, MatrixEventEvent, Room, RoomEvent } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it } from 'vitest';
+import { useMemo } from 'react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import {
+  createClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  ReceiptType,
+  RelationType,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getThreadReplyEventsForRoot } from '../event-store/threads/threadUtils';
 import { STREAM_STATUS_KEY } from '../matrix/protocol/aiRun';
 import {
   getLongTextSource,
@@ -9,18 +19,21 @@ import {
   withLongTextSidecarMetadata,
 } from '../matrix/protocol/longText';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
-import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
+import { EXTERNAL_TRIGGER_KIND_KEY, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import {
   AGENT,
   completedWorkflowCandidates,
   ROOM,
+  shelfRows,
   START,
   VIEWER,
   workflowEvent,
 } from '../messages/workflow-run/workflowRunEvents.test-utils';
+import { planWorkflowRunShelves } from '../messages/workflow-run/workflowRunShelves';
 import { planQuietUpdates, useQuietUpdates, type QuietUpdateRules } from './quietUpdateFolds';
-import { projectThreadSilentRuns } from './useThreadSilentRuns';
+import { useThreadUnreadAtOpen } from './threadUnreadAtOpen';
+import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
 const ROOT = '$root';
 const event = (
@@ -58,6 +71,7 @@ const run = (ts: number, trigger: string) =>
     `$audit${ts}`,
     ts,
     {
+      'm.relates_to': { rel_type: RelationType.Reference, event_id: ROOT },
       'io.mindroom.scheduled_run': {
         version: 1,
         task_id: 'example',
@@ -198,7 +212,7 @@ describe('thread activity planning', () => {
   it.each([
     { pinnedIds: new Set(['$pr2']) },
     { protects: (_e: MatrixEvent, id: string) => id === '$pr2' },
-    { splitGroupBefore: (_from: string, to: string) => to === '$pr2' },
+    { activityUnreadBoundary: wake(2) },
     { breakBefore: (_e: MatrixEvent, index: number) => index === 1 },
   ])(
     'does not group across a pin, Find/editing target, unread divider or fork/pagination seam (%#)',
@@ -206,6 +220,104 @@ describe('thread activity planning', () => {
       expect(fixture(rules).plan([wake(1), wake(2)]).activityFolds).toEqual([]);
     }
   );
+
+  it.each([false, true])(
+    'uses the opening receipt boundary across projected audits (read prefix: %s)',
+    (readPrefix) => {
+      const workflows = [workflowEvent(1), workflowEvent(2), workflowEvent(3)];
+      const inThread = (row: MatrixEvent) =>
+        new MatrixEvent({
+          ...row.event,
+          content: {
+            ...row.getContent(),
+            'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
+          },
+        });
+      const rows = [
+        wake(100),
+        workflows[0]!,
+        wake(1200),
+        workflows[1]!,
+        wake(2200),
+        workflows[2]!,
+      ].map(inThread);
+      const { room, rules } = fixture({
+        completedWorkflows: completedWorkflowCandidates(workflows),
+      });
+      const thread = room.createThread(
+        ROOT,
+        event(ROOT, 0, { msgtype: 'm.text', body: 'Root' }),
+        [],
+        false
+      );
+      if (readPrefix) {
+        room.addReceipt(
+          new MatrixEvent({
+            type: 'm.receipt',
+            room_id: ROOM,
+            content: {
+              $run1: { [ReceiptType.Read]: { [VIEWER]: { ts: START + 1000, thread_id: ROOT } } },
+            },
+          })
+        );
+      }
+      const runs = [run(200, '$pr100'), run(1300, '$pr1200'), run(2300, '$pr2200')];
+      const { rows: projected, view } = projectThreadSilentRuns(
+        rows,
+        runs,
+        ROOT,
+        undefined,
+        new Set(),
+        room
+      );
+      const replies = getThreadReplyEventsForRoot(rows, ROOT);
+      const { result } = renderHook(() =>
+        useThreadUnreadAtOpen({
+          viewKey: ROOT,
+          room,
+          threadId: ROOT,
+          thread,
+          viewerId: VIEWER,
+          tail: true,
+          hasOlder: false,
+          ownEvents: rows,
+          replies,
+          revision: '0',
+        })
+      );
+      const evidence = result.current!;
+      const boundary = evidence.candidates.values().next().value?.row;
+      expect(evidence.covered).toBe(true);
+      expect(boundary?.getId()).toBe(readPrefix ? '$pr1200' : '$pr100');
+      expect(evidence.candidates.has('$audit1300')).toBe(false);
+      const { activityFolds } = planQuietUpdates(projected, {
+        ...rules,
+        audits: view,
+        activityUnreadBoundary: boundary,
+        splitGroupBefore: evidence.splitGroupBefore,
+      });
+      expect(activityFolds.map(({ activity }) => activity.items.map(({ id }) => id))).toEqual(
+        readPrefix
+          ? [
+              ['$audit200', '$run1'],
+              ['$audit1300', '$run2', '$audit2300', '$run3'],
+            ]
+          : [['$audit200', '$run1', '$audit1300', '$run2', '$audit2300', '$run3']]
+      );
+    }
+  );
+
+  it('keeps room pins out of the ordinary workflow shelf rules', () => {
+    const workflows = [workflowEvent(1), workflowEvent(2)];
+    const { plan, rules } = fixture({
+      activityPinnedIds: new Set(['$run1']),
+      completedWorkflows: completedWorkflowCandidates(workflows),
+    });
+    expect(plan([wake(1), ...workflows]).activityFolds).toEqual([]);
+    const shelf = planWorkflowRunShelves(shelfRows(workflows, { pinnedIds: rules.pinnedIds }));
+    expect([...shelf.byAnchor.keys()]).toEqual(['$run1']);
+    expect([...shelf.hiddenEventIds]).toEqual(['$run2']);
+  });
 
   it('keeps dates intact and requires a PR to claim any workflows', () => {
     const wf1 = workflowEvent(1);
@@ -250,14 +362,79 @@ describe('thread activity planning', () => {
     expect(result.current.activityFolds).toEqual([]);
   });
 
+  it.each(['comment', 'ci_failure'])(
+    'reprojects a silent audit after wake hydration (%s)',
+    async (type) => {
+      const { mx, room, rules } = fixture();
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+      const preview = withLongTextSidecarMetadata(
+        {
+          msgtype: 'm.file',
+          url: 'mxc://example.test/audited-wake',
+          body: 'Preview without PR context',
+          [SOURCE_KIND_KEY]: 'reactive_trigger',
+        },
+        500
+      );
+      const target = event('$sidecar', 1, preview);
+      const rows = [target, wake(3)];
+      const audit = run(2, '$sidecar');
+      room.getUnfilteredTimelineSet().addLiveEvent(audit, { addToState: false });
+      const { result } = renderHook(() => {
+        const runs = useThreadSilentRuns(room, ROOT);
+        return useMemo(
+          () => projectThreadSilentRuns(rows, runs, ROOT, undefined, new Set(), room),
+          [runs]
+        );
+      });
+      await waitFor(() => expect(result.current.rows).toContain(audit));
+      expect(result.current.rows).toContain(target);
+      expect(result.current.view.breaks.get('$audit2')?.audit?.runs[0]?.wake).toBeUndefined();
+      await act(async () => {
+        const { body } = wakeContent({ ...prData, items: [{ type }] });
+        await hydrateLongTextSource(
+          getLongTextSource(preview)!,
+          async () => JSON.stringify({ msgtype: 'm.text', body }),
+          mx
+        );
+      });
+      if (type === 'ci_failure') {
+        expect(result.current.rows).toContain(target);
+        expect(result.current.view.breaks.get('$audit2')?.audit?.runs[0]?.wake).toBeUndefined();
+        return;
+      }
+      expect(result.current.rows).not.toContain(target);
+      expect(result.current.view.breaks.get('$audit2')?.audit?.runs[0]?.wake?.event).toBe(target);
+      expect(
+        planQuietUpdates(result.current.rows, { ...rules, audits: result.current.view })
+          .activityFolds[0]?.eventIds
+      ).toEqual(['$audit2', '$pr3', '$sidecar']);
+      act(() => {
+        target.makeReplaced(
+          event('$attention-edit', 4, {
+            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$sidecar' },
+            'm.new_content': wakeContent({
+              ...prData,
+              items: [{ type: 'review', state: 'changes_requested' }],
+            }),
+          })
+        );
+        mx.emit(MatrixEventEvent.Replaced, target);
+      });
+      expect(result.current.rows).toContain(target);
+      expect(result.current.view.breaks.get('$audit2')?.audit?.runs[0]?.wake).toBeUndefined();
+    }
+  );
+
   it('waits for validated long-text content before folding a PR wake', async () => {
     const { mx, rules } = fixture();
     const preview = withLongTextSidecarMetadata(
       {
-        ...wakeContent(),
         msgtype: 'm.file',
         url: 'mxc://example.test/activity',
         body: 'Preview only',
+        [SOURCE_KIND_KEY]: 'external_trigger',
+        [EXTERNAL_TRIGGER_KIND_KEY]: 'github_pr.update',
       },
       500
     );
@@ -267,7 +444,7 @@ describe('thread activity planning', () => {
     await act(async () => {
       await hydrateLongTextSource(
         getLongTextSource(preview)!,
-        async () => JSON.stringify(wakeContent()),
+        async () => JSON.stringify({ msgtype: 'm.text', body: wakeContent().body }),
         mx
       );
     });

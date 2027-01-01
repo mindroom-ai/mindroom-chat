@@ -11,8 +11,7 @@ import {
 } from '../../matrix/protocol/longText';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
-import { TRIGGER_HEALTH_KEY } from '../../matrix/protocol/triggerHealth';
-import { TRIGGER_WAKE_METADATA_KEYS } from '../../matrix/protocol/triggerWake';
+import { withTriggerWakeMetadata } from '../../matrix/protocol/triggerWake';
 import { TODO_POKE_METADATA_KEYS } from '../../matrix/protocol/todoPoke';
 import { sanitizeContent } from '../../matrix/protocol/untrustedContent';
 import {
@@ -28,12 +27,7 @@ const LOADING_INDICATOR_DELAY_MS = 350;
 const LIVE_WRAPPER_KEYS = [LIVE_REASONING_KEY, LIVE_REASONING_SEGMENTS_KEY, LIVE_COMPACTIONS_KEY];
 
 /** Wrapper keys carried onto a hydrated sidecar when the sidecar leaves them out. */
-const FALLBACK_WRAPPER_KEYS = [
-  COMPACTIONS_CONTENT_KEY,
-  TRIGGER_HEALTH_KEY,
-  ...TRIGGER_WAKE_METADATA_KEYS,
-  ...TODO_POKE_METADATA_KEYS,
-];
+const FALLBACK_WRAPPER_KEYS = [COMPACTIONS_CONTENT_KEY, ...TODO_POKE_METADATA_KEYS];
 
 const getStringValue = (record: Record<string, unknown>, key: string): string | undefined => {
   const value = record[key];
@@ -56,8 +50,10 @@ const withLiveWrapperContent = (
     ...LIVE_WRAPPER_KEYS,
     ...FALLBACK_WRAPPER_KEYS.filter((key) => resolved[key] === undefined),
   ].filter((key) => outer[key] !== undefined && resolved[key] !== outer[key]);
-  if (carried.length === 0) return resolved;
-  return { ...resolved, ...Object.fromEntries(carried.map((key) => [key, outer[key]])) };
+  const withTrigger = withTriggerWakeMetadata(resolved, outer);
+  return carried.length
+    ? { ...withTrigger, ...Object.fromEntries(carried.map((key) => [key, outer[key]])) }
+    : withTrigger;
 };
 
 export const shouldResetResolvedContentToPreview = (

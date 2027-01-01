@@ -19,7 +19,11 @@ import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUti
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../lib/matchesEnum';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
+import { subscribeLongTextHydration } from '../matrix/protocol/longText';
+import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../matrix/room';
+import { isEventOrderedAfter } from '../matrix/editEvent';
 import {
+  getCachedTriggerWakeContent,
   isNonRoutinePrWake,
   readTriggerWake,
   type TriggerWakeInfo,
@@ -218,6 +222,16 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       ingest(event);
       publishLive(event);
     };
+    const repaintWake = (event: MatrixEvent) => {
+      if (
+        event.getRoomId() === room.roomId &&
+        [...visible.values()].some((audit) => {
+          const target = readSilentRun(audit)?.triggerEventId;
+          return target && (target === event.getId() || target === event.getRelation()?.event_id);
+        })
+      )
+        publishRows();
+    };
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
       if (!id || event.getRoomId() !== room.roomId) return;
@@ -225,12 +239,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       const isRun = event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE;
       if (!isRun && !isDetached) {
         // Relation history can load the run before its visible wake gets a room key.
-        if (
-          matchesEnum(event.getType(), EventType.RoomMessage) &&
-          readCachedWake(event.getContent<Record<string, unknown>>()) &&
-          [...visible.values()].some((audit) => readSilentRun(audit)?.triggerEventId === id)
-        )
-          publishRows();
+        repaintWake(event);
         return;
       }
       const isLive = trackedLive.has(event) || room.findTimelineEventById(id) === event;
@@ -348,6 +357,10 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     room.on(RoomEvent.TimelineReset, onReset);
     mx.on(ClientEvent.Event, onEvent);
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+    mx.on(MatrixEventEvent.Replaced, repaintWake);
+    const stopHydration = subscribeLongTextHydration(mx, () => {
+      if (visible.size) publishRows();
+    });
     mx.on(ClientEvent.Sync, onSync);
     room.getLiveTimeline().getEvents().forEach(ingest);
     publishHistory();
@@ -359,6 +372,8 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       room.off(RoomEvent.TimelineReset, onReset);
       mx.off(ClientEvent.Event, onEvent);
       mx.off(MatrixEventEvent.Decrypted, onDecrypted);
+      mx.off(MatrixEventEvent.Replaced, repaintWake);
+      stopHydration();
       mx.off(ClientEvent.Sync, onSync);
       releaseTargets();
       loader.dispose();
@@ -394,6 +409,8 @@ export const projectThreadSilentRuns = (
   const trusted = (event: MatrixEvent) =>
     event.getRoomId() === room.roomId &&
     isTrustedMindroomAgent(event.getSender(), room.myUserId, room);
+  const timelineSet =
+    room.getThread(rootId)?.getUnfilteredTimelineSet() ?? room.getUnfilteredTimelineSet();
   const auditEvents = runs.filter((event) => {
     const run = readSilentRun(event);
     if (
@@ -405,6 +422,7 @@ export const projectThreadSilentRuns = (
     const trigger = ownById.get(run.triggerEventId);
     if (
       trigger &&
+      !trigger.status &&
       trigger !== forkEnd &&
       !absorbed.has(run.triggerEventId) &&
       !keepIds?.has(run.triggerEventId) &&
@@ -415,8 +433,19 @@ export const projectThreadSilentRuns = (
       trusted(event) &&
       trusted(trigger)
     ) {
-      const info = readCachedWake(trigger.getContent<Record<string, unknown>>());
-      if (info && !isNonRoutinePrWake(info))
+      const id = run.triggerEventId;
+      const edit = getEditedEvent(id, trigger, timelineSet);
+      const latest = getLatestMessageContent(trigger, edit);
+      const content = getCachedTriggerWakeContent(latest, room.client);
+      const info = content && readCachedWake(content);
+      if (
+        !edit?.status &&
+        info &&
+        !isNonRoutinePrWake(info) &&
+        !getPendingEdits(id, trigger, timelineSet).some(
+          (pending) => !edit || isEventOrderedAfter(pending, edit)
+        )
+      )
         absorbed.set(run.triggerEventId, { runId: run.id, info, event: trigger });
     }
     return true;

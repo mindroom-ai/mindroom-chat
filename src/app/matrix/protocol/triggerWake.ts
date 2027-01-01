@@ -1,5 +1,5 @@
 import { isRecord } from '../../lib/isRecord';
-import { getLongTextSource } from './longText';
+import { getCachedLongTextContent, getLongTextSource } from './longText';
 import { ORIGINAL_SENDER_KEY } from './originalSender';
 import { TRIGGER_HEALTH_KEY } from './triggerHealth';
 
@@ -26,14 +26,39 @@ export const EXTERNAL_TRIGGER_ID_KEY = 'io.mindroom.external_trigger.id';
 export const EXTERNAL_TRIGGER_KIND_KEY = 'io.mindroom.external_trigger.kind';
 export const EXTERNAL_TRIGGER_EVENT_ID_KEY = 'io.mindroom.external_trigger.event_id';
 
-export const TRIGGER_WAKE_METADATA_KEYS: readonly string[] = [
+const TRIGGER_WAKE_METADATA_KEYS: readonly string[] = [
   SOURCE_KIND_KEY,
   REACTIVE_TRIGGER_ID_KEY,
   REACTIVE_TRIGGER_DEDUPE_KEY,
   EXTERNAL_TRIGGER_ID_KEY,
   EXTERNAL_TRIGGER_KIND_KEY,
   EXTERNAL_TRIGGER_EVENT_ID_KEY,
+  TRIGGER_HEALTH_KEY,
 ];
+
+/** Use the wrapper's trigger metadata only when the downloaded content leaves it out. */
+export const withTriggerWakeMetadata = (
+  content: Record<string, unknown>,
+  wrapper: Record<string, unknown>
+): Record<string, unknown> => {
+  const missing = TRIGGER_WAKE_METADATA_KEYS.filter(
+    (key) => content[key] === undefined && wrapper[key] !== undefined
+  );
+  return missing.length
+    ? { ...content, ...Object.fromEntries(missing.map((key) => [key, wrapper[key]])) }
+    : content;
+};
+
+/** Never classify a long-text preview as the complete wake. */
+export const getCachedTriggerWakeContent = (
+  wrapper: Record<string, unknown>,
+  owner: object
+): Record<string, unknown> | undefined => {
+  const source = wrapper.msgtype === 'm.file' && getLongTextSource(wrapper);
+  if (!source) return wrapper;
+  const content = getCachedLongTextContent(source, owner);
+  return content && withTriggerWakeMetadata(content, wrapper);
+};
 
 export type TriggerWakeSourceKind = 'reactive' | 'external';
 

@@ -11,6 +11,7 @@ import { isEventOrderedAfter } from '../matrix/editEvent';
 import { inSameDay } from '../lib/time';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { hasAgentMessageControls, readAgentNotice } from '../matrix/protocol/agentNotices';
+import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { ClientConfig } from '../config/useClientConfig';
@@ -42,6 +43,7 @@ import { getContentToolTraceEvents, resolveAuditToolCalls } from '../matrix/prot
 import { HOOK_SOURCE_KEY } from '../matrix/protocol/todoPoke';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
 import {
+  getCachedTriggerWakeContent,
   isNonRoutinePrWake,
   routinePullRequest,
   isScheduleOrTriggerKind,
@@ -75,6 +77,9 @@ export type QuietUpdateRules = FoldRules & {
   audits?: MembershipFoldView;
   /** Undefined in rooms; null while Find shows the original thread rows. */
   completedWorkflows?: ReadonlyMap<string, WorkflowCandidate> | null;
+  /** Room pins and the opening divider only constrain the activity disclosure. */
+  activityPinnedIds?: ReadonlySet<string>;
+  activityUnreadBoundary?: MatrixEvent;
 };
 
 type PrActivity = {
@@ -195,7 +200,7 @@ export const planQuietUpdates = (
   config?: ClientConfig,
   roomAudits: readonly SilentRunFold[] = []
 ): QuietUpdatePlan => {
-  const { room, completedWorkflows } = rules;
+  const { room, completedWorkflows, activityPinnedIds, activityUnreadBoundary } = rules;
   const trusted = (sender: string | undefined) =>
     isTrustedMindroomAgent(sender, room.myUserId, room);
   const isThread = completedWorkflows !== undefined;
@@ -214,7 +219,12 @@ export const planQuietUpdates = (
     const edit = getEditedEvent(id, event, set);
     const latest = getLatestMessageContent(event, edit);
     const source = mode !== 'wake' && latest.msgtype === 'm.file' && getLongTextSource(latest);
-    const content = source ? getCachedLongTextContent(source, room.client) : latest;
+    const content =
+      mode === 'pr'
+        ? getCachedTriggerWakeContent(latest, room.client)
+        : source
+          ? getCachedLongTextContent(source, room.client)
+          : latest;
     if (
       edit?.status ||
       !content ||
@@ -286,7 +296,15 @@ export const planQuietUpdates = (
     !auditRows.has(event.getId()!) && rules.isSkipped(event);
   const claimedWorkflowIds = new Set<string>();
   const claimedActivityIds = new Set<string>();
+  const activityPins = activityPinnedIds?.size
+    ? new Set([...(rules.pinnedIds ?? []), ...activityPinnedIds])
+    : rules.pinnedIds;
+  const beforeOpeningUnread = (event: MatrixEvent) =>
+    !!activityUnreadBoundary && compareThreadRenderOrder(event, activityUnreadBoundary) < 0;
+  const activitySource = (event: MatrixEvent) =>
+    auditFor(event.getId()!)?.runs[0]?.wake?.event ?? event;
   const readPr = (event: MatrixEvent): PrActivity | undefined => {
+    if (activityPins?.has(event.getId()!)) return undefined;
     const wake = qualifiedRow(event, 'pr')?.wake;
     const pullRequest = routinePullRequest(wake);
     if (!wake || !pullRequest) return undefined;
@@ -304,9 +322,12 @@ export const planQuietUpdates = (
         events,
         {
           ...rules,
+          pinnedIds: activityPins,
+          // Compare source positions to the opening boundary, not projected audit IDs to candidates.
+          splitGroupBefore: undefined,
           isSkipped,
           contextFor: (event) =>
-            `${new Date(event.getTs()).setHours(0, 0, 0, 0)}:${rules.contextFor?.(event) ?? ''}`,
+            `${new Date(event.getTs()).setHours(0, 0, 0, 0)}:${beforeOpeningUnread(activitySource(event))}:${rules.contextFor?.(event) ?? ''}`,
           breakBefore: (event, index) =>
             rules.breakBefore?.(event, index) ||
             (!isRowlessTimelineEvent(event) &&
@@ -329,7 +350,7 @@ export const planQuietUpdates = (
           if (audit) {
             if (
               audit.eventIds.some(
-                (member) => rules.pinnedIds?.has(member) || rules.protects(event, member)
+                (member) => activityPins?.has(member) || rules.protects(event, member)
               )
             )
               return undefined;
@@ -339,7 +360,8 @@ export const planQuietUpdates = (
               if (
                 !item ||
                 !inSameDay(event.getTs(), run.endedAt) ||
-                !inSameDay(event.getTs(), item.ts)
+                !inSameDay(event.getTs(), item.ts) ||
+                beforeOpeningUnread(item.event) !== beforeOpeningUnread(activitySource(event))
               )
                 return undefined;
               items.push({ ...item, id: run.id, ts: run.endedAt, run });
@@ -350,9 +372,8 @@ export const planQuietUpdates = (
           if (candidate) return [{ kind: 'workflow', id, ts: event.getTs(), candidate }];
           const item = readPr(event);
           if (!item) return undefined;
-          if (next && replyTarget(next) === id) {
-            if (qualifiedRow(next)) item.reply = pairedReply = next;
-          }
+          if (next && replyTarget(next) === id && qualifiedRow(next))
+            item.reply = pairedReply = next;
           return [item];
         }
       ).flatMap(({ eventIds, values }) => {

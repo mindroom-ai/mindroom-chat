@@ -381,9 +381,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const revealed = pluginRevealedRef.current;
   const forksByPoint = useThreadForks(room, threadId);
   const roomPins = usePinnedEventIds(room);
-  const keepIds = useMemo(
-    () => new Set([...revealed, ...roomPins, ...forksByPoint.keys()]),
-    [revealed, roomPins, forksByPoint]
+  const keepAuditWakeIds = useMemo(
+    () => new Set([...revealed, ...forksByPoint.keys(), ...roomPins]),
+    [revealed, forksByPoint, roomPins]
   );
 
   const liveThreadRoot = getThreadRootCandidate(room, threadId);
@@ -403,7 +403,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkAt,
     ignoredUsersSet,
     showHiddenEvents: settings.showHiddenEvents,
-    keepIds,
+    keepIds: keepAuditWakeIds,
   });
   threadStateRef.current = threadState;
   const {
@@ -816,11 +816,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const forkStartId = forkPrefix.parent ? ownThreadRows[0]?.getId() : undefined;
   const pinnedRowIds = useMemo(() => {
-    const ids = new Set(keepIds);
+    const ids = new Set(revealed);
     if (forkStartId) ids.add(forkStartId);
     if (shownForkPoint) ids.add(shownForkPoint);
     return ids;
-  }, [forkStartId, keepIds, shownForkPoint]);
+  }, [forkStartId, revealed, shownForkPoint]);
   const { pasteAttachments, isHiddenBeforeFolding: isHiddenWithPastes } = usePasteAttachmentPlan({
     events: threadEvents,
     getContent: getRowContent,
@@ -1006,12 +1006,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     },
     [forkStartId, shownForkPoint, threadLoadOlderAt]
   );
+  const activityUnreadBoundary = openingUnread?.candidates.values().next().value?.row;
   const quietRules = useMemo(
     () => ({
       room,
       timelineSetFor: sourceRows.timelineSetFor,
       pinnedIds: sourceRows.pinnedIds,
       splitGroupBefore: sourceRows.splitGroupBefore,
+      activityUnreadBoundary,
+      activityPinnedIds: new Set(roomPins),
       isSkipped: sourceRows.isHidden,
       breakBefore: isThreadSeam,
       audits: silentRuns,
@@ -1019,7 +1022,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         sourceRows.forkPrefixEventIds.has(id) || keepsGroupedSourceRow(sourceRows, event, id),
       completedWorkflows: findSearching ? null : workflowLookup.completedById,
     }),
-    [sourceRows, findSearching, isThreadSeam, room, silentRuns, workflowLookup.completedById]
+    [
+      sourceRows,
+      findSearching,
+      isThreadSeam,
+      room,
+      roomPins,
+      silentRuns,
+      workflowLookup.completedById,
+      activityUnreadBoundary,
+    ]
   );
   const quietPlan = useQuietUpdates(threadEvents, mx, quietRules);
   const workflowRunShelves = useGroupedWorkflowRunShelves(
