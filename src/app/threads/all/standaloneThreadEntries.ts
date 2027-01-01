@@ -4,7 +4,6 @@ import { getRoomPinnedEventIds } from '../../event-store/threads/threadPinning';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { getRoomTimelineCoverageVersion } from '../../matrix/client/threadListGaps';
-import { getMainTimelineReadTs } from '../../matrix/mainTimelineRead';
 import { isReplayingActiveRuns, roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
@@ -45,7 +44,7 @@ export type StandaloneEvidence = {
     editTombstones: readonly string[];
   };
   thread: { listed: boolean; bundles: number; sdk: number; all: number | undefined };
-  reads: { receipts: number; main: number; oldestThreaded: number; seen: number };
+  reads: { receipts: number; seen: number };
   metadata: { state: number; name: string; membersLoaded: boolean; encrypted: boolean };
   workflow: {
     tags: number;
@@ -121,9 +120,8 @@ export const readStandaloneEvidence = (
       all: room.threadsTimelineSets[0] && identity(room.threadsTimelineSets[0]),
     },
     reads: {
+      // Receipt arrivals are in signals; hydration, stored proof and failed echoes can be silent.
       receipts: receiptEventsVersion(room),
-      main: getMainTimelineReadTs(room, userId),
-      oldestThreaded: room.getOldestThreadedReceiptTs(),
       seen: getSeenThreadRootsVersion(userId, room.roomId),
     },
     metadata: {

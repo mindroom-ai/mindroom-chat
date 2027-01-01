@@ -18,7 +18,6 @@ import {
   type Room,
   type SyncStateData,
 } from 'matrix-js-sdk';
-import { LIVE_TIMELINE_CHAIN_CHANGED } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import {
   cloneRawEvent,
@@ -408,13 +407,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
   watchRoomThreads(mx, {
     onThread: () => undefined,
     onRoom: (room) => {
-      const timelineSet = room.getUnfilteredTimelineSet();
-      const tracksCoverage = typeof timelineSet?.on === 'function';
-      const markCoverage = () => {
-        if (tracksCoverage) coverageVersions.set(room, ++coverageVersion);
-      };
-      markCoverage();
-      timelineSet?.on?.(LIVE_TIMELINE_CHAIN_CHANGED, markCoverage);
+      coverageVersions.set(room, ++coverageVersion);
       const gaps = new WeakMap<Thread, GapState>();
       let gapSeq = 0;
       let lastListedTs = 0;
@@ -490,7 +483,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         if (timelineSet === room.getUnfilteredTimelineSet()) queueRelist(true);
       };
       const onOverlap = () => {
-        markCoverage();
+        coverageVersions.set(room, ++coverageVersion);
         queueRelist(false);
       };
       room.on(RoomEvent.TimelineReset, onReset);
@@ -501,7 +494,6 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         mx.removeListener(ClientEvent.Sync, onSync);
         room.removeListener(RoomEvent.TimelineReset, onReset);
         room.removeListener(RoomEvent.LimitedSyncThreadOverlap, onOverlap);
-        timelineSet?.removeListener?.(LIVE_TIMELINE_CHAIN_CHANGED, markCoverage);
         coverageVersions.delete(room);
       };
     },

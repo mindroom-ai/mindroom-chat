@@ -1,44 +1,45 @@
+diff --git a/node_modules/matrix-js-sdk/lib/event-mapper.js b/node_modules/matrix-js-sdk/lib/event-mapper.js
+index cbd8301..585c63b 100644
+--- a/node_modules/matrix-js-sdk/lib/event-mapper.js
++++ b/node_modules/matrix-js-sdk/lib/event-mapper.js
+@@ -32,2 +32,3 @@ export function eventMapperFor(client, options) {
+     }
++    const heldRoom = event && !event.status ? room ?? undefined : undefined;
+     if (!event || event.status) {
+@@ -41,3 +42,3 @@ export function eventMapperFor(client, options) {
+       // merge the latest unsigned data from the server
+-      event.setUnsigned(_objectSpread(_objectSpread({}, event.getUnsigned()), plainOldJsObject.unsigned));
++      event.setUnsigned(_objectSpread(_objectSpread({}, event.getUnsigned()), plainOldJsObject.unsigned), heldRoom);
+       // MindRoom: the server's copy of a redaction the room rejected loses its target too (Room.rejectRedaction).
+@@ -62,3 +63,3 @@ export function eventMapperFor(client, options) {
+         "m.relations": keptRelations
+-      }));
++      }), heldRoom);
+     } else if (bundledEdit?.content) {
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
-index 12e58ac..c8be35b 100644
+index 12e58ac..c7cdcaf 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline-set.js
-@@ -262,2 +262,3 @@ export class EventTimelineSet extends TypedEventEmitter {
-     }
+@@ -234,2 +234,3 @@ export class EventTimelineSet extends TypedEventEmitter {
+
 +    if (this.room) this.room.standaloneThreadVersion++;
-     this.emit(LIVE_TIMELINE_CHAIN_CHANGED);
-@@ -273,2 +274,3 @@ export class EventTimelineSet extends TypedEventEmitter {
-     this.contextTimelines.delete(timeline);
+     // The forward cursor and links were based on a timeline that crossed the live cut.
+@@ -253,2 +254,3 @@ export class EventTimelineSet extends TypedEventEmitter {
+     newer.setNeighbouringTimeline(older, EventTimeline.BACKWARDS);
 +    if (this.room) this.room.standaloneThreadVersion++;
-     this.emit(LIVE_TIMELINE_CHAIN_CHANGED);
-@@ -352,2 +354,3 @@ export class EventTimelineSet extends TypedEventEmitter {
-     this.liveTimeline = newTimeline;
-+    if (this.room) this.room.standaloneThreadVersion++;
-     this.emit(RoomEvent.TimelineReset, this.room, this, resetAllTimelines);
-@@ -652,5 +655,5 @@ export class EventTimelineSet extends TypedEventEmitter {
+     if (!this.isTimelineInLiveChain(newer)) return;
+@@ -271,2 +273,3 @@ export class EventTimelineSet extends TypedEventEmitter {
+   setLiveTimeline(timeline) {
++    if (this.room && this.liveTimeline !== timeline) this.room.standaloneThreadVersion++;
+     this.liveTimeline = timeline;
+@@ -652,5 +655,4 @@ export class EventTimelineSet extends TypedEventEmitter {
              EventTimeline.setEventMetadata(event, roomState, false);
-+            if (tlEvents[j] !== event && this.room) this.room.standaloneThreadVersion++;
-+            if (this.room) event.standaloneThreadOwner = this.room.standaloneThreadOwner;
++            if (this.room && tlEvents[j] !== event) this.room.standaloneThreadVersion++;
              tlEvents[j] = event;
 -
 -            // XXX: we need to fire an event when this happens.
              break;
-@@ -729,3 +732,5 @@ export class EventTimelineSet extends TypedEventEmitter {
-     });
-+    if (this.room) event.standaloneThreadOwner = this.room.standaloneThreadOwner;
-     this._eventIdToTimeline.set(eventId, timeline, event);
-+    if (this.room) this.room.standaloneThreadVersion++;
-     const data = {
-@@ -825,3 +830,5 @@ export class EventTimelineSet extends TypedEventEmitter {
-     timeline.insertEvent(event, insertIndex, roomState, addToState);
-+    if (this.room) event.standaloneThreadOwner = this.room.standaloneThreadOwner;
-     this._eventIdToTimeline.set(eventId, timeline, event);
-+    if (this.room) this.room.standaloneThreadVersion++;
-     const data = {
-@@ -879,2 +886,3 @@ export class EventTimelineSet extends TypedEventEmitter {
-     if (removed) {
-+      if (this.room) this.room.standaloneThreadVersion++;
-       this._eventIdToTimeline.delete(eventId, removed);
-@@ -900,3 +908,6 @@ export class EventTimelineSet extends TypedEventEmitter {
+@@ -900,3 +902,6 @@ export class EventTimelineSet extends TypedEventEmitter {
      const removed = timeline.removeEvent(eventId);
 -    if (removed) this._eventIdToTimeline.delete(eventId, removed);
 +    if (removed) {
@@ -47,78 +48,51 @@ index 12e58ac..c8be35b 100644
 +    }
    }
 diff --git a/node_modules/matrix-js-sdk/lib/models/event.js b/node_modules/matrix-js-sdk/lib/models/event.js
-index cfbeeba..34a4995 100644
+index cfbeeba..f23a3cb 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event.js
-@@ -237,2 +237,3 @@ export class MatrixEvent extends TypedEventEmitter {
-     _defineProperty(this, "target", null);
-+    _defineProperty(this, "standaloneThreadOwner", void 0);
-     _defineProperty(this, "status", null);
-@@ -948,2 +949,6 @@ export class MatrixEvent extends TypedEventEmitter {
+@@ -943,3 +943,3 @@ export class MatrixEvent extends TypedEventEmitter {
+   }
+-  setUnsigned(unsigned) {
++  setUnsigned(unsigned, room) {
+     const thread = this.thread;
+@@ -948,2 +948,10 @@ export class MatrixEvent extends TypedEventEmitter {
      }
-+    const owner = this.standaloneThreadOwner?.deref();
-+    const before = this.event.unsigned?.["m.relations"];
-+    const after = unsigned["m.relations"];
-+    if (owner && (before?.[THREAD_RELATION_TYPE.name] !== after?.[THREAD_RELATION_TYPE.name] || before?.[RelationType.Replace] !== after?.[RelationType.Replace] || this.event.unsigned?.redacted_because !== unsigned.redacted_because)) owner.standaloneThreadVersion++;
++    if (room) {
++      const before = this.event.unsigned?.["m.relations"];
++      const after = unsigned["m.relations"];
++      if (
++        before?.[THREAD_RELATION_TYPE.name] !== after?.[THREAD_RELATION_TYPE.name] ||
++        before?.[RelationType.Replace] !== after?.[RelationType.Replace]
++      ) room.standaloneThreadVersion++;
++    }
      this.event.unsigned = unsigned;
-@@ -1038,2 +1043,3 @@ export class MatrixEvent extends TypedEventEmitter {
-     const firstRedaction = !this.isRedacted();
-+    if (firstRedaction && this.standaloneThreadOwner?.deref() === room) room.standaloneThreadVersion++;
-     const unsigned = _objectSpread(_objectSpread({}, this.event.unsigned), {}, {
-@@ -1263,2 +1269,4 @@ export class MatrixEvent extends TypedEventEmitter {
-   setStatus(status) {
-+    const owner = this.standaloneThreadOwner?.deref();
-+    if (owner && this.status !== status) owner.standaloneThreadVersion++;
-     this.status = status;
-@@ -1326,2 +1334,4 @@ export class MatrixEvent extends TypedEventEmitter {
-       this._replacingEvent = newEvent ?? null;
-+      const owner = this.standaloneThreadOwner?.deref();
-+      if (owner) owner.standaloneThreadVersion++;
-       this.emit(MatrixEventEvent.Replaced, this);
-@@ -1553,2 +1563,4 @@ export class MatrixEvent extends TypedEventEmitter {
-   setThreadId(threadId) {
-+    const owner = this.standaloneThreadOwner?.deref();
-+    if (owner && this.threadId !== threadId) owner.standaloneThreadVersion++;
-     this.threadId = threadId;
 diff --git a/node_modules/matrix-js-sdk/lib/models/event.d.ts b/node_modules/matrix-js-sdk/lib/models/event.d.ts
-index 5170c3e..9bd6b06 100644
+index 5170c3e..2b963c9 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/event.d.ts
-@@ -271,2 +271,3 @@ export declare class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEve
-      */
-+    standaloneThreadOwner?: WeakRef<Room>;
-     status: EventStatus | null;
+@@ -613,3 +613,3 @@ export declare class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEve
+     getUnsigned(): IUnsigned;
+-    setUnsigned(unsigned: IUnsigned): void;
++    setUnsigned(unsigned: IUnsigned, room?: Room): void;
+     unmarkLocallyRedacted(): boolean;
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.js b/node_modules/matrix-js-sdk/lib/models/room.js
-index 7ea99ab..3ef7ddf 100644
+index 7ea99ab..3559d9e 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.js
 +++ b/node_modules/matrix-js-sdk/lib/models/room.js
-@@ -223,2 +223,4 @@ export class Room extends ReadReceipt {
+@@ -223,2 +223,3 @@ export class Room extends ReadReceipt {
      _defineProperty(this, "threadBundleVersion", 0);
 +    _defineProperty(this, "standaloneThreadVersion", 0);
-+    _defineProperty(this, "standaloneThreadOwner", new WeakRef(this));
      _defineProperty(this, "threadByFoundEventId", new Map());
-@@ -279,2 +281,3 @@ export class Room extends ReadReceipt {
+@@ -279,2 +280,3 @@ export class Room extends ReadReceipt {
        this.threads.delete(thread.id);
 +      this.standaloneThreadVersion++;
        thread.detachRoomListeners();
-@@ -1310,2 +1313,4 @@ export class Room extends ReadReceipt {
-     this.knownEvents.set(eventId, target);
-+    target.standaloneThreadOwner = this.standaloneThreadOwner;
-+    this.standaloneThreadVersion++;
-     if (target.isRedacted()) this.redactionVersion++;
-@@ -1321,2 +1326,3 @@ export class Room extends ReadReceipt {
-     this.knownEvents.delete(eventId);
-+    this.standaloneThreadVersion++;
-     if (removed.isRedacted()) this.redactionVersion++;
-@@ -2324,2 +2330,3 @@ export class Room extends ReadReceipt {
+@@ -2324,2 +2326,3 @@ export class Room extends ReadReceipt {
      this.threads.set(thread.id, thread);
 +    this.standaloneThreadVersion++;
      // MindRoom: what the thread's constructor added to its timelines counts from now on.
-@@ -2611,2 +2618,3 @@ export class Room extends ReadReceipt {
-     this.txnToEvent.set(txnId, event);
-+    event.standaloneThreadOwner = this.standaloneThreadOwner;
-     if (this.pendingEventList) {
-@@ -2861,2 +2869,9 @@ export class Room extends ReadReceipt {
+@@ -2861,2 +2864,9 @@ export class Room extends ReadReceipt {
 
 +  hasUnstablePendingThreadActivity() {
 +    for (const event of this.txnToEvent.values()) {
@@ -129,134 +103,104 @@ index 7ea99ab..3ef7ddf 100644
 +
    /**
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.d.ts b/node_modules/matrix-js-sdk/lib/models/room.d.ts
-index 0fe4df5..5e65080 100644
+index 0fe4df5..876eec0 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/room.d.ts
-@@ -323,2 +323,4 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
+@@ -323,2 +323,3 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
      threadBundleVersion: number;
 +    standaloneThreadVersion: number;
-+    readonly standaloneThreadOwner: WeakRef<this>;
      private threadByFoundEventId;
-@@ -1124,2 +1126,3 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
+@@ -1124,2 +1125,3 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
      getPendingAssociations(eventId: string): MatrixEvent[];
 +    hasUnstablePendingThreadActivity(): boolean;
      private revertRedactionLocalEcho;
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.js b/node_modules/matrix-js-sdk/lib/models/thread.js
-index 3b94218..547afcd 100644
+index 3b94218..925c309 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.js
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.js
-@@ -159,3 +159,3 @@ export class Thread extends ReadReceipt {
-      */
--    _defineProperty(this, "initialEventsFetched", !Thread.hasServerSideSupport);
-+    _defineProperty(this, "firstPageLoaded", !Thread.hasServerSideSupport);
-     /**
-@@ -190,3 +190,3 @@ export class Thread extends ReadReceipt {
-     /** MindRoom: A thread bundle from a server listing or root fetch, never mapped cache/sync unsigned. */
--    _defineProperty(this, "serverThreadSummary", void 0);
-+    _defineProperty(this, "serverSummary", void 0);
-     _defineProperty(this, "onTimelineReset", async (_room, timelineSet) => {
-@@ -258,2 +258,3 @@ export class Thread extends ReadReceipt {
+@@ -257,2 +257,3 @@ export class Thread extends ReadReceipt {
+       if (toStartOfTimeline) return; // ignore messages added to the start of the timeline
++      if (this.lastEvent) this.room.standaloneThreadVersion++;
        // Clear the lastEvent and instead start tracking locally using lastReply
-+      if (this.lastEvent) this.room.standaloneThreadVersion++;
-       this.lastEvent = undefined;
-@@ -321,2 +322,17 @@ export class Thread extends ReadReceipt {
-   /** @internal Record only the bundle the server actually returned. */
-+  get initialEventsFetched() {
-+    return this.firstPageLoaded;
-+  }
-+  set initialEventsFetched(value) {
-+    if (this.firstPageLoaded === value) return;
-+    this.firstPageLoaded = value;
-+    this.room.standaloneThreadVersion++;
-+  }
-+  get serverThreadSummary() {
-+    return this.serverSummary;
-+  }
-+  set serverThreadSummary(value) {
-+    if (this.serverSummary !== value) this.room.standaloneThreadVersion++;
-+    this.serverSummary = value;
-+  }
+@@ -322,3 +323,5 @@ export class Thread extends ReadReceipt {
    setServerThreadSummary(event) {
-@@ -468,2 +484,3 @@ export class Thread extends ReadReceipt {
-     if (event.getSender() === this.client.getUserId() && event.isRelation(THREAD_RELATION_TYPE.name)) {
-+      if (!this._currentUserParticipated) this.room.standaloneThreadVersion++;
-       this._currentUserParticipated = true;
-@@ -506,2 +523,3 @@ export class Thread extends ReadReceipt {
-       // Clear the last event as we have the latest end of the timeline
-+      if (this.lastEvent) this.room.standaloneThreadVersion++;
-       this.lastEvent = undefined;
-@@ -608,2 +626,3 @@ export class Thread extends ReadReceipt {
+-    this.serverThreadSummary = event.unsigned?.["m.relations"]?.[THREAD_RELATION_TYPE.name];
++    const summary = event.unsigned?.["m.relations"]?.[THREAD_RELATION_TYPE.name];
++    if (this.serverThreadSummary !== summary) this.room.standaloneThreadVersion++;
++    this.serverThreadSummary = summary;
+   }
+@@ -608,2 +611,3 @@ export class Thread extends ReadReceipt {
      if (bundledRelationship) {
-+      this.room.standaloneThreadVersion++;
++      const before = [this.replyCount, this._currentUserParticipated, this.lastEvent];
        this.replyCount = preserveHigherCount ? Math.max(this.replyCount, bundledRelationship.count) : bundledRelationship.count;
-@@ -656,2 +675,3 @@ export class Thread extends ReadReceipt {
-     this.lastPendingEvent = pendingEvents.length ? pendingEvents[pendingEvents.length - 1] : undefined;
-+    if (this.pendingReplyCount !== pendingEvents.length) this.room.standaloneThreadVersion++;
-     this.pendingReplyCount = pendingEvents.length;
-@@ -753,2 +773,3 @@ export class Thread extends ReadReceipt {
+@@ -635,2 +639,5 @@ export class Thread extends ReadReceipt {
+       }
++      if (before[0] !== this.replyCount || before[1] !== this._currentUserParticipated || before[2] !== this.lastEvent) {
++        this.room.standaloneThreadVersion++;
++      }
+       this.updatePendingReplyCount();
+@@ -752,2 +759,3 @@ export class Thread extends ReadReceipt {
+       if (signal?.aborted) return;
++      if (rootEvent && rootEvent !== this.rootEvent) this.room.standaloneThreadVersion++;
        this.rootEvent = rootEvent ?? this.rootEvent;
-+      if (rootEvent) this.room.standaloneThreadVersion++;
-       await this.processEvent(this.rootEvent);
-@@ -918,2 +939,4 @@ export class Thread extends ReadReceipt {
+@@ -798,2 +806,3 @@ export class Thread extends ReadReceipt {
+     this.initialEventsFetched = true;
++    this.room.standaloneThreadVersion++;
+     this.replayBufferedEvents();
+@@ -918,2 +927,3 @@ export class Thread extends ReadReceipt {
      this.rootEvent = rootEvent;
-+    rootEvent.standaloneThreadOwner = this.room.standaloneThreadOwner;
 +    this.room.standaloneThreadVersion++;
      this.deferRootFetch = false;
-@@ -935,2 +958,4 @@ export class Thread extends ReadReceipt {
+@@ -935,2 +945,3 @@ export class Thread extends ReadReceipt {
      this.rootEvent = rootEvent;
-+    rootEvent.standaloneThreadOwner = this.room.standaloneThreadOwner;
 +    this.room.standaloneThreadVersion++;
      this.deferRootFetch = false;
-@@ -982,2 +1007,4 @@ export class Thread extends ReadReceipt {
+@@ -981,2 +992,3 @@ export class Thread extends ReadReceipt {
+     if (this.rootEvent && (!latest || keepShown)) return;
++    if (this.rootEvent !== rootEvent) this.room.standaloneThreadVersion++;
      this.rootEvent = rootEvent;
-+    rootEvent.standaloneThreadOwner = this.room.standaloneThreadOwner;
-+    this.room.standaloneThreadVersion++;
-     this.rootFetchPermanentFailure = false;
-@@ -1020,2 +1047,3 @@ export class Thread extends ReadReceipt {
-       event.setThread(this);
-+      event.standaloneThreadOwner = this.room.standaloneThreadOwner;
-     }
+diff --git a/node_modules/matrix-js-sdk/src/event-mapper.ts b/node_modules/matrix-js-sdk/src/event-mapper.ts
+index 9e32744..09e66e5 100644
+--- a/node_modules/matrix-js-sdk/src/event-mapper.ts
++++ b/node_modules/matrix-js-sdk/src/event-mapper.ts
+@@ -45,2 +45,3 @@ export function eventMapperFor(client: MatrixClient, options: MapperOpts): Event
+
++        const heldRoom = event && !event.status ? room ?? undefined : undefined;
+         if (!event || event.status) {
+@@ -54,3 +55,3 @@ export function eventMapperFor(client: MatrixClient, options: MapperOpts): Event
+             // merge the latest unsigned data from the server
+-            event.setUnsigned({ ...event.getUnsigned(), ...plainOldJsObject.unsigned });
++            event.setUnsigned({ ...event.getUnsigned(), ...plainOldJsObject.unsigned }, heldRoom);
+             // MindRoom: the server's copy of a redaction the room rejected loses its target too (Room.rejectRedaction).
+@@ -76,3 +77,3 @@ export function eventMapperFor(client: MatrixClient, options: MapperOpts): Event
+             delete keptRelations[RelationType.Replace];
+-            event.setUnsigned({ ...unsigned, "m.relations": keptRelations });
++            event.setUnsigned({ ...unsigned, "m.relations": keptRelations }, heldRoom);
+         } else if (bundledEdit?.content) {
 diff --git a/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts b/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
-index 8143f54..f492fc3 100644
+index 8143f54..f4e63d6 100644
 --- a/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event-timeline-set.ts
-@@ -403,2 +403,3 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
-         }
+@@ -360,2 +360,3 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+
 +        if (this.room) this.room.standaloneThreadVersion++;
-         this.emit(LIVE_TIMELINE_CHAIN_CHANGED);
-@@ -414,2 +415,3 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
-         this.contextTimelines.delete(timeline);
+         // The forward cursor and links were based on a timeline that crossed the live cut.
+@@ -385,2 +386,3 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+         newer.setNeighbouringTimeline(older, EventTimeline.BACKWARDS);
 +        if (this.room) this.room.standaloneThreadVersion++;
-         this.emit(LIVE_TIMELINE_CHAIN_CHANGED);
-@@ -496,2 +498,3 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
-         this.liveTimeline = newTimeline;
-+        if (this.room) this.room.standaloneThreadVersion++;
-         this.emit(RoomEvent.TimelineReset, this.room, this, resetAllTimelines);
-@@ -845,5 +848,5 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+         if (!this.isTimelineInLiveChain(newer)) return;
+@@ -412,2 +414,3 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+     public setLiveTimeline(timeline: EventTimeline): void {
++        if (this.room && this.liveTimeline !== timeline) this.room.standaloneThreadVersion++;
+         this.liveTimeline = timeline;
+@@ -845,5 +848,4 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
                          EventTimeline.setEventMetadata(event, roomState!, false);
-+                        if (tlEvents[j] !== event && this.room) this.room.standaloneThreadVersion++;
-+                        if (this.room) event.standaloneThreadOwner = this.room.standaloneThreadOwner;
++                        if (this.room && tlEvents[j] !== event) this.room.standaloneThreadVersion++;
                          tlEvents[j] = event;
 -
 -                        // XXX: we need to fire an event when this happens.
                          break;
-@@ -932,3 +935,5 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
-         });
-+        if (this.room) event.standaloneThreadOwner = this.room.standaloneThreadOwner;
-         this._eventIdToTimeline.set(eventId, timeline, event);
-+        if (this.room) this.room.standaloneThreadVersion++;
-
-@@ -1041,3 +1046,5 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
-         timeline.insertEvent(event, insertIndex, roomState, addToState);
-+        if (this.room) event.standaloneThreadOwner = this.room.standaloneThreadOwner;
-         this._eventIdToTimeline.set(eventId, timeline, event);
-+        if (this.room) this.room.standaloneThreadVersion++;
-
-@@ -1097,2 +1104,3 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
-         if (removed) {
-+            if (this.room) this.room.standaloneThreadVersion++;
-             this._eventIdToTimeline.delete(eventId, removed);
-@@ -1118,3 +1126,6 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
+@@ -1118,3 +1120,6 @@ export class EventTimelineSet extends TypedEventEmitter<EmittedEvents, EventTime
          const removed = timeline.removeEvent(eventId);
 -        if (removed) this._eventIdToTimeline.delete(eventId, removed);
 +        if (removed) {
@@ -265,77 +209,45 @@ index 8143f54..f492fc3 100644
 +        }
      }
 diff --git a/node_modules/matrix-js-sdk/src/models/event.ts b/node_modules/matrix-js-sdk/src/models/event.ts
-index d89048d..465a029 100644
+index d89048d..5884a3f 100644
 --- a/node_modules/matrix-js-sdk/src/models/event.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event.ts
-@@ -412,2 +412,3 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
-      */
-+    public standaloneThreadOwner?: WeakRef<Room>;
-     public status: EventStatus | null = null;
-@@ -1176,2 +1177,10 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+@@ -1166,3 +1166,3 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+
+-    public setUnsigned(unsigned: IUnsigned): void {
++    public setUnsigned(unsigned: IUnsigned, room?: Room): void {
+         const thread = this.thread;
+@@ -1176,2 +1176,10 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
          }
-+        const owner = this.standaloneThreadOwner?.deref();
-+        const before = this.event.unsigned?.["m.relations"];
-+        const after = unsigned["m.relations"];
-+        if (owner && (
-+            before?.[THREAD_RELATION_TYPE.name] !== after?.[THREAD_RELATION_TYPE.name] ||
-+            before?.[RelationType.Replace] !== after?.[RelationType.Replace] ||
-+            this.event.unsigned?.redacted_because !== unsigned.redacted_because
-+        )) owner.standaloneThreadVersion++;
++        if (room) {
++            const before = this.event.unsigned?.["m.relations"];
++            const after = unsigned["m.relations"];
++            if (
++                before?.[THREAD_RELATION_TYPE.name] !== after?.[THREAD_RELATION_TYPE.name] ||
++                before?.[RelationType.Replace] !== after?.[RelationType.Replace]
++            ) room.standaloneThreadVersion++;
++        }
          this.event.unsigned = unsigned;
-@@ -1271,2 +1280,3 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
-         const firstRedaction = !this.isRedacted();
-+        if (firstRedaction && this.standaloneThreadOwner?.deref() === room) room.standaloneThreadVersion++;
-         const unsigned = { ...this.event.unsigned, redacted_because: redactionEvent.event as IEvent };
-@@ -1503,2 +1513,4 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
-     public setStatus(status: EventStatus | null): void {
-+        const owner = this.standaloneThreadOwner?.deref();
-+        if (owner && this.status !== status) owner.standaloneThreadVersion++;
-         this.status = status;
-@@ -1571,2 +1583,4 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
-             this._replacingEvent = newEvent ?? null;
-+            const owner = this.standaloneThreadOwner?.deref();
-+            if (owner) owner.standaloneThreadVersion++;
-             this.emit(MatrixEventEvent.Replaced, this);
-@@ -1804,2 +1818,4 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
-     public setThreadId(threadId?: string): void {
-+        const owner = this.standaloneThreadOwner?.deref();
-+        if (owner && this.threadId !== threadId) owner.standaloneThreadVersion++;
-         this.threadId = threadId;
 diff --git a/node_modules/matrix-js-sdk/src/models/room.ts b/node_modules/matrix-js-sdk/src/models/room.ts
-index 8512a96..6be13e5 100644
+index 8512a96..0f3b824 100644
 --- a/node_modules/matrix-js-sdk/src/models/room.ts
 +++ b/node_modules/matrix-js-sdk/src/models/room.ts
-@@ -462,2 +462,5 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -462,2 +462,4 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
      public threadBundleVersion = 0;
-+    /** MindRoom: silent changes to inputs used by standalone thread discovery. */
++    /** MindRoom: room facts changed outside the client timeline and receipt signals. */
 +    public standaloneThreadVersion = 0;
-+    public readonly standaloneThreadOwner = new WeakRef(this);
      private threadByFoundEventId = new Map<string, Thread>();
-@@ -1589,2 +1592,4 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
-         this.knownEvents.set(eventId, target);
-+        target.standaloneThreadOwner = this.standaloneThreadOwner;
-+        this.standaloneThreadVersion++;
-         if (target.isRedacted()) this.redactionVersion++;
-@@ -1601,2 +1606,3 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
-         this.knownEvents.delete(eventId);
-+        this.standaloneThreadVersion++;
-         if (removed.isRedacted()) this.redactionVersion++;
-@@ -2558,2 +2564,3 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2558,2 +2560,3 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          this.threads.delete(thread.id);
 +        this.standaloneThreadVersion++;
          thread.detachRoomListeners();
-@@ -2820,2 +2827,3 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2820,2 +2823,3 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          this.threads.set(thread.id, thread);
 +        this.standaloneThreadVersion++;
          // MindRoom: what the thread's constructor added to its timelines counts from now on.
-@@ -3220,2 +3228,3 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
-         this.txnToEvent.set(txnId, event);
-+        event.standaloneThreadOwner = this.standaloneThreadOwner;
-         if (this.pendingEventList) {
-@@ -3484,2 +3493,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3484,2 +3488,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
 
-+    /** MindRoom: scan just local transactions, not the live timeline. */
++    /** MindRoom: an unstable echo can predate the discovery signal reader. */
 +    public hasUnstablePendingThreadActivity(): boolean {
 +        for (const event of this.txnToEvent.values()) {
 +            if (event.status && event.status !== EventStatus.CANCELLED && !(event.getTs() > 0)) return true;
@@ -345,74 +257,49 @@ index 8512a96..6be13e5 100644
 +
      /**
 diff --git a/node_modules/matrix-js-sdk/src/models/thread.ts b/node_modules/matrix-js-sdk/src/models/thread.ts
-index 50e1c92..9ad1f24 100644
+index 50e1c92..b50203e 100644
 --- a/node_modules/matrix-js-sdk/src/models/thread.ts
 +++ b/node_modules/matrix-js-sdk/src/models/thread.ts
-@@ -205,3 +205,11 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
-      */
--    public initialEventsFetched = !Thread.hasServerSideSupport;
-+    private firstPageLoaded = !Thread.hasServerSideSupport;
-+    public get initialEventsFetched(): boolean {
-+        return this.firstPageLoaded;
-+    }
-+    public set initialEventsFetched(value: boolean) {
-+        if (this.firstPageLoaded === value) return;
-+        this.firstPageLoaded = value;
-+        this.room.standaloneThreadVersion++;
-+    }
-
-@@ -238,3 +246,10 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
-     /** MindRoom: A thread bundle from a server listing or root fetch, never mapped cache/sync unsigned. */
--    public serverThreadSummary?: IThreadBundledRelationship;
-+    private serverSummary?: IThreadBundledRelationship;
-+    public get serverThreadSummary(): IThreadBundledRelationship | undefined {
-+        return this.serverSummary;
-+    }
-+    public set serverThreadSummary(value: IThreadBundledRelationship | undefined) {
-+        if (this.serverSummary !== value) this.room.standaloneThreadVersion++;
-+        this.serverSummary = value;
-+    }
-
-@@ -483,2 +498,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
-         // Clear the lastEvent and instead start tracking locally using lastReply
+@@ -329,5 +329,7 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+     public setServerThreadSummary(event: Partial<IEvent>): void {
+-        this.serverThreadSummary = event.unsigned?.["m.relations"]?.[THREAD_RELATION_TYPE.name] as
++        const summary = event.unsigned?.["m.relations"]?.[THREAD_RELATION_TYPE.name] as
+             | IThreadBundledRelationship
+             | undefined;
++        if (this.serverThreadSummary !== summary) this.room.standaloneThreadVersion++;
++        this.serverThreadSummary = summary;
+     }
+@@ -482,2 +484,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+         if (toStartOfTimeline) return; // ignore messages added to the start of the timeline
 +        if (this.lastEvent) this.room.standaloneThreadVersion++;
-         this.lastEvent = undefined;
-@@ -589,2 +605,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
-         if (event.getSender() === this.client.getUserId() && event.isRelation(THREAD_RELATION_TYPE.name)) {
-+            if (!this._currentUserParticipated) this.room.standaloneThreadVersion++;
-             this._currentUserParticipated = true;
-@@ -634,2 +651,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
-             // Clear the last event as we have the latest end of the timeline
-+            if (this.lastEvent) this.room.standaloneThreadVersion++;
-             this.lastEvent = undefined;
-@@ -744,2 +762,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+         // Clear the lastEvent and instead start tracking locally using lastReply
+@@ -744,2 +747,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          if (bundledRelationship) {
-+            this.room.standaloneThreadVersion++;
++            const before = [this.replyCount, this._currentUserParticipated, this.lastEvent];
              this.replyCount = preserveHigherCount ? Math.max(this.replyCount, bundledRelationship.count) : bundledRelationship.count;
-@@ -825,2 +844,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
-         this.lastPendingEvent = pendingEvents.length ? pendingEvents[pendingEvents.length - 1] : undefined;
-+        if (this.pendingReplyCount !== pendingEvents.length) this.room.standaloneThreadVersion++;
-         this.pendingReplyCount = pendingEvents.length;
-@@ -938,2 +958,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -783,2 +787,5 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+             }
++            if (before[0] !== this.replyCount || before[1] !== this._currentUserParticipated || before[2] !== this.lastEvent) {
++                this.room.standaloneThreadVersion++;
++            }
+             this.updatePendingReplyCount();
+@@ -937,2 +944,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+             if (signal?.aborted) return;
++            if (rootEvent && rootEvent !== this.rootEvent) this.room.standaloneThreadVersion++;
              this.rootEvent = rootEvent ?? this.rootEvent;
-+                if (rootEvent) this.room.standaloneThreadVersion++;
-             await this.processEvent(this.rootEvent);
-@@ -1106,2 +1127,4 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -985,2 +993,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+         this.initialEventsFetched = true;
++        this.room.standaloneThreadVersion++;
+         this.replayBufferedEvents();
+@@ -1106,2 +1115,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          this.rootEvent = rootEvent;
-+        rootEvent.standaloneThreadOwner = this.room.standaloneThreadOwner;
 +        this.room.standaloneThreadVersion++;
          this.deferRootFetch = false;
-@@ -1120,2 +1143,4 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -1120,2 +1130,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          this.rootEvent = rootEvent;
-+        rootEvent.standaloneThreadOwner = this.room.standaloneThreadOwner;
 +        this.room.standaloneThreadVersion++;
          this.deferRootFetch = false;
-@@ -1170,2 +1195,4 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -1169,2 +1180,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+         if (this.rootEvent && (!latest || keepShown)) return;
++        if (this.rootEvent !== rootEvent) this.room.standaloneThreadVersion++;
          this.rootEvent = rootEvent;
-+        rootEvent.standaloneThreadOwner = this.room.standaloneThreadOwner;
-+        this.room.standaloneThreadVersion++;
-         this.rootFetchPermanentFailure = false;
-@@ -1215,2 +1242,3 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
-             event.setThread(this);
-+            event.standaloneThreadOwner = this.room.standaloneThreadOwner;
-         }

@@ -580,9 +580,22 @@ it('proves a clean mixed room without enumerating threads or events', async () =
   await f.add(hidden);
   listed.addLiveEvent(hidden, options);
   expect(f.facts(ids)).toEqual(['$root']);
+  f.room.addReceipt(
+    f.event(
+      '$ordinaryReceipt',
+      {},
+      {
+        type: 'm.receipt',
+        content: { $listedReply: { 'm.read': { [USER]: { ts: NOW } } } },
+      }
+    )
+  );
   const other = f.makeRoom('!other:example.org');
   const before = f.read();
   expect(before).toBeDefined();
+  // Isolate the clean read from hints warmed by receipt handling or the baseline scan.
+  // eslint-disable-next-line dot-notation
+  f.room['threadByFoundEventId'].clear();
   const events = f.room.getLiveTimeline().getEvents();
   const spies = [
     vi.spyOn(f.room, 'findEventById'),

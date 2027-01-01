@@ -207,7 +207,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
         const unsigned = event.getUnsigned();
         const { [RelationType.Thread]: thread, ...rest } = unsigned['m.relations'] ?? {};
         if (thread && !hasBundledThreadReplies(unsigned))
-          event.setUnsigned({ ...unsigned, 'm.relations': rest });
+          event.setUnsigned({ ...unsigned, 'm.relations': rest }, room);
         remember(room, catalog, event, id);
         if (cached) catalog.cachedIds.add(id);
       }

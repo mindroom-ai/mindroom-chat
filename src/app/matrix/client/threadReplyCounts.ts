@@ -235,6 +235,7 @@ const settleThreadReplyCount = (thread: Thread): void => {
     counter.replyCount === summary.count ? implied : Math.min(counter.replyCount, implied);
   if (settled === counter.replyCount) return;
   counter.replyCount = settled;
+  thread.room.standaloneThreadVersion += 1;
   thread.emit(ThreadEvent.Update, thread);
 };
 
@@ -248,18 +249,25 @@ const withoutRedactedReply = (summary: ThreadSummary | undefined, reply: MatrixE
     : summary;
 };
 
-const removeRedactedReplyFromSummary = (root: MatrixEvent, reply: MatrixEvent): void => {
+const removeRedactedReplyFromSummary = (
+  room: Room,
+  root: MatrixEvent,
+  reply: MatrixEvent
+): void => {
   const summary = readSummary(root);
   const updated = withoutRedactedReply(summary, reply);
   if (updated === summary) return;
   const unsigned = root.getUnsigned();
-  root.setUnsigned({
-    ...unsigned,
-    'm.relations': {
-      ...unsigned['m.relations'],
-      [THREAD_RELATION_TYPE.name]: updated,
+  root.setUnsigned(
+    {
+      ...unsigned,
+      'm.relations': {
+        ...unsigned['m.relations'],
+        [THREAD_RELATION_TYPE.name]: updated,
+      },
     },
-  });
+    room
+  );
 };
 
 /** Forward redactions for saved-sync events mapped before their room was stored. */
@@ -328,7 +336,7 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
         server.current_user_participated = false;
       thread.serverThreadSummary = server;
       new Set([thread.rootEvent, room.findEventById(thread.id)]).forEach(
-        (root) => root && removeRedactedReplyFromSummary(root, event)
+        (root) => root && removeRedactedReplyFromSummary(room, root, event)
       );
     };
     room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);

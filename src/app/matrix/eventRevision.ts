@@ -688,7 +688,7 @@ export const mergeSameIdEventRevision = ({
   if (liveEvent.isRedacted()) {
     const held = liveEvent.event;
     const merged = mergeRedactedRawEvent(held, held, rawEvent, 'partial');
-    liveEvent.setUnsigned(merged.unsigned ?? {});
+    liveEvent.setUnsigned(merged.unsigned ?? {}, room);
     return liveEvent;
   }
 
@@ -733,9 +733,9 @@ export const mergeSameIdEventRevision = ({
   );
   const liveWithoutReplacement = withoutRawReplacement(rawLiveEvent);
   if (liveWithoutReplacement !== rawLiveEvent) {
-    liveEvent.setUnsigned(liveWithoutReplacement.unsigned ?? {});
+    liveEvent.setUnsigned(liveWithoutReplacement.unsigned ?? {}, room);
   }
-  liveEvent.setUnsigned({ ...liveEvent.getUnsigned(), ...(mergedRawEvent.unsigned ?? {}) });
+  liveEvent.setUnsigned({ ...liveEvent.getUnsigned(), ...(mergedRawEvent.unsigned ?? {}) }, room);
 
   let resolvedReplacement = latestReplacement;
   if (latestReplacement && latestReplacement !== currentReplacement) {
@@ -756,7 +756,7 @@ export const mergeSameIdEventRevision = ({
 
   const liveWithReplacement = withRawReplacement(liveEvent.event, resolvedReplacement?.event);
   if (liveWithReplacement !== liveEvent.event) {
-    liveEvent.setUnsigned(liveWithReplacement.unsigned ?? {});
+    liveEvent.setUnsigned(liveWithReplacement.unsigned ?? {}, room);
   }
   return liveEvent;
 };
