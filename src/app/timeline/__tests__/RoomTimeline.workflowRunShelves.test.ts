@@ -250,15 +250,16 @@ it.each([
   { action: 'reveals the activity source for a permalink', open: true, target: '$run2' },
 ])('$action with a saved activity anchor', async ({ open, target, moved }) => {
   const anchor = moved ? '$run1' : '$run2';
-  const place = { eventId: '$run2', offset: open ? -250 : -30, activityAnchor: true } as const;
+  const place = { eventId: '$run2', offset: open ? -250 : -30, activityAnchor: '$run2' } as const;
   const readingMemory = {
     place,
     recalledTurnEventIds: open ? new Set([place.eventId]) : undefined,
-    recalledActivityDisclosureKeys: open
-      ? [
-          'disclosure:thread-activity:source:sample/widgets#7:$pr',
-          'disclosure:thread-activity:workflows:$run2',
-        ]
+    recalledManualExpansion: open
+      ? new Map([
+          ['disclosure:thread-activity:source:sample/widgets#7:$pr', true],
+          ['disclosure:thread-activity:workflows:$run2', true],
+          ['disclosure:workflow-receipt:$run2', true],
+        ])
       : undefined,
   };
   const scrollBy = vi.fn();
@@ -293,13 +294,13 @@ it.each([
     expect(drawn()).toContain(anchor);
   } else {
     expect(folds).toHaveLength(1);
-    const wrapper = renderer!.root.findByProps({ 'data-thread-activity-anchor': '' });
+    const wrapper = renderer!.root.findByProps({ 'data-thread-activity-anchor': anchor });
     expect(wrapper.props['data-message-id']).toBe(anchor);
     const button = wrapper.findByProps({ 'data-thread-activity-break': '' }).findByType('button');
     expect(button.props['aria-expanded']).toBe(open);
     expect(
       wrapper.findAllByProps({ 'aria-expanded': true }).filter((node) => node.type === 'button')
-    ).toHaveLength(open ? 3 : 0);
+    ).toHaveLength(open ? 4 : 0);
     expect(scrollBy).toHaveBeenCalledWith({ top: 100 - place.offset, behavior: 'instant' });
   }
 });

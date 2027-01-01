@@ -32,18 +32,15 @@ const identity = (roomId: string, rootId: string) =>
 
 // Reading memory has only presentation leases, unlike the unsent work on the same handle.
 const readings = new WeakMap<AppThreadDraft, ThreadReadingMemory>();
-type ReadingSnapshot = Pick<
-  ThreadReadingMemory,
-  'place' | 'openTurnEventIds' | 'activityDisclosureKeys'
->;
+type ReadingSnapshot = Pick<ThreadReadingMemory, 'place' | 'openTurnEventIds' | 'manualExpansion'>;
 const recentReadings = new WeakMap<MatrixClient, Map<string, ReadingSnapshot>>();
 const rememberReading = (mx: MatrixClient, key: string, memory?: ThreadReadingMemory) => {
   if (!memory || !isNativeIOS()) return;
-  const { place, openTurnEventIds, activityDisclosureKeys } = memory;
+  const { place, openTurnEventIds, manualExpansion } = memory;
   const places = recentReadings.get(mx) ?? new Map<string, ReadingSnapshot>();
   places.delete(key);
-  if (place || openTurnEventIds?.size || activityDisclosureKeys?.length)
-    places.set(key, { place, openTurnEventIds, activityDisclosureKeys });
+  if (place || openTurnEventIds?.size || manualExpansion?.size)
+    places.set(key, { place, openTurnEventIds, manualExpansion });
   if (places.size > 20) places.delete(places.keys().next().value!);
   recentReadings.set(mx, places);
 };
@@ -201,7 +198,7 @@ export const useAppThreadDraft = (
   const reading: ThreadReadingMemory = readings.get(draft) ?? {
     place: recalled?.place,
     recalledTurnEventIds: recalled?.openTurnEventIds,
-    recalledActivityDisclosureKeys: recalled?.activityDisclosureKeys,
+    recalledManualExpansion: recalled?.manualExpansion,
   };
   readings.set(draft, reading);
   return { view: draft.view, reading, getDraftKey: draft.getDraftKey };

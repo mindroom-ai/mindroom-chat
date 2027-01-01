@@ -227,6 +227,7 @@ export const useThreadRenderState = ({
   ownThreadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   threadEventIndexMap: Map<string, number>;
   silentRuns?: ReturnType<typeof projectThreadSilentRuns>['view'];
+  silentRunHistory: ReturnType<typeof useThreadSilentRuns>;
   /** The rows: a fork's prefix, then the thread's own events. */
   threadEvents: MatrixEvent[];
   /** The thread's own events, without a fork's prefix: what it reads, counts and loads. */
@@ -530,7 +531,8 @@ export const useThreadRenderState = ({
     threadFirstPaintHeld,
     trustVersion,
   ]);
-  const runs = useThreadSilentRuns(room, threadId);
+  const silentRunHistory = useThreadSilentRuns(room, threadId);
+  const { events: runs } = silentRunHistory;
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];
   const audits = useMemo(
     () =>
@@ -619,6 +621,7 @@ export const useThreadRenderState = ({
     loadedReplyCount,
     ownThreadRows,
     silentRuns: audits?.view,
+    silentRunHistory,
     forkPointIndex,
     threadInitialRenderMode,
     setSupplementalThreadEvents,

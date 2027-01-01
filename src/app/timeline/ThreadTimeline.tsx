@@ -150,7 +150,6 @@ import {
   keepsGroupedSourceRow,
 } from './pluginMessageGroups';
 import { isTurnAnswer, useThreadTurnFolds } from './useThreadTurnFolds';
-import { THREAD_ACTIVITY_DISCLOSURE_PREFIX } from './ThreadActivityBreak';
 import {
   isTimelineRowHidden,
   pasteFileOwnsRow,
@@ -411,6 +410,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const {
     threadEvents,
     silentRuns,
+    silentRunHistory,
     ownThreadEvents,
     ownThreadRows,
     forkPointIndex,
@@ -511,7 +511,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ownThreadEvents,
     showThreadRepliesInRoom: false,
     onStartEdit,
-    recalledActivityDisclosureKeys: threadReadingMemory?.recalledActivityDisclosureKeys,
+    recalledManualExpansion: threadReadingMemory?.recalledManualExpansion,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
     hideActivity: settings.hideActivity,
@@ -519,11 +519,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { manualExpansionState } = feature;
   useLayoutEffect(() => {
     if (!threadReadingMemory) return undefined;
-    threadReadingMemory.recalledActivityDisclosureKeys = undefined;
+    threadReadingMemory.recalledManualExpansion = undefined;
     return () => {
-      threadReadingMemory.activityDisclosureKeys = [...manualExpansionState]
-        .filter(([key, open]) => open && key.startsWith(THREAD_ACTIVITY_DISCLOSURE_PREFIX))
-        .map(([key]) => key);
+      threadReadingMemory.manualExpansion = new Map(manualExpansionState);
     };
   }, [manualExpansionState, threadReadingMemory]);
   const { threadTimelineSet } = threadState;
@@ -1565,13 +1563,24 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomOverviewOrderActive: false,
     threadId,
   });
+  let activityRestoreId: string | null | undefined;
+  if (pendingTarget?.activityAnchor) {
+    const { activityAnchor, eventId: sourceId } = pendingTarget;
+    const owner = turnFolds.view.closedAnchorById.get(activityAnchor);
+    const awaitingAudit =
+      activityAnchor !== sourceId &&
+      silentRunHistory.pending &&
+      !silentRunHistory.events.some((audit) => audit.getId() === activityAnchor);
+    if (owner && turnFolds.view.breaks.get(owner)?.fold.activity) activityRestoreId = owner;
+    else activityRestoreId = awaitingAudit ? null : sourceId;
+  }
   const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
-    threadTurnFolds: turnFolds.view,
+    threadActivityRestoreId: activityRestoreId,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,

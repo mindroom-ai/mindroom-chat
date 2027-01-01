@@ -43,17 +43,19 @@ import {
   viewMembershipFolds,
 } from './membershipFolds';
 
-const EMPTY: MatrixEvent[] = [];
+const EMPTY = { events: [] as MatrixEvent[], pending: false };
+const LOADING = { ...EMPTY, pending: true };
 // Count only detached targets installed by this hook, not other users of the room lookup.
 const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>();
 
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
-export function useThreadSilentRuns(room: Room, threadId: string | undefined): MatrixEvent[] {
+export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
   const mx = room.client;
   const [snapshot, setSnapshot] = useState<{
     room: Room;
     threadId: string;
     events: MatrixEvent[];
+    pending: boolean;
   }>();
   useEffect(() => {
     if (!threadId || threadId.startsWith('~') || !mx?.fetchRelations) return undefined;
@@ -87,7 +89,16 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       });
       loader.update(events, complete);
     };
-    const publishRows = () => setSnapshot({ room, threadId, events: [...visible.values()] });
+    const publishRows = (updateEvents = true) => {
+      const pending = !historyComplete && !failed;
+      const events = updateEvents ? [...visible.values()] : undefined;
+      setSnapshot((current) => {
+        const previous =
+          current?.room === room && current.threadId === threadId ? current : undefined;
+        if (!events && previous?.pending === pending) return previous;
+        return { room, threadId, events: events ?? previous?.events ?? EMPTY.events, pending };
+      });
+    };
     const publish = () => {
       publishRows();
       publishStore();
@@ -267,7 +278,10 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     // Only exhausted history can replace the snapshot. Partial history adds verified runs
     // without dropping earlier rows or their redaction listeners.
     const publishHistory = (replace = false) => {
-      if (!replace && !byId.size) return publishStore();
+      if (!replace && !byId.size) {
+        if (historyComplete || failed) publishRows(false);
+        return publishStore();
+      }
       if (replace) {
         visible.clear();
         releaseTargets((event) => {
@@ -320,9 +334,10 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         seenTokens.add(from);
       } while (!signal.aborted);
     };
-    const start = () => {
+    const start = (republishRows = true) => {
       failed = false;
       exhausted = false;
+      if (republishRows) publishRows(false);
       publishStore();
       const attempt = reconnects;
       const { signal } = controller;
@@ -369,7 +384,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     mx.on(ClientEvent.Sync, onSync);
     room.getLiveTimeline().getEvents().forEach(ingest);
     publishHistory();
-    start();
+    start(false);
     return () => {
       controller.abort();
       room.off(RoomEvent.Timeline, onEvent);
@@ -384,7 +399,8 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       loader.dispose();
     };
   }, [mx, room, threadId]);
-  return snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
+  if (!threadId || threadId.startsWith('~') || !mx?.fetchRelations) return EMPTY;
+  return snapshot?.room === room && snapshot.threadId === threadId ? snapshot : LOADING;
 }
 
 const wakeCache = new WeakMap<Record<string, unknown>, TriggerWakeInfo | null>();

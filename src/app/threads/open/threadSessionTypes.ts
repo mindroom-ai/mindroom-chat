@@ -16,7 +16,7 @@ export type PendingThreadTarget = Readonly<{
   eventId: string;
   highlight: boolean;
   restoreOffset?: number;
-  activityAnchor?: true;
+  activityAnchor?: string;
   align?: 'start';
   attempts: number;
 }>;
@@ -56,7 +56,7 @@ export type ThreadTargetCommands = {
     eventId: string;
     highlight: boolean;
     restoreOffset?: number;
-    activityAnchor?: true;
+    activityAnchor?: string;
     align?: 'start';
     onScroll?: (success: boolean) => void;
   }): void;
@@ -74,8 +74,8 @@ export type ThreadRenderPort = {
 export type InitialThreadPlace = {
   eventId: string;
   offset: number;
-  /** The event ID names an activity wrapper, not a request to reveal its source. */
-  activityAnchor?: true;
+  /** The activity wrapper ID, which can be the same as the ordinary context source. */
+  activityAnchor?: string;
   finish: () => void;
 };
 export type ThreadOpenRuntime = {

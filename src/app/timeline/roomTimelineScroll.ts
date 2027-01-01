@@ -145,8 +145,8 @@ export type ThreadReadingMemory = {
   openTurnEventIds?: ReadonlySet<string>;
   /** Seed only the first timeline mount after a swipe return, not a kept-thread handoff. */
   recalledTurnEventIds?: ReadonlySet<string>;
-  activityDisclosureKeys?: readonly string[];
-  recalledActivityDisclosureKeys?: readonly string[];
+  manualExpansion?: ReadonlyMap<string, boolean>;
+  recalledManualExpansion?: ReadonlyMap<string, boolean>;
   capture?: () => void;
 };
 
@@ -185,8 +185,9 @@ export const useThreadReadingPlace = (
         if (!eventId?.startsWith('$')) continue;
         const box = row.getBoundingClientRect();
         if (box.bottom > top && box.top < view.bottom) {
-          memory.place = { eventId, offset: box.top - top };
-          if (row.dataset.threadActivityAnchor !== undefined) memory.place.activityAnchor = true;
+          const sourceId = row.dataset.threadActivityAnchor;
+          memory.place = { eventId: sourceId ?? eventId, offset: box.top - top };
+          if (sourceId !== undefined) memory.place.activityAnchor = eventId;
           return;
         }
       }

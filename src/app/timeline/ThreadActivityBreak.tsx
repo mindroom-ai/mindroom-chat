@@ -19,8 +19,7 @@ import { TimelineDisclosure } from './TimelineDisclosure';
 import * as css from './ThreadActivityBreak.css';
 
 const KEY = 'mindroomUi.messages.threadActivityFold';
-export const THREAD_ACTIVITY_DISCLOSURE_PREFIX = `${DISCLOSURE_KEY_PREFIX}thread-activity:`;
-const PREFIX = THREAD_ACTIVITY_DISCLOSURE_PREFIX;
+const PREFIX = `${DISCLOSURE_KEY_PREFIX}thread-activity:`;
 const LIMIT = 10;
 const ITEM_TYPE_ENTRIES = [
   ['comment', 'comment'],

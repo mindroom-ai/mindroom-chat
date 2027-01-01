@@ -1438,7 +1438,7 @@ describe('thread session opening', () => {
       const finish = vi.fn();
       const place =
         mode === 'activity'
-          ? { eventId: '$audit', offset: -41, finish, activityAnchor: true as const }
+          ? { eventId: '$reply', offset: -41, finish, activityAnchor: '$audit' }
           : { eventId: '$reply', offset: -41, finish };
       let initial: typeof place | undefined = place;
       const runtime = { ...fixture.runtime, readInitialPlace: () => initial };
@@ -1463,7 +1463,7 @@ describe('thread session opening', () => {
           highlight: false,
         });
         if (mode === 'activity') {
-          expect(target?.activityAnchor).toBe(true);
+          expect(target?.activityAnchor).toBe('$audit');
           expect(fixture.rendered.has('$audit')).toBe(false);
           expect(fixture.context).not.toHaveBeenCalled();
         }
@@ -1477,6 +1477,27 @@ describe('thread session opening', () => {
       expect(fixture.bootstrap).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('loads ordinary context for an older saved activity anchor, not the audit', async () => {
+    const fixture = openFixture();
+    const context = deferred<EventTimeline>();
+    const place = {
+      eventId: '$older-wake',
+      activityAnchor: '$audit',
+      offset: -41,
+      finish: vi.fn(),
+    };
+    fixture.context.mockReturnValue(context.promise);
+    const view = renderOpen({ ...fixture.runtime, readInitialPlace: () => place });
+    await act(async () => vi.waitFor(() => expect(fixture.context).toHaveBeenCalled()));
+    expect(fixture.context.mock.calls.map(([, id]) => id)).toEqual([place.eventId]);
+    expect(view.session.targets.getPending()).toBeUndefined();
+    await act(async () => context.resolve(fixture.timeline));
+    expect(view.session.targets.getPending()).toMatchObject({
+      eventId: place.eventId,
+      activityAnchor: '$audit',
+    });
+  });
 
   it.each(['completed', 'exhausted', 'gesture', 'newer jump'] as const)(
     'reevaluates an early cached permalink jump after SDK settlement (%s)',

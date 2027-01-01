@@ -652,6 +652,8 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   const dayDivider = p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />;
   const scheduledBreak = turnBreakFold?.scheduled;
   const activity = turnBreakFold?.activity;
+  const firstActivity = activity?.items[0];
+  const activitySourceId = firstActivity?.kind === 'pr' ? firstActivity.event.getId() : p.eventId;
   const roomQuiet = roomFold && 'count' in roomFold ? roomFold : undefined;
   const breakFold = roomQuiet ?? turnBreakFold;
   const breakOpen = roomQuiet ? p.membershipFoldOpen : p.turnBreakOpen;
@@ -732,7 +734,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     <div
       data-room-row-index={p.roomRowIndex}
       data-message-id={activity ? p.eventId : undefined}
-      data-thread-activity-anchor={activity ? '' : undefined}
+      data-thread-activity-anchor={activity ? activitySourceId : undefined}
     >
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />

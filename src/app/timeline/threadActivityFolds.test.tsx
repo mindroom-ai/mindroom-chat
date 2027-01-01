@@ -606,7 +606,7 @@ describe('thread activity planning', () => {
       const audit = run(2, '$sidecar');
       room.getUnfilteredTimelineSet().addLiveEvent(audit, { addToState: false });
       const { result } = renderHook(() => {
-        const runs = useThreadSilentRuns(room, ROOT);
+        const runs = useThreadSilentRuns(room, ROOT).events;
         return useMemo(
           () => projectThreadSilentRuns(rows, runs, ROOT, undefined, new Set(), room),
           [runs]

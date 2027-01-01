@@ -1011,7 +1011,7 @@ it('treats the bottom of a history window as a reading place, not the live end',
 it('captures the activity wrapper as a reading anchor, even when closed', () => {
   const area = makeScrollArea('$activity');
   const row = firstRow(area);
-  row.setAttribute('data-thread-activity-anchor', '');
+  row.setAttribute('data-thread-activity-anchor', '$wake');
   vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
   vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -20, 320, 45));
   const memory: ThreadReadingMemory = {};
@@ -1022,7 +1022,7 @@ it('captures the activity wrapper as a reading anchor, even when closed', () => 
   }
   render(<ReadingPlace />);
   memory.capture?.();
-  expect(memory.place).toEqual({ eventId: '$activity', offset: -20, activityAnchor: true });
+  expect(memory.place).toEqual({ eventId: '$wake', offset: -20, activityAnchor: '$activity' });
 });
 
 describe('jump target in an open thread', () => {
@@ -1080,6 +1080,42 @@ describe('jump target in an open thread', () => {
     act(() => view.update(<Harness options={jumped} />));
     expect(scrollThreadToEnd).toHaveBeenCalledExactlyOnceWith(true);
   });
+
+  it.each(['$audit', '$wake'])(
+    'waits for a pending audit without spending DOM retries, then lands on %s',
+    (landed) => {
+      vi.stubGlobal('requestAnimationFrame', vi.fn());
+      const area = makeScrollArea('$wake', '$audit');
+      const pending = {
+        ...target,
+        eventId: '$wake',
+        highlight: false,
+        restoreOffset: -20,
+        activityAnchor: '$audit',
+      };
+      const threadTargets = makeTargets(pending);
+      const { options, mocks } = setup(area, { threadId: target.threadId, threadTargets });
+      const waiting = { ...options, threadActivityRestoreId: null };
+      const view = render(<Harness options={waiting} />);
+      for (let tick = 1; tick <= 6; tick++) {
+        act(() => view.update(<Harness options={{ ...waiting, pendingThreadOpenTick: tick }} />));
+      }
+      expect(threadTargets.advanceAttempt).not.toHaveBeenCalled();
+      expect(threadTargets.complete).not.toHaveBeenCalled();
+      expect(mocks.scrollToElement).not.toHaveBeenCalled();
+      const row = area.querySelector(`[data-message-id="${landed}"]`)!;
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 320, 160));
+      const ready = { ...options, threadActivityRestoreId: landed };
+      act(() => view.update(<Harness options={ready} />));
+      expect(mocks.scrollToElement).toHaveBeenCalledWith(row, {
+        align: 'start',
+        behavior: 'instant',
+        offset: -20,
+      });
+      expect(threadTargets.complete).toHaveBeenCalledWith(target.requestId, true);
+      expect(mocks.setFocusItem).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([true, false])('only hides rows during the virtual restore jump (lands: %s)', (lands) => {
     vi.stubGlobal('requestAnimationFrame', vi.fn());
