@@ -2239,6 +2239,10 @@
         "earlier_other": "{{count}} 則較早的訊息",
         "hide_other": "隱藏 {{count}} 則訊息"
       },
+      "threadActivityFold": {
+        "prUpdates_other": "{{count}}則提取請求更新",
+        "workflows_other": "{{count}}個工作流程"
+      },
       "silentRun": {
         "checksOnce": "已檢查一次",
         "checks_other": "已檢查 {{count, number}} 次",

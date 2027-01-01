@@ -1,5 +1,5 @@
 import { isRecord } from '../../lib/isRecord';
-import { getLongTextSource } from './longText';
+import { getLongTextSource, hasLongTextMetadata } from './longText';
 import { ORIGINAL_SENDER_KEY } from './originalSender';
 import { TRIGGER_HEALTH_KEY } from './triggerHealth';
 
@@ -54,6 +54,7 @@ const TEXT_MSGTYPES: ReadonlySet<unknown> = new Set(['m.text', 'm.notice']);
 const UNTRUSTED_OPEN = /(?:^|\n)[ \t]*<untrusted_event_data>[ \t]*(?:\n|$)/;
 const UNTRUSTED_CLOSE = /[ \t]*<\/untrusted_event_data>/;
 const FENCE_OPEN = /^```(?:json)?[ \t]*\n/i;
+const FENCE_END = /\n?```[ \t]*$/;
 const TRAILING_JSON_OPEN = /(?:^|\n)[ \t]*```json[ \t]*\n/gi;
 const FENCE_CLOSE_LINE = /(?:^|\n)[ \t]*```[ \t]*(?:\n|$)/;
 const CONTEXT_LINE = /^[ \t]*Reactive trigger context:[ \t]*(.*)$/gm;
@@ -84,10 +85,14 @@ const extractPayload = (body: string) => {
     const after = body.slice(untrusted.index + untrusted[0].length);
     const close = UNTRUSTED_CLOSE.exec(after);
     const inner = (close ? after.slice(0, close.index) : after).trim();
-    const rawJson = nonEmpty(
-      FENCE_OPEN.test(inner) ? inner.replace(FENCE_OPEN, '').replace(/\n?```[ \t]*$/, '') : inner
-    );
-    return { head: body.slice(0, untrusted.index), rawJson, fromUntrusted: true };
+    const fenced = FENCE_OPEN.test(inner);
+    const rawJson = nonEmpty(fenced ? inner.replace(FENCE_OPEN, '').replace(FENCE_END, '') : inner);
+    return {
+      head: body.slice(0, untrusted.index),
+      rawJson,
+      fromUntrusted: true,
+      complete: !!close && (!fenced || FENCE_END.test(inner)),
+    };
   }
   const lastOpen = [...body.matchAll(TRAILING_JSON_OPEN)].at(-1);
   if (lastOpen?.index === undefined) return { head: body, fromUntrusted: false };
@@ -130,7 +135,7 @@ const parseJsonObject = (raw: string | undefined): Record<string, unknown> | und
  * (with any single leading `@mindroom_<localpart>:<server>` mention stripped) and event JSON.
  * Returns null for non-text, empty or non-trigger messages; never throws on malformed bodies.
  */
-export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeInfo | null => {
+const parseTriggerWake = (content: Record<string, unknown>) => {
   if (TRIGGER_HEALTH_KEY in content) return null;
   const isLongTextFile = content.msgtype === 'm.file' && getLongTextSource(content) !== undefined;
   if (!TEXT_MSGTYPES.has(content.msgtype) && !isLongTextFile) return null;
@@ -139,7 +144,9 @@ export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeIn
   if (!sourceKind) return null;
 
   const rawBody = content.body;
-  const { head, rawJson, fromUntrusted } = extractPayload(rawBody.replace(/\r\n?/g, '\n'));
+  const { head, rawJson, fromUntrusted, complete } = extractPayload(
+    rawBody.replace(/\r\n?/g, '\n')
+  );
   const contextMatch =
     sourceKind === 'reactive' ? [...head.matchAll(CONTEXT_LINE)].at(-1) : undefined;
   const ctx = contextMatch ? parseContextFields(contextMatch[1] ?? '') : {};
@@ -156,7 +163,7 @@ export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeIn
   const sourceType = ctx.source ?? nonEmpty(json?.source_type);
   const eventJson = rawJson?.replace(/<\\\//g, '</');
 
-  return {
+  const wake: TriggerWakeInfo = {
     sourceKind,
     ...(triggerId !== undefined && { triggerId }),
     ...(kind !== undefined && { kind }),
@@ -166,4 +173,41 @@ export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeIn
     ...(eventJson !== undefined && { eventJson }),
     rawBody,
   };
+  return { wake, complete, json };
+};
+
+export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeInfo | null =>
+  parseTriggerWake(content)?.wake ?? null;
+
+/** Classify a PR wake from its structured envelope, never from the prompt. */
+export const classifyPullRequestWake = (content: Record<string, unknown>) => {
+  const parsed = parseTriggerWake(content);
+  if (!parsed) return undefined;
+  const { wake, json, complete } = parsed;
+  const isPR =
+    json?.source_type === 'github_pr' ||
+    (wake.sourceKind === 'external' &&
+      (wake.kind === 'github_pr' || wake.kind?.startsWith('github_pr.')));
+  // The context line can identify an incomplete wake, but cannot make it eligible to fold.
+  if (!isPR) return wake.sourceType === 'github_pr' ? 'non-routine' : undefined;
+  const data = json?.data;
+  if (!complete || hasLongTextMetadata(content) || !isRecord(data)) return 'non-routine';
+  const { repo, number, items } = data;
+  if (
+    typeof repo !== 'string' ||
+    !/^[\w.-]+\/[\w.-]+$/.test(repo) ||
+    typeof number !== 'number' ||
+    !Number.isSafeInteger(number) ||
+    number <= 0 ||
+    !Array.isArray(items) ||
+    !items.length
+  )
+    return 'non-routine';
+  const routine = items.every((item: unknown) => {
+    if (!isRecord(item) || !nonEmpty(item.type) || item.type === 'ci_failure') return false;
+    if (item.type !== 'review') return true;
+    const state = nonEmpty(item.state);
+    return !!state && state.toLowerCase() !== 'changes_requested';
+  });
+  return routine ? 'routine' : 'non-routine';
 };

@@ -2275,6 +2275,12 @@
         "hide_one": "{{count}} Nachricht ausblenden",
         "hide_other": "{{count}} Nachrichten ausblenden"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} Pull-Request-Update",
+        "prUpdates_other": "{{count}} Pull-Request-Updates",
+        "workflows_one": "{{count}} Workflow",
+        "workflows_other": "{{count}} Workflows"
+      },
       "silentRun": {
         "checksOnce": "Einmal geprüft",
         "checks_one": "{{count, number}} Mal geprüft",

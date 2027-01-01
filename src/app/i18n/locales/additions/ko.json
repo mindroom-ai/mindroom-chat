@@ -2239,6 +2239,10 @@
         "earlier_other": "이전 메시지 {{count}}개",
         "hide_other": "메시지 {{count}}개 숨기기"
       },
+      "threadActivityFold": {
+        "prUpdates_other": "{{count}}개의 PR 업데이트",
+        "workflows_other": "{{count}}개의 워크플로"
+      },
       "silentRun": {
         "checksOnce": "한 번 확인함",
         "checks_other": "{{count, number}}회 확인함",

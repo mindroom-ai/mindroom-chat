@@ -2275,6 +2275,12 @@
         "hide_one": "{{count}} संदेश छिपाएँ",
         "hide_other": "{{count}} संदेश छिपाएँ"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} पुल रिक्वेस्ट अपडेट",
+        "prUpdates_other": "{{count}} पुल रिक्वेस्ट अपडेट",
+        "workflows_one": "{{count}} वर्कफ़्लो",
+        "workflows_other": "{{count}} वर्कफ़्लो"
+      },
       "silentRun": {
         "checksOnce": "एक बार जाँच की गई",
         "checks_one": "{{count, number}} बार जाँच की गई",

@@ -35,7 +35,12 @@ export type FoldSpan = {
 };
 
 export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
-export type QuietUpdateFold = FoldSpan & { count: number; lastTs: number; unreadEventId: string };
+export type QuietUpdateFold = FoldSpan & {
+  count: number;
+  lastTs: number;
+  unreadEventId: string;
+  activity?: { prUpdates: number; workflows: number };
+};
 export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
 export type SilentRunFold = FoldSpan & { runs: readonly FoldedSilentRun[] };
 
@@ -149,7 +154,8 @@ export const planFolds = <T>(
   events: readonly MatrixEvent[],
   rules: FoldRules,
   min: number,
-  read: (event: MatrixEvent, nextVisible?: MatrixEvent) => T | undefined
+  read: (event: MatrixEvent, nextVisible?: MatrixEvent) => T | undefined,
+  joins?: (previous: T, next: T) => boolean
 ): (FoldSpan & { values: T[] })[] => {
   const folds: (FoldSpan & { values: T[] })[] = [];
   let values: T[] = [];
@@ -177,6 +183,8 @@ export const planFolds = <T>(
       const value = read(event, events[next]);
       if (value === undefined) flush();
       else {
+        const lastValue = values.at(-1);
+        if (lastValue !== undefined && joins && !joins(lastValue, value)) flush();
         if (!values.length) first = previous;
         last = previous;
         values.push(value);

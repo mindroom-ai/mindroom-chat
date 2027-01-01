@@ -7913,7 +7913,7 @@
       "question": "What is the difference between pinning a message and pinning a thread?"
     },
     {
-      "answer": "Press the “nothing to report” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.",
+      "answer": "Press the “nothing to report” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt. In a thread, press the PR updates disclosure to see the original trigger messages and any grouped workflows.",
       "group": "automation",
       "id": "quiet-agent-replies",
       "keywords": [

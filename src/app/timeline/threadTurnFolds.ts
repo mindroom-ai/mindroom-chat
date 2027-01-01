@@ -12,7 +12,7 @@ import {
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
 import { isTrustedAgentSender } from '../matrix/protocol/untrustedContent';
-import { planFolds } from './membershipFolds';
+import { planFolds, type QuietUpdateFold } from './membershipFolds';
 import type { FoldBreakRow } from './timelineRowFold';
 import { isTrustedMindroomAgent, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
 
@@ -79,7 +79,7 @@ export type ThreadTurnFold = {
   /** How many of them are messages, not quiet markers: what the break counts. */
   count: number;
   scheduled?: { firstTs: number; lastTs: number };
-  quiet?: { lastTs: number };
+  quiet?: Pick<QuietUpdateFold, 'lastTs' | 'activity'>;
 };
 
 export type ScheduledTurnRules = {

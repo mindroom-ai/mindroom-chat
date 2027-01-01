@@ -704,6 +704,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
         <TurnBreak
           count={breakFold.count}
           quiet={quiet}
+          activity={turnBreakFold?.quiet?.activity}
           scheduled={scheduledBreak}
           open={!!breakOpen}
           onToggle={() =>

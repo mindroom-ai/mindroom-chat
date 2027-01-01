@@ -38,8 +38,13 @@ export type WorkflowRunShelfGroup = {
 export type WorkflowRunShelfPlan = {
   hiddenEventIds: ReadonlySet<string>;
   byAnchor: ReadonlyMap<string, WorkflowRunShelfGroup>;
+  completedSingleIds: ReadonlySet<string>;
 };
-const NO_SHELVES: WorkflowRunShelfPlan = { hiddenEventIds: new Set(), byAnchor: new Map() };
+const NO_SHELVES: WorkflowRunShelfPlan = {
+  hiddenEventIds: new Set(),
+  byAnchor: new Map(),
+  completedSingleIds: new Set(),
+};
 
 type ShelfRows = {
   roomId: string;
@@ -164,11 +169,13 @@ const groupFinishedRuns = (
 ): WorkflowRunShelfPlan => {
   const hiddenEventIds = new Set<string>();
   const byAnchor = new Map<string, WorkflowRunShelfGroup>();
+  const completedSingleIds = new Set<string>();
   for (const segment of segments) {
     let finished: { member: ShelfMember; run: WorkflowRunView }[] = [];
     const flush = () => {
       const [anchor, second, ...rest] = finished.map(({ member }) => member);
       if (!anchor || !second) {
+        if (anchor?.status === 'completed') completedSingleIds.add(anchor.eventId);
         finished = [];
         return;
       }
@@ -214,7 +221,9 @@ const groupFinishedRuns = (
     }
     flush();
   }
-  return byAnchor.size ? { hiddenEventIds, byAnchor } : NO_SHELVES;
+  return byAnchor.size || completedSingleIds.size
+    ? { hiddenEventIds, byAnchor, completedSingleIds }
+    : NO_SHELVES;
 };
 
 /** Pure row projection: never registers cards with the live store. */

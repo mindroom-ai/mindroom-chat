@@ -505,3 +505,7 @@ In rooms and threads, Chat folds a trusted agent's completed standalone `NO_REPL
 An automated prompt joins only when the very next visible result explicitly names it and both senders are trusted.
 Opening the disclosure restores the original message rows in order and leaves the silent audit details inspectable.
 A subsequent edit that reports a finding restores the visible reply without changing delivery or receipt policy.
+
+In an open thread, the quiet-update planner also groups adjacent routine PR wakes and completed workflow rows when there are at least two updates, including a PR wake.
+It reads the complete structured PR payload, leaves CI failures and change requests visible, and treats a fully completed workflow shelf as one row with multiple workflows.
+The activity disclosure stops at day and opening unread dividers and opens to the original rows without changing workflow shelf grouping.

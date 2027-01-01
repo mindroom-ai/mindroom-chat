@@ -7,6 +7,7 @@ import {
   REACTIVE_TRIGGER_DEDUPE_KEY,
   REACTIVE_TRIGGER_ID_KEY,
   SOURCE_KIND_KEY,
+  classifyPullRequestWake,
   readTriggerWake,
 } from './triggerWake';
 
@@ -267,5 +268,49 @@ describe('readTriggerWake', () => {
       prompt: 'Large webhook\n\n[Message continues in attached file]',
       rawBody: body,
     });
+  });
+});
+
+describe('classifyPullRequestWake', () => {
+  const payload = {
+    source_type: 'github_pr',
+    data: { repo: 'sample/widgets', number: 7, items: [{ type: 'review', state: 'approved' }] },
+  };
+  const content = (body: string) => ({
+    msgtype: 'm.text',
+    body,
+    [SOURCE_KIND_KEY]: 'reactive_trigger',
+  });
+  const fenced = (json: unknown, close = '```\n</untrusted_event_data>') =>
+    `Check whether CI failed or changes were requested.\n<untrusted_event_data>\n\`\`\`json\n${JSON.stringify(json)}\n${close}`;
+
+  it('uses the structured items, not the wording of the prompt', () => {
+    expect(classifyPullRequestWake(content(fenced(payload)))).toBe('routine');
+    expect(classifyPullRequestWake(content('A pull request was updated.'))).toBeUndefined();
+  });
+
+  it.each(['```', '</untrusted_event_data>'])(
+    'rejects a missing fence or closing tag (%s)',
+    (close) => {
+      expect(classifyPullRequestWake(content(fenced(payload, close)))).toBe('non-routine');
+    }
+  );
+
+  it.each([{ items: [null] }, { items: [{ type: 'review' }] }, { items: [] }])(
+    'rejects incomplete item lists (%j)',
+    ({ items }) => {
+      const incomplete = { ...payload, data: { ...payload.data, items } };
+      expect(classifyPullRequestWake(content(fenced(incomplete)))).toBe('non-routine');
+    }
+  );
+
+  it('accepts a direct external PR trigger with a complete payload', () => {
+    expect(
+      classifyPullRequestWake({
+        ...content(fenced({ data: payload.data })),
+        [SOURCE_KIND_KEY]: 'external_trigger',
+        [EXTERNAL_TRIGGER_KIND_KEY]: 'github_pr.pulse',
+      })
+    ).toBe('routine');
   });
 });

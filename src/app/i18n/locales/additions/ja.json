@@ -2239,6 +2239,10 @@
         "earlier_other": "以前のメッセージ {{count}} 件",
         "hide_other": "{{count}} 件のメッセージを非表示"
       },
+      "threadActivityFold": {
+        "prUpdates_other": "{{count}}件のPR更新",
+        "workflows_other": "{{count}}件のワークフロー"
+      },
       "silentRun": {
         "checksOnce": "1 回確認",
         "checks_other": "{{count, number}} 回確認",

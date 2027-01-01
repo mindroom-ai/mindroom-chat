@@ -2269,6 +2269,12 @@
         "hide_one": "Hide {{count}} message",
         "hide_other": "Hide {{count}} messages"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} PR update",
+        "prUpdates_other": "{{count}} PR updates",
+        "workflows_one": "{{count}} workflow",
+        "workflows_other": "{{count}} workflows"
+      },
       "silentRun": {
         "checksOnce": "Checked once",
         "checks_one": "Checked {{count, number}} time",
