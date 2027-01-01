@@ -147,20 +147,18 @@ export function useImageViewerPress({
     },
     onClick(event: MouseEvent<HTMLElement>) {
       const pressed = click.current;
-      const area =
-        event.detail === 0 ? (isPicture(event.target) ? 'image' : undefined) : pressed?.area;
       click.current = undefined;
-      if (area === 'backdrop') {
-        cancelTap();
-        onBackdropTap();
-        return;
-      }
-      if (area !== 'image') return;
       if (event.detail === 0) {
+        if (!isPicture(event.target)) return;
         cancelTap();
         toggleChrome();
-      } else {
-        imageTap(point(event), pressed?.mouse ?? false, event.detail);
+        return;
+      }
+      if (pressed?.area === 'backdrop') {
+        cancelTap();
+        onBackdropTap();
+      } else if (pressed) {
+        imageTap(point(event), pressed.mouse, event.detail);
       }
     },
   };
