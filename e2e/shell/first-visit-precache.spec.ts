@@ -168,6 +168,8 @@ test(
     const username = `precache_${Date.now().toString(36)}`;
     const roomId = await accountWithRoom(username);
 
+    // Measure the startup assets without the optional WebGL animation on the login and splash screens.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     // Every build file the page asks for, from the first request on.
     const requested = new Set<string>();
     page.on('request', (request) => {
@@ -219,8 +221,11 @@ test(
     // see the worker's requests but do fail navigations, so there the page goes offline as it is,
     // through offline mode alone, and the last offline step runs in Chromium only.
     const chromium = browserName === 'chromium';
-    if (chromium) await reloadOffline(context, page);
-    else await context.setOffline(true);
+    if (chromium) {
+      // A normal-motion start must also work offline without that renderer already fetched.
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await reloadOffline(context, page);
+    } else await context.setOffline(true);
     const failedLoad = page.waitForEvent('console', {
       predicate: (message) => message.text().includes('[lazy-part] could not load'),
       timeout: 30_000,
