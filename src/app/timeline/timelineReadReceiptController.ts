@@ -120,7 +120,7 @@ type ReadContext = ReadReceiptControllerOptions;
 // A remote receipt may close the gap even while the reading divider stays detached.
 const seenMarkerId = (
   context: ReadContext,
-  currentMarker = getRoomUnreadInfo(context.room)
+  currentMarker: ReadContext['unreadInfo']
 ): string | undefined =>
   currentMarker?.inLiveTimeline
     ? currentMarker.readUptoEventId
@@ -307,8 +307,10 @@ export const useTimelineReadReceiptController = (
     if (!report || !report.isIntersecting || !atLiveEndRef.current || !readerSees()) return;
     const context = contextRef.current;
     if (context.threadId) readThreadOnceLanded(context, stillReading);
-    else if (context.readsMainTimeline !== false)
-      readRoomOnNextFrame(context, seenMarkerId(context), stillReading);
+    else if (context.readsMainTimeline !== false) {
+      const currentMarker = getRoomUnreadInfo(context.room);
+      readRoomOnNextFrame(context, seenMarkerId(context, currentMarker), stillReading);
+    }
   };
   const observer = useIntersectionObserver(handleAnchorReports, getObserverOptions, getAnchor);
   const readEdgeObserver = useIntersectionObserver(
