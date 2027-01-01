@@ -2437,7 +2437,7 @@
         "summaryPair": "⁨{{pr}}⁩ · ⁨{{workflows}}⁩",
         "groupUpdates_zero": "⁨{{count, number}}⁩ تحديثات",
         "groupUpdates_one": "⁨{{count, number}}⁩ تحديث",
-        "groupUpdates_two": "⁨{{count, number}}⁩ تحديث",
+        "groupUpdates_two": "تحديثان (⁨{{count, number}}⁩)",
         "groupUpdates_few": "⁨{{count, number}}⁩ تحديثات",
         "groupUpdates_many": "⁨{{count, number}}⁩ تحديثًا",
         "groupUpdates_other": "⁨{{count, number}}⁩ تحديث",

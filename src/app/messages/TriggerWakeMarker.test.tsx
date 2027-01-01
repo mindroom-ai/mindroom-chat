@@ -39,6 +39,7 @@ vi.mock('../lib/dom', async () => {
 vi.mock('./TriggerWakeMarker.css', () => ({
   Marker: 'Marker',
   Trigger: 'Trigger',
+  AttentionTrigger: 'AttentionTrigger',
   Title: 'Title',
   Summary: 'Summary',
   Panel: 'Panel',

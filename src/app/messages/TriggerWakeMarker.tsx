@@ -399,14 +399,14 @@ export function TriggerWakeMarker(props: TriggerWakeMarkerProps) {
       {/* eslint-disable-next-line mindroom/no-raw-button -- The quiet-marker fold stays above the independent metadata and copy targets. */}
       <button
         type="button"
-        className={css.Trigger}
+        className={attention ? css.AttentionTrigger : css.Trigger}
         data-message-disclosure-toggle=""
         aria-expanded={expanded}
         aria-controls={expanded ? panelId : undefined}
         onClick={() => setExpanded((value) => !value)}
       >
         <IconBolt size={14} aria-hidden />
-        <Text as="span" size="T200" className={css.Title}>
+        <Text as="span" size="T200" className={attention ? css.Summary : css.Title}>
           {attention ? (
             <>
               <bdi>{revealDirectionControls(`${attention.repo}#${attention.number}`)}</bdi>
