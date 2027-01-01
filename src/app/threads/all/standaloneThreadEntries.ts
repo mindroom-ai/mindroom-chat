@@ -1,8 +1,6 @@
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
-} from '../../event-store/cache/db';
-import {
   getAllThreadsRoomRevision,
   isAllThreadsEventRemoved,
   subscribeAllThreadsInvalidation,

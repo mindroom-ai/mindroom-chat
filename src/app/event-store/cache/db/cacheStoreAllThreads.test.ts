@@ -502,6 +502,28 @@ it('bounds dense marker reads by distinct candidates and still finds a late edit
   expect(get).toHaveBeenCalledWith(key('$edit'));
 });
 
+it('checks uncatalogued keys in bulk without treating a page omission as deletion', async () => {
+  const page = { ...fact('$page', false), activity: 200 };
+  const omitted = fact('$quiet', false);
+  const retained = { ...fact('$retained', false), rootEdit: { eventId: '$gone-edit', ts: 15 } };
+  await save(ORCHARD, page, omitted, retained);
+  const key = (id: string) => buildRedactedRelationMetaKey(ORCHARD, id);
+  await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, meta) => {
+    for (const id of ['$saved-anchor', '$gone-edit', '$live']) meta.put({ metaKey: key(id) });
+  });
+  const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+  const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], {
+    limit: 1,
+    anchors: [{ roomId: ORCHARD, rootId: '$saved-anchor' }],
+    known: () => ({ facts: [omitted, retained], liveIds: ['$live'] }),
+  });
+  expect(facts.get(ORCHARD)).toEqual([page]);
+  const { fence } = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  expect(fence.removed).toEqual(new Set(['$saved-anchor', '$gone-edit', '$live']));
+  for (const id of ['$quiet', '$retained', '$saved-anchor', '$gone-edit', '$live'])
+    expect(get).not.toHaveBeenCalledWith(key(id));
+});
+
 it('notifies sessions without a lease only after all session leases are revoked', () => {
   const first = captureCacheStoreWriteLease('first-global-revoke');
   const second = captureCacheStoreWriteLease('second-global-revoke');

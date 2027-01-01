@@ -1,6 +1,7 @@
 import { MatrixEvent, RelationType, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { startDeepTracePhase } from '../../diagnostics/deepTrace';
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
@@ -203,7 +204,7 @@ export const readCheckpointWindow = async (
     // The window retains only readable copies. Unlike Home it has no subsequent key listener.
     const copies = new Set(valid);
     for (const event of valid) copies.add(event.replacingEvent() ?? event);
-    const held = lane === 'background' && retainedRows?.(room);
+    const held = retainedRows?.(room);
     if (held) {
       // An ID used for anything other than a single root/reply keeps the fresh copy.
       const retained = new Map<string, MatrixEvent | undefined>();
@@ -213,7 +214,10 @@ export const readCheckpointWindow = async (
         for (const [slot, id, edit] of previewPointers(fact)) {
           if (edit) retained.set(edit.eventId, undefined);
           if (!id) continue;
-          const local = row?.fact === fact && !edit && !retained.has(id) ? row.local : undefined;
+          const local =
+            row && !edit && !retained.has(id) && arePlainValuesEqual(row.fact, fact)
+              ? row.local
+              : undefined;
           const event = slot === 'root' || slot === 'reply' ? local?.[slot] : undefined;
           retained.set(id, event?.getId() === id ? event : undefined);
         }

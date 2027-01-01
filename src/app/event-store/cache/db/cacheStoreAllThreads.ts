@@ -211,11 +211,26 @@ export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string
   }
 };
 
+const confirmRemovals = (
+  meta: IDBObjectStore,
+  lease: Lease,
+  ids: ReadonlySet<string>,
+  ready: () => void
+) => {
+  const { roomId, fence } = lease;
+  loadBatchRedactions(meta, roomId, ids, fence.removed, (removed) => {
+    if (removed !== fence.removed && isAllThreadsWriteLeaseCurrent(lease))
+      recordAllThreadsRemovals(lease, removed);
+    ready();
+  });
+};
+
 const checked = (
   meta: IDBObjectStore,
   lease: Lease,
   values: readonly (AllThreadsFact | undefined)[],
-  accept: (valid: (raw?: AllThreadsFact) => AllThreadsFact | undefined) => void
+  accept: (valid: (raw?: AllThreadsFact) => AllThreadsFact | undefined) => void,
+  unchecked?: Set<string>
 ) => {
   const { sessionId, roomId, fence } = lease;
   const prepared = new Map<AllThreadsFact, AllThreadsFact>();
@@ -226,11 +241,9 @@ const checked = (
   }
   const gone = (id: string) => fence.removed.has(id);
   const ids = new Set([...prepared.values()].flatMap(factEventIds));
-  loadBatchRedactions(meta, roomId, ids, fence.removed, (removed) => {
-    // Remember durable removals for stale SDK copies, but validate against the live set:
-    // another removal can be accepted after the durable lookup takes its snapshot.
-    if (removed !== fence.removed && isAllThreadsWriteLeaseCurrent(lease))
-      recordAllThreadsRemovals(lease, removed);
+  if (unchecked) ids.forEach((id) => unchecked.delete(id));
+  // Validate against the live fence, not just this transaction's durable snapshot.
+  confirmRemovals(meta, lease, ids, () => {
     const transitioned = !encrypted && isEncryptedRoom(sessionId, roomId);
     accept((raw) => {
       const fact = raw && (transitioned ? normalizeFact(raw, true) : prepared.get(raw));
@@ -361,6 +374,7 @@ type Query = {
   global?: boolean;
   after?: ThreadFactCursor;
   anchors?: readonly { roomId: string; rootId: string }[];
+  known?: (roomId: string) => { facts: Iterable<AllThreadsFact>; liveIds: Iterable<string> };
 };
 const startKey = (roomId: string, after?: ThreadFactCursor) => {
   if (!after) return [roomId];
@@ -393,13 +407,32 @@ export const loadAllThreadsCheckpoint = async (
   const meta = txn.objectStore(META_STORE);
   const index = meta.index(META_THREAD_INDEX);
   const plaintext = new Set<string>();
+  const unchecked = new Map<string, Set<string>>();
+  const candidates = (roomId: string) => {
+    let ids = unchecked.get(roomId);
+    if (!ids) unchecked.set(roomId, (ids = new Set()));
+    return ids;
+  };
+  if (query.known) {
+    for (const roomId of leases.keys()) {
+      const { facts, liveIds } = query.known(roomId);
+      for (const id of liveIds) if (isEventId(id)) candidates(roomId).add(id);
+      for (const fact of facts) for (const id of factEventIds(fact)) candidates(roomId).add(id);
+    }
+  }
   const anchors = new Map<string, Item>();
   const recent: Item[] = [];
   const validate = (lease: Lease, rows: Row[]) =>
     new Promise<(AllThreadsFact | undefined)[]>((resolve) => {
       const values = rows.map((row) => stored(lease.roomId, row));
       if (values.some((f) => f?.presentation)) plaintext.add(lease.roomId);
-      checked(meta, lease, values, (valid) => resolve(values.map(valid)));
+      checked(
+        meta,
+        lease,
+        values,
+        (valid) => resolve(values.map(valid)),
+        unchecked.get(lease.roomId)
+      );
     });
   let location: AllThreadsLocation | undefined;
   let next: ThreadFactCursor | undefined;
@@ -422,6 +455,7 @@ export const loadAllThreadsCheckpoint = async (
       await Promise.all(
         requested.slice(0, limit).map(async ({ roomId, rootId }) => {
           const lease = leases.get(roomId)!;
+          candidates(roomId).add(rootId);
           const row = await requestResult<Row | undefined>(meta.get(factKey(roomId, rootId)));
           if (!row) return;
           const [fact] = await validate(lease, [row]);
@@ -499,7 +533,23 @@ export const loadAllThreadsCheckpoint = async (
       } else if (!streams.length && !stream.more) next = undefined;
     }
   };
-  await Promise.all([transactionComplete(txn), read()]);
+  const readUncatalogued = async () => {
+    await read();
+    // The scrub may have physically removed a fact or a dependency from the activity index.
+    // Probe only the demanded keys not already checked above, in this same bounded read.
+    await Promise.all(
+      [...unchecked].map(
+        ([id, ids]) =>
+          new Promise<void>((resolve) => {
+            const lease = leases.get(id)!;
+            for (const key of ids) if (lease.fence.removed.has(key)) ids.delete(key);
+            if (ids.size) confirmRemovals(meta, lease, ids, resolve);
+            else resolve();
+          })
+      )
+    );
+  };
+  await Promise.all([transactionComplete(txn), readUncatalogued()]);
   const facts = new Map<string, AllThreadsFact[]>();
   let remaining = limit;
   if (query.global && recent.length > limit - anchors.size)

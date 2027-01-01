@@ -410,6 +410,8 @@ export const createCheckpointRoomReader = (
     const listed = getThreadListRoot(room, id);
     const sdkRoot = getThreadRootCandidate(room, id, thread);
     const liveRoot = sdkRoot ?? listed;
+    // Visibility is reversible and the current SDK event can disagree with a saved copy.
+    if (!indexed && liveRoot?.messageVisibility?.().visible === false) return {};
     const encrypted =
       room.hasEncryptionStateEvent() || liveRoot?.isEncrypted() || restored?.root?.isEncrypted();
     const permitted = (event: MatrixEvent | undefined) =>

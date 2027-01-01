@@ -130,6 +130,9 @@ A paged Space rebuilds its bounded catalogue around saved anchors on remount.
 The current cards, counts and filters use the same entries, including cached-only cards.
 Warm Space counts include the accepted standalone discoveries and require completed search evidence for the requested encrypted rooms.
 Both recheck live entries, SDK changes, room state and receipt boundaries before reusing a card, and still reread stored discoveries on Back.
+The read checks for confirmed removals of retained and live keys missing from its bounded page, including saved anchors, without treating omissions as deletions.
+Current SDK visibility can hide a saved standalone without deleting it.
+On a filtered reveal, the retained search can refresh previews while the catalogue read runs, but only the accepted catalogue certifies search coverage.
 The SDK Room tracks a redaction revision because cached history can redact a placed reply in place without `RoomEvent.Redaction`.
 Only global position is durable.
 Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.

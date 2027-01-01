@@ -126,7 +126,7 @@ export function useAllThreadsCheckpoint({
   const providedEngine = useOptionalSyncEngine();
   const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
   const sessionId = engine?.sessionId;
-  const latest = useLatestRef({ paused, roomById, searchRoomIds });
+  const latest = useLatestRef({ live, paused, roomById, searchRoomIds });
   const opened = useMemo(() => {
     void scopeKey; // Changing scope starts a new mounted visit.
     const { roomById, searchRoomIds } = latest.current;
@@ -134,7 +134,7 @@ export function useAllThreadsCheckpoint({
       visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds),
       reads: new WeakMap<Room, Map<string, string[]>>(),
       wake: undefined as (() => void) | undefined,
-      loading: undefined as boolean | undefined,
+      loading: undefined as 'opening' | 'paging' | false | undefined,
     };
   }, [engine, global, latest, mx, scopeKey, space]);
   const { visit } = opened;
@@ -269,19 +269,21 @@ export function useAllThreadsCheckpoint({
     const { engine, locationLease } = visit;
     if (!sessionId || paused || !roomById.size || !engine || !locationLease) return undefined;
     let work = new AbortController();
+    let warmSearch: AbortController | undefined;
     const current = () =>
       !work.signal.aborted && engine.isStarted() && isCacheStoreWriteLeaseCurrent(locationLease);
     const read = readCheckpointWindow.bind(undefined, mx, sessionId, roomById);
-    const options = () => ({
+    const options = (signal: AbortSignal) => ({
       reads: opened.reads,
       searchRoomIds: visit.searchRooms,
-      signal: work.signal,
+      signal,
     });
-    onSearch.current = () => {
-      work.abort();
-      work = new AbortController();
+    const retainedRows = (room: Room) => {
+      const held = visit.rooms.get(room.roomId);
+      return current() && holdsRoom(mx, held, room) ? held.read() : undefined;
+    };
+    const search = (signal: AbortSignal, publishCoverage: boolean) => {
       if (!visit.placement || !visit.searchRooms?.size) return;
-      const { signal } = work;
       const owners = new Map<string, RoomSnapshot>();
       const retainedFacts = (id: string) => {
         const held = visit.rooms.get(id);
@@ -291,25 +293,35 @@ export function useAllThreadsCheckpoint({
       };
       const owns = (held: RoomSnapshot) =>
         owners.get(held.room.roomId) === held && holdsRoom(mx, held, held.room);
-      const retainedRows = (room: Room) => {
-        const held = visit.rooms.get(room.roomId);
-        return held?.room === room && current() && owns(held) ? held.read() : undefined;
-      };
       void read([], retainedFacts, {
-        ...options(),
+        ...options(signal),
         includeOffscreenSignals: false,
-        retainedRows: global ? retainedRows : undefined,
+        retainedRows: global
+          ? (room) => {
+              const held = visit.rooms.get(room.roomId);
+              return held && owns(held) ? retainedRows(room) : undefined;
+            }
+          : undefined,
       })
         .then(({ events, searched }) => {
           if (!current() || signal.aborted) return;
-          searched?.forEach((id) => {
-            const held = visit.rooms.get(id);
-            if (!held || !owns(held)) searched.delete(id);
-          });
-          visit.completedSearchRooms = searched;
+          if (publishCoverage) {
+            searched?.forEach((id) => {
+              const held = visit.rooms.get(id);
+              if (!held || !owns(held)) searched.delete(id);
+            });
+            visit.completedSearchRooms = searched;
+          }
           if (storeWindow(visit, events, owns)) refreshWindow();
         })
         .catch(() => {});
+    };
+    onSearch.current = () => {
+      warmSearch?.abort();
+      work.abort();
+      work = new AbortController();
+      // An opening retries hydration with the current filter and alone certifies coverage.
+      if (opened.loading !== 'opening') search(work.signal, true);
     };
     const restore = async (after?: ThreadFactCursor) => {
       if (!current()) return;
@@ -318,15 +330,36 @@ export function useAllThreadsCheckpoint({
       const memory = saved?.anchors.length ? checkpointLocation(saved) : undefined;
       const finishRestore = global ? startDeepTracePhase('allThreads.restore') : undefined;
       const catalogueStartedAt = finishRestore ? performance.now() : 0;
+      const liveIds = new Map<string, string[]>();
+      if (!after && visit.placement) {
+        for (const { roomId, threadRootId } of latest.current.live) {
+          const room = roomById.get(roomId);
+          if (!room || !joined(mx, room)) continue;
+          let ids = liveIds.get(roomId);
+          if (!ids) liveIds.set(roomId, (ids = []));
+          ids.push(threadRootId);
+        }
+      }
       const page = await loadAllThreadsCheckpoint(sessionId, [...roomById.keys()], {
         global,
         after,
         limit: after ? THREAD_OVERVIEW_PAGE_SIZE : undefined,
         anchors: after ? undefined : memory?.anchors,
+        known:
+          !after && visit.placement
+            ? (id) => ({
+                liveIds: liveIds.get(id) ?? [],
+                facts: Array.from(
+                  retainedRows(roomById.get(id)!)?.values() ?? [],
+                  ({ fact }) => fact
+                ),
+              })
+            : undefined,
       }).catch((error: unknown) => {
         if (after) throw error;
         return undefined;
       });
+      warmSearch?.abort();
       if (!current() || (!page && visit.placement)) return;
       const location = page?.location;
       const window = !after ? (location?.columns ? location : (memory ?? location)) : undefined;
@@ -338,9 +371,11 @@ export function useAllThreadsCheckpoint({
         // eslint-disable-next-line no-await-in-loop
         hydrated =
           page &&
-          (await read(window?.anchors ?? [], (id) => page.facts.get(id) ?? [], options()).catch(
-            () => undefined
-          ));
+          (await read(window?.anchors ?? [], (id) => page.facts.get(id) ?? [], {
+            ...options(signal),
+            retainedRows:
+              global && visit.placement && visit.searchRooms?.size ? retainedRows : undefined,
+          }).catch(() => undefined));
         if (!current()) return;
       } while (signal.aborted);
       finishRestore?.({
@@ -407,7 +442,7 @@ export function useAllThreadsCheckpoint({
     };
     const load = (after?: ThreadFactCursor): Promise<void> => {
       more.current = undefined;
-      opened.loading = true;
+      opened.loading = after ? 'paging' : 'opening';
       return restore(after).finally(() => {
         if (!after && space && !work.signal.aborted) finishFirstRead(opened);
         if (!current()) return;
@@ -416,10 +451,15 @@ export function useAllThreadsCheckpoint({
         if (visit.next) more.current = () => load(visit.next);
       });
     };
-    // Refresh search on a quiet reveal of a completed opening, not on its initial durable read.
-    if (opened.loading === false && visit.placement && visit.searchRooms?.size) onSearch.current();
+    // Let a quiet reveal refresh retained previews while IndexedDB prepares the catalogue.
+    // This search can supply copies, but never certify the replacement catalogue.
+    if (opened.loading === false && visit.placement && visit.searchRooms?.size) {
+      warmSearch = new AbortController();
+      search(warmSearch.signal, false);
+    }
     void load();
     return () => {
+      warmSearch?.abort();
       work.abort();
       onSearch.current = undefined;
       more.current = undefined;

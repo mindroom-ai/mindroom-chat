@@ -105,7 +105,10 @@ import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
 import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db/cacheStoreGap';
 import { readMetaRecord, updateMetaRecord } from '../../event-store/cache/db/cacheStoreMeta';
 import { buildRedactedRelationMetaKey } from '../../event-store/cache/db/cacheStoreSchema';
-import { SCOPE as CHECKPOINT_SCOPE } from '../../event-store/cache/db/cacheStoreThreadFacts';
+import {
+  factKey,
+  SCOPE as CHECKPOINT_SCOPE,
+} from '../../event-store/cache/db/cacheStoreThreadFacts';
 import { createEngineWriteThrough } from '../../event-store/engine/engineWriteThrough';
 import * as interactionIdle from '../../navigation/interactionIdle';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
@@ -3443,9 +3446,11 @@ it.each(['same wire', 'new unsigned', 'bundled edit', 'missing key', 'missing ci
     });
     const readWindow = windowReader.readCheckpointWindow;
     const background = deferred<ReturnType<typeof readWindow>>();
+    const fresh = deferred<ReturnType<typeof readWindow>>();
     vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation((...args) => {
       const result = readWindow(...args);
       if (args[5]?.includeOffscreenSignals === false) background.resolve(result);
+      else fresh.resolve(result);
       return result;
     });
     const { read: catalogue, release } = holdNextCheckpointRead();
@@ -3468,12 +3473,86 @@ it.each(['same wire', 'new unsigned', 'bundled edit', 'missing key', 'missing ci
       await waitFor(() =>
         expect(read).toHaveBeenCalledWith(SESSION, ORCHARD, ['$root', '$detail'], 'interactive')
       );
+      await act(async () => {
+        await fresh.promise;
+      });
+      if (mode === 'same wire') expect(decrypt).not.toHaveBeenCalled();
     } finally {
       release();
       view.unmount();
     }
   }
 );
+
+it('only accepts filtered warm search coverage from the fresh catalogue', async () => {
+  const {
+    store,
+    wrapper: Wrapper,
+    mx,
+    giveKey,
+    detail,
+    alice,
+  } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.getId() === '$root') giveKey(event);
+  });
+  const publish = vi.spyOn(windowReader, 'storeWindow');
+  let paused = false;
+  const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+    wrapper: ({ children }) => (
+      <Wrapper>
+        <PaneCollapsedContext.Provider value={paused}>{children}</PaneCollapsedContext.Provider>
+      </Wrapper>
+    ),
+  });
+  await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+  const visit = publish.mock.calls[0]![0];
+  expect(visit.completedSearchRooms).toEqual(new Set());
+  paused = true;
+  view.rerender();
+
+  const replacement = { ...detail.event, event_id: '$new-root' };
+  await saveRoomEventsToCache(SESSION, ORCHARD, [replacement]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { id: '$new-root', indexed: true, activity: 200, rootTs: 200, unread: false },
+  ]);
+  decrypt.mockImplementation(async (event) => {
+    if (event.getId() !== '$new-root') giveKey(event);
+  });
+  const readWindow = windowReader.readCheckpointWindow;
+  const preview = deferred<Awaited<ReturnType<typeof readWindow>>>();
+  const finishPreview = deferred<void>();
+  const fresh = deferred<void>();
+  vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation(async (...args) => {
+    const result = await readWindow(...args);
+    if (args[5]?.includeOffscreenSignals === false) {
+      preview.resolve(result);
+      await finishPreview.promise;
+    } else fresh.resolve();
+    return result;
+  });
+  const { release } = holdNextCheckpointRead();
+  try {
+    paused = false;
+    view.rerender();
+    expect((await preview.promise).searched).toEqual(new Set([ORCHARD]));
+    await act(async () => {
+      release();
+      await fresh.promise;
+    });
+    expect(visit.completedSearchRooms).toEqual(new Set());
+    await act(async () => finishPreview.resolve());
+    expect(visit.completedSearchRooms).toEqual(new Set());
+  } finally {
+    release();
+    finishPreview.resolve();
+    view.unmount();
+  }
+});
 
 it.each([
   'people',
@@ -6787,6 +6866,121 @@ it('accepts the durable winner of two competing edits during a warm opening', as
     release();
   }
 });
+
+it.each(['anchor', 'offscreen', 'live'] as const)(
+  'honors a cross-context tombstone after its fact has been physically removed (%s)',
+  async (kind) => {
+    const { room, multi } = coldVisit([ORCHARD], [ORCHARD], true);
+    const id = '$gone';
+    const key = getCrossRoomThreadIndexKey(ORCHARD, id);
+    const survivor = getCrossRoomThreadIndexKey(ORCHARD, '$kept');
+    if (kind === 'live') liveBench(room, id, 'Stale SDK root');
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      fact(id, 'Removed root'),
+      fact('$kept', 'Other root'),
+    ]);
+    if (kind === 'anchor')
+      await saveLocation({
+        scrollTop: 50,
+        anchors: [{ roomId: ORCHARD, rootId: id, offset: 0 }],
+      });
+    const first = multi('all');
+    await waitFor(() => expect(first.result.current.displayKeys).toHaveLength(2));
+    first.unmount();
+
+    // The other context commits the same marker and fact deletion as a scrub, but has its own fence.
+    await updateMetaRecord(SESSION, ORCHARD, CHECKPOINT_SCOPE, (_row, meta) => {
+      meta.put({ metaKey: buildRedactedRelationMetaKey(ORCHARD, id) });
+      meta.delete(factKey(ORCHARD, id));
+      return true;
+    });
+    expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, id)).toBe(false);
+    const { read, release } = holdNextCheckpointRead();
+    const back = multi('all');
+    try {
+      expect(read).toHaveBeenCalledOnce();
+      expect(back.result.current.displayKeys).toContain(key);
+      release();
+      await waitFor(() => expect(back.result.current.displayKeys).toEqual([survivor]));
+      expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, id)).toBe(true);
+      expect(await savedIds(ORCHARD)).toEqual(['$kept']);
+    } finally {
+      release();
+      back.unmount();
+    }
+  }
+);
+
+it.each(['all', 'space'] as const)(
+  'hides and reveals a saved standalone without removing its fact (%s)',
+  async (scope) => {
+    const { room, multi } = coldVisit([ORCHARD], [ORCHARD], true);
+    const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+    const target = new MatrixEvent({ ...root().event, sender: ME });
+    await room.addLiveEvents([target], { addToState: false });
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: ORCHARD,
+        sender: ME,
+        event_id: '$create',
+        type: 'm.room.create',
+        state_key: '',
+        content: { room_version: '11' },
+      }),
+      new MatrixEvent({
+        room_id: ORCHARD,
+        sender: ME,
+        event_id: '$self',
+        type: 'm.room.member',
+        state_key: ME,
+        content: { membership: 'join' },
+      }),
+      new MatrixEvent({
+        room_id: ORCHARD,
+        sender: ME,
+        event_id: '$power',
+        type: 'm.room.power_levels',
+        state_key: '',
+        content: { users: { [ME]: 100 } },
+      }),
+    ]);
+    const setVisibility = (visible: boolean, ts: number) =>
+      room.addLiveEvents(
+        [
+          new MatrixEvent({
+            room_id: ORCHARD,
+            sender: ME,
+            event_id: `$visibility${ts}`,
+            type: 'm.visibility',
+            origin_server_ts: ts,
+            content: {
+              visible,
+              'm.relates_to': { rel_type: 'm.reference', event_id: '$root' },
+            },
+          }),
+        ],
+        { addToState: false }
+      );
+    await save(ORCHARD, 'Saved standalone');
+    const first = multi(scope);
+    await waitFor(() => expect(first.result.current.displayKeys).toEqual([key]));
+    first.unmount();
+
+    await setVisibility(false, 200);
+    expect(target.messageVisibility().visible).toBe(false);
+    const hidden = multi(scope);
+    await waitFor(() => expect(hidden.result.current.checkpoint.restored).toBe(true));
+    expect(hidden.result.current.displayKeys).toEqual([]);
+    hidden.unmount();
+    expect(await savedIds(ORCHARD)).toEqual(['$root']);
+    expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, '$root')).toBe(false);
+
+    await setVisibility(true, 300);
+    expect(target.messageVisibility().visible).toBe(true);
+    const back = multi(scope);
+    await waitFor(() => expect(back.result.current.displayKeys).toEqual([key]));
+  }
+);
 
 it('ignores a delayed catalogue after its client has been replaced', async () => {
   const oldClient = coldVisit([ORCHARD], [ORCHARD], true);

@@ -82,7 +82,8 @@ const createThreadInputsReader = (room: RoomSnapshot['room'], userId: string) =>
     probe[0] = thread?.rootEvent;
     probe[1] = knownRoot;
     probe[2] = knownRoot?.isRedacted();
-    probe[3] = validate ? indexedListedRoot(id) : getThreadListRoot(room, id);
+    const listed = validate ? indexedListedRoot(id) : getThreadListRoot(room, id);
+    probe[3] = listed;
     probe[4] = thread?.serverThreadSummary;
     probe[5] = timeline;
     probe[6] = timeline?.getPaginationToken(Direction.Backward);
@@ -90,6 +91,7 @@ const createThreadInputsReader = (room: RoomSnapshot['room'], userId: string) =>
     probe[8] = thread?.length;
     probe[9] = thread?.events.length;
     probe[10] = isSeenThreadRoot(userId, room.roomId, id);
+    probe[11] = (thread?.rootEvent ?? knownRoot ?? listed)?.messageVisibility?.().visible;
     return probe;
   };
 };
