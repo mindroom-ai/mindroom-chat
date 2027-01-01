@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   createClient,
   EventStatus,
@@ -22,6 +25,7 @@ import {
 import {
   captureAllThreadsWriteLease,
   loadAllThreadsCheckpoint,
+  notifyAllThreadsInvalidation,
   recordAllThreadsRemovals,
   saveAllThreadsFacts,
   subscribeAllThreadsInvalidation,
@@ -39,7 +43,12 @@ import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threa
 import { ENCRYPTED_MESSAGE_PREVIEW } from '../../event-store/threads/threadMessagePreview';
 import { keepNewerEditsOnMappedCopies } from '../../matrix/client/mappedCopyEdits';
 import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
-import { closeClient, markClientDeactivated, onClientClose } from '../../matrix/client/closeClient';
+import {
+  closeClient,
+  markClientDeactivated,
+  notifyRoomAccessRevoked,
+  onClientClose,
+} from '../../matrix/client/closeClient';
 import {
   observeActiveRunsSync,
   MINDROOM_ACTIVE_RUNS_EVENT,
@@ -668,6 +677,66 @@ it('misses an echo already pending when the signal producer starts', async () =>
 const demand = (f: Fixture, audit = vi.fn()) =>
   discovery.reconcileStandaloneRoom(f.room, USER, Date.now(), audit);
 const peek = (f: Fixture, now = Date.now()) => discovery.peekStandaloneRoom(f.room, USER, now);
+
+it('disposes the old discovery generation on hot reload without disturbing the next one', async () => {
+  const { moduleRunnerTransform, transformWithOxc } = await import('vite');
+  const { ESModulesEvaluator, createDefaultImportMeta } = await import('vite/module-runner');
+  const file = join(dirname(fileURLToPath(import.meta.url)), 'standaloneThreadEntries.ts');
+  const source = await readFile(file, 'utf8');
+  const compiled = await transformWithOxc(source, file);
+  const transformed = await moduleRunnerTransform(compiled.code, null, file, source);
+  if (!transformed) throw new Error('Could not transform standalone discovery');
+
+  // Run each copy with its own HMR context but the same SDK and lifecycle dependencies.
+  const load = async () => {
+    const api = {} as typeof discovery;
+    let onDispose: ((data: unknown) => void) | undefined;
+    const hot: Pick<NonNullable<ImportMeta['hot']>, 'dispose'> = {
+      dispose: (callback) => {
+        onDispose = callback;
+      },
+    };
+    const loadImport = (id: string): Promise<unknown> => import(id);
+    await new ESModulesEvaluator().runInlinedModule(
+      {
+        __vite_ssr_exports__: api,
+        __vite_ssr_import__: loadImport,
+        __vite_ssr_dynamic_import__: loadImport,
+        __vite_ssr_exportAll__: (exports: object) => Object.assign(api, exports),
+        __vite_ssr_exportName__: (name, get) => Object.defineProperty(api, name, { get }),
+        __vite_ssr_import_meta__: {
+          ...createDefaultImportMeta(file),
+          hot: hot as NonNullable<ImportMeta['hot']>,
+        },
+      },
+      transformed.code
+    );
+    return { api, dispose: () => onDispose?.({}) };
+  };
+
+  const f = fixture();
+  await f.add(f.root);
+  const old = await load();
+  const accepted = old.api.reconcileStandaloneRoom(f.room, USER, NOW, vi.fn());
+  expect(accepted?.entries.map(({ threadRootId }) => threadRootId)).toEqual(['$root']);
+  expect(old.api.peekStandaloneRoom(f.room, USER, NOW)).toBe(accepted);
+
+  old.dispose();
+  expect.soft(old.api.peekStandaloneRoom(f.room, USER, NOW)?.entries).toBeUndefined();
+  expect.soft(old.api.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(false);
+  const roomLookup = vi.spyOn(f.mx, 'getRoom');
+  notifyAllThreadsInvalidation(createSessionId(f.mx.getHomeserverUrl(), USER), f.room.roomId);
+  expect.soft(roomLookup).not.toHaveBeenCalled();
+
+  const next = await load();
+  const fresh = next.api.reconcileStandaloneRoom(f.room, USER, NOW, vi.fn());
+  expect(fresh?.entries).toEqual(accepted?.entries);
+  expect(fresh).not.toBe(accepted);
+  old.dispose();
+  expect(next.api.peekStandaloneRoom(f.room, USER, NOW)).toBe(fresh);
+  notifyRoomAccessRevoked(f.mx, f.room);
+  expect(next.api.peekStandaloneRoom(f.room, USER, NOW)).toBeUndefined();
+});
 
 it('shares one accepted room but never crosses a session', async () => {
   const f = fixture(false);

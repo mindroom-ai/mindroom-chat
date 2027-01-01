@@ -278,6 +278,10 @@ type ClientDemand = {
   dispose: () => void;
 };
 const demands = new WeakMap<MatrixClient, ClientDemand>();
+const hotDisposers = import.meta.hot ? new Set<() => void>() : undefined;
+import.meta.hot?.dispose(() => {
+  hotDisposers?.forEach((dispose) => dispose());
+});
 
 /** Revocation releases the previous rows and any scan running under the revoked room token. */
 export const invalidateStandaloneRoom = (room: Room): void => {
@@ -304,6 +308,7 @@ const startDemand = (mx: MatrixClient, userId: string): ClientDemand => {
   });
   let stopDeactivate = () => {};
   const dispose = () => {
+    hotDisposers?.delete(dispose);
     revoke();
     if (demands.get(mx) === generation) demands.delete(mx);
     stopRoomAccess();
@@ -318,6 +323,7 @@ const startDemand = (mx: MatrixClient, userId: string): ClientDemand => {
     dispose,
   };
   demands.set(mx, generation);
+  hotDisposers?.add(dispose);
   stopDeactivate = onClientDeactivate(mx, dispose);
   return generation;
 };
