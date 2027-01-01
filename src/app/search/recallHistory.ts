@@ -1058,14 +1058,18 @@ export function startRecallHistory(
   };
   const hasOverlay = (scan: RoomScan, id: string) =>
     scan.masked.has(id) || keywordKeys(scan.room.roomId, id).some((key) => entries.has(key));
+  const readDiskEntries = (
+    store: RecallKeywordHistoryAccess,
+    manifests: ReadonlyMap<string, string>,
+    keys: string[]
+  ) => store.hydrateWinners(manifests, keys, () => undefined, false);
   const diskEntries = (scan: RoomScan, ids: string[], epoch?: string) => {
     const disk = scan.disk!;
     const roomId = scan.room.roomId;
-    return disk.store.hydrateWinners(
+    return readDiskEntries(
+      disk.store,
       new Map([[roomId, epoch ?? disk.state.epoch]]),
-      ids.flatMap((id) => keywordKeys(roomId, id)),
-      () => undefined,
-      false
+      ids.flatMap((id) => keywordKeys(roomId, id))
     );
   };
   const verifyHeld = async (scan: RoomScan, ids?: ReadonlySet<string>) => {
@@ -1730,6 +1734,30 @@ export function startRecallHistory(
     };
     return { store, manifests, accept, selected };
   };
+  const verify = async (candidates: Iterable<RecallEntry>) => {
+    const wanted = [...candidates].filter(current);
+    const durable = wanted.filter((entry) => entries.get(entry.key) !== entry);
+    if (durable.length) {
+      const { store, manifests } = storageSnapshot();
+      // A held manifest admits this room, not this revision: peer writes can keep the epoch.
+      try {
+        const rows =
+          store &&
+          (await readDiskEntries(
+            store,
+            manifests,
+            durable.map(({ key }) => key)
+          ));
+        for (const entry of durable)
+          if (!sameEntry(entry, rows?.get(entry.key))) hydrated.delete(entry);
+      } catch {
+        return new Set(
+          wanted.filter((entry) => entries.get(entry.key) === entry && current(entry))
+        );
+      }
+    }
+    return new Set(wanted.filter(current));
+  };
   const search = async (query: RecallQuery, titlesOnly: boolean, activate = false) => {
     if (!keywordActive()) return undefined;
     await revalidateMembership();
@@ -1865,6 +1893,7 @@ export function startRecallHistory(
     semanticCurrent,
     search,
     resolve,
+    verify,
     semanticRooms,
     semanticCandidates,
     revalidateMembership,

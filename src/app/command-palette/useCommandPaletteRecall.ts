@@ -5,7 +5,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMemberDisplayName } from '../matrix/room';
 import { useRecallRuntime } from '../search/RecallFeature';
 import { makeHighlightRegex } from '../search/highlightRegex';
-import type { RecallEntry } from '../search/recallHistory';
+import type { RecallEntry, RecallHistory } from '../search/recallHistory';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
 import {
   recallMatchRanges,
@@ -55,45 +55,54 @@ const excerpt = (text: string, ranges: TextRange[], phrase: string[]) => {
   };
 };
 
-function keepWinner(
-  key: string,
-  previous: ReadonlyMap<string, RecallEntry> | undefined,
-  next: Map<string, RecallEntry>,
-  current: (entry: RecallEntry) => boolean
-) {
-  const entry = previous?.get(key);
-  if (!entry || !current(entry)) return false;
-  next.set(key, entry);
-  if (entry.kind === 'message') {
-    const root = entry.threadRootId ?? entry.eventId;
-    for (const kind of ['title', 'message'] as const) {
-      const id = recallTargetKey(kind, entry.roomId, root);
-      const context = previous?.get(id);
-      if (context && !next.has(id) && current(context)) next.set(id, context);
-    }
-  }
-  return true;
+function contextKeys(entry: RecallEntry) {
+  if (entry.kind !== 'message') return [];
+  const root = entry.threadRootId ?? entry.eventId;
+  return [
+    recallTargetKey('title', entry.roomId, root),
+    ...(root === entry.eventId ? [] : [recallTargetKey('message', entry.roomId, root)]),
+  ];
 }
 
-function mergeWinners<R extends RecallRank>(
+async function mergeWinners<R extends RecallRank>(
   ranks: R[],
   previous: { ranks: R[]; entries: Map<string, RecallEntry> } | undefined,
   entries: Map<string, RecallEntry>,
-  current: (entry: RecallEntry) => boolean,
+  history: RecallHistory,
   limit: number,
-  canKeep?: (key: string, entry?: RecallEntry) => boolean
+  canKeep?: (key: string, entry: RecallEntry) => boolean
 ) {
-  const next = new Map(ranks.map((hit) => [hit.key, hit]));
-  for (const hit of previous?.ranks ?? []) {
-    if (next.size >= limit) break;
-    if (
-      !next.has(hit.key) &&
-      (!canKeep || canKeep(hit.key, previous?.entries.get(hit.key))) &&
-      keepWinner(hit.key, previous?.entries, entries, current)
-    )
-      next.set(hit.key, hit);
+  if (!previous || ranks.length >= limit) return ranks;
+  const fresh = new Set(ranks.map(({ key }) => key));
+  const candidates = new Map<string, RecallEntry>();
+  const carry = previous.ranks.filter(({ key }) => {
+    const entry = previous.entries.get(key);
+    if (!entry || fresh.has(key) || !history.current(entry) || (canKeep && !canKeep(key, entry)))
+      return false;
+    candidates.set(key, entry);
+    for (const id of contextKeys(entry)) {
+      const context = previous.entries.get(id);
+      if (context && !entries.has(id)) candidates.set(id, context);
+    }
+    return true;
+  });
+  if (!carry.length) return ranks;
+  const verified = await history.verify(candidates.values());
+  const next = [...ranks];
+  const retain = (key: string) => {
+    const entry = candidates.get(key);
+    if (!entry || !verified.has(entry) || !history.current(entry)) return undefined;
+    entries.set(key, entry);
+    return entry;
+  };
+  for (const hit of carry) {
+    if (next.length >= limit) break;
+    const entry = retain(hit.key);
+    if (!entry) continue;
+    next.push(hit);
+    for (const id of contextKeys(entry)) if (!entries.has(id)) retain(id);
   }
-  return [...next.values()];
+  return next;
 }
 
 type QueryKey = object;
@@ -125,6 +134,8 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const refresh = useRef<() => void>(undefined);
   const latestRevision = useEffectEvent(() => revision);
   const latestWarming = useEffectEvent(() => coverage?.warming ?? false);
+  const previousLexical = useEffectEvent(() => (lexical?.key === key ? lexical : undefined));
+  const previousSemantic = useEffectEvent(() => (semantic?.scope === scope ? semantic : undefined));
   const [unavailable, setUnavailable] = useState<QueryKey>();
   const open = useOpenSearchResult();
   const read = useMemo(() => {
@@ -191,25 +202,20 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       // A peer or overlay can change a winner between reads. Re-rank to fill the cutoff,
       // rather than showing mismatched text or silently dropping a still-matching winner.
       if (retry && rerank) return search(false);
-      setLexical((previous) => ({
-        key,
-        ranks: mergeWinners(
-          ranks,
-          previous?.key === key ? previous : undefined,
-          entries,
-          history.current,
-          100,
-          (id, entry) => {
-            const read = checked.get(id);
-            return (
-              !checked.has(id) ||
-              (!!read && read.stamp === entry?.stamp && read.timestamp === entry.timestamp)
-            );
-          }
-        ),
+      const next = await mergeWinners(
+        ranks,
+        previousLexical(),
         entries,
-        warming,
-      }));
+        history,
+        100,
+        (id, entry) => {
+          const read = checked.get(id);
+          return (
+            !checked.has(id) || (read?.stamp === entry.stamp && read.timestamp === entry.timestamp)
+          );
+        }
+      );
+      if (current) setLexical({ key, ranks: next, entries, warming });
     };
     void search(true);
     return () => {
@@ -243,19 +249,10 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       if (running || controller.signal.aborted || scanned === latestRevision()) return;
       scanned = latestRevision();
       running = meaning
-        .rank(vector.value, controller.signal, (ranks, entries) => {
+        .rank(vector.value, controller.signal, async (ranks, entries) => {
           if (controller.signal.aborted) return;
-          setSemantic((previous) => ({
-            scope,
-            ranks: mergeWinners(
-              ranks,
-              previous?.scope === scope ? previous : undefined,
-              entries,
-              history.current,
-              50
-            ),
-            entries,
-          }));
+          const next = await mergeWinners(ranks, previousSemantic(), entries, history, 50);
+          if (!controller.signal.aborted) setSemantic({ scope, ranks: next, entries });
         })
         .finally(() => {
           running = undefined;
@@ -307,15 +304,19 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
     const select: OpenRecall = async (isCurrent = () => true) => {
       await history.revalidateMembership();
       if (!isCurrent()) return false;
-      const opened = await open(
-        entry.roomId,
-        {
-          mainEventId: entry.eventId,
-          threadRootId,
-          ...(entry.kind === 'title' ? { threadTitle: true } : {}),
-        },
-        { knownTarget: true, authorize: () => isCurrent() && history.current(entry) }
-      );
+      const verified = await history.verify([entry]);
+      if (!isCurrent()) return false;
+      const opened =
+        verified.has(entry) &&
+        (await open(
+          entry.roomId,
+          {
+            mainEventId: entry.eventId,
+            threadRootId,
+            ...(entry.kind === 'title' ? { threadTitle: true } : {}),
+          },
+          { knownTarget: true, authorize: () => isCurrent() && history.current(entry) }
+        ));
       if (!opened && isCurrent()) setUnavailable(key);
       return opened;
     };

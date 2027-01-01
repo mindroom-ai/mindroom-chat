@@ -110,6 +110,7 @@ const renderRecall = (
     },
     resolve: async (keys) =>
       new Map(keys.flatMap((key) => (entries.has(key) ? [[key, entries.get(key)!] as const] : []))),
+    verify: async (candidates) => new Set([...candidates].filter(history.current)),
     revalidateMembership: async () => true,
     semanticRooms: () => [],
     semanticCandidates: async () => ({ entries: [], next: undefined }),
@@ -206,15 +207,16 @@ describe('Related refresh', () => {
       status: () => ({ state: undefined, ready: true, count: 1, cacheLimited: false }),
       query: vi.fn(async () => Float32Array.of(1)),
       rank: (_, signal, publish) =>
-        new Promise<void>((resolve) =>
+        new Promise<void>((resolve, reject) =>
           scans.push({
             signal,
             finish: (...entries) => {
-              publish(
-                entries.map(({ key }) => ({ key, start: 0 })),
-                new Map(entries.map((entry) => [entry.key, entry]))
-              );
-              resolve();
+              Promise.resolve(
+                publish(
+                  entries.map(({ key }) => ({ key, start: 0 })),
+                  new Map(entries.map((entry) => [entry.key, entry]))
+                )
+              ).then(resolve, reject);
             },
           })
         ),
@@ -634,6 +636,25 @@ it.each([
   expect(result.current.recall?.note).toBe(
     !cancelled && removed ? 'recall.messageUnavailable' : undefined
   );
+});
+
+it('does not navigate or show an unavailable note after cancellation during winner verification', async () => {
+  const { history, result } = renderRecall([]);
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  const select = result.current.recall!.items[0]!.openRecall!;
+  const before = result.current.location.pathname;
+  const verdict = deferred<Set<RecallEntry>>();
+  const verify = vi.spyOn(history, 'verify').mockReturnValue(verdict.promise);
+  let current = true;
+  const opening = select(() => current);
+  await vi.waitFor(() => expect(verify).toHaveBeenCalledExactlyOnceWith([reply]));
+  current = false;
+  await act(async () => {
+    verdict.resolve(new Set([reply]));
+    expect(await opening).toBe(false);
+  });
+  expect(result.current.location.pathname).toBe(before);
+  expect(result.current.recall?.note).toBeUndefined();
 });
 
 it('drops stale context immediately without falling back to another room', async () => {

@@ -82,6 +82,7 @@ import { RecallFeature, rememberRecallProvider, useRecallRuntime } from './Recal
 import * as recallRuntime from './RecallFeature';
 import { clearRecallSettings, recallSettingsKey } from './recallSettingsStorage';
 import { parseRecallQuery } from './recallIndex';
+import type { RecallMeaning } from './recallMeaning';
 import { recallKeywordConsent, setRecallSettings, type RecallApproval } from './recallSettings';
 import { DISK_PAGE, startRecallHistory } from './recallHistory';
 import { recallTargetKey } from '../event-store/cache/keywordEntries';
@@ -774,6 +775,10 @@ it.each([true, false])(
       expect(held).toBe(history.entries.get(keptKey));
       expect(history.current(held)).toBe(true);
       const access = store.RecallKeywordHistoryAccess.prototype;
+      const ramReads = vi.spyOn(access, 'hydrateWinners');
+      expect(await history.verify([held])).toEqual(new Set([held]));
+      expect(ramReads).not.toHaveBeenCalled();
+      ramReads.mockRestore();
       const hydrate = access.hydrateWinners;
       const proof = identical
         ? undefined
@@ -804,8 +809,10 @@ it.each([true, false])(
       expect(history.current(durable)).toBe(true);
       expect(await searchRanks(history, query, false)).toMatchObject([{ key: keptKey }]);
       expect(history.current(held)).toBe(identical);
+      expect((await history.verify([held])).has(held)).toBe(identical);
       await deleteRoomEventsFromCache(session, active, [kept.event_id]);
       expect(history.current(held)).toBe(false);
+      expect((await history.verify([held])).size).toBe(0);
     } finally {
       history.stop();
     }
@@ -893,6 +900,141 @@ it('keeps held palette winners in order across unrelated room work, but not acro
     history.stop();
   }
 });
+
+it.each(['keywords', 'meaning', 'activation'] as const)(
+  'rechecks held palette authority after missed peer redaction (%s)',
+  async (mode) => {
+    const session = `persistent-palette-missed-redaction-${mode}`;
+    const { mx } = fakeClient([quiet, active]);
+    const root = raw(quiet, '$root', 'archive thread opening');
+    const title = 'Old heading';
+    const thread = { 'm.relates_to': { rel_type: 'm.thread', event_id: root.event_id } };
+    const notice = {
+      ...raw(quiet, '$title', title),
+      content: {
+        msgtype: 'm.notice',
+        body: title,
+        'io.mindroom.thread_summary': { version: 1, summary: title },
+        ...thread,
+      },
+    };
+    const reply = raw(quiet, '$keep', 'walrus at the pier');
+    const victim = raw(quiet, '$victim', 'walrus under the pier');
+    const fresh = raw(active, '$fresh', 'walrus above the pier');
+    const key = (row: typeof root) => recallTargetKey('message', row.room_id, row.event_id);
+    const kept = key(reply);
+    const erased = key(victim);
+    const newKey = key(fresh);
+    await saveRoomEventsToCacheCommitted(session, quiet, [
+      root,
+      notice,
+      { ...reply, content: { ...reply.content, ...thread } },
+      victim,
+    ]);
+    const history = start(mx, session);
+    let revision = 0;
+    const meaning: RecallMeaning | undefined =
+      mode === 'meaning'
+        ? {
+            requestConnection: vi.fn(),
+            ready: vi.fn(),
+            failure: vi.fn(),
+            put: vi.fn(),
+            promote: vi.fn(),
+            remove: vi.fn(),
+            historyChanged: vi.fn(),
+            stop: vi.fn(),
+            status: () => ({ state: undefined, ready: true, count: 2, cacheLimited: false }),
+            query: async () => Float32Array.of(1),
+            rank: async (_query, _signal, publish) => {
+              // Model a new ranking below whose cutoff the surviving reply now falls.
+              const keys = revision ? [newKey, erased] : [kept, erased];
+              const entries = await history.resolve(keys, true);
+              await publish(
+                keys.filter((key) => entries.has(key)).map((key) => ({ key, start: 0 })),
+                entries
+              );
+            },
+          }
+        : undefined;
+    vi.spyOn(recallRuntime, 'useRecallRuntime').mockImplementation(() => ({
+      runtime: { history, meaning },
+      revision,
+    }));
+    await settled(history);
+    const query = parseRecallQuery(meaning ? 'sea mammal' : 'walrus');
+    const palette = renderHook(() => useCommandPaletteRecall(query, true, false), {
+      wrapper: wrapRecall(mx, false),
+    });
+    const items = () => palette.result.current?.items ?? [];
+    const label = () => items().find(({ id }) => id === kept);
+    const redact = (id: string) => ({
+      ...raw(quiet, `$redact-${id}`, ''),
+      type: 'm.room.redaction',
+      redacts: id,
+    });
+    const peer = async (ids: string[]) => {
+      const missed = vi
+        .spyOn(historyChanges, 'notifyHistoryCacheChange')
+        .mockImplementation(() => {});
+      try {
+        await saveRoomEventsToCacheCommitted(session, quiet, ids.map(redact));
+        await seedHistory(fakeClient([quiet]).mx, session);
+      } finally {
+        missed.mockRestore();
+      }
+    };
+    try {
+      await waitFor(() =>
+        expect(
+          items()
+            .map(({ id }) => id)
+            .sort()
+        ).toEqual([kept, erased].sort())
+      );
+      expect(label()).toMatchObject({ threadName: title });
+      expect(history.entries.size).toBe(0);
+      const open = items().find(({ id }) => id === erased)!.openRecall!;
+      const disk = (await store.openRecallKeywordHistory(session))!;
+      const [before] = await disk.roomWork(quiet, 1);
+      await peer([victim.event_id, notice.event_id]);
+      expect((await disk.roomWork(quiet, 1))[0]).toMatchObject({ epoch: before?.epoch });
+      if (mode === 'activation') {
+        // No revision, rerank, or notification had a chance to remove the old row first.
+        expect(items().some(({ id }) => id === erased)).toBe(true);
+        const hydrate = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'hydrateWinners');
+        await act(async () => expect(await open()).toBe(false));
+        expect(items().map(({ id }) => id)).toEqual([kept]);
+        expect(palette.result.current?.note).toBe('recall.messageUnavailable');
+        await act(async () => expect(await label()!.openRecall!()).toBe(true));
+        expect(hydrate.mock.calls.map(([, keys]) => keys)).toEqual([[erased], [kept]]);
+        return;
+      }
+      await saveRoomEventsToCacheCommitted(session, active, [fresh]);
+      await vi.waitFor(async () => {
+        const ranks = await searchRanks(history, parseRecallQuery('walrus'), false);
+        expect(ranks?.map(({ key }) => key).sort()).toEqual([kept, newKey].sort());
+      });
+      revision++;
+      palette.rerender();
+      await waitFor(() => {
+        expect(
+          items()
+            .map(({ id }) => id)
+            .sort()
+        ).toEqual([kept, newKey].sort());
+        expect(label()).toMatchObject({ threadName: root.content.body });
+      });
+      await peer([root.event_id]);
+      revision++;
+      palette.rerender();
+      await waitFor(() => expect(label()).toMatchObject({ threadName: '' }));
+    } finally {
+      palette.unmount();
+      history.stop();
+    }
+  }
+);
 
 it('keeps encrypted RAM search through peer plaintext scrubs but invalidates stale plaintext authority and revocation', async () => {
   const session = 'persistent-peer-scrub';

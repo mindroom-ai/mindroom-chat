@@ -494,7 +494,7 @@ export function createRecallMeaning(
     rank: async (
       query: Float32Array,
       signal: AbortSignal,
-      publish: (ranks: RecallRank[], entries: Map<string, RecallEntry>) => void
+      publish: (ranks: RecallRank[], entries: Map<string, RecallEntry>) => void | Promise<void>
     ) => {
       const model = provider;
       const allowed = () =>
@@ -581,7 +581,7 @@ export function createRecallMeaning(
           true
         );
         if (allowed() && baseAuthority())
-          publish(
+          await publish(
             best.filter(({ key }) => {
               const entry = entries.get(key);
               return (
