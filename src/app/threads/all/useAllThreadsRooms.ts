@@ -246,9 +246,10 @@ export const useAllThreadsRooms = (
       conversationRooms.some((room) => hasActiveRoomMindroomAgent(room))
     );
   }, [conversationRooms, metaVersion, rooms, trustVersion]);
-  const latest = useRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById, standalone });
+  const input = { roomById, visibleIdSet, directIds, rawDirects, roomsById, standalone, ownBatch };
+  const latest = useRef(input);
   useLayoutEffect(() => {
-    latest.current = { roomById, visibleIdSet, directIds, rawDirects, roomsById, standalone };
+    latest.current = input;
   });
   const onDirectSummary = useRef<(room: Room) => void>(undefined);
 
@@ -549,15 +550,29 @@ export const useAllThreadsRooms = (
     return () => cleanups.forEach((cleanup) => cleanup());
   }, [activation, directIds, mx, passive, roomById]);
 
-  // Recheck before paint once per connection or eligible room set, not after publishing a
-  // one-shot result that the owner cannot certify for later reuse.
+  // Keep warm reconnects and changes to an active list in layout, but defer the first cold scan.
   useLayoutEffect(() => {
-    if (!discovers) return;
     const active = connection.current;
-    const accepted = active?.batch?.entries;
-    active?.reconcile(
+    if (!discovers || active?.activation !== activation) return;
+    const prior = active.batch ?? latest.current.ownBatch;
+    if (roomById.size && !prior?.roomById.size && !hasAcceptedStandaloneDemand(mx, myUserId))
+      return;
+    const accepted = active.batch?.entries;
+    active.reconcile(
       accepted && [...roomById.keys()].filter((id) => accepted.get(id)?.room !== roomById.get(id))
     );
+  }, [activation, discovers, mx, myUserId, roomById]);
+
+  // A layout attempt owns its exact room set even when the evidence is still pending.
+  useEffect(() => {
+    const active = connection.current;
+    if (
+      discovers &&
+      active?.activation === activation &&
+      latest.current.roomById === roomById &&
+      active.batch?.roomById !== roomById
+    )
+      active.reconcile();
   }, [activation, discovers, roomById]);
 
   useEffect(() => {

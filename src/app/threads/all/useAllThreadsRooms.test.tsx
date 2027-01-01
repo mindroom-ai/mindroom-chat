@@ -215,6 +215,47 @@ const addRoot = (room: Room, id: string) => {
   return event;
 };
 
+it.each(['initial catalogue', 'empty catalogue'] as const)(
+  'defers the first room scan to a passive effect from an %s, but rechecks a warm return in layout',
+  (catalogue) => {
+    const { mx, makeRoom } = continuityClient();
+    const room = makeRoom('!first:example.org');
+    addRoot(room, '$first');
+    const visits = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
+    const store = createStore();
+    const setRooms = (rooms: string[]) => store.set(allRoomsAtom, { type: 'INITIALIZE', rooms });
+    setRooms(catalogue === 'initial catalogue' ? [room.roomId] : []);
+    const frames: { scans: number; parked: boolean; roots: string[] | undefined }[] = [];
+    const List = () => {
+      const { roomById, standalone, listActivationPending } = useAllThreadsRooms(ALL_THREADS_SCOPE);
+      useLayoutEffect(() => {
+        if (!roomById.has(room.roomId)) return;
+        frames.push({
+          scans: visits.mock.calls.length,
+          parked: listActivationPending,
+          roots: standalone.get(room.roomId)?.entries.map(({ threadRootId }) => threadRootId),
+        });
+      });
+      return null;
+    };
+    const wrapper = roomsWrapper(store, mx);
+    const view = render(<List />, { wrapper });
+    if (catalogue === 'empty catalogue') act(() => setRooms([room.roomId]));
+    expect(frames[0]).toMatchObject({ scans: 0, parked: false });
+    expect(frames.at(-1)?.roots).toEqual(['$first']);
+    expect(visits).toHaveBeenCalledOnce();
+
+    view.unmount();
+    addRoot(room, '$new');
+    frames.length = 0;
+    visits.mockClear();
+    render(<List />, { wrapper });
+    expect(frames[0]?.scans).toBe(1);
+    expect(frames.at(-1)?.roots).toEqual(['$first', '$new']);
+    expect(visits).toHaveBeenCalledOnce();
+  }
+);
+
 it.each(['before debounce', 'before subscribe', 'several batches'] as const)(
   'reconciles only changed rooms on Activity reveal (%s)',
   (change) => {
