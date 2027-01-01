@@ -9,6 +9,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { useEffect } from 'react';
+import { notifyRoomAccessRevoked } from '../client/closeClient';
 import { StateEvent } from '../types/room';
 import { matchesEnum } from '../../lib/matchesEnum';
 
@@ -26,17 +27,19 @@ const successorOf = (room: Room): string | undefined => {
   return typeof roomId === 'string' && roomId && roomId !== room.roomId ? roomId : undefined;
 };
 
-/** The rooms of `mx` whose tombstone names a room the account has joined. */
-export const findReplacedRooms = (mx: MatrixClient): Set<string> => {
-  const replaced = new Set<string>();
-  mx.getRooms().forEach((room) => {
-    const successor = successorOf(room);
-    if (successor && matchesEnum(mx.getRoom(successor)?.getMyMembership(), KnownMembership.Join)) {
-      replaced.add(room.roomId);
-    }
-  });
-  return replaced;
+export const isRoomReplacedOnClient = (room: Room, mx: MatrixClient): boolean => {
+  const successor = successorOf(room);
+  return !!successor && matchesEnum(mx.getRoom(successor)?.getMyMembership(), KnownMembership.Join);
 };
+
+/** The rooms of `mx` whose tombstone names a room the account has joined. */
+export const findReplacedRooms = (mx: MatrixClient): Set<string> =>
+  new Set(
+    mx
+      .getRooms()
+      .filter((room) => isRoomReplacedOnClient(room, mx))
+      .map((room) => room.roomId)
+  );
 
 const sameRooms = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size === b.size && [...a].every((roomId) => b.has(roomId));
@@ -55,6 +58,10 @@ export const useBindReplacedRoomsAtom = (mx: MatrixClient): void => {
         scheduled = false;
         if (stopped) return;
         const next = findReplacedRooms(mx);
+        for (const id of next) {
+          const room = mx.getRoom(id);
+          if (room) notifyRoomAccessRevoked(mx, room);
+        }
         setReplaced((current) => (sameRooms(current, next) ? current : next));
       });
     };

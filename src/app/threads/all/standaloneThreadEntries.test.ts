@@ -3,6 +3,7 @@ import {
   createClient,
   EventStatus,
   MatrixEvent,
+  MatrixEventEvent,
   RoomEvent,
   SyncState,
   ClientEvent,
@@ -14,11 +15,25 @@ import { DuplicateStrategy } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { SyncApi } from 'matrix-js-sdk/lib/sync';
 import { afterEach, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import {
+  captureCacheStoreWriteLease,
+  revokeCacheStoreWrites,
+  revokeRoomCacheStoreWrites,
+} from '../../event-store/cache/db';
+import {
+  recordAllThreadsRemovals,
+  scrubAllThreadsPlaintext,
+} from '../../event-store/cache/db/cacheStoreAllThreads';
+import { createSyncEngine } from '../../event-store/engine';
+import { createSessionId } from '../../matrix/session/sessions';
+import { useBindArchivedRoomsAtom } from '../../matrix/state/archivedRooms';
+import { useBindReplacedRoomsAtom } from '../../matrix/state/replacedRooms';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import { keepNewerEditsOnMappedCopies } from '../../matrix/client/mappedCopyEdits';
 import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
-import { closeClient, onClientClose } from '../../matrix/client/closeClient';
+import { closeClient, markClientDeactivated, onClientClose } from '../../matrix/client/closeClient';
 import {
   observeActiveRunsSync,
   MINDROOM_ACTIVE_RUNS_EVENT,
@@ -147,6 +162,7 @@ const fixture = (track = true) => {
 afterEach(() => {
   clients.splice(0).forEach(closeClient);
   clearSeenThreadRoots(USER);
+  setKnownMindroomAgents(USER, new Set());
   resetPendingThreadTagsForTests();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -647,4 +663,277 @@ it('sets the first of the schedule and run deadlines without relying on a timer'
   expect(f.read()?.clock.nextExpiryTs).toBe(NOW + 10);
   vi.setSystemTime(NOW + 10);
   expect(f.read()?.clock.nextExpiryTs).toBe(RUN_DEADLINE);
+});
+
+const demand = (f: Fixture, audit = vi.fn()) =>
+  discovery.reconcileStandaloneRoom(f.room, USER, Date.now(), audit);
+const peek = (f: Fixture, now = Date.now()) => discovery.peekStandaloneRoom(f.room, USER, now);
+
+it('shares one accepted room but never crosses a session', async () => {
+  const f = fixture(false);
+  await f.add(f.root);
+  const on = vi.spyOn(f.mx, 'on');
+  const scan = vi.spyOn(f.room.getLiveTimeline().getEvents(), 'forEach');
+  expect(peek(f)).toBeUndefined();
+  expect(on).not.toHaveBeenCalled();
+  expect(scan).not.toHaveBeenCalled();
+  const first = demand(f);
+  expect(first?.entries.map(({ key }) => key)).toEqual([
+    index.getCrossRoomThreadIndexKey(f.room.roomId, '$root'),
+  ]);
+  expect(demand(f)).toBe(first);
+  expect(peek(f)).toBe(first);
+  expect(scan).toHaveBeenCalledTimes(1);
+  const other = fixture();
+  expect(other.room.roomId).toBe(f.room.roomId);
+  expect(peek(other)).toBeUndefined();
+  expect(discovery.peekStandaloneRoom(f.room, WRITER, NOW)).toBeUndefined();
+  const replacement = f.makeRoom(f.room.roomId);
+  expect(peek(f)).toBeUndefined();
+  expect(discovery.peekStandaloneRoom(replacement, USER, NOW)).toBeUndefined();
+  expect(demand(f)).toBeUndefined();
+});
+
+it('a miss is not an empty result', async () => {
+  const f = fixture(false);
+  expect(peek(f)).toBeUndefined();
+  expect(discovery.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(false);
+  const empty = demand(f);
+  expect(empty?.entries).toEqual([]);
+  expect(peek(f)).toBe(empty);
+  expect(discovery.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(true);
+  await f.add(f.root);
+  expect(peek(f)).toBeUndefined();
+  expect(demand(f)?.entries.map(({ threadRootId }) => threadRootId)).toEqual(['$root']);
+  discovery.invalidateStandaloneRoom(f.room);
+  expect(peek(f)).toBeUndefined();
+  expect(discovery.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(true);
+});
+
+it('invalidated during scan is never acknowledged', async () => {
+  const f = fixture();
+  await f.add(f.root);
+  const before = demand(f);
+  f.tag(NOW);
+  const audit = vi.fn();
+  const events = f.room.getLiveTimeline().getEvents();
+  vi.spyOn(events, 'forEach').mockImplementationOnce((visit) => {
+    Array.prototype.forEach.call(events, visit);
+    discovery.invalidateStandaloneRoom(f.room);
+  });
+  expect(demand(f, audit)).toBeUndefined();
+  expect(peek(f)).toBeUndefined();
+  expect(audit).not.toHaveBeenCalled();
+  const accepted = demand(f);
+  expect(accepted?.entries.map(({ isResolved }) => isResolved)).toEqual([true]);
+  expect(accepted).not.toBe(before);
+  expect(demand(f)).toBe(accepted);
+});
+
+it('reconciles coalesced changes for either subscriber without consuming a dirty flag', async () => {
+  const f = fixture(false);
+  await f.add(f.event('$older', {}, { origin_server_ts: ROOT_TS - 1 }));
+  await f.add(f.root);
+  const first = demand(f)!;
+  expect(ids(first)).toEqual(['$older', '$root']);
+  await f.add(f.edit('covered'));
+  const left = vi.fn();
+  const right = vi.fn();
+  const stopLeft = subscribeRoomSignals(f.mx, f.room.roomId, left);
+  const stopRight = subscribeRoomSignals(f.mx, f.room.roomId, right);
+  await f.add(f.event('$new'));
+  expect(left).toHaveBeenCalled();
+  expect(right).toHaveBeenCalled();
+  stopLeft();
+  stopRight();
+  const scan = vi.spyOn(f.room.getLiveTimeline().getEvents(), 'forEach');
+  expect(peek(f)).toBeUndefined();
+  const updated = demand(f)!;
+  expect(ids(updated)).toEqual(['$older', '$root', '$new']);
+  expect(updated.entries[0]).toBe(first.entries[0]);
+  expect(updated.entries[1]?.rootPreviewText).toBe('covered');
+  expect(demand(f)).toBe(updated);
+  expect(scan).toHaveBeenCalledTimes(1);
+
+  // SDK evidence can change without changing the visible row, including after subscribers leave.
+  f.mx.emit(RoomEvent.MyMembership, f.room, 'join', 'join');
+  const equivalent = demand(f)!;
+  expect(equivalent).not.toBe(updated);
+  expect(equivalent.entries.every((entry, i) => entry === updated.entries[i])).toBe(true);
+  expect(Object.isFrozen(equivalent.entries[0]?.threadRecord.presentation)).toBe(true);
+});
+
+it('passes fresh audit candidates to the valid demand, never to another consumer', async () => {
+  const f = fixture();
+  const candidate = f.event(
+    '$audit',
+    {},
+    {
+      type: 'm.room.encrypted',
+      content: { ciphertext: 'sample', 'io.mindroom.silent_scheduled': true },
+    }
+  );
+  await f.add(candidate);
+  const audit = vi.fn();
+  const events = f.room.getLiveTimeline().getEvents();
+  vi.spyOn(events, 'forEach').mockImplementationOnce((visit) => {
+    Array.prototype.forEach.call(events, visit);
+    f.room.name = 'Changed during scan';
+  });
+  expect(demand(f, audit)).toBeUndefined();
+  expect(audit).not.toHaveBeenCalled();
+  expect(demand(f, audit)?.entries[0]?.roomName).toBe(f.room.name);
+  expect(audit).toHaveBeenCalledExactlyOnceWith(candidate);
+  const otherAudit = vi.fn();
+  expect(demand(f, otherAudit)).toBe(peek(f));
+  expect(otherAudit).not.toHaveBeenCalled();
+});
+
+it('returns a valid one-shot result without accepting unstable evidence', async () => {
+  const f = fixture(false);
+  const echo = f.pending();
+  const first = demand(f)!;
+  expect(ids(first)).toEqual([echo.getId()]);
+  expect(peek(f)).toBeUndefined();
+  expect(discovery.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(false);
+  expect(demand(f)).not.toBe(first);
+  const events = f.room.getLiveTimeline().getEvents();
+  vi.spyOn(events, 'forEach').mockImplementationOnce((visit) => {
+    Array.prototype.forEach.call(events, visit);
+    f.room.updatePendingEvent(echo, EventStatus.NOT_SENT);
+  });
+  expect(demand(f)).toBeUndefined();
+  f.room.updatePendingEvent(echo, EventStatus.CANCELLED);
+  expect(demand(f)?.entries).toEqual([]);
+  expect(peek(f)).toBeDefined();
+});
+
+it('uses the earliest workflow deadline and only advances the clock on committed reads', async () => {
+  const f = fixture();
+  await f.add(f.root);
+  f.run();
+  f.schedule();
+  const first = demand(f);
+  expect(first?.nextExpiryTs).toBe(NOW + 10);
+  expect(peek(f, NOW + 9)).toBe(first);
+  expect(peek(f, NOW + 1)).toBe(first);
+  vi.setSystemTime(NOW + 5);
+  expect(demand(f)).toBe(first);
+  expect(peek(f, NOW + 4)).toBeUndefined();
+  vi.setSystemTime(NOW + 10);
+  expect(peek(f)).toBeUndefined();
+  const afterSchedule = demand(f);
+  expect(afterSchedule?.entries[0]?.threadRecord.status.scheduledTaskCount).toBe(0);
+  expect(afterSchedule?.nextExpiryTs).toBe(RUN_DEADLINE);
+  vi.setSystemTime(RUN_DEADLINE);
+  expect(peek(f)).toBeUndefined();
+  expect(demand(f)?.entries[0]?.threadRecord.status.isStreaming).toBe(false);
+});
+
+const coveredRevocations = {
+  leave: ({ room }: Fixture) => {
+    room.updateMyMembership('leave');
+    room.updateMyMembership('join');
+  },
+  delete: ({ mx, room }: Fixture) => {
+    mx.store.removeRoom(room.roomId);
+    mx.emit(ClientEvent.DeleteRoom, room.roomId);
+    mx.store.storeRoom(room);
+    mx.emit(ClientEvent.Room, room);
+  },
+  visibility: ({ root }: Fixture) => root.emit(MatrixEventEvent.VisibilityChange, root, false),
+  removal: ({ room }: Fixture, sessionId: string) =>
+    recordAllThreadsRemovals(
+      captureCacheStoreWriteLease(sessionId, room.roomId),
+      new Set(['$root'])
+    ),
+  'encryption scrub': ({ room }: Fixture, sessionId: string) =>
+    scrubAllThreadsPlaintext(sessionId, room.roomId),
+  'room cache revocation': ({ room }: Fixture, sessionId: string) =>
+    revokeRoomCacheStoreWrites(sessionId, room.roomId),
+};
+it.each(Object.entries(coveredRevocations))(
+  'evicts only the affected room on covered %s',
+  async (_, revoke) => {
+    const f = fixture();
+    const other = { ...f, room: f.makeRoom('!other:example.org') };
+    const clean = demand(other);
+    await f.add(f.root);
+    const first = demand(f)!;
+    const sessionId = createSessionId(f.mx.getHomeserverUrl(), USER);
+    await revoke(f, sessionId);
+    expect(peek(f)).toBeUndefined();
+    expect(discovery.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(true);
+    expect(peek(other)).toBe(clean);
+    expect(demand(f)?.entries[0]).not.toBe(first.entries[0]);
+  }
+);
+
+it('evicts trust, storage, and engine generations without a mounted consumer', async () => {
+  const f = fixture();
+  await silent(f);
+  expect(demand(f)?.entries).toHaveLength(1);
+  setKnownMindroomAgents(USER, new Set([WRITER]));
+  expect(peek(f)).toBeUndefined();
+  expect(demand(f)?.entries).toEqual([]);
+  revokeCacheStoreWrites(createSessionId(f.mx.getHomeserverUrl(), USER));
+  expect(peek(f)).toBeUndefined();
+  expect(discovery.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(true);
+  expect(demand(f)).toBeDefined();
+  const engine = createSyncEngine({ mx: f.mx });
+  try {
+    engine.start();
+    expect(peek(f)).toBeUndefined();
+    expect(demand(f)).toBeDefined();
+  } finally {
+    engine.stop();
+  }
+  expect(peek(f)).toBeUndefined();
+  expect(demand(f)).toBeDefined(); // No local cache is required to display live results.
+  markClientDeactivated(f.mx);
+  expect(discovery.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(false);
+  expect(peek(f)).toBeUndefined();
+  expect(demand(f)).toBeUndefined();
+});
+
+it('releases rooms hidden by the account catalogue, without a thread list', async () => {
+  const f = fixture();
+  const successor = f.makeRoom('!successor:example.org');
+  const catalogue = renderHook(() => {
+    useBindArchivedRoomsAtom(f.mx);
+    useBindReplacedRoomsAtom(f.mx);
+  });
+  try {
+    await f.add(f.root);
+    const first = demand(f)!;
+    const archive = (archived: boolean) =>
+      f.room.addAccountData([
+        f.event(
+          '$archive',
+          {},
+          {
+            type: 'io.mindroom.archived',
+            content: { archived },
+          }
+        ),
+      ]);
+    act(() => archive(true));
+    expect(demand(f)).toBeUndefined();
+    act(() => archive(false));
+    expect(peek(f)).toBeUndefined();
+    expect(demand(f)?.entries[0]).not.toBe(first.entries[0]);
+    await act(() => {
+      f.state('m.room.tombstone', { replacement_room: successor.roomId }, '');
+      return Promise.resolve();
+    });
+    expect(demand(f)).toBeUndefined();
+    await act(() => {
+      successor.updateMyMembership('leave');
+      return Promise.resolve();
+    });
+    expect(peek(f)).toBeUndefined();
+    expect(demand(f)).toBeDefined();
+  } finally {
+    catalogue.unmount();
+  }
 });

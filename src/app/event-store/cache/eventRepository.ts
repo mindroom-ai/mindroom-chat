@@ -113,6 +113,7 @@ export {
   isAllThreadsEventRemoved,
   recordAllThreadsRemovals,
   getAllThreadsRevision,
+  getAllThreadsRoomRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,

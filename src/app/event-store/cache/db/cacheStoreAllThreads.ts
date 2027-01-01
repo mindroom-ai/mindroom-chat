@@ -59,7 +59,8 @@ const roomFence = (lease: CacheStoreWriteLease, roomId: string) => {
   if (isCacheStoreWriteLeaseCurrent(lease)) roomFences.set(key, next);
   return next;
 };
-const subscribers = new Map<string, Set<() => void>>();
+type InvalidationListener = (roomId?: string) => void;
+const subscribers = new Map<string, Set<InvalidationListener>>();
 /** Removal evidence already seen by the cache, not an estimate from what's loaded or listed. */
 export const isAllThreadsEventRemoved = (sessionId: string, roomId: string, eventId: string) => {
   const fence = roomFences.get(roomLeaseKey(sessionId, roomId));
@@ -67,15 +68,20 @@ export const isAllThreadsEventRemoved = (sessionId: string, roomId: string, even
     !!fence?.removed.has(eventId) && !fence.discarded && isCacheStoreWriteLeaseCurrent(fence.lease)
   );
 };
+export const getAllThreadsRoomRevision = (sessionId: string, roomId: string) =>
+  roomFences.get(roomLeaseKey(sessionId, roomId))?.version ?? 0;
+
 export const getAllThreadsRevision = (sessionId: string, roomIds: Iterable<string>) => {
   let roomRevision = 0;
   // Each room revision only increases. For a fixed room set its sum detects any change.
-  for (const id of roomIds)
-    roomRevision += roomFences.get(roomLeaseKey(sessionId, id))?.version ?? 0;
+  for (const id of roomIds) roomRevision += getAllThreadsRoomRevision(sessionId, id);
   return `${getCacheStoreRevocationVersion(sessionId)}:${roomRevision}`;
 };
-export const subscribeAllThreadsInvalidation = (sessionId: string, notify: () => void) => {
-  const listeners = subscribers.get(sessionId) ?? new Set<() => void>();
+export const subscribeAllThreadsInvalidation = (
+  sessionId: string,
+  notify: InvalidationListener
+) => {
+  const listeners = subscribers.get(sessionId) ?? new Set<InvalidationListener>();
   subscribers.set(sessionId, listeners);
   listeners.add(notify);
   const stop = subscribeCacheStoreRevocation(sessionId, notify);
@@ -91,8 +97,8 @@ export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) =
   return { ...lease, roomId, fence, version: fence.version, writeVersion: fence.writeVersion };
 };
 
-const notifyInvalidation = (sessionId: string) =>
-  subscribers.get(sessionId)?.forEach((notify) => notify());
+export const notifyAllThreadsInvalidation = (sessionId: string, roomId?: string) =>
+  subscribers.get(sessionId)?.forEach((notify) => notify(roomId));
 
 /** Fence confirmed redactions without waiting for the durable scrub. Revert note: `useAllThreadsCheckpoint`. */
 export const recordAllThreadsRemovals = (lease: CacheStoreWriteLease, ids: ReadonlySet<string>) => {
@@ -102,7 +108,7 @@ export const recordAllThreadsRemovals = (lease: CacheStoreWriteLease, ids: Reado
   ids.forEach((id) => fence.removed.add(id));
   if (before === fence.removed.size) return;
   fence.version++;
-  notifyInvalidation(lease.sessionId);
+  notifyAllThreadsInvalidation(lease.sessionId, lease.roomId);
 };
 
 type Lease = ReturnType<typeof captureAllThreadsWriteLease>;
@@ -125,7 +131,7 @@ export const discardAllThreadsRoom = async (sessionId: string, roomId: string) =
     adjustThreadBytes(txn, roomId, 'clear');
     return transactionComplete(txn);
   });
-  notifyInvalidation(sessionId);
+  notifyAllThreadsInvalidation(sessionId, roomId);
   await removal.catch((error) => reportCacheWriteError('allThreadsCheckpoint.discard', error));
 };
 
@@ -191,7 +197,7 @@ export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string
   const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
   fence.version++;
   fence.writeVersion++;
-  notifyInvalidation(sessionId);
+  notifyAllThreadsInvalidation(sessionId, roomId);
   try {
     const db = await openCacheStore(sessionId);
     if (!db) return;

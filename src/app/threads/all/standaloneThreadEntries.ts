@@ -1,17 +1,47 @@
+import { matchesEnum } from '../../lib/matchesEnum';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+} from '../../event-store/cache/db';
+import {
+  getAllThreadsRoomRevision,
+  subscribeAllThreadsInvalidation,
+} from '../../event-store/cache/eventRepository';
 import { hasTrackedPendingThreadEvents } from '../../event-store/cache/pendingThreadEvents';
 import { roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import { getRoomPinnedEventIds } from '../../event-store/threads/threadPinning';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
-import { isClientDeactivated } from '../../matrix/client/closeClient';
+import {
+  bindRoomAccessRevocation,
+  isClientDeactivated,
+  onClientDeactivate,
+} from '../../matrix/client/closeClient';
 import { getRoomTimelineCoverageVersion } from '../../matrix/client/threadListGaps';
-import { isReplayingActiveRuns, roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
+import {
+  isReplayingActiveRuns,
+  peekRoomActiveRuns,
+  roomActiveRuns,
+} from '../../matrix/protocol/activeRunsContract';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { receiptEventsVersion } from '../../matrix/receiptReadTs';
-import { getSeenThreadRootsVersion } from '../../matrix/seenThreadRoots';
-import { getStandaloneSignalVersion } from '../cross-room/threadSignalsReader';
+import {
+  getSeenThreadRootsVersion,
+  peekSeenThreadRootsVersion,
+} from '../../matrix/seenThreadRoots';
+import { createSessionId } from '../../matrix/session/sessions';
+import { isRoomArchivedOnClient } from '../../matrix/state/archivedRooms';
+import { isRoomReplacedOnClient } from '../../matrix/state/replacedRooms';
+import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleRun';
+import {
+  getStandaloneSignalVersion,
+  getThreadSignalChangeReader,
+} from '../cross-room/threadSignalsReader';
 import { getPendingThreadTagsVersion } from '../tags/threadTagPending';
-import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
+import {
+  getRoomThreadTagSnapshotMap,
+  peekRoomThreadTagSnapshotMap,
+} from '../tags/threadTagSnapshots';
 import {
   getRoomThreadSchedules,
   type ThreadScheduledStatus,
@@ -19,17 +49,20 @@ import {
 import { KnownMembership, MatrixClient, Room, type MatrixEvent } from 'matrix-js-sdk';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import {
+  areCrossRoomThreadIndexEntriesEquivalent,
   buildCrossRoomThreadIndexEntry,
   createCrossRoomThreadEntrySnapshot,
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 
-export type StandaloneRoomEntries = {
+export type StandaloneRoomEntries = Readonly<{
   room: Room;
-  entries: CrossRoomThreadIndexEntry[];
-  nextScheduleExpiryTs?: number | undefined;
-};
+  entries: readonly Readonly<CrossRoomThreadIndexEntry>[];
+  nextExpiryTs?: number | undefined;
+}>;
+
+type UnretainedRoomEntries = StandaloneRoomEntries & { nextScheduleExpiryTs?: number | undefined };
 
 /** Values and producer revisions, not the index's last change batch or a view's counters. */
 export type StandaloneEvidence = {
@@ -39,11 +72,18 @@ export type StandaloneEvidence = {
     first: string | undefined;
     last: string | undefined;
     signals: number;
-    coverage: number;
+    coverage: number | undefined;
     redactions: number;
     editTombstones: readonly string[];
   };
-  thread: { listed: boolean; bundles: number; sdk: number; all: number | undefined };
+  thread: {
+    listed: boolean;
+    bundles: number;
+    sdk: number;
+    all: number | undefined;
+    pendingSupport: boolean;
+    unstable: boolean;
+  };
   reads: { receipts: number; seen: number };
   metadata: { state: number; name: string; membersLoaded: boolean; encrypted: boolean };
   workflow: {
@@ -55,60 +95,67 @@ export type StandaloneEvidence = {
     jobs: number;
     schedules: ReadonlyArray<[string, ThreadScheduledStatus]>;
   };
-  authority: { room: number; userId: string; trust: number };
+  authority: { room: number; userId: string; trust: number; interrupted: boolean };
   clock: { now: number; nextExpiryTs: number | undefined };
 };
 
 // Identity stamps do not retain a replaced RoomState or timeline in accepted evidence.
 const identities = new WeakMap<object, number>();
 let nextIdentity = 0;
-const identity = (value: object) => {
+const identity = (value: object, peek: boolean) => {
   const current = identities.get(value);
   if (current !== undefined) return current;
+  if (peek) return 0; // No accepted evidence has an unassigned identity.
   identities.set(value, ++nextIdentity);
   return nextIdentity;
 };
 
-export const readStandaloneEvidence = (
-  room: Room,
-  userId: string,
-  now: number
-): StandaloneEvidence | undefined => {
-  if (!(room instanceof Room)) return;
+const isCurrentRoom = (room: Room, userId: string, now: number) =>
+  room instanceof Room &&
+  room.client instanceof MatrixClient &&
+  !isClientDeactivated(room.client) &&
+  room.client.getUserId() === userId &&
+  room.myUserId === userId &&
+  room.client.getRoom(room.roomId) === room &&
+  matchesEnum(room.getMyMembership(), KnownMembership.Join) &&
+  !isRoomArchivedOnClient(room) &&
+  !isRoomReplacedOnClient(room, room.client) &&
+  Number.isFinite(now);
+
+const hasReusableEvidence = ({ authority, timeline, thread }: StandaloneEvidence) =>
+  !authority.interrupted &&
+  timeline.coverage !== undefined &&
+  !thread.pendingSupport &&
+  !thread.unstable &&
+  Number.isSafeInteger(thread.sdk);
+
+// Even if a room cannot be certified, track known changes across its one-shot scan.
+const captureEvidence = (room: Room, userId: string, now: number, peek = false) => {
   const mx = room.client;
-  if (
-    !(mx instanceof MatrixClient) ||
-    isClientDeactivated(mx) ||
-    mx.threadSupportPending ||
-    mx.getUserId() !== userId ||
-    room.myUserId !== userId ||
-    mx.getRoom(room.roomId) !== room ||
-    room.getMyMembership() !== KnownMembership.Join ||
-    !Number.isFinite(now)
-  )
-    return;
   const signals = getStandaloneSignalVersion(room);
+  if (!signals) return undefined;
   const coverage = getRoomTimelineCoverageVersion(room);
-  if (
-    signals === undefined ||
-    coverage === undefined ||
-    !Number.isSafeInteger(room.standaloneThreadVersion) ||
-    room.hasUnstablePendingThreadActivity() ||
-    hasTrackedPendingThreadEvents(room)
-  )
-    return;
+  const pendingSupport = !!mx.threadSupportPending;
+  const unstable = room.hasUnstablePendingThreadActivity() || hasTrackedPendingThreadEvents(room);
+  const sdk = room.standaloneThreadVersion;
   const live = room.getLiveTimeline();
   const events = live.getEvents();
-  const runs = roomActiveRuns(room, now);
-  const schedules = getRoomThreadSchedules(room, now);
+  const runs = peek ? peekRoomActiveRuns(room, now) : roomActiveRuns(room, now);
+  const tags = peek ? peekRoomThreadTagSnapshotMap(room) : getRoomThreadTagSnapshotMap(room);
+  const jobs = peek ? roomThreadBackgroundJobs(room, true) : roomThreadBackgroundJobs(room);
+  const seen = peek
+    ? peekSeenThreadRootsVersion(userId, room.roomId)
+    : getSeenThreadRootsVersion(userId, room.roomId);
+  if (!runs || !tags || !jobs || seen === undefined) return undefined;
+  const schedules = getRoomThreadSchedules(room, now, !peek);
   const expiry = Math.min(runs.nextExpiryTs ?? Infinity, schedules.nextExpiryTs ?? Infinity);
-  return {
+  const evidence: StandaloneEvidence = {
     timeline: {
-      live: identity(live),
+      live: identity(live, peek),
       length: events.length,
       first: events[0]?.getId(),
       last: events.at(-1)?.getId(),
-      signals,
+      signals: signals.version,
       coverage,
       redactions: room.redactionVersion,
       editTombstones: [...room.redactedBundledEdits],
@@ -116,32 +163,46 @@ export const readStandaloneEvidence = (
     thread: {
       listed: roomThreadListIsListed(room),
       bundles: room.threadBundleVersion,
-      sdk: room.standaloneThreadVersion,
-      all: room.threadsTimelineSets[0] && identity(room.threadsTimelineSets[0]),
+      sdk,
+      all: room.threadsTimelineSets[0] && identity(room.threadsTimelineSets[0], peek),
+      pendingSupport,
+      unstable,
     },
     reads: {
       // Receipt arrivals are in signals; hydration, stored proof and failed echoes can be silent.
       receipts: receiptEventsVersion(room),
-      seen: getSeenThreadRootsVersion(userId, room.roomId),
+      seen,
     },
     metadata: {
-      state: identity(room.currentState),
+      state: identity(room.currentState, peek),
       name: room.name,
       membersLoaded: room.membersLoaded(),
       encrypted: room.hasEncryptionStateEvent(),
     },
     workflow: {
-      tags: identity(getRoomThreadTagSnapshotMap(room)),
+      tags: identity(tags, peek),
       pendingTags: getPendingThreadTagsVersion(room),
       pins: getRoomPinnedEventIds(room),
-      runs: identity(runs.threads),
+      runs: identity(runs.threads, peek),
       replaying: isReplayingActiveRuns(mx),
-      jobs: identity(roomThreadBackgroundJobs(room)),
+      jobs: identity(jobs, peek),
       schedules: [...schedules.statusMap],
     },
-    authority: { room: identity(room), userId, trust: getAgentTrustVersion(room.roomId) },
+    authority: {
+      room: identity(room, peek),
+      userId,
+      trust: getAgentTrustVersion(room.roomId),
+      interrupted: signals.interrupted,
+    },
     clock: { now, nextExpiryTs: expiry === Infinity ? undefined : expiry },
   };
+  return peek && !hasReusableEvidence(evidence) ? undefined : evidence;
+};
+
+export const readStandaloneEvidence = (room: Room, userId: string, now: number) => {
+  if (!isCurrentRoom(room, userId, now)) return undefined;
+  const capture = captureEvidence(room, userId, now);
+  return capture && hasReusableEvidence(capture) ? capture : undefined;
 };
 
 export const canReuseStandalone = (
@@ -158,21 +219,32 @@ export const canReuseStandalone = (
   );
 };
 
-export const scanStandaloneThreadEntries = (
+const scanStandalone = (
   room: Room,
   userId: string,
-  onRoot?: (root: MatrixEvent) => void
-): StandaloneRoomEntries => {
+  onRoot?: (root: MatrixEvent) => void,
+  now?: number
+): UnretainedRoomEntries => {
   const entries = new Map<string, CrossRoomThreadIndexEntry>();
   let schedules: ReturnType<typeof getRoomThreadSchedules> | undefined;
   let snapshot: ReturnType<typeof createCrossRoomThreadEntrySnapshot> | undefined;
   (room.getLiveTimeline?.()?.getEvents?.() ?? []).forEach((event) => {
     const eventId = event.getId?.();
-    if (!eventId || !isZeroReplyStandaloneThreadRootEvent(event, undefined, room)) return;
+    if (!eventId || !isZeroReplyStandaloneThreadRootEvent(event, now, room)) return;
     const key = getCrossRoomThreadIndexKey(room.roomId, eventId);
     if (entries.has(key)) return;
-    schedules ??= getRoomThreadSchedules(room);
-    snapshot ??= createCrossRoomThreadEntrySnapshot(room, schedules.statusMap);
+    schedules ??= getRoomThreadSchedules(room, now);
+    snapshot ??= createCrossRoomThreadEntrySnapshot(
+      room,
+      schedules.statusMap,
+      now === undefined
+        ? undefined
+        : {
+            activeRuns: roomActiveRuns(room, now).threads,
+            tags: getRoomThreadTagSnapshotMap(room),
+            jobs: roomThreadBackgroundJobs(room),
+          }
+    );
     const entry = buildCrossRoomThreadIndexEntry({
       room,
       threadRootId: eventId,
@@ -192,6 +264,190 @@ export const scanStandaloneThreadEntries = (
       ? schedules?.nextExpiryTs
       : undefined,
   };
+};
+
+/** Reference scan for the forced-scan oracle. */
+export const scanStandaloneThreadEntries = scanStandalone;
+
+/** The existing screen keeps its cold policy until it adopts commit-time reconciliation. */
+export const scanUnretainedStandaloneRoom = scanStandalone;
+
+type Accepted = {
+  result: StandaloneRoomEntries;
+  evidence: StandaloneEvidence;
+  checkedAt: number;
+  storageRevision: number;
+  lease: ReturnType<typeof captureCacheStoreWriteLease>;
+};
+type RoomDemand = { accepted?: Accepted };
+type ClientDemand = {
+  userId: string;
+  sessionId: string;
+  rooms: WeakMap<Room, RoomDemand>;
+  hasAccepted: boolean;
+  dispose: () => void;
+};
+const demands = new WeakMap<MatrixClient, ClientDemand>();
+
+/** Revocation releases the previous rows and any scan running under the revoked room token. */
+export const invalidateStandaloneRoom = (room: Room): void => {
+  demands.get(room.client)?.rooms.delete(room);
+};
+
+const startDemand = (mx: MatrixClient, userId: string): ClientDemand => {
+  const existing = demands.get(mx);
+  if (existing?.userId === userId) return existing;
+  existing?.dispose();
+  const sessionId = createSessionId(mx.getHomeserverUrl(), userId);
+  const revoke = (room?: Room) => {
+    if (room) invalidateStandaloneRoom(room);
+    else generation.rooms = new WeakMap();
+  };
+  getThreadSignalChangeReader(mx);
+  const stopRoomAccess = bindRoomAccessRevocation(mx, revoke);
+  const stopStorage = subscribeAllThreadsInvalidation(sessionId, (id) => {
+    if (id === undefined) revoke();
+    else {
+      const room = mx.getRoom(id);
+      if (room) revoke(room);
+    }
+  });
+  let stopDeactivate = () => {};
+  const dispose = () => {
+    revoke();
+    if (demands.get(mx) === generation) demands.delete(mx);
+    stopRoomAccess();
+    stopStorage();
+    stopDeactivate();
+  };
+  const generation: ClientDemand = {
+    userId,
+    sessionId,
+    rooms: new WeakMap(),
+    hasAccepted: false,
+    dispose,
+  };
+  demands.set(mx, generation);
+  stopDeactivate = onClientDeactivate(mx, dispose);
+  return generation;
+};
+
+/** A non-content marker, not evidence for a compatible checkpoint visit or storage placement. */
+export const hasAcceptedStandaloneDemand = (mx: MatrixClient, userId: string): boolean => {
+  const generation = demands.get(mx);
+  return generation?.userId === userId && mx.getUserId() === userId && generation.hasAccepted;
+};
+
+const readReusable = (
+  room: Room,
+  generation: ClientDemand,
+  now: number,
+  accepted: Accepted | undefined
+): boolean => {
+  if (
+    !accepted ||
+    now < accepted.checkedAt ||
+    now >= (accepted.result.nextExpiryTs ?? Infinity) ||
+    !isCacheStoreWriteLeaseCurrent(accepted.lease) ||
+    accepted.storageRevision !== getAllThreadsRoomRevision(generation.sessionId, room.roomId)
+  )
+    return false;
+  const latest = captureEvidence(room, generation.userId, now, true);
+  return (
+    !!latest &&
+    generation.rooms.get(room)?.accepted === accepted &&
+    canReuseStandalone(accepted.evidence, latest)
+  );
+};
+
+/** Render-safe: no subscriptions, producer cache writes, scans, clock advances or audit work. */
+export const peekStandaloneRoom = (
+  room: Room,
+  userId: string,
+  now: number
+): StandaloneRoomEntries | undefined => {
+  if (!isCurrentRoom(room, userId, now)) return undefined;
+  const generation = demands.get(room.client);
+  if (generation?.userId !== userId) return undefined;
+  const accepted = generation.rooms.get(room)?.accepted;
+  return accepted && readReusable(room, generation, now, accepted) ? accepted.result : undefined;
+};
+
+const freezePlain = <T>(value: T): T => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.values(value).forEach(freezePlain);
+    Object.freeze(value);
+  }
+  return value;
+};
+
+/** Recheck after the caller subscribes, from its current committed activation only. */
+export const reconcileStandaloneRoom = (
+  room: Room,
+  userId: string,
+  now: number,
+  onRoot: (event: MatrixEvent) => void
+): StandaloneRoomEntries | undefined => {
+  if (!isCurrentRoom(room, userId, now)) return undefined;
+  const mx = room.client;
+  const generation = startDemand(mx, userId);
+  const demand = generation.rooms.get(room) ?? {};
+  generation.rooms.set(room, demand);
+  const previous = demand.accepted;
+  if (previous && readReusable(room, generation, now, previous)) {
+    previous.checkedAt = now;
+    return previous.result;
+  }
+  const lease = captureCacheStoreWriteLease(generation.sessionId, room.roomId);
+  const storageRevision = getAllThreadsRoomRevision(generation.sessionId, room.roomId);
+  const isCurrent = () =>
+    demands.get(mx) === generation &&
+    generation.rooms.get(room) === demand &&
+    isCurrentRoom(room, userId, now) &&
+    isCacheStoreWriteLeaseCurrent(lease) &&
+    storageRevision === getAllThreadsRoomRevision(generation.sessionId, room.roomId);
+  const startedAt = Date.now();
+  const before = captureEvidence(room, userId, now);
+  if (!before || !isCurrent() || demand.accepted !== previous) return undefined;
+  const candidates: MatrixEvent[] = [];
+  const scanned = scanStandalone(
+    room,
+    userId,
+    (event) => {
+      if (isSilentRunAuditCandidate(event.event)) candidates.push(event);
+    },
+    now
+  );
+  if (!isCurrent() || demand.accepted !== previous) return undefined;
+  const after = captureEvidence(room, userId, now + Date.now() - startedAt);
+  if (!after || !isCurrent() || demand.accepted !== previous || !canReuseStandalone(before, after))
+    return undefined;
+
+  const previousByKey =
+    previous && new Map(previous.result.entries.map((entry) => [entry.key, entry]));
+  const entries = scanned.entries.map((entry) => {
+    const prior = previousByKey?.get(entry.key);
+    return prior && areCrossRoomThreadIndexEntriesEquivalent(prior, entry)
+      ? prior
+      : freezePlain(entry);
+  });
+  const result = Object.freeze({
+    room,
+    entries: Object.freeze(entries),
+    nextExpiryTs: before.clock.nextExpiryTs,
+  });
+  if (hasReusableEvidence(before)) {
+    generation.hasAccepted = true;
+    demand.accepted = { result, evidence: before, checkedAt: now, storageRevision, lease };
+  } else {
+    // This valid demand can display the result, but it is not reusable evidence.
+    delete demand.accepted;
+  }
+  for (const event of candidates) {
+    if (!isCurrent()) return undefined;
+    onRoot(event);
+  }
+  return isCurrent() ? result : undefined;
 };
 
 export const mergeMultiRoomThreadEntries = (

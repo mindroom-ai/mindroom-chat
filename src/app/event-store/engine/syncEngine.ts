@@ -18,7 +18,11 @@ import type {
 } from 'matrix-js-sdk';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
-import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
+import {
+  discardAllThreadsRoom,
+  notifyAllThreadsInvalidation,
+  scrubAllThreadsPlaintext,
+} from '../cache/db/cacheStoreAllThreads';
 import { purgeRecallVectors } from '../cache/db/cacheStoreRecall';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
@@ -408,6 +412,7 @@ export const createSyncEngine = ({
     if (previousStop && previousStop !== stop) previousStop();
     activeEngineStops.set(mx, stop);
     started = true;
+    notifyAllThreadsInvalidation(sessionId);
     mx.getRooms?.().forEach(trackRoom);
     mx.on(ClientEvent.Room, trackRoom);
     mx.on(ClientEvent.Room, effectiveGapTracker.handleRoomStored);

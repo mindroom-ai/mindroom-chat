@@ -176,10 +176,11 @@ const cache = new WeakMap<
 >();
 
 /** Active-runs state events from agents in `room` (`agentRoomState`), excluding redacted ones. */
-const activeRunsRoomState = (room: Room): MatrixEvent[] =>
-  agentRoomState(room, MINDROOM_ACTIVE_RUNS_EVENT, { useRoomAwareTrust: true }).filter(
-    (event) => !event.isRedacted?.()
-  );
+const activeRunsRoomState = (room: Room, cacheTrustBinding = true): MatrixEvent[] =>
+  agentRoomState(room, MINDROOM_ACTIVE_RUNS_EVENT, {
+    useRoomAwareTrust: true,
+    cacheTrustBinding,
+  }).filter((event) => !event.isRedacted?.());
 
 let pinnedActiveRunsRoom: Room | null = null;
 let pinnedActiveRunsSnapshot: ActiveRunsSnapshot | undefined;
@@ -203,11 +204,13 @@ export const withRoomActiveRunsSnapshot = <T>(room: Room, fn: () => T): T => {
 };
 
 /** Raw per-room state for comparing successive SDK events, including during sync replay. */
-export const readActiveRunsState = (room: Room, now?: number): ActiveRunsSnapshot => {
+function readActiveRuns(room: Room, now?: number): ActiveRunsSnapshot;
+function readActiveRuns(room: Room, now: number, peek: true): ActiveRunsSnapshot | undefined;
+function readActiveRuns(room: Room, now?: number, peek = false): ActiveRunsSnapshot | undefined {
   const isPinned = now === undefined && room === pinnedActiveRunsRoom;
   if (isPinned && pinnedActiveRunsSnapshot) return pinnedActiveRunsSnapshot;
   const effectiveNow = now ?? Date.now();
-  const events = activeRunsRoomState(room);
+  const events = activeRunsRoomState(room, !peek);
   const contents = events.map((e) => e.getContent());
   const prev = cache.get(room);
   if (
@@ -220,6 +223,7 @@ export const readActiveRunsState = (room: Room, now?: number): ActiveRunsSnapsho
     if (isPinned) pinnedActiveRunsSnapshot = prev.snapshot;
     return prev.snapshot;
   }
+  if (peek) return undefined;
   const next = selectActiveRuns(events, effectiveNow);
   const sameThreads = !!prev && sameSet(prev.snapshot.threads, next.threads);
   const sameRunList = sameThreads && sameRuns(prev.snapshot.runs, next.runs);
@@ -236,8 +240,15 @@ export const readActiveRunsState = (room: Room, now?: number): ActiveRunsSnapsho
   cache.set(room, { events, contents, validFrom: effectiveNow, snapshot });
   if (isPinned) pinnedActiveRunsSnapshot = snapshot;
   return snapshot;
-};
+}
+
+export const readActiveRunsState = (room: Room, now?: number): ActiveRunsSnapshot =>
+  readActiveRuns(room, now);
 
 /** Active runs for display. Cached state alone cannot confirm that a run is still going. */
 export const roomActiveRuns = (room: Room | null, now?: number): ActiveRunsSnapshot =>
-  room && !isReplayingActiveRuns(room.client) ? readActiveRunsState(room, now) : EMPTY_SNAPSHOT;
+  room && !isReplayingActiveRuns(room.client) ? readActiveRuns(room, now) : EMPTY_SNAPSHOT;
+
+/** Render validation cannot populate or advance the producer cache. */
+export const peekRoomActiveRuns = (room: Room, now: number) =>
+  isReplayingActiveRuns(room.client) ? EMPTY_SNAPSHOT : readActiveRuns(room, now, true);

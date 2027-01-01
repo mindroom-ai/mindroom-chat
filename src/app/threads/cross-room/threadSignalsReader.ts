@@ -1,3 +1,4 @@
+import { matchesEnum } from '../../lib/matchesEnum';
 import { getAgentTrustVersion, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { useCallback, useSyncExternalStore } from 'react';
 import { useThrottle } from '../../lib/hooks/useThrottle';
@@ -5,6 +6,7 @@ import {
   ClientEvent,
   EventType,
   MatrixEventEvent,
+  KnownMembership,
   NotificationCountType,
   RoomEvent,
   RoomMemberEvent,
@@ -19,7 +21,7 @@ import {
   markThreadRecordChange,
   type ThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
-import { onClientClose } from '../../matrix/client/closeClient';
+import { notifyRoomAccessRevoked, onClientClose } from '../../matrix/client/closeClient';
 import {
   getUnplacedEditThread,
   onSyncedEditForgotten,
@@ -167,7 +169,7 @@ export const createThreadSignalsReader = (
 type ClientSignals = {
   retainedEditOwner?: EditTargetOwner;
   reader: ThreadSignalsReader;
-  standaloneVersion: (room: Room) => number | undefined;
+  standaloneVersion: (room: Room) => { version: number; interrupted: boolean };
   version: (roomId: string, threadRootId?: string, contentOnly?: boolean) => number;
   /** Who listens to each room's changes, by room ID. */
   listeners: Map<string, Set<() => void>>;
@@ -250,11 +252,20 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     });
     mx.on(MatrixEventEvent.Decrypted, markEvent);
     mx.on(MatrixEventEvent.Replaced, markEvent);
-    mx.on(MatrixEventEvent.VisibilityChange, markEvent);
+    mx.on(MatrixEventEvent.VisibilityChange, (event) => {
+      const room = mx.getRoom(event.getRoomId());
+      if (room) notifyRoomAccessRevoked(mx, room);
+      markEvent(event);
+    });
     mx.on(RoomEvent.LocalEchoUpdated, markEvent);
-    mx.on(RoomEvent.MyMembership, (room) => mark(room.roomId));
+    mx.on(RoomEvent.MyMembership, (room) => {
+      if (!matchesEnum(room.getMyMembership(), KnownMembership.Join))
+        notifyRoomAccessRevoked(mx, room);
+      mark(room.roomId);
+    });
     // By then the redacted event has left its thread, which the room names.
     mx.on(RoomEvent.Redaction, (event, room, threadRootId) => {
+      notifyRoomAccessRevoked(mx, room);
       if (threadRootId) mark(room.roomId, threadRootId);
       markEvent(event);
     });
@@ -289,6 +300,11 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       }
     });
     const stopTrust = subscribeAgentTrust((roomId) => {
+      if (!roomId) notifyRoomAccessRevoked(mx);
+      else {
+        const room = mx.getRoom(roomId);
+        if (room) notifyRoomAccessRevoked(mx, room);
+      }
       if (roomId) mark(roomId);
       else for (const id of listeners.keys()) mark(id);
     }, mx);
@@ -304,8 +320,10 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     const reader = createThreadSignalsReader((room, threadRootId) =>
       version(room.roomId, threadRootId)
     );
-    const standaloneVersion = (room: Room) =>
-      interrupted ? undefined : syncVersion + version(room.roomId);
+    const standaloneVersion = (room: Room) => ({
+      version: syncVersion + version(room.roomId),
+      interrupted,
+    });
     client = { reader, listeners, version, standaloneVersion };
     clients.set(mx, client);
   }
@@ -325,7 +343,7 @@ export const getThreadSignalsReader = (mx: MatrixClient): ThreadSignalsReader =>
 export const getThreadSignalChangeReader = (mx: MatrixClient) => getClientSignals(mx).version;
 
 /** A pure probe: the signal producer must run continuously from the authoritative read. */
-export const getStandaloneSignalVersion = (room: Room): number | undefined =>
+export const getStandaloneSignalVersion = (room: Room) =>
   clients.get(room.client)?.standaloneVersion(room);
 
 export const canTrackSignals = (mx: MatrixClient): boolean =>

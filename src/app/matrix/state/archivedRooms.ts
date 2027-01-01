@@ -1,6 +1,7 @@
 import { atom, useAtomValue, useSetAtom } from 'jotai';
 import { ClientEvent, MatrixClient, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { useEffect, useMemo } from 'react';
+import { notifyRoomAccessRevoked } from '../client/closeClient';
 import { allRoomsAtom } from './roomList';
 import { replacedRoomsAtom } from './replacedRooms';
 
@@ -11,6 +12,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export const isRoomArchived = (content: unknown): boolean =>
   isRecord(content) && content.archived === true;
+
+export const isRoomArchivedOnClient = (room: Room): boolean =>
+  isRoomArchived(room.getAccountData(ARCHIVED_ROOM_EVENT)?.getContent());
 
 export const archivedRoomsAtom = atom<Set<string>>(new Set<string>());
 
@@ -51,14 +55,13 @@ export const useBindArchivedRoomsAtom = (mx: MatrixClient) => {
       });
     };
     const handleRoom = (room: Room) => {
-      updateRoom(
-        room.roomId,
-        isRoomArchived(room.getAccountData(ARCHIVED_ROOM_EVENT)?.getContent())
-      );
+      const archived = isRoomArchivedOnClient(room);
+      if (archived) notifyRoomAccessRevoked(mx, room);
+      updateRoom(room.roomId, archived);
     };
     const handleAccountData = (event: MatrixEvent, room: Room) => {
       if (event.getType() === ARCHIVED_ROOM_EVENT) {
-        updateRoom(room.roomId, isRoomArchived(event.getContent()));
+        handleRoom(room);
       }
     };
     const handleDeleteRoom = (roomId: string) => updateRoom(roomId, false);
@@ -69,7 +72,7 @@ export const useBindArchivedRoomsAtom = (mx: MatrixClient) => {
       new Set(
         mx
           .getRooms()
-          .filter((room) => isRoomArchived(room.getAccountData(ARCHIVED_ROOM_EVENT)?.getContent()))
+          .filter(isRoomArchivedOnClient)
           .map((room) => room.roomId)
       )
     );

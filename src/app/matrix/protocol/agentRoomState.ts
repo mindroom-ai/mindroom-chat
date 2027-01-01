@@ -15,6 +15,7 @@ import { isAgentTrustStateEvent, isMemberJoinedOrUnloaded } from './roomAgentTru
 export type AgentRoomStateOptions = {
   /** Use viewer-authenticated and anchored trust for room-scoped agent self-state. */
   useRoomAwareTrust?: boolean;
+  cacheTrustBinding?: boolean;
 };
 
 /**
@@ -41,7 +42,7 @@ export const selectAgentSelfState = (
 export const agentRoomState = (
   room: Room,
   eventType: string,
-  { useRoomAwareTrust = false }: AgentRoomStateOptions = {}
+  { useRoomAwareTrust = false, cacheTrustBinding = true }: AgentRoomStateOptions = {}
 ): MatrixEvent[] => {
   const events = room.currentState.getStateEvents(eventType);
   if (useRoomAwareTrust)
@@ -51,7 +52,7 @@ export const agentRoomState = (
         !!sender &&
         event.getStateKey() === sender &&
         isMemberJoinedOrUnloaded(room, sender) &&
-        isTrustedMindroomAgent(sender, room.myUserId, room)
+        isTrustedMindroomAgent(sender, room.myUserId, room, cacheTrustBinding)
       );
     });
   return selectAgentSelfState(events, room.myUserId, (userId) =>

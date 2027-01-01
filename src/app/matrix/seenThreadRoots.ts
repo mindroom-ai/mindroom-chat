@@ -159,6 +159,14 @@ export const getSeenThreadRootsVersion = (userId: string, roomId: string): numbe
   return version;
 };
 
+/** A render probe must not read storage or assign a new revision. */
+export const peekSeenThreadRootsVersion = (userId: string, roomId: string): number | undefined => {
+  const rooms = cache.get(userId);
+  if (!rooms) return undefined;
+  const roots = rooms[roomId];
+  return roots ? versions.get(roots) : 0;
+};
+
 const withoutReadRoots = (room: Record<string, number>, readTs: number) =>
   Object.fromEntries(Object.entries(room).filter(([, ts]) => ts > readTs));
 

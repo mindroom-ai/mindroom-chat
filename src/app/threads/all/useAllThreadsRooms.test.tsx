@@ -43,7 +43,7 @@ import { ALL_THREADS_SCOPE } from './roomCatalog';
 import * as standaloneThreadEntries from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 
-const scanStandalone = standaloneThreadEntries.scanStandaloneThreadEntries;
+const scanStandalone = standaloneThreadEntries.scanUnretainedStandaloneRoom;
 
 afterEach(() => {
   cleanup();
@@ -88,7 +88,7 @@ function harness({
       direct && new MatrixEvent({ content: { [direct.partner]: [direct.room.roomId] } }),
     getRoom: (id: string) => allRooms.find((room) => room.roomId === id) ?? null,
   }) as unknown as MatrixClient;
-  const scans = vi.spyOn(standaloneThreadEntries, 'scanStandaloneThreadEntries');
+  const scans = vi.spyOn(standaloneThreadEntries, 'scanUnretainedStandaloneRoom');
   scans.mockImplementation((room, userId, onRoot) => {
     if (room === standaloneRoom) return scanStandalone(room, userId, onRoot);
     return {

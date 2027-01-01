@@ -58,7 +58,7 @@ import {
   type AllThreadsScope,
 } from './roomCatalog';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
-import { scanStandaloneThreadEntries, type StandaloneRoomEntries } from './standaloneThreadEntries';
+import { scanUnretainedStandaloneRoom } from './standaloneThreadEntries';
 
 const DEBOUNCE_MS = 150;
 const ROOT_STATE_TYPES: ReadonlySet<string> = new Set([
@@ -106,7 +106,9 @@ export const useAllThreadsRooms = (
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
-  const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
+  const [standalone, setStandalone] = useState(
+    () => new Map<string, ReturnType<typeof scanUnretainedStandaloneRoom>>()
+  );
   const standaloneCache = useRef(standalone);
   const catalogDirtyOnReveal = useRef(false);
   const trustVersion = useAgentTrustVersion();
@@ -158,7 +160,7 @@ export const useAllThreadsRooms = (
       for (const id of refreshIds) {
         const room = rooms.get(id);
         if (!room) continue;
-        const entries = scanStandaloneThreadEntries(room, userId, (event) => {
+        let entries = scanUnretainedStandaloneRoom(room, userId, (event) => {
           // Only try loaded standalone roots once. The SDK owns retries when keys arrive, and
           // the Decrypted listener rescans without using the marker as a visibility rule.
           if (
@@ -171,12 +173,13 @@ export const useAllThreadsRooms = (
         });
         const previous = next.get(id);
         if (previous?.room === room) {
-          entries.entries = entries.entries.map((entry, i) => {
+          const stableEntries = entries.entries.map((entry, i) => {
             const before = previous.entries[i];
             return before && areCrossRoomThreadIndexEntriesEquivalent(before, entry)
               ? before
               : entry;
           });
+          entries = { ...entries, entries: stableEntries };
         }
         // Even an equivalent scan can be the only notification of mutable SDK evidence.
         next.set(id, entries);
@@ -427,7 +430,7 @@ export const useAllThreadsRooms = (
     // Outside does not subscribe to standalone updates and cannot reuse this snapshot.
     if (indexOnly) {
       if (standaloneCache.current.size) {
-        const empty = new Map<string, StandaloneRoomEntries>();
+        const empty = new Map<string, ReturnType<typeof scanUnretainedStandaloneRoom>>();
         standaloneCache.current = empty;
         setStandalone(empty);
       }

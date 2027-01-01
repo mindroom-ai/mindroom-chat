@@ -31,8 +31,16 @@ const cache = new WeakMap<
   { contents: unknown[]; states: Map<string, ThreadBackgroundState> }
 >();
 /** Reuse the per-room join across cross-room entries; stream edits do not rescan jobs. */
-export const roomThreadBackgroundJobs = (room: Room): Map<string, ThreadBackgroundState> => {
-  const events = agentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, { useRoomAwareTrust: true });
+export function roomThreadBackgroundJobs(room: Room): Map<string, ThreadBackgroundState>;
+export function roomThreadBackgroundJobs(
+  room: Room,
+  peek: true
+): Map<string, ThreadBackgroundState> | undefined;
+export function roomThreadBackgroundJobs(room: Room, peek = false) {
+  const events = agentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, {
+    useRoomAwareTrust: true,
+    cacheTrustBinding: !peek,
+  });
   const contents = events.map((event) => event.getContent());
   const previous = cache.get(room);
   if (
@@ -41,7 +49,8 @@ export const roomThreadBackgroundJobs = (room: Room): Map<string, ThreadBackgrou
     contents.every((content, i) => content === previous.contents[i])
   )
     return previous.states;
+  if (peek) return undefined;
   const states = indexThreadBackgroundJobs(selectBackgroundJobs(events).jobs);
   cache.set(room, { contents, states });
   return states;
-};
+}

@@ -1,4 +1,4 @@
-import type { MatrixClient } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 
 // A missing entry has no listeners yet. A null entry means the phase has ended.
 type Listeners = WeakMap<MatrixClient, Set<() => void> | null>;
@@ -51,6 +51,20 @@ export const markClientDeactivated = (client: MatrixClient): void => finish(deac
 /** Deactivation hooks must see a closed client, but run before its pending close hooks. */
 export const markClientClosed = (client: MatrixClient): void =>
   finish(closers, client, markClientDeactivated);
+
+// Exact-room access changes can outlive every screen that used the room.
+type RoomAccessRevoker = (room?: Room) => void;
+const roomAccessRevokers = new WeakMap<MatrixClient, RoomAccessRevoker>();
+
+export const bindRoomAccessRevocation = (client: MatrixClient, revoke: RoomAccessRevoker) => {
+  roomAccessRevokers.set(client, revoke);
+  return () => {
+    if (roomAccessRevokers.get(client) === revoke) roomAccessRevokers.delete(client);
+  };
+};
+
+export const notifyRoomAccessRevoked = (client: MatrixClient, room?: Room): void =>
+  roomAccessRevokers.get(client)?.(room);
 
 /**
  * Stops a client the page is done with and closes its sync store. `stopClient` alone leaves the

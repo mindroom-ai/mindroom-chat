@@ -11,7 +11,7 @@ import {
 } from 'matrix-js-sdk';
 import { getMxIdServer, isUserId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
-import { isClientClosed, onClientClose } from '../client/closeClient';
+import { isClientClosed, notifyRoomAccessRevoked, onClientClose } from '../client/closeClient';
 import { isMindroomAgentUserIdForViewer } from './agentIdentity';
 import {
   isAgentTrustStateEvent,
@@ -105,13 +105,16 @@ export const publishKnownMindroomAgents = (
   if (viewerId) setKnownMindroomAgents(viewerId, ids);
 };
 
-const cachedBinding = (room: TrustRoom) => {
+const readBinding = (room: TrustRoom, populate: boolean) => {
   const cached = cachedRooms.get(room);
   if (cached !== undefined) return cached;
   const bound = roomBoundRoster(room) ?? null;
-  cachedRooms.set(room, bound);
+  if (populate) cachedRooms.set(room, bound);
   return bound;
 };
+
+const cachedBinding = (room: TrustRoom) => readBinding(room, true);
+const peekBinding = (room: TrustRoom) => readBinding(room, false);
 
 export const registerTrustClient = (client: MatrixClient): (() => void) => {
   if (isClientClosed(client) || clients.has(client)) return () => {};
@@ -126,7 +129,10 @@ export const registerTrustClient = (client: MatrixClient): (() => void) => {
   const attachRoom = (room: Room) => {
     const previous = rooms.get(room.roomId);
     if (previous === room || isClientClosed(client)) return;
-    previous?.removeListener(RoomEvent.CurrentStateUpdated, refreshRoom);
+    if (previous) {
+      previous.removeListener(RoomEvent.CurrentStateUpdated, refreshRoom);
+      notifyRoomAccessRevoked(client, previous);
+    }
     rooms.set(room.roomId, room);
     room.on(RoomEvent.CurrentStateUpdated, refreshRoom);
     refreshRoom(room);
@@ -136,6 +142,7 @@ export const registerTrustClient = (client: MatrixClient): (() => void) => {
     if (!room) return;
     room.removeListener(RoomEvent.CurrentStateUpdated, refreshRoom);
     rooms.delete(id);
+    notifyRoomAccessRevoked(client, room);
     refreshRoom(room);
   };
   const onState = (event: MatrixEvent, state: RoomState) => {
@@ -225,16 +232,22 @@ const resolveRoom = (room: RoomTrustContext | undefined, viewerId: string) =>
 
 const withTrustContext =
   (check: typeof trustsAgent) =>
-  (sender: unknown, viewerId: string | null | undefined, context?: RoomTrustContext): boolean => {
+  (
+    sender: unknown,
+    viewerId: string | null | undefined,
+    context?: RoomTrustContext,
+    cacheBinding = true
+  ): boolean => {
     if (!viewerId) return false;
     const room = resolveRoom(context, viewerId);
     const registered = room && roomForViewer(room.roomId, viewerId) === room;
+    const binding = cacheBinding ? cachedBinding : peekBinding;
     return check(
       sender,
       viewerId,
       room,
       knownAgents.get(viewerId),
-      registered ? cachedBinding : undefined
+      registered ? binding : undefined
     );
   };
 
