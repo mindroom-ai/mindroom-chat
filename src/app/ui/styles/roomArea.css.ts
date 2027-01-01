@@ -16,11 +16,12 @@ export const compactJumpArea = `${roomArea} ((width < 37.5rem) or (height <= 240
 // The stage's height excludes the top safe area but includes both bars. Budget for normal chrome
 // plus several lines of conversation; test the stage so hiding bars cannot undo the decision.
 export const phoneStage = createContainer();
+// The viewport owner marks only phones that were portrait before the keyboard shrunk the layout.
 export const phoneThreadReply = '[data-phone-thread-reply]';
 export const crampedPhoneReply = (rule: GlobalStyleRule) => ({
   '@container': {
     [`${phoneStage} (height < 27rem)`]: {
-      '@media': { '(pointer: coarse) and (orientation: portrait)': rule },
+      '@media': { '(pointer: coarse)': rule },
     },
   },
 });

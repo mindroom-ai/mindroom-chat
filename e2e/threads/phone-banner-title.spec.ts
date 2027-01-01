@@ -869,6 +869,21 @@ const checkCrampedReply = async (
     visualOnly
       ? page.evaluate((px) => window.__setKeyboardViewport?.(px, 0, 'resize'), height)
       : page.setViewportSize({ ...viewport, height });
+  const showKeyboard = async () => {
+    if (!visualOnly) {
+      // Let the viewport owner see each small resize in the keyboard animation.
+      for (let height = viewport.height - 40; height > visible; height -= 40) {
+        // eslint-disable-next-line no-await-in-loop
+        await setVisibleHeight(height);
+        // eslint-disable-next-line no-await-in-loop
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        );
+      }
+    }
+    await setVisibleHeight(visible);
+  };
   const open = async (pageZoom: number) => {
     await openThread(page, world, 'long');
     await page.addStyleTag({ content: '#root { --app-inset-top: 60px; }' });
@@ -905,7 +920,7 @@ const checkCrampedReply = async (
   const roomy = await replySpace(page);
   await expect(roomHeader).toBeVisible();
 
-  await setVisibleHeight(visible);
+  await showKeyboard();
   await expect(page.locator('#root')).toHaveCSS('height', `${visible}px`);
   // Leave at least seven full message lines even with the job dock showing.
   const minGap = (9 * 16 * zoom) / 100;
@@ -947,7 +962,7 @@ const checkCrampedReply = async (
   await openMenuWithTags(page, THREADS.long.tags);
 };
 
-test('a cramped phone thread keeps reading space when the keyboard shrinks the layout', async ({
+test('a cramped phone thread keeps reading space when the keyboard shrinks the layout in steps', async ({
   browser,
   baseURL,
 }) => {
@@ -961,6 +976,48 @@ test('a cramped phone thread keeps reading space when the keyboard shrinks the l
   } finally {
     await context.close();
     await publishReplyActivity(world, false);
+  }
+});
+
+test('a cramped portrait reply compacts below its width without changing sideways phone chrome', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(420_000);
+  const world = await seedOnce();
+  const { context, page } = await signIn(browser, baseURL, world, PHONE);
+  try {
+    await setPageZoom(page, 125);
+    await openThread(page, world, 'long');
+    const chrome = page.locator('#phone-nav-menu-button');
+    const draft = composer(page);
+    const isLandscape = () => page.evaluate(() => matchMedia('(orientation: landscape)').matches);
+    expect(await isLandscape()).toBe(false);
+    await expect(chrome).toBeVisible();
+
+    await draft.tap();
+    await page.setViewportSize({ width: 390, height: 375 });
+    expect(await isLandscape()).toBe(true);
+    await expect(draft).toBeFocused();
+    await expect(chrome).toBeHidden();
+    await expect(banner(page).getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+
+    await page.setViewportSize(PHONE.viewport!);
+    await expect(chrome).toBeVisible();
+    await expect(draft).toBeFocused();
+    await draft.blur();
+    await page.setViewportSize({ width: 650, height: 390 });
+    expect(await isLandscape()).toBe(true);
+    await expect(chrome).toBeVisible();
+
+    await draft.tap();
+    await page.setViewportSize({ width: 650, height: 330 });
+    await expect(page.locator('#root')).toHaveCSS('height', '330px');
+    await expect(draft).toBeFocused();
+    await expect(chrome).toBeVisible();
+    await expect(page.locator('[data-room-header="true"]')).toBeHidden();
+  } finally {
+    await context.close();
   }
 });
 

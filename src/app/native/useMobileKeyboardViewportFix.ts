@@ -76,6 +76,22 @@ export function useMobileKeyboardViewportFix(): void {
         innerHeight !== undefined && clientHeight !== undefined
           ? Math.max(innerHeight, clientHeight)
           : (innerHeight ?? clientHeight);
+      const layoutWidth = positiveFinite(document.documentElement.clientWidth);
+      const activeElement = document.activeElement;
+      const editorFocused = isTextEditor(activeElement);
+
+      // A layout-resizing keyboard can open in steps. Keep the last full height at this width
+      // while editing or holding a reply press, and use that height for orientation too.
+      if (
+        layoutWidth !== undefined &&
+        layoutHeight !== undefined &&
+        (layoutWidth !== restingWidth ||
+          layoutHeight > restingHeight ||
+          (!editorFocused && !phoneReply))
+      ) {
+        restingHeight = layoutHeight;
+        restingWidth = layoutWidth;
+      }
 
       if (nativeLayoutHeightForced) {
         markPhoneReply(null);
@@ -89,8 +105,6 @@ export function useMobileKeyboardViewportFix(): void {
 
       const scale = window.visualViewport?.scale ?? 1;
       const unzoomed = Number.isFinite(scale) && Math.abs(scale - 1) < 0.01;
-      const activeElement = document.activeElement;
-      const editorFocused = isTextEditor(activeElement);
       const layoutStillFullHeight =
         viewportHeight !== undefined &&
         layoutHeight !== undefined &&
@@ -101,24 +115,22 @@ export function useMobileKeyboardViewportFix(): void {
       // leave the app a sliver and the screen blank, so the page keeps its height until the
       // visual viewport catches up.
       const viewportWidth = positiveFinite(window.visualViewport?.width);
-      const layoutWidth = positiveFinite(document.documentElement.clientWidth);
       const viewportMatchesLayout =
         viewportWidth === undefined ||
         layoutWidth === undefined ||
         Math.abs(viewportWidth - layoutWidth) < 1;
 
-      // Resizes-content keyboards shorten both viewports. Compare with the resting layout at
-      // this width, not the room's height (which changes when its chrome is hidden).
+      const portraitAtRest = layoutWidth === restingWidth && restingHeight > restingWidth;
       const layoutShrunk =
-        layoutWidth === restingWidth &&
         layoutHeight !== undefined &&
         layoutHeight <= restingHeight - MIN_KEYBOARD_VIEWPORT_REDUCTION;
-      if (!layoutShrunk || (!editorFocused && !phoneReply)) {
-        restingHeight = layoutHeight ?? 0;
-        restingWidth = layoutWidth ?? 0;
-      }
       const retainReply = retainWithoutFocus || replyPress !== undefined;
-      if (unzoomed && viewportMatchesLayout && (layoutShrunk || layoutStillFullHeight)) {
+      if (
+        portraitAtRest &&
+        unzoomed &&
+        viewportMatchesLayout &&
+        (layoutShrunk || layoutStillFullHeight)
+      ) {
         const pane = phoneReply?.pane;
         markPhoneReply(
           editorFocused
