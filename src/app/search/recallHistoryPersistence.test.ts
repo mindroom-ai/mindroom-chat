@@ -182,8 +182,11 @@ const bindAgent = (room: Room, agent: string) => {
     state('$roster', 'io.mindroom.accounts', router, { accounts: [agent] }),
   ]);
 };
-const start = (mx: ReturnType<typeof createClient>, session: string, changed = vi.fn()) =>
-  startRecallHistory(mx, session, changed, vi.fn(), vi.fn());
+const start = (
+  mx: ReturnType<typeof createClient>,
+  session: string,
+  changed: () => void = vi.fn()
+) => startRecallHistory(mx, session, changed, vi.fn(), vi.fn());
 const searchRanks = async (
   history: ReturnType<typeof start>,
   query: ReturnType<typeof parseRecallQuery>,
