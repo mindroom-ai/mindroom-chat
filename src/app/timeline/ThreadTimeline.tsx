@@ -1115,23 +1115,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       audits: silentRuns,
       activity: {
         workflows: workflowRunShelves,
-        splitBefore: openingUnread?.splitGroupBefore,
+        splitBefore: groupRows.splitGroupBefore,
       },
       protects: (event: MatrixEvent, id: string) =>
         groupRows.forkPrefixEventIds.has(id) ||
         !!pluginGroups?.byAnchor.has(id) ||
         keepsGroupedSourceRow(protectedRows, event, id),
     };
-  }, [
-    groupRows,
-    mx,
-    openingUnread,
-    pluginGroups,
-    room,
-    scheduledTurns,
-    silentRuns,
-    threadLoadOlderAt,
-  ]);
+  }, [groupRows, mx, pluginGroups, room, scheduledTurns, silentRuns, threadLoadOlderAt]);
   const turnFolds = useThreadTurnFolds({
     room,
     threadId,

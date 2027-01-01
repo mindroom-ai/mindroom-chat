@@ -320,16 +320,24 @@ it.each([
   expect(drawn()).toEqual([threadId, '$boundary']);
 });
 
-it('keeps a single routine PR wake and its NO_REPLY in the plain quiet fold', async () => {
-  await openTimeline({
-    thread: true,
-    runCount: 0,
-    extraRows: [pullRequest('$pr'), quietReply('$pr')],
-  });
-  expect(await labels()).toEqual([]);
-  expect(drawn()).toEqual([threadId]);
-  expect(disclose('nothing to report')).toBeDefined();
-});
+it.each([
+  { boundary: 'none', readThrough: undefined, day: 0 },
+  { boundary: 'opening receipt', readThrough: '$pr', day: 0 },
+  { boundary: 'day divider', readThrough: undefined, day: 1 },
+])(
+  'keeps a single routine PR wake and its NO_REPLY together ($boundary)',
+  async ({ readThrough, day }) => {
+    await openTimeline({
+      thread: true,
+      runCount: 0,
+      extraRows: [pullRequest('$pr'), { ...quietReply('$pr'), day }],
+      readThrough,
+    });
+    expect(await labels()).toEqual([]);
+    expect(drawn()).toEqual([threadId]);
+    expect(disclose('nothing to report')).toBeDefined();
+  }
+);
 
 it('does not fold adjacent PR wakes across the day divider', async () => {
   await openTimeline({

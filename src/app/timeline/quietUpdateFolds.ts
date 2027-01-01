@@ -275,13 +275,7 @@ const planQuietUpdates = (
     }
     const kind = qualify(event);
     if (kind === 'pr') {
-      if (
-        next &&
-        joinsActivity(event, next) &&
-        replyTarget(next) === id &&
-        qualify(next) === 'quiet'
-      )
-        pairedReply = next;
+      if (next && replyTarget(next) === id && qualify(next) === 'quiet') pairedReply = next;
       return { event, count: 1, unread: true, activity: 'pr' };
     }
     if (kind) return { event, count: 1, unread: true };
@@ -294,7 +288,9 @@ const planQuietUpdates = (
   };
   return planFolds(events, { ...rules, isSkipped }, 1, read, (previous, next) =>
     previous.activity || next.activity
-      ? !!previous.activity && !!next.activity && joinsActivity(previous.event, next.event)
+      ? !!previous.activity &&
+        !!next.activity &&
+        (next.activity === 'reply' || joinsActivity(previous.event, next.event))
       : true
   ).flatMap(({ values, ...span }): QuietUpdateFold[] => {
     const unreadEventId = values.findLast(({ unread }) => unread)?.event.getId();
