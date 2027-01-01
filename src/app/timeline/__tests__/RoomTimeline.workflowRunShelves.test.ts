@@ -437,7 +437,8 @@ it.each(['none', 'after exit', 'already projected'])(
         scroller,
       });
     const summaries = () => renderer!.root.findAllByProps({ 'data-thread-activity-break': '' });
-    if (auditTiming === 'already projected') await mockReturnAudit(anchor, prReadingDay + 500, true);
+    if (auditTiming === 'already projected')
+      await mockReturnAudit(anchor, prReadingDay + 500, true);
     await open();
     expect(summaries()).toHaveLength(8);
     expect(drawn()).toEqual([threadId, '$reply']);
