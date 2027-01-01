@@ -69,7 +69,7 @@ export interface RoomFocusScrollControllerOptions {
   latestAtTopRef?: MutableRefObject<boolean>;
   threadTargets: ThreadTargetCommands;
   pendingThreadOpenTick: number;
-  /** A closed activity tile, used only for a passive reading-place restore. */
+  /** The current disclosure tile for a saved closed activity place. */
   restoreActivityId?: string;
   restoreActivityTile?: number;
   retryPagination: (opts?: RetryPaginationOptions) => void;
@@ -471,7 +471,7 @@ const useThreadJumpTarget = (o: Options) => {
       getEventElementById(scrollRef.current, eventId) ??
       (activityAnchor && restoreActivityTile !== undefined
         ? scrollRef.current?.querySelector<HTMLElement>(
-            `[data-index="${restoreActivityTile}"] [data-thread-activity-place]`
+            `[data-index="${restoreActivityTile}"] > :is([data-thread-activity-place], :has(> [data-silent-run-break]))`
           )
         : null);
     if (row) {

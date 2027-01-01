@@ -279,13 +279,12 @@ it('keeps an explicitly targeted workflow visible on a permalink', async () => {
   expect(drawn()).toContain('$run2');
 });
 
-const mockReturnAudit = async (saved: string, endedAt: number, onMount: boolean) => {
-  let deliverAudit: (() => void) | undefined;
-  const audit = new MatrixEvent({
+const returnAudit = (saved: string, endedAt: number) =>
+  new MatrixEvent({
     type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
     room_id: '!room:example.org',
     sender: timelineAgent,
-    event_id: '$audit',
+    event_id: `$audit-${endedAt}`,
     origin_server_ts: endedAt,
     content: {
       'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
@@ -301,6 +300,15 @@ const mockReturnAudit = async (saved: string, endedAt: number, onMount: boolean)
       },
     },
   });
+
+const mockReturnAudit = async (
+  saved: string,
+  endedAt: number,
+  onMount: boolean,
+  peer?: MatrixEvent
+) => {
+  let deliverAudit: (() => void) | undefined;
+  const audit = returnAudit(saved, endedAt);
   const renderState = await import('../useThreadRenderState');
   const read = renderState.useThreadRenderState;
   // Inject an audit into the real row projection, not a replacement scroll element.
@@ -311,7 +319,7 @@ const mockReturnAudit = async (saved: string, endedAt: number, onMount: boolean)
     if (!hasAudit) return state;
     const { rows, foldedRows, view } = projectThreadSilentRuns(
       state.ownThreadRows,
-      [audit],
+      peer ? [audit, peer] : [audit],
       threadId,
       undefined,
       options.ignoredUsersSet ?? new Set(),
@@ -406,11 +414,19 @@ it.each([
   expect(drawn()).toContain('$pr');
 });
 
-it.each(['none', 'after exit', 'already projected', 'quiet pair after exit'])(
+it.each([
+  'none',
+  'after exit',
+  'already projected',
+  'quiet pair after exit',
+  'projected pair splits',
+])(
   'restores closed activity on guarded return from daily PR summaries (audit=%s)',
   async (auditTiming) => {
     const anchor = '$pr-4-1';
     const quietPair = auditTiming === 'quiet pair after exit';
+    const projectedSplit = auditTiming === 'projected pair splits';
+    const projected = auditTiming === 'already projected' || projectedSplit;
     const readingMemory: ThreadReadingMemory = {};
     const key = 'data-thread-activity-place';
     let anchorTop = -12;
@@ -445,20 +461,23 @@ it.each(['none', 'after exit', 'already projected', 'quiet pair after exit'])(
       scrollHeight: 1200,
       scrollTop: 400,
       clientHeight: 200,
-      querySelectorAll: (selector: string) => {
-        if (selector === `[${key}]`) return activityBoxes();
-        if (selector !== '[data-message-id]' || !renderer?.toJSON() || !drawn().includes(anchor))
-          return [];
-        return [
-          {
-            getAttribute: (name: string) => (name === 'data-message-id' ? anchor : null),
-            getBoundingClientRect: () => ({ top: anchorTop, bottom: anchorTop + 95, height: 95 }),
-          },
-        ];
+      querySelectorAll: (selector: string) => (selector === `[${key}]` ? activityBoxes() : []),
+      querySelector: (selector: string) => {
+        const index = Number(/^\[data-index="(\d+)"\]/.exec(selector)?.[1]);
+        if (!Number.isInteger(index)) return null;
+        const activity = activityBoxes().find((box) => box.index === index);
+        if (activity || !selector.includes('data-silent-run-break')) return activity ?? null;
+        const tile =
+          renderer?.toJSON() && renderer.root.findByProps({ 'data-virtual-index': index });
+        const expectedKey = projectedSplit ? `$audit-${prReadingDay + 500}` : anchor;
+        return tile &&
+          roomTimelineVirtualizerState.lastOptions?.getItemKey?.(index) === expectedKey &&
+          tile.findAllByProps({ 'data-silent-run-break': '' }).length
+          ? {
+              getBoundingClientRect: () => ({ top: anchorTop, bottom: anchorTop + 95, height: 95 }),
+            }
+          : null;
       },
-      querySelector: (selector: string) =>
-        activityBoxes().find(({ index }) => selector === `[data-index="${index}"] [${key}]`) ??
-        null,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       scrollTo: vi.fn(),
@@ -475,8 +494,7 @@ it.each(['none', 'after exit', 'already projected', 'quiet pair after exit'])(
         scroller,
       });
     const summaries = () => renderer!.root.findAllByProps({ 'data-thread-activity-break': '' });
-    if (auditTiming === 'already projected')
-      await mockReturnAudit(anchor, prReadingDay + 500, true);
+    if (projected) await mockReturnAudit(anchor, prReadingDay + 500, true);
     await open();
     expect(summaries()).toHaveLength(8);
     expect(drawn()).toEqual([threadId, '$reply']);
@@ -485,7 +503,7 @@ it.each(['none', 'after exit', 'already projected', 'quiet pair after exit'])(
     expect(readingMemory.place).toEqual({
       eventId: anchor,
       offset: -12,
-      closedActivity: auditTiming === 'already projected' ? 'audit' : 'native',
+      closedActivity: projected ? 'audit' : 'native',
     });
 
     act(() => renderer?.unmount());
@@ -495,13 +513,23 @@ it.each(['none', 'after exit', 'already projected', 'quiet pair after exit'])(
     anchorTop = 20;
     if (auditTiming === 'after exit' || quietPair)
       await mockReturnAudit(quietPair ? '$pr-4-2' : anchor, prReadingDay + 4000, true);
+    if (projectedSplit) {
+      const renderState = await import('../useThreadRenderState');
+      vi.mocked(renderState.useThreadRenderState).mockRestore();
+      await mockReturnAudit(
+        anchor,
+        prReadingDay + 500,
+        true,
+        returnAudit('$pr-4-2', prReadingDay + 4000)
+      );
+    }
     await open();
-    expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 32, behavior: 'instant' });
-    expect(drawn()).toEqual(quietPair ? [threadId, anchor, '$reply'] : [threadId, '$reply']);
-    expect(summaries()).toHaveLength(quietPair ? 7 : 8);
+    expect(drawn()).toEqual([threadId, '$reply']);
+    expect(summaries()).toHaveLength(quietPair || projectedSplit ? 7 : 8);
     expect(renderer!.root.findAllByProps({ 'data-silent-run-break': '' })).toHaveLength(
-      quietPair ? 2 : auditTiming === 'after exit' ? 1 : 0
+      quietPair || projectedSplit ? 2 : auditTiming === 'after exit' ? 1 : 0
     );
+    expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 32, behavior: 'instant' });
     for (const summary of summaries())
       expect(summary.findByType('button').props['aria-expanded']).toBe(false);
   }
