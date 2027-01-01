@@ -678,7 +678,7 @@ const demand = (f: Fixture, audit = vi.fn()) =>
   discovery.reconcileStandaloneRoom(f.room, USER, Date.now(), audit);
 const peek = (f: Fixture, now = Date.now()) => discovery.peekStandaloneRoom(f.room, USER, now);
 
-it('disposes the old discovery generation on hot reload without disturbing the next one', async () => {
+it('retires the old discovery generation when Vite reevaluates the module without disposing it', async () => {
   const { moduleRunnerTransform, transformWithOxc } = await import('vite');
   const { ESModulesEvaluator, createDefaultImportMeta } = await import('vite/module-runner');
   const file = join(dirname(fileURLToPath(import.meta.url)), 'standaloneThreadEntries.ts');
@@ -687,14 +687,13 @@ it('disposes the old discovery generation on hot reload without disturbing the n
   const transformed = await moduleRunnerTransform(compiled.code, null, file, source);
   if (!transformed) throw new Error('Could not transform standalone discovery');
 
-  // Run each copy with its own HMR context but the same SDK and lifecycle dependencies.
+  // A propagated update reevaluates this dependency with shared hot data, not its dispose callback.
+  const data = {};
   const load = async () => {
     const api = {} as typeof discovery;
-    let onDispose: ((data: unknown) => void) | undefined;
-    const hot: Pick<NonNullable<ImportMeta['hot']>, 'dispose'> = {
-      dispose: (callback) => {
-        onDispose = callback;
-      },
+    const hot: Pick<NonNullable<ImportMeta['hot']>, 'data' | 'dispose'> = {
+      data,
+      dispose: () => {},
     };
     const loadImport = (id: string): Promise<unknown> => import(id);
     await new ESModulesEvaluator().runInlinedModule(
@@ -711,31 +710,35 @@ it('disposes the old discovery generation on hot reload without disturbing the n
       },
       transformed.code
     );
-    return { api, dispose: () => onDispose?.({}) };
+    return api;
   };
 
   const f = fixture();
   await f.add(f.root);
   const old = await load();
-  const accepted = old.api.reconcileStandaloneRoom(f.room, USER, NOW, vi.fn());
+  const accepted = old.reconcileStandaloneRoom(f.room, USER, NOW, vi.fn());
   expect(accepted?.entries.map(({ threadRootId }) => threadRootId)).toEqual(['$root']);
-  expect(old.api.peekStandaloneRoom(f.room, USER, NOW)).toBe(accepted);
-
-  old.dispose();
-  expect.soft(old.api.peekStandaloneRoom(f.room, USER, NOW)?.entries).toBeUndefined();
-  expect.soft(old.api.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(false);
-  const roomLookup = vi.spyOn(f.mx, 'getRoom');
-  notifyAllThreadsInvalidation(createSessionId(f.mx.getHomeserverUrl(), USER), f.room.roomId);
-  expect.soft(roomLookup).not.toHaveBeenCalled();
+  expect(old.peekStandaloneRoom(f.room, USER, NOW)).toBe(accepted);
 
   const next = await load();
-  const fresh = next.api.reconcileStandaloneRoom(f.room, USER, NOW, vi.fn());
+  expect.soft(old.peekStandaloneRoom(f.room, USER, NOW)?.entries).toBeUndefined();
+  expect.soft(old.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(false);
+  const roomLookup = vi.spyOn(f.mx, 'getRoom');
+  const sessionId = createSessionId(f.mx.getHomeserverUrl(), USER);
+  notifyAllThreadsInvalidation(sessionId, f.room.roomId);
+  expect.soft(roomLookup).not.toHaveBeenCalled();
+
+  const fresh = next.reconcileStandaloneRoom(f.room, USER, NOW, vi.fn());
   expect(fresh?.entries).toEqual(accepted?.entries);
   expect(fresh).not.toBe(accepted);
-  old.dispose();
-  expect(next.api.peekStandaloneRoom(f.room, USER, NOW)).toBe(fresh);
+  expect.soft(old.reconcileStandaloneRoom(f.room, USER, NOW, vi.fn())?.entries).toBeUndefined();
+  expect.soft(old.hasAcceptedStandaloneDemand(f.mx, USER)).toBe(false);
+  expect(next.peekStandaloneRoom(f.room, USER, NOW)).toBe(fresh);
   notifyRoomAccessRevoked(f.mx, f.room);
-  expect(next.api.peekStandaloneRoom(f.room, USER, NOW)).toBeUndefined();
+  expect.soft(next.peekStandaloneRoom(f.room, USER, NOW)?.entries).toBeUndefined();
+  roomLookup.mockClear();
+  notifyAllThreadsInvalidation(sessionId, f.room.roomId);
+  expect(roomLookup).toHaveBeenCalledExactlyOnceWith(f.room.roomId);
 });
 
 it('shares one accepted room but never crosses a session', async () => {

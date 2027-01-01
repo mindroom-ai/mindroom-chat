@@ -278,10 +278,19 @@ type ClientDemand = {
   dispose: () => void;
 };
 const demands = new WeakMap<MatrixClient, ClientDemand>();
-const hotDisposers = import.meta.hot ? new Set<() => void>() : undefined;
-import.meta.hot?.dispose(() => {
+const hotData = import.meta.hot?.data as { disposeDemands?: () => void } | undefined;
+const hotDisposers = hotData ? new Set<() => void>() : undefined;
+const disposeHotDemands = () => {
+  if (hotData?.disposeDemands === disposeHotDemands) delete hotData.disposeDemands;
   hotDisposers?.forEach((dispose) => dispose());
-});
+};
+// Vite can reevaluate this dependency while only disposing the accepting React boundary.
+if (hotData) {
+  const previous = hotData.disposeDemands;
+  hotData.disposeDemands = disposeHotDemands;
+  previous?.();
+}
+import.meta.hot?.dispose(disposeHotDemands);
 
 /** Revocation releases the previous rows and any scan running under the revoked room token. */
 export const invalidateStandaloneRoom = (room: Room): void => {
@@ -375,6 +384,7 @@ export const reconcileStandaloneRoom = (
   now: number,
   onRoot: (event: MatrixEvent, isCurrent: () => boolean) => void
 ): StandaloneRoomEntries | undefined => {
+  if (hotData && hotData.disposeDemands !== disposeHotDemands) return undefined;
   if (!isCurrentRoom(room, userId, now)) return undefined;
   const mx = room.client;
   const generation = startDemand(mx, userId);
