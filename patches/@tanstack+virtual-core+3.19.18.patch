@@ -1,5 +1,5 @@
 diff --git a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
-index d2a077e..94aa3d0 100644
+index d2a077e..585483a 100644
 --- a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 +++ b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 @@ -85,7 +85,7 @@ const observeWindowRect = (instance, cb) => {
@@ -419,7 +419,7 @@ index d2a077e..94aa3d0 100644
        if (this.targetWindow) {
          if (this._wheelTimer !== null) {
            this.targetWindow.clearTimeout(this._wheelTimer);
-@@ -566,20 +751,33 @@ class Virtualizer {
+@@ -566,20 +751,35 @@ class Virtualizer {
          this.unsubs.push(
            this.options.observeElementRect(this, (rect) => {
              this.scrollRect = rect;
@@ -449,6 +449,8 @@ index d2a077e..94aa3d0 100644
 -            this._lastElementOffset = elementOffset;
 +            const previousElementOffset = this._lastElementOffset;
 +            const hadCommand = this.scrollState !== null;
++            // A shorter list or taller viewport makes the browser move the offset to the new end. Nobody scrolled.
++            const movedByShrink = elementMax !== null && previousElementOffset !== null && previousElementOffset >= elementMax + 1 && Math.abs(elementOffset - elementMax) < 1.5;
 +            // PR 5: preserve _lastElementOffset during idle debounce callbacks while an iOS tail is active.
 +            if (isScrolling || this._lastElementOffset === null || this._iosGesture.tail() === null) {
 +              this._lastElementOffset = elementOffset;
@@ -456,7 +458,7 @@ index d2a077e..94aa3d0 100644
              offset = this._toLayoutOffset(offset);
              const kind = this._classifyScrollEvent(
                offset,
-@@ -609,6 +807,10 @@ class Virtualizer {
+@@ -609,6 +809,10 @@ class Virtualizer {
              if (this._clampedAdjustment !== null && Math.abs(offset - this._clampedAdjustment.maxAtWrite) >= 1.5) {
                this._clampedAdjustment = null;
              }
@@ -467,7 +469,7 @@ index d2a077e..94aa3d0 100644
              const prevOffset = this.getScrollOffset();
              const prevDirection = this.scrollDirection;
              this.scrollDirection = isScrolling ? prevOffset === offset ? this.scrollDirection : prevOffset < offset ? "forward" : "backward" : null;
-@@ -643,7 +845,20 @@ class Virtualizer {
+@@ -643,7 +847,20 @@ class Virtualizer {
              ((_d = this.scrollState) == null ? void 0 : _d.phase) === "queued") {
                this.scrollState = null;
              }
@@ -476,7 +478,7 @@ index d2a077e..94aa3d0 100644
 +            if (!isScrolling) {
 +              this._endExternalScroll();
 +              if (releaseExternalHold) this._externalScrollHold = false;
-+            } else if (!hadCommand && kind === "external" && offset !== prevOffset && elementOffset !== previousElementOffset) {
++            } else if (!hadCommand && kind === "external" && (!movedByShrink || this._externalScrollMotion) && offset !== prevOffset && elementOffset !== previousElementOffset) {
 +              this._externalScrollMotion = true;
 +              if (this.options.onExternalScroll?.(elementOffset, true, this.now(), this.scrollDirection)) this._rangeRevision++;
 +            }
@@ -489,7 +491,7 @@ index d2a077e..94aa3d0 100644
              this._flushHoldAtTop();
              if (this.scrollState) {
                this.scheduleScrollReconcile();
-@@ -655,13 +870,17 @@ class Virtualizer {
+@@ -655,13 +872,17 @@ class Virtualizer {
            const target = this.scrollElement;
            this.unsubs.push(this._iosGesture.listen(target));
            if (iosGesture.isWebKit()) {
@@ -510,7 +512,7 @@ index d2a077e..94aa3d0 100644
                  this._retryClampedAdjustment();
                }, 150);
                this._flushHoldAtTop();
-@@ -673,6 +892,8 @@ class Virtualizer {
+@@ -673,6 +894,8 @@ class Virtualizer {
          this._scrollToOffset(this.getScrollOffset());
          this._readTrailing(this._elementMaxScrollOffset());
          this.maybeNotify();
@@ -519,7 +521,7 @@ index d2a077e..94aa3d0 100644
        }
        this._noteClampMax();
        const anchor = this.pendingScrollAnchor;
-@@ -681,12 +902,17 @@ class Virtualizer {
+@@ -681,12 +904,17 @@ class Virtualizer {
          if (anchor.kind === "anchor") {
            if (!this._canWriteScroll()) {
              this._holdOffset += anchor.delta;
@@ -540,7 +542,7 @@ index d2a077e..94aa3d0 100644
            }
          } else {
            this.scrollToEnd({ behavior: anchor.behavior });
-@@ -708,15 +934,27 @@ class Virtualizer {
+@@ -708,15 +936,27 @@ class Virtualizer {
          ownWriteAt: this._ownWriteAt
        });
      };
@@ -570,7 +572,7 @@ index d2a077e..94aa3d0 100644
        }
      };
      this._writeAwaitingCommand = () => {
-@@ -750,41 +988,115 @@ class Virtualizer {
+@@ -750,41 +990,115 @@ class Virtualizer {
        }
        return null;
      };
@@ -694,7 +696,7 @@ index d2a077e..94aa3d0 100644
        this._scrollToOffset(target);
      };
      this.rafId = null;
-@@ -1039,14 +1351,15 @@ class Virtualizer {
+@@ -1039,14 +1353,15 @@ class Virtualizer {
            startIndex = range.startIndex;
            endIndex = range.endIndex;
          }
@@ -712,7 +714,7 @@ index d2a077e..94aa3d0 100644
          ];
        },
        (rangeExtractor, overscan, count, startIndex, endIndex, lanes) => {
-@@ -1102,6 +1415,16 @@ class Virtualizer {
+@@ -1102,6 +1417,16 @@ class Virtualizer {
          }
        });
      };
@@ -729,7 +731,7 @@ index d2a077e..94aa3d0 100644
      this.measureElement = (node) => {
        if (!node) {
          this.dropDisconnected();
-@@ -1145,7 +1468,7 @@ class Virtualizer {
+@@ -1145,7 +1470,7 @@ class Virtualizer {
          this.elementKeys.set(node, key);
        }
        if (node.isConnected && (!this.isScrolling || this.scrollState) && this.shouldMeasureDuringScroll(index)) {
@@ -738,7 +740,7 @@ index d2a077e..94aa3d0 100644
        }
      };
      this.onlyPendingResizesSinceBuild = () => this.itemSizeCacheVersion === this.builtItemSizeCacheVersion + this.pendingResizes.length;
-@@ -1184,9 +1507,10 @@ class Virtualizer {
+@@ -1184,9 +1509,10 @@ class Virtualizer {
        const itemSize = this.itemSizeCache.get(key) ?? cachedSize;
        const delta = size - itemSize;
        if (delta !== 0) {
@@ -751,7 +753,7 @@ index d2a077e..94aa3d0 100644
          const isFirstMeasure = !this.itemSizeCache.has(key);
          const defaultShouldAdjust = isFirstMeasure ? (
            // First measurement: compensate any item whose top sits above the
-@@ -1225,12 +1549,14 @@ class Virtualizer {
+@@ -1225,12 +1551,14 @@ class Virtualizer {
          this.pendingResizes.push({ index, delta });
          let adjustedSync = false;
          if (!this._awaitingCommandReadBack()) {
@@ -772,7 +774,7 @@ index d2a077e..94aa3d0 100644
            }
          }
          if (this._resizeBatch) {
-@@ -1243,7 +1569,6 @@ class Virtualizer {
+@@ -1243,7 +1571,6 @@ class Virtualizer {
          this._flushHoldIfReady(true);
          this._retryClampedAdjustment();
        } else if (!this.options.useCachedMeasurements) {
@@ -780,7 +782,19 @@ index d2a077e..94aa3d0 100644
          if (this.options.lanes > 1 && !this.laneAssignments.has(index)) {
            const item = this.getMeasurements()[index];
            if (item) this.laneAssignments.set(index, item.lane);
-@@ -1309,9 +1634,23 @@ class Virtualizer {
+@@ -1299,6 +1626,11 @@ class Virtualizer {
+       if (lowMaxes[lowMaxes.length - 1] !== max) lowMaxes.push(max);
+     };
+     this.getMaxScrollOffset = () => (this._elementMaxScrollOffset() ?? 0) + this._holdOffset;
++    // The app can keep the drawn list taller than rows that shrank: end at the last row, not past it.
++    this._getEndOffset = () => {
++      const undrawnShrink = this._drawnListEnd - this.options.scrollMargin + this._holdOffset - this._getLayoutTotalSize();
++      return Math.max(this.getMaxScrollOffset() - (Number.isFinite(undrawnShrink) ? Math.max(undrawnShrink, 0) : 0), 0);
++    };
+     this._toLayoutOffset = (elementOffset) => {
+       var _a;
+       let offset = elementOffset + this._holdOffset;
+@@ -1309,9 +1641,23 @@ class Virtualizer {
      };
      this._readTrailing = (elementMax) => {
        if (elementMax === null) return;
@@ -805,7 +819,7 @@ index d2a077e..94aa3d0 100644
      this._elementMaxScrollOffset = () => {
        const el = this.scrollElement;
        if (el === null) return null;
-@@ -1367,15 +1706,26 @@ class Virtualizer {
+@@ -1367,15 +1713,26 @@ class Virtualizer {
          })
        );
      };
@@ -837,7 +851,16 @@ index d2a077e..94aa3d0 100644
          0
        );
      };
-@@ -1544,6 +1894,10 @@ class Virtualizer {
+@@ -1465,7 +1822,7 @@ class Virtualizer {
+       if (this.options.count > 0) {
+         this._startScroll(
+           { index: this.options.count - 1, align: "end", toEnd: true },
+-          Math.max(this.getMaxScrollOffset(), 0),
++          this._getEndOffset(),
+           behavior,
+           "absolute"
+         );
+@@ -1544,6 +1901,10 @@ class Virtualizer {
          target: offset + (adjustments ?? 0),
          smooth: behavior === "smooth"
        };
@@ -848,7 +871,7 @@ index d2a077e..94aa3d0 100644
        this.pendingWrite = write;
        this.options.scrollToFn(
          offset - this._holdOffset,
-@@ -1599,18 +1953,22 @@ class Virtualizer {
+@@ -1599,18 +1960,22 @@ class Virtualizer {
      this._followOffsetTarget(delta);
      if (!this._canWriteScroll()) {
        this._holdOffset += delta;
@@ -876,7 +899,16 @@ index d2a077e..94aa3d0 100644
        }
        return true;
      }
-@@ -1696,9 +2054,15 @@ class Virtualizer {
+@@ -1627,7 +1992,7 @@ class Virtualizer {
+     });
+   }
+   getScrollStateTarget(state) {
+-    const offsetInfo = state.toEnd ? [Math.max(this.getMaxScrollOffset(), 0)] : state.index != null ? this.getOffsetForIndex(state.index, state.align) : void 0;
++    const offsetInfo = state.toEnd ? [this._getEndOffset()] : state.index != null ? this.getOffsetForIndex(state.index, state.align) : void 0;
+     return offsetInfo ? offsetInfo[0] : state.lastTargetOffset;
+   }
+   reconcileScroll() {
+@@ -1696,9 +2061,15 @@ class Virtualizer {
    // scroll as landed; an offset target never does, so its first scroll
    // event is read as the user's (see the scroll handler in `_willUpdate`).
    _startScroll(target, offset, behavior, kind) {
@@ -1018,7 +1050,7 @@ index 588a3a1..a7542ed 100644
      private rafId;
      private scheduleScrollReconcile;
 diff --git a/node_modules/@tanstack/virtual-core/dist/esm/index.js b/node_modules/@tanstack/virtual-core/dist/esm/index.js
-index c72b856..eb8ce45 100644
+index c72b856..ba1bc50 100644
 --- a/node_modules/@tanstack/virtual-core/dist/esm/index.js
 +++ b/node_modules/@tanstack/virtual-core/dist/esm/index.js
 @@ -84,7 +84,7 @@ const observeWindowRect = (instance, cb) => {
@@ -1438,7 +1470,7 @@ index c72b856..eb8ce45 100644
        if (this.targetWindow) {
          if (this._wheelTimer !== null) {
            this.targetWindow.clearTimeout(this._wheelTimer);
-@@ -565,20 +750,33 @@ class Virtualizer {
+@@ -565,20 +750,35 @@ class Virtualizer {
          this.unsubs.push(
            this.options.observeElementRect(this, (rect) => {
              this.scrollRect = rect;
@@ -1468,6 +1500,8 @@ index c72b856..eb8ce45 100644
 -            this._lastElementOffset = elementOffset;
 +            const previousElementOffset = this._lastElementOffset;
 +            const hadCommand = this.scrollState !== null;
++            // A shorter list or taller viewport makes the browser move the offset to the new end. Nobody scrolled.
++            const movedByShrink = elementMax !== null && previousElementOffset !== null && previousElementOffset >= elementMax + 1 && Math.abs(elementOffset - elementMax) < 1.5;
 +            // PR 5: preserve _lastElementOffset during idle debounce callbacks while an iOS tail is active.
 +            if (isScrolling || this._lastElementOffset === null || this._iosGesture.tail() === null) {
 +              this._lastElementOffset = elementOffset;
@@ -1475,7 +1509,7 @@ index c72b856..eb8ce45 100644
              offset = this._toLayoutOffset(offset);
              const kind = this._classifyScrollEvent(
                offset,
-@@ -608,6 +806,10 @@ class Virtualizer {
+@@ -608,6 +808,10 @@ class Virtualizer {
              if (this._clampedAdjustment !== null && Math.abs(offset - this._clampedAdjustment.maxAtWrite) >= 1.5) {
                this._clampedAdjustment = null;
              }
@@ -1486,7 +1520,7 @@ index c72b856..eb8ce45 100644
              const prevOffset = this.getScrollOffset();
              const prevDirection = this.scrollDirection;
              this.scrollDirection = isScrolling ? prevOffset === offset ? this.scrollDirection : prevOffset < offset ? "forward" : "backward" : null;
-@@ -642,7 +844,20 @@ class Virtualizer {
+@@ -642,7 +846,20 @@ class Virtualizer {
              ((_d = this.scrollState) == null ? void 0 : _d.phase) === "queued") {
                this.scrollState = null;
              }
@@ -1495,7 +1529,7 @@ index c72b856..eb8ce45 100644
 +            if (!isScrolling) {
 +              this._endExternalScroll();
 +              if (releaseExternalHold) this._externalScrollHold = false;
-+            } else if (!hadCommand && kind === "external" && offset !== prevOffset && elementOffset !== previousElementOffset) {
++            } else if (!hadCommand && kind === "external" && (!movedByShrink || this._externalScrollMotion) && offset !== prevOffset && elementOffset !== previousElementOffset) {
 +              this._externalScrollMotion = true;
 +              if (this.options.onExternalScroll?.(elementOffset, true, this.now(), this.scrollDirection)) this._rangeRevision++;
 +            }
@@ -1508,7 +1542,7 @@ index c72b856..eb8ce45 100644
              this._flushHoldAtTop();
              if (this.scrollState) {
                this.scheduleScrollReconcile();
-@@ -654,13 +869,17 @@ class Virtualizer {
+@@ -654,13 +871,17 @@ class Virtualizer {
            const target = this.scrollElement;
            this.unsubs.push(this._iosGesture.listen(target));
            if (isWebKit()) {
@@ -1529,7 +1563,7 @@ index c72b856..eb8ce45 100644
                  this._retryClampedAdjustment();
                }, 150);
                this._flushHoldAtTop();
-@@ -672,6 +891,8 @@ class Virtualizer {
+@@ -672,6 +893,8 @@ class Virtualizer {
          this._scrollToOffset(this.getScrollOffset());
          this._readTrailing(this._elementMaxScrollOffset());
          this.maybeNotify();
@@ -1538,7 +1572,7 @@ index c72b856..eb8ce45 100644
        }
        this._noteClampMax();
        const anchor = this.pendingScrollAnchor;
-@@ -680,12 +901,17 @@ class Virtualizer {
+@@ -680,12 +903,17 @@ class Virtualizer {
          if (anchor.kind === "anchor") {
            if (!this._canWriteScroll()) {
              this._holdOffset += anchor.delta;
@@ -1559,7 +1593,7 @@ index c72b856..eb8ce45 100644
            }
          } else {
            this.scrollToEnd({ behavior: anchor.behavior });
-@@ -707,15 +933,27 @@ class Virtualizer {
+@@ -707,15 +935,27 @@ class Virtualizer {
          ownWriteAt: this._ownWriteAt
        });
      };
@@ -1589,7 +1623,7 @@ index c72b856..eb8ce45 100644
        }
      };
      this._writeAwaitingCommand = () => {
-@@ -749,41 +987,115 @@ class Virtualizer {
+@@ -749,41 +989,115 @@ class Virtualizer {
        }
        return null;
      };
@@ -1713,7 +1747,7 @@ index c72b856..eb8ce45 100644
        this._scrollToOffset(target);
      };
      this.rafId = null;
-@@ -1038,14 +1350,15 @@ class Virtualizer {
+@@ -1038,14 +1352,15 @@ class Virtualizer {
            startIndex = range.startIndex;
            endIndex = range.endIndex;
          }
@@ -1731,7 +1765,7 @@ index c72b856..eb8ce45 100644
          ];
        },
        (rangeExtractor, overscan, count, startIndex, endIndex, lanes) => {
-@@ -1101,6 +1414,16 @@ class Virtualizer {
+@@ -1101,6 +1416,16 @@ class Virtualizer {
          }
        });
      };
@@ -1748,7 +1782,7 @@ index c72b856..eb8ce45 100644
      this.measureElement = (node) => {
        if (!node) {
          this.dropDisconnected();
-@@ -1144,7 +1467,7 @@ class Virtualizer {
+@@ -1144,7 +1469,7 @@ class Virtualizer {
          this.elementKeys.set(node, key);
        }
        if (node.isConnected && (!this.isScrolling || this.scrollState) && this.shouldMeasureDuringScroll(index)) {
@@ -1757,7 +1791,7 @@ index c72b856..eb8ce45 100644
        }
      };
      this.onlyPendingResizesSinceBuild = () => this.itemSizeCacheVersion === this.builtItemSizeCacheVersion + this.pendingResizes.length;
-@@ -1183,9 +1506,10 @@ class Virtualizer {
+@@ -1183,9 +1508,10 @@ class Virtualizer {
        const itemSize = this.itemSizeCache.get(key) ?? cachedSize;
        const delta = size - itemSize;
        if (delta !== 0) {
@@ -1770,7 +1804,7 @@ index c72b856..eb8ce45 100644
          const isFirstMeasure = !this.itemSizeCache.has(key);
          const defaultShouldAdjust = isFirstMeasure ? (
            // First measurement: compensate any item whose top sits above the
-@@ -1224,12 +1548,14 @@ class Virtualizer {
+@@ -1224,12 +1550,14 @@ class Virtualizer {
          this.pendingResizes.push({ index, delta });
          let adjustedSync = false;
          if (!this._awaitingCommandReadBack()) {
@@ -1791,7 +1825,7 @@ index c72b856..eb8ce45 100644
            }
          }
          if (this._resizeBatch) {
-@@ -1242,7 +1568,6 @@ class Virtualizer {
+@@ -1242,7 +1570,6 @@ class Virtualizer {
          this._flushHoldIfReady(true);
          this._retryClampedAdjustment();
        } else if (!this.options.useCachedMeasurements) {
@@ -1799,7 +1833,19 @@ index c72b856..eb8ce45 100644
          if (this.options.lanes > 1 && !this.laneAssignments.has(index)) {
            const item = this.getMeasurements()[index];
            if (item) this.laneAssignments.set(index, item.lane);
-@@ -1308,9 +1633,23 @@ class Virtualizer {
+@@ -1298,6 +1625,11 @@ class Virtualizer {
+       if (lowMaxes[lowMaxes.length - 1] !== max) lowMaxes.push(max);
+     };
+     this.getMaxScrollOffset = () => (this._elementMaxScrollOffset() ?? 0) + this._holdOffset;
++    // The app can keep the drawn list taller than rows that shrank: end at the last row, not past it.
++    this._getEndOffset = () => {
++      const undrawnShrink = this._drawnListEnd - this.options.scrollMargin + this._holdOffset - this._getLayoutTotalSize();
++      return Math.max(this.getMaxScrollOffset() - (Number.isFinite(undrawnShrink) ? Math.max(undrawnShrink, 0) : 0), 0);
++    };
+     this._toLayoutOffset = (elementOffset) => {
+       var _a;
+       let offset = elementOffset + this._holdOffset;
+@@ -1308,9 +1640,23 @@ class Virtualizer {
      };
      this._readTrailing = (elementMax) => {
        if (elementMax === null) return;
@@ -1824,7 +1870,7 @@ index c72b856..eb8ce45 100644
      this._elementMaxScrollOffset = () => {
        const el = this.scrollElement;
        if (el === null) return null;
-@@ -1366,15 +1705,26 @@ class Virtualizer {
+@@ -1366,15 +1712,26 @@ class Virtualizer {
          })
        );
      };
@@ -1856,7 +1902,16 @@ index c72b856..eb8ce45 100644
          0
        );
      };
-@@ -1543,6 +1893,10 @@ class Virtualizer {
+@@ -1464,7 +1821,7 @@ class Virtualizer {
+       if (this.options.count > 0) {
+         this._startScroll(
+           { index: this.options.count - 1, align: "end", toEnd: true },
+-          Math.max(this.getMaxScrollOffset(), 0),
++          this._getEndOffset(),
+           behavior,
+           "absolute"
+         );
+@@ -1543,6 +1900,10 @@ class Virtualizer {
          target: offset + (adjustments ?? 0),
          smooth: behavior === "smooth"
        };
@@ -1867,7 +1922,7 @@ index c72b856..eb8ce45 100644
        this.pendingWrite = write;
        this.options.scrollToFn(
          offset - this._holdOffset,
-@@ -1598,18 +1952,22 @@ class Virtualizer {
+@@ -1598,18 +1959,22 @@ class Virtualizer {
      this._followOffsetTarget(delta);
      if (!this._canWriteScroll()) {
        this._holdOffset += delta;
@@ -1895,7 +1950,16 @@ index c72b856..eb8ce45 100644
        }
        return true;
      }
-@@ -1695,9 +2053,15 @@ class Virtualizer {
+@@ -1626,7 +1991,7 @@ class Virtualizer {
+     });
+   }
+   getScrollStateTarget(state) {
+-    const offsetInfo = state.toEnd ? [Math.max(this.getMaxScrollOffset(), 0)] : state.index != null ? this.getOffsetForIndex(state.index, state.align) : void 0;
++    const offsetInfo = state.toEnd ? [this._getEndOffset()] : state.index != null ? this.getOffsetForIndex(state.index, state.align) : void 0;
+     return offsetInfo ? offsetInfo[0] : state.lastTargetOffset;
+   }
+   reconcileScroll() {
+@@ -1695,9 +2060,15 @@ class Virtualizer {
    // scroll as landed; an offset target never does, so its first scroll
    // event is read as the user's (see the scroll handler in `_willUpdate`).
    _startScroll(target, offset, behavior, kind) {
