@@ -881,6 +881,36 @@ it('leaves ordinary-message encrypted replacement bundles with their timeline ow
   ).toBe(false);
 });
 
+it('leaves the edit on a message that turns out to be an ordinary one', async () => {
+  const encrypted = (id: string, ts: number, relation: IEventRelation): Partial<IEvent> => ({
+    ...event(id).event,
+    type: 'm.room.encrypted',
+    origin_server_ts: ts,
+    content: { ciphertext: id, 'm.relates_to': relation },
+  });
+  const edit = encrypted('$edit', 2, { rel_type: 'm.replace', event_id: '$message' });
+  const cached = new MatrixEvent({
+    ...encrypted('$message', 1, { rel_type: 'm.thread', event_id: '$thread' }),
+    unsigned: { 'm.relations': { 'm.replace': edit } },
+  });
+  hydrateCachedEvents({ room, events: [cached] });
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+  await mount();
+  await act(async () => current.ingestTimeline([cached]));
+
+  const text = (body: string) => ({ msgtype: 'm.text', body });
+  const decrypt = (item: MatrixEvent, clear: object) =>
+    item.attemptDecryption({
+      decryptEvent: async () => ({ clearEvent: { type: 'm.room.message', content: clear } }),
+    } as unknown as CryptoBackend);
+  await act(async () => {
+    await decrypt(cached, text('before'));
+    await decrypt(cached.replacingEvent()!, { ...text('* after'), 'm.new_content': text('after') });
+  });
+  expect(cached.getContent().body).toBe('after');
+  expect(cached.getUnsigned()['m.relations']?.['m.replace']).toEqual(edit);
+});
+
 it('applies a standalone redaction to a cached ciphertext approval before keys arrive', async () => {
   const cached = new MatrixEvent({
     ...event().event,

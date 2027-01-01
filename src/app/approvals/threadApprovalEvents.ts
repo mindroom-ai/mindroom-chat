@@ -49,6 +49,8 @@ const withAttachedReplacements = (
   });
 
 const removeUnreadableReplacement = (event: MatrixEvent): void => {
+  // Until the message itself is readable it can be an ordinary one, which needs its edit.
+  if (isUndecryptedApprovalCandidate(event)) return;
   const bundled = getSerializedReplacementEvent(event);
   if (bundled && isUndecryptedApprovalCandidate(bundled))
     event.setUnsigned(withoutRawReplacement(event.event).unsigned ?? {});

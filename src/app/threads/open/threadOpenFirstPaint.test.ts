@@ -37,6 +37,7 @@ import {
 import {
   createThreadFirstPaintGate,
   getTailLongTextSources,
+  FIRST_PAINT_TICK_MS,
   THREAD_FIRST_PAINT_CAP_MS,
   threadSeedHasGap,
   warmThreadContentCache,
@@ -397,17 +398,29 @@ describe('createThreadFirstPaintGate', () => {
     expect(hydrateCachedLongText).toHaveBeenCalledTimes(1);
   });
 
-  it('does not count the time a busy page takes from the replies it waits for', async () => {
-    const onRelease = vi.fn();
+  it('leaves out the time a busy page takes from a wait for replies, not for long texts', () => {
+    vi.useFakeTimers();
+    vi.mocked(hydrateCachedLongText).mockReturnValue(new Promise(() => undefined));
     const mx = {} as MatrixClient;
-    const gate = createThreadFirstPaintGate({ held: true, mx, readTail: () => [], onRelease });
-    const busyUntil = performance.now() + THREAD_FIRST_PAINT_CAP_MS + 20;
-    while (performance.now() < busyUntil);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 0);
-    });
-    expect(onRelease).not.toHaveBeenCalled();
-    gate.cancel();
+    const open = () => {
+      const onRelease = vi.fn();
+      const readTail = () => [source('slow')];
+      return {
+        onRelease,
+        gate: createThreadFirstPaintGate({ held: true, mx, readTail, onRelease }),
+      };
+    };
+    const replies = open();
+    const texts = open();
+    texts.gate.ready();
+    // The page was busy: the clock moved on past the cap, and only one tick gets through.
+    const busy = performance.now() + THREAD_FIRST_PAINT_CAP_MS;
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(busy);
+    onTestFinished(() => clock.mockRestore());
+    vi.advanceTimersByTime(FIRST_PAINT_TICK_MS);
+    expect(texts.onRelease).toHaveBeenCalledTimes(1);
+    expect(replies.onRelease).not.toHaveBeenCalled();
+    replies.gate.cancel();
   });
 });
 

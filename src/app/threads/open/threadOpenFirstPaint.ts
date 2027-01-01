@@ -46,7 +46,7 @@ import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '..
 
 /** How long a first open waits for a view without missing replies before it paints what it has. */
 export const THREAD_FIRST_PAINT_CAP_MS = 600;
-/** The cap counts timer ticks: a page too busy to tick is also too busy to take in the replies. */
+/** Waits for messages count timer ticks: a page too busy to tick is too busy to take them in. */
 export const FIRST_PAINT_TICKS = 12;
 export const FIRST_PAINT_TICK_MS = THREAD_FIRST_PAINT_CAP_MS / FIRST_PAINT_TICKS;
 /** The last rows whose long texts load before the first paint, so they mount whole. */
@@ -224,7 +224,8 @@ export const createThreadContentWarmup = (
 /**
  * Holds an open's first paint until the tail `readTail` gives, read again after each load, has
  * no long text left that is neither cached nor tried, or until the cap has passed since the open.
- * The cap releases the view; only closing the gate cancels its downloads.
+ * Only the wait for replies leaves out the time the page was busy: long texts alone are not worth
+ * more. The cap releases the view; only closing the gate cancels its downloads.
  * A gate made without `held` is open from the start.
  */
 export const createThreadFirstPaintGate = ({
@@ -239,6 +240,7 @@ export const createThreadFirstPaintGate = ({
   onRelease: () => void;
 }) => {
   let open = !held;
+  const openedAt = performance.now();
   let ticks = FIRST_PAINT_TICKS;
   let tailLoad: AbortController | undefined;
   const tried = new Set<string>();
@@ -250,7 +252,8 @@ export const createThreadFirstPaintGate = ({
   };
   const tick = () => {
     ticks -= 1;
-    if (ticks === 0) release();
+    const overdue = performance.now() - openedAt >= THREAD_FIRST_PAINT_CAP_MS;
+    if (ticks === 0 || (tailLoad && overdue)) release();
   };
   const timer = held ? setInterval(tick, FIRST_PAINT_TICK_MS) : undefined;
   const loadTail = async (signal: AbortSignal) => {
