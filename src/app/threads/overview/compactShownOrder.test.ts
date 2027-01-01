@@ -90,10 +90,26 @@ describe('step in sections', () => {
       { id: 'done', rootIds: ['$a', '$b'] },
     ];
     const live: CompactThreadSection[] = [{ id: 'done', rootIds: ['$x', '$b', '$y', '$a'] }];
-    expect(step(shown, live, true, COMPACT_THREAD_SECTION_ORDER, new Set(['$x', '$y']))).toEqual([
+    const bypassIds = new Set(['$x', '$y']);
+    expect(step(shown, live, true, COMPACT_THREAD_SECTION_ORDER, { bypassIds })).toEqual([
       { id: 'working', rootIds: [] },
       { id: 'done', rootIds: ['$x', '$a', '$y', '$b'] },
     ]);
+  });
+
+  it('sorts held members without admitting a card held in another section', () => {
+    const shown: CompactThreadSection[] = [
+      { id: 'needsYou', rootIds: ['$a', '$b', '$c'] },
+      { id: 'later', rootIds: ['$x', '$y'] },
+    ];
+    const live: CompactThreadSection[] = [
+      { id: 'needsYou', rootIds: ['$b', '$a'] },
+      { id: 'later', rootIds: ['$y', '$c', '$x'] },
+    ];
+    const held = step(shown, live, true, COMPACT_THREAD_SECTION_ORDER, {
+      sortGroup: { id: 'later', compare: (left, right) => right.localeCompare(left) },
+    });
+    expect(held).toEqual([shown[0], { id: 'later', rootIds: ['$y', '$x'] }]);
   });
 });
 

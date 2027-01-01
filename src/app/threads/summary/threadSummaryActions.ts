@@ -1,4 +1,4 @@
-import { MsgType, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { MsgType, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import {
   getThreadSummaryInfo,
@@ -81,7 +81,7 @@ export const saveThreadSummary = async (
       .then((page) => {
         const mapper = mx.getEventMapper();
         return getLatestThreadSummaryInfoFromEventSources(
-          page.events.map((event) => mapper(event as IEvent))
+          page.events.map((event) => mapper(event))
         );
       })
       .catch(() => undefined),

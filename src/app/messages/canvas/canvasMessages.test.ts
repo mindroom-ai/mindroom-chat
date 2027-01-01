@@ -160,7 +160,7 @@ describe('buildCanvasResponseContent', () => {
     expect(bytes).toBeLessThanOrEqual(MAX_EVENT_CONTENT_BYTES);
     expect(content.formatted_body).not.toContain('<pre>');
     expect(content.body).toContain('&\\"&');
-    expect(readCanvasResponse(content as never)?.label).toBe('Dense');
+    expect(readCanvasResponse(content)?.label).toBe('Dense');
   });
 
   it('stays within the event budget when the agent has a very long display name', () => {
@@ -170,7 +170,7 @@ describe('buildCanvasResponseContent', () => {
     );
     const bytes = new TextEncoder().encode(JSON.stringify(content)).length;
     expect(bytes).toBeLessThanOrEqual(MAX_EVENT_CONTENT_BYTES);
-    expect(readCanvasResponse(content as never)?.label).toBe('Dense');
+    expect(readCanvasResponse(content)?.label).toBe('Dense');
   });
 
   it('sends an answer too large for one event as a preview of its summary line', () => {
@@ -193,7 +193,7 @@ describe('buildCanvasResponseContent', () => {
       agent_user_id: '@mindroom_planner:example.org',
       label: 'Edited draft',
     });
-    expect(readCanvasResponse(content as never)?.label).toBe('Edited draft');
+    expect(readCanvasResponse(content)?.label).toBe('Edited draft');
   });
 
   it('shows ordinary answers as JSON in the formatted body', () => {

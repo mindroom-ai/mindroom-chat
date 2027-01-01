@@ -893,7 +893,7 @@ const sanitizeAuthoritativeRawEvents = (
   // live stores each same-sender replacement as an independent record.
   return serializeEventsForCache(
     room,
-    sanitizedRawEvents.map((rawEvent) => new MatrixEvent(rawEvent as IEvent))
+    sanitizedRawEvents.map((rawEvent) => new MatrixEvent(rawEvent))
   );
 };
 

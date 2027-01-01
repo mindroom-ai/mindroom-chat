@@ -118,7 +118,10 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'reply-in-thread',
       'threads',
       'How do I reply in a thread?',
-      `Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it.`,
+      `Open the thread and send your reply from its composer, not from the room composer.
+In Compact view, use a thread card to open it.
+If the keyboard leaves little room on your phone, the thread keeps “${t('thread.back')}” and ${threadMenu} at the top and makes more space for replies.
+Dismiss the keyboard to bring the top bars and full title back.`,
       ['respond', 'continue'],
     ],
     title: [
@@ -431,6 +434,15 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['bookmark', 'nudge', 'remember'],
       link('page/activity', t('featureUi.savedMessages.tab'), { tab: 'saved' }),
       link('page/activity', t('featureUi.reminders.tab'), { tab: 'reminders' })
+    ),
+    guide(
+      'sort-later',
+      'threads',
+      'How do I sort the Later section?',
+      `In a room with a MindRoom agent, open Compact view. If the filter bar is hidden, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. ` +
+        `Select “${t('threadNav.group')}” from the layout picker in the filter bar, then expand “${t('thread.workflow.later')}”. ` +
+        `Open “${t('mindroomUi.threads.compactRoomView.sortLater')}” (the current sort next to the section name), then choose “${t('mindroomUi.threads.compactRoomView.laterLastReply')}” for newest replies first or “${t('mindroomUi.threads.compactRoomView.laterNextUp')}” for soonest snooze end or scheduled run first.`,
+      ['order', 'grouped', 'scheduled', 'snoozed']
     ),
     guide(
       'scheduled-tasks',

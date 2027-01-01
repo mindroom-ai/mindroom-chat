@@ -97,8 +97,9 @@ jobs:
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
+          cache-provider: basic
           cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Build web bundle
         run: npm run build:android
@@ -248,8 +249,10 @@ jobs:
         if: steps.promote.outputs.promoted != 'true'
         with:
           packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         if: steps.promote.outputs.promoted != 'true'
+        with:
+          cache-provider: basic
       - name: Build web bundle
         if: steps.promote.outputs.promoted != 'true'
         env:

@@ -1670,21 +1670,22 @@ export function RoomInput({
           }
         : undefined
   );
+  // Home's ask field keeps both rows, so its pickers have the row to themselves.
+  const busy =
+    !!ask ||
+    !!replyDraft ||
+    !!attachments.board ||
+    !!recorder ||
+    !!dictation.capsule ||
+    emojiAnchor !== undefined ||
+    autocompleteMenuOpen ||
+    formattingOpen;
   const expanded = isComposerExpanded({
     phone,
     focused: focus.focused,
     pressing: focus.pressing,
     empty,
-    // Home's ask field keeps both rows, so its pickers have the row to themselves.
-    busy:
-      !!ask ||
-      !!replyDraft ||
-      !!attachments.board ||
-      !!recorder ||
-      !!dictation.capsule ||
-      emojiAnchor !== undefined ||
-      autocompleteMenuOpen ||
-      formattingOpen,
+    busy,
   });
 
   const dictationCanSend = Boolean(dictation.canSend);
@@ -1781,6 +1782,11 @@ export function RoomInput({
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
+      data-simple-thread-reply={
+        phone && threadId && !forkFrom && !busy && !hasDraftOrPendingSendForControls
+          ? ''
+          : undefined
+      }
       data-question-composer={
         questionShortcutBusy ? 'busy' : enterForNewline || mobileOrTablet() ? 'send' : 'idle'
       }
