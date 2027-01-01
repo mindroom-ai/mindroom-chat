@@ -130,7 +130,7 @@
     "@vitejs/plugin-react": "6.3.1",
     "chroma-js": "3.3.0",
     "css-what": "6.2.2",
-    "electron": "45.6.0",
+    "electron": "46.0.0-beta.8",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "eslint": "10.16.0",
