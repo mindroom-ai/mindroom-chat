@@ -291,18 +291,19 @@ it('shows chronological rows in timestamp order and remembers the mode and expan
 });
 
 it('renders a paired quiet reply through the original timeline renderer at its source index', () => {
+  const replyContent: Record<string, unknown> = {
+    msgtype: 'm.text',
+    body: 'NO_REPLY',
+    [STREAM_STATUS_KEY]: 'completed',
+    'm.relates_to': { 'io.mindroom.in_reply_to': { event_id: '$wake3' } },
+  };
   const paired = new MatrixEvent({
     type: 'm.room.message',
     room_id: ROOM,
     sender: AGENT,
     event_id: '$paired',
     origin_server_ts: START + 4000,
-    content: {
-      msgtype: 'm.text',
-      body: 'NO_REPLY',
-      [STREAM_STATUS_KEY]: 'completed',
-      'm.relates_to': { 'io.mindroom.in_reply_to': { event_id: '$wake3' } },
-    },
+    content: replyContent,
   });
   const { mount } = renderActivity(true);
   mount(true, [wake(1), workflow, wake(3), paired]);
