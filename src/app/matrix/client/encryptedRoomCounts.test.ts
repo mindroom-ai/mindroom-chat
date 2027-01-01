@@ -442,10 +442,14 @@ describe('unread counts of an encrypted room', () => {
     const f = await fixture(true);
     await f.deliver([encrypted(ROOT, ME, 1), encrypted('$encrypted', CUSTOM_AGENT, 2)]);
     const event = f.find('$encrypted');
-    const recounts = vi.spyOn(f.room(), 'getThreads');
     // Every recount takes 25 ms.
     let now = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => (now += 25));
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const threads = f.room().getThreads();
+    const recounts = vi.spyOn(f.room(), 'getThreads').mockImplementation(() => {
+      now += 25;
+      return threads;
+    });
     f.mx.emit(ClientEvent.Event, event);
     await Promise.resolve();
     expect(recounts).toHaveBeenCalledTimes(1);
@@ -466,6 +470,16 @@ describe('unread counts of an encrypted room', () => {
     f.mx.emit(ClientEvent.Event, event);
     await Promise.resolve();
     expect(recounts).toHaveBeenCalledTimes(4);
+
+    // The timer that change overtook does not end the wait the next one starts.
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    await vi.waitFor(() => expect(recounts).toHaveBeenCalledTimes(5));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    await Promise.resolve();
+    expect(recounts).toHaveBeenCalledTimes(5);
   });
 
   it('keeps the count of a message that decrypts while a recount waits', async () => {
@@ -2261,9 +2275,9 @@ describe('unloaded encrypted thread mentions', () => {
       expect(f.find(REPLY).getContent().body).toBe(
         initialMention ? regularReply.body : earlierMention.body
       );
-      expect(
-        f.room().getThreadUnreadNotificationCount(ROOT, NotificationCountType.Highlight)
-      ).toBe(Number(initialMention));
+      expect(f.room().getThreadUnreadNotificationCount(ROOT, NotificationCountType.Highlight)).toBe(
+        Number(initialMention)
+      );
     }
   );
 

@@ -383,21 +383,15 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onDecrypted = (event: MatrixEvent) => {
     const roomId = event.getRoomId();
-    const eventId = event.getId();
     const userId = mx.getUserId();
     // A message counts by what it said before later edits, and one that decrypts while its recount
     // waits would change that. The event keeps what the push rules say of it now.
-    if (
-      userId &&
-      eventId &&
-      isCountedEvent(event, userId) &&
-      mx.getRoom(roomId)?.findTimelineEventById(eventId) === event
-    )
-      mx.getPushActionsForEvent(event);
+    if (userId && isCountedEvent(event, userId)) mx.getPushActionsForEvent(event);
     // A hidden page's timers run late, and it has nothing to paint.
     if (!roomId || isPageHidden()) return schedule(roomId);
     return schedule(roomId, (run) => {
       const timedRun = () => {
+        if (!queued.has(roomId)) return; // Another change has recounted the room since.
         const started = performance.now();
         run();
         const ended = performance.now();
