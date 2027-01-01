@@ -1647,6 +1647,7 @@ const makeRoom = ({
     roomId,
     client: {
       getUserId: () => '@alice:example.org',
+      isUserIgnored: () => false,
     },
     findEventById: findEventById ?? ((eventId: string) => getEventFromTimelines(eventId)),
     getEventReadUpTo: (): string | null | undefined => undefined,
