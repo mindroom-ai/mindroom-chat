@@ -123,6 +123,8 @@ export function useMobileKeyboardViewportFix(): void {
 
       const atRestingWidth = layoutWidth === restingWidth;
       // A visual-only keyboard can still use the layout's orientation at an unknown width.
+      // If both viewports are already shrunk at an unseen width, there is no keyboard signal.
+      // Keep the normal chrome rather than guessing from focus or short height alone.
       const portraitAtRest = atRestingWidth || layoutIsPortrait;
       const layoutShrunk =
         atRestingWidth &&

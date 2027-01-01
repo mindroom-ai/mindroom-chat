@@ -1,4 +1,11 @@
-import { createContainer, createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
+import {
+  createContainer,
+  createVar,
+  fallbackVar,
+  globalStyle,
+  style,
+  type GlobalStyleRule,
+} from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
@@ -159,14 +166,10 @@ export const EditorGridStacked = style({
 
 // Only an empty, otherwise idle reply borrows the resting editor's one-row grid. Keep at least
 // a typical phone's width for its existing controls and restore the stacked grid as text grows.
-globalStyle(
-  `${phoneThreadReply} [data-simple-thread-reply] ${EditorGridStacked}`,
-  crampedPhoneReply({
-    '@container': {
-      [`${roomArea} (width >= max(360px, 16rem))`]: { ...rowLayout, alignItems: 'start' },
-    },
-  })
-);
+const compactReplyRow = `${phoneThreadReply} [data-simple-thread-reply] ${EditorGridStacked}`;
+const whenCompactReplyRow = (rule: GlobalStyleRule) =>
+  crampedPhoneReply({ '@container': { [`${roomArea} (width >= max(360px, 16rem))`]: rule } });
+globalStyle(compactReplyRow, whenCompactReplyRow({ ...rowLayout, alignItems: 'start' }));
 
 const shortInlineText = { vars: { [textMinHeight]: '0px' } };
 const singleRowHeight = `max(${MIN_TARGET}, ${config.lineHeight.T400})`;
@@ -316,6 +319,12 @@ export const EditorPlaceholder = style({
   userSelect: 'none',
   '@media': { '(forced-colors: active)': { opacity: 1 } },
 });
+
+// The narrow text column can clip the hint before its own ellipsis is drawn.
+globalStyle(
+  `${compactReplyRow}:focus-within ${EditorPlaceholder}`,
+  whenCompactReplyRow({ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' })
+);
 
 // Chips, code and spoilers share one tinted, rounded surface.
 const tintedSurface = {

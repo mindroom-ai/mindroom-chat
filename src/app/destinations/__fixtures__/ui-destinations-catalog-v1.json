@@ -8010,7 +8010,7 @@
       "question": "Where can I see what a reply cost, its model, and its tokens?"
     },
     {
-      "answer": "Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it.",
+      "answer": "Open the thread and send your reply from its composer, not from the room composer.\nIn Compact view, use a thread card to open it.\nIf the keyboard leaves little room on your phone, the thread keeps “Back” and “Thread options” (⋯ or ⋮) at the top and makes more space for replies.\nDismiss the keyboard to bring the top bars and full title back.",
       "group": "threads",
       "id": "reply-in-thread",
       "keywords": [

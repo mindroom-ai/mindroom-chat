@@ -892,6 +892,7 @@ const checkCrampedReply = async (
   const chrome = page.locator('#phone-nav-menu-button');
   const roomHeader = page.locator('[data-room-header="true"]');
   const draft = composer(page);
+  const placeholder = draft.locator('[data-slate-placeholder]');
   const stop = page.getByRole('button', { name: /^Stop task:/ });
 
   // At normal zoom this same keyboard leaves enough room, so no chrome or editor row changes.
@@ -919,6 +920,7 @@ const checkCrampedReply = async (
     .toBeGreaterThan(resting.footerHeight);
   const roomy = await replySpace(page);
   await expect(roomHeader).toBeVisible();
+  if (visualOnly) await expect(placeholder).toHaveCSS('text-overflow', 'clip');
 
   await showKeyboard();
   await expect(page.locator('#root')).toHaveCSS('height', `${visible}px`);
@@ -937,7 +939,31 @@ const checkCrampedReply = async (
     'inset-block-start',
     '0px'
   );
-  await stop.tap({ trial: true });
+  if (visualOnly) {
+    await expect(placeholder).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await placeholder.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+
+    // On iOS, pressing a button can blur the editor before the click reaches it.
+    await stop.evaluate((button) => {
+      button.addEventListener(
+        'pointerdown',
+        () => (document.activeElement as HTMLElement | null)?.blur(),
+        { once: true }
+      );
+    });
+    const box = await stop.boundingBox();
+    if (!box) throw new Error('The stop button has no box');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(draft).not.toBeFocused();
+    // Hold past the viewport hook's 80 ms blur settle delay, without moving the pointer.
+    await page.waitForTimeout(120);
+    await expect(chrome).toBeHidden();
+    await page.mouse.up();
+    await expect(page.locator('[data-jobs-bar]')).toContainText('Stopping…');
+    await draft.tap();
+    await expect(chrome).toBeHidden();
+  }
   await page.locator('[data-thread-header-scroller]').evaluate((scroller) => {
     scroller.scrollTop = 0;
   });
