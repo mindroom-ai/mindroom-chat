@@ -337,7 +337,7 @@ export const planQuietUpdates = (
                 !trusted(event.getSender()))),
         },
         1,
-        (event, next): ThreadActivityItem[] | undefined => {
+        (event, next, lastBarrier): ThreadActivityItem[] | undefined => {
           const id = event.getId()!;
           if (event === pairedReply) {
             pairedReply = undefined;
@@ -358,6 +358,9 @@ export const planQuietUpdates = (
               const item = run.wake && quietAudit(run) && readPr(run.wake.event);
               if (
                 !item ||
+                // Audit completion can follow conversation that came after the original wake.
+                (lastBarrier &&
+                  compareThreadRenderOrder(item.event, lastBarrier, item.event.threadRootId) < 0) ||
                 !inSameDay(event.getTs(), run.endedAt) ||
                 !inSameDay(event.getTs(), item.ts) ||
                 beforeOpeningUnread(item.event) !== beforeOpeningUnread(activitySource(event))

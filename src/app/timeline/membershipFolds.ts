@@ -149,7 +149,7 @@ export const planFolds = <T>(
   events: readonly MatrixEvent[],
   rules: FoldRules,
   min: number,
-  read: (event: MatrixEvent, nextVisible?: MatrixEvent) => T | undefined
+  read: (event: MatrixEvent, nextVisible?: MatrixEvent, lastBarrier?: MatrixEvent) => T | undefined
 ): (FoldSpan & { values: T[] })[] => {
   const folds: (FoldSpan & { values: T[] })[] = [];
   let values: T[] = [];
@@ -157,6 +157,8 @@ export const planFolds = <T>(
   let first = 0;
   let last = 0;
   let previous = -1;
+  // A nonmember or structural seam can block a member projected from an earlier source row.
+  let barrier = -1;
   const flush = () => {
     const key = eventIds[0];
     if (key && values.length >= min) {
@@ -174,9 +176,11 @@ export const planFolds = <T>(
   const consume = (next: number) => {
     if (previous >= 0) {
       const event = events[previous]!;
-      const value = read(event, events[next]);
-      if (value === undefined) flush();
-      else {
+      const value = read(event, events[next], events[barrier]);
+      if (value === undefined) {
+        flush();
+        barrier = previous;
+      } else {
         if (!values.length) first = previous;
         last = previous;
         values.push(value);
@@ -193,7 +197,10 @@ export const planFolds = <T>(
   for (const [index, event] of events.entries()) {
     const id = event.getId();
     const pinned = !!id && rules.pinnedIds?.has(id);
-    if (pinned || rules.breakBefore?.(event, index)) endRun();
+    if (pinned || rules.breakBefore?.(event, index)) {
+      endRun();
+      barrier = index;
+    }
     if (!id || pinned || isRowlessTimelineEvent(event) || rules.isSkipped(event)) continue;
     if (previous >= 0 && contextFor && contextFor(events[previous]!) !== contextFor(event))
       endRun();

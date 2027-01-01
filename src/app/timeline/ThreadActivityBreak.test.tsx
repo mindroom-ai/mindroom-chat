@@ -122,9 +122,7 @@ const renderActivity = (startOpen = false) => {
       new Set(),
       room
     );
-    const {
-      activityFolds: [fold],
-    } = planQuietUpdates(events, {
+    const { activityFolds } = planQuietUpdates(events, {
       room,
       timelineSetFor: () => timelineSet,
       isSkipped: () => false,
@@ -146,7 +144,11 @@ const renderActivity = (startOpen = false) => {
       hideActivity: false,
     });
     const view = viewThreadTurnFolds(
-      [{ ...fold!, hiddenIds: fold!.eventIds, count: 3 }],
+      activityFolds.map(({ eventIds, activity }) => ({
+        hiddenIds: eventIds,
+        count: activity.items.length,
+        activity,
+      })),
       () => open
     );
     return (
@@ -312,13 +314,13 @@ it('renders a paired quiet reply through the original timeline renderer at its s
   expect(screen.getByText('$paired').getAttribute('data-source-row')).toBe('3');
 });
 
-it('shows the silent audit’s trusted sender and individual duration without repeating the wake', () => {
-  const audit = new MatrixEvent({
+const auditForWake1 = (end: number) =>
+  new MatrixEvent({
     type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
     room_id: ROOM,
     sender: AGENT,
     event_id: '$audit',
-    origin_server_ts: START + 1500,
+    origin_server_ts: START + end,
     content: {
       'io.mindroom.scheduled_run': {
         version: 1,
@@ -327,17 +329,48 @@ it('shows the silent audit’s trusted sender and individual duration without re
         trigger_event_id: '$wake1',
         outcome: 'no_report',
         started_at_ms: START + 1000,
-        ended_at_ms: START + 1500,
+        ended_at_ms: START + end,
       },
     },
   });
-  renderActivity(true).mount(true, [wake(1), workflow, wake(3)], [audit]);
+
+it('shows the silent audit’s trusted sender and individual duration without repeating the wake', () => {
+  renderActivity(true).mount(true, [wake(1), workflow, wake(3)], [auditForWake1(1500)]);
   fireEvent.click(screen.getByRole('button', { name: 'sample/widgets#1 · 1 update' }));
   expect(screen.getByText('@sample')).toBeTruthy();
   expect(screen.queryByText(AGENT)).toBeNull();
   expect(screen.getByText('1s', { exact: true })).toBeTruthy();
   expect(screen.getAllByText('Inspect sample 1.')).toHaveLength(1);
 });
+
+it.each([false, true])(
+  'uses the original PR wake position before claiming its audit (conversation: %s)',
+  (withConversation) => {
+    const conversation = new MatrixEvent({
+      type: 'm.room.message',
+      room_id: ROOM,
+      sender: VIEWER,
+      event_id: '$conversation',
+      origin_server_ts: START + 1500,
+      content: { msgtype: 'm.text', body: 'Can we talk about this first?' },
+    });
+    const rows = [wake(1), ...(withConversation ? [conversation] : []), workflow, workflowEvent(3)];
+    renderActivity().mount(false, rows, [auditForWake1(4000)]);
+    const combined = screen.queryByRole('button', { name: '1 PR update · 2 workflows' });
+    if (!withConversation) {
+      expect(combined).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Checked 1 update/ })).toBeNull();
+      return;
+    }
+    expect(combined).toBeNull();
+    expect(screen.getByText('$conversation')).toBeTruthy();
+    expect(screen.getByText('$run1')).toBeTruthy();
+    expect(screen.getByText('$run3')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Checked 1 update/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Pull request update/ }));
+    expect(screen.getByText('Inspect sample 1.')).toBeTruthy();
+  }
+);
 
 it('keeps PR and workflow sections open when an older row becomes their first member', () => {
   const { mount } = renderActivity(true);
