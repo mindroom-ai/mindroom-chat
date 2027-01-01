@@ -2358,24 +2358,7 @@
         "workflows_few": "{{count, number}} рабочих процесса",
         "workflows_many": "{{count, number}} рабочих процессов",
         "workflows_other": "{{count, number}} рабочего процесса",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_one": "{{count, number}} обновление",
-        "groupUpdates_few": "{{count, number}} обновления",
-        "groupUpdates_many": "{{count, number}} обновлений",
-        "groupUpdates_other": "{{count, number}} обновления",
-        "workflowsGroup": "Рабочие процессы ({{count, number}})",
-        "viewByTime": "Показать по времени",
-        "groupBySource": "Сгруппировать по источнику",
-        "showAll": "Показать все",
-        "itemType": {
-          "comment": "Комментарий",
-          "review": "Ревью",
-          "reviewComments": "Комментарии к ревью",
-          "ciPassing": "Проверки CI пройдены",
-          "merged": "Слито",
-          "closed": "Закрыто",
-          "other": "Активность PR"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Одна проверка",

@@ -2282,22 +2282,7 @@
         "prUpdates_other": "{{count, number}} পুল রিকোয়েস্ট আপডেট",
         "workflows_one": "{{count, number}} ওয়ার্কফ্লো",
         "workflows_other": "{{count, number}} ওয়ার্কফ্লো",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_one": "{{count, number}} আপডেট",
-        "groupUpdates_other": "{{count, number}} আপডেট",
-        "workflowsGroup": "ওয়ার্কফ্লো ({{count, number}})",
-        "viewByTime": "সময় অনুযায়ী দেখুন",
-        "groupBySource": "উৎস অনুযায়ী সাজান",
-        "showAll": "সব দেখান",
-        "itemType": {
-          "comment": "মন্তব্য",
-          "review": "পর্যালোচনা",
-          "reviewComments": "পর্যালোচনার মন্তব্য",
-          "ciPassing": "CI সফল",
-          "merged": "মার্জ হয়েছে",
-          "closed": "বন্ধ হয়েছে",
-          "other": "পুল রিকোয়েস্টের কার্যকলাপ"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "একবার পরীক্ষা করা হয়েছে",

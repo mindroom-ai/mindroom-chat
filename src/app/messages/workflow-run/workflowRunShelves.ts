@@ -33,7 +33,7 @@ import {
   type WorkflowRunShelfSummary,
 } from './workflowRunLabels';
 
-export type WorkflowCandidate = { event: MatrixEvent; eventId: string; record: WorkflowCardRecord };
+type WorkflowCandidate = { event: MatrixEvent; eventId: string; record: WorkflowCardRecord };
 type ShelfCandidate = WorkflowCandidate & { activityEligible: boolean };
 type ShelfMember = WorkflowCandidate & { status: FinishedWorkflowStatus };
 export type WorkflowRunShelfGroup = {
@@ -297,16 +297,16 @@ export const useWorkflowRunLookup = (rows: ShelfRows, enabled = true, includeCom
     [candidates, getLive]
   );
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const completedById = useMemo(() => {
+  const completedIds = useMemo(() => {
     void snapshot;
-    const completed = new Map<string, WorkflowCandidate>();
+    const completed = new Set<string>();
     for (const candidate of candidates) {
       if (candidate.activityEligible && isRoutineCompletion(effectiveRun(candidate, getLive)))
-        completed.set(candidate.eventId, candidate);
+        completed.add(candidate.eventId);
     }
     return completed;
   }, [candidates, getLive, snapshot]);
-  return { roomId, segments, getLive, completedById, snapshot };
+  return { roomId, segments, getLive, completedIds, snapshot };
 };
 
 const useForwardOpenWorkflowCards = (roomId: string, records: readonly WorkflowCardRecord[]) => {
@@ -331,7 +331,7 @@ const useForwardOpenWorkflowCards = (roomId: string, records: readonly WorkflowC
 };
 
 export const useGroupedWorkflowRunShelves = (
-  { roomId, segments, getLive, completedById, snapshot }: ReturnType<typeof useWorkflowRunLookup>,
+  { roomId, segments, getLive, snapshot }: ReturnType<typeof useWorkflowRunLookup>,
   claimedWorkflowIds?: ReadonlySet<string>
 ): WorkflowRunShelfPlan => {
   const plan = useMemo(() => {
@@ -342,12 +342,14 @@ export const useGroupedWorkflowRunShelves = (
     const records = [...plan.byAnchor.values()].flatMap(({ members }) =>
       members.map(({ record }) => record)
     );
-    for (const id of claimedWorkflowIds ?? []) {
-      const candidate = completedById.get(id);
-      if (candidate) records.push(candidate.record);
+    if (claimedWorkflowIds?.size) {
+      for (const segment of segments) {
+        for (const { eventId, record } of segment)
+          if (claimedWorkflowIds.has(eventId)) records.push(record);
+      }
     }
     return records;
-  }, [claimedWorkflowIds, completedById, plan]);
+  }, [claimedWorkflowIds, plan, segments]);
   useForwardOpenWorkflowCards(roomId, hiddenRecords);
   return plan;
 };

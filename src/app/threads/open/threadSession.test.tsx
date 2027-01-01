@@ -1426,7 +1426,7 @@ describe('thread session opening', () => {
     });
   });
 
-  it.each(['cached', 'activity', 'missing', 'latest', 'explicit'] as const)(
+  it.each(['cached', 'missing', 'latest', 'explicit'] as const)(
     'settles a moved reading target when SDK bootstrap fails (%s)',
     async (mode) => {
       const fixture = openFixture();
@@ -1436,10 +1436,7 @@ describe('thread session opening', () => {
         mode === 'missing' ? undefined : fixture.cache()
       );
       const finish = vi.fn();
-      const place =
-        mode === 'activity'
-          ? { eventId: '$reply', offset: -41, finish, activityAnchor: '$audit' }
-          : { eventId: '$reply', offset: -41, finish };
+      const place = { eventId: '$reply', offset: -41, finish };
       let initial: typeof place | undefined = place;
       const runtime = { ...fixture.runtime, readInitialPlace: () => initial };
       const route = { roomId: runtime.room.roomId, threadId: '$a' };
@@ -1456,17 +1453,8 @@ describe('thread session opening', () => {
       expect(view.session.snapshot.route).toEqual(route);
       expect(fixture.bootstrap).toHaveBeenCalledTimes(1);
       const target = view.session.targets.getPending();
-      if (mode === 'cached' || mode === 'activity') {
-        expect(target).toMatchObject({
-          eventId: place.eventId,
-          restoreOffset: -41,
-          highlight: false,
-        });
-        if (mode === 'activity') {
-          expect(target?.activityAnchor).toBe('$audit');
-          expect(fixture.rendered.has('$audit')).toBe(false);
-          expect(fixture.context).not.toHaveBeenCalled();
-        }
+      if (mode === 'cached') {
+        expect(target).toMatchObject({ eventId: '$reply', restoreOffset: -41, highlight: false });
         initial = undefined;
         act(() => view.session.targets.complete(target!.requestId, true));
       } else {
@@ -1477,27 +1465,6 @@ describe('thread session opening', () => {
       expect(fixture.bootstrap).toHaveBeenCalledTimes(1);
     }
   );
-
-  it('loads ordinary context for an older saved activity anchor, not the audit', async () => {
-    const fixture = openFixture();
-    const context = deferred<EventTimeline>();
-    const place = {
-      eventId: '$older-wake',
-      activityAnchor: '$audit',
-      offset: -41,
-      finish: vi.fn(),
-    };
-    fixture.context.mockReturnValue(context.promise);
-    const view = renderOpen({ ...fixture.runtime, readInitialPlace: () => place });
-    await act(async () => vi.waitFor(() => expect(fixture.context).toHaveBeenCalled()));
-    expect(fixture.context.mock.calls.map(([, id]) => id)).toEqual([place.eventId]);
-    expect(view.session.targets.getPending()).toBeUndefined();
-    await act(async () => context.resolve(fixture.timeline));
-    expect(view.session.targets.getPending()).toMatchObject({
-      eventId: place.eventId,
-      activityAnchor: '$audit',
-    });
-  });
 
   it.each(['completed', 'exhausted', 'gesture', 'newer jump'] as const)(
     'reevaluates an early cached permalink jump after SDK settlement (%s)',

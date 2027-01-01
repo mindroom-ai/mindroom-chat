@@ -2282,22 +2282,7 @@
         "prUpdates_other": "{{count, number}} पुल रिक्वेस्ट अपडेट",
         "workflows_one": "{{count, number}} वर्कफ़्लो",
         "workflows_other": "{{count, number}} वर्कफ़्लो",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_one": "{{count, number}} अपडेट",
-        "groupUpdates_other": "{{count, number}} अपडेट",
-        "workflowsGroup": "वर्कफ़्लो ({{count, number}})",
-        "viewByTime": "समय के अनुसार देखें",
-        "groupBySource": "स्रोत के अनुसार समूह बनाएँ",
-        "showAll": "सभी दिखाएँ",
-        "itemType": {
-          "comment": "टिप्पणी",
-          "review": "समीक्षा",
-          "reviewComments": "समीक्षा की टिप्पणियाँ",
-          "ciPassing": "CI सफल",
-          "merged": "मर्ज किया गया",
-          "closed": "बंद किया गया",
-          "other": "पुल रिक्वेस्ट गतिविधि"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "एक बार जाँच की गई",

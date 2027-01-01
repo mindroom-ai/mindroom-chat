@@ -2244,21 +2244,7 @@
       "threadActivityFold": {
         "prUpdates_other": "{{count, number}}개의 PR 업데이트",
         "workflows_other": "{{count, number}}개의 워크플로",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_other": "{{count, number}}개의 업데이트",
-        "workflowsGroup": "워크플로 ({{count, number}})",
-        "viewByTime": "시간순으로 보기",
-        "groupBySource": "출처별로 묶기",
-        "showAll": "모두 보기",
-        "itemType": {
-          "comment": "댓글",
-          "review": "리뷰",
-          "reviewComments": "리뷰 댓글",
-          "ciPassing": "CI 통과",
-          "merged": "병합됨",
-          "closed": "닫힘",
-          "other": "PR 활동"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "한 번 확인함",

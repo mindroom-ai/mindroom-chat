@@ -348,7 +348,7 @@ it.each(['running', 'failed', 'interrupted', 'cancelled'] as const)(
         initialProps: shelfRows([workflowEvent(1, { status }), workflowEvent(2)]),
       }
     );
-    expect([...result.current.lookup.completedById.keys()]).toEqual(['$run2']);
+    expect([...result.current.lookup.completedIds]).toEqual(['$run2']);
     expect(result.current.shelf.byAnchor.size).toBe(status === 'running' ? 0 : 1);
     expect(result.current.remaining.byAnchor.size).toBe(0);
   }
@@ -371,7 +371,7 @@ it('offers a singleton on live completion and forwards its durable edit to an op
     },
     { wrapper, initialProps: shelfRows([event]) }
   );
-  expect(result.current.completedById.size).toBe(0);
+  expect(result.current.completedIds.size).toBe(0);
   const now = Date.now();
   act(() =>
     store.ingest(
@@ -394,7 +394,7 @@ it('offers a singleton on live completion and forwards its durable edit to an op
       now
     )
   );
-  expect([...result.current.completedById.keys()]).toEqual(['$run1']);
+  expect([...result.current.completedIds]).toEqual(['$run1']);
   const durable = workflowContent(1);
   event.makeReplaced(
     workflowEdit(

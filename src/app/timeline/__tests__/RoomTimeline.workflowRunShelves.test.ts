@@ -78,7 +78,6 @@ const openTimeline = async ({
   find = false,
   runCount = 2,
   withPr = false,
-  firstRunSucceeded = false,
   readingMemory,
   scroller,
 }: {
@@ -93,7 +92,6 @@ const openTimeline = async ({
   find?: boolean;
   runCount?: number;
   withPr?: boolean;
-  firstRunSucceeded?: boolean;
   readingMemory?: ThreadReadingMemory;
   scroller?: object;
 } = {}) => {
@@ -129,10 +127,7 @@ const openTimeline = async ({
       return makeEvent(`$run${index}`, {
         sender: timelineAgent,
         ts: START + index * 1000 + (index === 2 && differentDay ? 86_400_000 : 0),
-        content: workflowContent(
-          index,
-          withPr && !firstRunSucceeded && index === 1 ? 'failed' : 'completed'
-        ),
+        content: workflowContent(index, withPr && index === 1 ? 'failed' : 'completed'),
         isThreadRoot: latestFirst,
         threadRootId: thread ? threadId : undefined,
       });
@@ -229,52 +224,39 @@ const replyEstimate = () => {
 const drawn = () => getRenderedEventIds(renderer!);
 const shelves = () => renderer!.root.findAllByProps({ 'data-workflow-run-shelf': '' });
 
-it('claims a completed receipt next to a PR but leaves the failed receipt out of both folds', async () => {
+const activityButton = () =>
+  renderer!.root.findByProps({ 'data-thread-activity-break': '' }).findByType('button');
+
+it('gives a successful workflow one owner and leaves a failed one visible', async () => {
   await openTimeline({ thread: true, withPr: true });
   expect(shelves()).toHaveLength(0);
-  expect(drawn()).toEqual([threadId, '$run1', '$run2']);
-  const activity = renderer!.root
-    .findByProps({ 'data-message-id': '$run2' })
-    .findByProps({ 'data-thread-activity-break': '' });
-  const button = activity.findByType('button');
-  expect(button.props['aria-expanded']).toBe(false);
-  act(() => (button.props.onClick as () => void)());
-  expect(button.props['aria-expanded']).toBe(true);
-  expect(drawn()).toEqual([threadId, '$run1', '$run2']);
+  expect(drawn()).toEqual([threadId, '$run1']);
+  expect(activityButton().props['aria-expanded']).toBe(false);
+  act(() => (activityButton().props.onClick as () => void)());
+  expect(drawn()).toEqual([threadId, '$run1', '$run2', '$pr']);
+  expect(shelves()).toHaveLength(0);
+  act(() => (activityButton().props.onClick as () => void)());
+  expect(drawn()).toEqual([threadId, '$run1']);
 });
 
-it.each([
-  { action: 'restores an open activity panel', open: true, target: undefined },
-  { action: 'restores a moved activity anchor', open: true, target: undefined, moved: true },
-  { action: 'restores a closed activity panel', open: false, target: undefined },
-  { action: 'reveals the activity source for a permalink', open: true, target: '$run2' },
-])('$action with a saved activity anchor', async ({ open, target, moved }) => {
-  const anchor = moved ? '$run1' : '$run2';
-  const place = { eventId: '$run2', offset: open ? -250 : -30, activityAnchor: '$run2' } as const;
-  const readingMemory = {
-    place,
-    recalledTurnEventIds: open ? new Set([place.eventId]) : undefined,
-    recalledManualExpansion: open
-      ? new Map([
-          ['disclosure:thread-activity:source:sample/widgets#7:$pr', true],
-          ['disclosure:thread-activity:workflows:$run2', true],
-          ['disclosure:workflow-receipt:$run2', true],
-        ])
-      : undefined,
-  };
+it('keeps an explicitly targeted workflow visible on a permalink', async () => {
+  await openTimeline({ thread: true, withPr: true, target: '$run2' });
+  expect(renderer!.root.findAllByProps({ 'data-thread-activity-break': '' })).toHaveLength(0);
+  expect(drawn()).toContain('$run2');
+});
+
+it('restores an open activity fold at the native row saved by a guarded return', async () => {
+  const place = { eventId: '$run2', offset: -30 } as const;
   const scrollBy = vi.fn();
-  const height = open ? 400 : 45;
   const row = {
-    dataset: { messageId: anchor },
-    getAttribute: (name: string) => (name === 'data-message-id' ? anchor : null),
-    getBoundingClientRect: () => ({ top: 100, bottom: 100 + height, height }),
+    dataset: { messageId: place.eventId },
+    getAttribute: (name: string) => (name === 'data-message-id' ? place.eventId : null),
+    getBoundingClientRect: () => ({ top: 100, bottom: 160, height: 60 }),
   };
   await openTimeline({
     thread: true,
-    target,
     withPr: true,
-    firstRunSucceeded: moved,
-    readingMemory,
+    readingMemory: { place, recalledTurnEventIds: new Set(['$run2', '$pr']) },
     scroller: {
       getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600 }),
       scrollHeight: 1800,
@@ -288,21 +270,9 @@ it.each([
       scrollBy,
     },
   });
-  const folds = renderer!.root.findAllByProps({ 'data-thread-activity-break': '' });
-  if (target) {
-    expect(folds).toHaveLength(0);
-    expect(drawn()).toContain(anchor);
-  } else {
-    expect(folds).toHaveLength(1);
-    const wrapper = renderer!.root.findByProps({ 'data-thread-activity-anchor': anchor });
-    expect(wrapper.props['data-message-id']).toBe(anchor);
-    const button = wrapper.findByProps({ 'data-thread-activity-break': '' }).findByType('button');
-    expect(button.props['aria-expanded']).toBe(open);
-    expect(
-      wrapper.findAllByProps({ 'aria-expanded': true }).filter((node) => node.type === 'button')
-    ).toHaveLength(open ? 4 : 0);
-    expect(scrollBy).toHaveBeenCalledWith({ top: 100 - place.offset, behavior: 'instant' });
-  }
+  expect(activityButton().props['aria-expanded']).toBe(true);
+  expect(drawn()).toContain('$run2');
+  expect(scrollBy).toHaveBeenCalledWith({ top: 100 - place.offset, behavior: 'instant' });
 });
 
 it.each([false, true])(

@@ -1,4 +1,4 @@
-import type { MouseEventHandler, ReactNode } from 'react';
+import type { MouseEventHandler } from 'react';
 import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { HistoricalActivityReader } from '../../plugins/historicalActivity';
@@ -26,14 +26,6 @@ export type TimelineMessageRow = Readonly<{
   /** A quiet marker row's earlier markers of its run, shown beside it in one row (timelineRowFold). */
   quietRun?: readonly TimelineMessageRow[];
 }>;
-
-export type EmbeddedReceipt = { receipt: ReactNode; showEventId: boolean };
-
-export type TimelineEventRenderer = (
-  row: TimelineMessageRow,
-  data: TimelineMessageData,
-  embeddedReceipt?: EmbeddedReceipt
-) => ReactNode | null;
 
 export type TimelineMessageData = {
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;

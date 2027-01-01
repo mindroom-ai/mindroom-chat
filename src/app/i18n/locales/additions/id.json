@@ -2244,21 +2244,7 @@
       "threadActivityFold": {
         "prUpdates_other": "{{count, number}} pembaruan PR",
         "workflows_other": "{{count, number}} alur kerja",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_other": "{{count, number}} pembaruan",
-        "workflowsGroup": "Alur kerja ({{count, number}})",
-        "viewByTime": "Lihat menurut waktu",
-        "groupBySource": "Kelompokkan menurut sumber",
-        "showAll": "Tampilkan semua",
-        "itemType": {
-          "comment": "Komentar",
-          "review": "Tinjauan",
-          "reviewComments": "Komentar tinjauan",
-          "ciPassing": "CI lulus",
-          "merged": "Digabungkan",
-          "closed": "Ditutup",
-          "other": "Aktivitas PR"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Diperiksa sekali",

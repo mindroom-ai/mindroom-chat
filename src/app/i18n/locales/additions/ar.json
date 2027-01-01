@@ -2434,26 +2434,7 @@
         "workflows_few": "⁨{{count, number}}⁩ مسارات عمل",
         "workflows_many": "⁨{{count, number}}⁩ مسار عمل",
         "workflows_other": "⁨{{count, number}}⁩ مسار عمل",
-        "summaryPair": "⁨{{pr}}⁩ · ⁨{{workflows}}⁩",
-        "groupUpdates_zero": "⁨{{count, number}}⁩ تحديثات",
-        "groupUpdates_one": "⁨{{count, number}}⁩ تحديث",
-        "groupUpdates_two": "تحديثان (⁨{{count, number}}⁩)",
-        "groupUpdates_few": "⁨{{count, number}}⁩ تحديثات",
-        "groupUpdates_many": "⁨{{count, number}}⁩ تحديثًا",
-        "groupUpdates_other": "⁨{{count, number}}⁩ تحديث",
-        "workflowsGroup": "سير العمل (⁨{{count, number}}⁩)",
-        "viewByTime": "عرض حسب الوقت",
-        "groupBySource": "تجميع حسب المصدر",
-        "showAll": "عرض الكل",
-        "itemType": {
-          "comment": "تعليق",
-          "review": "مراجعة",
-          "reviewComments": "تعليقات المراجعة",
-          "ciPassing": "نجحت فحوص CI",
-          "merged": "تم الدمج",
-          "closed": "أُغلق",
-          "other": "نشاط طلب الدمج"
-        }
+        "summaryPair": "⁨{{pr}}⁩ · ⁨{{workflows}}⁩"
       },
       "silentRun": {
         "checksOnce": "تم التحقق مرة واحدة",

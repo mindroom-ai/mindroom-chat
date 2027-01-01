@@ -2282,22 +2282,7 @@
         "prUpdates_other": "{{count, number}} pullrequestupdates",
         "workflows_one": "{{count, number}} workflow",
         "workflows_other": "{{count, number}} workflows",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_one": "{{count, number}} update",
-        "groupUpdates_other": "{{count, number}} updates",
-        "workflowsGroup": "Workflows ({{count, number}})",
-        "viewByTime": "Op tijd weergeven",
-        "groupBySource": "Op bron groeperen",
-        "showAll": "Alles tonen",
-        "itemType": {
-          "comment": "Opmerking",
-          "review": "Review",
-          "reviewComments": "Reviewopmerkingen",
-          "ciPassing": "CI geslaagd",
-          "merged": "Samengevoegd",
-          "closed": "Gesloten",
-          "other": "Pullrequestactiviteit"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Eén keer gecontroleerd",

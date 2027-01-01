@@ -2282,22 +2282,7 @@
         "prUpdates_other": "{{count, number}} PR güncellemesi",
         "workflows_one": "{{count, number}} iş akışı",
         "workflows_other": "{{count, number}} iş akışı",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_one": "{{count, number}} güncelleme",
-        "groupUpdates_other": "{{count, number}} güncelleme",
-        "workflowsGroup": "İş akışları ({{count, number}})",
-        "viewByTime": "Zamana göre göster",
-        "groupBySource": "Kaynağa göre grupla",
-        "showAll": "Tümünü göster",
-        "itemType": {
-          "comment": "Yorum",
-          "review": "İnceleme",
-          "reviewComments": "İnceleme yorumları",
-          "ciPassing": "CI başarılı",
-          "merged": "Birleştirildi",
-          "closed": "Kapatıldı",
-          "other": "PR etkinliği"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Bir kez kontrol edildi",

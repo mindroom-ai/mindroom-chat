@@ -119,28 +119,22 @@ it.each([
   vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
   const { client, room, other, views, show, store } = setup();
   const openTurnEventIds = new Set(['$update1', '$update2']);
-  const manualExpansion = new Map([['disclosure:workflow-receipt:$update2', true]]);
   await show([rootId]);
   views[0]!.reading!.place = place;
   views[0]!.reading!.openTurnEventIds = openTurnEventIds;
-  views[0]!.reading!.manualExpansion = manualExpansion;
   await show([]);
   expect(store.get(appThreadDraftsAtom).size).toBe(0);
   await show([rootId], undefined, other, client, true);
   expect(views[0]?.reading?.place).toBeUndefined();
   expect(views[0]?.reading?.recalledTurnEventIds).toBeUndefined();
-  expect(views[0]?.reading?.recalledManualExpansion).toBeUndefined();
   await show([rootId], undefined, room, client, true);
   expect(views[0]?.reading?.place).toEqual(place);
   expect(views[0]?.reading?.recalledTurnEventIds).toEqual(openTurnEventIds);
-  expect(views[0]?.reading?.recalledManualExpansion).toEqual(manualExpansion);
   views[0]!.reading!.openTurnEventIds = openTurnEventIds;
-  views[0]!.reading!.manualExpansion = manualExpansion;
   await show([]);
   await show([rootId]);
   expect(views[0]?.reading?.place).toBeUndefined();
   expect(views[0]?.reading?.recalledTurnEventIds).toBeUndefined();
-  expect(views[0]?.reading?.recalledManualExpansion).toBeUndefined();
 });
 
 it('does not remount an unsent draft when a recalled reading place is consumed', async () => {

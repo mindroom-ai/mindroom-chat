@@ -286,7 +286,7 @@ const defer = <T,>() => {
 };
 const deferPage = () => defer<Awaited<ReturnType<MatrixClient['fetchRelations']>>>();
 function ThreadAuditHistory({ room }: { room: Room }) {
-  const events = useThreadSilentRuns(room, ROOT).events;
+  const events = useThreadSilentRuns(room, ROOT);
   const runs = useMemo(() => events.flatMap((item) => readSilentRun(item) ?? []), [events]);
   return runs.length ? <SilentRunBreak runs={runs} /> : null;
 }
@@ -402,7 +402,7 @@ function QuietTimeline({
     isSkipped: neverSkip,
     ...(!thread && { quiet }),
   });
-  const quietPlan = useQuietUpdates(events, room.client, thread ? quiet : undefined);
+  const { quietFolds } = useQuietUpdates(events, room.client, thread ? quiet : undefined);
   const turnFolds = useThreadTurnFolds({
     room,
     threadId: thread ? ROOT : undefined,
@@ -414,7 +414,7 @@ function QuietTimeline({
     isSkipped: (event) => audits?.view.breaks.has(event.getId()!) ?? false,
     isQuietMarker: neverSkip,
     backgroundState: undefined,
-    quietPlan,
+    quietFolds,
   });
   return (
     <>
@@ -1527,7 +1527,7 @@ describe('silent scheduled audits', () => {
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
     const decrypt = mockAuditDecrypt(mx);
     const { result } = renderHook(() => {
-      const runs = useThreadSilentRuns(room, ROOT).events;
+      const runs = useThreadSilentRuns(room, ROOT);
       return projectThreadSilentRuns([root, laterMessage], runs, ROOT, undefined, new Set(), room);
     });
     await waitFor(() =>
@@ -2181,7 +2181,7 @@ describe('silent scheduled audits', () => {
       .mockReturnValueOnce(last.promise);
     const changes = vi.fn();
     const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, changes);
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
     expect(ids(result.current)).toEqual(['$initial-live']);
     const initial = result.current;
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
@@ -2244,7 +2244,7 @@ describe('silent scheduled audits', () => {
     const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, () => {
       changes.push(getLoadedThreadSilentRuns(room, ROOT).complete);
     });
-    const hook = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+    const hook = renderHook(() => useThreadSilentRuns(room, ROOT));
     await act(async () => page.resolve({ chunk: [] }));
     expect(changes).toEqual([true]);
 
@@ -2291,7 +2291,7 @@ describe('silent scheduled audits', () => {
       .spyOn(mx, 'fetchRelations')
       .mockResolvedValueOnce({ chunk: [], next_batch: 'loop' })
       .mockResolvedValue({ chunk: [wire(audit)], next_batch: 'loop' });
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
     await waitFor(() => expect(ids(result.current)).toEqual(['$partial']));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({
@@ -2326,7 +2326,7 @@ describe('silent scheduled audits', () => {
         decryptEvent: async () => ({ clearEvent: clear.event }),
       } as never);
     });
-    const hook = renderHook(({ root }) => useThreadSilentRuns(room, root).events, {
+    const hook = renderHook(({ root }) => useThreadSilentRuns(room, root), {
       initialProps: { root: ROOT },
     });
     await waitFor(() =>
@@ -2400,7 +2400,7 @@ describe('silent scheduled audits', () => {
 
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
     mockAuditDecrypt(mx);
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
     await waitFor(() =>
       expect(result.current.map(readSilentRun)).toMatchObject([
         { id: '$departed-audit', sender: ROSTER_AGENT },
@@ -2433,7 +2433,7 @@ describe('silent scheduled audits', () => {
       const decrypt = mockAuditDecrypt(mx, (item) =>
         item.getSender() === MEMBER ? ordinary : run(item.getId()!, item.getTs() - now)
       );
-      const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+      const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
       if (source === 'live') {
         act(() => {
           mx.emit(ClientEvent.Event, audit);
@@ -2485,7 +2485,7 @@ describe('silent scheduled audits', () => {
       .spyOn(mx, 'fetchRelations')
       .mockResolvedValueOnce({ chunk: [wire(old)], next_batch: 'older' })
       .mockReturnValueOnce(late.promise);
-    const hook = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+    const hook = renderHook(() => useThreadSilentRuns(room, ROOT));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     const detached = room.getKnownEvent('$detached');
     expect(detached).toBeDefined();
@@ -2556,7 +2556,7 @@ describe('silent scheduled audits', () => {
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [wire(audit)] });
     const onRoomRedaction = vi.fn();
     room.on(RoomEvent.Redaction, onRoomRedaction);
-    const first = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+    const first = renderHook(() => useThreadSilentRuns(room, ROOT));
     await waitFor(() => expect(ids(first.result.current)).toEqual(['$recovered']));
     const view = render(<ThreadAuditHistory room={room} />);
     fireEvent.click(await screen.findByRole('button', { name: /Checked once/ }));
@@ -2604,7 +2604,7 @@ describe('silent scheduled audits', () => {
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
       chunk: [ignoredAudit, invalidAudit].map(wire),
     });
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
     await waitFor(() => expect(ids(result.current)).toEqual(['$ignored-audit']));
     const projection = projectThreadSilentRuns(
       [event(ROOT, 0), ignoredAudit, invalidAudit, markedCiphertext, event('$reply', 30)],
@@ -2631,7 +2631,7 @@ describe('silent scheduled audits', () => {
       .mockResolvedValueOnce({ chunk: [wire(stale), wire(redacted)] })
       .mockReturnValueOnce(inFlight.promise)
       .mockReturnValueOnce(refreshed.promise);
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
     await waitFor(() =>
       expect(ids(result.current)).toEqual(['$stale-audit', '$redacted-during-reset'])
     );
@@ -2679,7 +2679,7 @@ describe('silent scheduled audits', () => {
       .mockReturnValueOnce(firstPage.promise)
       .mockResolvedValueOnce({ chunk: [wire(fresh)], next_batch: 'older' })
       .mockReturnValueOnce(retryTail.promise);
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).events);
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
     await waitFor(() => expect(ids(result.current)).toEqual(['$visible-audit']));
     const previous = result.current;
     act(() => room.resetLiveTimeline('gap', null));
@@ -2726,10 +2726,8 @@ describe('silent scheduled audits', () => {
       initialProps: { root: ROOT },
     });
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-    expect(hook.result.current.pending).toBe(true);
     await act(async () => offline.reject(new Error('Offline')));
-    expect(ids(hook.result.current.events)).toEqual(['$recent']);
-    expect(hook.result.current.pending).toBe(false);
+    expect(ids(hook.result.current)).toEqual(['$recent']);
     act(() => {
       mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
     });
@@ -2744,8 +2742,7 @@ describe('silent scheduled audits', () => {
       'older',
       'oldest',
     ]);
-    expect(ids(hook.result.current.events)).toEqual(['$recent']);
-    expect(hook.result.current.pending).toBe(true);
+    expect(ids(hook.result.current)).toEqual(['$recent']);
     const staleSignal = fetch.mock.calls[3]?.[4]?.abortSignal;
     expect(staleSignal?.aborted).toBe(false);
     hook.rerender({ root: '$different' });
@@ -2753,10 +2750,9 @@ describe('silent scheduled audits', () => {
     expect(fetch.mock.calls[4]?.[2]).toBe('m.reference');
     expect(fetch.mock.calls[4]?.[1]).toBe('$different');
     await act(async () => stale.resolve({ chunk: [wire(old)] }));
-    expect(hook.result.current).toEqual({ events: [], pending: true });
+    expect(hook.result.current).toEqual([]);
     const nextSignal = fetch.mock.calls[4]?.[4]?.abortSignal;
-    hook.rerender({ root: '~local' });
-    expect(hook.result.current).toEqual({ events: [], pending: false });
+    hook.unmount();
     expect(nextSignal?.aborted).toBe(true);
   });
 });

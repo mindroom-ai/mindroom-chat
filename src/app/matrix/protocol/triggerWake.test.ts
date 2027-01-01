@@ -30,7 +30,6 @@ describe('readTriggerWake', () => {
     expect(wake?.pullRequest).toEqual({
       repo: pr.repo,
       number: 42,
-      itemTypes: ['comment'],
       attention: [],
     });
   });

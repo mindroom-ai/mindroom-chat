@@ -89,8 +89,6 @@ export interface RoomFocusScrollControllerOptions {
   /** The row of each loaded event that a closed fold of the room's rows holds, by event ID. */
   foldedRows?: ReadonlyMap<string, number>;
   threadTimelineTick: number;
-  /** A passive activity row to restore; null while its saved audit is still loading. */
-  threadActivityRestoreId?: string | null;
   threadFocusDivider?: {
     unreadId: string | undefined;
     canPreserve: () => boolean;
@@ -439,7 +437,6 @@ const useThreadJumpTarget = (o: Options) => {
     pendingThreadOpenTick,
     threadTimelineTick,
     threadTargets,
-    threadActivityRestoreId,
   } = o;
   const [placingRestore, setPlacingRestore] = useState<number>();
   const pending = threadTargets.getPending();
@@ -447,7 +444,7 @@ const useThreadJumpTarget = (o: Options) => {
     if (!threadId) return;
     const target = threadTargets.getPending();
     if (!target) return;
-    const { requestId, restoreOffset, align, activityAnchor } = target;
+    const { requestId, eventId, restoreOffset, align } = target;
     const startsAtTop = align === 'start' || restoreOffset !== undefined;
     if (restoreOffset !== undefined && threadUserScrolled) {
       setPlacingRestore(undefined);
@@ -459,11 +456,9 @@ const useThreadJumpTarget = (o: Options) => {
       threadTargets.discard(requestId);
       return;
     }
-    if (activityAnchor && threadActivityRestoreId === null) return;
     bottomFollow?.disarm();
-    const eventId = (activityAnchor && threadActivityRestoreId) || target.eventId;
     const index = threadEventIndexMapRef.current.get(eventId);
-    if (index !== undefined && !activityAnchor) {
+    if (index !== undefined && restoreOffset === undefined) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
     const row = getEventElementById(scrollRef.current, eventId);
@@ -500,7 +495,6 @@ const useThreadJumpTarget = (o: Options) => {
     threadId,
     threadTargets,
     threadTimelineTick,
-    threadActivityRestoreId,
   ]);
   // A virtual jump to the row start is provisional, not a reading place to paint.
   return (

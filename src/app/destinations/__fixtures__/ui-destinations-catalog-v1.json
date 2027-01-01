@@ -7913,7 +7913,7 @@
       "question": "What is the difference between pinning a message and pinning a thread?"
     },
     {
-      "answer": "Press the “nothing to report” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt. In a thread, press the PR updates line, then open a pull request or the workflows group to inspect it. Use “View by time” to open an individual update in time order, or press “Graph” on a workflow to inspect its graph.",
+      "answer": "Press the “nothing to report” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt. In a thread, press the PR updates line to see the original rows in order. Press “Pull request update” to read a trigger, open a check disclosure to inspect its tools, or press “Graph” to inspect a workflow.",
       "group": "automation",
       "id": "quiet-agent-replies",
       "keywords": [

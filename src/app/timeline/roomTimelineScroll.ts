@@ -26,7 +26,6 @@ import { stopIOSFlick } from '../lib/iosFlickStop';
 import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { readScrollPadding } from '../ui/styles/threadHeaderInset';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
-import type { InitialThreadPlace } from '../threads/open/threadSessionTypes';
 
 /**
  * The room timeline's scroll area: the element it publishes to the controllers, the request that
@@ -138,15 +137,13 @@ const readRoomRowsPlace = (
   return place;
 };
 
-export type ThreadReadingPlace = Omit<InitialThreadPlace, 'finish'>;
+export type ThreadReadingPlace = { eventId: string; offset: number };
 export type ThreadReadingMemory = {
   place?: ThreadReadingPlace;
   /** Event IDs of rows in groups the reader opened. */
   openTurnEventIds?: ReadonlySet<string>;
   /** Seed only the first timeline mount after a swipe return, not a kept-thread handoff. */
   recalledTurnEventIds?: ReadonlySet<string>;
-  manualExpansion?: ReadonlyMap<string, boolean>;
-  recalledManualExpansion?: ReadonlyMap<string, boolean>;
   capture?: () => void;
 };
 
@@ -185,9 +182,7 @@ export const useThreadReadingPlace = (
         if (!eventId?.startsWith('$')) continue;
         const box = row.getBoundingClientRect();
         if (box.bottom > top && box.top < view.bottom) {
-          const sourceId = row.dataset.threadActivityAnchor;
-          memory.place = { eventId: sourceId ?? eventId, offset: box.top - top };
-          if (sourceId !== undefined) memory.place.activityAnchor = eventId;
+          memory.place = { eventId, offset: box.top - top };
           return;
         }
       }

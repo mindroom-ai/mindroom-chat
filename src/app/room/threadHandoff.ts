@@ -32,15 +32,14 @@ const identity = (roomId: string, rootId: string) =>
 
 // Reading memory has only presentation leases, unlike the unsent work on the same handle.
 const readings = new WeakMap<AppThreadDraft, ThreadReadingMemory>();
-type ReadingSnapshot = Pick<ThreadReadingMemory, 'place' | 'openTurnEventIds' | 'manualExpansion'>;
+type ReadingSnapshot = Pick<ThreadReadingMemory, 'place' | 'openTurnEventIds'>;
 const recentReadings = new WeakMap<MatrixClient, Map<string, ReadingSnapshot>>();
 const rememberReading = (mx: MatrixClient, key: string, memory?: ThreadReadingMemory) => {
   if (!memory || !isNativeIOS()) return;
-  const { place, openTurnEventIds, manualExpansion } = memory;
+  const { place, openTurnEventIds } = memory;
   const places = recentReadings.get(mx) ?? new Map<string, ReadingSnapshot>();
   places.delete(key);
-  if (place || openTurnEventIds?.size || manualExpansion?.size)
-    places.set(key, { place, openTurnEventIds, manualExpansion });
+  if (place || openTurnEventIds?.size) places.set(key, { place, openTurnEventIds });
   if (places.size > 20) places.delete(places.keys().next().value!);
   recentReadings.set(mx, places);
 };
@@ -186,8 +185,7 @@ export const useAppThreadDraft = (
       ? existing
       : createDraft(mx, store, room, draftId, `${viewId}:${key}`);
   }, [draftId, enabled, key, mx, room, store, viewId]);
-  const recalled =
-    !forkDraftId && restoreReadingPlace ? recentReadings.get(mx)?.get(key) : undefined;
+  const recalled = !forkDraftId && restoreReadingPlace ? recentReadings.get(mx)?.get(key) : undefined;
   useLayoutEffect(() => draft?.mount(), [draft]);
   useLayoutEffect(() => {
     if (draft && recalled) recentReadings.get(mx)?.delete(key);
@@ -198,7 +196,6 @@ export const useAppThreadDraft = (
   const reading: ThreadReadingMemory = readings.get(draft) ?? {
     place: recalled?.place,
     recalledTurnEventIds: recalled?.openTurnEventIds,
-    recalledManualExpansion: recalled?.manualExpansion,
   };
   readings.set(draft, reading);
   return { view: draft.view, reading, getDraftKey: draft.getDraftKey };

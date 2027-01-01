@@ -102,8 +102,7 @@ export const timelineRow = (
   const fold = turn?.row ?? (hiddenByTurn ? undefined : membership?.row);
   const silent =
     hiddenByTurn ||
-    turn?.fold.activity ||
-    (turn?.fold.quiet && !turn.open) ||
+    ((turn?.fold.quiet || turn?.fold.activity) && !turn.open) ||
     (quiet && membership?.open === false)
       ? undefined
       : membership?.audit;
@@ -494,7 +493,8 @@ export const foldTimelineRowContexts = ({
       contexts.set(index, {
         collapse: false,
         dayDivider: !!fold.dated && startsTimelineDay(event, dateAbove, showFirstDate),
-        unreadDivider: rowOwnsUnread(facts) && unreadAt(event, absoluteIndex),
+        unreadDivider:
+          id === threadUnreadId || (rowOwnsUnread(facts) && unreadAt(event, absoluteIndex)),
       });
       if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
       if (fold.dated) {

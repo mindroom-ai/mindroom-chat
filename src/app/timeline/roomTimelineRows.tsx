@@ -31,11 +31,7 @@ import { useSettingValue } from '../preferences/useSettingValue';
 import { VirtualTile } from '../ui/VirtualTile';
 import { RowInteractionScope, type BeginRowInteraction } from '../ui/rowInteraction';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
-import type {
-  TimelineEventRenderer,
-  TimelineMessageData,
-  TimelineMessageRow,
-} from './message-rendering/types';
+import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
 import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature';
 import type { ThreadRecord } from '../event-store/threads/types';
@@ -81,7 +77,6 @@ import {
   type SilentRunFold,
 } from './membershipFolds';
 import { SilentRunBreak } from './SilentRunAuditCard';
-import { ThreadActivityBreak } from './ThreadActivityBreak';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
@@ -578,7 +573,7 @@ type TimelineRowContentProps = {
   unreadDivider: boolean | undefined;
   unreadMarkerRef: Ref<HTMLDivElement>;
   messageData: TimelineMessageData;
-  renderEvent: TimelineEventRenderer;
+  renderEvent: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode | null;
   rowDataRevision?: unknown;
   captureRowEvents?: RowEventCapture;
   liveExpansionCandidate?: boolean;
@@ -587,7 +582,6 @@ type TimelineRowContentProps = {
   onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
   silentRunFold: SilentRunFold | undefined;
   silentRunViewerId?: string;
-  activityRows?: { events: readonly MatrixEvent[]; timelineSet: EventTimelineSet };
   roomFold: MembershipFold | QuietUpdateFold | undefined;
   membershipFoldOpen: boolean | undefined;
   onToggleMembershipFold: ((fold: FoldSpan) => void) | undefined;
@@ -652,8 +646,6 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   const dayDivider = p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />;
   const scheduledBreak = turnBreakFold?.scheduled;
   const activity = turnBreakFold?.activity;
-  const firstActivity = activity?.items[0];
-  const activitySourceId = firstActivity?.kind === 'pr' ? firstActivity.event.getId() : p.eventId;
   const roomQuiet = roomFold && 'count' in roomFold ? roomFold : undefined;
   const breakFold = roomQuiet ?? turnBreakFold;
   const breakOpen = roomQuiet ? p.membershipFoldOpen : p.turnBreakOpen;
@@ -672,7 +664,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     if (rendered === null) return chronologicalRoom ? dayDivider : null;
     return (
       <>
-        {!scheduledBreak && threadDividers}
+        {!scheduledBreak && !activity && threadDividers}
         {p.roomRowIndex !== undefined && dayDivider}
         {p.forkDraftPrefixClassName ? (
           <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
@@ -686,37 +678,9 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     );
   };
   // MessageRowBoundary calls render in its child, not while we build its JSX.
-  const content = activity ? (
-    <ThreadActivityBreak
-      fold={activity}
-      open={!!breakOpen}
-      onToggle={() => p.onToggleTurnFold?.(turnBreakFold)}
-      viewerId={p.silentRunViewerId}
-      renderMessage={(event, receipt) => {
-        const eventId = event.getId();
-        const rows = p.activityRows;
-        if (!eventId || !rows) return null;
-        const message: TimelineMessageRow = {
-          eventId,
-          event,
-          index: rows.events.indexOf(event),
-          timelineSet: rows.timelineSet,
-          collapse: receipt !== undefined,
-          highlighted: false,
-          reply: null,
-        };
-        // The activity break already exposes its anchor's event ID.
-        const embeddedReceipt = receipt && { receipt, showEventId: eventId !== p.eventId };
-        return (
-          <MessageRowBoundary
-            render={() => p.renderEvent(message, p.messageData, embeddedReceipt)}
-          />
-        );
-      }}
-    />
-  ) : p.silentRunFold ? (
+  const content = p.silentRunFold ? (
     <>
-      {dayDivider}
+      {!activity && (p.roomRowIndex === undefined ? threadDividers : dayDivider)}
       <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
     </>
   ) : row ? (
@@ -731,22 +695,19 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     captureRowEvents?.run(tileKey, () => null)
   );
   return (
-    <div
-      data-room-row-index={p.roomRowIndex}
-      data-message-id={activity ? p.eventId : undefined}
-      data-thread-activity-anchor={activity ? activitySourceId : undefined}
-    >
+    <div data-room-row-index={p.roomRowIndex}>
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />
       )}
       {(activity || scheduledBreak || (quietClosed && p.roomRowIndex === undefined)) &&
         threadDividers}
       {p.roomRowIndex !== undefined && quietClosed && dayDivider}
-      {!activity && breakFold ? (
+      {breakFold ? (
         <TurnBreak
           count={breakFold.count}
           quiet={quiet}
           scheduled={scheduledBreak}
+          activity={activity}
           open={!!breakOpen}
           onToggle={() =>
             roomQuiet
@@ -818,7 +779,7 @@ export const renderTimelineTiles = (p: {
   isLiveExpansionCandidate?: (eventId: string) => boolean;
   /** Whether a plugin's message renderer leaves the event without a row (pluginHiddenRows). */
   isHiddenByPlugin?: (event: MatrixEvent) => boolean;
-  renderEvent: TimelineEventRenderer;
+  renderEvent: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode | null;
   /** Whether a row renders as a quiet marker line, which reply quotes look past. */
   isQuietMarkerRow: (
     event: MatrixEvent,
@@ -894,6 +855,8 @@ export const renderTimelineTiles = (p: {
     return undefined;
   };
   const { byAnchor, anchorByTail } = messageData.attachmentSends ?? {};
+  const startsActivity = (event: MatrixEvent) =>
+    !!turnView?.breaks.get(event.getId() ?? '')?.fold.activity;
   const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
       .filter((item) => item.index >= leadingOffset)
@@ -928,9 +891,8 @@ export const renderTimelineTiles = (p: {
     groupStartIndex: p.forkDivider?.index,
     showFirstDate: p.showFirstDate,
     isQuietMarker: (event) => p.isQuietMarkerRow(event, messageData, timelineSet),
-    joinsQuietRun: p.joinsQuietMarkerRun
-      ? (event) => p.joinsQuietMarkerRun!(event, messageData, timelineSet)
-      : undefined,
+    joinsQuietRun: (event) =>
+      !startsActivity(event) && (p.joinsQuietMarkerRun?.(event, messageData, timelineSet) ?? true),
   });
 
   const renderTile = (item: VirtualItem): ReactNode => {
@@ -1007,14 +969,7 @@ export const renderTimelineTiles = (p: {
           turnBreakOpen={turnBreak?.open}
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
           silentRunFold={silentRunFold}
-          silentRunViewerId={
-            silentRunFold || turnBreak?.fold.activity ? timelineSet.room?.myUserId : undefined
-          }
-          activityRows={
-            turnBreak?.fold.activity && p.threadEvents
-              ? { events: p.threadEvents, timelineSet }
-              : undefined
-          }
+          silentRunViewerId={silentRunFold ? timelineSet.room?.myUserId : undefined}
           roomFold={disclosedFold}
           membershipFoldOpen={disclosedFold && fold?.open}
           onToggleMembershipFold={disclosedFold && membershipFolds?.toggle}

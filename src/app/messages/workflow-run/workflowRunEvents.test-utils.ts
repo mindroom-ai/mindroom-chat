@@ -1,10 +1,7 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import type { WorkflowRunStatus } from '../../matrix/protocol/workflowFrame';
-import {
-  parseWorkflowRunCard,
-  WORKFLOW_RUN_CONTENT_KEY,
-} from '../../matrix/protocol/workflowRunContent';
-import type { planWorkflowRunShelves, WorkflowCandidate } from './workflowRunShelves';
+import { WORKFLOW_RUN_CONTENT_KEY } from '../../matrix/protocol/workflowRunContent';
+import type { planWorkflowRunShelves } from './workflowRunShelves';
 
 export const ROOM = '!workflows:example.test';
 export const AGENT = '@mindroom_sample:example.test';
@@ -93,22 +90,5 @@ export const shelfRows = (
   ...overrides,
 });
 
-export const completedWorkflowCandidates = (events: MatrixEvent[], threadId = '$root') =>
-  new Map<string, WorkflowCandidate>(
-    events.map((event) => {
-      const eventId = event.getId()!;
-      return [
-        eventId,
-        {
-          event,
-          eventId,
-          record: {
-            sender: event.getSender()!,
-            card: parseWorkflowRunCard(event.getContent())!,
-            receivedAt: event.getTs(),
-            threadId,
-          },
-        },
-      ];
-    })
-  );
+export const completedWorkflowIds = (events: MatrixEvent[]) =>
+  new Set(events.map((event) => event.getId()!));

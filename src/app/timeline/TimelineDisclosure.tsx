@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode } from 'react';
 import { Icon, Icons } from 'folds';
 import { IconActivity } from '@tabler/icons-react';
 import * as css from './TimelineDisclosure.css';
@@ -12,7 +12,6 @@ export function TimelineDisclosure({
   controlsId,
   open,
   onToggle,
-  toggleRef,
   kind,
 }: {
   label: ReactNode;
@@ -22,7 +21,6 @@ export function TimelineDisclosure({
   controlsId?: string;
   open?: boolean;
   onToggle?: () => void;
-  toggleRef?: Ref<HTMLButtonElement>;
   kind?: 'turn' | 'membership' | 'silent' | 'live' | 'scheduled' | 'activity';
 }) {
   const activity = kind === 'activity';
@@ -57,7 +55,6 @@ export function TimelineDisclosure({
       {onToggle ? (
         // eslint-disable-next-line mindroom/no-raw-button -- The timeline seam fits the label, count and chevron between separator lines.
         <button
-          ref={toggleRef}
           type="button"
           className={css.Control}
           data-message-disclosure-toggle=""

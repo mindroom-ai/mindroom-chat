@@ -23,7 +23,7 @@ import { EXTERNAL_TRIGGER_KIND_KEY, SOURCE_KIND_KEY } from '../matrix/protocol/t
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import {
   AGENT,
-  completedWorkflowCandidates,
+  completedWorkflowIds,
   ROOM,
   shelfRows,
   START,
@@ -96,7 +96,7 @@ const fixture = (overrides?: Partial<QuietUpdateRules>) => {
     timelineSetFor: () => room.getUnfilteredTimelineSet(),
     isSkipped: () => false,
     protects: () => false,
-    completedWorkflows: new Map(),
+    completedWorkflowIds: new Set(),
     ...overrides,
   };
   return { mx, room, rules, plan: (events: MatrixEvent[]) => planQuietUpdates(events, rules) };
@@ -160,18 +160,14 @@ afterEach(cleanup);
 describe('thread activity planning', () => {
   it('uses interleaved source order, and counts distinct PRs and workflows once', () => {
     const workflow = workflowEvent(1);
-    const { plan } = fixture({ completedWorkflows: completedWorkflowCandidates([workflow]) });
+    const { plan } = fixture({ completedWorkflowIds: completedWorkflowIds([workflow]) });
     const result = plan([wake(0), workflow, wake(2000, { ...prData, number: 8 })]);
     expect(result.activityFolds).toMatchObject([
       {
         eventIds: ['$pr0', '$run1', '$pr2000'],
-        activity: {
-          prCount: 2,
-          workflowCount: 1,
-          firstTs: START,
-          lastTs: START + 2000,
-          items: [{ kind: 'pr' }, { kind: 'workflow' }, { kind: 'pr' }],
-        },
+        prCount: 2,
+        count: 3,
+        lastTs: START + 2000,
       },
     ]);
     expect([...result.claimedWorkflowIds]).toEqual(['$run1']);
@@ -184,11 +180,8 @@ describe('thread activity planning', () => {
     expect(result.activityFolds).toMatchObject([
       {
         eventIds: ['$pr1', '$reply2', '$pr3'],
-        activity: {
-          prCount: 2,
-          workflowCount: 0,
-          items: [{ reply: expect.any(MatrixEvent) }, { kind: 'pr' }],
-        },
+        prCount: 2,
+        count: 2,
       },
     ]);
     expect(result.quietFolds.map(({ eventIds }) => eventIds)).toEqual([['$reply0'], ['$reply4']]);
@@ -221,7 +214,8 @@ describe('thread activity planning', () => {
     expect(plan([first, second]).activityFolds).toMatchObject([
       {
         eventIds: ['$audit3', '$audit4', '$pr5', '$pr1', '$pr2'],
-        activity: { prCount: 3, items: [{ id: '$audit3' }, { id: '$audit4' }, { id: '$pr5' }] },
+        prCount: 3,
+        count: 3,
       },
     ]);
     expect(plan([first, second], '$audit4').activityFolds).toEqual([]);
@@ -232,7 +226,7 @@ describe('thread activity planning', () => {
   it('keeps six alternating PR and scheduled audits in one legacy row beside a workflow', () => {
     const workflow = workflowEvent(1);
     const { room, rules } = fixture({
-      completedWorkflows: completedWorkflowCandidates([workflow]),
+      completedWorkflowIds: completedWorkflowIds([workflow]),
     });
     const audits = [
       run(2, '$pr1'),
@@ -261,7 +255,7 @@ describe('thread activity planning', () => {
     const midnight = new Date(2026, 0, 16).getTime() - START;
     const workflow = workflowEvent(1, { ts: START + midnight + 3 });
     const { room, rules } = fixture({
-      completedWorkflows: completedWorkflowCandidates([workflow]),
+      completedWorkflowIds: completedWorkflowIds([workflow]),
     });
     const prior = wake(midnight - 2);
     const current = wake(midnight);
@@ -292,7 +286,7 @@ describe('thread activity planning', () => {
     const { count, encrypted } = scenario;
     const workflow = workflowEvent(1);
     const { room, rules } = fixture({
-      completedWorkflows: completedWorkflowCandidates([workflow]),
+      completedWorkflowIds: completedWorkflowIds([workflow]),
     });
     const wakes = Array.from({ length: count }, (_, index) => inThread(wake(index * 4 + 1)));
     const progress = wakes.map((_, index) =>
@@ -330,7 +324,7 @@ describe('thread activity planning', () => {
     progress.forEach((row, index) =>
       row.makeRedacted(event(`$remove${index}`, 20, {}, AGENT, 'm.room.redaction'), room, false)
     );
-    expect(plan()).toMatchObject([{ activity: { prCount: count, workflowCount: 1 } }]);
+    expect(plan()).toMatchObject([{ prCount: count, count: count + 1 }]);
     expect(plan(true)).toEqual([]);
     expect(plan(false, new Set([progress.at(-1)!.getId()!]))).toEqual([]);
   });
@@ -340,7 +334,7 @@ describe('thread activity planning', () => {
     (kind) => {
       const workflow = workflowEvent(1);
       const { room, rules } = fixture({
-        completedWorkflows: completedWorkflowCandidates([workflow]),
+        completedWorkflowIds: completedWorkflowIds([workflow]),
       });
       const participant = '@participant:example.test';
       const sender = kind === 'moderator deletion' ? AGENT : participant;
@@ -367,8 +361,7 @@ describe('thread activity planning', () => {
         spanIds: ['$audit2', '$between', '$audit5'],
       });
       const { activityFolds } = planQuietUpdates(rows, { ...rules, audits: view });
-      if (kind === 'rowless')
-        expect(activityFolds).toMatchObject([{ activity: { prCount: 2, workflowCount: 1 } }]);
+      if (kind === 'rowless') expect(activityFolds).toMatchObject([{ prCount: 2, count: 3 }]);
       else expect(activityFolds).toEqual([]);
     }
   );
@@ -412,7 +405,7 @@ describe('thread activity planning', () => {
     const ignored = event('$ignored', 2, { msgtype: 'm.text', body: 'Conversation' }, sender);
     const workflow = workflowEvent(1);
     const { mx, plan } = fixture({
-      completedWorkflows: completedWorkflowCandidates([workflow]),
+      completedWorkflowIds: completedWorkflowIds([workflow]),
       isSkipped: (row) => row === ignored,
     });
     vi.spyOn(mx, 'isUserIgnored').mockImplementation((id) => id === sender);
@@ -444,7 +437,7 @@ describe('thread activity planning', () => {
         workflows[2]!,
       ].map(inThread);
       const { room, rules } = fixture({
-        completedWorkflows: completedWorkflowCandidates(workflows),
+        completedWorkflowIds: completedWorkflowIds(workflows),
       });
       const runs = [run(200, '$pr100'), run(1300, '$pr1200'), run(2300, '$pr2200')];
       const { rows: projected, view } = projectThreadSilentRuns(
@@ -464,7 +457,9 @@ describe('thread activity planning', () => {
         audits: view,
         activityUnreadBoundary: boundary,
       });
-      expect(activityFolds.map(({ activity }) => activity.items.map(({ id }) => id))).toEqual(
+      expect(
+        activityFolds.map(({ eventIds }) => eventIds.filter((id) => !id.startsWith('$pr')))
+      ).toEqual(
         readPrefix
           ? [
               ['$audit200', '$run1'],
@@ -536,7 +531,7 @@ describe('thread activity planning', () => {
     const workflows = [workflowEvent(1), workflowEvent(2)];
     const { plan, rules } = fixture({
       activityPinnedIds: new Set(['$run1']),
-      completedWorkflows: completedWorkflowCandidates(workflows),
+      completedWorkflowIds: completedWorkflowIds(workflows),
     });
     expect(plan([wake(1), ...workflows]).activityFolds).toEqual([]);
     const shelf = planWorkflowRunShelves(shelfRows(workflows, { pinnedIds: rules.pinnedIds }));
@@ -547,7 +542,7 @@ describe('thread activity planning', () => {
   it('keeps dates intact and requires a PR to claim any workflows', () => {
     const wf1 = workflowEvent(1);
     const wf2 = workflowEvent(2);
-    const { plan } = fixture({ completedWorkflows: completedWorkflowCandidates([wf1, wf2]) });
+    const { plan } = fixture({ completedWorkflowIds: completedWorkflowIds([wf1, wf2]) });
     expect(plan([wf1, wf2]).claimedActivityIds.size).toBe(0);
     expect(plan([wake(1), wake(86_400_001)]).activityFolds).toEqual([]);
   });
@@ -606,7 +601,7 @@ describe('thread activity planning', () => {
       const audit = run(2, '$sidecar');
       room.getUnfilteredTimelineSet().addLiveEvent(audit, { addToState: false });
       const { result } = renderHook(() => {
-        const runs = useThreadSilentRuns(room, ROOT).events;
+        const runs = useThreadSilentRuns(room, ROOT);
         return useMemo(
           () => projectThreadSilentRuns(rows, runs, ROOT, undefined, new Set(), room),
           [runs]

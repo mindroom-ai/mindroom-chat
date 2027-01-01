@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext } from 'react-router-dom';
-import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { isTag, isText, type ChildNode } from 'domhandler';
 import { domToReact, type DOMNode, type HTMLReactParserOptions } from 'html-react-parser';
 import Linkify from 'linkify-react';
@@ -25,11 +25,7 @@ import { settingsAtom } from '../preferences/settings';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomOptionally } from '../matrix/hooks/useRoom';
 import { testMatrixTo } from '../matrix/matrix-to';
-import {
-  isPrTriggerWake,
-  readTriggerWake,
-  type TriggerWakeInfo,
-} from '../matrix/protocol/triggerWake';
+import { isPrTriggerWake, type TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { CheckIcon, CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { stripBidiControls } from '../rich-text/linkDestination';
@@ -52,8 +48,6 @@ import {
 } from './html/react-custom-html-parser';
 import { useOpenRoomTriggers } from '../navigation/roomTriggersDialog';
 import { useMentionClickHandler } from './useMentionClickHandler';
-import { getRenderableLongTextSource } from './content/renderableLongText';
-import { useResolvedMessageContent } from './content/useResolvedMessageContent';
 import { Time } from './Time';
 import { renderProse, type MatrixReferenceContext } from './html/matrixIdReferences';
 import { tokenizeTextWithLatex } from '../rich-text/math';
@@ -62,7 +56,6 @@ import * as css from './TriggerWakeMarker.css';
 
 const KEY = 'mindroomUi.messages.triggerWakeMarker';
 const COPIED_FEEDBACK_MS = 2000;
-const NO_CONTENT: Record<string, unknown> = {};
 
 const PROMPT_INLINE_RULES = [BoldRule, ItalicRule1, ItalicRule2, StrikeRule, LinkRule, EscapeRule];
 
@@ -267,22 +260,11 @@ export const triggerWakeNameKey = (wake: TriggerWakeInfo | undefined) =>
       (wake.sourceKind === 'external' ? wakeSourceNameKey(wake.kind?.split('.')[0]) : undefined)));
 
 export function TriggerWakeDetails({
-  wake: preview,
+  wake,
   ts,
   roomId,
   id,
-  event,
-}: TriggerWakeMarkerProps & { id?: string; event?: MatrixEvent }) {
-  // A folded wake has not been through the normal message renderer's long-text hydration.
-  const content = event?.getContent<Record<string, unknown>>() ?? NO_CONTENT;
-  const longTextSource = getRenderableLongTextSource(content, true, event);
-  const resolved = useResolvedMessageContent({
-    outerContent: content,
-    content: longTextSource?.previewContent ?? content,
-    longTextSource,
-    fromMindroomAgent: true,
-  });
-  const wake = (longTextSource && readTriggerWake(resolved.content)) || preview;
+}: TriggerWakeMarkerProps & { id?: string }) {
   const { t } = useTranslation();
   const [hour24Clock] = useHour24Clock();
   const dateFormatString = useSettingValue(settingsAtom, 'dateFormatString');

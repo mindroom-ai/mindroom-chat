@@ -2244,21 +2244,7 @@
       "threadActivityFold": {
         "prUpdates_other": "{{count, number}}件のPR更新",
         "workflows_other": "{{count, number}}件のワークフロー",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_other": "{{count, number}}件の更新",
-        "workflowsGroup": "ワークフロー ({{count, number}})",
-        "viewByTime": "時系列で表示",
-        "groupBySource": "ソースごとにまとめる",
-        "showAll": "すべて表示",
-        "itemType": {
-          "comment": "コメント",
-          "review": "レビュー",
-          "reviewComments": "レビューコメント",
-          "ciPassing": "CI成功",
-          "merged": "マージ済み",
-          "closed": "クローズ済み",
-          "other": "PRアクティビティ"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "1 回確認",

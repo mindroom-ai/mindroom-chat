@@ -53,9 +53,11 @@ const auditStepState = (call: ToolTraceEvent): StepState => {
   if (call.is_error === true) return 'failed';
   return call.type === 'tool_call_started' ? 'waiting' : 'done';
 };
-export const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
-  const frames = (getContentToolTraceEvents(run.content) ?? []).filter(
-    (frame) => typeof frame.tool_name === 'string' && frame.tool_name
+const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
+  const frames = (getContentToolTraceEvents(run.content) ?? []).flatMap((frame) =>
+    typeof frame.tool_name === 'string' && frame.tool_name
+      ? [{ ...frame, name: frame.tool_name }]
+      : []
   );
   const calls = resolveAuditToolCalls(run.content, frames);
   const senderLabel =
@@ -74,30 +76,12 @@ export const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
 type Audit = ReturnType<typeof summarizeAudit>;
 const started = (run: FoldedSilentRun, locale: string) =>
   new Date(run.startedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-export const silentRunDuration = (run: FoldedSilentRun, locale: string) =>
+const duration = (run: FoldedSilentRun, locale: string) =>
   formatWorkDuration(run.endedAt - run.startedAt, locale);
 const MIDDOT = ' · ';
 const Dot = () => <span aria-hidden>·</span>;
 
-function AuditToolStep({ call }: { call: ToolTraceEvent }) {
-  const name = call.tool_name;
-  if (typeof name !== 'string' || !name) return null;
-  const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
-  return (
-    <LiveStepRow
-      state={auditStepState(call)}
-      toolName={name}
-      arg={extractPrimaryArg(args)}
-      detailText={extractStepDetail(name, args)}
-      startedAt={toolStartedAt(call)}
-      endedAt={toolEndedAt(call)}
-      output={normalizeToolOutput(call.progress)}
-      result={normalizeToolOutput(call.result_preview)}
-    />
-  );
-}
-
-export function SilentRunAuditCard({
+function SilentRunAuditCard({
   run,
   calls,
   title,
@@ -114,7 +98,7 @@ export function SilentRunAuditCard({
   const tokens = info && getAiRunTokenParts(info)?.total;
   const metadata = [
     !embedded && started(run, locale),
-    !embedded && silentRunDuration(run, locale),
+    !embedded && duration(run, locale),
     info && getAiRunCompactModelLabel(info),
     tokens && t('mindroomUi.messages.compactionSeam.value.tokens', { n: tokens }),
     info?.costUsd !== undefined && formatCostUsd(info.costUsd, locale),
@@ -160,9 +144,22 @@ export function SilentRunAuditCard({
       )}
       {calls.length > 0 && (
         <div className={css.AuditTools}>
-          {calls.map(([id, call]) => (
-            <AuditToolStep key={id} call={call} />
-          ))}
+          {calls.map(([id, call]) => {
+            const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
+            return (
+              <LiveStepRow
+                key={id}
+                state={auditStepState(call)}
+                toolName={call.name}
+                arg={extractPrimaryArg(args)}
+                detailText={extractStepDetail(call.name, args)}
+                startedAt={toolStartedAt(call)}
+                endedAt={toolEndedAt(call)}
+                output={normalizeToolOutput(call.progress)}
+                result={normalizeToolOutput(call.result_preview)}
+              />
+            );
+          })}
         </div>
       )}
       {run.truncated && (
@@ -219,7 +216,7 @@ function AuditRunRow({
           />
         </span>
         <span className={css.AuditRowStats}>
-          <bdi>{silentRunDuration(run, locale)}</bdi>
+          <bdi>{duration(run, locale)}</bdi>
           {errors > 0 ? (
             <span className={css.AuditRowError}>
               {t('mindroomUi.messages.silentRun.errors', { count: errors })}
@@ -234,13 +231,7 @@ function AuditRunRow({
       </button>
       {open && (
         <>
-          {wake && (
-            <TriggerWakeDetails
-              wake={wake.info}
-              roomId={wake.event.getRoomId()}
-              event={wake.event}
-            />
-          )}
+          {wake && <TriggerWakeDetails wake={wake.info} roomId={wake.event.getRoomId()} />}
           <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />
         </>
       )}

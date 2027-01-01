@@ -506,4 +506,5 @@ An automated prompt joins only when the very next visible result explicitly name
 Opening the disclosure restores the original message rows in order and leaves the silent audit details inspectable.
 A subsequent edit that reports a finding restores the visible reply without changing delivery or receipt policy.
 Open threads additionally group neighboring routine PR updates and successful workflow runs into one dated row, using validated trigger data and the effective workflow status rather than message prose.
-That row keeps the same timeline position when opened; workflow-only shelves and PR updates that need attention stay outside it.
+Opening that line restores the native trigger markers, workflow cards, and check disclosures in their original timeline order.
+Workflow-only shelves and PR updates that need attention stay outside it.

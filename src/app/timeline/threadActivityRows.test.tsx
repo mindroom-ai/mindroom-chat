@@ -32,13 +32,12 @@ import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import {
   AGENT,
-  completedWorkflowCandidates,
+  completedWorkflowIds,
   ROOM,
   START,
   VIEWER,
   runId,
   workflowContent,
-  workflowEvent,
 } from '../messages/workflow-run/workflowRunEvents.test-utils';
 import { MessageLayout } from '../preferences/settings';
 import { ManualExpansionStateContext } from '../ui/manualExpansionState';
@@ -136,9 +135,8 @@ const renderActivity = (startOpen = false) => {
       breakBefore: (_event, index) => index - 1 === loadOlderAt,
       protects: () => false,
       audits: auditView,
-      completedWorkflows: completedWorkflowCandidates(
-        events.filter((event) => parseWorkflowRunCard(event.getContent())),
-        root
+      completedWorkflowIds: completedWorkflowIds(
+        events.filter((event) => parseWorkflowRunCard(event.getContent()))
       ),
     });
     const [open, setOpen] = useState(initiallyOpen);
@@ -152,10 +150,10 @@ const renderActivity = (startOpen = false) => {
       hideActivity: false,
     });
     const view = viewThreadTurnFolds(
-      activityFolds.map(({ eventIds, activity }) => ({
+      activityFolds.map(({ eventIds, count, prCount, lastTs }) => ({
         hiddenIds: eventIds,
-        count: activity.items.length,
-        activity,
+        count,
+        activity: { prCount, lastTs },
       })),
       () => open
     );
@@ -177,17 +175,13 @@ const renderActivity = (startOpen = false) => {
           focusItem: undefined,
           ignoredUsersSet: new Set(),
           showHiddenEvents: false,
-          isQuietMarkerRow: () => false,
+          isQuietMarkerRow: feature.isQuietMarkerRow,
+          joinsQuietMarkerRun: feature.joinsQuietMarkerRun,
           measureElement: () => undefined,
-          renderEvent: (row, data, receipt) =>
-            receipt ? (
-              feature.renderEvent(row, data, receipt)
-            ) : (
-              <p data-source-row={row.index}>{row.eventId}</p>
-            ),
+          renderEvent: feature.renderEvent,
           silentRuns: auditView,
           showFirstDate: true,
-          threadUnreadId: '$wake1',
+          threadUnreadId: audits[0]?.getId() ?? '$wake1',
           threadLoadOlderAt: loadOlderAt,
           threadLoadOlderNode: <button type="button">Load older</button>,
           turnFolds: { view, toggle: () => setOpen(!open) },
@@ -234,95 +228,61 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('reveals original details, workflow actions and Graph within the dated, unread anchor', async () => {
+it('shows the original timeline messages and controls only while the activity is open', async () => {
   const { jotai, mx, mount } = renderActivity();
   const { container } = mount();
   const line = screen.getByRole('button', { name: '2 PR updates · 1 workflow' });
-  const panel = document.getElementById(line.getAttribute('aria-controls')!);
-  const anchor = line.closest('[data-index]')!;
-  expect(line.getAttribute('aria-expanded')).toBe('false');
-  expect(panel?.hidden).toBe(true);
+  const rows = () => Array.from(container.querySelectorAll<HTMLElement>('[data-message-item]'));
+  const identity = (row: HTMLElement) =>
+    (row.matches('[data-message-id]') ? row : row.querySelector('[data-message-id]'))?.getAttribute(
+      'data-message-id'
+    );
   const dividers = screen.getAllByRole('separator');
   expect(dividers).toHaveLength(2);
-  expect(dividers.every((divider) => anchor.contains(divider))).toBe(true);
+  expect(line.getAttribute('aria-expanded')).toBe('false');
+  expect(rows()).toHaveLength(0);
   expect(getWorkflowRunStore(mx).getView(ROOM, runId(1))).toBeUndefined();
+
   line.focus();
   fireEvent.click(line);
   expect(document.activeElement).toBe(line);
   expect(line.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getAllByRole('separator')).toEqual(dividers);
-  expect(container.querySelectorAll('[data-index]')).toHaveLength(1);
-  expect(container.querySelector('[data-source-row]')).toBeNull();
-  expect(container.querySelector('[data-trigger-wake-details]')).toBeNull();
-  const pr = screen.getByRole('button', { name: 'sample/widgets#1 · 1 update' });
-  fireEvent.click(pr);
-  expect(
-    within(document.getElementById(pr.getAttribute('aria-controls')!)!).getByText(
-      'Inspect sample 1.'
-    )
-  ).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Graph' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Workflows (1)' }));
+  expect(rows().map(identity)).toEqual(['$wake1', '$run1', '$wake3']);
+  for (const id of ['$wake1', '$run1', '$wake3']) {
+    expect(container.querySelectorAll(`[data-message-id="${id}"]`)).toHaveLength(1);
+  }
+  fireEvent.click(within(rows()[0]!).getByRole('button', { name: /Pull request update/ }));
+  expect(screen.getByText('Inspect sample 1.')).toBeTruthy();
   expect(container.querySelectorAll('[data-workflow-run-card]')).toHaveLength(1);
-  const receipt = container.querySelector<HTMLElement>('[data-message-id="$run1"]')!;
-  expect(within(receipt).getByRole('button', { name: /👍\s*1/, pressed: true })).toBeTruthy();
+  const card = rows()[1]!;
+  expect(within(card).getByRole('button', { name: /👍\s*1/, pressed: true })).toBeTruthy();
   const copy = vi.spyOn(dom, 'copyToClipboard').mockResolvedValue(true);
   // jsdom has no layout, but the menu's focus trap needs visible items.
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
     new DOMRect(),
   ] as unknown as DOMRectList);
-  fireEvent.keyDown(receipt, { key: 'ContextMenu' });
+  fireEvent.keyDown(card, { key: 'ContextMenu' });
   fireEvent.click(screen.getByRole('menuitem', { name: 'Copy Link' }));
   await waitFor(() =>
     expect(copy).toHaveBeenCalledWith(expect.stringContaining('/$run1'), expect.any(HTMLElement))
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+  fireEvent.click(within(card).getByRole('button', { name: 'Graph' }));
   expect(jotai.get(pendingRoomDestinationAtom)).toMatchObject({
     id: 'workflow',
     threadId: root,
     request: runId(1),
   });
+
+  fireEvent.click(line);
+  expect(line.getAttribute('aria-expanded')).toBe('false');
+  expect(rows()).toHaveLength(0);
+  expect(screen.queryByRole('button', { name: 'Graph' })).toBeNull();
+  expect(screen.getAllByRole('separator')).toEqual(dividers);
 });
 
-it('shows chronological rows in timestamp order and remembers the mode and expansion across remount', () => {
-  const { mount } = renderActivity(true);
-  const { unmount } = mount();
-  fireEvent.click(screen.getByRole('button', { name: 'View by time' }));
-  const disclosures = screen
-    .getAllByRole('button')
-    .filter((button) => /Comment|Example workflow/.test(button.textContent ?? ''));
-  expect(disclosures.map((button) => button.querySelector('time')?.dateTime)).toEqual(
-    [1, 2, 3].map((seconds) => new Date(START + seconds * 1000).toISOString())
-  );
-  expect(
-    screen.getByRole('button', { name: /Example workflow 1/ }).querySelector('bdi')?.textContent
-  ).toBe('Example workflow 1');
-  const secondPr = screen.getByRole('button', { name: /sample\/widgets#3.*Comment/ });
-  fireEvent.click(secondPr);
-  expect(screen.getByText('Inspect sample 3.')).toBeTruthy();
-  unmount();
-  mount();
-  expect(screen.getByRole('button', { name: 'Group by source' })).toBeTruthy();
-  expect(
-    screen.getByRole('button', { name: /sample\/widgets#3.*Comment/ }).getAttribute('aria-expanded')
-  ).toBe('true');
-  expect(screen.getByText('Inspect sample 3.')).toBeTruthy();
-});
-
-it('keeps Show all open across remount', () => {
-  const { mount } = renderActivity(true);
-  const rows = Array.from({ length: 11 }, (_, i) => wake(i + 1, 7));
-  const first = mount(true, rows);
-  fireEvent.click(screen.getByRole('button', { name: 'sample/widgets#7 · 11 updates' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
-  first.unmount();
-  mount(true, rows);
-  expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
-  expect(screen.getAllByRole('button', { name: /Comment/ })).toHaveLength(11);
-});
-
-it('renders a paired quiet reply through the original timeline renderer at its source index', () => {
-  const replyContent: Record<string, unknown> = {
+it('reveals the native NO_REPLY row at its source index and counts it with its wake', () => {
+  const content: Record<string, unknown> = {
     msgtype: 'm.text',
     body: 'NO_REPLY',
     [STREAM_STATUS_KEY]: 'completed',
@@ -334,13 +294,14 @@ it('renders a paired quiet reply through the original timeline renderer at its s
     sender: AGENT,
     event_id: '$paired',
     origin_server_ts: START + 4000,
-    content: replyContent,
+    content,
   });
-  const { mount } = renderActivity(true);
-  mount(true, [wake(1), workflow, wake(3), paired]);
-  expect(screen.queryByText('$paired')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'sample/widgets#3 · 1 update' }));
-  expect(screen.getByText('$paired').getAttribute('data-source-row')).toBe('3');
+  const { container } = renderActivity().mount(false, [wake(1), workflow, wake(3), paired]);
+  const row = () => container.querySelector('[data-message-id="$paired"]');
+  expect(row()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '2 PR updates · 1 workflow' }));
+  expect(row()?.getAttribute('data-message-item')).toBe('3');
+  expect(within(row() as HTMLElement).getByText('NO_REPLY')).toBeTruthy();
 });
 
 const auditForWake1 = (end: number) =>
@@ -351,6 +312,12 @@ const auditForWake1 = (end: number) =>
     event_id: '$audit',
     origin_server_ts: START + end,
     content: {
+      'io.mindroom.tool_trace': {
+        version: 2,
+        events: [
+          { type: 'tool_call_completed', tool_name: 'read_sensor', result_preview: 'Sample read' },
+        ],
+      },
       'io.mindroom.scheduled_run': {
         version: 1,
         task_id: 'example',
@@ -363,17 +330,8 @@ const auditForWake1 = (end: number) =>
     },
   });
 
-it('shows the silent audit’s trusted sender and individual duration without repeating the wake', () => {
-  renderActivity(true).mount(true, [wake(1), workflow, wake(3)], [auditForWake1(1500)]);
-  fireEvent.click(screen.getByRole('button', { name: 'sample/widgets#1 · 1 update' }));
-  expect(screen.getByText('@sample')).toBeTruthy();
-  expect(screen.queryByText(AGENT)).toBeNull();
-  expect(screen.getByText('1s', { exact: true })).toBeTruthy();
-  expect(screen.getAllByText('Inspect sample 1.')).toHaveLength(1);
-});
-
-it.each([false, true])('shows the classified PR wake details (inline edit: %s)', async (edited) => {
-  const { mx, mount, timelineSet } = renderActivity(true);
+it('opens the original Checked details and tools using the latest wake, not a stale sidecar', async () => {
+  const { mx, mount, timelineSet } = renderActivity();
   vi.spyOn(mx, 'getVersions').mockRejectedValue(new Error('Unexpected request'));
   const original = wake(1).getContent();
   const latest = wake(2).getContent();
@@ -392,61 +350,37 @@ it.each([false, true])('shows the classified PR wake details (inline edit: %s)',
     async () => JSON.stringify(original),
     mx
   );
-  if (edited) {
-    // Relation history can supply the latest visible edit without the SDK applying it to the row.
-    timelineSet.relations.aggregateChildEvent(
-      new MatrixEvent({
-        ...wake(2).event,
-        event_id: '$wake-edit',
-        origin_server_ts: START + 1500,
-        content: {
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$wake1' },
-          'm.new_content': latest,
-        },
-      })
-    );
-    expect(target.getContent().msgtype).toBe('m.file');
-  }
-  mount(true, [target, workflow], [auditForWake1(1750)]);
-  const number = edited ? 2 : 1;
-  fireEvent.click(screen.getByRole('button', { name: `sample/widgets#${number} · 1 update` }));
-  expect(screen.queryByText(`Inspect sample ${number}.`)).toBeTruthy();
-  expect(screen.queryByText(`Inspect sample ${edited ? 1 : 2}.`)).toBeNull();
+  // Relation history can supply the visible edit before the SDK applies it to the event.
+  timelineSet.relations.aggregateChildEvent(
+    new MatrixEvent({
+      ...wake(2).event,
+      event_id: '$wake-edit',
+      origin_server_ts: START + 1500,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$wake1' },
+        'm.new_content': latest,
+      },
+    })
+  );
+  expect(target.getContent().msgtype).toBe('m.file');
+  const { container } = mount(false, [target, workflow], [auditForWake1(1750)]);
+  const line = screen.getByRole('button', { name: '1 PR update · 1 workflow' });
+  expect(container.querySelector('[data-silent-run-break]')).toBeNull();
+  fireEvent.click(line);
+  expect(container.querySelectorAll('[data-silent-run-break]')).toHaveLength(1);
+  expect(screen.getAllByRole('separator')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: /1 update.*nothing to report/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Pull request update/ }));
+  expect(screen.getAllByText('Inspect sample 2.')).toHaveLength(1);
+  expect(screen.queryByText('Inspect sample 1.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /read.sensor/i }));
+  expect(screen.getByText('Sample read')).toBeTruthy();
   const copy = vi.spyOn(dom, 'copyToClipboard').mockResolvedValue(true);
   fireEvent.click(screen.getByRole('button', { name: 'Copy Text' }));
-  await waitFor(() =>
-    expect(copy).toHaveBeenCalledWith((edited ? latest : original).body, expect.any(HTMLElement))
-  );
+  await waitFor(() => expect(copy).toHaveBeenCalledWith(latest.body, expect.any(HTMLElement)));
+  fireEvent.click(line);
+  expect(container.querySelector('[data-silent-run-break]')).toBeNull();
 });
-
-it.each([false, true])(
-  'uses the original PR wake position before claiming its audit (conversation: %s)',
-  (withConversation) => {
-    const conversation = new MatrixEvent({
-      type: 'm.room.message',
-      room_id: ROOM,
-      sender: VIEWER,
-      event_id: '$conversation',
-      origin_server_ts: START + 1500,
-      content: { msgtype: 'm.text', body: 'Can we talk about this first?' },
-    });
-    const rows = [wake(1), ...(withConversation ? [conversation] : []), workflow, workflowEvent(3)];
-    renderActivity().mount(false, rows, [auditForWake1(4000)]);
-    const combined = screen.queryByRole('button', { name: '1 PR update · 2 workflows' });
-    if (!withConversation) {
-      expect(combined).toBeTruthy();
-      expect(screen.queryByRole('button', { name: /Checked 1 update/ })).toBeNull();
-      return;
-    }
-    expect(combined).toBeNull();
-    expect(screen.getByText('$conversation')).toBeTruthy();
-    expect(screen.getByText('$run1')).toBeTruthy();
-    expect(screen.getByText('$run3')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Checked 1 update/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Pull request update/ }));
-    expect(screen.getByText('Inspect sample 1.')).toBeTruthy();
-  }
-);
 
 it('folds an audited PR wake with the next workflow immediately below Load older', () => {
   const threadRoot = new MatrixEvent({
@@ -464,16 +398,4 @@ it('folds an audited PR wake with the next workflow immediately below Load older
     loadOlder.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Checked 1 update/ })).toBeNull();
-});
-
-it('keeps PR and workflow sections open when an older row becomes their first member', () => {
-  const { mount } = renderActivity(true);
-  const rows = [wake(1, 7), workflow, wake(3)];
-  const { unmount } = mount(true, rows);
-  for (const name of ['sample/widgets#7 · 1 update', 'Workflows (1)'])
-    fireEvent.click(screen.getByRole('button', { name }));
-  unmount();
-  mount(true, [wake(0, 7), workflowEvent(0, { ts: START + 500 }), ...rows]);
-  for (const name of ['sample/widgets#7 · 2 updates', 'Workflows (2)'])
-    expect(screen.getByRole('button', { name }).getAttribute('aria-expanded')).toBe('true');
 });

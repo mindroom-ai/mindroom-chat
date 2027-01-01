@@ -2282,22 +2282,7 @@
         "prUpdates_other": "{{count, number}} Pull-Request-Updates",
         "workflows_one": "{{count, number}} Workflow",
         "workflows_other": "{{count, number}} Workflows",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_one": "{{count, number}} Update",
-        "groupUpdates_other": "{{count, number}} Updates",
-        "workflowsGroup": "Workflows ({{count, number}})",
-        "viewByTime": "Nach Zeit anzeigen",
-        "groupBySource": "Nach Quelle gruppieren",
-        "showAll": "Alle anzeigen",
-        "itemType": {
-          "comment": "Kommentar",
-          "review": "Review",
-          "reviewComments": "Review-Kommentare",
-          "ciPassing": "CI erfolgreich",
-          "merged": "Zusammengeführt",
-          "closed": "Geschlossen",
-          "other": "Pull-Request-Aktivität"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Einmal geprüft",

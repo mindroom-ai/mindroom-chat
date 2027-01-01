@@ -2320,23 +2320,7 @@
         "workflows_one": "{{count, number}} fluxo de trabalho",
         "workflows_many": "{{count, number}} fluxos de trabalho",
         "workflows_other": "{{count, number}} fluxos de trabalho",
-        "summaryPair": "{{pr}} · {{workflows}}",
-        "groupUpdates_one": "{{count, number}} atualização",
-        "groupUpdates_many": "{{count, number}} atualizações",
-        "groupUpdates_other": "{{count, number}} atualizações",
-        "workflowsGroup": "Fluxos de trabalho ({{count, number}})",
-        "viewByTime": "Ver por horário",
-        "groupBySource": "Agrupar por origem",
-        "showAll": "Mostrar todos",
-        "itemType": {
-          "comment": "Comentário",
-          "review": "Revisão",
-          "reviewComments": "Comentários da revisão",
-          "ciPassing": "CI aprovada",
-          "merged": "Mesclada",
-          "closed": "Encerrada",
-          "other": "Atividade de PR"
-        }
+        "summaryPair": "{{pr}} · {{workflows}}"
       },
       "silentRun": {
         "checksOnce": "Verificado uma vez",

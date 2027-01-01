@@ -75,7 +75,6 @@ export type TriggerWakeInfo = {
     repo: string;
     number: number;
     attention: readonly ('ciFailed' | 'changesRequested')[];
-    itemTypes: readonly string[];
   };
 };
 
@@ -180,11 +179,9 @@ const readPullRequest = (data: unknown): TriggerWakeInfo['pullRequest'] => {
     !items.length
   )
     return undefined;
-  const itemTypes: string[] = [];
   const attention = new Set<'ciFailed' | 'changesRequested'>();
   for (const item of items) {
     if (!isRecord(item) || typeof item.type !== 'string' || !item.type.trim()) return undefined;
-    itemTypes.push(item.type);
     if (item.type === 'ci_failure') attention.add('ciFailed');
     if (
       item.type === 'review' &&
@@ -193,7 +190,7 @@ const readPullRequest = (data: unknown): TriggerWakeInfo['pullRequest'] => {
     )
       attention.add('changesRequested');
   }
-  return { repo, number, attention: [...attention], itemTypes };
+  return { repo, number, attention: [...attention] };
 };
 
 /**
