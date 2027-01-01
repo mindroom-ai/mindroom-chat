@@ -499,12 +499,13 @@ it.each([1500, 1599])(
   }
 );
 
-it('keeps holding cold rows while a scroll continues past a shortened list', () => {
+it('reports a scroll already in progress up to the end of a shortened list and keeps holding cold rows', () => {
   let height = 5000;
-  const { v, move, writes } = mount(undefined, true, () => height);
+  const { v, move, writes, onExternalScroll } = mount(undefined, true, () => height);
   move(950);
   height = 1500;
   move(900);
+  expect(onExternalScroll.mock.lastCall?.slice(0, 2)).toEqual([900, true]);
   v.resizeItem(0, 160);
   expect(readVirtualizerHoldOffset(v)).toBe(60);
   expect(writes()).toEqual([]);

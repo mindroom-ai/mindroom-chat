@@ -480,7 +480,7 @@ index 6bc0dd8d8..380025c89 100644
 +            if (!isScrolling) {
 +              this._endExternalScroll();
 +              if (releaseExternalHold) this._externalScrollHold = false;
-+            } else if (!hadCommand && kind === "external" && !movedByShrink && offset !== prevOffset && elementOffset !== previousElementOffset) {
++            } else if (!hadCommand && kind === "external" && (!movedByShrink || this._externalScrollMotion) && offset !== prevOffset && elementOffset !== previousElementOffset) {
 +              this._externalScrollMotion = true;
 +              if (this.options.onExternalScroll?.(elementOffset, true, this.now(), this.scrollDirection)) this._rangeRevision++;
 +            }
@@ -1522,7 +1522,7 @@ index e4c578b7f..570fa7627 100644
 +            if (!isScrolling) {
 +              this._endExternalScroll();
 +              if (releaseExternalHold) this._externalScrollHold = false;
-+            } else if (!hadCommand && kind === "external" && !movedByShrink && offset !== prevOffset && elementOffset !== previousElementOffset) {
++            } else if (!hadCommand && kind === "external" && (!movedByShrink || this._externalScrollMotion) && offset !== prevOffset && elementOffset !== previousElementOffset) {
 +              this._externalScrollMotion = true;
 +              if (this.options.onExternalScroll?.(elementOffset, true, this.now(), this.scrollDirection)) this._rangeRevision++;
 +            }

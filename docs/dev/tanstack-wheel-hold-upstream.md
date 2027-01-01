@@ -160,13 +160,15 @@ correction after anchoring the new layout, or after the reader has already wheel
   first write already included the pending anchor delta.
 - `scrollToEnd` and its reconciliation end at the last row, not at the DOM maximum. A host can
   keep the drawn list tall for a while after rows shrank, and the DOM maximum would then show
-  empty space below the last row until the shorter list is drawn.
+  empty space below the last row until the shorter list is drawn. A correction still stops at the
+  DOM maximum: a later row of the same ResizeObserver report can make the list as tall again.
 
 ## PR 8: Keep a moving virtual window covered without interrupting native scroll
 
 - `onExternalScroll` reports accepted raw movement and its end before notifying the renderer.
-  Core commands, own-write readbacks, clamp echoes, duplicate reports and the browser's own move
-  to the end of a list that became shorter are not movement samples. A caller with a velocity-based extractor can invalidate its range even when the
+  Core commands, own-write readbacks, clamp echoes, duplicate reports and, with no scroll in
+  progress, the browser's own move to the end of a list that became shorter are not movement
+  samples. A caller with a velocity-based extractor can invalidate its range even when the
   visible indexes do not change. Threads use the same signal to admit new rows while an RO
   transaction still holds the sizer. Their back-pagination continues to use the base range.
 - Element adapters can opt into `activeOffsetSampling`. One frame loop catches offsets missed
