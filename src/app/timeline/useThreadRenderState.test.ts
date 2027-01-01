@@ -682,7 +682,7 @@ describe('useThreadRenderState', () => {
         await Promise.all(pending.map((event) => attempts.get(event)));
       });
       expect(getSnapshot().threadEvents).toEqual([]);
-      expect(pending[0].isDecryptionFailure()).toBe(true);
+      expect(pending[0]?.isDecryptionFailure()).toBe(true);
       await act(async () => {
         unsealEdit.resolve();
         await attempts.get(edit);
@@ -697,25 +697,25 @@ describe('useThreadRenderState', () => {
       expect(getSnapshot().threadEvents).toContain(newest);
       update({ ...props, decryptOpenKey: 'reopened' });
       expect(getSnapshot().threadEvents).toEqual([]);
-      const decryptOlder = vi.fn(() => new Promise<never>(() => {}));
+      const decryptOlder = vi.fn((_event: MatrixEvent) => new Promise<never>(() => {}));
       const queue = { decryptEvent: decryptOlder };
       queueDecryption(createClient({ baseUrl: 'https://example.org' }), queue);
       void queue.decryptEvent(eventAt(1));
-      act(() => vi.advanceTimersByTime(THREAD_FIRST_PAINT_CAP_MS - 1));
+      act(() => void vi.advanceTimersByTime(THREAD_FIRST_PAINT_CAP_MS - 1));
       expect(getSnapshot().threadEvents).toEqual([]);
-      act(() => vi.advanceTimersByTime(1));
+      act(() => void vi.advanceTimersByTime(1));
       expect(getSnapshot().threadEvents).toContain(newest);
       expect(decryptOlder).not.toHaveBeenCalled();
-      act(() => vi.runAllTimers());
+      act(() => void vi.runAllTimers());
       expect(decryptOlder).toHaveBeenCalledOnce();
       update({ ...props, decryptOpenKey: 'another visit' });
       expect(getSnapshot().threadEvents).toEqual([]);
       update({ ...props, decryptOpenKey: undefined });
       expect(getSnapshot().threadEvents).toContain(newest);
       expect(newest.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
-      act(() => vi.runAllTimers());
+      act(() => void vi.runAllTimers());
       expect(vi.getTimerCount()).toBe(0);
-      room.hasEncryptionStateEvent = () => false;
+      Object.assign(room, { hasEncryptionStateEvent: () => false });
       update({ ...props, decryptOpenKey: 'unencrypted' });
       expect(getSnapshot().threadEvents).toContain(newest);
     } finally {
@@ -814,7 +814,7 @@ describe('useThreadRenderState', () => {
         const f = open(true);
         f.append(f.cached);
         f.release();
-        act(() => vi.advanceTimersByTime(THREAD_FIRST_PAINT_CAP_MS * 2));
+        act(() => void vi.advanceTimersByTime(THREAD_FIRST_PAINT_CAP_MS * 2));
         expect(f.getSnapshot().threadEvents).toContain(f.cached);
         f.renderer.unmount();
       } finally {

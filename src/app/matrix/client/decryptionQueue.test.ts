@@ -118,7 +118,7 @@ describe('queued decryption', () => {
     const queued = message(1);
     const inFlight = message(2);
     const waiting = [queued, inFlight].map((event) =>
-      event.attemptDecryption(backend as CryptoBackend)
+      event.attemptDecryption(backend as unknown as CryptoBackend)
     );
     const redact = (event: MatrixEvent) =>
       event.makeRedacted(
