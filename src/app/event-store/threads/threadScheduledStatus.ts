@@ -76,9 +76,10 @@ export const getThreadScheduledStatus = (
     : EMPTY_THREAD_SCHEDULED_STATUS;
 
 /** Same sender trust rule as the room's scheduled-task controls. Read once per index flush. */
-export const getRoomThreadSchedules = (room: Room) =>
+export const getRoomThreadSchedules = (room: Room, now?: number) =>
   buildRoomThreadSchedules(
     SCHEDULED_TASK_EVENT_TYPES.flatMap((type) => room.currentState.getStateEvents(type)).filter(
       (event) => isTrustedMindroomAgent(event.getSender(), room.myUserId, room)
-    )
+    ),
+    now
   );

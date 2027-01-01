@@ -20,6 +20,10 @@ export const trackPendingThreadEvent = (event: MatrixEvent, room: Room): void =>
   else pendingByRoom.set(room, new Set([event]));
 };
 
+/** The SDK echoes can mutate without a change event here, so do not certify their room. */
+export const hasTrackedPendingThreadEvents = (room: Room): boolean =>
+  (pendingByRoom.get(room)?.size ?? 0) > 0;
+
 const EMPTY_PENDING_EVENTS: MatrixEvent[] = [];
 
 const isActivePendingEvent = (event: MatrixEvent): boolean =>

@@ -18,6 +18,7 @@ import {
   type Room,
   type SyncStateData,
 } from 'matrix-js-sdk';
+import { LIVE_TIMELINE_CHAIN_CHANGED } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import {
   cloneRawEvent,
@@ -202,6 +203,13 @@ const hasUnbridgedPostGapTimeline = (thread: Thread, preGap: EventTimeline | und
   const target = thread.getUnfilteredTimelineSet().getLiveTimeline();
   return target !== preGap && target.getNeighbouringTimeline?.(Direction.Backward) == null;
 };
+
+const coverageVersions = new WeakMap<Room, number>();
+let coverageVersion = 0;
+
+/** Even an overlap can miss events, and linking history can supply a departed sender's name. */
+export const getRoomTimelineCoverageVersion = (room: Room): number | undefined =>
+  coverageVersions.get(room);
 
 const readiness = new WeakMap<Room, PrimitiveAtom<boolean>>();
 
@@ -400,6 +408,13 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
   watchRoomThreads(mx, {
     onThread: () => undefined,
     onRoom: (room) => {
+      const timelineSet = room.getUnfilteredTimelineSet();
+      const tracksCoverage = typeof timelineSet?.on === 'function';
+      const markCoverage = () => {
+        if (tracksCoverage) coverageVersions.set(room, ++coverageVersion);
+      };
+      markCoverage();
+      timelineSet?.on?.(LIVE_TIMELINE_CHAIN_CHANGED, markCoverage);
       const gaps = new WeakMap<Thread, GapState>();
       let gapSeq = 0;
       let lastListedTs = 0;
@@ -474,7 +489,10 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         // Only the room's own timeline resets at a gap; a thread's timeline resets for other reasons.
         if (timelineSet === room.getUnfilteredTimelineSet()) queueRelist(true);
       };
-      const onOverlap = () => queueRelist(false);
+      const onOverlap = () => {
+        markCoverage();
+        queueRelist(false);
+      };
       room.on(RoomEvent.TimelineReset, onReset);
       room.on(RoomEvent.LimitedSyncThreadOverlap, onOverlap);
       return () => {
@@ -483,6 +501,8 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         mx.removeListener(ClientEvent.Sync, onSync);
         room.removeListener(RoomEvent.TimelineReset, onReset);
         room.removeListener(RoomEvent.LimitedSyncThreadOverlap, onOverlap);
+        timelineSet?.removeListener?.(LIVE_TIMELINE_CHAIN_CHANGED, markCoverage);
+        coverageVersions.delete(room);
       };
     },
   });

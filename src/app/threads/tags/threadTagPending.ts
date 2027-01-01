@@ -22,8 +22,10 @@ type PendingThread = {
 };
 
 /** Pending writes belong to the SDK room that sent them, not any room with the same ID. */
-const pendingTags = new Map<Room, { threads: Map<string, PendingThread>; version: number }>();
-let pendingVersion = 0;
+const pendingTags = new Map<Room, { threads: Map<string, PendingThread> }>();
+let pendingVersions = new WeakMap<Room, number>();
+
+export const getPendingThreadTagsVersion = (room: Room): number => pendingVersions.get(room) ?? 0;
 /** The key of a single write, whether a new addition or a removal (including rollback). */
 type PendingThreadTagChange = { tagName: string; added: boolean };
 type PendingThreadTagsListener = (
@@ -49,8 +51,7 @@ const emitPendingChange = (
   local = true,
   change?: PendingThreadTagChange
 ) => {
-  const pending = pendingTags.get(room);
-  if (pending) pending.version = ++pendingVersion;
+  pendingVersions.set(room, getPendingThreadTagsVersion(room) + 1);
   pendingListeners.forEach((listener) => listener(room, threadRootId, local, change));
 };
 
@@ -78,7 +79,7 @@ export const usePendingThreadTagsVersion = (room: Room) => {
       }),
     [room]
   );
-  const getVersion = useCallback(() => pendingTags.get(room)?.version ?? 0, [room]);
+  const getVersion = useCallback(() => getPendingThreadTagsVersion(room), [room]);
   return useSyncExternalStore(subscribe, getVersion, getVersion);
 };
 
@@ -91,7 +92,7 @@ export const setPendingThreadTag = (
   receipt?: TagWriteReceipt
 ) => {
   const current = pendingTags.get(room);
-  const owner = current ?? { threads: new Map<string, PendingThread>(), version: 0 };
+  const owner = current ?? { threads: new Map<string, PendingThread>() };
   const { threads } = owner;
   const pending = threads.get(threadRootId);
   if (pending) clearTimeout(pending.timeout);
@@ -271,4 +272,5 @@ export const getPendingThreadTagRootIds = (room: Room): string[] => [
 export const resetPendingThreadTagsForTests = (): void => {
   pendingTags.forEach(({ threads }) => threads.forEach(({ timeout }) => clearTimeout(timeout)));
   pendingTags.clear();
+  pendingVersions = new WeakMap();
 };

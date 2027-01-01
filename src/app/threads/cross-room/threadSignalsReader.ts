@@ -8,6 +8,8 @@ import {
   NotificationCountType,
   RoomEvent,
   RoomMemberEvent,
+  SyncState,
+  type SyncStateData,
 } from 'matrix-js-sdk';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ThreadSignalsEntry } from './crossRoomThreadIndex';
@@ -165,6 +167,7 @@ export const createThreadSignalsReader = (
 type ClientSignals = {
   retainedEditOwner?: EditTargetOwner;
   reader: ThreadSignalsReader;
+  standaloneVersion: (room: Room) => number | undefined;
   version: (roomId: string, threadRootId?: string, contentOnly?: boolean) => number;
   /** Who listens to each room's changes, by room ID. */
   listeners: Map<string, Set<() => void>>;
@@ -189,6 +192,24 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
   let client = clients.get(mx);
   if (!client) {
     const changes = new Map<string, ThreadRecordChanges>();
+    let syncVersion = 0;
+    let interrupted = false;
+    const syncChanged = (
+      state: SyncState | null,
+      _before: SyncState | null,
+      data?: SyncStateData
+    ) => {
+      const lost =
+        state === SyncState.Error ||
+        state === SyncState.Reconnecting ||
+        state === SyncState.Stopped ||
+        state === SyncState.Catchup ||
+        data?.catchingUp === true;
+      if (lost && !interrupted) syncVersion += 1;
+      interrupted = lost;
+    };
+    syncChanged(mx.getSyncState?.() ?? null, null, mx.getSyncStateData?.() ?? undefined);
+    mx.on(ClientEvent.Sync, syncChanged);
     const contentChanges = new Map<string, ThreadRecordChanges>();
     const listeners = new Map<string, Set<() => void>>();
     const recordChange = (
@@ -229,7 +250,9 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     });
     mx.on(MatrixEventEvent.Decrypted, markEvent);
     mx.on(MatrixEventEvent.Replaced, markEvent);
+    mx.on(MatrixEventEvent.VisibilityChange, markEvent);
     mx.on(RoomEvent.LocalEchoUpdated, markEvent);
+    mx.on(RoomEvent.MyMembership, (room) => mark(room.roomId));
     // By then the redacted event has left its thread, which the room names.
     mx.on(RoomEvent.Redaction, (event, room, threadRootId) => {
       if (threadRootId) mark(room.roomId, threadRootId);
@@ -281,7 +304,9 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     const reader = createThreadSignalsReader((room, threadRootId) =>
       version(room.roomId, threadRootId)
     );
-    client = { reader, listeners, version };
+    const standaloneVersion = (room: Room) =>
+      interrupted ? undefined : syncVersion + version(room.roomId);
+    client = { reader, listeners, version, standaloneVersion };
     clients.set(mx, client);
   }
   return client;
@@ -298,6 +323,10 @@ export const getThreadSignalsReader = (mx: MatrixClient): ThreadSignalsReader =>
 
 /** Checkpoint rows reconcile the same SDK events and read receipts as the signal reader. */
 export const getThreadSignalChangeReader = (mx: MatrixClient) => getClientSignals(mx).version;
+
+/** A pure probe: the signal producer must run continuously from the authoritative read. */
+export const getStandaloneSignalVersion = (room: Room): number | undefined =>
+  clients.get(room.client)?.standaloneVersion(room);
 
 export const canTrackSignals = (mx: MatrixClient): boolean =>
   typeof mx.on === 'function' &&

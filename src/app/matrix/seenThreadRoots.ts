@@ -46,6 +46,8 @@ const read = (userId: string, storage = getSafeLocalStorage()): SeenRoots | unde
 
 // Reads happen for every message the unread rules look at; writes, once per opened thread.
 const cache = new Map<string, SeenRoots>();
+const versions = new WeakMap<Record<string, number>, number>();
+let version = 0;
 
 type SeenThreadRootsChangeReason = 'remember' | 'forget' | 'storage';
 type SeenRootsListener = (
@@ -98,7 +100,11 @@ const notifyChanges = (
 ) => {
   for (const roomId of new Set([...Object.keys(before), ...Object.keys(after)])) {
     const eventId = changedRoot(before[roomId], after[roomId]);
-    if (eventId === false) continue;
+    if (eventId === false) {
+      // Storage reparse does not change the identity of an unchanged room record.
+      if (before[roomId]) after[roomId] = before[roomId];
+      continue;
+    }
     changeListeners.forEach((listener) => listener(roomId, eventId, reason));
   }
 };
@@ -128,13 +134,29 @@ const update = (
   const before = cache.get(userId) ?? stored ?? {};
   const roots = { ...(stored ?? before) };
   const room = change({ ...roots[roomId] });
-  if (sameRecord(roots[roomId], room)) return;
+  if (sameRecord(roots[roomId], room)) {
+    if (stored && stored !== before) {
+      cache.set(userId, roots);
+      notifyChanges(before, roots, 'storage');
+    }
+    return;
+  }
   if (Object.keys(room).length > 0) roots[roomId] = room;
   else delete roots[roomId];
   cache.set(userId, roots);
   if (Object.keys(roots).length === 0) removeStorageItemSafe(storage, storageKey(userId));
   else setStorageItemSafe(storage, storageKey(userId), JSON.stringify(roots));
   notifyChanges(before, roots, reason);
+};
+
+/** Zero represents an empty record, with no history kept for removed roots or rooms. */
+export const getSeenThreadRootsVersion = (userId: string, roomId: string): number => {
+  const roots = cached(userId)[roomId];
+  if (!roots) return 0;
+  const prior = versions.get(roots);
+  if (prior !== undefined) return prior;
+  versions.set(roots, ++version);
+  return version;
 };
 
 const withoutReadRoots = (room: Record<string, number>, readTs: number) =>
