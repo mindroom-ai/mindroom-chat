@@ -1,12 +1,19 @@
 import React from 'react';
-import { ParticularDriftCanvas } from '@basnijholt/particular-drift/react';
 import type { ParticularDriftUserOptions } from '@basnijholt/particular-drift';
 import classNames from 'classnames';
 
+import { lazyPart } from '../../lib/lazyPart';
 import { MINDROOM_CLIENT_BRANDING } from '../branding/clientBranding';
 import * as css from './ParticleBackground.css';
 import { rendersWebGLOnCpu } from './softwareWebGL';
 import { useParticleTheme } from './useParticleTheme';
+
+// Paint the background immediately without preloading its optional WebGL animation.
+const ParticularDriftCanvas = lazyPart(() =>
+  import('@basnijholt/particular-drift/react').then((module) => ({
+    default: module.ParticularDriftCanvas,
+  }))
+);
 
 // Where WebGL2 runs on the GPU, the count follows the kind of screen, not the CPU cores.
 const DESKTOP_PARTICLE_COUNT = 120000;
@@ -116,22 +123,24 @@ export function MindRoomParticleBackground({
       aria-hidden="true"
     >
       {!reducedMotion && (
-        <ParticularDriftCanvas
-          className={css.ParticleCanvas}
-          imageUrl={MINDROOM_CLIENT_BRANDING.logoSrc}
-          options={options}
-          style={
-            selfContained
-              ? {
-                  width: '100%',
-                  height: '100%',
-                  opacity: 1,
-                  pointerEvents: 'auto',
-                  touchAction: 'none',
-                }
-              : undefined
-          }
-        />
+        <React.Suspense fallback={null}>
+          <ParticularDriftCanvas
+            className={css.ParticleCanvas}
+            imageUrl={MINDROOM_CLIENT_BRANDING.logoSrc}
+            options={options}
+            style={
+              selfContained
+                ? {
+                    width: '100%',
+                    height: '100%',
+                    opacity: 1,
+                    pointerEvents: 'auto',
+                    touchAction: 'none',
+                  }
+                : undefined
+            }
+          />
+        </React.Suspense>
       )}
     </div>
   );

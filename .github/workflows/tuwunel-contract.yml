@@ -129,7 +129,7 @@ jobs:
         run: npm ci
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: 'mindroom-backend/uv.lock'
@@ -156,7 +156,7 @@ jobs:
       # Only workflow_call declares artifact_name. A reusable call inherits the caller's event name.
       - name: Download Tuwunel PR binary
         if: inputs.artifact_name != ''
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.artifact_name }}
           path: tuwunel-artifact
