@@ -1769,11 +1769,17 @@ export function startRecallHistory(
     if (!keywordActive()) return new Map<string, RecallEntry>();
     const hold = context || !!onStale;
     const { store, manifests, accept, selected } = storageSnapshot(hold);
+    const fromMemory = new Set<RecallEntry>();
+    const readMemory = (key: string) => {
+      const entry = entries.get(key);
+      if (entry) fromMemory.add(entry);
+      return entry;
+    };
     try {
       const rows = store
-        ? await store.hydrateWinners(manifests, keys, (key) => entries.get(key), context)
+        ? await store.hydrateWinners(manifests, keys, readMemory, context)
         : keys.flatMap((key) => {
-            const entry = entries.get(key);
+            const entry = readMemory(key);
             return entry ? [[key, entry] as const] : [];
           });
       const admitted = await revalidateMembership();
@@ -1781,8 +1787,8 @@ export function startRecallHistory(
         onStale && ((key, interrupted) => onStale(key, admitted ? interrupted : undefined));
       return new Map(
         [...rows].flatMap(([key, entry]) => {
-          if (entries.get(key) !== entry)
-            return accept(entry, stale) ? [[key, entry] as const] : [];
+          if (!fromMemory.has(entry)) return accept(entry, stale) ? [[key, entry] as const] : [];
+          // Eviction during admission does not turn a RAM read into a disk read.
           if (!current(entry)) return [];
           const scan = selected.get(entry.roomId)?.scan;
           if (

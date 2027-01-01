@@ -670,6 +670,86 @@ it.each([true, false])(
   }
 );
 
+it('does not give evicted pressure winners or their context disk authority', async () => {
+  const session = 'persistent-pressure-hydration-eviction';
+  const {
+    mx,
+    rooms: [, other],
+  } = fakeClient([active, quiet]);
+  const root = raw(active, '$root', 'root context');
+  const reply = raw(active, '$reply', 'reply evidence');
+  const rootKey = recallTargetKey('message', active, root.event_id);
+  const replyKey = recallTargetKey('message', active, reply.event_id);
+  const query = parseRecallQuery('evidence');
+  expect(
+    await saveRoomEventsToCacheCommitted(session, active, [
+      root,
+      {
+        ...reply,
+        content: {
+          ...reply.content,
+          'm.relates_to': { rel_type: 'm.thread', event_id: root.event_id },
+        },
+      },
+    ])
+  ).toBe(true);
+  vi.spyOn(dbStore, 'readSessionTotalCachedBytes').mockResolvedValue(
+    Math.floor(getCacheStoreByteBudget() * 0.95)
+  );
+  const history = start(mx, session);
+  const releaseAdmission = deferred<void>();
+  try {
+    await vi.waitFor(() =>
+      expect(history.coverage()).toMatchObject({ warming: false, limited: true })
+    );
+    expect(await searchRanks(history, query, false)).toMatchObject([{ key: replyKey }]);
+    const held = await history.resolve([replyKey], true);
+    expect(held.size).toBe(2);
+    for (const key of [replyKey, rootKey]) {
+      expect(held.get(key)).toBe(history.entries.get(key));
+      expect(history.current(held.get(key)!)).toBe(true);
+    }
+    const admission = store.readRecallAccountAdmission;
+    const read = deferred<void>();
+    vi.spyOn(store, 'readRecallAccountAdmission').mockImplementationOnce(async (id) => {
+      const result = await admission(id);
+      read.resolve();
+      await releaseAdmission.promise;
+      return result;
+    });
+    const resolving = history.resolve([replyKey], true);
+    await read.promise;
+
+    // Work in the other room can evict these RAM rows without advancing their room's epoch.
+    const update = index.RecallIndex.prototype.update;
+    vi.spyOn(index.RecallIndex.prototype, 'update').mockImplementation(function (
+      this: index.RecallIndex,
+      puts,
+      budget
+    ) {
+      return update.call(this, puts, puts.length ? 1 : budget);
+    });
+    const event = new MatrixEvent(raw(quiet, '$eviction', 'unrelated live message'));
+    await other!.addLiveEvents([event], { addToState: false });
+    mx.emit(ClientEvent.Event, event);
+    await vi.waitFor(() => {
+      expect(history.entries.has(replyKey)).toBe(false);
+      expect(history.entries.has(rootKey)).toBe(false);
+    });
+    const db = (await openCacheStore(session))!;
+    expect(
+      await requestResult(db.transaction(KEYWORD_DOCS).objectStore(KEYWORD_DOCS).count())
+    ).toBe(0);
+    releaseAdmission.resolve();
+    expect((await resolving).size).toBe(0);
+    expect([...held.values()].some(history.current)).toBe(false);
+    expect(await searchRanks(history, query, false)).toEqual([]);
+  } finally {
+    releaseAdmission.resolve();
+    history.stop();
+  }
+});
+
 it.each([true, false])(
   'keeps held RAM authority after promotion only with identical disk evidence (%s)',
   async (identical) => {

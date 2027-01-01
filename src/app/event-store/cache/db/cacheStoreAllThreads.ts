@@ -118,13 +118,14 @@ const roomRange = (roomId: string) =>
 export const discardAllThreadsRoom = async (
   sessionId: string,
   roomId: string,
-  current?: () => boolean
+  current?: () => boolean,
+  existingOnly = false
 ) => {
   const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
   fence.discarded = true;
   fence.version++;
   // Queue before notifying readers. Unlike a save, a removal must survive engine shutdown.
-  const removal = openCacheStore(sessionId, current ? 'existing' : true).then((db) => {
+  const removal = openCacheStore(sessionId, existingOnly ? 'existing' : true).then((db) => {
     if (!db || current?.() === false) return;
     const txn = db.transaction(stores, 'readwrite');
     txn.objectStore(META_STORE).delete(roomRange(roomId));

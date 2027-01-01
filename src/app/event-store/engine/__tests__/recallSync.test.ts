@@ -11,16 +11,20 @@ import {
   RoomStateEvent,
   SyncState,
 } from 'matrix-js-sdk';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import {
   captureCacheStoreWriteLease,
+  deleteCacheStoreDb,
   isCacheStoreWriteLeaseCurrent,
+  openCacheStore,
 } from '../../cache/db/cacheStoreDb';
 import { RECALL_VECTORS_STORE } from '../../cache/db/cacheStoreSchema';
+import { readRecallRoomAdmission } from '../../cache/db/cacheStoreRecall';
 import { saveRoomEventsToCacheCommitted } from '../../cache/db/cacheStoreSaves';
 import { readRecallVectorBlock, writeRecallVectors } from '../../cache/recallRepository';
 import { deferred } from '../../../threads/open/test-utils/deferred';
 import { clearRoomCachedContent } from '../../cache/db/cacheEviction';
+import { putSession, removeSession } from '../../../matrix/session/sessions';
 import { createSyncEngine } from '../syncEngine';
 
 const reader = '@reader:example.test';
@@ -139,6 +143,136 @@ it.each(['leave', 'leave-before-store', 'ban', 'delete', 'replace'] as const)(
     }
   }
 );
+
+afterEach(() => vi.unstubAllGlobals());
+
+const storeLogin = (baseUrl: string, deviceId: string) =>
+  putSession({ baseUrl, userId: reader, deviceId, accessToken: 'fixture' });
+
+const stubLoginRegistry = () => {
+  const entries = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => entries.set(key, value),
+    removeItem: (key: string) => entries.delete(key),
+  });
+};
+
+const emitLoss = (mx: MatrixClient, room: Room, change: 'leave' | 'delete') => {
+  if (change === 'leave') moveMembership(room);
+  else {
+    mx.store.removeRoom(roomId);
+    mx.emit(ClientEvent.DeleteRoom, roomId);
+  }
+};
+
+it.each(['leave', 'delete'] as const)(
+  "does not apply a suspended engine's %s to the replacement login's cache",
+  async (change) => {
+    stubLoginRegistry();
+    const baseUrl = `https://replaced-${change}.example.test`;
+    const mx = createClient(storeLogin(baseUrl, 'OLD'));
+    const room = joinedRoom(mx);
+    mx.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+    const engine = createSyncEngine({ mx });
+    const session = engine.sessionId;
+    engine.start();
+    try {
+      removeSession(session);
+      await deleteCacheStoreDb(session);
+      expect(storeLogin(baseUrl, 'NEW').sessionId).toBe(session);
+      await saveRoomEventsToCacheCommitted(session, roomId, [original]);
+      expect(await seedVector(session)).toBe(true);
+      emitLoss(mx, room, change);
+      expect((await readRecallVectorBlock(session, roomId)).rows).toHaveLength(1);
+      expect(await readRecallRoomAdmission(session, roomId)).toMatchObject({ left: false });
+    } finally {
+      engine.stop();
+    }
+  }
+);
+
+it.each(['current', 'unknown-device', 'replaced', 'draining'] as const)(
+  'checks room loss ownership across the first database open (%s)',
+  async (login) => {
+    stubLoginRegistry();
+    const baseUrl = `https://first-open-${login}.example.test`;
+    const stored = storeLogin(baseUrl, 'OLD');
+    const mx = createClient({
+      ...stored,
+      deviceId: login === 'unknown-device' ? undefined : 'OLD',
+    });
+    const room = joinedRoom(mx);
+    mx.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+    const engine = createSyncEngine({ mx });
+    const session = engine.sessionId;
+    expect(await openCacheStore(session, 'existing')).toBeUndefined();
+    const open = vi.spyOn(indexedDB, 'open');
+    engine.start();
+    try {
+      if (login === 'draining') engine.stop('drain');
+      moveMembership(room);
+      expect(open).toHaveBeenCalledOnce();
+      if (login === 'replaced' || login === 'unknown-device') {
+        removeSession(session);
+        storeLogin(baseUrl, 'NEW');
+      }
+      const db = await openCacheStore(session, 'existing');
+      if (login === 'draining') expect(db).toBeUndefined();
+      else {
+        expect(db).toBeDefined();
+        expect(await readRecallRoomAdmission(session, roomId)).toMatchObject({
+          left: login !== 'replaced',
+        });
+      }
+    } finally {
+      engine.stop();
+      open.mockRestore();
+    }
+  }
+);
+
+it('rejects a late membership proof from the replaced login but accepts one from its peer', async () => {
+  stubLoginRegistry();
+  const baseUrl = 'https://replaced-proof.example.test';
+  const old = createClient(storeLogin(baseUrl, 'OLD'));
+  const room = joinedRoom(old);
+  old.reEmitter.reEmit(room, [RoomEvent.MyMembership]);
+  const engine = createSyncEngine({ mx: old });
+  const session = engine.sessionId;
+  const response = deferred<{ joined_rooms: string[] }>();
+  const proof = vi.spyOn(old, 'getJoinedRooms').mockReturnValue(response.promise);
+  const sync = (mx: MatrixClient) => {
+    vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, { nextSyncToken: 'sync' });
+  };
+  engine.start();
+  let replacement: ReturnType<typeof createSyncEngine> | undefined;
+  try {
+    moveMembership(room);
+    moveMembership(room, KnownMembership.Join);
+    sync(old);
+    await vi.waitFor(() => expect(proof).toHaveBeenCalledOnce());
+    // Keep the same durable generation to isolate the login check from the loss generation check.
+    removeSession(session);
+    const mx = createClient(storeLogin(baseUrl, 'NEW'));
+    joinedRoom(mx);
+    const fresh = vi.spyOn(mx, 'getJoinedRooms').mockResolvedValue({ joined_rooms: [roomId] });
+    replacement = createSyncEngine({ mx });
+    replacement.start();
+    response.resolve({ joined_rooms: [roomId] });
+    await response.promise;
+    expect(await readRecallRoomAdmission(session, roomId)).toMatchObject({ left: true });
+    sync(mx);
+    await vi.waitFor(async () =>
+      expect(await readRecallRoomAdmission(session, roomId)).toMatchObject({ left: false })
+    );
+    expect(fresh).toHaveBeenCalledOnce();
+  } finally {
+    engine.stop();
+    replacement?.stop();
+  }
+});
 
 it('rejects a vector write if the room is left during its transaction', async () => {
   const mx = createClient({ baseUrl: 'https://vector-race.example.test', userId: reader });

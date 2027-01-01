@@ -191,9 +191,10 @@ export function discardRecallRoom(
   sessionId: string,
   roomId: string,
   membershipLost?: true,
-  current?: () => boolean
+  current?: () => boolean,
+  existingOnly = false
 ) {
-  const task = openCacheStore(sessionId, current ? 'existing' : false).then(async (db) => {
+  const task = openCacheStore(sessionId, existingOnly ? 'existing' : false).then(async (db) => {
     if (!db || current?.() === false) return;
     const txn = db.transaction(
       [...recallScrubStores(db), META_STORE, ROOM_LEDGER_STORE],

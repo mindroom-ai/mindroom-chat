@@ -28,7 +28,11 @@ import {
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
 import { scrubConfirmedSyncRedaction } from '../cache/db/cacheStoreSaves';
 import { matchesEnum } from '../../lib/matchesEnum';
-import { createSessionId, hasStoredSessionLogin } from '../../matrix/session/sessions';
+import {
+  createSessionId,
+  hasStoredSessionLogin,
+  listSessions,
+} from '../../matrix/session/sessions';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import {
   getCacheStoreByteBudget,
@@ -204,6 +208,20 @@ export const createSyncEngine = ({
   let unsubscribeDrain: (() => void) | undefined;
   const loginCurrent = () => hasStoredSessionLogin(sessionId, mx.getDeviceId());
   const canInvalidate = () => started || (!!unsubscribeDrain && loginCurrent());
+  const activeLoginCurrent = () => {
+    // A missing record or device is not evidence that another login owns the cache.
+    const login = listSessions().find((login) => login.sessionId === sessionId);
+    if (!login) return true;
+    const deviceId = mx.getDeviceId();
+    return !deviceId || login.deviceId === deviceId;
+  };
+  const discardLostRoom = (roomId: string, allThreads: boolean) => {
+    const existingOnly = !started;
+    const current = existingOnly ? loginCurrent : activeLoginCurrent;
+    if ((existingOnly && !unsubscribeDrain) || !current()) return;
+    void discardRecallRoom(sessionId, roomId, true, current, existingOnly).catch(() => undefined);
+    if (allThreads) void discardAllThreadsRoom(sessionId, roomId, current, existingOnly);
+  };
   let liveMode = false;
   let unsubscribePrefetchConfig: (() => void) | undefined;
   let forgetEncryptedRoomCheck: (() => void) | undefined;
@@ -234,7 +252,7 @@ export const createSyncEngine = ({
     let again: Exclude<MembershipCheckReason, 'retry'> | undefined;
     let retry = false;
     const attempted = new Map<string, string>();
-    const active = () => membership?.check === check;
+    const active = () => membership?.check === check && activeLoginCurrent();
     const verify = async (onlyNew: boolean) => {
       const losses = await readRecallMembershipLosses(sessionId);
       if (!active() || !losses?.length) return;
@@ -261,7 +279,7 @@ export const createSyncEngine = ({
       );
     };
     const check = (reason: MembershipCheckReason = 'event') => {
-      if (reason === 'retry' && !retry) return;
+      if (!active() || (reason === 'retry' && !retry)) return;
       if (pending) {
         if (again !== 'event') again = reason === 'observed' ? reason : 'event';
         return;
@@ -318,15 +336,12 @@ export const createSyncEngine = ({
     const wasJoined = matchesEnum(previous, KnownMembership.Join);
     const isJoined = matchesEnum(current, KnownMembership.Join);
     if (
-      canInvalidate() &&
       !isJoined &&
       (wasJoined ||
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      const current = started ? undefined : loginCurrent;
-      void discardRecallRoom(sessionId, room.roomId, true, current).catch(() => undefined);
-      if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId, current);
+      discardLostRoom(room.roomId, wasJoined);
     }
     if (!started) return;
     if (isJoined && !wasJoined && mx.getSyncState() === SyncState.Syncing) membership?.check();
@@ -521,10 +536,7 @@ export const createSyncEngine = ({
     }
   };
   const handleDeleteRoom = (roomId: string) => {
-    if (!canInvalidate()) return;
-    const current = started ? undefined : loginCurrent;
-    void discardRecallRoom(sessionId, roomId, true, current).catch(() => undefined);
-    void discardAllThreadsRoom(sessionId, roomId, current);
+    discardLostRoom(roomId, true);
     if (!started) return;
     clearKnownRoomEvents(roomId);
     trackedRooms.delete(roomId);
