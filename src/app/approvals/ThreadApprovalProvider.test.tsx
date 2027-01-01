@@ -23,6 +23,7 @@ import {
   ThreadApprovals,
   useThreadApprovals,
 } from './ThreadApprovalProvider';
+import { hydrateThreadApprovalEvents, mergeThreadApprovalEvents } from './threadApprovalEvents';
 
 const mocks = vi.hoisted(() => ({ backfill: vi.fn(), abort: vi.fn(), persist: vi.fn() }));
 let mx: ReturnType<typeof createClient>;
@@ -909,6 +910,49 @@ it('leaves the edit on a message that turns out to be an ordinary one', async ()
   });
   expect(cached.getContent().body).toBe('after');
   expect(cached.getUnsigned()['m.relations']?.['m.replace']).toEqual(edit);
+});
+
+it('keeps an encrypted edit off a timeline copy that is readable before the retained one', async () => {
+  const edit: Partial<IEvent> = {
+    ...event('$edit').event,
+    type: 'm.room.encrypted',
+    origin_server_ts: 3,
+    content: {
+      ciphertext: 'edit',
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+    },
+  };
+  const retained = new MatrixEvent({
+    ...event().event,
+    type: 'm.room.encrypted',
+    content: {
+      ciphertext: 'approval',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
+    },
+    unsigned: { 'm.relations': { 'm.replace': edit } },
+  });
+  const evidence = mergeThreadApprovalEvents(
+    { events: new Map(), scopedEventIds: new Set() },
+    [retained],
+    room.roomId,
+    '$thread'
+  );
+  const readable = event();
+  const older = new MatrixEvent({
+    ...event('$older').event,
+    origin_server_ts: 2,
+    content: {
+      'm.new_content': { ...content, status: 'approved' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+    },
+  });
+  readable.makeReplaced(older);
+
+  expect(hydrateThreadApprovalEvents(room, evidence, [readable])).toEqual([readable]);
+  expect(readable.replacingEvent()).toBe(older);
+  expect(JSON.stringify(serializeEventsForCache(room, [readable]))).not.toContain(
+    'm.room.encrypted'
+  );
 });
 
 it('applies a standalone redaction to a cached ciphertext approval before keys arrive', async () => {

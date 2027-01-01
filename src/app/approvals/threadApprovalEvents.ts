@@ -49,8 +49,8 @@ const withAttachedReplacements = (
   });
 
 const removeUnreadableReplacement = (event: MatrixEvent): void => {
-  // Until the message itself is readable it can be an ordinary one, which needs its edit.
-  if (isUndecryptedApprovalCandidate(event)) return;
+  // An ordinary message needs its edit, and one that is still unreadable can be ordinary.
+  if (!isToolApprovalEvent(event)) return;
   const bundled = getSerializedReplacementEvent(event);
   if (bundled && isUndecryptedApprovalCandidate(bundled))
     event.setUnsigned(withoutRawReplacement(event.event).unsigned ?? {});
@@ -96,6 +96,8 @@ export const hydrateThreadApprovalEvents = (
       liveEvent: target,
       rawEvent: evidence.event,
       mapEvent: (raw) => new MatrixEvent(raw),
+      acceptsReplacement: (edit) =>
+        !isToolApprovalEvent(target) || !isUndecryptedApprovalCandidate(edit),
     });
     canonical.set(id, target);
   });
