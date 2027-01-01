@@ -685,7 +685,13 @@ const overlays: [string, (input: Rows) => Partial<Rows>][] = [
   ['secret request', () => ({ secretRequestPlan: { byReply: overlay() } })],
   [
     'workflow shelf',
-    () => ({ workflowRunShelves: { byAnchor: overlay(), hiddenEventIds: new Set() } }),
+    () => ({
+      workflowRunShelves: {
+        byAnchor: overlay(),
+        hiddenEventIds: new Set(),
+        completedSingleIds: new Set(),
+      },
+    }),
   ],
 ];
 it.each(overlays)('preserves a host %s overlay', (_, add) => {
