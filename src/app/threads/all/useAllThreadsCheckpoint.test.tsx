@@ -7105,12 +7105,28 @@ it.each([
   }
 );
 
-it.each(['reply', 'reply edit', 'title'] as const)(
-  'rejects a durably removed live-only Space source without rewriting the older fact (%s)',
-  async (source) => {
+it.each([
+  ['reply', 'quiet', 'none'],
+  ['reply edit', 'quiet', 'none'],
+  ['title', 'quiet', 'none'],
+  ['reply', 'dirty', 'none'],
+  ['reply', 'changed peek', 'none'],
+  ['reply', 'quiet', 'new reply'],
+  ['reply edit', 'quiet', 'edit'],
+  ['reply edit', 'quiet', 'edit and original'],
+  ['reply', 'quiet', 'new and independent reply'],
+] as const)(
+  'rejects a durably removed live-only Space source without rewriting the older fact (%s, %s, mentions: %s)',
+  async (source, discoveryState, mentions) => {
     const { room, multi, store } = coldVisit([ORCHARD], [ORCHARD], true);
     const event = root();
-    const older = reply('$older', 200, 'Plant the older seed');
+    const directMention = { 'm.mentions': { user_ids: [ME] } };
+    const older = reply(
+      '$older',
+      200,
+      'Plant the older seed',
+      mentions === 'new and independent reply' ? directMention : {}
+    );
     const old = captureLive(room, listRoot(room, event, older));
     expect(old.replyId).toBe('$older');
     await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [old]);
@@ -7121,8 +7137,13 @@ it.each(['reply', 'reply edit', 'title'] as const)(
       source === 'reply' ? forbidden : 'Plant the newer seed',
       source === 'title'
         ? { msgtype: 'm.notice', 'io.mindroom.thread_summary': { version: 1, summary: forbidden } }
-        : {}
+        : mentions === 'new reply' ||
+            mentions === 'new and independent reply' ||
+            mentions === 'edit and original'
+          ? directMention
+          : {}
     );
+    expect(newer.getSender()).not.toBe(ME);
     await room.addLiveEvents([newer], { addToState: false, fromCache: true });
     const edit = new MatrixEvent({
       ...newer.event,
@@ -7131,7 +7152,11 @@ it.each(['reply', 'reply edit', 'title'] as const)(
       content: {
         msgtype: 'm.text',
         body: `* ${forbidden}`,
-        'm.new_content': { msgtype: 'm.text', body: forbidden },
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: forbidden,
+          ...((mentions === 'edit' || mentions === 'edit and original') && directMention),
+        },
         'm.relates_to': { rel_type: 'm.replace', event_id: '$newer' },
       },
     });
@@ -7144,13 +7169,19 @@ it.each(['reply', 'reply edit', 'title'] as const)(
       ...store.get(crossRoomThreadIndexAtom),
       entries: new Map([[live.key, live]]),
     });
-    const card = (view: ReturnType<typeof multi>) => view.result.current.checkpoint.entries[0]!;
+    const card = (view: ReturnType<typeof multi>) =>
+      view.result.current.checkpoint.entries.find((entry) => entry.threadRootId === '$root')!;
+    const oldFact = async () =>
+      (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts
+        .get(ORCHARD)
+        ?.find((fact) => fact.id === '$root');
     const first = multi('space');
     await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
     expect(card(first)).toBe(live);
     expect(entrySearchText(card(first))).toContain(forbidden.toLowerCase());
+    expect(viewerMatches(room, card(first))[0]).toBe(mentions !== 'none');
     first.unmount();
-    const saved = (await savedRow())!;
+    const saved = (await oldFact())!;
     expect(saved.replyId).toBe('$older');
     expect(saved.replyEdit).toBeUndefined();
     expect(saved.titleId).toBeUndefined();
@@ -7169,12 +7200,33 @@ it.each(['reply', 'reply edit', 'title'] as const)(
     await transactionComplete(scrub);
     expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, removedId)).toBe(false);
 
+    const addedId = '$added-while-away';
+    const add = () => liveBench(room, addedId, 'A new standalone while away');
+    const changed = discoveryState !== 'quiet';
+    if (discoveryState === 'dirty') add();
+    if (discoveryState === 'changed peek') {
+      const peek = discovery.peekStandaloneRoom;
+      vi.spyOn(discovery, 'peekStandaloneRoom').mockImplementationOnce((...args) => {
+        const result = peek(...args);
+        expect(result).toBeDefined();
+        add();
+        return result;
+      });
+    }
     const saves = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
     const scan = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
     const { read, release } = holdNextCheckpointRead();
-    const back = multi('space');
+    const commits: boolean[][] = [];
+    const back = multi('space', undefined, (view) =>
+      commits.push([view.countPending, view.isDiscoveryCurrent()])
+    );
     try {
-      expect(card(back)).toBe(live);
+      if (changed) {
+        expect(commits[0]).toEqual([discoveryState === 'dirty', false]);
+        expect(back.result.current.displayKeys).toContain(
+          getCrossRoomThreadIndexKey(ORCHARD, addedId)
+        );
+      } else expect(card(back)).toBe(live);
       release();
       await waitFor(() =>
         expect(entrySearchText(card(back))).not.toContain(forbidden.toLowerCase())
@@ -7184,6 +7236,9 @@ it.each(['reply', 'reply edit', 'title'] as const)(
       expect(card(back).threadRecord.presentation.latestReplyPreviewText).toBe(
         source === 'reply edit' ? 'Plant the newer seed' : 'Plant the older seed'
       );
+      expect(viewerMatches(room, card(back))[0]).toBe(
+        mentions === 'edit and original' || mentions === 'new and independent reply'
+      );
       expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, removedId)).toBe(true);
       expect(read).toHaveBeenCalledOnce();
       const known = read.mock.calls[0]?.[2]?.known?.(ORCHARD);
@@ -7191,13 +7246,18 @@ it.each(['reply', 'reply edit', 'title'] as const)(
         new Set([
           '$root',
           '$newer',
+          ...(changed ? [addedId] : []),
           ...(source === 'reply edit' ? ['$newer-edit'] : source === 'title' ? ['$older'] : []),
         ])
       );
-      expect(scan).not.toHaveBeenCalled();
+      if (changed) expect(scan).toHaveBeenCalledOnce();
+      else expect(scan).not.toHaveBeenCalled();
       back.unmount();
-      expect(saves).not.toHaveBeenCalled();
-      expect(await savedRow()).toEqual(saved);
+      if (changed) {
+        expect(saves).toHaveBeenCalledOnce();
+        expect([...saves.mock.calls[0]![1].keys()]).toEqual([addedId]);
+      } else expect(saves).not.toHaveBeenCalled();
+      expect(await oldFact()).toEqual(saved);
     } finally {
       release();
       back.unmount();

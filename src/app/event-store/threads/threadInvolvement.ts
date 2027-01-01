@@ -18,7 +18,13 @@ import {
   getVisibleThreadMessageCount,
 } from './threadUtils';
 import { getThreadReplyCount } from './threadRecord';
-import { mentionsViewer, type ThreadRevision } from './threadRevision';
+import {
+  isThreadEventRemoved,
+  mentionsViewer,
+  resolveThreadRevision,
+  type ThreadRevision,
+  type ThreadRevisionPage,
+} from './threadRevision';
 import { roomThreadListIsListed } from './roomThreadList';
 
 export const directlyMentions = (event: MatrixEvent | undefined, userId: string): boolean => {
@@ -57,6 +63,7 @@ type ThreadInvolvementInput = {
   userId: string | undefined;
   visibleReplies?: MatrixEvent[];
   selectedReply?: ThreadRevision;
+  revisionPage?: ThreadRevisionPage;
 };
 
 const involvesUser = (
@@ -71,13 +78,14 @@ const involvesUser = (
 export const findInvolvedReply = (
   replies: MatrixEvent[],
   userId: string,
-  selected?: ThreadRevision
+  selected?: ThreadRevision,
+  matches: (event: MatrixEvent, userId: string) => boolean = involvesUser
 ) => {
   const source = selected?.source;
   if (source && (source.senderId === userId || source.mentionsViewer))
     return { eventId: source.eventId, senderId: source.senderId };
   const other = replies.findLast(
-    (event) => event.getId() !== source?.eventId && involvesUser(event, userId)
+    (event) => event.getId() !== source?.eventId && matches(event, userId)
   );
   return other && { eventId: other.getId()!, senderId: other.getSender() };
 };
@@ -89,13 +97,32 @@ export const isUserInvolvedInThread = ({
   userId,
   visibleReplies,
   selectedReply,
+  revisionPage,
 }: ThreadInvolvementInput): boolean =>
   !!userId &&
   (involvesUser(rootEvent, userId, rootContent) ||
     !!findInvolvedReply(
       visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread),
       userId,
-      selectedReply
+      selectedReply,
+      revisionPage && thread
+        ? (event, viewer) => {
+            const id = event.getId();
+            if (!id || isThreadEventRemoved(thread.room, id, revisionPage)) return false;
+            const editId = event.replacingEvent()?.getId();
+            if (!editId || !isThreadEventRemoved(thread.room, editId, revisionPage))
+              return involvesUser(event, viewer);
+            const revision = resolveThreadRevision(
+              thread.room,
+              id,
+              [event],
+              undefined,
+              thread.timelineSet,
+              revisionPage
+            );
+            return involvesUser(event, viewer, revision?.content ?? {});
+          }
+        : undefined
     ));
 
 /**
@@ -108,6 +135,7 @@ export const hasAgentPostForUser = ({
   userId,
   visibleReplies,
   selectedReply,
+  revisionPage,
   room = thread?.room,
   bundledPreviews,
 }: ThreadInvolvementInput & {
@@ -118,7 +146,8 @@ export const hasAgentPostForUser = ({
   const postedForUser = (event: MatrixEvent | undefined) =>
     !!event &&
     isTrustedMindroomAgent(event.getSender(), userId, room) &&
-    event.getOriginalContent?.()?.[ORIGINAL_SENDER_KEY] === userId;
+    event.getOriginalContent?.()?.[ORIGINAL_SENDER_KEY] === userId &&
+    (!revisionPage || !room || !isThreadEventRemoved(room, event.getId()!, revisionPage));
 
   if (
     postedForUser(rootEvent) ||
@@ -162,6 +191,7 @@ export const resolveThreadInvolvement = ({
   rootSenderId,
   rootContent,
   selectedReply,
+  revisionPage,
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
   replyCount,
@@ -193,6 +223,7 @@ export const resolveThreadInvolvement = ({
     userId,
     visibleReplies,
     selectedReply,
+    revisionPage,
     bundledPreviews,
   };
   const isInvolved =

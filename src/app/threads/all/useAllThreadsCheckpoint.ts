@@ -134,7 +134,14 @@ export function useAllThreadsCheckpoint({
   const providedEngine = useOptionalSyncEngine();
   const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
   const sessionId = engine?.sessionId;
-  const latest = useLatestRef({ live, paused, roomById, searchRoomIds });
+  const latest = useLatestRef({
+    live,
+    paused,
+    roomById,
+    searchRoomIds,
+    discoveryPending,
+    isDiscoveryCurrent,
+  });
   const opened = useMemo(() => {
     void scopeKey; // Changing scope starts a new mounted visit.
     const { roomById, searchRoomIds } = latest.current;
@@ -142,6 +149,7 @@ export function useAllThreadsCheckpoint({
       visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds),
       reads: new WeakMap<Room, Map<string, string[]>>(),
       wake: undefined as (() => void) | undefined,
+      start: undefined as (() => void) | undefined,
       loading: undefined as 'opening' | 'paging' | false | undefined,
     };
   }, [engine, global, latest, mx, scopeKey, space]);
@@ -329,7 +337,7 @@ export function useAllThreadsCheckpoint({
       work.abort();
       work = new AbortController();
       // An opening retries hydration with the current filter and alone certifies coverage.
-      if (opened.loading !== 'opening') search(work.signal, true);
+      if (!opened.start && opened.loading !== 'opening') search(work.signal, true);
     };
     const restore = async (after?: ThreadFactCursor) => {
       if (!current()) return;
@@ -460,14 +468,21 @@ export function useAllThreadsCheckpoint({
         if (visit.next) more.current = () => load(visit.next);
       });
     };
-    // Let a quiet reveal refresh retained previews while IndexedDB prepares the catalogue.
-    // This search can supply copies, but never certify the replacement catalogue.
-    if (opened.loading === false && visit.placement && visit.searchRooms?.size) {
-      warmSearch = new AbortController();
-      search(warmSearch.signal, false);
-    }
-    void load();
+    opened.start = () => {
+      const { discoveryPending, isDiscoveryCurrent } = latest.current;
+      // A warm read probes the selected live sources, so wait for the exact accepted input.
+      if (visit.placement && (discoveryPending || isDiscoveryCurrent?.() === false)) return;
+      opened.start = undefined;
+      // Let a quiet reveal refresh retained previews without certifying the replacement catalogue.
+      if (opened.loading === false && visit.placement && visit.searchRooms?.size) {
+        warmSearch = new AbortController();
+        search(warmSearch.signal, false);
+      }
+      void load();
+    };
+    opened.start();
     return () => {
+      opened.start = undefined;
       warmSearch?.abort();
       work.abort();
       onSearch.current = undefined;
@@ -724,6 +739,7 @@ export function useAllThreadsCheckpoint({
 
   useLayoutEffect(() => {
     if (discoveryPending || isDiscoveryCurrent?.() === false) return;
+    opened.start?.();
     published.current = merged;
     // Replacing revoked snapshots in a mounted visit cannot make it warm again.
     if (space) forgetSpaceVisit(mx, space, visit, roomById);
@@ -768,6 +784,7 @@ export function useAllThreadsCheckpoint({
     isDiscoveryCurrent,
     merged,
     mx,
+    opened,
     paused,
     ready,
     roomById,
