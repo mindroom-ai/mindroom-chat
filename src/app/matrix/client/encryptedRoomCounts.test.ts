@@ -465,6 +465,20 @@ describe('unread counts of an encrypted room', () => {
     expect(recounts).toHaveBeenCalledTimes(3);
   });
 
+  it('keeps the count of a message that decrypts while a recount waits', async () => {
+    const f = await fixture(true);
+    await f.deliver([encrypted(ROOT, ME, 1), encrypted('$message', CUSTOM_AGENT, 2)]);
+    expect(f.totalCount()).toBe(1);
+    const shown: unknown[] = [];
+    f.room().on(RoomEvent.UnreadNotifications, (counts) => shown.push(counts));
+    await f.decrypt(f.find('$message'), { msgtype: 'm.text', body: 'Sample message' });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 600);
+    });
+    expect(f.totalCount()).toBe(1);
+    expect(shown).toEqual([]);
+  });
+
   it('count a reply that finished after the reader left it, once', async () => {
     const f = await threadWithReadReply(true);
     expect(f.threadCount()).toBe(0);

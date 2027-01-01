@@ -29,8 +29,9 @@ import { isClientClosed } from './closeClient';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
-// unread count only when it is 0 and otherwise counts each event itself as it decrypts. Counting
-// by decryption went wrong for MindRoom in several ways (L5-F012, P2-e2ee-F001, P2-lane2-F005):
+// unread count only when it is 0 and otherwise counted each event itself as it decrypts, which its
+// patch turns off: a count it raised would show until the next recount here. Counting by
+// decryption went wrong for MindRoom in several ways (L5-F012, P2-e2ee-F001, P2-lane2-F005):
 // it never counted an agent's finished reply (the server counts its terminal edit), counted
 // streaming edits and replies that still stream (the server counts neither), took no receipt on
 // an edit as reading it, skipped events that decrypted before their thread existed, and kept what
