@@ -934,7 +934,7 @@ it.each(['keywords', 'meaning', 'activation'] as const)(
     const history = start(mx, session);
     let revision = 0;
     const meaning: RecallMeaning | undefined =
-      mode === 'meaning'
+      mode !== 'keywords'
         ? {
             requestConnection: vi.fn(),
             ready: vi.fn(),
@@ -948,7 +948,8 @@ it.each(['keywords', 'meaning', 'activation'] as const)(
             query: async () => Float32Array.of(1),
             rank: async (_query, _signal, publish) => {
               // Model a new ranking below whose cutoff the surviving reply now falls.
-              const keys = revision ? [newKey, erased] : [kept, erased];
+              const keys =
+                mode === 'activation' ? [erased] : revision ? [newKey, erased] : [kept, erased];
               const entries = await history.resolve(keys, true);
               await publish(
                 keys.filter((key) => entries.has(key)).map((key) => ({ key, start: 0 })),
@@ -962,7 +963,7 @@ it.each(['keywords', 'meaning', 'activation'] as const)(
       revision,
     }));
     await settled(history);
-    const query = parseRecallQuery(meaning ? 'sea mammal' : 'walrus');
+    const query = parseRecallQuery(mode === 'meaning' ? 'sea mammal' : 'walrus');
     const palette = renderHook(() => useCommandPaletteRecall(query, true, false), {
       wrapper: wrapRecall(mx, false),
     });
@@ -990,7 +991,7 @@ it.each(['keywords', 'meaning', 'activation'] as const)(
           items()
             .map(({ id }) => id)
             .sort()
-        ).toEqual([kept, erased].sort())
+        ).toEqual((mode === 'activation' ? [kept, erased, erased] : [kept, erased]).sort())
       );
       expect(label()).toMatchObject({ threadName: title });
       expect(history.entries.size).toBe(0);
@@ -1001,7 +1002,11 @@ it.each(['keywords', 'meaning', 'activation'] as const)(
       expect((await disk.roomWork(quiet, 1))[0]).toMatchObject({ epoch: before?.epoch });
       if (mode === 'activation') {
         // No revision, rerank, or notification had a chance to remove the old row first.
-        expect(items().some(({ id }) => id === erased)).toBe(true);
+        expect(
+          items()
+            .filter(({ id }) => id === erased)
+            .map(({ related }) => related)
+        ).toEqual([false, true]);
         const hydrate = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'hydrateWinners');
         await act(async () => expect(await open()).toBe(false));
         expect(items().map(({ id }) => id)).toEqual([kept]);

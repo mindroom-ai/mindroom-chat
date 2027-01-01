@@ -1738,7 +1738,7 @@ export function startRecallHistory(
     const wanted = [...candidates].filter(current);
     const durable = wanted.filter((entry) => entries.get(entry.key) !== entry);
     if (durable.length) {
-      const { store, manifests } = storageSnapshot();
+      const { store, manifests, selected } = storageSnapshot();
       // A held manifest admits this room, not this revision: peer writes can keep the epoch.
       try {
         const rows =
@@ -1748,8 +1748,20 @@ export function startRecallHistory(
             manifests,
             durable.map(({ key }) => key)
           ));
-        for (const entry of durable)
-          if (!sameEntry(entry, rows?.get(entry.key))) hydrated.delete(entry);
+        for (const entry of durable) {
+          if (sameEntry(entry, rows?.get(entry.key))) continue;
+          const { scan, manifest } = selected.get(entry.roomId)!;
+          // Keyword, Related and thread context can hold separate copies of this revision.
+          visitHeld(
+            scan,
+            (held) =>
+              held.key === entry.key &&
+              sameEntry(held, entry) &&
+              hydrated.get(held)?.manifest === manifest &&
+              entries.get(held.key) !== held
+          );
+          if (entries.get(entry.key) !== entry) hydrated.delete(entry);
+        }
       } catch {
         return new Set(
           wanted.filter((entry) => entries.get(entry.key) === entry && current(entry))
