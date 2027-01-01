@@ -1008,6 +1008,23 @@ it('treats the bottom of a history window as a reading place, not the live end',
   expect(memory.place).toBeUndefined();
 });
 
+it('captures the activity wrapper as a reading anchor, even when closed', () => {
+  const area = makeScrollArea('$activity');
+  const row = firstRow(area);
+  row.setAttribute('data-thread-activity-anchor', '');
+  vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -20, 320, 45));
+  const memory: ThreadReadingMemory = {};
+  const atLiveEnd = { current: false };
+  function ReadingPlace() {
+    useThreadReadingPlace(memory, area, false, atLiveEnd);
+    return null;
+  }
+  render(<ReadingPlace />);
+  memory.capture?.();
+  expect(memory.place).toEqual({ eventId: '$activity', offset: -20, activityAnchor: true });
+});
+
 describe('jump target in an open thread', () => {
   const target: PendingThreadTarget = {
     requestId: 5,

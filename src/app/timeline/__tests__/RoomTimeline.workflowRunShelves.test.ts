@@ -14,7 +14,7 @@ import { MessageLayout } from '../../preferences/settings';
 import { toggleReaction } from '../../messages/reactions/reactionToggle';
 import { useFindTarget } from '../../shortcuts/findTarget';
 import type { useTimelineFind } from '../find/useTimelineFind';
-import type { RoomRowsPlace } from '../roomTimelineScroll';
+import type { RoomRowsPlace, ThreadReadingMemory } from '../roomTimelineScroll';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import {
   create,
@@ -29,6 +29,7 @@ import {
   matrixClientMock,
   roomTimelineVirtualizerState,
   roomUnreadState,
+  scrollType,
   settingsState,
   threadLastActivityTsMapMock,
   threadRenderStateMock,
@@ -76,6 +77,8 @@ const openTimeline = async ({
   find = false,
   runCount = 2,
   withPr = false,
+  readingMemory,
+  scroller,
 }: {
   thread?: boolean;
   target?: string;
@@ -88,6 +91,8 @@ const openTimeline = async ({
   find?: boolean;
   runCount?: number;
   withPr?: boolean;
+  readingMemory?: ThreadReadingMemory;
+  scroller?: object;
 } = {}) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
@@ -197,8 +202,9 @@ const openTimeline = async ({
         eventId: target,
         initialViewMode: find && !thread ? 'classic' : 'threaded',
         initialThreadFilterState: latestFirst ? DEFAULT_THREAD_FILTER_STATE : undefined,
-        extraProps: { findEnabled: find },
-      })
+        extraProps: { findEnabled: find, threadReadingMemory: readingMemory },
+      }),
+      { createNodeMock: (element) => (element.type === scrollType ? scroller : null) }
     );
     await flushAsyncWork();
   });
@@ -229,6 +235,52 @@ it('claims a completed receipt next to a PR but leaves the failed receipt out of
   act(() => (button.props.onClick as () => void)());
   expect(button.props['aria-expanded']).toBe(true);
   expect(drawn()).toEqual([threadId, '$run1', '$run2']);
+});
+
+it.each([
+  { action: 'restores an open activity panel', open: true, target: undefined },
+  { action: 'restores a closed activity panel', open: false, target: undefined },
+  { action: 'reveals the activity source for a permalink', open: true, target: '$run2' },
+])('$action with a saved activity anchor', async ({ open, target }) => {
+  const anchor = '$run2';
+  const place = { eventId: anchor, offset: -30, activityAnchor: true } as const;
+  const scrollBy = vi.fn();
+  const height = open ? 400 : 45;
+  const row = {
+    dataset: { messageId: anchor },
+    getAttribute: (name: string) => (name === 'data-message-id' ? anchor : null),
+    getBoundingClientRect: () => ({ top: 100, bottom: 100 + height, height }),
+  };
+  await openTimeline({
+    thread: true,
+    target,
+    withPr: true,
+    readingMemory: { place, recalledTurnEventIds: open ? new Set([anchor]) : undefined },
+    scroller: {
+      getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600 }),
+      scrollHeight: 1800,
+      scrollTop: 600,
+      clientHeight: 600,
+      querySelectorAll: (selector: string) => (selector === '[data-message-id]' ? [row] : []),
+      querySelector: () => null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      scrollTo: vi.fn(),
+      scrollBy,
+    },
+  });
+  const folds = renderer!.root.findAllByProps({ 'data-thread-activity-break': '' });
+  if (target) {
+    expect(folds).toHaveLength(0);
+    expect(drawn()).toContain(anchor);
+  } else {
+    expect(folds).toHaveLength(1);
+    const wrapper = renderer!.root.findByProps({ 'data-thread-activity-anchor': '' });
+    expect(wrapper.props['data-message-id']).toBe(anchor);
+    const button = wrapper.findByProps({ 'data-thread-activity-break': '' }).findByType('button');
+    expect(button.props['aria-expanded']).toBe(open);
+    expect(scrollBy).toHaveBeenCalledWith({ top: 130, behavior: 'instant' });
+  }
 });
 
 it.each([false, true])(

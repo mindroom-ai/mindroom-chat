@@ -458,7 +458,7 @@ const useThreadJumpTarget = (o: Options) => {
     }
     bottomFollow?.disarm();
     const index = threadEventIndexMapRef.current.get(eventId);
-    if (index !== undefined) {
+    if (index !== undefined && !target.activityAnchor) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
     const row = getEventElementById(scrollRef.current, eventId);

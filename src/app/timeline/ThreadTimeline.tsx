@@ -371,10 +371,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const focusEventId = focusItem?.eventId;
 
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
+  const pendingTarget = session.targets.getPending();
   const newlyRevealed = [
-    eventId ?? restore?.eventId,
+    eventId ?? (restore?.activityAnchor ? undefined : restore?.eventId),
     focusEventId,
-    session.targets.getPending()?.eventId,
+    pendingTarget?.activityAnchor ? undefined : pendingTarget?.eventId,
   ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));
   if (newlyRevealed.length)
     pluginRevealedRef.current = new Set([...pluginRevealedRef.current, ...newlyRevealed]);

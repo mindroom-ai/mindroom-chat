@@ -16,6 +16,7 @@ export type PendingThreadTarget = Readonly<{
   eventId: string;
   highlight: boolean;
   restoreOffset?: number;
+  activityAnchor?: true;
   align?: 'start';
   attempts: number;
 }>;
@@ -55,6 +56,7 @@ export type ThreadTargetCommands = {
     eventId: string;
     highlight: boolean;
     restoreOffset?: number;
+    activityAnchor?: true;
     align?: 'start';
     onScroll?: (success: boolean) => void;
   }): void;
@@ -69,7 +71,13 @@ export type ThreadRenderPort = {
   /** The rows the timeline shows for the thread once its first paint is let through. */
   getEvents(threadId: string): MatrixEvent[];
 };
-export type InitialThreadPlace = { eventId: string; offset: number; finish: () => void };
+export type InitialThreadPlace = {
+  eventId: string;
+  offset: number;
+  /** The event ID names an activity wrapper, not a request to reveal its source. */
+  activityAnchor?: true;
+  finish: () => void;
+};
 export type ThreadOpenRuntime = {
   room: Room;
   mx: MatrixClient;

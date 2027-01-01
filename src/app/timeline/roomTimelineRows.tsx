@@ -729,7 +729,11 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     captureRowEvents?.run(tileKey, () => null)
   );
   return (
-    <div data-room-row-index={p.roomRowIndex} data-message-id={activity ? p.eventId : undefined}>
+    <div
+      data-room-row-index={p.roomRowIndex}
+      data-message-id={activity ? p.eventId : undefined}
+      data-thread-activity-anchor={activity ? '' : undefined}
+    >
       {p.membershipFoldOpen === false && p.unreadDivider && (
         <UnreadDivider separatorRef={p.unreadMarkerRef} />
       )}

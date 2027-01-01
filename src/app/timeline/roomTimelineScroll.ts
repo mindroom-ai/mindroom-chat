@@ -26,6 +26,7 @@ import { stopIOSFlick } from '../lib/iosFlickStop';
 import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { readScrollPadding } from '../ui/styles/threadHeaderInset';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
+import type { InitialThreadPlace } from '../threads/open/threadSessionTypes';
 
 /**
  * The room timeline's scroll area: the element it publishes to the controllers, the request that
@@ -137,7 +138,7 @@ const readRoomRowsPlace = (
   return place;
 };
 
-export type ThreadReadingPlace = { eventId: string; offset: number };
+export type ThreadReadingPlace = Omit<InitialThreadPlace, 'finish'>;
 export type ThreadReadingMemory = {
   place?: ThreadReadingPlace;
   /** Event IDs of rows in groups the reader opened. */
@@ -183,6 +184,7 @@ export const useThreadReadingPlace = (
         const box = row.getBoundingClientRect();
         if (box.bottom > top && box.top < view.bottom) {
           memory.place = { eventId, offset: box.top - top };
+          if (row.dataset.threadActivityAnchor !== undefined) memory.place.activityAnchor = true;
           return;
         }
       }
