@@ -122,6 +122,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     standalonesReady,
     discoveryPending,
     isDiscoveryCurrent,
+    canRestore,
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
   });
@@ -601,6 +602,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     metaVersion,
     isSettled,
     isDiscoveryCurrent,
+    canRestore,
     countPending,
     hideCountTotal: typeof withinDays === 'number',
     showLoading,

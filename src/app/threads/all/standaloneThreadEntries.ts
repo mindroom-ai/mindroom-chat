@@ -445,7 +445,7 @@ export const reconcileStandaloneRoom = (
 export const mergeMultiRoomThreadEntries = (
   indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,
   standalone: ReadonlyMap<string, StandaloneRoomEntries>,
-  roomById: Pick<ReadonlyMap<string, Room>, 'has'>,
+  roomById: ReadonlyMap<string, Room>,
   ignoredUsers?: ReadonlySet<string>
 ): CrossRoomThreadIndexEntry[] => {
   const visible = (entry: CrossRoomThreadIndexEntry) =>
@@ -454,8 +454,8 @@ export const mergeMultiRoomThreadEntries = (
   indexed.forEach((entry) => {
     if (roomById.has(entry.roomId) && visible(entry)) entries.push(entry);
   });
-  standalone.forEach(({ entries: roomEntries }, roomId) => {
-    if (!roomById.has(roomId)) return;
+  standalone.forEach(({ room, entries: roomEntries }, roomId) => {
+    if (roomById.get(roomId) !== room) return;
     roomEntries.forEach((entry) => {
       if (!indexed.has(entry.key) && visible(entry)) entries.push(entry);
     });

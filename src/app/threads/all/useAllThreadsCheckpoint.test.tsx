@@ -96,7 +96,10 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred } from '../open/test-utils/deferred';
-import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
+import {
+  discardAllThreadsRoom,
+  recordAllThreadsRemovals,
+} from '../../event-store/cache/db/cacheStoreAllThreads';
 import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
 import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db/cacheStoreGap';
 import { readMetaRecord } from '../../event-store/cache/db/cacheStoreMeta';
@@ -6225,6 +6228,7 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
     expect(scannedRooms).toEqual([]);
     expect(rediscoveryBuilds).toBe(0);
     expect(durable.mock.calls.length).toBeGreaterThan(0);
+    expect(inputPhase).toHaveBeenCalledOnce();
     expect(inputPhase.mock.calls.every(([, roots]) => roots.size === ids.length)).toBe(true);
     expect(commits[0]?.showLoading).toBe(false);
     expect(commits[0]?.displayKeys).toEqual(reference);
@@ -6834,6 +6838,26 @@ it('ignores a delayed catalogue after its client has been replaced', async () =>
   expect(writes.mock.calls.some(([, rows]) => rows.has('$old-client'))).toBe(false);
 });
 
+it('never commits an already displayed standalone from a replaced same-ID Room', async () => {
+  const { room, multi, store } = coldVisit([ORCHARD], [ORCHARD], true);
+  const old = liveBench(room, '$old-instance', 'Old room');
+  const frames: (readonly string[])[] = [];
+  const view = multi('all', undefined, ({ displayKeys }) => frames.push(displayKeys));
+  await waitFor(() => expect(view.result.current.displayKeys).toEqual([old.key]));
+  frames.length = 0;
+  const mx = room.client;
+  const next = new Room(room.roomId, mx, ME);
+  const replacement = liveBench(next, '$new-instance', 'Replacement room');
+  act(() => {
+    next.updateMyMembership(KnownMembership.Join);
+    mx.store.storeRoom(next);
+    mx.emit(ClientEvent.Room, next);
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ORCHARD] });
+  });
+  await waitFor(() => expect(view.result.current.displayKeys).toEqual([replacement.key]));
+  expect(frames.flat()).not.toContain(old.key);
+});
+
 it.each(['lose lease', 'leave and rejoin'] as const)(
   'does not restore or write a delayed old room window after %s',
   async (revocation) => {
@@ -7430,6 +7454,69 @@ it.each(['all', 'space'] as const)(
     );
     expect(firstReads.toolbar).toEqual(['', '']);
     expect(firstReads.list).toEqual(['64px', '108px']);
+  }
+);
+
+it.each(['remove anchor', 'clean'] as const)(
+  'places a warm All viewport only against accepted rows (%s)',
+  async (change) => {
+    const { room, wrapper } = coldVisit([ORCHARD], [ORCHARD], true);
+    const anchor = liveBench(room, '$anchor', 'Saved anchor', 200);
+    liveBench(room, '$survivor', 'Remaining card', 100);
+    const listAttr = 'data-space-threads-list';
+    stubCompactLayout({ viewAttr: listAttr });
+    const applyTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!.set!;
+    const writes: { top: number; anchor: boolean }[] = [];
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (
+      this: HTMLElement,
+      top: number
+    ) {
+      if (this.hasAttribute(listAttr)) {
+        const keys = [...this.querySelectorAll<HTMLElement>('[data-scroll-anchor]')];
+        writes.push({
+          top,
+          anchor: keys.some((row) => row.dataset.scrollAnchor === anchor.threadRootId),
+        });
+      }
+      applyTop.call(this, top);
+    });
+    const Race = () => {
+      useLayoutEffect(() => {
+        if (change !== 'remove anchor') return;
+        expect(discovery.peekStandaloneRoom(room, ME, Date.now())).toBeDefined();
+        expect(room.removeEvent('$anchor')).toBe(true);
+        recordAllThreadsRemovals(
+          captureCacheStoreWriteLease(SESSION, ORCHARD),
+          new Set(['$anchor'])
+        );
+      }, []);
+      return null;
+    };
+    const page = <AllThreadsView scope={ALL_THREADS_SCOPE} />;
+    const view = render(page, { wrapper });
+    await screen.findByText('Saved anchor');
+    const list = () => view.container.querySelector<HTMLElement>(`[${listAttr}]`)!;
+    list().scrollTop = 35;
+    view.rerender(null);
+    writes.length = 0;
+    const scanned = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
+    view.rerender(
+      <>
+        <Race />
+        {page}
+      </>
+    );
+    await screen.findByText('Remaining card');
+    if (change === 'remove anchor') {
+      await waitFor(() => expect(screen.queryByText('Saved anchor')).toBeNull());
+      expect(scanned).toHaveBeenCalledOnce();
+      await waitFor(() => expect(writes.some(({ anchor }) => !anchor)).toBe(true));
+      expect(writes.filter(({ anchor }) => anchor)).toEqual([]);
+    } else {
+      await waitFor(() => expect(list().scrollTop).toBe(35));
+      expect(scanned).not.toHaveBeenCalled();
+      expect(writes).toContainEqual({ top: 35, anchor: true });
+    }
   }
 );
 

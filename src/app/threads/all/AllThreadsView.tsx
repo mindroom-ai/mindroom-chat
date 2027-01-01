@@ -84,6 +84,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     metaVersion,
     isSettled,
     isDiscoveryCurrent,
+    canRestore,
     countPending,
     hideCountTotal,
     showLoading,
@@ -347,6 +348,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           cachedRoots={checkpoint.roots}
           checkpointRestored={checkpoint.restored}
           firstReadPending={checkpoint.firstReadPending}
+          canRestore={canRestore}
           onViewport={onViewport}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}

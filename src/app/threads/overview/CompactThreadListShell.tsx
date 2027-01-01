@@ -89,6 +89,7 @@ type CompactThreadListShellProps = {
   filterBarShown?: boolean;
   unreachable?: boolean;
   indexPending?: boolean;
+  canRestore?: () => boolean;
   onViewport?: ReportScrollViewport;
   scrollbarClassName?: string;
   emptyContent?: ReactNode;
@@ -495,6 +496,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           indexPending={loading}
           deferRestore={deferArrivals === true}
           estimateCardHeight={props.estimateCardHeight}
+          canRestore={props.canRestore}
           onViewport={props.onViewport}
           groupDescriptors={groupDescriptors}
           folded={folded}

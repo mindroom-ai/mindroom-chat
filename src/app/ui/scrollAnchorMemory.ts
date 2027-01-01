@@ -232,6 +232,8 @@ type ScrollAnchorMemoryOptions = {
   contentRef: RefObject<HTMLElement | null>;
   /** False until the rows to restore against have rendered. */
   ready: boolean;
+  /** A projected input can render before layout has accepted it for placement. */
+  canRestore?: () => boolean;
   /** Opt in to saving on departure into a live passive layer, before Activity hides it. */
   passive?: boolean;
   /** Optional handoff for a window that waits for the first write. */
@@ -269,6 +271,7 @@ export function useScrollAnchorMemory({
   scrollRef,
   contentRef,
   ready,
+  canRestore,
   passive,
   progress,
   getRowId = getAnchorKey,
@@ -289,13 +292,13 @@ export function useScrollAnchorMemory({
     rowIndexRef.current = getRowIndex;
   }, [getRowIndex]);
   useLayoutEffect(() => {
-    readyRef.current = ready;
+    readyRef.current = ready && canRestore?.() !== false;
     progressRef.current = progress;
-  }, [progress, ready]);
+  }, [canRestore, progress, ready]);
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
-    if (!view || !ready || (passive && savedOnDeparture.current)) return undefined;
+    if (!view || !readyRef.current || (passive && savedOnDeparture.current)) return undefined;
     if (restoreRef.current?.memoryKey !== memoryKey) {
       restoreRef.current = {
         memoryKey,
@@ -321,7 +324,7 @@ export function useScrollAnchorMemory({
     };
     const restore = () => {
       const { snapshot } = state;
-      if (!snapshot) return;
+      if (!snapshot || canRestore?.() === false) return;
       const placement = placeRows(
         view,
         snapshot,
@@ -370,6 +373,7 @@ export function useScrollAnchorMemory({
       view.removeEventListener('scroll', handleScroll);
     };
   }, [
+    canRestore,
     contentRef,
     getRowId,
     memory,

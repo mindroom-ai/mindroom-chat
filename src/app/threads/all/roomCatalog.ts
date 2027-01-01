@@ -37,6 +37,35 @@ export const getThreadRoomKind = (
 type Parents = ReadonlyMap<string, ReadonlySet<string>>;
 const displayName = (room: Room) => revealDirectionControls(room.name || room.roomId);
 
+const searchNamesOf = (room: Room, ancestors: readonly Room[]) =>
+  [
+    room.name,
+    ...ancestors.map((space) => space.name),
+    ...[room, ...ancestors].flatMap((candidate) => [
+      candidate.getCanonicalAlias?.(),
+      ...(candidate.getAltAliases?.() ?? []),
+    ]),
+  ].filter((name): name is string => !!name);
+
+/** Check mutable SDK presentation without rebuilding labels or walking the Space graph. */
+export const isRoomCatalogCurrent = (
+  mx: MatrixClient,
+  catalog: ReadonlyMap<string, ThreadRoomItem>,
+  directIds: ReadonlySet<string>,
+  mDirect?: MDirect
+) => {
+  for (const [id, item] of catalog) {
+    const { room, name, kind, searchNames } = item;
+    if (name !== displayName(room) || kind !== getThreadRoomKind(room, directIds.has(id), mDirect))
+      return false;
+    const ancestors = item.ancestorSpaceIds.flatMap((id) => mx.getRoom(id) ?? []);
+    const names = searchNamesOf(room, ancestors);
+    if (names.length !== searchNames?.length || names.some((name, i) => name !== searchNames[i]))
+      return false;
+  }
+  return true;
+};
+
 type ConversationRoomsOptions = {
   mx: MatrixClient;
   visibleIds: readonly string[];
@@ -93,14 +122,7 @@ export const buildRoomCatalog = ({
       kind: getThreadRoomKind(room, directIds.has(room.roomId), mDirect),
       name: displayName(room),
       ancestors,
-      searchNames: [
-        room.name,
-        ...ancestors.map((space) => space.name),
-        ...[room, ...ancestors].flatMap((candidate) => [
-          candidate.getCanonicalAlias?.(),
-          ...(candidate.getAltAliases?.() ?? []),
-        ]),
-      ].filter((name): name is string => !!name),
+      searchNames: searchNamesOf(room, ancestors),
     };
   });
   const names = countLabels(items.filter(({ kind }) => kind === 'room').map(({ name }) => name));

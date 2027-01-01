@@ -64,6 +64,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   filterBarShown?: boolean;
   indexPending?: boolean;
   deferRestore: boolean;
+  canRestore?: () => boolean;
   estimateCardHeight?: number;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
@@ -95,6 +96,7 @@ export function CompactRoomVerticalBody({
   filterBarShown = false,
   indexPending,
   deferRestore,
+  canRestore,
   estimateCardHeight,
   onViewport,
   menuProtectedId,
@@ -150,6 +152,7 @@ export function CompactRoomVerticalBody({
     getRowId,
     indexPending,
     deferRestore,
+    canRestore,
     projection,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
@@ -178,6 +181,7 @@ export function CompactRoomVerticalBody({
   const { place: placeList, acceptCompensation } = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
     ready: hasRenderedCards && blocks.placeReady,
+    canRestore,
     passive: variant === 'room' || onViewport ? passivePeek : undefined,
     onViewport: passive ? undefined : onViewport,
     viewportRevision: onViewport ? records : undefined,

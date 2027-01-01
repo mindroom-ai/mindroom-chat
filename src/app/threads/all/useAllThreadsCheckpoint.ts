@@ -133,7 +133,7 @@ export function useAllThreadsCheckpoint({
       visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds),
       reads: new WeakMap<Room, Map<string, string[]>>(),
       wake: undefined as (() => void) | undefined,
-      loading: false,
+      loading: undefined as boolean | undefined,
     };
   }, [engine, global, latest, mx, scopeKey, space]);
   const { visit } = opened;
@@ -416,6 +416,8 @@ export function useAllThreadsCheckpoint({
         if (visit.next) more.current = () => load(visit.next);
       });
     };
+    // Refresh search on a quiet reveal of a completed opening, not on its initial durable read.
+    if (opened.loading === false && visit.placement && visit.searchRooms?.size) onSearch.current();
     void load();
     return () => {
       work.abort();

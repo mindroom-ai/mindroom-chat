@@ -31,7 +31,12 @@ const collectSpaceThreadEntries = (
   const standalone = new Map(
     rooms.map((room) => [room.roomId, scanStandaloneThreadEntries(room, userId)])
   );
-  return mergeMultiRoomThreadEntries(indexed, standalone, standalone, ignored);
+  return mergeMultiRoomThreadEntries(
+    indexed,
+    standalone,
+    new Map(rooms.map((room) => [room.roomId, room])),
+    ignored
+  );
 };
 
 const ROOM_A = '!alpha:example.org';

@@ -103,6 +103,7 @@ export type AllThreadsListProps = {
   cachedRoots?: ReadonlyMap<string, LocalThreadSignalEvents>;
   checkpointRestored?: boolean;
   firstReadPending?: boolean;
+  canRestore?: () => boolean;
   onViewport?: ReportScrollViewport;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
@@ -141,6 +142,7 @@ export function AllThreadsList({
   cachedRoots,
   checkpointRestored,
   firstReadPending,
+  canRestore,
   onViewport,
   filterScopeKey = '',
   ignoredFilter,
@@ -294,6 +296,7 @@ export function AllThreadsList({
       memory={scrollMemory}
       indexPending={!isSettled && !checkpointRestored}
       unreachable={unreachable}
+      canRestore={canRestore}
       onViewport={onViewport}
       pinError={pinError}
       passive={passive}

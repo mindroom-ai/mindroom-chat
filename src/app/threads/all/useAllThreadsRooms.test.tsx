@@ -44,7 +44,9 @@ import {
   setPendingThreadTag,
 } from '../tags/threadTagPending';
 import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
+import * as roomCatalog from './roomCatalog';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
+import { peekStandaloneRoom } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 
 afterEach(() => {
@@ -271,6 +273,36 @@ it('does no discovery for an abandoned render and shares accepted work in Strict
   expect(visits).not.toHaveBeenCalled();
   view.rerender(page(false));
   expect(visits).toHaveBeenCalledOnce();
+});
+
+it('offers an unattempted silent audit once after Strict Mode effect replay', () => {
+  const { mx, makeRoom } = continuityClient();
+  const room = makeRoom('!audit:example.org');
+  const event = new MatrixEvent({
+    type: EventType.RoomMessageEncrypted,
+    event_id: '$audit',
+    room_id: room.roomId,
+    sender: '@agent:example.org',
+    origin_server_ts: Date.now(),
+    content: { ciphertext: 'sample', 'io.mindroom.silent_scheduled': true },
+  });
+  room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+  const scan = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
+  vi.spyOn(mx, 'getCrypto').mockReturnValue({} as never);
+  const attempted = vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+  renderHook(() => useAllThreadsRooms(ALL_THREADS_SCOPE), {
+    reactStrictMode: true,
+    wrapper: ({ children }) => (
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+      </Provider>
+    ),
+  });
+  expect(peekStandaloneRoom(room, USER_ID, Date.now())).toBeDefined();
+  expect(scan).toHaveBeenCalledOnce();
+  expect(attempted).toHaveBeenCalledExactlyOnceWith(event);
 });
 
 it('publishes an uncertifiable room once per demand without polling or a render loop', () => {
@@ -669,6 +701,48 @@ it('refreshes only the standalone room whose schedule expires without a Matrix e
   expect(result.current.standalone.get('!second')).toBe(unaffected);
 });
 
+it.each(['tag', 'expiry'] as const)(
+  'does not pull unrelated dirty rooms into an immediate %s update',
+  (change) => {
+    vi.useFakeTimers();
+    const expiry = Date.now() + 1_000;
+    const {
+      scanned,
+      result,
+      rooms: [first, second],
+    } = harness({
+      firstExpiry: change === 'expiry' ? expiry : undefined,
+    });
+    const target = first!;
+    const dirty = second!;
+    const immediate = () => result.current.standalone.get(target.roomId);
+    expect(immediate()?.entries[0]?.threadRootId).toBe('$root');
+    if (change === 'expiry') expect(immediate()?.nextExpiryTs).toBe(expiry);
+    scanned.length = 0;
+    act(() => {
+      vi.advanceTimersByTime(950);
+      addRoot(dirty, '$first');
+      if (change === 'tag')
+        setPendingThreadTag(target, '$root', RESOLVED_TAG, {
+          set_by: USER_ID,
+          set_at: '2026-09-21T00:00:00Z',
+        });
+      vi.advanceTimersByTime(50);
+    });
+    if (change === 'tag') expect(immediate()?.entries[0]?.isResolved).toBe(true);
+    else expect(immediate()?.nextExpiryTs).toBeUndefined();
+    expect.soft(scanned).toEqual([target.roomId]);
+    act(() => {
+      addRoot(dirty, '$second');
+      vi.advanceTimersByTime(100);
+    });
+    expect(scanned).toEqual([target.roomId, dirty.roomId]);
+    expect(
+      result.current.standalone.get(dirty.roomId)?.entries.map(({ threadRootId }) => threadRootId)
+    ).toEqual(['$root', '$first', '$second']);
+  }
+);
+
 it('pauses subscriptions and refreshes names and cached entries on reveal', () => {
   const { result, emitter, listenerCount, rerender, rooms, scanned } = harness();
   rerender({ passive: true, indexOnly: false });
@@ -865,3 +939,93 @@ it('reclassifies an agent DM as a group DM when only its room summary changes', 
   });
   expect(result.current.roomsById.get(room.roomId)?.kind).toBe('dm');
 });
+
+it.each(['name', 'parent alias', 'summary', 'quiet'] as const)(
+  'checks catalogue facts after subscribing on a true warm remount (%s)',
+  (change) => {
+    const { mx, makeRoom } = continuityClient();
+    const room = makeRoom('!conversation:example.org');
+    const parent = makeRoom('!space:example.org');
+    const partner = '@mindroom_helper:example.org';
+    const summary = { 'm.heroes': [partner], 'm.joined_member_count': 2 };
+    const alias = (name: string) =>
+      new MatrixEvent({
+        type: EventType.RoomCanonicalAlias,
+        room_id: parent.roomId,
+        sender: USER_ID,
+        state_key: '',
+        content: { alias: name },
+      });
+    parent.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomCreate,
+        room_id: parent.roomId,
+        sender: USER_ID,
+        state_key: '',
+        content: { type: RoomType.Space },
+      }),
+      alias('#old:example.org'),
+    ]);
+    expect(parent.getCanonicalAlias()).toBe('#old:example.org');
+    room.name = 'Before';
+    room.setSummary(summary);
+    addRoot(room, '$root');
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId, parent.roomId] });
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: parent.roomId,
+      children: [room.roomId],
+      chatRoom: false,
+    });
+    if (change === 'summary') {
+      store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([room.roomId]) });
+      vi.spyOn(mx, 'getAccountData').mockReturnValue(
+        new MatrixEvent({ content: { [partner]: [room.roomId] } })
+      );
+    }
+    let catalogue: ReturnType<typeof useAllThreadsRooms>['roomsById'] | undefined;
+    const List = ({ race }: { race: boolean }) => {
+      useLayoutEffect(() => {
+        if (!race) return;
+        if (change === 'name') {
+          room.name = 'After';
+          room.emit(RoomEvent.Name, room);
+        }
+        if (change === 'parent alias')
+          parent.currentState.setStateEvents([alias('#new:example.org')]);
+        if (change === 'summary') room.setSummary({ ...summary, 'm.joined_member_count': 3 });
+      }, [race]);
+      const { roomsById } = useAllThreadsRooms(ALL_THREADS_SCOPE);
+      useLayoutEffect(() => {
+        catalogue = roomsById;
+      }, [roomsById]);
+      return null;
+    };
+    const page = (race: boolean) => (
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>
+          <List race={race} />
+        </MatrixClientProvider>
+      </Provider>
+    );
+    const first = render(page(false));
+    expect(catalogue?.get(room.roomId)).toMatchObject({
+      name: 'Before',
+      searchNames: expect.arrayContaining(['#old:example.org']),
+      kind: change === 'summary' ? 'agent-dm' : 'room',
+    });
+    first.unmount();
+    const build = vi.spyOn(roomCatalog, 'buildRoomCatalog');
+    const scan = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
+    render(page(true));
+    const current = catalogue?.get(room.roomId);
+    if (change === 'name') expect(current?.name).toBe('After');
+    if (change === 'parent alias') expect(current?.searchNames).toContain('#new:example.org');
+    if (change === 'summary') expect(current?.kind).toBe('dm');
+    if (change === 'quiet') {
+      expect(build).toHaveBeenCalledOnce();
+      expect(scan).not.toHaveBeenCalled();
+    }
+  }
+);
