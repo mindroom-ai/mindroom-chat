@@ -76,8 +76,6 @@ export interface RoomFocusScrollControllerOptions {
   ownsHeldOffset?: () => boolean;
   bottomFollow?: BottomFollowOwner;
   scrollThreadEventIntoView?: (eventId: string, align?: 'start' | 'center') => boolean;
-  /** The saved row's passive restore projection: null if unmounted, undefined if not projected. */
-  getThreadRestoreRow?: (eventId: string) => HTMLElement | null | undefined;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Cancels any active far-row alignment loop when a live/explicit bottom pin takes over. */
   cancelRowJump?: () => void;
@@ -429,60 +427,23 @@ const useRoomFocusJump = ({
 const useThreadJumpTarget = (o: Options) => {
   const {
     bottomFollow,
-    cancelRowJump,
-    getThreadRestoreRow,
-    scrollRef,
-    scrollToBottomRef,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
     threadId,
     threadUserScrolled,
     threadEventIndexMapRef,
+    scrollRef,
     pendingThreadOpenTick,
     threadTimelineTick,
     threadTargets,
   } = o;
   const [placingRestore, setPlacingRestore] = useState<number>();
-  const placedRestore = useRef<{
-    threadId: string;
-    eventId: string;
-    restoreOffset: number;
-    followRevision?: number;
-    pinCount: number;
-  }>(undefined);
   const pending = threadTargets.getPending();
   useLayoutEffect(() => {
-    const target = threadTargets.getPending();
-    if (!target) {
-      const saved = placedRestore.current;
-      if (!saved) return;
-      if (
-        saved.threadId !== threadId ||
-        threadUserScrolled ||
-        saved.followRevision !== bottomFollow?.readRevision() ||
-        saved.pinCount !== scrollToBottomRef.current.count ||
-        bottomFollow?.canAutoWrite() === false
-      ) {
-        placedRestore.current = undefined;
-        return;
-      }
-      // The native row was placed, but a delayed audit can still replace it. Reuse the
-      // passive target (including its virtual-list retries) only until the reader moves on.
-      if (getThreadRestoreRow?.(saved.eventId) !== undefined) {
-        placedRestore.current = undefined;
-        cancelRowJump?.();
-        threadTargets.queue({
-          threadId,
-          eventId: saved.eventId,
-          highlight: false,
-          restoreOffset: saved.restoreOffset,
-        });
-      }
-      return;
-    }
-    placedRestore.current = undefined;
     if (!threadId) return;
+    const target = threadTargets.getPending();
+    if (!target) return;
     const { requestId, eventId, restoreOffset, align } = target;
     const startsAtTop = align === 'start' || restoreOffset !== undefined;
     if (restoreOffset !== undefined && threadUserScrolled) {
@@ -500,8 +461,7 @@ const useThreadJumpTarget = (o: Options) => {
     if (index !== undefined && restoreOffset === undefined) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
-    const nativeRow = getEventElementById(scrollRef.current, eventId);
-    const row = nativeRow ?? (restoreOffset !== undefined ? getThreadRestoreRow?.(eventId) : null);
+    const row = getEventElementById(scrollRef.current, eventId);
     if (row) {
       scrollToElement(row, {
         align: startsAtTop ? 'start' : 'center',
@@ -511,14 +471,6 @@ const useThreadJumpTarget = (o: Options) => {
           ? { stopInView: !startsAtTop }
           : { offset: restoreOffset <= -row.getBoundingClientRect().height ? 0 : restoreOffset }),
       });
-      if (nativeRow && restoreOffset !== undefined && getThreadRestoreRow)
-        placedRestore.current = {
-          threadId,
-          eventId,
-          restoreOffset,
-          followRevision: bottomFollow?.readRevision(),
-          pinCount: scrollToBottomRef.current.count,
-        };
     }
     if (row || target.attempts >= THREAD_TARGET_ATTEMPTS) {
       setPlacingRestore(undefined);
@@ -533,12 +485,9 @@ const useThreadJumpTarget = (o: Options) => {
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
     bottomFollow,
-    cancelRowJump,
-    getThreadRestoreRow,
     pendingThreadOpenTick,
     threadUserScrolled,
     scrollRef,
-    scrollToBottomRef,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,

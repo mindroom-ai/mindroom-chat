@@ -372,12 +372,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
   const pendingTarget = session.targets.getPending();
-  // A native row in an open fold restores through its remembered expansion, not a pin.
+  // The recalled IDs seed this visit's open folds. Keep the saved row native for the visit,
+  // even after placement clears the restore, without revealing or pinning it.
   const savedId = restore?.eventId;
-  const rememberedOpenIds =
-    threadReadingMemory?.recalledTurnEventIds ?? threadReadingMemory?.openTurnEventIds;
+  const [savedNativeId] = useViewScopedState(visit, () =>
+    savedId && threadReadingMemory?.recalledTurnEventIds?.has(savedId) ? savedId : undefined
+  );
   const newlyRevealed = [
-    eventId ?? (savedId && !rememberedOpenIds?.has(savedId) ? savedId : undefined),
+    eventId ?? (savedId === savedNativeId ? undefined : savedId),
     focusEventId,
     pendingTarget?.restoreOffset === undefined ? pendingTarget?.eventId : undefined,
   ].filter((id): id is string => !!id && !pluginRevealedRef.current.has(id));
@@ -386,10 +388,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const revealed = pluginRevealedRef.current;
   const forksByPoint = useThreadForks(room, threadId);
   const roomPins = usePinnedEventIds(room);
-  const keepAuditWakeIds = useMemo(
-    () => new Set([...revealed, ...forksByPoint.keys(), ...roomPins]),
-    [revealed, forksByPoint, roomPins]
-  );
+  const keepAuditWakeIds = useMemo(() => {
+    const ids = new Set([...revealed, ...forksByPoint.keys(), ...roomPins]);
+    if (savedNativeId) ids.add(savedNativeId);
+    return ids;
+  }, [revealed, forksByPoint, roomPins, savedNativeId]);
 
   const liveThreadRoot = getThreadRootCandidate(room, threadId);
   const cachedThreadRoot = useCachedThreadRoot(room, threadId, liveThreadRoot);
@@ -1581,29 +1584,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomOverviewOrderActive: false,
     threadId,
   });
-  const getThreadRestoreRow = useCallback(
-    (id: string) => {
-      const index = threadEventIndexMap.get(id);
-      if (index === undefined) return undefined;
-      const anchorId = threadEvents[index]?.getId();
-      const audit = anchorId ? silentRuns?.breaks.get(anchorId)?.audit : undefined;
-      // A detached audit can replace the saved wake while the reader is away or on return.
-      if (!audit?.runs.some(({ wake }) => wake?.event.getId() === id)) return undefined;
-      return (
-        scrollRef.current?.querySelector<HTMLElement>(
-          `[data-index="${index + threadLeadingOffset}"] [data-silent-run-break]`
-        ) ?? null
-      );
-    },
-    [scrollRef, silentRuns, threadEventIndexMap, threadEvents, threadLeadingOffset]
-  );
   const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
-    getThreadRestoreRow,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,

@@ -253,9 +253,7 @@ it.each([
   { saved: '$run2', auditTiming: 'none' },
   { saved: '$pr', auditTiming: 'initial' },
   { saved: '$pr', auditTiming: 'late' },
-  { saved: '$pr', auditTiming: 'late-after-latest' },
 ])('restores $saved on guarded return (audit=$auditTiming)', async ({ saved, auditTiming }) => {
-  let audited = auditTiming === 'initial';
   let deliverAudit: (() => void) | undefined;
   if (auditTiming !== 'none') {
     const audit = new MatrixEvent({
@@ -266,6 +264,7 @@ it.each([
       origin_server_ts: START + 4000,
       content: {
         'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
+        [SOURCE_KIND_KEY]: 'reactive_trigger',
         'io.mindroom.scheduled_run': {
           version: 1,
           task_id: 'check-pr',
@@ -279,14 +278,14 @@ it.each([
     });
     const renderState = await import('../useThreadRenderState');
     const read = renderState.useThreadRenderState;
+    // Inject an audit into the real row projection, not a replacement scroll element.
     const useAuditedState: typeof read = (options) => {
       const state = read(options);
       const [hasAudit, setHasAudit] = React.useState(auditTiming === 'initial');
       deliverAudit = () => setHasAudit(true);
-      audited = hasAudit;
-      if (!audited) return state;
+      if (!hasAudit) return state;
       const { rows, foldedRows, view } = projectThreadSilentRuns(
-        state.threadEvents,
+        state.ownThreadRows,
         [audit],
         threadId,
         undefined,
@@ -315,48 +314,53 @@ it.each([
     getAttribute: (name: string) => (name === 'data-message-id' ? saved : null),
     getBoundingClientRect: () => ({ top: 100, bottom: 160, height: 60 }),
   };
-  const checkedRow = { getBoundingClientRect: () => ({ top: 230, bottom: 290, height: 60 }) };
-  const checked = () => renderer?.root.findAllByProps({ 'data-silent-run-break': '' }) ?? [];
+  const checked = () => renderer!.root.findAllByProps({ 'data-silent-run-break': '' });
+  const readingMemory: ThreadReadingMemory = {
+    place,
+    recalledTurnEventIds: new Set(['$run2', '$pr']),
+  };
   await openTimeline({
     thread: true,
     withPr: true,
-    readingMemory: { place, recalledTurnEventIds: new Set(['$run2', '$pr']) },
+    replyTo: null,
+    readingMemory,
     scroller: {
       getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600 }),
       scrollHeight: 1800,
       scrollTop: 600,
       clientHeight: 600,
       querySelectorAll: (selector: string) =>
-        !audited && selector === '[data-message-id]' ? [row] : [],
-      querySelector: (selector: string) =>
-        audited && selector === '[data-index="3"] [data-silent-run-break]' ? checkedRow : null,
+        selector === '[data-message-id]' && renderer?.toJSON() && drawn().includes(saved)
+          ? [row]
+          : [],
+      querySelector: () => null,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       scrollTo: vi.fn(),
       scrollBy,
     },
   });
-  const restoredAt = (top: number) => ({ top: top - place.offset, behavior: 'instant' });
-  expect(scrollBy).toHaveBeenCalledWith(restoredAt(audited ? 230 : 100));
-  if (auditTiming === 'late' || auditTiming === 'late-after-latest') {
-    expect(drawn()).toContain(saved);
+  expect(drawn()).toContain(saved);
+  expect(scrollBy).toHaveBeenCalledWith({ top: 100 - place.offset, behavior: 'instant' });
+  // Capture resumes only once the passive restore is no longer pending.
+  expect(readingMemory.capture).toBeTypeOf('function');
+  if (auditTiming === 'late') {
     expect(checked()).toHaveLength(0);
-    if (auditTiming === 'late-after-latest') {
-      const { TimelineViewport } = await import('../TimelineViewport');
-      await act(async () => renderer!.root.findByType(TimelineViewport).props.onJumpToLatest());
-    }
     scrollBy.mockClear();
     await act(async () => deliverAudit!());
-    if (auditTiming === 'late') expect(scrollBy).toHaveBeenCalledWith(restoredAt(230));
-    else expect(scrollBy).not.toHaveBeenCalledWith(restoredAt(230));
+    expect(scrollBy).not.toHaveBeenCalled();
   }
+  expect(drawn()).toEqual([threadId, '$run1', '$run2', '$pr', '$reply']);
   expect(activityButton().props['aria-expanded']).toBe(true);
-  expect(drawn()).toContain('$run2');
-  if (audited) {
-    expect(drawn()).not.toContain(saved);
-    expect(checked()).toHaveLength(1);
-    expect(checked()[0]!.findByType('button').props['aria-expanded']).toBe(false);
-  }
+  if (auditTiming === 'none') return;
+
+  expect(checked()).toHaveLength(1);
+  expect(checked()[0]!.findByType('button').props['aria-expanded']).toBe(false);
+  act(() => (activityButton().props.onClick as () => void)());
+  expect(drawn()).not.toContain('$pr');
+  expect(checked()).toHaveLength(1);
+  act(() => (activityButton().props.onClick as () => void)());
+  expect(drawn()).toContain('$pr');
 });
 
 it.each([false, true])(
