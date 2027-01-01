@@ -1,3 +1,4 @@
+import { MatrixEvent } from 'matrix-js-sdk';
 import React from 'react';
 import { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -10,11 +11,13 @@ import {
 } from '../../messages/workflow-run/workflowRunEvents.test-utils';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { MessageLayout } from '../../preferences/settings';
 import { toggleReaction } from '../../messages/reactions/reactionToggle';
 import { useFindTarget } from '../../shortcuts/findTarget';
 import type { useTimelineFind } from '../find/useTimelineFind';
 import type { RoomRowsPlace, ThreadReadingMemory } from '../roomTimelineScroll';
+import { projectThreadSilentRuns } from '../useThreadSilentRuns';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import {
   create,
@@ -62,6 +65,7 @@ afterEach(() => {
   threadLastActivityTsMapMock.clear();
   vi.mocked(useFindTarget).mockClear();
   vi.mocked(toggleReaction).mockClear();
+  vi.restoreAllMocks();
 });
 
 const sampleReactions = { getRelations: () => [makeEvent('$sample-reaction')] };
@@ -245,14 +249,64 @@ it('keeps an explicitly targeted workflow visible on a permalink', async () => {
   expect(drawn()).toContain('$run2');
 });
 
-it('restores an open activity fold at the native row saved by a guarded return', async () => {
-  const place = { eventId: '$run2', offset: -30 } as const;
+it.each([
+  { saved: '$run2', audited: false },
+  { saved: '$pr', audited: true },
+])('restores $saved on guarded return (audit=$audited)', async ({ saved, audited }) => {
+  if (audited) {
+    const audit = new MatrixEvent({
+      type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+      room_id: '!room:example.org',
+      sender: timelineAgent,
+      event_id: '$audit',
+      origin_server_ts: START + 4000,
+      content: {
+        'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
+        'io.mindroom.scheduled_run': {
+          version: 1,
+          task_id: 'check-pr',
+          agent_name: 'sample',
+          trigger_event_id: saved,
+          outcome: 'no_report',
+          started_at_ms: START + 3000,
+          ended_at_ms: START + 4000,
+        },
+      },
+    });
+    const renderState = await import('../useThreadRenderState');
+    const read = renderState.useThreadRenderState;
+    vi.spyOn(renderState, 'useThreadRenderState').mockImplementation((options) => {
+      const state = read(options);
+      const { rows, foldedRows, view } = projectThreadSilentRuns(
+        state.threadEvents,
+        [audit],
+        threadId,
+        undefined,
+        options.ignoredUsersSet ?? new Set(),
+        options.room,
+        options.showHiddenEvents,
+        0,
+        options.keepIds
+      );
+      const indexes = new Map(foldedRows);
+      rows.forEach((event, index) => indexes.set(event.getId()!, index));
+      return {
+        ...state,
+        threadEvents: rows,
+        threadEventIndexMap: indexes,
+        threadEventIndexMapRef: { current: indexes },
+        silentRuns: view,
+      };
+    });
+  }
+  const place = { eventId: saved, offset: -30 };
   const scrollBy = vi.fn();
   const row = {
-    dataset: { messageId: place.eventId },
-    getAttribute: (name: string) => (name === 'data-message-id' ? place.eventId : null),
+    dataset: { messageId: saved },
+    getAttribute: (name: string) => (name === 'data-message-id' ? saved : null),
     getBoundingClientRect: () => ({ top: 100, bottom: 160, height: 60 }),
   };
+  const checked = () => renderer?.root.findAllByProps({ 'data-silent-run-break': '' }) ?? [];
   await openTimeline({
     thread: true,
     withPr: true,
@@ -262,8 +316,10 @@ it('restores an open activity fold at the native row saved by a guarded return',
       scrollHeight: 1800,
       scrollTop: 600,
       clientHeight: 600,
-      querySelectorAll: (selector: string) => (selector === '[data-message-id]' ? [row] : []),
-      querySelector: () => null,
+      querySelectorAll: (selector: string) =>
+        !audited && selector === '[data-message-id]' ? [row] : [],
+      querySelector: (selector: string) =>
+        audited && selector === '[data-index="3"] [data-silent-run-break]' ? row : null,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       scrollTo: vi.fn(),
@@ -272,6 +328,11 @@ it('restores an open activity fold at the native row saved by a guarded return',
   });
   expect(activityButton().props['aria-expanded']).toBe(true);
   expect(drawn()).toContain('$run2');
+  if (audited) {
+    expect(drawn()).not.toContain(saved);
+    expect(checked()).toHaveLength(1);
+    expect(checked()[0]!.findByType('button').props['aria-expanded']).toBe(false);
+  }
   expect(scrollBy).toHaveBeenCalledWith({ top: 100 - place.offset, behavior: 'instant' });
 });
 

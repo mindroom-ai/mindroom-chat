@@ -76,6 +76,8 @@ export interface RoomFocusScrollControllerOptions {
   ownsHeldOffset?: () => boolean;
   bottomFollow?: BottomFollowOwner;
   scrollThreadEventIntoView?: (eventId: string, align?: 'start' | 'center') => boolean;
+  /** A mounted projection of a saved row, used only for passive restores. */
+  getThreadRestoreRow?: (eventId: string) => HTMLElement | null;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Cancels any active far-row alignment loop when a live/explicit bottom pin takes over. */
   cancelRowJump?: () => void;
@@ -427,6 +429,7 @@ const useRoomFocusJump = ({
 const useThreadJumpTarget = (o: Options) => {
   const {
     bottomFollow,
+    getThreadRestoreRow,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
@@ -461,7 +464,9 @@ const useThreadJumpTarget = (o: Options) => {
     if (index !== undefined && restoreOffset === undefined) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
-    const row = getEventElementById(scrollRef.current, eventId);
+    const row =
+      getEventElementById(scrollRef.current, eventId) ??
+      (restoreOffset !== undefined ? getThreadRestoreRow?.(eventId) : undefined);
     if (row) {
       scrollToElement(row, {
         align: startsAtTop ? 'start' : 'center',
@@ -485,6 +490,7 @@ const useThreadJumpTarget = (o: Options) => {
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
     bottomFollow,
+    getThreadRestoreRow,
     pendingThreadOpenTick,
     threadUserScrolled,
     scrollRef,

@@ -1579,12 +1579,29 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomOverviewOrderActive: false,
     threadId,
   });
+  const getThreadRestoreRow = useCallback(
+    (id: string) => {
+      const index = threadEventIndexMap.get(id);
+      if (index === undefined) return null;
+      const anchorId = threadEvents[index]?.getId();
+      const audit = anchorId ? silentRuns?.breaks.get(anchorId)?.audit : undefined;
+      // A detached audit can replace the saved wake while the reader is away.
+      if (!audit?.runs.some(({ wake }) => wake?.event.getId() === id)) return null;
+      return (
+        scrollRef.current?.querySelector<HTMLElement>(
+          `[data-index="${index + threadLeadingOffset}"] [data-silent-run-break]`
+        ) ?? null
+      );
+    },
+    [scrollRef, silentRuns, threadEventIndexMap, threadEvents, threadLeadingOffset]
+  );
   const { placingThreadRestore } = useRoomFocusScrollController({
     ...timelineFocusBase(env, room, scroll, list, feature),
     cancelRowJump,
     focusItem,
     threadTargets: session.targets,
     pendingThreadOpenTick: session.snapshot.targetRevision,
+    getThreadRestoreRow: restoring ? getThreadRestoreRow : undefined,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
     scrollToElement,
