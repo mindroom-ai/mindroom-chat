@@ -1765,6 +1765,7 @@ test('server: paginates a complete thread and serves recursive relations, detach
     ],
     latest
   );
+  assert.deepEqual(await api(`/event/${encodeURIComponent(latest.event_id)}`), latest);
   assert.deepEqual(await api(`/event/${encodeURIComponent(redacted.event_id)}`), redacted);
   assert.deepEqual((await api('/messages?dir=f')).chunk, [first, last, redacted]);
   const context = await api(`/context/${encodeURIComponent(target.event_id)}?limit=0`);

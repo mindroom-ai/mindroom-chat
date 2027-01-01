@@ -348,6 +348,17 @@ function createRoomStore(initRoom, userId) {
     return { ...ev, unsigned: { ...ev.unsigned, 'm.relations': replacements } };
   };
 
+  // A homeserver also returns an edit that the capture holds only inside the edited message.
+  const findEvent = (id) => {
+    const found = eventsById.get(id);
+    if (found) return found;
+    for (const { unsigned } of eventsById.values()) {
+      const edit = unsigned?.['m.relations']?.['m.replace'];
+      if (edit?.event_id === id) return redactEdit(edit);
+    }
+    return undefined;
+  };
+
   const decorateEvent = (ev) => {
     if (!isRecord(ev) || !ev.event_id) return ev;
     let out = withEditBundle(ev);
@@ -389,6 +400,7 @@ function createRoomStore(initRoom, userId) {
     unreadThreadNotifications: initRoom.unreadThreadNotifications ?? {},
     ingestEvent,
     ingestState,
+    findEvent,
     decorateEvent,
   };
 }
@@ -1307,7 +1319,7 @@ export async function startReplayServer(options = {}) {
         }
 
         if (rest.startsWith('event/')) {
-          const ev = store.eventsById.get(dec(rest.slice('event/'.length)));
+          const ev = store.findEvent(dec(rest.slice('event/'.length)));
           return ev
             ? json(200, store.decorateEvent(ev))
             : json(404, { errcode: 'M_NOT_FOUND', error: 'Not found' });
