@@ -36,6 +36,7 @@ Use `corner.composer` for the shared 16px outer corners of the editor, its stack
 Keep intentional pills (switches, tags, and badges), identity and media shapes, and square edges where a surface meets the window or another pane.
 
 Where controls visibly nest in a surface, the outside radius should include the inset between their edges. The floating thread filter bar has 8px buttons and a nominal 9px inset (8px padding and a 1px border), giving it a 17px corner. Compact menus keep their 14px shell and 10px rows. Keep one shape across the surface, its glass rim, and any matching swipe or split-control edges.
+Match the painted edges and corners of a drop or snap preview to the surface it will open.
 
 `<Surface>` defaults to `level="overlay"`, with a 20px (`1.25rem`) radius in all appearances. The radius has zero specificity, so any single class can override it, including with `border-radius: 0`. The `panel` and `control` levels have no default radius.
 

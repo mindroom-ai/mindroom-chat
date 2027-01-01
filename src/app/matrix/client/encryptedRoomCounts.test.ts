@@ -438,22 +438,31 @@ describe('unread counts of an encrypted room', () => {
     }
   );
 
-  it('recounts decryptions settling in different microtasks once', async () => {
+  it('recounts now and then while a backlog decrypts, and at once for any other change', async () => {
     const f = await fixture(true);
     await f.deliver([encrypted(ROOT, ME, 1), encrypted('$encrypted', CUSTOM_AGENT, 2)]);
     const event = f.find('$encrypted');
-    const threads = vi.spyOn(f.mx.getRoom(ROOM)!, 'getThreads');
-    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    const recounts = vi.spyOn(f.room(), 'getThreads');
+    // Every recount takes 25 ms.
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 25));
+    f.mx.emit(ClientEvent.Event, event);
     await Promise.resolve();
-    f.mx.emit(MatrixEventEvent.Decrypted, event);
-    await settle();
-    expect(threads).toHaveBeenCalledTimes(1);
+    expect(recounts).toHaveBeenCalledTimes(1);
 
-    // A receipt or a new event does not wait for the decryption's later count.
+    for (let i = 0; i < 5; i += 1) {
+      f.mx.emit(MatrixEventEvent.Decrypted, event);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+    expect(recounts).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(recounts).toHaveBeenCalledTimes(2));
+
     f.mx.emit(MatrixEventEvent.Decrypted, event);
     f.mx.emit(ClientEvent.Event, event);
     await Promise.resolve();
-    expect(threads).toHaveBeenCalledTimes(2);
+    expect(recounts).toHaveBeenCalledTimes(3);
   });
 
   it('count a reply that finished after the reader left it, once', async () => {

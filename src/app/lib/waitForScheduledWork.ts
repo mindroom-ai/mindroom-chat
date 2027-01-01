@@ -1,24 +1,24 @@
-/** Wait for work scheduled for a later task, cancelling it if the owner leaves. */
+/** Wait for a later task, resolving true if it runs or false if abort cancels it. */
 export const waitForScheduledWork = (
   signal: AbortSignal,
   schedule: (run: () => void) => () => void
-): Promise<void> => {
-  if (signal.aborted) return Promise.resolve();
+): Promise<boolean> => {
+  if (signal.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
-    const done = () => {
+    const done = (ran: boolean) => {
       signal.removeEventListener('abort', abort);
-      resolve();
+      resolve(ran);
     };
     const abort = () => {
       cancel();
-      done();
+      done(false);
     };
-    const cancel = schedule(done);
+    const cancel = schedule(() => done(true));
     signal.addEventListener('abort', abort, { once: true });
   });
 };
 
-export const abortableDelay = (ms: number, signal: AbortSignal): Promise<void> =>
+export const abortableDelay = (ms: number, signal: AbortSignal): Promise<boolean> =>
   waitForScheduledWork(signal, (run) => {
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
