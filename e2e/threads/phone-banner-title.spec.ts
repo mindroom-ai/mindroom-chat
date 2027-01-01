@@ -982,10 +982,18 @@ const checkCrampedReply = async (
     await draft.tap();
     await expect(chrome).toBeHidden();
   }
-  await page.locator('[data-thread-header-scroller]').evaluate((scroller) => {
-    scroller.scrollTop = 0;
-  });
+  await expect(draft).toBeFocused();
+  const scroller = page.locator('[data-thread-header-scroller]');
   const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
+  await expect
+    .poll(async () => {
+      await scroller.evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      await settlePaint(page);
+      return jump.isVisible();
+    })
+    .toBe(true);
   await jump.tap();
   await expect(jump).toBeHidden();
   await expect(draft).toBeFocused();
