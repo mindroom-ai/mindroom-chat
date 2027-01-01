@@ -42,7 +42,7 @@ export function useMobileKeyboardViewportFix(): void {
     let animationFrameId: number | undefined;
     let settleTimeoutId: number | undefined;
     let keyboardGeometryActive = false;
-    let nativeLayoutHeightForced = false;
+    let nativeLayoutMode: 'normal' | 'rotation' | 'rest' = 'normal';
     let retainWithoutFocusForQueuedFrame = false;
     let disposed = false;
     let restingHeight = 0;
@@ -125,7 +125,8 @@ export function useMobileKeyboardViewportFix(): void {
         portraitAtRest &&
         unzoomed &&
         viewportMatchesLayout &&
-        (layoutShrunk || (!nativeLayoutHeightForced && layoutStillFullHeight))
+        nativeLayoutMode !== 'rest' &&
+        (layoutShrunk || (nativeLayoutMode === 'normal' && layoutStillFullHeight))
       ) {
         markPhoneReply(
           editorFocused
@@ -136,7 +137,7 @@ export function useMobileKeyboardViewportFix(): void {
         );
       } else markPhoneReply(null);
 
-      if (nativeLayoutHeightForced) {
+      if (nativeLayoutMode !== 'normal') {
         keyboardGeometryActive = false;
         if (layoutHeight !== undefined) {
           document.documentElement.style.setProperty(APP_HEIGHT, `${layoutHeight}px`);
@@ -208,21 +209,26 @@ export function useMobileKeyboardViewportFix(): void {
     };
 
     const forceNativeLayoutHeight = () => {
-      nativeLayoutHeightForced = true;
+      nativeLayoutMode = 'rest';
       scheduleSync();
     };
 
     const startNativeKeyboardShow = () => {
-      nativeLayoutHeightForced = false;
+      nativeLayoutMode = 'normal';
       scheduleSync();
     };
 
     const handleFocusIn = () => {
-      if (nativePlatform) nativeLayoutHeightForced = false;
+      if (nativePlatform) nativeLayoutMode = 'normal';
       scheduleSync();
     };
 
-    const handleOrientationOrPageShow = nativePlatform ? forceNativeLayoutHeight : scheduleSync;
+    const handleOrientationChange = () => {
+      // Rotation alone cannot undo a native dismissal or pageshow reset.
+      if (nativePlatform && nativeLayoutMode === 'normal') nativeLayoutMode = 'rotation';
+      scheduleSync();
+    };
+    const handlePageShow = nativePlatform ? forceNativeLayoutHeight : scheduleSync;
 
     const addKeyboardListener = (promise: Promise<PluginListenerHandle>) => {
       void promise
@@ -241,8 +247,8 @@ export function useMobileKeyboardViewportFix(): void {
     visualViewport.addEventListener('resize', scheduleSync);
     visualViewport.addEventListener('scroll', scheduleSync);
     window.addEventListener('resize', scheduleSync);
-    window.addEventListener('orientationchange', handleOrientationOrPageShow);
-    window.addEventListener('pageshow', handleOrientationOrPageShow);
+    window.addEventListener('orientationchange', handleOrientationChange);
+    window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('focusin', handleFocusIn);
     window.addEventListener('focusout', scheduleSync);
     window.addEventListener('pointerdown', startReplyPress, true);
@@ -265,8 +271,8 @@ export function useMobileKeyboardViewportFix(): void {
       visualViewport.removeEventListener('resize', scheduleSync);
       visualViewport.removeEventListener('scroll', scheduleSync);
       window.removeEventListener('resize', scheduleSync);
-      window.removeEventListener('orientationchange', handleOrientationOrPageShow);
-      window.removeEventListener('pageshow', handleOrientationOrPageShow);
+      window.removeEventListener('orientationchange', handleOrientationChange);
+      window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('focusin', handleFocusIn);
       window.removeEventListener('focusout', scheduleSync);
       window.removeEventListener('pointerdown', startReplyPress, true);
