@@ -1,5 +1,4 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import type { CachedMetaRecord } from '../../src/app/event-store/cache/db/cacheStoreSchema';
 import { loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -16,10 +15,15 @@ import {
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
-import { readJoinedRoomFromSavedSync } from '../helpers/storage';
+import {
+  ALL_THREADS_LOCATION_KEY,
+  readCache,
+  readCheckpointRow,
+  readJoinedRoomFromSavedSync,
+} from '../helpers/storage';
+import { settlePaint } from '../helpers/threadHistory';
 
 const LIST = '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-space-threads-list]';
-const LOCATION = '__allThreadsLocation|__allThreads';
 const SHOTS = process.env.ALL_THREADS_REOPEN_SHOTS;
 const PASSWORD = 'synthetic-thread-reopen';
 const REPLIES = [37, 34];
@@ -112,40 +116,6 @@ const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
-const readCache = (page: Page, key?: string) =>
-  page.evaluate(async (metaKey) => {
-    const { name } =
-      (await indexedDB.databases()).find(({ name }) => name?.includes('mindroom-cache')) ?? {};
-    if (!name) return undefined;
-    const result = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    const db = await result(indexedDB.open(name));
-    try {
-      if (metaKey?.endsWith('|__allThreads:')) {
-        const range = IDBKeyRange.bound(metaKey, `${metaKey}\uffff`);
-        const rows = await result<CachedMetaRecord[]>(
-          db.transaction('meta').objectStore('meta').getAll(range)
-        );
-        return { facts: rows.flatMap((row) => row.fact ?? []) };
-      }
-      if (metaKey) {
-        const row = await result(db.transaction('meta').objectStore('meta').get(metaKey));
-        return { row: row as CachedMetaRecord | undefined };
-      }
-      const stores = Array.from(db.objectStoreNames);
-      const tx = db.transaction(stores);
-      const rows = await Promise.all(stores.map((store) => result(tx.objectStore(store).getAll())));
-      return { text: JSON.stringify(rows) };
-    } finally {
-      db.close();
-    }
-  }, key);
-
-const readCheckpointRow = async (page: Page, key: string) => (await readCache(page, key))?.row;
-
 const holdMatrix = async (context: BrowserContext) => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
@@ -186,18 +156,15 @@ const tagThread = (reader: DisposableUser, roomId: string, rootId: string, name:
     { set_by: reader.userId, set_at: new Date().toISOString() }
   );
 
-const afterPaint = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
-  );
-
 test.use({
   viewport: { width: 390, height: 844 },
   isMobile: true,
   hasTouch: true,
   reducedMotion: 'reduce',
   serviceWorkers: 'block',
+  screenshot: 'off',
+  trace: 'off',
+  video: 'off',
 });
 
 test(
@@ -282,13 +249,15 @@ test(
     expect(warm.keys.length).toBeGreaterThan(1);
     expect(warm.scrollTop).toBeGreaterThan(2000);
     await expect
-      .poll(async () => (await readCheckpointRow(page, LOCATION))?.allThreads?.location)
+      .poll(
+        async () => (await readCheckpointRow(page, ALL_THREADS_LOCATION_KEY))?.allThreads?.location
+      )
       .toMatchObject({
         scrollTop: warm.scrollTop,
         anchors: warm.keys.map((rootId) => ({ rootId })),
       });
     await shot(page, 'warm');
-    const savedPosition = await readCheckpointRow(page, LOCATION);
+    const savedPosition = await readCheckpointRow(page, ALL_THREADS_LOCATION_KEY);
     await test.info().attach('saved-position', {
       body: JSON.stringify(savedPosition ?? null),
       contentType: 'application/json',
@@ -334,7 +303,7 @@ test(
         .tap();
       await expect(cold).toHaveURL(/\/threads\//);
       await expect(cold.locator(LIST)).toBeVisible();
-      await afterPaint(cold);
+      await settlePaint(cold);
       const beforeRefresh = await readFrames(cold);
       const returned = beforeRefresh.at(-1)!;
       await test.info().attach('offline-return', {
@@ -412,10 +381,7 @@ test.describe('Encrypted All threads', () => {
     test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
     test.setTimeout(180_000);
     const reader = await registerDisposableUser(`sealed_${Date.now().toString(36)}`, PASSWORD);
-    const { rows, roomId } = await seedEncryptedThreads(page, reader, QUERY);
-    const hits = rows
-      .filter(({ root, reply }) => root.includes(QUERY) || reply.includes(QUERY))
-      .reverse();
+    const { rows, roomId, hits } = await seedEncryptedThreads(page, reader, QUERY);
     const total = String(hits.length);
 
     const list = page.locator(LIST);
@@ -437,7 +403,8 @@ test.describe('Encrypted All threads', () => {
     await list.evaluate((view) => {
       view.scrollTop = ((view.scrollHeight - view.clientHeight) * 2) / 3;
     });
-    const position = async () => (await readCheckpointRow(page, LOCATION))?.allThreads?.location;
+    const position = async () =>
+      (await readCheckpointRow(page, ALL_THREADS_LOCATION_KEY))?.allThreads?.location;
     await expect.poll(async () => (await position())?.scrollTop).toBeGreaterThan(0);
 
     const savedSync = () => readJoinedRoomFromSavedSync(page, roomId);
@@ -467,7 +434,7 @@ test.describe('Encrypted All threads', () => {
       expect(anchors).not.toContain(id);
       expect(timeline.includes(id) || timeline.includes(replyId)).toBe(false);
     }
-    await afterPaint(page);
+    await settlePaint(page);
     const warm = (await readFrames(page)).at(-1)!;
     const start = hits.findIndex(({ id }) => id === warm.keys[0]);
     expect(start).toBeGreaterThan(0);
@@ -507,7 +474,7 @@ test.describe('Encrypted All threads', () => {
       await banner.getByRole('button', { name: 'Back', exact: true }).click();
       await expect(cold).toHaveURL(/\/threads\//);
       await expect(card).toBeInViewport();
-      await afterPaint(cold);
+      await settlePaint(cold);
       checkView((await readFrames(cold)).at(-1)!);
 
       // The two oldest hits, one in each field, are outside both sync and the saved viewport.
@@ -536,7 +503,7 @@ test.describe('Encrypted All threads', () => {
       gate.release();
       await synced;
       await expect(card).toContainText('blooming');
-      await afterPaint(cold);
+      await settlePaint(cold);
       checkView((await readFrames(cold)).at(-1)!);
       await expect(threadSearch(cold)).toHaveValue(QUERY);
     } finally {

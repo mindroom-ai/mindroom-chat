@@ -1,5 +1,6 @@
 import { Page } from '@playwright/test';
 import type { IJoinedRoom, ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
+import type { CachedMetaRecord } from '../../src/app/event-store/cache/db/cacheStoreSchema';
 import { readSessionStore } from './accounts';
 
 type SessionLike = {
@@ -26,6 +27,49 @@ const UNIFIED_CACHE_DB = 'mindroom-cache';
 
 export const getThreadSummaryCacheDbName = (sessionId: string): string =>
   `${UNIFIED_CACHE_DB}${SESSION_DB_PREFIX}${sessionId}`;
+
+export const ALL_THREADS_LOCATION_KEY = '__allThreadsLocation|__allThreads';
+
+export const readCache = (page: Page, key?: string) =>
+  page.evaluate(
+    async ({ metaKey, prefix }) => {
+      const name = (await indexedDB.databases()).find(({ name }) => name?.startsWith(prefix))?.name;
+      if (!name) return undefined;
+      const result = <T>(request: IDBRequest<T>) =>
+        new Promise<T>((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const db = await result(indexedDB.open(name));
+      try {
+        if (metaKey?.endsWith('|__allThreads:')) {
+          const range = IDBKeyRange.bound(metaKey, `${metaKey}\uffff`);
+          const rows = await result<CachedMetaRecord[]>(
+            db.transaction('meta').objectStore('meta').getAll(range)
+          );
+          return { facts: rows.flatMap((row) => row.fact ?? []) };
+        }
+        if (metaKey) {
+          const row = await result<CachedMetaRecord | undefined>(
+            db.transaction('meta').objectStore('meta').get(metaKey)
+          );
+          return { row };
+        }
+        const stores = Array.from(db.objectStoreNames);
+        const tx = db.transaction(stores);
+        const rows = await Promise.all(
+          stores.map((store) => result(tx.objectStore(store).getAll()))
+        );
+        return { text: JSON.stringify(rows) };
+      } finally {
+        db.close();
+      }
+    },
+    { metaKey: key, prefix: `${UNIFIED_CACHE_DB}${SESSION_DB_PREFIX}` }
+  );
+
+export const readCheckpointRow = async (page: Page, key: string) =>
+  (await readCache(page, key))?.row;
 
 export const createIndexedDbNames = async (page: Page, names: string[]): Promise<void> => {
   await page.evaluate(async (dbNames) => {

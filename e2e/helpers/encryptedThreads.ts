@@ -63,5 +63,6 @@ export const seedEncryptedThreads = async (
     await expect(roomViewSwitch(page)).toHaveAttribute('aria-pressed', 'true');
     rows.push({ id, root, replyId, reply });
   }
-  return { rows, roomId };
+  const hits = rows.filter(({ root, reply }) => root.includes(query) || reply.includes(query));
+  return { rows, roomId, hits: hits.reverse() };
 };

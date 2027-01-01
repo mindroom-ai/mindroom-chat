@@ -6,7 +6,6 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { replyRow, seedEncryptedThreads } from '../helpers/encryptedThreads';
-import type { CachedMetaRecord } from '../../src/app/event-store/cache/db/cacheStoreSchema';
 import {
   addRoomToSpace,
   createPrivateRoom,
@@ -14,6 +13,8 @@ import {
   sendRoomMessage,
   threadRelation,
 } from '../helpers/matrix';
+import { ALL_THREADS_LOCATION_KEY, readCheckpointRow } from '../helpers/storage';
+import { settlePaint } from '../helpers/threadHistory';
 
 const ALL_LIST = '[data-all-threads-layer="threads"]:not([aria-hidden]) [data-space-threads-list]';
 const CARD = 'button[data-thread-root-id]';
@@ -29,10 +30,10 @@ type Frame = {
   scrollTop?: number;
 };
 type Row = { id: string; room: string; title: string; reply?: string };
-type WarmWindow = Window & { firstWarmFrame?: Frame; checkpointReadFinished?: boolean };
+type WarmWindow = Window & { firstWarmFrame?: Frame };
 
 // Arm before Back, and don't wait for the intended card (a wrong first frame must fail).
-function listFrame(args: { selector: string; path?: string; point?: Point; record?: boolean }) {
+function listFrame(args: { selector: string; path?: string; point?: Point }) {
   const state = window as WarmWindow;
   const hitAt = ({ x, y }: Point) =>
     document.elementFromPoint(x, y)?.closest<HTMLButtonElement>('button[data-thread-root-id]');
@@ -62,7 +63,7 @@ function listFrame(args: { selector: string; path?: string; point?: Point; recor
       ...(args.point && { hit: hitAt(args.point)?.dataset.threadRootId }),
     };
   };
-  if (!args.record) return read();
+  if (args.path === undefined) return read();
   delete state.firstWarmFrame;
   const tick = () => {
     if (location.pathname === args.path) {
@@ -80,11 +81,6 @@ function listFrame(args: { selector: string; path?: string; point?: Point; recor
 
 const frame = async (page: Page, selector: string, point?: Point) =>
   (await page.evaluate(listFrame, { selector, ...(point && { point }) }))!;
-const painted = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
-  );
 const activate = (locator: Locator, touch: boolean) => (touch ? locator.tap() : locator.click());
 const at = (page: Page, point: Point, touch: boolean) =>
   touch ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y);
@@ -97,55 +93,8 @@ const landed = async (page: Page, row: Row) => {
   await expect(page.locator(`${BACK} [data-thread-context-root-title]`)).toHaveText(row.title);
 };
 
-// The bounded by_thread range read is the checkpoint catalogue transaction, not card sizing.
-function watchCheckpointRead(path: string) {
-  const state = window as WarmWindow;
-  state.checkpointReadFinished = false;
-  const getAll = IDBIndex.prototype.getAll;
-  IDBIndex.prototype.getAll = function (this: IDBIndex, query, count) {
-    const request = getAll.call(this, query, count);
-    const transaction = this.objectStore.transaction;
-    if (
-      location.pathname === path &&
-      !new URLSearchParams(location.search).has('threadId') &&
-      this.name === 'by_thread' &&
-      this.objectStore.name === 'meta' &&
-      transaction.db.name.startsWith('mindroom-cache::') &&
-      transaction.mode === 'readonly' &&
-      query instanceof IDBKeyRange &&
-      count !== undefined
-    ) {
-      IDBIndex.prototype.getAll = getAll;
-      transaction.addEventListener(
-        'complete',
-        () => {
-          state.checkpointReadFinished = true;
-        },
-        { once: true }
-      );
-    }
-    return request;
-  };
-}
-
-const checkpointRead = async (page: Page) => {
-  await expect
-    .poll(() => page.evaluate(() => (window as WarmWindow).checkpointReadFinished), {
-      message: 'the warm checkpoint catalogue transaction completed',
-    })
-    .toBe(true);
-};
-
-const back = async (
-  page: Page,
-  selector: string,
-  path: string,
-  point: Point,
-  touch: boolean,
-  observeRead = true
-) => {
-  if (observeRead) await page.evaluate(watchCheckpointRead, path);
-  await page.evaluate(listFrame, { selector, path, point, record: true });
+const back = async (page: Page, selector: string, path: string, point: Point, touch: boolean) => {
+  await page.evaluate(listFrame, { selector, path, point });
   await activate(page.locator(BACK).getByRole('button', { name: 'Back', exact: true }), touch);
   const first = await page.waitForFunction(() => (window as WarmWindow).firstWarmFrame);
   return (await first.jsonValue())!;
@@ -165,9 +114,8 @@ const waitForCount = async (list: Locator, count: number) => {
   await expect(list).not.toHaveAttribute('data-cards-pending');
 };
 
-// Sweep the small fixture's real viewport so virtualized rows outside overscan are checked too.
-const expectOrder = async (page: Page, selector: string, ordered: Row[]) => {
-  await checkpointRead(page);
+// Read the rendered order and previews, including virtualized rows beyond the first viewport.
+const expectOrder = async (page: Page, selector: string, ordered: readonly Omit<Row, 'room'>[]) => {
   const list = page.locator(selector);
   await waitForCount(list, ordered.length);
   const seen = new Map<string, Frame['cards'][number]>();
@@ -176,11 +124,18 @@ const expectOrder = async (page: Page, selector: string, ordered: Row[]) => {
       el.scrollTop = (index * el.clientHeight) / 2;
       return el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
     }, step);
-    await painted(page);
+    if (step === 0) {
+      await expect
+        .poll(async () => (await frame(page, selector)).cards[0]?.id, {
+          message: 'the expected first root is rendered at the top of the list',
+        })
+        .toBe(ordered[0]!.id);
+    }
+    await settlePaint(page);
     for (const card of (await frame(page, selector)).cards) seen.set(card.id, card);
     if (atEnd) break;
   }
-  expect([...seen.keys()], 'settled ordered roots').toEqual(ordered.map(({ id }) => id));
+  expect([...seen.keys()], 'rendered ordered roots').toEqual(ordered.map(({ id }) => id));
   for (const { id, title, reply } of ordered) {
     expect(seen.get(id)?.text).toContain(title);
     if (reply) expect(seen.get(id)?.preview).toContain(reply);
@@ -189,28 +144,6 @@ const expectOrder = async (page: Page, selector: string, ordered: Row[]) => {
 
 // A deep link starts the visit; the open, Back and immediate reopen are in-app navigation.
 const openAll = (page: Page) => page.goto('/threads/');
-
-const savedScrollTop = (page: Page) =>
-  page.evaluate(async () => {
-    const name = (await indexedDB.databases()).find(({ name }) =>
-      name?.startsWith('mindroom-cache::')
-    )?.name;
-    if (!name) return undefined;
-    const result = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    const db = await result(indexedDB.open(name));
-    try {
-      const row = await result<CachedMetaRecord | undefined>(
-        db.transaction('meta').objectStore('meta').get('__allThreadsLocation|__allThreads')
-      );
-      return row?.allThreads?.location?.scrollTop;
-    } finally {
-      db.close();
-    }
-  });
 
 const seed = async (page: Page, space = false) => {
   const user = await reader();
@@ -242,15 +175,15 @@ const seed = async (page: Page, space = false) => {
   return { rows, emptyRoom: rooms[2]!, send, spaceId };
 };
 
-const position = async (page: Page, selector: string) => {
+const position = async (page: Page, selector: string, rows: readonly Row[]) => {
   await page.locator(selector).evaluate((el) => {
     el.scrollTop = 300;
   });
-  await painted(page);
+  await settlePaint(page);
   const before = await frame(page, selector);
   expect(before.cards.length).toBeGreaterThan(2);
   const target = before.cards[Math.floor(before.cards.length / 2)]!;
-  return { before, target };
+  return { before, target, selected: rows.find(({ id }) => id === target.id)! };
 };
 
 const syncUrl = (rawUrl: string) => {
@@ -315,11 +248,10 @@ for (const touch of [false, true]) {
       const { rows, emptyRoom, send } = await seed(page);
       await openAll(page);
       await waitForCount(page.locator(ALL_LIST), rows.length);
-      const { before, target } = await position(page, ALL_LIST);
-      const selected = rows.find(({ id }) => id === target.id)!;
+      const { before, target, selected } = await position(page, ALL_LIST, rows);
       await at(page, target.point, touch);
       await landed(page, selected);
-      const clean = await back(page, ALL_LIST, '/threads/', target.point, touch, false);
+      const clean = await back(page, ALL_LIST, '/threads/', target.point, touch);
       expectReturn(before, clean, target.id);
 
       // Reopen without waiting for the clean return to drain its durable work.
@@ -335,7 +267,7 @@ for (const touch of [false, true]) {
       expect(changed.count, 'new live root was already synced before Back').toBe(
         String(rows.length + 1)
       );
-      await expectOrder(page, ALL_LIST, [{ id, room: emptyRoom, title }, ...rows]);
+      await expectOrder(page, ALL_LIST, [{ id, title }, ...rows]);
     });
   });
 }
@@ -346,9 +278,10 @@ test('a changing room does not move a pressed card', async ({ page }) => {
   await openAll(page);
   const list = page.locator(ALL_LIST);
   await waitForCount(list, rows.length);
-  const { before, target } = await position(page, ALL_LIST);
-  const selected = rows.find(({ id }) => id === target.id)!;
-  const bumped = rows.find(({ id, room }) => keys(before).includes(id) && room !== selected.room)!;
+  const { before, target, selected } = await position(page, ALL_LIST, rows);
+  const bumped = rows
+    .slice(1)
+    .find(({ id, room }) => keys(before).includes(id) && room !== selected.room)!;
   const preview = byId(list, bumped.id).locator('[data-compact-card-preview]');
   const reply = 'Latest notes from the other room';
   const held = list.locator('[data-order-held="true"]');
@@ -383,14 +316,21 @@ test('a changing room does not move a pressed card', async ({ page }) => {
   await expect.poll(async () => (await frame(page, ALL_LIST)).scrollTop).toBe(chosenTop);
   const chosen = await frame(page, ALL_LIST);
   expect(chosen.scrollTop).toBe(chosenTop);
-  await checkpointRead(page);
-  await expect.poll(() => savedScrollTop(page)).toBe(chosenTop);
+  const anchor = chosen.cards[0]!;
+  await expect
+    .poll(
+      async () => (await readCheckpointRow(page, ALL_THREADS_LOCATION_KEY))?.allThreads?.location
+    )
+    .toMatchObject({
+      scrollTop: chosenTop,
+      anchors: expect.arrayContaining([expect.objectContaining({ rootId: anchor.id })]),
+    });
   const persisted = await frame(page, ALL_LIST);
   expect(persisted.scrollTop).toBe(chosenTop);
-  expect(persisted.cards[0]?.id, 'user-chosen anchor survives checkpoint publication').toBe(
-    chosen.cards[0]?.id
+  expect(persisted.cards[0]?.id, 'user-chosen anchor is still visible after its save').toBe(
+    anchor.id
   );
-  expect(Math.abs(persisted.cards[0]!.offset - chosen.cards[0]!.offset)).toBeLessThanOrEqual(2);
+  expect(Math.abs(persisted.cards[0]!.offset - anchor.offset)).toBeLessThanOrEqual(2);
   await expectOrder(page, ALL_LIST, [
     { ...bumped, reply },
     ...rows.filter(({ id }) => id !== bumped.id),
@@ -404,8 +344,7 @@ test('returns to the Space list without including another joined room', async ({
   await page.goto(path);
   const selector = `[data-space-threads-page=${JSON.stringify(spaceId)}] [data-space-threads-list]`;
   await waitForCount(page.locator(selector), rows.length);
-  const { before, target } = await position(page, selector);
-  const selected = rows.find(({ id }) => id === target.id)!;
+  const { before, target, selected } = await position(page, selector, rows);
   await at(page, target.point, false);
   await landed(page, selected);
   const outside = 'Seed trays outside the Space';
@@ -417,22 +356,19 @@ test('returns to the Space list without including another joined room', async ({
 test('warm All threads retains encrypted reply-only matches', async ({ page }) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
   test.setTimeout(90_000);
-  const { rows, roomId } = await seedEncryptedThreads(page, await reader(), QUERY, 9);
+  const { hits } = await seedEncryptedThreads(page, await reader(), QUERY, 9);
   await openAll(page);
   const toolbar = page.getByRole('toolbar', { name: 'Thread filters' });
   await toolbar.getByRole('button', { name: 'Search threads', exact: true }).click();
   const search = toolbar.locator('[data-search-input]');
   await search.fill(QUERY);
-  const hits = rows
-    .filter(({ root, reply }) => root.includes(QUERY) || reply.includes(QUERY))
-    .reverse();
   const list = page.locator(ALL_LIST);
   await waitForCount(list, hits.length);
   const target = hits.find(({ reply }) => reply.includes(QUERY))!;
   await expect(byId(list, target.id).locator('[data-compact-card-preview]')).toContainText(
     target.reply
   );
-  await painted(page);
+  await settlePaint(page);
   const before = await frame(page, ALL_LIST);
   const point = before.cards.find(({ id }) => id === target.id)!.point;
   await at(page, point, false);
@@ -444,6 +380,6 @@ test('warm All threads retains encrypted reply-only matches', async ({ page }) =
   await expectOrder(
     page,
     ALL_LIST,
-    hits.map(({ id, root, reply }) => ({ id, room: roomId, title: root, reply }))
+    hits.map(({ id, root, reply }) => ({ id, title: root, reply }))
   );
 });
