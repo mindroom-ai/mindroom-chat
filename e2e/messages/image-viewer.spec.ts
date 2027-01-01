@@ -76,6 +76,20 @@ test.describe('quiet image viewer on phones', { tag: '@webkit' }, () => {
     await more(page).tap();
     await expect(page.getByRole('menuitem', { name: 'Next image' })).toHaveCount(0);
   });
+
+  test('one Fit image tap resets zoom and closes More', async ({ page }) => {
+    await page.goto('/e2e/fixtures/image-viewer.html?phone');
+    const image = page.getByRole('img', { name: 'Test image' });
+    await more(page).tap();
+    const menu = page.getByRole('menu');
+    await menu.getByRole('menuitem', { name: 'Zoom In' }).tap();
+    await expect(menu).toBeVisible();
+    await expect.poll(async () => (await transform(image)).scale).toBeCloseTo(1.2);
+
+    await fitPill(page).tap();
+    await expect.poll(() => transform(image)).toEqual({ scale: 1, x: 0, y: 0 });
+    await expect(menu).toBeHidden();
+  });
 });
 
 test.describe('image viewer touch gestures', () => {

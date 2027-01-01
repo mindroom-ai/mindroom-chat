@@ -10,6 +10,7 @@ const cornerTop = 'max(5px, var(--app-inset-top, env(safe-area-inset-top, 0px)))
 const cornerInset = `max(6px, ${safeInline})`;
 const cornerSize = 48;
 const gutter = `max(54px, 5.8dvh, calc(${safeBlock} + 49px))`;
+const topChrome = { zIndex: 3, insetBlockStart: cornerTop };
 
 export const Backdrop = style({
   background: '#0a0b0b',
@@ -158,8 +159,7 @@ export const ChromeButton = style([
 ]);
 
 export const Corner = style({
-  zIndex: 3,
-  insetBlockStart: cornerTop,
+  ...topChrome,
   selectors: {
     '&[data-corner="close"]': { insetInlineStart: cornerInset },
     '&[data-corner="more"]': { insetInlineEnd: cornerInset },
@@ -175,8 +175,7 @@ const fitStart = cornerSize + 4;
 const fitEnd = 2 * cornerSize + 4;
 export const Fit = style({
   position: 'absolute',
-  zIndex: 1,
-  insetBlockStart: cornerTop,
+  ...topChrome,
   insetInlineStart: `calc(${cornerInset} + ${fitStart}px)`,
   insetInlineEnd: `calc(${cornerInset} + ${fitEnd}px)`,
   marginInline: 'auto',

@@ -102,7 +102,17 @@ export function ImageViewerControls({
         <Icon size="100" src={Icons.Cross} aria-hidden />
       </button>
       {canZoom && zoom !== 1 && (
-        <KitButton ref={fitRef} className={css.Fit} size="sm" pill title={fitLabel} onClick={fit}>
+        <KitButton
+          ref={fitRef}
+          className={css.Fit}
+          size="sm"
+          pill
+          title={fitLabel}
+          onClick={() => {
+            if (menuOpen) closeMenu();
+            fit();
+          }}
+        >
           <span className={css.FitLabel}>{fitLabel}</span>
         </KitButton>
       )}
