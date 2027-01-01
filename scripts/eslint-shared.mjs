@@ -352,7 +352,7 @@ const LOGICAL_SIDES_IN_STYLE_PROPS = [
     message: LOGICAL_POSITION_MESSAGE,
   },
 ];
-const LOGICAL_SIDES_IN_STYLE_FILES = [
+export const LOGICAL_SIDES_IN_STYLE_FILES = [
   ...LOGICAL_SIDES,
   {
     selector: `${styleProperty(SIDE)}:not([value.type='ObjectExpression'])${NOT_SAFE_AREA}`,
