@@ -141,11 +141,12 @@ export const EditorGrid = style({
   gridTemplateColumns: 'auto minmax(0, 1fr) auto',
 });
 
+const twoTextLines = `calc(2 * ${config.lineHeight.T400} + ${textPaddingTop} + ${textPaddingBottom})`;
 const stackedText = {
   [textPaddingTop]: config.space.S300,
   [textPaddingBottom]: config.space.S100,
   [textPaddingInline]: config.space.S300,
-  [textMinHeight]: `calc(2 * ${config.lineHeight.T400} + ${textPaddingTop} + ${textPaddingBottom})`,
+  [textMinHeight]: twoTextLines,
 };
 
 // Keep the legacy short-viewport and short-room fallbacks outside the cramped reply mode.
@@ -283,6 +284,7 @@ export const EditorSlotBottom = style({
 export const EditorTextareaScroll = style({
   flexGrow: 1,
   minWidth: 0,
+  maxHeight: '50vh',
   paddingInline: fallbackVar(textPaddingInline, '0px'),
   // Over folds' Scroll, which always scrolls.
   selectors: { '&&': { overflowY: 'auto' } },
@@ -290,6 +292,12 @@ export const EditorTextareaScroll = style({
     'selector(::-webkit-scrollbar)': { scrollbarWidth: 'auto', scrollbarColor: 'auto' },
   },
 });
+
+// Keep the banner and job dock clear by capping long drafts against the room's visible height.
+globalStyle(
+  `${phoneThreadReply} [data-footer-of="thread"] ${EditorTextareaScroll}`,
+  crampedPhoneReply({ maxHeight: `max(${twoTextLines}, 25cqh)` })
+);
 
 // The text writes at the size of a message body (MessageTextBody's T400), so it keeps its size
 // from the composer to the thread.

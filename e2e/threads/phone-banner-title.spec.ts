@@ -960,6 +960,49 @@ const checkCrampedReply = async (
     await expect(placeholder).toHaveCSS('text-overflow', 'ellipsis');
     expect(await placeholder.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 
+    const scrollport = page.locator('[data-composer-editor-scrollport]');
+    const draftSize = () =>
+      scrollport.evaluate((element) => ({
+        height: element.clientHeight,
+        content: element.scrollHeight,
+      }));
+    await page.keyboard.insertText('Bring paper.');
+    await draft.press('Shift+Enter');
+    await page.keyboard.insertText('Bring tape.');
+    const twoLines = await draftSize();
+    expect(twoLines.height).toBe(twoLines.content);
+
+    await page.keyboard.insertText(` ${'Bring enough paper for every prototype. '.repeat(40)}`);
+    await settlePaint(page);
+    const longDraft = { ...(await replySpace(page)), ...(await draftSize()) };
+    const hitTargets = await Promise.all(
+      [
+        banner(page).getByRole('button', { name: 'Back', exact: true }),
+        banner(page).getByRole('button', { name: 'Thread options', exact: true }),
+        stop,
+        page.getByRole('button', { name: 'Send message', exact: true }),
+      ].map((button) =>
+        button.evaluate((element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        })
+      )
+    );
+    const scrolled = await scrollport.evaluate((element) => {
+      element.scrollTop = 0;
+      element.scrollTop = element.scrollHeight;
+      return element.scrollTop;
+    });
+    console.log(`draft space: ${JSON.stringify({ twoLines, longDraft, hitTargets, scrolled })}`);
+    expect(longDraft.gap, 'space for at least three message lines').toBeGreaterThanOrEqual(
+      (4 * 16 * zoom) / 100
+    );
+    expect(hitTargets).toEqual([true, true, true, true]);
+    expect(scrolled).toBeGreaterThan(0);
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
+    await expect(placeholder).toBeVisible();
+
     // On iOS, pressing a button can blur the editor before the click reaches it.
     await stop.evaluate((button) => {
       button.addEventListener(
