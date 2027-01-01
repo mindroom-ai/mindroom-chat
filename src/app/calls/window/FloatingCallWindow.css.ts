@@ -1,5 +1,6 @@
 import { globalStyle, style, styleVariants, type StyleRule } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import type { ResizeEdge } from './callWindowGeometry';
 
 // Above the page and its side panels, one under the incoming-call ring (1000 in
@@ -27,7 +28,7 @@ export const Box = style({
   // The border is drawn inside the placed box, so the window is exactly the stored size.
   boxSizing: 'border-box',
   border: `${config.borderWidth.B300} solid ${Background.ContainerLine}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.panel,
   // The rounded corners clip the call view's square ones.
   overflow: 'hidden',
   boxShadow: config.shadow.E400,
