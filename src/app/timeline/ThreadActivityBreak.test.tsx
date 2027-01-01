@@ -109,10 +109,12 @@ const renderActivity = (startOpen = false) => {
     initiallyOpen,
     rows,
     audits,
+    loadOlderAt,
   }: {
     initiallyOpen: boolean;
     rows: MatrixEvent[];
     audits: MatrixEvent[];
+    loadOlderAt?: number;
   }) {
     const { rows: events, view: auditView } = projectThreadSilentRuns(
       rows,
@@ -126,6 +128,7 @@ const renderActivity = (startOpen = false) => {
       room,
       timelineSetFor: () => timelineSet,
       isSkipped: () => false,
+      breakBefore: (_event, index) => index - 1 === loadOlderAt,
       protects: () => false,
       audits: auditView,
       completedWorkflows: completedWorkflowCandidates(
@@ -180,6 +183,8 @@ const renderActivity = (startOpen = false) => {
           silentRuns: auditView,
           showFirstDate: true,
           threadUnreadId: '$wake1',
+          threadLoadOlderAt: loadOlderAt,
+          threadLoadOlderNode: <button type="button">Load older</button>,
           turnFolds: { view, toggle: () => setOpen(!open) },
         })}
       </>
@@ -191,7 +196,8 @@ const renderActivity = (startOpen = false) => {
     mount: (
       initiallyOpen = startOpen,
       rows = [wake(1), workflow, wake(3)],
-      audits: MatrixEvent[] = []
+      audits: MatrixEvent[] = [],
+      loadOlderAt?: number
     ) =>
       render(
         <Provider store={jotai}>
@@ -202,7 +208,12 @@ const renderActivity = (startOpen = false) => {
               <PowerLevelsContextProvider value={getPowersLevelFromMatrixEvent()}>
                 <ManualExpansionStateContext value={manualExpansion}>
                   <MemoryRouter>
-                    <Timeline initiallyOpen={initiallyOpen} rows={rows} audits={audits} />
+                    <Timeline
+                      initiallyOpen={initiallyOpen}
+                      rows={rows}
+                      audits={audits}
+                      loadOlderAt={loadOlderAt}
+                    />
                   </MemoryRouter>
                 </ManualExpansionStateContext>
               </PowerLevelsContextProvider>
@@ -371,6 +382,24 @@ it.each([false, true])(
     expect(screen.getByText('Inspect sample 1.')).toBeTruthy();
   }
 );
+
+it('folds an audited PR wake with the next workflow immediately below Load older', () => {
+  const threadRoot = new MatrixEvent({
+    type: 'm.room.message',
+    room_id: ROOM,
+    sender: VIEWER,
+    event_id: root,
+    origin_server_ts: START,
+    content: { msgtype: 'm.text', body: 'Thread root' },
+  });
+  renderActivity().mount(false, [threadRoot, wake(1), workflow], [auditForWake1(1500)], 0);
+  const loadOlder = screen.getByRole('button', { name: 'Load older' });
+  const activity = screen.getByRole('button', { name: '1 PR update · 1 workflow' });
+  expect(
+    loadOlder.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Checked 1 update/ })).toBeNull();
+});
 
 it('keeps PR and workflow sections open when an older row becomes their first member', () => {
   const { mount } = renderActivity(true);

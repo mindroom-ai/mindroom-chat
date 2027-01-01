@@ -296,15 +296,29 @@ export const planQuietUpdates = (
     !auditRows.has(event.getId()!) && rules.isSkipped(event);
   const claimedWorkflowIds = new Set<string>();
   const claimedActivityIds = new Set<string>();
-  const activityPins = activityPinnedIds?.size
-    ? new Set([...(rules.pinnedIds ?? []), ...activityPinnedIds])
-    : rules.pinnedIds;
+  const activityPins = new Set([...(rules.pinnedIds ?? []), ...(activityPinnedIds ?? [])]);
+  if (completedWorkflows) {
+    for (const event of events) {
+      const id = event.getId();
+      // These hidden rows block adjacency themselves, rather than opening a new visible span.
+      if (
+        id &&
+        !isRowlessTimelineEvent(event) &&
+        isSkipped(event) &&
+        (event.isRedacted() ||
+          event.getType() === 'm.room.encrypted' ||
+          rules.protects(event, id) ||
+          !trusted(event.getSender()))
+      )
+        activityPins.add(id);
+    }
+  }
   const beforeOpeningUnread = (event: MatrixEvent) =>
     !!activityUnreadBoundary && compareThreadRenderOrder(event, activityUnreadBoundary) < 0;
   const activitySource = (event: MatrixEvent) =>
     auditFor(event.getId()!)?.runs[0]?.wake?.event ?? event;
   const readPr = (event: MatrixEvent): PrActivity | undefined => {
-    if (activityPins?.has(event.getId()!)) return undefined;
+    if (activityPins.has(event.getId()!)) return undefined;
     const wake = qualifiedRow(event, 'pr')?.wake;
     const pullRequest = routinePullRequest(wake);
     if (!wake || !pullRequest) return undefined;
@@ -327,14 +341,6 @@ export const planQuietUpdates = (
           // Compare source positions to the opening boundary, not projected audit IDs to candidates.
           contextFor: (event) =>
             `${new Date(event.getTs()).setHours(0, 0, 0, 0)}:${beforeOpeningUnread(activitySource(event))}:${rules.contextFor?.(event) ?? ''}`,
-          breakBefore: (event, index) =>
-            rules.breakBefore?.(event, index) ||
-            (!isRowlessTimelineEvent(event) &&
-              isSkipped(event) &&
-              (event.isRedacted() ||
-                event.getType() === 'm.room.encrypted' ||
-                rules.protects(event, event.getId()!) ||
-                !trusted(event.getSender()))),
         },
         1,
         (event, next, lastBarrier): ThreadActivityItem[] | undefined => {
@@ -349,7 +355,7 @@ export const planQuietUpdates = (
           if (audit) {
             if (
               audit.eventIds.some(
-                (member) => activityPins?.has(member) || rules.protects(event, member)
+                (member) => activityPins.has(member) || rules.protects(event, member)
               )
             )
               return undefined;

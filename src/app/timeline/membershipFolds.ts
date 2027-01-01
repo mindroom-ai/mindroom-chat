@@ -199,7 +199,8 @@ export const planFolds = <T>(
     const pinned = !!id && rules.pinnedIds?.has(id);
     if (pinned || rules.breakBefore?.(event, index)) {
       endRun();
-      barrier = index;
+      // A pin blocks this row; a structural seam keeps the first row on the new side.
+      barrier = pinned ? index : index - 1;
     }
     if (!id || pinned || isRowlessTimelineEvent(event) || rules.isSkipped(event)) continue;
     if (previous >= 0 && contextFor && contextFor(events[previous]!) !== contextFor(event))
