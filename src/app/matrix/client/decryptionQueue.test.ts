@@ -35,29 +35,52 @@ describe('queued decryption', () => {
   it('prioritizes the visible tail, bypasses live frames and yields despite a stalled request', async () => {
     const stalled = deferred<EventDecryptionResult>();
     const { backend, original } = setup((event) =>
-      event.getTs() === 9 ? stalled.promise : Promise.resolve(clear)
+      event.getTs() === 139 ? stalled.promise : Promise.resolve(clear)
     );
-    const visible = Array.from({ length: 10 }, (_, ts) => message(ts));
-    const backlog = Array.from({ length: 30 }, (_, i) => message(10 + ((i * 7) % 30)));
+    const visible = Array.from({ length: 140 }, (_, ts) => message(ts));
+    const backlog = Array.from({ length: 130 }, (_, i) => message(140 + ((i * 7) % 130)));
     const waiting = [...backlog, ...visible].map((event) => backend.decryptEvent(event));
     visible.forEach(prioritizeDecryption);
     const live = message(0, '$io.mindroom.live.test');
     await expect(backend.decryptEvent(live)).resolves.toBe(clear);
     expect(original.mock.calls.map(([event]) => event.getId())).toEqual([live.getId()]);
     await vi.advanceTimersToNextTimerAsync();
-    expect(original.mock.calls.flat()).toEqual([live, ...visible.slice(2).reverse()]);
+    expect(original.mock.calls.flat()).toEqual([live, ...visible.slice(12).reverse()]);
     await expect(waiting.at(-2)).resolves.toBe(clear);
-    const arrived = backend.decryptEvent(message(40));
+    const arrived = backend.decryptEvent(message(270));
+    await vi.advanceTimersByTimeAsync(249);
+    expect(original).toHaveBeenCalledTimes(129);
+    await vi.advanceTimersByTimeAsync(1);
+    // The rest of the visible rows go alone.
+    expect(original).toHaveBeenCalledTimes(141);
     await vi.runAllTimersAsync();
     await expect(arrived).resolves.toBe(clear);
     expect(original.mock.calls.map(([event]) => event.getTs())).toEqual([
       0,
-      ...Array.from({ length: 10 }, (_, i) => 9 - i),
-      40,
-      ...Array.from({ length: 30 }, (_, i) => 39 - i),
+      ...Array.from({ length: 140 }, (_, i) => 139 - i),
+      270,
+      ...Array.from({ length: 130 }, (_, i) => 269 - i),
     ]);
     stalled.resolve(clear);
     await Promise.all(waiting);
+  });
+
+  it('asks for a late visible event right after the batch that is running', async () => {
+    const running = deferred<EventDecryptionResult>();
+    const { backend, original } = setup(() => running.promise);
+    const backlog = Array.from({ length: 200 }, (_, ts) => backend.decryptEvent(message(ts + 1)));
+    await vi.advanceTimersToNextTimerAsync();
+    const late = message(0);
+    prioritizeDecryption(late);
+    backlog.push(backend.decryptEvent(late));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(original).toHaveBeenCalledTimes(128);
+    running.resolve(clear);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(original.mock.calls[128]).toEqual([late]);
+    await vi.runAllTimersAsync();
+    await Promise.all(backlog);
+    expect(original).toHaveBeenCalledTimes(201);
   });
 
   it('does not restore content to events redacted before or during decryption', async () => {
@@ -88,28 +111,28 @@ describe('queued decryption', () => {
     const result = deferred<EventDecryptionResult>();
     const { client, backend, original } = setup(() => result.promise);
     const waiting = Promise.allSettled(
-      Array.from({ length: 9 }, (_, ts) => backend.decryptEvent(message(ts)))
+      Array.from({ length: 129 }, (_, ts) => backend.decryptEvent(message(ts)))
     );
     await vi.advanceTimersToNextTimerAsync();
     closeClient(client);
     await vi.runAllTimersAsync();
-    expect(original).toHaveBeenCalledTimes(8);
+    expect(original).toHaveBeenCalledTimes(128);
     result.resolve(clear);
     // The oldest was still queued; the others had already reached crypto.
     expect((await waiting).map(({ status }) => status)).toEqual([
       'rejected',
-      ...Array<string>(8).fill('fulfilled'),
+      ...Array<string>(128).fill('fulfilled'),
     ]);
   });
 
   it('holds nothing back once the page is hidden and its timers run late', async () => {
     const { backend, original } = setup(() => Promise.resolve(clear));
-    const backlog = Array.from({ length: 20 }, (_, ts) => backend.decryptEvent(message(ts)));
+    const backlog = Array.from({ length: 200 }, (_, ts) => backend.decryptEvent(message(ts)));
     vi.stubGlobal('document', { visibilityState: 'hidden' });
-    await expect(backend.decryptEvent(message(20))).resolves.toBe(clear);
+    await expect(backend.decryptEvent(message(200))).resolves.toBe(clear);
     expect(original).toHaveBeenCalledTimes(1);
     await vi.advanceTimersToNextTimerAsync();
     await Promise.all(backlog);
-    expect(original).toHaveBeenCalledTimes(21);
+    expect(original).toHaveBeenCalledTimes(201);
   });
 });

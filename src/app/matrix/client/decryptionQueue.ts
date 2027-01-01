@@ -7,7 +7,9 @@ import { ClientStoppedError } from 'matrix-js-sdk/lib/errors';
 import { isPageHidden } from '../../lib/isPageHidden';
 import { isClientClosed, onClientClose } from './closeClient';
 
-const BATCH = 8;
+const BATCH = 128;
+/** A missing key can wait for the server's backup details: stop waiting for that batch. */
+const SLOW_BATCH_MS = 250;
 const onScreen = new WeakSet<MatrixEvent>();
 let priorityVersion = 0;
 
@@ -25,8 +27,9 @@ type Request = {
 };
 
 /**
- * Decrypts what is on screen first, then the newest events, and lets the page paint between
- * batches. Opening a room asks for thousands of decryptions that otherwise run back to back.
+ * Decrypts what is on screen first, then the newest events. Opening a room asks for thousands of
+ * decryptions, and crypto works through them in order, so a batch starts only after the last one:
+ * an event the screen asks for later goes next, and the page paints in between.
  */
 export const queueDecryption = (
   client: MatrixClient,
@@ -46,16 +49,31 @@ export const queueDecryption = (
       );
       sortedVersion = priorityVersion;
     }
-    const batch = queued.splice(isPageHidden() ? 0 : -BATCH).reverse();
-    // Not awaited: a decryption without its key can wait for the key backup.
-    timer = queued.length ? setTimeout(pump, 0) : undefined;
-    batch.forEach(({ event, resolve }) =>
-      resolve(
-        event.isRedacted()
-          ? { clearEvent: { type: event.getWireType(), content: {} } }
-          : decrypt(event)
-      )
+    // What the screen waits for goes alone: crypto finishes the events of a batch together.
+    const start = Math.max(
+      0,
+      queued.findIndex(({ event }) => onScreen.has(event)),
+      queued.length - BATCH
     );
+    const batch = queued.splice(isPageHidden() ? 0 : start).reverse();
+    if (!batch.length) {
+      timer = undefined;
+      return;
+    }
+    const slow = setTimeout(pump, SLOW_BATCH_MS);
+    timer = slow;
+    const running = batch.map(({ event, resolve }) => {
+      const result = event.isRedacted()
+        ? { clearEvent: { type: event.getWireType(), content: {} } }
+        : decrypt(event);
+      resolve(result);
+      return result;
+    });
+    void Promise.allSettled(running).then(() => {
+      if (timer !== slow) return;
+      clearTimeout(slow);
+      timer = setTimeout(pump, 0);
+    });
   };
 
   crypto.decryptEvent = (event) => {

@@ -49,7 +49,7 @@ export const THREAD_FIRST_PAINT_CAP_MS = 600;
 /** The last rows whose long texts load before the first paint, so they mount whole. */
 const FIRST_PAINT_LONG_TEXT_ROWS = 10;
 /** Newest replies in one piece that fill a screen: what loads above them is out of view. */
-const SCREEN_REPLIES = 20;
+export const SCREEN_REPLIES = 20;
 /** Do not speculatively retain every parsed sidecar in a large thread. */
 const MAX_WARM_LONG_TEXTS = 32;
 

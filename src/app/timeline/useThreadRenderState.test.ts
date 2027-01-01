@@ -614,7 +614,7 @@ describe('useThreadRenderState', () => {
   it('holds an encrypted cached tail until its rows and applied edit settle', async () => {
     const root = makeMessageEvent('$root', 0);
     const eventAt = (ts: number) => makeThreadReplyEvent(`$reply-${ts}`, ts, '$root');
-    const replies = Array.from({ length: 12 }, (_, i) => eventAt(i + 1));
+    const replies = Array.from({ length: 22 }, (_, i) => eventAt(i + 1));
     const pending = replies.slice(2).map(
       (event) =>
         new MatrixEvent({
@@ -623,7 +623,7 @@ describe('useThreadRenderState', () => {
         })
     );
     const edit = new MatrixEvent({
-      ...makeEditEvent('$edit', 15, '$reply-12').event,
+      ...makeEditEvent('$edit', 25, '$reply-22').event,
       type: EventType.RoomMessageEncrypted,
     });
     pending.at(-1)?.makeReplaced(edit);
@@ -669,7 +669,7 @@ describe('useThreadRenderState', () => {
         ownThreadEvents: [],
         threadInitialRenderMode: 'loading',
       });
-      expect(getSnapshot().getThreadRenderEvents('$root')).toHaveLength(13);
+      expect(getSnapshot().getThreadRenderEvents('$root')).toHaveLength(23);
       await act(async () => {
         unseal.resolve();
         await Promise.all(pending.map((event) => attempts.get(event)));
@@ -684,7 +684,7 @@ describe('useThreadRenderState', () => {
 
       vi.useFakeTimers();
       const newest = new MatrixEvent({
-        ...eventAt(20).event,
+        ...eventAt(30).event,
         type: EventType.RoomMessageEncrypted,
       });
       act(() => getSnapshot().setSupplementalThreadEvents('$root', [newest]));

@@ -49,7 +49,7 @@ import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 import { prioritizeDecryption } from '../matrix/client/decryptionQueue';
 import { isFirstDecryptionPending } from '../matrix/decryptionWaits';
-import { THREAD_FIRST_PAINT_CAP_MS } from '../threads/open/threadOpenFirstPaint';
+import { SCREEN_REPLIES, THREAD_FIRST_PAINT_CAP_MS } from '../threads/open/threadOpenFirstPaint';
 import { useViewScopedState } from './roomTimelineViewScope';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
@@ -98,12 +98,14 @@ const HELD_PROJECTION: ReturnType<typeof buildThreadEvents> = {
 };
 const NO_IGNORED_USERS = new Set<string>();
 
+/** The hold counts timer ticks, so time in which the page is too busy to decrypt is not lost. */
+const HOLD_TICKS = 12;
 const useTailHold = (key: string, room: Room, thread: Thread | null, rows: MatrixEvent[]) => {
-  const [gate] = useViewScopedState(key, () => ({ until: Infinity }));
+  const [gate] = useViewScopedState(key, () => ({ ticks: HOLD_TICKS }));
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const tail =
-    key && gate.until && room.hasEncryptionStateEvent?.() && room.client.getCrypto?.()
-      ? rows.slice(-10)
+    key && gate.ticks && room.hasEncryptionStateEvent?.() && room.client.getCrypto?.()
+      ? rows.slice(-SCREEN_REPLIES)
       : EMPTY_THREAD_EVENTS;
   const pending = tail
     .flatMap((row) => [row, row.replacingEvent()])
@@ -113,7 +115,7 @@ const useTailHold = (key: string, room: Room, thread: Thread | null, rows: Matri
   const held = pending.length > 0 && !(unread && unread.getTs() < tail.at(-1)!.getTs());
   useLayoutEffect(() => {
     if (!held) {
-      if (rows.length) gate.until = 0;
+      if (rows.length) gate.ticks = 0;
       return undefined;
     }
     const check = () => {
@@ -126,16 +128,18 @@ const useTailHold = (key: string, room: Room, thread: Thread | null, rows: Matri
         void room.client.decryptEventIfNeeded(event).catch(() => undefined);
     });
     check();
-    gate.until = Math.min(gate.until, performance.now() + THREAD_FIRST_PAINT_CAP_MS);
-    const timer = setTimeout(() => {
-      gate.until = 0;
-      refresh();
-    }, gate.until - performance.now());
     return () => {
-      clearTimeout(timer);
       pending.forEach((event) => event.removeListener(MatrixEventEvent.Decrypted, check));
     };
   });
+  useEffect(() => {
+    if (!held) return undefined;
+    const timer = setInterval(() => {
+      gate.ticks -= 1;
+      if (!gate.ticks) refresh();
+    }, THREAD_FIRST_PAINT_CAP_MS / HOLD_TICKS);
+    return () => clearInterval(timer);
+  }, [held, gate]);
   return held;
 };
 
@@ -634,7 +638,7 @@ export const useThreadRenderState = ({
 
   useThreadEventRefresh(
     thread ?? undefined,
-    decryptionHeld ? projection.events.slice(-10) : threadEvents,
+    decryptionHeld ? projection.events.slice(-SCREEN_REPLIES) : threadEvents,
     refreshThreadEvents,
     handleThreadNewReply,
     false // The SDK timeline subscription already checks for arrivals before mount.
