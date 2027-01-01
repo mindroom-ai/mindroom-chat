@@ -1,10 +1,11 @@
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Icon, Icons, Spinner, Text } from 'folds';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { Menu, Line } from '../../ui/glass/GlassPrimitives';
+import { KitButton } from '../../ui/kit/Button';
 import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
 import { ownDirectionBlock } from '../../ui/directional';
 import { ScrollableMenu, ScrollableMenuRows } from '../../ui/ScrollableMenu.css';
@@ -60,6 +61,13 @@ export function ImageViewerControls({
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const moreRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const fitRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return undefined;
+    // Fit also disappears when a wheel gesture or gallery key resets the zoom.
+    return () => {
+      if (document.activeElement === button) moreRef.current?.focus({ preventScroll: true });
+    };
+  }, []);
   const cornerClass = classNames(css.ChromeButton, css.Corner);
   const more = t('composer.moreActions');
   const fitLabel = t('sharedUi.imageViewer.fit');
@@ -93,6 +101,21 @@ export function ImageViewerControls({
       >
         <Icon size="100" src={Icons.Cross} aria-hidden />
       </button>
+      {canZoom && zoom !== 1 && (
+        <KitButton
+          ref={fitRef}
+          className={css.Fit}
+          size="sm"
+          pill
+          title={fitLabel}
+          onClick={() => {
+            if (menuOpen) closeMenu();
+            fit();
+          }}
+        >
+          <span className={css.FitLabel}>{fitLabel}</span>
+        </KitButton>
+      )}
       {download && (
         // eslint-disable-next-line mindroom/no-raw-button -- Download keeps the same dark corner target while pending or disabled.
         <button
