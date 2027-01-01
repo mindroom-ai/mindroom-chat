@@ -362,12 +362,17 @@ const LOGICAL_SIDES_IN_STYLE_FILES = [
 
 /**
  * Restrict physical sides and raw JSX form controls under `prefix`, carrying any base syntax
- * selectors into every override. Patterns also cover made-up paths used by tests.
+ * selectors into every override. `scopedStyles.files` names a subset of CSS files under `prefix`
+ * that needs additional syntax checks.
  * @param {string} prefix
  * @param {string[]} ignores
- * @param {{ base?: { selector: string, message: string }[], controls: { message: string } }} options
+ * @param {{
+ *   base?: { selector: string, message: string }[],
+ *   controls: { message: string },
+ *   scopedStyles?: { files: string[], selectors: { selector: string, message: string }[] },
+ * }} options
  */
-export const logicalSidesOverrides = (prefix, ignores, { base = [], controls }) => {
+export const logicalSidesOverrides = (prefix, ignores, { base = [], controls, scopedStyles }) => {
   const syntax = (files, selectors) => ({
     files: files.map((pattern) => prefix + pattern),
     ignores,
@@ -378,6 +383,9 @@ export const logicalSidesOverrides = (prefix, ignores, { base = [], controls }) 
     syntax(['**/*.ts'], LOGICAL_SIDES_IN_STYLE_PROPS),
     // A vanilla-extract file is styles throughout, so `left` and `right` count anywhere in it.
     syntax(['**/*.css.ts'], LOGICAL_SIDES_IN_STYLE_FILES),
+    ...(scopedStyles
+      ? [syntax(scopedStyles.files, [...LOGICAL_SIDES_IN_STYLE_FILES, ...scopedStyles.selectors])]
+      : []),
     syntax(['**/*.tsx'], [...LOGICAL_SIDES_IN_STYLE_PROPS, ...raw]),
     syntax(['**/*.{js,jsx,mjs,cjs}'], raw),
   ];
