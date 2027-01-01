@@ -11,9 +11,9 @@ import {
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
-import { parseWorkflowRunCard } from '../matrix/protocol/workflowRunContent';
 import {
   AGENT,
+  completedWorkflowCandidates,
   ROOM,
   START,
   VIEWER,
@@ -87,29 +87,12 @@ const fixture = (overrides?: Partial<QuietUpdateRules>) => {
   };
   return { mx, room, rules, plan: (events: MatrixEvent[]) => planQuietUpdates(events, rules) };
 };
-const completed = (...events: MatrixEvent[]) =>
-  new Map(
-    events.map((ev) => [
-      ev.getId()!,
-      {
-        event: ev,
-        eventId: ev.getId()!,
-        record: {
-          sender: AGENT,
-          card: parseWorkflowRunCard(ev.getContent())!,
-          receivedAt: ev.getTs(),
-          threadId: ROOT,
-        },
-      },
-    ])
-  );
-
 afterEach(cleanup);
 
 describe('thread activity planning', () => {
   it('uses interleaved source order, and counts distinct PRs and workflows once', () => {
     const workflow = workflowEvent(1);
-    const { plan } = fixture({ completedWorkflows: completed(workflow) });
+    const { plan } = fixture({ completedWorkflows: completedWorkflowCandidates([workflow]) });
     const result = plan([wake(0), workflow, wake(2000, { ...prData, number: 8 })]);
     expect(result.activityFolds).toMatchObject([
       {
@@ -136,7 +119,7 @@ describe('thread activity planning', () => {
         activity: {
           prCount: 2,
           workflowCount: 0,
-          items: [{ reply: { event: expect.any(MatrixEvent) } }, { kind: 'pr' }],
+          items: [{ reply: expect.any(MatrixEvent) }, { kind: 'pr' }],
         },
       },
     ]);
@@ -227,7 +210,7 @@ describe('thread activity planning', () => {
   it('keeps dates intact and requires a PR to claim any workflows', () => {
     const wf1 = workflowEvent(1);
     const wf2 = workflowEvent(2);
-    const { plan } = fixture({ completedWorkflows: completed(wf1, wf2) });
+    const { plan } = fixture({ completedWorkflows: completedWorkflowCandidates([wf1, wf2]) });
     expect(plan([wf1, wf2]).claimedActivityIds.size).toBe(0);
     expect(plan([wake(1), wake(86_400_001)]).activityFolds).toEqual([]);
   });

@@ -31,7 +31,7 @@ import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes
 import type { ThreadReadingMemory } from './roomTimelineScroll';
 import { genuineReplyEventId } from './timelineRowFold';
 import { isFoldOpen, toggleFoldIds } from './membershipFolds';
-import type { useQuietUpdates } from './quietUpdateFolds';
+import { EMPTY_QUIET_PLAN, type QuietUpdatePlan } from './quietUpdateFolds';
 
 type TurnRowContext = {
   room: Room;
@@ -137,7 +137,7 @@ type UseThreadTurnFoldsOptions = {
   backgroundState: ThreadBackgroundState | undefined;
   readingMemory?: ThreadReadingMemory;
   scheduled?: ScheduledTurnRules;
-  quietPlan?: ReturnType<typeof useQuietUpdates>;
+  quietPlan?: QuietUpdatePlan;
   revealTarget?: { eventId?: string };
 };
 
@@ -158,7 +158,7 @@ export const useThreadTurnFolds = ({
   backgroundState,
   readingMemory,
   scheduled,
-  quietPlan,
+  quietPlan = EMPTY_QUIET_PLAN,
   revealTarget,
 }: UseThreadTurnFoldsOptions): {
   view: ThreadTurnFoldView;
@@ -188,10 +188,10 @@ export const useThreadTurnFolds = ({
       }
     }
     const now = Date.now();
-    const quietIds = new Set(quietPlan?.quietFolds.flatMap((fold) => fold.eventIds));
+    const quietIds = new Set(quietPlan.quietFolds.flatMap((fold) => fold.eventIds));
     const inQuietFold = (event: MatrixEvent) => quietIds.has(event.getId() ?? '');
     const inActivityFold = (event: MatrixEvent) =>
-      quietPlan?.claimedActivityIds.has(event.getId() ?? '') === true;
+      quietPlan.claimedActivityIds.has(event.getId() ?? '');
     const isAnswer = (event: MatrixEvent) =>
       !inActivityFold(event) &&
       isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor(event));
@@ -216,23 +216,23 @@ export const useThreadTurnFolds = ({
       isQuietMarker,
       isQuietUpdate: (event) =>
         inQuietFold(event) ||
-        (inActivityFold(event) && !quietPlan?.claimedWorkflowIds.has(event.getId()!)),
+        (inActivityFold(event) && !quietPlan.claimedWorkflowIds.has(event.getId()!)),
       holdsTurn: (event) =>
         turnRowWaits(event, { room, timelineSet, getContent, pendingApprovalIds, viewerId, now }),
       pinnedIds,
       lastTurnBusy,
     });
     return turns.concat(
-      quietPlan?.quietFolds.map(({ eventIds, count, lastTs }) => ({
+      quietPlan.quietFolds.map(({ eventIds, count, lastTs }) => ({
         hiddenIds: eventIds,
         count,
         quiet: { lastTs },
-      })) ?? [],
-      quietPlan?.activityFolds.map(({ eventIds, activity }) => ({
+      })),
+      quietPlan.activityFolds.map(({ eventIds, activity }) => ({
         hiddenIds: eventIds,
         count: activity.items.length,
         activity,
-      })) ?? []
+      }))
     );
   }, [
     config,

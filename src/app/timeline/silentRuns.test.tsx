@@ -386,7 +386,6 @@ function QuietTimeline({
     getLatestMessageContent(event, getEditedEvent(event.getId()!, event, timelineSet));
   const quiet = {
     room,
-    mx: room.client,
     timelineSetFor,
     pinnedIds,
     isSkipped: neverSkip,

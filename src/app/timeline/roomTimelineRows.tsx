@@ -583,6 +583,7 @@ type TimelineRowContentProps = {
   onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
   silentRunFold: SilentRunFold | undefined;
   silentRunViewerId?: string;
+  activityRows?: { events: readonly MatrixEvent[]; timelineSet: EventTimelineSet };
   roomFold: MembershipFold | QuietUpdateFold | undefined;
   membershipFoldOpen: boolean | undefined;
   onToggleMembershipFold: ((fold: FoldSpan) => void) | undefined;
@@ -679,7 +680,29 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     );
   };
   // MessageRowBoundary calls render in its child, not while we build its JSX.
-  const content = p.silentRunFold ? (
+  const content = activity ? (
+    <ThreadActivityBreak
+      fold={activity}
+      open={!!breakOpen}
+      onToggle={() => p.onToggleTurnFold?.(turnBreakFold)}
+      viewerId={p.silentRunViewerId}
+      renderReply={(event) => {
+        const eventId = event.getId();
+        const rows = p.activityRows;
+        if (!eventId || !rows) return null;
+        const row: TimelineMessageRow = {
+          eventId,
+          event,
+          index: rows.events.indexOf(event),
+          timelineSet: rows.timelineSet,
+          collapse: false,
+          highlighted: false,
+          reply: null,
+        };
+        return <MessageRowBoundary render={() => p.renderEvent(row, p.messageData)} />;
+      }}
+    />
+  ) : p.silentRunFold ? (
     <>
       {dayDivider}
       <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
@@ -703,13 +726,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       {(activity || scheduledBreak || (quietClosed && p.roomRowIndex === undefined)) &&
         threadDividers}
       {p.roomRowIndex !== undefined && quietClosed && dayDivider}
-      {activity ? (
-        <ThreadActivityBreak
-          fold={activity}
-          open={!!breakOpen}
-          onToggle={() => p.onToggleTurnFold?.(turnBreakFold)}
-        />
-      ) : breakFold ? (
+      {!activity && breakFold ? (
         <TurnBreak
           count={breakFold.count}
           quiet={quiet}
@@ -974,7 +991,14 @@ export const renderTimelineTiles = (p: {
           turnBreakOpen={turnBreak?.open}
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
           silentRunFold={silentRunFold}
-          silentRunViewerId={silentRunFold ? timelineSet.room?.myUserId : undefined}
+          silentRunViewerId={
+            silentRunFold || turnBreak?.fold.activity ? timelineSet.room?.myUserId : undefined
+          }
+          activityRows={
+            turnBreak?.fold.activity && p.threadEvents
+              ? { events: p.threadEvents, timelineSet }
+              : undefined
+          }
           roomFold={disclosedFold}
           membershipFoldOpen={disclosedFold && fold?.open}
           onToggleMembershipFold={disclosedFold && membershipFolds?.toggle}

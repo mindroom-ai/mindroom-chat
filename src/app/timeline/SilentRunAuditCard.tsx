@@ -54,10 +54,8 @@ const auditStepState = (call: ToolTraceEvent): StepState => {
   return call.type === 'tool_call_started' ? 'waiting' : 'done';
 };
 export const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
-  const frames = (getContentToolTraceEvents(run.content) ?? []).flatMap((frame) =>
-    typeof frame.tool_name === 'string' && frame.tool_name
-      ? [{ ...frame, name: frame.tool_name }]
-      : []
+  const frames = (getContentToolTraceEvents(run.content) ?? []).filter(
+    (frame) => typeof frame.tool_name === 'string' && frame.tool_name
   );
   const calls = resolveAuditToolCalls(run.content, frames);
   const senderLabel =
@@ -81,7 +79,7 @@ const duration = (run: FoldedSilentRun, locale: string) =>
 const MIDDOT = ' · ';
 const Dot = () => <span aria-hidden>·</span>;
 
-export function AuditToolStep({ call }: { call: ToolTraceEvent }) {
+function AuditToolStep({ call }: { call: ToolTraceEvent }) {
   const name = call.tool_name;
   if (typeof name !== 'string' || !name) return null;
   const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;

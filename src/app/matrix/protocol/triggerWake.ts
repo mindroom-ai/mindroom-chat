@@ -54,13 +54,16 @@ export type TriggerWakeInfo = {
   };
 };
 
-export const isPrTriggerWake = (wake: TriggerWakeInfo | undefined): boolean =>
+export const isPrTriggerWake = (wake: TriggerWakeInfo | null | undefined): boolean =>
   wake?.sourceType === 'github_pr' ||
   (wake?.sourceKind === 'external' &&
     (wake.kind === 'github_pr' || wake.kind?.startsWith('github_pr.') === true));
 
 export const routinePullRequest = (wake: TriggerWakeInfo | null | undefined) =>
   wake?.pullRequest && !wake.pullRequest.attention.length ? wake.pullRequest : undefined;
+
+export const isNonRoutinePrWake = (wake: TriggerWakeInfo | null | undefined): boolean =>
+  isPrTriggerWake(wake) && !routinePullRequest(wake);
 
 type ContextKey = 'trigger' | 'source' | 'kind' | 'triage';
 

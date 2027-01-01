@@ -20,9 +20,8 @@ import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes
 import { matchesEnum } from '../lib/matchesEnum';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import {
-  isPrTriggerWake,
+  isNonRoutinePrWake,
   readTriggerWake,
-  routinePullRequest,
   type TriggerWakeInfo,
 } from '../matrix/protocol/triggerWake';
 import {
@@ -417,7 +416,7 @@ export const projectThreadSilentRuns = (
       trusted(trigger)
     ) {
       const info = readCachedWake(trigger.getContent<Record<string, unknown>>());
-      if (info && (!isPrTriggerWake(info) || routinePullRequest(info)))
+      if (info && !isNonRoutinePrWake(info))
         absorbed.set(run.triggerEventId, { runId: run.id, info, event: trigger });
     }
     return true;

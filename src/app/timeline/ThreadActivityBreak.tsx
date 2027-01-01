@@ -2,8 +2,8 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
-import { formatWorkDuration } from '../lib/time';
-import { getContentToolTraceEvents } from '../matrix/protocol/toolTrace';
+import { dateTimeFormat, formatWorkDuration } from '../lib/time';
+import type { MatrixEvent } from 'matrix-js-sdk';
 import { Time } from '../messages/Time';
 import { TriggerWakeDetails } from '../messages/TriggerWakeMarker';
 import { WorkflowRunCard } from '../messages/workflow-run/WorkflowRunCard';
@@ -14,7 +14,7 @@ import { useRevealOnOpen } from '../ui/disclosureReveal';
 import { KitButton } from '../ui/kit/Button';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpansionState';
 import type { ThreadActivityFoldData, ThreadActivityItem } from './quietUpdateFolds';
-import { AuditToolStep, SilentRunAuditCard, summarizeAudit } from './SilentRunAuditCard';
+import { SilentRunAuditCard, summarizeAudit } from './SilentRunAuditCard';
 import { TimelineDisclosure } from './TimelineDisclosure';
 import * as css from './ThreadActivityBreak.css';
 
@@ -38,15 +38,15 @@ const prSource = ({
 }: Extract<ThreadActivityItem, { kind: 'pr' }>) => `${repo}#${number}`;
 
 function ActivitySection({
-  stateKey,
+  keys,
   label,
   children,
 }: {
-  stateKey: string;
+  keys: string | readonly string[];
   label: ReactNode;
   children: ReactNode;
 }) {
-  const [open, setOpen] = usePersistedDisclosure(`${PREFIX}${stateKey}`);
+  const [open, setOpen] = usePersistedDisclosure(keys);
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -76,12 +76,16 @@ function ActivitySection({
   );
 }
 
-function ActivityTime({ ts }: { ts: number }) {
-  const [hour24Clock] = useHour24Clock();
-  return <Time ts={ts} hour24Clock={hour24Clock} compact />;
-}
+type ActivityDetails = {
+  viewerId?: string;
+  renderReply: (event: MatrixEvent) => ReactNode;
+};
 
-function ActivityDetail({ item }: { item: ThreadActivityItem }) {
+function ActivityDetail({
+  item,
+  viewerId,
+  renderReply,
+}: ActivityDetails & { item: ThreadActivityItem }) {
   if (item.kind === 'workflow') {
     const { event, eventId, record } = item.candidate;
     return (
@@ -100,11 +104,8 @@ function ActivityDetail({ item }: { item: ThreadActivityItem }) {
   return (
     <>
       <TriggerWakeDetails wake={wake} event={event} roomId={event.getRoomId()} />
-      {run && <SilentRunAuditCard {...summarizeAudit(run)} embedded />}
-      {reply &&
-        (getContentToolTraceEvents(reply.content) ?? []).map((call, index) => (
-          <AuditToolStep key={index} call={call} />
-        ))}
+      {run && <SilentRunAuditCard {...summarizeAudit(run, viewerId)} embedded />}
+      {reply && renderReply(reply)}
     </>
   );
 }
@@ -112,51 +113,51 @@ function ActivityDetail({ item }: { item: ThreadActivityItem }) {
 function ActivityItems({
   items,
   byTime = false,
-  direct = false,
+  ...details
 }: {
   items: readonly ThreadActivityItem[];
   byTime?: boolean;
-  direct?: boolean;
-}) {
+} & ActivityDetails) {
   const { t } = useTranslation();
+  const [hour24Clock] = useHour24Clock();
   const [showAll, setShowAll] = useState(false);
   return (
     <div className={css.Items}>
       {(showAll ? items : items.slice(-LIMIT)).map((item) => {
-        const source = item.kind === 'pr' && byTime && (
-          <bdi>{revealDirectionControls(prSource(item))}</bdi>
-        );
+        const source =
+          byTime &&
+          (item.kind === 'pr' ? prSource(item) : workflowRunHeading(item.candidate.record.card, t));
         const types =
-          item.kind === 'pr'
-            ? [
-                ...new Set(
-                  item.wake.pullRequest.itemTypes.map((type) => ITEM_TYPES.get(type) ?? 'other')
-                ),
-              ]
-                .map((type) => t(`${KEY}.itemType.${type}`))
-                .join(' · ')
-            : byTime && (
-                <bdi>
-                  {revealDirectionControls(workflowRunHeading(item.candidate.record.card, t))}
-                </bdi>
-              );
+          item.kind === 'pr' &&
+          [
+            ...new Set(
+              item.wake.pullRequest.itemTypes.map((type) => ITEM_TYPES.get(type) ?? 'other')
+            ),
+          ]
+            .map((type) => t(`${KEY}.itemType.${type}`))
+            .join(' · ');
         const label = (
           <>
-            <ActivityTime ts={item.ts} />
-            {source && <> · {source}</>}
+            <Time ts={item.ts} hour24Clock={hour24Clock} compact />
+            {source && (
+              <>
+                {' '}
+                · <bdi>{revealDirectionControls(source)}</bdi>
+              </>
+            )}
             {types && <> · {types}</>}
           </>
         );
-        if (direct || (!byTime && items.length === 1))
+        if (!byTime && (item.kind === 'workflow' || items.length === 1))
           return (
             <div key={item.id}>
               <div className={css.Meta}>{label}</div>
-              <ActivityDetail item={item} />
+              <ActivityDetail item={item} {...details} />
             </div>
           );
         return (
-          <ActivitySection key={item.id} stateKey={`item:${item.id}`} label={label}>
-            <ActivityDetail item={item} />
+          <ActivitySection key={item.id} keys={`${PREFIX}item:${item.id}`} label={label}>
+            <ActivityDetail item={item} {...details} />
           </ActivitySection>
         );
       })}
@@ -169,27 +170,31 @@ function ActivityItems({
   );
 }
 
-function ActivityPanel({ fold }: { fold: ThreadActivityFoldData }) {
+function ActivityPanel({ fold, ...details }: { fold: ThreadActivityFoldData } & ActivityDetails) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const [hour24Clock] = useHour24Clock();
   const [byTime, setByTime] = usePersistedDisclosure(
     fold.items.map(({ id }) => `${PREFIX}time:${id}`)
   );
-  const range = new Intl.DateTimeFormat(language, {
+  const range = dateTimeFormat(language, {
     hour: 'numeric',
     minute: 'numeric',
     hour12: !hour24Clock,
   });
   const sorted = fold.items.toSorted((a, b) => a.ts - b.ts);
   const groups = new Map<string, ThreadActivityItem[]>();
+  const workflows: ThreadActivityItem[] = [];
   for (const item of sorted) {
-    const source = item.kind === 'pr' ? prSource(item) : '';
+    if (item.kind === 'workflow') {
+      workflows.push(item);
+      continue;
+    }
+    const source = prSource(item);
     const group = groups.get(source);
     if (group) group.push(item);
     else groups.set(source, [item]);
   }
-  const workflows = groups.get('');
   return (
     <>
       <div className={css.Header}>
@@ -203,33 +208,30 @@ function ActivityPanel({ fold }: { fold: ThreadActivityFoldData }) {
         </KitButton>
       </div>
       {byTime ? (
-        <ActivityItems key="by-time" items={sorted} byTime />
+        <ActivityItems key="by-time" items={sorted} byTime {...details} />
       ) : (
         <>
-          {[...groups].map(
-            ([source, items]) =>
-              source && (
-                <ActivitySection
-                  key={source}
-                  stateKey={`source:${source}:${items[0]!.id}`}
-                  label={
-                    <>
-                      <bdi>{revealDirectionControls(source)}</bdi>
-                      {' · '}
-                      {t(`${KEY}.groupUpdates`, { count: items.length })}
-                    </>
-                  }
-                >
-                  <ActivityItems items={items} />
-                </ActivitySection>
-              )
-          )}
-          {workflows && (
+          {[...groups].map(([source, items]) => (
             <ActivitySection
-              stateKey={`workflows:${workflows[0]!.id}`}
+              key={source}
+              keys={items.map(({ id }) => `${PREFIX}source:${source}:${id}`)}
+              label={
+                <>
+                  <bdi>{revealDirectionControls(source)}</bdi>
+                  {' · '}
+                  {t(`${KEY}.groupUpdates`, { count: items.length })}
+                </>
+              }
+            >
+              <ActivityItems items={items} {...details} />
+            </ActivitySection>
+          ))}
+          {workflows.length > 0 && (
+            <ActivitySection
+              keys={workflows.map(({ id }) => `${PREFIX}workflows:${id}`)}
               label={t(`${KEY}.workflowsGroup`, { count: workflows.length })}
             >
-              <ActivityItems items={workflows} direct />
+              <ActivityItems items={workflows} {...details} />
             </ActivitySection>
           )}
         </>
@@ -242,11 +244,12 @@ export function ThreadActivityBreak({
   fold,
   open,
   onToggle,
+  ...details
 }: {
   fold: ThreadActivityFoldData;
   open: boolean;
   onToggle: () => void;
-}) {
+} & ActivityDetails) {
   const { t } = useTranslation();
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -273,7 +276,7 @@ export function ThreadActivityBreak({
         }}
       />
       <div id={id} ref={panel} className={css.Panel} hidden={!open}>
-        {open && <ActivityPanel fold={fold} />}
+        {open && <ActivityPanel fold={fold} {...details} />}
       </div>
     </>
   );

@@ -82,9 +82,7 @@ import {
   loadedRoomAttachmentSiblings,
 } from './attachmentSendRows';
 import {
-  groupWorkflowRunShelves,
-  shelfWorkflowRecords,
-  useForwardOpenWorkflowCards,
+  useGroupedWorkflowRunShelves,
   useWorkflowRunLookup,
 } from '../messages/workflow-run/workflowRunShelves';
 import { useQuietUpdates } from './quietUpdateFolds';
@@ -1001,6 +999,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       room,
     ]
   );
+  const isThreadSeam = useCallback(
+    (event: MatrixEvent, index: number) => {
+      const id = event.getId();
+      return index - 1 === threadLoadOlderAt || id === forkStartId || id === shownForkPoint;
+    },
+    [forkStartId, shownForkPoint, threadLoadOlderAt]
+  );
   const quietRules = useMemo(
     () => ({
       room,
@@ -1008,50 +1013,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       pinnedIds: sourceRows.pinnedIds,
       splitGroupBefore: sourceRows.splitGroupBefore,
       isSkipped: sourceRows.isHidden,
-      breakBefore: (event: MatrixEvent, index: number) =>
-        index - 1 === threadLoadOlderAt ||
-        event.getId() === forkStartId ||
-        event.getId() === shownForkPoint,
+      breakBefore: isThreadSeam,
       audits: silentRuns,
       protects: (event: MatrixEvent, id: string) =>
         sourceRows.forkPrefixEventIds.has(id) || keepsGroupedSourceRow(sourceRows, event, id),
       completedWorkflows: findSearching ? null : workflowLookup.completedById,
     }),
-    [
-      sourceRows,
-      findSearching,
-      forkStartId,
-      room,
-      shownForkPoint,
-      silentRuns,
-      threadLoadOlderAt,
-      workflowLookup.completedById,
-    ]
+    [sourceRows, findSearching, isThreadSeam, room, silentRuns, workflowLookup.completedById]
   );
   const quietPlan = useQuietUpdates(threadEvents, mx, quietRules);
-  const workflowRunShelves = useMemo(() => {
-    void workflowLookup.snapshot;
-    return groupWorkflowRunShelves(
-      workflowLookup.segments,
-      workflowLookup.getLive,
-      quietPlan.claimedWorkflowIds
-    );
-  }, [
-    workflowLookup.getLive,
-    workflowLookup.segments,
-    workflowLookup.snapshot,
-    quietPlan.claimedWorkflowIds,
-  ]);
-  const workflowRecords = useMemo(
-    () => [
-      ...shelfWorkflowRecords(workflowRunShelves),
-      ...quietPlan.activityFolds.flatMap(({ activity }) =>
-        activity.items.flatMap((item) => (item.kind === 'workflow' ? [item.candidate.record] : []))
-      ),
-    ],
-    [quietPlan.activityFolds, workflowRunShelves]
+  const workflowRunShelves = useGroupedWorkflowRunShelves(
+    workflowLookup,
+    quietPlan.claimedWorkflowIds
   );
-  useForwardOpenWorkflowCards(room.roomId, workflowRecords);
   const activityEventIds = quietPlan.claimedActivityIds;
   const collectBreakBeforeEventIds = useCallback(() => {
     void rowDataRevision;
@@ -1149,21 +1123,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         );
       },
       breakBefore: (event: MatrixEvent, index: number) => {
-        if (index - 1 === threadLoadOlderAt) return true;
-        if (activityEventIds.has(event.getId() ?? '')) return true;
-        const id = event.getId();
-        return id === forkStartId || id === shownForkPoint || !!silentRuns?.breaks.has(id ?? '');
+        const id = event.getId() ?? '';
+        return (
+          isThreadSeam(event, index) || activityEventIds.has(id) || !!silentRuns?.breaks.has(id)
+        );
       },
     }),
     [
       activityEventIds,
       isScheduledPromptRow,
-      threadLoadOlderAt,
+      isThreadSeam,
       isHiddenBeforeTurnFolds,
       groupedTailIds,
       drawnSecretRequestIds,
-      forkStartId,
-      shownForkPoint,
       silentRuns,
     ]
   );
@@ -1277,6 +1249,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       hiddenCanvasIds.has(id) ||
       ignoredUsersSet.has(event.getSender() ?? '') ||
       isHiddenBeforeTurnFolds(event) ||
+      // Quiet markers do not take the opening unread divider, even as activity anchors.
       isTurnQuietMarker(event),
     [nonTurnHiddenIds, hiddenCanvasIds, ignoredUsersSet, isHiddenBeforeTurnFolds, isTurnQuietMarker]
   );

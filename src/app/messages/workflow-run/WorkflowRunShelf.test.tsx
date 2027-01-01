@@ -39,9 +39,8 @@ import {
 } from './workflowRunEvents.test-utils';
 import { WorkflowRunShelf } from './WorkflowRunShelf';
 import {
-  groupWorkflowRunShelves,
   planWorkflowRunShelves,
-  useForwardOpenWorkflowCards,
+  useGroupedWorkflowRunShelves,
   useWorkflowRunLookup,
   useWorkflowRunShelfPlan,
 } from './workflowRunShelves';
@@ -337,15 +336,21 @@ it.each(['running', 'failed', 'interrupted', 'cancelled'] as const)(
   'does not offer a %s workflow to activity, and leaves the other completed singleton claimable',
   (status) => {
     const { wrapper } = shelfHarness();
-    const { result } = renderHook(useWorkflowRunLookup, {
-      wrapper,
-      initialProps: shelfRows([workflowEvent(1, { status }), workflowEvent(2)]),
-    });
-    expect([...result.current.completedById.keys()]).toEqual(['$run2']);
-    const { segments, getLive } = result.current;
-    const shelf = groupWorkflowRunShelves(segments, getLive);
-    expect(shelf.byAnchor.size).toBe(status === 'running' ? 0 : 1);
-    expect(groupWorkflowRunShelves(segments, getLive, new Set(['$run2'])).byAnchor.size).toBe(0);
+    const { result } = renderHook(
+      (rows: ReturnType<typeof shelfRows>) => {
+        const lookup = useWorkflowRunLookup(rows);
+        const shelf = useGroupedWorkflowRunShelves(lookup);
+        const remaining = useGroupedWorkflowRunShelves(lookup, new Set(['$run2']));
+        return { lookup, shelf, remaining };
+      },
+      {
+        wrapper,
+        initialProps: shelfRows([workflowEvent(1, { status }), workflowEvent(2)]),
+      }
+    );
+    expect([...result.current.lookup.completedById.keys()]).toEqual(['$run2']);
+    expect(result.current.shelf.byAnchor.size).toBe(status === 'running' ? 0 : 1);
+    expect(result.current.remaining.byAnchor.size).toBe(0);
   }
 );
 
@@ -361,10 +366,7 @@ it('offers a singleton on live completion and forwards its durable edit to an op
   const { result, rerender } = renderHook(
     (rows: ReturnType<typeof shelfRows>) => {
       const lookup = useWorkflowRunLookup(rows);
-      useForwardOpenWorkflowCards(
-        ROOM,
-        [...lookup.completedById.values()].map(({ record }) => record)
-      );
+      useGroupedWorkflowRunShelves(lookup, new Set(['$run1']));
       return lookup;
     },
     { wrapper, initialProps: shelfRows([event]) }
