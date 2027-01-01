@@ -294,6 +294,21 @@ export default [
     controls: {
       message: 'Use Quiet Glass controls from src/app/ui/kit or a shared dialog layer.',
     },
+    scopedStyles: {
+      // Guard conversation styles without folding unrelated legacy surfaces into this policy.
+      files: [
+        'app/{approvals,calls/transcription,composer,editor,room,timeline/typing}/**/*.css.ts',
+        'app/threads/*.css.ts',
+        'app/threads/**/*{Banner,Strip}.css.ts',
+      ],
+      selectors: [
+        {
+          selector:
+            "MemberExpression[computed=false][property.name='R400']:matches([object.name='radii'], [object.object.name='config'][object.computed=false][object.property.name='radii'])",
+          message: 'Use the matching Quiet Glass corner role from src/app/ui/styles/corners.ts.',
+        },
+      ],
+    },
   }),
   {
     // Domain layers (LAYERS above). Zones resolve from this directory, so the
