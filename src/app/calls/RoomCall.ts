@@ -804,7 +804,7 @@ export class RoomCall {
     [RoomEvent.EncryptionError]: (error, participant) => {
       const { copilot: share, media, agentDevice } = this;
       const agent = this.options.agentUserId;
-      // LiveKit 2.26.2 exposes the worker's reason only as a fixed Error message prefix.
+      // LiveKit 2.26.3 exposes the worker's reason only as a fixed Error message prefix.
       if (
         share instanceof NativeAgentCamera &&
         agent &&

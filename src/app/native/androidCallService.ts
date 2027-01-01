@@ -17,7 +17,11 @@ const getMindRoomCallPlugin = (): MindRoomCallPlugin => {
 export const isAndroidCallServiceAvailable = (): boolean =>
   isNativeAndroid() && Capacitor.isPluginAvailable('MindRoomCall');
 
-/** Starts or updates the Android active-call foreground service; swallows native errors. */
+/**
+ * Returns true if Android accepted a start request or retained an existing foreground service.
+ * This does not guarantee promotion or a notification title change.
+ * Returns false if the plugin is unavailable or the request fails.
+ */
 export const startAndroidCallService = async (roomName?: string): Promise<boolean> => {
   if (!isAndroidCallServiceAvailable()) return false;
   try {

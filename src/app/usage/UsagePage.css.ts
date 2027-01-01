@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 
 const focusRing = { outline: `${toRem(2)} solid ${color.Primary.Main}`, outlineOffset: toRem(2) };
 const insetFocusRing = {
@@ -12,7 +13,7 @@ const card = {
   display: 'flex' as const,
   flexDirection: 'column' as const,
   padding: config.space.S400,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
   backgroundColor: color.SurfaceVariant.Container,
   border,
   minInlineSize: 0,
@@ -321,12 +322,13 @@ export const ModelChipButton = style({
   },
 });
 
+const segmentInset = toRem(2);
 export const Segmented = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: toRem(2),
-  padding: toRem(2),
-  borderRadius: config.radii.R300,
+  padding: segmentInset,
+  borderRadius: `calc(${corner.control} + ${segmentInset} + ${config.borderWidth.B300})`,
   backgroundColor: color.Surface.Container,
   border,
   maxInlineSize: '100%',
@@ -340,7 +342,7 @@ export const SegmentTab = style({
   fontWeight: config.fontWeight.W500,
   paddingBlock: toRem(4),
   paddingInline: toRem(9),
-  borderRadius: config.radii.R300,
+  borderRadius: corner.control,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
   selectors: {

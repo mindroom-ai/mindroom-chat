@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 
 export const Card = style([
@@ -10,7 +11,7 @@ export const Card = style([
     gap: config.space.S200,
     maxWidth: 'min(100%, 28rem)',
     padding: `${config.space.S300} ${toRem(14)}`,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.composer,
     color: color.SurfaceVariant.OnContainer,
     boxSizing: 'border-box',
   },

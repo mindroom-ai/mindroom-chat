@@ -1,5 +1,7 @@
 import { createVar, fallbackVar, globalStyle } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { DropArea, DropZone } from '../../room/SecondThreadDropZone.css';
+import { Open as RecoveryOpen, Recovery } from '../../room/SecondThreadRecovery.css';
 import {
   FloatingShell,
   PageDivider,
@@ -8,6 +10,7 @@ import {
 } from '../../ui/page/floatingCards.css';
 import { PageNavContent, PageNavHeader, PageNavTrack } from '../../ui/page/style.css';
 import { Handle, Panel, panelPillAccent } from '../../ui/panels/ResizablePanel.css';
+import { corner } from '../../ui/styles/corners';
 import { MinimapContainer } from '../../timeline/TimelineMinimap.css';
 import { RecentlyOpenedPanel } from '../../sidebar/threads/threadNav.css';
 
@@ -55,20 +58,29 @@ globalStyle(`${FloatingShell} ${PageDivider}`, { display: 'none' });
 // is the one outside a page: an ancestor test inside the `:has()` makes WebKit check every element
 // added anywhere in the document against it (~0.2 ms a message row).
 const SIDE_PANEL = `${Panel}[data-side='end']:not(${PageSurface} *)`;
+const RECOVERY = `${FloatingShell} ${Recovery}:not(${PageSurface} *)`;
+const END_PANE = `:is(${Panel}[data-side='end'], ${Recovery})`;
 const PANEL_ROW = `${FloatingShell} [data-panel-row]:not(${PageSurface}, ${PageSurface} *)`;
 globalStyle(PANEL_ROW, {
   vars: { '--mr-panel-row-end-gap': CARD_GAP },
 });
-globalStyle(
-  `${PANEL_ROW}:has(> ${Panel}[data-side='end'], > [data-side-panel-host] > ${Panel}[data-side='end'])`,
-  { paddingInlineEnd: 'var(--mr-panel-row-end-gap)' }
-);
+globalStyle(`${PANEL_ROW}:has(> ${END_PANE}, > [data-side-panel-host] > ${END_PANE})`, {
+  paddingInlineEnd: 'var(--mr-panel-row-end-gap)',
+});
 globalStyle(`${FloatingShell} ${SIDE_PANEL}`, { paddingBlock: CARD_BLOCK_GAPS });
 // Expanded, a panel takes the conversation's place, so it keeps the gap on both sides.
 globalStyle(`${FloatingShell} ${SIDE_PANEL}[data-filled]`, {
   paddingInlineStart: CARD_GAP,
 });
-globalStyle(`${FloatingShell} ${SIDE_PANEL} > :first-child`, card);
+globalStyle(`${FloatingShell} ${SIDE_PANEL} > :first-child, ${RECOVERY}`, card);
+globalStyle(RECOVERY, { marginBlock: CARD_BLOCK_GAPS });
+
+// Round the inset focus outline without changing the recovery tab at rest.
+globalStyle(`${RECOVERY} > ${RecoveryOpen}:focus-visible`, { borderRadius: corner.row });
+
+// Inset only the paint to match the side panel; the drag target still spans the row's height.
+globalStyle(`${PANEL_ROW} > ${DropZone}`, { paddingBlock: CARD_BLOCK_GAPS, paddingInline: 0 });
+globalStyle(`${PANEL_ROW} > ${DropZone} > ${DropArea}`, { borderRadius: cardRadius });
 
 // The splitters run through the gaps: each handle moves half a gap off its panel's edge, so it and
 // its line sit in the middle of the gap, and the line shows only while the splitter is used. A

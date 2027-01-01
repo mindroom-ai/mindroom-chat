@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { ButtonFace } from '../../ui/kit/Button.css';
+import { corner } from '../../ui/styles/corners';
 
 const hairline = (line: string, percent: number) =>
   `${config.borderWidth.B300} solid color-mix(in srgb, ${line} ${percent}%, transparent)`;
@@ -15,12 +16,13 @@ export const Content = style({
   paddingBlockEnd: config.space.S400,
 });
 
+const cutoffInset = toRem(3);
 // Cutoff: a full-width segmented track; the chosen span lifts out of it as a card.
 export const Cutoff = style({
   display: 'flex',
-  padding: toRem(3),
+  padding: cutoffInset,
   gap: toRem(2),
-  borderRadius: config.radii.R400,
+  borderRadius: `calc(${corner.control} + ${cutoffInset} + ${config.borderWidth.B300})`,
   border: hairline(color.SurfaceVariant.ContainerLine, 90),
   backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 80%, transparent)`,
 });
@@ -31,7 +33,7 @@ export const CutoffOption = style({
   paddingBlock: toRem(4),
   paddingInline: config.space.S200,
   border: `${config.borderWidth.B300} solid transparent`,
-  borderRadius: `calc(${config.radii.R400} - ${toRem(3)})`,
+  borderRadius: corner.control,
   background: 'transparent',
   color: color.SurfaceVariant.OnContainer,
   font: 'inherit',
@@ -131,7 +133,7 @@ globalStyle(`${SelectionButton} > ${ButtonFace}`, {
 export const Card = style({
   backgroundColor: color.Surface.Container,
   border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
   overflow: 'hidden',
 });
 export const Empty = style({
@@ -184,7 +186,7 @@ export const ThreadMeta = style({
 export const Skipped = style({
   backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 45%, transparent)`,
   border: hairline(color.Surface.ContainerLine, 75),
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
   overflow: 'hidden',
 });
 export const Summary = style({
@@ -206,7 +208,7 @@ export const Summary = style({
     '&:focus-visible': {
       outline: `${config.borderWidth.B400} solid ${color.Primary.Main}`,
       outlineOffset: '-2px',
-      borderRadius: config.radii.R400,
+      borderRadius: corner.card,
     },
   },
 });

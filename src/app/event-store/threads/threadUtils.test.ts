@@ -518,7 +518,7 @@ describe('getValidThreadRootEvent', () => {
       getThread: () => null,
     };
 
-    expect(getValidThreadRootEvent(room as never, '$bogus')).toBeUndefined();
+    expect(getValidThreadRootEvent(room, '$bogus')).toBeUndefined();
   });
 });
 

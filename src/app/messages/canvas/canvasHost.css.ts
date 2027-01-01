@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import { TouchControl } from '../../ui/kit/Fields.css';
+import { corner } from '../../ui/styles/corners';
 import { footerInset } from '../../ui/styles/RoomOverlay.css';
 
 export const Error = style({
@@ -153,17 +154,18 @@ export const SentIcon = style({
 export const InlineCard = style({
   backgroundColor: color.Surface.Container,
   border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
   boxSizing: 'border-box',
   marginBlockStart: config.space.S100,
   minWidth: 0,
   width: '100%',
 });
 
+const innerCardRadius = `calc(${corner.card} - ${config.borderWidth.B300})`;
 export const InlineCardHeader = style({
   ...barHeader,
-  borderStartEndRadius: `calc(${config.radii.R400} - ${config.borderWidth.B300})`,
-  borderStartStartRadius: `calc(${config.radii.R400} - ${config.borderWidth.B300})`,
+  borderStartEndRadius: innerCardRadius,
+  borderStartStartRadius: innerCardRadius,
 });
 
 export const InlineCardTitle = style({
