@@ -327,15 +327,23 @@ export const readCheckpointWindow = async (
         const room = rooms.get(roomId);
         if (signal.aborted) return;
         if (!room?.hasEncryptionStateEvent()) continue;
-        const rows = [...facts(roomId)].filter(
+        const rows = [...facts(roomId)];
+        // Warm All refresh keeps rows omitted by the bounded catalogue. Search them too,
+        // without letting retained facts replace fresh pointers or widen the anchor window.
+        const held = includeOffscreenSignals ? retainedRows?.(room) : undefined;
+        if (held?.size) {
+          const listed = new Set(rows.map(({ id }) => id));
+          for (const { fact } of held.values()) if (!listed.has(fact.id)) rows.push(fact);
+        }
+        const offscreen = rows.filter(
           ({ id }) => !visible.has(getCrossRoomThreadIndexKey(roomId, id))
         );
-        for (let offset = 0; offset < rows.length; offset += PAGE_SIZE) {
+        for (let offset = 0; offset < offscreen.length; offset += PAGE_SIZE) {
           // eslint-disable-next-line no-await-in-loop
           await yieldMacrotask().then(() => waitForInteractionIdle(signal));
           if (signal.aborted) return;
           // eslint-disable-next-line no-await-in-loop
-          await read(room, rows.slice(offset, offset + PAGE_SIZE), () => true, lane);
+          await read(room, offscreen.slice(offset, offset + PAGE_SIZE), () => true, lane);
         }
         if (!incomplete.has(roomId)) searched.add(roomId);
       }

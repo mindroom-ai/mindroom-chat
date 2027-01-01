@@ -3492,6 +3492,131 @@ it.each(['same wire', 'new unsigned', 'bundled edit', 'missing key', 'missing ci
   }
 );
 
+it.each(['settled query', 'fast release'] as const)(
+  'searches retained offscreen ciphertext omitted by a warm All catalogue (%s)',
+  async (timing) => {
+    const { store, wrapper: Wrapper, room } = coldVisit([ORCHARD], [ORCHARD], true);
+    const mx = room.client;
+    enableEncryption(room);
+    const anchor = '$bench';
+    const target = '$lavender';
+    const gone = '$gone';
+    const newest = '$new-0';
+    const key = getCrossRoomThreadIndexKey(ORCHARD, target);
+    const row = (id: string, ts: number): AllThreadsFact => ({
+      id,
+      indexed: false,
+      activity: ts,
+      rootTs: ts,
+      senderId: root().getSender(),
+      unread: false,
+    });
+    const ciphertext = (id: string, ts: number) => ({
+      ...root().event,
+      event_id: id,
+      origin_server_ts: ts,
+      type: 'm.room.encrypted',
+      content: { ciphertext: id },
+    });
+    const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+    await seedFacts(lease, [row(anchor, 100), row(target, 101), row(gone, 102)]);
+    await saveRoomEventsToCache(SESSION, ORCHARD, [
+      ciphertext(anchor, 100),
+      ciphertext(target, 101),
+      ciphertext(gone, 102),
+    ]);
+    await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId: anchor, offset: 0 }] });
+    vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+      event['setClearData']({
+        clearEvent: {
+          type: 'm.room.message',
+          content: {
+            msgtype: 'm.text',
+            body: [target, gone].includes(event.getId()!)
+              ? 'Lavender by the path'
+              : 'Orchard bench',
+          },
+        },
+      });
+    });
+    let paused = false;
+    const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+      wrapper: ({ children }) => (
+        <Wrapper>
+          <PaneCollapsedContext.Provider value={paused}>{children}</PaneCollapsedContext.Provider>
+        </Wrapper>
+      ),
+    });
+    const current = () => view.result.current;
+    await waitFor(() => expect(current().checkpoint.restored).toBe(true));
+    expect(current().displayKeys).toContain(key);
+    expect(decrypt.mock.calls.map(([event]) => event.getId())).toEqual([anchor]);
+    paused = true;
+    view.rerender();
+
+    await seedFacts(
+      lease,
+      Array.from({ length: THREAD_CATALOGUE_LIMIT - 1 }, (_, i) => row(`$new-${i}`, 200 + i))
+    );
+    await saveRoomEventsToCache(SESSION, ORCHARD, [ciphertext(newest, 200)]);
+    // Another context removed a retained fact, while a stale ciphertext remains in cache.
+    await updateMetaRecord(SESSION, ORCHARD, CHECKPOINT_SCOPE, (_row, meta) => {
+      meta.put({ metaKey: buildRedactedRelationMetaKey(ORCHARD, gone) });
+      meta.delete(factKey(ORCHARD, gone));
+      return true;
+    });
+    expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, gone)).toBe(false);
+    const fresh = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)!;
+    expect(fresh).toHaveLength(THREAD_CATALOGUE_LIMIT);
+    expect(fresh.map(({ id }) => id)).not.toContain(target);
+    expect(fresh[0]?.id).toBe(anchor);
+
+    const readWindow = windowReader.readCheckpointWindow;
+    const hydration = deferred<ReturnType<typeof readWindow>>();
+    const windows = vi.spyOn(windowReader, 'readCheckpointWindow').mockImplementation((...args) => {
+      const read = readWindow(...args);
+      if (args[5]?.searchRoomIds?.has(ORCHARD)) hydration.resolve(read);
+      return read;
+    });
+    const { read: catalogue, release } = holdNextCheckpointRead();
+    const search = () =>
+      store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+        ...createDefaultThreadFilterState(),
+        freeText: 'Lavender by the path',
+      });
+    decrypt.mockClear();
+    try {
+      paused = false;
+      view.rerender();
+      expect(catalogue).toHaveBeenCalledOnce();
+      if (timing === 'settled query') {
+        await act(async () => search());
+        expect(decrypt).not.toHaveBeenCalled();
+      }
+      act(() => {
+        if (timing === 'fast release') search();
+        release();
+      });
+      await act(async () => {
+        expect((await hydration.promise).searched).toEqual(new Set([ORCHARD]));
+      });
+      expect(current().displayKeys).toEqual([key]);
+      expect(eventRepository.isAllThreadsEventRemoved(SESSION, ORCHARD, gone)).toBe(true);
+      expect(current().checkpoint.entries.find((entry) => entry.key === key)?.rootPreviewText).toBe(
+        'Lavender by the path'
+      );
+      expect(windows).toHaveBeenCalledOnce();
+      expect(catalogue).toHaveBeenCalledOnce();
+      expect(decrypt.mock.calls.map(([event]) => event.getId()).sort()).toEqual([target, newest]);
+      expect(mx.http.authedRequest).not.toHaveBeenCalled();
+    } finally {
+      release();
+      view.unmount();
+    }
+  }
+);
+
 it('only accepts filtered warm search coverage from the fresh catalogue', async () => {
   const {
     store,
