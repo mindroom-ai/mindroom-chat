@@ -689,7 +689,7 @@ const overlays: [string, (input: Rows) => Partial<Rows>][] = [
       workflowRunShelves: {
         byAnchor: overlay(),
         hiddenEventIds: new Set(),
-        completedSingleIds: new Set(),
+        completedSingles: new Map(),
       },
     }),
   ],

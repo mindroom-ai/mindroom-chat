@@ -266,7 +266,7 @@ const planQuietUpdates = (
     const workflows = activity?.workflows;
     const shelf = workflows?.byAnchor.get(id);
     const completed =
-      shelf?.summary.counts.completed ?? Number(workflows?.completedSingleIds.has(id) ?? false);
+      shelf?.summary.counts.completed ?? Number(workflows?.completedSingles.has(id) ?? false);
     if (shelf || completed) {
       if (
         completed === (shelf?.members.length ?? 1) &&
@@ -304,20 +304,11 @@ const planQuietUpdates = (
     const unreadEventId = values.findLast(({ unread }) => unread)?.event.getId();
     if (!unreadEventId) return []; // Audit-only runs belong to the legacy audit disclosure.
     const count = values.reduce((sum, row) => sum + row.count, 0);
-    const lastTs = values.at(-1)!.event.getTs();
-    if (!values[0]?.activity) return [{ ...span, count, lastTs, unreadEventId }];
+    const fold = { ...span, count, lastTs: values.at(-1)!.event.getTs(), unreadEventId };
+    if (!values[0]?.activity) return [fold];
     const prUpdates = values.filter((row) => row.activity === 'pr').length;
-    return prUpdates && count >= 2
-      ? [
-          {
-            ...span,
-            count,
-            lastTs,
-            unreadEventId,
-            activity: { prUpdates, workflows: count - prUpdates },
-          },
-        ]
-      : [];
+    if (!prUpdates || count < 2) return [];
+    return [{ ...fold, activity: { prUpdates, workflows: count - prUpdates } }];
   });
 };
 
