@@ -40,6 +40,7 @@ import { type ThreadActionsMenuState, useThreadActionsMenu } from './useThreadAc
 import { LazyThreadActionsMenu } from '../LazyThreadActionsMenu';
 import {
   COMPACT_THREAD_SECTION_ORDER,
+  type CompactLaterSort,
   type CompactThreadSection,
   type CompactThreadSectionId,
 } from './compactThreadSections';
@@ -138,6 +139,7 @@ type ShownOrder = {
   scopeKey: string;
   filterScopeKey: string;
   sections?: readonly CompactThreadSection[];
+  laterSort?: CompactLaterSort;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   rows: readonly string[];
   provisional: boolean;
@@ -273,6 +275,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   }, [getCardId, orderHeld, resolveRoom, room, roomId]);
   // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
   const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
+  const laterSortValue = laterSort?.value;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -284,8 +287,9 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   // Defer discoveries until release, even if the catalogue finishes during this hold.
   const deferArrivals = held && (held.provisional || (restorePending && held.rows.length > 0));
   const heldSections = useMemo(() => {
-    const shown = getHeldOrder()?.sections;
-    if (!shown || !sections?.length) return sections;
+    const snapshot = getHeldOrder();
+    if (!snapshot?.sections || !sections?.length) return sections;
+    const shown = snapshot.sections;
     let live = [...sections];
     if (deferArrivals) {
       const known = new Set(shown.flatMap(({ rootIds }) => rootIds));
@@ -294,8 +298,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         return kept.length ? [{ id, rootIds: kept }] : [];
       });
     }
-    return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, bypassIds);
-  }, [bypassIds, deferArrivals, getHeldOrder, sectionOrder, sections]);
+    return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, {
+      bypassIds,
+      liveOrderGroup: laterSortValue && laterSortValue !== snapshot.laterSort ? 'later' : undefined,
+    });
+  }, [bypassIds, deferArrivals, getHeldOrder, laterSortValue, sectionOrder, sections]);
   const doneForcedOpen = Boolean(heldSections && props.expandDone);
   const folded = useMemo(
     () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
@@ -322,9 +329,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
             live,
             true,
             COMPACT_LIST_TIER_ORDER,
-            bypassIds,
-            // A changed pin joins its destination tier as a new arrival, not in a reserved slot.
-            NO_BYPASS
+            {
+              bypassIds,
+              // A changed pin joins its destination tier as a new arrival, not in a reserved slot.
+              orderBypassIds: NO_BYPASS,
+            }
           )
         : live;
       return { rows: displayed.flatMap((tier) => tier.rootIds), tiers: displayed };
@@ -360,6 +369,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       scopeKey,
       filterScopeKey,
       sections: heldSections,
+      laterSort: laterSortValue,
       needsYouActivityTs: columnNeedsYouActivityTs,
       rows: shownRows,
       provisional: deferArrivals || (restorePending && shownRows.length > 0),
@@ -370,6 +380,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     deferArrivals,
     filterScopeKey,
     heldSections,
+    laterSortValue,
     restorePending,
     scopeKey,
     shownRows,
@@ -514,17 +525,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           notice={notice}
           listProps={sharedInteractionProps}
           scrollbarClassName={props.scrollbarClassName}
-          laterSort={
-            laterSort && {
-              value: laterSort.value,
-              onChange: (sort) => {
-                if (sort === laterSort.value) return;
-                // An explicit sort starts a fresh shown order without ending the pointer hold.
-                shownRef.current = undefined;
-                laterSort.onChange(sort);
-              },
-            }
-          }
+          laterSort={laterSort}
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
           onToggleFold={props.onToggleFold}

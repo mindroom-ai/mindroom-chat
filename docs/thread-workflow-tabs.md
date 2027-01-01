@@ -20,7 +20,7 @@ The first match wins:
 6. Otherwise: Open, including read, idle threads.
 
 Unread replies and pending foreground approvals or questions keep otherwise idle automation threads in Open, unless the thread is snoozed.
-Later sorts by the active snooze's end, otherwise by the next scheduled run.
+Later's **Next up** order uses the active snooze's end, otherwise the next scheduled run.
 Threads with only triggers have no known return time, so they follow timed entries.
 A trigger is not a schedule: it does not match the Scheduled filter.
 The explicit Waiting filter in All threads still finds waiting threads across the selected rooms, independently of workflow grouping.
@@ -66,7 +66,7 @@ List is the default.
 Group and Columns need a MindRoom agent in the Compact room or in at least one room in the All threads view's scope, including when you open it in a Space.
 Group organizes cards into Open, Working, Later, Quiet, and Done.
 Columns presents them side by side on wide panes.
-Group and Columns have their own ordering, so the sort and its lock are only available in List.
+Group and Columns have their own ordering, so the list-wide sort and its lock are only available in List.
 On phones, tap the thread count to lock or unlock the sort order.
 Compact List hides Done and Snoozed by default.
 Compact Group and Columns include both.
@@ -77,8 +77,11 @@ An expired snooze counts as activity.
 Live threads omits Quiet in both layouts.
 List does not split out Quiet, and Thread Board lists these threads in Open when it shows them.
 
-Working goes by when each thread started, Open and Quiet by recent activity, Later by the return time (`threadReturnTs`), with unknown times last, and Done by when it was resolved.
+Working goes by when each thread started, Open and Quiet by recent activity, and Done by when it was resolved.
+Later uses the return time (`threadReturnTs`), with unknown times last, except in a Compact room's Group layout.
+There, Later defaults to **Last reply** (newest first), and you can choose **Next up** in the expanded header to use the return time instead.
 Pins lead each section.
+Compact remembers the Later sort across rooms on this device, separately for each account.
 Layout, section order and folds are stored per account (`compactRoomSections:<userId>`).
 Quiet and Done are initially folded.
 All sections can be folded and opened, even if only one is visible.

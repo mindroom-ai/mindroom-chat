@@ -279,14 +279,18 @@ describe('Compact order while scanning with the mouse', () => {
     expect(rows()).toEqual(['#needsYou 2', '$c', '$b', '#done 1']);
   });
 
-  it('sorts Later immediately under the mouse and keeps the choice across rooms and reload', async () => {
+  it('sorts only Later immediately under the mouse and keeps the choice across rooms and reload', async () => {
     state.sections = undefined;
-    const records = new Map(
+    let records = new Map(
       ['$soon', '$trigger', '$snoozed'].map((id) => [
         id,
         makeSpaceThreadEntry({ roomId: ROOM_ID, threadRootId: id }).threadRecord,
       ])
     );
+    const openRecord = (threadRootId: string, lastActivityTs: number) =>
+      makeSpaceThreadEntry({ roomId: ROOM_ID, threadRootId, lastActivityTs }).threadRecord;
+    records.set('$a', openRecord('$a', NOW - 20));
+    records.set('$b', openRecord('$b', NOW - 30));
     const soon = records.get('$soon')!;
     soon.status = { ...soon.status, scheduledTaskCount: 1, nextScheduledTs: NOW + 10 };
     soon.status.lastActivityTs = undefined;
@@ -301,15 +305,15 @@ describe('Compact order while scanning with the mouse', () => {
       nextScheduledTs: NOW + 1,
       lastActivityTs: NOW - 50,
     };
-    const flat = ['$trigger', '$snoozed', '$soon'];
+    const flat = ['$trigger', '$snoozed', '$soon', '$a', '$b'];
     const draw = (activeRoom = room, columns = false, sections = true) =>
       view(flat, sections, activeRoom, undefined, columns, false, records);
     const order = () => rows().filter((id) => id?.startsWith('$'));
     const label = 'mindroomUi.threads.compactRoomView.sortLater';
     const choice = () => screen.getByRole('button', { name: label });
-    const nextUp = ['$soon', '$snoozed', '$trigger'];
+    const nextUp = ['$a', '$b', '$soon', '$snoozed', '$trigger'];
     const { rerender, unmount } = render(draw());
-    const lastReply = ['$trigger', '$soon', '$snoozed'];
+    const lastReply = ['$a', '$b', '$trigger', '$soon', '$snoozed'];
     expect(order()).toEqual(lastReply);
     rerender(draw(room, true));
     expect(screen.queryByRole('button', { name: label })).toBeNull();
@@ -324,6 +328,10 @@ describe('Compact order while scanning with the mouse', () => {
     act(() => sort.focus());
     move();
     expect(list().getAttribute('data-order-held')).toBe('true');
+    // A new reply changes the live Open order, but the mouse still holds it in place.
+    records = new Map(records).set('$b', openRecord('$b', NOW - 10));
+    rerender(draw());
+    expect(order()).toEqual(lastReply);
     fireEvent.keyDown(sort, { key: 'ArrowUp' });
     expect(screen.getByRole('menu', { name: label })).toBeTruthy();
     expect(
@@ -342,13 +350,16 @@ describe('Compact order while scanning with the mouse', () => {
     expect(header('later').getAttribute('aria-expanded')).toBe('true');
     await waitFor(() => expect(document.activeElement).toBe(sort));
 
+    fireEvent.pointerLeave(list(), mouse);
+    const released = ['$b', '$a', '$soon', '$snoozed', '$trigger'];
+    expect(order()).toEqual(released);
     fireEvent.click(header('later'));
     expect(screen.queryByRole('button', { name: label })).toBeNull();
     fireEvent.click(header('later'));
-    expect(order()).toEqual(nextUp);
+    expect(order()).toEqual(released);
     const nextRoom = makeRoom('!next:example.org');
     rerender(draw(nextRoom));
-    expect(order()).toEqual(nextUp);
+    expect(order()).toEqual(released);
     unmount();
 
     const key = `compactRoomSections:${ME}`;
@@ -356,7 +367,7 @@ describe('Compact order while scanning with the mouse', () => {
     clearCompactRoomSectionsStore(ME);
     localStorage.setItem(key, stored);
     const reloaded = render(draw());
-    expect(order()).toEqual(nextUp);
+    expect(order()).toEqual(released);
     expect(choice().textContent).toContain('mindroomUi.threads.compactRoomView.laterNextUp');
     reloaded.rerender(draw(room, false, false));
     expect(screen.queryByRole('button', { name: label })).toBeNull();

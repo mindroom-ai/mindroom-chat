@@ -90,7 +90,8 @@ export function CompactSectionHeader({
             ariaLabel={t('mindroomUi.threads.compactRoomView.sortLater')}
             value={laterSort.value}
             onChange={(value) => {
-              if (value === 'lastReply' || value === 'nextUp') laterSort.onChange(value);
+              if ((value === 'lastReply' || value === 'nextUp') && value !== laterSort.value)
+                laterSort.onChange(value);
             }}
             options={[
               { value: 'lastReply', label: t('mindroomUi.threads.compactRoomView.laterLastReply') },
