@@ -1,8 +1,9 @@
-import type { MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
 import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import type { TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import type { FoldBreakRow } from './timelineRowFold';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
@@ -41,6 +42,21 @@ export type SilentRunFold = FoldSpan & {
   runs: readonly FoldedSilentRun[];
   /** The projected anchor hides a skipped source row, not merely a rowless event. */
   spansHiddenRows?: boolean;
+};
+
+/** A hidden agent message can pass through activity folds when the agent itself removed it. */
+export const isSelfRedactedAgentMessage = (event: MatrixEvent, room: Room): boolean => {
+  const sender = event.getSender();
+  return (
+    !!sender &&
+    event.getRoomId() === room.roomId &&
+    event.getType() === 'm.room.message' &&
+    event.getStateKey() === undefined &&
+    event.isRedacted() &&
+    event.getRedactionEvent?.()?.sender === sender &&
+    isTrustedMindroomAgent(sender, room.myUserId, room) &&
+    !room.client.isUserIgnored(sender)
+  );
 };
 
 export type MembershipFoldRules = {

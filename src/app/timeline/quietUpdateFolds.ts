@@ -61,6 +61,7 @@ import { getFormattedMessageBody } from '../messages/content/bodyUrls';
 import { scanToolMarkerLines, stripToolMarkerLines } from '../messages/messageCopyText';
 import type { WorkflowCandidate } from '../messages/workflow-run/workflowRunShelves';
 import {
+  isSelfRedactedAgentMessage,
   planFolds,
   type FoldRules,
   type FoldedSilentRun,
@@ -305,7 +306,7 @@ export const planQuietUpdates = (
         id &&
         !isRowlessTimelineEvent(event) &&
         isSkipped(event) &&
-        (event.isRedacted() ||
+        ((event.isRedacted() && !isSelfRedactedAgentMessage(event, room)) ||
           event.getType() === 'm.room.encrypted' ||
           rules.protects(event, id) ||
           !trusted(event.getSender()))
@@ -355,7 +356,7 @@ export const planQuietUpdates = (
           if (audit) {
             if (
               audit.spansHiddenRows ||
-              audit.eventIds.some(
+              audit.spanIds.some(
                 (member) => activityPins.has(member) || rules.protects(event, member)
               )
             )

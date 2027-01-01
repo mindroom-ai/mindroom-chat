@@ -36,7 +36,12 @@ import {
   silentRunTargets,
   silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
-import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
+import {
+  isSelfRedactedAgentMessage,
+  planSilentRunFolds,
+  projectRoomRows,
+  viewMembershipFolds,
+} from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
 // Count only detached targets installed by this hook, not other users of the room lookup.
@@ -461,7 +466,12 @@ export const projectThreadSilentRuns = (
     ...fold,
     spansHiddenRows: fold.spanIds.some((id) => {
       const event = ownById.get(id);
-      return event && isSkipped(event) && !isRowlessTimelineEvent(event);
+      return (
+        event &&
+        isSkipped(event) &&
+        !isRowlessTimelineEvent(event) &&
+        (ignored.has(event.getSender() ?? '') || !isSelfRedactedAgentMessage(event, room))
+      );
     }),
     runs: fold.runs.map((run) => {
       const wake = absorbed.get(run.triggerEventId);

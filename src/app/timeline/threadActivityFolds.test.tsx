@@ -283,7 +283,49 @@ describe('thread activity planning', () => {
     expect(planQuietUpdates(rows, { ...rules, audits: view }).activityFolds).toEqual([]);
   });
 
-  it.each(['redacted', 'ignored', 'rowless'])(
+  it.each([1, 4])('groups %i PR audits and a workflow after self-redacted progress', (count) => {
+    const workflow = workflowEvent(1);
+    const { room, rules } = fixture({
+      completedWorkflows: completedWorkflowCandidates([workflow]),
+    });
+    const wakes = Array.from({ length: count }, (_, index) => inThread(wake(index * 4 + 1)));
+    const progress = wakes.map((_, index) =>
+      inThread(
+        event(`$thinking${index}`, index * 4 + 2, {
+          msgtype: 'm.notice',
+          body: 'Thinking...',
+          [STREAM_STATUS_KEY]: 'streaming',
+        })
+      )
+    );
+    const audits = wakes.map((source, index) => run(index * 4 + 3, source.getId()!));
+    const plan = (showHiddenEvents = false, pinnedIds?: ReadonlySet<string>) => {
+      const { rows, view } = projectThreadSilentRuns(
+        [...wakes, ...progress, workflow],
+        audits,
+        ROOT,
+        undefined,
+        new Set(),
+        room,
+        showHiddenEvents
+      );
+      return planQuietUpdates(rows, {
+        ...rules,
+        audits: view,
+        activityPinnedIds: pinnedIds,
+        isSkipped: (row) => !showHiddenEvents && row.isRedacted(),
+      }).activityFolds;
+    };
+    expect(plan()).toEqual([]);
+    progress.forEach((row, index) =>
+      row.makeRedacted(event(`$remove${index}`, 20, {}, AGENT, 'm.room.redaction'), room, false)
+    );
+    expect(plan()).toMatchObject([{ activity: { prCount: count, workflowCount: 1 } }]);
+    expect(plan(true)).toEqual([]);
+    expect(plan(false, new Set([progress.at(-1)!.getId()!]))).toEqual([]);
+  });
+
+  it.each(['redacted', 'moderator deletion', 'ignored', 'rowless'])(
     'preserves the projected audit span and checks for hidden conversation (%s)',
     (kind) => {
       const workflow = workflowEvent(1);
@@ -291,11 +333,13 @@ describe('thread activity planning', () => {
         completedWorkflows: completedWorkflowCandidates([workflow]),
       });
       const participant = '@participant:example.test';
+      const sender = kind === 'moderator deletion' ? AGENT : participant;
+      const redacted = kind === 'redacted' || kind === 'moderator deletion';
       const between =
         kind === 'rowless'
-          ? event('$between', 3, {}, participant, 'm.reaction')
-          : event('$between', 3, { msgtype: 'm.text', body: 'Conversation' }, participant);
-      if (kind === 'redacted')
+          ? event('$between', 3, {}, sender, 'm.reaction')
+          : event('$between', 3, { msgtype: 'm.text', body: 'Conversation' }, sender);
+      if (redacted)
         between.makeRedacted(event('$redaction', 6, {}, participant, 'm.room.redaction'), room);
       const first = run(2, '$pr1');
       const second = run(5, '$pr4');
@@ -304,7 +348,7 @@ describe('thread activity planning', () => {
         [first, second],
         ROOT,
         undefined,
-        new Set(kind === 'redacted' ? [] : [participant]),
+        new Set(redacted ? [] : [sender]),
         room
       );
       expect(rows).toEqual([first, workflow]);
