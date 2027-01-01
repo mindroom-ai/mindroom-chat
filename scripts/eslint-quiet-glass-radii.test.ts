@@ -42,19 +42,29 @@ describe('Quiet Glass conversation corners', () => {
     }
   );
 
-  it.each(['src/app/threads/overview/CompactRoomView.css.ts', 'src/app/calls/CallPanel.css.ts'])(
-    'does not change legacy styles in %s',
-    async (filePath) => {
-      expect(await restrictions(radius('config.radii.R400'), filePath)).toEqual([]);
-    }
-  );
+  it.each([
+    'src/app/threads/overview/CompactRoomView.css.ts',
+    'src/app/calls/CallPanel.css.ts',
+    'src/app/composer/Example.ts',
+  ])('does not restrict raw R400 outside the targeted style files: %s', async (filePath) => {
+    expect(await restrictions(radius('config.radii.R400'), filePath)).toEqual([]);
+  });
+
+  it('leaves composer test styles out of both style restrictions', async () => {
+    expect(
+      await restrictions(
+        'export const probe = { left: 0, borderRadius: config.radii.R400 };',
+        'src/app/composer/__tests__/Example.css.ts'
+      )
+    ).toEqual([]);
+  });
 
   it('keeps the existing logical-side and desktop-bridge restrictions', async () => {
     const messages = await restrictions(
-      'export const physical = { paddingLeft: 1 };\nexport const { mindroomDesktop } = globalThis;'
+      'export const physical = { left: 0 };\nexport const { mindroomDesktop } = globalThis;'
     );
     expect(messages.map(({ message }) => message)).toEqual([
-      expect.stringContaining('use the logical property'),
+      expect.stringContaining('use insetInlineStart'),
       expect.stringContaining('Use desktopBridge'),
     ]);
   });

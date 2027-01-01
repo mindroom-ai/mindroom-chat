@@ -6,7 +6,6 @@ import { globalIgnores } from 'eslint/config';
 import {
   DIRECTIONAL_COMPONENTS,
   LINTED_FILES,
-  LOGICAL_SIDES_IN_STYLE_FILES,
   RAW_FOLDS_SURFACES,
   RAW_FOLDS_CONTROLS,
   RAW_FOLDS_OVERLAYS,
@@ -295,20 +294,14 @@ export default [
     controls: {
       message: 'Use Quiet Glass controls from src/app/ui/kit or a shared dialog layer.',
     },
-  }),
-  {
-    // Guard conversation styles without folding unrelated legacy surfaces into this policy.
-    files: [
-      'src/app/{approvals,calls/transcription,composer,editor,room,timeline/typing}/**/*.css.ts',
-      'src/app/threads/*.css.ts',
-      'src/app/threads/**/*{Banner,Strip}.css.ts',
-    ],
-    // Flat config replaces rule options; carry over the existing style-file syntax checks.
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        ...DESKTOP_BRIDGE_SYNTAX,
-        ...LOGICAL_SIDES_IN_STYLE_FILES,
+    scopedStyles: {
+      // Guard conversation styles without folding unrelated legacy surfaces into this policy.
+      files: [
+        'app/{approvals,calls/transcription,composer,editor,room,timeline/typing}/**/*.css.ts',
+        'app/threads/*.css.ts',
+        'app/threads/**/*{Banner,Strip}.css.ts',
+      ],
+      selectors: [
         {
           selector:
             "MemberExpression[computed=false][property.name='R400']:matches([object.name='radii'], [object.object.name='config'][object.computed=false][object.property.name='radii'])",
@@ -316,7 +309,7 @@ export default [
         },
       ],
     },
-  },
+  }),
   {
     // Domain layers (LAYERS above). Zones resolve from this directory, so the
     // rule does not depend on the directory ESLint runs in.
