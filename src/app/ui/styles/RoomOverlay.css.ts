@@ -7,6 +7,7 @@ import { glassFadeDown, glassFlat, glassFloating, glassSurface } from './Glass.c
 import { shortViewport } from './shortViewport';
 import { crampedPhoneReply, phoneThreadReply } from './roomArea.css';
 import {
+  ROOM_AREA_ATTRIBUTE,
   ROOM_OVERVIEW_HEIGHT,
   ROOM_OVERVIEW_HEIGHT_FALLBACK,
   THREAD_HEADER_HEIGHT,
@@ -46,10 +47,13 @@ export const Header = style([
   glassFloating,
   { position: 'absolute', inset: '0 0 auto', zIndex: 6 },
 ]);
-// The thread banner already offers the way back, so on short screens it is the
-// only bar; the room header returns once the thread closes.
+// The thread banner offers Back when the room header yields its space.
+// Keep the legacy short-viewport fallback even without the cramped reply marker.
 export const HeaderInThread = style({ '@media': { [shortViewport]: { display: 'none' } } });
-globalStyle(`${phoneThreadReply} > ${HeaderInThread}`, crampedPhoneReply({ display: 'none' }));
+globalStyle(
+  `[${ROOM_AREA_ATTRIBUTE}]:has(> ${phoneThreadReply}) > ${HeaderInThread}`,
+  crampedPhoneReply({ display: 'none' })
+);
 const normalComposerGap = config.space.S300;
 const composerGutterVar = createVar();
 export const composerGutter = fallbackVar(composerGutterVar, config.space.S400);

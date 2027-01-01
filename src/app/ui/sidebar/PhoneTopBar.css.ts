@@ -1,7 +1,7 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { ButtonFace } from '../kit/Button.css';
-import { crampedPhoneReply, phoneThreadReply } from '../styles/roomArea.css';
+import { crampedPhoneReply, phoneStageSelector, phoneThreadReply } from '../styles/roomArea.css';
 import { touchTarget } from '../styles/touchTarget';
 import { railWidth } from './SidebarItem.css';
 
@@ -26,17 +26,16 @@ export const ReturnToCallRow = style({
 });
 
 // Give the phone stage its own chrome offset, shared by its drawer layers.
-const phoneLayout = '[data-phone-stage]';
 const callInset = createVar();
 const callHeight = fallbackVar(callInset, '0px');
-globalStyle(`${phoneLayout}:has(> .${PhoneChrome})`, {
+globalStyle(`${phoneStageSelector}:has(> .${PhoneChrome})`, {
   vars: { [phoneChromeHeight]: `calc(${phoneTopBarHeight} + ${callHeight})` },
 });
-globalStyle(`${phoneLayout}:has(> .${PhoneChrome} > .${ReturnToCallRow})`, {
+globalStyle(`${phoneStageSelector}:has(> .${PhoneChrome} > .${ReturnToCallRow})`, {
   vars: { [callInset]: returnToCallRowHeight },
 });
 // Only the main row yields its space. Return to call and the drawer/sheet offsets stay in sync.
-const replyingStage = `${phoneLayout}${phoneThreadReply}`;
+const replyingStage = `${phoneStageSelector}:has(${phoneThreadReply})`;
 globalStyle(
   `${replyingStage} > [data-phone-overlay-layer]`,
   crampedPhoneReply({ vars: { [phoneChromeHeight]: callHeight } })

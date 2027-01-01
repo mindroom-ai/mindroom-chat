@@ -5,11 +5,12 @@ import { isTextEditor } from '../lib/textEditor';
 
 const PHONE_THREAD_REPLY = 'data-phone-thread-reply';
 const activeReplyPane = '[data-conversation-pane="active"]';
+const phoneStageForReply = (pane: Element | null) =>
+  pane?.matches(activeReplyPane) ? pane.closest('[data-phone-stage]') : null;
 const threadReplyPane = (editor: Element | null) =>
   editor
     ?.closest('[data-editable-name="RoomInput"]:not([data-fork-draft-composer] *)')
-    ?.closest('[data-footer-of="thread"]')
-    ?.parentElement?.closest(activeReplyPane);
+    ?.closest('[data-footer-of="thread"]')?.parentElement ?? null;
 
 const APP_HEIGHT = '--app-height';
 const APP_VIEWPORT_OFFSET_TOP = '--app-viewport-offset-top';
@@ -46,18 +47,17 @@ export function useMobileKeyboardViewportFix(): void {
     let disposed = false;
     let restingHeight = 0;
     let restingWidth = 0;
-    let phoneReply: { pane: Element; area: Element; stage: Element } | undefined;
+    let replyPane: Element | null = null;
     let replyPress: number | undefined;
 
-    const markPhoneReply = (pane: Element | null | undefined) => {
-      if (pane === phoneReply?.pane) return;
-      phoneReply?.area.removeAttribute(PHONE_THREAD_REPLY);
-      const area = pane?.parentElement;
-      const stage = area?.closest('[data-phone-stage]');
-      if (stage !== phoneReply?.stage) phoneReply?.stage.removeAttribute(PHONE_THREAD_REPLY);
-      phoneReply = pane && area && stage ? { pane, area, stage } : undefined;
-      phoneReply?.stage.setAttribute(PHONE_THREAD_REPLY, '');
-      phoneReply?.area.setAttribute(PHONE_THREAD_REPLY, '');
+    const markPhoneReply = (pane: Element | null) => {
+      const next = phoneStageForReply(pane) ? pane : null;
+      if (next === replyPane) return;
+      // A pending press belongs to the outgoing pane, even if its release never arrives.
+      replyPress = undefined;
+      replyPane?.removeAttribute(PHONE_THREAD_REPLY);
+      replyPane = next;
+      replyPane?.setAttribute(PHONE_THREAD_REPLY, '');
     };
 
     const clearGeometry = () => {
@@ -87,7 +87,7 @@ export function useMobileKeyboardViewportFix(): void {
       if (
         layoutIsPortrait &&
         (restingWidth === 0 ||
-          (!editorFocused && !phoneReply) ||
+          (!editorFocused && !replyPane) ||
           (layoutWidth === restingWidth && layoutHeight > restingHeight))
       ) {
         restingHeight = layoutHeight;
@@ -137,12 +137,11 @@ export function useMobileKeyboardViewportFix(): void {
         viewportMatchesLayout &&
         (layoutShrunk || layoutStillFullHeight)
       ) {
-        const pane = phoneReply?.pane;
         markPhoneReply(
           editorFocused
             ? threadReplyPane(activeElement)
-            : retainReply && pane?.isConnected && pane.matches(activeReplyPane)
-              ? pane
+            : retainReply && replyPane?.isConnected
+              ? replyPane
               : null
         );
       } else markPhoneReply(null);
@@ -199,7 +198,7 @@ export function useMobileKeyboardViewportFix(): void {
     // A touch can blur the editor on press, before its click. Keep the short layout during that
     // press, but still restore it immediately when the viewport itself has room again.
     const startReplyPress = (event: PointerEvent) => {
-      if (event.target instanceof Node && phoneReply?.stage.contains(event.target)) {
+      if (event.target instanceof Node && phoneStageForReply(replyPane)?.contains(event.target)) {
         replyPress ??= event.pointerId;
       }
     };

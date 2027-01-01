@@ -21,6 +21,7 @@ import {
 } from '../helpers/matrix';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
+import { settlePaint } from '../helpers/threadHistory';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -876,10 +877,7 @@ const checkCrampedReply = async (
         // eslint-disable-next-line no-await-in-loop
         await setVisibleHeight(height);
         // eslint-disable-next-line no-await-in-loop
-        await page.evaluate(
-          () =>
-            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        );
+        await settlePaint(page);
       }
     }
     await setVisibleHeight(visible);
@@ -906,6 +904,7 @@ const checkCrampedReply = async (
   await setVisibleHeight(visible);
   await expect(page.locator('#root')).toHaveCSS('height', `${visible}px`);
   await expect(roomHeader).toBeVisible();
+  await expect(chrome).toBeVisible();
   await expect.poll(async () => (await replySpace(page)).footerHeight).toBe(normal.footerHeight);
   await setVisibleHeight(viewport.height);
 
@@ -940,6 +939,24 @@ const checkCrampedReply = async (
     '0px'
   );
   if (visualOnly) {
+    // The old owner can remain mounted during navigation. Its marker must stop hiding chrome
+    // as soon as the pane becomes inactive, before another viewport or focus event.
+    const restoredChrome = await draft.evaluate((editor) => {
+      const pane = editor.closest('[data-conversation-pane="active"]');
+      const bar = pane?.closest('[data-phone-stage]')?.querySelector('[data-phone-top-bar]');
+      const header = pane?.parentElement?.querySelector(':scope > [data-room-header]');
+      if (!pane || !bar || !header) throw new Error('Expected an active reply and its chrome');
+      pane.setAttribute('data-conversation-pane', 'inactive');
+      try {
+        return { bar: bar.getClientRects().length > 0, header: header.getClientRects().length > 0 };
+      } finally {
+        pane.setAttribute('data-conversation-pane', 'active');
+      }
+    });
+    expect(restoredChrome).toEqual({ bar: true, header: true });
+    const owner = page.locator('[data-phone-thread-reply]');
+    await expect(owner).toHaveCount(1);
+    await expect(owner).toHaveAttribute('data-conversation-pane', 'active');
     await expect(placeholder).toHaveCSS('text-overflow', 'ellipsis');
     expect(await placeholder.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 
@@ -959,6 +976,7 @@ const checkCrampedReply = async (
     // Hold past the viewport hook's 80 ms blur settle delay, without moving the pointer.
     await page.waitForTimeout(120);
     await expect(chrome).toBeHidden();
+    await expect(placeholder).toHaveCSS('text-overflow', 'ellipsis');
     await page.mouse.up();
     await expect(page.locator('[data-jobs-bar]')).toContainText('Stopping…');
     await draft.tap();

@@ -1,4 +1,4 @@
-import { createContainer, type GlobalStyleRule } from '@vanilla-extract/css';
+import { createContainer, globalStyle, type GlobalStyleRule } from '@vanilla-extract/css';
 
 /**
  * The container of a room's or a thread's area (`RoomView.css.ts` `RoomArea`). It answers its
@@ -15,9 +15,11 @@ export const compactJumpArea = `${roomArea} ((width < 37.5rem) or (height <= 240
 
 // The stage's height excludes the top safe area but includes both bars. Budget for normal chrome
 // plus several lines of conversation; test the stage so hiding bars cannot undo the decision.
-export const phoneStage = createContainer();
-// The viewport owner marks only phones that were portrait before the keyboard shrunk the layout.
-export const phoneThreadReply = '[data-phone-thread-reply]';
+export const phoneStageSelector = '[data-phone-stage]';
+const phoneStage = createContainer();
+globalStyle(phoneStageSelector, { containerType: 'size', containerName: phoneStage });
+// Ignore the marker as soon as the pane becomes inactive, even before the viewport owner runs.
+export const phoneThreadReply = '[data-conversation-pane="active"][data-phone-thread-reply]';
 export const crampedPhoneReply = (rule: GlobalStyleRule) => ({
   '@container': {
     [`${phoneStage} (height < 27rem)`]: {

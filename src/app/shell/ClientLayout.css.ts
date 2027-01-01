@@ -1,7 +1,4 @@
 import { style } from '@vanilla-extract/css';
-import { phoneStage } from '../ui/styles/roomArea.css';
-
-export const PhoneStage = style({ containerType: 'size', containerName: phoneStage });
 
 /** Beside the rail the page's wrapper draws no box: the page is the row's item itself. */
 export const PassThrough = style({ display: 'contents' });

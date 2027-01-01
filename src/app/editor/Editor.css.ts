@@ -128,6 +128,7 @@ const rowLayout = {
     [controlsWrap]: 'nowrap',
   },
   gridTemplateAreas: rowAreas,
+  alignItems: 'start',
 };
 
 /**
@@ -138,7 +139,6 @@ export const EditorGrid = style({
   ...rowLayout,
   display: 'grid',
   gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-  alignItems: 'start',
 });
 
 const stackedText = {
@@ -148,14 +148,14 @@ const stackedText = {
   [textMinHeight]: `calc(2 * ${config.lineHeight.T400} + ${textPaddingTop} + ${textPaddingBottom})`,
 };
 
-// Phones and Home keep the bottom slot in its own row, and compact into one row in short areas.
+// Keep the legacy short-viewport and short-room fallbacks outside the cramped reply mode.
 export const EditorGridStacked = style({
   vars: { ...stackedText, [controlsWrap]: 'wrap' },
   gridTemplateAreas: stackedAreas,
   alignItems: 'center',
-  '@media': { [shortViewport]: { ...rowLayout, alignItems: 'start' } },
+  '@media': { [shortViewport]: rowLayout },
   '@container': {
-    [shortRoomArea]: { ...rowLayout, alignItems: 'start' },
+    [shortRoomArea]: rowLayout,
     // A narrow Home composer leaves the text above the controls even when short.
     [`${stackedFrame} ${narrowWidth}`]: {
       gridTemplateAreas: stackedAreas,
@@ -166,10 +166,10 @@ export const EditorGridStacked = style({
 
 // Only an empty, otherwise idle reply borrows the resting editor's one-row grid. Keep at least
 // a typical phone's width for its existing controls and restore the stacked grid as text grows.
-const compactReplyRow = `${phoneThreadReply} [data-simple-thread-reply] ${EditorGridStacked}`;
+const simplePhoneReply = `${phoneThreadReply} [data-simple-thread-reply]`;
 const whenCompactReplyRow = (rule: GlobalStyleRule) =>
   crampedPhoneReply({ '@container': { [`${roomArea} (width >= max(360px, 16rem))`]: rule } });
-globalStyle(compactReplyRow, whenCompactReplyRow({ ...rowLayout, alignItems: 'start' }));
+globalStyle(`${simplePhoneReply} ${EditorGridStacked}`, whenCompactReplyRow(rowLayout));
 
 const shortInlineText = { vars: { [textMinHeight]: '0px' } };
 const singleRowHeight = `max(${MIN_TARGET}, ${config.lineHeight.T400})`;
@@ -320,9 +320,9 @@ export const EditorPlaceholder = style({
   '@media': { '(forced-colors: active)': { opacity: 1 } },
 });
 
-// The narrow text column can clip the hint before its own ellipsis is drawn.
+// Keep the ellipsis in the narrow text column even when a held press blurs the editor.
 globalStyle(
-  `${compactReplyRow}:focus-within ${EditorPlaceholder}`,
+  `${simplePhoneReply} ${EditorPlaceholder}`,
   whenCompactReplyRow({ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' })
 );
 
