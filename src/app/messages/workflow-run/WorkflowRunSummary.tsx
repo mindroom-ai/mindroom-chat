@@ -1,9 +1,13 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { atom, type PrimitiveAtom, useAtomValue } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
+import { useAlive } from '../../lib/hooks/useAlive';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
+import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
@@ -26,6 +30,13 @@ import {
 import * as css from './WorkflowRunCard.css';
 
 const RESUME_TIMEOUT_MS = 15_000;
+// The receipt can unmount while the Graph controls for the same run are still available.
+const pendingResumes = new WeakMap<MatrixClient, PrimitiveAtom<ReadonlyMap<string, symbol>>>();
+const pendingResumesFor = (client: MatrixClient) => {
+  const pending = pendingResumes.get(client) ?? atom<ReadonlyMap<string, symbol>>(new Map());
+  pendingResumes.set(client, pending);
+  return pending;
+};
 
 export const useCanCancelBackgroundJob = (room: Room, readOnly = false): boolean => {
   const viewerId = useMatrixClient().getUserId();
@@ -71,10 +82,11 @@ function WorkflowRunAttemptControls({
 }: WorkflowRunControlsProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const currentClient = useLatestRef(mx);
+  const alive = useAlive();
   const viewerId = mx.getUserId();
   const canCancel = useCanCancelBackgroundJob(room, readOnly);
   const sentCancels = useSentCancels(room.roomId);
-  const [resumeDeadline, setResumeDeadline] = useState<number>();
   const [confirmingRunAgain, setConfirmingRunAgain] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const runAgainRef = useRef<HTMLButtonElement | null>(null);
@@ -84,16 +96,9 @@ function WorkflowRunAttemptControls({
   const status = view?.status ?? 'starting';
   const isLive = isLiveWorkflowRunStatus(status);
   const stopping = isLive && !!jobId && sentCancels.has(jobId);
-  const resuming = resumeDeadline !== undefined;
-
-  useEffect(() => {
-    if (resumeDeadline === undefined) return undefined;
-    const timer = window.setTimeout(
-      () => setResumeDeadline(undefined),
-      Math.max(0, resumeDeadline - Date.now())
-    );
-    return () => window.clearTimeout(timer);
-  }, [resumeDeadline]);
+  const pending = pendingResumesFor(mx);
+  const resumeKey = JSON.stringify([viewerId, room.roomId, run, view?.attempt ?? 1]);
+  const resuming = useAtomValue(pending, { store: appJotaiStore }).has(resumeKey);
 
   const setError = (message: string | null) => {
     if (onError) onError(message);
@@ -131,14 +136,32 @@ function WorkflowRunAttemptControls({
       setError(t('activity.actions.failed'));
   };
   const resume = async () => {
-    if (resuming || !canActOnWorkflowRun(view, mx.getUserId(), room)) return;
+    const { get, set } = appJotaiStore;
+    if (
+      !canResume ||
+      viewerId !== mx.getUserId() ||
+      !canActOnWorkflowRun(view, viewerId, room) ||
+      get(pending).has(resumeKey)
+    )
+      return;
     setError(null);
-    setResumeDeadline(Date.now() + RESUME_TIMEOUT_MS);
+    const request = Symbol();
+    set(pending, (prev) => new Map(prev).set(resumeKey, request));
+    const clear = () => {
+      const requests = get(pending);
+      if (requests.get(resumeKey) !== request) return false;
+      const next = new Map(requests);
+      next.delete(resumeKey);
+      set(pending, next);
+      return true;
+    };
+    const timer = window.setTimeout(clear, RESUME_TIMEOUT_MS);
     try {
       await sendWorkflowRunResume(mx, room, threadId, run);
     } catch {
-      setResumeDeadline(undefined);
-      setError(t('activity.actions.failed'));
+      window.clearTimeout(timer);
+      if (clear() && alive() && currentClient.current === mx && mx.getUserId() === viewerId)
+        setError(t('activity.actions.failed'));
     }
   };
 

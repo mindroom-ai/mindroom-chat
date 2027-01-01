@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MatrixEvent, type IContent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,10 +17,12 @@ import {
 } from '../../matrix/protocol/workflowRunContent';
 import { parseWorkflowFrame, parseWorkflowRunGraph } from '../../matrix/protocol/workflowFrame';
 import { Button as kitButton } from '../../ui/kit/Button.css';
+import { ManualExpansionStateContext } from '../../ui/manualExpansionState';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
 import frames from '../live/__fixtures__/workflow-frames-v1.json';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import { WorkflowRunCard } from './WorkflowRunCard';
+import { WorkflowRunControls } from './WorkflowRunSummary';
 
 const ROOM_ID = '!room:example.org';
 const THREAD_ID = '$thread-sample-1';
@@ -742,6 +744,69 @@ describe('WorkflowRunCard', () => {
       </JotaiProvider>
     );
     expect(screen.getByRole('button', { name: 'Graph' })).toBeTruthy();
+  });
+
+  it('keeps a sent Run again guarded across receipt remounts and in the Graph controls', async () => {
+    vi.useFakeTimers();
+    const first = Promise.withResolvers<{ event_id: string }>();
+    const second = Promise.withResolvers<{ event_id: string }>();
+    const sendEvent = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const mx = makeClient({ sendEvent });
+    const card = makeCard({ status: 'completed', endedAt: 1795389800 });
+    const expansion = new Map<string, boolean>();
+    const onError = vi.fn();
+    const wrap = (showRow: boolean, showGraph = false) => (
+      <MatrixClientProvider value={mx}>
+        <ManualExpansionStateContext value={expansion}>
+          {showRow && (
+            <WorkflowRunCard card={card} roomId={ROOM_ID} threadId={THREAD_ID} sender={AGENT} />
+          )}
+        </ManualExpansionStateContext>
+        {showGraph && (
+          <section aria-label="Graph controls">
+            <WorkflowRunControls
+              room={mx.getRoom(ROOM_ID)!}
+              run={RUN}
+              view={{ ...card, sender: AGENT, live: undefined }}
+              jobId={null}
+              threadId={THREAD_ID}
+              onError={onError}
+            />
+          </section>
+        )}
+      </MatrixClientProvider>
+    );
+    const { rerender } = render(wrap(true));
+    fireEvent.click(receiptToggle());
+    fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm run again' }));
+    expect(sendEvent).toHaveBeenCalledTimes(1);
+
+    rerender(wrap(false));
+    expect(screen.queryByRole('button', { name: 'Starting…' })).toBeNull();
+    rerender(wrap(true));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Starting…' }).disabled).toBe(
+      true
+    );
+    rerender(wrap(true, true));
+    const graph = within(screen.getByRole('region', { name: 'Graph controls' }));
+    expect(graph.getByRole<HTMLButtonElement>('button', { name: 'Starting…' }).disabled).toBe(true);
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(screen.getAllByRole('button', { name: 'Run again' })).toHaveLength(2);
+
+    fireEvent.click(graph.getByRole('button', { name: 'Run again' }));
+    fireEvent.click(graph.getByRole('button', { name: 'Confirm run again' }));
+    expect(sendEvent).toHaveBeenCalledTimes(2);
+    onError.mockClear();
+    await act(async () => first.reject(new Error('Late failure of the expired request')));
+    expect(screen.getAllByRole('button', { name: 'Starting…' })).toHaveLength(2);
+    expect(onError).not.toHaveBeenCalled();
+    await act(async () => second.reject(new Error('Current request failed')));
+    expect(screen.getAllByRole('button', { name: 'Run again' })).toHaveLength(2);
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 
   it('keeps action tones and restores focus around Run again confirmation', async () => {
