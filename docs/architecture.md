@@ -124,9 +124,10 @@ All and Space restore up to 5,000 distinct roots across their eligible rooms, sa
 
 Navigation changes demand for standalone discovery, not which room results are valid.
 `standaloneThreadEntries` retains a proven result per exact joined Room and client, including empty results, and reconciles only on committed demand.
+Held SDK thread bundle updates do not affect standalone discovery when the same live timeline is still empty.
 All and Space peek at a complete warm input, subscribe and recheck before paint, then publish changed discoveries together.
 A miss is not an empty result and cannot establish list position or a checkpoint write.
-The vertical scroll owner only restores against the accepted batch, even when the rows were already rendered from the peek.
+The shared All and Space list activates its layout only after the current warm batch is accepted, keeping parked cards mounted.
 A standalone from a replaced SDK Room cannot contribute a live row.
 The checkpoint still rereads stored discoveries and owns placement, room leases and conflict resolution.
 Covered lists do not scan or decrypt audit candidates.

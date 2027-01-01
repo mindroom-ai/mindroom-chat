@@ -210,6 +210,11 @@ export const canReuseStandalone = (
 ): boolean => {
   const { clock, ...facts } = before;
   const { clock: current, ...latest } = after;
+  // No standalone can read a held thread's bundle when there are no live events to visit.
+  // Keep both timeline proofs and every other stamp, including the thread-list identity.
+  if (facts.timeline.length === 0 && latest.timeline.length === 0) {
+    facts.thread = { ...facts.thread, bundles: latest.thread.bundles, sdk: latest.thread.sdk };
+  }
   return (
     current.now >= clock.now &&
     current.now < (clock.nextExpiryTs ?? Infinity) &&

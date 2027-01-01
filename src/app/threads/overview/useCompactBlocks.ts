@@ -73,7 +73,6 @@ type Options = {
   records?: ReadonlyMap<string, unknown>;
   indexPending?: boolean;
   deferRestore?: boolean;
-  canRestore?: () => boolean;
   peekTarget?: string;
   getRowId?: (row: Element) => string | undefined;
   projection?: {
@@ -91,7 +90,6 @@ export function useCompactBlocks(options: Options) {
     protectedId,
     records,
     indexPending,
-    canRestore,
     projection,
     getRowId = defaultRowId,
   } = options;
@@ -468,16 +466,13 @@ export function useCompactBlocks(options: Options) {
   useLayoutEffect(() => {
     const view = scrollRef.current;
     const pending = savedScrollTopRef.current;
-    if (view && pending?.roomId === roomId && view.clientHeight > 0 && canRestore?.() !== false) {
+    if (view && pending?.roomId === roomId && view.clientHeight > 0) {
       if (view.scrollTop !== pending.scrollTop) {
         view.scrollTop = pending.scrollTop;
         restoredScrollTopRef.current = view.scrollTop;
       }
       savedScrollTopRef.current = undefined;
     }
-  }, [canRestore, roomId, scrollRef]);
-  useLayoutEffect(() => {
-    const view = scrollRef.current;
     return () => {
       geometry.styleCache = undefined;
       // Capture scrollTop before `<Activity mode="hidden">` sets `display: none` (which resets

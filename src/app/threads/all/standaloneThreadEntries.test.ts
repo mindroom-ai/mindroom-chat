@@ -707,6 +707,50 @@ it('shares one accepted room but never crosses a session', async () => {
   expect(demand(f)).toBeUndefined();
 });
 
+it.each(['empty', 'nonempty'] as const)(
+  'checks held SDK bundle churn against an %s live timeline',
+  async (timeline) => {
+    const f = fixture();
+    vi.spyOn(f.mx.http, 'authedRequest').mockReturnValue(new Promise(() => {}));
+    const held = f.event('$saved');
+    const thread = f.room.createThread('$saved', held, [], false);
+    if (timeline === 'nonempty') await f.add(f.root);
+    const events = f.room.getLiveTimeline().getEvents();
+    const scan = vi.spyOn(events, 'forEach');
+    const read = demand(f);
+    expect(read?.entries.map(({ threadRootId }) => threadRootId)).toEqual(
+      timeline === 'empty' ? [] : ['$root']
+    );
+    scan.mockClear();
+    for (let i = 0; i < 3; i++) {
+      const before = f.read()!;
+      held.setUnsigned({
+        'm.relations': { 'm.thread': { count: 1, current_user_participated: false } },
+      });
+      thread.setServerThreadSummary(held.event);
+      const after = f.read()!;
+      expect(after.thread.bundles).toBeGreaterThan(before.thread.bundles);
+      expect(after.thread.sdk).toBeGreaterThan(before.thread.sdk);
+      expect({ ...after, thread: before.thread }).toEqual(before);
+      expect(discovery.canReuseStandalone(before, after)).toBe(timeline === 'empty');
+      if (timeline === 'empty') {
+        expect(peek(f)).toBe(read);
+        expect(demand(f)).toBe(read);
+      } else {
+        expect(peek(f)).toBeUndefined();
+        expect(demand(f)?.entries).toEqual(read?.entries);
+      }
+    }
+    expect(scan).toHaveBeenCalledTimes(timeline === 'empty' ? 0 : 3);
+    if (timeline === 'empty') {
+      await f.add(f.root);
+      expect(peek(f)).toBeUndefined();
+      expect(demand(f)?.entries.map(({ threadRootId }) => threadRootId)).toEqual(['$root']);
+      expect(scan).toHaveBeenCalledOnce();
+    }
+  }
+);
+
 it('a miss is not an empty result', async () => {
   const f = fixture(false);
   expect(peek(f)).toBeUndefined();

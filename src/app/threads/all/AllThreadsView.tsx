@@ -1,6 +1,6 @@
 import { useCompactHistoryAtEnd } from '../overview/useCompactHistoryAtEnd';
 import { useThreadListFind } from '../overview/useThreadListFind';
-import { useCallback, useMemo, useRef, type CSSProperties } from 'react';
+import { Activity, useCallback, useMemo, useRef, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
 import { useLocation } from 'react-router-dom';
@@ -84,7 +84,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     metaVersion,
     isSettled,
     isDiscoveryCurrent,
-    canRestore,
+    listActivationPending,
     countPending,
     hideCountTotal,
     showLoading,
@@ -310,49 +310,52 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           </FilterBarSlot>
         )}
         <span ref={watchOverlays} hidden />
-        <AllThreadsList
-          key={checkpoint.coldPosition ? 'cold-position' : scopeKey}
-          findListRef={find.listRef}
-          freeText={effectiveFilterState.freeText}
-          entryKeys={displayKeys}
-          entryByKey={result.entryByKey}
-          sections={sectionsEnabled ? result.sections : undefined}
-          emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
-          needsYouActivityTs={sectionsEnabled ? result.needsYouActivityTs : undefined}
-          foldedSections={compactSections.folded}
-          sectionOrder={compactSections.order}
-          columns={columnsEnabled}
-          expandDone={resolved === 'include' && statusMode !== 'or'}
-          timeBands={
-            sortBy === 'lastReply' && sortDirection === 'desc' && !effectiveSortFreezeState
-          }
-          isSettled={isSettled}
-          countPending={countPending}
-          filterScopeKey={sortControlSignature}
-          ignoredFilter={effectiveFilterState.ignored}
-          onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
-          onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
-          roomsById={roomsById}
-          pinnedKeys={pinnedKeys}
-          showRoomBadge={outsideView || scope.kind === 'all' || activeRoomIds.length > 1}
-          snoozeNow={snoozeNow}
-          metaVersion={metaVersion}
-          loadedMembersVersion={loadedMembersVersion}
-          onRoomMounted={onRoomMounted}
-          appWide={outsideView || scope.kind === 'all'}
-          showLoading={showLoading}
-          emptyKey={
-            outsideView && isSettled && displayKeys.length === 0 ? 'outside-needs-you' : emptyKey
-          }
-          scrollMemory={scrollMemory}
-          cachedRoots={checkpoint.roots}
-          checkpointRestored={checkpoint.restored}
-          firstReadPending={checkpoint.firstReadPending}
-          canRestore={canRestore}
-          onViewport={onViewport}
-          scrollMemoryKey={scopeKey}
-          onOpenThread={handleOpenThread}
-        />
+        <Activity mode={listActivationPending ? 'hidden' : 'visible'}>
+          <AllThreadsList
+            key={checkpoint.coldPosition ? 'cold-position' : scopeKey}
+            findListRef={find.listRef}
+            freeText={effectiveFilterState.freeText}
+            entryKeys={displayKeys}
+            entryByKey={result.entryByKey}
+            sections={sectionsEnabled ? result.sections : undefined}
+            emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
+            needsYouActivityTs={sectionsEnabled ? result.needsYouActivityTs : undefined}
+            foldedSections={compactSections.folded}
+            sectionOrder={compactSections.order}
+            columns={columnsEnabled}
+            expandDone={resolved === 'include' && statusMode !== 'or'}
+            timeBands={
+              sortBy === 'lastReply' && sortDirection === 'desc' && !effectiveSortFreezeState
+            }
+            isSettled={isSettled}
+            countPending={countPending}
+            filterScopeKey={sortControlSignature}
+            ignoredFilter={effectiveFilterState.ignored}
+            onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
+            onReorderSections={(order) =>
+              updateCompactSections({ type: 'REORDER_SECTIONS', order })
+            }
+            roomsById={roomsById}
+            pinnedKeys={pinnedKeys}
+            showRoomBadge={outsideView || scope.kind === 'all' || activeRoomIds.length > 1}
+            snoozeNow={snoozeNow}
+            metaVersion={metaVersion}
+            loadedMembersVersion={loadedMembersVersion}
+            onRoomMounted={onRoomMounted}
+            appWide={outsideView || scope.kind === 'all'}
+            showLoading={showLoading}
+            emptyKey={
+              outsideView && isSettled && displayKeys.length === 0 ? 'outside-needs-you' : emptyKey
+            }
+            scrollMemory={scrollMemory}
+            cachedRoots={checkpoint.roots}
+            checkpointRestored={checkpoint.restored}
+            firstReadPending={checkpoint.firstReadPending}
+            onViewport={onViewport}
+            scrollMemoryKey={scopeKey}
+            onOpenThread={handleOpenThread}
+          />
+        </Activity>
 
         {showComposer && (
           <>

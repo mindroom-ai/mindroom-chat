@@ -149,7 +149,8 @@ export const useAllThreadsRooms = (
     reconcile: (ids?: Iterable<string>) => void;
     refreshExpired: () => void;
   }>(undefined);
-  const connected = connection.current?.activation === activation;
+  const active = connection.current;
+  const connected = active?.activation === activation;
   const warm = !passive && !indexOnly && !connected && hasAcceptedStandaloneDemand(mx, myUserId);
   const previous =
     !indexOnly && batch?.mx === mx && (passive || batch.activation === activation)
@@ -182,12 +183,12 @@ export const useAllThreadsRooms = (
       !active.batch.pending
     );
   }, [activation, discoveryPending, indexOnly, passive, roomById, standalone]);
-  // Child layout runs before the subscription can accept a peek. Retrying on the exact
-  // rendered batch also wakes placement when a clean recheck reused the same entries.
-  const canRestore = useCallback(
-    () => (passive || indexOnly || connection.current?.batch === batch) && isDiscoveryCurrent(),
-    [batch, indexOnly, isDiscoveryCurrent, passive]
-  );
+  const listActivationPending =
+    !passive &&
+    !indexOnly &&
+    (warm ||
+      (batch?.activation === activation &&
+        (batch.pending || batch.roomById !== roomById || active?.batch !== batch)));
   const nextExpiryTs = useMemo(() => {
     if (passive || indexOnly) return undefined;
     return nextSnoozeWakeTs(
@@ -498,7 +499,14 @@ export const useAllThreadsRooms = (
       stopTrust?.();
       stopWaitingForActiveRuns?.();
       live = false;
-      if (connection.current === active) connection.current = undefined;
+      if (connection.current === active) {
+        connection.current = undefined;
+        // Activity can reopen without a new render. Park the held list before its layout reconnects.
+        if (!indexOnly)
+          setBatch((held) =>
+            held?.activation === activation && !held.pending ? { ...held, pending: true } : held
+          );
+      }
       onDirectSummary.current = undefined;
       clearTimeout(timer);
       mx.removeListener(RoomEvent.Name, onName);
@@ -573,7 +581,7 @@ export const useAllThreadsRooms = (
     standalone,
     discoveryPending,
     isDiscoveryCurrent,
-    canRestore,
+    listActivationPending,
     standalonesReady: conversationRooms.every((room) => standalone.get(room.roomId)?.room === room),
   };
 };

@@ -69,6 +69,7 @@ import {
   getCompactRoomSectionsAtom,
 } from '../overview/compactRoomSections';
 import * as compactColumnsAvailable from '../overview/useCompactColumnsAvailable';
+import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import { stubColumnLayout, stubCompactLayout } from '../overview/compactBlocks.test.shared';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
 import {
@@ -6838,6 +6839,32 @@ it('ignores a delayed catalogue after its client has been replaced', async () =>
   expect(writes.mock.calls.some(([, rows]) => rows.has('$old-client'))).toBe(false);
 });
 
+it('reopens a saved target repeatedly without rescanning its empty live timeline', async () => {
+  await save(ORCHARD, 'Saved target');
+  const { room, multi } = coldVisit([ORCHARD], [ORCHARD], true);
+  const held = root();
+  const thread = createInitializedThreadForRoot(room, held);
+  const target = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const first = multi('all');
+  await waitFor(() => expect(first.result.current.displayKeys).toEqual([target]));
+  first.unmount();
+  const events = room.getLiveTimeline().getEvents();
+  expect(events).toHaveLength(0);
+  const iterate = vi.spyOn(events, 'forEach');
+  const load = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+  for (let i = 0; i < 3; i++) {
+    held.setUnsigned({
+      'm.relations': { 'm.thread': { count: 1, current_user_participated: false } },
+    });
+    thread.setServerThreadSummary(held.event);
+    const back = multi('all');
+    expect(back.result.current.displayKeys).toEqual([target]);
+    back.unmount();
+  }
+  expect(load).toHaveBeenCalledTimes(3);
+  expect(iterate).not.toHaveBeenCalled();
+});
+
 it('never commits an already displayed standalone from a replaced same-ID Room', async () => {
   const { room, multi, store } = coldVisit([ORCHARD], [ORCHARD], true);
   const old = liveBench(room, '$old-instance', 'Old room');
@@ -7516,6 +7543,115 @@ it.each(['remove anchor', 'clean'] as const)(
       await waitFor(() => expect(list().scrollTop).toBe(35));
       expect(scanned).not.toHaveBeenCalled();
       expect(writes).toContainEqual({ top: 35, anchor: true });
+    }
+  }
+);
+
+it.each(['remount', 'Activity', 'quiet Activity'] as const)(
+  'places Columns only after accepting the current batch on %s',
+  async (opening) => {
+    const activity = opening !== 'remount';
+    const quiet = opening === 'quiet Activity';
+    const { room, store, multi, wrapper } = coldVisit([ORCHARD], [ORCHARD], true);
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: StateEvent.RoomMember,
+        room_id: ORCHARD,
+        sender: '@mindroom_gardener:example.org',
+        state_key: '@mindroom_gardener:example.org',
+        content: { membership: KnownMembership.Join },
+      }),
+    ]);
+    const ts = Date.now() - 14 * DAY_MS;
+    for (let i = 0; i < 8; i++) liveBench(room, `$row-${i}`, `Card ${i}`, ts - i);
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
+    vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+    onTestFinished(stubColumnLayout(150));
+    stubResizeObserver();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const body = this.closest<HTMLElement>('[data-compact-column-body]');
+      const tile = this.closest<HTMLElement>('[data-index]');
+      return body && tile
+        ? new DOMRect(0, Number.parseFloat(tile.style.top) - body.scrollTop, 320, 86)
+        : new DOMRect(0, 0, 320, 150);
+    });
+    const first = multi('all');
+    await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+    const { scrollMemory, scopeKey } = first.result.current;
+    first.unmount();
+    expect(
+      seedCompactColumnsPosition(scrollMemory, scopeKey, {
+        left: 48,
+        panels: [{ id: 'quiet', top: 180, row: { index: 1, offset: -7 } }],
+      })
+    ).toBe(true);
+    const body = () =>
+      view.container.querySelector<HTMLElement>('[data-compact-column-body="quiet"]')!;
+    const board = () => view.container.querySelector<HTMLElement>('[data-compact-columns-board]')!;
+    const oldAnchor = () => body()?.querySelector('[data-scroll-anchor="$row-0"]');
+    const staleWrites: string[] = [];
+    let race = false;
+    for (const axis of ['scrollLeft', 'scrollTop'] as const) {
+      const apply = Object.getOwnPropertyDescriptor(Element.prototype, axis)!.set!;
+      vi.spyOn(HTMLElement.prototype, axis, 'set').mockImplementation(function (
+        this: HTMLElement,
+        value: number
+      ) {
+        if (race && (this === body() || this === board()) && oldAnchor()) staleWrites.push(axis);
+        apply.call(this, value);
+      });
+    }
+    const Race = ({ show }: { show: boolean }) => {
+      useLayoutEffect(() => {
+        if (!show || !race) return;
+        expect(discovery.peekStandaloneRoom(room, ME, Date.now())).toBeDefined();
+        expect(room.removeEvent('$row-0')).toBe(true);
+        recordAllThreadsRemovals(
+          captureCacheStoreWriteLease(SESSION, ORCHARD),
+          new Set(['$row-0'])
+        );
+      }, [show]);
+      return null;
+    };
+    const list = <AllThreadsView scope={ALL_THREADS_SCOPE} />;
+    const page = (show: boolean) => (
+      <>
+        <Race show={show} />
+        {activity ? <Activity mode={show ? 'visible' : 'hidden'}>{list}</Activity> : show && list}
+      </>
+    );
+    const view = render(page(activity), { wrapper });
+    let held: HTMLElement | undefined;
+    let heldCard: HTMLElement | undefined;
+    const collect = vi.spyOn(discovery, 'mergeMultiRoomThreadEntries');
+    if (activity) {
+      await waitFor(() => expect(board()?.scrollLeft).toBe(48));
+      heldCard = await screen.findByText('Card 2');
+      held = body();
+      collect.mockClear();
+      view.rerender(page(false));
+    }
+    const iterate = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
+    race = !quiet;
+    view.rerender(page(true));
+    if (quiet) {
+      expect(iterate).not.toHaveBeenCalled();
+      expect(collect).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(oldAnchor()).toBeNull());
+      expect(iterate).toHaveBeenCalledOnce();
+    }
+    await waitFor(() => expect(board().scrollLeft).toBe(48));
+    expect.soft(staleWrites).toEqual([]);
+    if (activity) {
+      expect(body()).toBe(held);
+      expect(screen.getByText('Card 2')).toBe(heldCard);
+    } else {
+      const ordinal = body().querySelector('[data-scroll-anchor="$row-2"]')!;
+      expect(ordinal.getBoundingClientRect().top).toBeCloseTo(-7);
     }
   }
 );
