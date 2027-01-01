@@ -8,12 +8,12 @@ import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threa
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../cross-room/threadSignals';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 import {
   buildCompactThreadSections,
   isNeedsYouEmptyFiltered,
   KEEP_EMPTY_NEEDS_YOU,
   shouldKeepEmptyNeedsYou,
-  type CompactLaterSort,
 } from './compactThreadSections';
 
 const NOW = 1_000;

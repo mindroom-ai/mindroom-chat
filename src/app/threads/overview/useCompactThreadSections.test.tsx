@@ -19,6 +19,7 @@ import {
   rememberThreadReceiptTargets,
 } from '../../matrix/threadReceiptTargets';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 import {
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
@@ -26,7 +27,6 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { useCompactThreadSections } from './useCompactThreadSections';
-import type { CompactLaterSort } from './compactThreadSections';
 
 const readSignals = vi.hoisted(() => vi.fn<() => Record<string, unknown>>(() => ({})));
 vi.mock('../cross-room/threadSignalsReader', () => ({

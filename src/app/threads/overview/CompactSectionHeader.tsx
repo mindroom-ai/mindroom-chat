@@ -1,10 +1,11 @@
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 import { KitButton } from '../../ui/kit/Button';
 import { Select } from '../../ui/kit/Select';
 import { CompactStaleCleanupButton, type StaleCleanupAction } from './CompactStaleThreadsDivider';
 import * as css from './CompactRoomView.css';
-import type { CompactLaterSort, CompactThreadSectionId } from './compactThreadSections';
+import type { CompactThreadSectionId } from './compactThreadSections';
 
 import {
   WorkflowBucketCount,

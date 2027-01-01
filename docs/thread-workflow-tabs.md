@@ -81,7 +81,8 @@ Working goes by when each thread started, Open and Quiet by recent activity, and
 Later uses the return time (`threadReturnTs`), with unknown times last, except in a Compact room's Group layout.
 There, Later defaults to **Last reply** (newest first), and you can choose **Next up** in the expanded header to use the return time instead.
 Pins lead each section.
-Layout, section order, folds and the Later sort apply across Compact rooms and are stored on this device per account (`compactRoomSections:<userId>`).
+Layout, section order and folds apply across Compact rooms and are stored on this device per account (`compactRoomSections:<userId>`).
+The Later sort is stored separately on this device per account (`compactLaterSort:<userId>`).
 Quiet and Done are initially folded.
 All sections can be folded and opened, even if only one is visible.
 A change to the filter scope starts from the live order.

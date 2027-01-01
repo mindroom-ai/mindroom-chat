@@ -6,6 +6,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { Unread } from '../../matrix/types/room';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 import { buildRoomThreadSignalsEntry } from '../cross-room/crossRoomThreadIndex';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
@@ -13,7 +14,6 @@ import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import {
   buildCompactThreadSections,
   KEEP_EMPTY_NEEDS_YOU,
-  type CompactLaterSort,
   type CompactThreadSectionId,
 } from './compactThreadSections';
 import { useQuietClock, useQuietClockDeadline } from './useQuietClock';

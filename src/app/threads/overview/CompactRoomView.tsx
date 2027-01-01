@@ -17,6 +17,7 @@ import { getResolvableThreadRootEvent } from '../../event-store/threads/threadRe
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { useThreadPinning } from '../../event-store/threads/useThreadPinning';
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
+import { getCompactLaterSortAtom } from '../../preferences/compactLaterSort';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import * as overlay from '../../ui/styles/RoomOverlay.css';
 import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
@@ -30,7 +31,6 @@ import { CompactThreadListShell } from './CompactThreadListShell';
 import {
   isNeedsYouEmptyFiltered,
   shouldKeepEmptyNeedsYou,
-  type CompactLaterSort,
   type CompactThreadSectionId,
 } from './compactThreadSections';
 import { useCompactThreadSections } from './useCompactThreadSections';
@@ -98,16 +98,16 @@ export function CompactRoomView({
     () => threadRootIds.filter((rootId) => pins.has(rootId)),
     [pins, threadRootIds]
   );
+  const userId = room.myUserId ?? '';
   const [sectionsChoice, updateSectionsChoice] = useAtom(
-    useMemo(() => getCompactRoomSectionsAtom(room.myUserId ?? ''), [room.myUserId])
+    useMemo(() => getCompactRoomSectionsAtom(userId), [userId])
   );
-  const setLaterSort = useCallback(
-    (sort: CompactLaterSort) => updateSectionsChoice({ type: 'SET_LATER_SORT', sort }),
-    [updateSectionsChoice]
+  const [laterSortValue, setLaterSort] = useAtom(
+    useMemo(() => getCompactLaterSortAtom(userId), [userId])
   );
   const laterSort =
     sectionsNow !== undefined && !shellProps.columnsMode
-      ? { value: sectionsChoice.laterSort, onChange: setLaterSort, now: sectionsNow }
+      ? { value: laterSortValue, onChange: setLaterSort, now: sectionsNow }
       : undefined;
   const sectionResult = useCompactThreadSections({
     room,

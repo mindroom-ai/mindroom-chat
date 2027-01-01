@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { getRoomPinnedEventIds, setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import {
+  clearCompactLaterSortStore,
+  getCompactLaterSortAtom,
+} from '../../preferences/compactLaterSort';
 import { ShortcutRoot } from '../../shell/shortcuts/ShortcutRoot';
 import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
@@ -28,7 +32,7 @@ import {
   KEEP_EMPTY_NEEDS_YOU,
   type CompactThreadSection,
 } from './compactThreadSections';
-import { clearCompactRoomSectionsStore, getCompactRoomSectionsAtom } from './compactRoomSections';
+import { clearCompactRoomSectionsStore } from './compactRoomSections';
 import { CompactRoomView, type CompactRoomViewProps } from './CompactRoomView';
 import type { useCompactThreadSections } from './useCompactThreadSections';
 import { ScrollExtentStrut } from './CompactRoomView.css';
@@ -232,6 +236,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   clearCompactRoomSectionsStore(ME);
+  clearCompactLaterSortStore(ME);
   localStorage.clear();
 });
 
@@ -323,10 +328,17 @@ describe('Compact order while scanning with the mouse', () => {
     const { rerender, unmount } = render(draw());
     const lastReply = ['$a', '$b', '$pin', '$trigger', '$soon', '$snoozed'];
     expect(order()).toEqual(lastReply);
+    move();
     rerender(draw(room, true));
     expect(screen.queryByRole('button', { name: label })).toBeNull();
+    expect(order()).toEqual(lastReply);
+    fireEvent.pointerLeave(list(), mouse);
     expect(order()).toEqual(nextUp);
+    move();
     rerender(draw());
+    expect(list().getAttribute('data-order-held')).toBe('true');
+    expect(order()).toEqual(nextUp);
+    fireEvent.pointerLeave(list(), mouse);
     expect(order()).toEqual(lastReply);
 
     const sort = choice();
@@ -371,11 +383,18 @@ describe('Compact order while scanning with the mouse', () => {
     const nextRoom = makeRoom('!next:example.org');
     rerender(draw(nextRoom));
     expect(order()).toEqual(released);
+    // An older tab writes its v3 layout without knowing about Later sort.
+    const layoutKey = `compactRoomSections:${ME}`;
+    localStorage.setItem(layoutKey, JSON.stringify({ v: 3, on: true, folded: ['quiet', 'done'] }));
+    fireEvent(window, new StorageEvent('storage', { key: layoutKey, storageArea: localStorage }));
+    expect(order()).toEqual(released);
     unmount();
 
-    const key = `compactRoomSections:${ME}`;
+    const key = `compactLaterSort:${ME}`;
     const stored = localStorage.getItem(key)!;
-    clearCompactRoomSectionsStore(ME);
+    expect(stored).toBe(JSON.stringify('nextUp'));
+    clearCompactLaterSortStore(ME);
+    expect(localStorage.getItem(key)).toBeNull();
     localStorage.setItem(key, stored);
     const reloaded = render(draw());
     expect(order()).toEqual(released);
@@ -387,10 +406,7 @@ describe('Compact order while scanning with the mouse', () => {
 
   it('reorders the scheduled thread I unsnoozed within Later while keeping untouched cards held', () => {
     vi.useFakeTimers();
-    getDefaultStore().set(getCompactRoomSectionsAtom(ME), {
-      type: 'SET_LATER_SORT',
-      sort: 'nextUp',
-    });
+    getDefaultStore().set(getCompactLaterSortAtom(ME), 'nextUp');
     state.sections = undefined;
     const draw = (snoozedUntilTs: number | undefined, replyTs: number) => {
       const entries = [
@@ -940,7 +956,6 @@ describe('the Compact room in sections', () => {
     ]);
     expect(JSON.parse(localStorage.getItem(`compactRoomSections:${ME}`) ?? 'null')).toEqual({
       v: 3,
-      laterSort: 'lastReply',
       on: false,
       columns: false,
       folded: ['quiet', 'working'],
@@ -1048,7 +1063,6 @@ describe('the Compact room in sections', () => {
     expect(header('working').getAttribute('aria-expanded')).toBe('false');
     expect(JSON.parse(localStorage.getItem(`compactRoomSections:${ME}`) ?? 'null')).toEqual({
       v: 3,
-      laterSort: 'lastReply',
       on: false,
       columns: false,
       folded: ['quiet', 'done', 'working'],

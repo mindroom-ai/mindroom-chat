@@ -14,11 +14,11 @@ import {
   type ThreadWorkflowBucket,
 } from '../../event-store/threads/threadWorkflow';
 import { listedThreadFilterState } from '../../event-store/timeline/roomTimelineViewState';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../cross-room/threadSignals';
 
 export type CompactThreadSectionId = ThreadWorkflowBucket | 'quiet';
-export type CompactLaterSort = 'lastReply' | 'nextUp';
 
 export const KEEP_EMPTY_NEEDS_YOU: readonly CompactThreadSectionId[] = ['needsYou'];
 

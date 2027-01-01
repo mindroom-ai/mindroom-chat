@@ -17,6 +17,7 @@ import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { useIOSThreadTap } from '../../lib/hooks/useIOSThreadTap';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { isIOS } from '../../lib/user-agent';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 import { motionAllowed } from '../../ui/listMotion';
 import { cueListFold } from '../../ui/listMotionFold';
 import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -41,7 +42,6 @@ import { LazyThreadActionsMenu } from '../LazyThreadActionsMenu';
 import {
   COMPACT_THREAD_SECTION_ORDER,
   compareCompactLaterIds,
-  type CompactLaterSort,
   type CompactThreadSection,
   type CompactThreadSectionId,
 } from './compactThreadSections';
@@ -306,7 +306,10 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, {
       bypassIds,
       sortGroup:
-        laterSortValue && laterSortValue !== snapshot.laterSort && laterSortNow !== undefined
+        laterSortValue &&
+        snapshot.laterSort !== undefined &&
+        laterSortValue !== snapshot.laterSort &&
+        laterSortNow !== undefined
           ? {
               id: 'later',
               compare: compareCompactLaterIds(laterSortValue, laterSortNow, pinnedIds, getRecord),
