@@ -173,10 +173,8 @@ export function startRecallHistory(
   let admissionCheck: Promise<boolean> | undefined;
   const scrubbed = new WeakSet<Room>();
   const entries = new Map<string, RecallEntry>();
-  const hydrated = new WeakMap<
-    RecallEntry,
-    { scan: RoomScan; manifest?: string; epoch?: number }
-  >();
+  type Authority = { scan: RoomScan; manifest?: string; epoch?: number };
+  const hydrated = new WeakMap<RecallEntry, Authority>();
   // Track published rows weakly; one-use scans carry only their snapshot epoch.
   const collectHeld = new FinalizationRegistry<[RoomScan['held'], WeakRef<RecallEntry>]>(
     ([held, ref]) => held.delete(ref)
@@ -190,13 +188,15 @@ export function startRecallHistory(
     const authority = hydrated.get(entry);
     return authority?.scan === scan && authority.manifest === undefined;
   };
+  const retireHeld = (scan: RoomScan, ref: WeakRef<RecallEntry>, entry?: RecallEntry) => {
+    if (entry) hydrated.delete(entry);
+    scan.held.delete(ref);
+    collectHeld.unregister(ref);
+  };
   const visitHeld = (scan: RoomScan, retire = (_entry: RecallEntry) => true) => {
     for (const ref of scan.held) {
       const entry = ref.deref();
-      if (entry && !retire(entry)) continue;
-      if (entry) hydrated.delete(entry);
-      scan.held.delete(ref);
-      collectHeld.unregister(ref);
+      if (!entry || retire(entry)) retireHeld(scan, ref, entry);
     }
   };
   const invalidateHeld = (scan: RoomScan, ids: ReadonlySet<string>) =>
@@ -1072,21 +1072,48 @@ export function startRecallHistory(
       ids.flatMap((id) => keywordKeys(roomId, id))
     );
   };
-  const verifyHeld = async (scan: RoomScan, ids?: ReadonlySet<string>) => {
-    const held = new Set(
-      [...scan.held].flatMap((ref) => {
+  const checkHeld = async (
+    scans: ReadonlyMap<RoomScan, string>,
+    includes: (entry: RecallEntry) => boolean,
+    requested: RecallEntry[] = []
+  ) => {
+    const held = new Map<RecallEntry, { authority: Authority; ref?: WeakRef<RecallEntry> }>();
+    const capture = (entry: RecallEntry, ref?: WeakRef<RecallEntry>) => {
+      if (!includes(entry) || entries.get(entry.key) === entry) return;
+      const authority = hydrated.get(entry);
+      if (authority?.manifest !== undefined && scans.get(authority.scan) === authority.manifest)
+        held.set(entry, { authority, ref });
+    };
+    requested.forEach((entry) => capture(entry));
+    for (const scan of scans.keys()) {
+      for (const ref of scan.held) {
         const entry = ref.deref();
-        return entry &&
-          hydrated.get(entry)?.manifest !== undefined &&
-          (!ids || ids.has(entry.eventId))
-          ? [entry]
-          : [];
-      })
+        if (entry) capture(entry, ref);
+      }
+    }
+    if (!held.size) return false;
+    // Compare snapshots of the same key independently, and never retire a later read.
+    const rows = await readDiskEntries(
+      scans.keys().next().value!.disk!.store,
+      new Map([...scans].map(([scan, manifest]) => [scan.room.roomId, manifest])),
+      [...new Set([...held.keys()].map(({ key }) => key))]
     );
-    if (!held.size) return;
-    const rows = await diskEntries(scan, [...new Set([...held].map(({ eventId }) => eventId))]);
-    visitHeld(scan, (entry) => held.has(entry) && !sameEntry(entry, rows.get(entry.key)));
+    let retired = false;
+    for (const [entry, { authority, ref }] of held) {
+      if (
+        hydrated.get(entry) !== authority ||
+        entries.get(entry.key) === entry ||
+        sameEntry(entry, rows.get(entry.key))
+      )
+        continue;
+      if (ref) retireHeld(authority.scan, ref, entry);
+      else hydrated.delete(entry);
+      retired = true;
+    }
+    return retired;
   };
+  const verifyHeld = (scan: RoomScan, ids?: ReadonlySet<string>) =>
+    checkHeld(new Map([[scan, scan.disk!.state.epoch]]), ({ eventId }) => !ids || ids.has(eventId));
   const reconcile = async (
     scan: RoomScan,
     ids: string[],
@@ -1738,30 +1765,15 @@ export function startRecallHistory(
     const wanted = [...candidates].filter(current);
     const durable = wanted.filter((entry) => entries.get(entry.key) !== entry);
     if (durable.length) {
-      const { store, manifests, selected } = storageSnapshot();
-      // A held manifest admits this room, not this revision: peer writes can keep the epoch.
+      const scans = new Map<RoomScan, string>();
+      const keys = new Set<string>();
+      for (const entry of durable) {
+        const { scan, manifest } = hydrated.get(entry)!;
+        scans.set(scan, manifest!);
+        keys.add(entry.key);
+      }
       try {
-        const rows =
-          store &&
-          (await readDiskEntries(
-            store,
-            manifests,
-            durable.map(({ key }) => key)
-          ));
-        for (const entry of durable) {
-          if (sameEntry(entry, rows?.get(entry.key))) continue;
-          const { scan, manifest } = selected.get(entry.roomId)!;
-          // Keyword, Related and thread context can hold separate copies of this revision.
-          visitHeld(
-            scan,
-            (held) =>
-              held.key === entry.key &&
-              sameEntry(held, entry) &&
-              hydrated.get(held)?.manifest === manifest &&
-              entries.get(held.key) !== held
-          );
-          if (entries.get(entry.key) !== entry) hydrated.delete(entry);
-        }
+        if (await checkHeld(scans, ({ key }) => keys.has(key), durable)) changed();
       } catch {
         return new Set(
           wanted.filter((entry) => entries.get(entry.key) === entry && current(entry))
