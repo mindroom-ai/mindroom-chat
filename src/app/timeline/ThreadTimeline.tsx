@@ -1105,11 +1105,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
   const quiet = useMemo(() => {
     const { workflowRunShelves, ...protectedRows } = groupRows;
-    // Trigger markers do not draw the unread divider; protect the row that does, too.
-    const openingDivider = projectThreadUnreadAtOpen(
-      openingUnread,
-      (event) => scheduledTurns.isSkipped(event) || isTurnQuietMarker(event)
-    );
     return {
       room,
       mx,
@@ -1120,9 +1115,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       audits: silentRuns,
       activity: {
         workflows: workflowRunShelves,
-        splitBefore: (previousId: string, id: string) =>
-          (openingDivider?.covered === true && id === openingDivider.candidateId) ||
-          openingUnread?.splitGroupBefore(previousId, id) === true,
+        splitBefore: openingUnread?.splitGroupBefore,
       },
       protects: (event: MatrixEvent, id: string) =>
         groupRows.forkPrefixEventIds.has(id) ||
@@ -1132,7 +1125,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [
     groupRows,
     mx,
-    isTurnQuietMarker,
     openingUnread,
     pluginGroups,
     room,

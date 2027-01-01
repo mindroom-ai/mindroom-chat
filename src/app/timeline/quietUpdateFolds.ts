@@ -265,17 +265,13 @@ const planQuietUpdates = (
     const id = event.getId()!;
     const workflows = activity?.workflows;
     const shelf = workflows?.byAnchor.get(id);
-    const completed =
-      shelf?.summary.counts.completed ?? Number(workflows?.completedSingles.has(id) ?? false);
+    const completed = shelf
+      ? shelf.summary.status === 'completed' && shelf.members.length
+      : workflows?.completedSingles.has(id) && 1;
     if (shelf || completed) {
-      if (
-        completed === (shelf?.members.length ?? 1) &&
-        !event.status &&
-        !event.isRedacted() &&
-        !rules.protects(event, id)
-      )
-        return { event, count: completed, unread: true, activity: 'workflow' };
-      return undefined;
+      return completed && !event.status && !event.isRedacted() && !rules.protects(event, id)
+        ? { event, count: completed, unread: true, activity: 'workflow' }
+        : undefined;
     }
     const kind = qualify(event);
     if (kind === 'pr') {
@@ -307,7 +303,7 @@ const planQuietUpdates = (
     const fold = { ...span, count, lastTs: values.at(-1)!.event.getTs(), unreadEventId };
     if (!values[0]?.activity) return [fold];
     const prUpdates = values.filter((row) => row.activity === 'pr').length;
-    if (!prUpdates || count < 2) return [];
+    if (!prUpdates || count < 2) return prUpdates && values[1]?.activity === 'reply' ? [fold] : [];
     return [{ ...fold, activity: { prUpdates, workflows: count - prUpdates } }];
   });
 };

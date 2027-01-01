@@ -508,4 +508,5 @@ A subsequent edit that reports a finding restores the visible reply without chan
 
 In an open thread, the quiet-update planner also groups adjacent routine PR wakes and completed workflow rows when there are at least two updates, including a PR wake.
 It reads the complete structured PR payload, leaves CI failures and change requests visible, and treats a fully completed workflow shelf as one row with multiple workflows.
-The activity disclosure stops at day and opening unread dividers and opens to the original rows without changing workflow shelf grouping.
+The activity disclosure stops at day boundaries and does not join read and unread replies across the opening receipt boundary.
+Opening it restores the original rows without changing workflow shelf grouping.

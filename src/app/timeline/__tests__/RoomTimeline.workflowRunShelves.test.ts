@@ -238,18 +238,21 @@ const shelves = () => renderer!.root.findAllByProps({ 'data-workflow-run-shelf':
 const pullRequest = (
   id: string,
   items: object[] = [{ type: 'comment' }],
-  close = '</untrusted_event_data>'
-): ExtraRow => ({
-  id,
-  content: {
-    msgtype: 'm.text',
-    [SOURCE_KIND_KEY]: 'reactive_trigger',
-    body: `Check this PR update.\n<untrusted_event_data>\n${JSON.stringify({
-      source_type: 'github_pr',
-      data: { repo: 'sample/widgets', number: 7, items },
-    })}\n${close}`,
-  },
-});
+  truncated = false
+): ExtraRow => {
+  const payload = JSON.stringify({
+    source_type: 'github_pr',
+    data: { items },
+  });
+  return {
+    id,
+    content: {
+      msgtype: 'm.text',
+      [SOURCE_KIND_KEY]: 'reactive_trigger',
+      body: `Check this PR update.\n<untrusted_event_data>\n${truncated ? payload.slice(0, -8) : payload}\n</untrusted_event_data>`,
+    },
+  };
+};
 const workflow = (index: number, status?: Parameters<typeof workflowContent>[1]): ExtraRow => ({
   id: `$run${index}`,
   content: workflowContent(index, status),
@@ -296,7 +299,7 @@ it('opens mixed activity to the original rows and keeps the workflow shelf intac
 it.each([
   ['CI failure', pullRequest('$boundary', [{ type: 'comment' }, { type: 'ci_failure' }])],
   ['changes requested', pullRequest('$boundary', [{ type: 'review', state: 'changes_requested' }])],
-  ['truncated payload', pullRequest('$boundary', undefined, '')],
+  ['truncated payload', pullRequest('$boundary', undefined, true)],
   ['failed workflow', { ...workflow(3, 'failed'), id: '$boundary' }],
   ['running workflow', { ...workflow(3, 'running'), id: '$boundary' }],
   [
@@ -317,14 +320,15 @@ it.each([
   expect(drawn()).toEqual([threadId, '$boundary']);
 });
 
-it('does not turn one PR wake and its own NO_REPLY into two updates', async () => {
+it('keeps a single routine PR wake and its NO_REPLY in the plain quiet fold', async () => {
   await openTimeline({
     thread: true,
     runCount: 0,
     extraRows: [pullRequest('$pr'), quietReply('$pr')],
   });
   expect(await labels()).toEqual([]);
-  expect(drawn()).toEqual([threadId, '$pr', '$quiet']);
+  expect(drawn()).toEqual([threadId]);
+  expect(disclose('nothing to report')).toBeDefined();
 });
 
 it('does not fold adjacent PR wakes across the day divider', async () => {
@@ -337,17 +341,20 @@ it('does not fold adjacent PR wakes across the day divider', async () => {
   expect(drawn()).toEqual([threadId, '$first', '$tomorrow']);
 });
 
-it.each([threadId, '$pr'])(
-  'does not fold a PR wake and workflow across the opening unread divider (read through %s)',
-  async (readThrough) => {
+it.each([
+  { readThrough: threadId, folded: true },
+  { readThrough: '$pr', folded: false },
+])(
+  'only folds rows on the same side of the opening receipt (read through $readThrough)',
+  async ({ readThrough, folded }) => {
     await openTimeline({
       thread: true,
       runCount: 0,
       extraRows: [pullRequest('$pr'), workflow(1)],
       readThrough,
     });
-    expect(await labels()).toEqual([]);
-    expect(drawn()).toEqual([threadId, '$pr', '$run1']);
+    expect(await labels()).toEqual(folded ? ['1 PR update · 1 workflow'] : []);
+    expect(drawn()).toEqual(folded ? [threadId] : [threadId, '$pr', '$run1']);
     expect(
       renderer!.root.findAllByProps({ role: 'separator', 'aria-label': 'New Messages' })
     ).toHaveLength(1);

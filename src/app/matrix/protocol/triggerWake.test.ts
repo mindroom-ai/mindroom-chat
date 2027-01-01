@@ -274,27 +274,29 @@ describe('readTriggerWake', () => {
 describe('classifyPullRequestWake', () => {
   const payload = {
     source_type: 'github_pr',
-    data: { repo: 'sample/widgets', number: 7, items: [{ type: 'review', state: 'approved' }] },
+    data: { items: [{ type: 'review', state: 'approved' }] },
   };
   const content = (body: string) => ({
     msgtype: 'm.text',
     body,
     [SOURCE_KIND_KEY]: 'reactive_trigger',
   });
-  const fenced = (json: unknown, close = '```\n</untrusted_event_data>') =>
-    `Check whether CI failed or changes were requested.\n<untrusted_event_data>\n\`\`\`json\n${JSON.stringify(json)}\n${close}`;
+  const fenced = (json: unknown) =>
+    `Check whether CI failed or changes were requested.\nReactive trigger context: trigger=sample, source=github_pr\n<untrusted_event_data>\n\`\`\`json\n${JSON.stringify(json)}\n\`\`\`\n</untrusted_event_data>`;
 
   it('uses the structured items, not the wording of the prompt', () => {
     expect(classifyPullRequestWake(content(fenced(payload)))).toBe('routine');
     expect(classifyPullRequestWake(content('A pull request was updated.'))).toBeUndefined();
   });
 
-  it.each(['```', '</untrusted_event_data>'])(
-    'rejects a missing fence or closing tag (%s)',
-    (close) => {
-      expect(classifyPullRequestWake(content(fenced(payload, close)))).toBe('non-routine');
-    }
-  );
+  it('rejects JSON cut off mid-item and oversized data serialized as a string', () => {
+    const body = fenced(payload);
+    const cutOff = body.slice(0, body.indexOf('"approved"') + 4);
+    expect(classifyPullRequestWake(content(cutOff))).toBe('non-routine');
+    expect(classifyPullRequestWake(content(fenced({ ...payload, data: '[truncated]' })))).toBe(
+      'non-routine'
+    );
+  });
 
   it.each([{ items: [null] }, { items: [{ type: 'review' }] }, { items: [] }])(
     'rejects incomplete item lists (%j)',
