@@ -776,10 +776,15 @@ describe('useThreadRenderState', () => {
       f.renderer.unmount();
     });
 
-    it('does not take an edit or a reaction for a reply newer than the unread one', () => {
+    it('does not take an edit or a title notice for a reply newer than the unread one', () => {
       const f = open(true);
       vi.mocked(getUnreadThreadReply).mockReturnValue(f.cached);
-      f.append(f.cached, makeEditEvent('$edit', 3, '$readable'));
+      const title = { msgtype: 'm.notice', 'io.mindroom.thread_summary': { summary: 'Title' } };
+      f.append(
+        f.cached,
+        makeEditEvent('$edit', 3, '$readable'),
+        makeThreadReplyEvent('$title', 4, '$root', title)
+      );
       f.release();
       expect(f.getSnapshot().threadEvents).toEqual([]);
       f.renderer.unmount();

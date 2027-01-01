@@ -47,6 +47,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
+import { isThreadSummaryEvent } from '../matrix/protocol/threadSummary';
 import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 import { prioritizeDecryption } from '../matrix/client/decryptionQueue';
 import { isFirstDecryptionPending } from '../matrix/decryptionWaits';
@@ -128,7 +129,9 @@ const useTailHold = (
     .filter((event): event is MatrixEvent => !!event && isFirstDecryptionPending(event));
   const viewer = pending.length ? room.client.getUserId?.() : undefined;
   const unread = thread && viewer ? getUnreadThreadReply(thread, viewer) : undefined;
-  const held = pending.length > 0 && !(unread && unread.getTs() < tail.at(-1)!.getTs());
+  // A title notice after the unread reply does not make that reply an older one.
+  const newest = tail.findLast((row) => !isThreadSummaryEvent(row));
+  const held = pending.length > 0 && !(unread && newest && unread.getTs() < newest.getTs());
   useLayoutEffect(() => {
     // The open can take back the rows of this commit before they paint.
     gate.painted = !held && !openHeld && events.length > 0;

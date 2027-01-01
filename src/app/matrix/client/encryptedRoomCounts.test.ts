@@ -448,6 +448,12 @@ describe('unread counts of an encrypted room', () => {
     f.mx.emit(MatrixEventEvent.Decrypted, event);
     await settle();
     expect(threads).toHaveBeenCalledTimes(1);
+
+    // A receipt or a new event does not wait for the decryption's later count.
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    f.mx.emit(ClientEvent.Event, event);
+    await Promise.resolve();
+    expect(threads).toHaveBeenCalledTimes(2);
   });
 
   it('count a reply that finished after the reader left it, once', async () => {
