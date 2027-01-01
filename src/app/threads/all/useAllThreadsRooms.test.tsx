@@ -14,8 +14,6 @@ import {
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { Activity, StrictMode, Suspense, useLayoutEffect, useMemo, type ReactNode } from 'react';
-import { logger } from 'matrix-js-sdk/lib/logger';
-import { SyncApi } from 'matrix-js-sdk/lib/sync';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { getRenderableEvents } from '../../event-store/timeline/roomTimelineEvents';
@@ -52,6 +50,7 @@ import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import * as roomCatalog from './roomCatalog';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
 import { peekStandaloneRoom } from './standaloneThreadEntries';
+import { joinedSdkRoomFactory } from '../../../test/utils/joinedSdkRoom';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 
 afterEach(() => {
@@ -96,14 +95,7 @@ const continuityClient = () => {
   keepUnthreadedReceiptEvents(mx);
   observeActiveRunsSync(mx);
   getThreadSignalChangeReader(mx);
-  const sync = new SyncApi(mx, {}, { logger, canResetEntireTimeline: () => true });
-  const makeRoom = (id: string) => {
-    const room = sync.createRoom(id);
-    room.updateMyMembership('join');
-    mx.store.storeRoom(room);
-    mx.emit(ClientEvent.Room, room);
-    return room;
-  };
+  const makeRoom = joinedSdkRoomFactory(mx);
   return { mx, makeRoom };
 };
 

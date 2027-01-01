@@ -9,14 +9,12 @@ import {
   MatrixEvent,
   MatrixEventEvent,
   RelationType,
+  ReceiptType,
   RoomEvent,
-  RoomStateEvent,
-  SyncState,
-  type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearRoomInputDrafts,
   composerUploadItemsAtom,
@@ -28,6 +26,7 @@ import {
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import { closeClient } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { SpaceProvider } from '../../matrix/hooks/useSpace';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
@@ -35,7 +34,6 @@ import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { AccountDataEvent } from '../../matrix/types/accountData';
-import { StateEvent } from '../../matrix/types/room';
 import { getModelController } from '../../models/modelController';
 import { ThreadModelPicker } from '../../models/ModelPicker';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -65,11 +63,10 @@ import {
   makeSpaceThreadEntry,
   SPACE_THREADS_TEST_NOW as NOW,
 } from '../../threads/all/allThreads.test.shared';
-import { createEmitter } from '../../threads/all/test-utils/createEmitter';
-import { makeFakeRoom as makeRoom, type FakeRoom } from '../../threads/all/test-utils/fakeRoom';
 import { parseRoomTriggersResponse, type ClientTriggerRooms } from '../../triggers/roomTriggersApi';
 import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
 import { SpaceThreadsPage } from './SpaceThreadsPage';
+import { addRoomMessage, createSpaceThreadsRoomFixture } from './test-utils/spaceThreadsRooms';
 
 const mocks = vi.hoisted(() => ({
   navigateRoom: vi.fn(),
@@ -188,14 +185,38 @@ const makeEntry = (
     isForUser: true,
   });
 
-const makeIgnoredAccountDataEvent = (userIds: string[]) => ({
-  getType: () => AccountDataEvent.IgnoredUserList,
-  getContent: () => ({
-    ignored_users: Object.fromEntries(userIds.map((id) => [id, {}])),
-  }),
+let sdk: ReturnType<typeof createSpaceThreadsRoomFixture>;
+const makeRoom: typeof sdk.makeRoom = (...args) => sdk.makeRoom(...args);
+
+beforeEach(() => {
+  sdk = createSpaceThreadsRoomFixture();
 });
 
-type SpaceThreadsPhase = 'active' | 'forward' | 'hidden' | 'peek';
+const reloadSdk = () => {
+  closeClient(sdk.client);
+  sdk = createSpaceThreadsRoomFixture();
+};
+
+const setIgnoredUsers = (userIds: string[]) => {
+  const event = new MatrixEvent({
+    type: AccountDataEvent.IgnoredUserList,
+    content: { ignored_users: Object.fromEntries(userIds.map((id) => [id, {}])) },
+  });
+  sdk.client.store.storeAccountDataEvents([event]);
+  sdk.client.emit(ClientEvent.AccountData, event, undefined);
+};
+
+const message = (id: string, body: string, ts = NOW, sender = '@bob:example.org') =>
+  new MatrixEvent({
+    type: 'm.room.message',
+    room_id: ROOM_ENG,
+    event_id: id,
+    sender,
+    origin_server_ts: ts,
+    content: { msgtype: 'm.text', body },
+  });
+
+type SpaceThreadsPhase = 'active' | 'forward' | 'hidden' | 'peek' | 'activity-hidden';
 
 const renderSpaceThreads = ({
   rooms,
@@ -208,7 +229,7 @@ const renderSpaceThreads = ({
   phase = 'active',
   triggerApiUrl,
 }: {
-  rooms: FakeRoom[];
+  rooms: Room[];
   entries: CrossRoomThreadIndexEntry[];
   bootstrapped?: boolean;
   threadListsSettled?: boolean;
@@ -220,47 +241,8 @@ const renderSpaceThreads = ({
 }) => {
   mocks.threadListsSettled = threadListsSettled;
   const space = makeRoom(SPACE_ID, 'Product', { isSpace: true });
-  const roomMap = new Map<string, FakeRoom>([
-    [SPACE_ID, space],
-    ...rooms.map((r) => [r.roomId, r] as const),
-  ]);
-  const clientEmitter = createEmitter();
-  // The SDK re-emits room and room-state events from sync-created rooms on MatrixClient.
-  roomMap.forEach((room) => {
-    room.on(RoomEvent.Name, () => clientEmitter.emit(RoomEvent.Name, room));
-    room.on(RoomEvent.Timeline, (event) => clientEmitter.emit(RoomEvent.Timeline, event, room));
-    room.on(RoomEvent.Receipt, (event) => clientEmitter.emit(RoomEvent.Receipt, event, room));
-    const state = { roomId: room.roomId };
-    room.on(RoomStateEvent.Members, (event) =>
-      clientEmitter.emit(RoomStateEvent.Members, event, state)
-    );
-    room.on(RoomStateEvent.Events, (event) =>
-      clientEmitter.emit(
-        RoomStateEvent.Events,
-        { ...(event as object), getRoomId: () => room.roomId },
-        state
-      )
-    );
-  });
-  let ignoredEvent =
-    ignoredUsers.length > 0 ? makeIgnoredAccountDataEvent(ignoredUsers) : undefined;
-  const client = {
-    getSafeUserId: () => ME,
-    getUserId: () => ME,
-    getHomeserverUrl: () => 'https://example.org',
-    getUser: () => null,
-    getRoom: (id: string) => roomMap.get(id) ?? null,
-    getRooms: () => [...roomMap.values()],
-    getSyncState: () => SyncState.Syncing,
-    getCrypto: () => undefined,
-    getAccountData: (type: string) =>
-      type === (AccountDataEvent.IgnoredUserList as string) ? ignoredEvent : undefined,
-    on: clientEmitter.on,
-    off: clientEmitter.off,
-    removeListener: clientEmitter.removeListener,
-    mxcUrlToHttp: (mxc: string) =>
-      mxc ? mxc.replace('mxc://', 'https://example.org/_matrix/media/v3/download/') : null,
-  } as unknown as MatrixClient;
+  const { client } = sdk;
+  setIgnoredUsers(ignoredUsers);
 
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [SPACE_ID, ...rooms.map((r) => r.roomId)] });
   store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set<string>() });
@@ -285,9 +267,17 @@ const renderSpaceThreads = ({
             <MatrixClientProvider value={client}>
               <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads/`]}>
                 <SpaceProvider value={space}>
-                  <PassivePeekContext.Provider value={current !== 'active'}>
+                  <PassivePeekContext.Provider
+                    value={current === 'forward' || current === 'hidden' || current === 'peek'}
+                  >
                     <AllThreadsPassiveContext.Provider value={current === 'peek'}>
-                      <Activity mode={current === 'hidden' ? 'hidden' : 'visible'}>
+                      <Activity
+                        mode={
+                          current === 'hidden' || current === 'activity-hidden'
+                            ? 'hidden'
+                            : 'visible'
+                        }
+                      >
                         <SpaceThreadsPage />
                       </Activity>
                     </AllThreadsPassiveContext.Provider>
@@ -301,17 +291,15 @@ const renderSpaceThreads = ({
     </ClientConfigProvider>
   );
   const view = render(renderPage(phase));
-  const setIgnoredUsers = (nextUserIds: string[]) => {
-    ignoredEvent = makeIgnoredAccountDataEvent(nextUserIds);
-    clientEmitter.emit(ClientEvent.AccountData, ignoredEvent);
-  };
   const setPhase = (next: SpaceThreadsPhase) => view.rerender(renderPage(next));
-  return { ...view, client, store, emitClient: clientEmitter.emit, setIgnoredUsers, setPhase };
+  return { ...view, client, store, setIgnoredUsers, setPhase };
 };
 
 afterEach(() => {
   cleanup();
+  closeClient(sdk.client);
   vi.useRealTimers();
+  vi.restoreAllMocks();
   mocks.navigateRoom.mockReset();
   mocks.navigateRoomThread.mockReset();
   mocks.threadListsSettled = true;
@@ -751,10 +739,11 @@ describe('SpaceThreadsPage', () => {
 
   it('preserves chosen target across remount, reload, and temporary permission loss', () => {
     const spaceDraftKey = getSpaceThreadsDraftKey(ME, SPACE_ID);
-    const rooms = [
+    const makeRooms = (canSend = true) => [
       makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),
-      makeRoom(ROOM_DES, 'Design', { hasAgent: true }),
+      makeRoom(ROOM_DES, 'Design', { hasAgent: true, canSend }),
     ];
+    const rooms = makeRooms();
     const store = createStore();
     const first = renderSpaceThreads({ rooms, entries: [], screenSize: ScreenSize.Mobile, store });
     expect(screen.getByTestId('mock-room-input').getAttribute('data-staged-draft-key')).toBe(
@@ -783,13 +772,10 @@ describe('SpaceThreadsPage', () => {
     remounted.unmount();
 
     // A draft for a temporarily non-sendable room must not fall back to another room.
-    const readOnlyDesign = [
-      makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),
-      makeRoom(ROOM_DES, 'Design', { hasAgent: true, canSend: false }),
-    ];
+    reloadSdk();
     const readOnlyStore = createStore();
     const readOnlyView = renderSpaceThreads({
-      rooms: readOnlyDesign,
+      rooms: makeRooms(false),
       entries: [],
       store: readOnlyStore,
     });
@@ -800,8 +786,9 @@ describe('SpaceThreadsPage', () => {
     readOnlyView.unmount();
 
     // Once Design is sendable again, the stored target returns.
+    reloadSdk();
     const restoredStore = createStore();
-    const restored = renderSpaceThreads({ rooms, entries: [], store: restoredStore });
+    const restored = renderSpaceThreads({ rooms: makeRooms(), entries: [], store: restoredStore });
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_DES);
     expect(restoredStore.get(roomIdToMsgDraftAtomFamily(spaceDraftKey))).toMatchObject([
       { children: [{ text: 'Saved note' }] },
@@ -818,7 +805,12 @@ describe('SpaceThreadsPage', () => {
       [{ file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } }],
       fileStore
     );
-    const fileReloaded = renderSpaceThreads({ rooms, entries: [], store: createStore() });
+    reloadSdk();
+    const fileReloaded = renderSpaceThreads({
+      rooms: makeRooms(),
+      entries: [],
+      store: createStore(),
+    });
     toggleRoomOption(fileReloaded.container, ROOM_ENG);
     expect(screen.queryByTestId('mock-room-input')).toBeNull();
     expect(screen.getByText(/Draft for Design is outside the current scope/)).toBeTruthy();
@@ -950,61 +942,59 @@ describe('SpaceThreadsPage', () => {
 
   it('refreshes decrypted and edited standalone roots (debounced) while ignoring streaming edits', () => {
     vi.useFakeTimers();
-    let decrypted = false;
-    let body = 'Decrypted standalone root';
-    const standaloneEvent = {
-      isDecryptionFailure: () => false,
-      isState: () => false,
-      getAssociatedId: () => undefined,
-      getOriginalContent: () => ({}),
-      getId: () => '$enc-root',
-      getRoomId: () => ROOM_ENG,
-      getType: () => (decrypted ? 'm.room.message' : 'm.room.encrypted'),
-      getContent: () => (decrypted ? { msgtype: 'm.text', body } : {}),
-      getSender: () => ME,
-      getTs: () => NOW,
-      getRelation: () => undefined,
-      getUnsigned: () => ({}),
-      replacingEvent: () => null,
-      isRedacted: () => false,
-    };
+    const clear = message('$enc-root', 'Decrypted standalone root', NOW, ME);
+    const standaloneEvent = new MatrixEvent({
+      ...clear.event,
+      type: 'm.room.encrypted',
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+    });
     const eng = makeRoom(ROOM_ENG, 'Engineering', {
       hasAgent: true,
       timelineEvents: [standaloneEvent],
     });
-    const { emitClient } = renderSpaceThreads({ rooms: [eng], entries: [] });
+    const { client } = renderSpaceThreads({ rooms: [eng], entries: [] });
     expect(screen.queryByText('Decrypted standalone root')).toBeNull();
 
-    // Streaming m.replace edits do not trigger a fallback rescan.
-    decrypted = true;
-    const streamingEdit = {
-      isDecryptionFailure: () => false,
-      isState: () => false,
-      getAssociatedId: () => undefined,
-      getType: () => 'm.room.message',
-      isRelation: (type: string) => type === (RelationType.Replace as string),
-      getId: () => '$stream-edit-1',
-      getRoomId: () => ROOM_ENG,
-      getContent: () => ({
-        msgtype: 'm.text',
-        body: '* streaming',
-        'm.new_content': {
+    // Make the clear data available before decryption's notification reaches the list.
+    standaloneEvent['setClearData']({
+      clearEvent: { type: clear.getType(), content: clear.getContent() },
+    });
+    const edit = (id: string, body: string, streaming = false) =>
+      new MatrixEvent({
+        ...clear.event,
+        event_id: id,
+        origin_server_ts: NOW + (streaming ? 1 : 2),
+        content: {
           msgtype: 'm.text',
-          body: 'streaming',
-          'io.mindroom.stream_status': 'streaming',
+          body: `* ${body}`,
+          'm.new_content': {
+            msgtype: 'm.text',
+            body,
+            ...(streaming ? { 'io.mindroom.stream_status': 'streaming' } : {}),
+          },
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$enc-root' },
         },
-      }),
-      getRelation: () => ({ rel_type: RelationType.Replace, event_id: '$enc-root' }),
-    };
+      });
+    // Streaming m.replace edits do not trigger a fallback rescan.
     act(() => {
-      eng.emit(RoomEvent.Timeline, streamingEdit);
+      client.emit(
+        RoomEvent.Timeline,
+        edit('$stream-edit-1', 'streaming', true),
+        eng,
+        false,
+        false,
+        {
+          timeline: eng.getLiveTimeline(),
+          liveEvent: true,
+        }
+      );
       vi.advanceTimersByTime(300);
     });
     expect(screen.queryByText('Decrypted standalone root')).toBeNull();
 
     // Decryption of the standalone root schedules a debounced rescan and reveals its decrypted body.
     act(() => {
-      emitClient(MatrixEventEvent.Decrypted, standaloneEvent);
+      client.emit(MatrixEventEvent.Decrypted, standaloneEvent);
       vi.advanceTimersByTime(100);
     });
     expect(screen.queryByText('Decrypted standalone root')).toBeNull();
@@ -1014,24 +1004,10 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByText('Decrypted standalone root')).toBeTruthy();
 
     // A non-streaming m.replace edit targeting the standalone zero-reply root updates the card text.
-    body = 'Edited standalone root';
-    const userEdit = {
-      isDecryptionFailure: () => false,
-      isState: () => false,
-      getAssociatedId: () => undefined,
-      getType: () => 'm.room.message',
-      isRelation: (type: string) => type === (RelationType.Replace as string),
-      getId: () => '$user-edit-1',
-      getRoomId: () => ROOM_ENG,
-      getContent: () => ({
-        msgtype: 'm.text',
-        body: '* Edited standalone root',
-        'm.new_content': { msgtype: 'm.text', body: 'Edited standalone root' },
-      }),
-      getRelation: () => ({ rel_type: RelationType.Replace, event_id: '$enc-root' }),
-    };
     act(() => {
-      eng.emit(RoomEvent.Timeline, userEdit);
+      const userEdit = edit('$user-edit-1', 'Edited standalone root');
+      standaloneEvent.makeReplaced(userEdit);
+      addRoomMessage(eng, userEdit);
       vi.advanceTimersByTime(200);
     });
     expect(screen.getByText('Edited standalone root')).toBeTruthy();
@@ -1039,24 +1015,11 @@ describe('SpaceThreadsPage', () => {
 
   it('refreshes unread standalone roots on main-timeline and unthreaded read receipts while ignoring other users and threaded receipts', () => {
     vi.useFakeTimers();
-    const makeStandalone = (id: string, body: string, ts: number) => ({
-      getOriginalContent: () => ({}),
-      getId: () => id,
-      getRoomId: () => ROOM_ENG,
-      getType: () => 'm.room.message',
-      getContent: () => ({ msgtype: 'm.text', body }),
-      getSender: () => '@bob:example.org',
-      getTs: () => ts,
-      getRelation: () => undefined,
-      getUnsigned: () => ({}),
-      replacingEvent: () => null,
-      isRedacted: () => false,
-    });
     const eng = makeRoom(ROOM_ENG, 'Engineering', {
       hasAgent: true,
       timelineEvents: [
-        makeStandalone('$unread-root', 'Unread standalone root', NOW),
-        makeStandalone('$unread-root-2', 'Second unread standalone root', NOW + 1000),
+        message('$unread-root', 'Unread standalone root'),
+        message('$unread-root-2', 'Second unread standalone root', NOW + 1000),
       ],
     });
     const { container } = renderSpaceThreads({ rooms: [eng], entries: [] });
@@ -1064,38 +1027,40 @@ describe('SpaceThreadsPage', () => {
     expect(cardOf('$unread-root')?.getAttribute('data-thread-unread')).toBe('true');
     expect(cardOf('$unread-root-2')?.getAttribute('data-thread-unread')).toBe('true');
 
-    // Update underlying room receipt first so only events that schedule a rescan refresh the card.
-    eng.setReadReceipt({ eventId: '$unread-root', ts: NOW });
-
+    const scans = vi.spyOn(eng.getLiveTimeline().getEvents(), 'forEach');
+    const receipt = (id: string, userId: string, ts: number, threadId?: string) =>
+      eng.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: eng.roomId,
+          content: {
+            [id]: {
+              [ReceiptType.Read]: {
+                [userId]: { ts, ...(threadId ? { thread_id: threadId } : {}) },
+              },
+            },
+          },
+        })
+      );
     // Another user's receipt does not trigger a rescan.
     act(() => {
-      eng.emit(RoomEvent.Receipt, {
-        getContent: () => ({
-          '$unread-root': { 'm.read': { '@bob:example.org': { ts: NOW } } },
-        }),
-      });
+      receipt('$unread-root', '@bob:example.org', NOW);
       vi.advanceTimersByTime(200);
     });
     expect(cardOf('$unread-root')?.getAttribute('data-thread-unread')).toBe('true');
+    expect(scans).not.toHaveBeenCalled();
 
     // Current user's threaded receipt does not trigger a rescan.
     act(() => {
-      eng.emit(RoomEvent.Receipt, {
-        getContent: () => ({
-          '$reply-1': { 'm.read': { [ME]: { ts: NOW, thread_id: '$other-thread' } } },
-        }),
-      });
+      receipt('$reply-1', ME, NOW, '$other-thread');
       vi.advanceTimersByTime(200);
     });
     expect(cardOf('$unread-root')?.getAttribute('data-thread-unread')).toBe('true');
+    expect(scans).not.toHaveBeenCalled();
 
     // Current user's unthreaded receipt schedules a debounced rescan and clears the unread state.
     act(() => {
-      eng.emit(RoomEvent.Receipt, {
-        getContent: () => ({
-          '$unread-root': { 'm.read': { [ME]: { ts: NOW } } },
-        }),
-      });
+      receipt('$unread-root', ME, NOW);
       vi.advanceTimersByTime(100);
     });
     expect(cardOf('$unread-root')?.getAttribute('data-thread-unread')).toBe('true');
@@ -1106,15 +1071,8 @@ describe('SpaceThreadsPage', () => {
     expect(cardOf('$unread-root-2')?.getAttribute('data-thread-unread')).toBe('true');
 
     // Current user's MAIN_ROOM_TIMELINE receipt also schedules a rescan and clears remaining unread.
-    eng.setReadReceipt({ eventId: '$unread-root-2', ts: NOW + 1000 });
     act(() => {
-      eng.emit(RoomEvent.Receipt, {
-        getContent: () => ({
-          '$unread-root-2': {
-            'm.read': { [ME]: { ts: NOW + 1000, thread_id: MAIN_ROOM_TIMELINE } },
-          },
-        }),
-      });
+      receipt('$unread-root-2', ME, NOW + 1000, MAIN_ROOM_TIMELINE);
       vi.advanceTimersByTime(200);
     });
     expect(cardOf('$unread-root-2')?.getAttribute('data-thread-unread')).toBeNull();
@@ -1151,26 +1109,21 @@ describe('SpaceThreadsPage', () => {
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('1 room');
     expectFiltersName(container, 'Filters');
 
-    const timelineOnCountBefore = (eng.on as ReturnType<typeof vi.fn>).mock.calls.filter(
-      ([eventName]) => eventName === RoomEvent.Timeline
-    ).length;
+    const subscribe = vi.spyOn(eng, 'on');
     expect(container.querySelector('[data-thread-count="true"]')).toBeTruthy();
     expect(container.querySelector('[data-layout-option="group"]')).toBeNull();
     act(() => {
       vi.useFakeTimers();
       eng.setName('Platform');
-      eng.emit(RoomEvent.Name);
       eng.setMembers([{ userId: '@mindroom_code:example.org', membership: 'join', name: 'Code' }]);
-      eng.emit(RoomStateEvent.Members);
       vi.advanceTimersByTime(150);
     });
     expect(screen.getByRole('button', { name: 'Post to Platform' })).toBeTruthy();
     expect(container.querySelector('[data-layout-option="group"]')).toBeTruthy();
     expect(container.querySelector('[data-thread-count="true"]')).toBeTruthy();
-    const timelineOnCountAfter = (eng.on as ReturnType<typeof vi.fn>).mock.calls.filter(
-      ([eventName]) => eventName === RoomEvent.Timeline
-    ).length;
-    expect(timelineOnCountAfter).toBe(timelineOnCountBefore);
+    expect(
+      subscribe.mock.calls.filter(([eventName]) => eventName === RoomEvent.Timeline)
+    ).toHaveLength(0);
   });
 
   it('shows empty states for filtered-out threads, loading while unsettled, and read-only spaces', () => {
@@ -1298,10 +1251,6 @@ describe('SpaceThreadsPage', () => {
 
     act(() => {
       eng.setPinnedEventIds([]);
-      eng.emit(RoomStateEvent.Events, {
-        getType: () => StateEvent.RoomPinnedEvents,
-        getStateKey: () => '',
-      });
     });
     const emptyNeedsYou = container.querySelector('[data-compact-section="needsYou"]');
     expect(emptyNeedsYou?.querySelector('[data-workflow-count] > :last-child')?.textContent).toBe(
@@ -1312,10 +1261,6 @@ describe('SpaceThreadsPage', () => {
 
     act(() => {
       des.setPinnedEventIds(['$quiet-stale']);
-      des.emit(RoomStateEvent.Events, {
-        getType: () => StateEvent.RoomPinnedEvents,
-        getStateKey: () => '',
-      });
     });
     expect(container.querySelector('[data-compact-section="needsYou"]')).toBeTruthy();
     expect(screen.queryByText('No open threads')).toBeNull();
@@ -1331,7 +1276,6 @@ describe('SpaceThreadsPage', () => {
     });
     const eng = makeRoom(ROOM_ENG, 'Engineering', {
       hasAgent: true,
-      membersLoaded: false,
       loadMembersIfNeeded: () => loadMembersPromise,
     });
     const entry = makeSpaceThreadEntry({
@@ -1369,7 +1313,7 @@ describe('SpaceThreadsPage', () => {
         { userId: '@mindroom_code:example.org', membership: 'join', name: 'Code' },
         { userId: bobId, membership: 'join', name: 'Robert Builder' },
       ]);
-      eng.emit(RoomStateEvent.Members);
+
       vi.advanceTimersByTime(150);
     });
     expect(screen.getByText('Robert Builder: Checking in')).toBeTruthy();
@@ -1379,24 +1323,8 @@ describe('SpaceThreadsPage', () => {
   it('steps back on mobile when opened from the room-ID lobby path for a space with a canonical alias', () => {
     const alias = '#product:example.org';
     const space = makeRoom(SPACE_ID, 'Product', { isSpace: true, canonicalAlias: alias });
-    const eng = makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true });
-    const roomMap = new Map<string, FakeRoom>([
-      [SPACE_ID, space],
-      [ROOM_ENG, eng],
-    ]);
-    const clientEmitter = createEmitter();
-    const client = {
-      getSafeUserId: () => ME,
-      getUserId: () => ME,
-      getHomeserverUrl: () => 'https://example.org',
-      getRoom: (id: string) => roomMap.get(id) ?? null,
-      getRooms: () => [...roomMap.values()],
-      getAccountData: () => undefined,
-      on: clientEmitter.on,
-      off: clientEmitter.off,
-      removeListener: clientEmitter.removeListener,
-      mxcUrlToHttp: () => null,
-    } as unknown as MatrixClient;
+    makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true });
+    const { client } = sdk;
 
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [SPACE_ID, ROOM_ENG] });
@@ -1494,7 +1422,7 @@ describe('SpaceThreadsPage', () => {
     expect(aliceRow.textContent).toContain('Alice');
     expect(aliceRow.textContent).toContain('2');
     expect(aliceRow.querySelector('img')?.getAttribute('src')).toBe(
-      'https://example.org/_matrix/media/v3/download/example.org/alice'
+      'https://example.org/_matrix/media/v3/thumbnail/example.org/alice?width=32&height=32&method=crop'
     );
     expect(bobRow.textContent).toContain('Bob');
     expect(bobRow.textContent).toContain('1');
@@ -1509,12 +1437,13 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByText('Color tokens')).toBeTruthy();
 
     // Selecting a room prefers that room's display name for shared participants.
-    rooms[1]!.setMembers([
-      agent,
-      { userId: bob, membership: 'join', name: 'Bob' },
-      { userId: alice, membership: 'join', name: 'Alice Design' },
-    ]);
-    act(() => rooms[1]!.emit(RoomStateEvent.Members));
+    act(() =>
+      rooms[1]!.setMembers([
+        agent,
+        { userId: bob, membership: 'join', name: 'Bob' },
+        { userId: alice, membership: 'join', name: 'Alice Design' },
+      ])
+    );
     fireEvent.click(
       within(container.querySelector<HTMLElement>(`[data-person-option="${alice}"]`)!).getByRole(
         'checkbox'
@@ -1579,6 +1508,7 @@ describe('SpaceThreadsPage', () => {
 
     // Unmount and transiently remount with an empty room list before hydration.
     cleanup();
+    reloadSdk();
     const transient = renderSpaceThreads({ rooms: [], entries: [], store: createStore() });
     openRoomsDropdown(transient.container);
     expect(
@@ -1670,10 +1600,7 @@ describe('SpaceThreadsPage', () => {
     vi.useFakeTimers();
     act(() => {
       eng.setPowerLevels({ users_default: 50, state_default: 50, events_default: 0 });
-      eng.emit(RoomStateEvent.Events, {
-        getType: () => StateEvent.RoomPowerLevels,
-        getStateKey: () => '',
-      });
+
       vi.advanceTimersByTime(150);
     });
 
@@ -1694,61 +1621,11 @@ describe('SpaceThreadsPage', () => {
     const entries = [
       makeEntry(ROOM_ENG, 'Engineering', '$t-rename', 'Rename thread', NOW - 10_000),
     ];
-    const store = createStore();
-    const space = makeRoom(SPACE_ID, 'Product', { isSpace: true });
-    const roomMap = new Map<string, FakeRoom>([
-      [SPACE_ID, space],
-      [ROOM_ENG, eng],
-    ]);
-    const client = {
-      getSafeUserId: () => ME,
-      getUserId: () => ME,
-      getHomeserverUrl: () => 'https://example.org',
-      getUser: () => null,
-      getRoom: (id: string) => roomMap.get(id) ?? null,
-      getRooms: () => [...roomMap.values()],
-      getSyncState: () => SyncState.Syncing,
-      getAccountData: () => undefined,
-      isRoomEncrypted: () => false,
-      mxcUrlToHttp: () => null,
-      on: vi.fn(),
-      off: vi.fn(),
-      removeListener: vi.fn(),
-    } as unknown as MatrixClient;
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [SPACE_ID, ROOM_ENG] });
-    store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set<string>() });
-    store.set(roomToParentsAtom, {
-      type: 'INITIALIZE',
-      roomToParents: new Map([[ROOM_ENG, new Set([SPACE_ID])] as const]),
+    const { setPhase, container } = renderSpaceThreads({
+      rooms: [eng],
+      entries,
+      screenSize: ScreenSize.Mobile,
     });
-    store.set(crossRoomThreadIndexAtom, {
-      entries: new Map(entries.map((entry) => [entry.key, entry] as const)),
-      eventIdToThreadRoots: new Map(),
-      version: 1,
-      bootstrapped: true,
-    });
-    const queryClient = new QueryClient();
-    const renderTree = (mode: 'visible' | 'hidden') => (
-      <ClientConfigProvider value={{}}>
-        <QueryClientProvider client={queryClient}>
-          <Provider store={store}>
-            <MatrixClientProvider value={client}>
-              <ScreenSizeProvider value={ScreenSize.Mobile}>
-                <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads`]}>
-                  <SpaceProvider value={space}>
-                    <Activity mode={mode}>
-                      <SpaceThreadsPage />
-                    </Activity>
-                  </SpaceProvider>
-                </MemoryRouter>
-              </ScreenSizeProvider>
-            </MatrixClientProvider>
-          </Provider>
-        </QueryClientProvider>
-      </ClientConfigProvider>
-    );
-
-    const { rerender, container } = render(renderTree('visible'));
     expect(container.textContent).toContain('Engineering');
     expect(container.textContent).not.toContain('Standalone arrived while hidden');
     expect(
@@ -1759,27 +1636,13 @@ describe('SpaceThreadsPage', () => {
 
     // Hide inside Activity (detaching room metadata, timeline, and pin listeners), then apply:
     // (1) room rename, (2) a standalone zero-reply message, and (3) a remote pin update.
-    rerender(renderTree('hidden'));
+    setPhase('activity-hidden');
     eng.setName('Platform Core');
-    eng.setTimelineEvents([
-      {
-        getOriginalContent: () => ({}),
-        getId: () => '$standalone-hidden',
-        getRoomId: () => ROOM_ENG,
-        getType: () => 'm.room.message',
-        getContent: () => ({ msgtype: 'm.text', body: 'Standalone arrived while hidden' }),
-        getSender: () => '@bob:example.org',
-        getTs: () => NOW,
-        getRelation: () => undefined,
-        getUnsigned: () => ({}),
-        replacingEvent: () => null,
-        isRedacted: () => false,
-      },
-    ]);
+    addRoomMessage(eng, message('$standalone-hidden', 'Standalone arrived while hidden'));
     eng.setPinnedEventIds(['$t-rename']);
 
     // Reveal: metadata, standalone timeline message, and remote pin all update immediately.
-    rerender(renderTree('visible'));
+    setPhase('active');
     expect(container.textContent).toContain('Platform Core');
     expect(container.textContent).toContain('Standalone arrived while hidden');
     expect(

@@ -12,8 +12,6 @@ import {
 } from 'matrix-js-sdk';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DuplicateStrategy } from 'matrix-js-sdk/lib/models/event-timeline-set';
-import { logger } from 'matrix-js-sdk/lib/logger';
-import { SyncApi } from 'matrix-js-sdk/lib/sync';
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import {
@@ -67,6 +65,7 @@ import {
 } from '../tags/threadTagPending';
 import * as discovery from './standaloneThreadEntries';
 import type { StandaloneEvidence } from './standaloneThreadEntries';
+import { joinedSdkRoomFactory } from '../../../test/utils/joinedSdkRoom';
 
 const USER = '@reader:example.org';
 const WRITER = '@writer:example.org';
@@ -83,14 +82,7 @@ const fixture = (track = true) => {
   observeActiveRunsSync(mx);
   keepNewerEditsOnMappedCopies(mx);
   onClientClose(mx, relistThreadsAfterGaps(mx));
-  const sync = new SyncApi(mx, {}, { logger, canResetEntireTimeline: () => true });
-  const makeRoom = (id: string) => {
-    const room = sync.createRoom(id);
-    room.updateMyMembership('join');
-    mx.store.storeRoom(room);
-    mx.emit(ClientEvent.Room, room);
-    return room;
-  };
+  const makeRoom = joinedSdkRoomFactory(mx);
   const room = makeRoom('!test:example.org');
   if (track) getThreadSignalChangeReader(mx);
   registerTrustClient(mx);
