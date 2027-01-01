@@ -4,8 +4,6 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { atom, type PrimitiveAtom, useAtomValue } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
-import { useAlive } from '../../lib/hooks/useAlive';
-import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useLiveClock } from '../../lib/hooks/useLiveClock';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -30,10 +28,14 @@ import {
 import * as css from './WorkflowRunCard.css';
 
 const RESUME_TIMEOUT_MS = 15_000;
+type ResumeRequest = { id: symbol; state: 'pending' | 'expired' | 'failed' };
 // The receipt can unmount while the Graph controls for the same run are still available.
-const pendingResumes = new WeakMap<MatrixClient, PrimitiveAtom<ReadonlyMap<string, symbol>>>();
+const pendingResumes = new WeakMap<
+  MatrixClient,
+  PrimitiveAtom<ReadonlyMap<string, ResumeRequest>>
+>();
 const pendingResumesFor = (client: MatrixClient) => {
-  const pending = pendingResumes.get(client) ?? atom<ReadonlyMap<string, symbol>>(new Map());
+  const pending = pendingResumes.get(client) ?? atom<ReadonlyMap<string, ResumeRequest>>(new Map());
   pendingResumes.set(client, pending);
   return pending;
 };
@@ -82,8 +84,6 @@ function WorkflowRunAttemptControls({
 }: WorkflowRunControlsProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const currentClient = useLatestRef(mx);
-  const alive = useAlive();
   const viewerId = mx.getUserId();
   const canCancel = useCanCancelBackgroundJob(room, readOnly);
   const sentCancels = useSentCancels(room.roomId);
@@ -98,7 +98,8 @@ function WorkflowRunAttemptControls({
   const stopping = isLive && !!jobId && sentCancels.has(jobId);
   const pending = pendingResumesFor(mx);
   const resumeKey = JSON.stringify([viewerId, room.roomId, run, view?.attempt ?? 1]);
-  const resuming = useAtomValue(pending, { store: appJotaiStore }).has(resumeKey);
+  const request = useAtomValue(pending, { store: appJotaiStore }).get(resumeKey);
+  const resuming = request?.state === 'pending';
 
   const setError = (message: string | null) => {
     if (onError) onError(message);
@@ -109,6 +110,13 @@ function WorkflowRunAttemptControls({
   const showStop = active && isLive && !!jobId && canCancel;
   const canResume = active && !isLive && viewerId && view?.requester === viewerId;
   const resumeMode = canResume ? (status === 'completed' ? 'runAgain' : 'resume') : null;
+  const resumeError =
+    resumeMode && request?.state === 'failed' ? t('activity.actions.failed') : null;
+  useEffect(() => {
+    if (!onError || !request || !resumeMode) return undefined;
+    onError(resumeError);
+    return resumeError ? () => onError(null) : undefined;
+  }, [onError, request, resumeError, resumeMode]);
 
   useEffect(() => {
     if (focusTargetRef.current === 'cancel' && confirmingRunAgain && !resuming) {
@@ -141,27 +149,31 @@ function WorkflowRunAttemptControls({
       !canResume ||
       viewerId !== mx.getUserId() ||
       !canActOnWorkflowRun(view, viewerId, room) ||
-      get(pending).has(resumeKey)
+      get(pending).get(resumeKey)?.state === 'pending'
     )
       return;
-    setError(null);
-    const request = Symbol();
-    set(pending, (prev) => new Map(prev).set(resumeKey, request));
-    const clear = () => {
+    setActionError(null);
+    const id = Symbol();
+    set(pending, (prev) => new Map(prev).set(resumeKey, { id, state: 'pending' }));
+    const update = (state?: ResumeRequest['state']) => {
       const requests = get(pending);
-      if (requests.get(resumeKey) !== request) return false;
+      if (requests.get(resumeKey)?.id !== id) return;
       const next = new Map(requests);
-      next.delete(resumeKey);
+      if (state) next.set(resumeKey, { id, state });
+      else next.delete(resumeKey);
       set(pending, next);
-      return true;
     };
-    const timer = window.setTimeout(clear, RESUME_TIMEOUT_MS);
+    let sent = false;
+    // Reopen after timeout without forgetting which unresolved send was the latest.
+    const timer = window.setTimeout(() => update(sent ? undefined : 'expired'), RESUME_TIMEOUT_MS);
     try {
       await sendWorkflowRunResume(mx, room, threadId, run);
+      sent = true;
+      if (get(pending).get(resumeKey)?.state === 'expired') update();
     } catch {
       window.clearTimeout(timer);
-      if (clear() && alive() && currentClient.current === mx && mx.getUserId() === viewerId)
-        setError(t('activity.actions.failed'));
+      update('failed');
+      window.setTimeout(() => update(), RESUME_TIMEOUT_MS);
     }
   };
 
@@ -258,9 +270,9 @@ function WorkflowRunAttemptControls({
   return (
     <>
       {(leading || showStop || resumeMode) && <div className={css.Actions}>{buttons}</div>}
-      {actionError && (
+      {(resumeError ?? actionError) && (
         <Text role="alert" size="T200" className={`${questionCss.Failed} ${css.ActionError}`}>
-          {actionError}
+          {resumeError ?? actionError}
         </Text>
       )}
     </>
