@@ -1,25 +1,8 @@
+import { abortableDelay } from '../../lib/waitForScheduledWork';
 import { isNotTranscribed, type LiveCall, type TranscriptionClient } from './api';
 
 /** Timeout for each carrier's live read. */
 const READ_TIMEOUT_MS = 10_000;
-
-/** Resolves true after `ms`, or false as soon as `signal` aborts. */
-export const sleep = (ms: number, signal: AbortSignal): Promise<boolean> =>
-  new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve(false);
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve(true);
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 
 /**
  * Reads the room's live call every `everyMs` until `signal` aborts, handing on each read. Each read
@@ -51,6 +34,6 @@ export const pollLiveCall = async (
       if (isNotTranscribed(error)) return 'not-transcribed';
       onFailure?.(error);
     }
-  } while (await sleep(everyMs, signal));
+  } while (await abortableDelay(everyMs, signal));
   return undefined;
 };

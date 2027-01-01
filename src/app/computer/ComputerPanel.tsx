@@ -25,6 +25,7 @@ import { hasCoarsePointer } from './computerFocus';
 import { Select } from '../ui/kit/Select';
 import { PanelHeaderControls } from '../ui/panels/PanelFrame';
 import { lazyPart } from '../lib/lazyPart';
+import { abortableDelay } from '../lib/waitForScheduledWork';
 import { ComputerScreenUnavailable } from './ComputerScreenUnavailable';
 import * as css from './ComputerPanel.css';
 
@@ -60,24 +61,6 @@ const isTransientError = (error: unknown, signal: AbortSignal): boolean =>
 
 const isSessionGone = (error: unknown): boolean =>
   error instanceof ComputerApiError && SESSION_GONE_STATUSES.has(error.status);
-
-/** Resolves true after `ms`, or false as soon as the signal aborts (clearing the timer). */
-const wait = (ms: number, signal: AbortSignal): Promise<boolean> =>
-  new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve(false);
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve(true);
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 
 export type ComputerInteraction = { agentUserId?: string; locked: boolean };
 
@@ -314,7 +297,7 @@ export function ComputerPanel({
           ) {
             throw sessionError;
           }
-          if (!(await wait(delay, signal))) return undefined;
+          if (!(await abortableDelay(delay, signal))) return undefined;
           // A throttled background tab can wake long after the delay.
           if (Date.now() - startedAt > START_RETRY_BUDGET_MS) throw sessionError;
         }
@@ -532,7 +515,7 @@ export function ComputerPanel({
       while (reconnectAttemptsRef.current < RECONNECT_DELAYS_MS.length) {
         const delay = RECONNECT_DELAYS_MS[reconnectAttemptsRef.current]!;
         reconnectAttemptsRef.current += 1;
-        if (!(await wait(delay, signal)) || !current()) return;
+        if (!(await abortableDelay(delay, signal)) || !current()) return;
         try {
           // The new screen reports whether it connects; a close before then retries again.
           await connectStream(session, lifecycle, true, signal);
