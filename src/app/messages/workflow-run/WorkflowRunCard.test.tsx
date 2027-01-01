@@ -800,13 +800,13 @@ describe('WorkflowRunCard', () => {
       expect(graph.getByRole<HTMLButtonElement>('button', { name: 'Starting…' }).disabled).toBe(
         true
       );
-      const expire = () => {
-        act(() => {
+      const expire = async () => {
+        await act(async () => {
           vi.advanceTimersByTime(15_000);
         });
         expect(screen.getAllByRole('button', { name: 'Run again' })).toHaveLength(2);
       };
-      if (timing !== 'before timeout') expire();
+      if (timing !== 'before timeout') await expire();
 
       const retried = timing === 'during a retry' || timing === 'after a retry';
       if (retried) {
@@ -815,7 +815,7 @@ describe('WorkflowRunCard', () => {
           fireEvent.click(graph.getByRole('button', { name: 'Confirm run again' }));
         });
         expect(sendEvent).toHaveBeenCalledTimes(2);
-        if (timing === 'after a retry') expire();
+        if (timing === 'after a retry') await expire();
       }
       onError.mockClear();
       await act(async () => reject(new Error('Run again failed')));
