@@ -134,7 +134,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const [, upgradesThisClient] = await Promise.all([
-        precacheController.install(event as never),
+        precacheController.install(event),
         active ? isThisClientsWorker(active) : false,
       ]);
       // This build's overlay for each language the pages used, for the first offline start.
