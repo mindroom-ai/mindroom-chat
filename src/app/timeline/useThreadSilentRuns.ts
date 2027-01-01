@@ -18,6 +18,7 @@ import {
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../lib/matchesEnum';
+import { prioritizeDecryption } from '../matrix/client/decryptionQueue';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { readTriggerWake, type TriggerWakeInfo } from '../matrix/protocol/triggerWake';
 import {
@@ -28,11 +29,38 @@ import {
   silentRunTargets,
   silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
+import { SCREEN_REPLIES } from '../threads/open/threadOpenFirstPaint';
 import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
 // Count only detached targets installed by this hook, not other users of the room lookup.
 const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>();
+
+/** Forget the detached targets that no open or closed thread uses anymore. */
+const releaseOwned = (
+  room: Room,
+  owned: Map<MatrixEvent, string>,
+  keep: (event: MatrixEvent) => boolean = () => false
+) => {
+  const knownTargetUsers = knownTargetUsersByRoom.get(room)!;
+  for (const [event, id] of owned) {
+    if (keep(event)) continue;
+    owned.delete(event);
+    const users = knownTargetUsers.get(event)! - 1;
+    if (users > 0) knownTargetUsers.set(event, users);
+    else {
+      knownTargetUsers.delete(event);
+      if (room.getKnownEvent(id) === event) room.forgetKnownEvent(id);
+    }
+  }
+};
+
+/**
+ * What a closed thread showed, so that it reopens folded. Like its replies in the SDK, it stays in
+ * memory with the room, and its detached targets stay known so that redactions still reach them.
+ */
+type ClosedThreadRuns = { events: MatrixEvent[]; owned: Map<MatrixEvent, string> };
+const closedRunsByRoom = new WeakMap<Room, Map<string, ClosedThreadRuns>>();
 
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
 export function useThreadSilentRuns(room: Room, threadId: string | undefined): MatrixEvent[] {
@@ -47,11 +75,15 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const loader = registerThreadSilentRunsLoader(room, threadId);
     let controller = new AbortController();
     const byId = new Map<string, MatrixEvent>();
+    const closedRuns = closedRunsByRoom.get(room) ?? new Map<string, ClosedThreadRuns>();
+    closedRunsByRoom.set(room, closedRuns);
+    const last = closedRuns.get(threadId);
+    closedRuns.delete(threadId);
     const visible = new Map<string, MatrixEvent>();
     const detached = new Map<string, MatrixEvent>();
     const knownTargetUsers = knownTargetUsersByRoom.get(room) ?? new WeakMap<MatrixEvent, number>();
     knownTargetUsersByRoom.set(room, knownTargetUsers);
-    const owned = new Map<MatrixEvent, string>();
+    const owned = last?.owned ?? new Map<MatrixEvent, string>();
     const pendingRedactions = new Map<string, Set<MatrixEvent>>();
     const deleted = new Set<string>();
     const watched = new Set<MatrixEvent>();
@@ -112,22 +144,13 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       watch(target);
       return target;
     };
-    const releaseTargets = (keep: (event: MatrixEvent) => boolean = () => false) => {
+    const releaseTargets = (keep: (event: MatrixEvent) => boolean) => {
       for (const target of watched) {
         if (keep(target)) continue;
         target.off(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
         watched.delete(target);
       }
-      for (const [event, id] of owned) {
-        if (keep(event)) continue;
-        owned.delete(event);
-        const users = knownTargetUsers.get(event)! - 1;
-        if (users > 0) knownTargetUsers.set(event, users);
-        else {
-          knownTargetUsers.delete(event);
-          if (room.getKnownEvent(id) === event) room.forgetKnownEvent(id);
-        }
-      }
+      releaseOwned(room, owned, keep);
     };
     const adjudicate = (target: MatrixEvent, id: string, redaction: MatrixEvent) => {
       if (!target.isRedacted()) {
@@ -281,9 +304,21 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
           .map((raw) => track(map({ ...raw, room_id: room.roomId }), raw.event_id))
           .filter((event) => !event.isRedacted());
         decryptingPage = events;
+        // The newest rows on screen fold into these runs, so they don't wait for older ones.
+        const newest = from ? EMPTY : events.slice(0, SCREEN_REPLIES);
+        newest.forEach(prioritizeDecryption);
         try {
+          const decrypting = events.map((event) => mx.decryptEventIfNeeded(event));
+          if (newest.length) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.allSettled(decrypting.slice(0, newest.length));
+            if (signal.aborted) return;
+            newest.forEach(remember);
+            for (const [id, event] of byId) visible.set(id, event);
+            publishRows();
+          }
           // eslint-disable-next-line no-await-in-loop
-          await Promise.allSettled(events.map((event) => mx.decryptEventIfNeeded(event)));
+          await Promise.allSettled(decrypting);
         } finally {
           if (decryptingPage === events) decryptingPage = undefined;
         }
@@ -345,6 +380,12 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     mx.on(ClientEvent.Event, onEvent);
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     mx.on(ClientEvent.Sync, onSync);
+    last?.events.forEach((event) => {
+      if (event.isRedacted()) return;
+      watch(event);
+      visible.set(event.getId()!, event);
+    });
+    if (last) publishRows();
     room.getLiveTimeline().getEvents().forEach(ingest);
     publishHistory();
     start();
@@ -356,11 +397,16 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       mx.off(ClientEvent.Event, onEvent);
       mx.off(MatrixEventEvent.Decrypted, onDecrypted);
       mx.off(ClientEvent.Sync, onSync);
-      releaseTargets();
+      watched.forEach((target) => target.off(MatrixEventEvent.BeforeRedaction, onBeforeRedaction));
+      releaseOwned(room, owned, (event) => visible.get(event.getId() ?? '') === event);
+      // Another view of this thread can have closed first.
+      releaseOwned(room, closedRuns.get(threadId)?.owned ?? new Map());
+      closedRuns.set(threadId, { events: [...visible.values()], owned });
       loader.dispose();
     };
   }, [mx, room, threadId]);
-  return snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
+  if (snapshot?.room === room && snapshot.threadId === threadId) return snapshot.events;
+  return (threadId && closedRunsByRoom.get(room)?.get(threadId)?.events) || EMPTY;
 }
 
 const wakeCache = new WeakMap<Record<string, unknown>, TriggerWakeInfo | null>();
