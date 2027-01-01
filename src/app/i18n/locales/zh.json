@@ -2766,6 +2766,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "对“稍后”分组排序",
+        "laterLastReply": "最后回复",
+        "laterNextUp": "即将开始",
         "noThreads": "没有讨论串"
       },
       "compactThreadCard": {

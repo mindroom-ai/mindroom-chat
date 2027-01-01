@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Profiler } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { getRoomPinnedEventIds, setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import {
+  clearCompactLaterSortStore,
+  getCompactLaterSortAtom,
+} from '../../preferences/compactLaterSort';
 import { ShortcutRoot } from '../../shell/shortcuts/ShortcutRoot';
 import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
@@ -231,6 +236,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   clearCompactRoomSectionsStore(ME);
+  clearCompactLaterSortStore(ME);
   localStorage.clear();
 });
 
@@ -278,8 +284,139 @@ describe('Compact order while scanning with the mouse', () => {
     expect(rows()).toEqual(['#needsYou 2', '$c', '$b', '#done 1']);
   });
 
+  it('sorts only Later immediately under the mouse and keeps the choice across rooms and reload', async () => {
+    state.sections = undefined;
+    state.pinned = ['$pin'];
+    let records = new Map(
+      ['$pin', '$soon', '$trigger', '$snoozed'].map((id) => [
+        id,
+        makeSpaceThreadEntry({ roomId: ROOM_ID, threadRootId: id }).threadRecord,
+      ])
+    );
+    const openRecord = (threadRootId: string, lastActivityTs: number) =>
+      makeSpaceThreadEntry({ roomId: ROOM_ID, threadRootId, lastActivityTs }).threadRecord;
+    records.set('$a', openRecord('$a', NOW - 20));
+    records.set('$b', openRecord('$b', NOW - 30));
+    const pin = records.get('$pin')!;
+    pin.status = {
+      ...pin.status,
+      lastActivityTs: NOW - 60,
+      scheduledTaskCount: 1,
+      nextScheduledTs: NOW + 100,
+    };
+    const soon = records.get('$soon')!;
+    soon.status = { ...soon.status, scheduledTaskCount: 1, nextScheduledTs: NOW + 10 };
+    soon.status.lastActivityTs = undefined;
+    soon.eventBounds = { oldestTs: NOW - 10 };
+    const trigger = records.get('$trigger')!;
+    trigger.status = { ...trigger.status, activeTriggerCount: 1, lastActivityTs: NOW - 5 };
+    const snoozed = records.get('$snoozed')!;
+    snoozed.status = {
+      ...snoozed.status,
+      snoozedUntilTs: NOW + 20,
+      scheduledTaskCount: 1,
+      nextScheduledTs: NOW + 1,
+      lastActivityTs: NOW - 50,
+    };
+    const flat = ['$pin', '$trigger', '$snoozed', '$soon', '$a', '$b'];
+    const draw = (activeRoom = room, columns = false, sections = true) =>
+      view(flat, sections, activeRoom, undefined, columns, false, records);
+    const order = () => rows().filter((id) => id?.startsWith('$'));
+    const label = 'mindroomUi.threads.compactRoomView.sortLater';
+    const choice = () => screen.getByRole('button', { name: label });
+    const nextUp = ['$a', '$b', '$pin', '$soon', '$snoozed', '$trigger'];
+    const { rerender, unmount } = render(draw());
+    const lastReply = ['$a', '$b', '$pin', '$trigger', '$soon', '$snoozed'];
+    expect(order()).toEqual(lastReply);
+    move();
+    rerender(draw(room, true));
+    expect(screen.queryByRole('button', { name: label })).toBeNull();
+    expect(order()).toEqual(lastReply);
+    fireEvent.pointerLeave(list(), mouse);
+    expect(order()).toEqual(nextUp);
+    move();
+    rerender(draw());
+    expect(list().getAttribute('data-order-held')).toBe('true');
+    expect(order()).toEqual(nextUp);
+    fireEvent.pointerLeave(list(), mouse);
+    expect(order()).toEqual(lastReply);
+
+    const sort = choice();
+    const bounds = new DOMRect(80, 30, 110, 28);
+    vi.spyOn(sort, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
+    vi.spyOn(sort, 'getBoundingClientRect').mockReturnValue(bounds);
+    act(() => sort.focus());
+    move();
+    expect(list().getAttribute('data-order-held')).toBe('true');
+    // Replies reorder Open and wake a scheduled card, but the mouse holds both sections.
+    records = new Map(records).set('$b', openRecord('$b', NOW - 10)).set('$soon', {
+      ...soon,
+      status: { ...soon.status, lastActivityTs: NOW, isUnread: true },
+    });
+    rerender(draw());
+    expect(order()).toEqual(lastReply);
+    fireEvent.keyDown(sort, { key: 'ArrowUp' });
+    expect(screen.getByRole('menu', { name: label })).toBeTruthy();
+    expect(
+      screen.getByRole('menuitemradio', {
+        name: 'mindroomUi.threads.compactRoomView.laterLastReply',
+        checked: true,
+      })
+    ).toBeTruthy();
+    const nextOption = screen.getByRole('menuitemradio', {
+      name: 'mindroomUi.threads.compactRoomView.laterNextUp',
+    });
+    expect(document.activeElement).toBe(nextOption);
+    fireEvent.click(nextOption);
+    expect(list().getAttribute('data-order-held')).toBe('true');
+    expect(order()).toEqual(nextUp);
+    expect(header('later').getAttribute('aria-expanded')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(sort));
+
+    const key = `compactLaterSort:${ME}`;
+    const sortFromOtherTab = (value: string) => {
+      localStorage.setItem(key, JSON.stringify(value));
+      fireEvent(window, new StorageEvent('storage', { key, storageArea: localStorage }));
+    };
+    sortFromOtherTab('lastReply');
+    expect(list().getAttribute('data-order-held')).toBe('true');
+    expect(order()).toEqual(nextUp);
+    fireEvent.pointerLeave(list(), mouse);
+    expect(order()).toEqual(['$soon', '$b', '$a', '$pin', '$trigger', '$snoozed']);
+
+    sortFromOtherTab('nextUp');
+    const released = ['$soon', '$b', '$a', '$pin', '$snoozed', '$trigger'];
+    expect(order()).toEqual(released);
+    fireEvent.click(header('later'));
+    expect(screen.queryByRole('button', { name: label })).toBeNull();
+    fireEvent.click(header('later'));
+    expect(order()).toEqual(released);
+    const nextRoom = makeRoom('!next:example.org');
+    rerender(draw(nextRoom));
+    expect(order()).toEqual(released);
+    // An older tab writes its v3 layout without knowing about Later sort.
+    const layoutKey = `compactRoomSections:${ME}`;
+    localStorage.setItem(layoutKey, JSON.stringify({ v: 3, on: true, folded: ['quiet', 'done'] }));
+    fireEvent(window, new StorageEvent('storage', { key: layoutKey, storageArea: localStorage }));
+    expect(order()).toEqual(released);
+    unmount();
+
+    const stored = localStorage.getItem(key)!;
+    expect(stored).toBe(JSON.stringify('nextUp'));
+    clearCompactLaterSortStore(ME);
+    expect(localStorage.getItem(key)).toBeNull();
+    localStorage.setItem(key, stored);
+    const reloaded = render(draw());
+    expect(order()).toEqual(released);
+    expect(choice().textContent).toContain('mindroomUi.threads.compactRoomView.laterNextUp');
+    reloaded.rerender(draw(room, false, false));
+    expect(screen.queryByRole('button', { name: label })).toBeNull();
+    expect(order()).toEqual(flat);
+  });
+
   it('reorders the scheduled thread I unsnoozed within Later while keeping untouched cards held', () => {
     vi.useFakeTimers();
+    getDefaultStore().set(getCompactLaterSortAtom(ME), 'nextUp');
     state.sections = undefined;
     const draw = (snoozedUntilTs: number | undefined, replyTs: number) => {
       const entries = [

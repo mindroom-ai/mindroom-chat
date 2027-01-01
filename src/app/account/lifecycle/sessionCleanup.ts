@@ -17,6 +17,7 @@ import { clearRecentlyOpenedPanelHeightStore } from '../../preferences/recentlyO
 import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';
 import { clearMeetingDetectionStore } from '../../preferences/meetingDetection';
+import { clearCompactLaterSortStore } from '../../preferences/compactLaterSort';
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
 import { clearSpaceOpeningPagesStore } from '../../preferences/spaceOpeningPage';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
@@ -118,6 +119,7 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
   removeStorageItemSafe(getSafeLocalStorage(), `${LEGACY_LAST_OPEN_THREAD_STORE_PREFIX}${userId}`);
   clearRoomThreadFiltersStore(userId);
   clearCompactRoomSectionsStore(userId);
+  clearCompactLaterSortStore(userId);
   removeStorageItemSafe(
     getSafeLocalStorage(),
     `${LEGACY_CROSS_ROOM_THREAD_FILTERS_PREFIX}${userId}`

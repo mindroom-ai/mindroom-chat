@@ -433,6 +433,15 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('page/activity', t('featureUi.reminders.tab'), { tab: 'reminders' })
     ),
     guide(
+      'sort-later',
+      'threads',
+      'How do I sort the Later section?',
+      `In a room with a MindRoom agent, open Compact view. If the filter bar is hidden, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. ` +
+        `Select “${t('threadNav.group')}” from the layout picker in the filter bar, then expand “${t('thread.workflow.later')}”. ` +
+        `Open “${t('mindroomUi.threads.compactRoomView.sortLater')}” (the current sort next to the section name), then choose “${t('mindroomUi.threads.compactRoomView.laterLastReply')}” for newest replies first or “${t('mindroomUi.threads.compactRoomView.laterNextUp')}” for soonest snooze end or scheduled run first.`,
+      ['order', 'grouped', 'scheduled', 'snoozed']
+    ),
+    guide(
       'scheduled-tasks',
       'automation',
       'Can I schedule a message to send automatically tomorrow at 9?',
@@ -535,6 +544,16 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'How do I attach files to a message?',
       `Choose “${t('composer.attach')}” from the plus menu (“${t('composer.moreActions')}”) by the composer, or press the plus directly if it is labeled “${t('composer.attach')}”. You can also drop files onto the conversation or paste them into the composer before sending.`,
       ['add', 'upload', 'image', 'photo', 'picture', 'pdf', 'document', 'attachment']
+    ),
+    guide(
+      'fit-image',
+      'messages',
+      'How do I swipe to another photo after zooming in?',
+      'Open a photo in a conversation and pinch to zoom. ' +
+        `To swipe between photos again, tap “${t('sharedUi.imageViewer.fit')}” at the top of the viewer, or double-tap the zoomed photo. ` +
+        'If the controls are hidden, tap the photo once to show them. ' +
+        'Then swipe left or right to see another photo.',
+      ['viewer', 'picture', 'gallery', 'pan', 'pinch', 'double tap', 'reset zoom']
     ),
     guide(
       'connect-service',

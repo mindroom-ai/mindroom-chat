@@ -150,7 +150,7 @@ describe('local mindroom api', () => {
     );
 
     await expect(
-      getLocalMindroomConnections('openid-token-123', undefined, request as unknown as typeof fetch)
+      getLocalMindroomConnections('openid-token-123', undefined, request)
     ).rejects.toThrow('Invalid or expired pair code');
   });
 
@@ -166,12 +166,7 @@ describe('local mindroom api', () => {
     });
 
     await expect(
-      inspectLocalMindroomPairCode(
-        'ABCD-EFGH',
-        'openid-token-123',
-        undefined,
-        request as unknown as typeof fetch
-      )
+      inspectLocalMindroomPairCode('ABCD-EFGH', 'openid-token-123', undefined, request)
     ).rejects.toThrow(
       'Provisioning API returned invalid JSON. Verify provisioning URL/proxy configuration.'
     );
@@ -248,12 +243,7 @@ describe('local mindroom api', () => {
     const request = vi.fn().mockRejectedValue(new TypeError('Load failed'));
 
     await expect(
-      inspectLocalMindroomPairCode(
-        'ABCD-EFGH',
-        'openid-token-123',
-        undefined,
-        request as unknown as typeof fetch
-      )
+      inspectLocalMindroomPairCode('ABCD-EFGH', 'openid-token-123', undefined, request)
     ).rejects.toThrow(
       'Unable to reach the provisioning API. Verify the server/proxy is reachable from this app.'
     );
@@ -435,7 +425,7 @@ describe('local mindroom api', () => {
           userId: '@alice:mindroom.chat',
           accessToken: 'stale-token',
         },
-        request as unknown as typeof fetch
+        request
       )
     ).rejects.toMatchObject({ status: 401, message: 'Invalid access token passed.' });
   });
@@ -450,7 +440,7 @@ describe('local mindroom api', () => {
           userId: '@alice:mindroom.chat',
           accessToken: 'matrix-token-123',
         },
-        request as unknown as typeof fetch
+        request
       )
     ).rejects.toBeInstanceOf(LocalMindroomApiError);
   });

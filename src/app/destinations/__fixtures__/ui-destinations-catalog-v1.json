@@ -7594,6 +7594,22 @@
       "question": "How do I filter or sort threads in a room?"
     },
     {
+      "answer": "Open a photo in a conversation and pinch to zoom. To swipe between photos again, tap “Fit image” at the top of the viewer, or double-tap the zoomed photo. If the controls are hidden, tap the photo once to show them. Then swipe left or right to see another photo.",
+      "group": "messages",
+      "id": "fit-image",
+      "keywords": [
+        "viewer",
+        "picture",
+        "gallery",
+        "pan",
+        "pinch",
+        "double tap",
+        "reset zoom"
+      ],
+      "links": [],
+      "question": "How do I swipe to another photo after zooming in?"
+    },
+    {
       "answer": "If you can reply and the agent’s finished diagram has a syntax error, choose “Ask to fix” beside “Diagram unavailable”. This sends the agent the original source and parser details; choose “Undo” before it sends to cancel. If the action isn’t available, open “Diagram unavailable” to see the source and any “Technical details”, or select “Copy code” there to fix the source yourself.",
       "group": "agent-replies",
       "id": "fix-mermaid-diagram",
@@ -8322,6 +8338,19 @@
         }
       ],
       "question": "Can I hide a thread until tomorrow morning?"
+    },
+    {
+      "answer": "In a room with a MindRoom agent, open Compact view. If the filter bar is hidden, use the filter icon in the room header or look for “Thread filters” or “Thread filters (active)” in the room menu (“More Options”, ⋮). Select “Group” from the layout picker in the filter bar, then expand “Later”. Open “Sort Later” (the current sort next to the section name), then choose “Last reply” for newest replies first or “Next up” for soonest snooze end or scheduled run first.",
+      "group": "threads",
+      "id": "sort-later",
+      "keywords": [
+        "order",
+        "grouped",
+        "scheduled",
+        "snoozed"
+      ],
+      "links": [],
+      "question": "How do I sort the Later section?"
     },
     {
       "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Last view”, “All threads”, or “Overview” for the next time you open it.",

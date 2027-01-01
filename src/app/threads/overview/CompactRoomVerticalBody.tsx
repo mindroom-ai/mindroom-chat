@@ -17,6 +17,7 @@ import {
 } from '../../ui/scrollAnchorMemory';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
+import type { CompactSectionHeaderProps } from './CompactSectionHeader';
 import * as css from './CompactRoomView.css';
 import { CompactCardList, PinFailedAlert, renderCompactSections } from './CompactThreadCardChrome';
 import {
@@ -70,6 +71,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   centerEmptyContent?: boolean;
   listProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
   scrollbarClassName?: string;
+  laterSort?: CompactSectionHeaderProps['laterSort'];
 };
 
 /** Vertical virtualized list body, mounted exclusively when Columns mode is inactive. */
@@ -79,6 +81,7 @@ export function CompactRoomVerticalBody({
   cards,
   passive,
   quietStaleAction,
+  laterSort,
   groupDescriptors,
   folded,
   sectionCounts,
@@ -259,6 +262,7 @@ export function CompactRoomVerticalBody({
           renderCompactSections({
             groups: blocks.groups,
             quietStaleAction,
+            laterSort,
             bucketMotion,
             countPending,
             folded,
