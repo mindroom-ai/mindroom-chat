@@ -316,7 +316,7 @@ export function CustomEditor({ ref, ...props }: CustomEditorProps) {
   // Slate indexes nodes by identity in module-level WeakMaps; shared nodes retain old editors and their React trees.
   const [emptyDocument] = useState<Descendant[]>(() => [createParagraphElement()]);
   const { editor, onChange, top, bottom, before, after, className, style } = props;
-  const { placeholder, ariaLabel = placeholder, editableName, maxHeight = '50vh', layout } = props;
+  const { placeholder, ariaLabel = placeholder, editableName, maxHeight, layout } = props;
   const { readOnly, onKeyDown, onKeyUp, onPaste, onDrop, initialValue = emptyDocument } = props;
   const { styleMarkdown, linkSchemes, markdownCommands, inlineBottom } = props;
   const decorate = useMemo(
