@@ -85,7 +85,7 @@ import {
   useGroupedWorkflowRunShelves,
   useWorkflowRunLookup,
 } from '../messages/workflow-run/workflowRunShelves';
-import { useQuietUpdates } from './quietUpdateFolds';
+import { EMPTY_QUIET_PLAN, useQuietUpdatePlanner } from './quietUpdateFolds';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
 import {
@@ -1015,8 +1015,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [forkStartId, shownForkPoint, threadLoadOlderAt]
   );
   const activityUnreadBoundary = openingUnread?.candidates.values().next().value?.row;
-  const activityRules = useMemo(
-    () => ({
+  const planQuiet = useQuietUpdatePlanner(threadEvents, mx, room, !findSearching);
+  const activityPlan = useMemo(() => {
+    if (findSearching) return EMPTY_QUIET_PLAN;
+    return planQuiet({
       room,
       timelineSetFor: sourceRows.timelineSetFor,
       pinnedIds: sourceRows.pinnedIds,
@@ -1026,23 +1028,23 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isSkipped: sourceRows.isHidden,
       breakBefore: isThreadSeam,
       audits: silentRuns,
-      protects: (event: MatrixEvent, id: string) =>
+      protects: (event, id) =>
         sourceRows.forkPrefixEventIds.has(id) || keepsGroupedSourceRow(sourceRows, event, id),
       completedWorkflowIds: workflowLookup.completedIds,
       activityOnly: true,
-    }),
-    [
-      sourceRows,
-      isThreadSeam,
-      room,
-      roomPins,
-      silentRuns,
-      workflowLookup.completedIds,
-      activityUnreadBoundary,
-      activitySyncGap,
-    ]
-  );
-  const activityPlan = useQuietUpdates(threadEvents, mx, findSearching ? undefined : activityRules);
+    });
+  }, [
+    activitySyncGap,
+    activityUnreadBoundary,
+    findSearching,
+    isThreadSeam,
+    planQuiet,
+    room,
+    roomPins,
+    silentRuns,
+    sourceRows,
+    workflowLookup.completedIds,
+  ]);
   const workflowRunShelves = useGroupedWorkflowRunShelves(
     workflowLookup,
     activityPlan.claimedWorkflowIds
@@ -1160,24 +1162,31 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       silentRuns,
     ]
   );
-  const quietRules = useMemo(
-    () => ({
+  const { quietFolds } = useMemo(() => {
+    return planQuiet({
       room,
       thread: true,
       timelineSetFor: groupRows.timelineSetFor,
       pinnedIds: groupRows.pinnedIds,
       isSkipped: scheduledTurns.isSkipped,
-      breakBefore: (_event: MatrixEvent, index: number) => index - 1 === threadLoadOlderAt,
+      breakBefore: (_event, index) => index - 1 === threadLoadOlderAt,
       audits: silentRuns,
-      protects: (event: MatrixEvent, id: string) =>
+      protects: (event, id) =>
         groupRows.forkPrefixEventIds.has(id) ||
         !!pluginGroups?.byAnchor.has(id) ||
         keepsGroupedSourceRow(groupRows, event, id),
       claimedActivityIds: activityEventIds,
-    }),
-    [groupRows, pluginGroups, room, scheduledTurns, silentRuns, threadLoadOlderAt, activityEventIds]
-  );
-  const { quietFolds } = useQuietUpdates(threadEvents, mx, quietRules);
+    });
+  }, [
+    activityEventIds,
+    groupRows,
+    planQuiet,
+    pluginGroups,
+    room,
+    scheduledTurns,
+    silentRuns,
+    threadLoadOlderAt,
+  ]);
   const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
   const turnFolds = useThreadTurnFolds({
     room,

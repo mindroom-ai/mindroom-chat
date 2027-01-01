@@ -425,15 +425,13 @@ export const planQuietUpdates = (
 };
 
 /** Closed rows are not mounted, so row-local repaint listeners cannot observe their later edits. */
-export const useQuietUpdates = (
+export const useQuietUpdatePlanner = (
   events: readonly MatrixEvent[],
   mx: MatrixClient | undefined,
-  rules?: QuietUpdateRules,
-  roomAudits?: readonly SilentRunFold[]
+  room: Room | undefined,
+  watchesActivity: boolean
 ) => {
   const config = usePluginClientConfig();
-  const room = rules?.room;
-  const watchesActivity = rules?.completedWorkflowIds !== undefined;
   const trustVersion = useAgentTrustVersion(room?.roomId);
   const [revision, repaint] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
@@ -453,6 +451,20 @@ export const useQuietUpdates = (
   }, [mx, room, watchesActivity]);
   return useMemo(() => {
     void [revision, trustVersion];
-    return rules ? planQuietUpdates(events, rules, config, roomAudits) : EMPTY_QUIET_PLAN;
-  }, [config, events, revision, roomAudits, rules, trustVersion]);
+    return (rules: QuietUpdateRules, roomAudits?: readonly SilentRunFold[]) =>
+      planQuietUpdates(events, rules, config, roomAudits);
+  }, [config, events, revision, trustVersion]);
+};
+
+export const useQuietUpdates = (
+  events: readonly MatrixEvent[],
+  mx: MatrixClient | undefined,
+  rules?: QuietUpdateRules,
+  roomAudits?: readonly SilentRunFold[]
+) => {
+  const plan = useQuietUpdatePlanner(events, mx, rules?.room, !!rules?.completedWorkflowIds);
+  return useMemo(
+    () => (rules ? plan(rules, roomAudits) : EMPTY_QUIET_PLAN),
+    [plan, roomAudits, rules]
+  );
 };
