@@ -19,7 +19,8 @@ import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUti
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../lib/matchesEnum';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
-import { subscribeLongTextHydration } from '../matrix/protocol/longText';
+import { getEventAttachmentOwnerForEdit } from '../matrix/protocol/eventAttachments';
+import { getLongTextSource, subscribeLongTextHydration } from '../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../matrix/room';
 import { isEventOrderedAfter } from '../matrix/editEvent';
 import {
@@ -460,8 +461,22 @@ export const projectThreadSilentRuns = (
         !getPendingEdits(id, trigger, timelineSet).some(
           (pending) => !edit || isEventOrderedAfter(pending, edit)
         )
-      )
-        absorbed.set(run.triggerEventId, { runId: run.id, info, event: trigger });
+      ) {
+        // The audit must hydrate this revision, not redo the edit lookup in the view.
+        const source = !content && getLongTextSource(latest);
+        const previewSource = source
+          ? {
+              ...source,
+              previewContent: latest,
+              owner: getEventAttachmentOwnerForEdit(trigger, edit),
+            }
+          : undefined;
+        absorbed.set(id, {
+          runId: run.id,
+          info: previewSource ? { ...info, previewSource } : info,
+          event: trigger,
+        });
+      }
     }
     return true;
   });

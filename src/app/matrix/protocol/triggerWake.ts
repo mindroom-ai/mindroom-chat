@@ -1,5 +1,10 @@
 import { isRecord } from '../../lib/isRecord';
-import { getCachedLongTextContent, getLongTextSource, hasLongTextMetadata } from './longText';
+import {
+  getCachedLongTextContent,
+  getLongTextSource,
+  hasLongTextMetadata,
+  type LongTextSource,
+} from './longText';
 import { ORIGINAL_SENDER_KEY } from './originalSender';
 import { TRIGGER_HEALTH_KEY } from './triggerHealth';
 
@@ -71,6 +76,8 @@ export type TriggerWakeInfo = {
   prompt: string;
   eventJson?: string;
   rawBody: string;
+  /** The selected wake revision still needs its long-text sidecar. */
+  previewSource?: LongTextSource;
   pullRequest?: {
     repo: string;
     number: number;

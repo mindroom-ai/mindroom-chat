@@ -5,13 +5,9 @@ import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { formatWorkDuration, timeHourMinute, today, yesterday } from '../lib/time';
 import { localDigits } from '../lib/localDigits';
 import { getMxIdLocalPart } from '../matrix/matrix';
-import { useRoomOptionally } from '../matrix/hooks/useRoom';
-import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
-import { getEventAttachmentOwnerForEdit } from '../matrix/protocol/eventAttachments';
-import { getLongTextSource } from '../matrix/protocol/longText';
 import { readTriggerWake, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import { Time } from '../messages/Time';
@@ -174,18 +170,16 @@ function SilentRunAuditCard({
   );
 }
 
+const EMPTY_WAKE_CONTENT: Record<string, unknown> = {};
+
 function AuditWakeDetails({ event, info }: NonNullable<FoldedSilentRun['wake']>) {
-  const room = useRoomOptionally();
-  const timelineSet =
-    event.getThread()?.getUnfilteredTimelineSet() ?? room?.getUnfilteredTimelineSet();
-  const edit = getEditedEvent(event.getId()!, event, timelineSet);
-  const latest = getLatestMessageContent(event, edit);
-  const source = latest.msgtype === 'm.file' ? getLongTextSource(latest) : undefined;
+  const source = info.previewSource;
+  const content = source?.previewContent ?? EMPTY_WAKE_CONTENT;
   // Once absorbed, the wake no longer has a message row to hydrate it.
   const resolved = useResolvedMessageContent({
-    outerContent: latest,
-    content: source?.previewContent ?? latest,
-    longTextSource: source && { ...source, owner: getEventAttachmentOwnerForEdit(event, edit) },
+    outerContent: content,
+    content,
+    longTextSource: source,
     fromMindroomAgent: true,
   });
   const wake = (source && resolved.isCompleteContent && readTriggerWake(resolved.content)) || info;
