@@ -301,15 +301,16 @@ export const planQuietUpdates = (
   if (completedWorkflows) {
     for (const event of events) {
       const id = event.getId();
+      const sender = event.getSender();
       // These hidden rows block adjacency themselves, rather than opening a new visible span.
       if (
         id &&
         !isRowlessTimelineEvent(event) &&
         isSkipped(event) &&
-        ((event.isRedacted() && !isSelfRedactedAgentMessage(event, room)) ||
-          event.getType() === 'm.room.encrypted' ||
-          rules.protects(event, id) ||
-          !trusted(event.getSender()))
+        (rules.protects(event, id) ||
+          (event.isRedacted() || event.getType() === 'm.room.encrypted'
+            ? !isSelfRedactedAgentMessage(event, room)
+            : !sender || !trusted(sender) || room.client.isUserIgnored(sender)))
       )
         activityPins.add(id);
     }

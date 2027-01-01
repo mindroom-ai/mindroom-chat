@@ -283,7 +283,13 @@ describe('thread activity planning', () => {
     expect(planQuietUpdates(rows, { ...rules, audits: view }).activityFolds).toEqual([]);
   });
 
-  it.each([1, 4])('groups %i PR audits and a workflow after self-redacted progress', (count) => {
+  it.each([
+    { count: 1, encrypted: false },
+    { count: 4, encrypted: false },
+    { count: 1, encrypted: true },
+    { count: 4, encrypted: true },
+  ])('folds $count PR audits and a workflow (encrypted: $encrypted)', (scenario) => {
+    const { count, encrypted } = scenario;
     const workflow = workflowEvent(1);
     const { room, rules } = fixture({
       completedWorkflows: completedWorkflowCandidates([workflow]),
@@ -291,11 +297,15 @@ describe('thread activity planning', () => {
     const wakes = Array.from({ length: count }, (_, index) => inThread(wake(index * 4 + 1)));
     const progress = wakes.map((_, index) =>
       inThread(
-        event(`$thinking${index}`, index * 4 + 2, {
-          msgtype: 'm.notice',
-          body: 'Thinking...',
-          [STREAM_STATUS_KEY]: 'streaming',
-        })
+        event(
+          `$thinking${index}`,
+          index * 4 + 2,
+          encrypted
+            ? { ciphertext: 'unreadable' }
+            : { msgtype: 'm.notice', body: 'Thinking...', [STREAM_STATUS_KEY]: 'streaming' },
+          AGENT,
+          encrypted ? 'm.room.encrypted' : 'm.room.message'
+        )
       )
     );
     const audits = wakes.map((source, index) => run(index * 4 + 3, source.getId()!));
@@ -395,6 +405,18 @@ describe('thread activity planning', () => {
     ]);
     expect(activityFolds).toEqual([]);
     expect(quietFolds.map(({ eventIds }) => eventIds)).toEqual([['$reply3']]);
+  });
+
+  it('does not fold across a skipped message from an ignored agent', () => {
+    const sender = '@mindroom_ignored:example.test';
+    const ignored = event('$ignored', 2, { msgtype: 'm.text', body: 'Conversation' }, sender);
+    const workflow = workflowEvent(1);
+    const { mx, plan } = fixture({
+      completedWorkflows: completedWorkflowCandidates([workflow]),
+      isSkipped: (row) => row === ignored,
+    });
+    vi.spyOn(mx, 'isUserIgnored').mockImplementation((id) => id === sender);
+    expect(plan([wake(1), ignored, workflow]).activityFolds).toEqual([]);
   });
 
   it.each([

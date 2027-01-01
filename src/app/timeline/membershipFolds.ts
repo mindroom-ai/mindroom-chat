@@ -47,10 +47,11 @@ export type SilentRunFold = FoldSpan & {
 /** A hidden agent message can pass through activity folds when the agent itself removed it. */
 export const isSelfRedactedAgentMessage = (event: MatrixEvent, room: Room): boolean => {
   const sender = event.getSender();
+  const type = event.getType();
   return (
     !!sender &&
     event.getRoomId() === room.roomId &&
-    event.getType() === 'm.room.message' &&
+    (type === 'm.room.message' || type === 'm.room.encrypted') &&
     event.getStateKey() === undefined &&
     event.isRedacted() &&
     event.getRedactionEvent?.()?.sender === sender &&
