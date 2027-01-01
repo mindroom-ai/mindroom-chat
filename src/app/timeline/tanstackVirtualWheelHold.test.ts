@@ -51,7 +51,7 @@ const mountVirtualizer = (
   Object.defineProperties(el, {
     clientWidth: { value: 300 },
     clientHeight: { value: activeOffsetSampling ? 600 : 300 },
-    scrollHeight: { value: count * 100 },
+    scrollHeight: { value: count * 100, configurable: true },
   });
   const scrollTo = vi.fn((options?: ScrollToOptions | number, y?: number) => {
     const top = (typeof options === 'number' ? y : options?.top) ?? el.scrollTop;
@@ -469,6 +469,21 @@ describe('virtualizerPort contract against real patched Virtualizer', () => {
     expect(isActiveSmoothScroll(v)).toBe(true);
     expect(hasAnySmoothScrollPhase(v)).toBe(true);
     expect(isProgrammaticTargetScroll(v)).toBe(false);
+  });
+
+  it('ends at the last row while the drawn list still has the room of a row that shrank', () => {
+    const { el, v, scrollTo } = mountVirtualizer('end', 1600);
+    expect(v.getTotalSize()).toBe(2000);
+    v.resizeItem(18, 40);
+    v.scrollToEnd();
+    expect(el.scrollTop).toBe(1640);
+    vi.advanceTimersToNextFrame();
+
+    Object.defineProperty(el, 'scrollHeight', { value: v.getTotalSize() });
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersToNextFrame();
+    expect(el.scrollTop).toBe(1640);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
   });
 
   it('rebuilds measurements after evicting itemSizeCache entries via markItemSizeCacheInvalidated', () => {

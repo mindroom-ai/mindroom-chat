@@ -451,7 +451,7 @@ index 6bc0dd8d8..380025c89 100644
 -            this._lastElementOffset = elementOffset;
 +            const previousElementOffset = this._lastElementOffset;
 +            const hadCommand = this.scrollState !== null;
-+            // The browser moves an offset past a shortened list to its new end. Nobody scrolled.
++            // A shorter list or taller viewport makes the browser move the offset to the new end. Nobody scrolled.
 +            const movedByShrink = elementMax !== null && previousElementOffset !== null && previousElementOffset > elementMax + 1 && Math.abs(elementOffset - elementMax) < 1.5;
 +            // PR 5: preserve _lastElementOffset during idle debounce callbacks while an iOS tail is active.
 +            if (isScrolling || this._lastElementOffset === null || this._iosGesture.tail() === null) {
@@ -773,7 +773,19 @@ index 6bc0dd8d8..380025c89 100644
            }
          }
          if (this._resizeBatch) {
-@@ -1269,9 +1597,23 @@ class Virtualizer {
+@@ -1259,6 +1587,11 @@ class Virtualizer {
+       if (lowMaxes[lowMaxes.length - 1] !== max) lowMaxes.push(max);
+     };
+     this.getMaxScrollOffset = () => (this._elementMaxScrollOffset() ?? 0) + this._holdOffset;
++    // The app can keep the drawn list taller than rows that shrank: end at the last row, not past it.
++    this._getEndOffset = () => {
++      const undrawnShrink = this._drawnListEnd - this.options.scrollMargin + this._holdOffset - this._getLayoutTotalSize();
++      return Math.max(this.getMaxScrollOffset() - (Number.isFinite(undrawnShrink) ? Math.max(undrawnShrink, 0) : 0), 0);
++    };
+     this._toLayoutOffset = (elementOffset) => {
+       var _a;
+       let offset = elementOffset + this._holdOffset;
+@@ -1269,9 +1602,23 @@ class Virtualizer {
      };
      this._readTrailing = (elementMax) => {
        if (elementMax === null) return;
@@ -798,7 +810,7 @@ index 6bc0dd8d8..380025c89 100644
      this._elementMaxScrollOffset = () => {
        const el = this.scrollElement;
        if (el === null) return null;
-@@ -1327,15 +1669,26 @@ class Virtualizer {
+@@ -1327,15 +1674,26 @@ class Virtualizer {
          })
        );
      };
@@ -830,7 +842,16 @@ index 6bc0dd8d8..380025c89 100644
          0
        );
      };
-@@ -1499,6 +1852,10 @@ class Virtualizer {
+@@ -1415,7 +1773,7 @@ class Virtualizer {
+       if (this.options.count > 0) {
+         this._startScroll(
+           { index: this.options.count - 1, align: "end", toEnd: true },
+-          Math.max(this.getMaxScrollOffset(), 0),
++          this._getEndOffset(),
+           behavior,
+           "absolute"
+         );
+@@ -1499,6 +1857,10 @@ class Virtualizer {
          target: offset + (adjustments ?? 0),
          smooth: behavior === "smooth"
        };
@@ -841,7 +862,7 @@ index 6bc0dd8d8..380025c89 100644
        this.pendingWrite = write;
        this.options.scrollToFn(
          offset - this._holdOffset,
-@@ -1554,18 +1911,22 @@ class Virtualizer {
+@@ -1554,18 +1916,22 @@ class Virtualizer {
      this._followOffsetTarget(delta);
      if (!this._canWriteScroll()) {
        this._holdOffset += delta;
@@ -869,7 +890,16 @@ index 6bc0dd8d8..380025c89 100644
        }
        return true;
      }
-@@ -1651,9 +2012,15 @@ class Virtualizer {
+@@ -1577,7 +1943,7 @@ class Virtualizer {
+     });
+   }
+   getScrollStateTarget(state) {
+-    const offsetInfo = state.toEnd ? [Math.max(this.getMaxScrollOffset(), 0)] : state.index != null ? this.getOffsetForIndex(state.index, state.align) : void 0;
++    const offsetInfo = state.toEnd ? [this._getEndOffset()] : state.index != null ? this.getOffsetForIndex(state.index, state.align) : void 0;
+     return offsetInfo ? offsetInfo[0] : state.lastTargetOffset;
+   }
+   reconcileScroll() {
+@@ -1651,9 +2017,15 @@ class Virtualizer {
    // scroll as landed; an offset target never does, so its first scroll
    // event is read as the user's (see the scroll handler in `_willUpdate`).
    _startScroll(target, offset, behavior, kind) {
@@ -1463,7 +1493,7 @@ index e4c578b7f..570fa7627 100644
 -            this._lastElementOffset = elementOffset;
 +            const previousElementOffset = this._lastElementOffset;
 +            const hadCommand = this.scrollState !== null;
-+            // The browser moves an offset past a shortened list to its new end. Nobody scrolled.
++            // A shorter list or taller viewport makes the browser move the offset to the new end. Nobody scrolled.
 +            const movedByShrink = elementMax !== null && previousElementOffset !== null && previousElementOffset > elementMax + 1 && Math.abs(elementOffset - elementMax) < 1.5;
 +            // PR 5: preserve _lastElementOffset during idle debounce callbacks while an iOS tail is active.
 +            if (isScrolling || this._lastElementOffset === null || this._iosGesture.tail() === null) {
@@ -1785,7 +1815,19 @@ index e4c578b7f..570fa7627 100644
            }
          }
          if (this._resizeBatch) {
-@@ -1268,9 +1596,23 @@ class Virtualizer {
+@@ -1258,6 +1586,11 @@ class Virtualizer {
+       if (lowMaxes[lowMaxes.length - 1] !== max) lowMaxes.push(max);
+     };
+     this.getMaxScrollOffset = () => (this._elementMaxScrollOffset() ?? 0) + this._holdOffset;
++    // The app can keep the drawn list taller than rows that shrank: end at the last row, not past it.
++    this._getEndOffset = () => {
++      const undrawnShrink = this._drawnListEnd - this.options.scrollMargin + this._holdOffset - this._getLayoutTotalSize();
++      return Math.max(this.getMaxScrollOffset() - (Number.isFinite(undrawnShrink) ? Math.max(undrawnShrink, 0) : 0), 0);
++    };
+     this._toLayoutOffset = (elementOffset) => {
+       var _a;
+       let offset = elementOffset + this._holdOffset;
+@@ -1268,9 +1601,23 @@ class Virtualizer {
      };
      this._readTrailing = (elementMax) => {
        if (elementMax === null) return;
@@ -1810,7 +1852,7 @@ index e4c578b7f..570fa7627 100644
      this._elementMaxScrollOffset = () => {
        const el = this.scrollElement;
        if (el === null) return null;
-@@ -1326,15 +1668,26 @@ class Virtualizer {
+@@ -1326,15 +1673,26 @@ class Virtualizer {
          })
        );
      };
@@ -1842,7 +1884,16 @@ index e4c578b7f..570fa7627 100644
          0
        );
      };
-@@ -1498,6 +1851,10 @@ class Virtualizer {
+@@ -1414,7 +1772,7 @@ class Virtualizer {
+       if (this.options.count > 0) {
+         this._startScroll(
+           { index: this.options.count - 1, align: "end", toEnd: true },
+-          Math.max(this.getMaxScrollOffset(), 0),
++          this._getEndOffset(),
+           behavior,
+           "absolute"
+         );
+@@ -1498,6 +1856,10 @@ class Virtualizer {
          target: offset + (adjustments ?? 0),
          smooth: behavior === "smooth"
        };
@@ -1853,7 +1904,7 @@ index e4c578b7f..570fa7627 100644
        this.pendingWrite = write;
        this.options.scrollToFn(
          offset - this._holdOffset,
-@@ -1553,18 +1910,22 @@ class Virtualizer {
+@@ -1553,18 +1915,22 @@ class Virtualizer {
      this._followOffsetTarget(delta);
      if (!this._canWriteScroll()) {
        this._holdOffset += delta;
@@ -1881,7 +1932,16 @@ index e4c578b7f..570fa7627 100644
        }
        return true;
      }
-@@ -1650,9 +2011,15 @@ class Virtualizer {
+@@ -1576,7 +1942,7 @@ class Virtualizer {
+     });
+   }
+   getScrollStateTarget(state) {
+-    const offsetInfo = state.toEnd ? [Math.max(this.getMaxScrollOffset(), 0)] : state.index != null ? this.getOffsetForIndex(state.index, state.align) : void 0;
++    const offsetInfo = state.toEnd ? [this._getEndOffset()] : state.index != null ? this.getOffsetForIndex(state.index, state.align) : void 0;
+     return offsetInfo ? offsetInfo[0] : state.lastTargetOffset;
+   }
+   reconcileScroll() {
+@@ -1650,9 +2016,15 @@ class Virtualizer {
    // scroll as landed; an offset target never does, so its first scroll
    // event is read as the user's (see the scroll handler in `_willUpdate`).
    _startScroll(target, offset, behavior, kind) {
