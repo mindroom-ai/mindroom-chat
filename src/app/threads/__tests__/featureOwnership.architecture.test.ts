@@ -17,6 +17,11 @@ import {
   walkProductionSources,
 } from '../../../test/architecture';
 
+const walkAst = (node: ts.Node, inspect: (node: ts.Node) => void) => {
+  inspect(node);
+  ts.forEachChild(node, (child) => walkAst(child, inspect));
+};
+
 const THREAD_TIMELINE = appFile('timeline/ThreadTimeline.tsx');
 const ROOM_SURFACE = appFile('timeline/RoomSurface.tsx');
 const TIMELINE_SURFACES = [
@@ -93,14 +98,14 @@ describe('feature ownership architecture', () => {
       if (file === owner) return [];
       const source = parseSourceFile(file);
       // Reject named imports, re-exports, aliases and namespace accesses, including computed names.
-      const raw = new Set(['scanStandaloneThreadEntries', 'scanUnretainedStandaloneRoom']);
       let usesRawScan = false;
-      const visit = (node: ts.Node) => {
-        if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && raw.has(node.text))
+      walkAst(source, (node) => {
+        if (
+          (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+          node.text === 'scanStandaloneThreadEntries'
+        )
           usesRawScan = true;
-        ts.forEachChild(node, visit);
-      };
-      visit(source);
+      });
       return usesRawScan ? [appRelativePath(file)] : [];
     });
     expect(violations).toEqual([]);
@@ -124,7 +129,7 @@ describe('feature ownership architecture', () => {
     }
     expect(
       moduleSpecifiers(owner).filter((name) =>
-        /^(?:react(?:-|\/|$)|jotai|react-dom)|(?:^|\/)(?:navigation|routes|ui|shell|dom)(?:\/|$)|scroll/i.test(
+        /^(?:react(?:-|\/|$)|jotai)|(?:^|\/)(?:navigation|routes|ui|shell|dom)(?:\/|$)|scroll/i.test(
           name
         )
       )
@@ -132,11 +137,9 @@ describe('feature ownership architecture', () => {
     const globals =
       /^(?:window|document|HTMLElement|Element|Node|MutationObserver|ResizeObserver)$/;
     const domReferences: string[] = [];
-    const checkDOM = (node: ts.Node) => {
+    walkAst(parseSourceFile(owner), (node) => {
       if (ts.isIdentifier(node) && globals.test(node.text)) domReferences.push(node.text);
-      ts.forEachChild(node, checkDOM);
-    };
-    checkDOM(parseSourceFile(owner));
+    });
     expect(domReferences).toEqual([]);
   }, 16_000);
 

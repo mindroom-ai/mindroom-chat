@@ -1,4 +1,4 @@
-import type { Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { agentRoomState } from './agentRoomState';
 import {
   MINDROOM_BACKGROUND_JOBS_EVENT,
@@ -28,29 +28,29 @@ export const indexThreadBackgroundJobs = (
 
 const cache = new WeakMap<
   Room,
-  { contents: unknown[]; states: Map<string, ThreadBackgroundState> }
+  { events: MatrixEvent[]; contents: unknown[]; states: Map<string, ThreadBackgroundState> }
 >();
 /** Reuse the per-room join across cross-room entries; stream edits do not rescan jobs. */
 export function roomThreadBackgroundJobs(room: Room): Map<string, ThreadBackgroundState>;
 export function roomThreadBackgroundJobs(
   room: Room,
-  peek: true
+  peek: boolean
 ): Map<string, ThreadBackgroundState> | undefined;
 export function roomThreadBackgroundJobs(room: Room, peek = false) {
   const events = agentRoomState(room, MINDROOM_BACKGROUND_JOBS_EVENT, {
     useRoomAwareTrust: true,
     cacheTrustBinding: !peek,
   });
-  const contents = events.map((event) => event.getContent());
+  const contents = events.map((event) => (event.isRedacted() ? null : event.getContent()));
   const previous = cache.get(room);
   if (
     previous &&
-    previous.contents.length === contents.length &&
-    contents.every((content, i) => content === previous.contents[i])
+    previous.events.length === events.length &&
+    events.every((event, i) => event === previous.events[i] && contents[i] === previous.contents[i])
   )
     return previous.states;
   if (peek) return undefined;
   const states = indexThreadBackgroundJobs(selectBackgroundJobs(events).jobs);
-  cache.set(room, { contents, states });
+  cache.set(room, { events, contents, states });
   return states;
 }

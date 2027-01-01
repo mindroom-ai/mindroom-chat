@@ -1,4 +1,3 @@
-import { matchesEnum } from '../../lib/matchesEnum';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
@@ -26,10 +25,8 @@ import {
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { receiptEventsVersion } from '../../matrix/receiptReadTs';
-import {
-  getSeenThreadRootsVersion,
-  peekSeenThreadRootsVersion,
-} from '../../matrix/seenThreadRoots';
+import { getSeenThreadRoots } from '../../matrix/seenThreadRoots';
+import { isJoined } from '../../matrix/state/roomList';
 import { createSessionId } from '../../matrix/session/sessions';
 import { isRoomArchivedOnClient } from '../../matrix/state/archivedRooms';
 import { isRoomReplacedOnClient } from '../../matrix/state/replacedRooms';
@@ -47,7 +44,7 @@ import {
   getRoomThreadSchedules,
   type ThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
-import { KnownMembership, MatrixClient, Room, type MatrixEvent } from 'matrix-js-sdk';
+import { MatrixClient, Room, type MatrixEvent } from 'matrix-js-sdk';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import {
   areCrossRoomThreadIndexEntriesEquivalent,
@@ -83,7 +80,7 @@ export type StandaloneEvidence = {
     pendingSupport: boolean;
     unstable: boolean;
   };
-  reads: { receipts: number; seen: number };
+  reads: { receipts: number; seen: number | null };
   metadata: { state: number; name: string; membersLoaded: boolean; encrypted: boolean };
   workflow: {
     tags: number;
@@ -116,7 +113,7 @@ const isCurrentRoom = (room: Room, userId: string, now: number) =>
   room.client.getUserId() === userId &&
   room.myUserId === userId &&
   room.client.getRoom(room.roomId) === room &&
-  matchesEnum(room.getMyMembership(), KnownMembership.Join) &&
+  isJoined(room) &&
   !isRoomArchivedOnClient(room) &&
   !isRoomReplacedOnClient(room, room.client) &&
   Number.isFinite(now);
@@ -141,10 +138,8 @@ const captureEvidence = (room: Room, userId: string, now: number, peek = false) 
   const events = live.getEvents();
   const runs = peek ? peekRoomActiveRuns(room, now) : roomActiveRuns(room, now);
   const tags = peek ? peekRoomThreadTagSnapshotMap(room) : getRoomThreadTagSnapshotMap(room);
-  const jobs = peek ? roomThreadBackgroundJobs(room, true) : roomThreadBackgroundJobs(room);
-  const seen = peek
-    ? peekSeenThreadRootsVersion(userId, room.roomId)
-    : getSeenThreadRootsVersion(userId, room.roomId);
+  const jobs = roomThreadBackgroundJobs(room, peek);
+  const seen = getSeenThreadRoots(userId, room.roomId, peek);
   if (!runs || !tags || !jobs || seen === undefined) return undefined;
   const schedules = getRoomThreadSchedules(room, now, !peek);
   const expiry = Math.min(runs.nextExpiryTs ?? Infinity, schedules.nextExpiryTs ?? Infinity);
@@ -170,7 +165,7 @@ const captureEvidence = (room: Room, userId: string, now: number, peek = false) 
     reads: {
       // Receipt arrivals are in signals; hydration, stored proof and failed echoes can be silent.
       receipts: receiptEventsVersion(room),
-      seen,
+      seen: seen ? identity(seen, peek) : null,
     },
     metadata: {
       state: identity(room.currentState, peek),
@@ -223,7 +218,8 @@ export const canReuseStandalone = (
   );
 };
 
-const scanStandalone = (
+/** Reference scan for the forced-scan oracle. */
+export const scanStandaloneThreadEntries = (
   room: Room,
   userId: string,
   onRoot?: (root: MatrixEvent) => void,
@@ -231,7 +227,6 @@ const scanStandalone = (
   isEventRemoved?: (id: string) => boolean
 ): StandaloneRoomEntries => {
   const entries = new Map<string, CrossRoomThreadIndexEntry>();
-  let schedules: ReturnType<typeof getRoomThreadSchedules> | undefined;
   let snapshot: ReturnType<typeof createCrossRoomThreadEntrySnapshot> | undefined;
   (room.getLiveTimeline?.()?.getEvents?.() ?? []).forEach((event) => {
     const eventId = event.getId?.();
@@ -244,17 +239,14 @@ const scanStandalone = (
       return;
     const key = getCrossRoomThreadIndexKey(room.roomId, eventId);
     if (entries.has(key)) return;
-    schedules ??= getRoomThreadSchedules(room, now);
     snapshot ??= createCrossRoomThreadEntrySnapshot(
       room,
-      schedules.statusMap,
-      now === undefined
-        ? undefined
-        : {
-            activeRuns: roomActiveRuns(room, now).threads,
-            tags: getRoomThreadTagSnapshotMap(room),
-            jobs: roomThreadBackgroundJobs(room),
-          }
+      getRoomThreadSchedules(room, now).statusMap,
+      {
+        activeRuns: roomActiveRuns(room, now).threads,
+        tags: getRoomThreadTagSnapshotMap(room),
+        jobs: roomThreadBackgroundJobs(room),
+      }
     );
     const entry = buildCrossRoomThreadIndexEntry({
       room,
@@ -270,9 +262,6 @@ const scanStandalone = (
   });
   return { room, entries: [...entries.values()] };
 };
-
-/** Reference scan for the forced-scan oracle. */
-export const scanStandaloneThreadEntries = scanStandalone;
 
 type Accepted = {
   result: StandaloneRoomEntries;
@@ -344,10 +333,9 @@ const readReusable = (
   room: Room,
   generation: ClientDemand,
   now: number,
-  accepted: Accepted | undefined
+  accepted: Accepted
 ): boolean => {
   if (
-    !accepted ||
     now < accepted.checkedAt ||
     now >= (accepted.result.nextExpiryTs ?? Infinity) ||
     !isCacheStoreWriteLeaseCurrent(accepted.lease) ||
@@ -404,7 +392,7 @@ export const reconcileStandaloneRoom = (
   const before = captureEvidence(room, userId, now);
   if (!before || !isCurrent() || demand.accepted !== previous) return undefined;
   const candidates: MatrixEvent[] = [];
-  const scanned = scanStandalone(
+  const scanned = scanStandaloneThreadEntries(
     room,
     userId,
     (event) => {
@@ -450,19 +438,16 @@ export const reconcileStandaloneRoom = (
 export const mergeMultiRoomThreadEntries = (
   indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,
   standalone: ReadonlyMap<string, StandaloneRoomEntries>,
-  roomById: ReadonlyMap<string, Room>,
-  ignoredUsers?: ReadonlySet<string>
+  roomById: ReadonlyMap<string, Room>
 ): CrossRoomThreadIndexEntry[] => {
-  const visible = (entry: CrossRoomThreadIndexEntry) =>
-    !entry.rootSenderId || !ignoredUsers?.has(entry.rootSenderId);
   const entries: CrossRoomThreadIndexEntry[] = [];
   indexed.forEach((entry) => {
-    if (roomById.has(entry.roomId) && visible(entry)) entries.push(entry);
+    if (roomById.has(entry.roomId)) entries.push(entry);
   });
   standalone.forEach(({ room, entries: roomEntries }, roomId) => {
     if (roomById.get(roomId) !== room) return;
     roomEntries.forEach((entry) => {
-      if (!indexed.has(entry.key) && visible(entry)) entries.push(entry);
+      if (!indexed.has(entry.key)) entries.push(entry);
     });
   });
   return entries;

@@ -103,7 +103,8 @@ import {
 } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { enqueueCacheWork } from '../../event-store/cache/db/cacheScheduler';
 import { holdUnsavedRoomCacheGap } from '../../event-store/cache/db/cacheStoreGap';
-import { readMetaRecord } from '../../event-store/cache/db/cacheStoreMeta';
+import { readMetaRecord, updateMetaRecord } from '../../event-store/cache/db/cacheStoreMeta';
+import { buildRedactedRelationMetaKey } from '../../event-store/cache/db/cacheStoreSchema';
 import { SCOPE as CHECKPOINT_SCOPE } from '../../event-store/cache/db/cacheStoreThreadFacts';
 import { createEngineWriteThrough } from '../../event-store/engine/engineWriteThrough';
 import * as interactionIdle from '../../navigation/interactionIdle';
@@ -207,7 +208,7 @@ const setup = (
   });
   if (continuousDiscovery) {
     onClientClose(mx, relistThreadsAfterGaps(mx));
-    onClientClose(mx, registerTrustClient(mx));
+    registerTrustClient(mx);
     observeActiveRunsSync(mx);
     for (const room of roomById.values()) {
       mx.reEmitter.reEmit(room, [
@@ -6222,8 +6223,6 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
       return build(args);
     });
     const inputPhase = vi.spyOn(discovery, 'mergeMultiRoomThreadEntries');
-    durable.mockClear();
-    inputPhase.mockClear();
     const commits: View[] = [];
     let back = multi('all', undefined, (frame) => commits.push(frame));
     expect(scannedRooms).toEqual([]);
@@ -6839,6 +6838,98 @@ it('ignores a delayed catalogue after its client has been replaced', async () =>
   expect(writes.mock.calls.some(([, rows]) => rows.has('$old-client'))).toBe(false);
 });
 
+it('does not flash the list activation gate or depart when a room joins or leaves a live list', async () => {
+  const { room, store, wrapper } = coldVisit([ORCHARD], [ORCHARD], true);
+  const live = liveBench(room);
+  const listAttr = 'data-space-threads-list';
+  stubCompactLayout({ viewAttr: listAttr });
+  const frames: boolean[] = [];
+  const List = () => {
+    const { listActivationPending } = useAllThreadsRooms(ALL_THREADS_SCOPE);
+    useLayoutEffect(() => {
+      frames.push(listActivationPending);
+    });
+    return <AllThreadsView scope={ALL_THREADS_SCOPE} />;
+  };
+  const view = render(<List />, { wrapper });
+  await screen.findByText('Orchard bench');
+  const list = view.container.querySelector<HTMLElement>(`[${listAttr}]`)!;
+  list.scrollTop = 35;
+  const reports = vi.spyOn(windowReader, 'reportCheckpointViewport');
+  const next = new Room(GARDEN, room.client, ME);
+  next.updateMyMembership(KnownMembership.Join);
+  room.client.store.storeRoom(next);
+  liveBench(next, '$new', 'Garden bench');
+  frames.length = 0;
+  act(() => store.set(allRoomsAtom, { type: 'PUT', roomId: GARDEN }));
+  await screen.findByText('Garden bench');
+  act(() => store.set(allRoomsAtom, { type: 'DELETE', roomId: GARDEN }));
+  await waitFor(() => expect(screen.queryByText('Garden bench')).toBeNull());
+  expect.soft(frames).not.toContain(true);
+  expect(reports.mock.calls.filter(([, , , , departing]) => departing)).toHaveLength(0);
+  expect(list.querySelector(`[data-scroll-anchor="${live.threadRootId}"]`)).not.toBeNull();
+});
+
+it('replaces a confirmed-removed root edit when All returns with a retained fact', async () => {
+  const { room, multi } = coldVisit([ORCHARD], [ORCHARD], true);
+  const live = liveBench(room, '$root', 'Original bench');
+  const event = room.findEventById(live.threadRootId)!;
+  const edit = new MatrixEvent({
+    ...event.event,
+    event_id: '$edit',
+    origin_server_ts: 20,
+    content: {
+      msgtype: 'm.text',
+      body: '* Removed edit',
+      'm.new_content': { msgtype: 'm.text', body: 'Removed edit' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+    },
+  });
+  event.makeReplaced(edit);
+  await save(ORCHARD, 'Original bench');
+  const preview = (view: ReturnType<typeof multi>) =>
+    view.result.current.checkpoint.entries[0]?.rootPreviewText;
+  const first = multi('all');
+  await waitFor(() => expect(preview(first)).toBe('Removed edit'));
+  first.unmount();
+  recordAllThreadsRemovals(captureCacheStoreWriteLease(SESSION, ORCHARD), new Set(['$edit']));
+  expect(event.replacingEvent()).toBe(edit);
+
+  const back = multi('all');
+  await waitFor(() => expect(preview(back)).toBe('Original bench'));
+});
+
+it('removes a durably redacted standalone from mounted Space without another SDK event', async () => {
+  const { room, multi } = coldVisit([ORCHARD], [ORCHARD], true);
+  const engine = createSyncEngine({ mx: room.client });
+  const { sessionId } = engine;
+  vi.spyOn(engineContext, 'useOptionalSyncEngine').mockReturnValue(engine);
+  const gone = liveBench(room, '$gone', 'Removed bench');
+  const kept = liveBench(room, '$kept', 'Other bench');
+  await seedFacts(captureAllThreadsWriteLease(sessionId, ORCHARD), [
+    fact('$gone', 'Removed bench'),
+  ]);
+  engine.start();
+  try {
+    const view = multi('space');
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    expect(view.result.current.displayKeys).toContain(gone.key);
+    await updateMetaRecord(sessionId, ORCHARD, 'redaction-test', (_row, meta) => {
+      meta.put({ metaKey: buildRedactedRelationMetaKey(ORCHARD, '$gone') });
+      return true;
+    });
+    await act(async () => {
+      await loadAllThreadsCheckpoint(sessionId, [ORCHARD]);
+    });
+    expect(room.findEventById('$gone')).not.toBeNull();
+    expect(view.result.current.displayKeys).toEqual([kept.key]);
+    expect(view.result.current.listActivationPending).toBe(false);
+    view.unmount();
+  } finally {
+    engine.stop();
+  }
+});
+
 it('reopens a saved target repeatedly without rescanning its empty live timeline', async () => {
   await save(ORCHARD, 'Saved target');
   const { room, multi } = coldVisit([ORCHARD], [ORCHARD], true);
@@ -6866,7 +6957,7 @@ it('reopens a saved target repeatedly without rescanning its empty live timeline
 });
 
 it('never commits an already displayed standalone from a replaced same-ID Room', async () => {
-  const { room, multi, store } = coldVisit([ORCHARD], [ORCHARD], true);
+  const { room, multi } = coldVisit([ORCHARD], [ORCHARD], true);
   const old = liveBench(room, '$old-instance', 'Old room');
   const frames: (readonly string[])[] = [];
   const view = multi('all', undefined, ({ displayKeys }) => frames.push(displayKeys));
@@ -6879,7 +6970,6 @@ it('never commits an already displayed standalone from a replaced same-ID Room',
     next.updateMyMembership(KnownMembership.Join);
     mx.store.storeRoom(next);
     mx.emit(ClientEvent.Room, next);
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ORCHARD] });
   });
   await waitFor(() => expect(view.result.current.displayKeys).toEqual([replacement.key]));
   expect(frames.flat()).not.toContain(old.key);
@@ -7484,6 +7574,12 @@ it.each(['all', 'space'] as const)(
   }
 );
 
+const removeWarmRoot = (room: Room, id: string) => {
+  expect(discovery.peekStandaloneRoom(room, ME, Date.now())).toBeDefined();
+  expect(room.removeEvent(id)).toBe(true);
+  recordAllThreadsRemovals(captureCacheStoreWriteLease(SESSION, room.roomId), new Set([id]));
+};
+
 it.each(['remove anchor', 'clean'] as const)(
   'places a warm All viewport only against accepted rows (%s)',
   async (change) => {
@@ -7510,12 +7606,7 @@ it.each(['remove anchor', 'clean'] as const)(
     const Race = () => {
       useLayoutEffect(() => {
         if (change !== 'remove anchor') return;
-        expect(discovery.peekStandaloneRoom(room, ME, Date.now())).toBeDefined();
-        expect(room.removeEvent('$anchor')).toBe(true);
-        recordAllThreadsRemovals(
-          captureCacheStoreWriteLease(SESSION, ORCHARD),
-          new Set(['$anchor'])
-        );
+        removeWarmRoot(room, '$anchor');
       }, []);
       return null;
     };
@@ -7553,15 +7644,7 @@ it.each(['remount', 'Activity', 'quiet Activity'] as const)(
     const activity = opening !== 'remount';
     const quiet = opening === 'quiet Activity';
     const { room, store, multi, wrapper } = coldVisit([ORCHARD], [ORCHARD], true);
-    room.currentState.setStateEvents([
-      new MatrixEvent({
-        type: StateEvent.RoomMember,
-        room_id: ORCHARD,
-        sender: '@mindroom_gardener:example.org',
-        state_key: '@mindroom_gardener:example.org',
-        content: { membership: KnownMembership.Join },
-      }),
-    ]);
+    sectionAgentMember(room);
     const ts = Date.now() - 14 * DAY_MS;
     for (let i = 0; i < 8; i++) liveBench(room, `$row-${i}`, `Card ${i}`, ts - i);
     store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
@@ -7607,12 +7690,7 @@ it.each(['remount', 'Activity', 'quiet Activity'] as const)(
     const Race = ({ show }: { show: boolean }) => {
       useLayoutEffect(() => {
         if (!show || !race) return;
-        expect(discovery.peekStandaloneRoom(room, ME, Date.now())).toBeDefined();
-        expect(room.removeEvent('$row-0')).toBe(true);
-        recordAllThreadsRemovals(
-          captureCacheStoreWriteLease(SESSION, ORCHARD),
-          new Set(['$row-0'])
-        );
+        removeWarmRoot(room, '$row-0');
       }, [show]);
       return null;
     };

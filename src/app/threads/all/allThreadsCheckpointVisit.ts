@@ -9,10 +9,16 @@ import type { SyncEngine } from '../../event-store/engine/types';
 import { isJoined } from '../../matrix/state/roomList';
 import { setRetainedThreadEditOwner } from '../cross-room/threadSignalsReader';
 import { createCheckpointProjections } from './allThreadsProjection';
-import { createCheckpointWindow } from './allThreadsCheckpointWindow';
+import { createCheckpointWindow, type RoomSnapshot } from './allThreadsCheckpointWindow';
 
 export const joined = (mx: MatrixClient, room: Room) =>
   isJoined(room) && mx.getRoom(room.roomId) === room;
+
+export const holdsRoom = (
+  mx: MatrixClient,
+  held: RoomSnapshot | undefined,
+  room: Room
+): held is RoomSnapshot => held?.room === room && held.current() && joined(mx, room);
 
 const createVisit = (engine: SyncEngine | undefined) => ({
   engine,
@@ -41,10 +47,7 @@ const matchesSpace = (visit: Visit, space: Room, rooms: ReadonlyMap<string, Room
   valid(visit) &&
   joined(space.client, space) &&
   visit.rooms.size === rooms.size &&
-  [...rooms.values()].every((room) => {
-    const held = visit.rooms.get(room.roomId);
-    return held?.room === room && held.current() && joined(space.client, room);
-  });
+  [...rooms.values()].every((room) => holdsRoom(space.client, visit.rooms.get(room.roomId), room));
 
 export const openCheckpointVisit = (
   mx: MatrixClient,
@@ -76,10 +79,9 @@ export const openCheckpointVisit = (
 };
 
 export const editTargetRoot = (room: Room, targetId: string, visit: Visit | undefined) => {
-  const held = valid(visit) && visit.rooms.get(room.roomId);
-  return held && held.room === room && held.current() && joined(room.client, room)
-    ? held.editTargetRoot(targetId)
-    : undefined;
+  if (!valid(visit)) return undefined;
+  const held = visit.rooms.get(room.roomId);
+  return holdsRoom(room.client, held, room) ? held.editTargetRoot(targetId) : undefined;
 };
 
 const retainedEditTargetRoot = (room: Room, targetId: string) =>

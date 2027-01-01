@@ -426,7 +426,8 @@ export const createCheckpointRoomReader = (
             senderId: fact?.senderId,
           }
         : undefined;
-    const selectedRoot = resolveThreadRootRevision(room, id, localRoot, savedRoot);
+    const revisionPage = { isRemoved: gone };
+    const selectedRoot = resolveThreadRootRevision(room, id, localRoot, savedRoot, revisionPage);
     // An older live copy can still establish identity, not content or mentions.
     const root = selectedRoot?.event ?? liveRoot ?? localRoot;
     if (root?.isRedacted() || isNestedThreadReplyEvent(root)) return { removed: true };
@@ -472,7 +473,8 @@ export const createCheckpointRoomReader = (
             (event) => event && permitted(event) && isVisibleThreadReplyEvent(event, room)
           ),
           retainedReply,
-          thread?.timelineSet
+          thread?.timelineSet,
+          revisionPage
         )
       : undefined;
     const detached = cachedReply?.getId() === replyId ? selectedReply?.event : undefined;

@@ -1,4 +1,4 @@
-import { matchesEnum } from '../../lib/matchesEnum';
+import { isJoined } from '../../matrix/state/roomList';
 import { getAgentTrustVersion, subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { useCallback, useSyncExternalStore } from 'react';
 import { useThrottle } from '../../lib/hooks/useThrottle';
@@ -6,7 +6,6 @@ import {
   ClientEvent,
   EventType,
   MatrixEventEvent,
-  KnownMembership,
   NotificationCountType,
   RoomEvent,
   RoomMemberEvent,
@@ -259,8 +258,7 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     });
     mx.on(RoomEvent.LocalEchoUpdated, markEvent);
     mx.on(RoomEvent.MyMembership, (room) => {
-      if (!matchesEnum(room.getMyMembership(), KnownMembership.Join))
-        notifyRoomAccessRevoked(mx, room);
+      if (!isJoined(room)) notifyRoomAccessRevoked(mx, room);
       mark(room.roomId);
     });
     // By then the redacted event has left its thread, which the room names.
@@ -300,13 +298,14 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       }
     });
     const stopTrust = subscribeAgentTrust((roomId) => {
-      if (!roomId) notifyRoomAccessRevoked(mx);
-      else {
-        const room = mx.getRoom(roomId);
-        if (room) notifyRoomAccessRevoked(mx, room);
+      if (!roomId) {
+        notifyRoomAccessRevoked(mx);
+        for (const id of listeners.keys()) mark(id);
+        return;
       }
-      if (roomId) mark(roomId);
-      else for (const id of listeners.keys()) mark(id);
+      const room = mx.getRoom(roomId);
+      if (room) notifyRoomAccessRevoked(mx, room);
+      mark(roomId);
     }, mx);
     onClientClose(mx, () => {
       stopForgotten();

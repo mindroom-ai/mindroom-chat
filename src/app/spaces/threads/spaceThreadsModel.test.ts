@@ -25,8 +25,7 @@ import type { CompactThreadSectionId } from '../../threads/overview/compactThrea
 const collectSpaceThreadEntries = (
   indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,
   rooms: readonly Room[],
-  userId: string,
-  ignored?: ReadonlySet<string>
+  userId: string
 ) => {
   const standalone = new Map(
     rooms.map((room) => [room.roomId, scanStandaloneThreadEntries(room, userId)])
@@ -34,8 +33,7 @@ const collectSpaceThreadEntries = (
   return mergeMultiRoomThreadEntries(
     indexed,
     standalone,
-    new Map(rooms.map((room) => [room.roomId, room])),
-    ignored
+    new Map(rooms.map((room) => [room.roomId, room]))
   );
 };
 
@@ -362,36 +360,6 @@ describe('spaceThreadsModel', () => {
     expect(byId.get('$s2')?.hasAttention).toBe(true);
     expect(byId.get('$s3')?.threadRecord.status.isStreaming).toBe(true);
     expect(byId.get('$s3')?.hasAttention).toBe(true);
-  });
-
-  it('filters out ignored users from indexed entries and standalone live roots', () => {
-    const allowedIndexed = makeSpaceThreadEntry({
-      roomId: ROOM_A,
-      threadRootId: '$ok-indexed',
-      rootSenderId: '@alice:example.org',
-    });
-    const blockedIndexed = makeSpaceThreadEntry({
-      roomId: ROOM_A,
-      threadRootId: '$blocked-indexed',
-      rootSenderId: '@spam:example.org',
-    });
-    const fakeRoom = makeFakeRoom(ROOM_A, 'Engineering', {
-      timelineEvents: [
-        makeEvent('$ok-root', 'Visible root', '@alice:example.org'),
-        makeEvent('$blocked-root', 'Blocked root', '@spam:example.org'),
-      ],
-    });
-
-    const merged = collectSpaceThreadEntries(
-      new Map([
-        [allowedIndexed.key, allowedIndexed],
-        [blockedIndexed.key, blockedIndexed],
-      ]),
-      [fakeRoom],
-      '@alice:example.org',
-      new Set(['@spam:example.org'])
-    );
-    expect(merged.map((e) => e.threadRootId)).toEqual(['$ok-indexed', '$ok-root']);
   });
 
   it('orders spaces by the rail with nested subspace depths and handles cycles', () => {

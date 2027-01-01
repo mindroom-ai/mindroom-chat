@@ -176,7 +176,7 @@ const cache = new WeakMap<
 >();
 
 /** Active-runs state events from agents in `room` (`agentRoomState`), excluding redacted ones. */
-const activeRunsRoomState = (room: Room, cacheTrustBinding = true): MatrixEvent[] =>
+const activeRunsRoomState = (room: Room, cacheTrustBinding: boolean): MatrixEvent[] =>
   agentRoomState(room, MINDROOM_ACTIVE_RUNS_EVENT, {
     useRoomAwareTrust: true,
     cacheTrustBinding,
@@ -204,10 +204,18 @@ export const withRoomActiveRunsSnapshot = <T>(room: Room, fn: () => T): T => {
 };
 
 /** Raw per-room state for comparing successive SDK events, including during sync replay. */
-function readActiveRuns(room: Room, now?: number): ActiveRunsSnapshot;
-function readActiveRuns(room: Room, now: number, peek: true): ActiveRunsSnapshot | undefined;
-function readActiveRuns(room: Room, now?: number, peek = false): ActiveRunsSnapshot | undefined {
-  const isPinned = now === undefined && room === pinnedActiveRunsRoom;
+export function readActiveRunsState(room: Room, now?: number): ActiveRunsSnapshot;
+export function readActiveRunsState(
+  room: Room,
+  now: number | undefined,
+  peek: true
+): ActiveRunsSnapshot | undefined;
+export function readActiveRunsState(
+  room: Room,
+  now?: number,
+  peek = false
+): ActiveRunsSnapshot | undefined {
+  const isPinned = !peek && now === undefined && room === pinnedActiveRunsRoom;
   if (isPinned && pinnedActiveRunsSnapshot) return pinnedActiveRunsSnapshot;
   const effectiveNow = now ?? Date.now();
   const events = activeRunsRoomState(room, !peek);
@@ -242,13 +250,10 @@ function readActiveRuns(room: Room, now?: number, peek = false): ActiveRunsSnaps
   return snapshot;
 }
 
-export const readActiveRunsState = (room: Room, now?: number): ActiveRunsSnapshot =>
-  readActiveRuns(room, now);
-
 /** Active runs for display. Cached state alone cannot confirm that a run is still going. */
 export const roomActiveRuns = (room: Room | null, now?: number): ActiveRunsSnapshot =>
-  room && !isReplayingActiveRuns(room.client) ? readActiveRuns(room, now) : EMPTY_SNAPSHOT;
+  room && !isReplayingActiveRuns(room.client) ? readActiveRunsState(room, now) : EMPTY_SNAPSHOT;
 
 /** Render validation cannot populate or advance the producer cache. */
 export const peekRoomActiveRuns = (room: Room, now: number) =>
-  isReplayingActiveRuns(room.client) ? EMPTY_SNAPSHOT : readActiveRuns(room, now, true);
+  isReplayingActiveRuns(room.client) ? EMPTY_SNAPSHOT : readActiveRunsState(room, now, true);

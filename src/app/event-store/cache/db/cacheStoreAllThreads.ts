@@ -229,7 +229,8 @@ const checked = (
   loadBatchRedactions(meta, roomId, ids, fence.removed, (removed) => {
     // Remember durable removals for stale SDK copies, but validate against the live set:
     // another removal can be accepted after the durable lookup takes its snapshot.
-    if (removed !== fence.removed) removed.forEach((id) => fence.removed.add(id));
+    if (removed !== fence.removed && isAllThreadsWriteLeaseCurrent(lease))
+      recordAllThreadsRemovals(lease, removed);
     const transitioned = !encrypted && isEncryptedRoom(sessionId, roomId);
     accept((raw) => {
       const fact = raw && (transitioned ? normalizeFact(raw, true) : prepared.get(raw));

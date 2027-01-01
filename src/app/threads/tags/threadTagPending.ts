@@ -22,7 +22,7 @@ type PendingThread = {
 };
 
 /** Pending writes belong to the SDK room that sent them, not any room with the same ID. */
-const pendingTags = new Map<Room, { threads: Map<string, PendingThread> }>();
+const pendingTags = new Map<Room, Map<string, PendingThread>>();
 let pendingVersions = new WeakMap<Room, number>();
 
 export const getPendingThreadTagsVersion = (room: Room): number => pendingVersions.get(room) ?? 0;
@@ -41,7 +41,7 @@ export const hasPendingThreadTags = (
   threadRootId: string,
   tagName?: string
 ): boolean => {
-  const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
+  const writes = pendingTags.get(room)?.get(threadRootId)?.writes;
   return tagName === undefined ? writes !== undefined : writes?.has(tagName) === true;
 };
 
@@ -56,7 +56,7 @@ const emitPendingChange = (
 };
 
 const deletePendingThread = (room: Room, threadRootId: string) => {
-  const threads = pendingTags.get(room)?.threads;
+  const threads = pendingTags.get(room);
   const pending = threads?.get(threadRootId);
   if (!threads || !pending) return;
   clearTimeout(pending.timeout);
@@ -91,9 +91,7 @@ export const setPendingThreadTag = (
   metadata: TagMetadata | null,
   receipt?: TagWriteReceipt
 ) => {
-  const current = pendingTags.get(room);
-  const owner = current ?? { threads: new Map<string, PendingThread>() };
-  const { threads } = owner;
+  const threads = pendingTags.get(room) ?? new Map<string, PendingThread>();
   const pending = threads.get(threadRootId);
   if (pending) clearTimeout(pending.timeout);
   const writes = pending?.writes ?? new Map<string, PendingTagWrite>();
@@ -104,7 +102,7 @@ export const setPendingThreadTag = (
     emitPendingChange(room, threadRootId);
   }, PENDING_TIMEOUT_MS);
   threads.set(threadRootId, { writes, timeout });
-  pendingTags.set(room, owner);
+  pendingTags.set(room, threads);
   emitPendingChange(room, threadRootId, true, { tagName, added: metadata !== null });
 };
 
@@ -116,7 +114,7 @@ export const clearPendingThreadTag = (
   expected?: TagWriteReceipt,
   local = true
 ) => {
-  const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
+  const writes = pendingTags.get(room)?.get(threadRootId)?.writes;
   if (!writes || (expected && writes.get(tagName)?.receipt !== expected) || !writes.delete(tagName))
     return;
   if (writes.size === 0) deletePendingThread(room, threadRootId);
@@ -142,7 +140,7 @@ const receiptIsConfirmed = (room: Room, { stateKey, eventId }: TagWriteReceipt) 
   (stateConfirmsWrite(room, stateKey, eventId) || timelineConfirmsWrite(room, eventId));
 
 const pendingReceipt = (room: Room, threadRootId: string, tagName: string) =>
-  pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(tagName)?.receipt;
+  pendingTags.get(room)?.get(threadRootId)?.writes.get(tagName)?.receipt;
 
 /** Reconcile confirmed writes even when no index subscriber observed the sync. */
 const reconcilePendingThreadTagWrite = (room: Room, threadRootId: string, tagName: string) => {
@@ -192,7 +190,7 @@ export const withPendingThreadTags = (
   threadRootId: string,
   live: ThreadTagsContent
 ): ThreadTagsContent => {
-  const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
+  const writes = pendingTags.get(room)?.get(threadRootId)?.writes;
   if (!writes) return live;
   const tags = { ...live.tags };
   writes.forEach(({ metadata }, tagName) => {
@@ -248,7 +246,7 @@ export const settlePendingThreadTags = (
   live: ThreadTagsContent,
   echoedTagName?: string
 ) => {
-  const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
+  const writes = pendingTags.get(room)?.get(threadRootId)?.writes;
   if (!writes) return;
   const before = writes.size;
   writes.forEach(({ metadata, receipt }, tagName) => {
@@ -266,11 +264,11 @@ export const settlePendingThreadTags = (
 
 /** The threads of the room with pending tag writes. */
 export const getPendingThreadTagRootIds = (room: Room): string[] => [
-  ...(pendingTags.get(room)?.threads.keys() ?? []),
+  ...(pendingTags.get(room)?.keys() ?? []),
 ];
 
 export const resetPendingThreadTagsForTests = (): void => {
-  pendingTags.forEach(({ threads }) => threads.forEach(({ timeout }) => clearTimeout(timeout)));
+  pendingTags.forEach((threads) => threads.forEach(({ timeout }) => clearTimeout(timeout)));
   pendingTags.clear();
   pendingVersions = new WeakMap();
 };

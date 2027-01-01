@@ -25,7 +25,7 @@ import { isNeedsYouEmptyFiltered } from '../overview/compactThreadSections';
 import { useCompactColumnsAvailable } from '../overview/useCompactColumnsAvailable';
 import { AllThreadsComposer } from './AllThreadsComposer';
 import { AllThreadsHeader } from './AllThreadsHeader';
-import { AllThreadsList } from './AllThreadsList';
+import { AllThreadsList, AllThreadsNotice } from './AllThreadsList';
 import { ScopeRoomFilter } from './ScopeRoomFilter';
 import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
@@ -310,6 +310,9 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           </FilterBarSlot>
         )}
         <span ref={watchOverlays} hidden />
+        {listActivationPending && showLoading && (
+          <AllThreadsNotice message={t('spaceThreads.loading')} loading />
+        )}
         <Activity mode={listActivationPending ? 'hidden' : 'visible'}>
           <AllThreadsList
             key={checkpoint.coldPosition ? 'cold-position' : scopeKey}

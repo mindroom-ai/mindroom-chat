@@ -11,8 +11,9 @@ import {
   RoomEvent,
   RoomStateEvent,
   SyncState,
+  type MatrixClient,
 } from 'matrix-js-sdk';
-import { Activity, StrictMode, Suspense, useLayoutEffect, type ReactNode } from 'react';
+import { Activity, StrictMode, Suspense, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { SyncApi } from 'matrix-js-sdk/lib/sync';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -31,12 +32,16 @@ import {
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../../matrix/protocol/routerBinding';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
-import { getMemberAvatarMxc, getMemberDisplayName } from '../../matrix/room';
+import {
+  getMemberAvatarMxc,
+  getMemberDisplayName,
+  getRoomStatePermissions,
+} from '../../matrix/room';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
-import { RoomType } from '../../matrix/types/room';
+import { RoomType, StateEvent } from '../../matrix/types/room';
 import { planSilentRunFolds } from '../../timeline/membershipFolds';
 import {
   clearPendingThreadTag,
@@ -57,6 +62,28 @@ afterEach(() => {
 });
 
 const USER_ID = '@tester:example.org';
+const roomsWrapper =
+  (store: ReturnType<typeof createStore>, mx: MatrixClient) =>
+  ({ children }: { children: ReactNode }) => (
+    <Provider store={store}>
+      <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+    </Provider>
+  );
+
+const addLiveMessage = (room: Room, id: string, body: string) =>
+  room.addLiveEvents(
+    [
+      new MatrixEvent({
+        type: EventType.RoomMessage,
+        room_id: room.roomId,
+        event_id: id,
+        sender: USER_ID,
+        origin_server_ts: 100,
+        content: { msgtype: 'm.text', body },
+      }),
+    ],
+    { addToState: false }
+  );
 const continuityClient = () => {
   const mx = createClient({
     baseUrl: 'https://example.org',
@@ -65,7 +92,7 @@ const continuityClient = () => {
   });
   onTestFinished(() => closeClient(mx));
   onClientClose(mx, relistThreadsAfterGaps(mx));
-  onClientClose(mx, registerTrustClient(mx));
+  registerTrustClient(mx);
   keepUnthreadedReceiptEvents(mx);
   observeActiveRunsSync(mx);
   getThreadSignalChangeReader(mx);
@@ -85,19 +112,7 @@ it.each(['unmount', 'Activity'] as const)(
   async (departure) => {
     const { mx, makeRoom } = continuityClient();
     const room = makeRoom('!warm:example.org');
-    await room.addLiveEvents(
-      [
-        new MatrixEvent({
-          type: EventType.RoomMessage,
-          room_id: room.roomId,
-          event_id: '$warm',
-          sender: USER_ID,
-          origin_server_ts: 100,
-          content: { msgtype: 'm.text', body: 'Warm standalone' },
-        }),
-      ],
-      { addToState: false }
-    );
+    await addLiveMessage(room, '$warm', 'Warm standalone');
     const visits = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
@@ -109,18 +124,17 @@ it.each(['unmount', 'Activity'] as const)(
       });
       return null;
     };
+    const Wrapper = roomsWrapper(store, mx);
     const page = (show: boolean) => (
-      <Provider store={store}>
-        <MatrixClientProvider value={mx}>
-          {departure === 'Activity' ? (
-            <Activity mode={show ? 'visible' : 'hidden'}>
-              <List />
-            </Activity>
-          ) : (
-            show && <List />
-          )}
-        </MatrixClientProvider>
-      </Provider>
+      <Wrapper>
+        {departure === 'Activity' ? (
+          <Activity mode={show ? 'visible' : 'hidden'}>
+            <List />
+          </Activity>
+        ) : (
+          show && <List />
+        )}
+      </Wrapper>
     );
     const view = render(page(true));
     expect(frames.at(-1)).toEqual(['$warm']);
@@ -133,6 +147,55 @@ it.each(['unmount', 'Activity'] as const)(
     expect(frames[0]).toEqual(['$warm']);
   }
 );
+
+it('refreshes memoized permissions on Activity reveal without changing activation', () => {
+  const { mx, makeRoom } = continuityClient();
+  const room = makeRoom('!warm:example.org');
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+  const frames: (readonly [number, boolean])[] = [];
+  const List = () => {
+    const { roomsById, metaVersion } = useAllThreadsRooms(ALL_THREADS_SCOPE);
+    const canPin = useMemo(() => {
+      void metaVersion;
+      const current = roomsById.get(room.roomId)?.room;
+      return (
+        !!current &&
+        getRoomStatePermissions(current).stateEvent(StateEvent.RoomPinnedEvents, USER_ID)
+      );
+    }, [metaVersion, roomsById]);
+    useLayoutEffect(() => {
+      frames.push([metaVersion, canPin]);
+    });
+    return null;
+  };
+  const Wrapper = roomsWrapper(store, mx);
+  const page = (show: boolean) => (
+    <Wrapper>
+      <Activity mode={show ? 'visible' : 'hidden'}>
+        <List />
+      </Activity>
+    </Wrapper>
+  );
+  const view = render(page(true));
+  const [before, couldPin] = frames.at(-1)!;
+  view.rerender(page(false));
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: EventType.RoomPowerLevels,
+      state_key: '',
+      room_id: room.roomId,
+      sender: USER_ID,
+      content: { state_default: 50, users: { [USER_ID]: 0 } },
+    }),
+  ]);
+  expect(getRoomStatePermissions(room).stateEvent(StateEvent.RoomPinnedEvents, USER_ID)).toBe(
+    false
+  );
+  view.rerender(page(true));
+  expect(couldPin).toBe(true);
+  expect(frames.at(-1)).toEqual([before + 1, false]);
+});
 
 const makeRoom = (id: string) => continuityClient().makeRoom(id);
 const addRoot = (room: Room, id: string) => {
@@ -169,10 +232,9 @@ it.each(['before debounce', 'before subscribe', 'several batches'] as const)(
           addRoot(first, '$new');
         }
       }, []);
-      const { standalone, discoveryPending, isDiscoveryCurrent } =
-        useAllThreadsRooms(ALL_THREADS_SCOPE);
+      const { standalone, isDiscoveryCurrent } = useAllThreadsRooms(ALL_THREADS_SCOPE);
       useLayoutEffect(() => {
-        if (!discoveryPending && isDiscoveryCurrent())
+        if (isDiscoveryCurrent())
           actionable.push(
             [...standalone.values()].flatMap(({ entries }) =>
               entries.map(({ threadRootId }) => threadRootId)
@@ -181,14 +243,13 @@ it.each(['before debounce', 'before subscribe', 'several batches'] as const)(
       });
       return null;
     };
+    const Wrapper = roomsWrapper(store, mx);
     const page = (show: boolean) => (
-      <Provider store={store}>
-        <MatrixClientProvider value={mx}>
-          <Activity mode={show ? 'visible' : 'hidden'}>
-            <List />
-          </Activity>
-        </MatrixClientProvider>
-      </Provider>
+      <Wrapper>
+        <Activity mode={show ? 'visible' : 'hidden'}>
+          <List />
+        </Activity>
+      </Wrapper>
     );
     const view = render(page(true));
     expect(actionable.at(-1)).toEqual(['$old']);
@@ -208,10 +269,8 @@ it.each(['before debounce', 'before subscribe', 'several batches'] as const)(
         addRoot(first, '$newest');
       });
     }
-    expect(
-      visits.map((visit) => visit.mock.calls.length).reduce((a, b) => a + b, 0) +
-        decrypt.mock.calls.length
-    ).toBe(0);
+    expect(visits.every((visit) => visit.mock.calls.length === 0)).toBe(true);
+    expect(decrypt).not.toHaveBeenCalled();
     expect(actionable).toEqual([]);
     if (change === 'before subscribe') race = true;
     view.rerender(page(true));
@@ -257,17 +316,16 @@ it('does no discovery for an abandoned render and shares accepted work in Strict
     if (suspend) throw blocked;
     return null;
   };
+  const Wrapper = roomsWrapper(store, mx);
   const page = (suspend: boolean) => (
-    <Provider store={store}>
-      <MatrixClientProvider value={mx}>
-        <StrictMode>
-          <Suspense fallback={null}>
-            <List suspend={suspend} />
-            <List suspend={suspend} scoped />
-          </Suspense>
-        </StrictMode>
-      </MatrixClientProvider>
-    </Provider>
+    <Wrapper>
+      <StrictMode>
+        <Suspense fallback={null}>
+          <List suspend={suspend} />
+          <List suspend={suspend} scoped />
+        </Suspense>
+      </StrictMode>
+    </Wrapper>
   );
   const view = render(page(true));
   expect(visits).not.toHaveBeenCalled();
@@ -294,11 +352,7 @@ it('offers an unattempted silent audit once after Strict Mode effect replay', ()
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
   renderHook(() => useAllThreadsRooms(ALL_THREADS_SCOPE), {
     reactStrictMode: true,
-    wrapper: ({ children }) => (
-      <Provider store={store}>
-        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
-      </Provider>
-    ),
+    wrapper: roomsWrapper(store, mx),
   });
   expect(peekStandaloneRoom(room, USER_ID, Date.now())).toBeDefined();
   expect(scan).toHaveBeenCalledOnce();
@@ -312,11 +366,7 @@ it('publishes an uncertifiable room once per demand without polling or a render 
   addRoot(room, '$one');
   const store = createStore();
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <Provider store={store}>
-      <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
-    </Provider>
-  );
+  const wrapper = roomsWrapper(store, mx);
   const visits = vi.spyOn(room.getLiveTimeline().getEvents(), 'forEach');
   const view = renderHook(({ paused }) => useAllThreadsRooms(ALL_THREADS_SCOPE, paused), {
     wrapper,
@@ -422,11 +472,7 @@ function harness({
       chatRoom: false,
     });
   }
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <Provider store={store}>
-      <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
-    </Provider>
-  );
+  const wrapper = roomsWrapper(store, mx);
   const hook = renderHook(
     ({ passive, indexOnly }) => useAllThreadsRooms(ALL_THREADS_SCOPE, passive, { indexOnly }),
     { wrapper, initialProps: { passive: false, indexOnly } }
@@ -508,19 +554,7 @@ it('skips scan work in index-only mode but refreshes metadata and resumes scans 
 it('optimistically resolves and rolls back a cached standalone thread without Matrix events', async () => {
   const room = makeRoom('!standalone:example.org');
   const rootId = '$standalone';
-  await room.addLiveEvents(
-    [
-      new MatrixEvent({
-        type: EventType.RoomMessage,
-        room_id: room.roomId,
-        event_id: rootId,
-        sender: USER_ID,
-        origin_server_ts: 100,
-        content: { msgtype: 'm.text', body: 'A message with no replies' },
-      }),
-    ],
-    { addToState: false }
-  );
+  await addLiveMessage(room, rootId, 'A message with no replies');
   const { result, scanned } = harness({ standaloneRoom: room });
   const entry = () => result.current.standalone.get(room.roomId)?.entries[0];
   const unaffected = result.current.standalone.get('!first');
@@ -644,19 +678,7 @@ it('refreshes a cached zero-reply thread schedule on discovery grants and revoca
       },
     });
   room.currentState.setStateEvents([schedule('pending')]);
-  await room.addLiveEvents(
-    [
-      new MatrixEvent({
-        type: EventType.RoomMessage,
-        room_id: room.roomId,
-        event_id: root,
-        sender: USER_ID,
-        origin_server_ts: 100,
-        content: { msgtype: 'm.text', body: 'A message with no replies' },
-      }),
-    ],
-    { addToState: false }
-  );
+  await addLiveMessage(room, root, 'A message with no replies');
   const { result } = harness({ standaloneRoom: room });
   const standalone = () => result.current.standalone.get(room.roomId);
   const status = () => standalone()?.entries[0]?.threadRecord.status;
@@ -1002,12 +1024,11 @@ it.each(['name', 'parent alias', 'summary', 'quiet'] as const)(
       }, [roomsById]);
       return null;
     };
+    const Wrapper = roomsWrapper(store, mx);
     const page = (race: boolean) => (
-      <Provider store={store}>
-        <MatrixClientProvider value={mx}>
-          <List race={race} />
-        </MatrixClientProvider>
-      </Provider>
+      <Wrapper>
+        <List race={race} />
+      </Wrapper>
     );
     const first = render(page(false));
     expect(catalogue?.get(room.roomId)).toMatchObject({

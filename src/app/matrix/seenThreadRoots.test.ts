@@ -131,6 +131,21 @@ describe('seen thread roots', () => {
     expect(told).toHaveBeenCalledExactlyOnceWith(ROOM, undefined, 'forget');
   });
 
+  it('keeps cached seen roots when storage throws during a no-op forget', async () => {
+    const seen = await load();
+    seen.rememberSeenThreadRoot(ME, ROOM, root('$mine', 10), 0);
+    const told = vi.fn();
+    seen.onSeenThreadRootsChange(told);
+    vi.spyOn(localStorage, 'getItem').mockImplementationOnce(() => {
+      throw new DOMException('Storage unavailable', 'SecurityError');
+    });
+
+    seen.forgetReadThreadRoots(ME, ROOM, 5);
+
+    expect(seen.isSeenThreadRoot(ME, ROOM, '$mine')).toBe(true);
+    expect(told).not.toHaveBeenCalled();
+  });
+
   describe("another tab's write", () => {
     const key = `mindroom.seenThreadRoots:${encodeURIComponent(ME)}`;
     const OTHER_ROOM = '!other:example.org';

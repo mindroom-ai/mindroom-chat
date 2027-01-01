@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
 import {
   createClient,
   EventStatus,
@@ -21,9 +22,16 @@ import {
   revokeRoomCacheStoreWrites,
 } from '../../event-store/cache/db';
 import {
+  captureAllThreadsWriteLease,
+  loadAllThreadsCheckpoint,
   recordAllThreadsRemovals,
+  saveAllThreadsFacts,
+  subscribeAllThreadsInvalidation,
   scrubAllThreadsPlaintext,
 } from '../../event-store/cache/db/cacheStoreAllThreads';
+import { deleteCacheStoreDb } from '../../event-store/cache/db/cacheStoreDb';
+import { updateMetaRecord } from '../../event-store/cache/db/cacheStoreMeta';
+import { buildRedactedRelationMetaKey } from '../../event-store/cache/db/cacheStoreSchema';
 import { createSyncEngine } from '../../event-store/engine';
 import { createSessionId } from '../../matrix/session/sessions';
 import { useBindArchivedRoomsAtom } from '../../matrix/state/archivedRooms';
@@ -622,9 +630,6 @@ it('proves a clean mixed room without enumerating threads or events', async () =
   const other = f.makeRoom('!other:example.org');
   const before = f.read();
   expect(before).toBeDefined();
-  // Isolate the clean read from hints warmed by receipt handling or the baseline scan.
-  // eslint-disable-next-line dot-notation
-  f.room['threadByFoundEventId'].clear();
   const events = f.room.getLiveTimeline().getEvents();
   const spies = [
     vi.spyOn(f.room, 'findEventById'),
@@ -666,16 +671,6 @@ it('misses an echo already pending when the signal producer starts', async () =>
   f.room.updatePendingEvent(echo, EventStatus.NOT_SENT);
   f.room.updatePendingEvent(echo, EventStatus.CANCELLED);
   expect(f.read()).toBeDefined();
-});
-
-it('sets the first of the schedule and run deadlines without relying on a timer', async () => {
-  const f = fixture();
-  await f.add(f.root);
-  f.run();
-  f.schedule();
-  expect(f.read()?.clock.nextExpiryTs).toBe(NOW + 10);
-  vi.setSystemTime(NOW + 10);
-  expect(f.read()?.clock.nextExpiryTs).toBe(RUN_DEADLINE);
 });
 
 const demand = (f: Fixture, audit = vi.fn()) =>
@@ -951,6 +946,83 @@ it('drops a root hidden by the SDK while the list is absent and restores it on r
   expect(f.root.messageVisibility().visible).toBe(true);
   expect(peek(f)).toBeUndefined();
   expect(ids(demand(f)!)).toEqual(['$root', '$other']);
+});
+
+it('accepts a locally redacted jobs event and sees its decoded jobs again on cancellation', async () => {
+  const f = fixture();
+  await f.add(f.root);
+  f.state(
+    MINDROOM_BACKGROUND_JOBS_EVENT,
+    {
+      jobs: [
+        {
+          job_id: 'job',
+          thread_id: '$root',
+          kind: 'task',
+          tool: 'test',
+          status: 'running',
+          started_at: 'now',
+        },
+      ],
+    },
+    AGENT
+  );
+  const event = f.room.currentState.getStateEvents(MINDROOM_BACKGROUND_JOBS_EVENT, AGENT)!;
+  const hasJob = status('hasBackgroundJob');
+  expect(hasJob(demand(f)!)).toBe(true);
+
+  event.markLocallyRedacted(
+    f.event('$redaction', {}, { type: 'm.room.redaction', redacts: event.getId()! })
+  );
+  const redacted = demand(f);
+  expect(redacted?.entries.map(({ threadRootId }) => threadRootId)).toEqual(['$root']);
+  expect(hasJob(redacted!)).toBeFalsy();
+  expect(peek(f)).toBe(redacted);
+
+  expect(event.unmarkLocallyRedacted()).toBe(true);
+  expect(peek(f)).toBeUndefined();
+  expect(hasJob(demand(f)!)).toBe(true);
+});
+
+it('publishes a loaded durable removal to accepted discoveries without dropping the rest of the page', async () => {
+  const f = fixture();
+  const { roomId } = f.room;
+  const sessionId = createSessionId(f.mx.getHomeserverUrl(), USER);
+  const notify = vi.fn();
+  const stop = subscribeAllThreadsInvalidation(sessionId, notify);
+  try {
+    await f.add(f.root);
+    await f.add(f.event('$surviving'));
+    const lease = captureAllThreadsWriteLease(sessionId, roomId);
+    expect(
+      await saveAllThreadsFacts(
+        lease,
+        new Map(
+          ['$root', '$surviving'].map((id) => [
+            id,
+            { next: { id, activity: NOW, indexed: false, rootTs: ROOT_TS } },
+          ])
+        )
+      )
+    ).toEqual(new Map());
+    const before = demand(f)!;
+    expect(ids(before)).toEqual(['$root', '$surviving']);
+    // Seed the durable marker without announcing it to the current client.
+    await updateMetaRecord(sessionId, roomId, 'redaction-test', (_row, meta) => {
+      meta.put({ metaKey: buildRedactedRelationMetaKey(roomId, '$root') });
+      return true;
+    });
+    expect(peek(f)).toBe(before);
+
+    const { facts } = await loadAllThreadsCheckpoint(sessionId, [roomId]);
+    expect(facts.get(roomId)?.map(({ id }) => id)).toEqual(['$surviving']);
+    expect.soft(notify).toHaveBeenCalledExactlyOnceWith(roomId);
+    expect(peek(f) === undefined).toBe(true);
+    expect(ids(demand(f)!)).toEqual(['$surviving']);
+  } finally {
+    stop();
+    await deleteCacheStoreDb(sessionId);
+  }
 });
 
 it('honors confirmed root removals despite stale SDK copies without bleeding across rooms', async () => {

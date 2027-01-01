@@ -46,6 +46,7 @@ import { createThreadDiscoveryReader, promoteDiscovery } from './allThreadsCheck
 import {
   editTargetRoot,
   forgetSpaceVisit,
+  holdsRoom,
   joined,
   openCheckpointVisit,
   retainGlobalVisit,
@@ -183,7 +184,7 @@ export function useAllThreadsCheckpoint({
         pending.delete(room);
         const { roomId } = room;
         const held = visit.rooms.get(roomId);
-        if (held?.room !== room || !held.current() || !joined(mx, room)) continue;
+        if (!holdsRoom(mx, held, room)) continue;
         const anchors = () =>
           room.hasEncryptionStateEvent() && latest.current.searchRoomIds?.has(roomId)
             ? Array.from(roots, (rootId) => ({ roomId, rootId }))
@@ -199,8 +200,7 @@ export function useAllThreadsCheckpoint({
           signal.aborted ||
           !result ||
           visit.rooms.get(roomId) !== held ||
-          !held.current() ||
-          !joined(mx, room)
+          !holdsRoom(mx, held, room)
         )
           continue;
         const visible = new Set(anchors().map(keyOf));
@@ -290,7 +290,7 @@ export function useAllThreadsCheckpoint({
         return Array.from(held.read().values(), ({ fact }) => fact);
       };
       const owns = (held: RoomSnapshot) =>
-        owners.get(held.room.roomId) === held && held.current() && joined(mx, held.room);
+        owners.get(held.room.roomId) === held && holdsRoom(mx, held, held.room);
       const retainedRows = (room: Room) => {
         const held = visit.rooms.get(room.roomId);
         return held?.room === room && current() && owns(held) ? held.read() : undefined;
@@ -509,7 +509,7 @@ export function useAllThreadsCheckpoint({
     let workflowDeadline = Infinity;
     visit.rooms.forEach((snapshot, roomId) => {
       const { room } = snapshot;
-      if (roomById.get(roomId) !== room || !snapshot.current() || !joined(mx, room)) return;
+      if (roomById.get(roomId) !== room || !holdsRoom(mx, snapshot, room)) return;
       const rows = snapshot.read();
       const inputs = byRoom.get(roomId) ?? new Map<string, Input>();
       // The sidebar index is bounded. A real listing can contain older threads that
@@ -719,6 +719,7 @@ export function useAllThreadsCheckpoint({
     signalVersions: merged.signalVersions,
     onListed: sessionId ? invalidateRoom : undefined,
     refresh: sessionId ? refreshWindow : undefined,
-    onViewport: sessionId && visit.placement && !discoveryPending ? onViewport : undefined,
+    // Keep the reporter connected during live reconciliation; its callback fences placement.
+    onViewport: sessionId && visit.placement ? onViewport : undefined,
   };
 }

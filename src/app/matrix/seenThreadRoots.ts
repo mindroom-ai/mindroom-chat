@@ -1,7 +1,6 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import {
   getSafeLocalStorage,
-  getStorageItemSafe,
   removeStorageItemSafe,
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
@@ -40,14 +39,17 @@ const parse = (raw: string | null): SeenRoots => {
   }
 };
 
-/** The stored record; undefined without localStorage. */
-const read = (userId: string, storage = getSafeLocalStorage()): SeenRoots | undefined =>
-  storage ? parse(getStorageItemSafe(storage, storageKey(userId))) : undefined;
+/** The stored record; undefined when storage cannot be read, not when the key is absent. */
+const read = (userId: string, storage = getSafeLocalStorage()): SeenRoots | undefined => {
+  try {
+    return storage ? parse(storage.getItem(storageKey(userId))) : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 // Reads happen for every message the unread rules look at; writes, once per opened thread.
 const cache = new Map<string, SeenRoots>();
-const versions = new WeakMap<Record<string, number>, number>();
-let version = 0;
 
 type SeenThreadRootsChangeReason = 'remember' | 'forget' | 'storage';
 type SeenRootsListener = (
@@ -149,22 +151,14 @@ const update = (
   notifyChanges(before, roots, reason);
 };
 
-/** Zero represents an empty record, with no history kept for removed roots or rooms. */
-export const getSeenThreadRootsVersion = (userId: string, roomId: string): number => {
-  const roots = cached(userId)[roomId];
-  if (!roots) return 0;
-  const prior = versions.get(roots);
-  if (prior !== undefined) return prior;
-  versions.set(roots, ++version);
-  return version;
-};
-
-/** A render probe must not read storage or assign a new revision. */
-export const peekSeenThreadRootsVersion = (userId: string, roomId: string): number | undefined => {
-  const rooms = cache.get(userId);
-  if (!rooms) return undefined;
-  const roots = rooms[roomId];
-  return roots ? versions.get(roots) : 0;
+/** Peeks use existing records only, without reading storage or assigning a revision. */
+export const getSeenThreadRoots = (
+  userId: string,
+  roomId: string,
+  peek: boolean
+): Readonly<Record<string, number>> | null | undefined => {
+  const rooms = peek ? cache.get(userId) : cached(userId);
+  return rooms && (rooms[roomId] ?? null);
 };
 
 const withoutReadRoots = (room: Record<string, number>, readTs: number) =>

@@ -1,6 +1,6 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { ClientEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { ALL_THREADS_SCOPE_KEY } from '../../composer/roomInputDrafts';
 import { getOneToOneAgentPartnerId } from '../../matrix/protocol/agentDirectRoom';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -74,18 +74,17 @@ type ConversationRoomsOptions = {
   spaceId?: string;
 };
 
-export const getConversationRooms = ({
-  mx,
-  visibleIds,
-  directIds,
-  parents,
-  spaceId,
-}: ConversationRoomsOptions): Room[] =>
-  visibleIds.flatMap((id) => {
-    if (spaceId && (directIds.has(id) || !isInSpace(parents, id, spaceId))) return [];
-    const room = mx.getRoom(id);
-    return room && !isSpace(room) && !isEmojiRoom(room) ? [room] : [];
-  });
+const conversationRoom = (
+  { mx, directIds, parents, spaceId }: ConversationRoomsOptions,
+  id: string
+) => {
+  if (spaceId && (directIds.has(id) || !isInSpace(parents, id, spaceId))) return undefined;
+  const room = mx.getRoom(id);
+  return room && !isSpace(room) && !isEmojiRoom(room) ? room : undefined;
+};
+
+export const getConversationRooms = (options: ConversationRoomsOptions): Room[] =>
+  options.visibleIds.flatMap((id) => conversationRoom(options, id) ?? []);
 
 const countLabels = (labels: readonly string[]): ReadonlyMap<string, number> => {
   const counts = new Map<string, number>();
@@ -161,10 +160,15 @@ export const useConversationRooms = (scope: AllThreadsScope) => {
   const directIds = useAtomValue(mDirectAtom);
   const parents = useAtomValue(roomToParentsAtom);
   const spaceId = scope.kind === 'space' ? scope.space.roomId : undefined;
-  const nextRooms = useMemo(
-    () => getConversationRooms({ mx, visibleIds, directIds, parents, spaceId }),
+  const options = useMemo(
+    () => ({ mx, visibleIds, directIds, parents, spaceId }),
     [mx, visibleIds, directIds, parents, spaceId]
   );
+  const [revision, refreshRooms] = useState(0);
+  const nextRooms = useMemo(() => {
+    void revision;
+    return getConversationRooms(options);
+  }, [options, revision]);
   const lastRooms = useRef(nextRooms);
   const previous = lastRooms.current;
   // Space links and direct classifications can change without changing the checkpoint's rooms.
@@ -176,6 +180,17 @@ export const useConversationRooms = (scope: AllThreadsScope) => {
       : nextRooms;
   useLayoutEffect(() => {
     lastRooms.current = rooms;
-  }, [rooms]);
+    const tracked = new Map(rooms.map((room) => [room.roomId, room]));
+    const changed = (id: string) => tracked.get(id) !== conversationRoom(options, id);
+    const onRoom = ({ roomId }: Room) => {
+      if (visibleIds.includes(roomId) && changed(roomId)) refreshRooms((n) => n + 1);
+    };
+    mx.on(ClientEvent.Room, onRoom);
+    // Activity can miss an SDK replacement while its effects are disconnected.
+    if (visibleIds.some(changed)) refreshRooms((n) => n + 1);
+    return () => {
+      mx.removeListener(ClientEvent.Room, onRoom);
+    };
+  }, [mx, options, rooms, visibleIds]);
   return { rooms, visibleIds, directIds, parents };
 };
