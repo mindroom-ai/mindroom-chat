@@ -26,6 +26,7 @@ import {
 } from '../threads/open/threadOpenFirstPaint';
 import { hydrateCachedLongText } from '../event-store/cache/attachmentRepository';
 import { deferred } from '../threads/open/test-utils/deferred';
+import { queueDecryption } from '../matrix/client/decryptionQueue';
 import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 
 vi.mock('../event-store/threads/roomThreadList', async (original) => {
@@ -667,6 +668,7 @@ describe('useThreadRenderState', () => {
       threadInitialCacheHydrated: true,
       decryptOpenKey: 'latest',
     };
+    vi.useFakeTimers();
     const { getSnapshot, update, renderer } = renderHookHarness(props);
     try {
       expect(getSnapshot()).toMatchObject({
@@ -687,7 +689,6 @@ describe('useThreadRenderState', () => {
       });
       expect(getSnapshot().threadEvents).toEqual([root, ...replies.slice(0, 2), ...pending]);
 
-      vi.useFakeTimers();
       const newest = new MatrixEvent({
         ...eventAt(30).event,
         type: EventType.RoomMessageEncrypted,
@@ -696,15 +697,23 @@ describe('useThreadRenderState', () => {
       expect(getSnapshot().threadEvents).toContain(newest);
       update({ ...props, decryptOpenKey: 'reopened' });
       expect(getSnapshot().threadEvents).toEqual([]);
+      const decryptOlder = vi.fn(() => new Promise<never>(() => {}));
+      const queue = { decryptEvent: decryptOlder };
+      queueDecryption(createClient({ baseUrl: 'https://example.org' }), queue);
+      void queue.decryptEvent(eventAt(1));
       act(() => vi.advanceTimersByTime(THREAD_FIRST_PAINT_CAP_MS - 1));
       expect(getSnapshot().threadEvents).toEqual([]);
       act(() => vi.advanceTimersByTime(1));
       expect(getSnapshot().threadEvents).toContain(newest);
+      expect(decryptOlder).not.toHaveBeenCalled();
+      act(() => vi.runAllTimers());
+      expect(decryptOlder).toHaveBeenCalledOnce();
       update({ ...props, decryptOpenKey: 'another visit' });
       expect(getSnapshot().threadEvents).toEqual([]);
       update({ ...props, decryptOpenKey: undefined });
       expect(getSnapshot().threadEvents).toContain(newest);
       expect(newest.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+      act(() => vi.runAllTimers());
       expect(vi.getTimerCount()).toBe(0);
       room.hasEncryptionStateEvent = () => false;
       update({ ...props, decryptOpenKey: 'unencrypted' });

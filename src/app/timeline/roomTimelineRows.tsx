@@ -22,6 +22,7 @@ import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { RoomDayDivider } from './RoomTimeline.css';
 import * as dividerCss from './TimelineDisclosure.css';
+import { isFirstDecryptionPending } from '../matrix/decryptionWaits';
 import { getEventReactions } from '../matrix/room';
 import { today, timeDayMonthYear, yesterday } from '../lib/time';
 import { localDigits } from '../lib/localDigits';
@@ -32,10 +33,7 @@ import { VirtualTile } from '../ui/VirtualTile';
 import { RowInteractionScope, type BeginRowInteraction } from '../ui/rowInteraction';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
-import {
-  isFirstDecryptionPending,
-  type RowEventCapture,
-} from './message-rendering/useDecryptionRepaint';
+import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
 import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';

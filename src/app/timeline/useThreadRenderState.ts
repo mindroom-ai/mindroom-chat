@@ -44,12 +44,13 @@ import { getPendingThreadEvents } from '../event-store/cache/pendingThreadEvents
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { afterNextPaint } from '../lib/nextPaint';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import { isThreadSummaryEvent } from '../matrix/protocol/threadSummary';
 import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
-import { prioritizeDecryption } from '../matrix/client/decryptionQueue';
+import { pauseBackgroundDecryption, prioritizeDecryption } from '../matrix/client/decryptionQueue';
 import { isFirstDecryptionPending } from '../matrix/decryptionWaits';
 import { SCREEN_REPLIES, THREAD_FIRST_PAINT_CAP_MS } from '../threads/open/threadOpenFirstPaint';
 import { useViewScopedState } from './roomTimelineViewScope';
@@ -116,14 +117,15 @@ const useTailHold = (
 ) => {
   const [gate] = useViewScopedState(key, () => ({ ticks: HOLD_TICKS, painted: false }));
   const [, refresh] = useReducer((n: number) => n + 1, 0);
-  const tail =
-    key &&
+  const holds =
+    !!key &&
     gate.ticks > 0 &&
     (openHeld || !gate.painted) &&
-    room.hasEncryptionStateEvent?.() &&
-    room.client.getCrypto?.()
-      ? events.filter((event) => !isRowlessTimelineEvent(event)).slice(-SCREEN_REPLIES)
-      : EMPTY_THREAD_EVENTS;
+    !!room.hasEncryptionStateEvent?.() &&
+    !!room.client.getCrypto?.();
+  const tail = holds
+    ? events.filter((event) => !isRowlessTimelineEvent(event)).slice(-SCREEN_REPLIES)
+    : EMPTY_THREAD_EVENTS;
   const pending = tail
     .flatMap((row) => [row, row.replacingEvent()])
     .filter((event): event is MatrixEvent => !!event && isFirstDecryptionPending(event));
@@ -150,6 +152,13 @@ const useTailHold = (
       pending.forEach((event) => event.removeListener(MatrixEventEvent.Decrypted, check));
     };
   });
+  const waiting = holds && (held || openHeld);
+  // Older messages decrypt once these rows have painted.
+  useLayoutEffect(() => {
+    if (!waiting) return undefined;
+    const resume = pauseBackgroundDecryption();
+    return () => void afterNextPaint(resume);
+  }, [waiting]);
   useEffect(() => {
     if (!held) return undefined;
     const timer = setInterval(() => {

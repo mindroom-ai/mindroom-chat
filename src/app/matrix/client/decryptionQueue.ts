@@ -10,7 +10,9 @@ import { isClientClosed, onClientClose } from './closeClient';
 const BATCH = 128;
 /** A missing key can wait for the server's backup details: stop waiting for that batch. */
 const SLOW_BATCH_MS = 250;
+const PAUSE_CHECK_MS = 20;
 const onScreen = new WeakSet<MatrixEvent>();
+const pauses = new Set<symbol>();
 let priorityVersion = 0;
 
 /** Decrypt this event before the ones that nothing on screen waits for. */
@@ -18,6 +20,16 @@ export const prioritizeDecryption = (event: MatrixEvent): void => {
   if (onScreen.has(event)) return;
   onScreen.add(event);
   priorityVersion += 1;
+};
+
+/**
+ * Until the returned call, decrypt only what the screen waits for: any other batch would hold up
+ * the next event the screen asks for.
+ */
+export const pauseBackgroundDecryption = (): (() => void) => {
+  const pause = Symbol('pause');
+  pauses.add(pause);
+  return () => void pauses.delete(pause);
 };
 
 type Request = {
@@ -48,6 +60,11 @@ export const queueDecryption = (
           Number(onScreen.has(a)) - Number(onScreen.has(b)) || a.getTs() - b.getTs()
       );
       sortedVersion = priorityVersion;
+    }
+    const next = queued.at(-1)?.event;
+    if (next && pauses.size > 0 && !onScreen.has(next) && !isPageHidden()) {
+      timer = setTimeout(pump, PAUSE_CHECK_MS);
+      return;
     }
     // What the screen waits for goes alone: crypto finishes the events of a batch together.
     const start = Math.max(

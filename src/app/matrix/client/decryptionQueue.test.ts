@@ -6,7 +6,11 @@ import type {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { closeClient } from './closeClient';
 import { deferred } from '../../threads/open/test-utils/deferred';
-import { prioritizeDecryption, queueDecryption } from './decryptionQueue';
+import {
+  pauseBackgroundDecryption,
+  prioritizeDecryption,
+  queueDecryption,
+} from './decryptionQueue';
 
 const message = (ts: number, id = `$event-${ts}`) =>
   new MatrixEvent({
@@ -80,6 +84,24 @@ describe('queued decryption', () => {
     running.resolve(clear);
     await vi.advanceTimersByTimeAsync(0);
     expect(original.mock.calls[128]).toEqual([late]);
+    await vi.runAllTimersAsync();
+    await Promise.all(backlog);
+    expect(original).toHaveBeenCalledTimes(201);
+  });
+
+  it('decrypts only what the screen waits for while the rest is paused', async () => {
+    const { backend, original } = setup(() => Promise.resolve(clear));
+    const resume = pauseBackgroundDecryption();
+    const backlog = Array.from({ length: 200 }, (_, ts) => backend.decryptEvent(message(ts + 1)));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(original).not.toHaveBeenCalled();
+    const visible = message(0);
+    const shown = backend.decryptEvent(visible);
+    prioritizeDecryption(visible);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(shown).resolves.toBe(clear);
+    expect(original.mock.calls).toEqual([[visible]]);
+    resume();
     await vi.runAllTimersAsync();
     await Promise.all(backlog);
     expect(original).toHaveBeenCalledTimes(201);
