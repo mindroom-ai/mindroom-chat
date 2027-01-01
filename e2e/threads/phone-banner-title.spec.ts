@@ -972,6 +972,36 @@ const checkCrampedReply = async (
     const twoLines = await draftSize();
     expect(twoLines.height).toBe(twoLines.content);
 
+    for (const line of ['Third line.', 'Fourth line.', 'Fifth line.']) {
+      // eslint-disable-next-line no-await-in-loop
+      await draft.press('Shift+Enter');
+      // eslint-disable-next-line no-await-in-loop
+      await page.keyboard.insertText(line);
+    }
+    await draft.blur();
+    await setVisibleHeight(viewport.height);
+    await expect(chrome).toBeVisible();
+    await draft.getByText('Fifth line.', { exact: true }).tap();
+    await expect(draft).toBeFocused();
+    await setVisibleHeight(visible);
+    await expect(chrome).toBeHidden();
+    await expect
+      .poll(
+        () =>
+          scrollport.evaluate((element) => {
+            const selection = document.getSelection();
+            if (!selection?.isCollapsed || selection.anchorNode?.textContent !== 'Fifth line.')
+              return Infinity;
+            const caret = selection.getRangeAt(0).getBoundingClientRect();
+            const port = element.getBoundingClientRect();
+            return caret.height
+              ? Math.max(port.top - caret.top, caret.bottom - port.bottom)
+              : Infinity;
+          }),
+        { message: 'the last-line caret stays visible when the keyboard opens, before typing' }
+      )
+      .toBeLessThanOrEqual(1);
+
     await page.keyboard.insertText(` ${'Bring enough paper for every prototype. '.repeat(40)}`);
     await settlePaint(page);
     const longDraft = { ...(await replySpace(page)), ...(await draftSize()) };

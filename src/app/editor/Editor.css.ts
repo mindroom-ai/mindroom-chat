@@ -277,6 +277,8 @@ export const EditorSlotBottom = style({
   },
 });
 
+export const crampedReplyDraftCap = '--cramped-reply-draft-cap';
+
 // The text box scrolls only once its text is taller than it, so no scrollbar shows while the text
 // fits. Chromium ignores the ::-webkit-scrollbar styles while scrollbar-width or scrollbar-color
 // is set (index.css sets both everywhere) and draws its standard thin scrollbar, which has arrow
@@ -284,7 +286,7 @@ export const EditorSlotBottom = style({
 export const EditorTextareaScroll = style({
   flexGrow: 1,
   minWidth: 0,
-  maxHeight: '50vh',
+  maxHeight: `var(${crampedReplyDraftCap}, 50vh)`,
   paddingInline: fallbackVar(textPaddingInline, '0px'),
   // Over folds' Scroll, which always scrolls.
   selectors: { '&&': { overflowY: 'auto' } },
@@ -296,7 +298,7 @@ export const EditorTextareaScroll = style({
 // Keep the banner and job dock clear by capping long drafts against the room's visible height.
 globalStyle(
   `${phoneThreadReply} [data-footer-of="thread"] ${EditorTextareaScroll}`,
-  crampedPhoneReply({ maxHeight: `max(${twoTextLines}, 25cqh)` })
+  crampedPhoneReply({ vars: { [crampedReplyDraftCap]: `max(${twoTextLines}, 25cqh)` } })
 );
 
 // The text writes at the size of a message body (MessageTextBody's T400), so it keeps its size
