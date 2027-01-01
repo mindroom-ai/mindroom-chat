@@ -264,12 +264,8 @@ export const OverflowChip = style({
   verticalAlign: 'middle',
 });
 
-// Override the measured wide/stacked row immediately, then let the banner sync its tab order.
 export const inlineReplyTitle = '--thread-inline-reply-title';
 const replyingRow = `${phoneThreadReply} ${TitleRow}`;
-globalStyle(replyingRow, crampedPhoneReply({ vars: { [inlineReplyTitle]: '1' } }));
-globalStyle(`${replyingRow} > ${RowActions}`, crampedPhoneReply({ flexDirection: 'row' }));
-globalStyle(`${replyingRow} > ${TitleColumn}`, crampedPhoneReply({ gridColumn: 2, gridRow: 1 }));
 
 const oneLineSummary = {
   overflow: 'hidden',
@@ -428,6 +424,21 @@ export const ScheduledIndicator = style({
   },
   ...whenCompact({ flexShrink: 1 }),
 });
+
+// A status with an inline action keeps the measured layout, not a forced title column.
+const inlineReplyRow = `${replyingRow}:not(:has(.${SubtitleAction}))`;
+globalStyle(inlineReplyRow, crampedPhoneReply({ vars: { [inlineReplyTitle]: '1' } }));
+globalStyle(`${inlineReplyRow} > ${RowActions}`, crampedPhoneReply({ flexDirection: 'row' }));
+globalStyle(`${inlineReplyRow} > ${TitleColumn}`, crampedPhoneReply({ gridColumn: 2, gridRow: 1 }));
+
+// Let the status text wrap before it pushes its action outside the subtitle.
+const replyingStatus = `${replyingRow} .${ScheduledWrap}:has(> .${SubtitleAction})`;
+globalStyle(replyingStatus, crampedPhoneReply({ maxInlineSize: '100%' }));
+globalStyle(`${replyingStatus} > ${ScheduledIndicator}`, crampedPhoneReply({ flexShrink: 1 }));
+globalStyle(
+  `${replyingStatus} > ${ScheduledIndicator} > span`,
+  crampedPhoneReply({ whiteSpace: 'normal' })
+);
 
 export const BannerResolved = style([
   BannerLayout,

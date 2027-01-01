@@ -943,7 +943,7 @@ const checkCrampedReply = async (
     // as soon as the pane becomes inactive, before another viewport or focus event.
     const restoredChrome = await draft.evaluate((editor) => {
       const pane = editor.closest('[data-conversation-pane="active"]');
-      const bar = pane?.closest('[data-phone-stage]')?.querySelector('[data-phone-top-bar]');
+      const bar = pane?.closest('[data-phone-stage]')?.querySelector('#phone-nav-menu-button');
       const header = pane?.parentElement?.querySelector(':scope > [data-room-header]');
       if (!pane || !bar || !header) throw new Error('Expected an active reply and its chrome');
       pane.setAttribute('data-conversation-pane', 'inactive');
@@ -1140,6 +1140,54 @@ test('a cramped phone thread keeps reading space with a visual-only keyboard (We
       await standInVisualViewport(page.context());
       await prepare(page, world);
       await checkCrampedReply(page, world, PHONE.viewport!, 508, 150, true);
+
+      const snoozeKey = JSON.stringify([world.roots.long, 'snoozed']);
+      await sendStateEvent(
+        HOMESERVER,
+        world.reader.accessToken,
+        world.roomId,
+        'com.mindroom.thread.tags',
+        snoozeKey,
+        {
+          set_by: world.reader.userId,
+          set_at: new Date().toISOString(),
+          data: { until: new Date(Date.now() + 86_400_000).toISOString() },
+        }
+      );
+      await openThread(page, world, 'long');
+      await page.addStyleTag({ content: '#root { --app-inset-top: 60px; }' });
+      const status = banner(page).locator('[data-thread-snoozed]');
+      const unsnooze = banner(page).getByRole('button', { name: 'Unsnooze', exact: true });
+      await expect(status).toContainText('Snoozed until');
+      await expect(unsnooze).toBeVisible();
+      const metadataFit = () =>
+        status.evaluate((indicator) => {
+          const row = indicator.parentElement?.parentElement?.getBoundingClientRect();
+          const label = indicator.lastElementChild;
+          const action = indicator.nextElementSibling?.getBoundingClientRect();
+          if (!row || !label || !action) throw new Error('Expected snooze metadata and action');
+          return {
+            available: Math.round(row.width),
+            label: label.clientWidth,
+            used: Math.round(action.right - row.left),
+            clipped: label.scrollWidth > label.clientWidth + 1,
+          };
+        });
+      const normal = await metadataFit();
+      await composer(page).tap();
+      await page.evaluate(() => window.__setKeyboardViewport?.(508, 0, 'resize'));
+      await expect(page.locator('#phone-nav-menu-button')).toBeHidden();
+      const cramped = await metadataFit();
+      console.log(`snoozed reply (${JSON.stringify({ normal, cramped })})`);
+      expect(cramped.used).toBeLessThanOrEqual(cramped.available);
+      expect(cramped.clipped).toBe(false);
+      await banner(page).getByRole('button', { name: 'Thread options', exact: true }).tap();
+      await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await composer(page).tap();
+      await expect(page.locator('#phone-nav-menu-button')).toBeHidden();
+      await unsnooze.tap();
+      await expect(status).toHaveCount(0);
     });
   } finally {
     await publishReplyActivity(world, false);
