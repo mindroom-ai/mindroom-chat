@@ -46,7 +46,7 @@ raise 'App group not found' unless app_group
 app_settings = app.build_configurations.first.build_settings
 IOS_DEPLOYMENT_TARGET = '16.4'
 LIVEKIT_REPO_URL = 'https://github.com/livekit/client-sdk-swift.git'
-LIVEKIT_VERSION = '2.21.0'
+LIVEKIT_VERSION = '2.20.1'
 
 # Synchronized folders need the Xcode 16 project format.
 project.root_object.compatibility_version = 'Xcode 16.0'
