@@ -29,8 +29,9 @@ import { isClientClosed } from './closeClient';
 import { getFinishingEdit, isStreamedReply } from './syncedEdits';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
-// unread count only when it is 0 and otherwise counts each event itself as it decrypts. Counting
-// by decryption went wrong for MindRoom in several ways (L5-F012, P2-e2ee-F001, P2-lane2-F005):
+// unread count only when it is 0 and otherwise counted each event itself as it decrypts, which its
+// patch turns off: a count it raised would show until the next recount here. Counting by
+// decryption went wrong for MindRoom in several ways (L5-F012, P2-e2ee-F001, P2-lane2-F005):
 // it never counted an agent's finished reply (the server counts its terminal edit), counted
 // streaming edits and replies that still stream (the server counts neither), took no receipt on
 // an edit as reading it, skipped events that decrypted before their thread existed, and kept what
@@ -68,8 +69,9 @@ const UNCOUNTED_RELATIONS: ReadonlySet<string> = new Set([
 
 /**
  * A recount reads every event the client holds of the room, and opening a long thread decrypts
- * thousands of them. So a recount for a decrypted event waits this many times as long as the last
- * recount took, which leaves the page most of its time, and at most half a second.
+ * thousands of them. So after a recount for a decrypted event, the room's next one waits this many
+ * times as long as that recount took, which leaves the page most of its time, and at most half a
+ * second.
  */
 const DECRYPTED_RECOUNT_WAIT = 20;
 const MAX_DECRYPTED_RECOUNT_WAIT_MS = 500;
@@ -312,7 +314,6 @@ const recount = (mx: MatrixClient, room: Room, recover: Recover): void => {
  */
 export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   const queued = new Set<string>();
-  let lastRecountMs = 0;
   const schedule = (roomId: string | undefined, defer = queueMicrotask) => {
     // A recount that waits for a task does not hold up one due in a microtask.
     if (!roomId || isClientClosed(mx) || (queued.has(roomId) && defer !== queueMicrotask)) return;
@@ -320,16 +321,11 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
     defer(() => {
       if (!queued.delete(roomId) || isClientClosed(mx)) return;
       const room = mx.getRoom(roomId);
-      if (!room?.hasEncryptionStateEvent()) return;
-      const started = performance.now();
-      recount(mx, room, recover);
-      lastRecountMs = performance.now() - started;
+      if (room?.hasEncryptionStateEvent()) recount(mx, room, recover);
     });
   };
-  const afterDecryptions = (run: () => void) => {
-    const wait = Math.min(lastRecountMs * DECRYPTED_RECOUNT_WAIT, MAX_DECRYPTED_RECOUNT_WAIT_MS);
-    setTimeout(run, wait);
-  };
+  /** From when on a decrypted event may recount its room at once. */
+  const decryptedRecountFrom = new Map<string, number>();
   let recovery: Recovery;
   let loading: Promise<void> | undefined;
   let stopped = false;
@@ -385,9 +381,28 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
     loadRecovery();
   };
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
-  // A hidden page's timers run late, and it has nothing to paint.
-  const onDecrypted = (event: MatrixEvent) =>
-    schedule(event.getRoomId(), isPageHidden() ? queueMicrotask : afterDecryptions);
+  const onDecrypted = (event: MatrixEvent) => {
+    const roomId = event.getRoomId();
+    const userId = mx.getUserId();
+    // A message counts by what it said before later edits, and one that decrypts while its recount
+    // waits would change that. The event keeps what the push rules say of it now.
+    if (userId && isCountedEvent(event, userId)) mx.getPushActionsForEvent(event);
+    // A hidden page's timers run late, and it has nothing to paint.
+    if (!roomId || isPageHidden()) return schedule(roomId);
+    return schedule(roomId, (run) => {
+      const timedRun = () => {
+        if (!queued.has(roomId)) return; // Another change has recounted the room since.
+        const started = performance.now();
+        run();
+        const ended = performance.now();
+        const wait = (ended - started) * DECRYPTED_RECOUNT_WAIT;
+        decryptedRecountFrom.set(roomId, ended + Math.min(wait, MAX_DECRYPTED_RECOUNT_WAIT_MS));
+      };
+      const wait = (decryptedRecountFrom.get(roomId) ?? 0) - performance.now();
+      if (wait > 0) setTimeout(timedRun, wait);
+      else queueMicrotask(timedRun);
+    });
+  };
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
   const unsubscribeProof = onReceiptProofHydrated(mx, schedule);
   const unsubscribeTrust = subscribeAgentTrust((roomId) => {
