@@ -74,7 +74,7 @@ export const summarizeAudit = (run: FoldedSilentRun, viewerId?: string) => {
 type Audit = ReturnType<typeof summarizeAudit>;
 const started = (run: FoldedSilentRun, locale: string) =>
   new Date(run.startedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-const duration = (run: FoldedSilentRun, locale: string) =>
+export const silentRunDuration = (run: FoldedSilentRun, locale: string) =>
   formatWorkDuration(run.endedAt - run.startedAt, locale);
 const MIDDOT = ' · ';
 const Dot = () => <span aria-hidden>·</span>;
@@ -114,7 +114,7 @@ export function SilentRunAuditCard({
   const tokens = info && getAiRunTokenParts(info)?.total;
   const metadata = [
     !embedded && started(run, locale),
-    !embedded && duration(run, locale),
+    !embedded && silentRunDuration(run, locale),
     info && getAiRunCompactModelLabel(info),
     tokens && t('mindroomUi.messages.compactionSeam.value.tokens', { n: tokens }),
     info?.costUsd !== undefined && formatCostUsd(info.costUsd, locale),
@@ -219,7 +219,7 @@ function AuditRunRow({
           />
         </span>
         <span className={css.AuditRowStats}>
-          <bdi>{duration(run, locale)}</bdi>
+          <bdi>{silentRunDuration(run, locale)}</bdi>
           {errors > 0 ? (
             <span className={css.AuditRowError}>
               {t('mindroomUi.messages.silentRun.errors', { count: errors })}

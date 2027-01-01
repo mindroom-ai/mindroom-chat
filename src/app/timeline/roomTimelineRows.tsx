@@ -31,7 +31,11 @@ import { useSettingValue } from '../preferences/useSettingValue';
 import { VirtualTile } from '../ui/VirtualTile';
 import { RowInteractionScope, type BeginRowInteraction } from '../ui/rowInteraction';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
-import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
+import type {
+  TimelineEventRenderer,
+  TimelineMessageData,
+  TimelineMessageRow,
+} from './message-rendering/types';
 import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
 import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature';
 import type { ThreadRecord } from '../event-store/threads/types';
@@ -574,7 +578,7 @@ type TimelineRowContentProps = {
   unreadDivider: boolean | undefined;
   unreadMarkerRef: Ref<HTMLDivElement>;
   messageData: TimelineMessageData;
-  renderEvent: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode | null;
+  renderEvent: TimelineEventRenderer;
   rowDataRevision?: unknown;
   captureRowEvents?: RowEventCapture;
   liveExpansionCandidate?: boolean;
@@ -686,20 +690,26 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       open={!!breakOpen}
       onToggle={() => p.onToggleTurnFold?.(turnBreakFold)}
       viewerId={p.silentRunViewerId}
-      renderReply={(event) => {
+      renderMessage={(event, receipt) => {
         const eventId = event.getId();
         const rows = p.activityRows;
         if (!eventId || !rows) return null;
-        const row: TimelineMessageRow = {
+        const message: TimelineMessageRow = {
           eventId,
           event,
           index: rows.events.indexOf(event),
           timelineSet: rows.timelineSet,
-          collapse: false,
+          collapse: receipt !== undefined,
           highlighted: false,
           reply: null,
         };
-        return <MessageRowBoundary render={() => p.renderEvent(row, p.messageData)} />;
+        // The activity break already exposes its anchor's event ID.
+        const embeddedReceipt = receipt && { receipt, showEventId: eventId !== p.eventId };
+        return (
+          <MessageRowBoundary
+            render={() => p.renderEvent(message, p.messageData, embeddedReceipt)}
+          />
+        );
       }}
     />
   ) : p.silentRunFold ? (
@@ -802,7 +812,7 @@ export const renderTimelineTiles = (p: {
   isLiveExpansionCandidate?: (eventId: string) => boolean;
   /** Whether a plugin's message renderer leaves the event without a row (pluginHiddenRows). */
   isHiddenByPlugin?: (event: MatrixEvent) => boolean;
-  renderEvent: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode | null;
+  renderEvent: TimelineEventRenderer;
   /** Whether a row renders as a quiet marker line, which reply quotes look past. */
   isQuietMarkerRow: (
     event: MatrixEvent,

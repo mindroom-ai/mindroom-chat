@@ -126,7 +126,13 @@ import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import { CollapsedTurn } from './CollapsedTurn';
 import type { GetReaderScrollWait } from '../useReaderScrollWait';
 import type { ThreadRecord } from '../../event-store/threads/types';
-import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from './types';
+import type {
+  EmbeddedReceipt,
+  QuietMarkerData,
+  TimelineEventRenderer,
+  TimelineMessageData,
+  TimelineMessageRow,
+} from './types';
 import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
 import { renderAttachmentSendContent } from './renderAttachmentSendContent';
@@ -706,7 +712,7 @@ export const useTimelineMessageFeature = ({
     (
       row: TimelineMessageRow,
       data: TimelineMessageData,
-      options?: { shelf?: { receipt: ReactNode; showEventId: boolean }; groupTail?: boolean }
+      options?: { embeddedReceipt?: EmbeddedReceipt; groupTail?: boolean }
     ): ReactNode | null => {
       void trustVersion;
       void liveExpansionRevision;
@@ -714,7 +720,7 @@ export const useTimelineMessageFeature = ({
       void roomState;
       void roomStateModifiedAt;
       void roomStateVersion;
-      const shelved = options?.shelf;
+      const embeddedReceipt = options?.embeddedReceipt;
       const { event, eventId, collapse, highlighted } = row;
       const kind = getTimelineMessageKind(event);
       if (!kind) return null;
@@ -1062,13 +1068,17 @@ export const useTimelineMessageFeature = ({
       const message = (hidden = false) => (
         <React.Fragment key={eventId}>
           <Message
-            data-message-id={!hidden && (!shelved || shelved.showEventId) ? eventId : undefined}
-            data-message-item={hidden || shelved || options?.groupTail ? undefined : row.index}
+            data-message-id={
+              !hidden && (!embeddedReceipt || embeddedReceipt.showEventId) ? eventId : undefined
+            }
+            data-message-item={
+              hidden || embeddedReceipt || options?.groupTail ? undefined : row.index
+            }
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
             historicalActivity={historicalActivity}
-            embedded={Boolean(shelved)}
+            embedded={Boolean(embeddedReceipt)}
             highlight={highlighted}
             editDraft={editable ? rowEditDraft : undefined}
             inlineCaption={attachmentContent?.caption}
@@ -1183,8 +1193,8 @@ export const useTimelineMessageFeature = ({
               }
             >
               {attachmentContent?.node ??
-                (shelved
-                  ? shelved.receipt
+                (embeddedReceipt
+                  ? embeddedReceipt.receipt
                   : foldCaptionOnly || foldTextBody || inlinePastes
                     ? renderContent(true)
                     : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent)))}
@@ -1293,8 +1303,8 @@ export const useTimelineMessageFeature = ({
     ]
   );
 
-  const renderEvent = useCallback(
-    (row: TimelineMessageRow, data: TimelineMessageData): ReactNode | null => {
+  const renderEvent = useCallback<TimelineEventRenderer>(
+    (row, data, embeddedReceipt) => {
       void decryptions;
       const { event, eventId, highlighted } = row;
       if (event.getStateKey?.() !== undefined) {
@@ -1312,6 +1322,10 @@ export const useTimelineMessageFeature = ({
         );
       }
       if (deferUntilDecrypted(event)) return null;
+      if (embeddedReceipt) {
+        renderedEventsRef.current?.push(event, ...getPendingEdits(eventId, event, row.timelineSet));
+        return renderMessageRow(row, data, { embeddedReceipt });
+      }
       const shelf = data.workflowRunShelves?.byAnchor.get(eventId);
       if (shelf)
         return renderWorkflowRunShelfRow({
@@ -1323,7 +1337,9 @@ export const useTimelineMessageFeature = ({
           forkPrefixEventIds: data.forkPrefixEventIds,
           renderedEvents: renderedEventsRef.current,
           renderMember: (memberRow, receipt, visible) =>
-            renderMessageRow(memberRow, data, { shelf: { receipt, showEventId: visible } }),
+            renderMessageRow(memberRow, data, {
+              embeddedReceipt: { receipt, showEventId: visible },
+            }),
         });
       const group = data.pluginGroups?.byAnchor.get(eventId);
       if (group) {

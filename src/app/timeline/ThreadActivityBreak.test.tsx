@@ -1,10 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useState } from 'react';
-import { afterEach, expect, it } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { createEditor } from 'slate';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as dom from '../lib/dom';
+import { AutoDiscoveryInfoProvider } from '../matrix/hooks/useAutoDiscoveryInfo';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import {
+  getPowersLevelFromMatrixEvent,
+  PowerLevelsContextProvider,
+} from '../matrix/hooks/usePowerLevels';
 import { STREAM_STATUS_KEY } from '../matrix/protocol/aiRun';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
@@ -15,6 +23,8 @@ import {
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { pendingRoomDestinationAtom } from '../navigation/destinationContext';
 import { getWorkflowRunStore } from '../messages/live/workflowRunStore';
+import { NO_MODEL_CHANGES } from '../messages/modelChanges';
+import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import {
   AGENT,
   completedWorkflowCandidates,
@@ -25,12 +35,16 @@ import {
   workflowContent,
   workflowEvent,
 } from '../messages/workflow-run/workflowRunEvents.test-utils';
+import { MessageLayout } from '../preferences/settings';
 import { ManualExpansionStateContext } from '../ui/manualExpansionState';
 import { planQuietUpdates } from './quietUpdateFolds';
 import { renderTimelineTiles } from './roomTimelineRows';
 import { viewThreadTurnFolds } from './threadTurnFolds';
 import { projectThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
+import { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
+
+vi.unmock('../ui/glass/GlassPrimitives');
 
 const root = '$root';
 const wake = (index: number, number = index) =>
@@ -61,10 +75,19 @@ const workflow = new MatrixEvent({
     [WORKFLOW_RUN_CONTENT_KEY]: { ...content[WORKFLOW_RUN_CONTENT_KEY], graph: { log: ['Done'] } },
   },
 });
-const messageData = {
-  threadSummaryTimeline: { hiddenEventIds: new Set() },
+const messageData: TimelineMessageData = {
+  threadRecordMap: new Map(),
+  approvalTimeline: {
+    hiddenEventIds: new Set(),
+    historyByResponseId: new Map(),
+    fallbackGroupsByEventId: new Map(),
+  },
+  threadSummaryTimeline: { hiddenEventIds: new Set(), markersByEventId: new Map() },
   secretRequestTimeline: { hiddenEventIds: new Set() },
-} as unknown as TimelineMessageData;
+  voiceTranscripts: NO_VOICE_TRANSCRIPTS,
+  modelChanges: NO_MODEL_CHANGES,
+  handleOpenReply: () => undefined,
+};
 const renderActivity = (startOpen = false) => {
   trustAgentsOfViewer(VIEWER);
   const mx = createClient({ baseUrl: 'https://example.test', userId: VIEWER });
@@ -72,6 +95,16 @@ const renderActivity = (startOpen = false) => {
   const jotai = createStore();
   const manualExpansion = new Map<string, boolean>();
   const timelineSet = room.getUnfilteredTimelineSet();
+  const editor = createEditor();
+  timelineSet.relations.aggregateChildEvent(
+    new MatrixEvent({
+      type: 'm.reaction',
+      room_id: ROOM,
+      sender: VIEWER,
+      event_id: '$reaction',
+      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$run1', key: '👍' } },
+    })
+  );
   function Timeline({
     initiallyOpen,
     rows,
@@ -103,6 +136,15 @@ const renderActivity = (startOpen = false) => {
       ),
     });
     const [open, setOpen] = useState(initiallyOpen);
+    const feature = useTimelineMessageFeature({
+      room,
+      editor,
+      threadId: root,
+      showThreadRepliesInRoom: false,
+      messageLayout: MessageLayout.Modern,
+      messageSpacing: '400',
+      hideActivity: false,
+    });
     const view = viewThreadTurnFolds(
       [{ ...fold!, hiddenIds: fold!.eventIds, count: 3 }],
       () => open
@@ -127,7 +169,12 @@ const renderActivity = (startOpen = false) => {
           showHiddenEvents: false,
           isQuietMarkerRow: () => false,
           measureElement: () => undefined,
-          renderEvent: ({ eventId, index }) => <p data-source-row={index}>{eventId}</p>,
+          renderEvent: (row, data, receipt) =>
+            receipt ? (
+              feature.renderEvent(row, data, receipt)
+            ) : (
+              <p data-source-row={row.index}>{row.eventId}</p>
+            ),
           silentRuns: auditView,
           showFirstDate: true,
           threadUnreadId: '$wake1',
@@ -147,17 +194,28 @@ const renderActivity = (startOpen = false) => {
       render(
         <Provider store={jotai}>
           <MatrixClientProvider value={mx}>
-            <ManualExpansionStateContext value={manualExpansion}>
-              <Timeline initiallyOpen={initiallyOpen} rows={rows} audits={audits} />
-            </ManualExpansionStateContext>
+            <AutoDiscoveryInfoProvider
+              value={{ 'm.homeserver': { base_url: 'https://example.test' } }}
+            >
+              <PowerLevelsContextProvider value={getPowersLevelFromMatrixEvent()}>
+                <ManualExpansionStateContext value={manualExpansion}>
+                  <MemoryRouter>
+                    <Timeline initiallyOpen={initiallyOpen} rows={rows} audits={audits} />
+                  </MemoryRouter>
+                </ManualExpansionStateContext>
+              </PowerLevelsContextProvider>
+            </AutoDiscoveryInfoProvider>
           </MatrixClientProvider>
         </Provider>
       ),
   };
 };
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
-it('keeps one dated, unread anchor and reveals the original details and Graph directly from groups', () => {
+it('reveals original details, workflow actions and Graph within the dated, unread anchor', async () => {
   const { jotai, mx, mount } = renderActivity();
   const { container } = mount();
   const line = screen.getByRole('button', { name: '2 PR updates · 1 workflow' });
@@ -187,6 +245,18 @@ it('keeps one dated, unread anchor and reveals the original details and Graph di
   expect(screen.queryByRole('button', { name: 'Graph' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Workflows (1)' }));
   expect(container.querySelectorAll('[data-workflow-run-card]')).toHaveLength(1);
+  const receipt = container.querySelector<HTMLElement>('[data-message-id="$run1"]')!;
+  expect(within(receipt).getByRole('button', { name: /👍\s*1/, pressed: true })).toBeTruthy();
+  const copy = vi.spyOn(dom, 'copyToClipboard').mockResolvedValue(true);
+  // jsdom has no layout, but the menu's focus trap needs visible items.
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
+  fireEvent.keyDown(receipt, { key: 'ContextMenu' });
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Copy Link' }));
+  await waitFor(() =>
+    expect(copy).toHaveBeenCalledWith(expect.stringContaining('/$run1'), expect.any(HTMLElement))
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
   expect(jotai.get(pendingRoomDestinationAtom)).toMatchObject({
     id: 'workflow',
@@ -241,7 +311,7 @@ it('renders a paired quiet reply through the original timeline renderer at its s
   expect(screen.getByText('$paired').getAttribute('data-source-row')).toBe('3');
 });
 
-it('shows the same trusted sender label as a standalone silent audit', () => {
+it('shows the silent audit’s trusted sender and individual duration without repeating the wake', () => {
   const audit = new MatrixEvent({
     type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
     room_id: ROOM,
@@ -264,6 +334,8 @@ it('shows the same trusted sender label as a standalone silent audit', () => {
   fireEvent.click(screen.getByRole('button', { name: 'sample/widgets#1 · 1 update' }));
   expect(screen.getByText('@sample')).toBeTruthy();
   expect(screen.queryByText(AGENT)).toBeNull();
+  expect(screen.getByText('1s', { exact: true })).toBeTruthy();
+  expect(screen.getAllByText('Inspect sample 1.')).toHaveLength(1);
 });
 
 it('keeps PR and workflow sections open when an older row becomes their first member', () => {

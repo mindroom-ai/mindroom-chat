@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
@@ -14,7 +14,7 @@ import { useRevealOnOpen } from '../ui/disclosureReveal';
 import { KitButton } from '../ui/kit/Button';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpansionState';
 import type { ThreadActivityFoldData, ThreadActivityItem } from './quietUpdateFolds';
-import { SilentRunAuditCard, summarizeAudit } from './SilentRunAuditCard';
+import { SilentRunAuditCard, silentRunDuration, summarizeAudit } from './SilentRunAuditCard';
 import { TimelineDisclosure } from './TimelineDisclosure';
 import * as css from './ThreadActivityBreak.css';
 
@@ -78,17 +78,18 @@ function ActivitySection({
 
 type ActivityDetails = {
   viewerId?: string;
-  renderReply: (event: MatrixEvent) => ReactNode;
+  renderMessage: (event: MatrixEvent, receipt?: ReactElement) => ReactNode;
 };
 
 function ActivityDetail({
   item,
   viewerId,
-  renderReply,
+  renderMessage,
 }: ActivityDetails & { item: ThreadActivityItem }) {
   if (item.kind === 'workflow') {
     const { event, eventId, record } = item.candidate;
-    return (
+    return renderMessage(
+      event,
       <WorkflowRunCard
         card={record.card}
         sender={record.sender}
@@ -105,7 +106,7 @@ function ActivityDetail({
     <>
       <TriggerWakeDetails wake={wake} event={event} roomId={event.getRoomId()} />
       {run && <SilentRunAuditCard {...summarizeAudit(run, viewerId)} embedded />}
-      {reply && renderReply(reply)}
+      {reply && renderMessage(reply)}
     </>
   );
 }
@@ -119,6 +120,7 @@ function ActivityItems({
   byTime?: boolean;
 } & ActivityDetails) {
   const { t } = useTranslation();
+  const locale = useAppLanguageCode();
   const [hour24Clock] = useHour24Clock();
   const [showAll, setShowAll] = useState(false);
   return (
@@ -146,6 +148,12 @@ function ActivityItems({
               </>
             )}
             {types && <> · {types}</>}
+            {item.kind === 'pr' && item.run && (
+              <>
+                {' · '}
+                <bdi>{silentRunDuration(item.run, locale)}</bdi>
+              </>
+            )}
           </>
         );
         if (!byTime && (item.kind === 'workflow' || items.length === 1))
