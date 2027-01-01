@@ -2,6 +2,7 @@ import { setComposerFiles } from '../helpers/attachFiles';
 import { expect, test, type Page } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
 import { sendRoomMessage, threadRelation } from '../helpers/matrix';
+import { deferred } from '../helpers/threadHistory';
 import { selectThreadLayout, threadOverview } from '../helpers/threadOverview';
 import {
   TINY_PNG,
@@ -250,13 +251,15 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
   const image = (name: string) => ({ name, mimeType: 'image/png', buffer: TINY_PNG });
   await setComposerFiles(page, image('orchard-original.png'), column);
   await expect(column.getByText('orchard-original.png', { exact: true })).toBeVisible();
-  const sent = page.waitForResponse(
-    (response) =>
-      response.ok() &&
-      response.request().method() === 'PUT' &&
-      response.url().includes('/send/m.room.message/'),
-    { timeout: 30_000 }
-  );
+  const waitForMessageSent = () =>
+    page.waitForResponse(
+      (response) =>
+        response.ok() &&
+        response.request().method() === 'PUT' &&
+        response.url().includes('/send/m.room.message/'),
+      { timeout: 30_000 }
+    );
+  const sent = waitForMessageSent();
   await column.getByRole('button', { name: 'Send message', exact: true }).click();
   const { event_id: id } = (await (await sent).json()) as { event_id: string };
   const row = column.locator(`[data-message-id="${id}"]`);
@@ -295,10 +298,7 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
   await expect(caption).toHaveCount(0);
 
   await edit();
-  let release!: () => void;
-  const hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: hold, resolve: release } = deferred<void>();
   const upload = '**/_matrix/media/*/upload**';
   await page.route(upload, async (route) => {
     await hold;
@@ -314,13 +314,7 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
     await saving;
     await expect(caption).toHaveAttribute('contenteditable', 'false');
     await expectNoStep();
-    const saved = page.waitForResponse(
-      (response) =>
-        response.ok() &&
-        response.request().method() === 'PUT' &&
-        response.url().includes('/send/m.room.message/'),
-      { timeout: 30_000 }
-    );
+    const saved = waitForMessageSent();
     release();
     const content: unknown = (await saved).request().postDataJSON();
     expect(content).toMatchObject({
