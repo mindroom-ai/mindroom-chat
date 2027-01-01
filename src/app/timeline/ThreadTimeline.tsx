@@ -471,16 +471,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   };
   const showThreadLoadOlder = showThreadLoadOlderMessages(threadOlderHistoryCheck);
   const gapThread = session.snapshot.history.cacheCoverage?.hasSyncGap ? threadState.thread : null;
-  const threadLoadOlderAt = useMemo(() => {
-    if (!showThreadLoadOlder) return undefined;
-    // Replies missing after a sync gap load where they belong: below the cached history, above the
-    // newest replies, which the SDK holds in one piece.
+  const { threadLoadOlderAt, activitySyncGap } = useMemo(() => {
+    if (!showThreadLoadOlder) return {};
+    // Replies missing after a sync gap load below the cached history and above the SDK replies.
+    // Keep the source boundary too: the row index can point to a later audit that absorbed it.
     for (const event of gapThread ? getThreadTimelineEvents(gapThread) : []) {
       const id = event.getId() ?? '';
       const index = id === threadId ? undefined : threadEventIndexMap.get(id);
-      if (index !== undefined) return index - 1;
+      if (index !== undefined) return { threadLoadOlderAt: index - 1, activitySyncGap: event };
     }
-    return threadEventIndexMap.get(threadId) ?? -1;
+    return { threadLoadOlderAt: threadEventIndexMap.get(threadId) ?? -1 };
   }, [showThreadLoadOlder, gapThread, threadEventIndexMap, threadId]);
   const threadLeadingOffset = threadLoadOlderAt === -1 ? 1 : 0;
   const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
@@ -1018,6 +1018,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       timelineSetFor: sourceRows.timelineSetFor,
       pinnedIds: sourceRows.pinnedIds,
       activityUnreadBoundary,
+      activitySyncGap,
       activityPinnedIds: new Set(roomPins),
       isSkipped: sourceRows.isHidden,
       breakBefore: isThreadSeam,
@@ -1035,6 +1036,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       silentRuns,
       workflowLookup.completedIds,
       activityUnreadBoundary,
+      activitySyncGap,
     ]
   );
   const activityPlan = useQuietUpdates(threadEvents, mx, findSearching ? undefined : activityRules);

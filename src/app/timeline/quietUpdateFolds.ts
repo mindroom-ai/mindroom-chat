@@ -81,6 +81,8 @@ export type QuietUpdateRules = FoldRules & {
   /** Room pins and the opening divider only constrain the activity disclosure. */
   activityPinnedIds?: ReadonlySet<string>;
   activityUnreadBoundary?: MatrixEvent;
+  /** First SDK source event after a known history gap, not the projected Load older row. */
+  activitySyncGap?: MatrixEvent;
 };
 
 type ActivityFold = {
@@ -183,7 +185,8 @@ export const planQuietUpdates = (
   config?: ClientConfig,
   roomAudits: readonly SilentRunFold[] = []
 ): QuietUpdatePlan => {
-  const { room, completedWorkflowIds, activityPinnedIds, activityUnreadBoundary } = rules;
+  const { room, completedWorkflowIds, activityPinnedIds, activityUnreadBoundary, activitySyncGap } =
+    rules;
   const trusted = (sender: string | undefined) =>
     isTrustedMindroomAgent(sender, room.myUserId, room);
   const isThread = !!rules.thread || completedWorkflowIds !== undefined;
@@ -299,6 +302,9 @@ export const planQuietUpdates = (
   }
   const beforeOpeningUnread = (event: MatrixEvent) =>
     !!activityUnreadBoundary && compareThreadRenderOrder(event, activityUnreadBoundary) < 0;
+  const beforeSyncGap = (event: MatrixEvent) =>
+    !!activitySyncGap &&
+    compareThreadRenderOrder(event, activitySyncGap, activitySyncGap.threadRootId) < 0;
   const activitySource = (event: MatrixEvent) =>
     auditFor(event.getId()!)?.runs[0]?.wake?.event ?? event;
   const isRoutinePr = (event: MatrixEvent) =>
@@ -312,8 +318,10 @@ export const planQuietUpdates = (
           pinnedIds: activityPins,
           isSkipped,
           // Compare source positions to the opening boundary, not projected audit IDs to candidates.
-          contextFor: (event) =>
-            `${new Date(event.getTs()).setHours(0, 0, 0, 0)}:${beforeOpeningUnread(activitySource(event))}:${rules.contextFor?.(event) ?? ''}`,
+          contextFor: (event) => {
+            const day = new Date(event.getTs()).setHours(0, 0, 0, 0);
+            return `${day}:${beforeOpeningUnread(activitySource(event))}:${beforeSyncGap(event)}:${rules.contextFor?.(event) ?? ''}`;
+          },
         },
         1,
         (event, next, lastBarrier) => {
@@ -326,8 +334,10 @@ export const planQuietUpdates = (
           if (!Number.isFinite(ts) || rules.protects(event, id)) return undefined;
           const audit = auditFor(id);
           if (audit) {
+            const beforeGap = beforeSyncGap(event);
             if (
               audit.spansHiddenRows ||
+              beforeSyncGap(audit.lastEvent) !== beforeGap ||
               audit.spanIds.some(
                 (member) => activityPins.has(member) || rules.protects(event, member)
               )
@@ -339,6 +349,7 @@ export const planQuietUpdates = (
                 !source ||
                 !quietAudit(run) ||
                 !isRoutinePr(source) ||
+                beforeSyncGap(source) !== beforeGap ||
                 // A late result must not fold across conversation after its original wake.
                 (lastBarrier &&
                   compareThreadRenderOrder(source, lastBarrier, source.threadRootId) < 0) ||

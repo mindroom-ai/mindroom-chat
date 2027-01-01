@@ -366,6 +366,63 @@ describe('thread activity planning', () => {
     }
   );
 
+  it.each([false, true])(
+    'keeps a cached PR check out of activity below a real sync gap (live wake: %s)',
+    (withLiveWake) => {
+      const root = event(ROOT, 0, { msgtype: 'm.text', body: 'Root' });
+      const cachedWake = inThread(wake(1));
+      const workflow = inThread(workflowEvent(1, { ts: START + 10 }));
+      const liveRows = [workflow, ...(withLiveWake ? [inThread(wake(11))] : [])];
+      const audits = [run(12, '$pr1'), ...(withLiveWake ? [run(13, '$pr11')] : [])];
+      const { room, rules } = fixture({
+        completedWorkflowIds: completedWorkflowIds([workflow]),
+      });
+      const { rows, view } = projectThreadSilentRuns(
+        [root, cachedWake, ...liveRows],
+        audits,
+        ROOT,
+        undefined,
+        new Set(),
+        room
+      );
+      expect(rows).toEqual([root, workflow, audits[0]]);
+      expect(view.breaks.get('$audit12')?.audit?.eventIds).toEqual(audits.map((a) => a.getId()));
+      const belowLoadOlder = {
+        ...rules,
+        audits: view,
+        breakBefore: (row: MatrixEvent) => row === workflow,
+      };
+      const plan = planQuietUpdates(rows, { ...belowLoadOlder, activitySyncGap: workflow });
+      expect(plan.activityFolds).toEqual([]);
+      expect(plan.claimedWorkflowIds.has('$run1')).toBe(false);
+      // With the ordinary root-level Load older line the same rows are eligible.
+      expect(planQuietUpdates(rows, belowLoadOlder).activityFolds).toHaveLength(1);
+    }
+  );
+
+  it('does not claim one Checked row when its audit span straddles the sync gap', () => {
+    const { room, rules } = fixture();
+    const liveStart = event('$reaction', 4, {}, AGENT, 'm.reaction');
+    const audits = [run(3, '$pr1'), run(5, '$pr2')];
+    const { rows, view, foldedRows } = projectThreadSilentRuns(
+      [wake(1), wake(2), liveStart],
+      audits,
+      ROOT,
+      undefined,
+      new Set(),
+      room
+    );
+    expect(rows).toEqual([audits[0]]);
+    expect(view.breaks.get('$audit3')?.audit?.eventIds).toEqual(['$audit3', '$audit5']);
+    const plan = planQuietUpdates(rows, {
+      ...rules,
+      audits: view,
+      activitySyncGap: liveStart,
+      breakBefore: (_row, index) => index === foldedRows.get('$reaction'),
+    });
+    expect(plan.activityFolds).toEqual([]);
+  });
+
   it('does not absorb an attention-needed wake into a legacy audit', () => {
     const { room } = fixture();
     const failure = wake(1, { ...prData, items: [{ type: 'ci_failure' }] });

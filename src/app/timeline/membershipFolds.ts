@@ -40,6 +40,8 @@ export type QuietUpdateFold = FoldSpan & { count: number; lastTs: number; unread
 export type FoldedSilentRun = SilentRun & { wake?: { info: TriggerWakeInfo; event: MatrixEvent } };
 export type SilentRunFold = FoldSpan & {
   runs: readonly FoldedSilentRun[];
+  /** The last audit in render order, even when the fold only projects its first row. */
+  lastEvent: MatrixEvent;
   /** The projected anchor hides a skipped source row, not merely a rowless event. */
   spansHiddenRows?: boolean;
 };
@@ -244,9 +246,13 @@ export const planSilentRunFolds = (
   events: readonly MatrixEvent[],
   isSkipped: MembershipFoldRules['isSkipped']
 ) =>
-  planFolds(events, { isSkipped }, 1, readSilentRun).map(({ values, ...span }): SilentRunFold => ({
+  planFolds(events, { isSkipped }, 1, (event) => {
+    const run = readSilentRun(event);
+    return run && { run, event };
+  }).map(({ values, ...span }): SilentRunFold => ({
     ...span,
-    runs: values,
+    runs: values.map(({ run }) => run),
+    lastEvent: values.at(-1)!.event,
   }));
 
 export const isFoldOpen = (ids: readonly string[], open: ReadonlySet<string>): boolean =>
