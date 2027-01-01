@@ -30,8 +30,8 @@ final class MatrixSession: ObservableObject {
     private(set) var syncService: SyncService?
     private var credential: Session?
     private var handles: [TaskHandle] = []
-    private var syncPaused = false
-    private var syncChange = 0
+    private var sync: WatchSync?
+    private var pairingSync: Task<Void, Never>?
     private var callIsActive = false
     private var callObserver: AnyCancellable?
     private var callRevalidation: (id: UUID, task: Task<Void, Never>)?
@@ -89,8 +89,7 @@ final class MatrixSession: ObservableObject {
     /// The app's scene came to the front or left it: sync follows, and credentials that waited sign in.
     func sceneChanged(inFront: Bool) async {
         self.inFront = inFront
-        updateCallRevalidation()
-        await setActive(inFront)
+        await sync?.setForeground(inFront, needsRestart: isSyncUnavailable)
         if self.inFront, !waiting.isEmpty { await serially { await self.connectWaiting() } }
     }
 
@@ -136,7 +135,14 @@ final class MatrixSession: ObservableObject {
                 ServerConfigStore.clear(userId: result.userId)
             }
             // The iPhone verifies the device by the key the watch names here, not by what the server lists.
-            if let deviceKey = await client?.encryption().ed25519Key() {
+            if let client, let deviceKey = await client.encryption().ed25519Key() {
+                // Sync must upload the key even if the wrist is down. Match verifyWatch's 30-second budget.
+                let deadline = ContinuousClock.now + .seconds(30)
+                pairingSync = Task { [weak self] in
+                    await self?.withTemporarySync(for: client) {
+                        try? await Task.sleep(until: deadline, clock: .continuous)
+                    }
+                }
                 log.notice("reporting the device with key \(deviceKey, privacy: .public)")
                 onSignedIn?(result.userId, result.deviceId, deviceKey)
             } else {
@@ -193,7 +199,7 @@ final class MatrixSession: ObservableObject {
     private func endSession(logOut: Bool) async {
         let endingClient = client
         let endingCredential = credential ?? SessionStore.load()
-        let endingSync = syncService
+        let endingSync = sync
         let endingAPI = apiSession
         let endState: State
         do {
@@ -208,10 +214,16 @@ final class MatrixSession: ObservableObject {
         credential = nil
         serverConfig = nil
         apiSession = MindRoomAPISession()
-        tearDown()
+        cancelCallRevalidation()
+        handles.forEach { $0.cancel() }
+        handles = []
+        syncService = nil
+        sync = nil
+        syncState = .idle
         state = endState
+        finishPairingSync()
         AgentCallController.shared.stop()
-        await endingSync?.stop()
+        await endingSync?.shutdown()
         async let revoke: Void = endingAPI.revoke()
         if logOut, let endingClient { try? await endingClient.logout() }
         if let endingCredential { SessionStore.removeStore(endingCredential) }
@@ -252,34 +264,28 @@ final class MatrixSession: ObservableObject {
         do {
             let secrets = try SecretsBundleWithUserId.fromJson(userId: userId, json: bundle)
             try await client.encryption().importSecretsBundle(secretsBundle: secrets)
+            finishPairingSync()
             log.notice("imported the secrets bundle")
         } catch {
             log.error("secrets import failed: \(String(describing: type(of: error)), privacy: .public)")
         }
     }
 
-    /// Starts or stops sync as the app comes forward or goes to the background.
-    func setActive(_ active: Bool) async {
-        guard let syncService, let client else { return }
-        syncChange += 1
-        let change = syncChange
-        if active {
-            syncPaused = false
-            updateCallRevalidation()
-            await syncService.start()
-            if syncChange == change, self.client === client { await client.enableAllSendQueues(enable: true) }
-        } else {
-            await syncService.stop()
-            // A newer scene change or a temporary background sync can supersede this pause.
-            guard syncChange == change, self.client === client else { return }
-            syncPaused = true
-            updateCallRevalidation()
-        }
+    private func finishPairingSync() {
+        pairingSync?.cancel()
+        pairingSync = nil
     }
+
+    func withTemporarySync(for client: Client, _ work: @MainActor () async -> Void) async {
+        guard self.client === client else { return }
+        await sync?.withTemporarySync(needsRestart: isSyncUnavailable, work)
+    }
+
+    func retrySync() async { await sync?.retry() }
 
     /// The call's audio keeps the app running when the wrist is down, but Matrix sync is paused.
     private func updateCallRevalidation() {
-        guard !inFront, syncPaused, callIsActive, let credential else {
+        guard sync?.isPaused == true, callIsActive, let credential else {
             cancelCallRevalidation()
             return
         }
@@ -337,18 +343,23 @@ final class MatrixSession: ObservableObject {
         handles.append(syncService.state(listener: SyncStateListener { [weak self] state in
             log.notice("sync \(String(describing: state), privacy: .public)")
             Task { @MainActor in
-                guard let self, self.credential?.deviceId == deviceId else { return }
+                guard let self, self.client === client else { return }
                 self.syncState = state
                 // A send that failed for want of a network stops the room's queue until it is turned on again.
-                if state == .running { await client.enableAllSendQueues(enable: true) }
+                if state == .running { await self.sync?.syncDidRun() }
             }
         }))
+        let sync = WatchSync(start: { await syncService.start() }, stop: { await syncService.stop() },
+                             recoverSendQueues: { await client.enableAllSendQueues(enable: true) },
+                             pauseChanged: { [weak self] _ in self?.updateCallRevalidation() })
+        self.sync = sync
         self.syncService = syncService
         credential = session
         self.serverConfig = serverConfig
         state = .signedIn(client)
         log.notice("signed in as device \(session.deviceId, privacy: .public)")
-        await syncService.start()
+        // Cold background restores wait for a consumer rather than starting sync outside the coordinator.
+        await sync.setForeground(inFront)
     }
 
     /// The server no longer knows the token (signed out elsewhere, device deleted).
@@ -362,15 +373,6 @@ final class MatrixSession: ObservableObject {
             log.notice("session revoked")
             await self.endSession(logOut: false)
         }
-    }
-
-    private func tearDown() {
-        cancelCallRevalidation()
-        handles.forEach { $0.cancel() }
-        handles = []
-        syncService = nil
-        syncPaused = false
-        syncState = .idle
     }
 }
 

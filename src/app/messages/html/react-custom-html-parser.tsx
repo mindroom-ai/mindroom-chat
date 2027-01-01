@@ -390,7 +390,8 @@ export function CodeBlock({ children = [], opts, highlightRegex }: CodeBlockProp
   );
   const language = getCodeBlockLanguage(codeElement?.attribs.class);
   const label = codeElement?.attribs['data-label'] || undefined;
-  const source = textContent(codeElement ? codeElement.children : children).replace(/\n$/, '');
+  const rawSource = textContent(codeElement ? codeElement.children : children);
+  const source = rawSource.replace(/\n$/, '');
   const formatted = !codeElement && opts !== undefined && children.some((child) => isTag(child));
   const searchSource = highlightRegex ? revealDirectionControls(source) : '';
   const searchMatch = highlightRegex !== undefined && toGlobal(highlightRegex).test(searchSource);
@@ -408,7 +409,7 @@ export function CodeBlock({ children = [], opts, highlightRegex }: CodeBlockProp
       customBody={customBody}
       renderLayout={
         !formatted && language?.toLowerCase() === 'mermaid'
-          ? (layout) => <MermaidBlock {...layout} source={source} searchMatch={searchMatch} />
+          ? (layout) => <MermaidBlock {...layout} source={rawSource} searchMatch={searchMatch} />
           : undefined
       }
     />

@@ -21,13 +21,15 @@
 # specs with tests in its last one, `skipped (no service)`.
 # Each start deletes the output/ and json/ of runs untouched for two days (logs and results stay).
 # --resume finishes an interrupted run in its directory: the same commit and spec list, every spec
-# it has no result for yet, including runs that left no report (pass the Playwright options again
-# if the run had its own).
+# it has no completed result for yet, including missing reports or failed teardown (pass the
+# Playwright options again if the run had its own).
 set -euo pipefail
 # Everything runs from main, which bash reads whole before it starts: editing this file while a
 # run is in progress (a shared checkout) cannot change what that run executes next.
 main() {
-  cd "$(dirname "$0")/.."
+  runner="$(CDPATH= cd "$(dirname "$0")" && pwd)"
+  cd "${_E2E_GATE_CHECKOUT:-$runner/..}"
+  unset _E2E_GATE_CHECKOUT
   repo="$PWD"
 
   rev=HEAD
@@ -74,27 +76,21 @@ main() {
   slots=()
   IFS=',' read -r -a slot_parts <<<"$slot_list"
   for part in "${slot_parts[@]}"; do
-    if [[ "$part" =~ ^([0-9]+)-([0-9]+)$ ]]; then
-      for ((n = BASH_REMATCH[1]; n <= BASH_REMATCH[2]; n++)); do slots+=("$n"); done
-    elif [[ "$part" =~ ^[0-9]+$ ]]; then
-      slots+=("$part")
+    if [[ "$part" =~ ^([0-9]{1,2})-([0-9]{1,2})$ ]] && ((10#${BASH_REMATCH[1]} <= 10#${BASH_REMATCH[2]})); then
+      for ((n = 10#${BASH_REMATCH[1]}; n <= 10#${BASH_REMATCH[2]}; n++)); do slots+=("$n"); done
+    elif [[ "$part" =~ ^[0-9]{1,2}$ ]]; then
+      slots+=("$((10#$part))")
     else
       echo "e2e-suite: bad slot list $slot_list" >&2
       exit 2
     fi
   done
-  for slot in "${slots[@]}"; do
-    for port in $((4300 + slot)) $((28100 + slot)); do
-      if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-        echo "e2e-suite: port $port of slot $slot is in use; stop it or pick other slots" >&2
-        exit 2
-      fi
-    done
-  done
+  trap stop_jobs INT TERM
+  for slot in "${slots[@]}"; do run_slot "$slot" preflight; done
 
   # The same default as scripts/e2e-slot.sh, whatever $TMPDIR says.
   snapshots="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}"
-  . "$repo/scripts/private-dir.sh"
+  . "$runner/private-dir.sh"
   private_dir "$snapshots"
   if [ -n "$resume" ]; then
     [ -f "$resume/manifest.tsv" ] || {
@@ -140,9 +136,11 @@ main() {
     done
   if [ -n "$resume" ]; then
     run="$resume"
-    # A run that left no Playwright report (Docker or the app server failed first) has no result.
+    # An ownership or teardown failure is incomplete even if Playwright wrote a report.
     while IFS= read -r line; do
-      if [ -s "$(cut -f 2 <<<"$line")" ]; then printf '%s\n' "$line"; fi
+      if [ "$(cut -f 5 <<<"$line")" != 125 ] && [ -s "$(cut -f 2 <<<"$line")" ]; then
+        printf '%s\n' "$line"
+      fi
     done <"$run/manifest.tsv" >"$run/manifest.kept"
     mv "$run/manifest.kept" "$run/manifest.tsv"
     mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -vxF -f <(cut -f 1 "$run/manifest.tsv") || true)
@@ -178,7 +176,8 @@ main() {
   }
 
   work() {
-    local slot="$1" line server spec key started status load
+    local slot="$1" line server spec key report started status load
+    trap stop_jobs INT TERM
     while line="$(next_spec)" && [ -n "$line" ]; do
       server="${line%%$'\t'*}"
       spec="${line#*$'\t'}"
@@ -209,22 +208,32 @@ main() {
           ;;
       esac
       if printf '%s\n' "${playwright_options[@]}" | grep -q '^--project'; then projects=(); fi
-      PLAYWRIGHT_JSON_OUTPUT_FILE="$run/json/$key.json" \
-        bash "$repo/scripts/e2e-slot.sh" "$slot" "${options[@]}" \
+      report="$run/json/$key.json"
+      if [ -n "$resume" ] && { [ -L "$run/json" ] || ! rm -f -- "$report"; }; then
+        echo "e2e-suite: cannot clear report before retry: $report" >&2
+        return 1
+      fi
+      PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
+        run_slot "$slot" "${options[@]}" \
         npx playwright test "$filter" "${projects[@]}" --reporter=list,json --output "$run/output/$key" \
         "${playwright_options[@]}" >"$run/logs/$key.log" 2>&1 || status=$?
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$run/json/$key.json" "$run/logs/$key.log" "$server" \
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$spec" "$report" "$run/logs/$key.log" "$server" \
         "$status" "$load" >>"$run/manifest.tsv"
       echo "e2e-suite: slot $slot $spec ($server) exit $status in $((SECONDS - started)) s" >&2
+      if [ "$status" = 125 ] || { [ "$status" != 0 ] && ! run_slot "$slot" preflight; }; then
+        echo "e2e-suite: retiring slot $slot after a failed attempt" >&2
+        return 1
+      fi
     done
   }
 
-  for slot in "${slots[@]}"; do
-    work "$slot" &
-  done
-  wait
+  local workers=() worker failed=0
+  set -m
+  for slot in "${slots[@]}"; do work "$slot" & workers+=("$!"); done
+  set +m
+  for worker in "${workers[@]}"; do wait "$worker" || failed=1; done
 
-  node "$repo/scripts/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
+  node "$runner/e2e-results-tsv.mjs" --manifest "$run/manifest.tsv" >"$run/results.tsv"
   if [ -n "$out" ]; then cp "$run/results.tsv" "$out"; fi
   awk -F'\t' 'NR > 1 { p += $2; f += $3; s += $4; k += $6; n += $10; if ($3 > 0) files++
       if ($10 > 0) lacking = lacking " " $1 }
@@ -232,6 +241,24 @@ main() {
       if (n > 0) printf ", %d skipped for a missing service:%s", n, lacking
       printf "\n" }' "$run/results.tsv" >&2
   echo "e2e-suite: results in $run/results.tsv" >&2
+  return "$failed"
+}
+
+# Run preflights and specs the same way so stop_jobs can forward TERM during the wait.
+run_slot() {
+  set -m
+  _E2E_GATE_CHECKOUT="$repo" bash "$runner/e2e-slot.sh" "$@" </dev/null &
+  set +m
+  wait "$!"
+}
+
+# Both the suite and a worker signal only their own jobs and wait for the slot to clean up.
+stop_jobs() {
+  trap '' INT TERM
+  local pid
+  for pid in $(jobs -p); do kill -TERM "$pid" 2>/dev/null || true; done
+  wait || true
+  exit 130
 }
 
 # One line, read whole before main runs, so nothing after it is read from a file edited meanwhile.

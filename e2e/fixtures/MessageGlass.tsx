@@ -11,7 +11,7 @@ import { resolveHtmlReactParserOptions } from '../../src/app/rich-text/htmlReact
 import type { ToolApprovalData } from '../../src/app/matrix/protocol/toolApproval';
 import * as approvals from '../../src/app/approvals/ThreadApprovals.css';
 
-const approval = {
+const approval: ToolApprovalData = {
   approvalId: 'glass-review',
   toolName: 'web_search',
   toolCallId: 'glass-review',
@@ -32,10 +32,13 @@ const approval = {
   scope: null,
   provenance: null,
   responseEventId: null,
+  jobId: null,
+  replyToEventId: null,
   argumentsTruncated: false,
   fullArguments: null,
   argumentSource: null,
-} as unknown as ToolApprovalData;
+  schedule: null,
+};
 const toolHtml = '<p>🔧 <code>web_search</code> [1]</p><p>🔧 <code>read_file</code> [2]</p>';
 
 const toolBaseOptions = {};

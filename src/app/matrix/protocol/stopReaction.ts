@@ -1,10 +1,17 @@
-import { MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import { isAiRunStreaming, readReplyPhase } from './aiRun';
 import { type AnnotationEntry, getActiveAnnotationsByKey } from './reactionAnnotations';
-import { getReadableContent } from '../room';
+import {
+  getCurrentReplyPhase,
+  getDisplayedContent,
+  getEditedEvent,
+  getReadableContent,
+} from '../room';
 import { isUnreadableYet } from '../decryptionWaits';
-import { getCurrentReplyPhase } from '../client/syncedEdits';
+import { getSyncedReplyRoom } from '../client/syncedEdits';
+import { isKnownRedactedEventId } from '../editEvent';
+import { canReadAgentWireMetadata, getEventTrustRoomId } from './untrustedContent';
 
 /**
  * Stop-button reaction keys the MindRoom backend attaches to streaming
@@ -13,16 +20,26 @@ import { getCurrentReplyPhase } from '../client/syncedEdits';
  */
 export const STOP_REACTION_KEYS: ReadonlySet<string> = new Set(['🛑', '⏹️', '⏹']);
 
-// Even a readable encrypted reply may have a newer edit whose key has not arrived.
-const readStopReplyPhase = (event: MatrixEvent) =>
-  event.isEncrypted?.() ? getCurrentReplyPhase(event) : readReplyPhase(getReadableContent(event));
-
-const isStopReplyStreaming = (event: MatrixEvent): boolean => {
-  const phase = readStopReplyPhase(event);
+const readStopReplyPhase = (event: MatrixEvent) => {
+  const phase = getCurrentReplyPhase(event);
+  if (phase) return phase;
+  const content = getReadableContent(event);
   return (
-    phase === 'live' ||
-    (phase === undefined && !isUnreadableYet(event) && isAiRunStreaming(getReadableContent(event)))
+    (event.isEncrypted() ? undefined : readReplyPhase(content)) ??
+    (!isUnreadableYet(event) && isAiRunStreaming(content) ? 'live' : undefined)
   );
+};
+
+// Only the Stop action needs legacy status-less display metadata, not lifecycle or chip expiry.
+const showsLegacyRun = (event: MatrixEvent): boolean => {
+  if (isUnreadableYet(event) || event.isRedacted()) return false;
+  const id = event.getId();
+  if (!id || !canReadAgentWireMetadata(event.getSender(), getEventTrustRoomId(event))) return false;
+  const room = getSyncedReplyRoom(event);
+  const shown = getEditedEvent(id, event, room?.getUnfilteredTimelineSet?.());
+  if (!shown || isKnownRedactedEventId(room, shown.getId() ?? '')) return false;
+  const displayed = getDisplayedContent(event);
+  return !readReplyPhase(displayed) && isAiRunStreaming(displayed);
 };
 
 /**
@@ -51,8 +68,11 @@ export const getRenderableAnnotationsByKey = (
   getActiveAnnotationsByKey(relations).filter(([key]) => !isStaleStopReactionKey(key, targetEvent));
 
 /** A 🛑 on a live reply sends Stop, even when it was not picked from the Stop chip. */
-export const isStopReactionCommand = (key: string, targetEvent: MatrixEvent): boolean =>
-  key === '🛑' && isStopReplyStreaming(targetEvent);
+export const isStopReactionCommand = (key: string, targetEvent: MatrixEvent): boolean => {
+  if (key !== '🛑') return false;
+  const phase = readStopReplyPhase(targetEvent);
+  return phase === 'live' || (!phase && showsLegacyRun(targetEvent));
+};
 
 /**
  * The stop button itself: the agent's 🛑 reaction on its reply while

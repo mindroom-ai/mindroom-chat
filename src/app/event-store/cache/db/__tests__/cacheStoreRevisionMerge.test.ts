@@ -343,12 +343,11 @@ describe('cache storage same-ID revision merge', () => {
       THREAD_ID,
       20
     );
-    expect(redactedRoomPage.events.map((event) => event.event_id)).not.toEqual(
-      expect.arrayContaining(['$message-target', '$reaction-target'])
-    );
-    expect(redactedThreadPage.events.map((event) => event.event_id)).not.toEqual(
-      expect.arrayContaining(['$message-target', '$reaction-target'])
-    );
+    for (const page of [redactedRoomPage, redactedThreadPage]) {
+      const eventIds = page.events.map((event) => event.event_id);
+      expect(eventIds).not.toContain('$message-target');
+      expect(eventIds).not.toContain('$reaction-target');
+    }
     expect(redactedThreadPage.rootEvent).toBeUndefined();
 
     await saveRoomEventsToCache(

@@ -474,9 +474,12 @@ export function RoomSchedulesDialog({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [now, setNow] = useState(Date.now);
   const [filter, setFilter] = useState<ScheduleFilter>('all');
-  const [expandedId, setExpandedId] = useState<string | null>(() =>
-    tasks.length === 1 ? tasks[0]!.taskId : null
-  );
+  const inThread = (task: ParsedScheduledTask) =>
+    openThreadId !== undefined && sched.isScheduleInThread(task, openThreadId);
+  const [expandedId, setExpandedId] = useState<string | null>(() => {
+    const candidates = tasks.length === 1 ? tasks : tasks.filter(inThread);
+    return candidates.length === 1 ? candidates[0]!.taskId : null;
+  });
   const cancel = useScheduleCancelState(roomId, onCancelTask);
 
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -519,8 +522,6 @@ export function RoomSchedulesDialog({
     (fallback ?? closeButtonRef.current)?.focus();
   }, [cancel.statusByTaskId, expandedId, filteredTasks, hasCancel, showFilterBar]);
 
-  const inThread = (task: ParsedScheduledTask) =>
-    openThreadId !== undefined && sched.isScheduleInThread(task, openThreadId);
   const threadTasks = filteredTasks.filter(inThread);
   const elsewhereTasks = filteredTasks.filter((task) => !inThread(task));
   const grouped = threadTasks.length > 0 && elsewhereTasks.length > 0;

@@ -46,10 +46,10 @@ describe('MindRoomParticleBackground', () => {
     vi.unstubAllGlobals();
   });
 
-  it('keeps pointer interaction enabled for direct touch gestures', () => {
+  it('keeps pointer interaction enabled for direct touch gestures', async () => {
     let renderer: ReactTestRenderer;
 
-    act(() => {
+    await act(async () => {
       renderer = create(<MindRoomParticleBackground />);
     });
 
@@ -66,10 +66,10 @@ describe('MindRoomParticleBackground', () => {
     expect(canvas.props['data-options']).not.toHaveProperty('maxFramesPerSecond');
   });
 
-  it('can carry its layout styles across a document portal', () => {
+  it('can carry its layout styles across a document portal', async () => {
     let renderer: ReactTestRenderer;
 
-    act(() => {
+    await act(async () => {
       renderer = create(<MindRoomParticleBackground selfContained />);
     });
 
@@ -89,7 +89,7 @@ describe('MindRoomParticleBackground', () => {
     });
   });
 
-  it('skips the WebGL probe and canvas while reduced motion is active', () => {
+  it('skips the WebGL probe and canvas while reduced motion is active', async () => {
     const motion = Object.assign(new EventTarget(), { matches: true });
     const subscribe = vi.spyOn(motion, 'addEventListener');
     const unsubscribe = vi.spyOn(motion, 'removeEventListener');
@@ -100,7 +100,7 @@ describe('MindRoomParticleBackground', () => {
     const getContext = vi.fn(() => null);
     stubWebGL2(getContext, new Set(['green-theme']));
     let renderer: ReactTestRenderer;
-    act(() => {
+    await act(async () => {
       renderer = create(<MindRoomParticleBackground position="fixed" selfContained />);
     });
 
@@ -114,7 +114,7 @@ describe('MindRoomParticleBackground', () => {
       background: PARTICLE_THEMES.green.backgroundRadialGradient,
     });
 
-    act(() => {
+    await act(async () => {
       motion.matches = false;
       motion.dispatchEvent(new Event('change'));
     });
@@ -136,12 +136,12 @@ describe('MindRoomParticleBackground', () => {
     expect(unsubscribe.mock.calls).toEqual(subscribe.mock.calls);
   });
 
-  it('animates fewer particles when the browser reports a WebGL2 performance caveat', () => {
+  it('animates fewer particles when the browser reports a WebGL2 performance caveat', async () => {
     const getContext = vi.fn(() => null);
     stubWebGL2(getContext);
     let renderer: ReactTestRenderer;
 
-    act(() => {
+    await act(async () => {
       renderer = create(<MindRoomParticleBackground />);
     });
 
@@ -155,7 +155,7 @@ describe('MindRoomParticleBackground', () => {
     });
   });
 
-  it('matches the active html theme class and updates live on class changes', () => {
+  it('matches the active html theme class and updates live on class changes', async () => {
     const classes = new Set(['green-theme']);
     stubWebGL2(() => ({ getExtension: () => ({ loseContext: () => undefined }) }), classes);
     let notifyMutation: (() => void) | undefined;
@@ -172,7 +172,7 @@ describe('MindRoomParticleBackground', () => {
     );
 
     let renderer: ReactTestRenderer;
-    act(() => {
+    await act(async () => {
       renderer = create(<MindRoomParticleBackground selfContained />);
     });
 

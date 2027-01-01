@@ -12,20 +12,36 @@ import type { ApprovalActionState } from './approvalActions';
 import type { ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
 import type { ToolApprovalData } from '../matrix/protocol/toolApproval';
 
-// `expiresAt: null` stands for an approval without an expiry.
-const record = (
-  overrides: Partial<Omit<ToolApprovalData, 'expiresAt'>> & { expiresAt?: string | null },
-  eventId = '$one'
-): ThreadApprovalRecord => {
-  const approval = {
+const record = (overrides: Partial<ToolApprovalData>, eventId = '$one'): ThreadApprovalRecord => {
+  const approval: ToolApprovalData = {
     approvalId: eventId,
     toolName: 'read_file',
+    toolCallId: null,
+    arguments: {},
     agentName: 'research',
+    requesterId: null,
+    approverUserId: null,
+    approvable: true,
     status: 'pending',
+    requestedAt: '2026-10-12T10:00:00Z',
+    expiresAt: '',
+    threadId: null,
+    resolvedAt: null,
     resolvedBy: null,
+    resolutionReason: null,
+    autoApproveOptions: [],
+    autoApproval: null,
     scope: null,
+    provenance: null,
+    responseEventId: null,
+    jobId: null,
+    replyToEventId: null,
+    argumentsTruncated: false,
+    fullArguments: null,
+    argumentSource: null,
+    schedule: null,
     ...overrides,
-  } as ToolApprovalData;
+  };
   return {
     eventId,
     sender: '@mindroom_research:example.org',
@@ -208,11 +224,8 @@ describe('describeReviewHeader', () => {
     expect(
       describeReviewHeader(
         [
-          record({ requesterId: '@me:example.org', expiresAt: null }, '$a'),
-          record(
-            { requesterId: '@grace:example.org', agentName: 'planner', expiresAt: null },
-            '$b'
-          ),
+          record({ requesterId: '@me:example.org' }, '$a'),
+          record({ requesterId: '@grace:example.org', agentName: 'planner' }, '$b'),
         ],
         '@me:example.org'
       )

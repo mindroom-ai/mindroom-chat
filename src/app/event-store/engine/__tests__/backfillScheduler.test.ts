@@ -6,6 +6,7 @@ import {
   type BackfillJobKind,
 } from '../backfillScheduler';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
+import { deferred } from '../../../threads/open/test-utils/deferred';
 
 /**
  * The scheduler is a pure queue + dedup + cap; these tests exercise the
@@ -272,7 +273,7 @@ describe('BackfillScheduler (ISSUE-207 P4.1)', () => {
     });
 
     // Self-review honesty note: this documents the PUBLIC contract —
-    // it held even before the explicit `!running.has(key)` guard,
+    // it held even before the explicit running-job guard,
     // because drain() spread-copies the entry into `running` and
     // pendingJobs() reports the copy. The guard in enqueue() makes the
     // intent structural (no dead write on the byKey original); it is
@@ -475,6 +476,52 @@ describe('BackfillScheduler (ISSUE-207 P4.1)', () => {
       expect(secondExecute).toHaveBeenCalledTimes(1);
     });
 
+    it('runs a promoted replacement before other queued work once the aborted request settles', async () => {
+      const scheduler = createBackfillScheduler({ maxConcurrent: 1 });
+      const job = { roomId: '!room', threadId: '$thread', kind: 'thread-backfill' } as const;
+      const request = deferred<void>();
+      const first = scheduler.enqueue({
+        ...job,
+        priority: 0,
+        execute: async (signal) => {
+          await request.promise;
+          signal.throwIfAborted();
+        },
+      });
+      await flushMicrotasks();
+      expect(scheduler.abort(job.roomId, job.threadId, job.kind)).toBe(true);
+
+      const order: string[] = [];
+      const replacement = scheduler.enqueue({
+        ...job,
+        priority: 3,
+        execute: async () => {
+          order.push('replacement');
+        },
+      });
+      const other = scheduler.enqueue({
+        roomId: '!other',
+        kind: 'gap-fill',
+        priority: 1,
+        execute: async () => {
+          order.push('other');
+        },
+      });
+      const executeOpen = vi.fn(async () => undefined);
+      const open = scheduler.enqueue({ ...job, priority: 0, execute: executeOpen });
+      expect(open).toBe(replacement);
+      expect(open).not.toBe(first);
+      await flushMicrotasks();
+      expect(order).toEqual([]);
+      expect(executeOpen).not.toHaveBeenCalled();
+
+      request.resolve();
+      await expect(first).rejects.toThrow('backfill aborted');
+      await Promise.all([replacement, other]);
+      expect(order).toEqual(['replacement', 'other']);
+      expect(executeOpen).not.toHaveBeenCalled();
+    });
+
     it('rejects an aborted queued replacement without waiting for the old request', async () => {
       const scheduler = createBackfillScheduler({ mx: createMockClient(), maxConcurrent: 2 });
       let settleFirst!: () => void;
@@ -529,33 +576,32 @@ describe('BackfillScheduler (ISSUE-207 P4.1)', () => {
       const mx = createMockClient();
       const scheduler = createBackfillScheduler({ mx, maxConcurrent: 1 });
 
-      let releaseFirst: () => void = () => undefined;
+      const executeFirst = vi.fn(
+        (signal: AbortSignal) =>
+          new Promise<void>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason));
+          })
+      );
+      const executeSecond = vi.fn(async () => undefined);
       const first = scheduler.enqueue({
         roomId: '!r1',
         kind: 'gap-fill',
         priority: 1,
-        execute: (signal) =>
-          new Promise<void>((_resolve, reject) => {
-            signal.addEventListener('abort', () => reject(signal.reason));
-            releaseFirst = () => reject(new Error('unreached'));
-          }),
+        execute: executeFirst,
       });
       const second = scheduler.enqueue({
         roomId: '!r2',
         kind: 'gap-fill',
         priority: 1,
-        execute: () => Promise.reject(new Error('should not run')),
+        execute: executeSecond,
       });
 
       await flushMicrotasks();
+      expect(executeFirst).toHaveBeenCalledTimes(1);
       scheduler.abortAll();
       await expect(first).rejects.toThrow('backfill scheduler stopped');
-      // The second job was queued, not running — but abortAll set its
-      // abort signal. When drain picks it up (freed slot from first),
-      // the aborted-before-pickup branch rejects it.
-      await expect(second).rejects.toThrow(/backfill/i);
-      // Keep releaseFirst referenced so lint doesn't complain.
-      expect(typeof releaseFirst).toBe('function');
+      await expect(second).rejects.toThrow('backfill scheduler stopped');
+      expect(executeSecond).not.toHaveBeenCalled();
     });
 
     it('abort() on an unknown key returns false', () => {

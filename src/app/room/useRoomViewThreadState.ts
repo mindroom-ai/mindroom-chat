@@ -14,6 +14,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
   resolvePreviousThread,
@@ -190,6 +191,7 @@ export const useRoomViewThreadState = ({
   viewOverride,
 }: UseRoomViewThreadStateOptions): RoomViewThreadState => {
   const { t } = useTranslation();
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const { roomId } = room;
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
@@ -586,7 +588,7 @@ export const useRoomViewThreadState = ({
   ]);
 
   const previousThreadForSwipe = () => {
-    if (!isNativeIOS() || !threadBodySwipeWithin || !effectiveThreadId) return undefined;
+    if (!phone || !isNativeIOS() || !threadBodySwipeWithin || !effectiveThreadId) return undefined;
     if (resolveThreadExit().destinationSource) return undefined;
     const session = getActiveSession()?.sessionId ?? sessionId;
     const frame = resolvePreviousThread(mx, locationState, roomId, effectiveThreadId, session);

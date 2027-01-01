@@ -142,20 +142,29 @@ final class ThreadSnapshotTests: XCTestCase {
         let forged = event("$forged", 3, sender: "@anna:x", ["m.new_content": ["body": "Cancelled everything."] as JSON,
             "m.relates_to": ["rel_type": "m.replace", "event_id": "$reply"] as JSON])
         XCTAssertEqual(ThreadSnapshot.build(root: voiceRoot, related: [reply, forged], ownUserId: me, now: now).reply?.text, "Booked.")
+        XCTAssertEqual(ThreadSnapshot.pushedMessageContent(reply, related: [forged])["body"] as? String, "Booked.")
         let approved = event("$cardEdit", 4, sender: "@anna:x", type: "io.mindroom.tool_approval", ["m.new_content": ["status": "approved"] as JSON,
             "m.relates_to": ["rel_type": "m.replace", "event_id": "$c"] as JSON])
         XCTAssertEqual(ThreadSnapshot.build(root: voiceRoot, related: [card("$c", 3), approved], ownUserId: me, now: now).pendingApproval?.eventId, "$c")
     }
 
-    func testAnEditThatDoesNotDecryptLeavesTheNewestReadableOne() {
+    func testOnlyReadableEditsOfTheReplyReplaceItsText() {
         let reply = event("$reply", 4, inThread(["msgtype": "m.text", "body": "Thinking…", "io.mindroom.stream_status": "streaming"]))
         let readable = event("$edit1", 5, ["m.new_content": ["body": "Almost", "io.mindroom.stream_status": "streaming"] as JSON,
             "m.relates_to": ["rel_type": "m.replace", "event_id": "$reply"] as JSON])
         // An encrypted edit keeps its relation in the clear and has no content to read.
         let locked = event("$edit2", 6, type: "m.room.encrypted", ["algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x",
             "m.relates_to": ["rel_type": "m.replace", "event_id": "$reply"] as JSON])
-        let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [reply, readable, locked], ownUserId: me, now: now)
-        XCTAssertEqual(snapshot.reply?.text, "Almost")
+        let malformed = event("$edit3", 7, ["m.new_content": "Not replacement content",
+            "m.relates_to": ["rel_type": "m.replace", "event_id": "$reply"] as JSON])
+        let wrongTarget = event("$edit4", 8, ["m.new_content": ["body": "Another message"] as JSON,
+            "m.relates_to": ["rel_type": "m.replace", "event_id": "$other"] as JSON])
+        let invalid = [locked, malformed, wrongTarget]
+        for (edits, expected) in [(invalid + [readable], "Almost"), (invalid, "Thinking…")] {
+            let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [reply] + edits, ownUserId: me, now: now)
+            XCTAssertEqual(snapshot.reply?.text, expected)
+            XCTAssertEqual(ThreadSnapshot.pushedMessageContent(reply, related: edits)["body"] as? String, expected)
+        }
     }
 
     func testAnEditedSummaryRetitlesTheThread() {
@@ -427,13 +436,18 @@ final class ThreadSnapshotTests: XCTestCase {
         let captioned: JSON = ["msgtype": "m.audio", "body": "The address", "filename": "voice-message.opus", "url": "mxc://x/answer"]
         let edit = { (content: JSON) in event("$edit", 5, ["m.new_content": content,
                                                            "m.relates_to": ["rel_type": "m.replace", "event_id": "$spoken"] as JSON]) }
-        let text = { (original: JSON, related: [JSON]) in
-            ThreadSnapshot.build(root: voiceRoot, related: [event("$spoken", 4, inThread(original))] + related, ownUserId: me, now: self.now).reply?.text
-        }
-        XCTAssertEqual(text(captioned, []), "The address")
         // A caption added later shows, and one taken away leaves no file name behind.
-        XCTAssertEqual(text(plain, [edit(captioned)]), "The address")
-        XCTAssertEqual(text(captioned, [edit(plain)]), "")
+        let cases: [(original: JSON, edits: [JSON], caption: String?)] = [
+            (captioned, [], "The address"), (plain, [edit(captioned)], "The address"), (captioned, [edit(plain)], nil),
+        ]
+        for (original, edits, caption) in cases {
+            let spoken = event("$spoken", 4, inThread(original))
+            let snapshot = ThreadSnapshot.build(root: voiceRoot, related: [spoken] + edits, ownUserId: me, now: now)
+            XCTAssertEqual(snapshot.reply?.text, caption ?? "")
+            let pushed = ThreadSnapshot.pushedMessageContent(spoken, related: edits)
+            XCTAssertEqual(pushed["msgtype"] as? String, "m.audio")
+            XCTAssertEqual(AudioCaption.of(pushed), caption)
+        }
     }
 
     func testAnEditReplacesAnAudioMessageWhole() {
@@ -892,6 +906,7 @@ final class ThreadSnapshotTests: XCTestCase {
             event(id, 5, ["m.new_content": ["msgtype": "m.text", "body": "From \(id)"] as JSON, "m.relates_to": ["rel_type": "m.replace", "event_id": "$reply"] as JSON])
         }
         for edits in [edits, edits.reversed()] {
+            XCTAssertEqual(ThreadSnapshot.pushedMessageContent(reply, related: edits)["body"] as? String, "From $b")
             for snapshot in try wholeAndKept([echo("$echo", 2, of: "$root", "🎤 Hi"), reply] + edits) {
                 XCTAssertEqual(snapshot.reply?.text, "From $b")
             }

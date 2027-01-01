@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassSurface } from '../../ui/styles/Glass.css';
 
 const AVATAR = toRem(24);
@@ -19,7 +20,7 @@ export const CallCard = style([
     alignSelf: 'flex-start',
     paddingBlock: config.space.S200,
     minWidth: 0,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.card,
   },
 ]);
 

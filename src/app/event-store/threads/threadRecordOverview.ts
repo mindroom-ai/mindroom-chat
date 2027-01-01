@@ -1,3 +1,4 @@
+import type { Room } from 'matrix-js-sdk';
 import {
   threadFreeTextTerms,
   threadRecordSearchNames,
@@ -15,17 +16,16 @@ import {
   type ThreadSortFreezeState,
   type ThreadTimeFilter,
 } from './roomThreadOverviewModel';
-import type { Room } from 'matrix-js-sdk';
 import { isRestrictedTriState } from './threadCrossRoomFilters';
 import {
   getThreadRecordPeopleIds,
   isAgentThread,
   matchesThreadPeopleFilter,
 } from './threadPeopleFilter';
+import { compareThreadRecordsByLastReply, getThreadRecordActivityTs } from './threadRecordActivity';
 import { isSnoozedAt } from './threadSnooze';
-import type { ThreadRecord } from './types';
-
 import { DAY_MS } from './threadTimeFilter';
+import type { ThreadRecord } from './types';
 
 type ThreadForMeMatcher = (threadRootId: string) => boolean;
 type ThreadAgentContext = { viewerUserId: string | undefined; isAgentDm: boolean; room?: Room };
@@ -65,9 +65,6 @@ const hasStructuredThreadFilters = (state: ThreadFilterState): boolean =>
   (state.people?.length ?? 0) > 0 ||
   state.forMe === true ||
   isRestrictedTriState(state.agent);
-
-export const getThreadRecordActivityTs = (record: ThreadRecord): number | undefined =>
-  record.status.lastActivityTs ?? record.eventBounds?.oldestTs;
 
 export const matchesThreadTimeFilter = (
   ts: number | undefined,
@@ -181,15 +178,7 @@ export const sortThreadRecordRootIds = (
     const a = recordMap.get(aId);
     const b = recordMap.get(bId);
     if (!a || !b) return 0;
-
-    const aLastActivityTs = getThreadRecordActivityTs(a) ?? 0;
-    const bLastActivityTs = getThreadRecordActivityTs(b) ?? 0;
-    const diff =
-      sortDirection === 'asc'
-        ? aLastActivityTs - bLastActivityTs
-        : bLastActivityTs - aLastActivityTs;
-
-    return diff !== 0 ? diff : a.absoluteIndex - b.absoluteIndex;
+    return compareThreadRecordsByLastReply(a, b, sortDirection);
   });
 };
 

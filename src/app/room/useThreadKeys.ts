@@ -40,7 +40,7 @@ type UseThreadKeysOptions = {
  * the composer draft's scope.
  *
  * Returns how the page gives away the focus a closed thread left: `otherwise` runs unless the
- * card of a thread these keys left takes it, at once or after the pass that card shows in.
+ * card of a thread these keys left takes it, and receives whether the keys requested the exit.
  */
 export const useThreadKeys = ({
   roomId,
@@ -51,7 +51,7 @@ export const useThreadKeys = ({
   onExitThread,
   onFocusComposer,
   onFocusThread,
-}: UseThreadKeysOptions): ((otherwise: () => void) => void) => {
+}: UseThreadKeysOptions): ((otherwise: (byKey: boolean) => void) => void) => {
   const store = useStore();
   // The cards under a thread that fills the page are gone; a cover or a panel hides the rest.
   const cards = () => (store.get(conversationHiddenAtom) ? [] : compactCardsIn(areaRef.current));
@@ -152,7 +152,7 @@ export const useThreadKeys = ({
   });
 
   return useCallback((otherwise) => {
-    if (awaitedCard.current) awaitedCard.current.otherwise = otherwise;
-    else otherwise();
+    if (awaitedCard.current) awaitedCard.current.otherwise = () => otherwise(true);
+    else otherwise(false);
   }, []);
 };

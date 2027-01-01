@@ -216,6 +216,8 @@
       "privacyNote": "Hanya orang dengan tanda dibaca publik pada pesan ini atau pesan setelahnya yang ditampilkan. Orang yang merahasiakan atau menonaktifkan tanda dibaca tidak tercantum. Tanda ini tidak menjamin bahwa mereka telah membaca atau mengonfirmasi isi pesan."
     },
     "imagePackContent": {
+      "staleDraft": "Paket ini diubah di tempat lain. Pilih Reset untuk melihat versi terbaru dan membuang perubahan Anda.",
+      "staleForm": "Paket ini diubah di tempat lain. Pilih Batal di editor untuk mempertahankan perubahan paket yang tertunda.",
       "uploadFailed": "Gambar tidak dapat diunggah. Coba lagi.",
       "noImages": "Belum ada gambar."
     },
@@ -933,7 +935,7 @@
     },
     "spaceNav": {
       "openingPage": "Saat membuka ruang",
-      "resumeOpeningPage": "Lanjutkan dari tempat terakhir",
+      "resumeOpeningPage": "Tampilan terakhir",
       "toggleSpaceRooms": "Tampilkan atau sembunyikan ruang di {{name}}",
       "allThreadsIn": "Semua utas di {{name}}",
       "overview": "Ikhtisar",
@@ -2522,8 +2524,12 @@
       "compactCount_other": "{{count}} tugas",
       "jobCountShowing": "{{count}} tugas latar belakang (menampilkan {{shown}})",
       "finished": "Selesai: {{tool}}",
+      "ended": "Berakhir",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Menunggu jawaban Anda: {{tool}}",
       "jobCountFinished": "{{count}} tugas latar belakang selesai",
+      "jobCountEnded": "{{count}} tugas latar belakang berakhir",
+      "jobCountEndedWithFailures": "{{failed}} gagal · {{count}} tugas latar belakang berakhir",
       "groupWorkflows": "Alur kerja · {{number}}",
       "groupSubagents": "Subagen · {{number}}",
       "groupTools": "Alat · {{number}}",
@@ -3659,6 +3665,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Buka tugas terjadwal: {{schedules}}",
     "thisThread": "Utas ini",
     "elsewhereInRoom": "Di bagian lain ruang ini",
     "filterAll": "Semua",
@@ -3835,7 +3842,16 @@
     "showDiagram": "Tampilkan diagram",
     "showSource": "Tampilkan sumber",
     "mermaidDiagram": "Diagram Mermaid",
-    "diagramUnavailable": "Menampilkan sumber"
+    "showingSource": "Menampilkan sumber",
+    "diagramUnavailable": "Diagram tidak tersedia",
+    "askToFix": "Minta perbaikan",
+    "diagramSyntax": "Diagram ini memiliki kesalahan sintaks.",
+    "diagramRenderFailed": "Diagram ini tidak dapat ditampilkan.",
+    "fixSending": "Mengirim…",
+    "fixRequested": "Permintaan terkirim",
+    "fixTooLarge": "Diagram ini terlalu besar untuk dikirim dalam satu permintaan.",
+    "fixPrompt": "Balas hanya dengan diagram Mermaid yang sudah diperbaiki dan tetap mempertahankan makna aslinya.",
+    "fixContext": "Sumber asli dan detail parser"
   },
   "timelineFind": {
     "label": "Cari dalam percakapan",
@@ -3851,14 +3867,12 @@
     "close": "Tutup pencarian"
   },
   "recall": {
-    "automaticNotice": "Pencarian berdasarkan makna aktif melalui {{host}}.",
     "meaningOffer": "Cari juga berdasarkan makna melalui {{host}}",
     "meaningDisclosure": "Mengirim pencarian serta pesan dan judul dari ruang yang tidak terenkripsi, termasuk pesan langsung.",
     "turnMeaningOn": "Aktifkan",
-    "turnMeaningOff": "Nonaktifkan pencarian berdasarkan makna",
     "dismissMeaning": "Abaikan",
     "title": "Cari riwayat yang diunduh",
-    "description": "Pencarian kata kunci aktif secara bawaan. Temukan pesan lama dan judul utas di Cari apa saja menggunakan riwayat di perangkat ini.",
+    "description": "Cari apa saja dapat mencari pesan lama dan judul utas yang tersimpan di perangkat ini.",
     "off": "Nonaktif",
     "keywords": "Kata kunci",
     "meaning": "Kata kunci + makna",

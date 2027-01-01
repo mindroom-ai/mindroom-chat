@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { noticeCard, noticeCardOnPage } from '../../ui/noticeSlots.css';
+import { corner } from '../../ui/styles/corners';
 
 export const Card = style({
   ...noticeCard,
@@ -20,7 +21,7 @@ export const JumpButton = style({
   gap: config.space.S200,
   padding: config.space.S200,
   border: 'none',
-  borderRadius: config.radii.R400,
+  borderRadius: corner.control,
   textAlign: 'start',
   cursor: 'pointer',
   // Opaque backgrounds keep both lines legible over whatever lies behind the glass card.

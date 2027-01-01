@@ -633,6 +633,7 @@ function JoinedCall({
       subtitle={phaseLabel}
       onClose={onClose}
       footer={controls}
+      scrollStage={!!stage && inWindow}
       home={{ roomId: callHomeRoomId(active), threadId: active.origin?.threadId }}
       actions={actions}
       bar={bar}

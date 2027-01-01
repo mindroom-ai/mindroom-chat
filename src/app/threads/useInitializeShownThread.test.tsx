@@ -27,6 +27,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getThreadUnread } from '../event-store/threads/roomThreadList';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { registerNavigationMotion } from '../navigation/motionState';
+import { deferred } from './open/test-utils/deferred';
 import { useInitializeOpenThread } from './useInitializeOpenThread';
 import { SHOWN_THREAD_DWELL_MS, useInitializeShownThread } from './useInitializeShownThread';
 
@@ -123,21 +124,23 @@ const fixture = (createNodeMock: () => unknown = () => ({}), warm?: 'plain' | 'e
       content: { $read: { [ReceiptType.Read]: { [me]: { thread_id: rootId, ts: 200 } } } },
     })
   );
-  const Card = () => <div ref={useInitializeShownThread(roomId, rootId)} />;
+  const Card = ({ scrollRoot }: { scrollRoot: { current: Element } | undefined }) => (
+    <div ref={useInitializeShownThread(roomId, rootId, scrollRoot)} />
+  );
   let renderer: ReactTestRenderer | undefined;
-  const render = (mode: 'visible' | 'hidden' = 'visible') =>
+  const render = (mode: 'visible' | 'hidden' = 'visible', scrollRoot?: { current: Element }) =>
     act(() => {
       const element = (
         <MatrixClientProvider value={mx}>
           {engine ? (
             <SyncEngineProvider engine={engine}>
               <Activity mode={mode}>
-                <Card />
+                <Card scrollRoot={scrollRoot} />
               </Activity>
             </SyncEngineProvider>
           ) : (
             <Activity mode={mode}>
-              <Card />
+              <Card scrollRoot={scrollRoot} />
             </Activity>
           )}
         </MatrixClientProvider>
@@ -261,13 +264,21 @@ describe('useInitializeShownThread', () => {
   );
 
   // The viewport observer is shared across cards and persists between mounts.
-  let report!: (card: Element, visible: boolean) => void;
+  type Report = (card: Element, visible: boolean) => void;
+  let report!: Report;
+  const reportNear = new WeakMap<EventTarget, Report>();
   const stubObserver = () =>
     vi.stubGlobal(
       'IntersectionObserver',
       class {
-        constructor(callback: (entries: Array<Partial<IntersectionObserverEntry>>) => void) {
-          report = (target, visible) => callback([{ target, isIntersecting: visible }]);
+        constructor(
+          callback: (entries: Array<Partial<IntersectionObserverEntry>>) => void,
+          options?: IntersectionObserverInit
+        ) {
+          const change: Report = (target, visible) =>
+            callback([{ target, isIntersecting: visible }]);
+          if (options?.root) reportNear.set(options.root, change);
+          else report = change;
         }
 
         observe = vi.fn();
@@ -296,6 +307,95 @@ describe('useInitializeShownThread', () => {
     await f.settle();
     expect(initialize).toHaveBeenCalledOnce();
     f.unmount();
+  });
+
+  it('waits out fast projected traversal without blocking another list or slow reading', async () => {
+    stubObserver();
+    const projectedList = () =>
+      Object.assign(new EventTarget(), {
+        scrollTop: 0,
+        clientHeight: 100,
+        hasAttribute: (name: string) => name === 'data-defer-fast-thread-inits',
+      });
+    const list = projectedList();
+    const otherList = projectedList();
+    const mount = (view: EventTarget) => {
+      const element = {} as Element;
+      const f = fixture(() => element);
+      const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
+      f.render('visible', { current: view as Element });
+      f.goLive();
+      return { element, initialize, unmount: f.unmount };
+    };
+    const top = mount(list);
+    const otherTop = mount(otherList);
+    const stays = mount(list);
+    const passes = mount(list);
+    const other = mount(otherList);
+    const firstLane = deferred<void>();
+    const secondLane = deferred<void>();
+    top.initialize.mockReturnValue(firstLane.promise);
+    otherTop.initialize.mockReturnValue(secondLane.promise);
+    const advance = (ms: number) =>
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    const scroll = (view: typeof list, top: number) => {
+      view.scrollTop = top;
+      view.dispatchEvent(new Event('scroll'));
+    };
+    const dwell = SHOWN_THREAD_DWELL_MS;
+    try {
+      act(() => {
+        report(top.element, true);
+        report(otherTop.element, true);
+      });
+      advance(dwell);
+      expect(top.initialize).toHaveBeenCalledOnce();
+      expect(otherTop.initialize).toHaveBeenCalledOnce();
+      expect(reportNear.has(list)).toBe(false);
+
+      act(() => {
+        scroll(list, 54);
+        scroll(otherList, 10);
+        reportNear.get(list)!(stays.element, true);
+        reportNear.get(list)!(passes.element, true);
+        reportNear.get(otherList)!(other.element, true);
+      });
+      const traverse = () => {
+        // Each leg is shorter than the lead; distance still adds up when direction reverses.
+        for (let i = 0; i < 10; i += 1) {
+          advance(dwell / 10);
+          act(() => scroll(list, i % 2 === 0 ? 0 : 54));
+        }
+      };
+      traverse();
+      expect(other.initialize).not.toHaveBeenCalled();
+      // A lane frees up after the fast cards' dwell, but only the other list can use it.
+      await act(async () => firstLane.resolve());
+      expect(stays.initialize).not.toHaveBeenCalled();
+      expect(other.initialize).toHaveBeenCalledOnce();
+      act(() => reportNear.get(list)!(passes.element, false));
+
+      for (let i = 0; i < 7; i += 1) {
+        advance(dwell / 5);
+        act(() => scroll(list, list.scrollTop + 5));
+      }
+      expect(stays.initialize).toHaveBeenCalledOnce();
+      expect(passes.initialize).not.toHaveBeenCalled();
+
+      act(() => reportNear.get(list)!(passes.element, true));
+      traverse();
+      expect(passes.initialize).not.toHaveBeenCalled();
+      advance(dwell);
+      expect(passes.initialize).toHaveBeenCalledOnce();
+    } finally {
+      [top, otherTop, stays, passes, other].forEach(({ unmount }) => void unmount());
+      await act(async () => {
+        firstLane.resolve();
+        secondLane.resolve();
+      });
+    }
   });
 
   it('limits shown cards, drops stale work, and lets explicit opens bypass the queue', async () => {

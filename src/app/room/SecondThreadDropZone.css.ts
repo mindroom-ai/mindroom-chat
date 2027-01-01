@@ -1,5 +1,6 @@
 import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { scaledBlur } from '../ui/styles/glassBlur';
 
 const fadeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
@@ -31,7 +32,7 @@ export const DropArea = style({
   alignItems: 'center',
   justifyContent: 'center',
   gap: config.space.S300,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.control,
   border: `${config.borderWidth.B600} dashed color-mix(in srgb, ${color.Primary.Main} 55%, transparent)`,
   backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 55%, transparent)`,
   color: color.Primary.OnContainer,

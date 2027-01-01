@@ -1,8 +1,25 @@
 import { isRecord } from '../../lib/isRecord';
 import { getLongTextSource } from './longText';
+import { ORIGINAL_SENDER_KEY } from './originalSender';
 import { TRIGGER_HEALTH_KEY } from './triggerHealth';
 
 export const SOURCE_KIND_KEY = 'com.mindroom.source_kind';
+
+export const isScheduleOrTriggerKind = (kind: unknown): boolean =>
+  kind === 'scheduled' ||
+  kind === 'silent_scheduled' ||
+  kind === 'external_trigger' ||
+  kind === 'reactive_trigger';
+
+export const isAutomationTurnSource = (content: Record<string, unknown>): boolean => {
+  const kind = content[SOURCE_KIND_KEY];
+  return (
+    isScheduleOrTriggerKind(kind) ||
+    kind === 'hook_dispatch' ||
+    (kind === 'hook' && ORIGINAL_SENDER_KEY in content)
+  );
+};
+
 export const REACTIVE_TRIGGER_ID_KEY = 'io.mindroom.reactive_trigger.id';
 export const REACTIVE_TRIGGER_DEDUPE_KEY = 'io.mindroom.reactive_trigger.dedupe_key';
 export const EXTERNAL_TRIGGER_ID_KEY = 'io.mindroom.external_trigger.id';

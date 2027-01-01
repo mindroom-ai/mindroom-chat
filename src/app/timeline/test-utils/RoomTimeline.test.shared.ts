@@ -739,6 +739,10 @@ vi.mock('../../matrix/matrix', () => ({
 vi.mock('../../matrix/room', async (importOriginal) => ({
   findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
   isReadableEdit: (await importOriginal<typeof import('../../matrix/room')>()).isReadableEdit,
+  getCurrentReplyPhase: (await importOriginal<typeof import('../../matrix/room')>())
+    .getCurrentReplyPhase,
+  getDisplayedContent: (await importOriginal<typeof import('../../matrix/room')>())
+    .getDisplayedContent,
   getReadableContent: (await importOriginal<typeof import('../../matrix/room')>())
     .getReadableContent,
   splitUserIdSuffix: (await importOriginal<typeof import('../../matrix/room')>()).splitUserIdSuffix,

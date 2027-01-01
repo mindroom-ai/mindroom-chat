@@ -14,6 +14,17 @@ import { openThreadCardMenu as openCardMenu, threadCard as card } from '../helpe
 const column = (page: Page): Locator => page.getByTestId('thread-column');
 const second = (page: Page): Locator => page.getByTestId('second-thread-panel');
 const composerIn = (scope: Locator): Locator => scope.locator('[data-editable-name="RoomInput"]');
+const outline = (surface: Locator) =>
+  surface.evaluate((element) => {
+    const { top, right, bottom, width } = element.getBoundingClientRect();
+    return {
+      top,
+      end: window.innerWidth - right,
+      bottom: window.innerHeight - bottom,
+      width,
+      radius: getComputedStyle(element).borderRadius,
+    };
+  });
 
 test('Open in second column shows a second thread in its own column at each width', async ({
   page,
@@ -128,6 +139,7 @@ test('Open in second column shows a second thread in its own column at each widt
   await expect(card(page, gamma)).toBeVisible({ timeout: 30_000 });
   await expect(second(page)).toHaveCount(0);
   const dropZone = page.getByTestId('second-thread-drop-zone');
+  const panelSurface = second(page).locator('> :first-child');
   const dragCard = async (rootId: string) => {
     const from = await card(page, rootId).boundingBox();
     if (!from) throw new Error('the card has no box');
@@ -141,8 +153,10 @@ test('Open in second column shows a second thread in its own column at each widt
     if (!to) throw new Error('the drop zone has no box');
     await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
     await expect(dropZone).toHaveAttribute('data-over', 'true');
+    const preview = await outline(dropZone.locator('> :first-child'));
     await page.mouse.up();
     await expect(dropZone).toHaveCount(0);
+    await expect.poll(() => outline(panelSurface)).toEqual(preview);
   };
   await dragCard(gamma);
   await expect(second(page).getByText('Example thread gamma reply')).toBeVisible({
@@ -179,8 +193,10 @@ test('Open in second column shows a second thread in its own column at each widt
   await expect(column(page)).not.toHaveAttribute('data-filled', 'true');
 
   // The narrow strip's Close returns focus to the addressed conversation too.
+  const openOutline = await outline(panelSurface);
   await page.setViewportSize({ width: 790, height: 840 });
   const recovery = page.getByTestId('second-thread-recovery');
+  expect(await outline(recovery)).toEqual({ ...openOutline, width: 40 });
   await recovery.getByRole('button', { name: 'Open side thread: Example thread gamma' }).focus();
   await page.keyboard.press('Tab');
   await expect(recovery.getByRole('button', { name: 'Close thread' })).toBeFocused();

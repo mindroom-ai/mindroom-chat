@@ -24,6 +24,7 @@ import {
   rememberCallForResume,
   RESUME_WINDOW_MS,
   takeCallResume,
+  withdrawLeftoverMemberships,
   withdrawOwnMemberships,
 } from './callResume';
 import { sendCallKey, sendScreenConsent } from './callKeyProvider';
@@ -362,6 +363,7 @@ type FakeMediaRoom = EventEmitter & {
     setTrackSubscriptionPermissions: Mock;
   };
   switchActiveDevice: Mock;
+  startAudio: Mock;
 };
 
 const mediaRooms = () => fakes.rooms as FakeMediaRoom[];
@@ -482,6 +484,33 @@ afterEach(() => {
 });
 
 describe('RoomCall leave', () => {
+  it('shares the pending leave before notifying subscribers', async () => {
+    const { call, session } = setup();
+    await call.join();
+    const withdrawal = pending<boolean>();
+    session.leave.mockReturnValue(withdrawal.promise);
+    let stoppedAtNotification: boolean | undefined;
+    let reentered: Promise<void> | undefined;
+    const unsubscribe = call.subscribe(() => {
+      unsubscribe();
+      stoppedAtNotification = call.stopped;
+      reentered = call.leave();
+    });
+    const leaving = call.leave();
+
+    try {
+      expect(stoppedAtNotification).toBe(true);
+      expect(reentered).toBe(leaving);
+      expect(call.getState().phase).toBe('connected');
+      expect(call.ownsMembership).toBe(true);
+      expect(session.leave).toHaveBeenCalledOnce();
+    } finally {
+      withdrawal.resolve(true);
+      await leaving;
+    }
+    expect(call.getState().phase).toBe('ended');
+  });
+
   it('releases the encryption worker and the device lock when LiveKit fails to disconnect', async () => {
     const { call } = setup({ encrypted: true });
     await call.join();
@@ -497,18 +526,45 @@ describe('RoomCall leave', () => {
 });
 
 describe('RoomCall join, left early', () => {
-  it('stops in the wait for its leftover membership and asks for no grant', async () => {
-    const { call, session } = setup();
+  it('owns its leftover withdrawal through first sync, then can stop without requesting a grant', async () => {
+    const { call, session, mx, room } = setup();
     session.memberships = [membership(ME, DEVICE)];
+    const stale = {
+      getSender: () => ME,
+      getStateKey: () => `_${ME}_${DEVICE}_m.call`,
+      getContent: () => ({ device_id: DEVICE }),
+    };
+    Object.assign(room, {
+      getMyMembership: () => 'join',
+      getLiveTimeline: () => ({ getState: () => ({ getStateEvents: () => [stale] }) }),
+    });
+    Object.assign(mx, { getRooms: () => [room] });
+    const actual = await vi.importActual<typeof import('./callResume')>('./callResume');
+    vi.mocked(withdrawOwnMemberships).mockImplementationOnce(actual.withdrawOwnMemberships);
+    const sent = pending<{ event_id: string }>();
+    vi.mocked(mx.sendStateEvent).mockReturnValueOnce(sent.promise);
+    const sweep = () =>
+      withdrawLeftoverMemberships(mx, () => (call.ownsMembership ? room.roomId : undefined));
 
     const joining = call.join();
-    await settle();
-    expect(withdrawOwnMemberships).toHaveBeenCalledTimes(1);
-    const leaving = call.leave();
-    session.setMemberships([]);
-    await joining;
-    await leaving;
+    try {
+      await settle();
+      expect(mx.sendStateEvent).toHaveBeenCalledTimes(1);
+      await sweep();
+      expect(mx.sendStateEvent).toHaveBeenCalledTimes(1);
+      sent.resolve({ event_id: '$left' });
+      await settle();
+      await sweep();
+      expect(mx.sendStateEvent).toHaveBeenCalledTimes(1);
+    } finally {
+      sent.resolve({ event_id: '$left' });
+      const leaving = call.leave();
+      session.setMemberships([]);
+      await joining;
+      await leaving;
+    }
 
+    expect(call.ownsMembership).toBe(false);
     expect(requestSfuGrant).not.toHaveBeenCalled();
     expect(mediaRooms()).toHaveLength(0);
     expect(session.join).not.toHaveBeenCalled();
@@ -524,12 +580,16 @@ describe('RoomCall join, left early', () => {
     const joining = call.join();
     await settle();
     expect(requestSfuGrant).toHaveBeenCalledTimes(1);
+    // First sync can reveal the old membership after this join passed its leftover check.
+    session.setMemberships([membership(ME, DEVICE)]);
+    expect(call.ownsMembership).toBe(false);
     await call.leave();
     grant.resolve({ url: 'wss://sfu.calls.test', jwt: 'jwt' });
     await joining;
 
     expect(mediaRooms()).toHaveLength(0);
     expect(session.join).not.toHaveBeenCalled();
+    expect(session.leave).not.toHaveBeenCalled();
     expect(call.getState().phase).toBe('ended');
   });
 });
@@ -580,6 +640,7 @@ describe('RoomCall join', () => {
 
     const joining = call.join();
     await vi.waitFor(() => expect(session.join).toHaveBeenCalledTimes(1));
+    expect(call.ownsMembership).toBe(true);
     // The others hear of the call while the media still connects.
     const media = onlyMediaRoom();
     expect(media.connect).toHaveBeenCalledWith('wss://sfu.calls.test', 'jwt');
@@ -1791,6 +1852,43 @@ describe("RoomCall members' media", () => {
     expect(playing()).toBe(1);
   });
 
+  it('keeps playback detached through unlock, new speakers, and membership updates while Sound is Off', async () => {
+    const { call, session } = setup();
+    const members = [membership(OTHER, OTHER_DEVICE), membership(CAROL, CAROL_DEVICE)];
+    session.memberships = members;
+    await call.join();
+    const media = onlyMediaRoom();
+    const permissions = media.localParticipant.setTrackSubscriptionPermissions;
+    const first = remoteDevice(media, OTHER_IDENTITY);
+    first.subscribe();
+    expect(playing()).toBe(1);
+    const permissionCalls = permissions.mock.calls.length;
+
+    call.setSound(false);
+    expect(playing()).toBe(0);
+    expect(first.track.attachedElements).toEqual([]);
+    expect(permissions).toHaveBeenCalledTimes(permissionCalls);
+
+    await call.resumeAudio();
+    expect(media.startAudio).toHaveBeenCalledOnce();
+    expect(first.track.attachedElements).toEqual([]);
+    const late = remoteDevice(media, CAROL_IDENTITY);
+    const outsider = remoteDevice(media, '@outsider:calls.test:OUTSIDER');
+    late.subscribe();
+    outsider.subscribe();
+    const attachments = () => [first, late, outsider].map(({ track }) => track.attachedElements);
+    expect(playing()).toBe(0);
+    expect(attachments()).toEqual([[], [], []]);
+    session.setMemberships(members);
+    expect(playing()).toBe(0);
+    expect(attachments()).toEqual([[], [], []]);
+
+    call.setSound(true);
+    call.setSound(true);
+    expect(playing()).toBe(2);
+    expect(attachments().map((elements) => elements.length)).toEqual([1, 1, 0]);
+  });
+
   it('removes only the element of a track LiveKit detached before reporting it unsubscribed', async () => {
     const { call, session } = setup();
     session.memberships = [membership(OTHER, OTHER_DEVICE), membership(CAROL, CAROL_DEVICE)];
@@ -2353,6 +2451,7 @@ describe('RoomCall rejoin after background disconnect', () => {
       setVisibility('visible');
       await vi.advanceTimersByTimeAsync(30_000);
       expect(session.join).toHaveBeenCalledTimes(1);
+      expect(call.ownsMembership).toBe(true);
 
       session.setMemberships([]);
       await vi.advanceTimersByTimeAsync(0);

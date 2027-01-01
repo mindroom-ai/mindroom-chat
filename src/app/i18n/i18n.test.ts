@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { createInstance } from 'i18next';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
+import imagePackContent from './imagePackContent.en.json';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   APP_LANGUAGES,
@@ -105,7 +106,8 @@ const markupTags = (value: string): string[] =>
   [...value.matchAll(/<\/?[A-Za-z][^>]*>/g)].map((match) => match[0].replace(/\s+/g, '')).sort();
 
 describe('locale files', () => {
-  const english = readLocale(DEFAULT_LANGUAGE_CODE);
+  const en = readLocale(DEFAULT_LANGUAGE_CODE);
+  const english = { ...en, sharedUi: { ...(en.sharedUi as LocaleTree), imagePackContent } };
   const enValues = new Map(collectEntries(english));
   const logicalKeys = [...new Set([...enValues.keys()].map(logicalKey))].sort();
   const pluralKeys = [
@@ -116,7 +118,7 @@ describe('locale files', () => {
   );
 
   localeFileCodes.forEach((code) => {
-    const locale = readLocale(code);
+    const locale = code === DEFAULT_LANGUAGE_CODE ? english : readLocale(code);
     const values = new Map(collectEntries(locale));
 
     it(`${code}.json covers every English message and every native plural category`, () => {

@@ -17,9 +17,7 @@ import {
   useCallState,
   type ActiveCall,
 } from './callStore';
-import { focusHandOffAtom, type FocusHandOff } from './window/callWindowState';
-
-const FOCUS_HAND_OFF_TIMEOUT_MS = 5_000;
+import { queuePanelFocusHandOff } from './window/panelFocusHandOff';
 
 /** What the rail and phone shortcuts show, and how they return to the call panel. */
 export function useActiveCallShortcut(active: ActiveCall) {
@@ -47,57 +45,10 @@ export function useActiveCallShortcut(active: ActiveCall) {
     // Establish the source for touch and assistive clicks too.
     if (doc.activeElement === focused || doc.activeElement === doc.body) {
       button?.focus({ preventScroll: true });
-      let pending: FocusHandOff = { to: 'panel', roomId: homeRoomId, from: doc.activeElement };
-      const cancel = () => {
-        if (store.get(focusHandOffAtom) !== pending) return;
-        store.set(focusHandOffAtom, undefined);
-      };
-      const focusChanged = () => {
-        const now = doc.activeElement;
-        if (now === pending.from || now === doc.body) return;
-        // The thread this opens beside the messages focuses its composer (ThreadView): no move of
-        // the person's, whose key or pointer press has cancelled the hand-off by then.
-        if (now?.matches('[data-editable-name="RoomInput"]')) {
-          pending = { ...pending, from: now };
-          store.set(focusHandOffAtom, pending);
-        } else cancel();
-      };
-      const pressed = (event: Event) => {
-        if (!(event instanceof KeyboardEvent && event.repeat)) cancel();
-      };
-      const timeout = doc.defaultView?.setTimeout(cancel, FOCUS_HAND_OFF_TIMEOUT_MS);
-      doc.addEventListener('focusin', focusChanged);
-      doc.addEventListener('keydown', pressed, true);
-      doc.addEventListener('pointerdown', pressed, true);
-      doc.defaultView?.addEventListener('popstate', cancel);
-      const stopDrawer = store.sub(phoneNavDrawerOpenAtom, () => {
-        if (store.get(phoneNavDrawerOpenAtom)) cancel();
-      });
-      store.set(focusHandOffAtom, pending);
-      const stop = store.sub(focusHandOffAtom, () => {
-        if (store.get(focusHandOffAtom) === pending) return;
-        doc.defaultView?.clearTimeout(timeout);
-        doc.removeEventListener('focusin', focusChanged);
-        doc.removeEventListener('keydown', pressed, true);
-        doc.removeEventListener('pointerdown', pressed, true);
-        doc.defaultView?.removeEventListener('popstate', cancel);
-        stopDrawer();
-        stop();
-      });
+      const moveSource = queuePanelFocusHandOff(store, doc, homeRoomId);
       if (drawerOpen) {
-        // The menu is a temporary landing spot if the heading needs longer to mount.
         doc.defaultView?.requestAnimationFrame(() => {
-          const menu = doc.getElementById(PHONE_NAV_MENU_BUTTON_ID);
-          const current = doc.activeElement;
-          if (
-            !menu ||
-            store.get(focusHandOffAtom) !== pending ||
-            (current !== pending.from && current !== doc.body)
-          )
-            return;
-          pending = { ...pending, from: menu };
-          store.set(focusHandOffAtom, pending);
-          menu.focus({ preventScroll: true });
+          moveSource(doc.getElementById(PHONE_NAV_MENU_BUTTON_ID));
         });
       }
     }

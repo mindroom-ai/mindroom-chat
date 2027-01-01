@@ -50,15 +50,20 @@ describe('useThreadAwareTimelineRefresh', () => {
       );
     });
 
-    await act(async () => {
-      refreshHandler?.(room);
-    });
+    try {
+      expect(room.on).toHaveBeenCalledWith(RoomEvent.TimelineRefresh, expect.any(Function));
+      if (!refreshHandler) throw new Error('Timeline refresh listener was not registered');
+      const emitRefresh = refreshHandler;
+      await act(async () => {
+        emitRefresh(room);
+      });
 
-    expect(refreshLatestThreadSlice).not.toHaveBeenCalled();
-    expect(onRoomRefresh).not.toHaveBeenCalled();
-
-    await act(async () => {
-      renderer?.unmount();
-    });
+      expect(refreshLatestThreadSlice).not.toHaveBeenCalled();
+      expect(onRoomRefresh).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => {
+        renderer?.unmount();
+      });
+    }
   });
 });

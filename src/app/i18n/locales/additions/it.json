@@ -226,6 +226,8 @@
       "privacyNote": "Qui compaiono solo le persone con una conferma di lettura pubblica per questo messaggio o per uno successivo. Chi ha reso private o disattivato le conferme di lettura non compare. Una conferma non garantisce che la persona abbia letto il contenuto o ne abbia preso atto."
     },
     "imagePackContent": {
+      "staleDraft": "Questo pacchetto è stato modificato altrove. Seleziona «Reimposta» per vedere la versione più recente e scartare le modifiche.",
+      "staleForm": "Questo pacchetto è stato modificato altrove. Seleziona «Annulla» nell’editor per conservare le modifiche in sospeso al pacchetto.",
       "uploadFailed": "Impossibile caricare le immagini. Riprova.",
       "noImages": "Ancora nessuna immagine."
     },
@@ -965,7 +967,7 @@
     },
     "spaceNav": {
       "openingPage": "Apri lo spazio su",
-      "resumeOpeningPage": "Riprendi da dove avevo lasciato",
+      "resumeOpeningPage": "Ultima vista",
       "toggleSpaceRooms": "Mostra o nascondi le stanze in {{name}}",
       "allThreadsIn": "Tutte le discussioni in {{name}}",
       "overview": "Panoramica",
@@ -2644,8 +2646,12 @@
       "compactCount_other": "{{count}} attività",
       "jobCountShowing": "{{count}} attività in background ({{shown}} mostrate)",
       "finished": "Completato: {{tool}}",
+      "ended": "Terminato",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "In attesa della tua risposta: {{tool}}",
       "jobCountFinished": "{{count}} attività in background completate",
+      "jobCountEnded": "{{count}} attività in background terminate",
+      "jobCountEndedWithFailures": "Errori: {{failed}} · {{count}} attività in background terminate",
       "groupWorkflows": "Flussi di lavoro · {{number}}",
       "groupSubagents": "Sottoagenti · {{number}}",
       "groupTools": "Strumenti · {{number}}",
@@ -3907,6 +3913,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Apri le attività pianificate: {{schedules}}",
     "thisThread": "Questo thread",
     "elsewhereInRoom": "Altrove in questa stanza",
     "filterAll": "Tutte",
@@ -4087,7 +4094,16 @@
     "showDiagram": "Mostra diagramma",
     "showSource": "Mostra sorgente",
     "mermaidDiagram": "Diagramma Mermaid",
-    "diagramUnavailable": "Sorgente visualizzato"
+    "showingSource": "Sorgente visualizzato",
+    "diagramUnavailable": "Diagramma non disponibile",
+    "askToFix": "Chiedi di correggere",
+    "diagramSyntax": "Questo diagramma contiene un errore di sintassi.",
+    "diagramRenderFailed": "Non è stato possibile visualizzare questo diagramma.",
+    "fixSending": "Invio…",
+    "fixRequested": "Richiesta inviata",
+    "fixTooLarge": "Questo diagramma è troppo grande per essere inviato in una sola richiesta.",
+    "fixPrompt": "Rispondi solo con un diagramma Mermaid corretto che mantenga il significato originale.",
+    "fixContext": "Sorgente originale e dettagli del parser"
   },
   "timelineFind": {
     "label": "Cerca nella conversazione",
@@ -4103,14 +4119,12 @@
     "close": "Chiudi ricerca"
   },
   "recall": {
-    "automaticNotice": "La ricerca per significato è attiva tramite {{host}}.",
     "meaningOffer": "Cerca anche per significato tramite {{host}}",
     "meaningDisclosure": "Invia le tue ricerche e i messaggi e i titoli delle stanze non cifrate, inclusi i messaggi diretti.",
     "turnMeaningOn": "Attiva",
-    "turnMeaningOff": "Disattiva la ricerca per significato",
     "dismissMeaning": "Ignora",
     "title": "Cerca nella cronologia scaricata",
-    "description": "La ricerca per parole chiave è attiva per impostazione predefinita. Trova vecchi messaggi e titoli delle discussioni in Trova qualsiasi cosa usando la cronologia su questo dispositivo.",
+    "description": "Con Trova qualsiasi cosa puoi cercare vecchi messaggi e titoli delle discussioni salvati su questo dispositivo.",
     "off": "Disattivata",
     "keywords": "Parole chiave",
     "meaning": "Parole chiave + significato",

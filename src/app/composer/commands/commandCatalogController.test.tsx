@@ -712,7 +712,7 @@ describe('room command discovery', () => {
     expect(h.requests).toHaveLength(2);
   });
 
-  it('ignores unrelated bot replies and thread fallbacks before a direct reload reply', async () => {
+  it('ignores unrelated, fallback, and conflicting bot replies before a direct reload reply', async () => {
     const agent = device('router');
     const h = setup([agent]);
     h.controller.subscribe(h.room, vi.fn());
@@ -742,6 +742,13 @@ describe('room command discovery', () => {
         '$next',
         threadReplyTo('$root', '$reload', true)
       )
+    );
+    h.events.emit(
+      ClientEvent.Event,
+      textEvent(agent.userId, 'Conflicting targets', '$conflict', {
+        ...replyTo('$reload'),
+        ...replyTo('$elsewhere', 'io.mindroom.in_reply_to'),
+      })
     );
     await h.flush();
     expect(h.requests).toHaveLength(1);

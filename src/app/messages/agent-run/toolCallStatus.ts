@@ -1,4 +1,5 @@
 import { createContext, useContext, useId, useLayoutEffect, type ReactNode } from 'react';
+import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { TFunction } from 'i18next';
 import { Icons, type IconSrc } from 'folds';
@@ -23,6 +24,13 @@ export type ToolCallMessage = {
   threadId?: string;
   sender?: string;
   passive?: boolean;
+  readOnly?: boolean;
+  streaming?: boolean;
+  incompleteAgentReply?: boolean;
+  /** The displayed body is a preview or retained from an older revision. */
+  partialContent?: boolean;
+  editedEvent?: MatrixEvent;
+  editTimelineSet?: Pick<EventTimelineSet, 'relations'>;
   passiveApprovals?: Pick<ThreadApprovals, 'records' | 'now'>;
 };
 export const ToolCallMessageContext = createContext<ToolCallMessage | undefined>(undefined);

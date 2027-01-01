@@ -41,8 +41,7 @@ export function RecallSettings() {
   const [failed, setFailed] = useState(false);
   const coverage = runtime?.history.coverage();
   const status = runtime?.meaning?.status();
-  const automatic = status?.ready && settings.mode === 'keywords' && runtime?.automatic;
-  const showMeaning = settings.mode === 'meaning' || status?.ready || runtime?.worked;
+  const showMeaning = settings.mode === 'meaning';
   const providerState =
     settings.mode === 'keywords' && settings.review ? 'changed' : showMeaning && status?.state;
   const change = (next: RecallSettingsValue) => {
@@ -67,7 +66,7 @@ export function RecallSettings() {
           aria-label={t('recall.title')}
         >
           {MODES.map((mode) => {
-            const pressed = (automatic ? 'meaning' : settings.mode) === mode;
+            const pressed = settings.mode === mode;
             return (
               <KitButton
                 key={mode}
@@ -89,14 +88,7 @@ export function RecallSettings() {
           })}
         </Box>
       </SettingTile>
-      {setup && !automatic && settings.mode !== 'meaning' && (
-        <Text size="T200">{t('recall.setupHint')}</Text>
-      )}
-      {automatic && (
-        <Text size="T200" dir="auto">
-          {t('recall.automaticNotice', { host: new URL(automatic).host })}
-        </Text>
-      )}
+      {setup && settings.mode !== 'meaning' && <Text size="T200">{t('recall.setupHint')}</Text>}
       {coverage && <Text size="T200">{t('recall.coverage', coverage)}</Text>}
       {showMeaning && status && (
         <Text size="T200">{t('recall.semanticCoverage', { count: status.count })}</Text>

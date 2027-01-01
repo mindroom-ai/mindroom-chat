@@ -79,6 +79,11 @@ const keptAtRuntime = async (page: Page): Promise<string[]> =>
 const emojiButton = (page: Page) => page.getByRole('button', { name: 'Emoji', exact: true }).last();
 const anEmoji = (page: Page) => page.getByRole('button', { name: /^grinning face/i }).first();
 const retryButton = (page: Page) => page.getByRole('button', { name: 'Retry', exact: true });
+const waitForLazyFailure = (page: Page) =>
+  page.waitForEvent('console', {
+    predicate: (message) => message.text().includes('[lazy-part] could not load'),
+    timeout: 30_000,
+  });
 
 const expectRoom = async (page: Page): Promise<void> => {
   // The Compact view shows a thread's first message as its title and its preview.
@@ -101,6 +106,8 @@ const goOnline = async (context: BrowserContext): Promise<void> => {
 
 const reloadOffline = async (context: BrowserContext, page: Page): Promise<void> => {
   await goOffline(context);
+  // Restore normal motion only once the optional renderer cannot be fetched.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expectRoom(page);
 };
@@ -168,6 +175,8 @@ test(
     const username = `precache_${Date.now().toString(36)}`;
     const roomId = await accountWithRoom(username);
 
+    // Measure the startup assets without the optional WebGL animation on the login and splash screens.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     // Every build file the page asks for, from the first request on.
     const requested = new Set<string>();
     page.on('request', (request) => {
@@ -221,10 +230,7 @@ test(
     const chromium = browserName === 'chromium';
     if (chromium) await reloadOffline(context, page);
     else await context.setOffline(true);
-    const failedLoad = page.waitForEvent('console', {
-      predicate: (message) => message.text().includes('[lazy-part] could not load'),
-      timeout: 30_000,
-    });
+    const failedLoad = waitForLazyFailure(page);
     await emojiButton(page).click();
     await failedLoad;
     await expect(
@@ -270,10 +276,7 @@ test(
       if (frame === page.mainFrame()) reloaded = true;
     };
     page.on('framenavigated', onNavigation);
-    const failedRetry = page.waitForEvent('console', {
-      predicate: (message) => message.text().includes('[lazy-part] could not load'),
-      timeout: 30_000,
-    });
+    const failedRetry = waitForLazyFailure(page);
     await retryButton(page).click();
     await failedRetry;
     await expect(retryButton(page)).toBeEnabled();

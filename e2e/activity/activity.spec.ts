@@ -173,11 +173,78 @@ test.describe('phone approval', () => {
     reducedMotion: 'reduce',
   });
 
+  test('the revealed Activity scrollbar leaves Mark all read tappable @webkit', async ({
+    page,
+    browserName,
+  }) => {
+    const reader = await registerDisposableUser(`act_scroll_${browserName}_${RUN}`, PASSWORD);
+    const roomId = await createPrivateRoom(HOMESERVER, reader.accessToken, {
+      name: 'Activity scrollbar',
+      invite: [fixture.agent.userId],
+    });
+    await joinRoom(HOMESERVER, fixture.agent.accessToken, roomId);
+    for (let index = 1; index <= 12; index += 1) {
+      // eslint-disable-next-line no-await-in-loop -- create the mentions in timeline order.
+      const root = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `Delivery update ${index}`,
+      });
+      // eslint-disable-next-line no-await-in-loop -- each mention replies to its own thread.
+      await sendRoomMessage(HOMESERVER, fixture.agent.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `${reader.userId} The delivery is ready.`,
+        'm.mentions': { user_ids: [reader.userId] },
+        ...thread(root),
+      });
+    }
+
+    await signIn(page, reader);
+    await page
+      .locator('[data-phone-top-bar]')
+      .getByRole('button', { name: /^Activity/ })
+      .tap();
+    const sheet = page.getByRole('dialog', { name: 'Activity' });
+    const rows = sheet.locator('[data-activity-row="mention"]');
+    await expect(rows).toHaveCount(12, { timeout: 60_000 });
+    await sheet.getByRole('switch', { name: 'Unread', exact: true }).tap();
+    await expect(rows).toHaveCount(12);
+
+    const track = sheet.getByRole('scrollbar');
+    await expect(track).toHaveAttribute('data-overflow', 'true');
+    await track.evaluate((bar) => {
+      document.getElementById(bar.getAttribute('aria-controls')!)!.scrollTop = 1;
+    });
+    await expect(track).toHaveAttribute('data-active', 'true');
+    const markRead = sheet.getByRole('button', { name: 'Mark all read', exact: true });
+    const point = await markRead.evaluate((button) => {
+      const { top, right, height } = button.getBoundingClientRect();
+      const x = right - 2;
+      const y = top + height / 2;
+      const thumb = button
+        .closest('[role="dialog"]')!
+        .querySelector('[data-scrollbar-thumb]')!
+        .getBoundingClientRect();
+      return {
+        x,
+        y,
+        aligned: y > thumb.top && y < thumb.bottom,
+        hitsButton: button.contains(document.elementFromPoint(x, y)),
+      };
+    });
+    expect(point, 'the aligned thumb leaves the edge of the button tappable').toMatchObject({
+      aligned: true,
+      hitsButton: true,
+    });
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(rows).toHaveCount(0);
+  });
+
   test('the Activity approval toggle and row actions have separate touch targets @webkit', async ({
     page,
   }) => {
     await signIn(page, fixture.person);
     const sheet = page.getByRole('dialog', { name: 'Activity' });
+    const modal = sheet.locator(':scope > div').first();
     const unread = sheet.getByRole('switch', { name: 'Unread', exact: true });
     const header = unread.locator('xpath=../..');
     const markRead = header.getByRole('button', { name: 'Mark all read', exact: true });
@@ -205,6 +272,11 @@ test.describe('phone approval', () => {
           .getByRole('button', { name: /^Activity/ })
           .tap();
         await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 60_000 });
+        // Folds animates the inner modal even under reduced motion.
+        // WebKit can report both sides of a moving seam in its hit stack.
+        await modal.evaluate((element) =>
+          Promise.all(element.getAnimations().map((animation) => animation.finished))
+        );
         const [headerBox, switchBox] = await Promise.all([bounds(header), bounds(unread)]);
         expect.soft(headerBox.height, 'Unread header').toBeCloseTo(44, 0);
         expect.soft(switchBox.height, 'in-flow switch').toBeCloseTo(44, 0);

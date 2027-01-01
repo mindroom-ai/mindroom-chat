@@ -13,8 +13,6 @@ import type { GetReaderScrollWait } from '../useReaderScrollWait';
 
 type LiveReplyMessageContentProps = ComponentProps<typeof RenderMessageContent> & {
   getReaderScrollWait?: GetReaderScrollWait;
-  /** The resolved replacement behind getContent, if any. */
-  editedEvent?: MatrixEvent;
 };
 
 const isEditRedacted = (
@@ -99,6 +97,7 @@ export function LiveReplyMessageContent({
       {...props}
       msgType={typeof content.msgtype === 'string' ? content.msgtype : props.msgType}
       getContent={getLiveContent}
+      editedEvent={edit}
       urlPreview={urlPreview && !live}
     />
   );

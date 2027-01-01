@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { goOffline } from '../helpers/offlineApp';
 import { roomMoreOptions } from '../helpers/roomMenu';
 import {
   ANSWER,
@@ -19,6 +20,23 @@ async function closeSettings(page: Page, phone = false) {
   await page.getByRole('button', { name: 'Close', exact: true }).click();
 }
 
+const historySettings = (page: Page) =>
+  page.getByRole('group', { name: 'Search downloaded history' });
+
+async function enableKeywords(page: Page, phone = false) {
+  await page.goto('/settings/storage');
+  const group = historySettings(page);
+  await expect(group.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+    { timeout: 60_000 }
+  );
+  const keywords = group.getByRole('button', { name: 'Keywords', exact: true });
+  await keywords.click();
+  await expect(keywords).toHaveAttribute('aria-pressed', 'true');
+  await closeSettings(page, phone);
+}
+
 async function downloadRoom(page: Page, allowDownload: () => void, phone = false) {
   const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
   if (await palette.isVisible()) await palette.getByRole('combobox').press('Escape');
@@ -35,16 +53,13 @@ async function downloadRoom(page: Page, allowDownload: () => void, phone = false
 test('downloaded history opens an old reply by keyboard and survives offline @webkit', async ({
   page,
   context,
+  baseURL,
+  browserName,
 }) => {
   test.setTimeout(270_000);
   const fixture = await setupRecallFixture(page, 25_004);
   try {
-    await page.goto('/settings/storage');
-    const keywords = page
-      .getByRole('group', { name: 'Search downloaded history' })
-      .getByRole('button', { name: 'Keywords', exact: true });
-    await expect(keywords).toHaveAttribute('aria-pressed', 'true', { timeout: 60_000 });
-    await closeSettings(page);
+    await enableKeywords(page);
     await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
     const palette = await findInHistory(page, 'solstice-retry');
     await expect(
@@ -61,8 +76,9 @@ test('downloaded history opens an old reply by keyboard and survives offline @we
     await input.press('Enter');
     await expectFocusedReply(page);
     fixture.disconnectMatrix();
+    await goOffline(context, baseURL!, browserName);
     await page.reload();
-    await context.setOffline(true);
+    expect(await page.evaluate(() => navigator.onLine)).toBe(false);
     const offline = await findInHistory(page, 'solstice-retry');
     await expect(offline.getByText('Showing downloaded history')).toBeVisible();
     const cached = offline.getByRole('option').filter({ hasText: ANSWER_EXCERPT });
@@ -79,6 +95,7 @@ test('finds an older offline copy without downloading it again @webkit', async (
   const fixture = await setupRecallFixture(page);
   try {
     const roomUrl = `/home/${encodeURIComponent(RECALL_ROOM)}`;
+    await enableKeywords(page);
     await page.goto(roomUrl);
     await expect(page.getByRole('button', { name: 'Find anything', exact: true })).toBeVisible({
       timeout: 60_000,
@@ -93,9 +110,7 @@ test('finds an older offline copy without downloading it again @webkit', async (
     expect(freshScans()).toBe(scansBefore);
     expect(fixture.calls).toEqual([]);
     await page.goto('/settings/storage');
-    const off = page
-      .getByRole('group', { name: 'Search downloaded history' })
-      .getByRole('button', { name: 'Off', exact: true });
+    const off = historySettings(page).getByRole('button', { name: 'Off', exact: true });
     await off.click();
     await expect(off).toHaveAttribute('aria-pressed', 'true');
     await page.reload();
@@ -135,8 +150,8 @@ test.describe('phone', () => {
     try {
       // Chromium uses intercepted HTTPS; WebKit uses the fixture's local HTTP endpoint.
       const endpoint = await fixture.provider(browserName === 'webkit');
+      await enableKeywords(page, true);
       await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
-      await findInHistory(page, 'solstice-retry', true);
       await downloadRoom(page, fixture.allowDownload, true);
       const downloaded = await findInHistory(page, 'solstice-retry', true);
       await expect(downloaded.getByRole('option').filter({ hasText: ANSWER_EXCERPT })).toBeVisible({
@@ -194,6 +209,7 @@ for (const tab of ['All', 'Messages'] as const) {
       serverHits: [near[0]!, shared, exact],
     });
     try {
+      await enableKeywords(page);
       await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
       await downloadRoom(page, fixture.allowDownload);
       const ready = await findInHistory(page, 'spark blue');

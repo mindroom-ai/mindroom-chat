@@ -13,9 +13,10 @@ import {
 export type { RecallApproval, RecallSettingsValue } from './recallSettingsStorage';
 
 const OFF: RecallSettingsValue = { mode: 'off' };
+// Unchosen uses the same mode as explicit Off, but has its own snapshot identity.
+const DEFAULT_OFF: RecallSettingsValue = { mode: 'off' };
 const KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
-const DEFAULT_KEYWORDS: RecallSettingsValue = { mode: 'keywords' };
-const UNCHOSEN = JSON.stringify({ mode: 'keywords', unchosen: true });
+const LEGACY_UNCHOSEN = '{"mode":"keywords","unchosen":true}';
 const NEEDS_REVIEW: RecallSettingsValue = { mode: 'keywords', review: true };
 export const recallSessionId = (mx: MatrixClient) => {
   const userId = mx.getUserId();
@@ -24,7 +25,7 @@ export const recallSessionId = (mx: MatrixClient) => {
 };
 
 const parse = (raw: string | null): RecallSettingsValue => {
-  if (raw === null || raw === UNCHOSEN) return DEFAULT_KEYWORDS;
+  if (raw === null || raw === LEGACY_UNCHOSEN) return DEFAULT_OFF;
   try {
     const input: unknown = JSON.parse(raw);
     if (!isRecord(input)) return OFF;
@@ -121,7 +122,7 @@ const readRecallSettingsCached = (session: string): RecallSettingsValue => {
 export const setRecallSettings = (session: string, value: RecallSettingsValue) => {
   const storageKey = recallSettingsKey(session);
   const remember = (raw: string | null) => {
-    values.set(storageKey, { raw, value: value === DEFAULT_KEYWORDS ? KEYWORDS : value });
+    values.set(storageKey, { raw, value: value === DEFAULT_OFF ? OFF : value });
     publish(storageKey);
   };
   const encoded = JSON.stringify(value);
@@ -158,18 +159,10 @@ export function getRecallSettings(session?: string): RecallSettingsValue {
     return OFF;
   }
 }
-export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_KEYWORDS;
+export const recallUnchosen = (session?: string) => getRecallSettings(session) === DEFAULT_OFF;
 
-export const reserveRecallOptOut = (session: string) => {
-  if (!recallUnchosen(session)) return false;
-  try {
-    const key = recallSettingsKey(session);
-    if (localStorage.getItem(key) === null) localStorage.setItem(key, UNCHOSEN);
-    return true;
-  } catch {
-    return false;
-  }
-};
+export const hasLegacyRecallReservation = (session: string) =>
+  getStorageItemSafe(getSafeLocalStorage(), recallSettingsKey(session)) === LEGACY_UNCHOSEN;
 
 export const useRecallSettings = (session?: string) =>
   useSyncExternalStore(

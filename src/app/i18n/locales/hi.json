@@ -1517,6 +1517,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "“बाद में” को क्रमबद्ध करें",
+        "laterLastReply": "अंतिम उत्तर",
+        "laterNextUp": "अगला",
         "noThreads": "कोई थ्रेड नहीं"
       },
       "compactThreadCard": {

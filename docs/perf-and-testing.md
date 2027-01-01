@@ -4,15 +4,15 @@ Operational reference for the performance tools under `scripts/perf/` and the te
 
 ## Performance scripts (`scripts/perf/`)
 
-| Script / directory                                                                                                   | Purpose                                                                                                                     |
-| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/perf/bundle-report.mjs`, `bundle-budget.json`                                                               | Measure initial/on-demand JS and CSS sizes (raw/gzip/brotli), attribute bytes via source maps, and enforce CI's gzip budget |
-| `scripts/perf/replay/` (`capture.mjs`, `multiplier.mjs`, `server.mjs`, `replay.test.mjs`, `sdk-integration.test.ts`) | Capture real Matrix/MindRoom activity read-only and replay it locally with `K`x threads, `R`x rooms, and `S`x speed         |
-| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`)            | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits    |
-| `scripts/perf/cpuprofile-summary.mjs`                                                                                | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                          |
-| `scripts/perf/trace-summary.mjs`                                                                                     | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                       |
-| `scripts/perf/seed-large-room.py`                                                                                    | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                   |
-| `scripts/perf/webkit-insert-probe.mjs`                                                                               | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver          |
+| Script / directory                                                                                                   | Purpose                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/perf/bundle-report.mjs`                                                                                     | Measure and attribute JS and CSS sizes (raw/gzip/brotli) and check the [gzip budgets](#bundle-size-and-other-perf-tools). |
+| `scripts/perf/replay/` (`capture.mjs`, `multiplier.mjs`, `server.mjs`, `replay.test.mjs`, `sdk-integration.test.ts`) | Capture real Matrix/MindRoom activity read-only and replay it locally with `K`x threads, `R`x rooms, and `S`x speed       |
+| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`)            | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits  |
+| `scripts/perf/cpuprofile-summary.mjs`                                                                                | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                        |
+| `scripts/perf/trace-summary.mjs`                                                                                     | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                     |
+| `scripts/perf/seed-large-room.py`                                                                                    | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                 |
+| `scripts/perf/webkit-insert-probe.mjs`                                                                               | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver        |
 
 ### Real-activity replay harness (`scripts/perf/replay/`)
 
@@ -122,7 +122,9 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
   ```bash
   scripts/perf/real-work/matrix.sh <commit> <out-dir> <host>:<slot>[,<host>:<slot>...] [-- NAME=VALUE...]
   ```
-  Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`). Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
+  Synthetic-only: refuses `PERF_TARGET`, `PERF_HOMESERVER`, `PERF_USERNAME`, `PERF_PASSWORD`, `PERF_ROOM` (and its own `E2E_SNAPSHOT_ROOT`, `E2E_AGENT_STACK_ROOT`, `TMPDIR`).
+  Check MacBook power and load first (never run on battery), and run more than 8 `gce` jobs in waves (each matrix job uses its own snapshot root, so `E2E_MAX_CONCURRENT` does not throttle it).
+  Benchmarks run the requested commit's slot script; older scripts without exclusive slot claims require isolated runners with idle slots, not shared hosts.
 - **`compare.mjs`**: computes per-label, per-metric medians, percent change, and range overlap across run directories:
   ```bash
   node scripts/perf/real-work/compare.mjs --base <dir>... --head <dir>... [--json]
@@ -131,13 +133,27 @@ npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just 
 
 ### Bundle size and other perf tools
 
-- **Bundle size (`scripts/perf/bundle-report.mjs`, `bundle-budget.json`)**:
+- **Bundle size (`scripts/perf/bundle-report.mjs`)**:
+  CI enforces independent gzip limits on initial JS, entry JS, and initial CSS for both the bare and shipped default-plugin builds.
+  Run each block separately from the repository root to reproduce its CI check.
+
+  **Bare build (used for CI smoke specs):**
+
   ```bash
-  just bundle-report                                       # default dist/
-  just bundle-report dist [--json <file>] [--sources]      # pass dist before flags
-  node scripts/perf/bundle-report.mjs [dist] [--json <file>] [--sources] [--budget scripts/perf/bundle-budget.json]
+  MINDROOM_CLIENT_PLUGINS= npx vite build &&
+    MINDROOM_CLIENT_PLUGINS= just bundle-report  # dist/ and scripts/perf/bundle-budget.json
   ```
-  Checks initial JS, entry JS, and initial CSS gzip bytes against `bundle-budget.json` (exit `1` when over). Build with `npx vite build --manifest` for stable source-module chunk names that diff cleanly between builds, and `npx vite build --sourcemap` to enable `--sources` attribution (and per-plugin sizes when `MINDROOM_CLIENT_PLUGINS` is set). Tested by `scripts/perf/bundle-report.test.mjs` (`just script-tests`).
+
+  **Shipped default-plugin build (separate output directory):**
+
+  ```bash
+  env -u MINDROOM_CLIENT_PLUGINS bash scripts/build.sh --outDir build/bundled-web &&
+    env -u MINDROOM_CLIENT_PLUGINS node scripts/perf/bundle-report.mjs build/bundled-web --budget scripts/perf/bundle-budget-bundled.json
+  ```
+
+  The reporter exits `1` if any limit is exceeded and `--json <file>` records exact byte counts.
+  Pass `--manifest` to the build for stable source-module chunk names that diff cleanly between builds, or build with `--sourcemap` to enable the reporter's `--sources` attribution (and per-plugin sizes when the reporter receives the same `MINDROOM_CLIENT_PLUGINS` as the build).
+
 - **Large-room seeding (`scripts/perf/seed-large-room.py`)**: seeds `<threads>` roots (default `300`), `<replies>` replies each (default `5`), and `<edits>` edits per reply (default `2`) on a slot and writes the manifest read via `PERF_STRESS_MANIFEST` by `e2e/timeline/perf-large-room-streaming.live.spec.ts` (pass the printed `E2E_USERNAME`/`E2E_PASSWORD` and slot `E2E_HOMESERVER`):
   ```bash
   scripts/e2e-slot.sh <n> python3 scripts/perf/seed-large-room.py /tmp/large-room.json [threads] [replies] [edits]
@@ -168,7 +184,7 @@ Also record index fill time, throughput, peak worker memory, IndexedDB bytes, an
 
 The ranking targets are at least 16 of 20 top-three hits in each paraphrase set after coverage, all unique exact hits ranked first, and no regression on title queries.
 The ranking benchmark has not been run.
-Keywords is on by default based on the timing results below and deterministic exact-match tests, not on meeting those ranking targets.
+Downloaded-history search is off by default, so select **Keywords** in **Settings > Storage & offline > Search downloaded history** for those benchmark runs.
 Require p50 key-to-paint at or below 50 ms and warm direct p95 last-key-to-correct-hit at or below 600 ms including debounce, not just query embedding time.
 
 A shared Linux Chromium benchmark ran five alternating Off/Keywords pairs per viewport with about 25,000 synthetic events in 66 rooms on the same production build.
@@ -206,7 +222,14 @@ just e2e-slot 3 down   # stop homeserver, agent stack, and call service; delete 
 
 - **Ports (`slot 0-99`):** slot `n` (`1-99`) uses homeserver `28100+n` and app `4300+n`; slot `0` is `just hs-up` (`28008` / `4200`).
 - **Options (before `<command>`):** `--snapshot[=<rev>]` runs in a clean archive copy (`$E2E_SNAPSHOT_ROOT/slot-<n>`, default `/tmp/mindroom-client-e2e`, implies `--fresh`); `--preview` builds and serves via `vite preview` (implies `--snapshot`; specs importing `/src/` need the dev server); `--fresh` starts an empty homeserver and deletes it on exit; `--rtc` starts/stops `scripts/e2e-rtc.sh` around the homeserver.
-- **Concurrency and live-slot contract:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up` and `down` take none). `/tmp/mindroom-slots/<n>.live.json` (fixed path regardless of `E2E_SNAPSHOT_ROOT`) reserves slot `n` for throwaway live deployments (`live.py` in `mindroom-ai/dev`): ordinary `e2e-slot.sh <n> <cmd>` runs refuse a reserved slot, whereas `up` and `down` run before that check (do not run `up` or `down` by hand on a slot reserved by a live deployment; `live.py` itself calls them).
+- **Concurrency and live-slot contract:** `E2E_MAX_CONCURRENT` (default `6`, `0` disables) caps concurrent runs via `flock` lock files in `$E2E_SNAPSHOT_ROOT/tokens` (`up`, `down`, and `build` take none).
+  An ordinary run exclusively claims `/tmp/mindroom-slots/<n>.live.json`, the same path used by `live.py` in `mindroom-ai/dev`, regardless of `E2E_SNAPSHOT_ROOT`.
+  `E2E_LIVE_SLOTS_DIR` overrides that directory only for isolated tests and must not be set on shared hosts.
+  `up` and `down` are explicit operator commands and bypass claims for `live.py`; do not run them by hand on someone else's slot.
+  `scripts/e2e-slot.sh build [<rev>]` prepares the shared commit preview without a slot.
+- **Manual recovery:** If a run is killed abruptly or teardown fails, its claim stays and shows the runner PID and command in non-JSON text.
+  Check that the runner and its children have exited and confirm which surviving resources belong to the run before stopping them.
+  Only remove the claim and the matching `.e2e-<n>.*` file after cleanup, and only if they are still regular files referring to the same inode.
 
 ### Multi-slot suite and TSV reports (`scripts/e2e-suite.sh`, `scripts/e2e-results-tsv.mjs`)
 
@@ -245,7 +268,7 @@ scripts/push-gate.sh <checkout> --slot <n> [--rev <commit>] [--base <rev>]
 
 Runs all checks in parallel against a clean archive of `--rev` (default `HEAD`, `--base` default `origin/main`; `--slot` accepts a single slot or comma list like `46,47`; auto-enters `nix develop` if Node < 24):
 
-- `build`: `e2e-slot --preview` production build plus `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
+- `build`: slot-free `e2e-slot.sh build <rev>` production build plus `bundle-report.mjs --budget scripts/perf/bundle-budget.json`.
 - `tsc` and `strict`: `config/tsconfig.app.json` and `config/tsconfig.strict.json`.
 - `lint`: ESLint on changed files in `base...rev` (or full `npm run lint` when `eslint.config.mjs`, `scripts/eslint-shared.mjs`, `scripts/eslint-raw-folds-elements.mjs`, `tsconfig.json`, or `config/tsconfig.strict.json` changed).
 - `vitest`: full unit suite with one automatic rerun of failed test files.

@@ -1,4 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
+import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 
 // Styles for rendered Mermaid diagrams inside CodeBlock frames.
 // Uses logical CSS properties only so layout mirrors cleanly in RTL locales.
@@ -61,3 +62,28 @@ export const MermaidStatus = style({
   opacity: 0.65,
   whiteSpace: 'nowrap',
 });
+
+export const FailedHeader = style({
+  position: 'relative',
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  minInlineSize: 0,
+});
+
+export const FailedToggle = style([
+  disclosure.Header,
+  {
+    // The shared header normally takes the whole row; leave room for its sibling action.
+    flex: '1 1 10rem',
+    minInlineSize: 0,
+    overflowWrap: 'anywhere',
+    '@media': { '(pointer: coarse)': { minBlockSize: 44 } },
+  },
+]);
+
+export const FailedLabel = style({ flex: 1 });
+
+export const FailedBody = style([disclosure.Body, { fontSize: '0.75rem' }]);
+
+export const ParserDetail = style({ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' });

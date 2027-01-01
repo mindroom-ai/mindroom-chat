@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { mouseOrHybrid, touchOnly } from './styles/pointerMedia';
 
 /** A scroll container that keeps native scrolling but hides the platform scrollbar. */
 export const Viewport = style({
@@ -30,20 +31,20 @@ export const Track = style({
   cursor: 'default',
   userSelect: 'none',
   touchAction: 'none',
-  transition: 'opacity 200ms ease',
   outline: 'none',
   selectors: {
     // Hidden but still laid out: the component reads the track's height to find overflow.
     '&[data-overflow="false"]': { visibility: 'hidden' },
-    '&[data-active="true"], &:hover, &:focus-visible': { opacity: 1 },
+    '&[data-active="true"], &:focus-visible': { opacity: 1 },
     '&:focus-visible': {
       boxShadow: `0 0 0 ${config.borderWidth.B300} ${color.Primary.Main}`,
     },
   },
   '@media': {
-    // On touch-only devices the track never steals taps or scrolling from the content.
-    // Keep it draggable when a hybrid device also has a mouse or trackpad.
-    '(pointer: coarse) and (not (any-pointer: fine))': { pointerEvents: 'none' },
+    // A touch can leave :hover set after the thumb stops accepting hits.
+    [mouseOrHybrid]: { transition: 'opacity 200ms ease', selectors: { '&:hover': { opacity: 1 } } },
+    // Move the touch thumb out into the gutter rather than taking space from nearby controls.
+    [touchOnly]: { insetInlineEnd: 0, width: toRem(8), pointerEvents: 'none' },
     // Keep overflowing scrollbars visible in forced-colors mode where native bars are hidden.
     '(forced-colors: active)': {
       opacity: 1,
@@ -62,16 +63,37 @@ export const Thumb = style({
   // The same theme variable as the patched folds scrollbars (a translucent color per theme).
   backgroundColor: `var(--mr-scrollbar-thumb-color, ${color.SurfaceVariant.ContainerLine})`,
   willChange: 'transform',
-  transition: 'width 120ms ease',
-  selectors: {
-    [`${Track}:hover &, ${Track}[data-active="true"] &`]: { width: toRem(6) },
-  },
   '@media': {
+    [mouseOrHybrid]: {
+      transition: 'width 120ms ease',
+      selectors: {
+        [`${Track}[data-active="true"] &, ${Track}:hover &`]: { width: toRem(6) },
+      },
+    },
+    [touchOnly]: {
+      // The full hit area must be available as soon as the thumb accepts touches.
+      width: toRem(6),
+      selectors: {
+        [`${Track}[data-overflow="true"]:is([data-active="true"], :focus-visible) &`]: {
+          pointerEvents: 'auto',
+        },
+        // Use the whole gutter at the thumb's height, without reaching into the content.
+        '&::before': {
+          content: '',
+          position: 'absolute',
+          insetBlock: 0,
+          insetInline: toRem(-1),
+        },
+      },
+    },
     '(forced-colors: active)': {
       forcedColorAdjust: 'none',
       boxSizing: 'border-box',
       backgroundColor: 'ButtonText',
       border: '2px solid ButtonText',
+    },
+    [`${touchOnly} and (forced-colors: active)`]: {
+      selectors: { [`${Track}[data-overflow="true"] &`]: { pointerEvents: 'auto' } },
     },
   },
 });

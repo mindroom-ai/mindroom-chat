@@ -268,6 +268,7 @@ it.each([
 ])(
   'brings a reply back after %s fails its receipt, so marking it again sends it',
   async (_, error) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const previousThreadSupport = Thread.hasServerSideSupport;
     Thread.hasServerSideSupport = FeatureSupport.Stable;
     const me = '@offline-reader:example.org';
@@ -333,7 +334,7 @@ it.each([
         await act(async () => {
           read = markActivityRowsRead(mx, rows(), false);
         });
-        // The row is read at once, before the server answers.
+        // Own roots need no queued main read. The reply echoes without advancing the timers.
         expect(rows()[0]).toMatchObject({ unread: false });
         await act(async () => {
           settle(response);
@@ -359,6 +360,7 @@ it.each([
       clearThreadReceiptTargets(me);
       Thread.hasServerSideSupport = previousThreadSupport;
       vi.restoreAllMocks();
+      vi.useRealTimers();
     }
   }
 );

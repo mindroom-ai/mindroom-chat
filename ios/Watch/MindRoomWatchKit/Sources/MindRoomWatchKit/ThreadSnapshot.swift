@@ -426,6 +426,11 @@ extension ThreadSnapshot {
         return .message
     }
 
+    /// The pushed message's content, using the same edit selection as `build`.
+    public static func pushedMessageContent(_ event: JSON, related: [JSON]) -> JSON {
+        effectiveContent(event, latestEdit: shownEdits(of: [event], among: related)[event.eventId ?? ""])
+    }
+
     /// Ordinary messages use the same notification fallback regardless of the room's roster.
     /// Questions depend on the conversation; a prefixed approval only needs the roster if a
     /// newer custom sender could supply the pending card instead.

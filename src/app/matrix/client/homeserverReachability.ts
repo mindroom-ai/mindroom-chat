@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { isPageHidden } from '../../lib/isPageHidden';
 
 /**
  * How long a check of the homeserver may wait for an answer. Unanswered checks
@@ -31,9 +32,6 @@ const checksOwedOnShow = new Set<() => void>();
 type PageState = { visibilityChanges: number; pageLeaves: number };
 
 const pageState = (): PageState => ({ visibilityChanges, pageLeaves });
-
-const isPageHidden = (): boolean =>
-  typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
 const watchPage = (): void => {
   if (watchingPage || typeof document === 'undefined') return;

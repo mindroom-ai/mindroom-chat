@@ -10,7 +10,17 @@ async function transform(image: Locator) {
 
 const more = (page: Page) => page.getByRole('button', { name: 'More actions', exact: true });
 const zoomFit = (page: Page) => page.getByRole('menuitem', { name: /^Fit image/ });
+const fitPill = (page: Page) => page.getByRole('button', { name: 'Fit image', exact: true });
 const close = (page: Page) => page.getByRole('button', { name: 'Close', exact: true });
+const viewerState = (page: Page) => page.locator('#viewer-state');
+
+/** One finger from `fromX` to `toX` at mid-height, in moves of 16 px as a finger makes them. */
+const swipe = async (page: Page, fromX: number, toX: number) => {
+  const touch = await fingersOn(page);
+  await touch('touchStart', [[1, fromX, 420]]);
+  for (let x = fromX + 16; x <= toX; x += 16) await touch('touchMove', [[1, x, 420]]);
+  await touch('touchEnd', []);
+};
 
 test.describe('quiet image viewer on phones', { tag: '@webkit' }, () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -61,12 +71,26 @@ test.describe('quiet image viewer on phones', { tag: '@webkit' }, () => {
     await more(page).tap();
     await expect(page.getByRole('menuitem', { name: 'Next image' })).toHaveCount(0);
   });
+
+  test('one Fit image tap resets zoom and closes More', async ({ page }) => {
+    await page.goto('/e2e/fixtures/image-viewer.html?phone');
+    const image = page.getByRole('img', { name: 'Test image' });
+    await more(page).tap();
+    const menu = page.getByRole('menu');
+    await menu.getByRole('menuitem', { name: 'Zoom In' }).tap();
+    await expect(menu).toBeVisible();
+    await expect.poll(async () => (await transform(image)).scale).toBeCloseTo(1.2);
+
+    await fitPill(page).tap();
+    await expect.poll(() => transform(image)).toEqual({ scale: 1, x: 0, y: 0 });
+    await expect(menu).toBeHidden();
+  });
 });
 
 test.describe('image viewer touch gestures', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('pinch, continue dragging with one finger, and start another drag', async ({ page }) => {
+  test('pinch, pan, then double-tap to fit and swipe to the previous image', async ({ page }) => {
     await page.goto('/e2e/fixtures/image-viewer.html?phone');
     const image = page.getByRole('img', { name: 'Test image' });
     await expect(image).toBeVisible();
@@ -98,11 +122,43 @@ test.describe('image viewer touch gestures', () => {
     await expect.poll(async () => (await transform(image)).y).toBeCloseTo(before.y + 10);
     expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
 
-    // Chromium can suppress a tap immediately after a synthetic fling.
-    await more(page).click();
-    await expect(zoomFit(page)).toContainText('200%');
-    await zoomFit(page).click();
+    await page.touchscreen.tap(195, 420);
+    await page.touchscreen.tap(195, 420);
     await expect.poll(() => transform(image)).toEqual({ scale: 1, x: 0, y: 0 });
+    await expect(close(page)).toBeVisible();
+    await swipe(page, 120, 320);
+    await expect(viewerState(page)).toHaveText('open 0');
+  });
+
+  test('the Fit image pill resets a small pinch so a swipe can page again', async ({ page }) => {
+    await page.goto('/e2e/fixtures/image-viewer.html?phone');
+    const image = page.getByRole('img', { name: 'Test image' });
+    await expect(image).toBeVisible();
+    const fit = fitPill(page);
+    await expect(fit).toHaveCount(0);
+    const touch = await fingersOn(page);
+    await touch('touchStart', [
+      [1, 150, 400],
+      [2, 250, 400],
+    ]);
+    await touch('touchMove', [
+      [1, 140, 400],
+      [2, 260, 400],
+    ]);
+    await touch('touchEnd', []);
+    await expect.poll(async () => (await transform(image)).scale).toBeCloseTo(1.2);
+
+    await close(page).focus();
+    await page.keyboard.press('Tab');
+    await expect(fit).toBeFocused();
+    await expect(fit).toHaveCSS('height', '44px');
+    await expect(fit.locator(':scope > span')).toHaveCSS('height', '32px');
+    await fit.tap();
+    await expect.poll(() => transform(image)).toEqual({ scale: 1, x: 0, y: 0 });
+    await expect(fit).toHaveCount(0);
+    await expect(more(page)).toBeFocused();
+    await swipe(page, 120, 320);
+    await expect(viewerState(page)).toHaveText('open 0');
   });
 });
 
@@ -119,20 +175,14 @@ test.describe('phone dismiss gesture', () => {
     await expect.poll(async () => (await transform(image)).scale).toBe(2);
     await expect(close(page)).toBeVisible();
 
-    const session = await page.context().newCDPSession(page);
+    const touch = await fingersOn(page);
     const dragDown = async () => {
-      await session.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ x: 195, y: 415 }],
-      });
-      await session.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x: 195, y: 545 }],
-      });
-      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await touch('touchStart', [[1, 195, 415]]);
+      await touch('touchMove', [[1, 195, 545]]);
+      await touch('touchEnd', []);
     };
     await dragDown();
-    await expect(page.locator('#viewer-state')).toHaveText('open 1');
+    await expect(viewerState(page)).toHaveText('open 1');
     await expect(close(page)).toBeVisible();
     // Chromium can suppress a tap immediately after a synthetic fling.
     await more(page).click();
@@ -140,33 +190,18 @@ test.describe('phone dismiss gesture', () => {
     await expect.poll(async () => (await transform(image)).scale).toBe(1);
     await page.keyboard.press('Escape');
     await dragDown();
-    await expect(page.locator('#viewer-state')).toHaveText('closed 1');
+    await expect(viewerState(page)).toHaveText('closed 1');
   });
 });
 
 test.describe('image viewer left-edge close on phones', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  /** One finger from `fromX` to `toX` at mid-height, in moves of 16 px as a finger makes them. */
-  const swipe = async (page: Page, fromX: number, toX: number) => {
-    const session = await page.context().newCDPSession(page);
-    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
-      session.send('Input.dispatchTouchEvent', {
-        type,
-        touchPoints: x === undefined ? [] : [{ id: 1, x, y: 420 }],
-      });
-    await send('touchStart', fromX);
-    for (let x = fromX + 16; x <= toX; x += 16) await send('touchMove', x);
-    await send('touchEnd');
-    await session.detach();
-  };
-  const state = (page: Page) => page.locator('#viewer-state');
-
   test('a swipe from the left edge closes it, and does not also step back', async ({ page }) => {
     await page.goto('/e2e/fixtures/image-viewer.html?phone');
     await expect(page.getByRole('img', { name: 'Test image' })).toBeVisible();
     await swipe(page, 4, 200);
-    await expect(state(page)).toHaveText('closed 1');
+    await expect(viewerState(page)).toHaveText('closed 1');
     await expect(page.locator('[data-image-viewer]')).toHaveCount(0);
   });
 
@@ -176,13 +211,13 @@ test.describe('image viewer left-edge close on phones', () => {
     await page.goto('/e2e/fixtures/image-viewer.html?phone');
     await expect(page.getByRole('img', { name: 'Test image' })).toBeVisible();
     await swipe(page, 120, 320);
-    await expect(state(page)).toHaveText('open 0');
+    await expect(viewerState(page)).toHaveText('open 0');
 
     const image = page.getByRole('img', { name: 'Test image' });
     await image.dblclick();
     await expect.poll(async () => (await transform(image)).scale).toBe(2);
     await swipe(page, 4, 200);
-    await expect(state(page)).toHaveText('open 0');
+    await expect(viewerState(page)).toHaveText('open 0');
     await expect(page.locator('[data-image-viewer]')).toHaveCount(1);
   });
 });
@@ -274,8 +309,16 @@ test('the desktop viewer is unframed and its chrome never moves the picture', as
   await image.dblclick();
   await expect.poll(async () => (await transform(image)).scale).toBe(2);
   await expect(close(page)).toBeHidden();
+  await expect(fitPill(page)).toBeHidden();
   await image.click();
   await expect(close(page)).toBeVisible();
+  const fit = fitPill(page);
+  await expect(fit).toHaveCSS('height', '28px');
+  const fitBox = (await fit.boundingBox())!;
+  const cornerBox = (await close(page).boundingBox())!;
+  const stageBox = (await dialog.locator('[data-zoomed]').boundingBox())!;
+  expect(fitBox.y + fitBox.height / 2).toBeCloseTo(cornerBox.y + cornerBox.height / 2);
+  expect(stageBox.y - (fitBox.y + fitBox.height)).toBeGreaterThanOrEqual(11);
   await more(page).click();
   const zoomIn = dialog.getByRole('menuitem', { name: 'Zoom In' });
   await expect(zoomIn).toBeFocused();

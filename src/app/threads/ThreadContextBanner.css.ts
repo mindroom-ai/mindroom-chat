@@ -1,9 +1,17 @@
-import { globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
+import {
+  createVar,
+  fallbackVar,
+  globalStyle,
+  keyframes,
+  style,
+  type CSSProperties,
+} from '@vanilla-extract/css';
 import { config, color, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
-import { roomArea } from '../ui/styles/roomArea.css';
+import { touchTarget } from '../ui/styles/touchTarget';
+import { crampedPhoneReply, phoneThreadReply, roomArea } from '../ui/styles/roomArea.css';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
   HEADER_OUT_OF_PADDING,
@@ -38,9 +46,15 @@ const whenCompact = (compact: CSSProperties) => ({
 
 // No top margin: under the room header, a strip between them would show the scrolled messages, cut
 // in half. Beside the messages, with no room header, its header draws the gap (`GapAbove`).
+const bannerPadding = createVar();
+const compactBanner = {
+  vars: { [bannerPadding]: config.space.S200 },
+  borderRadius: corner.composer,
+};
 const BannerLayout = style({
+  vars: { [bannerPadding]: config.space.S300 },
   margin: `0 ${config.space.S300} ${THREAD_BANNER_BOTTOM_MARGIN}`,
-  padding: config.space.S300,
+  padding: bannerPadding,
   borderRadius: corner.dialog,
   position: 'relative',
   pointerEvents: 'auto',
@@ -51,8 +65,12 @@ const BannerLayout = style({
       borderRadius: corner.card,
     },
   },
-  '@media': { [shortViewport]: { padding: config.space.S200, borderRadius: corner.composer } },
+  '@media': { [shortViewport]: compactBanner },
 });
+globalStyle(
+  `${phoneThreadReply} ${BannerLayout}:not(${Collapsed})`,
+  crampedPhoneReply(compactBanner)
+);
 
 export const CompactHidden = style(whenCompact({ display: 'none' }));
 
@@ -246,6 +264,14 @@ export const OverflowChip = style({
   verticalAlign: 'middle',
 });
 
+export const inlineReplyTitle = '--thread-inline-reply-title';
+const replyingRow = `${phoneThreadReply} ${TitleRow}`;
+
+const oneLineSummary = {
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+} as const;
 // A compact banner's title in full, on a line of its own: it wraps onto as many lines as it needs.
 // Taller than three lines or 38% of the room area, it scrolls in itself, so the conversation keeps
 // its room; a keyboard's short area keeps one line of it (in rem for Page Zoom, as the row).
@@ -292,6 +318,12 @@ export const PhoneRootTitle = style({
   },
 });
 
+globalStyle(
+  `${replyingRow} .${PhoneTitle}`,
+  crampedPhoneReply({ ...oneLineSummary, maxBlockSize: config.lineHeight.T300 })
+);
+globalStyle(`${replyingRow} .${PhoneRootTitle}`, crampedPhoneReply({ WebkitLineClamp: 1 }));
+
 // The thread title is the one thing in this bar that differs per thread, so
 // it carries the weight the "Thread View" eyebrow used to take.
 export const SummaryText = style({
@@ -301,10 +333,8 @@ export const SummaryText = style({
   // Fills the row only as far as the title is long, so a schedule or a
   // byline follows it instead of the far end of the row.
   maxWidth: 'max-content',
-  overflow: 'hidden',
+  ...oneLineSummary,
   flex: '1 1 0px',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
   ...whenCompact({ flexBasis: 'auto' }),
 });
 
@@ -395,6 +425,24 @@ export const ScheduledIndicator = style({
   ...whenCompact({ flexShrink: 1 }),
 });
 
+// A status keeps the measured layout, whether or not it has an inline action.
+const inlineReplyRow = `${replyingRow}:not(:has(.${ScheduledIndicator}))`;
+globalStyle(inlineReplyRow, crampedPhoneReply({ vars: { [inlineReplyTitle]: '1' } }));
+globalStyle(`${inlineReplyRow} > ${RowActions}`, crampedPhoneReply({ flexDirection: 'row' }));
+globalStyle(`${inlineReplyRow} > ${TitleColumn}`, crampedPhoneReply({ gridColumn: 2, gridRow: 1 }));
+
+// Fit the status inside the subtitle; the emergency short layout still uses one line.
+globalStyle(
+  `${replyingRow} .${ScheduledWrap}:has(> .${ScheduledIndicator})`,
+  crampedPhoneReply({ maxInlineSize: '100%' })
+);
+const replyingStatus = `${replyingRow} .${ScheduledIndicator}`;
+globalStyle(replyingStatus, crampedPhoneReply({ flexShrink: 1 }));
+globalStyle(`${replyingStatus} > span`, crampedPhoneReply({ whiteSpace: 'normal' }));
+globalStyle(`${replyingStatus}.${ScheduledIndicator} > span`, {
+  '@media': { [shortViewport]: { whiteSpace: 'nowrap' } },
+});
+
 export const BannerResolved = style([
   BannerLayout,
   glassSurface({ level: 'control', variant: 'Success' }),
@@ -426,22 +474,37 @@ globalStyle(
   }
 );
 
-export const TriggerChip = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  minWidth: 0,
-  maxWidth: '14rem',
-  gap: config.space.S100,
-  padding: `0 ${config.space.S100}`,
-  borderRadius: corner.control,
-  border: 'none',
-  background: 'none',
-  color: 'inherit',
-  font: 'inherit',
-  cursor: 'pointer',
-  ':hover': { backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)' },
-  ':focus-visible': { outline: `2px solid currentColor`, outlineOffset: '2px' },
-});
+const metadataEndReach = createVar();
+const halfSubtitleGap = `calc(0.5 * ${config.space.S100})`;
+export const MetadataChip = style([
+  touchTarget('0px', '', {
+    blockStartReach: halfSubtitleGap,
+    blockReach: fallbackVar(metadataEndReach, bannerPadding),
+  }),
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    minWidth: 0,
+    maxWidth: '14rem',
+    gap: config.space.S100,
+    padding: `0 ${config.space.S100}`,
+    borderRadius: corner.control,
+    border: 'none',
+    background: 'none',
+    color: 'inherit',
+    font: 'inherit',
+    cursor: 'pointer',
+    ':hover': { backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)' },
+    // On its own line, let the chip's padding hang so its icon aligns with the title.
+    '@container': { [narrowTitle]: { marginInlineStart: `calc(-1 * ${config.space.S100})` } },
+    ...whenCompact({ marginInlineStart: 0 }),
+    selectors: {
+      // A later subtitle may wrap below this chip. Leave its own box and half the gap clear.
+      [`${ScheduledWrap}:not(:last-child) > &`]: { vars: { [metadataEndReach]: halfSubtitleGap } },
+    },
+    ':focus-visible': { outline: `2px solid currentColor`, outlineOffset: '2px' },
+  },
+]);
 
 // Unsent fork drafts share the Warning glass surface with a dashed edge in place of the solid rim.
 export const BannerForkDraft = style([

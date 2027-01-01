@@ -183,6 +183,7 @@ vi.mock('./RoomViewHeader', () => ({
         data-open-thread-id={props.openThreadId ?? ''}
         data-thread-id={props.threadId ?? ''}
       >
+        <h1 tabIndex={props.linkRoomName ? undefined : 0}>Room title</h1>
         {props.openPoll && !props.passive && (
           <button type="button" onClick={props.openPoll}>
             Run poll command
@@ -780,6 +781,25 @@ it('leaves the focus alone on a phone as the thread closes, which would raise th
   expect(document.activeElement).toBe(document.body);
 });
 
+it('focuses the room title on Back from a filling thread on a wide iPad', async () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  const { rerender } = renderView();
+  const back = screen.getByRole('button', { name: 'Back' });
+  back.focus();
+  fireEvent.click(back);
+  expect(state.exitThread).toHaveBeenCalledOnce();
+  state.thread = undefined;
+  rerenderView(rerender);
+
+  const title = screen.getByRole('heading', { name: 'Room title' });
+  expect(document.activeElement).toBe(title);
+  await act(async () => {
+    fireEvent.keyDown(title, { key: 'a', code: 'KeyA' });
+  });
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
+});
+
 it('counts the whole room as on screen for notifications while its messages show beside the thread', () => {
   const store = getDefaultStore();
   localStorage.setItem(LAYOUT_KEY, JSON.stringify('beside'));
@@ -827,6 +847,23 @@ it.each([
   // The room's header is the column's.
   expect(within(screen.getByTestId('thread-column')).getByTestId('room-header')).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Beside' })).toBeNull();
+});
+
+it('offers a body back swipe on iPad only while the thread fills the room', () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify('beside'));
+  const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+  renderView({}, ScreenSize.Tablet);
+  expect(state.threadBodySwipeWithin).toBeUndefined();
+
+  width.mockReturnValue(719);
+  act(() => state.resized.forEach((resize) => resize()));
+  expect(state.threadBodySwipeWithin?.current).toBe(column()?.parentElement);
+
+  width.mockReturnValue(1000);
+  act(() => state.resized.forEach((resize) => resize()));
+  expect(state.threadBodySwipeWithin).toBeUndefined();
 });
 
 it('shows a thread that is not found as such, with the way back, instead of its view', () => {
@@ -1178,6 +1215,13 @@ it("moves the focus the keys took out of a thread to that thread's card in a roo
 it("gives the focus the keys took out of a thread to the composer where that thread's card does not show", async () => {
   expect(await leaveThreadByKey({ cards: ['$other'] })).toEqual(['Message']);
   expect(screen.getByRole('button', { name: 'Card $other' })).toBeDefined();
+});
+
+it('gives keyboard exits on a wide iPad composer focus when the card is missing', async () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  expect(await leaveThreadByKey({ cards: ['$other'] })).toEqual(['Message']);
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
 });
 
 it('leaves the focus the keys took out of a thread alone on a phone without its card', async () => {

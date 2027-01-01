@@ -222,6 +222,50 @@ it('drops the speculative suffix when promoting an event from the middle of cont
   expect(getLinkedTimelines(live).flatMap(ids)).toEqual(['$target', '$B', '$C']);
 });
 
+it('invalidates redaction lookups when live sync silently drops a redacted context suffix', async () => {
+  const { room, set, sync, open } = await setup();
+  const first = event('$promoted', 5);
+  const speculative = new MatrixEvent({
+    ...event('$speculative', 6).event,
+    content: {},
+    unsigned: {
+      redacted_because: {
+        event_id: '$redaction',
+        room_id: roomId,
+        sender: room.myUserId,
+        origin_server_ts: 7,
+        type: EventType.RoomRedaction,
+        redacts: '$speculative',
+        content: {},
+        unsigned: {},
+      },
+    },
+  });
+  const ctx = (await open(first, [event('$prefix', 4)], [speculative]))!;
+  expect(set.isDetachedContextTimeline(ctx)).toBe(true);
+  expect(room.findEventById('$speculative')?.isRedacted()).toBe(true);
+  const revision = room.redactionVersion;
+
+  await sync([event('$ordinary', 3)]);
+  expect(room.redactionVersion).toBe(revision);
+  expect(room.findEventById('$speculative')?.isRedacted()).toBe(true);
+
+  const onRedaction = vi.fn();
+  const onTimeline = vi.fn<RoomEventHandlerMap[RoomEvent.Timeline]>();
+  room.on(RoomEvent.Redaction, onRedaction);
+  room.on(RoomEvent.Timeline, onTimeline);
+  await sync([first]);
+
+  expect(ids(ctx)).toEqual(['$prefix']);
+  expect(set.getTimelineForEvent('$promoted')).toBe(set.getLiveTimeline());
+  expect(room.findEventById('$speculative')).toBeUndefined();
+  expect(onRedaction).not.toHaveBeenCalled();
+  expect(onTimeline.mock.calls.map(([e, , , removed]) => [e.getId(), removed])).toEqual([
+    ['$promoted', false],
+  ]);
+  expect(room.redactionVersion).toBeGreaterThan(revision);
+});
+
 it('stops backward pagination at the live barrier without leaving a retry cursor', async () => {
   const { set, open } = await setup();
   const ctx = (await open(msg1()))!;

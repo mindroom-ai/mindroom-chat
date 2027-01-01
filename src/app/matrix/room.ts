@@ -29,12 +29,17 @@ import {
   copyResolvedEditMetadata,
   STREAM_STATUS_TS_KEY,
 } from './protocol/editMetadata';
-import { getAppliedEdit, isUsableEdit } from './protocol/untrustedContent';
+import {
+  canReadAgentWireMetadata,
+  getAppliedEdit,
+  isUsableEdit,
+} from './protocol/untrustedContent';
 import { isToolApprovalEvent, MINDROOM_TOOL_APPROVAL_EVENT } from './protocol/toolApproval';
 import {
   AI_RUN_METADATA_KEY,
   hasOwnTerminalStreamMetadata,
   STREAM_STATUS_KEY,
+  type ReplyPhase,
 } from './protocol/aiRun';
 import { INTERACTIVE_QUESTION_KEY } from './protocol/metadata';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
@@ -44,7 +49,13 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from './mainTimelineRead';
 import { countSeenThreadRootsAfter, getSeenThreadRootIdsAfter } from './seenThreadRoots';
 import { isUnreadableYet } from './decryptionWaits';
-import { getSyncedEdit } from './client/syncedEdits';
+import {
+  getSyncedEdit,
+  getSyncedOwnReplyPhase,
+  getSyncedReplyPhase,
+  getSyncedReplyRoom,
+  hasRememberedReplyFinish,
+} from './client/syncedEdits';
 import { getPowersLevelFromMatrixEvent } from './hooks/usePowerLevels';
 import { getRoomCreators } from './hooks/useRoomCreators';
 import { getRoomPermissionsAPI } from './hooks/useRoomPermissions';
@@ -258,6 +269,17 @@ const USER_ID_SHAPE = /@.+:.+/;
 /** Memberships that end someone's place in the room. */
 const DEPARTED = [Membership.Leave, Membership.Ban];
 
+/** Whether a member's own state can leave their display name dependent on loaded history. */
+export const memberMayUseHistoricalName = (member: RoomMember): boolean => {
+  const ended = member.events.member;
+  return (
+    !!ended &&
+    DEPARTED.some((state) => matchesEnum(member.membership, state)) &&
+    shownName(member) === undefined &&
+    memberEventName(ended) === undefined
+  );
+};
+
 /** The last names found for gone members, by the member event that took their name. */
 const departedNames = new WeakMap<MatrixEvent, string>();
 
@@ -469,21 +491,20 @@ const getBorrowableMetadata = (
  * it is. A borrowed stream status remembers when the edit that carries it was sent
  * (`getEditStreamFinishTs`).
  */
-const fillMetadataFromOlderEdits = (
-  newContent: IContent,
-  wrapper: IContent,
-  older: MatrixEvent[]
-): void => {
-  if (older.length === 0) return;
+const withOlderEditMetadata = (content: IContent, wrapper: IContent, older: MatrixEvent[]) => {
+  if (older.length === 0) return content;
   const borrowed = getBorrowableMetadata(older.map((edit) => edit.getContent()));
-  Object.entries(borrowed).forEach(([key, value]) => {
-    if (newContent[key] !== undefined || wrapper[key] !== undefined) return;
-    newContent[key] = value;
-    if (key === AI_RUN_METADATA_KEY) newContent[BORROWED_AI_RUN_KEY] = true;
+  let resolved = content;
+  for (const [key, value] of Object.entries(borrowed)) {
+    if (content[key] !== undefined || wrapper[key] !== undefined) continue;
+    if (resolved === content) resolved = { ...content };
+    resolved[key] = value;
+    if (key === AI_RUN_METADATA_KEY) resolved[BORROWED_AI_RUN_KEY] = true;
     const source =
       key === STREAM_STATUS_KEY ? older.find((edit) => carriesMetadata(edit, key)) : undefined;
-    if (source) newContent[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
-  });
+    if (source) resolved[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
+  }
+  return resolved;
 };
 
 const getRelationEdits = (
@@ -520,8 +541,7 @@ export const collectMessageEdits = (
   eventId: string,
   mEvent: MatrixEvent,
   timelineSet: Pick<EventTimelineSet, 'relations'> | undefined,
-  syncedEdit?: MatrixEvent,
-  serializedReplacementCandidate?: MatrixEvent
+  syncedEdit?: MatrixEvent
 ): MatrixEvent[] => {
   const candidates: MatrixEvent[] = [];
   const approval = isToolApprovalEvent(mEvent);
@@ -543,51 +563,78 @@ export const collectMessageEdits = (
   }
   // One the SDK cannot decrypt is in none of those until the server bundles it after a reload.
   addCandidate(syncedEdit);
-  if (serializedReplacementCandidate) {
-    addCandidate(serializedReplacementCandidate);
-  } else {
-    // Skip allocating a bundled MatrixEvent when existing candidates already hold a readable copy
-    // of the exact same event ID and no other readable edit ID could borrow metadata from it.
-    const bundledId = getSerializedReplacementEventId(mEvent);
-    if (bundledId !== undefined) {
-      let hasReadableSameId = false;
-      let hasReadableDifferentId = false;
-      for (const candidate of candidates) {
-        if (!isReadableEdit(candidate)) continue;
-        if (candidate.getId() === bundledId) {
-          hasReadableSameId = true;
-        } else {
-          hasReadableDifferentId = true;
-          break;
-        }
+  // Skip allocating a bundled MatrixEvent when existing candidates already hold a readable copy
+  // of the exact same event ID and no other readable edit ID could borrow metadata from it.
+  const bundledId = getSerializedReplacementEventId(mEvent);
+  if (bundledId !== undefined) {
+    let hasReadableSameId = false;
+    let hasReadableDifferentId = false;
+    for (const candidate of candidates) {
+      if (!isReadableEdit(candidate)) continue;
+      if (candidate.getId() === bundledId) {
+        hasReadableSameId = true;
+      } else {
+        hasReadableDifferentId = true;
+        break;
       }
-      if (!hasReadableSameId || hasReadableDifferentId) {
-        addCandidate(getShallowSerializedReplacementEvent(mEvent));
-      }
+    }
+    if (!hasReadableSameId || hasReadableDifferentId) {
+      addCandidate(getShallowSerializedReplacementEvent(mEvent));
     }
   }
   return candidates;
+};
+
+/** The latest actual checkpoint, or a remembered finish. Display-only metadata cannot resume it. */
+export const getCurrentReplyPhase = (
+  reply: MatrixEvent,
+  timelineSet?: Pick<EventTimelineSet, 'relations' | 'room'>
+): ReplyPhase | undefined => {
+  if (!canReadAgentWireMetadata(reply.getSender(), reply.getRoomId?.()) || reply.isRedacted())
+    return undefined;
+  const room = timelineSet?.room ?? getSyncedReplyRoom(reply);
+  const id = reply.getId();
+  const edits = id
+    ? collectMessageEdits(id, reply, timelineSet ?? room ?? undefined, getSyncedEdit(id))
+    : [];
+  // Newest first, so a long stream's older edits stay unread. Of two copies of one edit, the
+  // readable one wins.
+  const latest = [...edits]
+    .sort((a, b) =>
+      a.getTs() === b.getTs() && a.getId() === b.getId()
+        ? Number(isReadableEdit(b)) - Number(isReadableEdit(a))
+        : isEventOrderedAfter(a, b)
+          ? -1
+          : 1
+    )
+    .find(
+      (edit) =>
+        !room?.redactedBundledEdits?.has(edit.getId() ?? '') &&
+        (isReadableEdit(edit) || isUnreadableYet(edit)) &&
+        getSyncedOwnReplyPhase(edit)
+    );
+  if (hasRememberedReplyFinish(reply, latest)) return 'ended';
+  if (latest) return getSyncedOwnReplyPhase(latest);
+  return edits.some(isReadableEdit) ? undefined : getSyncedReplyPhase(reply);
 };
 
 /**
  * The edit to show for `mEvent`: the newest readable replacement by its sender among the SDK's
  * applied replacement, the relation edits in `timelineSet`, and the replacement bundled by the
  * server. An edit that is not decrypted (yet) leaves the last readable version shown; it counts
- * once its key arrives. Pass `serializedReplacementCandidate` to reuse a bundle already read from
- * the event.
+ * once its key arrives.
  */
 export const getEditedEvent = (
   eventId: string,
   mEvent: MatrixEvent,
-  timelineSet: Pick<EventTimelineSet, 'relations'> | undefined,
-  serializedReplacementCandidate?: MatrixEvent
+  timelineSet:
+    (Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>) | undefined
 ): MatrixEvent | undefined => {
   const candidates = collectMessageEdits(
     eventId,
     mEvent,
     timelineSet,
-    getSyncedEdit(eventId),
-    serializedReplacementCandidate
+    getSyncedEdit(eventId)
   ).filter(
     // An edit the client cannot read yet shows once it decrypts; until then the newest one it can.
     isReadableEdit
@@ -596,10 +643,32 @@ export const getEditedEvent = (
   const latest = getLatestEdit(mEvent, candidates);
   if (!latest) return undefined;
 
-  const newContent = getNewContent(latest);
-  if (newContent)
-    fillMetadataFromOlderEdits(newContent, latest.getContent(), olderEdits(latest, candidates));
-  return latest;
+  const older = olderEdits(latest, candidates);
+  if (!older.length) return latest;
+  const project = (wrapper = latest.getContent()) => {
+    const content: unknown = wrapper['m.new_content'];
+    if (mEvent.isRedacted()) return mEvent.getContent();
+    if (latest.isRedacted() || !isRecord(content)) return wrapper;
+    const sources = older.filter(
+      (edit) =>
+        !edit.isRedacted() && !timelineSet?.room?.redactedBundledEdits?.has(edit.getId() ?? '')
+    );
+    const resolved = withOlderEditMetadata(content, wrapper, sources);
+    return content === resolved ? wrapper : { ...wrapper, 'm.new_content': resolved };
+  };
+  const wrapper = latest.getContent();
+  if (project(wrapper) === wrapper) return latest;
+  // Only the display read is projected. The SDK object remains the source of wire content,
+  // decryption, trust, and redactions, including for a view already held by a caller.
+  return new Proxy(latest, {
+    get(event, property) {
+      if (property === 'getContent') return project;
+      const value: unknown = Reflect.get(event, property, event);
+      return typeof value === 'function' && property !== 'constructor'
+        ? (value.bind(event) as unknown)
+        : value;
+    },
+  });
 };
 
 /** The MindRoom metadata `getEditedEvent` would borrow from `edit` for a newer edit lacking it. */
@@ -702,6 +771,17 @@ export const getLatestMessageContent = (
   return content;
 };
 
+/** What `event` shows now, metadata its edit borrows from older ones included. */
+export const getDisplayedContent = (event: MatrixEvent): IContent =>
+  getLatestMessageContent(
+    event,
+    getEditedEvent(
+      event.getId() ?? '',
+      event,
+      getSyncedReplyRoom(event)?.getUnfilteredTimelineSet?.()
+    )
+  );
+
 /** Resolve just the supplied replacements, without mutating the events or their content. */
 export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly MatrixEvent[]) => {
   const eligible = candidates.filter(
@@ -718,8 +798,12 @@ export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly Ma
   const aiRunSource = carriesMetadata(shown, AI_RUN_METADATA_KEY)
     ? shown
     : older.find((edit) => carriesMetadata(edit, AI_RUN_METADATA_KEY));
-  fillMetadataFromOlderEdits(content, shown.getContent(), older);
-  return { shown, content, pending, aiRunSource };
+  return {
+    shown,
+    content: withOlderEditMetadata(content, shown.getContent(), older),
+    pending,
+    aiRunSource,
+  };
 };
 
 export const getEventReactions = (
@@ -932,10 +1016,11 @@ export type ThreadRootReadAction = 'receipt' | 'seen';
 /**
  * How to mark a thread's root read when the user opens the thread. The root belongs to the main
  * timeline, and the main receipt this client sends names its newest event
- * (`markMainTimelineAsRead`), so it reads all of it. So `receipt`, a main receipt, only once
- * nothing else there is unread (`isMainTimelineMessageUnread`, which counts the roots seen before
- * as read), and until then `seen`: the root counts as read on this device
- * (`rememberSeenThreadRoot`). Undefined when the root is read already.
+ * (`markMainTimelineAsRead`), so it reads all of it. `receipt` allows a main receipt only once
+ * nothing else there is unread (`isMainTimelineMessageUnread`, which counts previously seen roots
+ * as read). `seen` reads the root on this device only (`rememberSeenThreadRoot`), which is also
+ * the fallback if the queued read finds no safe loaded receipt target. Undefined means the root
+ * is already read.
  *
  * The walk goes back from the newest loaded event to the user's read position or own last
  * message. When it runs out of loaded events first, the server's count of unread main-timeline
@@ -945,12 +1030,17 @@ export type ThreadRootReadAction = 'receipt' | 'seen';
 export const getThreadRootReadAction = (
   mx: MatrixClient,
   room: Room,
-  root: MatrixEvent
+  root: MatrixEvent,
+  readTs?: number,
+  estimateTs?: number
 ): ThreadRootReadAction | undefined => {
   const selfId = mx.getUserId();
   if (!selfId) return undefined;
-  const readTs = getMainTimelineReadTs(room, selfId);
+  readTs ??= getMainTimelineReadTs(room, selfId);
   if (!isMainTimelineMessageUnread(room, root, selfId, readTs)) return undefined;
+  estimateTs ??= readTs;
+  // A root behind an unresolved receipt may be remembered, but cannot justify a main receipt.
+  if (root.getTs() <= estimateTs) return 'seen';
   const readUpToId = room.getEventReadUpTo(selfId);
   const timeline = room.getLiveTimeline();
   const events = timeline.getEvents();
@@ -971,7 +1061,8 @@ export const getThreadRootReadAction = (
   if (!olderNotLoaded) return 'receipt';
   const known =
     (mx.getPushActionsForEvent(root)?.notify ? 1 : 0) +
-    countSeenThreadRootsAfter(selfId, room.roomId, readTs);
+    // The server count may already exclude seen roots at or before the estimate.
+    countSeenThreadRootsAfter(selfId, room.roomId, estimateTs);
   const counted = room.getRoomUnreadNotificationCount(NotificationCountType.Total) ?? 0;
   return counted <= known ? 'receipt' : 'seen';
 };

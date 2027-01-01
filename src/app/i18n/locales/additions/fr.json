@@ -226,6 +226,8 @@
       "privacyNote": "Seules les personnes ayant envoyé un accusé de lecture public pour ce message ou un message ultérieur apparaissent ici. Celles qui ont masqué ou désactivé leurs accusés de lecture ne figurent pas dans la liste. Un accusé ne garantit pas que la personne a lu le contenu ou en a pris connaissance."
     },
     "imagePackContent": {
+      "staleDraft": "Ce pack a été modifié ailleurs. Sélectionnez « Réinitialiser » pour voir la dernière version et abandonner vos modifications.",
+      "staleForm": "Ce pack a été modifié ailleurs. Sélectionnez « Annuler » dans l’éditeur pour conserver les modifications en attente du pack.",
       "uploadFailed": "Impossible d’envoyer les images. Réessayez.",
       "noImages": "Aucune image pour le moment."
     },
@@ -965,7 +967,7 @@
     },
     "spaceNav": {
       "openingPage": "Ouvrir l’espace sur",
-      "resumeOpeningPage": "Reprendre là où je me suis arrêté",
+      "resumeOpeningPage": "Dernière vue",
       "toggleSpaceRooms": "Afficher ou masquer les salons de {{name}}",
       "allThreadsIn": "Tous les fils de {{name}}",
       "overview": "Vue d’ensemble",
@@ -2644,8 +2646,12 @@
       "compactCount_other": "{{count}} tâches",
       "jobCountShowing": "{{count}} tâches en arrière-plan ({{shown}} affichées)",
       "finished": "Terminé : {{tool}}",
+      "ended": "Fin",
+      "heldStatus": "{{status}} : {{tool}}",
       "awaitingAnswer": "En attente de votre réponse : {{tool}}",
       "jobCountFinished": "{{count}} tâches en arrière-plan terminées",
+      "jobCountEnded": "Fin des tâches en arrière-plan : {{count}}",
+      "jobCountEndedWithFailures": "{{failed}} en échec · Fin des tâches en arrière-plan : {{count}}",
       "groupWorkflows": "Flux de travail · {{number}}",
       "groupSubagents": "Sous-agents · {{number}}",
       "groupTools": "Outils · {{number}}",
@@ -3907,6 +3913,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Ouvrir les tâches planifiées : {{schedules}}",
     "thisThread": "Ce fil",
     "elsewhereInRoom": "Ailleurs dans ce salon",
     "filterAll": "Toutes",
@@ -4087,7 +4094,16 @@
     "showDiagram": "Afficher le diagramme",
     "showSource": "Afficher la source",
     "mermaidDiagram": "Diagramme Mermaid",
-    "diagramUnavailable": "Affichage de la source"
+    "showingSource": "Affichage de la source",
+    "diagramUnavailable": "Diagramme indisponible",
+    "askToFix": "Demander une correction",
+    "diagramSyntax": "Ce diagramme contient une erreur de syntaxe.",
+    "diagramRenderFailed": "Ce diagramme n’a pas pu être affiché.",
+    "fixSending": "Envoi…",
+    "fixRequested": "Demande envoyée",
+    "fixTooLarge": "Ce diagramme est trop volumineux pour être envoyé en une seule demande.",
+    "fixPrompt": "Réponds uniquement avec un diagramme Mermaid corrigé qui conserve le sens d’origine.",
+    "fixContext": "Source d’origine et détails d’analyse"
   },
   "timelineFind": {
     "label": "Rechercher dans la conversation",
@@ -4103,14 +4119,12 @@
     "close": "Fermer la recherche"
   },
   "recall": {
-    "automaticNotice": "La recherche par le sens est activée avec {{host}}.",
     "meaningOffer": "Rechercher aussi par le sens avec {{host}}",
     "meaningDisclosure": "Envoie vos recherches, ainsi que les messages et les titres des salons non chiffrés, y compris les messages directs.",
     "turnMeaningOn": "Activer",
-    "turnMeaningOff": "Désactiver la recherche par le sens",
     "dismissMeaning": "Ignorer",
     "title": "Rechercher dans l’historique téléchargé",
-    "description": "La recherche par mots-clés est activée par défaut. Retrouvez les anciens messages et les titres de fils dans « Tout rechercher » à partir de l’historique sur cet appareil.",
+    "description": "« Tout rechercher » permet de retrouver les anciens messages et les titres de fils enregistrés sur cet appareil.",
     "off": "Désactivé",
     "keywords": "Mots-clés",
     "meaning": "Mots-clés + sens",
