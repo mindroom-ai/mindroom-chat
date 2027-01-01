@@ -1,7 +1,8 @@
+import { invalidateRecallSources, recallMutationStores } from './cacheStoreRecall';
 import type { IEvent } from 'matrix-js-sdk';
 import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
 import { countCacheProbe } from '../cacheProbe';
-import { notifyHistorySourceChange } from '../historyCacheChanges';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import {
   collectEmbeddedRelationEventIds,
   describeRawEventRevision,
@@ -72,12 +73,12 @@ const getAcceptedAttachmentOwner = (
 const writeAttachmentOwner = (
   transaction: IDBTransaction,
   owner: SnapshotAttachmentOwner,
-  pending?: Map<string, Promise<void>>
+  pending: Map<string, Promise<void>>
 ): void => {
   const write = () => replaceCachedAttachmentReferences(transaction, owner);
-  const previous = pending?.get(owner.eventId);
+  const previous = pending.get(owner.eventId);
   const result = previous ? previous.then(write) : write();
-  pending?.set(owner.eventId, result);
+  pending.set(owner.eventId, result);
   void result.catch(() => abortTransaction(transaction));
 };
 
@@ -147,7 +148,7 @@ type SchedulePutsOptions = {
   probeKey: 'roomEventPuts' | 'threadEventPuts';
   attachmentOwners: readonly SnapshotAttachmentOwner[];
   onComplete: (earliestPersistedEventId: string | undefined) => void;
-  onChanged?: (raw: Partial<IEvent>, previous?: Partial<IEvent>) => void;
+  onChanged: (raw: Partial<IEvent>, previous?: Partial<IEvent>) => void;
   onAttachmentOwner: (owner: SnapshotAttachmentOwner) => void;
 };
 
@@ -195,7 +196,7 @@ const scheduleEventPutsWithLedger = ({
         relationSnapshotMode
       );
       if (!arePlainValuesEqual(previous, eventRecord)) {
-        onChanged?.(eventRecord.rawEvent, previous?.rawEvent);
+        onChanged(eventRecord.rawEvent, previous?.rawEvent);
         countCacheProbe(probeKey);
         eventStore.put(eventRecord);
       }
@@ -282,7 +283,8 @@ export const runSaveRoomAndThreadBatchTxn = (
         META_STORE,
         EMBEDDED_EVENTS_STORE,
         ...attachmentScope.stores,
-        ...(hasEvents ? [ROOM_LEDGER_STORE] : []),
+        ...recallMutationStores(db),
+        ...(hasEvents || threadSaves.length ? [ROOM_LEDGER_STORE] : []),
       ],
       chunk ? 'save_room_events' : 'save_thread_events'
     );
@@ -433,13 +435,22 @@ export const runSaveRoomAndThreadBatchTxn = (
           if (!rootRevisionChanged(previous, raw)) return;
           if (raw.event_id) historyChanges.add(raw.event_id);
           const relation = raw.content?.['m.relates_to'];
-          if (relation?.rel_type === 'm.replace' && typeof relation.event_id === 'string')
+          if (
+            typeof relation?.event_id === 'string' &&
+            (relation.rel_type === 'm.replace' ||
+              (relation.rel_type === 'm.thread' &&
+                (raw.content?.['io.mindroom.thread_summary'] ||
+                  previous?.content?.['io.mindroom.thread_summary'])))
+          )
             historyChanges.add(relation.event_id);
         },
       });
     };
     const finish = () => {
       if (ledger && ledgerStore) ledger.finalize(ledgerStore);
+      void invalidateRecallSources(transaction, roomId, historyChanges).catch(() =>
+        abortTransaction(transaction)
+      );
       // A root may also be a reply. Reconcile owners in entry order, not IDB callback order.
       const pendingOwners = new Map<string, Promise<void>>();
       entries.forEach((save) =>
@@ -513,7 +524,7 @@ export const runSaveRoomAndThreadBatchTxn = (
       attachmentScope.schedule(transaction, scheduleBatch);
     };
     transaction.oncomplete = () => {
-      notifyHistorySourceChange(sessionId, { roomId, ids: [...historyChanges], coverageChanged });
+      notifyHistoryCacheChange(sessionId, { roomId, ids: [...historyChanges], coverageChanged });
       resolve([...changed]);
     };
     transaction.onabort = () =>

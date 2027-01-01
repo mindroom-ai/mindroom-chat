@@ -1,23 +1,28 @@
 // @vitest-environment jsdom
+import { recallRawEvidence } from '../event-store/cache/recallEvidence';
 import 'fake-indexeddb/auto';
 import { createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
 import { createElement, useMemo } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
-import { parseRecallQuery } from './recallIndex';
+import { parseRecallQuery, rankRecallVectors } from './recallIndex';
 import { useCommandPaletteRecall } from '../command-palette/useCommandPaletteRecall';
 import {
   reportCacheWriteError,
   resetCacheHealthForTesting,
 } from '../event-store/cache/cacheHealth';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import { readRecallVectorBlock, writeRecallVectors } from '../event-store/cache/recallRepository';
+import {
+  readRecallVectorBlock,
+  writeRecallVectors,
+  type CachedRecallVector,
+} from '../event-store/cache/recallRepository';
 import { captureCacheStoreWriteLease } from '../event-store/cache/db/cacheStoreDb';
 import { saveRoomEventsToCacheCommitted } from '../event-store/cache/db/cacheStoreSaves';
 import { clearRoomCachedContent } from '../event-store/cache/db/cacheEviction';
 import { purgeRecallVectors } from '../event-store/cache/db/cacheStoreRecall';
-import type { RecallEntry } from './recallHistory';
+import type { RecallEntry, RecallHistory } from './recallHistory';
 import { CALL_NOTES_KEY } from '../matrix/protocol/callRow';
 import { CALL_TRANSCRIPT_KEY } from '../matrix/protocol/callTranscript';
 import { projectRecallMessage } from './recallSources';
@@ -28,9 +33,13 @@ const createRuntime = (allowed: () => boolean, drift = vi.fn()) => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   const mx = createClient({ baseUrl: 'https://matrix.example' });
   const history = {
-    worker: { stop: vi.fn(), send: vi.fn() },
+    resolve: vi.fn(async () => new Map<string, RecallEntry>()),
+    semanticRooms: () => [],
+    semanticCandidates: async () => ({ entries: [], next: undefined }),
+    worker: { stop: vi.fn(), send: vi.fn<RecallHistory['worker']['send']>() },
     entries: new Map(),
     current: vi.fn(() => false),
+    semanticCurrent: vi.fn(() => false),
     evidence: vi.fn(),
   };
   const meaning = createRecallMeaning(mx, 'fixture', history, allowed, vi.fn(), drift);
@@ -45,6 +54,15 @@ const testProvider = (embed: RecallProvider['embed']): RecallProvider => ({
   dimensions: 2,
   maxBatch: 4,
   embed,
+});
+const storedVector = ({ roomId, key, stamp, sourceIds }: RecallEntry, revision = stamp) => ({
+  roomId,
+  key: JSON.stringify([key, 0]),
+  signature: 'fixture',
+  revision,
+  sourceIds,
+  vector: Int8Array.of(127, 0),
+  scale: 1 / 127,
 });
 const { recallRuntime } = vi.hoisted(() => ({ recallRuntime: vi.fn() }));
 vi.mock('./RecallFeature', () => ({ useRecallRuntime: recallRuntime }));
@@ -179,12 +197,24 @@ const documentRuntime = (session = 'fixture', durable = false) => {
     kind: 'message',
   };
   const history = {
+    resolve: async (keys: string[]): Promise<Map<string, RecallEntry>> =>
+      new Map(
+        keys.flatMap((key) =>
+          history.entries.has(key) ? [[key, history.entries.get(key)!] as const] : []
+        )
+      ),
+    semanticRooms: () => [entry.roomId],
+    semanticCandidates: vi
+      .fn<RecallHistory['semanticCandidates']>()
+      .mockResolvedValue({ entries: [], next: undefined }),
     entries: new Map([[entry.key, entry]]),
-    worker: { stop: vi.fn(), send: vi.fn() },
+    worker: { stop: vi.fn(), send: vi.fn<RecallHistory['worker']['send']>() },
     current: (candidate: RecallEntry): boolean => history.entries.get(candidate.key) === candidate,
+    semanticCurrent: (candidate: RecallEntry): boolean =>
+      !candidate.encrypted && history.current(candidate),
     evidence: vi.fn(async () => ({
       lease: captureCacheStoreWriteLease(session, entry.roomId),
-      proof: new Map([['$one', durable ? disk.recallRawEvidence(raw)! : 'proof']]),
+      proof: new Map([['$one', durable ? recallRawEvidence(raw)! : 'proof']]),
     })),
   };
   const changed = vi.fn();
@@ -233,6 +263,127 @@ it('embeds pending titles first and messages newest first', async () => {
   }
 });
 
+it.each(['visibility change', 'stale read failure'])(
+  'leaves admitted meaning results intact when a recent page walk is interrupted by a %s',
+  async (interruption) => {
+    const { runtime, entry, embed, history } = documentRuntime();
+    const candidate = { ...entry, key: 'new-candidate', text: 'New candidate prose' };
+    history.entries.set(candidate.key, candidate);
+    vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
+    vi.mocked(writeRecallVectors).mockResolvedValue(true);
+    history.semanticCandidates.mockResolvedValueOnce({ entries: [entry], next: undefined });
+    try {
+      await vi.advanceTimersByTimeAsync(700);
+      expect(runtime.status().count).toBe(1);
+      expect(embed).toHaveBeenCalledOnce();
+      type Page = Awaited<ReturnType<RecallHistory['semanticCandidates']>>;
+      let finish!: (page: Page) => void;
+      let reject!: (error: unknown) => void;
+      const second = new Promise<Page>((resolve, fail) => {
+        finish = resolve;
+        reject = fail;
+      });
+      history.semanticCandidates
+        .mockResolvedValueOnce({ entries: [candidate], next: [1, candidate.roomId, 1] })
+        .mockReturnValueOnce(second);
+      runtime.historyChanged();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(history.semanticCandidates).toHaveBeenCalledTimes(3);
+      if (interruption === 'visibility change') {
+        vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+        document.dispatchEvent(new Event('visibilitychange'));
+        finish({ entries: [], next: undefined });
+      } else {
+        history.entries.delete(candidate.key);
+        runtime.remove(candidate.key);
+        reject(new DOMException('Connection closed', 'InvalidStateError'));
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(runtime.status()).toMatchObject({ count: 1, ready: true, cacheLimited: false });
+      expect(embed).toHaveBeenCalledOnce();
+    } finally {
+      runtime.stop();
+    }
+  }
+);
+
+it.each(['first', 'second'])(
+  'keeps Related usable when the %s candidate page read fails and retries on reconnect',
+  async (page) => {
+    const { runtime, entry, embed, history } = documentRuntime();
+    const partial = { ...entry, key: 'partial', text: 'Partial result' };
+    const recovered = { ...entry, key: 'recovered', text: 'Recovered result' };
+    // A disk-only projection is evicted if a refresh incorrectly treats failure as exhaustion.
+    history.entries.delete(entry.key);
+    history.entries.set(partial.key, partial);
+    history.entries.set(recovered.key, recovered);
+    const current = history.current;
+    vi.spyOn(history, 'current').mockImplementation((row) => row === entry || current(row));
+    vi.spyOn(history, 'resolve').mockResolvedValue(new Map([[entry.key, entry]]));
+    vi.mocked(readRecallVectorBlock).mockResolvedValue({ rows: [] });
+    vi.mocked(writeRecallVectors).mockResolvedValue(true);
+    const score = { key: entry.key, start: 0, score: 1 };
+    history.worker.send.mockResolvedValue({ id: 0, scores: [score] });
+    history.semanticCandidates.mockResolvedValueOnce({ entries: [entry], next: undefined });
+    try {
+      await vi.advanceTimersByTimeAsync(700);
+      expect(runtime.status().count).toBe(1);
+      const cursor: Awaited<ReturnType<RecallHistory['semanticCandidates']>>['next'] = [
+        1,
+        partial.roomId,
+        1,
+      ];
+      if (page === 'second') {
+        history.semanticCandidates.mockResolvedValueOnce({ entries: [partial], next: cursor });
+      }
+      history.semanticCandidates.mockRejectedValueOnce(
+        new DOMException('Connection closed', 'InvalidStateError')
+      );
+      runtime.historyChanged();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(history.semanticCandidates).toHaveBeenLastCalledWith(
+        page === 'second' ? cursor : undefined
+      );
+      expect(runtime.status()).toMatchObject({
+        ready: true,
+        state: undefined,
+        count: 1,
+        cacheLimited: true,
+      });
+      expect(embed).toHaveBeenCalledOnce();
+      const signal = new AbortController().signal;
+      const vector = await runtime.query('A related question', signal);
+      expect(vector).toEqual(Float32Array.of(1, 0));
+      vi.mocked(readRecallVectorBlock).mockClear();
+      const publish = vi.fn();
+      await runtime.rank(vector!, signal, publish);
+      expect(publish).toHaveBeenCalledExactlyOnceWith([score], new Map([[entry.key, entry]]));
+      expect(readRecallVectorBlock).not.toHaveBeenCalled();
+
+      history.semanticCandidates.mockClear();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(history.semanticCandidates).not.toHaveBeenCalled();
+      history.semanticCandidates.mockResolvedValueOnce({
+        entries: [entry, recovered],
+        next: undefined,
+      });
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(700);
+      expect(history.semanticCandidates).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(embed).toHaveBeenCalledTimes(3);
+      expect(embed).toHaveBeenLastCalledWith(
+        'document',
+        [recovered.text],
+        expect.any(AbortSignal),
+        expect.any(Function)
+      );
+      expect(runtime.status()).toMatchObject({ ready: true, count: 2, cacheLimited: false });
+    } finally {
+      runtime.stop();
+    }
+  }
+);
+
 it('does not embed encrypted messages or titles alongside an eligible unencrypted message', async () => {
   const { runtime, entry, embed, history } = documentRuntime();
   const encrypted = [
@@ -270,22 +421,9 @@ it.each([429, 503])(
     const previous = { ...entry, key: 'previous', eventId: '$previous' };
     history.entries.set(previous.key, previous);
     const score = { key: previous.key, start: 0, score: 1 };
-    history.worker.send.mockResolvedValue({ scores: [score] });
+    history.worker.send.mockResolvedValue({ id: 0, scores: [score] });
     vi.mocked(readRecallVectorBlock).mockImplementation(async (_session, request) => ({
-      rows:
-        typeof request === 'string'
-          ? [
-              {
-                roomId: entry.roomId,
-                key: JSON.stringify([previous.key, 0]),
-                revision: previous.stamp,
-                signature: 'fixture',
-                sourceIds: previous.sourceIds,
-                vector: Int8Array.of(127, 0),
-                scale: 1 / 127,
-              },
-            ]
-          : [],
+      rows: typeof request === 'string' ? [storedVector(previous)] : [],
     }));
     type VectorBatch = Awaited<ReturnType<typeof embed>>;
     let rejectDocument!: (error: unknown) => void;
@@ -318,7 +456,7 @@ it.each([429, 503])(
       expect(runtime.status()).toMatchObject({ ready: true, state: undefined });
       const publish = vi.fn();
       await runtime.rank(vector!, signal, publish);
-      expect(publish).toHaveBeenLastCalledWith([score]);
+      expect(publish).toHaveBeenLastCalledWith([score], new Map([[previous.key, previous]]));
       await vi.advanceTimersByTimeAsync(4_999);
       expect(embed).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1);
@@ -476,15 +614,7 @@ it.each(['purge', 'clear'] as const)(
     const rows = async () => (await disk.readRecallVectorBlock(session, entry.roomId)).rows;
     try {
       await saveRoomEventsToCacheCommitted(session, entry.roomId, [raw]);
-      const stored = {
-        roomId: entry.roomId,
-        key: JSON.stringify([entry.key, 0]),
-        signature: 'fixture',
-        revision: entry.stamp,
-        sourceIds: entry.sourceIds,
-        vector: Int8Array.of(127, 0),
-        scale: 1 / 127,
-      };
+      const stored = storedVector(entry);
       const { lease, proof } = await history.evidence();
       await disk.writeRecallVectors(session, entry.roomId, lease, proof, [stored], () => true);
       put(entry);
@@ -541,19 +671,7 @@ it('does not score a cold page read for a dropped projection even if identical c
     const replacement = { ...entry };
     history.entries.set(entry.key, replacement);
     runtime.put(replacement);
-    resolve({
-      rows: [
-        {
-          roomId: entry.roomId,
-          key: JSON.stringify([entry.key, 0]),
-          signature: 'fixture',
-          revision: entry.stamp,
-          sourceIds: entry.sourceIds,
-          vector: Int8Array.of(127, 0),
-          scale: 1 / 127,
-        },
-      ],
-    });
+    resolve({ rows: [storedVector(entry)] });
     await ranking;
     expect(history.worker.send).not.toHaveBeenCalled();
   } finally {
@@ -564,17 +682,7 @@ it('does not score a cold page read for a dropped projection even if identical c
 it('does not score a disk vector with an older revision of the current passage', async () => {
   const { runtime, entry, history } = documentRuntime();
   vi.mocked(readRecallVectorBlock).mockResolvedValueOnce({
-    rows: [
-      {
-        roomId: entry.roomId,
-        key: JSON.stringify([entry.key, 0]),
-        signature: 'fixture',
-        revision: 'superseded',
-        sourceIds: entry.sourceIds,
-        vector: Int8Array.of(127, 0),
-        scale: 1 / 127,
-      },
-    ],
+    rows: [storedVector(entry, 'superseded')],
   });
   try {
     await runtime.rank(Float32Array.of(1, 0), new AbortController().signal, vi.fn());
@@ -593,15 +701,7 @@ it('reclaims a page of unchanged disk passages in one read before the next dispa
   const { runtime, entry, embed, history } = documentRuntime();
   const batch = Array.from({ length: 12 }, (_, i) => ({ ...entry, key: `entry-${i}` }));
   vi.mocked(readRecallVectorBlock).mockResolvedValue({
-    rows: batch.map(({ roomId, key, stamp, sourceIds }) => ({
-      roomId,
-      key: JSON.stringify([key, 0]),
-      signature: 'fixture',
-      revision: stamp,
-      sourceIds,
-      vector: Int8Array.of(127, 0),
-      scale: 1 / 127,
-    })),
+    rows: batch.map((item) => storedVector(item)),
   });
   try {
     batch.forEach((item) => {
@@ -615,6 +715,143 @@ it('reclaims a page of unchanged disk passages in one read before the next dispa
       batch.map(({ roomId, key }) => [roomId, JSON.stringify([key, 0])])
     );
     expect(embed).not.toHaveBeenCalled();
+  } finally {
+    runtime.stop();
+  }
+});
+
+const pagedDocuments = (size: number, embedded: number) => {
+  const { runtime, entry, history } = documentRuntime();
+  let entries = Array.from({ length: size }, (_, i) => ({
+    ...entry,
+    key: `disk-${i}`,
+    text: `Disk message ${i}`,
+    timestamp: size - i,
+  }));
+  const rows = new Map<string, CachedRecallVector>(
+    entries.slice(0, embedded).map((entry) => {
+      const row = storedVector(entry);
+      return [row.key, row];
+    })
+  );
+  // Simulate a room epoch: disk hydration returns fresh objects for identical stamps.
+  let current = new Set(entries);
+  vi.spyOn(history, 'current').mockImplementation((entry) => current.has(entry));
+  vi.spyOn(history, 'resolve').mockImplementation(async (keys) => {
+    const wanted = new Set(keys);
+    return new Map(entries.filter(({ key }) => wanted.has(key)).map((entry) => [entry.key, entry]));
+  });
+  history.semanticCandidates.mockImplementation(async (before) => {
+    const offset = before?.[0] ?? 0;
+    const page = entries.slice(offset, offset + 24);
+    return { entries: page, next: page.length === 24 ? [offset + 24, entry.roomId, 0] : undefined };
+  });
+  vi.mocked(readRecallVectorBlock).mockImplementation(async (_session, request) => ({
+    rows:
+      typeof request === 'string'
+        ? [...rows.values()]
+        : request.flatMap(([, key]) => {
+            const row = rows.get(key);
+            return row ? [row] : [];
+          }),
+  }));
+  vi.mocked(writeRecallVectors).mockImplementation(
+    async (_session, _room, _lease, _proof, batch) => {
+      batch.forEach((row) => rows.set(row.key, row));
+      return true;
+    }
+  );
+  const embed = vi.fn<RecallProvider['embed']>(async (_kind, texts) =>
+    texts.map(() => Float32Array.of(1, 0))
+  );
+  runtime.ready({ ...testProvider(embed), maxBatch: 16 });
+  return {
+    runtime,
+    embed,
+    renewEpoch: () => {
+      entries = entries.map((entry) => ({ ...entry }));
+      current = new Set(entries);
+      runtime.historyChanged();
+    },
+    revise: (i: number) => {
+      const entry = entries[i]!;
+      runtime.remove(entry.key);
+      rows.delete(storedVector(entry).key);
+      current.delete(entry);
+      entries[i] = { ...entry, stamp: 'revised', text: 'New text after edit' };
+      current.add(entries[i]);
+      runtime.historyChanged();
+    },
+  };
+};
+
+it.each([0, 144])(
+  're-admits the unfinished document after unrelated epoch churn (%i newer reusable passages)',
+  async (embedded) => {
+    const { runtime, embed, renewEpoch } = pagedDocuments(embedded + 17, embedded);
+    try {
+      await vi.advanceTimersByTimeAsync(embedded ? 10_700 : 700);
+      expect(embed).toHaveBeenCalledOnce();
+      expect(embed.mock.calls[0]?.[1]).toHaveLength(16);
+      renewEpoch();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(embed).toHaveBeenCalledTimes(2);
+      expect(embed.mock.calls[1]?.[1]).toEqual([`Disk message ${embedded + 16}`]);
+      expect(runtime.status().count).toBe(embedded + 17);
+    } finally {
+      runtime.stop();
+    }
+  }
+);
+
+it.each([144, 145])(
+  'keeps %i verified chunks in coverage when the disk window rotates',
+  async (size) => {
+    const { runtime, embed, revise } = pagedDocuments(size, size);
+    try {
+      await vi.advanceTimersByTimeAsync(700);
+      expect(runtime.status().count).toBe(144);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(embed).not.toHaveBeenCalled();
+      expect(runtime.status().count).toBe(size);
+      revise(0);
+      expect(runtime.status().count).toBe(size - 1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(embed.mock.calls[0]?.[1]).toEqual(['New text after edit']);
+      expect(runtime.status().count).toBe(size);
+    } finally {
+      runtime.stop();
+    }
+  }
+);
+
+it('publishes unchanged winners when a slow disk scan overlaps unrelated saves', async () => {
+  const { runtime, entry, history } = documentRuntime();
+  const neighbor = { ...entry, key: 'unrelated' };
+  history.entries.set(neighbor.key, neighbor);
+  let finish!: (page: Awaited<ReturnType<typeof readRecallVectorBlock>>) => void;
+  vi.mocked(readRecallVectorBlock).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    })
+  );
+  history.worker.send.mockImplementation(async (work) =>
+    work.action === 'score'
+      ? { id: 0, scores: rankRecallVectors(work.query, work.block, work.previous) }
+      : undefined
+  );
+  try {
+    const publish = vi.fn();
+    const ranking = runtime.rank(Float32Array.of(1, 0), new AbortController().signal, publish);
+    history.entries.delete(neighbor.key);
+    runtime.remove(neighbor.key);
+    runtime.historyChanged();
+    finish({ rows: [storedVector(entry)] });
+    await ranking;
+    expect(publish).toHaveBeenCalledExactlyOnceWith(
+      [{ key: entry.key, start: 0, score: 1 }],
+      new Map([[entry.key, entry]])
+    );
   } finally {
     runtime.stop();
   }

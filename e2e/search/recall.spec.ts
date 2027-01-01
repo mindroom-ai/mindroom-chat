@@ -266,21 +266,6 @@ for (const tab of ['All', 'Messages'] as const) {
             }
           );
         }
-        override postMessage(
-          data: unknown,
-          transfer: Transferable[] | StructuredSerializeOptions = {}
-        ) {
-          const send = () => {
-            if (Array.isArray(transfer)) super.postMessage(data, transfer);
-            else super.postMessage(data, transfer);
-          };
-          if (
-            (data as { action?: string })?.action === 'score' &&
-            !document.documentElement.dataset.releaseRecall
-          )
-            document.addEventListener('release-recall-blocks', send, { once: true });
-          else send();
-        }
       };
     });
     const query = 'blue spark';
@@ -290,7 +275,11 @@ for (const tab of ['All', 'Messages'] as const) {
       recallEvent(`$background_${i}`, `Sample background entry ${i}`, i)
     );
     const newest = recallEvent('$newest', 'The blue spark appeared later.', fill.length);
-    const fixture = await setupRecallFixture(page, 12, { downloaded: [kept, under, ...fill] });
+    const fixture = await setupRecallFixture(page, 12, {
+      downloaded: [kept, under, ...fill],
+      // Delay Meaning without blocking keyword work on the shared worker.
+      holdQuery: query,
+    });
     try {
       const endpoint = await fixture.provider(browserName === 'webkit');
       await page.goto(`/home/${encodeURIComponent(RECALL_ROOM)}`);
@@ -331,10 +320,7 @@ for (const tab of ['All', 'Messages'] as const) {
       const readCount = async (name: string) =>
         Number(await page.locator('html').getAttribute(name));
       const batches = await readCount('data-recall-batches');
-      await page.evaluate(() => {
-        document.documentElement.dataset.releaseRecall = 'true';
-        document.dispatchEvent(new Event('release-recall-blocks'));
-      });
+      fixture.releaseQuery();
       fixture.pushEvent(newest);
       await expect.poll(() => readCount('data-recall-batches')).toBeGreaterThan(batches);
       await expect.poll(() => readCount('data-recall-blocks')).toBeGreaterThan(1);

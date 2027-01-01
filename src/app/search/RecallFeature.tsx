@@ -1,20 +1,27 @@
-import { useCallback, useEffect, useEffectEvent, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
-import { listSessions, subscribeToSessionStore } from '../matrix/session/sessions';
+import { hasStoredSessionLogin, subscribeToSessionStore } from '../matrix/session/sessions';
 import { useRoomRoutingRevision } from '../computer/useRoomMindroomServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
 import { purgeRecallVectors } from '../event-store/cache/eventRepository';
+import { eraseRecallKeywords } from '../event-store/cache/recallRepository';
 import { startRecallHistory, type RecallHistory } from './recallHistory';
 import { createRecallMeaning, type RecallMeaning } from './recallMeaning';
 import {
+  getRecallConsentRevision,
+  getRecallKeywordGeneration,
   getRecallSettings,
-  recallSessionId,
   hasLegacyRecallReservation,
+  recallKeywordConsent,
+  recallSessionId,
   setRecallSettings,
+  shouldEraseRecallKeywords,
+  useRecallConsentRevision,
+  useRecallKeywordGeneration,
   useRecallSettings,
   type RecallApproval,
 } from './recallSettings';
@@ -29,11 +36,10 @@ export type RecallRuntime = {
   history: RecallHistory;
   meaning?: RecallMeaning;
 };
+const hasStoredRecallLogin = (mx: MatrixClient, session: string) =>
+  hasStoredSessionLogin(session, mx.getDeviceId());
 export const hasRecallLogin = (mx: MatrixClient, session: string) =>
-  !isClientDeactivated(mx) &&
-  listSessions().some(
-    (login) => login.sessionId === session && login.deviceId === mx.getDeviceId()
-  );
+  !isClientDeactivated(mx) && hasStoredRecallLogin(mx, session);
 const runtimes = new WeakMap<MatrixClient, RecallRuntime>();
 const revisions = new WeakMap<MatrixClient, number>();
 const runtimeRevisions = new WeakMap<MatrixClient, number>();
@@ -179,20 +185,48 @@ export function RecallFeature() {
   const mx = useMatrixClient();
   const session = recallSessionId(mx);
   const settings = useRecallSettings(session);
+  const consentRevision = useRecallConsentRevision(session);
+  const generation = useRecallKeywordGeneration(session);
+  const started = useRef<MatrixClient | undefined>(undefined);
   // This lifecycle owner does not render history entries or coverage.
   const { runtime } = useRecallSnapshot(mx, runtimeRevisions);
-  const enabled = settings.mode !== 'off';
   const approval = settings.mode === 'meaning' ? settings.approval : undefined;
   const { origins, pending } = useRecallOrigins(approval?.kind === 'mindroom');
   useEffect(() => {
-    if (!session || !enabled || !hasRecallLogin(mx, session)) return;
+    if (!session) return;
+    const currentChoice = () =>
+      getRecallConsentRevision(session) === consentRevision &&
+      getRecallKeywordGeneration(session) === generation &&
+      hasStoredRecallLogin(mx, session);
+    if (generation === null) {
+      // Fresh or unreadable preferences must not open the cache just to clear nothing.
+      // If indexing previously ran, losing the preference is also a revocation.
+      if (started.current === mx || shouldEraseRecallKeywords(session))
+        // Erasure belongs to the saved login, which can outlive this client during a switch.
+        void eraseRecallKeywords(session, currentChoice).catch(() => undefined);
+      return;
+    }
+    const current = () => !isClientDeactivated(mx) && currentChoice();
+    if (!current()) return;
+    started.current = mx;
     const history = startRecallHistory(
       mx,
       session,
-      () => publishRecall(mx, 'history'),
+      () => {
+        publishRecall(mx, 'history');
+        runtimes.get(mx)?.meaning?.historyChanged();
+      },
       (entry) => runtimes.get(mx)?.meaning?.put(entry),
       (key) => runtimes.get(mx)?.meaning?.remove(key),
-      () => scanRoom()
+      () => scanRoom(),
+      {
+        current,
+        persisted: () => {
+          const consent = recallKeywordConsent(session);
+          return generation === undefined || generation === consent ? consent : undefined;
+        },
+      },
+      (keys) => runtimes.get(mx)?.meaning?.promote(keys)
     );
     runtimes.set(mx, { history });
     notifyRecall(mx);
@@ -211,7 +245,7 @@ export function RecallFeature() {
       unlisten();
       clear();
     };
-  }, [enabled, mx, session]);
+  }, [consentRevision, generation, mx, session]);
   useEffect(() => {
     const previous = previousApproval.get(mx);
     const changed =
@@ -225,7 +259,7 @@ export function RecallFeature() {
     if (approved.get(mx)?.approval !== approval) approved.delete(mx);
     if (approval) previousApproval.set(mx, approval);
     else previousApproval.delete(mx);
-  }, [approval, mx, session, settings]);
+  }, [approval, consentRevision, mx, session, settings]);
   const routed = approval?.kind === 'custom' || origins.includes(approval?.destination ?? '');
   useRecallMeaning(mx, runtime, session, approval, routed, pending && !routed);
   return null;

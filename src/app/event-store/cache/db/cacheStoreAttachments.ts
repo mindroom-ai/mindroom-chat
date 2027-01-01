@@ -1,3 +1,4 @@
+import { invalidateRecallSources, recallMutationStores } from './cacheStoreRecall';
 import type { IEvent } from 'matrix-js-sdk';
 import { randomUuid } from '../../../lib/randomUuid';
 import { compareEventRevisions, describeRawEventRevision } from '../../../matrix/eventRevision';
@@ -148,7 +149,14 @@ const putAttachmentTransaction = async (
   options: CacheAttachmentWriteOptions,
   writeLease: CacheStoreWriteLease
 ): Promise<boolean> => {
-  const transaction = db.transaction([ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE], 'readwrite');
+  const transaction = db.transaction(
+    [
+      ATTACHMENTS_STORE,
+      ATTACHMENT_REFERENCES_STORE,
+      ...(options.essential ? [...recallMutationStores(db), ROOM_LEDGER_STORE] : []),
+    ],
+    'readwrite'
+  );
   const done = transactionComplete(transaction);
   const abortTransaction = () => {
     try {
@@ -173,16 +181,13 @@ const putAttachmentTransaction = async (
       await done;
       return false;
     }
+    const sameRevision = (row: CachedAttachmentReferenceRecord) =>
+      row.roomId === options.roomId &&
+      row.eventId === options.eventId &&
+      row.revisionTs === options.revisionTs &&
+      (row.revisionId ?? '') === (options.revisionId ?? '');
     const written =
-      !options.eventId ||
-      references.some(
-        (row) =>
-          row.roomId === options.roomId &&
-          row.eventId === options.eventId &&
-          row.revisionTs === options.revisionTs &&
-          (row.revisionId ?? '') === (options.revisionId ?? '') &&
-          !row.redacted
-      );
+      !options.eventId || references.some((row) => sameRevision(row) && !row.redacted);
     if (written) {
       const now = Date.now();
       const record: CachedAttachmentRecord = {
@@ -200,13 +205,7 @@ const putAttachmentTransaction = async (
         updatedAt: now,
         status:
           record.byteLength <= (row.maxBytes ?? Infinity) &&
-          (!row.essential ||
-            row.status === 'cached' ||
-            (options.essential &&
-              row.roomId === options.roomId &&
-              row.eventId === options.eventId &&
-              row.revisionTs === options.revisionTs &&
-              (row.revisionId ?? '') === (options.revisionId ?? '')))
+          (!row.essential || row.status === 'cached' || (options.essential && sameRevision(row)))
             ? 'cached'
             : 'missing',
       }));
@@ -236,6 +235,18 @@ const putAttachmentTransaction = async (
       blobs.put(record);
       // Existing bodies keep their byte length, but can move across index pages.
       adjustAttachmentBytesSummary(blobs, previous ? 0 : record.byteLength, previous ? 0 : 1);
+      if (
+        options.essential &&
+        options.roomId &&
+        options.eventId &&
+        references.some(
+          (ref) =>
+            ref.roomId === options.roomId &&
+            ref.eventId === options.eventId &&
+            ref.status !== 'cached'
+        )
+      )
+        await invalidateRecallSources(transaction, options.roomId, new Set([options.eventId]));
     }
     await done;
     if (written) noteEvictionAttachmentMutation(db);
@@ -279,33 +290,34 @@ export const putCachedAttachment = async (
   }
 };
 
+/** Read bytes and references from one snapshot; only a successful miss returns undefined. */
+export const loadCachedAttachmentWithReferences = async (sessionId: string, mxcUri: string) => {
+  if (isAttachmentAccountingKey(mxcUri)) return undefined;
+  const db = await openCacheStore(sessionId);
+  if (!db) throw new Error('Attachment cache unavailable');
+  const transaction = db.transaction([ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE], 'readonly');
+  const attachment = transaction.objectStore(ATTACHMENTS_STORE).get(mxcUri);
+  const references = transaction
+    .objectStore(ATTACHMENT_REFERENCES_STORE)
+    .index(ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX)
+    .getAll(mxcUri);
+  const [record, refs] = await Promise.all([
+    requestResult(attachment) as Promise<CachedAttachmentRecord | undefined>,
+    requestResult(references) as Promise<CachedAttachmentReferenceRecord[]>,
+    transactionComplete(transaction),
+  ]);
+  return record && { ...record, references: refs };
+};
+
 export const getCachedAttachmentMetadata = async (
   sessionId: string,
   mxcUri: string
 ): Promise<CachedAttachmentMetadata | undefined> => {
-  if (isAttachmentAccountingKey(mxcUri)) return undefined;
   try {
-    const db = await openCacheStore(sessionId);
-    if (!db) return undefined;
-    const transaction = db.transaction(
-      [ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE],
-      'readonly'
-    );
-    const attachmentRequest = transaction.objectStore(ATTACHMENTS_STORE).get(mxcUri);
-    const referenceRequest = transaction
-      .objectStore(ATTACHMENT_REFERENCES_STORE)
-      .index(ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX)
-      .getAll(mxcUri);
-    const [record, references] = await Promise.all([
-      requestResult(attachmentRequest),
-      requestResult(referenceRequest),
-    ]);
-    if (!record) return undefined;
-    const { bytes: _bytes, ...metadata } = record as CachedAttachmentRecord;
-    return {
-      ...metadata,
-      references: references as CachedAttachmentReferenceRecord[],
-    };
+    const raw = await loadCachedAttachmentWithReferences(sessionId, mxcUri);
+    if (!raw) return undefined;
+    const { bytes: _bytes, ...metadata } = raw;
+    return metadata;
   } catch {
     return undefined;
   }

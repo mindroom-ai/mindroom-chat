@@ -1,6 +1,7 @@
 /** Client-wide owner of live cache writes and offline history. Live mode survives reconnects. */
 import {
   ClientEvent,
+  EventType,
   RoomEvent,
   RoomStateEvent,
   MatrixEventEvent,
@@ -18,10 +19,21 @@ import type {
 } from 'matrix-js-sdk';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
+import {
+  clearRecallMembershipLosses,
+  discardRecallRoom,
+  purgeRecallVectors,
+  readRecallMembershipLosses,
+} from '../cache/db/cacheStoreRecall';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
-import { purgeRecallVectors } from '../cache/db/cacheStoreRecall';
+import { scrubConfirmedSyncRedaction } from '../cache/db/cacheStoreSaves';
 import { matchesEnum } from '../../lib/matchesEnum';
-import { createSessionId } from '../../matrix/session/sessions';
+import {
+  createSessionId,
+  hasStoredSessionLogin,
+  listSessions,
+} from '../../matrix/session/sessions';
+import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import {
   getCacheStoreByteBudget,
   noteRoomOpened,
@@ -31,6 +43,7 @@ import {
   subscribeCacheStoreRevocation,
   captureCacheStoreWriteLease,
 } from '../cache/db';
+import { activeSyncEngines } from './activeSyncEngines';
 import { createEngineWriteThrough, type EngineWriteThrough } from './engineWriteThrough';
 import { createEngineGapTracker, type EngineGapTracker } from './engineGapTracker';
 import { createEnginePersistFacade, type EnginePersistFacade } from './enginePersistFacade';
@@ -47,10 +60,8 @@ import type { OfflineConnection } from './offlineConnection';
 
 const LIVE_SYNC_STATES: ReadonlySet<string> = new Set(['PREPARED', 'SYNCING', 'CATCHUP']);
 
-const activeEngineStops = new WeakMap<MatrixClient, () => void>();
-
 export const stopSyncEngineForClient = (mx: MatrixClient): void => {
-  activeEngineStops.get(mx)?.();
+  activeSyncEngines.get(mx)?.stop();
 };
 
 const isLiveSyncState = (state?: SyncState | null): boolean =>
@@ -122,7 +133,8 @@ export const createSyncEngine = ({
   subscribePrefetchConfig,
   connection,
 }: CreateSyncEngineOptions): SyncEngine => {
-  const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
+  const userId = mx.getSafeUserId();
+  const sessionId = createSessionId(mx.getHomeserverUrl(), userId);
 
   const effectiveScheduler = scheduler ?? createBackfillScheduler({ mx });
   const effectivePersist = persist ?? createEnginePersistFacade({ sessionId });
@@ -193,6 +205,23 @@ export const createSyncEngine = ({
     writeThrough ?? createEngineWriteThrough({ sessionId, persist: liveWriteQueue.enqueue });
 
   let started = false;
+  let unsubscribeDrain: (() => void) | undefined;
+  const loginCurrent = () => hasStoredSessionLogin(sessionId, mx.getDeviceId());
+  const canInvalidate = () => started || (!!unsubscribeDrain && loginCurrent());
+  const activeLoginCurrent = () => {
+    // A missing record or device is not evidence that another login owns the cache.
+    const login = listSessions().find((login) => login.sessionId === sessionId);
+    if (!login) return true;
+    const deviceId = mx.getDeviceId();
+    return !deviceId || login.deviceId === deviceId;
+  };
+  const discardLostRoom = (roomId: string, allThreads: boolean) => {
+    const existingOnly = !started;
+    const current = existingOnly ? loginCurrent : activeLoginCurrent;
+    if ((existingOnly && !unsubscribeDrain) || !current()) return;
+    void discardRecallRoom(sessionId, roomId, true, current, existingOnly).catch(() => undefined);
+    if (allThreads) void discardAllThreadsRoom(sessionId, roomId, current, existingOnly);
+  };
   let liveMode = false;
   let unsubscribePrefetchConfig: (() => void) | undefined;
   let forgetEncryptedRoomCheck: (() => void) | undefined;
@@ -216,7 +245,78 @@ export const createSyncEngine = ({
     }
   };
 
-  const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current) => {
+  type MembershipCheckReason = 'event' | 'retry' | 'observed';
+  let membership: ReturnType<typeof membershipRecheck> | undefined;
+  const membershipRecheck = () => {
+    let pending = false;
+    let again: Exclude<MembershipCheckReason, 'retry'> | undefined;
+    let retry = false;
+    const attempted = new Map<string, string>();
+    const active = () => membership?.check === check && activeLoginCurrent();
+    const verify = async (onlyNew: boolean) => {
+      const losses = await readRecallMembershipLosses(sessionId);
+      if (!active() || !losses?.length) return;
+      const joined = new Map<string, Room>();
+      const asked = losses.filter(({ roomId, generation }) => {
+        if (onlyNew && attempted.get(roomId) === generation) return false;
+        const room = mx.getRoom(roomId);
+        if (!room || !matchesEnum(room.getMyMembership(), KnownMembership.Join)) return false;
+        attempted.set(roomId, generation);
+        joined.set(roomId, room);
+        return true;
+      });
+      if (!asked.length) return;
+      retry = false;
+      const { joined_rooms } = await mx.getJoinedRooms();
+      const confirmed = new Set(joined_rooms);
+      await clearRecallMembershipLosses(
+        sessionId,
+        asked.filter(({ roomId }) => confirmed.has(roomId)),
+        (roomId) =>
+          active() &&
+          mx.getRoom(roomId) === joined.get(roomId) &&
+          matchesEnum(joined.get(roomId)?.getMyMembership(), KnownMembership.Join)
+      );
+    };
+    const check = (reason: MembershipCheckReason = 'event') => {
+      if (!active() || (reason === 'retry' && !retry)) return;
+      if (pending) {
+        if (again !== 'event') again = reason === 'observed' ? reason : 'event';
+        return;
+      }
+      if (reason !== 'observed') retry = false;
+      pending = true;
+      // One transient failure can retry on the next real batch without polling.
+      void verify(reason === 'observed')
+        .catch(() => {
+          retry = reason !== 'retry';
+        })
+        .finally(() => {
+          pending = false;
+          if (again && active()) {
+            const reason = again;
+            again = undefined;
+            check(reason);
+          }
+        });
+    };
+    const observeRecallLoss = (roomId: string, generation: string) => {
+      if (
+        attempted.get(roomId) !== generation &&
+        mx.getSyncState() === SyncState.Syncing &&
+        matchesEnum(mx.getRoom(roomId)?.getMyMembership(), KnownMembership.Join)
+      )
+        check('observed');
+    };
+    const observeJoin = (roomId: string) => {
+      if (attempted.delete(roomId)) check('observed');
+    };
+    return { check, observeRecallLoss, observeJoin };
+  };
+
+  const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current, previous, data) => {
+    if (current === SyncState.Syncing && data?.nextSyncToken)
+      membership?.check(previous === current ? 'retry' : 'event');
     const enteredLiveMode = !liveMode && isLiveSyncState(current);
     if (enteredLiveMode) liveMode = true;
     const prepared = current === SyncState.Prepared;
@@ -241,9 +341,10 @@ export const createSyncEngine = ({
         matchesEnum(current, KnownMembership.Leave) ||
         matchesEnum(current, KnownMembership.Ban))
     ) {
-      purgeRoomVectors(room.roomId);
-      if (wasJoined) void discardAllThreadsRoom(sessionId, room.roomId);
+      discardLostRoom(room.roomId, wasJoined);
     }
+    if (!started) return;
+    if (isJoined && !wasJoined && mx.getSyncState() === SyncState.Syncing) membership?.check();
     if (liveMode && isJoined !== wasJoined) offline.recheck();
   };
 
@@ -294,29 +395,61 @@ export const createSyncEngine = ({
   // leaves out, stayed in the cache. The sync announces every event once the room has taken it; an
   // edit or a redaction then on no timeline is persisted from here.
   const handleUnplacedEvent = (event: MatrixEvent) => {
-    if (!liveMode || event.status) return;
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     const eventId = event.getId();
     if (!room || !eventId) return;
-    if (!event.isRedaction() && event.getRelation()?.rel_type !== RelationType.Replace) return;
+    const redaction = event.isRedaction();
+    // The SDK announces every confirmed sync redaction here, including those placed on a timeline.
+    // The negative write must not depend on placement, the live queue or the engine staying active.
+    if (redaction && event.status === null && (started || unsubscribeDrain) && loginCurrent()) {
+      const redactedId = event.getAssociatedId();
+      const target = started && redactedId ? room.findEventById(redactedId) : undefined;
+      const tombstone =
+        target?.isRedacted() && !matchesEnum(target.getType(), EventType.Reaction)
+          ? target.event
+          : undefined;
+      void scrubConfirmedSyncRedaction(
+        sessionId,
+        room.roomId,
+        event.event,
+        tombstone,
+        loginCurrent
+      );
+    }
+    if (!started || !liveMode || event.status) return;
+    if (!redaction && event.getRelation()?.rel_type !== RelationType.Replace) return;
     if (findPlacedEvent(room, eventId)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     dispatchTimelineWrite(event, room);
   };
 
-  const purgeRoomVectors = (roomId: string) => {
-    void purgeRecallVectors(sessionId, roomId).catch(() => undefined);
-  };
-  const scrubEncryptedRoom = (roomId: string) => {
-    void scrubAllThreadsPlaintext(sessionId, roomId);
-    purgeRoomVectors(roomId);
-  };
-
-  const handleEncryptionState = (event: MatrixEvent, state: RoomState) => {
+  const handleRoomState = (event: MatrixEvent, state: RoomState, previous: MatrixEvent | null) => {
     if (matchesEnum(event.getType(), StateEvent.RoomEncryption) && event.getStateKey() === '') {
-      scrubEncryptedRoom(state.roomId);
+      if (canInvalidate())
+        void scrubAllThreadsPlaintext(sessionId, state.roomId, started ? undefined : loginCurrent);
+      return;
     }
+    if (!started) return;
+    const id = event.getId();
+    if (
+      !id ||
+      previous?.getId() === id ||
+      event.status ||
+      !matchesEnum(event.getType(), StateEvent.RoomMember) ||
+      event.getStateKey() !== userId ||
+      !matchesEnum(event.getContent().membership, KnownMembership.Join) ||
+      mx.getSyncState() !== SyncState.Syncing
+    )
+      return;
+    // Sync can fold a leave and rejoin into one current-state update without a membership transition.
+    const room = mx.getRoom(state.roomId);
+    if (
+      room?.currentState === state &&
+      matchesEnum(room.getMyMembership(), KnownMembership.Join) &&
+      state.getStateEvents(StateEvent.RoomMember, userId) === event
+    )
+      membership?.observeJoin(state.roomId);
   };
 
   const handleDecrypted = (event: MatrixEvent) => {
@@ -382,9 +515,17 @@ export const createSyncEngine = ({
   const trackedRooms = new Map<string, Room>();
   const trackRoom = (room: Room) => {
     const before = trackedRooms.get(room.roomId);
-    if (before && before !== room) purgeRoomVectors(room.roomId);
+    if (before && before !== room)
+      void purgeRecallVectors(sessionId, room.roomId).catch(() => undefined);
     trackedRooms.set(room.roomId, room);
-    if (before !== room && room.hasEncryptionStateEvent?.()) scrubEncryptedRoom(room.roomId);
+    if (
+      before !== room &&
+      matchesEnum(room.getMyMembership?.(), KnownMembership.Join) &&
+      mx.getSyncState() === SyncState.Syncing
+    )
+      membership?.check();
+    if (before !== room && room.hasEncryptionStateEvent?.())
+      void scrubAllThreadsPlaintext(sessionId, room.roomId);
   };
   const clearKnownRoomEvents = (roomId?: string) => {
     if (roomId !== undefined) {
@@ -395,20 +536,29 @@ export const createSyncEngine = ({
     }
   };
   const handleDeleteRoom = (roomId: string) => {
-    purgeRoomVectors(roomId);
-    void discardAllThreadsRoom(sessionId, roomId);
+    discardLostRoom(roomId, true);
+    if (!started) return;
     clearKnownRoomEvents(roomId);
     trackedRooms.delete(roomId);
+  };
+  const detachInvalidations = () => {
+    mx.removeListener(ClientEvent.DeleteRoom, handleDeleteRoom);
+    mx.removeListener(RoomEvent.MyMembership, handleMembership);
+    mx.removeListener(RoomStateEvent.Events, handleRoomState);
+    mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
+    unsubscribeDrain?.();
+    unsubscribeDrain = undefined;
   };
   let unsubscribeRevocations: (() => void) | undefined;
 
   const start = () => {
     if (started) return;
-    const previousStop = activeEngineStops.get(mx);
-    if (previousStop && previousStop !== stop) previousStop();
-    activeEngineStops.set(mx, stop);
+    activeSyncEngines.get(mx)?.stop();
     started = true;
     mx.getRooms?.().forEach(trackRoom);
+    membership = membershipRecheck();
+    activeSyncEngines.set(mx, { stop, observeRecallLoss: membership.observeRecallLoss });
+    if (mx.getSyncState() === SyncState.Syncing) membership.check();
     mx.on(ClientEvent.Room, trackRoom);
     mx.on(ClientEvent.Room, effectiveGapTracker.handleRoomStored);
     mx.on(ClientEvent.NewJoinedRoomTimeline, effectiveGapTracker.handleNewJoinedRoom);
@@ -434,7 +584,7 @@ export const createSyncEngine = ({
     mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(ClientEvent.Event, handleUnplacedEvent);
     mx.on(RoomEvent.Redaction, handleRedaction);
-    mx.on(RoomStateEvent.Events, handleEncryptionState);
+    mx.on(RoomStateEvent.Events, handleRoomState);
     mx.on(RoomEvent.TimelineReset, handleTimelineReset);
     mx.on(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
     mx.on(MatrixEventEvent.Decrypted, handleDecrypted);
@@ -456,10 +606,19 @@ export const createSyncEngine = ({
     if (liveMode) offline.recheck();
   };
 
-  const stop = () => {
-    if (!started) return;
+  const stop = (mode?: 'drain') => {
+    const active = activeSyncEngines.get(mx);
+    if (!started) {
+      if (unsubscribeDrain) detachInvalidations();
+      if (active?.stop === stop) activeSyncEngines.delete(mx);
+      return;
+    }
     started = false;
-    if (activeEngineStops.get(mx) === stop) activeEngineStops.delete(mx);
+    membership = undefined;
+    if (active?.stop === stop) {
+      if (mode === 'drain') active.observeRecallLoss = undefined;
+      else activeSyncEngines.delete(mx);
+    }
 
     try {
       // Flush first so any trailing writes make it out before cancellation.
@@ -470,21 +629,23 @@ export const createSyncEngine = ({
       mx.removeListener(ClientEvent.Room, trackRoom);
       mx.removeListener(ClientEvent.Room, effectiveGapTracker.handleRoomStored);
       mx.removeListener(ClientEvent.NewJoinedRoomTimeline, effectiveGapTracker.handleNewJoinedRoom);
-      mx.removeListener(ClientEvent.DeleteRoom, handleDeleteRoom);
+      // The SDK can still save room losses and confirmed redactions while account teardown drains.
+      if (mode === 'drain' && !isClientClosed(mx)) unsubscribeDrain = onClientClose(mx, stop);
+      else {
+        detachInvalidations();
+        if (activeSyncEngines.get(mx)?.stop === stop) activeSyncEngines.delete(mx);
+      }
       unsubscribeRevocations?.();
       clearKnownRoomEvents();
       trackedRooms.clear();
       mx.removeListener(ClientEvent.Sync, handleSync);
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
-      mx.removeListener(RoomEvent.MyMembership, handleMembership);
-      mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
-      mx.removeListener(RoomStateEvent.Events, handleEncryptionState);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
       mx.removeListener(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
       mx.removeListener(MatrixEventEvent.Decrypted, handleDecrypted);
       offline.stop();
-      revokeCacheStoreWrites(sessionId);
+      revokeCacheStoreWrites(sessionId, 'engine-retired');
       liveWriteQueue.clear();
       forgetEncryptedRoomCheck?.();
 

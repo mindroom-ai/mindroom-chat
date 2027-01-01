@@ -1,4 +1,5 @@
 import type { IEvent } from 'matrix-js-sdk';
+import { cloneRawEvent } from '../../../matrix/editEvent';
 import { notifyThreadCacheChanged } from '../threadCacheChanges';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
@@ -59,6 +60,43 @@ const collectRedactedTombstones = (
     }
   });
   return tombstones;
+};
+
+/** Repair existing history independently of the disposable live write queue. */
+export const scrubConfirmedSyncRedaction = (
+  sessionId: string,
+  roomId: string,
+  raw: Partial<IEvent>,
+  tombstone: Partial<IEvent> | undefined,
+  loginCurrent: () => boolean
+): Promise<void> => {
+  const redacted = collectExplicitRedactedEventIds([raw]);
+  if (!redacted.size) return Promise.resolve();
+  const lease = captureCacheStoreWriteLease(sessionId, roomId, 'cache');
+  const tombstones = collectRedactedTombstones(tombstone ? [cloneRawEvent(tombstone)] : []);
+  // Retirement is not a revocation of an accepted loss, but login replacement or cache clear is.
+  const current = () => loginCurrent() && isCacheStoreWriteLeaseCurrent(lease);
+  return enqueueCacheWork(sessionId, 'write', async () => {
+    if (!current()) return;
+    const db = await openCacheStore(sessionId, 'existing');
+    if (!db || !current()) return;
+    const unmarked = await collectRedactedIdsWithoutMarker(db, roomId, redacted);
+    if (!unmarked.size || !current()) return;
+    recordAllThreadsRemovals(captureCacheStoreWriteLease(sessionId, roomId), unmarked);
+    const roots = await runScrubRedactedRelationsTxn(
+      db,
+      sessionId,
+      roomId,
+      unmarked,
+      tombstones,
+      current
+    );
+    for (const threadId of roots) {
+      if (current()) notifyThreadCacheChanged(sessionId, roomId, threadId);
+    }
+  }).catch((error: unknown) => {
+    if (current()) reportCacheWriteError('roomEventCache.syncRedaction', error);
+  });
 };
 
 export const saveRoomEventsToCacheCommitted = (

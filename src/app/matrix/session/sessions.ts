@@ -342,6 +342,9 @@ export const getSessionStore = (storage?: SessionStorage): SessionStore =>
 export const listSessions = (storage?: SessionStorage): StoredSession[] =>
   readSnapshot(storage).sorted;
 
+export const hasStoredSessionLogin = (sessionId: string, deviceId: string | null): boolean =>
+  listSessions().some((login) => login.sessionId === sessionId && login.deviceId === deviceId);
+
 export const getActiveSession = (storage?: SessionStorage): StoredSession | undefined =>
   readSnapshot(storage).active;
 

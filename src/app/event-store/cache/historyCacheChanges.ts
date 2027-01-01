@@ -1,14 +1,16 @@
-import { purgeRecallVectors } from './db/cacheStoreRecall';
-
 export type HistoryCacheChange = {
   roomId: string;
   ids: string[] | null;
   removed?: string[];
   coverageChanged?: boolean;
+  plaintextScrub?: boolean;
+  membershipLost?: boolean;
 };
 export type HistoryCacheMessage = HistoryCacheChange & { sessionId: string };
 
 export type HistoryCacheChangeListener = (change: HistoryCacheChange) => void;
+export const HISTORY_CACHE_CHANNEL = 'mindroom-cache-history';
+
 type Publisher = (message: HistoryCacheMessage) => boolean;
 
 // The signed-in reader delivers changes locally before posting to its channel.
@@ -25,7 +27,7 @@ export const notifyHistoryCacheChange = (sessionId: string, change: HistoryCache
   try {
     if (publish?.(message)) return;
     if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
-      const outgoing = new BroadcastChannel('mindroom-cache-history');
+      const outgoing = new BroadcastChannel(HISTORY_CACHE_CHANNEL);
       try {
         outgoing.postMessage(message);
       } finally {
@@ -35,11 +37,4 @@ export const notifyHistoryCacheChange = (sessionId: string, change: HistoryCache
   } catch {
     /* A restricted browsing context may not support cross-tab notifications. */
   }
-};
-
-/** Invalidate committed event sources before readers can reuse their vectors. */
-export const notifyHistorySourceChange = (sessionId: string, change: HistoryCacheChange) => {
-  if (change.ids?.length)
-    void purgeRecallVectors(sessionId, change.roomId, change.ids).catch(() => undefined);
-  notifyHistoryCacheChange(sessionId, change);
 };

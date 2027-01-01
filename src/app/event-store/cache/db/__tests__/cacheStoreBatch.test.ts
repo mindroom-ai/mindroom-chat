@@ -49,6 +49,7 @@ import { readRecallVectorBlock } from '../../recallRepository';
 import {
   ATTACHMENT_REFERENCES_STORE,
   RECALL_VECTORS_STORE,
+  KEYWORD_STORES,
   buildAttachmentReferenceKey,
   type CachedEventRecord,
 } from '../cacheStoreSchema';
@@ -522,7 +523,6 @@ describe('room delete batching', () => {
     const kept = rawEvent('$kept', 2);
     await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [rawEvent('$shared', 1), kept]);
     await save('$root', '$shared', 1);
-    await readRecallVectorBlock(SESSION_ID, ROOM_ID); // Drain cleanup from setup writes.
     const db = (await openCacheStore(SESSION_ID))!;
     const transactions = vi.spyOn(db, 'transaction');
     const gets = vi.spyOn(IDBObjectStore.prototype, 'get');
@@ -532,11 +532,13 @@ describe('room delete batching', () => {
       deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$shared'),
       deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$shared'),
     ]);
-    // The reader waits for the optional post-commit purge before opening its own transaction.
+    // The subsequent read sees the source and derivative deletions committed together.
     expect((await readRecallVectorBlock(SESSION_ID, ROOM_ID)).rows).toEqual([]);
     expect(transactions.mock.calls.map(([stores, mode = 'readonly']) => [stores, mode])).toEqual([
-      [[EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite'],
-      [RECALL_VECTORS_STORE, 'readonly'], // Purge existence check, with no vectors to delete.
+      [
+        [EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE, ...KEYWORD_STORES, RECALL_VECTORS_STORE],
+        'readwrite',
+      ],
       [RECALL_VECTORS_STORE, 'readonly'], // The reader above.
     ]);
     expect(

@@ -1,3 +1,4 @@
+import { recallRawEvidence } from '../recallEvidence';
 import 'fake-indexeddb/auto';
 import { expect, it } from 'vitest';
 import {
@@ -14,7 +15,7 @@ import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import { clearRoomCachedContent } from './cacheEviction';
 import { enqueueCacheWork } from './cacheScheduler';
 import { purgeRecallVectors } from './cacheStoreRecall';
-import { readRecallVectorBlock, recallRawEvidence, writeRecallVectors } from '../recallRepository';
+import { readRecallVectorBlock, writeRecallVectors } from '../recallRepository';
 
 it('charges one copy and rejects a revoked, changed or encrypted source without disturbing history', async () => {
   const session = 'recall-vector-test';
@@ -75,7 +76,7 @@ it('charges one copy and rejects a revoked, changed or encrypted source without 
   );
   expect((await readRecallVectorBlock(session, room)).rows).toEqual([]);
   expect(recallRawEvidence({ ...original, type: 'm.room.encrypted' })).toBeUndefined();
-  expect((await openCacheStore(session))?.version).toBe(11);
+  expect((await openCacheStore(session))?.version).toBe(12);
 });
 
 it('does not recreate a deleted database when a queued purge starts late', async () => {

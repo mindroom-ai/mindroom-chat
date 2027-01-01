@@ -29,7 +29,7 @@ import {
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
-import { closeClient } from '../matrix/client/closeClient';
+import { closeClient, isClientDeactivated } from '../matrix/client/closeClient';
 import { registerThreadSeedMemoryGauge } from '../event-store/cache/threadOpenSeedCache';
 import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
 import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
@@ -573,7 +573,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
     return () => {
       stopForkLinks();
       stopThreadLinks();
-      created.stop();
+      created.stop(isClientDeactivated(mx) ? 'drain' : undefined);
       setEngine((current) => (current === created ? undefined : current));
     };
   }, [mx, getPrefetchConfig, subscribePrefetchConfig]);

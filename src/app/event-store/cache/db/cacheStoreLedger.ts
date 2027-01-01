@@ -79,8 +79,11 @@ const readOrBootstrapBaseline = (
   const readRequest = ledgerStore.get(roomId);
   readRequest.onsuccess = () => {
     const currentLedger = readRequest.result;
-    // A summary may arrive before the first event write seeds an older room's ledger.
-    if (currentLedger && (!currentLedger.threadBytes || currentLedger.eventCount)) {
+    // Derivatives may arrive before the first event write seeds an older room's ledger.
+    if (
+      currentLedger &&
+      (currentLedger.eventCount || (!currentLedger.threadBytes && !currentLedger.recallBytes))
+    ) {
       onReady(currentLedger);
       return;
     }
@@ -155,35 +158,46 @@ const writeUpdatedLedger = (
 };
 
 /** Fact-only mutations share the ledger but never bootstrap it by scanning raw history. */
-export const adjustThreadBytes = (txn: IDBTransaction, roomId: string, delta: number | 'clear') => {
-  if (!delta) return;
+export const adjustThreadBytes = (
+  txn: IDBTransaction,
+  roomId: string,
+  delta: number | 'clear',
+  recallDelta = 0
+) => {
+  if (!delta && !recallDelta) return;
   const ledger = txn.objectStore(ROOM_LEDGER_STORE);
   const request = ledger.get(roomId);
   request.onsuccess = () => {
     const previous = request.result as CachedRoomLedgerRecord | undefined;
     const baseline = previous ?? { approxBytes: 0, eventCount: 0, lastActivityTs: 0 };
     const threadDelta = delta === 'clear' ? -(previous?.threadBytes ?? 0) : delta;
-    if (threadDelta)
-      writeUpdatedLedger(ledger, roomId, baseline, { ...createAccumulator(), threadDelta });
+    if (threadDelta || recallDelta)
+      writeUpdatedLedger(ledger, roomId, baseline, {
+        ...createAccumulator(),
+        threadDelta,
+        recallDelta,
+      });
   };
 };
 
-/** Recall vectors count toward eviction, not text download depth. */
+/** Recall derivatives count toward eviction, not text download depth. */
 export const adjustRecallBytes = (txn: IDBTransaction, roomId: string, delta: number) => {
   if (!delta) return;
   const ledger = txn.objectStore(ROOM_LEDGER_STORE);
   const apply = (baseline: LedgerBaseline) =>
     writeUpdatedLedger(ledger, roomId, baseline, { ...createAccumulator(), recallDelta: delta });
-  if (delta > 0) {
+  if (delta > 0 && txn.objectStoreNames.contains(EVENTS_STORE)) {
     // An eligible source can be a root in META_STORE or belong to pre-ledger history.
     readOrBootstrapBaseline(ledger, txn.objectStore(EVENTS_STORE), roomId, apply);
-  } else {
-    const request = ledger.get(roomId);
-    request.onsuccess = () => {
-      const current = request.result as CachedRoomLedgerRecord | undefined;
-      if (current?.recallBytes) apply(current);
-    };
+    return;
   }
+  // A summary or attachment can enqueue a repair without writing raw events.
+  const request = ledger.get(roomId);
+  request.onsuccess = () => {
+    const current = request.result as CachedRoomLedgerRecord | undefined;
+    if (delta > 0 || current?.recallBytes)
+      apply(current ?? { approxBytes: 0, eventCount: 0, lastActivityTs: 0 });
+  };
 };
 
 /**

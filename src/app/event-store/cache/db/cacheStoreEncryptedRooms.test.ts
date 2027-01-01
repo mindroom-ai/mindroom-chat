@@ -29,7 +29,10 @@ import {
 import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import {
   EVENTS_STORE,
+  KEYWORD_STORES,
   META_STORE,
+  RECALL_VECTORS_STORE,
+  ROOM_LEDGER_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
   buildEventCacheKey,
@@ -195,7 +198,16 @@ describe('thread titles in the offline cache', () => {
       ])
     );
     expect(transactions.mock.calls).toEqual([
-      [[THREAD_SUMMARIES_STORE, META_STORE], 'readwrite'],
+      [
+        [
+          THREAD_SUMMARIES_STORE,
+          META_STORE,
+          ...KEYWORD_STORES,
+          RECALL_VECTORS_STORE,
+          ROOM_LEDGER_STORE,
+        ],
+        'readwrite',
+      ],
       [[THREAD_SUMMARIES_STORE, META_STORE], 'readonly'],
     ]);
     expect(getAll.mock.calls).toEqual([[PLAIN]]);

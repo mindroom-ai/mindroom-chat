@@ -1,3 +1,4 @@
+import { createKeywordStores } from './cacheStoreKeywords';
 import { getSessionScopedStorageKey } from '../../../matrix/session/sessions';
 import {
   forgetEvictionConnection,
@@ -57,7 +58,7 @@ import {
 // once per session.
 
 const deletingByName = new Map<string, Promise<void>>();
-type CacheOpen = { recover: boolean; promise: Promise<IDBDatabase | undefined> };
+type CacheOpen = { recover: boolean; create: boolean; promise: Promise<IDBDatabase | undefined> };
 const opensByName = new Map<string, CacheOpen>();
 
 export const getCacheStoreDbName = (sessionId: string): string =>
@@ -165,6 +166,7 @@ const applyUpgrade = (
     const recall = db.createObjectStore(RECALL_VECTORS_STORE, { keyPath: ['roomId', 'key'] });
     recall.createIndex('sources', 'sources', { multiEntry: true });
   }
+  createKeywordStores(db);
   const meta = transaction.objectStore(META_STORE);
   if (!meta.indexNames.contains(META_BY_ROOM_OPENED_INDEX)) {
     // The browser indexes existing open stamps; rows without a timestamp are excluded.
@@ -214,8 +216,9 @@ const closeCacheConnection = (db: IDBDatabase): void => {
 
 export const openCacheStore = (
   sessionId: string,
-  allowRecovery = true
+  mode: boolean | 'existing' = true
 ): Promise<IDBDatabase | undefined> => {
+  const allowRecovery = mode === true;
   if (typeof indexedDB === 'undefined') return Promise.resolve(undefined);
   const dbName = getCacheStoreDbName(sessionId);
   const deleting = deletingByName.get(dbName);
@@ -227,6 +230,7 @@ export const openCacheStore = (
   if (existing) {
     // Optional readers may start the physical open, but only ordinary callers can authorize repair.
     existing.recover ||= allowRecovery;
+    existing.create ||= mode !== 'existing';
     return existing.promise;
   }
 
@@ -241,6 +245,12 @@ export const openCacheStore = (
       let blocked = false;
 
       request.onupgradeneeded = (event) => {
+        // A drain may invalidate existing derivatives, but must not recreate a cleared cache.
+        if (event.oldVersion === 0 && !entry.create) {
+          request.transaction!.abort();
+          resolve(undefined);
+          return;
+        }
         applyUpgrade(request.result, request.transaction!, event.oldVersion, sessionId);
       };
       request.onsuccess = () => {
@@ -302,7 +312,7 @@ export const openCacheStore = (
     open(true);
   });
 
-  const entry = { recover: allowRecovery, promise };
+  const entry = { recover: allowRecovery, create: mode !== 'existing', promise };
   opensByName.set(dbName, entry);
   // Neither an unavailable cache nor a transient open error poisons a later attempt.
   void promise.then((db) => {
@@ -351,11 +361,13 @@ export const deleteCacheStoreDb = (sessionId: string): Promise<void> => {
   return deleting;
 };
 
-const writeGenerationBySession = new Map<string, number>();
+// Retirement cancels live writes, not confirmed removals already accepted by the cache.
+const writeGenerationBySession = new Map<string, { engine: number; cache: number }>();
 
 export type CacheStoreWriteLease = {
   readonly sessionId: string;
   readonly generation: number;
+  readonly lifetime?: 'cache';
   readonly roomId?: string;
   readonly roomGeneration?: number;
   readonly signal?: AbortSignal;
@@ -388,13 +400,15 @@ export const roomLeaseKey = (sessionId: string, roomId: string): string =>
 
 export const captureCacheStoreWriteLease = (
   sessionId: string,
-  roomId?: string
+  roomId?: string,
+  lifetime?: CacheStoreWriteLease['lifetime']
 ): CacheStoreWriteLease => {
-  const generation = writeGenerationBySession.get(sessionId) ?? 0;
-  writeGenerationBySession.set(sessionId, generation);
+  const generations = writeGenerationBySession.get(sessionId) ?? { engine: 0, cache: 0 };
+  writeGenerationBySession.set(sessionId, generations);
   return {
     sessionId,
-    generation,
+    generation: generations[lifetime ?? 'engine'],
+    ...(lifetime && { lifetime }),
     roomId,
     roomGeneration: roomId
       ? (writeGenerationByRoom.get(roomLeaseKey(sessionId, roomId)) ?? 0)
@@ -404,7 +418,8 @@ export const captureCacheStoreWriteLease = (
 
 export const isCacheStoreWriteLeaseCurrent = (lease: CacheStoreWriteLease): boolean =>
   !lease.signal?.aborted &&
-  (writeGenerationBySession.get(lease.sessionId) ?? 0) === lease.generation &&
+  (writeGenerationBySession.get(lease.sessionId)?.[lease.lifetime ?? 'engine'] ?? 0) ===
+    lease.generation &&
   (!lease.roomId ||
     (writeGenerationByRoom.get(roomLeaseKey(lease.sessionId, lease.roomId)) ?? 0) ===
       lease.roomGeneration);
@@ -421,15 +436,20 @@ export const revokeRoomCacheStoreWrites = (sessionId: string, roomId: string): v
   revokeRoomCacheStoreWritesForEviction(sessionId, roomId);
 };
 
-export const revokeCacheStoreWrites = (sessionId: string): void => {
+export const revokeCacheStoreWrites = (sessionId: string, reason?: 'engine-retired'): void => {
   revokeEvictionSession(sessionId);
-  writeGenerationBySession.set(sessionId, (writeGenerationBySession.get(sessionId) ?? 0) + 1);
+  const { engine, cache } = writeGenerationBySession.get(sessionId) ?? { engine: 0, cache: 0 };
+  writeGenerationBySession.set(sessionId, {
+    engine: engine + 1,
+    cache: reason === 'engine-retired' ? cache : cache + 1,
+  });
   notifyRevocation(sessionId);
 };
 
 const revokeAllWriteLeases = (): void => {
-  writeGenerationBySession.forEach((generation, sessionId) => {
-    writeGenerationBySession.set(sessionId, generation + 1);
+  writeGenerationBySession.forEach((generations) => {
+    generations.engine += 1;
+    generations.cache += 1;
   });
   const sessions = new Set([
     ...writeGenerationBySession.keys(),

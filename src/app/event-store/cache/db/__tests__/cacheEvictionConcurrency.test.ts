@@ -16,6 +16,7 @@ import {
   ATTACHMENTS_STORE,
   EMBEDDED_EVENTS_STORE,
   EVENTS_STORE,
+  KEYWORD_STORES,
   META_STORE,
   ROOM_LEDGER_STORE,
   ROOM_SCOPE,
@@ -95,7 +96,7 @@ it('reuses one pressure proof through ten recent-room focus transitions alongsid
   const readwrites = transaction.mock.calls.flatMap(([names, mode]) =>
     mode === 'readwrite' && Array.isArray(names) ? [names] : []
   );
-  expect(readwrites.filter((names) => names.length === 6)).toHaveLength(10);
+  expect(readwrites.filter((names) => names.length === 7 + KEYWORD_STORES.length)).toHaveLength(10);
   expect.soft(readwrites.filter((names) => names.length === 4)).toHaveLength(0);
   expect
     .soft(trace.mock.calls.filter(([name]) => name === 'storage.cache.eviction'))

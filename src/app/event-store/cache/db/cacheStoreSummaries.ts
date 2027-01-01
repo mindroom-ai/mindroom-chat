@@ -1,3 +1,8 @@
+import { keywordRead } from './cacheStoreKeywords';
+import { invalidateRecallSources, recallMutationStores } from './cacheStoreRecall';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
+import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
+import { abortTransaction } from './cacheStoreEventRows';
 import type { ThreadSummaryInfo } from '../../../matrix/protocol/threadSummary';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
@@ -12,6 +17,7 @@ import {
   EMBEDDED_EVENTS_STORE,
   EMBED_OWNER_SUMMARY,
   META_STORE,
+  ROOM_LEDGER_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
   buildEmbeddedEventKey,
@@ -80,29 +86,44 @@ export const saveCachedThreadSummaries = async (
     if (records.some(({ replacingEventId }) => replacingEventId))
       stores.push(EMBEDDED_EVENTS_STORE);
     if (candidates.size) stores.push(META_STORE);
+    const recallStores = recallMutationStores(db);
+    if (recallStores.length) stores.push(...recallStores, ROOM_LEDGER_STORE);
 
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(stores, 'readwrite');
       const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
+      const changed = new Set<string>();
       const write = (removed = NO_REDACTIONS) => {
         if (!isCacheStoreWriteLeaseCurrent(lease)) return;
-        for (const record of records) {
-          if (isRedactedRecord(record, removed)) continue;
-          store.put(record);
-          if (record.replacingEventId) {
-            transaction
-              .objectStore(EMBEDDED_EVENTS_STORE)
-              .put(
-                1,
-                buildEmbeddedEventKey(
-                  roomId,
-                  record.replacingEventId,
-                  EMBED_OWNER_SUMMARY,
-                  record.cacheKey
-                )
-              );
-          }
-        }
+        void Promise.all(
+          records
+            .filter((record) => !isRedactedRecord(record, removed))
+            .map(async (record) => {
+              const old = await keywordRead<CachedThreadSummaryRecord>(store, record.cacheKey);
+              if (
+                !isCacheStoreWriteLeaseCurrent(lease) ||
+                (old && arePlainValuesEqual(old, { ...record, updatedAt: old.updatedAt }))
+              )
+                return;
+              changed.add(record.threadRootId);
+              store.put(record);
+              if (record.replacingEventId) {
+                transaction
+                  .objectStore(EMBEDDED_EVENTS_STORE)
+                  .put(
+                    1,
+                    buildEmbeddedEventKey(
+                      roomId,
+                      record.replacingEventId,
+                      EMBED_OWNER_SUMMARY,
+                      record.cacheKey
+                    )
+                  );
+              }
+            })
+        )
+          .then(() => invalidateRecallSources(transaction, roomId, changed))
+          .catch(() => abortTransaction(transaction));
       };
 
       // In both paths, wait for a request before checking the lease, so a queued clear can win.
@@ -112,14 +133,17 @@ export const saveCachedThreadSummaries = async (
           roomId,
           candidates,
           NO_REDACTIONS,
-          (removed) => write(removed)
+          write
         );
       } else {
         const start = store.getKey(records[0]!.cacheKey);
         start.onsuccess = () => write();
       }
 
-      transaction.oncomplete = () => resolve();
+      transaction.oncomplete = () => {
+        notifyHistoryCacheChange(sessionId, { roomId, ids: [...changed] });
+        resolve();
+      };
       transaction.onabort = () => reject(transaction.error);
     });
   };

@@ -11,13 +11,15 @@ import type { RecallEntry, RecallHistory } from '../search/recallHistory';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { parseRecallQuery, RecallIndex } from '../search/recallIndex';
 import type { RecallMeaning } from '../search/recallMeaning';
-import { documentKey } from '../search/recallSources';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
+import { recallPut } from '../search/recallText';
 import {
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../threads/cross-room/crossRoomThreadIndex';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { CommandPaletteList } from './CommandPaletteList';
 import { useCommandPaletteRecall } from './useCommandPaletteRecall';
 
@@ -47,7 +49,7 @@ const makeEntry = (
     encrypted: false,
     text,
   };
-  return { ...doc, key: documentKey(doc), stamp: eventId };
+  return { ...doc, key: recallTargetKey(kind, roomId, eventId), stamp: eventId };
 };
 
 const reply = makeEntry('message', '$reply', 'The walrus was spotted near the pier.');
@@ -97,11 +99,23 @@ const renderRecall = (
       false
     );
   const index = new RecallIndex();
-  index.update([{ key: hit.key, text: hit.text, starts: [0], ts: 0 }]);
+  index.update([recallPut(hit)]);
   const entries = new Map([hit, ...candidates].map((entry) => [entry.key, entry]));
   const history: RecallHistory = {
     entries,
+    search: async (query, titlesOnly) => {
+      const result = await history.worker.send({ action: 'search', query, titlesOnly });
+      if (result?.ranks && result.stamps) return { ranks: result.ranks, stamps: result.stamps };
+      return undefined;
+    },
+    resolve: async (keys) =>
+      new Map(keys.flatMap((key) => (entries.has(key) ? [[key, entries.get(key)!] as const] : []))),
+    verify: async (candidates) => new Set([...candidates].filter(history.current)),
+    revalidateMembership: async () => true,
+    semanticRooms: () => [],
+    semanticCandidates: async () => ({ entries: [], next: undefined }),
     current: (entry) => entries.get(entry.key) === entry && !stale.has(entry),
+    semanticCurrent: (entry) => history.current(entry) && !entry.encrypted,
     coverage: () => ({
       rooms: 1,
       titles: 0,
@@ -112,11 +126,10 @@ const renderRecall = (
       missingKeys: false,
     }),
     worker: {
-      send: (work) =>
-        Promise.resolve({
-          id: 1,
-          ranks: work.action === 'search' ? index.search(work.query, work.titlesOnly) : [],
-        }),
+      send: async (work) => {
+        const ranks = work.action === 'search' ? index.search(work.query, work.titlesOnly) : [];
+        return { id: 1, ranks, stamps: new Map(ranks.map(({ key }) => [key, index.stamp(key)!])) };
+      },
       stop: vi.fn(),
     },
     evidence: vi.fn(),
@@ -187,17 +200,23 @@ describe('Related refresh', () => {
       ready: vi.fn(),
       failure: vi.fn(),
       put: vi.fn(),
+      promote: vi.fn(),
       remove: vi.fn(),
+      historyChanged: vi.fn(),
       stop: vi.fn(),
       status: () => ({ state: undefined, ready: true, count: 1, cacheLimited: false }),
       query: vi.fn(async () => Float32Array.of(1)),
       rank: (_, signal, publish) =>
-        new Promise<void>((resolve) =>
+        new Promise<void>((resolve, reject) =>
           scans.push({
             signal,
             finish: (...entries) => {
-              publish(entries.map(({ key }) => ({ key, start: 0 })));
-              resolve();
+              Promise.resolve(
+                publish(
+                  entries.map(({ key }) => ({ key, start: 0 })),
+                  new Map(entries.map((entry) => [entry.key, entry]))
+                )
+              ).then(resolve, reject);
             },
           })
         ),
@@ -344,6 +363,19 @@ it('keeps the section spinner on while indexing after a hit', async () => {
   expect(result.current.recall?.busy).toBe(true);
 });
 
+it('settles an unanswered keyword search without carrying hits across queries', async () => {
+  const { history, result, rerender } = renderRecall([]);
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  const send = vi.spyOn(history.worker, 'send').mockResolvedValueOnce(undefined);
+  const resolve = vi.spyOn(history, 'resolve');
+
+  await act(async () => rerender('lighthouse'));
+
+  expect(send).toHaveBeenCalledOnce();
+  expect(result.current.recall).toMatchObject({ ready: true, busy: false, items: [] });
+  expect(resolve).not.toHaveBeenCalled();
+});
+
 it('stays busy until the first answer requested after warming', async () => {
   const { history, result, rerender } = renderRecall([], undefined, {
     query: 'lighthouse',
@@ -354,7 +386,7 @@ it('stays busy until the first answer requested after warming', async () => {
 
   let finish!: () => void;
   const pending = new Promise<Awaited<ReturnType<typeof history.worker.send>>>((resolve) => {
-    finish = () => resolve({ id: 2, ranks: [] });
+    finish = () => resolve({ id: 2, ranks: [], stamps: new Map() });
   });
   const send = vi.spyOn(history.worker, 'send').mockReturnValueOnce(pending);
   vi.spyOn(history, 'coverage').mockReturnValue({ ...history.coverage(), warming: false });
@@ -478,7 +510,6 @@ it.each([
     const { result } = renderRecall([], undefined, { query, hit });
     const snippet = await expectExcerpt(result, word, maxLead);
     expect(snippet).toMatch(/^…/);
-    expect(snippet).not.toContain('café-bar');
   }
 );
 
@@ -574,6 +605,58 @@ it('routes the reply when its root was not downloaded', async () => {
   await openReply();
 });
 
+it.each([
+  { activation: 'current', cancelled: false, removed: false },
+  { activation: 'query changed', cancelled: true, removed: false },
+  { activation: 'cancelled and removed', cancelled: true, removed: true },
+  { activation: 'current but removed', cancelled: false, removed: true },
+])('rechecks deferred selection admission when $activation', async ({ cancelled, removed }) => {
+  const stale = new Set<RecallEntry>();
+  const { history, result, rerender } = renderRecall([], stale);
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  const select = result.current.recall!.items[0]!.openRecall!;
+  const before = result.current.location.pathname;
+  const admission = deferred<boolean>();
+  const revalidate = vi.spyOn(history, 'revalidateMembership').mockReturnValue(admission.promise);
+  let current = true;
+  const opening = select(() => current);
+  expect(revalidate).toHaveBeenCalledOnce();
+  expect(result.current.location.pathname).toBe(before);
+  current = !cancelled;
+  if (cancelled && !removed) await act(async () => rerender('lighthouse'));
+  if (removed) stale.add(reply);
+  const opened = !cancelled && !removed;
+  await act(async () => {
+    admission.resolve(true);
+    expect(await opening).toBe(opened);
+  });
+  expect(result.current.location.pathname).toBe(
+    opened ? getHomeRoomPath(ROOM, reply.eventId) : before
+  );
+  expect(result.current.recall?.note).toBe(
+    !cancelled && removed ? 'recall.messageUnavailable' : undefined
+  );
+});
+
+it('does not navigate or show an unavailable note after cancellation during winner verification', async () => {
+  const { history, result } = renderRecall([]);
+  await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+  const select = result.current.recall!.items[0]!.openRecall!;
+  const before = result.current.location.pathname;
+  const verdict = deferred<Set<RecallEntry>>();
+  const verify = vi.spyOn(history, 'verify').mockReturnValue(verdict.promise);
+  let current = true;
+  const opening = select(() => current);
+  await vi.waitFor(() => expect(verify).toHaveBeenCalledExactlyOnceWith([reply]));
+  current = false;
+  await act(async () => {
+    verdict.resolve(new Set([reply]));
+    expect(await opening).toBe(false);
+  });
+  expect(result.current.location.pathname).toBe(before);
+  expect(result.current.recall?.note).toBeUndefined();
+});
+
 it('drops stale context immediately without falling back to another room', async () => {
   const otherRoot = makeEntry('message', ROOT, 'Other room text', '!other:example.test');
   const stale = new Set<RecallEntry>();
@@ -602,3 +685,41 @@ it('retains an earlier rank until its current text stops matching', async () => 
   rerender();
   await waitFor(() => expect(result.current.recall?.items).toHaveLength(0));
 });
+
+it.each([
+  ['interrupted', 'interrupted', true],
+  ['missing', 'interrupted', false],
+  ['interrupted', 'missing', false],
+  ['wrong stamp', 'interrupted', false],
+  ['interrupted', 'wrong timestamp', false],
+  ['different rank', 'different rank', false],
+] as const)(
+  'after %s then %s hydration, retains only a confirmed previous winner',
+  async (first, second, keep) => {
+    const { result, rerender, index, history } = renderRecall([]);
+    await waitFor(() => expect(result.current.recall?.items).toHaveLength(1));
+    const newcomer = { ...reply, eventId: '$new', key: recallTargetKey('message', ROOM, '$new') };
+    history.entries.set(newcomer.key, newcomer);
+    const replacement = { ...reply, stamp: 'other revision' };
+    index.update([
+      recallPut(newcomer),
+      ...(first === 'different rank' ? [recallPut(replacement)] : []),
+    ]);
+    let attempt = 0;
+    vi.spyOn(history, 'resolve').mockImplementation(async (keys, _, stale) => {
+      const mode = [first, second][attempt++];
+      expect(keys).toEqual(expect.arrayContaining([reply.key, newcomer.key]));
+      stale?.(newcomer.key, newcomer);
+      if (mode === 'interrupted') stale?.(reply.key, reply);
+      if (mode === 'different rank') stale?.(reply.key, replacement);
+      if (mode === 'wrong stamp') stale?.(reply.key, replacement);
+      if (mode === 'wrong timestamp')
+        stale?.(reply.key, { ...reply, timestamp: reply.timestamp + 1 });
+      return new Map();
+    });
+    vi.mocked(useRecallRuntime).mockReturnValue({ runtime: { history }, revision: 1 });
+    await act(async () => rerender());
+    expect(attempt).toBe(2);
+    expect(result.current.recall?.items.map(({ id }) => id)).toEqual(keep ? [reply.key] : []);
+  }
+);

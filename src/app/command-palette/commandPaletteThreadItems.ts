@@ -1,4 +1,4 @@
-import { recallTargetKey } from '../search/recallSources';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import type { TFunction } from 'i18next';
 import type { Room } from 'matrix-js-sdk';
 import { useMemo, useSyncExternalStore } from 'react';

@@ -5,17 +5,23 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMemberDisplayName } from '../matrix/room';
 import { useRecallRuntime } from '../search/RecallFeature';
 import { makeHighlightRegex } from '../search/highlightRegex';
-import type { RecallEntry } from '../search/recallHistory';
+import type { RecallEntry, RecallHistory } from '../search/recallHistory';
 import { useOpenSearchResult } from '../search/useOpenSearchResult';
-import { recallMatchRanges, recallTextTier, type RecallQuery } from '../search/recallIndex';
-import type { RecallRank, RecallWordRank } from '../search/recallIndex';
-import { recallTargetKey, splitRecallText } from '../search/recallSources';
+import {
+  recallMatchRanges,
+  type RecallQuery,
+  type RecallRank,
+  type RecallWordRank,
+} from '../search/recallIndex';
+import { splitRecallText } from '../search/recallText';
+import { recallTargetKey } from '../event-store/cache/keywordEntries';
 import { getSearchResultBodySnippet } from '../search/searchResultPreview';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
 } from '../threads/cross-room/crossRoomThreadIndex';
 import type { ExecutableCommandPaletteItem } from './commandPaletteItems';
+import type { OpenRecall } from './commandPaletteTypes';
 import { safeSnippetOffset, snippetLeadStart, touchesUnspacedScript } from './snippetLead';
 
 export type CommandPaletteRecall = {
@@ -49,6 +55,56 @@ const excerpt = (text: string, ranges: TextRange[], phrase: string[]) => {
   };
 };
 
+function contextKeys(entry: RecallEntry) {
+  if (entry.kind !== 'message') return [];
+  const root = entry.threadRootId ?? entry.eventId;
+  return [
+    recallTargetKey('title', entry.roomId, root),
+    ...(root === entry.eventId ? [] : [recallTargetKey('message', entry.roomId, root)]),
+  ];
+}
+
+async function mergeWinners<R extends RecallRank>(
+  ranks: R[],
+  previous: { ranks: R[]; entries: Map<string, RecallEntry> } | undefined,
+  entries: Map<string, RecallEntry>,
+  history: RecallHistory,
+  limit: number,
+  canKeep?: (key: string, entry: RecallEntry) => boolean
+) {
+  if (!previous || ranks.length >= limit) return ranks;
+  const fresh = new Set(ranks.map(({ key }) => key));
+  const candidates = new Map<string, RecallEntry>();
+  const carry = previous.ranks.filter(({ key }) => {
+    const entry = previous.entries.get(key);
+    if (!entry || fresh.has(key) || !history.current(entry) || (canKeep && !canKeep(key, entry)))
+      return false;
+    candidates.set(key, entry);
+    for (const id of contextKeys(entry)) {
+      const context = previous.entries.get(id);
+      if (context && !entries.has(id)) candidates.set(id, context);
+    }
+    return true;
+  });
+  if (!carry.length) return ranks;
+  const verified = await history.verify(candidates.values());
+  const next = [...ranks];
+  const retain = (key: string) => {
+    const entry = candidates.get(key);
+    if (!entry || !verified.has(entry) || !history.current(entry)) return undefined;
+    entries.set(key, entry);
+    return entry;
+  };
+  for (const hit of carry) {
+    if (next.length >= limit) break;
+    const entry = retain(hit.key);
+    if (!entry) continue;
+    next.push(hit);
+    for (const id of contextKeys(entry)) if (!entries.has(id)) retain(id);
+  }
+  return next;
+}
+
 type QueryKey = object;
 export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled, titlesOnly) => {
   const mx = useMatrixClient();
@@ -65,29 +121,33 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   const [lexical, setLexical] = useState<{
     key: QueryKey;
     ranks: RecallWordRank[];
+    entries: Map<string, RecallEntry>;
     warming: boolean;
   }>();
   const [vector, setVector] = useState<{ scope: typeof scope; value: Float32Array }>();
   const [semantic, setSemantic] = useState<{
     scope: typeof scope;
-    ranks: Map<string, RecallRank & { entry: RecallEntry | undefined }>;
+    ranks: RecallRank[];
+    entries: Map<string, RecallEntry>;
   }>();
+  const lastQuery = useRef('');
   const refresh = useRef<() => void>(undefined);
   const latestRevision = useEffectEvent(() => revision);
   const latestWarming = useEffectEvent(() => coverage?.warming ?? false);
+  const previousLexical = useEffectEvent(() => (lexical?.key === key ? lexical : undefined));
+  const previousSemantic = useEffectEvent(() => (semantic?.scope === scope ? semantic : undefined));
   const [unavailable, setUnavailable] = useState<QueryKey>();
   const open = useOpenSearchResult();
   const read = useMemo(() => {
     const terms = new Set(parsed.terms.map(({ exact }) => exact.trim()));
     const cache = new WeakMap<
       RecallEntry,
-      { tier: number; preview: (start: number, byMeaning: boolean) => ReturnType<typeof excerpt> }
+      (start: number, byMeaning: boolean) => ReturnType<typeof excerpt>
     >();
     return (entry: RecallEntry) => {
       const cached = cache.get(entry);
       if (cached) return cached;
       const title = entry.kind === 'title';
-      const tier = recallTextTier(parsed, entry.text, title);
       const last = new Map<boolean, { start: number; value: ReturnType<typeof excerpt> }>();
       const preview = (start: number, byMeaning: boolean) => {
         const previous = last.get(byMeaning);
@@ -100,33 +160,68 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
         last.set(byMeaning, { start, value: row });
         return row;
       };
-      const result = { tier, preview };
-      cache.set(entry, result);
-      return result;
+      cache.set(entry, preview);
+      return preview;
     };
   }, [parsed]);
   useEffect(() => {
+    const activate = lastQuery.current !== text;
+    if (history || !text) lastQuery.current = text;
     if (!history || !text) return;
     let current = true;
     const warming = latestWarming();
-    void history.worker.send({ action: 'search', query: parsed, titlesOnly }).then((result) => {
-      if (current)
-        setLexical((previous) => {
-          const ranks = new Map(result?.ranks?.map((hit) => [hit.key, hit]));
-          for (const hit of previous?.key === key ? previous.ranks : []) {
-            const entry = history.entries.get(hit.key);
-            if (entry && history.current(entry) && !ranks.has(hit.key)) {
-              const tier = read(entry).tier;
-              if (tier) ranks.set(hit.key, { ...hit, tier });
-            }
-          }
-          return { key, ranks: [...ranks.values()], warming };
-        });
-    });
+    const checked = new Map<string, RecallEntry | undefined>();
+    const search = async (retry: boolean): Promise<void> => {
+      const result = await history.search(parsed, titlesOnly, retry && activate);
+      if (!current) return;
+      const keys = result?.ranks.map(({ key }) => key) ?? [];
+      const interrupted = new Map<string, RecallEntry>();
+      const entries = keys.length
+        ? await history.resolve(keys, true, (key, entry) => {
+            if (entry) interrupted.set(key, entry);
+          })
+        : new Map<string, RecallEntry>();
+      if (!current) return;
+      let rerank = false;
+      const ranks = (result?.ranks ?? []).filter((hit) => {
+        const matches = (entry?: RecallEntry) =>
+          entry && entry.stamp === result?.stamps.get(hit.key) && entry.timestamp === hit.ts;
+        const entry = entries.get(hit.key);
+        const accepted = !!matches(entry);
+        const read = entry ?? interrupted.get(hit.key);
+        // An interruption can confirm an earlier winner, but cannot undo a definite miss.
+        checked.set(
+          hit.key,
+          matches(read) && (!checked.has(hit.key) || matches(checked.get(hit.key)))
+            ? read
+            : undefined
+        );
+        rerank ||= !accepted;
+        return accepted;
+      });
+      // A peer or overlay can change a winner between reads. Re-rank to fill the cutoff,
+      // rather than showing mismatched text or silently dropping a still-matching winner.
+      if (retry && rerank) return search(false);
+      const next = await mergeWinners(
+        ranks,
+        previousLexical(),
+        entries,
+        history,
+        100,
+        (id, entry) => {
+          const read = checked.get(id);
+          return (
+            !checked.has(id) || (read?.stamp === entry.stamp && read.timestamp === entry.timestamp)
+          );
+        }
+      );
+      if (current) setLexical({ key, ranks: next, entries, warming });
+    };
+    void search(true);
     return () => {
       current = false;
     };
-  }, [history, key, parsed, read, revision, text, titlesOnly]);
+  }, [history, key, parsed, revision, text, titlesOnly]);
   useEffect(() => {
     if (!meaning || !text) return;
     const timer = window.setTimeout(meaning.requestConnection, 250);
@@ -154,16 +249,10 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
       if (running || controller.signal.aborted || scanned === latestRevision()) return;
       scanned = latestRevision();
       running = meaning
-        .rank(vector.value, controller.signal, (ranks) => {
+        .rank(vector.value, controller.signal, async (ranks, entries) => {
           if (controller.signal.aborted) return;
-          const hits = ranks.map((hit) => ({ ...hit, entry: history.entries.get(hit.key) }));
-          setSemantic((previous) => {
-            const next = new Map(hits.map((hit) => [hit.key, hit]));
-            for (const [id, hit] of previous?.scope === scope ? previous.ranks : []) {
-              if (!next.has(id) && hit.entry && history.current(hit.entry)) next.set(id, hit);
-            }
-            return { scope, ranks: next };
-          });
+          const next = await mergeWinners(ranks, previousSemantic(), entries, history, 50);
+          if (!controller.signal.aborted) setSemantic({ scope, ranks: next, entries });
         })
         .finally(() => {
           running = undefined;
@@ -180,78 +269,86 @@ export const useCommandPaletteRecall: UseCommandPaletteRecall = (parsed, enabled
   useEffect(() => refresh.current?.(), [revision]);
   if (!history || !text || !coverage) return undefined;
   const words = lexical?.key === key ? lexical.ranks : [];
-  const related = ready && semantic?.scope === scope ? semantic.ranks.values() : [];
-  const items = [...words, ...related].flatMap(
-    ({ key: id, start, ...rank }): ExecutableCommandPaletteItem[] => {
-      const byMeaning = !('tier' in rank);
-      const entry = byMeaning ? rank.entry : history.entries.get(id);
-      if (!entry || !history.current(entry) || (titlesOnly && entry.kind !== 'title')) return [];
-      const { tier, preview } = read(entry);
-      if (!byMeaning && !tier) return [];
-      const room = mx.getRoom(entry.roomId);
-      if (!room) return [];
-      let threadRootId = entry.threadRootId;
-      let threadName: string | undefined;
-      if (entry.kind === 'message') {
-        const rootId = threadRootId ?? entry.eventId;
-        const title = history.entries.get(recallTargetKey('title', entry.roomId, rootId));
-        if (title && history.current(title)) threadName = title.text;
-        else if (rootId !== entry.eventId) {
-          const root = history.entries.get(recallTargetKey('message', entry.roomId, rootId));
-          threadName =
-            root && history.current(root)
-              ? getSearchResultBodySnippet(root.text, [], SNIPPET_CHARS)
-              : '';
-        } else {
-          const indexKey = getCrossRoomThreadIndexKey(entry.roomId, rootId);
-          if (threadRootId || room.getThread(rootId) || indexedThreads.has(indexKey))
-            threadName = '';
-        }
-        if (threadName !== undefined) threadRootId = rootId;
+  const related = ready && semantic?.scope === scope ? semantic.ranks : [];
+  const items = [
+    ...words.map((rank) => ({ rank, word: rank })),
+    ...related.map((rank) => ({ rank, word: undefined })),
+  ].flatMap(({ rank: { key: id, start }, word }): ExecutableCommandPaletteItem[] => {
+    const byMeaning = !word;
+    const rows = byMeaning ? semantic?.entries : lexical?.entries;
+    const entry = rows?.get(id);
+    if (!entry || !history.current(entry) || (titlesOnly && entry.kind !== 'title')) return [];
+    const preview = read(entry);
+    const room = mx.getRoom(entry.roomId);
+    if (!room) return [];
+    let threadRootId = entry.threadRootId;
+    let threadName: string | undefined;
+    if (entry.kind === 'message') {
+      const rootId = threadRootId ?? entry.eventId;
+      const titleKey = recallTargetKey('title', entry.roomId, rootId);
+      const title = rows?.get(titleKey) ?? history.entries.get(titleKey);
+      if (title && history.current(title)) threadName = title.text;
+      else if (rootId !== entry.eventId) {
+        const rootKey = recallTargetKey('message', entry.roomId, rootId);
+        const root = rows?.get(rootKey) ?? history.entries.get(rootKey);
+        threadName =
+          root && history.current(root)
+            ? getSearchResultBodySnippet(root.text, [], SNIPPET_CHARS)
+            : '';
+      } else {
+        const indexKey = getCrossRoomThreadIndexKey(entry.roomId, rootId);
+        if (threadRootId || room.getThread(rootId) || indexedThreads.has(indexKey)) threadName = '';
       }
-      const select = async () => {
-        const opened = await open(
+      if (threadName !== undefined) threadRootId = rootId;
+    }
+    const select: OpenRecall = async (isCurrent = () => true) => {
+      await history.revalidateMembership();
+      if (!isCurrent()) return false;
+      const verified = await history.verify([entry]);
+      if (!isCurrent()) return false;
+      const opened =
+        verified.has(entry) &&
+        (await open(
           entry.roomId,
           {
             mainEventId: entry.eventId,
             threadRootId,
             ...(entry.kind === 'title' ? { threadTitle: true } : {}),
           },
-          { knownTarget: true, authorize: () => history.current(entry) }
-        );
-        if (!opened) setUnavailable(key);
-        return opened;
-      };
-      const row = {
-        id,
-        roomName: room.name,
-        openRecall: select,
-        recallRank: byMeaning ? undefined : { key: id, start, ...rank, tier },
-        related: byMeaning,
-      };
-      return entry.kind === 'title'
-        ? [
-            {
-              ...row,
-              kind: 'thread',
-              roomId: entry.roomId,
-              threadId: entry.eventId,
-              summaryText:
-                entry.text.length <= SNIPPET_CHARS ? entry.text : preview(start, byMeaning).snippet,
-            },
-          ]
-        : [
-            {
-              ...row,
-              kind: 'message',
-              threadName,
-              senderName: getMemberDisplayName(room, entry.sender) ?? entry.sender,
-              ...preview(start, byMeaning),
-              timestamp: entry.timestamp,
-            },
-          ];
-    }
-  );
+          { knownTarget: true, authorize: () => isCurrent() && history.current(entry) }
+        ));
+      if (!opened && isCurrent()) setUnavailable(key);
+      return opened;
+    };
+    const row = {
+      id,
+      roomName: room.name,
+      openRecall: select,
+      recallRank: word,
+      related: byMeaning,
+    };
+    return entry.kind === 'title'
+      ? [
+          {
+            ...row,
+            kind: 'thread',
+            roomId: entry.roomId,
+            threadId: entry.eventId,
+            summaryText:
+              entry.text.length <= SNIPPET_CHARS ? entry.text : preview(start, byMeaning).snippet,
+          },
+        ]
+      : [
+          {
+            ...row,
+            kind: 'message',
+            threadName,
+            senderName: getMemberDisplayName(room, entry.sender) ?? entry.sender,
+            ...preview(start, byMeaning),
+            timestamp: entry.timestamp,
+          },
+        ];
+  });
   const note =
     unavailable === key
       ? 'recall.messageUnavailable'

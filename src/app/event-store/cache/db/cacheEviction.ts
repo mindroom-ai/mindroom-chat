@@ -1,4 +1,5 @@
-import { RECALL_VECTORS_STORE } from './cacheStoreSchema';
+import { clearKeywordRoomInTransaction } from './cacheStoreKeywords';
+import { recallScrubStores } from './cacheStoreRecall';
 import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import { recordDeepTraceEvent } from '../../../diagnostics/deepTrace';
 import {
@@ -33,10 +34,12 @@ import {
   EVICTION_PROTECTED_VERDICT_TTL_MS,
   EVICTION_TARGET_UTILIZATION,
   META_STORE,
+  RECALL_VECTORS_STORE,
   ROOM_LEDGER_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
   getCacheStoreByteBudget,
+  roomPrefixRange,
   type CachedRoomLedgerRecord,
   type CachedAttachmentRecord,
   type CachedAttachmentReferenceRecord,
@@ -57,7 +60,7 @@ export const __resetEvictionForTests = (): void => {
 
 /**
  * Local storage cleanup; other active tabs may cache the room again. Resolves
- * with the text and unshared attachment bytes it removed from the budget.
+ * with the history, derivative and unshared attachment bytes it removed from the budget.
  */
 export const clearRoomCachedContent = async (
   sessionId: string,
@@ -84,7 +87,7 @@ const clearRoom = (
         ATTACHMENTS_STORE,
         ATTACHMENT_REFERENCES_STORE,
         EMBEDDED_EVENTS_STORE,
-        ...(db.objectStoreNames.contains(RECALL_VECTORS_STORE) ? [RECALL_VECTORS_STORE] : []),
+        ...recallScrubStores(db),
       ],
       'readwrite'
     );
@@ -105,10 +108,12 @@ const clearRoom = (
       const roomKeyRange = IDBKeyRange.bound(`${roomId}|`, `${roomId}|￿`);
       eventsStore.delete(roomKeyRange);
       // Embedded owners and the room's listing marker all have the room ID as their first key part.
-      txn.objectStore(EMBEDDED_EVENTS_STORE).delete(IDBKeyRange.bound([roomId], [roomId, []]));
+      const roomKeys = roomPrefixRange(roomId);
+      txn.objectStore(EMBEDDED_EVENTS_STORE).delete(roomKeys);
 
       if (txn.objectStoreNames.contains(RECALL_VECTORS_STORE))
-        txn.objectStore(RECALL_VECTORS_STORE).delete(IDBKeyRange.bound([roomId], [roomId, []]));
+        txn.objectStore(RECALL_VECTORS_STORE).delete(roomKeys);
+      clearKeywordRoomInTransaction(txn, roomId);
       metaStore.delete(roomKeyRange);
 
       // Thread summaries: has by_room index.
@@ -173,7 +178,7 @@ const clearRoom = (
           };
         });
       };
-      // Ledger row: primary key. Its byte total is what the room's text cost.
+      // The ledger byte total includes history and its derivatives.
       const ledgerRow = ledgerStore.get(roomId);
       ledgerRow.onsuccess = () => {
         freedBytes += (ledgerRow.result as CachedRoomLedgerRecord | undefined)?.approxBytes ?? 0;

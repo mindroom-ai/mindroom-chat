@@ -14,6 +14,7 @@ import {
   isCacheStoreWriteLeaseCurrent,
   maybeScheduleEvictionCheck,
 } from './db';
+import { loadCachedAttachmentWithReferences } from './db/cacheStoreAttachments';
 import { loadCachedScaledPicture, putCachedScaledPicture } from './db/cacheStoreScaledPictures';
 
 import {
@@ -415,13 +416,19 @@ export const prefetchEventAttachments = async (
   }
 };
 
-/** Read an already-downloaded body for this exact event revision without a network fallback. */
-export const readDownloadedLongText = async (sessionId: string, source: LongTextSource) => {
+/** Read this exact downloaded revision without a network fallback. */
+export const readDownloadedLongText = async (
+  sessionId: string,
+  source: LongTextSource,
+  onReadFailure?: () => never
+) => {
   const { owner, mxcUri } = source;
-  if (!owner || !hasCachedReference(await getCachedAttachmentMetadata(sessionId, mxcUri), owner))
+  if (!owner) return undefined;
+  const raw = await loadCachedAttachmentWithReferences(sessionId, mxcUri).catch(
+    onReadFailure ?? (() => undefined)
+  );
+  if (!raw || raw.byteLength > ESSENTIAL_BODY_MAX_BYTES || !hasCachedReference(raw, owner))
     return undefined;
-  const raw = await loadCachedAttachment(sessionId, mxcUri);
-  if (!raw || raw.byteLength > ESSENTIAL_BODY_MAX_BYTES) return undefined;
   try {
     return readLongTextSidecarContent(await (await toConsumerBlob(raw, source)).text());
   } catch {

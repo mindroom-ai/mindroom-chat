@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { startMockMatrixServer, type MatrixEventJson } from '../helpers/mockMatrixServer';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
+import { deferred } from '../helpers/threadHistory';
 
 export const RECALL_ROOM = '!recall:localhost';
 export const ROOT = '$recall_root';
@@ -50,7 +51,8 @@ export async function setupRecallFixture(
   {
     downloaded = [],
     serverHits = [],
-  }: { downloaded?: MatrixEventJson[]; serverHits?: MatrixEventJson[] } = {}
+    holdQuery,
+  }: { downloaded?: MatrixEventJson[]; serverHits?: MatrixEventJson[]; holdQuery?: string } = {}
 ) {
   const old = [
     root,
@@ -71,6 +73,13 @@ export async function setupRecallFixture(
   let down = false;
   let rejectFetch = false;
   let refusedKeywordQueries = 0;
+  let queryGate = holdQuery === undefined ? undefined : deferred<void>();
+  const heldQuery = (input: string[]) =>
+    input.length === 1 && input[0] === holdQuery ? queryGate?.promise : undefined;
+  const releaseQuery = () => {
+    queryGate?.resolve();
+    queryGate = undefined;
+  };
   const rejectRequest = (input: string[]) => {
     if ((rejectFetch || down) && input.length === 1 && input[0] === 'solstice-retry')
       refusedKeywordQueries++;
@@ -102,20 +111,24 @@ export async function setupRecallFixture(
         request.on('data', (chunk: string) => {
           body += chunk;
         });
-        request.on('end', () => {
+        const send = async () => {
           try {
             const { input } = JSON.parse(body) as { input: string[] };
             if (rejectRequest(input)) {
               response.destroy();
               return;
             }
+            const hold = heldQuery(input);
+            if (hold) await hold;
+            if (response.destroyed || request.socket.destroyed) return;
             const result = embed(input, !!request.headers.authorization);
             response.writeHead(result.status, { ...cors, 'Content-Type': 'application/json' });
             response.end(JSON.stringify(result.json));
           } catch {
-            response.writeHead(400).end();
+            if (!response.destroyed && !request.socket.destroyed) response.writeHead(400).end();
           }
-        });
+        };
+        request.on('end', () => void send());
         return true;
       }
       const json = (body: unknown) => {
@@ -206,6 +219,11 @@ export async function setupRecallFixture(
   );
   return {
     ...mock,
+    close: () => {
+      releaseQuery();
+      return mock.close();
+    },
+    releaseQuery,
     sent,
     calls,
     historyRequests,
@@ -254,6 +272,9 @@ export async function setupRecallFixture(
           await route.abort('failed');
           return;
         }
+        const hold = heldQuery(input);
+        if (hold) await hold;
+        if (page.isClosed() || request.failure()) return;
         await route.fulfill({ ...embed(input, !!request.headers().authorization), headers });
       });
       return MOCK_ENDPOINT;

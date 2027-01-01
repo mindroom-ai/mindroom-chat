@@ -1,5 +1,5 @@
 import type { IEvent } from 'matrix-js-sdk';
-import { recallRawEvidence } from '../event-store/cache/recallRepository';
+import { recallRawEvidence } from '../event-store/cache/recallEvidence';
 import { sha256 } from '../lib/sha256';
 import { getSameSenderBundledEdit } from '../matrix/editEvent';
 import type { RecallDocument } from './recallSources';

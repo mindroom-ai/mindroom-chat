@@ -1,5 +1,6 @@
+import { invalidateRecallSources, recallMutationStores } from './cacheStoreRecall';
 import type { IEvent } from 'matrix-js-sdk';
-import { notifyHistorySourceChange } from '../historyCacheChanges';
+import { notifyHistoryCacheChange } from '../historyCacheChanges';
 import {
   mergeRawEventRevisions,
   stripRedactedRelationsFromRawEvent,
@@ -105,6 +106,7 @@ export const runScrubRedactedRelationsTxn = async (
         ATTACHMENT_REFERENCES_STORE,
         THREAD_SUMMARIES_STORE,
         EMBEDDED_EVENTS_STORE,
+        ...recallMutationStores(db),
       ],
       'readwrite'
     );
@@ -114,6 +116,21 @@ export const runScrubRedactedRelationsTxn = async (
     const summaryStore = transaction.objectStore(THREAD_SUMMARIES_STORE);
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
     const ledger = createLedgerTracker(roomId);
+    const listAfterCursors: (() => void)[] = [];
+    // Both summary lookups per ID and the event/meta repair contribute changed owners.
+    let pendingRepairs = 1 + 2 * redactedEventIds.size;
+    const repairDone = () => {
+      if (--pendingRepairs !== 0) return;
+      ledger.finalize(ledgerStore);
+      void invalidateRecallSources(transaction, roomId, historyChanges, redactedEventIds).catch(
+        () => abortTransaction(transaction)
+      );
+      listAfterCursors.forEach((list) => list());
+    };
+    const deleteSummary = ({ cacheKey, threadRootId }: CachedThreadSummaryRecord) => {
+      summaryStore.delete(cacheKey);
+      historyChanges.add(threadRootId);
+    };
 
     const markRedactions = () => {
       removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds, ledger);
@@ -132,25 +149,30 @@ export const runScrubRedactedRelationsTxn = async (
         // A redacted summary notice must not remain a thread's cached title.
         const summaryRequest = summaryStore
           .index(THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX)
-          .getAllKeys(IDBKeyRange.only([roomId, eventId]));
-        summaryRequest.onsuccess = () =>
-          summaryRequest.result.forEach((cacheKey) => summaryStore.delete(cacheKey));
+          .getAll(IDBKeyRange.only([roomId, eventId]));
+        summaryRequest.onsuccess = () => {
+          (summaryRequest.result as CachedThreadSummaryRecord[]).forEach(deleteSummary);
+          repairDone();
+        };
 
         const ownersRequest = embeddedStore.getAllKeys(
           buildEmbeddedSummaryOwnersRange(roomId, eventId)
         );
         ownersRequest.onsuccess = () => {
-          (ownersRequest.result as [string, string, number, string][]).forEach((key) => {
+          const keys = ownersRequest.result as [string, string, number, string][];
+          pendingRepairs += keys.length;
+          keys.forEach((key) => {
             embeddedStore.delete(key);
             const row = summaryStore.get(key[3]);
             row.onsuccess = () => {
               const info = row.result as CachedThreadSummaryRecord | undefined;
               // The association can outlive an edit that was superseded.
-              if (info?.replacingEventId && redactedEventIds.has(info.replacingEventId)) {
-                summaryStore.delete(info.cacheKey);
-              }
+              if (info?.replacingEventId && redactedEventIds.has(info.replacingEventId))
+                deleteSummary(info);
+              repairDone();
             };
           });
+          repairDone();
         };
       });
     };
@@ -175,13 +197,12 @@ export const runScrubRedactedRelationsTxn = async (
     // Reading a whole room, the lookup keys are written after its two cursors end: a write
     // between a cursor's steps makes Chromium's next step slow (5 times the whole read at 10,000
     // rows, where 4 rows in 10 have a key to write). The few repaired rows are written at once.
-    const listAfterCursors: (() => void)[] = [];
     let openCursors = 2;
     const cursorEnded = (): void => {
       openCursors -= 1;
       if (openCursors !== 0) return;
-      listAfterCursors.forEach((list) => list());
-      embeddedStore.put(1, buildRoomEmbedsListedKey(roomId));
+      listAfterCursors.push(() => embeddedStore.put(1, buildRoomEmbedsListedKey(roomId)));
+      repairDone();
     };
 
     /** `listed`: whether the row's keys in `EMBEDDED_EVENTS_STORE` are known to exist. */
@@ -265,7 +286,6 @@ export const runScrubRedactedRelationsTxn = async (
       cursorRequest.onsuccess = () => {
         const cursor = cursorRequest.result;
         if (!cursor) {
-          ledger.finalize(ledgerStore);
           cursorEnded();
           return;
         }
@@ -296,26 +316,27 @@ export const runScrubRedactedRelationsTxn = async (
       const repairFound = (): void => {
         pendingLookups -= 1;
         if (pendingLookups !== 0) return;
+        // Both kinds of row contribute to recall invalidation, and either set can be empty.
+        let pendingRows = metaKeys.size + eventKeys.size + 1;
+        const rowDone = (): void => {
+          pendingRows -= 1;
+          if (pendingRows === 0) repairDone();
+        };
         metaKeys.forEach((metaKey) => {
           const request = metaStore.get(metaKey);
           request.onsuccess = () => {
             if (request.result) repairMetaRecord(request.result as CachedMetaRecord, true);
+            rowDone();
           };
         });
-        // One more than the rows, so the ledger is written once, also when there is none.
-        let pendingEvents = eventKeys.size + 1;
-        const eventDone = (): void => {
-          pendingEvents -= 1;
-          if (pendingEvents === 0) ledger.finalize(ledgerStore);
-        };
         eventKeys.forEach((cacheKey) => {
           const request = eventStore.get(cacheKey);
           request.onsuccess = () => {
             if (request.result) repairEventRecord(request.result as CachedEventRecord, true);
-            eventDone();
+            rowDone();
           };
         });
-        eventDone();
+        rowDone();
       };
       eventIds.forEach((eventId) => {
         const ownRequest = eventStore
@@ -355,7 +376,7 @@ export const runScrubRedactedRelationsTxn = async (
     });
 
     transaction.oncomplete = () => {
-      notifyHistorySourceChange(sessionId, {
+      notifyHistoryCacheChange(sessionId, {
         roomId,
         ids: [...historyChanges],
         removed: [...redactedEventIds],

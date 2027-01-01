@@ -52,7 +52,7 @@ export type EngineLiveEventHandler = (
 
 export type EngineLifecycle = {
   start(): void;
-  stop(): void;
+  stop(mode?: 'drain'): void;
   /** True while the engine is running, even before the first live sync. */
   isStarted(): boolean;
 };
